@@ -39,8 +39,10 @@ that has the map (all four z12 tiles where elevation stops at z12); every ancest
 root is trunk only. Several areas: the deepest wins per square.
 
 **4. Block file.** One immutable, versioned file: a header (dataset, root, levels, depth, version, fetched-at), an index with,
-per tile, offset, length, CRC32C, the server's content hash and a mark "the source has none", then the tiles. Temporary name, sync,
-rename, sync of the folder. Files are the truth of what is held and presence is read from their names; the ledger
+per tile, offset, length, CRC32C, the server's content hash and a mark "the source has none", then the tiles. The header also
+names the origin (source, file, peer), the data date and the dataset's record (credits, licence, profile). A clipped tile
+of a file is kept and marked. What lies outside a block's levels (z0 to z7, a map's z15, heights above z15) is loose, as
+the trunk is. Temporary name, sync, rename, sync of the folder. Files are the truth of what is held and presence is read from their names; the ledger
 (failures, last checked) is rebuilt from them. Browsed tiles stay loose under the cache budget. A block arriving is held in
 memory; on a stop its tiles go to a staging folder no budget evicts.
 
@@ -74,17 +76,22 @@ Remove". An unreadable area list stops downloads and deletes; T444c's screen off
 
 **8. Deliveries.** Tile requests, an archive built by the user's server (read by ranges), a server's ready-made archive, an
 imported file, a peer: each ends in the one call that commits a block. The planner chooses; the user never sees which.
-An archive's clipped edge tiles never count as complete.
+An archive's clipped edge tiles never count as complete. An archive is
+deleted only when every tile of its directory is accounted for in the store; what a file brought is dropped by no commit
+and no refresh, only by the user's Remove or "Update from ...".
 
 **9. Order and the cap.** The trunk of new areas, then blocks from the open view outward, then refreshes (T443i's tiers,
 oldest checked first). A tap on the public host grants at most 3,000 tiles and 50 MB, stored and spent; the row reads
 "60% saved. Continue (about 3 more taps)". A tile the source has not is recorded; three failed runs hold a block back (Retry).
 
-**10. What changed.** A server lists one hash per wanted block, and per tile where a block differs, over decoded content in a
-stable order without the builder's ids; the phone fetches the differing tiles and rewrites the block.
+**10. What changed.** For tiles it already holds (never fetching or rendering to answer) a server lists one hash per wanted block, and per tile where a block differs, over decoded content in a
+stable order without the builder's ids; the phone fetches the differing tiles and rewrites the block. For
+the rest it answers "unknown, version V", and the block refreshes whole.
 
 **11. Routing and search.** One routing piece per map block, keyed by the pick, the hashes of its map tiles and z13
-heights, the neighbours' **input** tiles at the shared edge (or "absent") and the builder's version. Built during the
+heights and the builder's version, no neighbour: a piece is built from its own tiles alone (`partition()`), and pieces join at
+load within 2 m. The builder's 3 m join of a road cut at a border (T524) needs the neighbour, so its 2 to 3 m cases are
+measured, not kept. Built during the
 download, nearest first, and on use; rebuilt on use at most once a day or after a tapped Update; the old piece answers
 meanwhile, and discs where there is none. A server's piece carries the same key. A route reaches its end or says where
 it stops. Search keeps T460's shards over the pick.

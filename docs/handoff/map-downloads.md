@@ -16,7 +16,7 @@ Resume: ADR 0089 and its proposal (steps 1 to 14), the `wave` skill, the board's
 
 ## Next
 
-1. The owner, 2026-12-22: one long wave instead of two ("If it's more work to split it up I don't like that"). Write the tasks of the proposal's steps 10 to 14 (T577 on) into wave 61, rework T566 into the routing pieces, run a critic on the added half.
-   T563 is launched (Opus, worktree `dystopo-wt/T563`). [no-check: worktree folder outside the repo] T571 (emulator) and T564 (its wait on T554 is over) come next, each when the PC load gate passes beside wave 60's two lanes.
+1. The owner, 2026-12-22: one long wave instead of two ("If it's more work to split it up I don't like that"). The second half (T577 to T592) is on the board and its critic runs; T565b, T570 and T572a on wait for its report.
+   T563 is launched (Opus, worktree `dystopo-wt/T563`). [no-check: worktree folder outside the repo] T592 (a bug that can lose an imported map), T571 (emulator) and T564 (its wait on T554 is over) come next, each when the PC load gate passes beside wave 60's two lanes.
 2. While planning, re-read the carried tasks (T443e to T443f) against `main`; T457 also against T559's `RoutePlanner` and `GraphBuilds`.
 3. The waves after wave 60 are the two map waves plus bug fixes; following an aircraft (P3a, P3b) and every other queued feature wait until both are done.
