@@ -519,6 +519,9 @@ class MapController {
     }
 
     private val puck = LocationPuck()
+
+    /** T539: the puck back on top of layers just added to [style] (the Flights layer's). Main thread. */
+    fun raisePuck(style: Style) = puck.raise(style)
     private var deviceListener: LocationListener? = null
     @Volatile private var deviceProviders: List<String> = emptyList()
 
