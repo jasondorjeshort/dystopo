@@ -13059,6 +13059,17 @@ if (wants('AM')) {
   };
   const stop = (sid, o) => JSON.stringify(Object.assign({ hook_event_name: 'SubagentStop', session_id: sid, cwd: scratch, stop_hook_active: false, agent_type: 'general-purpose' }, o));
   const timed = (hook, stdin, env) => { const t = Date.now(); const r = run(hook, stdin, env); r.ms = Date.now() - t; return r; };
+  // The meter's own time: the run less a start of the same hook on empty stdin (it exits at once), the slower of one
+  // before and one after, so a loaded PC's slow node start is not counted as a slow parse (Dystopo T562).
+  const METER_MS = 1000; // the hook reads for at most 600 ms (DEADLINE_MS)
+  const meterTimed = (stdin, env) => {
+    const before = timed('agent-meter', '', env).ms;
+    const r = timed('agent-meter', stdin, env);
+    r.start = Math.max(before, timed('agent-meter', '', env).ms);
+    r.own = r.ms - r.start;
+    r.times = `${r.own} ms of its own, ${r.ms} ms with a node start of ${r.start} ms`;
+    return r;
+  };
 
   if (selected('AM01')) {
     writeState('am01', 20, 30);
@@ -13131,11 +13142,29 @@ if (wants('AM')) {
     while (fs.fstatSync(fd).size < 300 * 1048576) fs.writeSync(fd, filler);
     fs.writeSync(fd, asst('msg_b', U(1, 10, 5, 1), { type: 'text', text: 'b' }) + '\n');
     fs.closeSync(fd);
-    const r = timed('agent-meter', stop('am08', { agent_id: 'aAM08', agent_transcript_path: f }), amEnv());
+    const r = meterTimed(stop('am08', { agent_id: 'aAM08', agent_transcript_path: f }), amEnv());
     const l = (tsv('am08') || [])[0] || {};
     fs.rmSync(f, { force: true });
-    report('AM08', `a 300 MB transcript with a 70 MB line: exit 0 in under a second (${r.ms} ms, node start included), the line written with what was read and a note`,
-      r.code === 0 && r.stdout === '' && r.ms < 1000 && Number(l.requests) >= 1 && /partial|skipped/.test(l.note || ''), `exit ${r.code}, ${r.ms} ms, line ${JSON.stringify(l)}`, r.stdout);
+    report('AM08', `a 300 MB transcript with a 70 MB line: exit 0 in under a second (${r.times}), the line written with what was read and a note`,
+      r.code === 0 && r.stdout === '' && r.own < METER_MS && Number(l.requests) >= 1 && /partial|skipped/.test(l.note || ''), `exit ${r.code}, ${r.times}, line ${JSON.stringify(l)}`, r.stdout);
+  }
+  if (selected('AM13') || selected('AM14')) {
+    // AM08's measure itself, with a delay preloaded into the hook's node: at the start, then in each read of a transcript.
+    const f = writeTranscript('aAM13', [asst('msg_1', U(1, 1, 1, 1), { type: 'text', text: 'x' })]);
+    const delayed = (id, code) => {
+      const js = path.join(scratch, `am-${id}.js`);
+      fs.writeFileSync(js, `const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);\n${code}\n`);
+      return meterTimed(stop(id, { agent_id: 'aAM13', agent_transcript_path: f }), amEnv({ NODE_OPTIONS: `--require "${js.replace(/\\/g, '/')}"` }));
+    };
+    if (selected('AM13')) {
+      const r = delayed('am13', 'nap(1200);');
+      report('AM13', `a node start of over a second is not counted as the meter's time (${r.times})`,
+        r.code === 0 && r.ms >= 1200 && r.own < METER_MS && (tsv('am13') || []).length === 1, `exit ${r.code}, ${r.times}`, r.stdout);
+    }
+    if (selected('AM14')) {
+      const r = delayed('am14', "const fs = require('fs'); const read = fs.readSync; fs.readSync = (fd, buf, ...a) => { if (buf.length === 1 << 20) nap(3000); return read(fd, buf, ...a); };");
+      report('AM14', `a slow parse is over AM08's limit (${r.times})`, r.code === 0 && r.own >= METER_MS && (tsv('am14') || []).length === 1, `exit ${r.code}, ${r.times}`, r.stdout);
+    }
   }
   if (selected('AM09')) {
     const f = writeTranscript('aAM09', [asst('msg_1', U(1, 1, 1, 1), { type: 'text', text: 'x' })]);
