@@ -231,6 +231,17 @@ def diff_names(repo, spec):
     return [l for l in git(repo, "diff", "--name-only", "--no-renames", *spec).splitlines() if l.strip()]
 
 
+def branch_ref(repo, name):
+    """[name], or origin/[name] when this checkout has no ref of that name (T560: a task branch only its worktree made)."""
+    for ref in (name, "origin/" + name):
+        try:
+            git(repo, "rev-parse", "--verify", "--quiet", ref + "^{commit}")
+            return ref
+        except MapError:
+            pass
+    return name  # neither: the diff's own error names it
+
+
 def commit_files(repo, sha):
     parents = git(repo, "rev-list", "--parents", "-n", "1", sha).split()
     if len(parents) < 2:  # a root commit: every file it adds
@@ -321,7 +332,7 @@ def main(argv=None):
     src = ap.add_mutually_exclusive_group()
     src.add_argument("--commit", help="a commit's files (a merge's against its first parent)")
     src.add_argument("--range", dest="range_", metavar="RANGE", help="a git diff range (A..B, or A...B from their fork)")
-    src.add_argument("--branch", help="<base>...<branch>")
+    src.add_argument("--branch", help="<base>...<branch>, or origin/<branch> when there is no local one")
     src.add_argument("--diff", help="a unified diff's files (- for stdin)")
     ap.add_argument("--base", default="origin/main", help="--branch's base (origin/main)")
     ap.add_argument("--repo", default=os.path.dirname(HERE), help="the checkout git reads (this script's)")
@@ -367,7 +378,8 @@ def main(argv=None):
         elif a.range_:
             files, source = diff_names(a.repo, [a.range_]), {"range": a.range_}
         elif a.branch:
-            files, source = diff_names(a.repo, [f"{a.base}...{a.branch}"]), {"range": f"{a.base}...{a.branch}"}
+            rng = f"{a.base}...{branch_ref(a.repo, a.branch)}"
+            files, source = diff_names(a.repo, [rng]), {"range": rng}
         elif a.diff:
             text = sys.stdin.read() if a.diff == "-" else open(a.diff, encoding="utf-8", errors="replace").read()
             files, source = files_of_diff(text), {"diff": a.diff}

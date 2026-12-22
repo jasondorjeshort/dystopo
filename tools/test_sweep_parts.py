@@ -183,6 +183,42 @@ class Answers(unittest.TestCase):
         self.assertEqual((code, j["parts"]), (0, ["device-tour"]))
 
 
+class BranchRef(unittest.TestCase):
+    """T560: --branch task/Tnn where only origin/task/Tnn exists (the main checkout, a task branch another worktree pushed)."""
+
+    def setUp(self):
+        self.repo = tempfile.mkdtemp(prefix="sweep-parts-branch-")
+        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
+        self.git("init", "-q")
+        self.commit("README.md")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.commit("tools/android-check.py")
+        self.git("update-ref", "refs/remotes/origin/task/T9", "HEAD")
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", self.repo, "-c", "core.hooksPath=", "-c", "user.name=t560", "-c", "user.email=t560@example.invalid", *args],
+                       check=True, capture_output=True, timeout=60)
+
+    def commit(self, file):
+        path = os.path.join(self.repo, *file.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="ascii") as f:
+            f.write("x\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", file)
+
+    def test_falls_back_to_origin_and_a_local_branch_wins(self):
+        code, j = run_tool("--branch", "task/T9", "--repo", self.repo)
+        self.assertEqual((code, j["source"]["range"]), (0, "origin/main...origin/task/T9"), j)
+        self.assertEqual([x["file"] for x in j["byFile"]], ["tools/android-check.py"])
+        self.git("branch", "task/T9", "origin/main")
+        code, j = run_tool("--branch", "task/T9", "--repo", self.repo)
+        self.assertEqual((code, j["source"]["range"], j["files"]), (0, "origin/main...task/T9", 0), j)
+        code, j = run_tool("--branch", "task/T8", "--repo", self.repo)
+        self.assertEqual(code, 2)
+        self.assertIn("origin/main...task/T8", j["error"])
+
+
 class Wave55Rules(unittest.TestCase):
     """T454c: the rules for wave 55's resource folders and T436's roads-fitness."""
 

@@ -3700,6 +3700,11 @@ def feature_half(half):
     raise ValueError(f"--features-half is all, map, sky or routes, not {half!r}")
 
 
+def feature_steps_unknown(names, half):
+    """T560: the names of a --feature-steps list that are no step of the half: the part would skip each without a word."""
+    return [n for n in names.split(",") if n not in feature_half(half)] if names else []
+
+
 def part_features(args):
     dev = device(args, "")
     run = Run(dev, reboot_before=REBOOT_BEFORE_STEPS)  # T492
@@ -5928,6 +5933,8 @@ def main():
     ap.add_argument("--known", default="", help="comma-separated known defects reported but not failed (filed follow-ups)")
     ap.add_argument("--out", default=os.path.join("out", "ui"))
     args = ap.parse_args()
+    if args.part == "features" and (unknown := feature_steps_unknown(args.feature_steps, args.features_half)):  # T560
+        ap.error(f"--feature-steps: no step {', '.join(map(repr, unknown))} in --features-half {args.features_half} ({', '.join(feature_half(args.features_half))})")
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     if args.part not in ("strings",) and not args.serial:

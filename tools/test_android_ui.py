@@ -1793,3 +1793,25 @@ assert len(_f) == 2 and "drawn 0" in _f[0] and "reason None" in _f[1], _f
 assert ui.sky_water_value("night", False) == "off" and ui.sky_water_value("horizonSun", True) == "1" and ui.sky_water_value("viewRange", 30) == 30
 print("test_android_ui (T547): ok")
 # end T547
+
+# T560: --feature-steps refuses a name outside the chosen half (exit 2, naming it) before it asks for a device; a good list
+# passes on to that question. Every step is known in its own half and in "all".
+assert ui.feature_steps_unknown("", "all") == [] and ui.feature_steps_unknown(",".join(ui.FEATURE_STEPS), "all") == []
+assert ui.feature_steps_unknown("sky-names,sky-water", "sky") == [] and ui.feature_steps_unknown("sky-water,sky-wter", "all") == ["sky-wter"]
+assert ui.feature_steps_unknown("search,sky-water", "map") == ["sky-water"] and ui.feature_steps_unknown("sky-names, sky-water", "sky") == [" sky-water"]
+
+
+def _steps_exit(*extra):
+    env = {k: v for k, v in os.environ.items() if k != "ANDROID_SERIAL"}  # no device, whatever the caller's shell names
+    p = subprocess.run([sys.executable, "-I", os.path.join(here, "android-ui.py"), "features", *extra], capture_output=True, text=True, timeout=120, env=env)
+    return p.returncode, p.stderr
+
+
+_c, _e = _steps_exit("--feature-steps", "sky-wter")
+assert _c == 2 and "no step 'sky-wter' in --features-half all" in _e, _e
+_c, _e = _steps_exit("--features-half", "map", "--feature-steps=search,sky-water")
+assert _c == 2 and "no step 'sky-water' in --features-half map" in _e, _e
+_c, _e = _steps_exit("--features-half", "sky", "--feature-steps", "sky-water")
+assert _c == 2 and "--serial is required" in _e and "no step" not in _e, _e
+print("test_android_ui (T560): ok")
+# end T560
