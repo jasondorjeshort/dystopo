@@ -1,7 +1,7 @@
 # 0089. One kind of map download: areas over one store, archives as a way to deliver them
 
 Date: 2026-12-22
-Status: draft (the storage layout, question 2, waits for its measurement; the critic runs after it)
+Status: draft (to be compared with a clean-sheet design and a study of documented algorithms, on the owner's word; the storage layout, question 2, waits for its measurement; then the critic)
 
 ## Question
 
@@ -158,7 +158,7 @@ a z14 public area now beats a z13 outdoors one, so trail grade is lost there alt
 4. **One list, one kind of row**: name, detail, size, and a state only when something is not current.
 5. **Remove says what comes back**: "Frees 40 MB. 120 MB stays: other saved areas use it."
 
-**Flows that go, flagged to the owner:** the separate Detail sheet (into the editor); a pack's "Use on this phone"
+**Flows that go (the owner, 2026-12-22: "Those are all fine"):** the separate Detail sheet (into the editor); a pack's "Use on this phone"
 switch (nothing replaces it: with one copy per place there is nothing to switch between); "With routing and place
 search" against "Map only" (every area routes and searches, as far as its detail carries it); the separate pack rows
 and their Update button; choosing a "primary" pack.
