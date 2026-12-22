@@ -233,8 +233,8 @@ fun SunSection(
         val style = TextStyle(color = pal.ink, fontSize = 14.sp)
         val c = { ms: Long -> ClockFormat.text(ms) }
         if (HorizonUi.date == null && now != null) {
-            val line = HorizonText.sunNow(now.apparentAltitudeDeg, now.azimuthDeg, fn?.let { it(now.azimuthDeg) > now.apparentAltitudeDeg } ?: false)
-            if (onNow != null && HorizonText.sunUp(now.apparentAltitudeDeg)) {
+            val line = HorizonText.sunNow(now.apparentAltitudeDeg, now.azimuthDeg, fn?.invoke(now.azimuthDeg)) // T533: by the drawn horizon there
+            if (onNow != null && HorizonText.sunUp(now.apparentAltitudeDeg, fn?.invoke(now.azimuthDeg))) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { this.selected = nowChosen }.clickable(role = Role.Button) { onNow() }.padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,

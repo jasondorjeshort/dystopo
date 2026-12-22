@@ -277,7 +277,7 @@ fun SkyListScreen() {
                     "towns" to towns?.towns?.map { it.town.name }, // T419
                     "flightsListed" to flights?.list?.size, "flightCard" to (flight != null), "selectedFlight" to flight?.hex,
                     "creditShown" to flights?.takeIf { it.list.isNotEmpty() }?.credit, // T531
-                    "sunNow" to sunNow?.let { HorizonText.sunUp(it.apparentAltitudeDeg) }, "satellitesListed" to (if (layers.satellites) sats.size else null),
+                    "sunNow" to sunNow?.let { HorizonText.sunUp(it.apparentAltitudeDeg, fn?.invoke(it.azimuthDeg)) }, "satellitesListed" to (if (layers.satellites) sats.size else null),
                     "target" to target?.let { "${it.kind.key}:${it.id}" },
                     "scrollPx" to scroll.value, "scrollMaxPx" to scroll.maxValue, "switchRoomDp" to Math.round(switchRoom.value),
                 )
@@ -304,7 +304,7 @@ internal val SKY_LIST_HELP: List<HelpText> = run {
                 "tap a flight for its card."
         },
         HelpText("panorama.peaks", HorizonText.PEAKS, "$placed, its ${HorizonText.PEAKS} list", show = show) { units ->
-            "Named peaks within your view range of ${UnitFormat.distance(AppSettings.viewRangeKm * 1000.0, units)} in view or just out of " +
+            "Named peaks within ${HorizonText.reach(AppSettings.viewRangeKm * 1000.0, io.github.jasondorjeshort.dystopo.horizon.LookDown.NAMES_M, units)}, in view or just out of " + // T533: names to 120 km aloft
                 "sight, closest first. Tap a row to see it in the Panorama, turned to it; " +
                 "${HorizonText.VIEW_FROM_HERE} on its line stands the views on its top."
         },

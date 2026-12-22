@@ -7,6 +7,7 @@ import io.github.jasondorjeshort.dystopo.app.Request
 import io.github.jasondorjeshort.dystopo.app.Response
 import io.github.jasondorjeshort.dystopo.app.SettingsRoutes
 import io.github.jasondorjeshort.dystopo.app.gnss.Gnss
+import io.github.jasondorjeshort.dystopo.dem.PeakView
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLayer
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLayers
 import java.time.LocalDate
@@ -46,7 +47,8 @@ import java.time.LocalDate
  *   picks a candidate peak as a tap does; T312: `flight=<hex or call sign>|none` picks a listed flight as a tap on its dot
  *   or row does (its card opens), `skyRange=overhead|near|all` sets Sky range as its row does; `scroll=<px>`: scrolls the
  *   control area. Answers `GET /horizon` (with `wait`). T321: `viewFrom=<peak name>` is a picked peak's "View from here"
- *   on a candidate of the view as it stands (404 when none is named so; T542 settles online-sourced peaks): the view stands on the peak, named ("At <peak>", T531); T469: with
+ *   on a candidate of the view as it stands (404 when none is named so; T542: of the peaks this route lists for that view, read online
+ *   or not, waiting up to 5 s, or `wait=`, while they are read; `select=` too): the view stands on the peak, named ("At <peak>", T531); T469: with
  *   the peak's tag (`point.tagM`), so `horizon.observer.chosenBy` may read `tag` (the summit rule's tag branch).
  *   T321: `horizonSweeps` (the sweeps since launch) and `horizonsKept` (`Gnss.HORIZON_KEEP` at most: the fix's beside the points').
  *   T415: `pacing` (`Gnss.pacingJson`, also in `GET /gnss`): `sweeps`, `lastSweepMs`, `intervalMs` (the least time between
@@ -154,8 +156,12 @@ object HorizonRoutes {
                 val range = q["skyRange"]?.let { io.github.jasondorjeshort.dystopo.horizon.SkyRange.of(it) ?: return Response.json(mapOf("error" to "skyRange must be overhead, near or all"), 400) }
                 range?.let { SettingsRoutes(app).apply(SettingsRoutes.Parsed.Ok.of(AppSettings.SKY_RANGE, it)); app.map.onMain { io.github.jasondorjeshort.dystopo.app.SettingsUi.revision++ } }
                 // T321: "View from here" on a candidate peak of the view as it stands (a tap on the picked peak's button).
+                // T542: of the horizon the view stands on, as `GET /horizon` lists them, `select=` too.
+                val pickMs = (q["wait"]?.toLongOrNull() ?: 0L).coerceIn(PICK_WAIT_MS, 300_000)
+                val shown = if (q["viewFrom"] != null || q["select"].let { it != null && it != "none" }) shownHorizon(app, pickMs) else null
+                val picked = q["select"]?.takeIf { it != "none" }?.let { candidate(it, shown, pickMs) }
                 val viewFrom = q["viewFrom"]?.let { name ->
-                    HorizonData.peaks?.candidates?.firstOrNull { it.peak.name.equals(name, ignoreCase = true) }
+                    candidate(name, shown, pickMs)
                         ?: return Response.json(mapOf("error" to "no candidate peak named $name in the view as it stands"), 404)
                 }
                 val scroll = q["scroll"]?.let { it.toIntOrNull()?.takeIf { px -> px >= 0 } ?: return Response.json(mapOf("error" to "scroll must be a whole number of px"), 400) }
@@ -173,7 +179,7 @@ object HorizonRoutes {
                     if (q.containsKey("date")) HorizonUi.date = date
                     if (q.containsKey("sunAt")) HorizonUi.sunAtMs = sunAt // T499
                     q["select"]?.let { name ->
-                        HorizonUi.selected = if (name == "none") null else HorizonData.peaks?.candidates?.firstOrNull { it.peak.name.equals(name, ignoreCase = true) }?.let { HorizonUi.keyOf(it) }
+                        HorizonUi.selected = if (name == "none") null else picked?.let { HorizonUi.keyOf(it) }
                     }
                     scroll?.let { HorizonUi.scrollTo = it }
                     viewFrom?.let { HorizonUi.viewFrom(it) }
@@ -226,6 +232,25 @@ object HorizonRoutes {
             else -> null
         }
     }
+
+    // T542
+    /** T542: the horizon the view stands on now, as [answer] reads it (waiting up to [ms] for its sweep). */
+    private fun shownHorizon(app: DystopoApp, ms: Long): Gnss.HorizonState? {
+        val (point, down) = app.map.onMain { HorizonUi.point to HorizonUi.lookingDown() }
+        return awaitView(point, Gnss.position(), down, ms)
+    }
+
+    /**
+     * T542: the candidate peak named [name] of the view on [h], from [h]'s own peaks as `GET /horizon` lists them (waiting up to
+     * [ms] while they are read). Not from `HorizonData.peaks`, the last read's: back at the fix from a chosen place that is the
+     * place's, where the summit stood on is no candidate.
+     */
+    internal fun candidate(name: String, h: Gnss.HorizonState?, ms: Long = PICK_WAIT_MS): PeakView? =
+        h?.let { HorizonData.peaksKept(it) ?: HorizonData.awaitPeaks(it, ms) }?.candidates?.firstOrNull { it.peak.name.equals(name, ignoreCase = true) }
+
+    /** T542: how long a pick by name waits for the view's horizon to be swept and its peaks read without `wait=`, ms. */
+    private const val PICK_WAIT_MS = 5_000L
+    // end T542
 
     /** T309: the switch's two places after a selection: the map's (by its layout id) and the view's own. */
     private fun switchJson(app: DystopoApp, to: String): Map<String, Any?> = app.map.onMain {

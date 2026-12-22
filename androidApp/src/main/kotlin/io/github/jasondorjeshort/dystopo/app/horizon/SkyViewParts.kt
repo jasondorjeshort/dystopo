@@ -16,9 +16,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField // T533
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue // T533
+import androidx.compose.runtime.setValue // T533
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged // T533
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -45,12 +49,16 @@ import io.github.jasondorjeshort.dystopo.app.gnss.Mark
 import io.github.jasondorjeshort.dystopo.app.gnss.MarkIcon
 import io.github.jasondorjeshort.dystopo.app.help.HelpIcon
 import io.github.jasondorjeshort.dystopo.dem.PeakView
+import io.github.jasondorjeshort.dystopo.horizon.Height // T533
+import io.github.jasondorjeshort.dystopo.horizon.HeightEntry // T533
 import io.github.jasondorjeshort.dystopo.horizon.HorizonFlights
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLayer
 import io.github.jasondorjeshort.dystopo.horizon.HorizonLayers
 import io.github.jasondorjeshort.dystopo.horizon.HorizonPlace
 import io.github.jasondorjeshort.dystopo.horizon.PeakRim
 import io.github.jasondorjeshort.dystopo.horizon.PlaceLine
+import io.github.jasondorjeshort.dystopo.horizon.TypedHeight // T533
+import io.github.jasondorjeshort.dystopo.horizon.ViewHeightParser // T533
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 
 // T325: the parts of the Horizon view's pane, cut from `HorizonScreen()` with no change in what they draw, so a second
@@ -221,3 +229,111 @@ fun pickedFlight(): AircraftNow? = HorizonUi.selectedFlight?.let { hex -> Aircra
 fun FlightCardHost(a: AircraftNow, modifier: Modifier, eye: HorizonFlights.Eye?) {
     FlightCard(HorizonFlights.seenFrom(a, eye ?: HorizonData.eyeOf(ViewLocationHolder.resolve())), { HorizonUi.selectedFlight = null }, modifier.testTag("horizonFlightCard"))
 }
+
+// T533
+/**
+ * T533 (ADR 0085 stage 2, its specification section 2): "Height: Ground | Above ground | Above sea level | In the air", how
+ * high the sky views stand at the chosen place; in the Horizon view's pane and the Panorama's Layers panel, one height for
+ * both (ADR 0077). Drawn as `LookToggle`'s segments, the entry of the height in force filled (`HeightEntry.of`), each at
+ * least 48 dp tall, tags `viewHeight.<key>`. "Ground" and "In the air" (3,000 m above the ground) stand there at once; the
+ * other two open the field (tag `viewHeightField`), which "In the air" shows too, holding the height in force ("3000 m", "FL350").
+ * "Set" (`viewHeightSet`) or the keyboard's Done reads it (`ViewHeightParser`); a text that is no height changes nothing and
+ * the line under the field (`viewHeightLine`, read out as it changes) names the forms; else that line says what the height
+ * comes to here (`HorizonText.heightLine`). The place line says the height itself. [help] its help's key (HorizonScreen.kt's text).
+ */
+@Composable
+fun HeightControl(pal: GnssPalette, units: ContourUnits, help: String, modifier: Modifier = Modifier) {
+    val point = ViewLocationHolder.point ?: return
+    val vf = ViewLocationHolder.resolve() ?: return
+    val height = vf.height
+    val level = ViewLocationHolder.flightLevel
+    val current = HeightEntry.of(height)
+    // The entry whose field is open but not set yet; and what the last Set refused.
+    var opened by androidx.compose.runtime.remember(point.lat, point.lon, height, level) { androidx.compose.runtime.mutableStateOf<HeightEntry?>(null) }
+    var refused by androidx.compose.runtime.remember(point.lat, point.lon, height, level, opened) { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val shown = opened ?: current
+    val held = if (shown != current) "" else level?.let { "FL${it.toString().padStart(3, '0')}" } ?: when (height) {
+        is Height.AboveGround -> io.github.jasondorjeshort.dystopo.render.UnitFormat.elevation(height.m, units)
+        is Height.AboveSea -> io.github.jasondorjeshort.dystopo.render.UnitFormat.elevation(height.m, units)
+        else -> ""
+    }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    Column(modifier.testTag("viewHeight"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                BasicText("${HorizonText.HEIGHT}:", style = TextStyle(color = pal.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium))
+            }
+            for (e in HeightEntry.entries) {
+                val on = e == shown
+                Box(
+                    Modifier.heightIn(min = 48.dp).testTag("viewHeight.${e.key}").semantics { this.selected = on }
+                        .clickable(role = Role.Tab) {
+                            focus.clearFocus()
+                            opened = e.takeIf { it != current && (it == HeightEntry.ABOVE_GROUND || it == HeightEntry.ABOVE_SEA) }
+                            if (e != current && e == HeightEntry.GROUND) ViewLocationHolder.choose(Height.Ground)
+                            if (e != current && e == HeightEntry.IN_THE_AIR) ViewLocationHolder.choose(Height.AboveGround(HeightEntry.IN_THE_AIR_M))
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText(
+                        HorizonText.heightEntry(e),
+                        style = TextStyle(color = if (on) pal.paper else pal.ink, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium),
+                        modifier = Modifier.background(if (on) pal.ink else pal.card, RoundedCornerShape(16.dp))
+                            .border(1.dp, if (on) pal.ink else pal.line, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { HelpIcon(help) }
+        }
+        if (shown != null && shown != HeightEntry.GROUND) {
+            var field by androidx.compose.runtime.remember(shown, held) { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(held)) }
+            var focused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+            // A tap in the field selects what it holds, so typing replaces it (after the tap has placed its cursor).
+            androidx.compose.runtime.LaunchedEffect(focused) {
+                if (focused) {
+                    kotlinx.coroutines.delay(100)
+                    field = field.copy(selection = androidx.compose.ui.text.TextRange(0, field.text.length))
+                }
+            }
+            val set = {
+                keyboard?.hide()
+                focus.clearFocus()
+                // The height shown is rounded: set again as it stands, it stays as it is (no new sweep).
+                if (field.text.trim() != held || held.isEmpty()) when (val t = ViewHeightParser.parse(field.text, shown, units)) {
+                    is TypedHeight.Ok -> { refused = null; ViewLocationHolder.choose(t.height, t.flightLevel) }
+                    is TypedHeight.Refused -> refused = t.line
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BasicTextField(
+                    field, { if (it.text != field.text) refused = null; field = it },
+                    modifier = Modifier.weight(1f, fill = false).testTag("viewHeightField")
+                        .semantics { contentDescription = HorizonText.heightField(shown) }
+                        .onFocusChanged { focused = it.isFocused },
+                    singleLine = true,
+                    textStyle = TextStyle(color = pal.ink, fontSize = 16.sp),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(pal.ink),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { set() }),
+                    decorationBox = { inner ->
+                        Box(
+                            Modifier.heightIn(min = 48.dp).background(pal.card, RoundedCornerShape(8.dp)).border(1.dp, pal.muted, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) { inner() }
+                    },
+                )
+                Box(Modifier.testTag("viewHeightSet")) { Button(HorizonText.HEIGHT_SET, pal) { set() } }
+            }
+        }
+        // The refusal, else the forms while a field waits for its first height, else what the height comes to here.
+        val line = refused ?: if (opened != null) ViewHeightParser.forms(units) else HorizonText.heightLine(vf, level, units)
+        if (line != null) BasicText(
+            line, Modifier.testTag("viewHeightLine").semantics { liveRegion = LiveRegionMode.Polite },
+            style = TextStyle(color = if (refused != null) pal.ink else pal.muted, fontSize = 13.sp, fontWeight = if (refused != null) FontWeight.Medium else FontWeight.Normal),
+        )
+    }
+}
+// end T533

@@ -233,7 +233,7 @@ fun PanoramaScreen() {
             val plotted = plotSats(sats)
             val flights = if (layers.flights) HorizonData.flightsFor(h, fix, skyRange, System.currentTimeMillis()) else null
             val flight = pickedFlight()
-            val lens = LensLayers(sunDay?.takeIf { pos != null }, sunNow, plotted, layers.satellites, flights, HorizonUi.selectedFlight, night, towns?.townsRanked.orEmpty())
+            val lens = LensLayers(sunDay?.takeIf { pos != null }, sunNow, plotted, layers.satellites, flights, HorizonUi.selectedFlight, night, towns?.townsRanked.orEmpty(), sunNow?.let { h?.profile?.angleAt(it.azimuthDeg) }) // T533: the land's edge under the sun
             // T327: the target follows the picks (a row, a name, the pick's ×, the card's Close, Back), and its direction now.
             val target = PanoramaUi.targets.target
             val dir = when (target?.kind) {
@@ -346,6 +346,7 @@ fun PanoramaScreen() {
                     waterLine = { io.github.jasondorjeshort.dystopo.app.horizon.WaterLine(work?.let { PanoramaData.water(it) }, pal, units) },
                 ) {
                     SkyViewHeading(PanoramaStrings.TITLE, help = "panorama.view", pal = pal)
+                    if (moved) io.github.jasondorjeshort.dystopo.app.horizon.HeightControl(pal, units, help = "horizon.height", modifier = Modifier.padding(horizontal = 16.dp)) // T533: how high the views stand
                 }
             } else PanoramaUi.layersPx = null
             // T327: the target follows HorizonUi's picks, whatever changed them (a row, a name, the pick's ×, the card's Close, Back).
@@ -428,8 +429,9 @@ internal val PANORAMA_HELP: List<HelpText> = run {
     listOf(
         HelpText("panorama.view", PanoramaStrings.TITLE, placed, show = show) { units ->
             // T331: shortened to make room for Follow phone's sentence (the help's 330-character cap).
-            "The skyline one way, as through a lens, ridges to ${UnitFormat.distance(AppSettings.viewRangeKm * 1000.0, units)} " +
-                "(your view range) far to near. Drag to turn and tilt; pinch or the buttons zoom. Tap a row or a name to turn to it; " +
+            // T533: the reach at any height (T532: 200 km from 300 m above the ground).
+            "The skyline one way, as through a lens, to ${HorizonText.reach(AppSettings.viewRangeKm * 1000.0, io.github.jasondorjeshort.dystopo.horizon.LookDown.RANGE_M, units)}. " +
+                "Drag to turn and tilt; pinch or the buttons zoom. Tap a row or a name to turn to it; " +
                 "an edge arrow points to it while out of view. With Follow phone on, point the phone; drag sideways to adjust the " +
                 "compass, and Reset undoes it."
         },
