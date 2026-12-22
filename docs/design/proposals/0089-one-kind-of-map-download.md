@@ -257,8 +257,9 @@ For each block and layer the store picks **one** dataset; map, water, names, rou
    "Update from ..." is tapped);
 5. the dataset's key, so the answer is stable.
 
-A tile the pick lacks is drawn from its ancestor in the same dataset, then from browsed tiles, online, and the overview.
-Routing and search never read browsed tiles (as now). For
+**Corrected in the ADR when the wave was planned (2026-12-22):** a server's map is one dataset with the schema marked per tile; what the
+pick lacks is drawn from a browsed tile of that zoom, online, the pick's ancestor, the overview; search reads browsed
+tiles last (T439). Routing never reads them. For
 elevation step 3 is ADR 0079 item 9's rank of sources (finer survey, bare earth over a surface model); its blend stays
 where depth changes.
 

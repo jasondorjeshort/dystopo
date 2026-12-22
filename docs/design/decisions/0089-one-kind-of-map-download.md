@@ -16,7 +16,7 @@ record, whole squares, "Deepest needs to win", the refresh settings, held-back f
 The owner: "I would like to lock in and get to the final map-tiles design"; "Maps are basically streamed overlays on top
 of each other, informing how overlapping works"; "Lets look at this with a fresh eye as though we were designing it from
 scratch." In the code at 73c5b994: the store cannot say which schema a tile has; map, elevation, routing and search each
-have their own precedence, so one route read two copies of a road network (11,344 m against 7,465 m); six features read
+have their own precedence, so one route read two copies of a road network (11,344 m against 7,465 m); five features read
 packs only; an area downloaded over a pack has holes; one file per tile runs a small data partition out of inodes at
 400,000 tiles. A clean-sheet design made without the proposal, and two studies of documented methods, agreed on the
 model. A file per block wrote 500 squares in 6.4 s against 198 s for a file per tile and 12.2 s for SQLite (emulator).
@@ -26,10 +26,11 @@ model. A file per block wrote 500 squares in 6.4 s against 198 s for a file per 
 **1. Area.** The only thing the user has and the only stored intent: a shape, a depth per layer, a name, a reason (T444c's
 want record). An imported file becomes an area of its bounds.
 
-**2. Dataset and source.** A dataset is `(source, layer, schema)`; the version is a field of a block. Outdoors tiles are
-their own dataset. A file of unknown origin is a dataset named by its content hash. The source is one setting of the
-phone; a server is known by an identity it announces, an older one by its address. A stored tile without a schema
-reads as the public one.
+**2. Dataset and source.** A dataset is `(source, layer, schema)`; the version is a field of a block. A server's map is
+one dataset whatever each tile's schema (the server mixes them at the edge of its packs, so two datasets would leave an
+edge block complete in neither); the block marks the schema per tile. A file of unknown origin is a dataset named by its content hash. The source is one setting of the
+phone; a server is known by an identity it announces, an older one by its address. A stored tile without a
+mark is public from the public host and unknown from anywhere else.
 
 **3. Block.** Map: a z11 tile with its z12 to z14. Elevation: a z13 tile with its z14 and z15. Shallower tiles are the
 trunk: single files, wanted and picked per tile. From an area's cover with a one-tile margin, wanted is: every z11 square
@@ -44,9 +45,10 @@ rename, sync of the folder. Files are the truth of what is held and presence is 
 memory; on a stop its tiles go to a staging folder no budget evicts.
 
 **5. The pick.** One dataset per block and layer, read by the map, water, names, routing and search alike: (1) complete to
-the wanted depth, by tiles held, never by an outline; (2) the deeper; (3) the outdoors schema, then public, then
-unknown (for elevation, ADR 0079 item 9's rank); (4) the newer data; (5) the dataset's key. Gaps are drawn from an
-ancestor in the same dataset, browsed tiles, online, the overview. Routing and search never read browsed tiles.
+the wanted depth, by tiles held, never by an outline; (2) the deeper; (3) the outdoors schema (every tile of the deepest level
+held marked so), then public or mixed, then unknown (for elevation, ADR 0079 item 9's rank); (4) the newer data; (5) the dataset's key. What the pick lacks at a
+zoom is drawn from a browsed tile of that zoom, online, the pick's ancestor, the overview, so "More detail from online"
+keeps working. Search reads browsed tiles last (the owner, 2026-12-02, T439); routing never does.
 
 **6. The reconciler** compares wanted with held and repeats; no job keeps a list of tiles.
 - *Met:* the picked block is complete to the wanted depth and, by steps 2 and 3, at least as good as the source would give.

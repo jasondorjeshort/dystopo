@@ -15,6 +15,6 @@ Resume: ADR 0089 and its proposal (steps 1 to 14), the `wave` skill, the board's
 
 ## Next
 
-1. Plan the first wave from ADR 0089 and the proposal's steps 1 to 9, with its own critic.
+1. Wave 61 (T563 to T576) is written on the board; its critic runs. Answer every objection, then launch lane A's T563 and lane B's T571 after the PC load gate.
 2. While planning, re-read the carried tasks (T443e to T443f) against `main`; T457 also against T559's `RoutePlanner` and `GraphBuilds`.
 3. The waves after wave 60 are the two map waves plus bug fixes; following an aircraft (P3a, P3b) and every other queued feature wait until both are done.
