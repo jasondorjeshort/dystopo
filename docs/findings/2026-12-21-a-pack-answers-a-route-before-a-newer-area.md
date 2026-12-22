@@ -23,10 +23,15 @@ a fresh one. Is that only test noise, or can a phone that holds packs and areas 
 - The bike route of `route-avoided` was 11344.2 m on the reused AVD, 7465.4 m on the fresh one and in wave 59's sweep.
 - `AreaRouting.select` answers an end from a pack whenever a pack covers it, before it looks for a downloaded area; it
   compares neither age nor detail. So a phone with an older pack beside a newer area can get the pack's route.
-- Not shown yet: which pack answered (the AVD is deleted), and why its route is longer. The AVD came from a sweep cut off
-  inside `two-maps`, so a pack left behind is likely, not proven.
+- Reproduced in the fix round: `rainier-wide` (the `two-maps` fixture, z8 to 13) switched on over the default pack turns the
+  7465.4 m route into 11344.2 m, the red's figure exactly. The data differs, not the graph version; from the code, not
+  traced, overlapping copies of a network join only at z14 tile borders. That the reused AVD held this pack is inferred.
+- With that pack on and the default pack off, the route asked mid-build ends on `pack` and is not planned again.
+- A pack's old-format graph rebuilds with no notification: nothing was owed at the opening, the first route rebuilt it in
+  6.0 s, and it kept building at Home, against ADR 0071.
 
 ## Next
 
-T559's fix round reproduces it with a named pack over the Rainier area. Whether an area should win over an older pack is
-a decision for after that.
+- The silent pack rebuild is fixed in T559's second fix round.
+- Open, a task of its own: one search should not mix two overlapping copies of a road network, and whether a newer or more
+  detailed area should answer before a pack.
