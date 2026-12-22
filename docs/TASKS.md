@@ -371,6 +371,9 @@ with `POST /areas/fixture/graph-stale?id=<area>` on a public area (`rainier-park
 graph once it is ready, without a second ask (`last.ends[].layer` `area`); the heap figures before and after the fix;
 `features-routes` `route-build-notified` green; `./gradlew check` green. The API 31 behaviour is reasoned from the code and
 the platform docs if no API 31 image is installed; a phone test entry in `docs/operator/` for the owner.
+**Amended** (the coordinator, 2026-12-22): the 10 s is judged as displayed to notification, at most 5 s, the total recorded and red over 30 s: at 10.4 to 19.8 s
+in all, the app's own part was 1.2 to 3.9 s and the rest the debug build's cold start on a loaded PC, which the `startup` part judges. Widened by the fix rounds:
+pack graphs build under the notification too, a re-plan leaves a running navigation alone, and the `features-routes` ceiling.
 **Checks:** none.
 **Verifier:** a runner with `-Mapped -SweepParts features-routes`; then a judge.
 
