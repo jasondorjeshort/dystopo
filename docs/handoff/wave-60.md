@@ -7,6 +7,7 @@ Resume: `docs/reference/machines.md`, the `wave`, `brief`, `sweep` and `release`
 ## Now
 
 - **T557**: launched 2026-12-22 (Opus implementer); its text holds T556's, T541's and T554's judges' notes.
+- **Wave 61's session** merges no app code until `v0.1.60-alpha` is on the remote, except T592 (a failed rename or a kill can lose a map or the area list), which joins this wave only if verified and merged before T557 merges. It is told when T557 is pushed and before the hold on `main`, and keeps the PC clear during the sweep. T563 (ae68b690) is in this release: suspect its `TileCover.kt` edit first if an area download or tile count goes red.
 - Runs queue behind the second checkout's `out/w60/scratch/gated-verify.ps1` [no-check: gitignored out/]; each task's inputs, output (`<id>-verify*`) and the agents launched (`agent-ids.txt`) lie beside it. No duplicate of a run still under way.
 
 ## Next
