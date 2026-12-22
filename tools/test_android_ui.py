@@ -1809,6 +1809,28 @@ assert ui.view_location_faults(None, None) == ["no GET /viewlocation answer"]
 print("test_android_ui (T531): ok")
 # end T531
 
+# T560: --feature-steps refuses a name outside the chosen half (exit 2, naming it) before it asks for a device; a good list
+# passes on to that question. Every step is known in its own half and in "all".
+assert ui.feature_steps_unknown("", "all") == [] and ui.feature_steps_unknown(",".join(ui.FEATURE_STEPS), "all") == []
+assert ui.feature_steps_unknown("sky-names,sky-water", "sky") == [] and ui.feature_steps_unknown("sky-water,sky-wter", "all") == ["sky-wter"]
+assert ui.feature_steps_unknown("search,sky-water", "map") == ["sky-water"] and ui.feature_steps_unknown("sky-names, sky-water", "sky") == [" sky-water"]
+
+
+def _steps_exit(*extra):
+    env = {k: v for k, v in os.environ.items() if k != "ANDROID_SERIAL"}  # no device, whatever the caller's shell names
+    p = subprocess.run([sys.executable, "-I", os.path.join(here, "android-ui.py"), "features", *extra], capture_output=True, text=True, timeout=120, env=env)
+    return p.returncode, p.stderr
+
+
+_c, _e = _steps_exit("--feature-steps", "sky-wter")
+assert _c == 2 and "no step 'sky-wter' in --features-half all" in _e, _e
+_c, _e = _steps_exit("--features-half", "map", "--feature-steps=search,sky-water")
+assert _c == 2 and "no step 'sky-water' in --features-half map" in _e, _e
+_c, _e = _steps_exit("--features-half", "sky", "--feature-steps", "sky-water")
+assert _c == 2 and "--serial is required" in _e and "no step" not in _e, _e
+print("test_android_ui (T560): ok")
+# end T560
+
 # T532: the panorama-height step in the sky half before view-location; the checks of a sweep and a Panorama at a height.
 assert "panorama-height" in ui.REBOOT_BEFORE_STEPS and ui.feature_half("sky").index("panorama-height") == ui.feature_half("sky").index("view-location") - 1
 assert ui.height_sweep_faults({"altM": 6000, "aloft": True, "bearingsWithoutData": 0}, 6000) == []

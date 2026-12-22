@@ -15,9 +15,8 @@ emulator, is the fallback). The measurement of what it saves is the wave's close
 
 **What a task's run covers** (ADR 0088): the whole `check` and the device steps its Done when names, each new step with its
 neighbour in the half; not the parts its files map to. `-Mapped` below stays for the gate after a fix and for reading what
-the closing sweep should watch. The two files a run of single steps needs until T560's `-Steps`, a Checks entry for the
-release APK and a one-line scenario, are in `.claude/skills/brief/verifier.md`, The task's own steps. `-UiArgs` through
-`-File` carries one token only, and `android-ui.py --feature-steps` skips a misspelt name without a word (critic, 0088).
+the closing sweep should watch. The device steps are `-Steps` (T560; below, The task's own steps). `-UiArgs` through
+`-File` carries one token only (critic, 0088).
 
 ## Running it
 
@@ -43,8 +42,13 @@ powershell -ExecutionPolicy Bypass -File tools\verify-task.ps1 -Task T247 -Workt
   (`android-emu.ps1 -WaitForSlot`, `android-emulator.md`, The emulator cap).
 - `-Parts routes,search` runs `android-ui.py <part> --serial --port --out` after the tour; `-UiArgs` adds arguments
   (the release parts need `--apk`, `release-realism.md`).
+- `-Steps sky-names,sky-water` (T560) runs those steps of `android-ui.py features` on a release APK this run builds
+  (below, The task's own steps); `-UiArgs` goes to them too (`--server=<url>` for a step of the routes half that needs one).
 - `-ReportFile <file>`: the implementer's report as text, scanned with the commit messages.
-- `-Out`: where everything goes (default `<worktree>\out\verify`, deleted with the worktree; give the scratchpad).
+- `-Out`: where everything goes (default `<worktree>\out\verify`, deleted with the worktree; give the scratchpad). While
+  the worktree is not there yet, the files of an `-Out` inside it wait in `%TEMP%\dystopo-verify-<Task>-<id>` and move once
+  `git worktree add` passed (T560: it refuses a folder that holds files); a run that fails before that leaves them there and
+  prints the path.
 - `-SweepThrough <part>` (T296): the sweep from its first part through `<part>`, in sweep order (below, The sweep
   through a part); `-SweepArgs "<args>"` adds `tools\sweep.ps1` arguments (one string, split on spaces: `-BasePort`,
   `-DataDir`, `-Prev`), `-SweepCeilingMinutes` (300) is the whole sweep's ceiling.
@@ -75,6 +79,7 @@ the foreground with a ceiling over 40 minutes.
 |---|---|---|
 | `fetch` | `git fetch --prune origin` in the main checkout; the branch's head SHA | no `origin/task/<Task>` |
 | `worktree` | the detached worktree (or the existing one moved to the tip) | the folder is not a worktree, or has changes |
+| `step-names` | (T560, `-Steps`) each name against `FEATURE_STEPS` of the branch's own `tools/android-ui.py` | a name that is no step there; the list unreadable |
 | `base` | `merge-base origin/main origin/task/<Task>`; commits on `main` since | `main` moved (`-AllowBehind` passes) |
 | `privacy` | `git log origin/main..origin/task/<Task> --format=%B` (and `-ReportFile`) through `PrivacyCheck.java scan` | any hit |
 | `data` | `local.properties` and the Rainier packs copied from the main checkout (never linked) | a source missing |
@@ -84,6 +89,8 @@ the foreground with a ceiling over 40 minutes.
 | `boot` | `android-emu.ps1 -Build -WaitForSlot <SlotWaitMinutes>` with the brief's AVD and ports, from the worktree: at the cap it waits for a slot, the oldest waiter first | exit not 0 (its last lines named; the cap's refusal after the wait among them) |
 | `tour` | `android-check.py --views-file tools/android-tour.txt --server <Server>` into `tour\` | the tour's `ok` false (failed views listed) |
 | `ui-<part>` | each `-Parts` entry | the part's `ok` false |
+| `release-apk` | (T560, `-Steps`) `gradlew :androidApp:assembleRelease --no-daemon` with the sweep's version properties | exit not 0; no APK for the emulator's ABI (nor a universal one) |
+| `steps` | (T560, `-Steps`) `android-ui.py features --feature-steps <names> --apk <that APK>` into `ui\steps\` | exit not 0; no readable result; a named step, `install-map` or `alive` that did not run; any red step; a named step that was skipped; an APK of another head |
 | `sweep` | `tools\sweep.ps1` through `-SweepThrough`'s part into the worktree's `outerify-sweep` (its `summary.json`, `steps.tsv`, sheet) | exit not 0 or the summary's `ok` false (failed parts named; T481: exit 1 a product red, 3 tool reds alone, and a part read `known-red` or `flaked` is not failed), a part not in `-ListParts`, a `sweep.ps1` without `-ListParts` |
 | `startup` | (T401) the sweep's `startup.json` against the branch's `tools/launch-budget.json`, when startup ran alone; `skipped` with "startup not in the set" or "startup not judged: PC busy (...)" | a median over its ceiling or an undeclared StrictMode kind (runs after a red sweep too) |
 | `chk-<name>` | each check of `-Checks`, in the file's order | its exit code, test count or value not as expected |
@@ -94,7 +101,7 @@ the foreground with a ceiling over 40 minutes.
 
 The run stops at the first failed step and names it; `stop` and `guard` still run when `boot` ran, so no emulator is
 left behind, and `judge-input` runs last whatever failed. Each program's wait has a ceiling (`check` 4200 s, above the tool tests' 3600 s ceiling in `tools/run-tool-tests.py`, `boot` 1500 plus the slot wait, `tour` 1500, a part
-900, `stop` 300, the sweep `-SweepCeilingMinutes` plus a slot wait per emulator and one for a reboot; each command in
+900, `release-apk` 2400, `steps` 900 and 900 more per name, `stop` 300, the sweep `-SweepCeilingMinutes` plus a slot wait per emulator and one for a reboot; each command in
 the summary carries its `ceilingS`); at it the program's process tree is killed by its PID, as `tools\sweep.ps1` does,
 and the step fails saying so.
 
@@ -103,6 +110,20 @@ refuses every force push (`--force-with-lease` included; T246 and two proposal a
 rewritten branch cannot be pushed. A verifier reruns the same command with `-AllowBehind` and reports "behind by N";
 the coordinator's `--no-ff` merge integrates `main`. Only when that merge would conflict does the implementer bring
 the branch up to date, by `git merge origin/main` in its own worktree and a plain push.
+
+**The task's own steps** (T560; ADR 0088). `-Skip tour -Steps <own>,<neighbour>` (the tour stays for a change to the map
+screen) is the device half of a task's verification. The names are read from the branch's `tools/android-ui.py`, never
+kept in the script, and an unknown one stops the run at `step-names`, before `check`. The release build starts after
+`check` and the boot's debug build have ended, so one Gradle run is in the worktree at a time, with the version name and
+code `tools\sweep.ps1` gives its own release build (`<git describe>-sweep`, the commit count). It carries the debug key: a worktree holds
+no release key, and `install-map` uninstalls first, so nothing needs the published one. The part always runs `install-map`
+first and `alive` last. A named step that reports `skipped` is red with its reason: `sync` needs `-UiArgs --server=<url>`.
+With `-Skip release-apk` the APK already there must carry this head's version. The step's `named`, `ran` (each step's
+`name`, `ok`, `seconds`, `error`, `skipped`) and `missing` are in the
+summary, and `judge-input.md` lists them under "The task's own steps". `-Steps` goes with `-Parts` (but not `-Parts features`,
+which runs them all), `-Checks` and `-Scenario`; with `-SweepThrough`, `-Mapped` or `-SweepParts` it exits 2: the sweep runs
+on its own emulator, so a wider run is a second one, with `-Skip check` and another `-Out`. `android-ui.py features
+--feature-steps` by hand exits 2 on a name outside its `--features-half`, naming it.
 
 **The sweep through a part** (T296; idea 2026-11-14: `startup` and `a11y` were green alone and red at their first
 full sweep, on state the earlier parts left and on the clock). The order comes from the branch's own
@@ -123,7 +144,7 @@ refused before it runs: it took `-ListParts` for nothing and began a sweep.
 `two-maps`, the part that reads its column, and T392's launch change broke `update`, the last part). `tools/sweep-parts.py`
 reads the map `tools/sweep-parts.json` and answers, for a set of changed files, the default sweep parts that read them:
 ```
-python -I tools/sweep-parts.py --branch task/T401          # origin/main...<branch>; --range A...B, --commit <sha>, --diff <file|->, or files named
+python -I tools/sweep-parts.py --branch task/T401          # origin/main...<branch>, or origin/<branch> with no local one (T560); --range A...B, --commit <sha>, --diff <file|->, or files named
 python -I tools/sweep-parts.py --commit <fix> --red update --rerun-of out\sweep-<date>   # the gate after a fix
 python -I tools/sweep-parts.py --judge-startup out\verify-sweep\startup.json             # exit 1 on a stage over its ceiling
 python -I tools/sweep-parts.py --check-map                 # the map against sweep.ps1 -ListParts
@@ -209,7 +230,7 @@ was on `main`, which the summary names; the whole run took about 20 minutes on t
 `check` has `tests`, `failures`, `errors`, `skipped`, `testFiles`, `modules`; `base` `mainMovedBy`, `branchCommits`;
 `privacy` the scanner's hit counts and `localFile`; `slot` `others`, `cap`, `need`, `waitForSlotMinutes`; `boot` `buildSeconds`;
 `tour` `viewsOk`, `viewsTotal`, `tourOk`, `glyphsOk`, `backgroundOk`, `directOk`, `cardsOk`, `failedViews`, `sheet`;
-`ui-<part>` `partOk`; `sweep` `through`, `run`, `skippedParts`, `emulators`, `sweepOk`, `failed`, `ran`, `summary`;
+`ui-<part>` `partOk`; `release-apk` `apk`, `version`, `versionCode`; `steps` `named`, `ran`, `missing`, `partOk`; `sweep` `through`, `run`, `skippedParts`, `emulators`, `sweepOk`, `failed`, `ran`, `summary`;
 `chk-<name>` `exitCode`, `tests`, `path`, `value`, `expected`; `map` `brief`, `computed`, `run`, `emulators`, `every`,
 `everyDevice`, `unmapped`, `launchPath`, `startup`, `busy`; `startup` `judged`, `red`, `stages`, `over`, `closest`; `guard` `lowestFreeGB`, `peakPrivateGB`, `stops`, `log`. Every program's output is in
 `<Out>\logs\<step>.out.log` and `.err.log`.
@@ -224,7 +245,8 @@ note): the agent reads the text itself (verifier step 7).
 `verify-summary.json` and the files beside it, so `-Only judge-input -Out <folder>` gives the same from a recorded run:
 the RESULT line; the summary's text verbatim; each step's verdict with its figures (every key of the step but the
 name, status, seconds, note and error, as compact JSON); the first red step's error and the last 40 lines of its
-`logs\<step>.out.log` and `.err.log`; when a sweep ran, each part of its `summary.json` (ok or red, its seconds, its
+`logs\<step>.out.log` and `.err.log`; with `-Steps`, each step that ran with its result, and each named one that did not
+(T560); when a sweep ran, each part of its `summary.json` (ok or red, its seconds, its
 red steps, a red part's note) with the fields `kind`, `known` and `flaked` copied as they are when the part carries
 them (T481's, `tools/sweep-summary.py`: `kind` product or tool on a red part, `known` the matched entry of
 `tools/sweep-known.json` with its finding, `until` and the figure measured on a known-red part, `flaked` the timing rule,
@@ -250,8 +272,9 @@ docs-only change with no sweep and no emulator, bad `-SweepParts` and combinatio
 `judge-input.md` after every run (RESULT, the summary, figures, PNGs sheets first), a failed step's log tails, `-Scenario`
 after the checks and before the stop (with an emulator and without, `.py` and `.ps1`), a red scenario, a missing or
 wrong-kind file, and `-Only judge-input` on T467's recorded summary with a sweep part carrying `kind`, `known` and
-`flaked`. In
-fixture mode two read-only Python calls still run: `sweep-parts.py` on `answers.json`'s `changedFiles`, and its startup
+`flaked`; T560's: `-Steps` with good names, an unknown one, a named step missing from the result, a red one, no readable
+result, no APK, the refused combinations, and the default `-Out` on a fresh worktree (real git in a throwaway repository). In
+fixture mode the step names are read from this checkout's `android-ui.py`, and two read-only Python calls still run: `sweep-parts.py` on `answers.json`'s `changedFiles`, and its startup
 judge on the fixture's `startup.json`; `busy` and `busyAfter` stand for the PC's other emulators and builds. It is a
 unittest module: `python -I -m unittest discover -s tools -p test_verify_task.py`. The map's own test:
 `python -I tools/test_sweep_parts.py`.

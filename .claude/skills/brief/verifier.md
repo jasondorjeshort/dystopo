@@ -19,7 +19,7 @@ Files the coordinator wrote: the report `<report.txt>`, the Checks `<checks.json
    context again; the context the wait holds must stay small):
    `powershell -ExecutionPolicy Bypass -File <main>\tools\verify-task.ps1 -Task Tnn -WorktreeRoot <worktrees> -Avd <avd>
    -AvdHome <avd home> -EmuPort <n> -Port <p> -Out <scratchpad>\Tnn-verify -ReportFile <report.txt> -JavaHome <jdk>
-   -Cache <main>\cache [-Skip tour] [-SweepThrough <part>] [-SweepParts <part>] [-Checks <checks.json>] [-Scenario <file>]`
+   -Cache <main>\cache [-Skip tour] [-Steps <own>,<neighbour>] [-SweepThrough <part>] [-SweepParts <part>] [-Checks <checks.json>] [-Scenario <file>]`
    (no emulator: `-Skip boot,tour`; never `-KeepEmulator`: your emulator stops when you end, `.claude/hooks/emulator-stop.js`).
 2. Wait once, on its exit notice: no polling, no `sleep`, no Monitor, no command between the start and the notice. A
    message that arrives meanwhile is answered in one line, with no command.
@@ -30,11 +30,10 @@ Files the coordinator wrote: the report `<report.txt>`, the Checks `<checks.json
 Report (under 10 lines): the RESULT line verbatim, the path of `judge-input.md` (the `judge-input` step's line), the
 head SHA, each rerun and why. Leave the verify worktree for the judge (the sweep's PNGs are in it).
 
-**The task's own steps** (ADR 0088; the coordinator writes both files, until T560's `-Steps`): `-Skip tour` (kept for a
-change to the map screen), a Checks entry that builds the release APK `install-map` needs, and a scenario `.ps1`. Checks:
-`{"name":"assemble-release","run":["{wt}/gradlew.bat",":androidApp:assembleRelease","--no-daemon","--console=plain"],"exit":0,"timeout":2400}`.
-Scenario: `python -I tools/android-ui.py features --serial $env:VERIFY_SERIAL --port $env:VERIFY_PORT --out $env:VERIFY_OUT
---feature-steps=<own>,<neighbour>; exit $LASTEXITCODE` (one line). `-Mapped` is not passed for a task.
+**The task's own steps** (ADR 0088): `-Skip tour` (kept for a change to the map screen) and `-Steps <own>,<neighbour>`,
+steps of `android-ui.py features` named as the branch names them. The script builds the release APK they need, stops
+before `check` on a name the branch does not have, and fails on a named step that did not run. A wider run (a sweep part)
+is a second command with `-Skip check` and its own `-Out`: `-Steps` refuses the sweep's options. `-Mapped` is not passed.
 
 ## Judge (Sonnet-class)
 
@@ -53,7 +52,7 @@ Interacts with: <Tmm, its merge SHA or "not merged", the shared mechanism, where
    the scenario's output. A red step is a finding of the verification (FIX, or MERGE WITH NOTES for a known flake),
    unless the file shows it was the machine's (say which line shows it); `install-map` and `alive` count as the task's
    own. Only in a whole part run as an ADR 0088 exception may you pass a red that no changed line reaches: name it.
-   Confirm that each step the brief names ran and is green in the steps' JSON: a misspelt name is skipped silently.
+   Confirm that each step the brief names is listed and ok under "The task's own steps" (or, for a scenario, in its JSON).
 2. View every PNG it lists (the sheets first) and say what each shows.
 3. Check each Done-when item against the file's figures, the PNGs and the diff: <the Done-when line>. An item that
    needs a live look nothing recorded is not yours to run: name it, and the coordinator sends a runner with a
