@@ -43,7 +43,7 @@ class PointReadersTest {
         "tracking/Tracking.kt" to listOf(Regex("""Trips\.elevationAt\(""")),
         "AgreeRoutes.kt" to listOf(asks("HELD")), // T430: the cross-check reads the readout's point, starting no fetch
         "beenthere/BeenThereStore.kt" to listOf(asks("HELD")), // T506: the summit index matches against what the phone holds, starting no fetch
-        "horizon/ViewLocationRoutes.kt" to listOf(Regex("""Trips\.elevationAt\(""")), // T531: POST /viewlocation's agl reads the ground held, starting no fetch
+        "horizon/ViewLocationHolder.kt" to listOf(Regex("""Trips\.elevationAt\(""")), // T531, T533: a height above the ground (the control, POST /viewlocation) reads the ground held, starting no fetch
     )
 
     @Test
@@ -72,7 +72,7 @@ class PointReadersTest {
         val files = app.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
         val named = (behind + held).keys + setOf("trips/Trips.kt", "terrain/TerrainRead.kt")
         val delegates = mapOf(
-            "Trips.elevationAt(" to setOf("aircraft/AircraftPoller.kt", "tracking/Tracking.kt", "horizon/ViewLocationRoutes.kt"),
+            "Trips.elevationAt(" to setOf("aircraft/AircraftPoller.kt", "tracking/Tracking.kt", "horizon/ViewLocationHolder.kt"),
             "Trips.demSampler(" to setOf("routing/RoutePlanner.kt", "routing/AreaRouting.kt"),
             "pyramidAt(" to setOf("options/ShadeService.kt", "readout/PressureCard.kt", "routing/RouteExposure.kt", "routing/RouteBestStart.kt", "nav/NavShade.kt", "tracking/LongPressMenu.kt", "terrain/TerrainRead.kt", "controls/ScaleBarRoutes.kt"),
             "PointRead." to named,
