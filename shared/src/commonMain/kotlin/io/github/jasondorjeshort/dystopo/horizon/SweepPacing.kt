@@ -17,7 +17,7 @@ import kotlin.math.tan
  *   the last sweep's measured time after the last start, never under [MIN_INTERVAL_MS]; while Flying never under
  *   [FLYING_INTERVAL_MS], so a fix at 250 m/s sweeps on time (every few seconds), not on every fix past the distance;
  *   never over [MAX_INTERVAL_MS] (a cold first sweep of minutes would otherwise hold the next past [STAND_IN_MAX_AGE_MS]).
- * - **The stand-in** ([standInMaxM]): the last skyline drawn stands in while the next is swept within [STAND_IN_MAX_M]
+ * - **The stand-in** ([standsIn]): the last skyline drawn stands in while the next is swept within [STAND_IN_MAX_M]
  *   on the ground and [STAND_IN_ALOFT_M] in the air or while Flying, used within the last [STAND_IN_MAX_AGE_MS].
  */
 object SweepPacing {
@@ -53,6 +53,12 @@ object SweepPacing {
 
     /** How far from the fix the last skyline may stand in: [STAND_IN_ALOFT_M] when [aloft] (in the air or Flying), else [STAND_IN_MAX_M]. */
     fun standInMaxM(aloft: Boolean): Double = if (aloft) STAND_IN_ALOFT_M else STAND_IN_MAX_M
+
+    /**
+     * T534: whether a skyline last used [ageMs] ago and swept [distanceM] from here may stand in while the next is swept: both
+     * limits, for every stand-in. Each use renews the age, so a view that stays open keeps its stand-in however slow a sweep.
+     */
+    fun standsIn(ageMs: Long, distanceM: Double, aloft: Boolean): Boolean = ageMs < STAND_IN_MAX_AGE_MS && distanceM < standInMaxM(aloft)
 
     /** The share of the bearings nearer than the nearest "significant" ridge (one rock on one bearing is not the skyline). */
     const val NEAR_SHARE = 0.1

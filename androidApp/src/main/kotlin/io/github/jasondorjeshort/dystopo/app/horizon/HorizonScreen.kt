@@ -190,20 +190,47 @@ object HorizonUi {
     @Volatile private var openedMs = 0L
     private val frames = java.util.concurrent.ConcurrentLinkedQueue<Map<String, Any?>>()
 
-    /** T424: notes one composed frame of the plot within 3 s of opening (looking down, land drawn, the land pending, the rim). */
-    fun noteFrame(down: Boolean, land: Boolean, pending: Boolean, beyondDeg: Double) {
+    /**
+     * T424: notes one composed frame of the plot within 3 s of opening (looking down, land drawn, the land pending, the rim).
+     * T534: how far from the view's place [pos] the horizon drawn, [h], was swept (`fromM`, metres; null: no land drawn) and
+     * the [water] spans drawn on it, and the same for the horizon the [names] drawn were read on (`namesFromM`); the Panorama
+     * notes its own frames here too.
+     */
+    fun noteFrame(down: Boolean, land: Boolean, pending: Boolean, beyondDeg: Double, h: Gnss.HorizonState? = null, pos: Pair<Double, Double>? = null, water: Int = 0, names: Gnss.HorizonState? = null) {
         val t = android.os.SystemClock.elapsedRealtime() - openedMs
         if (t > 3000 || frames.size >= 40) return
-        frames += linkedMapOf("ms" to t, "down" to down, "land" to land, "pending" to pending, "sky" to (!land && !pending), "beyondDeg" to beyondDeg)
+        fun fromM(s: Gnss.HorizonState?): Long? = if (s == null || pos == null) null else Math.round(io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(s.lat, s.lon, pos.first, pos.second))
+        frames += linkedMapOf("ms" to t, "down" to down, "land" to land, "pending" to pending, "sky" to (!land && !pending), "beyondDeg" to beyondDeg,
+            "fromM" to if (land) fromM(h) else null, "waterSpans" to water, "namesFromM" to fromM(names)) // T534
     }
 
     /** T424: the frames noted since the view was last opened. */
     fun firstFrames(): List<Map<String, Any?>> = frames.toList()
 
-    /** T424: the Horizon view came on screen at [ms] (its first composition): the frames count from here. */
-    fun markOpened(ms: Long) {
+    /**
+     * T424: sky view [v] came on screen at [ms] (its first composition): the frames count from here. T534: and what it drew
+     * before stands in no more ([SkyOpening]). Main thread.
+     */
+    fun markOpened(v: io.github.jasondorjeshort.dystopo.horizon.SkyView, ms: Long) {
         openedMs = ms
         frames.clear()
+        SkyOpening.opened(v, ms)
+    }
+
+    /** T534: how often a sky view was opened again in place ([openedAgain]): the views read it, so they draw at once. */
+    var openings by objectStateOf(0)
+        private set
+
+    /**
+     * T534: the app came back with a sky view open, or the views went to another place (`ViewLocationHolder`): as an opening,
+     * the last place's land, names and water stand in no more, and the first frames count from here. Main thread.
+     */
+    fun openedAgain() {
+        val ms = android.os.SystemClock.elapsedRealtime()
+        openedMs = ms
+        frames.clear()
+        SkyOpening.afresh(ms)
+        openings++
     }
 
     /** T408: whether the view looks down now ([LookDown.down]: the activity, picked or remembered, and [lookOverride]). */
@@ -235,7 +262,7 @@ object HorizonUi {
     /**
      * T415: the horizon to draw and its peaks ([wantPeaks]: the Peaks layer on). A new horizon followed from the fix is
      * drawn once its peaks are read, so the skyline, the names and the list change in one frame; meanwhile the last one
-     * and its names stay up. A chosen point's, the first one, or one without a profile is drawn as it comes.
+     * and its names stay up (T534: not across an opening, [SkyOpening]). A chosen point's, the first one, or one without a profile is drawn as it comes.
      */
     fun settle(fresh: Gnss.HorizonState?, wantPeaks: Boolean): Pair<Gnss.HorizonState?, HorizonData.Peaks?> {
         if (fresh == null) {
@@ -244,7 +271,7 @@ object HorizonUi {
         }
         val freshPeaks = if (wantPeaks) HorizonData.peaksFor(fresh) else null
         val s = shown
-        if (!wantPeaks || freshPeaks != null || s == null || s === fresh || fresh.profile == null || !fresh.follow || !s.follow || s.aloft != fresh.aloft) {
+        if (!wantPeaks || freshPeaks != null || s == null || s === fresh || !SkyOpening.drew(s) || fresh.profile == null || !fresh.follow || !s.follow || s.aloft != fresh.aloft) {
             shown = fresh
             return fresh to freshPeaks
         }
@@ -263,7 +290,7 @@ object HorizonUi {
 
     /** Makes the Compose state on the main thread (`MainActivity.onCreate`), before a debug route's thread reads it (T226). */
     fun prepare() {
-        open; view; selected; date; scrollTo; namedKeys; selectedFlight; point; lookOverride; layerReason; sunAtMs; namesLanded
+        open; view; selected; date; scrollTo; namedKeys; selectedFlight; point; lookOverride; layerReason; sunAtMs; namesLanded; openings
         ViewLocationHolder.prepare() // T510
     }
 
@@ -329,6 +356,7 @@ object HorizonUi {
     /** Closes the sky views (the switch's "Map", system Back). T510: the place is kept ([ViewLocationHolder]); the map marks it. */
     fun close() {
         open = false
+        SkyOpening.closed() // T534
         layerReason = null // T499
         view = io.github.jasondorjeshort.dystopo.horizon.SkyView.HORIZON // T326: the next opening by the settings row is the Horizon view's
         selected = null
@@ -376,6 +404,7 @@ object HorizonUi {
 fun HorizonScreen() {
     if (!HorizonUi.open || HorizonUi.view != io.github.jasondorjeshort.dystopo.horizon.SkyView.HORIZON) return // T326: the Panorama hosts the same pane
     @Suppress("UNUSED_VARIABLE") val rev = SettingsUi.revision
+    @Suppress("UNUSED_VARIABLE") val again = HorizonUi.openings // T534
     // T312: the Flights layer and its button only while Flight tracking (T311's setting) is on.
     val tracking = AppSettings.AIRCRAFT.value
     // T317: at a chosen point the Satellites and Flights layers do not draw (the phone's own sky), their settings untouched.
@@ -383,7 +412,7 @@ fun HorizonScreen() {
     val moved = point != null
     // T408: turned over (looking down) while Flying or by the session's toggle. T499: all but Satellites draw, below the level.
     val down = HorizonUi.lookingDown()
-    remember { android.os.SystemClock.elapsedRealtime().also { HorizonUi.markOpened(it) } } // T424: the first frames count from here
+    remember { android.os.SystemClock.elapsedRealtime().also { HorizonUi.markOpened(io.github.jasondorjeshort.dystopo.horizon.SkyView.HORIZON, it) } } // T424: the first frames count from here
     val layers = HorizonPlace.layers(AppSettings.horizonLayers.effective(tracking), moved, down)
     val skyRange = AppSettings.skyRange
     val namesLevel = AppSettings.skyPeakNames // T515: the level the round plot's names are laid out at
@@ -418,7 +447,7 @@ fun HorizonScreen() {
     // T424: looking down with nothing swept yet the disc is the land (no white sky first); swept with no land, it says so.
     val landPending = down && h == null && pos != null
     val noLand = if (h != null && horizon == null) HorizonText.NO_LAND else null
-    HorizonUi.noteFrame(down, horizon != null, landPending, beyond)
+    HorizonUi.noteFrame(down, horizon != null, landPending, beyond, h, pos, water?.spans?.spans?.size ?: 0, settledNames?.horizon)
     val fn = horizon?.let { p -> { az: Double -> p.angleAt(az) } }
     val sats = if (layers.satellites) Gnss.satellites else emptyList()
     val plotted = plotSats(sats)
@@ -647,7 +676,7 @@ fun HorizonScreen() {
                     "levelFraction" to LookDown.plotFraction(0.0, down, beyond),
                     "skylineMinDeg" to horizon?.angleDeg?.minOrNull()?.let { Math.round(it * 100) / 100.0 },
                     "skylineMaxDeg" to horizon?.angleDeg?.maxOrNull()?.let { Math.round(it * 100) / 100.0 },
-                    "landPending" to landPending, "noLand" to noLand, "firstFrames" to HorizonUi.firstFrames(),
+                    "landPending" to landPending, "noLand" to noLand, "firstFrames" to HorizonUi.firstFrames(), "openings" to HorizonUi.openings,
                 )
             }
         }
@@ -959,7 +988,7 @@ internal val HORIZON_HELP: List<HelpText> = run {
         ) { units ->
             "How high the sky views stand at a chosen place, one height for all of them. A number alone is in " +
                 "${if (units == io.github.jasondorjeshort.dystopo.render.ContourUnits.FEET) "feet" else "metres"}; you can also add a unit, or type a flight level such as FL350, which goes by air pressure, so " +
-                "its height is approximate. In the air starts ${UnitFormat.elevation(io.github.jasondorjeshort.dystopo.horizon.HeightEntry.IN_THE_AIR_M, units)} above the ground."
+                "its height is approximate. Tap In the air to stand ${UnitFormat.elevation(io.github.jasondorjeshort.dystopo.horizon.HeightEntry.IN_THE_AIR_M, units)} above the ground."
         },
         // end T533
         HelpText("horizon.peaks", HorizonText.PEAKS, "$placed › ${HorizonText.PEAKS}", show = show) { units ->

@@ -98,12 +98,13 @@ fix it otherwise shows none), and the List. With every layer off the plot shows 
 range: T430, ADR 0077; T437: each crest the ray's 2 percent steps stepped over is searched cell by cell, `RayMarch.refine`,
 so a summit 80 km out is not drawn 0.15 degrees low), on a thread of its own, kept with the terrain it read until the position moves 100 m. T415: while the view follows a moving
 fix it never clears: the last skyline, its names, the sun and the satellites stay drawn until the next sweep and its peak
-names are ready, then swap in one frame (only the first sweep after opening shows "Working out..."). The sweeps are
+names are ready, then swap in one frame (only the first sweep after opening shows "Working out..."; T534: opened again after
+a move too, never the last place's land). The sweeps are
 paced (`shared/.../horizon/SweepPacing.kt`): one at a time, the latest position winning; the next no sooner than 1.5
 times the last sweep's time after the last start, at least 1 s (5 s while Flying), at most 15 s; and the move that sweeps again grows
 with the nearest ridge (the bearing a ridge at r turns over a move d is about d/r: 1 degree, 100 m to 1 km; aloft 30% of
 the height, T408). The Panorama and the List follow the same way (`PanoramaData.requestFix`). `GET /horizon` and
-`GET /panorama` report it as `pacing`. The last skyline stands in within 5 km of the fix (50 km in the air or while Flying) while it was used in the last 2 minutes. At Paradise it took 0.6 s on a settled
+`GET /panorama` report it as `pacing`. While the view stays open the last skyline stands in within 5 km of the fix (50 km in the air or while Flying) while it was used in the last 2 minutes. At Paradise it took 0.6 s on a settled
 emulator and 123 s on one just booted (T307 saw 129 s once). T340: the terrain comes from **the merged read** the
 Panorama and the viewshed share (`app/terrain/TerrainRead.kt` over the pure rule `shared/.../dem/MergedTerrain.kt`), cell
 by cell: the open maps whose box holds the cell, the deepest first (then the smaller box; the map chosen last plays no
@@ -314,7 +315,8 @@ one rule, measured; the depth follows the skyline).
   point, so no terrain horizon: the flat horizon is used."); before, the look line read "Under 300 m above the ground"
   at any height.
 - **Routes**: `GET /horizon` `drawn.beyondDeg`, `rimLabel`, `levelFraction`, `skylineMinDeg`, `skylineMaxDeg`,
-  `landPending`, `noLand`, `firstFrames` (the plot's frames in the first 3 s after the view came on screen).
+  `landPending`, `noLand`, `firstFrames` (the plot's frames in the first 3 s after the view came on screen),
+  `openings` (T534: how often a view on screen counted as opened again).
 - **Sweep**: `android-ui.py features` (half `sky`) step `horizon-down`: after frame `horizon-down`, the view closed, the fix
   moved 20 km and the view opened again by the switch, still looking down; no frame grabbed in its first 1.5 s may show
   the plot's inner disc as sky (`firstFrames`, `skyFrames`; frame `horizon-down-first`). The summit's land below 0° is in
@@ -558,6 +560,8 @@ starts at Ground again, and the kept place reopened from the map (`ViewVia.KEPT`
   else changes nothing, and the line under the field names the forms.
 - **The line under it** (`HorizonText.heightLine`): the other reference of the height ("That is 7392 m above sea level
   here."), a height under the ground, or one waiting for the ground to be read (it settles when a sweep reads it).
+  T534: its ground is the chosen place's or none, never the one at the phone, and the line is drawn again when a sweep notes
+  it (`NotedGround`, `NotedGroundTest`).
 - **One altitude.** A height above the ground keeps the ground it was set from (the held elevation, else the sweep's), so
   the sweeps, the flights' eye, the water and `/agree` stand at one altitude.
 - **Two horizons.** A chosen point's height matches a kept horizon exactly in the Horizon view too (`Gnss.HorizonState
@@ -599,6 +603,20 @@ radius, the cache's rules), `Horizon.windowsAloft`, the sweep in `Gnss.kt`, `Plo
   distance that grows with the height (`LookDown.moveThresholdM`: 100 m on foot, 30 % of the height aloft, 3 km at 10 km
   up, about 12 s at 250 m/s). While the next is swept, the last horizon (and its peaks) from the air stands in, so the
   view does not blank every few kilometres. Up to `Gnss.HORIZON_KEEP` (3) are kept as before.
+  T534 (the owner, 2026-12-22), a view opened again after the phone moved: only land swept for its own place (within the move
+  that sweeps again) is drawn, else none, with no names and no water, until its sweep is ready: looking up the empty sky, looking
+  down the land disc, the Panorama its "Reading the terrain..." line. Not moved, its land is there at once. A stand-in is only
+  what was asked for or drawn since the opening (`app/horizon/SkyOpening.kt`: the horizon, `HorizonUi.settle`'s last skyline, the
+  names from the air and the last names laid out; the Panorama and the List, one place between them, drop the fix's old place in
+  `PanoramaData.requestFix`). The app brought back with a sky view open, a place chosen and "Back to here" are openings too
+  (`HorizonUi.openedAgain`); land drawn at a fix over 10 s older than the opening is not drawn since it (back in the app the
+  first fix is the one from before leaving). While the view stays open and the phone moves, the stand-in holds: on the ground within 5 km and
+  2 minutes, at an altitude (a chosen point's too) within 50 km and 2 minutes since its last use (`SweepPacing.standsIn`, for
+  `Gnss.standIn` and `lastFromAir` alike; before T534 the air's last fallback had no limit). An open view asks each second, which renews the 2 minutes; at 250 m/s
+  it keeps a stand-in while a sweep takes under about 100 s (two sweeps' way within 50 km). `drawn.firstFrames` (`GET /panorama` `firstFrames`) says it: `fromM`, how far from the
+  view's place the land drawn was swept, `namesFromM`, the same for its names, and `waterSpans`. Sweep: `android-ui.py features` step `sky-first-second`
+  (features-sky, before `view-height`), which fails on another place's land, names or water after
+  an opening, on an open view that blanks as the phone moves, and on land past the limits.
 - **Measured** (T408, API 35 emulator, the Rainier pack and the online elevation, `POST /horizon/ui?lat=46.8529&lon=-122.2855&altM=10000&down=1`):
   Mount Rainier at 8.11 degrees below the level (computed 8.11: 5,608 m below the eye over 40.1 km, plus curvature less
   refraction), Columbia Crest named as the dominant peak; the sweep 1.8 s with its tiles cached (231 s the first time on a

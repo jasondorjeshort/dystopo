@@ -46,7 +46,7 @@ class SkyViewClock internal constructor(private val state: MutableState<Int>, va
 
 /**
  * T325: the effects of an open sky view, in one call a host makes from its own body (cut from `HorizonScreen()`, no
- * change in behaviour): whether the activity is started; [holds] while started (the compass, the GNSS, the flights'
+ * change in behaviour): whether the activity is started (T534: started again it is an opening, [HorizonUi.openedAgain]); [holds] while started (the compass, the GNSS, the flights'
  * poller); Back's ladder (the satellites' menu's confirmation, the menu, a picked flight, a picked peak, then the view
  * closes; T510: at a chosen place it closes too, the place kept, as the switch's "Map" does); a tick each second; the status bar's icons light over the [night] paper
  * (the activity keeps dark ones for the light map). The host reads the returned clock's [SkyViewClock.tick] in its own
@@ -61,9 +61,17 @@ fun SkyViewEffects(
     val owner = LocalLifecycleOwner.current
     var started by remember { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     DisposableEffect(owner) {
+        var left = false // T534: brought back, not started for the first time (a new observer is told ON_START too)
         val observer = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_START) started = true
-            if (e == Lifecycle.Event.ON_STOP) started = false
+            if (e == Lifecycle.Event.ON_START) {
+                started = true
+                if (left) HorizonUi.openedAgain()
+                left = false
+            }
+            if (e == Lifecycle.Event.ON_STOP) {
+                started = false
+                left = true
+            }
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }

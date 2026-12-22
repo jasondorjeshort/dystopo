@@ -152,7 +152,9 @@ object SkyList {
 @Composable
 fun SkyListScreen() {
     if (!HorizonUi.open || HorizonUi.view != SkyView.LIST) return
+    remember { android.os.SystemClock.elapsedRealtime().also { HorizonUi.markOpened(SkyView.LIST, it) } } // T534: opened after a move it lists its own place's
     @Suppress("UNUSED_VARIABLE") val rev = SettingsUi.revision
+    @Suppress("UNUSED_VARIABLE") val again = HorizonUi.openings // T534
     @Suppress("UNUSED_VARIABLE") val data = PanoramaData.revision
     val tracking = AppSettings.AIRCRAFT.value
     val point = HorizonUi.point
