@@ -14298,7 +14298,7 @@ def flights_distance(dev, out, errors):
 # T531
 # --- features-sky: the view location at a chosen point (ADR 0085 stage 1): flights polled there, the place line in each view --
 # Public places only (areas.json `rainier`): the fix at Paradise; the chosen point Mount Rainier's summit (its named feature);
-# the hops north of it, 33 km apart (past the 50 km distance from the first answered centre by the third), within 3 s.
+# the hops north of it, 22 to 33 km apart (the last 100 km from the answered centre, past the 50 km distance), within about 4 s.
 VL_FIX = PARADISE
 VL_POINT = (46.8529, -121.7604)
 VL_HOPS = ((47.05, -121.76), (47.25, -121.76), (47.45, -121.76), (47.75, -121.76))  # the last 100 km north: past the rule's 50 km
@@ -14342,7 +14342,7 @@ def view_location_step(dev, args):
     ?source=at`). In each sky view, after the flights there answered: the Horizon view (`view-location-horizon`), the Panorama
     (`view-location-panorama`) and the List (`view-location-list`, its feed credit under Flights): the place line read on screen
     and from the view's route, GET /viewlocation checked (view_location_faults). Then the prediction (ADR 0085): four centre
-    changes within 3 s (VL_HOPS) make one feed request: `GET /aircraft` `requests` before and 25 s after. Last, a height
+    changes within about 4 s (VL_HOPS) make one poll: `GET /aircraft` `polls` before and 16 s after (a replay makes no live request). Last, a height
     (`msl:6000`): the line says it (`view-location-height`). Always after: the place let go, the replay stopped, the layers
     and Flight tracking put back, the debug build stopped if it was not running."""
     t0 = time.time()
@@ -14407,7 +14407,7 @@ def view_location_step(dev, args):
             if view == "list" and (drawn.get("flightsListed") or 0) > 0 and not drawn.get("creditShown"):
                 errors.append("list: flights listed with no feed credit")
         out["viewlocation"] = {k: vl().get(k) for k in ("source", "height", "fix", "layersOff", "flights", "placeLine")}
-        # The prediction: four centre changes within 3 s make one feed request (the rule's settle and floor).
+        # The prediction: four centre changes within about 4 s make one poll (the rule's settle and floor).
         srv.call("POST", "/horizon/switch?to=horizon", timeout=60)
         # Just after a poll, then past the 10 s floor and before the 20 s interval: the hops' one poll is the distance's.
         _, a = srv.call("GET", "/aircraft")

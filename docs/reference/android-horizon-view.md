@@ -507,8 +507,8 @@ ADR 0085 stage 1 (`docs/design/decisions/0085-the-view-location.md`, as amended;
   `devtool viewlocation` (`devtool-commands.md`). Sweep: `android-ui.py features` step `view-location` (features-sky,
   the debug build beside the release one): the views at Mount Rainier's summit with the replay fixture, frames
   `view-location-horizon`, `-panorama`, `-list` with the place line read on screen and from each route, GET
-  /viewlocation checked; four centre changes within 3 s and `GET /aircraft` `requests` over the next 16 s (ADR 0085's
-  prediction: one); a height `msl:6000` said on the line (`view-location-height`).
+  /viewlocation checked; four centre changes within about 4 s and `GET /aircraft` `polls` over the next 16 s (ADR 0085's
+  prediction: one; a replay makes no live request, so `requests` stays); a height `msl:6000` said on the line (`view-location-height`).
 
 ## Looking down (T408)
 
