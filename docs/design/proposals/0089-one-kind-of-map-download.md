@@ -1,8 +1,8 @@
 # 0089. One kind of map download: areas over one store of blocks, archives as a way to deliver them
 
 Date: 2026-12-22
-Status: draft, second version (rewritten after a clean-sheet design and two studies of documented algorithms; the
-storage layout, question 3, waits for its measurement; then the critic; the first version is at 148ec5b8)
+Status: under review (second version, rewritten after a clean-sheet design, two studies of documented algorithms and a
+storage measurement; the first version is at 148ec5b8)
 
 ## Question
 
@@ -31,7 +31,7 @@ documented algorithms. Compared with this proposal's first version:
 | What drives downloads | plan, jobs, a ledger | no job state: wanted minus held, repeated | the same, from Kubernetes and Nix | **changed** |
 | Unit | 8 by 8 or 4 by 4 tiles at each zoom | one square through its zooms, a size per layer | exact tiles; squares only for bookkeeping | **changed** |
 | Pick | per z11 square, depth before schema | per square: complete, depth, schema, age | per square, schema before depth | clean sheet's |
-| Layout | a file per cell | SQLite | SQLite first; files if it fails a test | measured |
+| Layout | a file per cell | SQLite | SQLite first; files if it fails a test | a file per block, measured |
 | Shipped routing graph | dropped | shipped as pieces for large areas | not covered | **changed** |
 
 ## Constraints that matter here
@@ -158,12 +158,31 @@ half of its extra data. "Complete to depth d" becomes one fact of one block.
 | Exit cost | baseline | unpack to tiles | export every row |
 | Moving parts | none | our own versioned format | a database, its checkpoints and vacuum |
 
-The surveys split: the storage survey chose L2, the clean sheet and the second study L3, all by reasoning. SQLite's own
-figures (2011, 2017) favour the database below about 100 kB a tile and files above; our map tiles are below, elevation
-above. **Measurement:** running on an emulator: writes with a commit per block, reads at p50 and p99, start-up, space
-returned after deleting half, replacing one tile. Results and the choice go here.
+The surveys split: the storage survey chose L2, the clean sheet and the second study L3, all by reasoning. So it was
+measured (2026-12-22, an emulator at API 35 on ext4, about 577 MB per layout: 500 squares of 64 map tiles of about
+10 kB, 100 of 16 elevation tiles of about 160 kB; median of three runs, other work on the PC):
 
-In all three, browsed tiles and the trunk are single tiles; browsed ones stay under the cache budget.
+| | L1 | L2 | L3 |
+|---|---|---|---|
+| Write the map squares, durable commit each | 198 s | 6.4 s | 12.2 s |
+| Write the elevation squares | 10.4 s | 2.5 s | 5.4 s |
+| Delete every other square | 1.27 s | 0.02 s | 10.3 s, then a 57 s vacuum |
+| Space back at once | all | all | none until the vacuum; its log grew to 305 MB |
+| Bytes on disk over the payload | +12% | +0.3% | +4.6% |
+| Files and folders | 33,844 | 639 | 3 |
+| Replace one map tile, p50 | 11.6 ms | 13.7 ms | 4.2 ms |
+| Read a map tile, page cache dropped once, p50 / p99 | 0.91 / 5.0 ms | 0.94 / 2.2 ms | 2.2 / 4.7 ms |
+| Read an elevation tile, the same | 1.3 / 5.4 ms | 1.7 / 5.7 ms | 3.4 / 8.9 ms |
+| Map tile read with the cache dropped before every read, p50 | 13.9 ms | 12.0 ms | 3.8 ms |
+
+**Choice: L2.** It writes, deletes and returns space best and reads no worse than today. L3 wins where one tile is
+replaced and on isolated cold reads; the reconciler replaces whole blocks, so the first does not arise. Counts and
+bytes carry over to a phone; times do not, though the write and delete gaps are wide. Not measured: real flash, power
+loss, a checksum's cost. Two consequences: which blocks are held is read from file names and the ledger, never by
+opening every block (1.8 s against 0.03 s for 200,000 tiles); a block is fetched whole into memory and committed once.
+File numbers: 5 million map tiles are about 60,000 blocks; 5 million elevation tiles would be about 240,000.
+
+Browsed tiles and the trunk stay single tiles; browsed ones stay under the cache budget.
 
 ## Question 4. Which copy answers
 
@@ -225,10 +244,11 @@ primary pack.
 
 ## Recommendation
 
-**B, with U2 and P2**; the layout follows the measurement.
+**B, with U2, L2 and P2.**
 
 - B over A: the defects above come from two stores with a rule per reader. B over C: C cannot give space back.
 - U2 over U1: about half the extra data. U2 over U3: whole routing pieces.
+- L2 over L3: space comes back at once, and no vacuum. Its format is ours to keep: versioned, with a checksum.
 - P2 over P1: the block is already the routing piece, so "which copy" is one question.
 - Trail detail still depends on the user's server or a file: only they carry outdoors tiles.
 
@@ -266,7 +286,8 @@ goals and are re-read against `main`.
 
 ## What would change this recommendation
 
-- The measurement decides question 3; B, U2 and P2 stand either way.
+- On the owner's phone, reads from block files stall the map where the same reads from a database do not: L3. B, U2 and
+  P2 stand either way.
 - Real tiles break invariant 8 at borders more often than T456 measured: pieces overlap by a band.
 - Routes in a large area wait minutes for pieces on the owner's phone, with no server: pieces are built during the
   download, as today.
@@ -279,6 +300,8 @@ goals and are re-read against `main`.
 - Packs-only readers: `routing/RouteWater.kt`, `RouteExposure.kt`, `RouteControls.kt`, `tracking/LongPressMenu.kt`,
   `beenthere/BeenThereStore.kt`.
 - A pack wins at a route's end: `routing/AreaRouting.kt` (`select`, `inPack`).
+- The storage table: a throwaway harness outside the repository, run by an agent and read by the coordinator; the
+  squares measured hold 64 and 16 tiles, the proposed blocks 85 and 21.
 - The table of question 2: arithmetic on the tile grid by the coordinator's script, not a run of the planner; the byte
   figures are means. T466's x2.03 is the planner's own figure for the 5 km circle.
 - An archive clipped to a box leaves incomplete edge tiles unless `wholeTiles` is set (`packs/PackPrecedence.kt`): the
