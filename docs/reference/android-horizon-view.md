@@ -521,8 +521,8 @@ rules in `shared/.../horizon/PanoramaReach.kt`, `PanoramaHeightSweepTest`; the w
 - **Reach.** From 300 m above the ground they read the Horizon view's windows aloft: 200 km of land, names to 120 km, no
   online names, whatever the view range. Under 300 m the view range, the eye at its height above the ground.
 - **The time cap.** The reach costs the sweep little (rays step by a share of the distance), so the cap is on the
-  terrain read. Tiles held, all of it is read in under 0.7 s; at a new place online the land to 60 km took 7 to 22 s and
-  the far window 1.3 to 2.4 s more (emulator, T532), so the cap bites on a slow connection. The land to 60 km is read
+  terrain read. Tiles held, all of it is read in under 0.7 s; at a new place online the land to 60 km took 3 to 30 s and
+  the far window 0.1 to 2.4 s more (emulator, T532), so the cap bites on a slow connection. The land to 60 km is read
   first; if the far window is not read 6 s after the place was started (`PanoramaReach.CAP_MS`; 3 s after the near land
   when that took longer), the near land is drawn and the place line ends "Land drawn to 60 km" (at the fix too); the far
   land is drawn when its read ends. At the fix a place with the near land alone never replaces one with all of it.

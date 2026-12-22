@@ -24,13 +24,13 @@ object PanoramaReach {
 
     /**
      * The time after a place's start at which the near land is drawn without the far window, ms. T532, emulator: tiles held,
-     * all three windows are read in 0.5 to 0.7 s, so it never bites; at a new place online the near land alone took 7 to 22 s
-     * and the far window 1.3 to 2.4 s more, so there [FAR_LEAST_MS] decides.
+     * all three windows are read in 0.5 to 0.7 s, so it never bites; at a new place online the near land alone took 3 to 30 s
+     * and the far window 0.1 to 2.4 s more, so there [FAR_LEAST_MS] decides.
      */
     const val CAP_MS = 6_000L
 
     /**
-     * The far window's least time, ms, when the near land itself was read near or past [CAP_MS]: above the 1.3 to 2.4 s it
+     * The far window's least time, ms, when the near land itself was read near or past [CAP_MS]: above the 0.1 to 2.4 s it
      * takes online, since a capped place is swept twice (some 2 s more). So the cap bites on a slow connection.
      */
     const val FAR_LEAST_MS = 3_000L
