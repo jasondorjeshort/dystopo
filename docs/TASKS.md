@@ -287,12 +287,16 @@ part matching a known case; a `features-sky` run's record with the counted time 
 reachable without a token) instead of a product red; the app's own message is unchanged. **Owns:** the `update` step's
 `real_api` in `tools/android-ui.py` (an end block, `:5580`), `docs/reference/` line for the step if it names the reasons.
 No Gradle. **Done when:** the step's result for a 404 quoted (simulated). **Checks:** none (judge reads the quote).
+**Status:** merged 2026-12-22 (00b257b4), MERGE WITH NOTES. Follow-ups: in T557 (the releases address pinned by a test, the earlier check's 404 without a new failure line, the skip named by the release skill).
 
 ### T557. upgrade's `survived` loses the track recorded at the install (wave 59's close) [W59R]
 **Goal:** the finding's Next 3: whether a track recording at the install can drop out of the list (the app's recording
 store at a kill, `app/tracking/`) or the step reads the list too early (`survived` in `tools/android-ui.py:5542`,
 `same_first_track`); a wait or a retry only once the store is ruled out. **Owns:** the `survived` step (an end block; in
 series with T556, same step family), and `app/tracking/` files only if the store is the cause, with a unit test.
+From T556's judge: a unit test pins the app's releases address (`UpdateFeed.DEFAULT_API`; a wrong one would read as T556's
+skip); the `real_api_step` test gets an earlier check's 404 with no failure line in this check; the `release` skill quotes
+`skippedSteps` when it reads the sweep's summary (one line; `test_android_ui.py`, `UpdateFeedTest`, that skill).
 **Done when:** the cause named with evidence (the list read at intervals after the update, or the store's write order);
 the `update` part's `survived` green twice running. **Checks:** a test class if the store changes (named in the report).
 
