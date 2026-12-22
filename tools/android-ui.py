@@ -9588,7 +9588,7 @@ def route_build_notified_step(dev, args):
 # --- route-build-notified, T559 (issue #39; the owner's report on v0.1.59): three scenarios added to the step ----------------------
 # (a) an upgrade: the area's graph file set to an older version (its header's version byte, 6, with run-as) and its mark to a
 # pre-T559 one (no format line), as v0.1.59 found the phone's held areas; opened on screen, the notification "Building routes"
-# shows within 10 s (no route asked) and the build stage's log line names the reason `format` (`GET /route/status`
+# shows within 5 s of the activity displayed (no route asked) and the build stage's log line names the reason `format` (`GET /route/status`
 # `build.owed[].why` reads `format` only until the load drops the mark, then `stale`), the area's `rebuildReason` `unreadable`;
 # the time is the system's own on the device's clock, from just before `am start` to the notification record's creation
 # (`mCreationTimeMs`): before, it ran to the step's first look, after `am start -W`, a 3 s sleep, the debug server's connection
@@ -9605,7 +9605,11 @@ def route_build_notified_step(dev, args):
 # In (a) and (c) no work is left before the force-stop (`leftWork`), and the build must be the opening's own: `asked` present and
 # before `foreground`, else a run WorkManager took up again from the process before is what was timed. `pcCpu` is the PC's CPU in
 # percent just before the opening and until the notification was seen: it excuses nothing, it says how to read a red.
-T559_UPGRADE_WAIT_S = 10
+# The limit runs from `displayed` to the notification's posting: 1.2 to 2.0 s in ten openings, 2.1 and 3.9 s on a loaded PC. The
+# launch before it (5.2 to 8.4 s for the debug build, 9.8 and 15.9 s on the loaded PC) is the sweep's `startup` part's to judge:
+# the total from `am start` (`notificationAfterS`) is kept, and fails only past T559_TOTAL_S, a start that hangs.
+T559_SHOWN_WAIT_S = 5
+T559_TOTAL_S = 30
 T559_NAV_HOLD_MS = 5000  # before each piece in (b): the route, the fix and the start of navigation come before the build ends
 T559_TIMELINE = (
     ("start", r"ActivityTaskManager: START .*{pkg}/"),
@@ -9669,13 +9673,20 @@ def t559_cpu(a, b):
 
 
 def t559_opening_errors(what, r):
-    """T559, pure (test_android_ui.py): what is wrong with an opening's reading [r] (_t559_opening): no notification within
-    T559_UPGRADE_WAIT_S, a stage not for `format`, or a build the opening did not ask for (`asked` absent, or after
+    """T559, pure (test_android_ui.py): what is wrong with an opening's reading [r] (_t559_opening): no time of the
+    activity displayed or of the notification's posting, one posted over T559_SHOWN_WAIT_S after the activity was displayed, or
+    before it with no ask before the posting, a total from `am start` over T559_TOTAL_S, a stage not for `format`, or a build the opening did not ask for (`asked` absent, or after
     `foreground`: work left by the process before, which measures nothing)."""
     out, t = [], r.get("timelineS") or {}
-    first = r.get("notificationAfterS")
-    if first is None or first > T559_UPGRADE_WAIT_S:
-        out.append(f"({what}) no 'Building routes' notification within {T559_UPGRADE_WAIT_S} s of an opening with an old-format graph (the PC's CPU: {r.get('pcCpu')}): {r}")
+    posted, shown, total = r.get("postedAfterS"), t.get("displayed"), r.get("notificationAfterS")
+    if posted is None or shown is None:
+        out.append(f"({what}) no time of the 'Building routes' notification's posting ({posted}) or of the activity displayed ({shown}) at an opening with an old-format graph: {r}")
+    elif posted < shown and (t.get("asked") is None or t["asked"] > posted):
+        out.append(f"({what}) the notification was posted at {posted} s, before the activity was displayed and with no ask before it: {t}")
+    elif posted - shown > T559_SHOWN_WAIT_S:
+        out.append(f"({what}) the 'Building routes' notification came {posted - shown:.1f} s after the activity was displayed, over {T559_SHOWN_WAIT_S} s (the PC's CPU: {r.get('pcCpu')}): {r}")
+    if total is not None and total > T559_TOTAL_S:
+        out.append(f"({what}) the notification came {total} s after `am start`, over {T559_TOTAL_S} s: the start hung (the PC's CPU: {r.get('pcCpu')}): {t}")
     if r.get("stageWhy") != "format":
         out.append(f"({what}) the opening's build stage was not for `format`: {r.get('stageWhy')} {t}")
     if t.get("asked") is None or t.get("foreground") is None or t["asked"] > t["foreground"]:
@@ -9742,7 +9753,8 @@ def _t559_patch_old(dev, graph, mark=None):
 
 def _t559_opening(dev, srv, launch_now, graph, mark=None):
     """T559: the app stopped with no work left, [graph] made old, the app opened on screen, then sent Home mid-build. Returns
-    (the reading, the server): `notificationAfterS`, `timelineS`, `stageWhy`, `pcCpu` (the PC's CPU in percent in the second
+    (the reading, the server): `notificationAfterS` (the total from `am start`), `postedAfterS` (the same from the record's own time
+    only), `timelineS`, `stageWhy`, `pcCpu` (the PC's CPU in percent in the second
     before the opening and until the notification was seen), `upgrade` (the build's watch, and what holds at Home), `frame`."""
     r = {"leftWork": _t559_drain(srv)}
     dev.shell("am", "force-stop", debug.DEBUG_PACKAGE, check_ok=False)
@@ -9762,6 +9774,7 @@ def _t559_opening(dev, srv, launch_now, graph, mark=None):
         if text:
             r["seenAfterS"] = round(time.time() - t_open, 1)  # this loop's look
             first = round(posted - opened_s, 1) if posted else r["seenAfterS"]
+            r["postedAfterS"] = round(posted - opened_s, 2) if posted else None
             r["firstLine"] = text
         time.sleep(0.5)
     r["pcCpu"] = {"before": t559_cpu(c0, c1), "during": t559_cpu(c1, _pc_times())}

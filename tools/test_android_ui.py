@@ -1136,13 +1136,28 @@ assert ui.t559_timeline(_log, 100.0) == ({"start": 0.2, "displayed": 4.0, "asked
 assert ui.t559_timeline(_log, 99.0)[1] == "stale" and ui.t559_timeline("", 0) == ui.t559_timeline(None, 0) == ({}, None)
 # The build must be the opening's own (asked, then the foreground), under the limit and for `format`; the PC's CPU excuses nothing.
 import types
-_ok = {"notificationAfterS": 7.5, "stageWhy": "format", "timelineS": {"asked": 6.7, "foreground": 7.4}, "pcCpu": {"before": 30, "during": 60}}
+_ok = {"notificationAfterS": 7.5, "postedAfterS": 7.45, "stageWhy": "format", "timelineS": {"displayed": 5.6, "asked": 6.7, "foreground": 7.4}, "pcCpu": {"before": 30, "during": 60}}
 assert ui.t559_opening_errors("a", _ok) == []
-_left = ui.t559_opening_errors("a", {**_ok, "notificationAfterS": 4.6, "timelineS": {"foreground": 4.55, "asked": 9.31}})
+_left = ui.t559_opening_errors("a", {**_ok, "notificationAfterS": 4.6, "postedAfterS": 4.6, "timelineS": {"displayed": 4.0, "foreground": 4.55, "asked": 9.31}})
 assert len(_left) == 1 and "not the opening's own" in _left[0], _left
-assert len(ui.t559_opening_errors("a", {**_ok, "timelineS": {"foreground": 4.55}})) == 1
-_slow = ui.t559_opening_errors("a", {**_ok, "notificationAfterS": 14.8, "pcCpu": {"before": 100, "during": 100}})
-assert len(_slow) == 1 and "'before': 100" in _slow[0], _slow
+assert len(ui.t559_opening_errors("a", {**_ok, "timelineS": {"displayed": 5.6, "foreground": 4.55}})) == 1
+# Judged from the activity displayed to the notification's posting, at most 5 s; the total from `am start` only past 30 s.
+_at = lambda shown, asked, posted, **k: ui.t559_opening_errors("a", {**_ok, "notificationAfterS": posted, "postedAfterS": posted, "timelineS": {"displayed": shown, "asked": asked, "foreground": asked and asked + 0.1}, **k})
+assert _at(15.9, 18.66, 19.8) == [] and _at(9.8, 11.7, 14.8) == []  # a slow launch is `startup`'s to judge
+_slow = _at(5.6, 10.5, 10.7, pcCpu={"before": 100, "during": 100})
+assert len(_slow) == 1 and "5.1 s after the activity was displayed" in _slow[0] and "'before': 100" in _slow[0], _slow
+_hung = _at(28.0, 29.5, 30.2)
+assert len(_hung) == 1 and "the start hung" in _hung[0], _hung
+assert _at(28.0, 29.5, 30.0) == []
+_none = _at(None, 6.7, 7.5)
+assert len(_none) == 1 and "displayed (None)" in _none[0], _none
+_none = ui.t559_opening_errors("a", {**_ok, "postedAfterS": None})  # seen by the step, the record without its time
+assert len(_none) == 1 and "posting (None)" in _none[0], _none
+assert _at(5.6, 4.0, 4.5) == []  # asked and posted before the activity was displayed
+_early = _at(5.6, 5.0, 4.5)
+assert len(_early) == 1 and "no ask before it" in _early[0], _early
+_early = _at(5.6, None, 4.5)
+assert any("no ask before it" in e for e in _early) and any("not the opening's own" in e for e in _early), _early
 assert len(ui.t559_opening_errors("a", {})) == 3
 _nb = {"routeId": "r1", "line": [2100.0, {"solid": 1}], "session": "ab", "navigating": True, "building": True, "camera": {"lat": 46.7864, "lon": -121.7366, "zoom": 16.0}}
 _nr = {"waiting": [], "last": {"area": "a1", "end": "ready"}, "card": {"did": "held", "routeBefore": "r1"}}
