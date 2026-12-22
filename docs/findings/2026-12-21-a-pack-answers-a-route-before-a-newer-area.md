@@ -32,6 +32,6 @@ a fresh one. Is that only test noise, or can a phone that holds packs and areas 
 
 ## Next
 
-- The silent pack rebuild is fixed in T559's second fix round.
+- The silent pack rebuild: changed on `task/T559` (2929a1fe), not merged yet.
 - Open, a task of its own: one search should not mix two overlapping copies of a road network, and whether a newer or more
   detailed area should answer before a pack.
