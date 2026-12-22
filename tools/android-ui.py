@@ -9714,6 +9714,15 @@ def t559_nav_faults(before, after, replan, area):
     return out
 
 
+def t559_taken_faults(before_id, rep):
+    """T559, pure (test_android_ui.py): whether the card took the re-planned route once navigation stopped: [rep] has
+    `replan` (`card.did` `planned`) and the card's `routeId`, another than [before_id]."""
+    did, now = ((rep.get("replan") or {}).get("card") or {}).get("did"), rep.get("routeId")
+    if did == "planned" and now and now != before_id:
+        return []
+    return [f"(T559 b) the card did not take the re-planned route after navigation: did {did!r}, route {before_id} -> {now}"]
+
+
 def _t559_nav_state(dev, srv):
     """T559: what a re-plan would change: the route's id, its line (points, length, styles), the session file's sum, the camera."""
     _, r = srv.call("GET", "/route?wait=0", timeout=60)
@@ -9861,10 +9870,12 @@ def t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors):
             _, st = srv.call("GET", "/route/status")
             ar = (st or {}).get("areaRouting") or {}
             rep = {"layers": [e.get("layer") for e in (ar.get("last") or {}).get("ends") or []], "replan": ar.get("replan")}
-            if rep["layers"] and all(x == "area" for x in rep["layers"]):
+            # the selection is made before the card takes the route: both are waited for
+            if rep["layers"] and all(x == "area" for x in rep["layers"]) and ((rep["replan"] or {}).get("card") or {}).get("did") == "planned":
                 break
             time.sleep(1)
         _, cur = srv.call("GET", "/route?wait=0")
+        rep["routeId"] = ((cur or {}).get("route") or {}).get("id")
         rep["phase"] = ((cur or {}).get("ui") or {}).get("phase")
         rep["message"] = ((cur or {}).get("ui") or {}).get("message")
         r["route"] = {"asked": asked, "built": w["last"], "after": rep}
@@ -9874,6 +9885,7 @@ def t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors):
             errors.append(f"(T559 b) the route asked mid-build was not answered on discs past its wait (the scenario did not happen): {asked}")
         elif not rep["layers"] or any(x != "area" for x in rep["layers"]) or ((rep.get("replan") or {}).get("last") or {}).get("area") != area:
             errors.append(f"(T559 b) the route was not planned again on the area's graph once ready: {r['route']}")
+        errors += t559_taken_faults((nav.get("before") or {}).get("routeId"), rep)
         srv.call("POST", "/route/clear")
 
         if not packs:

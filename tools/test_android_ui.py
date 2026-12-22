@@ -1166,6 +1166,10 @@ for _k, _v in (("routeId", "r2"), ("line", [2050.0, {"solid": 1}]), ("session", 
     assert len(ui.t559_nav_faults(_nb, {**_nb, _k: _v}, _nr, "a1")) == 1, _k
 assert len(ui.t559_nav_faults(_nb, _nb, {**_nr, "card": {"did": "planned", "routeBefore": "r1"}}, "a1")) == 1
 assert "did not happen" in ui.t559_nav_faults({**_nb, "building": False}, _nb, _nr, "a1")[0] and "did not happen" in ui.t559_nav_faults({}, {}, None, "a1")[0]
+_taken = {"replan": {"card": {"did": "planned"}}, "routeId": "r2"}
+assert ui.t559_taken_faults("r1", _taken) == []
+for _bad in ({**_taken, "routeId": "r1"}, {**_taken, "routeId": None}, {**_taken, "replan": {"card": {"did": "held"}}}, {}):
+    assert len(ui.t559_taken_faults("r1", _bad)) == 1, _bad
 _noPack = []  # (c) without a pack over Paradise is a red, not a pass
 _quiet = types.SimpleNamespace(call=lambda *a, **k: (200, {}))
 _keep = {k: getattr(ui, k) for k in ("_t559_opening", "_t559_check", "_rb_watch", "_t559_nav_state")}
