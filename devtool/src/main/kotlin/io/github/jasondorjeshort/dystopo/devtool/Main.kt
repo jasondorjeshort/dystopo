@@ -84,4 +84,7 @@ fun main(args: Array<String>) = useUtf8Output().let { Devtool() }
     // T531: the view location at a chosen point (ADR 0085), offline.
     .subcommands(ViewLocationCommand())
     // end T531
+    // T563: what an area wants of the block grid (ADR 0089).
+    .subcommands(BlocksCommand())
+    // end T563
     .main(args)
