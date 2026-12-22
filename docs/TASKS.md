@@ -228,6 +228,7 @@ succeeds and reports one retry; a test that a 4xx is still not retried; the sent
 ```
 {"checks":[{"name":"update-retry","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*UpdateFailureTest*","--tests","*UpdaterColdStartTest*","--no-daemon"],"exit":0,"timeout":2400}]}
 ```
+**Status:** merged 2026-12-22 (1fa9b445), MERGE WITH NOTES. Follow-ups: the exception classes Android's HTTP client throws for a cut were not seen on a device; a reset inside the TLS handshake still reads as OTHER, not retried; `check()`'s KDoc in `Updater.kt` names only a 5xx or a timeout before the added sentence; a cut download is fetched again from byte 0, possibly on mobile data.
 
 ### T541. A route fit in landscape honours the card's side (T518's follow-up)
 **Goal:** `FitPadding` (`app/MapInsets.kt:80`) takes the card's side in landscape, not the top chrome only [C12]; T510's
