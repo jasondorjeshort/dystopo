@@ -43,6 +43,9 @@ grounds, and the release's log entry names both folders.
 
 1. The render queue test (the board's Later): find whether a caller can miss a finished render (a gap in
    `RenderQueue.kt`) or only the test's timing; make it hold under load, 30 runs beside a CPU load.
+   **Done (T554):** a real gap in the queue, not the test. An asker read the cache (a miss) and only then joined the
+   in-flight set; a render that was kept and left the set between the two was made a second time. A job now looks at the
+   cache again when it is claimed (`SharedRenders`' `kept`); a test forces the interleaving.
 2. features-sky's ceiling: exclude the in-part restarts from the counted time, or split the part, or raise its
    table value; a timed-out part should still let a known case match.
 3. upgrade's `survived`: whether a track recording at the install can drop out of the list (the app's recording

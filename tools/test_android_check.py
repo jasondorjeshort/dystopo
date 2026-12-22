@@ -484,4 +484,20 @@ assert ac.plan_strip_ok(DRAWN, True) and not ac.plan_strip_ok(dict(DRAWN, clearO
 assert not ac.plan_strip_ok(dict(DRAWN, drawnItems=0), True)
 assert "planElevationAsRule" not in ac.UPRIGHT_ONLY and "planElevationShown" not in ac.UPRIGHT_ONLY
 
+# T554: just after a style reload GET /features counts 0 of a layer that is drawn again within a second (or answers `ready:
+# false`): read again, not taken as nothing drawn; a layer that never comes still reads 0.
+class FeatureServer:
+    def __init__(self, *answers):
+        self.answers = list(answers)
+
+    def json(self, path, **kw):
+        assert path == "/features", path
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+
+n, seen = ac.features_drawn(FeatureServer({"ready": False}, {"ready": True, "layers": {"water": 0}}, {"ready": True, "layers": {"water": 4}}), ("water",))
+assert n == {"water": 4} and seen["notReadyAnswers"] == 1, (n, seen)
+n, seen = ac.features_drawn(FeatureServer({"ready": True, "layers": {"water": 0, "roads": 9}}), ("water",), max_s=0.6)
+assert n == {"water": 0} and seen["notReadyAnswers"] == 0 and seen["waitedS"] >= 0.6, (n, seen)
+
 print("test_android_check: ok")

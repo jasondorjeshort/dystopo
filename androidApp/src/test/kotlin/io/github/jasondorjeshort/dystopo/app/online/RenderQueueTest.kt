@@ -50,7 +50,7 @@ class RenderQueueTest {
             FloatArray(width * height) { i -> if (bytes[1].toInt() == 1 && i % width < width / 2) Float.NaN else bytes[0] * 100f }
     }
 
-    private fun renderer(pool: WorkPool) = SharedRenders<ByteArray>(pool) { Stale(it) }
+    private fun renderer(pool: WorkPool, src: Source) = SharedRenders<ByteArray>(pool, kept = { src.cache[it] }) { Stale(it) }
 
     /** As `DirectSources.renderAsync`: a cached tile at once, else queued. */
     private fun async(r: SharedRenders<ByteArray>, src: Source, z: Int, x: Int, y: Int, wanted: (() -> Boolean)? = null): CompletableFuture<ByteArray> =
@@ -72,8 +72,8 @@ class RenderQueueTest {
     @Test
     fun manyContourWindowsOverAColdSourceAllFinishOnTwoWorkers() {
         val pool = WorkPool("test-render", 2)
-        val r = renderer(pool)
         val src = Source()
+        val r = renderer(pool, src)
         val callers = 48 // the loopback server's wait pool
         val done = CountDownLatch(callers)
         val errors = ConcurrentHashMap.newKeySet<Throwable>()
@@ -104,10 +104,34 @@ class RenderQueueTest {
         assertEquals(0, r.size, "nothing left in flight")
     }
 
+    /**
+     * T554: an asker reads the cache (a miss) before it joins the queue; a render that finishes between the two has put its
+     * tile in the cache and left the in-flight set, so the asker finds neither. Forced here step by step, for both ways to
+     * ask: the late asker gets the finished tile, not a second render.
+     */
+    @Test
+    fun aRenderThatFinishesBetweenAnAskersCacheMissAndItsJoinIsNotMadeAgain() {
+        val src = Source(ms = 0)
+        val r = renderer(WorkPool("test-render", 1), src)
+        for ((x, ask) in listOf<Pair<Int, (String) -> ByteArray>>(
+            6 to { k -> r.await(k, null) { src.render(10, 6, 6) } },
+            7 to { k -> r.submit(k, 0, null) { src.render(10, 7, 7) }.get(5, TimeUnit.SECONDS) },
+        )) {
+            val key = src.key(10, x, x)
+            assertEquals(null, src.cache[key], "the late asker's look at the cache: a miss")
+            val first = sync(r, src, 10, x, x) // another asker's render starts, is kept and leaves the queue
+            assertEquals(0, r.size)
+            val late = ask(key) // the late asker goes on to the queue
+            assertEquals(1, src.renders[key]!!.get(), "$key rendered once")
+            assertTrue(late === first, "$key: the kept tile")
+        }
+        assertEquals(0, r.size, "nothing left in flight")
+    }
+
     @Test
     fun anAncestorAlreadyOnThePhoneFillsTheNanCellsWithoutARender() {
-        val r = renderer(WorkPool("test-render", 2))
         val src = Source(ms = 0)
+        val r = renderer(WorkPool("test-render", 2), src)
         for (x in 249..251) for (y in 199..201) src.cache[src.key(9, x, y)] = byteArrayOf(9, 0) // the ancestor and its ring
         val values = synthesize(r, src, 2000, 1600)
         assertTrue(values.none { it.isNaN() }, "filled from the cached z9 ancestor")
@@ -117,8 +141,8 @@ class RenderQueueTest {
     @Test
     fun aFailureReachesEveryWaiterOnceAndTheNextAskRendersAgain() {
         val pool = WorkPool("test-render", 1)
-        val r = renderer(pool)
         val src = Source(ms = 100)
+        val r = renderer(pool, src)
         src.failOnce += "10/1/1"
         val a = async(r, src, 10, 1, 1)
         val b = async(r, src, 10, 1, 1) // joins a, no second render
@@ -134,8 +158,8 @@ class RenderQueueTest {
     @Test
     fun aQueuedRenderNobodyWantsIsDroppedAndTheNextAskRendersIt() {
         val pool = WorkPool("test-render", 1)
-        val r = renderer(pool)
         val src = Source(ms = 0)
+        val r = renderer(pool, src)
         val hold = CountDownLatch(1)
         pool.submit { hold.await(5, TimeUnit.SECONDS) } // the only worker is busy
         var inView = true
@@ -153,8 +177,8 @@ class RenderQueueTest {
     @Test
     fun anAskerThatWantsItKeepsAQueuedRenderAndPurgeDropsTheRest() {
         val pool = WorkPool("test-render", 1)
-        val r = renderer(pool)
         val src = Source(ms = 0)
+        val r = renderer(pool, src)
         val hold = CountDownLatch(1)
         pool.submit { hold.await(5, TimeUnit.SECONDS) }
         val gone = async(r, src, 10, 3, 3) { false }
@@ -169,8 +193,8 @@ class RenderQueueTest {
     @Test
     fun aCallerThatBlocksAnywayRendersAQueuedTileItselfAndTheWorkerSkipsIt() {
         val pool = WorkPool("test-render", 1)
-        val r = renderer(pool)
         val src = Source(ms = 0)
+        val r = renderer(pool, src)
         val hold = CountDownLatch(1)
         pool.submit { hold.await(10, TimeUnit.SECONDS) }
         val f = async(r, src, 10, 5, 5)

@@ -517,7 +517,11 @@ class DirectSources(private val context: android.content.Context, private val ca
      * [renderAsync] (a contour tile's window, a synthesis's sources); [rendered] renders on the caller's thread.
      */
     private val renderPool = WorkPool("direct-render", RENDER_WORKERS)
-    private val renders = SharedRenders<ByteArray>(renderPool) { key -> StaleRender(key) }
+    private val renders = SharedRenders<ByteArray>(renderPool, kept = ::keptRender) { key -> StaleRender(key) }
+
+    /** T554: the tile a render finished just before kept, for a job claimed after it; counted as made for a 503's reload, as [renderJob] does. */
+    private fun keptRender(key: String): ByteArray? =
+        if (!cache.contains(key)) null else cachedRender(key)?.also { if (key in awaited) awaitedMade.incrementAndGet() }
 
     private fun dem(path: String): HttpReply {
         val t = parseTile(path, ".png") ?: return HttpReply(404, ByteArray(0))
@@ -722,8 +726,8 @@ class DirectSources(private val context: android.content.Context, private val ca
     /** T85: a render a contour tile asked for, given up when it got its turn because the view had moved on ([contourWindow]). */
     private class StaleRender(key: String) : RuntimeException("DEM ${key.substringAfter('@').substringAfter('/').removeSuffix(".png")} is not needed for the view any more")
 
-    /** The cached rendered tile [t] (never a view's copy), or null. */
-    private fun cachedRender(t: TileId, key: String): ByteArray? {
+    /** The cached rendered tile of [key] (never a view's copy), or null. */
+    private fun cachedRender(key: String): ByteArray? {
         // T398: a download takes a cached tile unless it is a view's copy from a coarser zoom (then it renders it). T404: a
         // view's too: this is the tile at its own zoom, never a copy.
         val png = cache.get(key) ?: return null
@@ -744,7 +748,7 @@ class DirectSources(private val context: android.content.Context, private val ca
      */
     private fun rendered(t: TileId, wanted: (() -> Boolean)? = null): ByteArray {
         val key = demKey(t.z, t.x, t.y)
-        cachedRender(t, key)?.let { return it }
+        cachedRender(key)?.let { return it }
         recentFailure(t, key)?.let { throw it }
         while (true) {
             try {
@@ -762,7 +766,7 @@ class DirectSources(private val context: android.content.Context, private val ca
      */
     private fun renderAsync(t: TileId, wanted: (() -> Boolean)?): java.util.concurrent.CompletableFuture<ByteArray> {
         val key = demKey(t.z, t.x, t.y)
-        cachedRender(t, key)?.let { return java.util.concurrent.CompletableFuture.completedFuture(it) }
+        cachedRender(key)?.let { return java.util.concurrent.CompletableFuture.completedFuture(it) }
         recentFailure(t, key)?.let { return java.util.concurrent.CompletableFuture<ByteArray>().apply { completeExceptionally(it) } }
         val rank = if (t.z < COARSER_OVERVIEW_BELOW) 0 else if (inView(t)) 1 else 2
         return renders.submit(key, rank, wanted, renderJob(t, key))
