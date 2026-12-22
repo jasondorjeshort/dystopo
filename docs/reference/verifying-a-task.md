@@ -90,7 +90,7 @@ the foreground with a ceiling over 40 minutes.
 | `tour` | `android-check.py --views-file tools/android-tour.txt --server <Server>` into `tour\` | the tour's `ok` false (failed views listed) |
 | `ui-<part>` | each `-Parts` entry | the part's `ok` false |
 | `release-apk` | (T560, `-Steps`) `gradlew :androidApp:assembleRelease --no-daemon` with the sweep's version properties | exit not 0; no APK for the emulator's ABI (nor a universal one) |
-| `steps` | (T560, `-Steps`) `android-ui.py features --feature-steps <names> --apk <that APK>` into `ui\steps\` | exit not 0; no readable result; a named step, `install-map` or `alive` that did not run; any red step |
+| `steps` | (T560, `-Steps`) `android-ui.py features --feature-steps <names> --apk <that APK>` into `ui\steps\` | exit not 0; no readable result; a named step, `install-map` or `alive` that did not run; any red step; a named step that was skipped; an APK of another head |
 | `sweep` | `tools\sweep.ps1` through `-SweepThrough`'s part into the worktree's `outerify-sweep` (its `summary.json`, `steps.tsv`, sheet) | exit not 0 or the summary's `ok` false (failed parts named; T481: exit 1 a product red, 3 tool reds alone, and a part read `known-red` or `flaked` is not failed), a part not in `-ListParts`, a `sweep.ps1` without `-ListParts` |
 | `startup` | (T401) the sweep's `startup.json` against the branch's `tools/launch-budget.json`, when startup ran alone; `skipped` with "startup not in the set" or "startup not judged: PC busy (...)" | a median over its ceiling or an undeclared StrictMode kind (runs after a red sweep too) |
 | `chk-<name>` | each check of `-Checks`, in the file's order | its exit code, test count or value not as expected |
@@ -117,7 +117,9 @@ kept in the script, and an unknown one stops the run at `step-names`, before `ch
 `check` and the boot's debug build have ended, so one Gradle run is in the worktree at a time, with the version name and
 code `tools\sweep.ps1` gives its own release build (`<git describe>-sweep`, the commit count). It carries the debug key: a worktree holds
 no release key, and `install-map` uninstalls first, so nothing needs the published one. The part always runs `install-map`
-first and `alive` last. The step's `named`, `ran` (each step's `name`, `ok`, `seconds`, `error`) and `missing` are in the
+first and `alive` last. A named step that reports `skipped` is red with its reason: `sync` needs `-UiArgs --server=<url>`.
+With `-Skip release-apk` the APK already there must carry this head's version. The step's `named`, `ran` (each step's
+`name`, `ok`, `seconds`, `error`, `skipped`) and `missing` are in the
 summary, and `judge-input.md` lists them under "The task's own steps". `-Steps` goes with `-Parts` (but not `-Parts features`,
 which runs them all), `-Checks` and `-Scenario`; with `-SweepThrough`, `-Mapped` or `-SweepParts` it exits 2: the sweep runs
 on its own emulator, so a wider run is a second one, with `-Skip check` and another `-Out`. `android-ui.py features

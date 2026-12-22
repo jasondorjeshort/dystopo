@@ -32,6 +32,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -869,13 +870,19 @@ GREEN = (("install-map", True), ("sky-names", True), ("sky-water", True), ("aliv
 
 
 class T560Steps(Base):
-    def steps_case(self, result, names="sky-names,sky-water", args=(), codes=None, apk=True, answers=None, parts=False):
+    def steps_case(self, result, names="sky-names,sky-water", args=(), codes=None, apk=True, answers=None, parts=False,
+                   built="0.1.40-alpha-7-gabc1234-sweep"):
         root = self.tmp()
         fixture(root, codes=codes, answers={"abi": "x86_64", "commitCount": "4321", "describe": "v0.1.40-alpha-7-gabc1234", **(answers or {})},
                 logs_extra=None if result is None else {"steps.out.log": result})
         if apk:
             write(os.path.join(root, APK), "apk")
-        write(os.path.join(root, "ui", "steps", "sky-water.png"), "png")
+            write(os.path.join(root, os.path.dirname(APK), "output-metadata.json"), json.dumps({"elements": [
+                {"versionCode": 4321, "versionName": built, "outputFile": os.path.basename(APK)}]}))
+        now = time.time()
+        for name, at in (("sky-water.png", now + 3600), ("old-step.png", now - 3600)):  # this run's frame, and an earlier run's
+            write(os.path.join(root, "ui", "steps", name), "png")
+            os.utime(os.path.join(root, "ui", "steps", name), (at, at))
         p, s, text = run(root, "-Steps", names, *args, parts=parts)
         self.assertIsNotNone(s, p.stdout[-800:] + p.stderr[-800:])
         with open(os.path.join(root, "judge-input.md"), encoding="utf-8") as f:
@@ -901,6 +908,7 @@ class T560Steps(Base):
         for line in ("named: sky-names, sky-water", "- `install-map`: ok; 1.5 s", "- `sky-water`: ok; 1.5 s; named"):
             self.assertIn(line, md)
         self.assertTrue(any(x.endswith("sky-water.png") for x in s["screenshots"]))
+        self.assertNotIn("old-step.png", md + json.dumps(s["screenshots"]))  # a reused -Out: an earlier run's frames are gone
 
     def test_an_unknown_name_stops_before_check(self):
         p, s, text, md = self.steps_case(ui_result(*GREEN), names="sky-water,sky-wter")
@@ -920,6 +928,30 @@ class T560Steps(Base):
         self.assertEqual((p.returncode, s["failedStep"], steps(s)["steps"]["missing"]), (1, "steps", []))
         self.assertIn("exit 1: red: sky-water (sky-water broke); alive (alive broke)", steps(s)["steps"]["error"])
         self.assertIn("- `sky-water`: red; 1.5 s; named; sky-water broke", md)
+
+    def test_a_skipped_step(self):
+        # sync without --server says ok and skipped: named, it proved nothing, so it is red; not named, it is only shown.
+        def result(name):
+            j = json.loads(ui_result(*GREEN))
+            next(r for r in j["steps"] if r["step"] == name)["skipped"] = "no --server"
+            return json.dumps(j)
+        p, s, text, md = self.steps_case(result("sky-water"))
+        self.assertEqual((p.returncode, s["failedStep"], steps(s)["steps"]["missing"]), (1, "steps", []))
+        self.assertIn("named but skipped: sky-water (no --server)", steps(s)["steps"]["error"])
+        self.assertIn("named but skipped: sky-water (no --server)", text)
+        self.assertIn("- `sky-water`: SKIPPED (no --server); 1.5 s; named", md)
+        p, s, text, md = self.steps_case(result("alive"))
+        self.assertEqual((p.returncode, s["ok"]), (0, True), text)
+        self.assertIn("alive skipped (no --server)", text)
+        self.assertIn("- `alive`: SKIPPED (no --server); 1.5 s", md)
+
+    def test_an_older_heads_apk_is_refused(self):
+        p, s, text, md = self.steps_case(ui_result(*GREEN), args=("-Skip", "release-apk"))
+        self.assertTrue(s["ok"], text)  # this head's build, kept from an earlier run
+        p, s, text, md = self.steps_case(ui_result(*GREEN), args=("-Skip", "release-apk"), built="0.1.40-alpha-6-gdef5678-sweep")
+        self.assertEqual((p.returncode, s["failedStep"]), (1, "steps"))
+        self.assertIn("is 0.1.40-alpha-6-gdef5678-sweep, not this head's 0.1.40-alpha-7-gabc1234-sweep", steps(s)["steps"]["error"])
+        self.assertFalse(any(c["id"] == "steps" for c in s["commands"]))
 
     def test_no_result_or_an_unreadable_one_fails(self):
         for result in (None, "", "Traceback: no JSON", ui_result(*GREEN)[:-20], "{}"):

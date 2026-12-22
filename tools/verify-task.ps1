@@ -279,7 +279,7 @@ function Write-JudgeInput([string]$summaryFile, [string]$dest) {
         $L.Add(''); $L.Add("## The task's own steps (android-ui.py features; $($os.status))"); $L.Add('')
         $L.Add("named: $(@($os.named) -join ', ')")
         foreach ($m in @($os.missing | Where-Object { $_ })) { $L.Add("- ``$m``: DID NOT RUN") }
-        foreach ($r in @($os.ran | Where-Object { $_ })) { $L.Add("- ``$($r.name)``: $(if ($r.ok -eq $true) { 'ok' } else { 'red' }); $($r.seconds) s$(if (@($os.named) -contains $r.name) { '; named' })$(if ($r.error) { "; $($r.error)" })") }
+        foreach ($r in @($os.ran | Where-Object { $_ })) { $L.Add("- ``$($r.name)``: $(if ($r.ok -ne $true) { 'red' } elseif ($r.skipped) { "SKIPPED ($($r.skipped))" } else { 'ok' }); $($r.seconds) s$(if (@($os.named) -contains $r.name) { '; named' })$(if ($r.error) { "; $($r.error)" })") }
         if (-not @($os.ran | Where-Object { $_ }).Count) { $L.Add('(no step is known to have run)') }
     }
 
@@ -934,9 +934,18 @@ function Get-ReleaseApk {
     $apk = Join-Path $dir "androidApp-$abi-release.apk"
     if (-not (Test-Path -LiteralPath $apk)) { $apk = Join-Path $dir 'androidApp-universal-release.apk' }
     if (-not (Test-Path -LiteralPath $apk)) { Fail "no release APK for $abi in $dir" }
+    # With -Skip release-apk a reused worktree can hold an older head's build: Gradle's own record names its version.
+    $built = ''
+    try { $built = "$(@((Get-Content -Raw -LiteralPath (Join-Path $dir 'output-metadata.json') | ConvertFrom-Json).elements)[0].versionName)" } catch { }
+    $want = "$((Query 'describe' 'git' @('-C', $wt, 'describe', '--tags', '--always')) -replace '^v', '')-sweep"
+    if ($built -cne $want) { Fail "the release APK in $dir is $(if ($built) { $built } else { 'of an unread version' }), not this head's ${want}: run without -Skip release-apk" }
     $apk
 }
 if ($ownSteps.Count) {
+    # A reused -Out: an earlier run's frames would be listed as this one's, also when this run stops before its steps.
+    if ((Selected 'steps') -and -not $DryRun) {
+        Get-ChildItem -LiteralPath (Join-Path $Out 'ui\steps') -Recurse -File -Filter '*.png' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $started } | Remove-Item -Force
+    }
     Run-Step 'release-apk' {
         $count = Query 'commitCount' 'git' @('-C', $wt, 'rev-list', '--count', 'HEAD')
         $desc = (Query 'describe' 'git' @('-C', $wt, 'describe', '--tags', '--always')) -replace '^v', ''
@@ -963,23 +972,26 @@ if ($ownSteps.Count) {
         $ran = @(if ($j) { foreach ($r in @($j.steps | Where-Object { $_ -and $_.step })) {
             $row = [ordered]@{ name = "$($r.step)"; ok = ($r.ok -is [bool] -and $r.ok); seconds = $r.s }
             if ($r.error) { $row.error = "$($r.error)" }
+            if ($r.skipped) { $row.skipped = "$($r.skipped)" } # ok with a skip: the step ran and tested nothing (sync without --server)
             [pscustomobject]$row
         } })
         # install-map and alive run in every such call and count as the task's own (ADR 0088, 6): their absence is a failure too.
         $missing = @(@('install-map') + $ownSteps + @('alive') | Select-Object -Unique | Where-Object { @($ran | ForEach-Object { $_.name }) -cnotcontains $_ })
         $red = @($ran | Where-Object { -not $_.ok })
+        $skippedNamed = @($ran | Where-Object { $_.ok -and $_.skipped -and $ownSteps -ccontains $_.name })
         $f = [ordered]@{ named = $ownSteps; ran = $ran; missing = $missing; partOk = [bool]($j -and $j.ok -is [bool] -and $j.ok); apk = $apk; screenshots = $shots.Count
             json = (Join-Path $logs 'steps.out.log') }
         $why = @()
         if (-not $j) { $why += "no readable result in $($f.json)" }
         if ($missing.Count) { $why += "did not run: $($missing -join ', ')" }
         if ($red.Count) { $why += "red: $(@($red | ForEach-Object { "$($_.name)$(if ($_.error) { " ($("$($_.error)".Substring(0, [math]::Min(300, "$($_.error)".Length))))" })" }) -join '; ')" }
+        if ($skippedNamed.Count) { $why += "named but skipped: $(@($skippedNamed | ForEach-Object { "$($_.name) ($($_.skipped))" }) -join ', ')" }
         if (-not $why.Count -and -not $f.partOk) { $why += "the part's ok is false$(if ($j.error) { ": $($j.error)" })" }
         if ($c -ne 0 -or $why.Count) {
             foreach ($k in @($f.Keys)) { $script:steps['steps'][$k] = $f[$k] }
             Fail "android-ui.py features --feature-steps $($ownSteps -join ',') exit ${c}: $(if ($why.Count) { $why -join '; ' } else { 'every step green' })$(if (-not $j) { ": $(Log-Tail 'steps')" })"
         }
-        $f.note = "ran $(@($ran | ForEach-Object { "$($_.name) ok" }) -join ', '); $($shots.Count) screenshots"
+        $f.note = "ran $(@($ran | ForEach-Object { "$($_.name) $(if ($_.skipped) { "skipped ($($_.skipped))" } else { 'ok' })" }) -join ', '); $($shots.Count) screenshots"
         $f
     }
 }
