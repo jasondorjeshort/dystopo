@@ -94,10 +94,12 @@ here", holding shape and detail with one live line of what it downloads and free
 the owner's "Those are all fine": the separate Detail sheet, "Use on this phone", "With routing and place search" against
 "Map only", pack rows and their Update, the primary pack. No new setting.
 
-**13. Build order, two waves** (the proposal's 14 steps). First: the pure core, the schema in the key, the pick and all
+**13. Build order, one wave** (the owner, 2026-12-22: "If it's more work to split it up I don't like that"; it is: a stand-in for
+the routing pieces, rules for packs beside blocks, a second plan and close), with an alpha inside it. Before that alpha: the pure core, the schema in the key, the pick and all
 readers over today's stores, the block store, today's area tiles into blocks together with the reconciler (one merge),
-the editor and list. Second: pieces, shards, the server's hashes and pieces, the unpacker, the packs' migration, pack
-code removed. Packs are unpacked no earlier than the release after the first wave's; every block is compared with the
+the editor and list. The rest: pieces, shards, the server's hashes and pieces, the unpacker, the packs' migration, pack
+code removed. Packs are unpacked no earlier than the release after the one that
+brings the block store; every block is compared with the
 archive before it is deleted; the shim that reads an archive has no end date.
 
 **Deferred, with triggers.** Bulk reads of the public planet file: the host's yes (ADR 0079, part 3). Overlay shortcuts per
