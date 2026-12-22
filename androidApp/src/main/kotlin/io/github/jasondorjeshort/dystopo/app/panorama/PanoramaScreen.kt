@@ -219,6 +219,7 @@ fun PanoramaScreen() {
             val steps = PanoramaSweep.steps(aim?.fovDeg ?: io.github.jasondorjeshort.dystopo.horizon.PanoramaAim.OPENING_FOV_DEG, wPx)
             val work = pos?.let { PanoramaData.request(it.first, it.second, rangeM, steps, point == null, HorizonPlace.summitRule(point)) } // T469: the summit rule at a chosen point
             val h = work?.state
+            h?.profile?.let { io.github.jasondorjeshort.dystopo.app.horizon.ViewLocationHolder.noteGround(it.lat, it.lon, it.groundM) } // T531: the ground the view location stands on, also when the Horizon view never opened
             val peaks = if (layers.peaks) work?.peaks else null
             val towns = if (layers.towns) work?.peaks else null // T419: read with the peaks, drawn by its own toggle
             val selected = HorizonUi.selected

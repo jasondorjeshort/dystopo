@@ -482,7 +482,7 @@ ADR 0085 stage 1 (`docs/design/decisions/0085-the-view-location.md`, as amended;
   height (the summit rule on a named peak), or a debug `altM` as `AboveSea`. `AboveGround` waits for the ground (none held:
   "Height unknown"); `AboveSea` under the ground is clamped to eye height. No height control users see in stage 1: only
   `POST /viewlocation?height=` sets one; a height set at `Here` makes it an `At` at the fix. The holder notes the ground
-  the Horizon view's sweep stands on (`ViewLocationHolder.noteGround`). In memory only.
+  each sky view's sweep stands on (`ViewLocationHolder.noteGround`). In memory only.
 - **Layers** (`HorizonPlace.layersOff`, which replaced `disabled/reason`): at a chosen point Flights draw and Satellites are
   off with "Satellites show only at your location: they are the ones your phone hears."; looking down Satellites are off
   with "Satellites show only when looking up." (both sentences when both apply).
