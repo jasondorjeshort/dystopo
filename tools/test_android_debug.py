@@ -211,3 +211,45 @@ try:
 finally:
     os.environ.pop(m.GUARD_ENV, None)
 print("guard ok")
+
+
+# T554: the app going away ends the quiet wait and says so (it read as an app at rest); app_death takes the reason from the
+# system's record for that pid. Entry #1 is an emulator run's of 2026-12-22; #0 is made up in its shape for a kill logcat had.
+EXIT_INFO = f"""ACTIVITY MANAGER PROCESS EXIT INFO (dumpsys activity exit-info)
+  package: {m.DEBUG_PACKAGE}
+    Historical Process Exit for uid=10209
+        ApplicationExitInfo #0:
+          timestamp=2026-12-22 05:20:40.250 pid=3725 realUid=10209 packageUid=10209 definingUid=10209 user=0
+          process={m.DEBUG_PACKAGE} reason=6 (ANR) subreason=0 (UNKNOWN) status=0
+          importance=100 pss=0.00 rss=0.00 description=bg anr state=empty trace=null
+        ApplicationExitInfo #1:
+          timestamp=2026-12-22 05:19:44.828 pid=3038 realUid=10209 packageUid=10209 definingUid=10209 user=0
+          process={m.DEBUG_PACKAGE} reason=10 (USER REQUESTED) subreason=21 (FORCE STOP) status=0
+          importance=100 pss=0.00 rss=0.00 description=stop {m.DEBUG_PACKAGE} due to from pid 3617 state=empty trace=null
+"""
+DEATH_LOG = f"""12-22 05:20:30.474   597  3817 I am_kill : [0,3345,com.google.android.gms.persistent,0,bg anr,156300]
+12-22 05:20:39.837   597  3891 E ActivityManager: ANR in {m.DEBUG_PACKAGE}
+12-22 05:20:40.250   597  3891 I am_kill : [0,3725,{m.DEBUG_PACKAGE},0,bg anr,203764]
+"""
+why = m.parse_death(EXIT_INFO, DEATH_LOG, 3725)
+assert why.startswith("reason=6 (ANR) subreason=0 (UNKNOWN) status=0; bg anr | ") and "ANR in" in why and "gms" not in why, why
+assert "FORCE STOP" in m.parse_death(EXIT_INFO, "", 3038) and "due to from pid 3617" in m.parse_death(EXIT_INFO, "", 3038)
+assert m.parse_death("", "", 1) == "no exit-info entry"
+
+
+def quiet_adb(exe, serial, *args, timeout=120):
+    k = quiet_adb.n = quiet_adb.n + 1
+    stat = f"cpu  {100 * k} 0 0 {1100 * k} 0 0 0 0\n" + "".join(f"cpu{c} 0 0 0 0 0 0 0 0\n" for c in range(4))
+    alive = f"3725 (dystopo.debug) S {'0 ' * 10}{50 * k} 0 0\n" if k < quiet_adb.dies else "cat: /proc/3725/stat: No such file or directory\n"
+    return 0, stat + alive
+
+
+for dies, pid, gone in ((2, 3725, True), (99, 3725, False), (0, None, False)):
+    quiet_adb.n, quiet_adb.dies = 0, dies
+    m.adb = quiet_adb
+    try:
+        q = m.wait_quiet("adb", "emulator-5650", pid, window=0.0)
+    finally:
+        m.adb = saved_adb
+    assert bool(q.get("appGone")) == gone and q["quiet"] is (None if gone else True), (dies, q)
+print("app gone ok")

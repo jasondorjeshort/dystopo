@@ -517,7 +517,11 @@ class DirectSources(private val context: android.content.Context, private val ca
      * [renderAsync] (a contour tile's window, a synthesis's sources); [rendered] renders on the caller's thread.
      */
     private val renderPool = WorkPool("direct-render", RENDER_WORKERS)
-    private val renders = SharedRenders<ByteArray>(renderPool, kept = { key -> if (cache.contains(key)) cachedRender(key) else null }) { key -> StaleRender(key) }
+    private val renders = SharedRenders<ByteArray>(renderPool, kept = ::keptRender) { key -> StaleRender(key) }
+
+    /** T554: the tile a render finished just before kept, for a job claimed after it; counted as made for a 503's reload, as [renderJob] does. */
+    private fun keptRender(key: String): ByteArray? =
+        if (!cache.contains(key)) null else cachedRender(key)?.also { if (key in awaited) awaitedMade.incrementAndGet() }
 
     private fun dem(path: String): HttpReply {
         val t = parseTile(path, ".png") ?: return HttpReply(404, ByteArray(0))

@@ -285,7 +285,8 @@ def wait_quiet(exe, serial, pid=None, max_busy=1.0, window=3.0, need=2, timeout=
     up on purpose) is at most `max_busy` cores in `need` windows of `window` s in a row, or until `timeout`. A just-booted
     emulator spends one to two minutes near all of its four cores on first-boot work (package optimisation, the
     installs), during which the debug build decodes a block in seconds instead of a tenth of one (T88, T98): a cold
-    view started then missed the tour's 30 s idle. Returns {"quiet", "waitedS", "windows": [[others, app], ...]}."""
+    view started then missed the tour's 30 s idle. Returns {"quiet", "waitedS", "windows": [[others, app], ...]}.
+    T554: process `pid` going away ends the wait with "appGone": true (it read as an app at rest, 0.0 cores)."""
     cmd = "cat /proc/stat" + (f"; cat /proc/{pid}/stat" if pid else "")
     t0 = time.time()
     _, out = adb(exe, serial, "shell", cmd, timeout=30)
@@ -298,6 +299,8 @@ def wait_quiet(exe, serial, pid=None, max_busy=1.0, window=3.0, need=2, timeout=
         dt = cur[1] - prev[1]
         if dt <= 0 or not cur[2]:
             return {"quiet": None, "waitedS": round(time.time() - t0, 1), "windows": windows, "error": "no /proc/stat"}
+        if pid and prev[3] is not None and cur[3] is None:  # T554
+            return {"quiet": None, "waitedS": round(time.time() - t0, 1), "windows": windows[-40:], "appGone": True}
         cores = cur[2]
         busy = (cur[0] - prev[0]) / dt * cores
         app = ((cur[3] - prev[3]) / dt * cores) if cur[3] is not None and prev[3] is not None else 0.0
@@ -309,6 +312,28 @@ def wait_quiet(exe, serial, pid=None, max_busy=1.0, window=3.0, need=2, timeout=
             return {"quiet": True, "waitedS": round(time.time() - t0, 1), "windows": windows[-40:]}
         if time.time() - t0 >= timeout:
             return {"quiet": False, "waitedS": round(time.time() - t0, 1), "windows": windows[-40:]}
+
+
+def app_death(exe, serial, pid, out_path=None, package=PACKAGE):
+    """T554: why process `pid` of the app went away, from the system's own record (`dumpsys activity exit-info`, its entry
+    for that pid) and logcat's `am_anr`, `am_kill`, `am_proc_died` and `ANR in` lines naming the app; one string. The whole
+    logcat (every buffer) goes to out_path first: the emulator is often deleted right after."""
+    _, log = adb(exe, serial, "logcat", "-d", "-b", "all", "-v", "threadtime", timeout=120)
+    if out_path:
+        with open(out_path, "w", encoding="utf-8", errors="replace") as f:
+            f.write(log)
+    _, info = adb(exe, serial, "shell", "dumpsys", "activity", "exit-info", package, timeout=60)
+    return parse_death(info, log, pid, package) + (f" (logcat: {out_path})" if out_path else "")
+
+
+def parse_death(info, log, pid, package=PACKAGE):
+    entry = next((e for e in re.split(r"ApplicationExitInfo #\d+:", info)[1:] if re.search(rf"\bpid={pid}\b", e)), "")
+    why = re.search(r"\breason=.*", entry)
+    said = re.search(r"\bdescription=(.*?)(?: state=|$)", entry, re.M)
+    lines = [l.strip() for l in log.splitlines()
+             if package in l and re.search(r"\bam_(?:anr|kill|proc_died)\b|\bANR in ", l) and (f",{pid}," in l or "ANR in " in l)]
+    parts = [why.group(0).strip() if why else "no exit-info entry", said.group(1).strip() if said else ""]
+    return "; ".join(p for p in parts if p) + (" | " + " | ".join(l[:300] for l in lines[-4:]) if lines else "")
 
 
 def health_token(base, timeout=10.0):

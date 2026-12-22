@@ -1311,6 +1311,24 @@ def behind_wait(server, max_s=40.0):
 # end T368
 
 
+def features_drawn(server, layers, max_s=20.0):
+    """T554: ({layer: features drawn}, what was seen while waiting). GET /features answers `ready: false` and no layers while
+    a style is loading, which read as nothing drawn when the app reloaded its style between the screenshot and this read:
+    asked again until every one of `layers` is drawn, at most max_s. A layer that never comes still reads 0."""
+    t0, not_ready = time.time(), 0
+    while True:
+        f = server.json("/features", timeout=60)
+        not_ready += f.get("ready") is False
+        n = {k: (f.get("layers") or {}).get(k, 0) for k in layers}
+        if all(v > 0 for v in n.values()) or time.time() - t0 >= max_s:
+            return n, {"waitedS": round(time.time() - t0, 1), "notReadyAnswers": not_ready}
+        time.sleep(0.5)
+
+
+def style_loads(server):
+    return (server.json("/health").get("map") or {}).get("styleLoads")
+
+
 def world_views(server, wait_ms, shot):
     """T264: in airplane mode (the offline step's), the z3 view over the Pacific and the z5 view over Europe, where the
     online cache holds nothing: every vector tile request of the view answered 200 from the bundled world overview, none
@@ -1321,6 +1339,7 @@ def world_views(server, wait_ms, shot):
         v = {"view": f"{z}/{lat}/{lon}", "name": name}
         try:
             base = request_log_total(server)
+            loads = style_loads(server)
             server.json(f"/camera?lat={lat}&lon={lon}&zoom={z}&bearing=0&tilt=0", method="POST")
             png = server.get(f"/screenshot?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
             path = shot.replace(".png", f"-world-{name}.png")
@@ -1328,8 +1347,8 @@ def world_views(server, wait_ms, shot):
                 f.write(png)
             v["screenshot"] = path
             place_server(path, server)  # T295
-            feats = server.json("/features", timeout=60).get("layers") or {}
-            v["layers"] = {k: feats.get(k, 0) for k in layers}
+            v["layers"], v["features"] = features_drawn(server, layers)  # T554
+            v["styleLoads"] = [loads, style_loads(server)]
             total = request_log_total(server)
             lines = server.json("/stats/requests?limit=4096").get("lines") or []
             osm = [l for l in lines[max(0, len(lines) - (total - base)):] if l.get("route") == "osm"]
@@ -2316,9 +2335,14 @@ def main():
             summary["setup"]["contourCacheCleared"] = server.json("/cache/clear", method="POST")["deleted"]
         if exe and serial and args.quiet_timeout > 0:
             # T105 (T88's follow-up): a just-booted emulator is still busy with first-boot work; wait for it by its load.
-            q = android_debug.wait_quiet(exe, serial, android_debug.app_pid(exe, serial), max_busy=args.quiet_cores,
+            pid = android_debug.app_pid(exe, serial)
+            q = android_debug.wait_quiet(exe, serial, pid, max_busy=args.quiet_cores,
                                          timeout=args.quiet_timeout)
             summary["setup"]["quiet"] = q
+            if q.get("appGone"):  # T554: say what ended it here, not "no debug server line" at the next request
+                why = android_debug.app_death(exe, serial, pid, os.path.splitext(args.out)[0] + "-app-gone-logcat.txt")
+                summary["setup"]["appGone"] = why
+                raise RuntimeError(f"the app (pid {pid}) went away {q['waitedS']} s into the quiet wait: {why}")
             print(f"quiet device after {q['waitedS']} s (cores busy besides the app, per 3 s: "
                   f"{' '.join(str(w[0]) for w in q['windows'][-12:])})" + ("" if q["quiet"] else " - gave up"), file=sys.stderr)
         since = None
