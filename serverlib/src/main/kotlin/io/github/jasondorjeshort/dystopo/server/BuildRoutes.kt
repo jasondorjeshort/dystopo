@@ -65,7 +65,8 @@ import kotlin.math.floor
  *   Geofabrik region whose `.poly` holds the box, downloaded on demand ([ExtractDownloads]; the job's
  *   phase is `osm-download` and `download` has the bytes), else OpenFreeMap with `fallback=1`. Without
  *   it the request is refused: 422 when no extract covers the box (the box is fine, this server has no
- *   data for it), 413 only for `source=overpass` over the Overpass area cap. `source=auto|extract|overpass`
+ *   data for it), 413 only for `source=overpass` over the Overpass area cap, 503 with `Retry-After` while a
+ *   download region's outline could not be read (T597, with `fallback=1` too at first). `source=auto|extract|overpass`
  *   forces one (default `auto`). The job says which in `osmSource` and, for an extract,
  *   `provenance.osmExtract` (name, file, date of the data).
  * - `GET /build/sources?bbox=w,s,e,n`: what a `profile=outdoors` build of the box would use, with every
@@ -138,8 +139,8 @@ class BuildRoutes(
 ) {
     enum class Status(val label: String) { QUEUED("queued"), RUNNING("running"), DONE("done"), FAILED("failed"), CANCELLED("cancelled") }
 
-    /** A refused request: HTTP status and a message for the user. */
-    class Refused(val status: Int, message: String) : Exception(message)
+    /** A refused request: HTTP status and a message for the user; [retryAfterS] when asking again may be answered otherwise (T597). */
+    class Refused(val status: Int, message: String, val retryAfterS: Int? = null) : Exception(message)
 
     private class CancelledBuild : Exception("cancelled")
 
@@ -236,14 +237,15 @@ class BuildRoutes(
 
     fun job(id: String): Job? = synchronized(jobs) { jobs[id] }
 
-    fun limits(): Map<String, Any?> = linkedMapOf(
+    /** The limits as JSON; [ask] false reads no download region's outline for it. */
+    fun limits(ask: Boolean = true): Map<String, Any?> = linkedMapOf(
         "maxTiles" to maxTiles, "maxSpanDegrees" to maxSpanDegrees, "concurrentBuilds" to concurrentBuilds, "maxQueued" to maxQueued,
         "demZooms" to listOf(LiveTiles.LIVE_MIN_ZOOM, LiveTiles.LIVE_MAX_ZOOM), "osmMaxZoom" to LiveTiles.OSM_MAX_ZOOM,
         "profiles" to listOf(PROFILE_OPENMAPTILES, PROFILE_OUTDOORS),
         "sources" to listOf(SOURCE_AUTO, SOURCE_EXTRACT, SOURCE_OVERPASS),
         "overpass" to overpass.describe(),
         "extracts" to extracts.describe(),
-        "extractDownloads" to linkedMapOf("maxMb" to downloads?.maxBytes?.div(1_048_576), "regions" to (downloads?.describe() ?: emptyList())),
+        "extractDownloads" to linkedMapOf("maxMb" to downloads?.maxBytes?.div(1_048_576), "regions" to (downloads?.describe(ask = ask) ?: emptyList())),
         "tilebuild" to linkedMapOf("available" to (tilebuild.unavailable() == null), "unavailable" to tilebuild.unavailable(), "how" to tilebuild.describe()),
     )
 
@@ -354,6 +356,11 @@ class BuildRoutes(
      * `overpass` force one. When the choice cannot serve the box, OpenFreeMap with [fallback] (and a
      * warning), else a refusal that names the ways out: 413 when `source=overpass` and the box is over its
      * cap, 422 when no extract covers it.
+     *
+     * T597: while a download region's outline is not known, "no extract covers it" is not known either: 503 with the
+     * reason and the wait, with [fallback] too as long as the failure may pass by itself ([ExtractDownloads.Unread.momentary]),
+     * so a moment without network does not build a lesser map. After that [fallback] builds it and the warning says why.
+     * A region whose outline the host does not have (404) is set aside: it would refuse every box for good.
      */
     fun planOsm(box: BoundingBox, requested: String, fallback: Boolean): OsmPlan {
         val extract = if (requested == SOURCE_OVERPASS) null else extracts.covering(box)
@@ -368,14 +375,23 @@ class BuildRoutes(
                 if (requested == SOURCE_OVERPASS) e.message!! else "${e.message}, and no configured OSM extract covers it (${extractSummary()})"
             }
         }
-        if (requested != SOURCE_OVERPASS) downloads?.covering(box)?.let { return OsmPlan(SOURCE_EXTRACT, null, null, download = it) }
+        val coverage = if (requested != SOURCE_OVERPASS) downloads?.coverage(box) else null
+        coverage?.region?.let { return OsmPlan(SOURCE_EXTRACT, null, null, download = it) }
+        val unread = coverage?.unread.orEmpty()
+        val unreadWhy = unread.joinToString("; ") { "the outline of the extract ${it.region.name} could not be read (${it.problem})" }
+        val passing = unread.filter { if (fallback) it.momentary else !it.missing }
+        if (passing.isNotEmpty()) {
+            val wait = passing.minOf { it.retryInS }
+            throw Refused(503, "$unreadWhy, so this server cannot tell yet which map data it has for the box. Try again in $wait s", retryAfterS = wait)
+        }
+        val reason = if (unread.isEmpty()) why else "$why; $unreadWhy"
         if (!fallback) {
             throw Refused(
                 if (requested == SOURCE_OVERPASS) 413 else 422,
-                "$why. Pick a smaller box (zoom in), add an extract that covers it (docs/SERVER.md, extracts and extractDownloads), use profile=$PROFILE_OPENMAPTILES, or add fallback=1 to build this box from OpenFreeMap without the outdoors layers",
+                "$reason. Pick a smaller box (zoom in), add an extract that covers it (docs/SERVER.md, extracts and extractDownloads), use profile=$PROFILE_OPENMAPTILES, or add fallback=1 to build this box from OpenFreeMap without the outdoors layers",
             )
         }
-        return OsmPlan(SOURCE_OPENFREEMAP, null, "outdoors profile not built: $why; built from OpenFreeMap (OpenMapTiles schema) instead")
+        return OsmPlan(SOURCE_OPENFREEMAP, null, "outdoors profile not built: $reason; built from OpenFreeMap (OpenMapTiles schema) instead")
     }
 
     private fun extractSummary(): String = extracts.all().let { all ->
@@ -393,7 +409,13 @@ class BuildRoutes(
         val box = BoundingBox(w, s, e, n)
         val all = extracts.all()
         val area = OverpassSource.areaSqDeg(box)
-        val plan = planOsm(box, SOURCE_AUTO, fallback = true)
+        var retryAfterS: Int? = null // T597: a build would be refused until an outline is read
+        val plan = try {
+            planOsm(box, SOURCE_AUTO, fallback = true)
+        } catch (e: Refused) {
+            retryAfterS = e.retryAfterS ?: throw e
+            OsmPlan(SOURCE_OPENFREEMAP, null, e.message)
+        }
         val tb = tilebuild.unavailable()
         val outdoors = tb == null && plan.source != SOURCE_OPENFREEMAP
         return linkedMapOf(
@@ -406,6 +428,7 @@ class BuildRoutes(
                 "download" to plan.download?.let { linkedMapOf("name" to it.name, "url" to it.pbfUrl) },
                 "needsFallback" to !outdoors,
                 "why" to (tb?.let { "tilebuild is not installed: $it" } ?: plan.warning),
+                "retryAfterS" to retryAfterS,
             ),
             "extracts" to all.map { it.json() + ("covers" to it.covers(box)) },
             "extractProblems" to extracts.problems,
@@ -929,7 +952,8 @@ class BuildRoutes(
                 }
             }
         } catch (e: Refused) {
-            reply(ex, e.status, mapOf("error" to e.message, "status" to e.status, "limits" to limits()))
+            e.retryAfterS?.let { ex.responseHeaders.add("Retry-After", it.toString()) }
+            reply(ex, e.status, mapOf("error" to e.message, "status" to e.status, "retryAfterS" to e.retryAfterS, "limits" to limits(ask = false)))
         }
     }
 

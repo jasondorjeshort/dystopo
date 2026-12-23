@@ -8,7 +8,13 @@ import java.net.URI
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * A region polygon in the Osmosis `.poly` format that Geofabrik publishes next to every extract (T66): a
@@ -118,6 +124,10 @@ class OsmPoly(val name: String, val rings: List<DoubleArray>, val holes: List<Bo
  * that no extract on disk holds and the polygon covers, then lives in [dir] like any other extract (with
  * its `.poly` beside it, so [Extracts] keeps using the polygon). One download per region at a time;
  * files over [maxBytes] (by `Content-Length`) are refused before any byte is written.
+ *
+ * T597: an outline that could not be read is asked for again when a request next needs it, after a wait that starts at
+ * [FIRST_WAIT_MS] and doubles to [MAX_WAIT_MS]; nothing asks on its own. A region has one fetch at a time, the host at
+ * most [PARALLEL_READS], and a request waits for them [ASK_WAIT_MS] at most, holding no lock.
  */
 class ExtractDownloads(
     urls: List<String>,
@@ -127,6 +137,8 @@ class ExtractDownloads(
     private val open: (String) -> Triple<Int, Long, InputStream> = ::httpOpen,
     /** T92: region name -> the SHA-256 (hex) its download must have (`extractDownloads.sha256`); a mismatch is refused. */
     sha256: Map<String, String> = emptyMap(),
+    /** Milliseconds that only go forward; the wait before an outline is asked for again is counted on it (tests move it). */
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     /**
      * One configured region: [base] without suffix; [name] its last path segment. T92: [pin] is a Geofabrik
@@ -149,7 +161,32 @@ class ExtractDownloads(
         Region(base, pin, checksums[Region(base).name])
     }
 
-    private val polys = ConcurrentHashMap<String, Result<OsmPoly>>()
+    /** T597: what is known of one region's outline. Its monitor guards the fields and is never held across the network. */
+    private class Outline {
+        var poly: OsmPoly? = null
+        var problem: String? = null
+        var missing = false
+        var tries = 0
+        var nextAt = 0L
+        var reading: CompletableFuture<Unit>? = null
+    }
+
+    /**
+     * T597: a region whose outline is not known: the last [problem], how many [tries] in a row failed, the seconds until
+     * it may be asked for again, and [missing] when the host answered that there is no such file (404, 410).
+     */
+    class Unread(val region: Region, val problem: String, val tries: Int, val retryInS: Int, val missing: Boolean) {
+        /** A failure that may pass by itself soon: not a missing file, and not yet [LASTING_TRIES] failures in a row. */
+        val momentary: Boolean get() = !missing && tries < LASTING_TRIES
+    }
+
+    /** The answer of [coverage]: the [region] that holds the box, or null with the regions that could not be judged. */
+    class Coverage(val region: Region?, val unread: List<Unread>)
+
+    private val outlines = ConcurrentHashMap<String, Outline>()
+    private val reads = ThreadPoolExecutor(PARALLEL_READS, PARALLEL_READS, 30, TimeUnit.SECONDS, LinkedBlockingQueue()) { r ->
+        Thread(r, "extract-outline").apply { isDaemon = true }
+    }.apply { allowCoreThreadTimeOut(true) }
     private val locks = ConcurrentHashMap<String, Any>()
 
     /** T92: the SHA-256 of each region's last download in this process (listed by [describe]). */
@@ -160,32 +197,99 @@ class ExtractDownloads(
 
     fun polyFile(r: Region): File? = dir?.let { File(it, "${r.name}.poly") }
 
-    /** The region's polygon: from [dir], else fetched once (a failure is remembered for this process and listed). */
-    fun poly(r: Region): OsmPoly? = polys.computeIfAbsent(r.name) {
-        runCatching {
-            val f = polyFile(r)
-            val text = if (f != null && f.isFile) f.readText() else {
-                val (status, _, body) = open(r.polyUrl)
-                val bytes = body.use { it.readBytes() }
-                if (status != 200) throw IOException("HTTP $status for ${r.polyUrl}")
-                val t = bytes.decodeToString()
-                OsmPoly.parse(t) // before keeping it
-                if (f != null) {
-                    f.parentFile.mkdirs()
-                    Http.partFile(f).also { it.writeText(t) }.let { Http.publish(it, f) }
-                }
-                t
-            }
-            OsmPoly.parse(text)
+    private fun outline(r: Region) = outlines.computeIfAbsent(r.name) { Outline() }
+
+    /** The region's polygon: from [dir], else fetched once; null while it could not be read ([problem]). */
+    fun poly(r: Region): OsmPoly? {
+        ask(listOf(r))
+        return known(r)
+    }
+
+    private fun known(r: Region): OsmPoly? = outline(r).let { synchronized(it) { it.poly } }
+
+    fun problem(r: Region): String? = outline(r).let { synchronized(it) { it.problem } }
+
+    /** Reads the outlines of [rs] that are not known and may be asked for now, and waits for them [ASK_WAIT_MS] at most. */
+    private fun ask(rs: List<Region>) {
+        val pending = rs.mapNotNull(::begin)
+        val until = System.nanoTime() + ASK_WAIT_MS * 1_000_000
+        try {
+            for (f in pending) f.get(maxOf(0, until - System.nanoTime()), TimeUnit.NANOSECONDS)
+        } catch (_: TimeoutException) {
+            // Still being read: the next request finds it, or asks again.
         }
-    }.getOrNull()
+    }
 
-    fun problem(r: Region): String? = polys[r.name]?.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" }
+    /** The read of [r]'s outline to wait for (the one under way, or a new one), or null when there is none to make now. */
+    private fun begin(r: Region): CompletableFuture<Unit>? {
+        val o = outline(r)
+        synchronized(o) {
+            if (o.poly != null) return null
+            o.reading?.let { return it }
+            if (o.tries > 0 && clock() < o.nextAt) return null
+            val f = polyFile(r)
+            if (f != null && f.isFile) {
+                settle(o, runCatching { OsmPoly.parse(f.readText()) })
+                return null
+            }
+            val done = CompletableFuture<Unit>()
+            o.reading = done
+            reads.execute {
+                val got = runCatching { fetchPoly(r) }
+                synchronized(o) {
+                    settle(o, got)
+                    o.reading = null
+                }
+                done.complete(Unit)
+            }
+            return done
+        }
+    }
 
-    /** The smallest configured region whose polygon holds all of [box], or null. */
-    fun covering(box: BoundingBox): Region? =
-        regions.mapNotNull { r -> poly(r)?.let { r to it } }.filter { (_, p) -> p.covers(box) }
+    /** Keeps the outcome of one try (the caller holds [o]'s monitor). */
+    private fun settle(o: Outline, got: Result<OsmPoly>) {
+        o.poly = got.getOrNull()
+        val e = got.exceptionOrNull()
+        o.problem = e?.let { listOfNotNull(it.javaClass.simpleName, it.message).joinToString(": ") }
+        o.missing = e is NoSuchOutline
+        o.tries = if (e == null) 0 else o.tries + 1
+        if (e != null) o.nextAt = clock() + minOf(MAX_WAIT_MS, FIRST_WAIT_MS shl minOf(o.tries - 1, 10))
+    }
+
+    private class NoSuchOutline(message: String) : IOException(message)
+
+    private fun fetchPoly(r: Region): OsmPoly {
+        val (status, _, body) = open(r.polyUrl)
+        val bytes = body.use { it.readBytes() }
+        if (status == 404 || status == 410) throw NoSuchOutline("HTTP $status for ${r.polyUrl}")
+        if (status != 200) throw IOException("HTTP $status for ${r.polyUrl}")
+        val text = bytes.decodeToString()
+        val poly = OsmPoly.parse(text) // before keeping it
+        polyFile(r)?.let { f ->
+            f.parentFile.mkdirs()
+            Http.partFile(f).also { it.writeText(text) }.let { Http.publish(it, f) }
+        }
+        return poly
+    }
+
+    /** [r] when its outline is not known, else null. */
+    private fun unread(r: Region): Unread? {
+        val o = outline(r)
+        return synchronized(o) {
+            if (o.poly != null) return null
+            val wait = if (o.reading != null) STILL_READING_S else ((o.nextAt - clock() + 999) / 1000).toInt().coerceAtLeast(1)
+            Unread(r, o.problem ?: "it is still being read", o.tries, wait, o.missing)
+        }
+    }
+
+    /** The smallest configured region whose polygon holds all of [box]; when none is known to, also the regions whose polygon is not known. */
+    fun coverage(box: BoundingBox): Coverage {
+        ask(regions)
+        val unread = regions.mapNotNull(::unread) // before the polygons: one read in between costs a needless "try again", never a wrong "nothing covers it"
+        val region = regions.mapNotNull { r -> known(r)?.let { r to it } }.filter { (_, p) -> p.covers(box) }
             .minByOrNull { (_, p) -> (p.bbox.east - p.bbox.west) * (p.bbox.north - p.bbox.south) }?.first
+        return Coverage(region, if (region == null) unread else emptyList())
+    }
 
     /** The extract file a download of [r] writes (also how [Extracts] finds it afterwards). */
     fun pbfFile(r: Region): File? = dir?.let { File(it, "${r.name}-${r.pin ?: "latest"}${Extracts.PBF_SUFFIX}") }
@@ -237,19 +341,36 @@ class ExtractDownloads(
         }
     }
 
-    fun describe(box: BoundingBox? = null): List<Map<String, Any?>> = regions.map { r ->
-        val p = poly(r)
+    /** Every region as JSON; [ask] false says only what is already known (T597: a refusal does not wait on the network again). */
+    fun describe(box: BoundingBox? = null, ask: Boolean = true): List<Map<String, Any?>> = regions.also { if (ask) ask(it) }.map { r ->
+        val p = known(r)
         linkedMapOf(
             "name" to r.name, "url" to r.pbfUrl, "poly" to r.polyUrl, "pin" to r.pin, "sha256" to r.sha256, "downloadedSha256" to lastSha256[r.name],
             "bbox" to p?.bbox?.let { listOf(it.west, it.south, it.east, it.north) },
             "downloaded" to (pbfFile(r)?.isFile == true),
             "downloading" to progress[r.name]?.let { mapOf("bytes" to it[0], "total" to it[1]) },
             "problem" to problem(r),
+            "retryInS" to unread(r)?.takeIf { it.tries > 0 }?.retryInS,
         ).also { m -> if (box != null) m["covers"] = p?.covers(box) == true }
     }
 
     companion object {
         const val DEFAULT_MAX_MB = 4096L
+
+        /** T597: the wait before an outline is asked for again: this after the first failure, doubled after each, [MAX_WAIT_MS] at most. */
+        const val FIRST_WAIT_MS = 10_000L
+        const val MAX_WAIT_MS = 600_000L
+
+        /** T597: after this many failures in a row an outline counts as unreadable for longer than a moment ([Unread.momentary]). */
+        const val LASTING_TRIES = 3
+
+        /** T597: how long a request waits for outlines (the phone gives a request 30 s, and a box over the antimeridian waits twice). */
+        const val ASK_WAIT_MS = 10_000L
+        private const val STILL_READING_S = 5
+        private const val PARALLEL_READS = 2
+
+        /** T597: an outline is a few kB: the whole answer within this, or it failed. */
+        private const val POLY_TIMEOUT_S = 20L
 
         /** A Geofabrik snapshot URL's date: `<region>-YYMMDD.osm.pbf`. */
         private val PINNED = Regex("-(\\d{6})\\.osm\\.pbf$")
@@ -272,7 +393,19 @@ class ExtractDownloads(
 
         private fun httpOpen(url: String): Triple<Int, Long, InputStream> {
             Http.beforeNetwork?.invoke(url)
-            val req = HttpRequest.newBuilder(URI(url)).timeout(Duration.ofMinutes(30)).build()
+            val req = HttpRequest.newBuilder(URI(url)).header("User-Agent", "dystopo-devtool/0.1").timeout(Duration.ofMinutes(30)).build() // the name Http sends
+            if (url.endsWith(".poly")) {
+                val asked = Http.client.sendAsync(req, HttpResponse.BodyHandlers.ofByteArray())
+                val resp = try {
+                    asked.get(POLY_TIMEOUT_S, TimeUnit.SECONDS)
+                } catch (e: TimeoutException) {
+                    asked.cancel(true)
+                    throw IOException("no answer within $POLY_TIMEOUT_S s from $url")
+                } catch (e: ExecutionException) {
+                    throw e.cause ?: e
+                }
+                return Triple(resp.statusCode(), resp.body().size.toLong(), resp.body().inputStream())
+            }
             val resp = Http.client.send(req, HttpResponse.BodyHandlers.ofInputStream())
             return Triple(resp.statusCode(), resp.headers().firstValueAsLong("Content-Length").orElse(-1L), resp.body())
         }

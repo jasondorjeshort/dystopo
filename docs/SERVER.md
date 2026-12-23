@@ -66,7 +66,8 @@ docker run -d --name dystopo -p 8080:8080 \
 - CI builds and starts the image on every push and (T66) builds an outdoors offline map inside it: the cache
   volume is a host directory whose `planetiler/` aux files are kept in an Actions cache between runs
   (key `planetiler-aux-v1`), the config lists Geofabrik's Liechtenstein under `extractDownloads`, a box
-  no extract covers must be a 422, and a small box inside it at z8 to z10 must come back `done` with
+  no extract covers must be a 422 (T597: the answers are printed, and a 503 for an unread outline is asked again, three
+  tries in all), and a small box inside it at z8 to z10 must come back `done` with
   `osmSource: extract`, `osmProfile: outdoors` and appear in `/catalog`. The `image` job also checks
   `/healthz`, the token, `/catalog` and that tilebuild is available.
 
@@ -255,7 +256,20 @@ ticks, alpine routes, huts). The OSM data for it comes from, in order (`source=a
 4. **OpenFreeMap** (OpenMapTiles schema, no outdoors layers) with `fallback=1` and a warning in the job.
    Without it the request is refused with a message that names the ways out: **422** when no extract
    covers the box (the request is valid, the server has no data for it), **413** only for
-   `source=overpass` with a box over the Overpass cap (T66; both were 413 before).
+   `source=overpass` with a box over the Overpass cap (T66; both were 413 before), **503** while a download
+   region's outline could not be read (below).
+
+**An outline that could not be read** (T597: no network when the server started, a refused connection, a busy
+host). When steps 1 to 3 find nothing and a region's `.poly` is not known, the server cannot say that nothing covers the
+box: it answers **503** with `Retry-After`, `retryAfterS` in the body and the reason (`the outline of the extract
+liechtenstein could not be read (ConnectException), so this server cannot tell yet which map data it has for the box. Try
+again in 10 s`). The outline is fetched again when a request needs it after that wait, with no restart: 10 s after the first
+failure, doubled after each, 10 minutes at most; one fetch per region at a time, two in all, and a request waits 10 s for
+them at most. `fallback=1` is refused the same way for the first two failures in a row, so a moment without network does not
+build a lesser map; from the third the OpenFreeMap map is built and the job's warning names the outline. A region whose
+`.poly` does not exist (404 or 410, usually a mistyped URL) does not hold builds up: the 422 or the fallback's warning
+names it. `GET /build/sources` and `GET /build` show each region's `problem` and `retryInS`; `outdoors.retryAfterS` in
+`GET /build/sources` is set while a build of the box would get the 503.
 
 `source=extract` (on disk or downloadable) or `source=overpass` forces one. The job says what it used: `osmSource` (`extract`,
 `overpass`, `openfreemap`), `osmProfile`, and for an extract `provenance.osmExtract` (`name`, `file`,
