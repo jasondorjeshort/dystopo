@@ -306,7 +306,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             log("resuming download of ${job.name} (restart ${job.restarts})", null)
             // T222: whichever comes first at launch, this or the region job's own look at [regionJobs], it ends up followed.
             if (job.region != null && job === job(job.name)) {
-                runCatching { follower?.invoke(job) }.onFailure { log("the region job of ${job.name} does not follow its download", it) }
+                runCatching { follower?.invoke(job) }.onFailure { log("the area job of ${job.name} does not follow its download", it) }
             }
         }
     }
