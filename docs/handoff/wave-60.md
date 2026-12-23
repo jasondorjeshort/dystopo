@@ -1,23 +1,23 @@
 # Wave 60
 
-Updated: 2026-12-22, at commit 140a1999, by D60 in the second checkout (`~/Documents/src/dystopo 2`)
-Summary: active; wave 60, the view location; 21 merged; T557 in work, then the close
+Updated: 2026-12-22, at commit 94e0d52c, by D60 in the second checkout (`~/Documents/src/dystopo 2`)
+Summary: active; wave 60, the view location; all merged (22 of its own and wave 61's T563 and T592); the closing sweep, then v0.1.60-alpha
 Resume: `docs/reference/machines.md`, the `wave`, `brief`, `sweep` and `release` skills, wave 60 in `docs/TASKS.md`, ADR 0085 as amended, ADR 0088, the last closed wave's record `docs/tasks/wave-59.md`
 
 ## Now
 
-- **T557**: pushed at 77ff5355, its second verification under way. The first stopped at `check` on `TileIndexSnapshotTest`, a fault in that test's `kill()` (fixed on the branch); the app's own fault behind it is wave 61's T593.
+- **The closing sweep** `out/sweep-20261222-w60` [no-check: gitignored out/] of the main checkout, under the hold on `main` (`hold/main`; the setter clears it once the summary is read or the release is out).
 - **Wave 61's session** merges no more app code until `v0.1.60-alpha` is on the remote; it is told before the hold on `main` and keeps the PC clear during the sweep. T563 (ae68b690) and T592 (b46bc3aa) are in this release. Suspects: T563's `TileCover.kt` if an area download or tile count goes red; T592's `ReplaceFile.kt`, `PackDownloader.save` and `PackManager.importFiles` if `first-run`, `upgrade`, `open-with` or a step that seeds or removes an area does. No `check` has run on T592 together with T563 and T534: the sweep's is the first. T592's release note: "Importing or updating a map you already have no longer risks losing the old one if the phone stops or the save fails partway."
 - Runs queue behind the second checkout's `out/w60/scratch/gated-verify.ps1` [no-check: gitignored out/]; each task's inputs, output (`<id>-verify*`) and the agents launched (`agent-ids.txt`) lie beside it. No duplicate of a run still under way.
 
 ## Next
 
-1. T557: the runner's report, a judge, then the merge sequence.
+1. Read the sweep's summary. `upgrade` and `update` must show `survived` green, release-signed (T557 was verified on debug-key builds only). A red: its suspects first (the `sweep` skill, ADR 0088).
 2. Follow-ups that touch the app's areas, online, packs or routing packages stay on the board for wave 61 (`docs/handoff/map-downloads.md`).
-3. Close: tell wave 61's session, set the hold, then the whole closing sweep by the `sweep` skill, run from the main checkout (it holds the signing files; its tree must be clean and at origin's head) (it covers T533 with T542, merged but never run together, and T530's features-sky), suspects for its reds, ADR 0088's two figures in the log, then the alpha. Its notes carry the phone tests `docs/operator/2026-12-21-test-routes-rebuilt-after-an-upgrade.md` and `docs/operator/2026-12-19-test-panning-far-from-a-pack.md`, and quote `skippedSteps`.
+3. Close: the sweep runs from the main checkout (it holds the signing files; its tree clean and at origin's head); it covers T533 with T542, merged but never run together, and T530's features-sky; suspects for its reds, ADR 0088's two figures in the log, then the alpha. Its notes carry the phone tests `docs/operator/2026-12-21-test-routes-rebuilt-after-an-upgrade.md` and `docs/operator/2026-12-19-test-panning-far-from-a-pack.md`, and quote `skippedSteps`.
 4. At the close, file: the Flights page in `tools/android-a11y.py` and the "daily limit" text (T530); `peaks-online` red once with a warm cache (T535); the SyntaxWarning in `tools/android-ui.py` near line 7655; T561's timing on an idle PC and its carry-back, with T562's hook cases (AM08, AM13, AM14); the `wave` skill's length; T534's four follow-ups (its Status), the first a question for the owner.
 5. Triage (the scan): three ADR predictions dated 2026-12-01 have no Outcome; ADR 0064's last one is due an outcome and a pointer to 0083; four untriaged ideas of 9ec13bcf.
-6. Chore: stale `origin/task/T402` and `T412`; the worktree `dystopo-wt/T502-verify` [no-check: worktree folder outside the repo].
+6. `origin/task/T402` (the laned sweep, unfinished) and `T412` (proposal 0073 and its spike) are not merged: keep or delete is the owner's. Chore: the worktree `dystopo-wt/T502-verify` [no-check: worktree folder outside the repo].
 
 ## Standing
 

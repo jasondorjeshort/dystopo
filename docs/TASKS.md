@@ -314,6 +314,7 @@ From T554's judge, in `tools/android_debug.py` (and `test_android_debug.py`): a 
 emulator gone escapes `raise_if_crashed` and `app_death`, so the tour ends in a traceback with no `tour.json`; it still fails, but says why.
 **Done when:** the cause named with evidence (the list read at intervals after the update, or the store's write order);
 the `update` part's `survived` green twice running. **Checks:** a test class if the store changes (named in the report).
+**Status:** merged 2026-12-22 (94e0d52c), MERGE WITH NOTES. Follow-ups: (1) the closing sweep must show `upgrade`'s and `update`'s `survived` green with release-signed builds; (2) a closing list caught in two dumps running gets a Back on the bare map (`tracks_bar`, it fails loudly); (3) `route-fit` run outside the sweep does not close another app's "isn't responding" dialog and names it "no Fit on the expanded card"; (4) release 0.1.59 logs an UnsupportedOperationException in `StartupTrace.readStartInfo`.
 
 ### T558. A hung emulator boot is caught in minutes and recovered (finding 2026-12-21) [owner, 2026-12-21]
 **Goal:** finding `docs/findings/2026-12-21-a-wedged-netsimd-hangs-every-new-emulator.md`'s Next, in
