@@ -1,6 +1,6 @@
 ---
 date: 2026-12-20
-status: open
+status: resolved
 area: sweep / wave 59's closing sweep and its counted rerun
 ---
 
@@ -46,7 +46,7 @@ grounds, and the release's log entry names both folders.
    **Done (T554):** a real gap in the queue, not the test. An asker read the cache (a miss) and only then joined the
    in-flight set; a render that was kept and left the set between the two was made a second time. A job now looks at the
    cache again when it is claimed (`SharedRenders`' `kept`); a test forces the interleaving.
-2. features-sky's ceiling: exclude the in-part restarts from the counted time, or split the part, or raise its
+2. **Done (T555).** features-sky's ceiling: exclude the in-part restarts from the counted time, or split the part, or raise its
    table value; a timed-out part should still let a known case match.
 3. upgrade's `survived`: whether a track recording at the install can drop out of the list (the app's recording
    store at a kill) or the step reads the list too early; a wait or a retry only once the first is ruled out.
@@ -60,5 +60,5 @@ grounds, and the release's log entry names both folders.
    that counts 0 fails at once. `survived` reports the chips (`listCounts`). The store at a kill, tried apart on 0.1.59: a
    track being recorded when `install -r` (2 of 2) or `kill -9` (1 of 1) ended the app was listed and recording again
    after the next start, the cut noted as a gap.
-4. update's `real-api`: when the API answers 404, report the repository's visibility as the reason instead of
+4. **Done (T556).** update's `real-api`: when the API answers 404, report the repository's visibility as the reason instead of
    reading it as a product red.

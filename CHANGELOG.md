@@ -2,6 +2,12 @@
 
 One line per merged task, newest first, grouped by release (the Phase 0 log in [docs/PLANNING.md](docs/PLANNING.md) has the measurements and findings behind each line; task goals are in [docs/TASKS.md](docs/TASKS.md)). Releases are tag-driven drafts published by hand after verification (CLAUDE.md › Publishing); alphas ship on GitHub Releases.
 
+## Unreleased
+
+### 2026-12-23
+
+- T594: The closing sweep of wave 60: two steps red at normal text size, and a sweep left at double size [the coordinator, 2026-12-23]
+
 ## v0.1.60-alpha (2026-12-23)
 
 ### 2026-12-22

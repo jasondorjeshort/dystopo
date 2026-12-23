@@ -47,7 +47,8 @@ coordinator relaunches the chore Sonnet-class; the working tree is restored with
    Then it checks, in order: no `### Tnn.` heading twice across the board and the records, and
    the same count as before; each record's title and body byte-equal to the board's old section
    at `HEAD` (less its `### Later` block); every non-blank line of the old board still present
-   once, the only added lines `## Later` and the lifted follow-ups; the board under 300 lines;
+   once, the only added lines `## Later` and the lifted follow-ups; the board under 300 lines, its open waves not counted (the next wave may be planned before
+   this one closes, ADR 0082's amendment);
    `git status` showing only `docs/TASKS.md`, this README and the new records;
    `java tools/PrivacyCheck.java scan` clean on every record (a hit is reported, not fixed);
    `python -I tools/test_merge_log.py` ok. It ends with an `OK:` line, the records and the
@@ -148,7 +149,7 @@ grep -v '^$' "$T/board0.md" | sort > "$T/before.txt"
 { echo '< ### Later'; echo '> ## Later'; sed 's/^/> /' "$T/lifted.txt"; } > "$T/allowed.txt"
 bad=$({ grep -vxF -f "$T/allowed.txt" "$T/delta.txt" || true; } | sed -n 1,5p)
 [ -z "$bad" ] || fail "lines lost, added or changed: $bad"
-n=$(wc -l < "$B"); [ "$n" -lt 300 ] || fail "the board has $n lines"
+n=$(awk '/^## / { w = /^## Wave / } !w' "$B" | wc -l); [ "$n" -lt 300 ] || fail "the board has $n lines outside its open waves"
 extra=$(git status --porcelain | { grep -vE '^( M docs/TASKS\.md| M docs/tasks/README\.md|\?\? docs/tasks/wave-[0-9]{2}\.md)$' || true; })
 [ -z "$extra" ] || fail "files outside the move changed: $extra"
 J=${JAVA_HOME:+$JAVA_HOME/bin/}java
@@ -223,6 +224,7 @@ cat "$T/lifted.txt"
 | [wave-53.md](wave-53.md) | T412 to T441 |
 | [wave-54.md](wave-54.md) | T420 to T453 |
 | [later-t350-to-t399.md](later-t350-to-t399.md) | the board's Later lines naming only tasks below T400, archived 2026-12-07 |
+| [later-waves-49-to-55.md](later-waves-49-to-55.md) | the board's follow-up lines of waves 49 to 55, archived 2026-12-23 |
 | [wave-55.md](wave-55.md) | T442 to T467 |
 | [wave-56.md](wave-56.md) | T443 to T472 |
 | [wave-57.md](wave-57.md) | T470 to T490 |

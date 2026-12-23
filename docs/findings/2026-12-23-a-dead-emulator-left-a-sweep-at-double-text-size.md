@@ -1,7 +1,8 @@
 ---
 date: 2026-12-23
-status: open
+status: resolved
 area: sweep / emulator settings
+promoted_to: .claude/skills/sweep/SKILL.md
 ---
 
 # An emulator that died inside a step left the rest of a sweep at double text size
@@ -26,7 +27,5 @@ were green but `features-sky`, red on three steps: `horizon-down` (T533's height
 reason below the fold; the step did not scroll), `view-height` (the step asked the sweep's own server, stopped by
 then, for land) and `sky-agree` (the known case). A sweep's `changes.png` made across two text sizes is of no use.
 
-## Next
-
-T594: `tools/sweep.ps1` sets text size, display size and rotation to normal before each device part and after each
-reboot and says what it found; the two steps are fixed. Resolve this at its merge.
+T594 (merged 2026-12-23): `tools/sweep.ps1` sets text size, display size and rotation to normal before each device part
+and after each reboot and says what it found; both sky steps are fixed.
