@@ -13,7 +13,7 @@ Resume: ADR 0089 and its proposal (steps 1 to 14), the `wave` skill, the board's
 - ADR 0089 is accepted: the owner's full review, research and critic are done (three looks, 31 objections answered). No code is being changed.
 - The owner's answers, 2026-12-22 (multiple choice): build it in two waves (changed the same day to one, Next 1); an imported trail file outranks a newer public map of equal detail until "Update from ..." is tapped (ADR 0089 item 5 as written); and, asked where following an aircraft goes: "We'll delay everything else (except bug fixes) until after the map waves."
 - The owner, 2026-12-22: "Don't worry about usage for this week." So usage does not hold wave 61 back until the weekly reset (2026-12-24 21:00 Denver); the PC's limit of two heavy lanes still does. No grant file is written: the meter read 59, the hold is 97. If it is reached before the reset, these words are the grant's reason, for the 7-day meter until that time.
-- `v0.1.60-alpha` is published (2026-12-23 17:56Z), so wave 61's verified tasks merge to `origin/main` directly. Wave 60's session still closes its wave (T594's verification, its log): one heavy lane is ours until it says otherwise.
+- `v0.1.60-alpha` is published (2026-12-23 17:56Z), so wave 61's verified tasks merge to `origin/main` directly. Wave 60 is closed (`docs/tasks/wave-60.md`); both heavy lanes are this wave's.
 
 ## Next
 
@@ -21,3 +21,20 @@ Resume: ADR 0089 and its proposal (steps 1 to 14), the `wave` skill, the board's
    Merged: T563, T592 (both in v0.1.60-alpha). In work, one worktree each in `dystopo-wt`: T570 (format review by fable taken in; build, `check` and figures next, then runner and judge), T577 (written; light builds), T564 (written; waits for a lane). Then T571 and T593; T595 (CI red since 2026-11-23) after T594. Before T584: T570's review leaves the trunk writer's index in memory (a few million tiles at most on a phone).
 2. While planning, re-read the carried tasks (T443e to T443f) against `main`; T457 also against T559's `RoutePlanner` and `GraphBuilds`.
 3. After wave 60 comes the map wave plus bug fixes; following an aircraft (P3a, P3b) and every other queued feature wait until it is done.
+4. Carried from wave 60's close: triage (the scan): three ADR predictions dated 2026-12-01 have no Outcome, ADR 0064's last one is due an outcome and a pointer to 0083, four untriaged ideas of 9ec13bcf.
+
+## Standing
+
+- Load: every build or boot passes `tools/pc-load.ps1 -Gate`; two heavy lanes at most, no third while free memory is under 17 GB.
+- A worktree is removed with the `tools/worktree-remove.ps1` of the checkout that made it (its git common dir names it); exit 4 clears by itself, retry later.
+- The weather and winter waves stay delayed (the owner, 2026-12-13).
+
+## For the owner
+
+- `origin/task/T412` (proposal 0073 and its spike) is not merged: keep or delete. `origin/task/T402` stays, on the board (the owner, 2026-12-05).
+
+## Open findings
+
+- `docs/findings/2026-12-22-the-app-gone-in-the-tours-quiet-wait.md`: the next tour that loses the app names the reason.
+- `docs/findings/2026-12-19-panning-far-from-a-pack-starts-hundreds-of-threads.md`: the phone test, in v0.1.60-alpha's notes.
+- `docs/findings/2026-12-14-sweep-timeout-kills-the-reboots-adb-not-the-part.md`, `docs/findings/2026-12-21-a-wedged-netsimd-hangs-every-new-emulator.md`: a workaround each, no task.
