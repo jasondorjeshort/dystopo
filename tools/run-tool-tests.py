@@ -6,7 +6,8 @@ Python files, because run whole they take over half an hour. The parts are the h
 this runner checks that together they ran every case once: a case one part left to another that ran in none, or one
 that ran in two, fails the row `.claude/hooks/test-hooks.js` (`faults`), whose `cases` is the parts' sum. With --out
 each part's whole output is kept beside the report (`<report>-hooks-1.log` to `-4.log`). A file that needs a program
-this machine lacks is skipped with a named reason (`SKIP_WITHOUT`; the hooks without `node` or `bash`, and off
+this machine lacks is skipped with a named reason (`SKIP_WITHOUT`; a missing PowerShell only off Windows, on Windows it
+is a failure; the hooks without `node` or `bash`, and off
 Windows, `HOOKS_OFF_WINDOWS`, unless RUN_TOOL_TESTS_HOOKS_ANYWHERE is set), never failed. A test that skips itself inside
 a file that ran is named too (T595): `skippedCases` on the file's row and in the report, and a line on stderr; for that
 a file ending in a plain `unittest.main()` is run with `-v`. The hook tests get Git Bash
@@ -172,7 +173,11 @@ def plan(root, hooks=True):
     for path in sorted(glob.glob(os.path.join(root, "tools", "test_*.py"))):
         name = os.path.basename(path)
         need = SKIP_WITHOUT.get(name)
-        if need and not have(need[0]):
+        if need and need[0] == "powershell" and os.name == "nt" and not have(need[0]):
+            # Every Windows PC has it: missing there is a broken PATH, not a machine without it. Failed here, since some of
+            # these files, run by hand, skip themselves and exit 0.
+            runs.append(("tools/" + name, [sys.executable, "-I", "-c", f"raise SystemExit({'on Windows, yet no powershell on PATH: ' + need[1]!r})"], None, None))
+        elif need and not have(need[0]):
             runs.append(("tools/" + name, None, need[1], None))
         else:
             with open(path, encoding="utf-8") as f:
