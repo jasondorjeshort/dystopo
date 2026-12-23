@@ -391,8 +391,9 @@ class TileIndexSnapshotTest {
         val a = TileCache(dir, 100_000_000, snapshot = true, walker = ListWalker(ListWalker::jvmStat), gate = gate, bootId = { boot },
             walkHook = { n -> if (n == 35L) gate.set(false) }, clock = { now }) // Home in the fourth directory
         a.checkpointMin = 12 // checkpoints after 20 files; at the hold, 15 since
+        assertTrue(waitFor { a.walkHeld }) // the hold before the first file
         gate.set(true)
-        assertTrue(waitFor { a.walkHeld })
+        assertTrue(waitFor { a.walked == 35L && a.walkHeld }) // Home's: past the 35th file the first one is over
         assertEquals("checkpoint", a.lastSave?.get("reason"), "${a.lastSave}")
         assertEquals("s_1/dem@v1/12/702", a.lastSave?.get("walkCursor"))
         assertEquals(35, a.lastSave?.get("entries"), "what it had filed, five past the cursor too")
