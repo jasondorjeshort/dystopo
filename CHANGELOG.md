@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-23
 
+- T564: A stored tile knows its schema, a server its name (ADR 0089 item 2 as corrected)
 - T595: CI on `main` is green again, and a red one is seen [the coordinator, 2026-12-23]
 - T577: The routing piece: its key, and many of them read as one map (ADR 0089 item 11; step 10)
 - T594: The closing sweep of wave 60: two steps red at normal text size, and a sweep left at double size [the coordinator, 2026-12-23]

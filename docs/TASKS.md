@@ -47,6 +47,7 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T565b (reads the schema), T572a (carries it into the block's index).
 **Done when:** `LiveTilesTest` cases for the four answers (whole pack, public, edge, no outdoors profile); a ledger of the last release reads with public-host cells `public`, the others `unknown`, and nothing dropped or fetched (`FrozenV055ReaderTest` still green); on a debug emulator against the sweep's server an area across a pack's edge shows the three schemas in `GET /areas/cells`; two addresses of one server give one id; `check` green.
 **Checks:** `{"checks":[{"name":"schema-tests","run":["{wt}/gradlew.bat",":devtool:test","--tests","*LiveTilesTest*",":shared:jvmTest","--tests","*CellLedgerFormat*",":androidApp:testDebugUnitTest","--tests","*CellLedger*","--tests","*OnlineFetcher*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-23. Follow-ups: a killed `tile-schemas-scenario.py` leaves its server running; a peer's schema and a last-release ledger have unit tests only, so a two-phone run and an update from v0.1.60 belong in the closing checks; an older app loses all marks at its first compaction.
 
 ### T565a. One door to a held tile (`HeldReader`; a pure move)
 **Goal:** no behaviour change: every read of a held tile goes through one interface, so the block store joins later without editing the callers.
