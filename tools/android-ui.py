@@ -1045,10 +1045,16 @@ def close_list(dev, nodes=None):
 
 def tracks_bar(dev):
     """The unfolded recording bar (its record group on screen); a tap on the folded chip, "Tracks" or, while recording, the
-    red distance ("● 1.2 km"), unfolds it. T262: the Tracks and routes screen is closed first."""
+    red distance ("● 1.2 km"), unfolds it. T262: the Tracks and routes screen is closed first. T557: a dump that still holds
+    that screen (its Back not drawn yet, or the screen opened late) is not the bar's, though the bar's chips are in it."""
     close_list(dev)
     for _ in range(4):
         nodes = dev.nodes()
+        if dev.find(TRACKS_SCREEN, nodes):  # T557
+            nodes = dev.nodes()
+            if dev.find(TRACKS_SCREEN, nodes):  # up in two dumps in a row: open, not closing
+                close_overlays(dev, 1)
+                continue
         if dev.find(RECORD_GROUP, nodes):
             return nodes
         n = dev.find("^Tracks$", nodes) or dev.find("^● ", nodes)
@@ -1059,18 +1065,46 @@ def tracks_bar(dev):
     raise RuntimeError(f"no recording bar (texts: {dev.texts()[:20]})")
 
 
+# T557
+LIST_COUNT = r"^All · (\d+)$"  # the list's own count of its rows, on its All chip
+
+
+def list_torn(texts):
+    """T557, pure: a dump of the Tracks and routes screen taken while the screen came or went: the All chip counts rows, but the
+    dump has neither a row's eye word nor an empty filter's line. A list that is empty in earnest counts 0 there."""
+    n = next((int(m.group(1)) for m in (re.match(LIST_COUNT, t) for t in texts) if m), 0)
+    return n > 0 and not track_states(texts) and not any(re.match(r"^No [a-z ]+ yet\.", t) for t in texts)
+
+
+def list_counts(texts):
+    """T557: the count chips of the Tracks and routes screen, what the app itself says the list holds."""
+    return [t for t in texts if re.match(r"^(All|Tracks|Routes|Summits) · \d+$", t)]
+
+
+def whole_list(dev, nodes):
+    """T557: [nodes], read again (three times at most) while the dump is torn; None when the screen is gone by then."""
+    for _ in range(3):
+        if not dev.find(TRACKS_SCREEN, nodes) or not list_torn(dev.texts(nodes)):
+            break
+        nodes = dev.nodes()
+    return nodes if dev.find(TRACKS_LIST, nodes) else None
+# end T557
+
+
 def tracks_list(dev):
-    """The Tracks and routes screen (T262; T219's Tracks sheet on a build before it; before T219, the list under the bar)."""
-    nodes = dev.nodes()
-    if dev.find(TRACKS_SCREEN, nodes):
+    """The Tracks and routes screen (T262; T219's Tracks sheet on a build before it; before T219, the list under the bar).
+    T557: never a dump of it half drawn or half gone (finding 2026-12-20-wave-59-closing-sweep-reds-ruled-at-release)."""
+    nodes = whole_list(dev, dev.nodes())
+    if nodes and dev.find(TRACKS_SCREEN, nodes):
         return nodes
     for _ in range(4):
         nodes = tracks_bar(dev)
         if dev.find(TRACKS_LIST, nodes):
             return nodes
         dev.tap(dev.find("^Tracks$", nodes))
-        n, nodes = dev.wait_for(TRACKS_LIST, 5)  # T262: tracks_bar would close the screen this opened
-        if n:
+        n, nodes = dev.wait_for(TRACKS_LIST, 10)  # T262: tracks_bar would close the screen this opened; T557: 10 s, a busy guest took over 5
+        nodes = whole_list(dev, nodes) if n else None
+        if nodes:
             return nodes
     raise RuntimeError(f"no tracks list (texts: {dev.texts()[:20]})")
 
@@ -4131,6 +4165,7 @@ def part_upgrade(args):
         r = map_settled(dev, "new-map")
         texts = dev.texts(tracks_list(dev))
         tracks, states = parse_track_rows(texts), track_states(texts)
+        counts = list_counts(texts)  # T557
         close_tracks(dev)
         rows, png = routes_list(dev)
         checks = {"noFirstRunCard": card is None, "contours": r["ok"], "track": same_first_track(st["tracks"], tracks),
@@ -4151,7 +4186,7 @@ def part_upgrade(args):
             checks["tilesMoved"] = bool(st.get("planted")) and bool(before) and not lost and not old_left
         else:
             store["skipped"] = "no su on this image: the store cannot be read on a release build"
-        return {"ok": all(checks.values()), "checks": checks, "tracks": tracks, "states": states, "routes": rows, "png": r.get("png"), "store": store,
+        return {"ok": all(checks.values()), "checks": checks, "tracks": tracks, "states": states, "listCounts": counts, "routes": rows, "png": r.get("png"), "store": store,
                 **({} if all(checks.values()) else {"error": "lost in the upgrade: " + ", ".join(k for k, v in checks.items() if not v)})}
 
     # T444c: the want store's import at the upgrade. Offline maps read by taps (a release build has no debug routes) after the
@@ -5554,7 +5589,8 @@ def part_update(args):
         open_map(dev, *PARADISE, 13, cold=True)
         card, _ = dev.wait_for(FIRST_RUN, 6)
         r = map_settled(dev, "new-map")
-        tracks = track_rows(dev)
+        texts = dev.texts(tracks_list(dev))
+        tracks, counts = parse_track_rows(texts), list_counts(texts)  # T557: the list's own counts beside the rows read
         close_tracks(dev)
         nodes = open_settings(dev, "Units and display", "^Units$")
         metric = dev.find("^Metres$", nodes) is not None
@@ -5564,7 +5600,7 @@ def part_update(args):
         checks = {"noFirstRunCard": card is None, "contours": r["ok"], "track": same_first_track(st["tracks"], tracks),
                   "runningNew": bool(version and new_name in version)}
         ok = all(checks.values())
-        return {"ok": ok, "checks": checks, "tracks": tracks, "png": r.get("png"), "versionLine": version,
+        return {"ok": ok, "checks": checks, "tracks": tracks, "listCounts": counts, "png": r.get("png"), "versionLine": version,
                 **({} if ok else {"error": "after the update: " + ", ".join(k for k, v in checks.items() if not v)})}
 
     def real_api():
@@ -15467,12 +15503,19 @@ def gnss_step(dev, args):
 RF_LARGE_DP = 332  # the display size at which the navigation card and the chips leave under 160 dp between them
 
 
-def fit_box_clear(fit, elements, name):
+def fit_box_clear(fit, elements, name, prev_at=None):
     """T541, pure (test_android_ui.py): the faults of a landed `fit` (`GET /route` `ui.lastFit`) against the drawn element
-    `name` of `GET /layout`'s `elements`: no landing, no such element drawn, or the line's box over its rectangle."""
-    box = ((fit or {}).get("landed") or {}).get("boxPx")
+    `name` of `GET /layout`'s `elements`: no landing, no such element drawn, or the line's box over its rectangle. T557: a
+    fit no newer than the one stamped `prev_at` (`_rf_fit` gives the last seen when it times out, and that one has landed),
+    and one whose box is not inside its own frame (`landed.inView`), which off the screen also meets no card."""
+    if ((fit or {}).get("atMs") or 0) <= (prev_at or 0) and prev_at is not None:
+        return [f"no new fit: the last is still the one of before the plan (via {(fit or {}).get('via')}, atMs {(fit or {}).get('atMs')})"]
+    landed = (fit or {}).get("landed") or {}
+    box = landed.get("boxPx")
     if not box:
         return ["the fit did not land"]
+    if landed.get("inView") is not True:
+        return [f"the route's box {box} is not inside the fit's frame {landed.get('framePx')} (inView {landed.get('inView')})"]
     r = next((e.get("rectPx") for e in elements or [] if e.get("name") == name and e.get("rectPx") and e.get("state") != "hidden"), None)
     if not r:
         return [f"no {name} drawn"]
@@ -15484,7 +15527,7 @@ def rf_landscape(dev, srv, out, errors, width_px):
     before = {k: dev.shell("settings", "get", "system", k, check_ok=False).strip() for k in ("user_rotation", "accelerometer_rotation")}
 
     def fit_drive(name, card):
-        prev = _rf_last_fit(srv).get("atMs")
+        prev = _rf_last_fit(srv).get("atMs") or 0  # T557: 0, not None, so a fit is always asked to be newer
         _n, a, b, mode = RS_DRIVE
         code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode={mode}&wait=240000", timeout=300)
         if code != 200:
@@ -15494,7 +15537,7 @@ def rf_landscape(dev, srv, out, errors, width_px):
         time.sleep(1.0)
         _, lay = srv.call("GET", "/layout", timeout=60)
         els = (lay or {}).get("elements") or []
-        faults = fit_box_clear(fit, els, card)
+        faults = fit_box_clear(fit, els, card, prev)
         landed = fit.get("landed") or {}
         out["fits"][name] = {"card": next((e.get("rectPx") for e in els if e.get("name") == card), None), "box": landed.get("boxPx"),
                              "ends": landed.get("endsPx"), "paddingPx": fit.get("paddingPx"), "beside": fit.get("beside"),

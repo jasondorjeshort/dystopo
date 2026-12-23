@@ -253,3 +253,37 @@ for dies, pid, gone in ((2, 3725, True), (99, 3725, False), (0, None, False)):
         m.adb = saved_adb
     assert bool(q.get("appGone")) == gone and q["quiet"] is (None if gone else True), (dies, q)
 print("app gone ok")
+
+
+# T557: adb with no answer (the guard stopped the emulator): raise_if_crashed raises a DeviceSilent that says so, app_death
+# names it in its string; neither lets the TimeoutExpired out. A device that answers one of the two reads still gives that one.
+def silent_adb(*mute):
+    def run(exe, serial, *args, timeout=120):
+        kind = "dumpsys" if "dumpsys" in args else "logcat"
+        if kind in mute:
+            raise m.subprocess.TimeoutExpired([exe, *args], timeout)
+        return 0, EXIT_INFO if kind == "dumpsys" else DEATH_LOG
+    return run
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    kept_log = os.path.join(tmp, "gone.txt")
+    try:
+        m.adb = silent_adb("logcat", "dumpsys")
+        try:
+            m.raise_if_crashed("adb", "emulator-5604")
+            raise AssertionError("a silent device passed for one without a crash")
+        except m.DeviceSilent as e:
+            assert isinstance(e, RuntimeError) and "emulator-5604 did not answer adb logcat within 60 s" in str(e), e
+        why = m.app_death("adb", "emulator-5604", 3725, kept_log)
+        assert why == ("emulator-5604 did not answer adb logcat within 120 s; emulator-5604 did not answer adb dumpsys within 60 s"), why
+        assert not os.path.exists(kept_log)
+        m.adb = silent_adb("logcat")
+        why = m.app_death("adb", "emulator-5604", 3725, kept_log)
+        assert "did not answer adb logcat" in why and "reason=6 (ANR)" in why and "(logcat:" not in why, why
+        m.adb = silent_adb("dumpsys")
+        why = m.app_death("adb", "emulator-5604", 3725, kept_log)
+        assert "did not answer adb dumpsys" in why and "am_kill" in why and why.endswith(f"(logcat: {kept_log})"), why
+    finally:
+        m.adb = saved_adb
+print("device silent ok")

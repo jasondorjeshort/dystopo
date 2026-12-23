@@ -20,6 +20,7 @@ verification for sideloaded installs), with our own key kept under Play App Sign
 short-lived alpha arrangement. The coordinator publishes at the end of every wave once the sweep on
 main is green, without asking again. Green is the summary's `verdict` (T481, ADR 0024's amendment of 2026-12-11): exit 0,
 known-red and flaked parts included; exit 3 (tool reds alone) waits for the counted rerun of those parts; exit 1 needs a fix.
+Green does not say every step ran: quote each part's `skippedSteps` (the step and its reason) beside the verdict, in the log entry too (T557).
 Leaving beta (the first post-beta release): set the scale bar's zoom label off by default (`ScaleBarSettings.ZOOM_LABEL_DEFAULT = false`, T346; the owner, 2026-11-22).
 
 ## Steps

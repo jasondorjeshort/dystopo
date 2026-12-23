@@ -26,6 +26,12 @@ class UpdateFeedTest {
         release("v0.1.2-alpha", assets = listOf("dystopo-v0.1.2-alpha-x86_64.apk", "dystopo-v0.1.2-alpha-universal.apk", "SHA256SUMS.txt")),
     ).joinToString(",") + "]"
 
+    /** T557: a wrong address answers 404, which the sweep's `real-api` step skips as a repository that is not public (T556). */
+    @Test
+    fun asksThePublicRepositorysReleases() {
+        assertEquals("https://api.github.com/repos/jasondorjeshort/dystopo/releases?per_page=20", UpdateFeed.DEFAULT_API)
+    }
+
     @Test
     fun parsesTheReleasesAnswer() {
         val rs = UpdateFeed.parseReleases(api)
