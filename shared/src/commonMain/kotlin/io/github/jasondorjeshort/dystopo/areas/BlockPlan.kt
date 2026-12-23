@@ -143,11 +143,12 @@ class BlockPlan(
 
     /**
      * A copy nobody can fetch again: from an imported file, or from a peer where the source is another dataset, as long as its
-     * own area wants the ground; a mounted pack's always. It is never refreshed over and never deleted for losing the pick.
+     * own area wants the ground; a mounted pack's always, and (T570) one whose origin this app does not know: a release and
+     * "Update from ..." still let that one go. It is never refreshed over and never deleted for losing the pick.
      */
     fun isProtected(key: BlockKey, copy: BlockCopy): Boolean = when (copy.origin) {
         BlockOrigin.SOURCE -> false
-        BlockOrigin.PACK -> true
+        BlockOrigin.PACK, BlockOrigin.UNKNOWN -> true
         BlockOrigin.PEER -> copy.dataset != offer(key)?.dataset && ownerWants(key, copy)
         BlockOrigin.FILE -> ownerWants(key, copy)
     }

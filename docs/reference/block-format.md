@@ -1,0 +1,190 @@
+---
+verified: 2026-12-23
+source: observed
+---
+
+# The block file and the trunk file
+
+How saved maps lie on the phone (ADR 0089 item 4, T570). The code is `shared/.../areas/BlockFile.kt` (both files and their
+names) and `androidApp/.../blocks/BlockStore.kt` (where they lie, how they are written and read). Phones keep these files for
+years: an app must go on reading every version it once wrote, and what may be added without a new version is under
+[What a later version may add](#what-a-later-version-may-add). `BlockFileTest` holds one file of each kind byte for byte.
+
+Numbers are big-endian and unsigned. Checksums are CRC-32C (Castagnoli). Times are epoch milliseconds.
+
+## The folder
+
+`no_backup/blocks/` in the app's storage: not a cache, so neither Android nor a budget clears it, and never in a backup or a
+move to another phone.
+
+| Path | Holds |
+|---|---|
+| `osm/<set>/`, `dem/<set>/` | The blocks and trunk tiles of one delivery, and its trunk file |
+| `staging/osm/<set>/`, `staging/dem/<set>/` | Blocks a stopped download left unfinished: the same format, not counted as held |
+| `aside/` | Files whose head or index is not what was written, kept for a look, never read. Named by their old path, `/` as `_` |
+
+`<set>` is the first 8 bytes, in hex, of the SHA-256 of the dataset record (below) that all its files carry.
+
+- A block: `<z>-<x>-<y>_<depth>_<rank>_<fetched at>.dyb1`. The depth is the deepest zoom it is complete to, `n` for none.
+- A trunk file: `trunk_<rank>_<fetched at>.dyt1`.
+- The digits that end the name are the format version. A greater one is left alone and reported.
+- `<name>.<n>.tmp` is a write that has not finished; one found at a start is deleted.
+
+What is held is read from the names, and one file a folder is opened for what the folder shares. No other index exists. The
+header is the truth: a file whose header disagrees with its name or folder is set aside.
+
+A write: temporary name, sync, rename, sync of the folder, and only then the files it replaces are deleted, and that folder is
+synced too. When the folder cannot be synced, the replaced files stay. A kill between the last two leaves both copies, each
+whole; the pick takes the newer. No file is written over: a commit's fetched-at is at least one past the newest held of the
+same block and set, whatever the clock says, and a name that is taken is stepped past the same way.
+
+## The header, 64 bytes, both files
+
+| At | Bytes | Field |
+|---|---|---|
+| 0 | 4 | `DYBK` |
+| 4 | 4 | Format version, 1. These 8 bytes stay where they are in every version |
+| 8 | 1 | Kind: 1 block, 2 trunk file |
+| 9 | 1 | Layer: 1 map, 2 elevation |
+| 10 | 1 | z of the block's root (0 in a trunk file) |
+| 11 | 1 | Depth: the deepest zoom it is complete to, 255 for none (always 255 in a trunk file) |
+| 12 | 4 | x of the root (0 in a trunk file) |
+| 16 | 4 | y of the root (0 in a trunk file) |
+| 20 | 2 | Rank, step 3 of the pick, higher is better |
+| 22 | 2 | Bytes of an index entry: 40 in a block, 48 in a trunk file. A reader steps by it and takes more, to 256 |
+| 24 | 8 | Fetched at |
+| 32 | 8 | Length of the file |
+| 40 | 4 | Index entries |
+| 44 | 4 | Bytes of the dataset record |
+| 48 | 8 | Where the index starts |
+| 56 | 4 | 0 |
+| 60 | 4 | Checksum of bytes 0 to 59 and then, in a block, the index and the dataset record; in a trunk file, the dataset record and the page table |
+
+## The block file
+
+Header, index, dataset record, tiles. One read of 8 kB has the whole head of a block of 85 tiles.
+
+A block is a root tile with every tile under it: the map from z11 to z14 (85 tiles), or to z15 where an imported file has it
+(341); the elevation from z13 to z15 (21). A trunk tile fetched on its own is a block of one. The index has an entry for every
+tile of every level down to the deepest that holds one: the root, then each level row by row from the north-west (1, 5, 21, 85
+or 341 entries). An entry's place says which tile it is.
+
+| At | Bytes | Field of an entry |
+|---|---|---|
+| 0 | 8 | Where the tile's bytes start in the file |
+| 8 | 4 | Their length (an empty tile has 0) |
+| 12 | 4 | Their checksum |
+| 16 | 1 | 0 not here, 1 here, 2 the source has none (offset, length and checksum are 0) |
+| 17 | 1 | Bit 0: clipped at an archive's edge. Kept and drawn, never counted as held |
+| 18 | 1 | Schema: 0 unknown, 1 public, 2 mixed, 3 outdoors |
+| 19 | 1 | Type, PMTiles' codes: 0 unknown, 1 MVT, 2 PNG, 3 JPEG, 4 WebP, 5 AVIF |
+| 20 | 1 | Compression, PMTiles' codes: 0 unknown, 1 none, 2 gzip, 3 brotli, 4 zstd |
+| 21 | 1 | Who made the content hash: 0 there is none, 1 the server, 2 the phone |
+| 22 | 2 | 0 |
+| 24 | 16 | The content hash |
+
+Tiles with the same bytes (open water) may share them. A tile counts as held when it is here and not clipped, or when the
+source has none; the depth is the deepest zoom to which every tile counts. The checksum covers the bytes as stored; the content
+hash is over decoded content, so it survives another compression, and one function makes it on the server and on the phone.
+
+The byte ranges of any two tiles of one file, block or trunk file, are either equal (shared bytes) or disjoint. A file whose
+ranges overlap otherwise is damaged and may be set aside, so a later writer must keep to this. Version 1 does not look for
+every overlap: it sets a block aside when the whole block is read (less detail, a later stop, a comparison) and its different
+ranges add up to more than the file. A read of one tile, and a trunk file, are not checked for it.
+
+## The dataset record
+
+A JSON object in UTF-8, the same bytes in every file of a set. Its keys are written in the order below and those of `record`
+sorted, at every level, so the same facts are the same bytes and one set, in whatever order a caller lists them. A reader keeps the keys it does not know when it rewrites a file.
+
+| Key | Value |
+|---|---|
+| `dataset` | The dataset's key: a server's identity or address, the public host, an imported file's content hash. Required |
+| `origin` | `source`, `file` or `peer`. Required. Any other word reads as an origin this app does not know |
+| `version` | The source's name for its version |
+| `dataMs` | The date of the data |
+| `owner` | The area an imported file or a peer's delivery was saved as |
+| `record` | An object with the dataset's own facts: `credits`, `licence`, `profile`, `name` |
+
+## The trunk file
+
+One a dataset: every tile an unpacked archive holds outside the blocks (z0 to z10 and past z15 of a map, z0 to z12 and past z15
+of elevation), with the archive's header and metadata as they were. Header, dataset record, tiles, index, page table.
+
+- An index entry is 48 bytes: the tile's PMTiles id (8 bytes), then the 40 bytes above. Entries are in the order of the ids.
+- The last two ids stand for no tile: 2^63 - 2 is the archive's header, 2^63 - 1 its metadata, each stored as a tile is.
+- The page table has 12 bytes for every 256 entries: the first id (8) and the checksum of those entries (4). It is read when
+  the file is opened, a page of the index when a tile is looked up.
+- The ids of a page rise, from the one the table names; a page where they do not is damaged.
+- The header is written last, over zeros, so a file whose writing stopped has none.
+
+## Caps
+
+Each is checked before anything is allocated for it, and every offset and length against the length of the file.
+
+| What | Cap |
+|---|---|
+| A tile, an archive's metadata | 16 MiB |
+| The dataset record | 64 KiB |
+| Entries of a block | 341, and exactly the count of some level |
+| An index entry | 256 bytes |
+| Entries of a trunk file | 268,435,456 |
+| Files open at once | 32 |
+
+## What goes wrong, and what happens
+
+| Found | Then |
+|---|---|
+| The head or a block's index: a wrong checksum, a short file, a field out of range, a header that is not its name's | The file goes to `aside/` at the next read or write (not for a question what is held); the block is not held, so it is wanted again |
+| One tile's checksum; one page of a trunk file's index, or an offset in it | Only what it covers is unreadable. The file stays and serves the rest |
+| The same in a block whose origin is `source` | The block also counts as complete only to above that tile, so it is wanted again and the new one replaces it. Until the app is restarted; then the next read finds it again |
+| A greater format version in the name | Left where it is, reported in `newer`, not held |
+| A greater format version in the header under a name of this one | Damage of the head: a later version writes both, so this is a flipped byte |
+| An error of the disk, or an interrupted read | That read answers nothing; the file stays and is opened again next time |
+| Any other file in the folders | Left alone, counted in `foreign` |
+
+## What a later version may add
+
+Without a new version, because the reader of version 1 already copes:
+
+| Added | What version 1 does with it |
+|---|---|
+| Bytes after the known ones of an index entry, to 256 in all | Steps over them |
+| A state of a tile over 2 | Reads it as not here, and does not judge the header's depth by it |
+| Bits 1 to 7 of the flags, the 2 bytes at 22, the 4 at 56 of the header | Ignores them |
+| A schema, type, compression or hash maker with a new code | Reads it as unknown (a hash of an unknown maker as none) |
+| Keys of the dataset record | Keeps them |
+| A word for the origin | Protects the copy: no commit deletes it and it is never refreshed over. Remove and "Update from ..." still do |
+| An id past every tile's in a trunk file (z30's last) | Passes over it |
+
+Anything else is a new version, in the header and in the file's name together: the first 8 bytes stay where they are.
+
+**What it does not know it does not rewrite.** A file with any of the first four is served, but less detail leaves it whole and
+a later stop's tiles are staged beside it. Copying the unknown bytes was the other choice, and a wrong one: a field without a
+meaning here may hold an offset or speak of another tile, and would be false in the new file. The dataset record is copied,
+since it is about no place in the file.
+
+So a later version must keep the known fields true for a reader that sees nothing else, and give a tile a new state only where
+"not here" is an acceptable answer.
+
+## How far the trunk file reaches
+
+Reading: 268 million entries take a page table of 12 MB in memory, and a lookup one page of 12 kB. The planet's elevation from
+z0 to z12 is 22 million tiles, a continent's at z16 about 130 million. The cap was 4 million at first, which North America's box
+to z12 (4.5 million) passes; it cannot be raised later, since an older app would refuse such files.
+
+Writing: `TrunkFile.Writer` holds 48 bytes a tile in one array until the end, and up to three times that while the array
+grows: 48 MB for a million tiles, about 2 GB at its own limit of 44.7 million, which no phone has. A few million is
+what a phone's heap can bear; past that the index has to be spilled to a file, which changes no byte of the format (T584 decides).
+
+## Why it is laid out so
+
+- **Big-endian**, as the cell ledger is.
+- **The pick's facts are in the name** (depth, rank, age) and the rest in the folder: 60,000 blocks can be compared from a
+  listing. The cost is that a changed fact is a new name, so a replacement is two steps (rename, delete) and not one.
+- **An index of fixed entries at their tile's place**, not a packed one: 3.4 kB for a map block of about 850 kB.
+- **The index in front in a block, behind in a trunk file**: a block is made in memory and read with one read of its head; a
+  trunk file can hold hundreds of thousands of tiles and is written as a stream.
+- **A 16-byte hash**, the width the cell ledger reserved for the same purpose.
+
+`GET /blocks` reports what is held; `POST /blocks/fixture` writes made-up blocks to measure with (KDoc of `BlockRoutes.kt`).

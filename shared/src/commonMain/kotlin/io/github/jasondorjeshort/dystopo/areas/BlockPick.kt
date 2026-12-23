@@ -5,9 +5,10 @@ enum class MapSchema(val key: String) { UNKNOWN("unknown"), PUBLIC("public"), MI
 
 /**
  * T563: where a copy came from, which decides whether it can be protected ([BlockPlan.isProtected]): [FILE] is any archive
- * unpacked on the phone, [PACK] one still mounted.
+ * unpacked on the phone, [PACK] one still mounted. T570: [UNKNOWN] is one a later version of the app wrote and this one has no
+ * word for: nothing says it can be fetched again, so it is kept as a file's is.
  */
-enum class BlockOrigin { SOURCE, FILE, PEER, PACK }
+enum class BlockOrigin { SOURCE, FILE, PEER, PACK, UNKNOWN }
 
 /** T563: a source's version: its [name] and the date of its data ([dataMs]), either of them null when not known. */
 data class BlockVersion(val name: String? = null, val dataMs: Long? = null)
