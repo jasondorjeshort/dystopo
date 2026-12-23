@@ -300,6 +300,15 @@ def check_budget(report, budget):
     return {"set": budget.get("set"), "factor": budget.get("factor"), "rows": rows, "undeclared": bad, "red": bool(reasons), "reasons": reasons}
 
 
+def refused_budget(font_scale):
+    """T594, pure: the `budget` of a run at a text size other than 1.0 (`settings get system font_scale`), red with its reason
+    and no rows, or None at 1.0: the ceilings were set at 1.0, and a launch at 2.0 lays out more (wave 60: 5 % over)."""
+    if android_debug.screen_is_normal("font_scale", font_scale):
+        return None
+    return {"rows": [], "undeclared": [], "red": True, "refused": True,
+            "reasons": [f"not judged: the text size is {font_scale.strip()}, and the budget is for 1.0 (adb shell settings put system font_scale 1.0)"]}
+
+
 def _row(name, kind, median_ms, entry, reasons):
     ceiling_ms, mean_ms, sd_ms = entry.get("ceilingMs"), entry.get("meanMs"), entry.get("sdMs")
     row = {"name": name, "kind": kind, "medianMs": median_ms, "ceilingMs": ceiling_ms, "meanMs": mean_ms, "sdMs": sd_ms}
@@ -759,6 +768,14 @@ def main():
         return 0
     if not args.serial:
         ap.error("--serial is required")
+    if args.budget:  # T594: refused before the launches, which would take minutes and be compared with nothing
+        exe = args.adb or android_debug.adb_path()
+        scale = adb(exe, args.serial, "shell", "settings", "get", "system", "font_scale", timeout=30)[1] if exe else ""
+        refused = refused_budget(scale)
+        if refused:
+            log("RED: " + refused["reasons"][0])
+            print(json.dumps({"fontScale": scale.strip(), "launches": [], "budget": refused}, indent=1))
+            return 1
     out = run(args)
     if args.budget:
         out["budget"] = check_budget(out, load_report(args.budget))

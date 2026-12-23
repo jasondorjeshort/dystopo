@@ -1933,6 +1933,8 @@ def cards_step(server, exe, serial, step, shot_stem, ext):
     _, before_auto = adb(exe, serial, "shell", "settings get system accelerometer_rotation", timeout=30)
     _, before_rotation = adb(exe, serial, "shell", "settings get system user_rotation", timeout=30)
     density_before = None
+    if not android_debug.screen_is_normal("font_scale", before_scale):  # T594
+        print(f"cards: the text size was {before_scale.strip()} before the step, not 1.0", file=sys.stderr)
     try:
         adb(exe, serial, "shell", f"settings put system font_scale {step['scale']}", timeout=30)
         adb(exe, serial, "shell", "settings put system accelerometer_rotation 0", timeout=30)
@@ -2104,11 +2106,11 @@ def cards_step(server, exe, serial, step, shot_stem, ext):
                 server.json(path, method=method, timeout=60)
             except (urllib.error.URLError, OSError, ValueError, RuntimeError):
                 pass
-        adb(exe, serial, "shell", f"settings put system font_scale {rep['fontScaleBefore'] or '1.0'}", timeout=30)
-        adb(exe, serial, "shell", f"settings put system user_rotation {before_rotation.strip() if before_rotation.strip().isdigit() else '0'}", timeout=30)
-        adb(exe, serial, "shell", f"settings put system accelerometer_rotation {before_auto.strip() if before_auto.strip().isdigit() else '0'}", timeout=30)
+        # T594: on an emulator the normal values, never a size a run that died left behind.
+        for key, found in (("font_scale", before_scale), ("user_rotation", before_rotation), ("accelerometer_rotation", before_auto)):
+            adb(exe, serial, "shell", f"settings put system {key} {android_debug.screen_restore(serial, key, found)}", timeout=30)
         if density_before:
-            adb(exe, serial, "shell", f"wm density {density_before}", timeout=30)
+            adb(exe, serial, "shell", f"wm density {android_debug.screen_restore(serial, 'density', density_before)}", timeout=30)
         time.sleep(3)
     failed = [k for k, ok in c.items() if not ok]
     # T224: on its side `overlaps` is the record; T212's checks for the upright phone are reported, the second half's list.

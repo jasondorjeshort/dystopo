@@ -1400,6 +1400,8 @@ assert len(nl) == 1 and nl[0][3] == "map" and nl[0][2] is a11y.end_nav_landscape
 
 
 class _RotDev:
+    serial = "emulator-5604"
+
     def __init__(self):
         self.puts = []
 

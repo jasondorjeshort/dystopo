@@ -343,4 +343,10 @@ try:
 finally:
     shutil.rmtree(bd, ignore_errors=True)
 
+# T594: a budget is judged at text size 1.0 only (a setting never set is 1.0).
+for scale in ("1.0", "1", "null", "", "1.0\r\n"):
+    assert m.refused_budget(scale) is None, scale
+r = m.refused_budget("2.0\n")
+assert r["red"] is True and r["refused"] is True and r["rows"] == [] and "the text size is 2.0" in r["reasons"][0], r
+
 print("ok")

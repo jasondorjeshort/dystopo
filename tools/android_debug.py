@@ -40,6 +40,31 @@ TAG = "Dystopo"
 LINE = re.compile(r"debug server on port (\d+) token ([0-9a-f]+)")
 
 
+# T594: the screen settings a tool puts back after a step of its own. An emulator's are the normal ones whatever the tool
+# found: a run that died at text size 2.0 leaves 2.0, and the next one read it as "before" and put it back (wave 60's sweep).
+SCREEN_NORMAL = {"font_scale": "1.0", "density": "reset", "user_rotation": "0", "accelerometer_rotation": "1"}
+
+
+def screen_is_normal(key, found):
+    """T594, pure: whether `found` (`settings get system <key>`; for `density` the override's dpi, or "reset") is normal."""
+    found = (found or "").strip()
+    if found in ("", "null"):
+        return True  # never set: the system's default
+    try:
+        return float(found) == float(SCREEN_NORMAL[key])
+    except ValueError:
+        return found == SCREEN_NORMAL[key]
+
+
+def screen_restore(serial, key, found):
+    """T594, pure: the value to put back for `key` after a step that changed it and `found` this before: the normal one on an
+    emulator, a phone's own on a phone (the normal one when it had none)."""
+    found = (found or "").strip()
+    if (serial or "").startswith("emulator-") or found in ("", "null"):
+        return SCREEN_NORMAL[key]
+    return found
+
+
 def adb_path():
     sdk = os.environ.get("ANDROID_HOME") or os.path.join(os.environ.get("USERPROFILE", os.path.expanduser("~")), "Android", "sdk")
     exe = os.path.join(sdk, "platform-tools", "adb.exe" if os.name == "nt" else "adb")

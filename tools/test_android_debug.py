@@ -287,3 +287,13 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         m.adb = saved_adb
 print("device silent ok")
+
+# T594: what a tool puts back after a step that set the text size, display size or rotation: an emulator's normal values
+# whatever was found, a phone's own.
+assert [m.screen_is_normal("font_scale", v) for v in ("1.0", "1\n", "null", "", None, "2.0", "1.3")] == [True] * 5 + [False] * 2
+assert m.screen_is_normal("density", "reset") and not m.screen_is_normal("density", "540")
+for key, found, want in (("font_scale", "2.0", "1.0"), ("density", "540", "reset"), ("user_rotation", "1", "0"), ("accelerometer_rotation", "0", "1")):
+    assert m.screen_restore("emulator-5604", key, found) == want, key
+    assert m.screen_restore("a-phone", key, found) == found, key
+assert m.screen_restore("a-phone", "font_scale", "null\n") == "1.0"
+print("screen settings ok")
