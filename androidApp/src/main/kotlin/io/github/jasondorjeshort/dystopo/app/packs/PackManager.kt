@@ -371,15 +371,24 @@ class PackManager private constructor(private val app: DystopoApp) {
                 val swaps = listOfNotNull(dem to old?.dem, vector?.let { it to old?.vector }).map { (p, previous) ->
                     ReplaceFile.Swap(p.part, File(packsDir, PackNames.fileName(packName, p.role)), previous)
                 }
-                try {
+                val failure = try {
                     ReplaceFile.replaceAll(swaps)
+                    null
                 } catch (e: java.io.IOException) {
-                    if (open) app.reload() // the old map, closed above, back on the screen
-                    throw e
+                    e
                 }
-                swaps.forEach { archiveCache.remove(it.target.path) }
-                PlaceSearch.forget(packName)
-                catalogClient.forget(packName) // hashed again in the background like any pack that arrived another way
+                val terrainIn = !dem.part.isFile // renamed first: only the map file can have failed after it
+                if (terrainIn) {
+                    swaps.forEach { archiveCache.remove(it.target.path) }
+                    PlaceSearch.forget(packName)
+                    catalogClient.forget(packName) // hashed again in the background like any pack that arrived another way
+                }
+                if (failure != null) {
+                    if (open || terrainIn) app.reload() // the map closed above back on the screen, as its files now stand
+                    if (!terrainIn) throw failure
+                    val map = if (old?.vector != null) "the old map file is kept" else "there is no map file"
+                    throw java.io.IOException("${swaps.last().target.name} could not be saved; the new terrain file is in place and $map", failure)
+                }
             }
             // T189: the graph, when it names these archives; beside the vector archive the import just installed.
             val graph = graphPart?.let { gp -> installImportedGraph(packName, gp, graphName!!) }
