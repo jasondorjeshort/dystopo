@@ -43,6 +43,10 @@
 #                T454: two-maps-fixture.py restore runs before the part and after it whatever its exit (a kill by PID skips the
 #                part's own restore): two-maps\restore-before.json and two-maps\restore.json; table.json's memory traces the
 #                emulator's private bytes and the app's PSS after each collector.
+#   areas        (T571, debug build, after two-maps, the last debug part) tools/areas-part.py: the offline areas kept as tiles,
+#                over Rainier from the sweep's own server: a 5 km circle at Full, one of two overlapping circles removed, the
+#                held z14 view opened cold with the network off. Report areas.json (one entry per step), pictures in areas\.
+#                Skipped with -DeviceServer other than live: the part never reads the public map host.
 #   bothunits    (T139, T129's follow-up; T147: in every device sweep, -NoBothUnits leaves it out) android-ui.py bothunits: the scale bar's Both units choice set on
 #                the sweep's emulator (debug build) reaches a second one through a sync peer and back. The second emulator
 #                is booted on the matrix pattern (AVD <Avd>-b, console -MatrixEmuPort, default -EmuPort+2, debug forward
@@ -383,6 +387,9 @@ $allParts += 'a11y'; $deviceParts += 'a11y'
 # T339: the two-maps table, a debug-build device part
 $allParts += 'two-maps'; $deviceParts += 'two-maps'
 # end T339
+# T571: the offline areas' device steps, a debug-build device part
+$allParts += 'areas'; $deviceParts += 'areas'
+# end T571
 # T303: the owner's phone, opt-in with -Phone; not device parts (the sweep's emulator is not theirs).
 $phoneParts = @('phone-attach', 'phone-install', 'phone-tour', 'phone-startup', 'phone-diagnostics', 'phone-release')
 $allParts += $phoneParts
@@ -434,6 +441,10 @@ if ($machineLabel -and $a11yCeilingByMachine.ContainsKey($machineLabel)) { $ceil
 # 140 s; 1500 s leaves room for a first build in a fresh checkout and a loaded emulator.
 $ceilings['two-maps'] = 1500
 # end T339
+# T571: areas took about 300 s on the implementer's emulator, most of it downloads (1,414 and 352 tiles) and four cold
+# starts; 1200 s leaves room for a loaded PC and for the steps the wave's later tasks add.
+$ceilings['areas'] = 1200
+# end T571
 # T288: features took 322 to 421 s before its drive step; the step (Plan drives for, its help and three drives on the
 # montblanc pack, with the pack's push, a cold start and the phone's first routing graph) took 283 to 328 s alone on the
 # implementer's emulator, so about 750 s for the part: 1500 s, twice that, for a loaded emulator and a slow graph build.
@@ -554,9 +565,9 @@ $outsideTimeoutS = 1800
 
 # T292: the order the Part calls below run in (not $allParts: startup and a11y run after bothunits, apk-strings last);
 # tools/test_sweep_summary.py checks it against the calls. -ListParts prints it (the header gives the shape) and exits.
-$runOrder = @('check', 'server', 'notices', 'roads-fitness', 'tour', 'demo-static', 'demo-serve', 'live', 'sync-sim', 'route-sheet', 'device-boot', 'device-tour', 'routes', 'search', 'probe', 'bothunits', 'startup', 'a11y', 'two-maps', 'release', 'first-run', 'features', 'features-sky', 'features-routes', 'recenter', 'permissions', 'diagnostics', 'upgrade', 'background', 'network', 'update', 'matrix', 'phone-attach', 'phone-install', 'phone-tour', 'phone-startup', 'phone-diagnostics', 'phone-release', 'apk-strings')
+$runOrder = @('check', 'server', 'notices', 'roads-fitness', 'tour', 'demo-static', 'demo-serve', 'live', 'sync-sim', 'route-sheet', 'device-boot', 'device-tour', 'routes', 'search', 'probe', 'bothunits', 'startup', 'a11y', 'two-maps', 'areas', 'release', 'first-run', 'features', 'features-sky', 'features-routes', 'recenter', 'permissions', 'diagnostics', 'upgrade', 'background', 'network', 'update', 'matrix', 'phone-attach', 'phone-install', 'phone-tour', 'phone-startup', 'phone-diagnostics', 'phone-release', 'apk-strings')
 if ($ListParts) {
-    $debugBuild = @('device-boot', 'device-tour', 'routes', 'search', 'probe', 'bothunits', 'startup', 'a11y', 'two-maps', 'phone-install', 'phone-tour', 'phone-startup', 'phone-diagnostics')
+    $debugBuild = @('device-boot', 'device-tour', 'routes', 'search', 'probe', 'bothunits', 'startup', 'a11y', 'two-maps', 'areas', 'phone-install', 'phone-tour', 'phone-startup', 'phone-diagnostics')
     $i = 0
     $list = foreach ($p in $runOrder) {
         $i++
@@ -1836,6 +1847,7 @@ try {
     $debugDeviceParts += 'startup' # T268 (end T268)
     $debugDeviceParts += 'a11y' # T270 (end T270)
     $debugDeviceParts += 'two-maps' # T339 (end T339)
+    $debugDeviceParts += 'areas' # T571 (end T571)
     $needDevtool = @('tour', 'demo-serve', 'live', 'sync-sim', 'route-sheet') + $(if ($DeviceServer -eq 'live' -and -not $NoDevice) { $debugDeviceParts } else { @() }) |
         Where-Object { Want $_ }
     # T436: roads-fitness runs devtool roads-survey
@@ -2066,7 +2078,7 @@ try {
                 '--baseline', 'tools/a11y-baseline.json', '--dem', $dem, '--osm', $osm, '--out', (Join-Path $Out 'a11y')) (Join-Path $Out 'a11y.json') (Join-Path $Out 'a11y.err.log')
         }
         # end T270
-        # T339: the two-maps table (tools/two-maps-part.py), the last debug part: it moves the phone's maps aside for the
+        # T339: the two-maps table (tools/two-maps-part.py): it moves the phone's maps aside for the
         # fixture's two (copied from -DataDir's two-maps\ when built there from the same recipe, else built into out\two-maps\
         # once), empties the online cache, restarts the app at each network phase, and at the end puts the maps, the network
         # and the app back, so the release parts after it find the phone as a11y left it.
@@ -2090,6 +2102,14 @@ try {
                 '--out', (Join-Path $Out 'two-maps\table.json')) (Join-Path $Out 'two-maps.json') (Join-Path $Out 'two-maps.err.log')
         } -Before { Restore-TwoMaps 'before' } -After { param($code) Restore-TwoMaps 'after' $code }
         # end T339
+        # T571: the offline areas' device steps (tools/areas-part.py), each task of ADR 0089's wave its own; a step added there needs
+        # no line here. The phone downloads from the sweep's live server; without one there is nothing it may load, so it is skipped.
+        $null = Part 'areas' {
+            if ($DeviceServer -ne 'live') { $script:partNote = "no server of the sweep's own (-DeviceServer $DeviceServer)"; return 'skip' }
+            Run $py @('-I', 'tools/areas-part.py', '--serial', $serial, '--port', "$Port", '--server', $deviceServerArg,
+                '--out', (Join-Path $Out 'areas\areas.json')) (Join-Path $Out 'areas.json') (Join-Path $Out 'areas.err.log')
+        }
+        # end T571
         Stop-Server 'device-server' # T105: the debug parts are done; the release build has no server unless a part types one
         $script:emuPhase = 'release' # T233: a reboot from here boots only; every release part installs its own APK
         $null = Part 'release' {
