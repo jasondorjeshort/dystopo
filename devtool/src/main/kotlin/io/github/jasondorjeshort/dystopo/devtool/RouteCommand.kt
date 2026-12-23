@@ -1403,7 +1403,12 @@ internal object RoutePiecesReport {
             "oneGraph" to inOne.size, "pieces" to inPieces.size, "onlyPieces" to onlyPieces.size, "onlyOneGraph" to onlyOne.size,
             "onlyPiecesAt" to onlyPieces.take(MAX_JOINS).map { it.json() }, "onlyOneGraphAt" to onlyOne.take(MAX_JOINS).map { it.json() },
         )
-        out["routes"] = listOf(TravelMode.HIKE, TravelMode.BIKE, TravelMode.DRIVE).associate { it.name.lowercase() to compare(it, src, one, pieces, onlyPieces, onlyOne) }
+        val near = nearJoins(pieces, parts.map { it.x to it.y }, onlyPieces)
+        out["nearJoins"] = near.groupingBy { it.kind() }.eachCount().toSortedMap() + linkedMapOf("pairs" to near.size, "refused" to near.count { !it.joined }, "refusedAt" to near.filter { !it.joined }.take(MAX_JOINS).map { it.json() })
+        File(dir, "near-joins.json").writeText(MiniJson.encode(near.map { it.json() }))
+        val lines = ArrayList<Map<String, Any?>>()
+        out["routes"] = listOf(TravelMode.HIKE, TravelMode.BIKE, TravelMode.DRIVE).associate { it.name.lowercase() to compare(it, src, one, pieces, onlyPieces, onlyOne, lines) }
+        File(dir, "differing-routes.json").writeText(MiniJson.encode(lines))
         out["files"] = linkedMapOf("indexMicros" to indexMicros, "reads" to opens.get(), "unreadable" to files.mapNotNull { it.error })
         return out
     }
@@ -1446,7 +1451,46 @@ internal object RoutePiecesReport {
         return out
     }
 
-    private fun compare(mode: TravelMode, src: PartitionedRoute.Source, one: TiledGraph, pieces: TiledGraph, onlyPieces: List<Join>, onlyOne: List<Join>): Map<String, Any?> {
+    /** One pair of nodes in blocks [a] and [b] within [GraphPieces.JOIN_M] but not at one place: how far each lies from the blocks' shared border, and its ways. */
+    private class Near(val a: Pair<Int, Int>, val b: Pair<Int, Int>, val at: List<Double>, val at2: List<Double>, val level: Int, val ways: List<String>, val ways2: List<String>, val only: Boolean, val joined: Boolean) {
+        private fun off(p: List<Double>): Double {
+            val m = WebMercator.EARTH_CIRCUMFERENCE_M * Math.cos(Math.toRadians(p[0])) / 2048
+            val dx = if (a.first == b.first) 0.0 else Math.abs(WebMercator.lonToX(p[1], 11) - maxOf(a.first, b.first))
+            val dy = if (a.second == b.second) 0.0 else Math.abs(WebMercator.latToY(p[0], 11) - maxOf(a.second, b.second))
+            return maxOf(dx, dy) * m
+        }
+        val offM = off(at); val offM2 = off(at2)
+        fun kind() = (if (offM <= 0.5 && offM2 <= 0.5) "onBorder" else "offBorder") + (if (ways.any { it in ways2 }) "SameWay" else "OtherWay")
+        fun json() = linkedMapOf("a" to a.toList(), "b" to b.toList(), "at" to at, "at2" to at2, "apartM" to metres(at[0], at[1], at2[0], at2[1]), "offM" to offM, "offM2" to offM2, "level" to level, "ways" to ways, "ways2" to ways2, "kind" to kind(), "onlyPieces" to only, "joined" to joined)
+    }
+
+    /** Every pair of nodes of neighbouring blocks, corners too, within 2 m and one level, the nearest of each, each pair once; [Near.joined] when the router steps between them. */
+    private fun nearJoins(g: TiledGraph, blocks: List<Pair<Int, Int>>, onlyPieces: List<Join>): List<Near> {
+        val out = LinkedHashMap<List<Any>, Near>()
+        fun ways(h: RoutingGraph, n: Int) = (h.adjStart[n] until h.adjStart[n + 1]).map { h.adjEdge[it] shr 1 }.map { "${h.wayClass(it).name.lowercase()} ${h.name(it) ?: "-"}" }
+        for ((x, y) in blocks) for (dy in -1..1) for (dx in -1..1) {
+            if (dx == 0 && dy == 0) continue
+            val a = x to y; val b = x + dx to y + dy
+            val p = g.pieces(x, y).firstOrNull() ?: continue
+            val q = g.pieces(b.first, b.second).firstOrNull() ?: continue
+            for (n in 0 until p.graph.nodeCount) {
+                if (!p.boundary[n]) continue
+                val level = p.graph.nodeLevel[n].toInt()
+                val lon = p.graph.nodeLon[n]; val lat = p.graph.nodeLat[n]
+                if (q.twin(lon, lat, false, level) >= 0) continue
+                val m = q.twin(lon, lat, true, level)
+                if (m < 0) continue
+                val forward = a.second < b.second || a.second == b.second && a.first < b.first
+                val key = if (forward) listOf(a, n, b, m) else listOf(b, m, a, n)
+                if (key in out) continue
+                val at = listOf(lat / 1e6, lon / 1e6); val at2 = listOf(q.graph.nodeLat[m] / 1e6, q.graph.nodeLon[m] / 1e6)
+                out[key] = Near(a, b, at, at2, level, ways(p.graph, n), ways(q.graph, m), onlyPieces.any { it.lat == at[0] && it.lon == at[1] && it.lat2 == at2[0] && it.lon2 == at2[1] || it.lat == at2[0] && it.lon == at2[1] && it.lat2 == at[0] && it.lon2 == at[1] }, q.twinOf(p, n) == m)
+            }
+        }
+        return out.values.toList()
+    }
+
+    private fun compare(mode: TravelMode, src: PartitionedRoute.Source, one: TiledGraph, pieces: TiledGraph, onlyPieces: List<Join>, onlyOne: List<Join>, lines: MutableList<Map<String, Any?>>): Map<String, Any?> {
         val b = src.box
         var asked = 0; var both = 0; var neither = 0; var acrossBlocks = 0
         var worstM = 0.0; var worstShare = 0.0; var worstAscentM = 0.0; var worstTimeS = 0.0
@@ -1467,6 +1511,10 @@ internal object RoutePiecesReport {
                 worstM = maxOf(worstM, apart); worstShare = maxOf(worstShare, apart / maxOf(1.0, a.distanceM)); worstTimeS = maxOf(worstTimeS, Math.abs(a.timeS - p.timeS))
                 worstAscentM = maxOf(worstAscentM, Math.abs((a.ascentM ?: 0.0) - (p.ascentM ?: 0.0)))
             }
+            if (apart == null || apart > SAME_M) lines += linkedMapOf(
+                "mode" to mode.name.lowercase(), "from" to listOf(la, lo), "to" to listOf(la2, lo2), "oneGraphM" to a?.distanceM, "piecesM" to p?.distanceM,
+                "oneGraph" to a?.route?.points?.map { listOf(it.lat, it.lon) }, "pieces" to p?.route?.points?.map { listOf(it.lat, it.lon) },
+            )
             if (apart == null || apart > SAME_M) differ += linkedMapOf(
                 "from" to listOf(la, lo), "to" to listOf(la2, lo2), "oneGraphM" to a?.distanceM, "piecesM" to p?.distanceM, "oneGraphTimeS" to a?.timeS, "piecesTimeS" to p?.timeS,
                 "failure" to ((x as? RouteResult.Failed) ?: (y as? RouteResult.Failed))?.json(),

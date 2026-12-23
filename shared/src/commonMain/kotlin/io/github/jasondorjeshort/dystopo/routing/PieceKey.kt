@@ -13,7 +13,11 @@ import io.github.jasondorjeshort.dystopo.pmtiles.ByteWriter
  * - every map tile the piece reads: the block's tiles at the zoom read (z14, or the deepest held), by [TileHash];
  * - every height it reads: the block's z13 tiles ([heightZoom] less where elevation stops shallower);
  * - how the tiles are read (the schema, whether cars are routed) and the builder's version, [GraphTileFile.VERSION]: whatever
- *   changes the bytes built from the same tiles raises that, as it does for every graph file.
+ *   changes the bytes built from the same tiles raises that, as it does for every graph file. The key cannot see a changed
+ *   builder: **whoever changes its output raises [GraphTileFile.VERSION]**, or old pieces stay current.
+ *
+ * Equal keys promise equal ways, not equal bytes: the order of a tile's features is not in [TileHash], though the builder's snap
+ * (the first vertex of a place stays) and a map's drawing follow it.
  *
  * Not in it: the neighbours (no piece reads them), the dataset's name and the delivery (one content, one piece), the shallower
  * map tiles and the deeper heights (not read), the build time.
@@ -52,8 +56,11 @@ object PieceKey {
         val any = heights.any { it != null }
         w.u8(if (any) heightZoom else 255)
         if (any) for (h in heights) put(h)
-        return "p1-" + Sha256.toHex(Sha256().update(w.toByteArray()).digest().copyOf(16))
+        return PREFIX + Sha256.toHex(Sha256().update(w.toByteArray()).digest().copyOf(16))
     }
+
+    /** Whether [fingerprint] is a routing piece's key. */
+    fun isKey(fingerprint: String): Boolean = fingerprint.startsWith(PREFIX)
 
     /** The tiles at [z] of block ([px], [py]), row by row; above z11 the one tile over it. */
     fun tiles(px: Int, py: Int, z: Int): List<Pair<Int, Int>> {
@@ -65,5 +72,6 @@ object PieceKey {
     /** The deepest heights a piece reads ([DemElevation]). */
     const val MAX_HEIGHT_ZOOM = 13
 
+    private const val PREFIX = "p1-"
     private const val ZOOM = PartitionedGraphBuild.ZOOM
 }

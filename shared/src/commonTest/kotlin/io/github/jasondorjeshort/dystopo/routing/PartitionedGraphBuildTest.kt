@@ -243,6 +243,64 @@ class PartitionedGraphBuildTest {
         }
     }
 
+    /** The two blocks of [tiles] built apart and routed on together; [key] begins each fingerprint: a routing piece's "p1-", or a pack's. */
+    private fun apart(tiles: Map<Long, ByteArray>, key: String = "p1-"): TiledGraph =
+        if (key == "p1-") TiledGraph(emptyList(), files = pieceFiles(tiles, key).map { (p, b) -> PieceFile(p.first, p.second) { o, n -> b.copyOfRange(o.toInt(), minOf(b.size.toLong(), o + n).toInt()) } })
+        else TiledGraph(pieceFiles(tiles, key).map { GraphTileFile.open(it.second) })
+
+    private fun pieceFiles(tiles: Map<Long, ByteArray>, key: String) = PartitionedGraphBuild.partitions(14, tiles.keys).map { p ->
+        (p.x to p.y) to PartitionedGraphBuild().partition(14, p.x, p.y, p.ids, "file", "$key${p.x}-${p.y}") { tz, tx, ty -> tiles[TileIds.fromZxy(tz, tx, ty)] }.file
+    }
+
+    @Test
+    fun aDeadEndShortOfTheBorderJoinsNoOtherBlocksRoadBesideIt() {
+        // T577: the western block's road is cut at the border; in the eastern one a road ends 0.4 m short of it, 1.8 m from the cut,
+        // and never meets it (London, a minor road beside a footway). The eastern copy of the western road lies far off.
+        val f = BorderJoinFixture()
+        val deadEnd = listOf(1 to 2101, 2900 to 2201)
+        val toY = 2101 + 100.0 * 1999 / 2899
+        fun tiles(cls: String) = f.pair(f.props("tertiary"), f.props("tertiary"), rightY = 3000, extraRight = listOf(f.props(cls) to deadEnd))
+        for (mode in listOf(TravelMode.DRIVE, TravelMode.HIKE)) {
+            assertIs<RouteResult.Failed>(f.across(f.build(RoutingGraphBuilder(), tiles("minor")), mode, toY), "$mode, one graph")
+            assertIs<RouteResult.Failed>(f.across(apart(tiles("minor")), mode, toY), "$mode, pieces")
+            // Two packs, clipped each its own way, join as they always have.
+            assertIs<RouteResult.Found>(f.across(apart(tiles("minor"), "pack-"), mode, toY), "$mode, packs")
+            // One class and name: the two may be one road.
+            assertIs<RouteResult.Found>(f.across(apart(tiles("tertiary")), mode, toY), "$mode, one road")
+        }
+    }
+
+    @Test
+    fun aWayThatChangesClassAtTheBorderStillJoins() {
+        // Cut at the border itself (1.5 m apart), or within the build's 1 m snap of the other end though short of the border.
+        val f = BorderJoinFixture()
+        assertIs<RouteResult.Found>(f.across(apart(f.pair(f.props("tertiary"), f.props("minor"))), TravelMode.HIKE), "both cut at the border")
+        val near = f.pair(f.props("tertiary"), f.props("tertiary"), rightY = 3000, extraRight = listOf(f.props("minor") to listOf(2 to 2097, 2900 to 2197)))
+        assertIs<RouteResult.Found>(f.across(apart(near), TravelMode.HIKE, 2097 + 100.0 * 1998 / 2898), "0.8 m inside the border")
+    }
+
+    @Test
+    fun noJoinBetweenLevelsNorToAJunctionNorToAnEndAlreadyJoined() {
+        val f = BorderJoinFixture()
+        val road = f.props("tertiary")
+        val bridge = linkedMapOf<String, Value>("class" to Value.StringValue("tertiary"), "brunnel" to Value.StringValue("bridge"))
+        val far = f.rightY + 3 // 2.7 m apart: the cut ends' join, which the plain road makes
+        assertIs<RouteResult.Found>(f.across(apart(f.pair(road, road, rightY = far)), TravelMode.DRIVE, f.rightAt(2000.0, far)))
+        val cases = listOf(
+            Triple("another level, 1.5 m", f.pair(bridge, road), f.rightY),
+            Triple("another level, 2.7 m", f.pair(bridge, road, rightY = far), far),
+            // A second road starts at the eastern cut: that node has two edges.
+            Triple("two edges, 2.7 m", f.pair(road, road, rightY = far, extraRight = listOf(road to listOf(0 to 2103, 2900 to 1500))), far),
+            // Another western road's cut lies 0.7 m from the eastern one, on its other side: those two are one road.
+            Triple("already joined, 2.7 m", f.pair(road, road, rightY = far, extraLeft = listOf(road to listOf(1096 to 2105, 4196 to 2105))), far),
+        )
+        for ((why, tiles, rightY) in cases) for (mode in listOf(TravelMode.DRIVE, TravelMode.HIKE)) {
+            val toY = f.rightAt(2000.0, rightY)
+            assertIs<RouteResult.Failed>(f.across(f.build(RoutingGraphBuilder(), tiles), mode, toY), "$why, $mode, one graph")
+            assertIs<RouteResult.Failed>(f.across(apart(tiles), mode, toY), "$why, $mode, pieces")
+        }
+    }
+
     @Test
     fun aPiecesHeightsAreItsOwnTilesAlone() {
         // Heights rising to the east and the south; a tile's bytes name it, the decoder paints it.

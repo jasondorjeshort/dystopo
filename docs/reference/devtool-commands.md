@@ -431,9 +431,14 @@ meet there), `routes` per mode (the pairs of a 7 by 7 grid in eight bearings at 
 part (`partAt`) and the joins only one side has that they use; `worst`), `files` (`reads`: each opens and closes the file, none stays
 open; `unreadable`). With `--pieces` the one graph takes its heights from z13 alone, as the pieces do.
 
-Pieces join at load: any two nodes of one level within 2 m, and past that, up to 3 m, the two cut ends of one road (same level,
+Pieces join at load (`GraphPiece.twinOf`): two nodes of one level within 2 m that may be one place (within the builder's 1 m snap,
+or a way of one class and name at both, or both cut at the border itself; a road that ends short of the border beside another
+block's road is not), and past that, up to 3 m, the two cut ends of one road (same level,
 class and name, each the nearest such end to the other, one edge each, no other twin; `GraphPiece.cutTwin`), which is the build's
-border join (T524) over a border the build never sees. `borders` counts those as `within3m`; `lost2to3m` are the ends within 3 m
+border join (T524) over a border the build never sees. Two packs, or a pack and an area, take any node of one level within 2 m, as
+before, and the 3 m join where they meet at a z11 border. `nearJoins` counts the pairs within 2 m not at one place by kind (both
+ends within 0.5 m of the border or not, a way of one class and name at both or not) and those `refused`; `near-joins.json` and
+`differing-routes.json` (both lines of every route that differs) in `--part-dir` hold them all. `borders` counts those as `within3m`; `lost2to3m` are the ends within 3 m
 left apart (`lostAt`), most of them different roads.
 
 ### The tile's content hash

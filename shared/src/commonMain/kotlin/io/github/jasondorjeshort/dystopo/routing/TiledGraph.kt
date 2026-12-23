@@ -72,29 +72,61 @@ class GraphPiece(
 
     /**
      * This piece's node that node [n] of [from] continues at, -1 when there is none: what the router steps to. The exact twin,
-     * between two graph files else the nearest within [GraphPieces.JOIN_M] ([twin]), else [cutTwin].
+     * between two graph files else the nearest within [GraphPieces.JOIN_M] ([nearTwin]), else [cutTwin].
      */
     fun twinOf(from: GraphPiece, n: Int): Int {
         val g = from.graph
-        val tolerant = graph.source != g.source
-        val m = twin(g.nodeLon[n], g.nodeLat[n], tolerant, g.nodeLevel[n].toInt())
-        return if (m >= 0 || !tolerant) m else cutTwin(from, n)
+        val m = twin(g.nodeLon[n], g.nodeLat[n], tolerant = false, level = g.nodeLevel[n].toInt())
+        if (m >= 0 || graph.source == g.source) return m
+        val near = nearTwin(from, n)
+        return if (near >= 0) near else cutTwin(from, n)
     }
+
+    /** T577: a routing piece of one map block (its fingerprint a [PieceKey]), its roads searched as they are. */
+    private val routingPiece: Boolean = overlay == null && PieceKey.isKey(graph.source.fingerprint)
+
+    /**
+     * The boundary node of node [n]'s level within [GraphPieces.JOIN_M] of it, the nearest. T577: between two routing pieces only a
+     * node that may be the same place ([mayMeet]): each block's tiles hold what crosses its border, so a road that ends short of
+     * the border goes on nowhere, however near another block's road passes. Packs were clipped each its own way, and take any.
+     */
+    private fun nearTwin(from: GraphPiece, n: Int): Int {
+        val g = from.graph
+        val pieces = routingPiece && from.routingPiece
+        return nearest(g.nodeLon[n], g.nodeLat[n], g.nodeLevel[n].toInt(), GraphPieces.JOIN_M) { m -> !pieces || mayMeet(from, n, m) }
+    }
+
+    /**
+     * T577: whether node [m] here and node [n] of [from], within [GraphPieces.JOIN_M], may be one place of the network: within the
+     * builder's snap ([RoutingGraphBuilder.SNAP_M]: one build over both would merge them), or a way of one class and name at
+     * both, or both cut at the border itself. Not "on the border" alone: the snap pulls a cut end onto a vertex up to 1 m inside,
+     * and a road's dead end can lie as near.
+     */
+    private fun mayMeet(from: GraphPiece, n: Int, m: Int): Boolean {
+        val g = from.graph
+        if (TrackStats.distanceM(g.nodeLat[n] / E6, g.nodeLon[n] / E6, graph.nodeLat[m] / E6, graph.nodeLon[m] / E6) <= RoutingGraphBuilder.SNAP_M) return true
+        if (borderM(m) <= ROUND_M && from.borderM(n) <= ROUND_M) return true
+        for (i in graph.adjStart[m] until graph.adjStart[m + 1]) for (k in g.adjStart[n] until g.adjStart[n + 1]) {
+            if (sameWay(graph.adjEdge[i] shr 1, g, g.adjEdge[k] shr 1)) return true
+        }
+        return false
+    }
+
+    /** Whether edge [e] here and edge [f] of [g] have one class and name. */
+    private fun sameWay(e: Int, g: RoutingGraph, f: Int): Boolean = graph.edgeClass[e] == g.edgeClass[f] && graph.name(e) == g.name(f)
 
     /**
      * T577 (ADR 0089 item 11): the other end of a road cut at a border and simplified apart by the two tiles, up to
      * [GraphPieces.CUT_JOIN_M] away: what the build's border join (T524) does where it sees both sides, by the same rule. Both
      * nodes are [cutEnd]s in different squares, of one level, class and name, each the nearest such end to the other, and
-     * neither has a twin within [GraphPieces.JOIN_M] (so the step goes both ways or not at all). A junction, a carriageway
+     * neither has a [nearTwin] (so the step goes both ways or not at all). A junction, a carriageway
      * already joined and a road that ends beside another stay apart.
      */
     fun cutTwin(from: GraphPiece, n: Int): Int {
         if (from.x == x && from.y == y || !from.cutEnd(n)) return -1
         val m = nearestCutEnd(from, n)
         if (m < 0 || from.nearestCutEnd(this, m) != n) return -1
-        val apart = nearest(from.graph.nodeLon[n], from.graph.nodeLat[n], from.graph.nodeLevel[n].toInt(), GraphPieces.JOIN_M) < 0 &&
-            from.nearest(graph.nodeLon[m], graph.nodeLat[m], graph.nodeLevel[m].toInt(), GraphPieces.JOIN_M) < 0
-        return if (apart) m else -1
+        return if (nearTwin(from, n) < 0 && from.nearTwin(this, m) < 0) m else -1
     }
 
     /** This piece's [cutEnd] nearest to cut end [n] of [from], of its level, class and name, within [GraphPieces.CUT_JOIN_M]; else -1. */
@@ -102,7 +134,7 @@ class GraphPiece(
         val g = from.graph
         val f = g.adjEdge[g.adjStart[n]] shr 1
         return nearest(g.nodeLon[n], g.nodeLat[n], g.nodeLevel[n].toInt(), GraphPieces.CUT_JOIN_M) { m ->
-            cutEnd(m) && (graph.adjEdge[graph.adjStart[m]] shr 1).let { e -> graph.edgeClass[e] == g.edgeClass[f] && graph.name(e) == g.name(f) }
+            cutEnd(m) && sameWay(graph.adjEdge[graph.adjStart[m]] shr 1, g, f)
         }
     }
 
@@ -162,6 +194,8 @@ class GraphPiece(
         const val CELL_E6 = CELL_DEG * E6
         /** T577: a node this close to a border (metres) lies on it: a clipped end, moved only by the microdegree rounding. */
         const val CUT_M = 0.5
+        /** T577: a node on the border itself: what rounding to microdegrees leaves (0.06 m), and a hair more. */
+        const val ROUND_M = 0.1
         /** Position and level in one key: the level in the top bits, where valid microdegrees leave room for it. */
         fun pos(lon: Int, lat: Int, level: Int): Long = (lon.toLong() shl 32) xor (lat.toLong() and 0xFFFFFFFFL) xor (level.toLong() shl 62)
         fun cell(lon: Int, lat: Int): Long = (floor(lon / CELL_E6).toLong() shl 32) xor (floor(lat / CELL_E6).toLong() and 0xFFFFFFFFL)

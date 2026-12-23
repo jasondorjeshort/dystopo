@@ -92,6 +92,26 @@ class JoinedRouterTest {
     }
 
     @Test
+    fun theJoinCrossesARoadCutAtABlocksEdgeInRoutingPieces() {
+        // T577: the start's map as two routing pieces; its road to B is cut at their border with the ends [apart] metres apart.
+        val edge = 0.17578125 // the z11 border 1025
+        val primary = WayAttrs(WayClass.PRIMARY, Surface.PAVED, name = "Main Road")
+        fun piece(x: Int, vararg lines: WayLine): GraphTileArchive {
+            val g = graph(*lines, source = GraphSource("piece-$x", "p1-$x", "", 14, 0, drive = true))
+            return GraphTileFile.open(GraphTileFile.encode(g))
+        }
+        fun plan(apart: Double): RouteResult {
+            val lat = 0.2 + apart / 111_195
+            val west = piece(1024, WayLine.of(minor, 0.1 to 0.1, 0.2 to 0.1), WayLine.of(primary, 0.2 to 0.1, 0.2 to edge))
+            val east = piece(1025, WayLine.of(primary, lat to edge, lat to 0.3514))
+            val map = DetailLayer("start", TiledGraph(listOf(west, east)), 10, listOf(tile(0.1, 0.1)))
+            return JoinedRouter(listOf(map, endMap()), roads(), straightMaxM = 0.0).route(0.1, 0.1, 0.1, 1.3, TravelMode.DRIVE)
+        }
+        for (apart in listOf(0.0, 1.5, 2.7)) assertEquals(listOf("out", "in"), assertNotNull(found(plan(apart)).join).handovers.map { it.side }, "$apart m")
+        assertIs<RouteResult.Failed>(plan(3.6), "3.6 m apart is no join")
+    }
+
+    @Test
     fun spansCoverThePointsInOrder() {
         val plan = found(JoinedRouter(listOf(startMap(), endMap()), roads()).route(0.1, 0.1, 0.1, 1.3, TravelMode.DRIVE))
         assertEquals(0, plan.layers.first().first)
