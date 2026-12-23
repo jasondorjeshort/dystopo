@@ -7,7 +7,7 @@ Resume: `docs/reference/machines.md`, the `wave`, `brief`, `sweep` and `release`
 ## Now
 
 - **T557**: pushed at 77ff5355, its second verification under way. The first stopped at `check` on `TileIndexSnapshotTest`, a fault in that test's `kill()` (fixed on the branch); the app's own fault behind it is wave 61's T593.
-- **Wave 61's session** merges no app code until `v0.1.60-alpha` is on the remote, except T592 (a failed rename or a kill can lose a map or the area list), which joins this wave only if verified and merged before T557 merges. It is told when T557 is pushed and before the hold on `main`, and keeps the PC clear during the sweep. T563 (ae68b690) is in this release: suspect its `TileCover.kt` edit first if an area download or tile count goes red.
+- **Wave 61's session** merges no more app code until `v0.1.60-alpha` is on the remote; it is told before the hold on `main` and keeps the PC clear during the sweep. T563 (ae68b690) and T592 (b46bc3aa) are in this release. Suspects: T563's `TileCover.kt` if an area download or tile count goes red; T592's `ReplaceFile.kt`, `PackDownloader.save` and `PackManager.importFiles` if `first-run`, `upgrade`, `open-with` or a step that seeds or removes an area does. No `check` has run on T592 together with T563 and T534: the sweep's is the first. T592's release note: "Importing or updating a map you already have no longer risks losing the old one if the phone stops or the save fails partway."
 - Runs queue behind the second checkout's `out/w60/scratch/gated-verify.ps1` [no-check: gitignored out/]; each task's inputs, output (`<id>-verify*`) and the agents launched (`agent-ids.txt`) lie beside it. No duplicate of a run still under way.
 
 ## Next
