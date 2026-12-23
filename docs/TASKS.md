@@ -91,6 +91,7 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T584 (the first writer of whole files), T563 (the grid), T564 (the schema's values), T572a (the caller).
 **Done when:** `BlockStoreTest` cuts a write at every step (short temporary file, no rename, a torn index, a flipped byte) and finds the block wholly old, wholly new or set aside; a newer format version is left alone and reported; on an emulator 500 blocks written in under 15 s and a cold tile read at p50 under 3 ms (`GET /blocks`); `check` green.
 **Checks:** `{"checks":[{"name":"block-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*BlockFile*",":androidApp:testDebugUnitTest","--tests","*BlockStore*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-23. Follow-ups: a time far in the future never ages, and a bad tile whose refetch ranks lower stays wanted without end (T573a); the phone's content hash (T572a); copies left by a kill and no limit on `aside/` (T573a, T576); the trunk writer's index is held in memory (T584); the speed on a real phone.
 
 ### T571. Room to work: a pure move, the sweep part and the figures before
 **Goal:** no behaviour change. The pin and removal code of `Areas.kt` moves to its own file; a sweep part `areas` (`tools/areas-part.py`, its line in `sweep.ps1` and the map `sweep-parts.json`) takes this wave's device steps, since `features` is past its ceiling (T470); and the figures ADR 0089's predictions are read against are measured on `main` as it is.
@@ -294,6 +295,12 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T578a (adopts the graphs a phone holds: one built before this keeps its cut ends, which the pieces' join then finds), T582 (byte-equal pieces on phone and server).
 **Done when:** the Rainier road is a test that is red on today's build; the cause is in the finding; on T577's eight boxes, from the tile cache with nothing fetched, the links only the pieces make are counted before and after, each remaining one named; borders inside a z11 tile are looked at too; no route gets longer without a reason in the report; build time and peak heap within 5%; `check` green.
 **Checks:** `{"checks":[{"name":"border-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*PartitionedGraph*","--tests","*BorderJoin*","--no-daemon"],"exit":0,"timeout":2400}]}`
+
+### T597. A server that could not read a region's outline once asks again [the coordinator, 2026-12-23]
+**Goal:** `ExtractDownloads.poly` fetches a region's `.poly` once and remembers a failure for the life of the process, so one refused connection makes the server answer every outdoors build of that region with 422 until it is restarted (two CI runs on 2026-12-23, 51435145166 and 51457331486: `"problem":"ConnectException: null"`; a home server started before its network has the same). A failure is asked again after a short wait that grows, never more than one request at a time and never in a tight loop (fair use of the free host); an outline on disk is used as today; while the outline is unknown the refusal says that it could not be read and why, not that nothing covers the box, with a status that tells a client to try again. CI's step prints the server's answer when a build is refused (`curl -f` hides it).
+**Owns:** `serverlib` `ExtractDownloads.kt`, the lines of `BuildRoutes.kt` that plan the source, their tests; the image job's step in `.github/workflows/ci.yml`; `docs/SERVER.md`.
+**Done when:** a test that is red on `main`: the first fetch fails, a build is refused with the reason, and after the wait the same build is accepted without a restart; a test that many requests during the wait send no second fetch; the phone's and the viewer's handling of the new answer read and named in the report; `check` green; the image job green on the branch.
+**Checks:** `{"checks":[{"name":"extract-tests","run":["{wt}/gradlew.bat",":serverlib:test","--tests","*Extract*","--tests","*Build*","--no-daemon"],"exit":0,"timeout":2400}]}`
 
 ## Queued for later waves (unnumbered, by priority; not launched)
 
