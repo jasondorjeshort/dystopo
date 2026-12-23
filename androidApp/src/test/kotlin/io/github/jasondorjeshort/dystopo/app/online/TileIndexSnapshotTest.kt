@@ -39,6 +39,8 @@ class TileIndexSnapshotTest {
     private fun kill(c: TileCache) {
         c.simulateKill()
         c.indexThread?.join(10_000)
+        // T557: and a fold under way: left alive it went on turning the files over while the next cache read them.
+        Thread.getAllStackTraces().keys.filter { it.name == "tile-index-fold-${c.dir.name}" }.forEach { it.join(10_000) }
     }
 
     /** A cache with tiles in several groups and directories, kept as strings too (a glyph range, a halo variant, a bare key). */
@@ -271,7 +273,7 @@ class TileIndexSnapshotTest {
         val want = keys(a)
         kill(a)
         val b = cache()
-        assertTrue(b.fromSnapshot)
+        assertTrue(b.fromSnapshot, "${b.snapshotLoad} ${b.journalLoad}")
         assertTrue((b.journalLoad?.get("records") as Int) < 25, "${b.journalLoad}")
         assertEquals(want, keys(b))
     }
