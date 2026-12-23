@@ -36,6 +36,8 @@ Use: 2026-12-10, the owner (claude-opus-5-5): a long bike route given at twice t
 
 2026-12-11: merged from 2026-11-15-a-drive-is-a-speed-profile.md, whose Plan is spent (pass one built as T291: `routing/SpeedProfile.kt`, devtool `route --profile`; finding `docs/findings/2026-11-15-a-drive-as-a-speed-profile.md`). Its remainder: the amendment of ADR 0063 (fuel charged from the profile, not the full regain from 20 km/h at every priced turn) and the card's line from the two routes' profiles (the board's Later, T291's line), after the build-process wave the owner picked for next; the card's percentages must be the profile's. The owner, 2026-11-15, on the profile (a moonshot): "Sure?". Ideas standing on the profile: `2026-11-16-the-clock-time-at-each-point-of-a-route-and-the-sun-there.md`, `2026-11-16-a-warning-before-a-sharp-bend-while-driving.md`, and how the limits could be fitted to a driver in `2026-11-15-drive-and-hike-pace-learn-from-your-own-tracks.md`; the winding-roads and stops-and-signals ideas feed the profile as inputs.
 
+Came up again: 2026-12-23, the owner (claude-opus-5-6): a walk in winter sent over a pass with 5,000 ft of climb where a road leads round to the next valley (`2026-10-30-season-aware-routing.md`). On foot the other route would be the least climb, or the one that keeps to roads; the Plan below leaves walks out.
+
 Plan: one implementer, phone only, after the speed-profile pass has settled what the fuel percentages are (a card
 that offers "47 % less fuel" must be right first). The survey of 2026-11-15 found this shape in the mainstream
 app that plans for fuel: both routes shown when they differ, the saving and the time difference on each, a global

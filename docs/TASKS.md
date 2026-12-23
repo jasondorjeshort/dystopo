@@ -408,7 +408,7 @@ in all, the app's own part was 1.2 to 3.9 s and the rest the debug build's cold 
 pack graphs build under the notification too, a re-plan leaves a running navigation alone, and the `features-routes` ceiling.
 **Checks:** none.
 **Verifier:** a runner with `-Mapped -SweepParts features-routes`; then a judge.
-**Status:** merged 2026-12-22 (6b7bf386), MERGE WITH NOTES. Follow-ups: in Later (T559); the phone test in `docs/operator/`; issue #39 stays open until it.
+**Status:** merged 2026-12-22 (6b7bf386), MERGE WITH NOTES. Follow-ups: in Later (T559); the phone test passed on v0.1.60-alpha (2026-12-23; no long rebuild ran); issue #39 is still open.
 
 ### T560. The verify script runs a task's own steps (ADR 0088) [coordinator, 2026-12-21]
 **Goal:** `tools/verify-task.ps1 -Steps <names>`: after the boot it builds the release APK, runs `android-ui.py features`
