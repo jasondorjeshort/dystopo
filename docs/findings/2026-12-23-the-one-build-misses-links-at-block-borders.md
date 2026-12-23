@@ -87,12 +87,15 @@ No route of the comparison costs more than before by the planner's own measure. 
 now whole is the better one (a bike ride in Portland 3.6 km before, 5.0 km now; one near Rainier 24.0 and 28.1 km).
 Two drives near Rainier that found no way now find one.
 
-## What is left
+## Next
 
 A line that passes a vertex of the block built before it, without ending there, gets a node there, but the earlier block's edge is not
 split: the one pass has a junction where this build has none (`interiorJoins`: London 19, Portland 1, Spokane 1). It was so before T596 and
 is not a missed link of a cut road. It makes the four walks in Spokane up to 33 m longer than the one pass's (a footway junction
-0.4 m from the border at 47.66219, -117.42188), and eight bike rides of 531 in London dearer by at most 66 of the planner's metres.
+0.4 m from the border), and eight bike rides of 531 in London dearer by at most 66 of the planner's metres.
 A fix would split the earlier block's edge when its body is written.
+
+An edge along the east or south edge of a partition whose neighbour is not in the area is written by neither side, as before T596. The
+smallest mend: drop an edge only when `index` holds the neighbour.
 
 Graphs already on a phone keep the fault until they are built again.

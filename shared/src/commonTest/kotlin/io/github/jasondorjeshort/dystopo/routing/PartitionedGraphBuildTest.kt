@@ -273,6 +273,26 @@ class PartitionedGraphBuildTest {
     }
 
     @Test
+    fun aRoadAlongAPartitionEdgeIsWrittenOnce() {
+        // T596: both tiles hold the road on their common border; one partition leaves its copy out and keeps its other road.
+        val west = roads.x0 to roads.y0; val east = roads.x0 + 1 to roads.y0
+        val c = CutRoad(
+            "a road along the border",
+            mapOf(
+                west to listOf(roads.props("minor") to listOf(4096 to 1000, 4096 to 2000), roads.props("minor") to listOf(1000 to 3000, 2000 to 3000)),
+                east to listOf(roads.props("minor") to listOf(0 to 1000, 0 to 2000), roads.props("minor") to listOf(1000 to 3000, 2000 to 3000)),
+            ),
+            east to (0 to 1100), east to (0 to 1900),
+        )
+        assertEquals(2, PartitionedGraphBuild.partitions(14, c.bytes.keys).size)
+        val (built, g) = c.partitioned()
+        assertEquals(1, built.reports.sumOf { it.spilledEdges }, "one copy left out: ${built.json()}")
+        assertEquals(3, g.archives.single().entries.sumOf { it.edges }, "the road along the border once, and one road on each side")
+        val whole = found(c.route(TiledGraph(listOf(GraphTileFile.open(GraphTileFile.encode(c.onePass()))))))
+        assertEquals(whole.distanceM, found(c.route(g)).distanceM, 0.5)
+    }
+
+    @Test
     fun anInterruptedBuildResumesAfterItsLastPartition() {
         val tiles = tilesOf(rainier.lines(), 14, 1)
         val (_, expected) = partitioned(tiles)

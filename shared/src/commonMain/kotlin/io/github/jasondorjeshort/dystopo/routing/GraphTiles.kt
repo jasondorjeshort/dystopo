@@ -195,7 +195,7 @@ object GraphTiler {
  * into tiles ([GraphTiler]) behind a small directory, so a reader loads only the tiles a route touches.
  *
  * ```
- * "DYSG" u8 version(=6) u32 headerLength          (bytes from here to the end of the header checksum)
+ * "DYSG" u8 version(=9) u32 headerLength          (bytes from here to the end of the header checksum)
  * str sourceFile, str fingerprint, str demFingerprint, u8 sourceZoom, u64 builtAtMs, u8 tileZoom,
  * u8 capabilities (1: drive, [GraphSource.drive]; version 4, T73)
  * varint tileCount, per tile (rows north to south, west to east):
