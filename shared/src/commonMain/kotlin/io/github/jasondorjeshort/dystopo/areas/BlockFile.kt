@@ -13,11 +13,17 @@ import io.github.jasondorjeshort.dystopo.tiff.ByteRangeSource
  * docs/reference/block-format.md, which changes with this file. Any change of the layout raises [BlockFile.VERSION].
  */
 
-/** T570: the bytes are not what was written (short, torn, a flipped bit): the file is set aside, never served. */
+/** T570: the head or a block's index is not what was written (short, torn, a flipped bit): the file is set aside, never served. */
 class DamagedBlockException(message: String) : Exception(message)
+
+/** T570: one tile, or one page of a trunk file's index, is not what was written: only what it covers cannot be read. */
+class DamagedTileException(message: String) : Exception(message)
 
 /** T570: written by a newer app ([version]): left alone and reported. */
 class NewerBlockException(val version: Long) : Exception("block format $version is newer than ${BlockFile.VERSION}")
+
+/** T570: a file that holds what this version has no word for cannot be rewritten without losing it ([OpenBlock.rewritable]). */
+class NotRewritableException(message: String) : Exception(message)
 
 /** T570: who computed a tile's content hash. One function for both (T577's), so the two compare. */
 enum class HashBy(val code: Int) { NONE(0), SERVER(1), PHONE(2) }
@@ -55,7 +61,7 @@ class BlockTile(
  * T570: what every file of one delivery shares: the [dataset] and [version] of [BlockCopy], where it came from, the [owner]
  * (the area a file or a peer's delivery was saved as) and the dataset's own [record] (`credits`, `licence`, `profile`, `name`,
  * whatever the caller keeps). Written as JSON, and carried byte for byte when a block is rewritten, so what a later app adds
- * is not lost. [id] is the hash of those bytes: the name of the folder that holds the files.
+ * is not lost. The keys of [record] are sorted, so the same facts are the same bytes. [id] is the hash of those bytes: the name of the folder that holds the files.
  */
 class BlockMeta private constructor(
     val raw: ByteArray,
@@ -73,6 +79,7 @@ class BlockMeta private constructor(
 
     companion object {
         private const val ID_BYTES = 8
+        private val WRITTEN = listOf(BlockOrigin.SOURCE, BlockOrigin.FILE, BlockOrigin.PEER)
 
         /** The longest accepted: credits and a licence are a few hundred bytes. */
         const val MAX_BYTES = 64 * 1024
@@ -85,24 +92,30 @@ class BlockMeta private constructor(
             record: Map<String, Any?> = emptyMap(),
         ): BlockMeta {
             require(dataset.isNotEmpty()) { "a dataset needs a key" }
-            require(origin != BlockOrigin.PACK) { "a mounted pack is not in the store" }
+            require(origin != BlockOrigin.PACK && origin != BlockOrigin.UNKNOWN) { "nothing of origin $origin is written" }
             val json = linkedMapOf<String, Any?>("dataset" to dataset, "origin" to origin.name.lowercase())
             version.name?.let { json["version"] = it }
             version.dataMs?.let { json["dataMs"] = it }
             owner?.let { json["owner"] = it }
-            if (record.isNotEmpty()) json["record"] = record
+            if (record.isNotEmpty()) json["record"] = sorted(record)
             val raw = MiniJson.encode(json).encodeToByteArray()
             require(raw.size <= MAX_BYTES) { "a dataset record of ${raw.size} bytes" }
             return BlockMeta(raw, dataset, version, origin, owner, record)
         }
 
-        /** Keys it does not know are kept in [raw]; throws [DamagedBlockException] on anything it cannot use. */
+        private fun sorted(v: Any?): Any? = when (v) {
+            is Map<*, *> -> v.entries.sortedBy { it.key.toString() }.associate { it.key.toString() to sorted(it.value) }
+            is Iterable<*> -> v.map { sorted(it) }
+            else -> v
+        }
+
+        /** Keys it does not know are kept in [raw], an origin it does not know is [BlockOrigin.UNKNOWN]; throws [DamagedBlockException] on anything it cannot use. */
         fun parse(raw: ByteArray): BlockMeta = try {
             val m = MiniJson.parseObject(raw.decodeToString())
             @Suppress("UNCHECKED_CAST")
             BlockMeta(
                 raw, (m["dataset"] as String).also { require(it.isNotEmpty()) }, BlockVersion(m["version"] as String?, (m["dataMs"] as Number?)?.toLong()),
-                BlockOrigin.entries.first { it != BlockOrigin.PACK && it.name.lowercase() == m["origin"] },
+                (m["origin"] as String).let { o -> WRITTEN.firstOrNull { it.name.lowercase() == o } ?: BlockOrigin.UNKNOWN },
                 m["owner"] as String?, (m["record"] as Map<String, Any?>?).orEmpty(),
             )
         } catch (e: DamagedBlockException) {
@@ -139,6 +152,9 @@ class BlockContent(val key: BlockKey, val meta: BlockMeta, val fetchedAtMs: Long
         // The map's rank follows the tiles left; the elevation's is the dataset's.
         return BlockContent(key, meta, fetchedAtMs, tiles.filterKeys { it < n }, rank.takeIf { key.layer != BlockLayer.MAP })
     }
+
+    /** The same block, fetched at [ms]. */
+    fun at(ms: Long): BlockContent = if (ms == fetchedAtMs) this else BlockContent(key, meta, ms, tiles, rank)
 }
 
 /** T570: the block file ([encode], [open]) and what it shares with [TrunkFile]. */
@@ -147,6 +163,9 @@ object BlockFile {
     const val HEADER_BYTES = 64
     const val ENTRY_BYTES = 40
     const val HASH_BYTES = 16
+
+    /** The largest index entry read: a later version may lengthen it, its first bytes staying as they are. */
+    const val MAX_ENTRY_BYTES = 256
     const val MAX_RANK = 0xFFFF
 
     /** The largest tile: a 512 px elevation tile is under 1 MB. */
@@ -174,6 +193,7 @@ object BlockFile {
     internal class Header(
         val kind: Int, val layer: BlockLayer, val z: Int, val x: Int, val y: Int, val depth: Int?, val rank: Int,
         val fetchedAtMs: Long, val fileLength: Long, val entries: Int, val metaLength: Int, val indexOffset: Long,
+        val entryBytes: Int = known(kind), val spare: Long = 0L,
     ) {
         /** With the checksum of itself and of [covered], what the head holds besides. */
         fun encode(vararg covered: ByteArray): ByteArray = ByteArray(HEADER_BYTES).also { b ->
@@ -186,7 +206,7 @@ object BlockFile {
             putU32(b, 12, x.toLong())
             putU32(b, 16, y.toLong())
             putU16(b, 20, rank)
-            putU16(b, 22, if (kind == KIND_BLOCK) ENTRY_BYTES else TrunkFile.ENTRY_BYTES)
+            putU16(b, 22, entryBytes)
             putU64(b, 24, fetchedAtMs)
             putU64(b, 32, fileLength)
             putU32(b, 40, entries.toLong())
@@ -196,6 +216,8 @@ object BlockFile {
         }
 
         companion object {
+            fun known(kind: Int) = if (kind == KIND_BLOCK) ENTRY_BYTES else TrunkFile.ENTRY_BYTES
+
             /** [b]'s first bytes; the checksum is [checkHead]'s, once the rest of the head is read. */
             fun decode(b: ByteArray, size: Long, kind: Int): Header {
                 if (b.size < HEADER_BYTES) throw DamagedBlockException("${b.size} bytes, no header")
@@ -207,7 +229,8 @@ object BlockFile {
                 val layer = LAYERS[u8(b, 9)] ?: throw DamagedBlockException("layer ${u8(b, 9)}")
                 val length = getU64(b, 32)
                 damagedUnless(length == size) { "$size bytes of $length" }
-                damagedUnless(getU16(b, 22) == if (kind == KIND_BLOCK) ENTRY_BYTES else TrunkFile.ENTRY_BYTES) { "entries of ${getU16(b, 22)} bytes" }
+                val entryBytes = getU16(b, 22)
+                damagedUnless(entryBytes in known(kind)..MAX_ENTRY_BYTES) { "entries of $entryBytes bytes" }
                 val entries = getU32(b, 40)
                 val meta = getU32(b, 44)
                 damagedUnless(entries <= if (kind == KIND_BLOCK) MAX_ENTRIES else TrunkFile.MAX_ENTRIES) { "$entries entries" }
@@ -217,7 +240,7 @@ object BlockFile {
                 damagedUnless(x <= Int.MAX_VALUE && y <= Int.MAX_VALUE) { "tile $x/$y" }
                 val at = getU64(b, 24)
                 damagedUnless(at >= 0) { "fetched at $at" }
-                return Header(kind, layer, u8(b, 10), x.toInt(), y.toInt(), u8(b, 11).takeIf { it != NO_DEPTH }, getU16(b, 20), at, length, entries.toInt(), meta.toInt(), getU64(b, 48))
+                return Header(kind, layer, u8(b, 10), x.toInt(), y.toInt(), u8(b, 11).takeIf { it != NO_DEPTH }, getU16(b, 20), at, length, entries.toInt(), meta.toInt(), getU64(b, 48), entryBytes, getU32(b, 56))
             }
         }
     }
@@ -247,10 +270,10 @@ object BlockFile {
         tile.hash?.copyInto(b, at + 24)
     }
 
-    /** One index entry as read; its bytes stay in the file until [read]. */
+    /** One index entry as read, whatever follows its known bytes left out; the tile stays in the file until [read]. */
     internal class Entry(b: ByteArray, at: Int, dataFrom: Long, dataTo: Long) {
-        private val offset = getU64(b, at)
-        private val length = getU32(b, at + 8)
+        val offset = getU64(b, at)
+        val length = getU32(b, at + 8)
         private val crc = getU32(b, at + 12)
         private val state = u8(b, at + 16)
         private val clipped = u8(b, at + 17) and 1 != 0
@@ -260,20 +283,27 @@ object BlockFile {
         private val hashBy = HashBy.entries.firstOrNull { it.code == u8(b, at + 21) } ?: HashBy.NONE
         private val hash = if (hashBy == HashBy.NONE) null else b.copyOfRange(at + 24, at + 24 + HASH_BYTES)
 
-        val absent: Boolean get() = state == ABSENT
+        /** Not here, or in a state only a later version knows. */
+        val absent: Boolean = state != HELD && state != NONE_AT_SOURCE
         val counts: Boolean get() = !absent && !clipped
+        val held: Boolean get() = state == HELD
 
-        init {
-            damagedUnless(state <= NONE_AT_SOURCE) { "a tile's state $state" }
-            if (state == HELD) damagedUnless(length <= MAX_TILE && offset in dataFrom..dataTo && length <= dataTo - offset) { "a tile at $offset, $length bytes" }
-        }
+        /** Whether its bytes lie among the file's tiles. */
+        val inBounds: Boolean = !held || length <= MAX_TILE && offset in dataFrom..dataTo && length <= dataTo - offset
 
-        fun read(source: ByteRangeSource): BlockTile? {
+        val unknownState: Boolean get() = state > NONE_AT_SOURCE
+
+        /** Whether [read] tells all the entry says, so that writing it again loses nothing. */
+        val understood: Boolean = !unknownState && u8(b, at + 17) <= 1 && u8(b, at + 18) in SCHEMAS && TileType.of(u8(b, at + 19)).code == u8(b, at + 19) &&
+            Compression.of(u8(b, at + 20)).code == u8(b, at + 20) && hashBy.code == u8(b, at + 21) && getU16(b, at + 22) == 0
+
+        /** The tile; [bytes] when the caller has them already. Throws [DamagedTileException]. */
+        fun read(source: ByteRangeSource, bytes: ByteArray? = null): BlockTile? {
             if (absent) return null
-            val bytes = if (state == NONE_AT_SOURCE) null else readFully(source, offset, length.toInt()).also {
-                damagedUnless(Crc32c.of(it) == crc) { "a tile's checksum" }
-            }
-            return BlockTile(bytes, schema, clipped, type, compression, hash, hashBy)
+            if (!inBounds) throw DamagedTileException("a tile at $offset, $length bytes")
+            val b = if (!held) null else bytes ?: source.read(offset, length.toInt())
+            if (b != null && (b.size.toLong() != length || Crc32c.of(b) != crc)) throw DamagedTileException("a tile's checksum")
+            return BlockTile(b, schema, clipped, type, compression, hash, hashBy)
         }
     }
 
@@ -326,16 +356,19 @@ object BlockFile {
         }
         damagedUnless(h.indexOffset == HEADER_BYTES.toLong()) { "an index at ${h.indexOffset}" }
         damagedUnless((key.z..key.holds).any { BlockTiles.whole(key, it).count == h.entries }) { "${h.entries} entries in $key" }
-        val metaAt = HEADER_BYTES + h.entries * ENTRY_BYTES
+        val metaAt = HEADER_BYTES + h.entries * h.entryBytes
         val dataFrom = metaAt + h.metaLength
         damagedUnless(dataFrom <= size) { "a head of $dataFrom bytes" }
         if (dataFrom > head.size) head += readFully(source, head.size.toLong(), dataFrom - head.size)
         val index = head.copyOfRange(HEADER_BYTES, metaAt)
         val meta = head.copyOfRange(metaAt, dataFrom)
         checkHead(head, index, meta)
-        val entries = List(h.entries) { Entry(index, it * ENTRY_BYTES, dataFrom.toLong(), size) }
-        val block = OpenBlock(source, key, BlockMeta.parse(meta), h.depth, h.rank, h.fetchedAtMs, entries)
-        damagedUnless(block.held.depth(key) == h.depth) { "a depth of ${h.depth}" }
+        val entries = List(h.entries) { Entry(index, it * h.entryBytes, dataFrom.toLong(), size) }
+        damagedUnless(entries.all { it.inBounds }) { "a tile outside the file" }
+        val rewritable = h.entryBytes == ENTRY_BYTES && h.spare == 0L && entries.all { it.understood }
+        val block = OpenBlock(source, size, key, BlockMeta.parse(meta), h.depth, h.rank, h.fetchedAtMs, entries, rewritable)
+        // A state only a later version knows may count for its writer and not here.
+        damagedUnless(block.held.depth(key) == h.depth || entries.any { it.unknownState }) { "a depth of ${h.depth}" }
         return block
     }
 
@@ -369,36 +402,79 @@ object BlockFile {
 /** T570: a block file whose head has been read and checked; a tile's bytes are read and checked one at a time. */
 class OpenBlock internal constructor(
     private val source: ByteRangeSource,
+    private val size: Long,
     val key: BlockKey,
     val meta: BlockMeta,
     val depth: Int?,
     val rank: Int,
     val fetchedAtMs: Long,
     private val entries: List<BlockFile.Entry>,
+    /**
+     * Whether this version knows everything the file says. One it does not (longer entries, a state, a flag, a code) is read
+     * but never rewritten: a field without a meaning here may hold an offset or depend on another tile, so a copy of its
+     * bytes in a new file could be false.
+     */
+    val rewritable: Boolean,
 ) {
     val held: BlockTiles = entries.foldIndexed(BlockTiles()) { i, a, e -> if (e.counts) a.plus(i) else a }
 
-    /** The tile at [BlockTiles.index] [index]: null when the block has nothing there, [BlockTile.bytes] null when the source has none. */
+    /**
+     * The tile at [BlockTiles.index] [index]: null when the block has nothing there, [BlockTile.bytes] null when the source has
+     * none. Throws [DamagedTileException] when that tile cannot be read; the others can.
+     */
     fun tile(index: Int): BlockTile? = entries.getOrNull(index)?.read(source)
 
-    /** Every tile, read and checked: to rewrite the block, or to compare it with what it was made from. */
-    fun content(): BlockContent = BlockContent(key, meta, fetchedAtMs, entries.indices.mapNotNull { i -> tile(i)?.let { i to it } }.toMap(), rank)
+    /**
+     * Every tile down to [depth], read and checked: to compare the block with what it was made from. A tile that cannot be read
+     * throws [DamagedTileException], or is left out with [skipDamaged]. No more is allocated than the file holds.
+     */
+    fun content(depth: Int = key.holds, skipDamaged: Boolean = false): BlockContent {
+        val n = minOf(entries.size, BlockTiles.whole(key, depth).count)
+        val ranges = entries.subList(0, n).filter { it.held }.map { it.offset to it.length }.toSet()
+        BlockFile.damagedUnless(ranges.sumOf { it.second } <= size) { "tiles that lie over each other" }
+        val read = HashMap<Pair<Long, Long>, ByteArray>()
+        val tiles = HashMap<Int, BlockTile>()
+        for (i in 0 until n) {
+            val e = entries[i]
+            try {
+                val bytes = if (e.held) read.getOrPut(e.offset to e.length) { source.read(e.offset, e.length.toInt()) } else null
+                e.read(source, bytes)?.let { tiles[i] = it }
+            } catch (x: DamagedTileException) {
+                if (!skipDamaged) throw x
+            }
+        }
+        return BlockContent(key, meta, fetchedAtMs, tiles, rank)
+    }
+
+    /** [content] to write again, the block's own or without the levels under [depth]; throws [NotRewritableException]. */
+    fun forRewrite(depth: Int = key.holds, skipDamaged: Boolean = false): BlockContent {
+        if (!rewritable) throw NotRewritableException("$key was written by a later version")
+        return content(depth, skipDamaged)
+    }
 }
 
 /**
  * T570: the one trunk file of an unpacked archive: every tile the archive holds outside the blocks (z0 to the root, heights
- * under z15), its header and its metadata as they were. It can hold hundreds of thousands of tiles, so it is written as a
- * stream and its index is read a page at a time.
+ * under z15, a map's under z15 too), its header and its metadata as they were. It can hold millions of tiles, so it is
+ * written as a stream and its index is read a page at a time: a damaged page costs the tiles it lists and no others.
  */
 object TrunkFile {
     const val ENTRY_BYTES = 8 + BlockFile.ENTRY_BYTES
     const val PAGE_ENTRIES = 256
-    const val MAX_ENTRIES = 1L shl 22
+
+    /** The planet's elevation to z12 is 22 million tiles, a continent's at z16 about 130 million; their page table 12 MB. */
+    const val MAX_ENTRIES = 1L shl 28
+
+    /** What [Writer] can hold of its index in one array; the memory ends sooner. */
+    const val MAX_WRITTEN = (Int.MAX_VALUE - 64) / ENTRY_BYTES
     private const val PAGE_ROW = 12
 
     // Past every tile's id (TileIds.MAX_ZOOM): the archive's own header and metadata.
     private const val HEADER_ID = Long.MAX_VALUE - 1
     private const val METADATA_ID = Long.MAX_VALUE
+
+    /** Ids from here on name no tile: the two above, and what a later version may add, which is passed over. */
+    private val TILE_IDS = TileIds.zoomStart(TileIds.MAX_ZOOM) + (1L shl (2 * TileIds.MAX_ZOOM))
 
     /**
      * Writes a trunk file to [sink], first byte to last but for the header: [finish] gives those [BlockFile.HEADER_BYTES],
@@ -433,7 +509,7 @@ object TrunkFile {
 
         private fun add(id: Long, tile: BlockTile) {
             require(id > lastId) { "tile $id after $lastId" }
-            check(n < MAX_ENTRIES) { "more than $MAX_ENTRIES tiles" }
+            check(n < MAX_WRITTEN) { "more than $MAX_WRITTEN tiles" }
             tile.bytes?.let {
                 if (lastBytes?.contentEquals(it) != true) {
                     lastAt = end
@@ -441,7 +517,7 @@ object TrunkFile {
                     put(it)
                 }
             }
-            if ((n + 1) * ENTRY_BYTES > index.size) index = index.copyOf(index.size * 2)
+            if ((n + 1) * ENTRY_BYTES > index.size) index = index.copyOf(minOf(index.size * 2L, MAX_WRITTEN.toLong() * ENTRY_BYTES).toInt())
             BlockFile.putU64(index, n * ENTRY_BYTES, id)
             BlockFile.putEntry(index, n * ENTRY_BYTES + 8, tile, lastAt)
             lastId = id
@@ -473,12 +549,12 @@ object TrunkFile {
         val head = BlockFile.readFully(source, 0, minOf(size, BlockFile.HEADER_BYTES.toLong()).toInt())
         val h = BlockFile.Header.decode(head, size, BlockFile.KIND_TRUNK)
         val pages = (h.entries + PAGE_ENTRIES - 1) / PAGE_ENTRIES
-        val tableAt = h.indexOffset + h.entries.toLong() * ENTRY_BYTES
-        BlockFile.damagedUnless(h.indexOffset >= BlockFile.HEADER_BYTES + h.metaLength && h.indexOffset <= size && tableAt + pages * PAGE_ROW == size) { "an index at ${h.indexOffset}" }
+        val tableAt = h.indexOffset + h.entries.toLong() * h.entryBytes
+        BlockFile.damagedUnless(h.indexOffset >= BlockFile.HEADER_BYTES + h.metaLength && h.indexOffset <= size && tableAt + pages.toLong() * PAGE_ROW == size) { "an index at ${h.indexOffset}" }
         val meta = BlockFile.readFully(source, BlockFile.HEADER_BYTES.toLong(), h.metaLength)
         val table = BlockFile.readFully(source, tableAt, pages * PAGE_ROW)
         BlockFile.checkHead(head, meta, table)
-        return OpenTrunk(source, h.layer, BlockMeta.parse(meta), h.rank, h.fetchedAtMs, h.entries, h.indexOffset, BlockFile.HEADER_BYTES.toLong() + h.metaLength, table)
+        return OpenTrunk(source, h.layer, BlockMeta.parse(meta), h.rank, h.fetchedAtMs, h.entries, h.entryBytes, h.indexOffset, BlockFile.HEADER_BYTES.toLong() + h.metaLength, table)
     }
 
     /** T570: a trunk file whose head has been read; the table of its index pages is in memory, the pages are not. */
@@ -489,6 +565,7 @@ object TrunkFile {
         val rank: Int,
         val fetchedAtMs: Long,
         private val entries: Int,
+        private val stride: Int,
         private val indexAt: Long,
         private val dataFrom: Long,
         private val table: ByteArray,
@@ -496,11 +573,18 @@ object TrunkFile {
         private val pages get() = table.size / PAGE_ROW
 
         private fun page(p: Int): ByteArray {
-            val rows = minOf(PAGE_ENTRIES, entries - p * PAGE_ENTRIES)
-            val b = BlockFile.readFully(source, indexAt + p.toLong() * PAGE_ENTRIES * ENTRY_BYTES, rows * ENTRY_BYTES)
-            BlockFile.damagedUnless(Crc32c.of(b) == BlockFile.getU32(table, p * PAGE_ROW + 8)) { "an index page's checksum" }
+            val n = rows(p)
+            val b = source.read(indexAt + p.toLong() * PAGE_ENTRIES * stride, n * stride)
+            if (b.size != n * stride || Crc32c.of(b) != BlockFile.getU32(table, p * PAGE_ROW + 8)) throw DamagedTileException("an index page's checksum")
+            var last = BlockFile.getU64(table, p * PAGE_ROW)
+            for (i in 0 until n) BlockFile.getU64(b, i * stride).let { id ->
+                if (id < 0 || if (i == 0) id != last else id <= last) throw DamagedTileException("an index page's order")
+                last = id
+            }
             return b
         }
+
+        private fun rows(p: Int) = minOf(PAGE_ENTRIES, entries - p * PAGE_ENTRIES)
 
         /** The last row of [n] at or before [id] by the ids [at] gives; -1 when all are past it. */
         private inline fun find(n: Int, id: Long, at: (Int) -> Long): Int {
@@ -517,28 +601,41 @@ object TrunkFile {
             val p = find(pages, id) { BlockFile.getU64(table, it * PAGE_ROW) }
             if (p < 0) return null
             val b = page(p)
-            val i = find(b.size / ENTRY_BYTES, id) { BlockFile.getU64(b, it * ENTRY_BYTES) }
-            return if (i < 0 || BlockFile.getU64(b, i * ENTRY_BYTES) != id) null else BlockFile.Entry(b, i * ENTRY_BYTES + 8, dataFrom, indexAt)
+            val i = find(b.size / stride, id) { BlockFile.getU64(b, it * stride) }
+            return if (i < 0 || BlockFile.getU64(b, i * stride) != id) null else BlockFile.Entry(b, i * stride + 8, dataFrom, indexAt)
         }
 
         /** As [OpenBlock.tile]. */
         fun tile(z: Int, x: Int, y: Int): BlockTile? = entry(TileIds.fromZxy(z, x, y))?.read(source)
 
-        /** Whether tile z/x/y is here (or known not to exist) and counts as held, without reading it; null when nothing is known of it. */
-        fun counts(z: Int, x: Int, y: Int): Boolean? = entry(TileIds.fromZxy(z, x, y))?.counts
+        /**
+         * Whether tile z/x/y is here (or known not to exist) and counts as held, without reading it; null when nothing is known
+         * of it. Throws [DamagedTileException] when its page of the index cannot be read.
+         */
+        fun counts(z: Int, x: Int, y: Int): Boolean? = entry(TileIds.fromZxy(z, x, y))?.takeUnless { it.absent }?.counts
 
         val archiveHeader: ByteArray? get() = entry(HEADER_ID)?.read(source)?.bytes
         val archiveMetadata: ByteArray? get() = entry(METADATA_ID)?.read(source)?.bytes
 
-        /** Calls [f] with every tile, a page of the index at a time, in the order of their ids. */
-        fun forEach(f: (z: Int, x: Int, y: Int) -> Unit) {
+        /**
+         * Calls [f] with every tile, a page of the index at a time, in the order of their ids; the entries it could not name
+         * because their page is damaged.
+         */
+        fun forEach(f: (z: Int, x: Int, y: Int) -> Unit): Int {
+            var unread = 0
             for (p in 0 until pages) {
-                val b = page(p)
-                for (i in 0 until b.size / ENTRY_BYTES) {
-                    val id = BlockFile.getU64(b, i * ENTRY_BYTES)
-                    if (id < HEADER_ID) TileIds.toZxy(id).let { f(it.z, it.x, it.y) }
+                val b = try {
+                    page(p)
+                } catch (e: DamagedTileException) {
+                    unread += rows(p)
+                    continue
+                }
+                for (i in 0 until b.size / stride) {
+                    val id = BlockFile.getU64(b, i * stride)
+                    if (id < TILE_IDS && !BlockFile.Entry(b, i * stride + 8, dataFrom, indexAt).absent) TileIds.toZxy(id).let { f(it.z, it.x, it.y) }
                 }
             }
+            return unread
         }
     }
 }
@@ -546,8 +643,7 @@ object TrunkFile {
 /**
  * T570: a file's name says what the pick needs ([BlockCopy]) but for what its folder shares ([BlockMeta]), so what is held is
  * read from a listing and no file is opened for it: `<z>-<x>-<y>_<depth>_<rank>_<fetched at>.dyb1`, `trunk_<rank>_<fetched
- * at>.dyt1`; the depth `n` when complete to none. The digit ending it is the format version. A file is never written over
- * by another block: new facts, a new name.
+ * at>.dyt1`; the depth `n` when complete to none. The digit ending it is the format version, the same as the header's.
  */
 data class BlockName(val z: Int, val x: Int, val y: Int, val depth: Int?, val rank: Int, val fetchedAtMs: Long, val trunkFile: Boolean = false) {
     override fun toString() =

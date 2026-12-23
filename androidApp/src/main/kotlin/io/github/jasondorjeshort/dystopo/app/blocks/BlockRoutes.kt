@@ -18,21 +18,23 @@ import kotlin.random.Random
 
 /**
  * T570, debug builds: the block store ([BlockStore], ADR 0089 item 4), registered with one line in [Routes][io.github.jasondorjeshort.dystopo.app.Routes].
- * Until downloads commit blocks (T572a) nothing else in the app reads or writes it. `store=fixture` means a second store,
+ * Until downloads commit blocks (T572a) nothing else in the app reads or writes it. The routes use the process's one store of
+ * each folder ([BlockStore.of]). `store=fixture` means a second store,
  * `no_backup/blocks-fixture`, which holds made-up tiles and no map ever reads.
  *
  * `GET /blocks[?store=fixture][&key=osm/11/331/722]`:
  * - `root`, `scanMs` (the listing), `openFiles`, `maxOpen`; per layer (`osm`, `dem`): `blocks`, `trunkTiles`, `trunkFiles`,
  *   `bytes`, `byDepth` (blocks by the zoom they are complete to, `none` for none); `staged` (`files`, `bytes`);
  * - `sets`: each delivery's `layer`, `staged`, `id` (its folder), `dataset`, `version`, `dataMs`, `origin`, `owner`, `files`;
- * - `aside` (the files whose bytes were not what was written, with why), `newer` (files of a newer format, left alone),
+ * - `aside` (the files whose head was not what was written, with why), `suspect` (such files not moved yet), `damagedTiles`
+ *   (single tiles that cannot be read, of files that stay), `newer` (files of a newer format, left alone),
  *   `foreign` (other files in the folders), `readErrors`, `folderSyncErrors`;
  * - `key=`: `copies` and `staged` of that block or trunk tile: `id`, `dataset`, `depth`, `rank`, `fetchedAtMs`, `origin`, `bytes`.
  *
- * `GET /blocks?store=fixture&reads=N[&seed=S]`: the listing made again by a store with nothing open, then one tile of the
+ * `GET /blocks?store=fixture&reads=N[&seed=S]`: every file closed and the listing made again, then one tile of the
  * deepest level read from each of N different blocks: `scanMs`, `reads`, `p50Ms`, `p95Ms`, `maxMs`, `wrong` (tiles that are
- * not what the fixture wrote). A read opens the file, reads its head and the tile, and checks both. They are cold when the
- * page cache was dropped before (`adb root`, then `echo 3 > /proc/sys/vm/drop_caches`): no block is read twice in a call.
+ * not what the fixture wrote). A read opens the file, reads its head and the tile, and checks both. They are cold for the
+ * phone when the page cache was dropped before (`adb root`, then `echo 3 > /proc/sys/vm/drop_caches`): no block is read twice in a call.
  *
  * `POST /blocks/fixture?blocks=N[&tileBytes=10000][&layer=osm|dem]` (N to 5,000): empties the fixture store and writes N
  * whole blocks of made-up tiles around Rainier: `blocks`, `tiles`, `bytes`, `commitMs` (the commits: encoded, written, synced,
@@ -42,11 +44,11 @@ object BlockRoutes {
     private const val FIXTURE = "blocks-fixture"
     private val busy = Any()
 
-    private fun store(app: DystopoApp, fixture: Boolean) = BlockStore(File(app.noBackupFilesDir, if (fixture) FIXTURE else BlockStore.DIR))
+    private fun store(app: DystopoApp, fixture: Boolean) = BlockStore.of(File(app.noBackupFilesDir, if (fixture) FIXTURE else BlockStore.DIR))
 
     fun handle(app: DystopoApp, r: Request): Response? = when (r.method to r.path) {
         "GET" to "/blocks" -> synchronized(busy) {
-            store(app, r.query["store"] == "fixture").use { s ->
+            store(app, r.query["store"] == "fixture").let { s ->
                 val reads = r.query["reads"]?.let { it.toIntOrNull()?.takeIf { n -> n in 1..5000 } ?: return bad("reads must be 1 to 5000") }
                 if (reads != null) return if (r.query["store"] != "fixture") bad("reads needs store=fixture") else Response.json(read(s, reads, r.query["seed"]?.toIntOrNull() ?: 1))
                 val key = r.query["key"]?.let { key(it) ?: return bad("key must be osm/z/x/y or dem/z/x/y") }
@@ -96,7 +98,7 @@ object BlockRoutes {
             )
         }
         val t = s.trouble()
-        return out + mapOf("aside" to t.aside, "newer" to t.newer, "foreign" to t.foreign, "readErrors" to t.readErrors, "folderSyncErrors" to t.folderSyncErrors)
+        return out + mapOf("aside" to t.aside, "suspect" to t.suspect, "damagedTiles" to t.damagedTiles, "newer" to t.newer, "foreign" to t.foreign, "readErrors" to t.readErrors, "folderSyncErrors" to t.folderSyncErrors)
     }
 
     /** The bytes of a made-up tile: its place and size give them, so a read can be checked. */
@@ -104,30 +106,32 @@ object BlockRoutes {
 
     private fun write(app: DystopoApp, n: Int, tileBytes: Int, layer: BlockLayer): Map<String, Any?> {
         val t0 = System.nanoTime()
-        FileTrees.deleteTree(File(app.noBackupFilesDir, FIXTURE))
+        val s = store(app, fixture = true)
+        s.close()
+        FileTrees.deleteTree(s.root)
+        s.reload()
         val meta = BlockMeta.of("fixture", BlockVersion("made-up", 0L), record = mapOf("name" to "Made-up tiles", "tileBytes" to tileBytes))
         val type = if (layer == BlockLayer.MAP) TileType.MVT else TileType.PNG
         // Rainier's square and the ones around it.
         val (cx, cy) = if (layer == BlockLayer.MAP) 331 to 722 else 1326 to 2889
         val side = generateSequence(1) { it + 1 }.first { it * it >= n }
-        store(app, fixture = true).use { s ->
-            var bytes = 0L
-            var tiles = 0
-            val times = (0 until n).map { i ->
-                val key = BlockKey(layer, layer.root, cx - side / 2 + i % side, cy - side / 2 + i / side)
-                val content = HashMap<Int, BlockTile>()
-                BlockTiles.forEach(key) { z, x, y -> content[BlockTiles.index(key, z, x, y)] = BlockTile(bytes(z, x, y, tileBytes), MapSchema.OUTDOORS, type = type) }
-                tiles += content.size
-                val t = System.nanoTime()
-                bytes += s.commit(BlockContent(key, meta, System.currentTimeMillis(), content)).bytes
-                ms(t)
-            }
-            return linkedMapOf("blocks" to n, "tiles" to tiles, "bytes" to bytes, "commitMs" to times.sum(), "wallMs" to ms(t0)) + spread(times) +
-                mapOf("folderSyncErrors" to s.trouble().folderSyncErrors)
+        var bytes = 0L
+        var tiles = 0
+        val times = (0 until n).map { i ->
+            val key = BlockKey(layer, layer.root, cx - side / 2 + i % side, cy - side / 2 + i / side)
+            val content = HashMap<Int, BlockTile>()
+            BlockTiles.forEach(key) { z, x, y -> content[BlockTiles.index(key, z, x, y)] = BlockTile(bytes(z, x, y, tileBytes), MapSchema.OUTDOORS, type = type) }
+            tiles += content.size
+            val t = System.nanoTime()
+            bytes += s.commit(BlockContent(key, meta, System.currentTimeMillis(), content)).bytes
+            ms(t)
         }
+        return linkedMapOf("blocks" to n, "tiles" to tiles, "bytes" to bytes, "commitMs" to times.sum(), "wallMs" to ms(t0)) + spread(times) +
+            mapOf("folderSyncErrors" to s.trouble().folderSyncErrors)
     }
 
     private fun read(s: BlockStore, n: Int, seed: Int): Map<String, Any?> {
+        s.reload()
         val random = Random(seed)
         val blocks = s.all().filter { !it.staged && !it.isTrunkFile }.shuffled(random).take(n)
         var wrong = 0
@@ -137,7 +141,7 @@ object BlockRoutes {
             val x = (h.key.x shl d) + random.nextInt(1 shl d)
             val y = (h.key.y shl d) + random.nextInt(1 shl d)
             val t = System.nanoTime()
-            val tile = s.tile(h, z, x, y)
+            val tile = (s.tile(h, z, x, y) as? TileAnswer.Here)?.tile
             val took = ms(t)
             if (tile?.bytes?.let { it.contentEquals(bytes(z, x, y, it.size)) } != true) wrong++
             took

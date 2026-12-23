@@ -320,6 +320,14 @@ class BlockPlanTest {
         val peer = BlockCopy("q", "server", 14, origin = BlockOrigin.PEER, owner = "a")
         assertFalse(p.plan().isProtected(k, peer))
         assertTrue(p.plan().isProtected(k, peer.copy(dataset = "friend")))
+        // T570: an origin only a later app knows: no commit frees it, whoever its owner; the user's own acts do.
+        val unknown = BlockCopy("u", "later", 14, BlockPick.RANK_UNKNOWN, origin = BlockOrigin.UNKNOWN)
+        assertTrue(p.plan().isProtected(k, unknown))
+        val beside = phone()
+        beside.hold(k, unknown)
+        assertEquals(CommitAct.Commit(14, emptyList()), beside.plan().commit(k, beside.arrived(k, 14)))
+        assertEquals(listOf("u"), (beside.plan().commit(k, beside.arrived(k, 14), setOf("u")) as CommitAct.Commit).frees.map { it.id })
+        assertEquals(ReleaseAct.Delete, beside.plan().act(beside.change(emptyMap()), k, unknown))
         // A pack's part of a block is not the store's to delete.
         val release = p.change(emptyMap())
         assertEquals(ReleaseAct.Keep, p.plan().act(release, k, pack))

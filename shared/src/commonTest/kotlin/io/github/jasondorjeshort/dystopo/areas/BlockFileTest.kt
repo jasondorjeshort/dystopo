@@ -9,6 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -138,7 +139,7 @@ class BlockFileTest {
         val file = BlockFile.encode(c)
         for (i in file.indices) {
             val bad = file.copyOf().also { it[i] = (it[i].toInt() xor 0x10).toByte() }
-            assertFailsWith<Exception>("byte $i") { open(bad).content() }.let { assertTrue(it is DamagedBlockException || it is NewerBlockException, "byte $i: $it") }
+            assertFailsWith<Exception>("byte $i") { open(bad).content() }.let { assertTrue(it is DamagedBlockException || it is DamagedTileException || it is NewerBlockException, "byte $i: $it") }
         }
         for (n in file.indices) assertFailsWith<DamagedBlockException>("$n bytes") { open(file.copyOf(n)) }
         assertFailsWith<DamagedBlockException> { open(file + 0) }
@@ -146,7 +147,11 @@ class BlockFileTest {
         // One damaged tile spoils only its own read.
         val b = open(file.copyOf().also { it[file.size - 1] = (it[file.size - 1] + 1).toByte() })
         assertNotNull(b.tile(0))
-        assertFailsWith<DamagedBlockException> { b.tile(4) }
+        assertFailsWith<DamagedTileException> { b.tile(4) }
+        assertFailsWith<DamagedTileException> { b.content() }
+        assertFailsWith<DamagedTileException> { b.forRewrite(14) }
+        assertEquals(setOf(0, 1, 2, 3), b.content(skipDamaged = true).tiles.keys)
+        assertEquals(1, b.forRewrite(13).tiles.size) // the damaged level is the one that goes
     }
 
     /** Lengths that would be huge are refused before anything is allocated for them, whatever the checksum says. */
@@ -181,7 +186,7 @@ class BlockFileTest {
         assertEquals(16, m.id.length)
         assertNotEquals(m.id, BlockMeta.of("d", origin = BlockOrigin.FILE).id)
         assertEquals("© OpenStreetMap contributors", BlockMeta.parse(meta.raw).record["credits"])
-        for (bad in listOf("", "[]", "{}", """{"dataset":"d"}""", """{"dataset":"d","origin":"pack"}""", """{"dataset":3,"origin":"file"}""")) {
+        for (bad in listOf("", "[]", "{}", """{"dataset":"d"}""", """{"dataset":"d","origin":3}""", """{"dataset":3,"origin":"file"}""")) {
             assertFailsWith<DamagedBlockException>(bad) { BlockMeta.parse(bad.encodeToByteArray()) }
         }
         assertFailsWith<IllegalArgumentException> { BlockMeta.of("d", record = mapOf("credits" to "x".repeat(BlockMeta.MAX_BYTES))) }
@@ -224,7 +229,7 @@ class BlockFileTest {
             val bad = file.copyOf().also { it[i] = (it[i].toInt() xor 0x40).toByte() }
             assertFailsWith<Exception>("byte $i") {
                 openTrunk(bad).let { o -> tiles.forEach { (at, _) -> o.tile(at.first, at.second, at.third) }; o.archiveHeader; o.archiveMetadata }
-            }.let { assertTrue(it is DamagedBlockException || it is NewerBlockException, "byte $i: $it") }
+            }.let { assertTrue(it is DamagedBlockException || it is DamagedTileException || it is NewerBlockException, "byte $i: $it") }
         }
         for (n in 0 until file.size step 41) assertFailsWith<DamagedBlockException>("$n bytes") { openTrunk(file.copyOf(n)) }
     }
@@ -263,7 +268,189 @@ class BlockFileTest {
         for (cut in 0..100) assertEquals(Crc32c.of(b), Crc32c.finish(Crc32c.update(Crc32c.update(Crc32c.START, b, 0, cut), b, cut, 100 - cut)))
     }
 
+    // ---- What a later version may add, and wrong numbers under a right checksum ----
+
+    /** [file], a block, with [change] made to its bytes and its head's checksum made right again. */
+    private fun resealed(file: ByteArray, change: (ByteArray) -> Unit): ByteArray = file.copyOf().also { b ->
+        change(b)
+        val head = 64 + BlockFile.getU32(b, 40).toInt() * BlockFile.getU16(b, 22) + BlockFile.getU32(b, 44).toInt()
+        val covered = b.copyOfRange(0, 60) + b.copyOfRange(64, minOf(head, b.size))
+        BlockFile.putU32(b, 60, Crc32c.of(covered))
+    }
+
+    /** [file] with [more] bytes after each entry, as a later version might write it. */
+    private fun widened(file: ByteArray, more: Int): ByteArray {
+        val n = BlockFile.getU32(file, 40).toInt()
+        val index = 64 + n * 40
+        val entries = (0 until n).map { i -> file.copyOfRange(64 + i * 40, 104 + i * 40).also { BlockFile.putU64(it, 0, BlockFile.getU64(it, 0) + n * more) } + ByteArray(more) { 0x5A } }
+        val wide = entries.fold(file.copyOf(64)) { a, e -> a + e } + file.copyOfRange(index, file.size)
+        return resealed(wide) { BlockFile.putU16(it, 22, 40 + more); BlockFile.putU64(it, 32, it.size.toLong()) }
+    }
+
+    @Test
+    fun aLaterVersionsLongerEntriesAreReadAndNotRewritten() {
+        val c = BlockContent(map, meta, 9, whole(map))
+        val file = BlockFile.encode(c)
+        assertTrue(open(file).rewritable)
+        for (more in listOf(1, 8, 216)) {
+            val b = open(widened(file, more))
+            assertEquals(14, b.depth)
+            for (i in 0 until 85) same(c.tiles[i], b.tile(i))
+            assertFalse(b.rewritable)
+            assertFailsWith<NotRewritableException> { b.forRewrite(12) }
+        }
+        assertFailsWith<DamagedBlockException> { open(widened(file, 217)) } // past the cap
+        assertFailsWith<DamagedBlockException> { open(resealed(file) { BlockFile.putU16(it, 22, 39) }) }
+    }
+
+    @Test
+    fun whatALaterVersionMarksIsNotDamage() {
+        val file = BlockFile.encode(BlockContent(dem, meta, 9, whole(dem), 3))
+        val entry = 64 + 4 * 40 // the fifth tile, z14
+        // A state without a meaning here: not here, whatever the rest of the entry says; its neighbours are read.
+        val state = open(resealed(file) { it[entry + 16] = 9; BlockFile.putU64(it, entry, -1) })
+        assertNull(state.tile(4))
+        assertNotNull(state.tile(3))
+        assertEquals(15, state.depth) // what its writer counted
+        assertFalse(state.held.has(4))
+        assertFalse(state.rewritable)
+        // Flags, codes, a hash maker, the spare bytes: the tile is read, the block not rewritten.
+        for ((at, v) in listOf(17 to 2, 18 to 77, 19 to 77, 20 to 77, 21 to 9, 22 to 1)) {
+            val b = open(resealed(file) { it[entry + at] = v.toByte() })
+            assertNotNull(b.tile(4)?.bytes, "byte $at")
+            assertFalse(b.rewritable, "byte $at")
+        }
+        assertFalse(open(resealed(file) { it[56] = 1 }).rewritable)
+        // An origin: kept as it is written, and protected (BlockPlanTest).
+        val m = BlockMeta.parse("""{"dataset":"d","origin":"satellite"}""".encodeToByteArray())
+        assertEquals(BlockOrigin.UNKNOWN, m.origin)
+        assertEquals(BlockOrigin.UNKNOWN, BlockMeta.parse("""{"dataset":"d","origin":"unknown"}""".encodeToByteArray()).origin)
+        assertContentEquals(m.raw, open(BlockFile.encode(open(BlockFile.encode(BlockContent(dem, m, 1, whole(dem)))).forRewrite(13).cut(13))).meta.raw)
+        assertFailsWith<IllegalArgumentException> { BlockMeta.of("d", origin = BlockOrigin.UNKNOWN) }
+    }
+
+    @Test
+    fun wrongOffsetsAndLengthsUnderARightChecksum() {
+        val file = BlockFile.encode(BlockContent(dem, meta, 9, whole(dem), 3))
+        val entry = 64 + 4 * 40
+        val changes = listOf<(ByteArray) -> Unit>(
+            { BlockFile.putU64(it, entry, 0) }, // into the head
+            { BlockFile.putU64(it, entry, file.size.toLong()) }, // past the end
+            { BlockFile.putU64(it, entry, Long.MAX_VALUE) },
+            { BlockFile.putU64(it, entry, -1) },
+            { BlockFile.putU32(it, entry + 8, 0xFFFFFFFF) },
+            { BlockFile.putU32(it, entry + 8, file.size.toLong()) },
+        )
+        for ((i, change) in changes.withIndex()) assertFailsWith<DamagedBlockException>("change $i") { open(resealed(file, change)) }
+        // Within the file, on another tile's bytes: that tile alone.
+        val b = open(resealed(file) { BlockFile.putU64(it, entry, BlockFile.getU64(it, entry) + 1) })
+        assertFailsWith<DamagedTileException> { b.tile(4) }
+        assertNotNull(b.tile(5))
+        assertFailsWith<DamagedBlockException> { open(resealed(file) { it[11] = 13 }) } // a depth its tiles do not have
+    }
+
+    @Test
+    fun contentAllocatesNoMoreThanTheFileHolds() {
+        // Every entry on one large range: read once.
+        val sea = BlockTile(ByteArray(100_000) { 7 })
+        val shared = BlockFile.encode(BlockContent(map, meta, 1, (0 until 85).associateWith { sea }))
+        val source = Bytes(shared)
+        val b = BlockFile.open(source, shared.size.toLong())
+        source.reads.clear()
+        assertEquals(85, b.content().tiles.size)
+        assertEquals(listOf(100_000), source.reads.map { it.second })
+        // Ranges that lie over each other, each a little apart, so none is the same.
+        val over = resealed(shared) { f -> for (i in 0 until 85) BlockFile.putU64(f, 64 + i * 40, BlockFile.getU64(f, 64 + i * 40) + i).also { BlockFile.putU32(f, 64 + i * 40 + 8, 99_000) } }
+        val o = Bytes(over)
+        val crafted = BlockFile.open(o, over.size.toLong())
+        o.reads.clear()
+        assertFailsWith<DamagedBlockException> { crafted.content() }
+        assertEquals(emptyList(), o.reads)
+    }
+
+    @Test
+    fun theSameFactsGiveOneSetInAnyOrder() {
+        val a = BlockMeta.of("d", record = linkedMapOf("name" to "n", "credits" to listOf("b", "a"), "more" to linkedMapOf("y" to 1, "x" to 2)))
+        val b = BlockMeta.of("d", record = linkedMapOf("more" to linkedMapOf("x" to 2, "y" to 1), "credits" to listOf("b", "a"), "name" to "n"))
+        assertEquals(a, b)
+        assertEquals(a.id, b.id)
+        assertNotEquals(a.id, BlockMeta.of("d", record = mapOf("name" to "n", "credits" to listOf("a", "b"), "more" to mapOf("x" to 2, "y" to 1))).id) // a list has an order
+    }
+
+    /** As [theBytesAreTheDocumentedOnes], for a trunk file; the bytes were made apart from this code. */
+    @Test
+    fun aTrunkFilesBytesAreTheDocumentedOnes() {
+        val sink = ByteArrayLedgerSink()
+        val w = TrunkFile.Writer(sink, BlockLayer.ELEVATION, BlockMeta.of("d", origin = BlockOrigin.FILE), 11, 4)
+        w.add(1, 0, 0, BlockTile("123456789".encodeToByteArray(), type = TileType.PNG))
+        w.add(1, 0, 1, BlockTile.NONE)
+        val head = w.finish("HH".encodeToByteArray(), "{}".encodeToByteArray())
+        assertEquals(TRUNK, sink.toByteArray().also { head.copyInto(it) }.toHex())
+    }
+
+    /** [file], a trunk file, with [change] made to its index and every checksum over it made right again. */
+    private fun trunkResealed(file: ByteArray, change: (ByteArray, Int) -> Unit): ByteArray = file.copyOf().also { b ->
+        val n = BlockFile.getU32(b, 40).toInt()
+        val meta = BlockFile.getU32(b, 44).toInt()
+        val index = BlockFile.getU64(b, 48).toInt()
+        val table = index + n * 48
+        change(b, index)
+        for (p in 0 until (n + 255) / 256) BlockFile.putU32(b, table + p * 12 + 8, Crc32c.of(b, index + p * 256 * 48, minOf(256, n - p * 256) * 48))
+        BlockFile.putU32(b, 60, Crc32c.of(b.copyOfRange(0, 60) + b.copyOfRange(64, 64 + meta) + b.copyOfRange(table, b.size)))
+    }
+
+    @Test
+    fun aDamagedPageOfATrunkFileCostsItsTilesOnly() {
+        val ids = (0 until 600).map { TileIds.toZxy(TileIds.zoomStart(8) + it) }
+        val file = trunk(ids.map { Triple(it.z, it.x, it.y) to BlockTile(ByteArray(3) { 1 }) }, ByteArray(127)).first
+        val index = BlockFile.getU64(file, 48).toInt()
+        fun check(name: String, bad: ByteArray, lost: IntRange) {
+            val t = openTrunk(bad)
+            for ((i, id) in ids.withIndex()) {
+                if (i in lost) assertFailsWith<DamagedTileException>("$name, tile $i") { t.tile(id.z, id.x, id.y) } else assertNotNull(t.tile(id.z, id.x, id.y), "$name, tile $i")
+            }
+            var seen = 0
+            assertEquals(lost.count(), t.forEach { _, _, _ -> seen++ }, name)
+            assertEquals(600 - lost.count(), seen, name)
+        }
+        check("a flipped byte", file.copyOf().also { it[index + 300 * 48 + 9]++ }, 256 until 512)
+        // Ids that go back, are negative or are not the table's, under right checksums.
+        check("an id twice", trunkResealed(file) { b, at -> BlockFile.putU64(b, at + 300 * 48, BlockFile.getU64(b, at + 299 * 48)) }, 256 until 512)
+        check("a negative id", trunkResealed(file) { b, at -> BlockFile.putU64(b, at + 10 * 48, -5) }, 0 until 256)
+        check("not the table's first", trunkResealed(file) { b, at -> BlockFile.putU64(b, at + 256 * 48, 1) }, 256 until 512)
+        // An offset out of the file is that tile's own.
+        val one = openTrunk(trunkResealed(file) { b, at -> BlockFile.putU64(b, at + 5 * 48 + 8, Long.MAX_VALUE) })
+        assertFailsWith<DamagedTileException> { one.tile(ids[5].z, ids[5].x, ids[5].y) }
+        assertNotNull(one.tile(ids[6].z, ids[6].x, ids[6].y))
+        // An id past every tile's that this version does not know is passed over.
+        val later = openTrunk(trunkResealed(file) { b, at -> BlockFile.putU64(b, at + 600 * 48, Long.MAX_VALUE - 7) })
+        var seen = 0
+        assertEquals(0, later.forEach { _, _, _ -> seen++ })
+        assertEquals(600, seen)
+        assertNull(later.archiveHeader)
+    }
+
+    @Test
+    fun aTrunkFileWithLongerEntriesIsRead() {
+        val ids = (0 until 300).map { TileIds.toZxy(TileIds.zoomStart(8) + it) }
+        val file = trunk(ids.map { Triple(it.z, it.x, it.y) to BlockTile(ByteArray(3) { 1 }) }).first
+        val index = BlockFile.getU64(file, 48).toInt()
+        val wide = (0 until 300).fold(file.copyOf(index)) { a, i -> a + file.copyOfRange(index + i * 48, index + i * 48 + 48) + ByteArray(8) { 3 } }
+        val table = ByteArray(24)
+        for (p in 0..1) {
+            BlockFile.putU64(table, p * 12, TileIds.zoomStart(8) + p * 256)
+            BlockFile.putU32(table, p * 12 + 8, Crc32c.of(wide, index + p * 256 * 56, (if (p == 0) 256 else 44) * 56))
+        }
+        val out = wide + table
+        BlockFile.putU16(out, 22, 56)
+        BlockFile.putU64(out, 32, out.size.toLong())
+        BlockFile.putU32(out, 60, Crc32c.of(out.copyOfRange(0, 60) + meta.raw + table))
+        val t = openTrunk(out)
+        for (id in ids) assertEquals(3, t.tile(id.z, id.x, id.y)!!.bytes!!.size)
+    }
+
     private companion object {
+        const val TRUNK = "4459424b00000001020200ff000000000000000000040030000000000000000b0000000000000138000000040000001f000000000000006c00000000785917c07b2264617461736574223a2264222c226f726967696e223a2266696c65227d31323334353637383948487b7d0000000000000001000000000000005f00000009e30692830100000201000000000000000000000000000000000000000000000000000002000000000000000000000000000000000200000001000000000000000000000000000000000000007ffffffffffffffe00000000000000680000000258c0371d0100000001000000000000000000000000000000000000007fffffffffffffff000000000000006a00000002297bd0aa0100000001000000000000000000000000000000000000000000000000000001d74e0c9a"
         const val HEAD_CRC = "a1b362fa" // computed apart from this code
     }
 }
