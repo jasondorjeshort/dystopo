@@ -1892,6 +1892,14 @@ def swipe_to_end(exe, serial, box, times=6):
         time.sleep(0.3)
 
 
+def restore_screen(exe, serial, before, density_before):
+    """T595: puts back what cards_step changed: `before` the text size and the rotation settings as `settings get` answered."""
+    for key, found in before.items():
+        adb(exe, serial, "shell", android_debug.screen_restore_command(serial, key, found), timeout=30)
+    if density_before:
+        adb(exe, serial, "shell", f"wm density {android_debug.screen_restore(serial, 'density', density_before)}", timeout=30)
+
+
 def cards_step(server, exe, serial, step, shot_stem, ext):
     """T212 (the research `cards-at-large-font-scales`): at the system font scale `step["scale"]` (2.0), plans the route,
     raises the pressure warning through `POST /readout/trend?fixture=` and navigates the route, and checks from the
@@ -2107,10 +2115,7 @@ def cards_step(server, exe, serial, step, shot_stem, ext):
             except (urllib.error.URLError, OSError, ValueError, RuntimeError):
                 pass
         # T594: on an emulator the normal values, never a size a run that died left behind.
-        for key, found in (("font_scale", before_scale), ("user_rotation", before_rotation), ("accelerometer_rotation", before_auto)):
-            adb(exe, serial, "shell", f"settings put system {key} {android_debug.screen_restore(serial, key, found)}", timeout=30)
-        if density_before:
-            adb(exe, serial, "shell", f"wm density {android_debug.screen_restore(serial, 'density', density_before)}", timeout=30)
+        restore_screen(exe, serial, {"font_scale": before_scale, "user_rotation": before_rotation, "accelerometer_rotation": before_auto}, density_before)
         time.sleep(3)
     failed = [k for k, ok in c.items() if not ok]
     # T224: on its side `overlaps` is the record; T212's checks for the upright phone are reported, the second half's list.

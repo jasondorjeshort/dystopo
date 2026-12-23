@@ -58,11 +58,20 @@ def screen_is_normal(key, found):
 
 def screen_restore(serial, key, found):
     """T594, pure: the value to put back for `key` after a step that changed it and `found` this before: the normal one on an
-    emulator, a phone's own on a phone (the normal one when it had none)."""
+    emulator, a phone's own on a phone (the normal one when it had none, or when what was read is no number: T595, a failed
+    adb read answers nothing or its own error text)."""
     found = (found or "").strip()
-    if (serial or "").startswith("emulator-") or found in ("", "null"):
+    if (serial or "").startswith("emulator-") or not (re.fullmatch(r"\d+(\.\d+)?", found) or found == SCREEN_NORMAL[key]):
         return SCREEN_NORMAL[key]
     return found
+
+
+def screen_restore_command(serial, key, found):
+    """T595, pure: the shell command that puts `key` (a `settings` one, not density) back. A phone where it had never been set
+    ("null") has it unset again: a value written there would be a choice its owner did not make."""
+    if not (serial or "").startswith("emulator-") and (found or "").strip() == "null":
+        return f"settings delete system {key}"
+    return f"settings put system {key} {screen_restore(serial, key, found)}"
 
 
 def adb_path():

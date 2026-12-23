@@ -296,4 +296,12 @@ for key, found, want in (("font_scale", "2.0", "1.0"), ("density", "540", "reset
     assert m.screen_restore("emulator-5604", key, found) == want, key
     assert m.screen_restore("a-phone", key, found) == found, key
 assert m.screen_restore("a-phone", "font_scale", "null\n") == "1.0"
+# T595: a read that failed is never put back; a phone's unset setting is unset again, an emulator's is set to normal.
+for found in ("", None, "error: device offline", "-1", "nan", "1 2"):
+    assert m.screen_restore("a-phone", "user_rotation", found) == "0" and m.screen_restore("a-phone", "density", found) == "reset", found
+    assert m.screen_restore_command("a-phone", "accelerometer_rotation", found) == "settings put system accelerometer_rotation 1", found
+assert m.screen_restore("a-phone", "density", "reset") == "reset"
+assert m.screen_restore_command("a-phone", "accelerometer_rotation", "null\n") == "settings delete system accelerometer_rotation"
+assert m.screen_restore_command("emulator-5604", "accelerometer_rotation", "null\n") == "settings put system accelerometer_rotation 1"
+assert m.screen_restore_command("a-phone", "accelerometer_rotation", "0\n") == "settings put system accelerometer_rotation 0"
 print("screen settings ok")

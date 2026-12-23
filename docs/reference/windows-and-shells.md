@@ -35,6 +35,8 @@ What holds on the development machine for every agent. The rules these facts sup
   stops the push with exit 3 and nothing is pushed: read them, merge, push again. While a branch
   `hold/main` exists on origin (the coordinator's hold around a closing sweep or a release, `wave` skill),
   a push of `main` stops with exit 4 and prints the hold's message.
+  `main-news.sh` also prints one line on CI (T595): the last finished run on `main`, green or RED with how many
+  in a row, or why it was not read; it never stops a push.
 - The git hooks (`tools/git-hooks`, `git config core.hooksPath tools/git-hooks`, once per clone) run in
   worktrees too.
 

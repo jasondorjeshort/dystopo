@@ -4723,6 +4723,8 @@ class StallProxy:
     def close(self):
         self.closed = True
         self.drop()
+        if sys.platform.startswith("linux"):  # T595: there close() alone leaves the port held while _accept waits in accept()
+            self.srv.shutdown(self.socket.SHUT_RDWR)
         self.srv.close()
 
 
