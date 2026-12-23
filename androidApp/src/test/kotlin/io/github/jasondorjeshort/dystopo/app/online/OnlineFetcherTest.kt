@@ -1,5 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
+import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -15,6 +17,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class OnlineFetcherTest {
@@ -266,5 +269,74 @@ class OnlineFetcherTest {
         assertEquals("b", assertIs<Fetch.Hit>(f.get("dem", "9/1/1.png")).bytes.decodeToString())
         assertEquals("http://a:1", f.server)
         assertEquals(2, (f.json()["sources"] as List<*>).size)
+    }
+
+    // ---- T564 ----
+
+    private class Marks : SchemaMarks {
+        val seen = LinkedHashMap<String, MapSchema>()
+        override fun mark(tileKey: String, schema: MapSchema) { seen[tileKey] = schema }
+        override fun schemaOf(tileKey: String) = seen[tileKey]
+    }
+
+    @Test
+    fun aMapTilesSchemaIsKeptBesideItAndNeverInItsKey() {
+        val said = mapOf("14/1/1" to "outdoors", "14/1/2" to "mixed", "14/1/3" to "public", "14/1/4" to "a word of a newer server")
+        val f = fetcher { url ->
+            val path = url.substringAfter("/osm/").substringAfter("/dem/").substringBeforeLast('.')
+            HttpReply(200, byteArrayOf(1), said[path]?.let { mapOf("x-dystopo-schema" to it) } ?: emptyMap())
+        }
+        val marks = Marks()
+        f.schemas = marks
+        for (y in 1..5) f.get("osm", "14/1/$y.pbf") // 5: an older server says nothing
+        f.get("dem", "14/1/1.png")
+        val k = "10.0.2.2_8765/osm/14/1"
+        assertEquals(
+            mapOf("$k/1.pbf" to MapSchema.OUTDOORS, "$k/2.pbf" to MapSchema.MIXED, "$k/3.pbf" to MapSchema.PUBLIC, "$k/4.pbf" to MapSchema.UNKNOWN, "$k/5.pbf" to MapSchema.UNKNOWN),
+            marks.seen.toMap(),
+        )
+        assertTrue(File(dir, "$k/1.pbf").isFile, "the key is the one of the release before")
+        assertEquals("outdoors", f.servedAt("osm", "14/1/1.pbf")!!["schema"])
+        marks.seen.clear()
+        f.get("osm", "14/1/1.pbf")
+        assertTrue(marks.seen.isEmpty(), "a tile from the cache is not marked again")
+    }
+
+    @Test
+    fun twoAddressesOfOneServerGiveOneIdAndAnOlderServerIsItsAddress() {
+        val id = "0123456789abcdef0123456789abcdef"
+        val file = File(dir.parentFile, "${dir.name}-ids.json")
+        val cache = TileCache(dir, 1 shl 20) { now }
+        fun at(url: String, server: VersionedServer) = OnlineFetcher(url, cache, server::get, clock = { now }, versionFile = file)
+        try {
+            // the file as the release before wrote it
+            file.writeText("""{"old.example":{"dem":"v.0"}}""")
+            val server = VersionedServer(mapOf("dem" to "v.1", "server" to id))
+            val home = at("http://10.0.2.2:9120", server)
+            assertNull(home.serverId("10.0.2.2_9120"), "not asked yet")
+            home.get("dem", "9/1/1.png")
+            assertEquals(id, home.serverId("10.0.2.2_9120"))
+            assertNull(home.version("server"), "an identity is no content version")
+            val away = at("https://maps.example.org", server)
+            away.get("dem", "9/1/1.png")
+            assertEquals(listOf(id, id), listOf("10.0.2.2_9120", "maps.example.org").map { away.serverId(it) })
+            assertTrue(File(dir, "maps.example.org/dem@v.1/9/1/1.png").isFile, "keys stay by address")
+            // kept over a restart, offline; the other addresses' versions as they were
+            val later = OnlineFetcher("http://10.0.2.2:9120", cache, { throw ConnectFailed("offline") }, clock = { now }, versionFile = file)
+            assertEquals(id, later.serverId("maps.example.org"))
+            val all = MiniJson.parseObject(file.readText())
+            assertEquals(mapOf("dem" to "v.0"), all["old.example"])
+            assertEquals(mapOf("dem" to "v.1"), all["10.0.2.2_9120"])
+            // an older server at that address, then another one: each check says who is there now
+            server.versions = mapOf("dem" to "v.1")
+            home.checkVersions()
+            assertNull(home.serverId("10.0.2.2_9120"))
+            server.versions = mapOf("dem" to "v.1", "server" to "not an identity!")
+            home.checkVersions()
+            assertNull(home.serverId("10.0.2.2_9120"))
+            assertEquals(id, at("http://10.0.2.2:9120", server).serverId("maps.example.org"), "the other address keeps its own")
+        } finally {
+            file.delete()
+        }
     }
 }

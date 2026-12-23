@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.devtool
 import io.github.jasondorjeshort.dystopo.server.*
 
 import io.github.jasondorjeshort.dystopo.dem.Terrarium
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.geo.TileId
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.server.LiveTiles.Tile
@@ -15,6 +16,7 @@ import io.github.jasondorjeshort.dystopo.mvt.Value
 import io.github.jasondorjeshort.dystopo.mvt.VectorTile
 import io.github.jasondorjeshort.dystopo.pmtiles.ByteSink
 import io.github.jasondorjeshort.dystopo.pmtiles.MemoryTileStaging
+import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesWriter
 import io.github.jasondorjeshort.dystopo.pmtiles.TileType
 import io.github.jasondorjeshort.dystopo.tiles.ContourTileOptions
@@ -22,6 +24,10 @@ import io.github.jasondorjeshort.dystopo.tiles.ContourTiles
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPOutputStream
@@ -343,5 +349,82 @@ class LiveTilesTest {
         }
         assertEquals(mapOf("status" to "deleted", "files" to 2L, "bytes" to 150L), (live.stats()["staleCachePrune"] as Map<*, *>)["best-v1"])
         assertTrue(LiveTiles.staleDemCaches(File(cache, "live")).isEmpty())
+    }
+
+    // ---- T564 ----
+
+    /** A z12 vector pack wholly holding [inner] and the western half of the tile east of it, its metadata naming [profile] (null: nothing). */
+    private fun edgePack(name: String, inner: TileId, profile: String?): File {
+        val z = inner.z
+        val w = PmtilesWriter(TileType.MVT, staging = MemoryTileStaging())
+        for (x in inner.x..inner.x + 1) w.addTile(z, x, inner.y, mvt("transportation", "outdoor_poi"))
+        val west = WebMercator.xToLon(inner.x.toDouble(), z)
+        val east = WebMercator.xToLon(inner.x + 1.5, z)
+        val north = WebMercator.yToLat(inner.y.toDouble(), z)
+        val south = WebMercator.yToLat(inner.y + 1.0, z)
+        val meta = if (profile == null) "{}" else """{"dystopo:profile":"$profile"}"""
+        return File(dir, name).also { f ->
+            f.outputStream().buffered().use { os ->
+                w.finish(ByteSink { os.write(it) }, meta, west, south, east, north, centerZoom = z, minZoom = z, maxZoom = z, centerLon = (west + east) / 2, centerLat = (south + north) / 2)
+            }
+        }
+    }
+
+    /** [live] on a free port while [use] runs, given its base address. */
+    private fun <T> served(live: LiveTiles, use: (String) -> T): T {
+        val server = com.sun.net.httpserver.HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 16)
+        val base = "http://127.0.0.1:${server.address.port}"
+        server.createContext("/", live.handler(File(dir, "glyphs"), File(dir, "none.html")) { base })
+        server.start()
+        return try { use(base) } finally { server.stop(0) }
+    }
+
+    private fun get(url: String): HttpURLConnection = (URI(url).toURL().openConnection() as HttpURLConnection).also { it.responseCode }
+
+    @Test
+    fun aMapTileSaysItsSchema() {
+        val inner = TileId(12, 655, 1430)
+        fun live(profile: String?) = ofmLive(File(dir, "cache-$profile"), listOf(edgePack("$profile-outdoors.pmtiles", inner, profile)), mvt("water", "transportation"))
+        fun schemas(l: LiveTiles) = (0..2).map { l.osm(12, inner.x + it, inner.y)!!.schema }
+        assertEquals(listOf(MapSchema.OUTDOORS, MapSchema.MIXED, MapSchema.PUBLIC), schemas(live("outdoors")), "whole pack, its edge, beyond it")
+        assertEquals(listOf(MapSchema.PUBLIC, MapSchema.MIXED, MapSchema.PUBLIC), schemas(live("openmaptiles")), "a pack without the outdoors profile")
+        assertEquals(MapSchema.UNKNOWN, live(null).osm(12, inner.x, inner.y)!!.schema, "a pack that names no profile")
+
+        served(live("outdoors")) { base ->
+            fun header(path: String) = get("$base$path").getHeaderField(LiveTiles.SCHEMA_HEADER)
+            assertEquals(listOf("outdoors", "mixed", "public"), (0..2).map { header("/osm/12/${inner.x + it}/${inner.y}.pbf") })
+            assertEquals("public", header("/osm/12/${inner.x + 2}/${inner.y}.pbf"), "from the server's cache too")
+            assertNull(header("/dem/3/0/0.png"), "only map tiles")
+        }
+    }
+
+    @Test
+    fun aServerKeepsOneIdOfItsOwn() {
+        fun live(out: String) = LiveTiles(
+            emptyList(), emptyList(), cacheRoot = File(dir, "cache"), outDir = File(dir, out), threads = 1, generateDem = { error("no DEM") }, fetchOfm = { null },
+            ofmTileJson = { """{"tiles":["https://example.invalid/planet/b1/{z}/{x}/{y}.pbf"]}""" },
+        )
+        fun version(l: LiveTiles) = served(l) { MiniJson.parseObject(get("$it/version").inputStream.use { s -> s.readBytes().decodeToString() }) }
+        val first = live("out-a")
+        val v = version(first)
+        val id = v["server"] as String
+        assertTrue(Regex("[0-9a-f]{32}").matches(id), id)
+        assertTrue((v["dem"] as String).startsWith(LiveTiles.CACHE_VERSION) && v["osm"] != null, "beside the content versions: $v")
+        assertFalse("server" in first.versions(null), "it is no content version")
+        assertEquals(id, version(first)["server"])
+        assertEquals(id, version(live("out-a"))["server"], "the same after a restart, at any address")
+        assertEquals(id, File(dir, "out-a/${LiveTiles.SERVER_ID_FILE}").readText().trim())
+        assertTrue(version(live("out-b"))["server"] != id, "another server, another id")
+        // a copied folder is the same server until the file is deleted there; a file cut short is made anew
+        File(dir, "out-a").copyRecursively(File(dir, "out-c"))
+        assertEquals(id, version(live("out-c"))["server"])
+        File(dir, "out-c/${LiveTiles.SERVER_ID_FILE}").writeText(id.take(7))
+        val anew = version(live("out-c"))["server"] as String
+        assertTrue(anew != id && anew.length == 32, anew)
+        // a folder that cannot be made: no id, and the versions as before
+        File(dir, "file").writeText("x")
+        val none = version(live("file/out"))
+        assertFalse("server" in none, "$none")
+        assertTrue("dem" in none)
     }
 }

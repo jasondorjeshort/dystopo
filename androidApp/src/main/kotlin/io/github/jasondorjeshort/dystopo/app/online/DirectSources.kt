@@ -1432,6 +1432,13 @@ class DirectSources(private val context: android.content.Context, private val ca
         /** The pseudo-server the [OnlineFetcher] asks; its cache key is `sources`. */
         const val SERVER = "direct://sources"
         val KEY: String = OnlineFetcher.keyFor(SERVER)
+
+        /**
+         * T564 (ADR 0089 item 2): the schema of every map tile kept under [source] (a source's cache key), whenever it was stored: public
+         * for the phone's own readers, which read the public host. Null for any other source: the tile's own mark says it ([SchemaMarks]).
+         */
+        fun schemaOf(source: String): io.github.jasondorjeshort.dystopo.areas.MapSchema? =
+            if (source == KEY) io.github.jasondorjeshort.dystopo.areas.MapSchema.PUBLIC else null
         private val PROVENANCE_PREFIX = "$KEY/demprov"
 
         /** Direct DEM tiles start here: a z6 tile spans about 30 Copernicus cells (one header and one overview block each). */

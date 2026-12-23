@@ -1,6 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
 import android.util.Log
+import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.CellKey
 import io.github.jasondorjeshort.dystopo.areas.CellLedgerFormat
@@ -8,7 +9,9 @@ import io.github.jasondorjeshort.dystopo.areas.CellLedgerSink
 import io.github.jasondorjeshort.dystopo.areas.CellLedgerSource
 import io.github.jasondorjeshort.dystopo.areas.CellLedgerView
 import io.github.jasondorjeshort.dystopo.areas.CellRecord
+import io.github.jasondorjeshort.dystopo.areas.CellSchemas
 import io.github.jasondorjeshort.dystopo.areas.Cells
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -59,6 +62,12 @@ import java.util.concurrent.atomic.AtomicLong
  * - **Clear** of every tile ([TileCache.clearHooks]) empties it (a build under way starts over); a tile removed from the index
  *   ([TileCache.onIndex]) whose cell has a record at its version made whole appends `removed` for it (the cell is no longer whole
  *   there); a tile added while a build runs is given a record at the build's end, if its cell has none.
+ * - **The tiles' schemas** (T564, ADR 0089 item 2; [SchemaMarks]): a map tile's mark lies in its cell's record
+ *   ([CellRecord.schemas]). [mark] puts it into the live record at once and the record into the file with the cell's next one, at a
+ *   [flush], or [SYNC_MS] later, so never once per tile. A record appended without marks ([append]) keeps those the cell has. A cell
+ *   never made whole has a record with fetched-at 0 for its marks alone, which every reader of the ledger passes over. A tile
+ *   removed takes its mark with it. A ledger built from the index has none: its tiles read as unknown, which costs them rank
+ *   against another copy and never a fetch. The phone's own readers' tiles are public by their source and never marked.
  *
  * `GET /areas/cells` `ledger`, `GET /debug/cache` `ledger` ([json]).
  */
@@ -76,7 +85,7 @@ class CellLedger(
     private val batchCells: Int = BUILD_BATCH,
     /** T443j (debug builds): a sleep after each chunk of the scan and each batch written, so a pause or a kill can be tried midway. */
     private val pace: () -> Pace = { Pace.NONE },
-) : TileCache.SnapshotHook {
+) : TileCache.SnapshotHook, SchemaMarks {
     val headFile = File(file.parentFile, file.name + ".head")
     private val headTmp = File(file.parentFile, file.name + ".head.tmp")
     val tmpFile = File(file.parentFile, file.name + ".tmp")
@@ -95,6 +104,13 @@ class CellLedger(
     private val byKey = HashMap<CellKey, Array<CellRecord>>()
     private var liveRecords = 0L
     private var liveBytes = 0L
+    /** T564: under [lock]: the live records whose marks are not queued for the file yet. */
+    private val unwritten = LinkedHashSet<Pair<CellKey, String>>()
+    /** T564: when [unwritten] got its first entry ([System.nanoTime]); 0 while it is empty. Written under [lock]. */
+    @Volatile private var unwrittenSinceNs = 0L
+    /** T564: marks made while the ledger is not [ready], put in at its load's or build's end; [LATE_KEYS_MAX] at most. */
+    private val early = ConcurrentLinkedQueue<Pair<String, MapSchema>>()
+    private val earlyCount = AtomicInteger()
     private val loaded = CountDownLatch(1)
 
     // The writer's state (its thread alone, but [fileBytes] read anywhere).
@@ -136,6 +152,8 @@ class CellLedger(
         class Append(val frame: ByteArray) : Op()
         class Flush(val done: CountDownLatch, val sync: Boolean) : Op()
         object Compact : Op()
+        /** T564: marks are waiting ([unwritten]): the writer looks again within [SYNC_MS]. */
+        object Marks : Op()
         class Rewrite(val done: CountDownLatch?) : Op()
     }
 
@@ -155,18 +173,108 @@ class CellLedger(
 
     // --- writing ---
 
-    /** Appends [r] (see the class comment); dropped (counted) while the ledger is not [ready]. */
+    /**
+     * Appends [r] (see the class comment); dropped (counted) while the ledger is not [ready]. T564: with no marks of its own it keeps
+     * those of the live record it replaces (a walk's records say nothing of schemas).
+     */
     fun append(r: CellRecord) {
         if (!ready) { droppedAppends.incrementAndGet(); return }
+        synchronized(lock) {
+            val marks = if (r.removed || r.schemas != null) null else liveLocked(r.key, r.version)?.schemas
+            writeLocked(if (marks == null) r else r.withSchemas(marks))
+        }
+    }
+
+    /** T564: under [lock], so that one cell's frames lie in the file in the order they were applied: [r] applied and queued. */
+    private fun writeLocked(r: CellRecord) {
         val frame = CellLedgerFormat.frame(r)
-        synchronized(lock) { applyLocked(r, frame.size) }
+        applyLocked(r, frame.size)
+        if (unwritten.remove(r.id) && unwritten.isEmpty()) unwrittenSinceNs = 0L
         appends.incrementAndGet()
         queue.add(Op.Append(frame))
     }
 
+    private fun liveLocked(key: CellKey, version: String): CellRecord? = byKey[key]?.firstOrNull { it.version == version }
+
+    // --- T564: the tiles' schemas ---
+
+    override fun mark(tileKey: String, schema: MapSchema) {
+        if (!ready) {
+            if ((state == STATE_LOADING || state == STATE_BUILDING) && earlyCount.get() < LATE_KEYS_MAX) { early.add(tileKey to schema); earlyCount.incrementAndGet() }
+            if (ready) markEarly() // it became ready meanwhile, perhaps after its own look
+            return
+        }
+        val (key, version) = cellOf(tileKey) ?: return
+        if (key.route != AreaManifest.ROUTE_OSM || DirectSources.schemaOf(key.source) != null) return
+        val (_, x, y) = AreaPins.tileOf(tileKey) ?: return
+        synchronized(lock) { markLocked(key, version, x, y, schema) }
+    }
+
+    /** Under [lock]: tile [x], [y] of the live record of [key] at [version] marked [schema]; the record goes when that leaves it saying nothing. */
+    private fun markLocked(key: CellKey, version: String, x: Int, y: Int, schema: MapSchema) {
+        val rec = liveLocked(key, version)
+        val marks = CellSchemas.with(rec?.schemas, key, x, y, schema)
+        if (marks === rec?.schemas) return
+        val r = (rec ?: CellRecord(key, version, 0L)).withSchemas(marks)
+        if (marks == null && r.fetchedAtMs == 0L && r.failures == 0) {
+            writeLocked(CellRecord(key, version, 0L, removed = true))
+            return
+        }
+        applyLocked(r, CellLedgerFormat.recordBytes(r))
+        unwritten += r.id
+        if (unwrittenSinceNs == 0L) {
+            unwrittenSinceNs = System.nanoTime().let { if (it == 0L) 1L else it }
+            queue.add(Op.Marks)
+        }
+    }
+
+    /** T564: the records of [unwritten] queued for the file, behind every frame queued before. */
+    private fun queueMarks() = synchronized(lock) {
+        for (id in unwritten.toList()) liveLocked(id.first, id.second)?.let(::writeLocked)
+        unwritten.clear()
+        unwrittenSinceNs = 0L
+    }
+
+    /** T564: the marks made before the ledger was ready. */
+    private fun markEarly() {
+        while (true) {
+            val (k, s) = early.poll() ?: return
+            earlyCount.decrementAndGet()
+            mark(k, s)
+        }
+    }
+
+    override fun schemaOf(tileKey: String): MapSchema? {
+        val (key, version) = cellOf(tileKey) ?: return null
+        if (key.route != AreaManifest.ROUTE_OSM) return null
+        DirectSources.schemaOf(key.source)?.let { return it }
+        val (_, x, y) = AreaPins.tileOf(tileKey) ?: return null
+        return CellSchemas.at(synchronized(lock) { liveLocked(key, version) }?.schemas, key, x, y)
+    }
+
+    /**
+     * T564 (`GET /areas/cells?id=` `schemas`): the map tiles of [cells] that the store holds ([held]: a cell's mask in the tile cache) by
+     * schema, in all (`tiles`) and by zoom (`byZoom`). [cells] are the cell keys with the version their tiles are kept at.
+     */
+    fun schemaCounts(cells: Sequence<Pair<CellKey, String>>, held: (CellKey) -> Long): Map<String, Any?> {
+        val byZoom = java.util.TreeMap<Int, java.util.TreeMap<MapSchema, Int>>()
+        for ((key, version) in cells) {
+            if (key.route != AreaManifest.ROUTE_OSM) continue
+            val bySource = DirectSources.schemaOf(key.source)
+            val marks = synchronized(lock) { liveLocked(key, version) }?.schemas
+            Cells.forEachTile(key, held(key)) { x, y -> byZoom.getOrPut(key.z) { java.util.TreeMap() }.merge(bySource ?: CellSchemas.at(marks, key, x, y), 1) { a, b -> a + b } }
+        }
+        val all = java.util.TreeMap<MapSchema, Int>()
+        for (m in byZoom.values) for ((s, n) in m) all.merge(s, n) { a, b -> a + b }
+        fun named(m: Map<MapSchema, Int>) = m.entries.associate { it.key.key to it.value }
+        return linkedMapOf("tiles" to named(all), "byZoom" to byZoom.entries.associate { "${it.key}" to named(it.value) })
+    }
+    // end T564
+
     /** Waits (up to [waitMs]) for every record appended so far to be written ([sync]: and synced). False on a timeout. */
     fun flush(waitMs: Long = 2_000, sync: Boolean = false): Boolean {
         if (writer == null) return true
+        queueMarks() // T564
         val done = CountDownLatch(1)
         queue.add(Op.Flush(done, sync))
         return done.await(waitMs, TimeUnit.MILLISECONDS)
@@ -197,6 +305,8 @@ class CellLedger(
 
     private fun clearLocked() {
         byKey.clear()
+        unwritten.clear() // T564
+        unwrittenSinceNs = 0L
         liveBytes = 0
         liveRecords = 0
     }
@@ -206,6 +316,7 @@ class CellLedger(
     /**
      * T443b: [TileCache.onIndex]: a tile removed from the index takes its cell's record at its version off, when there is one.
      * T443j: a tile added while a build runs is kept for the build's end (a key the pass already walked by is not walked again).
+     * T564: the tile's own mark goes, the marks of the cell's other tiles stay (in a record with fetched-at 0).
      */
     fun indexChanged(key: String, present: Boolean) {
         if (present) {
@@ -214,14 +325,23 @@ class CellLedger(
         }
         if (!ready) return
         val k = cellOf(key) ?: return
-        val rec = synchronized(lock) { byKey[k.first]?.firstOrNull { it.version == k.second && it.fetchedAtMs > 0 } } ?: return
-        removedByIndex.incrementAndGet()
-        append(CellRecord(rec.key, rec.version, rec.fetchedAtMs, rec.failures, removed = true))
+        val (_, x, y) = AreaPins.tileOf(key) ?: return
+        synchronized(lock) {
+            val rec = liveLocked(k.first, k.second) ?: return
+            if (rec.fetchedAtMs == 0L) { // never whole: only the mark
+                if (rec.schemas != null) markLocked(rec.key, rec.version, x, y, MapSchema.UNKNOWN)
+                return
+            }
+            removedByIndex.incrementAndGet()
+            val left = CellSchemas.with(rec.schemas, rec.key, x, y, MapSchema.UNKNOWN)
+            writeLocked(if (left == null) CellRecord(rec.key, rec.version, rec.fetchedAtMs, rec.failures, removed = true) else CellRecord(rec.key, rec.version, 0L, schemas = left))
+        }
     }
 
     /** T443b: [TileCache.clearHooks]: every tile went, so every cell fact goes; the ledger stays ready and follows. T443j: a build starts over. */
     fun cleared(generation: Long) {
         clearEpoch.incrementAndGet()
+        while (early.poll() != null) earlyCount.decrementAndGet() // T564
         synchronized(lock) { clearLocked() }
         if (ready) {
             val done = CountDownLatch(1)
@@ -272,6 +392,7 @@ class CellLedger(
                 state = STATE_READY
                 stateWhy = null
                 startWriter()
+                markEarly() // T564
                 if (compactDue()) queue.add(Op.Compact)
             } else {
                 val why = why(head, gen, read.status, journal)
@@ -505,6 +626,7 @@ class CellLedger(
             val c = cellOf(k) ?: continue
             if (records(c.first).none { it.version == c.second }) { append(CellRecord(c.first, c.second, clock())); b.lateCells++ }
         }
+        markEarly() // T564
         log("cell ledger: built, ${b.written} cells in ${b.buildMs} ms (${b.resumes} resumes, ${b.pauses} pauses, $late late)")
     }
 
@@ -775,9 +897,11 @@ class CellLedger(
         }
         while (true) {
             try {
-                val op = queue.poll(if (dirty) SYNC_MS else 60_000, TimeUnit.MILLISECONDS)
+                if (marksDueIn() == 0L) queueMarks() // T564: they follow what is queued already
+                val op = queue.poll(minOf(if (dirty) SYNC_MS else 60_000L, marksDueIn() ?: 60_000L), TimeUnit.MILLISECONDS)
                 when (op) {
                     null -> if (dirty) flushNow(sync = true)
+                    Op.Marks -> {}
                     is Op.Append -> {
                         open()
                         buf!!.write(op.frame)
@@ -817,6 +941,9 @@ class CellLedger(
             }
         }
     }
+
+    /** T564: ms until marks waiting for the file are due there ([SYNC_MS] after the first); 0 when they are, null when none wait. */
+    private fun marksDueIn(): Long? = unwrittenSinceNs.let { if (it == 0L) null else (SYNC_MS - (System.nanoTime() - it) / 1_000_000).coerceAtLeast(0L) }
 
     private fun compactDue(): Boolean = synchronized(lock) { fileBytes > 2 * (liveBytes + CellLedgerFormat.HEADER_BYTES) + compactSlack }
 
@@ -876,7 +1003,9 @@ class CellLedger(
             "state" to state, "why" to stateWhy, "file" to file.name, "fileBytes" to fileBytes, "liveBytes" to bytes, "cells" to cells, "records" to records,
             "heapBytes" to cells * HEAP_PER_CELL, "buildMs" to b?.buildMs, "head" to readHead()?.let { mapOf("follows" to it.first, "pending" to it.second) },
             "appends" to appends.get(), "droppedAppends" to droppedAppends.get(), "flushes" to flushes.get(), "syncs" to syncs.get(),
-            "compactions" to compactions.get(), "removedByIndex" to removedByIndex.get(), "load" to lastLoad, "rebuild" to b?.json(),
+            "compactions" to compactions.get(), "removedByIndex" to removedByIndex.get(),
+            "marksWaiting" to synchronized(lock) { unwritten.size }, "marksEarly" to earlyCount.get(), // T564
+            "load" to lastLoad, "rebuild" to b?.json(),
             "error" to lastError,
         )
     }

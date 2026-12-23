@@ -521,6 +521,7 @@ class PeerHttpGet(private val delegate: HttpGet?) : HttpGet {
         } catch (e: LanHttpException) {
             return HttpReply(e.status, ByteArray(0))
         }
-        return HttpReply(r.status, if (r.status in 200..299) r.body else ByteArray(0))
+        val headers = PeerServe.schemaIn(r.contentType)?.let { mapOf(io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.SCHEMA_HEADER.lowercase() to it) } ?: emptyMap() // T564
+        return HttpReply(r.status, if (r.status in 200..299) r.body else ByteArray(0), headers)
     }
 }

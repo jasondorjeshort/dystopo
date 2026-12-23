@@ -5,6 +5,13 @@ import io.github.jasondorjeshort.dystopo.areas.CellLedgerFormat
 import io.github.jasondorjeshort.dystopo.areas.CellProgress
 import io.github.jasondorjeshort.dystopo.areas.CellRecord
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
+import io.github.jasondorjeshort.dystopo.areas.CellFreshness
+import io.github.jasondorjeshort.dystopo.areas.CellMask
+import io.github.jasondorjeshort.dystopo.areas.CellState
+import io.github.jasondorjeshort.dystopo.areas.CellVersions
+import io.github.jasondorjeshort.dystopo.areas.CellSet
+import io.github.jasondorjeshort.dystopo.areas.HeldTiles
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import java.io.File
 import java.nio.file.Files
@@ -384,6 +391,156 @@ class CellLedgerTest {
         assertEquals(CellLedger.STATE_READY, l.state, "${l.json()}")
         assertEquals(125 * 32, l.cells, "1000 by 250 tiles in cells of 8 by 8")
     }
+
+    // --- T564: the tiles' schemas ---
+
+    /** Tile [i] (row by row) of the cell [key] (1, 2) at z14. */
+    private fun tileKey(i: Int, v: String = "v1", source: String = src) = "$source/osm@$v/14/${8 + i % 8}/${16 + i / 8}.pbf"
+
+    /**
+     * The ledger of the last release (v0.1.59's writer: written here byte by byte from the format's description, not by this code):
+     * a cell of the public host and three of a server (whole, failed twice, elevation).
+     */
+    private val lastRelease = "4459434c000000010000001c2cc46e0c0007736f7572636573036f736d0ec702cb0500809ec482ae330000000000002647a126aa000d31302e302e322e325f38373330036f736d0ec702cb050462312e30809ec482ae33000000000000218481335a000d31302e302e322e325f38373330036f736d0ec802cb050462312e30000200000000002ef6f55407000d31302e302e322e325f383733300364656d0dc702cb050c626573742d76322e33663961809ec482ae33000000"
+
+    @Test
+    fun aLedgerOfTheLastReleaseReadsPublicByItsSourceAndUnknownOtherwiseAndFetchesNothing() {
+        val d = dir()
+        File(d, "tiles.cells").writeBytes(lastRelease.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
+        File(d, "tiles.cells.head").writeText("DYCH 1 4 4\n")
+        val a = loaded(d, 4)
+        assertEquals("ok", a.lastLoad!!["status"])
+        assertNull(a.lastRebuild, "it follows: nothing rebuilt")
+        assertEquals(4, a.cells, "nothing dropped")
+        assertEquals(MapSchema.PUBLIC, a.schemaOf("sources/osm/14/2616/5720.pbf"), "the public host's, whenever stored")
+        assertEquals(MapSchema.UNKNOWN, a.schemaOf("10.0.2.2_8730/osm@b1.0/14/2616/5720.pbf"))
+        assertNull(a.schemaOf("10.0.2.2_8730/dem@best-v2.3f9a/13/1308/2860.png"), "only map tiles have a schema")
+        // a walk over them: the whole cells are present, so nothing is fetched to learn a mark
+        val at = 1_764_700_000_000L
+        val cells = listOf(CellKey("sources", "osm", 14, 327, 715) to "", CellKey("10.0.2.2_8730", "osm", 14, 327, 715) to "b1.0")
+        for ((k, v) in cells) {
+            val set = CellSet.Builder().add(CellMask(k, k.wholeMask)).build()
+            val p = CellProgress(set, HeldTiles.of(set), a.view(), CellFreshness(if (v.isEmpty()) emptyMap() else mapOf("osm" to v), at + 1))
+            assertEquals(CellState.PRESENT, p.statuses().single().state, "$k")
+            assertEquals(0, p.toFetch().count())
+        }
+        assertEquals(mapOf("tiles" to mapOf("public" to 64), "byZoom" to mapOf("14" to mapOf("public" to 64))), a.schemaCounts(cells.take(1).asSequence()) { it.wholeMask })
+        assertEquals(mapOf("tiles" to mapOf("unknown" to 64), "byZoom" to mapOf("14" to mapOf("unknown" to 64))), a.schemaCounts(cells.drop(1).asSequence()) { it.wholeMask })
+        // and nothing was written into it
+        a.flush(sync = true)
+        assertEquals(lastRelease.length / 2L, File(d, "tiles.cells").length())
+    }
+
+    @Test
+    fun aTilesMarkLivesInItsCellsRecordAcrossTheWalksRecordsARestartAndACompaction() {
+        val d = dir()
+        val a = loaded(d, 1, slack = 0)
+        a.mark(tileKey(0), MapSchema.OUTDOORS)
+        a.mark(tileKey(1), MapSchema.MIXED)
+        a.mark(tileKey(63), MapSchema.PUBLIC)
+        a.mark("$src/dem@v1/13/8/16.png", MapSchema.PUBLIC) // an elevation tile has none
+        a.mark("sources/osm/14/8/16.pbf", MapSchema.OUTDOORS) // the public host's are public by their source
+        assertEquals(1, a.cells)
+        assertEquals(MapSchema.PUBLIC, a.schemaOf("sources/osm/14/8/16.pbf"))
+        // the record a mark alone makes says the cell was never whole: no version is held, nothing is held back
+        val only = a.records(key(1, 2)).single()
+        assertEquals(0L, only.fetchedAtMs)
+        assertEquals(0, only.failures)
+        assertNull(CellVersions.held(key(1, 2), a.records(key(1, 2))))
+        // the walk's records say nothing of schemas and keep them
+        a.append(CellProgress.failed(a.view().record(key(1, 2), "v1"), key(1, 2), "v1"))
+        a.append(CellProgress.completed(key(1, 2), "v1", 500))
+        fun check(l: CellLedger, what: String) {
+            assertEquals(listOf(MapSchema.OUTDOORS, MapSchema.MIXED, MapSchema.UNKNOWN, MapSchema.PUBLIC), listOf(0, 1, 2, 63).map { l.schemaOf(tileKey(it)) }, what)
+            assertEquals(500L, l.records(key(1, 2)).single().fetchedAtMs, what)
+        }
+        check(a, "live")
+        assertEquals(MapSchema.UNKNOWN, a.schemaOf(tileKey(0, "v2")), "a mark is of one version")
+        a.flush(sync = true)
+        val b = loaded(d, 1, slack = 0)
+        check(b, "after a restart")
+        repeat(50) { b.append(CellProgress.completed(key(9, 9), "v1", 600L + it)) }
+        val deadline = System.currentTimeMillis() + 5_000
+        while (b.compactions.get() == 0L && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertTrue(b.compactions.get() > 0, "${b.json()}")
+        b.flush(sync = true)
+        check(loaded(d, 1), "after a compaction")
+    }
+
+    @Test
+    fun marksReachTheFileOnceACellNotOnceATile() {
+        val d = dir()
+        val a = loaded(d, 1)
+        for (i in 0 until 64) a.mark(tileKey(i), MapSchema.OUTDOORS)
+        assertEquals(0L, a.appends.get(), "they wait for the cell's record, a flush or the writer's next look")
+        assertEquals(1, a.json()["marksWaiting"])
+        assertTrue(a.flush(sync = true))
+        assertEquals(1L, a.appends.get())
+        assertEquals(0, a.json()["marksWaiting"])
+        a.mark(tileKey(3), MapSchema.OUTDOORS)
+        a.flush()
+        assertEquals(1L, a.appends.get(), "a mark that changes nothing writes nothing")
+        a.mark(tileKey(3), MapSchema.UNKNOWN) // fetched again from a server that does not say
+        a.flush()
+        val b = loaded(d, 1)
+        assertEquals(MapSchema.UNKNOWN, b.schemaOf(tileKey(3)))
+        assertEquals(MapSchema.OUTDOORS, b.schemaOf(tileKey(4)))
+        // with no flush at all the writer writes them itself, SYNC_MS after the first
+        b.mark(tileKey(3), MapSchema.PUBLIC)
+        val deadline = System.currentTimeMillis() + 2 * CellLedger.SYNC_MS
+        while (b.json()["marksWaiting"] != 0 && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        assertEquals(0, b.json()["marksWaiting"])
+        assertEquals(1L, b.appends.get())
+    }
+
+    @Test
+    fun aTileRemovedTakesOnlyItsOwnMarkAndTheLastOneTheRecord() {
+        val d = dir()
+        val a = loaded(d, 2)
+        for (i in 0 until 3) a.mark(tileKey(i), MapSchema.OUTDOORS)
+        a.append(CellProgress.completed(key(1, 2), "v1", 10))
+        a.indexChanged(tileKey(0), present = false)
+        val left = a.records(key(1, 2)).single()
+        assertEquals(0L, left.fetchedAtMs, "the cell is no longer whole at v1")
+        assertEquals(listOf(MapSchema.UNKNOWN, MapSchema.OUTDOORS, MapSchema.OUTDOORS), (0..2).map { a.schemaOf(tileKey(it)) })
+        a.indexChanged(tileKey(1), present = false)
+        a.indexChanged(tileKey(40), present = false) // it had none
+        a.indexChanged(tileKey(2), present = false)
+        assertEquals(0, a.cells)
+        a.flush(sync = true)
+        assertEquals(0, loaded(d, 2).cells, "nor in the file")
+        // failures stay without the marks
+        val b = open.getValue(d)
+        b.mark(tileKey(5), MapSchema.MIXED)
+        b.append(CellProgress.failed(null, key(1, 2), "v1"))
+        b.indexChanged(tileKey(5), present = false)
+        assertEquals(1, b.records(key(1, 2)).single().failures)
+        assertNull(b.records(key(1, 2)).single().schemas)
+    }
+
+    @Test
+    fun marksMadeBeforeTheLedgerIsReadyArePutInAndABuiltLedgerHasNone() {
+        val d = dir()
+        val a = loaded(d, 1)
+        a.mark(tileKey(0), MapSchema.OUTDOORS)
+        a.append(CellProgress.completed(key(1, 2), "v1", 10))
+        a.flush(sync = true)
+        // the index moved past the ledger (another build ran): built anew from the tiles, the marks lost, the cells whole
+        val l = ledger(d)
+        l.mark(tileKey(1), MapSchema.MIXED) // a tile fetched while it loads
+        assertEquals(MapSchema.UNKNOWN, l.schemaOf(tileKey(1)))
+        val keys = listOf(tileKey(0), tileKey(1))
+        l.load({ 9 }, keys.size, scanOf(keys))
+        assertNotNull(l.lastRebuild)
+        assertEquals(MapSchema.UNKNOWN, l.schemaOf(tileKey(0)))
+        assertEquals(MapSchema.MIXED, l.schemaOf(tileKey(1)))
+        assertEquals(1_000_000L, l.records(key(1, 2)).single().fetchedAtMs, "still whole: a lost mark fetches nothing")
+        assertEquals(0, l.json()["marksEarly"])
+        l.cleared(10)
+        assertEquals(MapSchema.UNKNOWN, l.schemaOf(tileKey(1)))
+        assertEquals(0, l.json()["marksWaiting"])
+    }
+
 
     companion object {
         /** A key of the index's packed shape: prefix, z/x/y, extension. */

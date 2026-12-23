@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** T443: the ledger's journal: a round trip, a torn tail, a compaction, a version mismatch, two versions of one cell. */
@@ -160,5 +161,60 @@ class CellLedgerFormatTest {
         val again = ByteArrayLedgerSink()
         CellLedgerFormat.compact({ ByteArrayLedgerSource(sink.toByteArray()) }, again)
         assertTrue(sink.toByteArray().contentEquals(again.toByteArray()))
+    }
+
+    // --- T564: the tiles' schemas ---
+
+    @Test
+    fun theSchemasOfACellAreTwoBitsATileInTheBlockFilesCodes() {
+        val k = key(0) // tiles 2400..2407, 5600..5607
+        val x0 = k.cx shl 3
+        val y0 = k.cy shl 3
+        assertEquals(16, CellSchemas.bytes(k))
+        assertEquals(1, CellSchemas.bytes(key(0, z = 9)), "below z10 a tile is its own cell")
+        var m: ByteArray? = null
+        for ((i, s) in listOf(MapSchema.UNKNOWN, MapSchema.PUBLIC, MapSchema.MIXED, MapSchema.OUTDOORS).withIndex()) m = CellSchemas.with(m, k, x0 + i, y0, s)
+        assertEquals(0b11_10_01_00, m!![0].toInt() and 0xFF, "0 unknown, 1 public, 2 mixed, 3 outdoors, the first tile lowest")
+        m = CellSchemas.with(m, k, x0 + 7, y0 + 7, MapSchema.OUTDOORS)
+        assertEquals(0b11_00_00_00, m!![15].toInt() and 0xFF)
+        assertEquals(MapSchema.MIXED, CellSchemas.at(m, k, x0 + 2, y0))
+        assertEquals(MapSchema.OUTDOORS, CellSchemas.at(m, k, x0 + 7, y0 + 7))
+        assertEquals(MapSchema.UNKNOWN, CellSchemas.at(m, k, x0, y0 + 7))
+        assertEquals(MapSchema.UNKNOWN, CellSchemas.at(null, k, x0, y0))
+        // a mark that changes nothing gives the array back; another leaves the old array as it was; the last one gone is null
+        assertSame(m, CellSchemas.with(m, k, x0 + 2, y0, MapSchema.MIXED))
+        val other = CellSchemas.with(m, k, x0 + 2, y0, MapSchema.PUBLIC)
+        assertEquals(MapSchema.PUBLIC, CellSchemas.at(other, k, x0 + 2, y0))
+        assertEquals(MapSchema.MIXED, CellSchemas.at(m, k, x0 + 2, y0))
+        val one = CellSchemas.with(null, k, x0, y0, MapSchema.PUBLIC)
+        assertNull(CellSchemas.with(one, k, x0, y0, MapSchema.UNKNOWN))
+        assertNull(CellSchemas.with(null, k, x0, y0, MapSchema.UNKNOWN))
+        // the names of the header; a newer server's word is unknown
+        for (s in MapSchema.entries) assertEquals(s, CellSchemas.ofKey(s.key))
+        assertEquals(MapSchema.UNKNOWN, CellSchemas.ofKey("alpine"))
+        assertEquals(MapSchema.UNKNOWN, CellSchemas.ofKey(null))
+    }
+
+    @Test
+    fun theSchemasAreOneFieldAtTheRecordsEnd() {
+        val bare = CellRecord(key(0), "v", 5L)
+        val marks = CellSchemas.with(null, key(0), key(0).cx shl 3, key(0).cy shl 3, MapSchema.OUTDOORS)
+        val marked = bare.withSchemas(marks)
+        val a = CellLedgerFormat.frame(bare)
+        val b = CellLedgerFormat.frame(marked)
+        // the payload of the release before, then 17 bytes that a reader from before passes over
+        assertEquals(a.size + 17, b.size)
+        assertEquals(a.drop(CellLedgerFormat.FRAME_BYTES), b.drop(CellLedgerFormat.FRAME_BYTES).dropLast(17))
+        assertEquals(1, CellLedgerFormat.VERSION)
+        val dem = CellRecord(key(1, AreaManifest.ROUTE_DEM, 13), "v", 5L)
+        val (res, back) = readAll(journal(listOf(bare, marked, dem)))
+        assertEquals(CellLedgerFormat.Status.OK, res.status)
+        assertEquals(listOf(bare, marked, dem), back)
+        assertTrue(bare != marked, "the marks are part of the record")
+        assertNull(back[0].schemas)
+        // marks of another length than the cell's: the record stands without them
+        val wrong = readAll(journal(listOf(bare.withSchemas(ByteArray(3) { 1 }), dem)))
+        assertEquals(CellLedgerFormat.Status.OK, wrong.first.status)
+        assertEquals(listOf(bare, dem), wrong.second)
     }
 }

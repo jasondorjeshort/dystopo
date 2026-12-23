@@ -130,7 +130,7 @@ key with its default.
 | `port` | `8080` | Port (0 picks a free one; the `started` log line says which). |
 | `publicUrl` | `null` | Base URL for the absolute URLs in `/style.json`, e.g. `"https://maps.example.org"`. Null: from each request's `X-Forwarded-*` / `Host` headers. |
 | `cacheDir` | `"cache"` | Downloads and generated tiles (`live/`, `openfreemap/`, `derived/`, `copernicus30/`, `3dep13/`, `3dep1m/`, `overpass/`, `glyphs/`, ...). The tile stores are capped (`cache.*`); the source downloads have a byte budget (`sources.*`). |
-| `outDir` | `"out"` | The offline maps the server holds: served under `/out/`, listed by `/catalog`, written by `/build`. |
+| `outDir` | `"out"` | The offline maps the server holds: served under `/out/`, listed by `/catalog`, written by `/build`. Also holds the server's id, `server-id.txt` (T564; Backups, below). |
 | `buildGraphs` | `true` | T202: at startup and on `POST /catalog/refresh`, build the routing graph of every offline map in `outDir` that lacks a current one (The offline map's routing graph, below). `false` for a server too small for its offline maps. |
 | `glyphsDir` | `null` | Glyph PBFs (`<font>/<range>.pbf`); null: `<cacheDir>/glyphs`. |
 | `fetchGlyphs` | `true` | At startup, download the glyph ranges the style uses (Noto Sans, SIL OFL) when missing. |
@@ -186,7 +186,11 @@ The same as `devtool serve --live` (`LiveTiles.kt` documents each), plus three:
   `/live/units`, `/live/sources?bbox=&dz=&oz=` (sources and attribution of a view), `/stats`.
 - `/dem/{z}/{x}/{y}.png`, `/contours/{z}/{x}/{y}.pbf?units=`, `/osm/{z}/{x}/{y}.pbf`: offline maps first, else
   live (`X-Dystopo-Source` says which; live OpenFreeMap tiles below z10 come without glacier polygons, which
-  OpenMapTiles cuts at tile edges there, T66). `/glyphs/{fontstack}/{range}.pbf`, `/sprite*.json|png`.
+  OpenMapTiles cuts at tile edges there, T66). T564: an `/osm` tile also says whose layers it has in
+  `X-Dystopo-Schema`: `outdoors` (a whole tile of an offline map of the outdoors profile), `public` (the public
+  tile, or a whole tile of an offline map built from it), `mixed` (the edge of an offline map merged with the
+  public tile), or `unknown` (an offline map that names no profile, or past z14 a tile cut at an offline map's edge).
+  A phone keeps it beside the tile; a client that does not know a value reads it as `unknown`. `/glyphs/{fontstack}/{range}.pbf`, `/sprite*.json|png`.
   T74: an unknown `units=` is a 400 (it fell back to the default before). A glyph range is the file, a valid
   range without glyphs for one of the style's fonts when the file is missing (MapLibre counts zero bytes as a
   failed load and never reports the map loaded), or a 404 (another font, a range that is not a 256-codepoint
@@ -194,7 +198,10 @@ The same as `devtool serve --live` (`LiveTiles.kt` documents each), plus three:
 - `GET /version` (T74): the content version per route a phone keys its cached tiles on: `dem` (the live
   rendering version and the terrain archives, `best-v2.<hash>`; a `/build` offline map changes it), `osm` (the OpenFreeMap
   planet build and the vector archives) and `assets` (the asset manifest's version). `/dem` and `/osm` tiles
-  carry theirs in an `X-Dystopo-Version` header, and `/live/info` lists `versions` too.
+  carry theirs in an `X-Dystopo-Version` header, and `/live/info` lists `versions` too. T564: `server` is this
+  server's own id, 32 random hex digits that name no place, person or machine, so a phone that reaches one server
+  at two addresses knows it. It is made at the first `GET /version` and kept in `<outDir>/server-id.txt`; it is
+  absent when that file cannot be written (a phone then knows the server by its address, as an older server).
 - `GET /assets/manifest.json` (T74): the style assets with their SHA-256: every glyph range of the style's
   fonts present in `glyphsDir` and the four sprite files, as `{"version", "files": [{"path", "url",
   "sha256", "bytes"}]}`. A phone fetches every file whose hash differs from its copy, so a changed sprite
@@ -1041,6 +1048,7 @@ over the cap is a 413 before anything is read, a chunked body is cut at the cap 
 | Sync replicas (users' tracks, routes, settings) | `out/sync/*.db` (`syncDb`'s directory) | SQLite files: `sqlite3 out/sync/alice.db ".backup '/backup/alice.db'"` is safe while the server runs (the online backup API); a plain `cp` is safe only with the server stopped. |
 | Share links | `out/sync/shares.json` | A small JSON file, rewritten whole on each change: copy it. |
 | Config and tokens | `server.json` (and `DYSTOPO_*_TOKEN` in the environment file) | With the replicas: a replica without its user's token cannot be reached. `/admin/users` writes the file when it adds or removes a user. |
+| The server's id (T564) | `out/server-id.txt` | One line: copy it with the replicas, and phones know the restored or moved server as the same one. A second server started over a copy of the folder has the same id, and phones would take the two for one: delete the file there and restart it, and it makes its own. |
 | Offline maps | `out/*.pmtiles` | Optional: they can be rebuilt (`/build`) or re-copied; their `.sha256` sidecars are recomputed when missing. |
 | Cache | `cacheDir` | Never: everything in it is downloaded or rendered again on demand. |
 
