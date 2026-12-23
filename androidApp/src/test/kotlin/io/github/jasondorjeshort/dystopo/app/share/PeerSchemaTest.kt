@@ -22,14 +22,14 @@ class PeerSchemaTest {
 
     @Test
     fun aPacksWholeTileHasItsProfilesSchemaAndACutOneNone() {
-        val inner = PackPrecedence.tileBounds(12, 655, 1430)
-        val next = PackPrecedence.tileBounds(12, 656, 1430)
+        val inner = PackPrecedence.tileBounds(12, 662, 1443)
+        val next = PackPrecedence.tileBounds(12, 663, 1443)
         val box = PackBounds(inner.minLon, inner.minLat, (next.minLon + next.maxLon) / 2, inner.maxLat)
         fun pack(p: VectorProfile, whole: Boolean = false) = PackCoverage("a", 8, 14, box, p, wholeTiles = whole)
-        assertEquals(MapSchema.OUTDOORS, PeerServe.schemaOfPack(pack(VectorProfile.OUTDOORS), 12, 655, 1430))
-        assertEquals(MapSchema.UNKNOWN, PeerServe.schemaOfPack(pack(VectorProfile.OUTDOORS), 12, 656, 1430))
-        assertEquals(MapSchema.PUBLIC, PeerServe.schemaOfPack(pack(VectorProfile.OPENMAPTILES, whole = true), 12, 656, 1430))
-        assertEquals(MapSchema.UNKNOWN, PeerServe.schemaOfPack(pack(VectorProfile.UNKNOWN), 12, 655, 1430))
+        assertEquals(MapSchema.OUTDOORS, PeerServe.schemaOfPack(pack(VectorProfile.OUTDOORS), 12, 662, 1443))
+        assertEquals(MapSchema.UNKNOWN, PeerServe.schemaOfPack(pack(VectorProfile.OUTDOORS), 12, 663, 1443))
+        assertEquals(MapSchema.PUBLIC, PeerServe.schemaOfPack(pack(VectorProfile.OPENMAPTILES, whole = true), 12, 663, 1443))
+        assertEquals(MapSchema.UNKNOWN, PeerServe.schemaOfPack(pack(VectorProfile.UNKNOWN), 12, 662, 1443))
         assertEquals(MapSchema.UNKNOWN, PeerServe.schemaOfPack(null, 3, 1, 2), "the built-in overview")
     }
 }

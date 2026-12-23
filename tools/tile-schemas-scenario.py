@@ -18,7 +18,8 @@ Nothing goes online: the server's JVM has this script as its proxy for every hos
 and fails the run naming the host. Terrain outside the pack is flat, from a small archive this script writes. Boot
 the emulator with `-Server http://10.0.2.2:<server port>`: with no server set the app reads the public map host itself, so the
 script then stops before it does anything on the phone. Exit 0 when all hold; one JSON object on stdout.
-Only what it started is stopped: the server by its PID, its own reverse of the port.
+Only what it started is stopped: the server by its PID, its own forward and reverse of the ports. A serial that is no
+emulator's is refused before anything is started.
 """
 import argparse
 import http.server
@@ -127,6 +128,8 @@ def main():
     a = ap.parse_args()
     if not a.serial or not a.port or not a.out:
         ap.error("--serial, --port and --out are needed (or VERIFY_SERIAL, VERIFY_PORT, VERIFY_OUT)")
+    if not a.serial.startswith("emulator-"):  # it deletes the packs on the device
+        ap.error(f"only an emulator: {a.serial} is not one")
     if not a.packs:
         common = subprocess.run(["git", "-C", REPO, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True, check=True).stdout.strip()
         a.packs = os.path.join(os.path.dirname(common), "out")
@@ -163,11 +166,13 @@ def main():
     base = f"http://127.0.0.1:{a.server_port}"
     log = open(os.path.join(run, "server.log"), "wb")
     server = subprocess.Popen(cmd, cwd=run, env=env, stdout=log, stderr=subprocess.STDOUT)
-    reversed_port = False
+    reversed_port = forwarded = False
     app = {}
 
     def bootstrap():
+        nonlocal forwarded
         app["token"] = debug.bootstrap(exe, a.serial, a.port, timeout=60)[1]
+        forwarded = True
 
     def call(method, path, timeout=60):
         req = urllib.request.Request(f"http://127.0.0.1:{a.port}{path}", method=method, headers={"X-Dystopo-Token": app["token"]}, data=b"" if method == "POST" else None)
@@ -252,7 +257,7 @@ def main():
         fetcher(f"http://127.0.0.1:{a.server_port}")
         ids = fetcher(first).get("serverIds")
         out["serverIds"] = ids
-        expect(len(ids) == 2 and set(ids.values()) == {sid}, "two addresses of one server do not give its one id")
+        expect([(ids or {}).get(f"{h}_{a.server_port}") for h in ("10.0.2.2", "127.0.0.1")] == [sid, sid], "two addresses of one server do not give its one id")
 
         debug.adb(exe, a.serial, "shell", "am", "force-stop", debug.DEBUG_PACKAGE)
         debug.adb(exe, a.serial, "shell", "am", "start", "-n", debug.activity(debug.DEBUG_PACKAGE))
@@ -269,6 +274,8 @@ def main():
     finally:
         if reversed_port:
             debug.adb(exe, a.serial, "reverse", "--remove", f"tcp:{a.server_port}")
+        if forwarded:
+            debug.adb(exe, a.serial, "forward", "--remove", f"tcp:{a.port}")
         if server.poll() is None:  # its own tree, by its PID
             if os.name == "nt":
                 subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"], capture_output=True, timeout=30)

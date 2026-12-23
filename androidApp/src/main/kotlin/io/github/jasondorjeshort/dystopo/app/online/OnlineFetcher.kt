@@ -1,5 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
+import android.util.Log
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.CellSchemas
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
@@ -153,6 +155,9 @@ class OnlineFetcher(
 
     /** T564: where the schemas of fetched map tiles are kept (the phone's cell ledger). */
     @Volatile var schemas: SchemaMarks = SchemaMarks.None
+
+    /** For the tests: the rename that puts [versionFile] in place ([ReplaceFile]). */
+    internal var renameVersions: (File, File) -> Unit = ReplaceFile::atomicRename
 
     /** T564: address (a source's cache key) to the identity its server announced last; an address with none is known by itself. */
     private val serverIds = ConcurrentHashMap<String, String>()
@@ -664,11 +669,10 @@ class OnlineFetcher(
             for (s in sourceList) serverIds[s.key].let { if (it == null) servers.remove(s.key) else servers[s.key] = it }
             if (servers.isEmpty()) all.remove(SERVERS_KEY) else all[SERVERS_KEY] = servers
             f.parentFile?.mkdirs()
-            val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(MiniJson.encode(all))
-            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
-        } catch (_: Exception) {
-            // Only a convenience for offline restarts.
+            ReplaceFile.write(f, MiniJson.encode(all), renameVersions)
+        } catch (e: Exception) {
+            // The old file stands; the versions and ids in memory hold until the process ends, and the next change saves again.
+            runCatching { Log.w(TAG, "content versions not saved: ${e.message}") } // no log in the unit tests
         }
     }
 
@@ -795,6 +799,7 @@ class OnlineFetcher(
 
         /** T564: the address-to-identity table's key in the versions file; no address has it ([keyFor] writes `@` as `_`), and an older app keeps it as it is. */
         const val SERVERS_KEY = "@servers"
+        private const val TAG = "Dystopo"
         private val SAFE_SERVER_ID = Regex("[A-Za-z0-9_-]{8,64}")
 
         /** T74: which content version a route's tiles depend on. */

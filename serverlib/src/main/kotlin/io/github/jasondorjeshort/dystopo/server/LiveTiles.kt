@@ -1034,13 +1034,18 @@ class LiveTiles(
         const val SERVER_ID_FILE = "server-id.txt"
         private val SERVER_ID = Regex("[0-9a-f]{32}")
 
-        /** T564: the identity [file] holds; made and written there when it holds none. Null when the file cannot be kept. */
+        /**
+         * T564: the identity [file] holds; made and written there when there is no file, or one that was read and holds something
+         * else. Null when the file cannot be kept, or is there and cannot be read: it is left as it is and asked again next time.
+         */
         internal fun readServerId(file: File): String? {
-            fun read() = runCatching { file.readText().trim() }.getOrNull()?.takeIf { SERVER_ID.matches(it) }
-            read()?.let { return it }
+            fun read() = file.readText().trim().takeIf { SERVER_ID.matches(it) }
             return runCatching {
                 file.absoluteFile.parentFile.mkdirs()
-                if (file.exists()) file.delete() // cut short or edited: not an identity
+                if (file.exists()) {
+                    read()?.let { return it }
+                    file.delete() // read, and cut short or edited: not an identity
+                }
                 val id = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it.toInt() and 0xff) }
                 val part = Http.partFile(file).also { it.writeText("$id\n") }
                 Http.publish(part, file)

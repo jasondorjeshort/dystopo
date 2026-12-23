@@ -375,15 +375,17 @@ class LiveTilesTest {
         val server = com.sun.net.httpserver.HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 16)
         val base = "http://127.0.0.1:${server.address.port}"
         server.createContext("/", live.handler(File(dir, "glyphs"), File(dir, "none.html")) { base })
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(8) // as the live server: requests at once
+        server.executor = pool
         server.start()
-        return try { use(base) } finally { server.stop(0) }
+        return try { use(base) } finally { server.stop(0); pool.shutdownNow() }
     }
 
     private fun get(url: String): HttpURLConnection = (URI(url).toURL().openConnection() as HttpURLConnection).also { it.responseCode }
 
     @Test
     fun aMapTileSaysItsSchema() {
-        val inner = TileId(12, 655, 1430)
+        val inner = TileId(12, 662, 1443)
         fun live(profile: String?) = ofmLive(File(dir, "cache-$profile"), listOf(edgePack("$profile-outdoors.pmtiles", inner, profile)), mvt("water", "transportation"))
         fun schemas(l: LiveTiles) = (0..2).map { l.osm(12, inner.x + it, inner.y)!!.schema }
         assertEquals(listOf(MapSchema.OUTDOORS, MapSchema.MIXED, MapSchema.PUBLIC), schemas(live("outdoors")), "whole pack, its edge, beyond it")
@@ -426,5 +428,31 @@ class LiveTilesTest {
         val none = version(live("file/out"))
         assertFalse("server" in none, "$none")
         assertTrue("dem" in none)
+    }
+
+    @Test
+    fun firstRequestsAtOnceGetOneIdAndAFileThatCannotBeReadIsLeftAlone() {
+        fun live(out: String) = LiveTiles(
+            emptyList(), emptyList(), cacheRoot = File(dir, "cache"), outDir = File(dir, out), threads = 1, generateDem = { error("no DEM") }, fetchOfm = { null },
+            ofmTileJson = { """{"tiles":["https://example.invalid/planet/b1/{z}/{x}/{y}.pbf"]}""" },
+        )
+        val ids = served(live("out-many")) { base ->
+            val go = java.util.concurrent.CountDownLatch(1)
+            val asks = (0 until 8).map {
+                java.util.concurrent.CompletableFuture.supplyAsync({ go.await(); MiniJson.parseObject(get("$base/version").inputStream.use { s -> s.readBytes().decodeToString() })["server"] }, { r -> Thread(r).start() })
+            }
+            go.countDown()
+            asks.map { it.join() }
+        }
+        assertEquals(listOf<Any?>(File(dir, "out-many/${LiveTiles.SERVER_ID_FILE}").readText().trim()), ids.distinct())
+        // there and not readable (here a folder of that name): no id is announced and nothing is put in its place
+        val there = File(dir, "out-shut/${LiveTiles.SERVER_ID_FILE}").apply { mkdirs() }
+        val shut = live("out-shut")
+        assertNull(shut.serverId())
+        assertTrue(there.isDirectory)
+        // readable again: asked anew, not remembered as none
+        there.delete()
+        there.writeText("0123456789abcdef0123456789abcdef\n")
+        assertEquals("0123456789abcdef0123456789abcdef", shut.serverId())
     }
 }

@@ -217,4 +217,39 @@ class CellLedgerFormatTest {
         assertEquals(CellLedgerFormat.Status.OK, wrong.first.status)
         assertEquals(listOf(bare, dem), wrong.second)
     }
+
+    /** The payload decoder of v0.1.60, frozen: it stops after the tiles' hashes and never asks whether bytes remain. */
+    private fun decodeV060(p: ByteArray): CellRecord {
+        var pos = 0
+        fun u8() = p[pos++].toInt() and 0xFF
+        fun varint(): Long {
+            var v = 0L
+            var shift = 0
+            while (true) {
+                val b = u8()
+                v = v or ((b and 0x7F).toLong() shl shift)
+                if (b and 0x80 == 0) return v
+                shift += 7
+            }
+        }
+        fun bytes(): ByteArray? { val n = varint().toInt(); return if (n == 0) null else p.copyOfRange(pos, pos + n).also { pos += n } }
+        fun string() = bytes()?.decodeToString() ?: ""
+        val flags = u8()
+        val source = string()
+        val route = string()
+        val key = CellKey(source, route, varint().toInt(), varint().toInt(), varint().toInt())
+        return CellRecord(key, string(), varint(), varint().toInt(), flags and 1 != 0, bytes(), bytes())
+    }
+
+    @Test
+    fun theLastReleaseReadsAMarkedRecordWithoutItsMarksAndWritesItSo() {
+        val k = key(0)
+        val bare = CellRecord(k, "v", 5L, failures = 2)
+        val marked = bare.withSchemas(CellSchemas.with(null, k, k.cx shl 3, k.cy shl 3, MapSchema.OUTDOORS))
+        val f = CellLedgerFormat.frame(marked)
+        val old = decodeV060(f.copyOfRange(CellLedgerFormat.FRAME_BYTES, f.size))
+        assertEquals(bare, old)
+        // its compaction writes what it read: every mark is gone, the record otherwise as it was
+        assertEquals(CellLedgerFormat.frame(bare).toList(), CellLedgerFormat.frame(old).toList())
+    }
 }

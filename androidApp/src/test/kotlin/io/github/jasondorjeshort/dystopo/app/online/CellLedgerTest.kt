@@ -401,7 +401,7 @@ class CellLedgerTest {
      * The ledger of the last release (v0.1.59's writer: written here byte by byte from the format's description, not by this code):
      * a cell of the public host and three of a server (whole, failed twice, elevation).
      */
-    private val lastRelease = "4459434c000000010000001c2cc46e0c0007736f7572636573036f736d0ec702cb0500809ec482ae330000000000002647a126aa000d31302e302e322e325f38373330036f736d0ec702cb050462312e30809ec482ae33000000000000218481335a000d31302e302e322e325f38373330036f736d0ec802cb050462312e30000200000000002ef6f55407000d31302e302e322e325f383733300364656d0dc702cb050c626573742d76322e33663961809ec482ae33000000"
+    private val lastRelease = "4459434c000000010000001ce01efabc0007736f7572636573036f736d0ecb02d10500809ec482ae330000000000002649ccdb12000d31302e302e322e325f38373330036f736d0ecb02d1050462312e30809ec482ae33000000000000210861c583000d31302e302e322e325f38373330036f736d0ecc02d1050462312e30000200000000002efd1560e9000d31302e302e322e325f383733300364656d0dcb02d1050c626573742d76322e33663961809ec482ae33000000"
 
     @Test
     fun aLedgerOfTheLastReleaseReadsPublicByItsSourceAndUnknownOtherwiseAndFetchesNothing() {
@@ -412,12 +412,12 @@ class CellLedgerTest {
         assertEquals("ok", a.lastLoad!!["status"])
         assertNull(a.lastRebuild, "it follows: nothing rebuilt")
         assertEquals(4, a.cells, "nothing dropped")
-        assertEquals(MapSchema.PUBLIC, a.schemaOf("sources/osm/14/2616/5720.pbf"), "the public host's, whenever stored")
-        assertEquals(MapSchema.UNKNOWN, a.schemaOf("10.0.2.2_8730/osm@b1.0/14/2616/5720.pbf"))
-        assertNull(a.schemaOf("10.0.2.2_8730/dem@best-v2.3f9a/13/1308/2860.png"), "only map tiles have a schema")
+        assertEquals(MapSchema.PUBLIC, a.schemaOf("sources/osm/14/2648/5768.pbf"), "the public host's, whenever stored")
+        assertEquals(MapSchema.UNKNOWN, a.schemaOf("10.0.2.2_8730/osm@b1.0/14/2648/5768.pbf"))
+        assertNull(a.schemaOf("10.0.2.2_8730/dem@best-v2.3f9a/13/1324/2884.png"), "only map tiles have a schema")
         // a walk over them: the whole cells are present, so nothing is fetched to learn a mark
         val at = 1_764_700_000_000L
-        val cells = listOf(CellKey("sources", "osm", 14, 327, 715) to "", CellKey("10.0.2.2_8730", "osm", 14, 327, 715) to "b1.0")
+        val cells = listOf(CellKey("sources", "osm", 14, 331, 721) to "", CellKey("10.0.2.2_8730", "osm", 14, 331, 721) to "b1.0")
         for ((k, v) in cells) {
             val set = CellSet.Builder().add(CellMask(k, k.wholeMask)).build()
             val p = CellProgress(set, HeldTiles.of(set), a.view(), CellFreshness(if (v.isEmpty()) emptyMap() else mapOf("osm" to v), at + 1))

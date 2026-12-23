@@ -339,4 +339,30 @@ class OnlineFetcherTest {
             file.delete()
         }
     }
+
+    @Test
+    fun aSaveOfTheVersionsThatFailsKeepsTheOldFileAndGoesOn() {
+        val file = File(dir.parentFile, "${dir.name}-save.json")
+        val tmp = File(file.path + io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile.TMP_SUFFIX)
+        try {
+            val server = VersionedServer(mapOf("dem" to "v.1", "server" to "0123456789abcdef0123456789abcdef"))
+            val f = OnlineFetcher("http://10.0.2.2:9120", TileCache(dir, 1 shl 20) { now }, server::get, clock = { now }, versionFile = file)
+            f.checkVersions()
+            val before = file.readText()
+            assertTrue("0123456789abcdef0123456789abcdef" in before && "v.1" in before, before)
+            f.renameVersions = { _, _ -> throw java.io.IOException("refused") }
+            server.versions = mapOf("dem" to "v.2", "server" to "fedcba9876543210fedcba9876543210")
+            f.checkVersions()
+            assertEquals(before, file.readText(), "the old file whole")
+            assertEquals("v.2", f.version("dem"), "the caller goes on")
+            assertEquals("fedcba9876543210fedcba9876543210", f.serverId("10.0.2.2_9120"))
+            f.renameVersions = io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile::atomicRename
+            server.versions = mapOf("dem" to "v.3", "server" to "fedcba9876543210fedcba9876543210")
+            f.checkVersions()
+            assertTrue("v.3" in file.readText() && "fedcba9876543210" in file.readText(), "the next change saves all of it")
+        } finally {
+            file.delete()
+            tmp.delete()
+        }
+    }
 }
