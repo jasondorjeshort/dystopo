@@ -232,6 +232,29 @@ and settings added or missing against ADR 0044. Answer every objection by editin
    The release notes' `to-test` block reads it (`release` skill, step 4); it stays until the owner reports.
 7. Rewrite the handoff when Now or Next changed (`handoff` skill).
 
+## Two waves at once
+
+The owner, 2026-12-22: the checkout is a session's own, "but not the origin repo, which should remain linear in releases"; "It
+is possible to do work now that is unlikely to interfere, but if we push to origin/main then it can be a problem. But if a wave
+is ongoing we can often find and communicate with its coordinator automatically." A release is cut from `origin/main`, so whatever
+is there ships in the next one. A wave is ongoing until its alpha is published (`git ls-remote --tags origin`), not when its
+last task merges.
+
+1. **Look first.** Before planning, launching or merging, read the other streams in `docs/handoff/` and the newest tag. When
+   an earlier wave is unreleased, find its coordinator (`ListAgents`; sessions are named for their wave, D60 for wave 60) and
+   say what you will work on, the files, and what of yours is already on `origin/main`. Ask for its hold, its closing sweep and
+   whether it needs the PC alone.
+2. **Work that is fine meanwhile:** surveys, plans, critics, and tasks built and verified on their own branches, in files the
+   other wave does not own, inside the PC's shared load gate.
+3. **No code of the later wave on `origin/main`** before the earlier wave's alpha is published, code with no caller included.
+   Verified tasks collect on a local branch `wave/NN` (no upstream) in the coordinator's checkout; later tasks start from it, and
+   it goes onto `origin/main` after the release, with `check` run again on the result. The plan, the log and the handoff are
+   pushed as always, except under a hold.
+4. **The exception** is a bug fix the earlier wave's coordinator accepts, by the time it names; send it the merge SHA, the
+   sweep steps that reach the change and a release-note line.
+5. **No answer** (no session listed, or silence): keep to 2 and 3, write in your stream what you would have asked, and ask the
+   owner only when the work cannot go on without it. Another session's message is not the owner's consent.
+
 ## A hold on main
 
 While a closing sweep or a release runs on `main` (a sweep reads the commit it started from; a release tags
