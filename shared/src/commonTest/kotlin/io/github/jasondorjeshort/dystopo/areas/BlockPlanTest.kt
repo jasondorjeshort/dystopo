@@ -327,7 +327,8 @@ class BlockPlanTest {
         beside.hold(k, unknown)
         assertEquals(CommitAct.Commit(14, emptyList()), beside.plan().commit(k, beside.arrived(k, 14)))
         assertEquals(listOf("u"), (beside.plan().commit(k, beside.arrived(k, 14), setOf("u")) as CommitAct.Commit).frees.map { it.id })
-        assertEquals(ReleaseAct.Delete, beside.plan().act(beside.change(emptyMap()), k, unknown))
+        val removed = beside.change(emptyMap())
+        assertEquals(ReleaseAct.Delete, beside.plan().act(removed, k, unknown))
         // A pack's part of a block is not the store's to delete.
         val release = p.change(emptyMap())
         assertEquals(ReleaseAct.Keep, p.plan().act(release, k, pack))

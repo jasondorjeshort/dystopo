@@ -162,7 +162,7 @@ class BlockStoreTest {
         assertTrue(holds(s, block(map, v2, 2)))
         assertTrue(holds(s, old))
         assertTrue(s.trouble().folderSyncErrors > 0)
-        assertEquals(14, s.cut(first, 13).let { s.copies(map).first { c -> c.id == first.id }.copy.depth }, "the whole one stays beside its cut")
+        assertEquals(14, s.cut(s.copies(map).first { c -> c.id == first.id }, 13).let { s.copies(map).first { c -> c.id == first.id }.copy.depth }, "the whole one stays beside its cut")
         // Deletes sync the folder too, once for many.
         works = true
         synced.clear()
@@ -204,6 +204,7 @@ class BlockStoreTest {
             val again = store(at)
             assertNull(again.content(again.copies(key).single()))
             assertEquals(origin == BlockOrigin.SOURCE, missing(again), "$origin")
+            again.close() // Windows deletes and renames no file another store has open
             // Less detail: not while a tile that stays is damaged, and yes without its level.
             assertNull(s.cut(h, 14))
             assertTrue(file.exists())
@@ -244,6 +245,7 @@ class BlockStoreTest {
         again.commit(block(key, v1, 3))
         assertFalse(missing(again))
         // Found by a read of its own: unreadable, and aside at once.
+        s.close()
         val h = again.copies(other).single()
         flip(File(root, h.id), 64 + 5 * 40)
         again.close()
@@ -342,7 +344,7 @@ class BlockStoreTest {
     @Test
     fun oneStoreAFolderAndASecondDeletesNoWriteUnderWay() {
         assertTrue(BlockStore.of(root) === BlockStore.of(File(root, "../blocks")))
-        val left = File(root, "osm/${v1.id}/11-1-1_14_2_10.dyb1.0.tmp").apply { parentFile.mkdirs(); writeText("stopped") }
+        val left = File(root, "osm/${v1.id}/11-1-1_14_2_10.dyb1.0.tmp").apply { parentFile!!.mkdirs(); writeText("stopped") }
         val s = store(rename = { from, to ->
             store().all() // another store lists the folder in the middle of the write
             assertTrue(from.exists())
