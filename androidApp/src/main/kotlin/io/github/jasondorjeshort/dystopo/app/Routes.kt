@@ -218,6 +218,7 @@ class Routes(private val app: DystopoApp) {
         io.github.jasondorjeshort.dystopo.app.aircraft.AircraftRoutes.handle(app, r)?.let { return it } // GET|POST /aircraft, POST /aircraft/replay
         // end T311
         OpenWithRoutes.handle(app, r)?.let { return it } // T505: GET /openwith, POST /openwith/hold
+        io.github.jasondorjeshort.dystopo.app.blocks.BlockRoutes.handle(app, r)?.let { return it } // T570: GET /blocks, POST /blocks/fixture
         return when (r.method to r.path) {
             "GET" to "/health", "GET" to "/" -> Response.json(health())
             "GET" to "/stats" -> Response.json(stats())

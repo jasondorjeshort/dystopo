@@ -27,6 +27,7 @@ them, on the same branch.
 | `android-phone-over-adb.md` | The owner's phone over wireless adb: connecting, the debug build's signing, reading the debug port, and how coders request phone tests | 2026-10-28 |
 | `android-tracks-and-sync.md` | Tracks and GPX, phone-to-phone sync and the relay, sync with the server | 2026-10-12 |
 | `android-online.md` | The phone reading the sources with no server, the cold view stage by stage, no Wi-Fi gates, pinned areas and content versions, in-app updates, first run and cleartext | 2026-10-14 |
+| `block-format.md` | The block file and the trunk file the phone keeps saved maps in: the folder and the names, every byte, the caps, what happens to a damaged or a newer file, and why it is laid out so | 2026-12-23 |
 | `android-battery.md` | `tools/android-battery.py`: the app's battery use per scenario (tracking screen off, navigation, idle map) from `dumpsys batterystats`, how to run it on a phone, the report's fields, results | 2026-10-23 |
 | `android-release.md` | The release build and signing, deep links, `android-release.ps1` | 2026-10-12 |
 | `home-site.md` | The home site: `tools/site/install.ps1` and `status.ps1`, the server and Caddy as scheduled tasks (S4U needs elevation once), the folder and token, `-Update`, port 80, the owner's three steps, the always-on cost | 2026-11-01 |

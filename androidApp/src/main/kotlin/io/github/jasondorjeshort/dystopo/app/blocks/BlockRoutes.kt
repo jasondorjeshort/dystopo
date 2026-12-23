@@ -1,0 +1,154 @@
+package io.github.jasondorjeshort.dystopo.app.blocks
+
+import io.github.jasondorjeshort.dystopo.app.DystopoApp
+import io.github.jasondorjeshort.dystopo.app.Request
+import io.github.jasondorjeshort.dystopo.app.Response
+import io.github.jasondorjeshort.dystopo.app.storage.FileTrees
+import io.github.jasondorjeshort.dystopo.areas.BlockContent
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockMeta
+import io.github.jasondorjeshort.dystopo.areas.BlockTile
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.BlockVersion
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
+import io.github.jasondorjeshort.dystopo.pmtiles.TileType
+import java.io.File
+import kotlin.random.Random
+
+/**
+ * T570, debug builds: the block store ([BlockStore], ADR 0089 item 4), registered with one line in [Routes][io.github.jasondorjeshort.dystopo.app.Routes].
+ * Until downloads commit blocks (T572a) nothing else in the app reads or writes it. `store=fixture` means a second store,
+ * `no_backup/blocks-fixture`, which holds made-up tiles and no map ever reads.
+ *
+ * `GET /blocks[?store=fixture][&key=osm/11/331/722]`:
+ * - `root`, `scanMs` (the listing), `openFiles`, `maxOpen`; per layer (`osm`, `dem`): `blocks`, `trunkTiles`, `trunkFiles`,
+ *   `bytes`, `byDepth` (blocks by the zoom they are complete to, `none` for none); `staged` (`files`, `bytes`);
+ * - `sets`: each delivery's `layer`, `staged`, `id` (its folder), `dataset`, `version`, `dataMs`, `origin`, `owner`, `files`;
+ * - `aside` (the files whose bytes were not what was written, with why), `newer` (files of a newer format, left alone),
+ *   `foreign` (other files in the folders), `readErrors`, `folderSyncErrors`;
+ * - `key=`: `copies` and `staged` of that block or trunk tile: `id`, `dataset`, `depth`, `rank`, `fetchedAtMs`, `origin`, `bytes`.
+ *
+ * `GET /blocks?store=fixture&reads=N[&seed=S]`: the listing made again by a store with nothing open, then one tile of the
+ * deepest level read from each of N different blocks: `scanMs`, `reads`, `p50Ms`, `p95Ms`, `maxMs`, `wrong` (tiles that are
+ * not what the fixture wrote). A read opens the file, reads its head and the tile, and checks both. They are cold when the
+ * page cache was dropped before (`adb root`, then `echo 3 > /proc/sys/vm/drop_caches`): no block is read twice in a call.
+ *
+ * `POST /blocks/fixture?blocks=N[&tileBytes=10000][&layer=osm|dem]` (N to 5,000): empties the fixture store and writes N
+ * whole blocks of made-up tiles around Rainier: `blocks`, `tiles`, `bytes`, `commitMs` (the commits: encoded, written, synced,
+ * renamed, folder synced), `wallMs` (with the making of the tiles), `p50Ms`, `p95Ms` a commit, `folderSyncErrors`. `blocks=0` only empties it.
+ */
+object BlockRoutes {
+    private const val FIXTURE = "blocks-fixture"
+    private val busy = Any()
+
+    private fun store(app: DystopoApp, fixture: Boolean) = BlockStore(File(app.noBackupFilesDir, if (fixture) FIXTURE else BlockStore.DIR))
+
+    fun handle(app: DystopoApp, r: Request): Response? = when (r.method to r.path) {
+        "GET" to "/blocks" -> synchronized(busy) {
+            store(app, r.query["store"] == "fixture").use { s ->
+                val reads = r.query["reads"]?.let { it.toIntOrNull()?.takeIf { n -> n in 1..5000 } ?: return bad("reads must be 1 to 5000") }
+                if (reads != null) return if (r.query["store"] != "fixture") bad("reads needs store=fixture") else Response.json(read(s, reads, r.query["seed"]?.toIntOrNull() ?: 1))
+                val key = r.query["key"]?.let { key(it) ?: return bad("key must be osm/z/x/y or dem/z/x/y") }
+                Response.json(status(s) + if (key == null) emptyMap() else mapOf("copies" to s.copies(key).map(::row), "staged" to s.staged(key).map(::row)))
+            }
+        }
+        "POST" to "/blocks/fixture" -> synchronized(busy) {
+            val n = r.query["blocks"]?.toIntOrNull()?.takeIf { it in 0..5000 } ?: return bad("blocks must be 0 to 5000")
+            val tileBytes = (r.query["tileBytes"] ?: "10000").toIntOrNull()?.takeIf { it in 16..1_000_000 } ?: return bad("tileBytes must be 16 to 1000000")
+            val layer = BlockLayer.entries.firstOrNull { it.route == (r.query["layer"] ?: "osm") } ?: return bad("layer must be osm or dem")
+            Response.json(write(app, n, tileBytes, layer))
+        }
+        else -> null
+    }
+
+    private fun bad(why: String) = Response.json(mapOf("error" to why), 400)
+
+    private fun key(text: String): BlockKey? {
+        val p = text.split('/')
+        val layer = BlockLayer.entries.firstOrNull { it.route == p[0] } ?: return null
+        val (z, x, y) = p.drop(1).map { it.toIntOrNull() ?: return null }.takeIf { it.size == 3 } ?: return null
+        return runCatching { BlockKey(layer, z, x, y) }.getOrNull()
+    }
+
+    private fun row(h: BlockStore.Held) = h.copy.let {
+        linkedMapOf("id" to it.id, "dataset" to it.dataset, "depth" to it.depth, "rank" to it.rank, "fetchedAtMs" to it.fetchedAtMs, "origin" to it.origin.name.lowercase(), "bytes" to h.bytes)
+    }
+
+    private fun status(s: BlockStore): Map<String, Any?> {
+        val all = s.all()
+        val (staged, held) = all.partition { it.staged }
+        val out = linkedMapOf<String, Any?>("root" to s.root.name, "scanMs" to s.scanMs, "openFiles" to s.openFiles, "maxOpen" to BlockStore.MAX_OPEN)
+        for (layer in BlockLayer.entries) {
+            val (files, units) = held.filter { it.layer == layer }.partition { it.isTrunkFile }
+            val (trunk, blocks) = units.partition { it.key.isTrunk }
+            out[layer.route] = linkedMapOf(
+                "blocks" to blocks.size, "trunkTiles" to trunk.size, "trunkFiles" to files.size, "bytes" to (units + files).sumOf { it.bytes },
+                "byDepth" to blocks.groupingBy { it.copy.depth?.toString() ?: "none" }.eachCount().toSortedMap(),
+            )
+        }
+        out["staged"] = mapOf("files" to staged.size, "bytes" to staged.sumOf { it.bytes })
+        out["sets"] = all.groupBy { Triple(it.layer, it.staged, it.meta) }.map { (k, files) ->
+            val (layer, isStaged, m) = k
+            linkedMapOf(
+                "layer" to layer.route, "staged" to isStaged, "id" to m.id, "dataset" to m.dataset, "version" to m.version.name, "dataMs" to m.version.dataMs,
+                "origin" to m.origin.name.lowercase(), "owner" to m.owner, "files" to files.size,
+            )
+        }
+        val t = s.trouble()
+        return out + mapOf("aside" to t.aside, "newer" to t.newer, "foreign" to t.foreign, "readErrors" to t.readErrors, "folderSyncErrors" to t.folderSyncErrors)
+    }
+
+    /** The bytes of a made-up tile: its place and size give them, so a read can be checked. */
+    private fun bytes(z: Int, x: Int, y: Int, n: Int) = Random((z * 31 + x) * 31 + y).nextBytes(n)
+
+    private fun write(app: DystopoApp, n: Int, tileBytes: Int, layer: BlockLayer): Map<String, Any?> {
+        val t0 = System.nanoTime()
+        FileTrees.deleteTree(File(app.noBackupFilesDir, FIXTURE))
+        val meta = BlockMeta.of("fixture", BlockVersion("made-up", 0L), record = mapOf("name" to "Made-up tiles", "tileBytes" to tileBytes))
+        val type = if (layer == BlockLayer.MAP) TileType.MVT else TileType.PNG
+        // Rainier's square and the ones around it.
+        val (cx, cy) = if (layer == BlockLayer.MAP) 331 to 722 else 1326 to 2889
+        val side = generateSequence(1) { it + 1 }.first { it * it >= n }
+        store(app, fixture = true).use { s ->
+            var bytes = 0L
+            var tiles = 0
+            val times = (0 until n).map { i ->
+                val key = BlockKey(layer, layer.root, cx - side / 2 + i % side, cy - side / 2 + i / side)
+                val content = HashMap<Int, BlockTile>()
+                BlockTiles.forEach(key) { z, x, y -> content[BlockTiles.index(key, z, x, y)] = BlockTile(bytes(z, x, y, tileBytes), MapSchema.OUTDOORS, type = type) }
+                tiles += content.size
+                val t = System.nanoTime()
+                bytes += s.commit(BlockContent(key, meta, System.currentTimeMillis(), content)).bytes
+                ms(t)
+            }
+            return linkedMapOf("blocks" to n, "tiles" to tiles, "bytes" to bytes, "commitMs" to times.sum(), "wallMs" to ms(t0)) + spread(times) +
+                mapOf("folderSyncErrors" to s.trouble().folderSyncErrors)
+        }
+    }
+
+    private fun read(s: BlockStore, n: Int, seed: Int): Map<String, Any?> {
+        val random = Random(seed)
+        val blocks = s.all().filter { !it.staged && !it.isTrunkFile }.shuffled(random).take(n)
+        var wrong = 0
+        val times = blocks.map { h ->
+            val z = h.key.deepest
+            val d = z - h.key.z
+            val x = (h.key.x shl d) + random.nextInt(1 shl d)
+            val y = (h.key.y shl d) + random.nextInt(1 shl d)
+            val t = System.nanoTime()
+            val tile = s.tile(h, z, x, y)
+            val took = ms(t)
+            if (tile?.bytes?.let { it.contentEquals(bytes(z, x, y, it.size)) } != true) wrong++
+            took
+        }
+        return linkedMapOf<String, Any?>("scanMs" to s.scanMs, "reads" to times.size, "wrong" to wrong, "openFiles" to s.openFiles) + spread(times) + mapOf("firstMs" to times.firstOrNull())
+    }
+
+    private fun ms(from: Long) = (System.nanoTime() - from) / 1e6
+
+    private fun spread(times: List<Double>): Map<String, Any?> = times.sorted().let { t ->
+        fun at(q: Double) = if (t.isEmpty()) null else t[(q * (t.size - 1)).toInt()]
+        mapOf("p50Ms" to at(0.5), "p95Ms" to at(0.95), "maxMs" to t.lastOrNull())
+    }
+}

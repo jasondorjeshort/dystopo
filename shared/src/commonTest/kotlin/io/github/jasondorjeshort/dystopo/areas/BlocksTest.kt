@@ -150,7 +150,22 @@ class BlocksTest {
         }
         assertEquals(85, BlockTiles.whole(BlockKey(BlockLayer.MAP, 11, 0, 0), 14).count)
         assertEquals(21, BlockTiles.whole(BlockKey(BlockLayer.ELEVATION, 13, 0, 0), 15).count)
-        assertNull(BlockKey.of(BlockLayer.MAP, 15, 0, 0))
+        // T570: a file's z15 is a level of its map block, never wanted and not needed for its depth; nothing deeper is.
+        val map = BlockKey(BlockLayer.MAP, 11, 331, 722)
+        assertEquals(map, BlockKey.of(BlockLayer.MAP, 15, (331 shl 4) + 15, (722 shl 4) + 15))
+        assertNull(BlockKey.of(BlockLayer.MAP, 16, 0, 0))
+        assertNull(BlockKey.of(BlockLayer.ELEVATION, 16, 0, 0))
+        assertEquals(14, map.deepest)
+        var tiles = BlockTiles.whole(map, 14)
+        for (i in 85 until 341) {
+            assertEquals(14, tiles.depth(map))
+            assertFalse(tiles.has(i))
+            tiles = tiles.plus(i)
+            assertTrue(tiles.has(i))
+        }
+        assertEquals(15, tiles.depth(map))
+        assertEquals(BlockTiles.whole(map, 15), tiles)
+        assertEquals(341, tiles.count)
         // One z14 tile missing: complete to z13.
         val key = BlockKey(BlockLayer.MAP, 11, 0, 0)
         assertEquals(13, BlockTiles.whole(key, 14).let { it.copy(deep = it.deep and 1L.inv()) }.depth(key))
