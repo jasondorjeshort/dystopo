@@ -424,11 +424,17 @@ ADR 0089 item 11: one piece per z11 map block, from its own tiles and its own z1
 (`PartitionedGraphBuild.partition` with `ownHeights`), a graph file of one tile whose fingerprint is its key (`PieceKey`).
 JSON `pieces`: `mapHashes` and `heightHashes` (tiles, `bytes`, `ms`, `slowestMs` of `TileHash`), `against` (`tilesInBoth`,
 `bytesDiffer`, `contentDiffers`), `built` (`pieces`, `withRoads`, `fileBytes`, `buildMs`, `firstKeys`; files in
-`--part-dir`'s `pieces/`), `borders` (as `measure.twins`; `noTwin` ends have nothing within the 2 m join, and `lost2to3m` of
-them, listed in `lostAt`, have an end within 3 m, so the one build's border join may have joined them), `routes` per mode (the pairs of a
-7 by 7 grid in eight bearings at 2, 6, 15 and 30 km: `found` on both, `acrossBlocks`, `foundOnNeither`, `differ`: over 10 m apart
-or found on one only, the first ten in `differing`; `worst`), `files` (`reads`: each opens and closes the file, none stays
-open; `unreadable`).
+`--part-dir`'s `pieces/`), `borders` (as `measure.twins`), `joins` (the steps the router may take over a block's border on either
+side, both ways counted: on the `oneGraph`, on the `pieces`, `onlyPieces`, `onlyOneGraph`, the first 40 of each with the ways that
+meet there), `routes` per mode (the pairs of a 7 by 7 grid in eight bearings at 2, 6, 15 and 30 km: `found` on both,
+`acrossBlocks`, `foundOnNeither`, `differ`: over 10 m apart or found on one only, the first ten in `differing` with where they
+part (`partAt`) and the joins only one side has that they use; `worst`), `files` (`reads`: each opens and closes the file, none stays
+open; `unreadable`). With `--pieces` the one graph takes its heights from z13 alone, as the pieces do.
+
+Pieces join at load: any two nodes of one level within 2 m, and past that, up to 3 m, the two cut ends of one road (same level,
+class and name, each the nearest such end to the other, one edge each, no other twin; `GraphPiece.cutTwin`), which is the build's
+border join (T524) over a border the build never sees. `borders` counts those as `within3m`; `lost2to3m` are the ends within 3 m
+left apart (`lostAt`), most of them different roads.
 
 ### The tile's content hash
 

@@ -901,10 +901,11 @@ internal object RouteGraphs {
 
     private val decoder = demDecoder
 
-    fun pyramid(dem: File, cacheTiles: Int = 256): DemPyramid {
+    /** [deepestOnly] (T577): no shallower tile stands in for a missing one, as in a routing piece's heights. */
+    fun pyramid(dem: File, cacheTiles: Int = 256, deepestOnly: Boolean = false): DemPyramid {
         val r = reader(dem)
         val h = r.header
-        return DemPyramid(h.minZoom, h.maxZoom, decoder, cacheTiles) { z, x, y -> synchronized(r) { r.tile(z, x, y) } }
+        return DemPyramid(if (deepestOnly) minOf(h.maxZoom, PieceKey.MAX_HEIGHT_ZOOM) else h.minZoom, h.maxZoom, decoder, cacheTiles) { z, x, y -> synchronized(r) { r.tile(z, x, y) } }
     }
 
     fun demFingerprint(dem: File?): String = dem?.let { RoutingGraphBuilder.fingerprint(reader(it).header) }.orEmpty()
@@ -1042,7 +1043,7 @@ internal object PartitionedRoute {
         val t0 = System.nanoTime()
         val demFile = o.dem ?: o.pack?.let { RouteGraphs.defaultDem(it) }
         val demFp = RouteGraphs.demFingerprint(demFile)
-        val sampler = demFile?.let { DemElevation(RouteGraphs.pyramid(it, cacheTiles = 32)) }
+        val sampler = demFile?.let { DemElevation(RouteGraphs.pyramid(it, cacheTiles = 32, deepestOnly = o.pieces)) }
         val builtAt = System.currentTimeMillis()
         val src = source(o, demFp, builtAt)
         val dir = (o.dir ?: File("out/partitioned-${src.label}")).absoluteFile.also { it.mkdirs() }
@@ -1394,7 +1395,15 @@ internal object RoutePiecesReport {
         val pieces = TiledGraph(emptyList(), GraphTileCache(256L shl 20), files)
         val indexMicros = (System.nanoTime() - t) / 1000
         val one = TiledGraph(listOf(GraphTileFile.open(oneGraph.readBytes())), GraphTileCache(256L shl 20))
-        out["routes"] = listOf(TravelMode.HIKE, TravelMode.BIKE, TravelMode.DRIVE).associate { it.name.lowercase() to compare(it, src, one, pieces) }
+        val inOne = joins(one, parts.map { it.x to it.y })
+        val inPieces = joins(pieces, parts.map { it.x to it.y })
+        val onlyPieces = inPieces.filter { j -> inOne.none { it.matches(j) } }
+        val onlyOne = inOne.filter { j -> inPieces.none { it.matches(j) } }
+        out["joins"] = linkedMapOf(
+            "oneGraph" to inOne.size, "pieces" to inPieces.size, "onlyPieces" to onlyPieces.size, "onlyOneGraph" to onlyOne.size,
+            "onlyPiecesAt" to onlyPieces.take(MAX_JOINS).map { it.json() }, "onlyOneGraphAt" to onlyOne.take(MAX_JOINS).map { it.json() },
+        )
+        out["routes"] = listOf(TravelMode.HIKE, TravelMode.BIKE, TravelMode.DRIVE).associate { it.name.lowercase() to compare(it, src, one, pieces, onlyPieces, onlyOne) }
         out["files"] = linkedMapOf("indexMicros" to indexMicros, "reads" to opens.get(), "unreadable" to files.mapNotNull { it.error })
         return out
     }
@@ -1411,7 +1420,33 @@ internal object RoutePiecesReport {
         return linkedMapOf("dir" to dir.path, "tilesInBoth" to both, "bytesDiffer" to bytes, "contentDiffers" to content)
     }
 
-    private fun compare(mode: TravelMode, src: PartitionedRoute.Source, one: TiledGraph, pieces: TiledGraph): Map<String, Any?> {
+    /** Two nodes in neighbouring blocks the router steps between: where each lies, how far apart, and the ways that meet there. */
+    private class Join(val lat: Double, val lon: Double, val lat2: Double, val lon2: Double, val level: Int, val ways: String, val ways2: String) {
+        fun matches(o: Join) = level == o.level && metres(lat, lon, o.lat, o.lon) <= RoutingGraphBuilder.BORDER_JOIN_M && metres(lat2, lon2, o.lat2, o.lon2) <= RoutingGraphBuilder.BORDER_JOIN_M
+        fun near(points: List<io.github.jasondorjeshort.dystopo.model.RoutePoint>) = points.any { metres(it.lat, it.lon, lat, lon) <= RoutingGraphBuilder.BORDER_JOIN_M }
+        fun json() = linkedMapOf("at" to listOf(lat, lon), "apartM" to Math.round(metres(lat, lon, lat2, lon2) * 1000) / 1000.0, "level" to level, "ways" to ways, "across" to ways2)
+    }
+
+    private fun metres(a: Double, b: Double, c: Double, d: Double) = io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(a, b, c, d)
+
+    /** Every step the router may take from a block into the one beside it (east, west, south, north), each way counted. */
+    private fun joins(g: TiledGraph, blocks: List<Pair<Int, Int>>): List<Join> {
+        val out = ArrayList<Join>()
+        fun ways(h: RoutingGraph, n: Int) = (0 until h.edgeCount).filter { h.edgeFrom[it] == n || h.edgeTo[it] == n }.joinToString { "${h.wayClass(it).name.lowercase()} ${h.name(it) ?: "-"}" }
+        for ((x, y) in blocks) for ((x2, y2) in listOf(x + 1 to y, x - 1 to y, x to y + 1, x to y - 1)) {
+            val p = g.pieces(x, y).firstOrNull() ?: continue
+            val q = g.pieces(x2, y2).firstOrNull() ?: continue
+            for (n in 0 until p.graph.nodeCount) {
+                if (!p.boundary[n]) continue
+                val level = p.graph.nodeLevel[n].toInt()
+                val m = q.twinOf(p, n)
+                if (m >= 0) out += Join(p.graph.nodeLat[n] / 1e6, p.graph.nodeLon[n] / 1e6, q.graph.nodeLat[m] / 1e6, q.graph.nodeLon[m] / 1e6, level, ways(p.graph, n), ways(q.graph, m))
+            }
+        }
+        return out
+    }
+
+    private fun compare(mode: TravelMode, src: PartitionedRoute.Source, one: TiledGraph, pieces: TiledGraph, onlyPieces: List<Join>, onlyOne: List<Join>): Map<String, Any?> {
         val b = src.box
         var asked = 0; var both = 0; var neither = 0; var acrossBlocks = 0
         var worstM = 0.0; var worstShare = 0.0; var worstAscentM = 0.0; var worstTimeS = 0.0
@@ -1435,6 +1470,10 @@ internal object RoutePiecesReport {
             if (apart == null || apart > SAME_M) differ += linkedMapOf(
                 "from" to listOf(la, lo), "to" to listOf(la2, lo2), "oneGraphM" to a?.distanceM, "piecesM" to p?.distanceM, "oneGraphTimeS" to a?.timeS, "piecesTimeS" to p?.timeS,
                 "failure" to ((x as? RouteResult.Failed) ?: (y as? RouteResult.Failed))?.json(),
+                "partAt" to if (a == null || p == null) null else a.route.points.firstOrNull { q -> p.route.points.none { metres(it.lat, it.lon, q.lat, q.lon) <= RoutingGraphBuilder.BORDER_JOIN_M } }?.let { listOf(it.lat, it.lon) },
+                "ascentM" to listOf(a?.ascentM, p?.ascentM),
+                "joinsOnlyPiecesUsed" to p?.let { r -> onlyPieces.filter { it.near(r.route.points) }.map { listOf(it.lat, it.lon) } },
+                "joinsOnlyOneGraphUsed" to a?.let { r -> onlyOne.filter { it.near(r.route.points) }.map { listOf(it.lat, it.lon) } },
             )
         }
         return linkedMapOf(
@@ -1445,8 +1484,9 @@ internal object RoutePiecesReport {
 
     private val DISTANCES_KM = listOf(2.0, 6.0, 15.0, 30.0)
     private const val SNAP_M = 1000.0
-    /** Two routes this close in length are one: each join between pieces may add up to [GraphPieces.JOIN_M]. */
+    /** Two routes this close in length are one: each join between pieces may add up to [GraphPieces.CUT_JOIN_M]. */
     private const val SAME_M = 10.0
+    private const val MAX_JOINS = 40
 }
 // end T577
 

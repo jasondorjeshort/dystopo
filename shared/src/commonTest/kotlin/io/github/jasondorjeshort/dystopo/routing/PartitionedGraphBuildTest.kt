@@ -206,23 +206,40 @@ class PartitionedGraphBuildTest {
     }
 
     @Test
-    fun aRoadCutTwoToThreeMetresApartAtABlocksEdgeIsLostToPiecesAndCounted() {
-        // T577 (ADR 0089 item 11): the build over both sides joins these ends (T524), pieces built apart join within 2 m only.
+    fun aRoadCutTwoToThreeMetresApartAtABlocksEdgeJoinsAtLoadAsTheOneBuildJoinsIt() {
+        // T577 (ADR 0089 item 11): the build over both sides joins a road's two cut ends within 3 m (T524). Pieces built apart
+        // join any two nodes within 2 m, and past that a road's own two ends only.
+        class Case(val why: String, val rightY: Int, val gap: ClosedRange<Double>, val left: Map<String, Value>, val right: Map<String, Value>, val within3m: Int, val lost: Int, val extraRight: List<Pair<Map<String, Value>, List<Pair<Int, Int>>>> = emptyList())
         val f = BorderJoinFixture()
-        for ((rightY, gap, lost) in listOf(Triple(f.rightY, 1.4..1.6, 0), Triple(f.rightY + 3, 2.1..2.9, 2))) {
-            assertTrue(f.gapM(rightY) in gap, "${f.gapM(rightY)} m")
-            val tiles = f.pair(f.props("tertiary"), f.props("tertiary"), rightY = rightY)
-            val toY = f.rightAt(2000.0, rightY)
-            assertIs<RouteResult.Found>(f.across(f.build(RoutingGraphBuilder(), tiles), TravelMode.DRIVE, toY), "one graph")
+        val road = f.props("tertiary")
+        val far = f.rightY + 3
+        val cases = listOf(
+            Case("1.5 m", f.rightY, 1.4..1.6, road, road, 0, 0),
+            Case("2.7 m, one road", far, 2.1..2.9, road, road, 2, 0),
+            Case("2.7 m, another road's end nearer", far, 2.1..2.9, road, road, 2, 1, listOf(f.props("minor") to listOf(-100 to 2091, 2900 to 2091))),
+            Case("2.7 m, another class", far, 2.1..2.9, road, f.props("minor"), 0, 2),
+            Case("2.7 m, another name", far, 2.1..2.9, f.props("tertiary", "A Road"), f.props("tertiary", "B Road"), 0, 2),
+            Case("4 m", f.rightY + 6, 3.5..4.5, road, road, 0, 0),
+        )
+        for (c in cases) {
+            assertTrue(f.gapM(c.rightY) in c.gap, "${c.why}: ${f.gapM(c.rightY)} m")
+            val tiles = f.pair(c.left, c.right, rightY = c.rightY, extraRight = c.extraRight)
+            val toY = f.rightAt(2000.0, c.rightY)
             val pieces = PartitionedGraphBuild.partitions(14, tiles.keys).map { p ->
                 PartitionedGraphBuild().partition(14, p.x, p.y, p.ids, "piece", "p1-${p.x}-${p.y}") { tz, tx, ty -> tiles[TileIds.fromZxy(tz, tx, ty)] }
             }
             val stats = PartitionedGraphBuild.twinStats(pieces.map { it.tile!!.graph to setOf(RoutingGraphBuilder.tileKey(it.x, it.y)) }, PartitionedGraphBuild.ZOOM)
-            assertEquals(lost, stats.lost, stats.json().toString())
-            assertEquals(lost, stats.none, stats.json().toString())
-            assertEquals(lost, stats.lostAt.size)
-            val r = f.across(TiledGraph(emptyList(), files = pieces.map { p -> PieceFile(p.x, p.y) { o, n -> p.file.copyOfRange(o.toInt(), minOf(p.file.size.toLong(), o + n).toInt()) } }), TravelMode.DRIVE, toY)
-            if (lost == 0) assertIs<RouteResult.Found>(r) else assertIs<RouteResult.Failed>(r)
+            assertEquals(c.within3m, stats.within3m, "${c.why}: ${stats.json()}")
+            assertEquals(c.lost, stats.lost, "${c.why}: ${stats.json()}")
+            assertEquals(c.lost, stats.lostAt.size, c.why)
+            val files = TiledGraph(emptyList(), files = pieces.map { p -> PieceFile(p.x, p.y) { o, n -> p.file.copyOfRange(o.toInt(), minOf(p.file.size.toLong(), o + n).toInt()) } })
+            val one = f.build(RoutingGraphBuilder(), tiles)
+            for (mode in listOf(TravelMode.DRIVE, TravelMode.HIKE)) {
+                val whole = f.across(one, mode, toY)
+                val r = f.across(files, mode, toY)
+                assertEquals(whole is RouteResult.Found, r is RouteResult.Found, "${c.why}, $mode: one graph $whole, pieces $r")
+                assertEquals(c.gap.endInclusive < 2 || c.within3m > 0, r is RouteResult.Found, "${c.why}, $mode")
+            }
         }
     }
 

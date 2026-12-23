@@ -194,7 +194,7 @@ internal class DriveSearch(
             if (p.boundary[n]) {
                 for (q in neighbourPieces(g.nodeLon[n], g.nodeLat[n])) {
                     if (q === p || !q.graph.source.drive) continue
-                    val lq = q.twin(g.nodeLon[n], g.nodeLat[n], tolerant = q.graph.source != p.graph.source, level = g.nodeLevel[n].toInt())
+                    val lq = q.twinOf(p, n)
                     if (lq >= 0) queue.addLast(q to lq)
                 }
             }
@@ -220,10 +220,9 @@ internal class DriveSearch(
             val g = q.graph
             val lon = g.nodeLon[m]
             val lat = g.nodeLat[m]
-            val level = g.nodeLevel[m].toInt()
             for (r in neighbourPieces(lon, lat)) {
                 if (r === q || !r.graph.source.drive) continue
-                val lr = r.twin(lon, lat, tolerant = r.graph.source != q.graph.source, level = level) // T89: same level only
+                val lr = r.twinOf(q, m) // T89: same level only
                 if (lr < 0) continue
                 var known = false
                 for (k in memPieces.indices) if (memPieces[k] === r && memNodes[k] == lr) { known = true; break }

@@ -1288,7 +1288,7 @@ class TileRouter(
                 if (p.boundary[n]) {
                     for (q in neighbourPieces(g.nodeLon[n], g.nodeLat[n])) {
                         if (q === p || !q.graph.source.drive) continue
-                        val lq = q.twin(g.nodeLon[n], g.nodeLat[n], tolerant = q.graph.source != p.graph.source, level = g.nodeLevel[n].toInt())
+                        val lq = q.twinOf(p, n)
                         if (lq >= 0) queue.addLast(q to lq)
                     }
                 }
@@ -1403,7 +1403,7 @@ class TileRouter(
                 val lat = g.nodeLat[lu]
                 for (q in neighbourPieces(lon, lat)) {
                     if (q === p || (drive && !q.graph.source.drive)) continue
-                    val lq = q.twin(lon, lat, tolerant = q.graph.source != p.graph.source, level = g.nodeLevel[lu].toInt()) // T89: same level only
+                    val lq = q.twinOf(p, lu) // T89: same level only
                     if (lq >= 0) relax(d, base(q) + lq, du, u, -1)
                 }
             }

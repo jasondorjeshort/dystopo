@@ -48,8 +48,8 @@ import kotlin.math.roundToInt
  *   T577 (ADR 0089 item 11): a routing piece is a [partition] of one map block, its fingerprint the [PieceKey] of the tiles
  *   given, its heights [ownHeights] (an elevation of its own tiles only, so nothing outside the key reaches the bytes) and
  *   `demFingerprint` empty, since the key has the heights. The build's border join (T524) sees one side of a z11 border only,
- *   so there two ends of one road between [GraphPieces.JOIN_M] and [RoutingGraphBuilder.BORDER_JOIN_M] apart stay apart;
- *   [TwinStats.lost] counts them.
+ *   so there the router makes it at load ([GraphPiece.cutTwin], the same width and rule); [TwinStats.lost] counts the ends
+ *   within that width it leaves apart.
  */
 class PartitionedGraphBuild(
     private val elevation: ElevationSampler? = null,
@@ -415,6 +415,8 @@ class PartitionedGraphBuild(
             val grids = pieces.map { (g, _) ->
                 HashMap<Long, IntList>().also { m -> for (n in 0 until g.nodeCount) m.getOrPut(cell(g.nodeLon[n], g.nodeLat[n])) { IntList(2) }.add(n) }
             }
+            // As the router holds them; the squares only tell them apart.
+            val whole = pieces.mapIndexed { i, (g, _) -> GraphPiece(i, i, 0, g, joinZoom = max(g.source.zoom, squareZoom)) }
             val st = TwinStats()
             pieces.forEachIndexed { i, (g, cover) ->
                 for (n in 0 until g.nodeCount) {
@@ -457,9 +459,10 @@ class PartitionedGraphBuild(
                         best <= 1.0 -> st.within1m++
                         best <= GraphPieces.JOIN_M -> st.within2m++
                         else -> {
+                            if (whole[j].cutTwin(whole[i], n) >= 0) { st.within3m++; st.maxJoinedM = max(st.maxJoinedM, best); continue }
                             st.none++
                             if (i == 0) st.noneFromFirst++
-                            if (best <= RoutingGraphBuilder.BORDER_JOIN_M) { st.lost++; if (st.lostAt.size < LOST_SAMPLES) st.lostAt += lat to lon }
+                            if (best <= GraphPieces.CUT_JOIN_M) { st.lost++; if (st.lostAt.size < LOST_SAMPLES) st.lostAt += lat to lon }
                         }
                     }
                     if (within > 1) st.ambiguous++
@@ -614,6 +617,8 @@ class TwinStats {
     var exact = 0
     var within1m = 0
     var within2m = 0
+    /** T577: joined as a road's two cut ends, farther apart than [GraphPieces.JOIN_M] ([GraphPiece.cutTwin]). */
+    var within3m = 0
     var none = 0
     /** Of [none], the nodes of the first piece (the seam: the z14 side, where a way z13 leaves out has no twin). */
     var noneFromFirst = 0
@@ -621,21 +626,21 @@ class TwinStats {
     var corners = 0
     var maxJoinedM = 0.0
     /**
-     * T577: of [none], the nodes whose nearest across the border lies within [RoutingGraphBuilder.BORDER_JOIN_M]: what the
-     * border join of a build over both sides may have joined and pieces built apart do not. Each end counts, so a pair is two.
+     * T577: of [none], the nodes whose nearest across the border lies within [GraphPieces.CUT_JOIN_M] and is not its own road's
+     * other cut end by [GraphPiece.cutTwin]. Each end counts, so a pair is two.
      */
     var lost = 0
     /** T577: where the first of [lost] lie (lat, lon). */
     val lostAt = ArrayList<Pair<Double, Double>>()
 
     operator fun plusAssign(o: TwinStats) {
-        borderNodes += o.borderNodes; exact += o.exact; within1m += o.within1m; within2m += o.within2m; none += o.none; noneFromFirst += o.noneFromFirst
+        borderNodes += o.borderNodes; exact += o.exact; within1m += o.within1m; within2m += o.within2m; within3m += o.within3m; none += o.none; noneFromFirst += o.noneFromFirst
         ambiguous += o.ambiguous; corners += o.corners; maxJoinedM = max(maxJoinedM, o.maxJoinedM)
         lost += o.lost; lostAt += o.lostAt
     }
 
     fun json(): Map<String, Any?> = linkedMapOf(
-        "borderNodes" to borderNodes, "exact" to exact, "within1m" to within1m, "within2m" to within2m, "noTwin" to none,
+        "borderNodes" to borderNodes, "exact" to exact, "within1m" to within1m, "within2m" to within2m, "within3m" to within3m, "noTwin" to none,
         "lost2to3m" to lost, "lostAt" to lostAt.map { listOf(it.first, it.second) },
         "ambiguous" to ambiguous, "corners" to corners, "maxJoinedM" to (kotlin.math.round(maxJoinedM * 1000) / 1000.0),
         "noTwinPer200" to if (borderNodes == 0) null else kotlin.math.round(none * 200_000.0 / borderNodes) / 1000.0,
