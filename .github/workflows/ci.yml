@@ -208,9 +208,23 @@ jobs:
         timeout-minutes: 25
         run: |
           AUTH='Authorization: Bearer ci-token'
+          # T597: POST /build with query $1, expecting status $2: the answer is printed whatever it is (kept in /tmp/job.json).
+          # A 503 with retryAfterS (the region's outline could not be read) is asked again after that wait, three tries in all.
+          ask_build() {
+            for TRY in 1 2 3; do
+              CODE=$(curl -sS -o /tmp/job.json -w '%{http_code}' -H "$AUTH" -X POST "localhost:8080/build?$1")
+              echo "POST /build?$1: HTTP $CODE"; cat /tmp/job.json; echo
+              if [ "$CODE" = "$2" ]; then return 0; fi
+              WAIT=$(python3 -c 'import json; print(json.load(open("/tmp/job.json")).get("retryAfterS") or "")' || true)
+              if [ "$CODE" != 503 ] || [ -z "$WAIT" ] || [ "$TRY" = 3 ]; then break; fi
+              echo "asking again in $((WAIT + 1)) s"; sleep $((WAIT + 1))
+            done
+            echo "::error::POST /build answered $CODE, not $2: $(head -c 600 /tmp/job.json)"
+            return 1
+          }
           # A box over the Overpass cap that no extract covers is refused with 422 (T66).
-          test "$(curl -s -o /dev/null -w '%{http_code}' -H "$AUTH" -X POST 'localhost:8080/build?name=far&bbox=6.6,45.6,7.2,46.0&minZoom=8&maxZoom=9&profile=outdoors')" = 422
-          curl -fsS -H "$AUTH" -X POST 'localhost:8080/build?name=ci-small&bbox=9.54,47.11,9.60,47.16&minZoom=8&maxZoom=10&profile=outdoors&source=extract' | tee /tmp/job.json; echo
+          ask_build 'name=far&bbox=6.6,45.6,7.2,46.0&minZoom=8&maxZoom=9&profile=outdoors' 422
+          ask_build 'name=ci-small&bbox=9.54,47.11,9.60,47.16&minZoom=8&maxZoom=10&profile=outdoors&source=extract' 202
           ID=$(python3 -c 'import json; print(json.load(open("/tmp/job.json"))["id"])')
           for i in $(seq 1 280); do
             curl -fsS -H "$AUTH" "localhost:8080/build/$ID" > /tmp/job.json
