@@ -5,7 +5,7 @@ import io.github.jasondorjeshort.dystopo.routing.GraphTiler
 
 /**
  * T189 (ADR 0049's B): a file made from a pack's archives and shipped beside them, never one of them. Today the one
- * kind is the routing graph (`graph`: `<name>-outdoors-graph.idx`, the `DYSG` version 8 file ([GraphTileFile.VERSION]) every reader already
+ * kind is the routing graph (`graph`: `<name>-outdoors-graph.idx`, the `DYSG` version 9 file ([GraphTileFile.VERSION]) every reader already
  * accepts beside a vector archive when its tile zoom and fingerprints match). It is listed in a catalog entry's
  * `derived` list (outside `files`, so [PackHash.combine] and the pack's identity never move when only the graph
  * changes) and, with the same fields, on an area manifest's `graph` item (`LocalItem`).
@@ -13,7 +13,7 @@ import io.github.jasondorjeshort.dystopo.routing.GraphTiler
  * JSON: the common keys at the top, each kind's match keys under `key` (no nulls for another kind's keys):
  * ```
  * {"kind": "graph", "file": "rainier-outdoors-graph.idx", "url": "/out/rainier-outdoors-graph.idx", "bytes": 512345,
- *  "sha256": "<64 hex>", "sidecar": "rainier-outdoors-graph.idx.sha256", "format": "DYSG", "version": 8,
+ *  "sha256": "<64 hex>", "sidecar": "rainier-outdoors-graph.idx.sha256", "format": "DYSG", "version": 9,
  *  "key": {"tileZoom": 11, "fingerprint": "v1:...", "demFingerprint": "v1:..."}}
  * ```
  * A reader fetches only a kind it knows whose `format`, `version` and `key` it can compare ([ShippedGraph.mismatch]);

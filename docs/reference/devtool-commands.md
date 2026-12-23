@@ -392,8 +392,9 @@ is the same point; one union over the partitions' components gives the one pass'
 partition is a framed, CRC-checked record of `<label>.staging` in `--part-dir` (default `out/partitioned-<label>`);
 `--stop-after N` interrupts, the next run resumes after the last whole record (`resumedFrom`); the bodies are written
 as they come to `<label>-graph.idx` (DYSG version 6, no byte change). The file is the one pass's byte for byte except
-where a line ends inside one snap tolerance of a partition's edge (`interiorJoins`) or runs exactly on its east or south
-edge (`spilledEdges`): Rainier identical; the 3 degree box 77,676,796 bytes against 77,683,228 with the same Sea-Tac to
+where a line ends inside one snap tolerance of a partition's edge (`interiorJoins`; T596: or its cut end lies on the
+neighbour's point just across the border: the partition keeps that road whole, the one pass cuts it there, and the routes
+are the same) or runs along its east or south edge (`spilledEdges`, left to the neighbour's own copy): Rainier identical; the 3 degree box 77,676,796 bytes against 77,683,228 with the same Sea-Tac to
 Paradise drive (145,258.9 m, 3,002 points). JSON: `input`, `build` (`partitions`, `buildMs`, `joins`, `peakHeapBytes`
 max, median and p90: the JVM heap sampled every 20 ms through each partition; run the installed devtool with
 `DEVTOOL_OPTS=-Xmx576m` as the phone's proxy), `densest` (the partition of most input vertices: `inputVertices`,
