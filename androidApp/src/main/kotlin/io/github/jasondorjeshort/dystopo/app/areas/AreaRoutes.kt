@@ -228,8 +228,10 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   `tilesPresent`, `tilesMissing`, `complete`), `heldBack` (up to 20 cells with their failures), `lastRun` (the walk by cell now or
  *   last: `cells`, `wholeCells`, `atStart`, `atEnd`, `completed`, `failed`, `heldBackNow`, `retried`, `lastDone`, `cursorCompared`,
  *   `disagreements`), `fetched` (`fetchedBytes`, `fetchedTiles`, `refetchedBytes`, `refetchedTiles`: tiles this download fetched from
- *   the network twice, across its runs), `refetchedBytes`, `areaBytes` (the record's) and `refetchedShare`. Without `id`, the ledger
- *   alone. `POST /areas/fixture/cells?id=<area>&fail=<n>` (debug builds) holds back n cells of the area's deepest map zoom: each gets a
+ *   the network twice, across its runs), `refetchedBytes`, `areaBytes` (the record's), `refetchedShare` and (T564) `schemas` (the
+ *   area's map tiles from the source in use by schema: `tiles` and `byZoom`, each `outdoors`, `mixed`, `public`, `unknown`; `servedAt`
+ *   has the one tile's `schema`). Without `id`, the ledger alone.
+ *   `POST /areas/fixture/cells?id=<area>&fail=<n>` (debug builds) holds back n cells of the area's deepest map zoom: each gets a
  *   record of three failed runs never made whole, so the walk passes it by and `heldBack` names it; answers the cells and the summary
  *   (409 while the ledger is not ready). `GET /areas/resume` adds `disagreements` (each area's last run by cell: the cells its cursor
  *   counted whole that the ledger never had whole; empty when they agree) and `chain.refusals` (each record whose download Android
@@ -835,8 +837,20 @@ private fun cellsJson(id: String?): Map<String, Any?> {
         "heldBack" to p?.heldBack()?.take(20)?.map { it.json() }, "lastRun" to AreaDownload.lastCellRun(rec.id), "fetched" to fetched,
         "refetchedBytes" to refetched, "areaBytes" to areaBytes, "refetchedShare" to if (areaBytes > 0) Math.round(refetched * 1e6 / areaBytes) / 1e6 else null,
         "autoResume" to rec.autoResume?.json(),
+        "schemas" to p?.let { schemasJson(it) }, // T564
     )
     return out
+}
+
+/** T564: the area's map tiles in the tile cache at the version its cells must carry, by schema ([io.github.jasondorjeshort.dystopo.app.online.CellLedger.schemaCounts]). */
+private fun schemasJson(p: io.github.jasondorjeshort.dystopo.areas.CellProgress): Map<String, Any?>? {
+    val online = OnlineService.get()
+    val s = online.fetcher?.sourceList?.firstOrNull() ?: return null
+    val route = io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM
+    val prefix = listOf(s.prefix(route))
+    val cells = p.wanted.walk().filter { it.key.route == route }.map { it.key to p.freshness.version(it.key) }
+    val wanted = p.wanted
+    return online.cells.schemaCounts(cells) { Areas.cellMask(prefix, "pbf", it) and wanted.mask(it) }
 }
 
 /** T443b's fixture: [n] cells of [id]'s deepest map zoom held back (three failed runs, never made whole). */

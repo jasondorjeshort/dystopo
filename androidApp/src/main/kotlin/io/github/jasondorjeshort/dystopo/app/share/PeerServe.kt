@@ -8,11 +8,16 @@ import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.packs.PackManager
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
+import io.github.jasondorjeshort.dystopo.areas.CellSchemas
 import io.github.jasondorjeshort.dystopo.areas.FileItem
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.packs.CatalogPack
 import io.github.jasondorjeshort.dystopo.packs.PackCatalog
+import io.github.jasondorjeshort.dystopo.packs.PackCoverage
 import io.github.jasondorjeshort.dystopo.packs.PackNames
+import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
 import io.github.jasondorjeshort.dystopo.packs.PackRole
+import io.github.jasondorjeshort.dystopo.packs.PackRoleZooms
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.io.RandomAccessFile
 import java.util.concurrent.ConcurrentHashMap
@@ -32,7 +37,9 @@ import java.util.concurrent.atomic.AtomicLong
  *   archive (206, content type `application/octet-stream; first=<offset>; total=<size>`); 416 past the end, 404 for a
  *   file that is not one of this phone's archives, 409 when `sha` is not the archive's hash now (it changed: start over).
  * - `GET /dem/{z}/{x}/{y}.png`, `GET /osm/{z}/{x}/{y}.pbf`: the tile as stored in this phone's packs, else from its online
- *   tile cache (corridors it downloaded); 404 otherwise. Nothing is fetched or generated for a peer.
+ *   tile cache (corridors it downloaded); 404 otherwise. Nothing is fetched or generated for a peer. T564: a map tile whose
+ *   schema this phone knows says it in the content type (`application/x-protobuf; schema=outdoors`; the sealed link carries no
+ *   other header, and an older phone passes over it).
  * - `GET /peer/contours/{z}/{x}/{y}.pbf?key=<derived key>`: a contour tile, only when [derivedKey] here equals `key`
  *   (same contour version, units, tile size, interval and DEM content by SHA-256), else 409. Used by the derived-tile
  *   measurement (`POST /share/peers/bench`), not by the map: see docs/PLANNING.md › Sync, peer sources.
@@ -194,16 +201,21 @@ class PeerServe(private val app: DystopoApp, private val publisher: () -> Map<St
         val y = parts[3].substringBefore('.').toIntOrNull()
         if (z == null || x == null || y == null || z !in 0..20) return Response.json(mapOf("error" to "not a tile"), 404)
         val packs = app.tiles.packs
+        var schema = MapSchema.UNKNOWN // T564
         val bytes = when (route) {
             "dem" -> packs.demCandidates(z, x, y).firstNotNullOfOrNull { it.tile(z, x, y) }
-            else -> packs.osmCandidates(z, x, y).firstNotNullOfOrNull { it.tile(z, x, y) }
+            else -> packs.osmCandidates(z, x, y).firstNotNullOfOrNull { p ->
+                p.tile(z, x, y)?.also { schema = schemaOfPack(packs.regions.firstOrNull { r -> r.osm === p }?.osmCoverage, z, x, y) }
+            }
         } ?: run {
-            val cache = OnlineService.get(app).cache
-            Areas.cacheKeys(route, "$z/$x/$y.${if (route == "dem") "png" else "pbf"}").firstNotNullOfOrNull { cache.get(it) }
+            val online = OnlineService.get(app)
+            Areas.cacheKeys(route, "$z/$x/$y.${if (route == "dem") "png" else "pbf"}").firstNotNullOfOrNull { k ->
+                online.cache.get(k)?.also { schema = online.cells.schemaOf(k) ?: MapSchema.UNKNOWN }
+            }
         } ?: return Response.json(mapOf("error" to "not on this phone"), 404)
         f.tiles.incrementAndGet()
         f.lastWhat = "$route tiles"
-        return Response(200, if (route == "dem") "image/png" else "application/x-protobuf", bytes)
+        return Response(200, if (route == "dem") "image/png" else tileType(schema), bytes)
     }
 
     private fun contour(zxy: String, key: String?, f: Fetcher): Response {
@@ -234,6 +246,21 @@ class PeerServe(private val app: DystopoApp, private val publisher: () -> Map<St
         const val MAX_CHUNK = 4 shl 20
 
         private val ID = Regex("[0-9a-zA-Z_-]{1,40}")
+
+        // T564
+        private const val SCHEMA_PARAM = "schema="
+
+        /** The content type of a map tile of [schema]. */
+        internal fun tileType(schema: MapSchema): String = "application/x-protobuf" + if (schema == MapSchema.UNKNOWN) "" else "; $SCHEMA_PARAM${schema.key}"
+
+        /** The schema a peer's [contentType] names ([tileType]), or null. */
+        internal fun schemaIn(contentType: String): String? =
+            contentType.split(';').drop(1).map { it.trim() }.firstOrNull { it.startsWith(SCHEMA_PARAM) }?.removePrefix(SCHEMA_PARAM)
+
+        /** The schema of map tile z/x/y as the archive of [c] holds it: its profile's; unknown for a tile cut at its edge, and with no archive (the overview). */
+        internal fun schemaOfPack(c: PackCoverage?, z: Int, x: Int, y: Int): MapSchema =
+            if (c == null || !PackPrecedence.contains(c, z, x, y, PackRoleZooms.VECTOR)) MapSchema.UNKNOWN else CellSchemas.ofProfile(c.profile)
+        // end T564
 
         /**
          * The full key of contour tile z/x/y on this phone: the contour cache directory (version, units, tile size,

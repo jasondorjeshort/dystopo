@@ -3,6 +3,8 @@ package io.github.jasondorjeshort.dystopo.server
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpHandler
 import com.sun.net.httpserver.HttpServer
+import io.github.jasondorjeshort.dystopo.areas.CellSchemas
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.attribution.PackAttribution
 import io.github.jasondorjeshort.dystopo.dem.TileWindow
 import io.github.jasondorjeshort.dystopo.dem.TileWindows
@@ -16,6 +18,7 @@ import io.github.jasondorjeshort.dystopo.maplibre.MapLibreStyle
 import io.github.jasondorjeshort.dystopo.maplibre.MapOptions
 import io.github.jasondorjeshort.dystopo.mvt.Value
 import io.github.jasondorjeshort.dystopo.mvt.VectorTile
+import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesReader
 import io.github.jasondorjeshort.dystopo.pmtiles.TileType
@@ -73,6 +76,9 @@ import kotlin.math.min
  * tiles), which phones key their caches on; `/assets/manifest.json` lists glyphs and sprites with their hashes
  * ([AssetManifest]). Every tile store is byte-capped with LRU eviction ([BoundedCache]: `live/`, `openfreemap/`,
  * and `derived/` for contour and shade tiles, which the server now keeps).
+ *
+ * T564 (ADR 0089 item 2): an `/osm` tile says its schema in `X-Dystopo-Schema` ([Tile.schema]), and `/version` names this
+ * server itself (`server`, [serverId]), so a phone knows it again at another address.
  */
 class LiveTiles(
     demPacks: List<File>,
@@ -146,8 +152,10 @@ class LiveTiles(
      * A tile as served: bytes, where they came from (`pack`, `live-3dep`, `live-swissalti`, `live-copernicus`,
      * `live-nodata`, `openfreemap`, `pack+openfreemap`), whether a cache answered, and the registry ids
      * of the data in it ([provenance], what the view's attribution credits).
+     * T564: [schema] is a map tile's (null for any other tile): a whole tile of a pack has the pack's ([Pack.schema]), the public
+     * tile is public, a pack's edge merged with it mixed; a tile cut at a pack's edge with nothing under it is unknown.
      */
-    class Tile(val bytes: ByteArray, val source: String, val cached: Boolean, val provenance: List<String> = emptyList())
+    class Tile(val bytes: ByteArray, val source: String, val cached: Boolean, val provenance: List<String> = emptyList(), val schema: MapSchema? = null)
 
     /** A PMTiles pack; tile lookups skip the archive when the tile is outside its header zooms and bounds. */
     class Pack(val file: File, private val fallbackIds: List<String> = emptyList()) {
@@ -166,6 +174,11 @@ class LiveTiles(
          * `openfreemap`) stores whole upstream tiles, unlike a `tilebuild` extract clipped to its box.
          */
         val wholeTiles: Boolean get() = "openfreemap" in registryIds
+
+        /** T564: the schema of its whole tiles, from the profile its metadata names, as a phone reads the same file; unknown when it names none. */
+        val schema: MapSchema by lazy {
+            CellSchemas.ofProfile(runCatching { PackPrecedence.vectorProfile(synchronized(this) { reader.metadata() }) }.getOrNull())
+        }
 
         /** This pack's copy of tile z/x/y is complete: inside its bounds, or [wholeTiles]. */
         fun complete(z: Int, x: Int, y: Int): Boolean = wholeTiles || contains(z, x, y)
@@ -238,6 +251,16 @@ class LiveTiles(
         osmVersion(resolve = true)?.let { m["osm"] = it }
         glyphDir?.let { m["assets"] = assetManifest(it).version }
     }
+
+    @Volatile private var serverIdRead: String? = null
+
+    /**
+     * T564 (ADR 0089 item 2): this server's identity, [SERVER_ID_FILE] in [outDir] (beside the offline maps and the sync replica;
+     * the caches may be emptied): 32 random hex digits, made at the first `/version` and kept. It names no place, person or
+     * machine. A server moved with its folder stays the same server; one started over a copy of the folder has the same identity
+     * until the file is deleted there. Null when it can be neither read nor written: a phone then knows the server by its address.
+     */
+    fun serverId(): String? = serverIdRead ?: synchronized(this) { serverIdRead ?: readServerId(File(outDir, SERVER_ID_FILE)).also { serverIdRead = it } }
 
     @Volatile private var manifestCache: Pair<Long, AssetManifest.Manifest>? = null
 
@@ -607,19 +630,19 @@ class LiveTiles(
      */
     fun osm(z: Int, x: Int, y: Int): Tile? {
         if (!valid(z, x, y)) return null
-        for (p in osms) if (p.complete(z, x, y)) p.tile(z, x, y)?.let { return Tile(it, "pack", false, p.registryIds) }
+        for (p in osms) if (p.complete(z, x, y)) p.tile(z, x, y)?.let { return Tile(it, "pack", false, p.registryIds, p.schema) }
         val partial = osms.mapNotNull { p -> p.tile(z, x, y)?.let { it to p.registryIds } }
-        if (z > OSM_MAX_ZOOM) return partial.firstOrNull()?.let { (bytes, ids) -> Tile(bytes, "pack", false, ids) }
+        if (z > OSM_MAX_ZOOM) return partial.firstOrNull()?.let { (bytes, ids) -> Tile(bytes, "pack", false, ids, MapSchema.UNKNOWN) }
         val base = openFreeMap(z, x, y).let { t ->
             if (z >= GLACIER_MIN_ZOOM) t else withoutGlaciers(t.bytes).let { (bytes, dropped) ->
                 if (dropped > 0) glaciersDropped.addAndGet(dropped.toLong())
-                Tile(bytes, t.source, t.cached, t.provenance)
+                Tile(bytes, t.source, t.cached, t.provenance, t.schema)
             }
         }
         if (partial.isEmpty()) return base
         val merged = partial.fold(base.bytes) { acc, (bytes, _) -> mergeMvtLayers(acc, bytes) }
         val ids = SourceRegistry.builtIn.ordered(base.provenance + partial.flatMap { it.second })
-        return Tile(merged, "pack+openfreemap", base.cached, ids)
+        return Tile(merged, "pack+openfreemap", base.cached, ids, MapSchema.MIXED)
     }
 
     /** The OpenFreeMap build id and its TileJSON (`vector_layers` etc.), as cached for the live route. */
@@ -643,7 +666,7 @@ class LiveTiles(
             val bytes = try { file.readBytes() } catch (_: java.io.IOException) { null }
             if (bytes != null) {
                 ofmCache.touch(file)
-                return Tile(bytes, "openfreemap", true, OSM_REGISTRY_IDS)
+                return Tile(bytes, "openfreemap", true, OSM_REGISTRY_IDS, MapSchema.PUBLIC)
             }
         }
         val f = osmInflight.computeIfAbsent(id) { key ->
@@ -658,7 +681,7 @@ class LiveTiles(
                 file.parentFile.mkdirs()
                 Http.partFile(file).also { it.writeBytes(bytes) }.let { Http.publish(it, file) }
                 ofmCache.added(file)
-                Tile(bytes, "openfreemap", false, OSM_REGISTRY_IDS)
+                Tile(bytes, "openfreemap", false, OSM_REGISTRY_IDS, MapSchema.PUBLIC)
             }, ofmPool).also { fut -> fut.whenComplete { _, _ -> osmInflight.remove(key) } }
         }
         return join(f)
@@ -827,7 +850,10 @@ class LiveTiles(
         catalog.route(path, ex.requestMethod)?.let { (status, body) -> return reply(ex, JsonWriter.write(body).toByteArray(), "application/json", status) }
         if (path.startsWith("/out/")) return ServeStatic.serve(ex, outDir, path.removePrefix("/out/"))
         SpriteSheets.route(path, outDir)?.let { (bytes, type) -> return reply(ex, bytes, type) }
-        if (path == "/version") return reply(ex, JsonWriter.write(versions(glyphDir)).toByteArray(), "application/json") // T74
+        if (path == "/version") { // T74; T564: `server`
+            val body = versions(glyphDir) + listOfNotNull(serverId()?.let { "server" to it })
+            return reply(ex, JsonWriter.write(body).toByteArray(), "application/json")
+        }
         if (path == AssetManifest.ROUTE) return reply(ex, assetManifest(glyphDir).json().toByteArray(), "application/json") // T74
         tileRe.matchEntire(path)?.let { m ->
             val (kind, zs, xs, ys) = m.destructured
@@ -848,6 +874,7 @@ class LiveTiles(
                 "osm" -> osmVersion()
                 else -> null
             }?.let { ex.responseHeaders.add(VERSION_HEADER, it) }
+            tile?.schema?.let { ex.responseHeaders.add(SCHEMA_HEADER, it.key) } // T564
             reply(ex, tile?.bytes, type)
             return
         }
@@ -1001,6 +1028,30 @@ class LiveTiles(
         const val DERIVED_CACHE = "derived-cache"
         /** T74: the response header carrying a tile route's content version ([versions]). */
         const val VERSION_HEADER = "X-Dystopo-Version"
+        /** T564: the response header with an `/osm` tile's schema ([MapSchema.key]: `outdoors`, `public`, `mixed` or `unknown`). */
+        const val SCHEMA_HEADER = "X-Dystopo-Schema"
+        /** T564: the file in [outDir] holding [serverId]. */
+        const val SERVER_ID_FILE = "server-id.txt"
+        private val SERVER_ID = Regex("[0-9a-f]{32}")
+
+        /**
+         * T564: the identity [file] holds; made and written there when there is no file, or one that was read and holds something
+         * else. Null when the file cannot be kept, or is there and cannot be read: it is left as it is and asked again next time.
+         */
+        internal fun readServerId(file: File): String? {
+            fun read() = file.readText().trim().takeIf { SERVER_ID.matches(it) }
+            return runCatching {
+                file.absoluteFile.parentFile.mkdirs()
+                if (file.exists()) {
+                    read()?.let { return it }
+                    file.delete() // read, and cut short or edited: not an identity
+                }
+                val id = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                val part = Http.partFile(file).also { it.writeText("$id\n") }
+                Http.publish(part, file)
+                read() // another process's, when it was there first
+            }.getOrNull()
+        }
         const val MB = 1024L * 1024
 
         /** T74: `DYSTOPO_TILE_CACHE` (where `devtool serve` keeps rendered and fetched tiles), else [Caches.root]. */

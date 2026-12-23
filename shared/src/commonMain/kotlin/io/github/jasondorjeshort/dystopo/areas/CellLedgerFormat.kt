@@ -1,5 +1,7 @@
 package io.github.jasondorjeshort.dystopo.areas
 
+import io.github.jasondorjeshort.dystopo.packs.VectorProfile
+
 /**
  * T443: one fact about a cell in the ledger (ADR 0060, One catalogue: the ledger holds only what `TileIndex` cannot).
  *
@@ -9,6 +11,9 @@ package io.github.jasondorjeshort.dystopo.areas
  * cell failed (three hold it back, ADR 0060's Failures). [removed] marks the `(key, version)` as gone (its tiles released
  * or evicted). [listingId] (an instance's cell listing hash, S2) and [tileHashes] (16 bytes a tile, S2) are reserved:
  * written and read now, filled by nothing until listings exist; null and empty are the same.
+ *
+ * T564 (ADR 0089 item 2): [schemas] is the schema of each map tile of the cell ([CellSchemas]), null when none is marked. A
+ * record with [fetchedAtMs] 0 and no failures says only that: the cell was never made whole, and its tiles have marks.
  *
  * How records resolve is [CellLedgerFormat]'s comment.
  */
@@ -20,6 +25,7 @@ class CellRecord(
     val removed: Boolean = false,
     val listingId: ByteArray? = null,
     val tileHashes: ByteArray? = null,
+    val schemas: ByteArray? = null,
 ) {
     init {
         require(fetchedAtMs >= 0) { "fetchedAtMs $fetchedAtMs" }
@@ -29,9 +35,13 @@ class CellRecord(
     /** What a later record must match to replace this one: the key and the version. */
     val id: Pair<CellKey, String> get() = key to version
 
+    /** T564: this record with [marks] as its [schemas]. */
+    fun withSchemas(marks: ByteArray?) = CellRecord(key, version, fetchedAtMs, failures, removed, listingId, tileHashes, marks)
+
     override fun equals(other: Any?): Boolean = other is CellRecord && key == other.key && version == other.version &&
         fetchedAtMs == other.fetchedAtMs && failures == other.failures && removed == other.removed &&
-        (listingId ?: EMPTY).contentEquals(other.listingId ?: EMPTY) && (tileHashes ?: EMPTY).contentEquals(other.tileHashes ?: EMPTY)
+        (listingId ?: EMPTY).contentEquals(other.listingId ?: EMPTY) && (tileHashes ?: EMPTY).contentEquals(other.tileHashes ?: EMPTY) &&
+        (schemas ?: EMPTY).contentEquals(other.schemas ?: EMPTY)
 
     override fun hashCode(): Int = ((key.hashCode() * 31 + version.hashCode()) * 31 + fetchedAtMs.hashCode()) * 31 + failures
 
@@ -39,6 +49,46 @@ class CellRecord(
 
     private companion object {
         val EMPTY = ByteArray(0)
+    }
+}
+
+/**
+ * T564 (ADR 0089 item 2): the schemas of one cell's map tiles as [CellRecord.schemas] keeps them: two bits a tile, in the order of
+ * [Cells.bit] (row by row), the first tile in the low bits of the first byte. The codes are the block file's
+ * (`docs/reference/block-format.md`): 0 unknown, 1 public, 2 mixed, 3 outdoors. Null and all zeros are the same. An array is
+ * never changed once a record has it.
+ */
+object CellSchemas {
+    private val BY_CODE = arrayOf(MapSchema.UNKNOWN, MapSchema.PUBLIC, MapSchema.MIXED, MapSchema.OUTDOORS)
+
+    /** The bytes the marks of [key] take: 16 for a cell of 8 by 8 tiles, 1 for a tile that is its own cell. */
+    fun bytes(key: CellKey): Int = (key.side * key.side * 2 + 7) / 8
+
+    /** The mark of tile [x], [y] (of the cell's zoom, inside [key]) in [marks]. */
+    fun at(marks: ByteArray?, key: CellKey, x: Int, y: Int): MapSchema {
+        if (marks == null) return MapSchema.UNKNOWN
+        val i = Cells.bit(key, x, y).countTrailingZeroBits()
+        return BY_CODE[(marks[i shr 2].toInt() ushr (2 * (i and 3))) and 3]
+    }
+
+    /** [marks] with tile [x], [y] marked [schema]: [marks] itself when that changes nothing, null when no mark is left. */
+    fun with(marks: ByteArray?, key: CellKey, x: Int, y: Int, schema: MapSchema): ByteArray? {
+        if (at(marks, key, x, y) == schema) return marks
+        val i = Cells.bit(key, x, y).countTrailingZeroBits()
+        val shift = 2 * (i and 3)
+        val out = marks?.copyOf() ?: ByteArray(bytes(key))
+        out[i shr 2] = ((out[i shr 2].toInt() and (3 shl shift).inv()) or (BY_CODE.indexOf(schema) shl shift)).toByte()
+        return out.takeIf { b -> b.any { it != 0.toByte() } }
+    }
+
+    /** The schema [key] names ([MapSchema.key], the `X-Dystopo-Schema` header); unknown for none or one a newer server made up. */
+    fun ofKey(key: String?): MapSchema = MapSchema.entries.firstOrNull { it.key == key?.trim()?.lowercase() } ?: MapSchema.UNKNOWN
+
+    /** The schema of a whole tile from an archive of [profile]: the public host's own schema is OpenMapTiles. */
+    fun ofProfile(profile: VectorProfile?): MapSchema = when (profile) {
+        VectorProfile.OUTDOORS -> MapSchema.OUTDOORS
+        VectorProfile.OPENMAPTILES -> MapSchema.PUBLIC
+        VectorProfile.UNKNOWN, null -> MapSchema.UNKNOWN
     }
 }
 
@@ -92,6 +142,10 @@ class ByteArrayLedgerSink : CellLedgerSink {
  * varints, then the reserved listing id and tile hashes as byte strings (a string or a byte string is an unsigned varint
  * length and its bytes, UTF-8 for a string; length 0 for none). Bytes after the known fields are ignored, so a field
  * added at the end keeps the version; a change to any field before it moves [VERSION].
+ *
+ * T564: one field was added so: the tiles' schemas ([CellSchemas]) as a byte string, left out when there are none, so such a
+ * record has the bytes it had before. An app from before it reads the record without them and drops them when it writes the
+ * record again; marks of another length than the cell's are read as none.
  *
  * **A torn tail.** Reading stops at the first frame that does not check: a length out of range, the file ending inside
  * the frame, a CRC that differs, or a payload that does not parse. Everything from there on is dropped, never misread;
@@ -260,6 +314,7 @@ object CellLedgerFormat {
         w.varint(r.failures.toLong())
         w.bytes(r.listingId)
         w.bytes(r.tileHashes)
+        if (r.schemas != null) w.bytes(r.schemas) // T564
         return w.toByteArray()
     }
 
@@ -277,8 +332,11 @@ object CellLedgerFormat {
         val failures = p.varint()
         val listing = p.bytes()
         val hashes = p.bytes()
+        val schemas = if (p.atEnd) null else p.bytes() // T564
         if (cx > Int.MAX_VALUE || cy > Int.MAX_VALUE || failures > Int.MAX_VALUE) null
-        else CellRecord(CellKey(source, route, z, cx.toInt(), cy.toInt()), version, fetchedAt, failures.toInt(), flags and 1 != 0, listing, hashes)
+        else CellKey(source, route, z, cx.toInt(), cy.toInt()).let { key ->
+            CellRecord(key, version, fetchedAt, failures.toInt(), flags and 1 != 0, listing, hashes, schemas?.takeIf { it.size == CellSchemas.bytes(key) })
+        }
     } catch (_: Exception) { // out of bounds, a bad varint, invalid UTF-8, a key out of range: never misread
         null
     }
@@ -323,6 +381,8 @@ object CellLedgerFormat {
 
     private class Parser(private val buf: ByteArray, private val n: Int) {
         private var pos = 0
+
+        val atEnd: Boolean get() = pos >= n
 
         fun u8(): Int {
             if (pos >= n) throw IndexOutOfBoundsException("payload ends")

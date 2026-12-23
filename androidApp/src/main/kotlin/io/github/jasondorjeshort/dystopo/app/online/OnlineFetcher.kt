@@ -1,6 +1,10 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
+import android.util.Log
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
+import io.github.jasondorjeshort.dystopo.areas.CellSchemas
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -41,7 +45,7 @@ class UrlConnectionGet(private val connectTimeoutMs: Int = 3_000, private val re
             }
             val status = conn.responseCode
             val body = if (status in 200..299) conn.inputStream.use { it.readBytes() } else ByteArray(0)
-            val headers = conn.getHeaderField(OnlineFetcher.VERSION_HEADER)?.let { mapOf(OnlineFetcher.VERSION_HEADER.lowercase() to it) } ?: emptyMap()
+            val headers = listOf(OnlineFetcher.VERSION_HEADER, OnlineFetcher.SCHEMA_HEADER).mapNotNull { h -> conn.getHeaderField(h)?.let { h.lowercase() to it } }.toMap()
             return HttpReply(status, body, headers)
         } finally {
             conn.disconnect()
@@ -61,6 +65,20 @@ interface VersionPins {
 
     object None : VersionPins {
         override fun pins() = AreaPins.NONE
+    }
+}
+
+/** T564 (ADR 0089 item 2): the schema of each stored map tile, by its cache key ([CellLedger] on the phone). */
+interface SchemaMarks {
+    /** The map tile just stored under [tileKey] is of [schema]; [MapSchema.UNKNOWN] takes an earlier mark off. */
+    fun mark(tileKey: String, schema: MapSchema)
+
+    /** The schema of the map tile stored under [tileKey]; null for a key that is not a map tile's. */
+    fun schemaOf(tileKey: String): MapSchema?
+
+    object None : SchemaMarks {
+        override fun mark(tileKey: String, schema: MapSchema) {}
+        override fun schemaOf(tileKey: String): MapSchema? = null
     }
 }
 
@@ -104,6 +122,9 @@ sealed class Fetch {
  *   the versions the pins hold before the network, so a pinned area is served at its own version, online or not,
  *   until it is refreshed: a download of the area or the prefetch ahead on the route asks with `fresh` (the current
  *   version only, else the network), and [dropUnheld] then deletes what no pin holds any more.
+ * - T564 (ADR 0089 item 2): a map tile's schema (`X-Dystopo-Schema`) goes to [schemas] beside the tile, never into its key. A
+ *   server names itself in `/version` (`server`); [serverId] says who answered at an address last, kept in [versionFile] for
+ *   every address, so two addresses of one server can be told to be one. Keys stay by address.
  */
 class OnlineFetcher(
     val sources: List<String>,
@@ -131,6 +152,18 @@ class OnlineFetcher(
 
     /** T95: the pinned areas and the versions they hold (the phone's areas of interest by default; tests set their own). */
     @Volatile var pins: VersionPins = io.github.jasondorjeshort.dystopo.app.areas.Areas
+
+    /** T564: where the schemas of fetched map tiles are kept (the phone's cell ledger). */
+    @Volatile var schemas: SchemaMarks = SchemaMarks.None
+
+    /** For the tests: the rename that puts [versionFile] in place ([ReplaceFile]). */
+    internal var renameVersions: (File, File) -> Unit = ReplaceFile::atomicRename
+
+    /** T564: address (a source's cache key) to the identity its server announced last; an address with none is known by itself. */
+    private val serverIds = ConcurrentHashMap<String, String>()
+
+    /** T564: the identity of the server at [sourceKey] (a source's cache key), also of one used before; null when it announced none. */
+    fun serverId(sourceKey: String): String? = serverIds[sourceKey]
 
     /** One source: its address, cache key, content versions, reachability and negative cache. */
     inner class Source(val url: String) {
@@ -167,7 +200,7 @@ class OnlineFetcher(
         fun prefixAt(route: String, v: String): String = if (v.isEmpty()) "$key/$route" else "$key/$route@$v"
 
         fun json(now: Long): Map<String, Any?> = linkedMapOf(
-            "url" to url, "key" to key,
+            "url" to url, "key" to key, "serverId" to serverIds[key], // T564
             "state" to when (reachable) { null -> "unknown"; true -> "online"; false -> "offline" },
             "versions" to versions.toSortedMap(), "versionsSupported" to versionsSupported,
             "msSinceVersionCheck" to if (versionCheckedAt == 0L) null else now - versionCheckedAt,
@@ -368,7 +401,9 @@ class OnlineFetcher(
                         return Fetch.Missing
                     }
                     val bytes = transform(reply.body)
-                    cache.put("${s.prefix(route)}/$path", bytes)
+                    val key = "${s.prefix(route)}/$path"
+                    cache.put(key, bytes)
+                    if (route == "osm") schemas.mark(key, CellSchemas.ofKey(reply.headers[SCHEMA_HEADER.lowercase()])) // T564
                     s.fetched.incrementAndGet()
                     s.bytes.addAndGet(reply.body.size.toLong())
                     Fetch.Hit(bytes, cached = false, source = s.key)
@@ -441,7 +476,7 @@ class OnlineFetcher(
         val name = VERSION_OF[route]
         for (s in sourceList) {
             val k = "${s.prefix(route)}/$path"
-            if (cache.contains(k)) return linkedMapOf("source" to s.key, "version" to (name?.let { s.versions[it] } ?: ""), "current" to true, "key" to k)
+            if (cache.contains(k)) return linkedMapOf("source" to s.key, "version" to (name?.let { s.versions[it] } ?: ""), "current" to true, "key" to k, "schema" to schemas.schemaOf(k)?.key)
         }
         if (name == null) return null
         val p = pins.pins()
@@ -449,7 +484,7 @@ class OnlineFetcher(
         for (s in sourceList) for (v in heldOrder(p, s.key, name, path)) {
             if (v == (s.versions[name] ?: "")) continue
             val k = "${s.prefixAt(route, v)}/$path"
-            if (cache.contains(k)) return linkedMapOf("source" to s.key, "version" to v, "current" to false, "key" to k)
+            if (cache.contains(k)) return linkedMapOf("source" to s.key, "version" to v, "current" to false, "key" to k, "schema" to schemas.schemaOf(k)?.key)
         }
         return null
     }
@@ -526,8 +561,9 @@ class OnlineFetcher(
                     s.versionsSupported = true
                     val m = runCatching { MiniJson.parseObject(reply.body.decodeToString()) }.getOrNull() ?: return
                     applyVersions(s, m.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap())
+                    applyServerId(s, m["server"] as? String)
                 }
-                404, 410 -> s.versionsSupported = false
+                404, 410 -> { s.versionsSupported = false; applyServerId(s, null) }
             }
         } catch (e: ConnectFailed) {
             noteUnreachable(s, "version: ${e.message}")
@@ -536,6 +572,13 @@ class OnlineFetcher(
         } finally {
             s.versionChecking.set(false)
         }
+    }
+
+    /** T564: what [s] says it is now; null (an older server, or what is no identity) leaves it known by its address. */
+    private fun applyServerId(s: Source, id: String?) {
+        val now = id?.takeIf { SAFE_SERVER_ID.matches(it) }
+        val before = if (now == null) serverIds.remove(s.key) else serverIds.put(s.key, now)
+        if (before != now) saveVersions()
     }
 
     /** Asks every source for its versions now (the probe; `POST /online/retry`). */
@@ -608,6 +651,7 @@ class OnlineFetcher(
     private fun loadVersions() {
         val f = versionFile ?: return
         val all = runCatching { MiniJson.parseObject(f.readText()) }.getOrNull() ?: return
+        (all[SERVERS_KEY] as? Map<*, *>)?.forEach { (k, v) -> if (k is String && v is String && SAFE_SERVER_ID.matches(v)) serverIds[k] = v } // T564
         for (s in sourceList) {
             (all[s.key] as? Map<*, *>)?.forEach { (k, v) -> if (k is String && v is String && k in VERSION_NAMES && SAFE_VERSION.matches(v)) s.versions[k] = v }
         }
@@ -619,12 +663,16 @@ class OnlineFetcher(
         try {
             val all = HashMap<String, Any?>(runCatching { MiniJson.parseObject(f.readText()) }.getOrNull().orEmpty())
             for (s in sourceList) all[s.key] = s.versions.toSortedMap()
+            // T564: the table of the file with this fetcher's own addresses anew (another fetcher may have written since)
+            val servers = java.util.TreeMap<String, Any?>()
+            (all[SERVERS_KEY] as? Map<*, *>)?.forEach { (k, v) -> if (k is String) servers[k] = v }
+            for (s in sourceList) serverIds[s.key].let { if (it == null) servers.remove(s.key) else servers[s.key] = it }
+            if (servers.isEmpty()) all.remove(SERVERS_KEY) else all[SERVERS_KEY] = servers
             f.parentFile?.mkdirs()
-            val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(MiniJson.encode(all))
-            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
-        } catch (_: Exception) {
-            // Only a convenience for offline restarts.
+            ReplaceFile.write(f, MiniJson.encode(all), renameVersions)
+        } catch (e: Exception) {
+            // The old file stands; the versions and ids in memory hold until the process ends, and the next change saves again.
+            runCatching { Log.w(TAG, "content versions not saved: ${e.message}") } // no log in the unit tests
         }
     }
 
@@ -715,6 +763,7 @@ class OnlineFetcher(
             "server" to server, "state" to state, "generation" to generation,
             "sources" to sourceList.map { it.json(now) }, // T74
             "versions" to p.versions.toSortedMap(),
+            "serverIds" to serverIds.toSortedMap(), // T564
             "requests" to requests.get(), "cacheHits" to cacheHits.get(), "fetches" to fetches.get(),
             "fetchedBytes" to fetchedBytes.get(), "notFound" to notFound.get(), "errors" to errors.get(), "probeFailures" to probeFailures.get(), // T391
             "negativeCacheHits" to negativeHits.get(), "negativeRetried" to negativeRetried.get(), "backoffSkips" to backoffSkips.get(), "sharedFetches" to sharedFetches.get(),
@@ -744,6 +793,14 @@ class OnlineFetcher(
 
         /** T74: the response header with a tile route's content version (the server's `LiveTiles.VERSION_HEADER`). */
         const val VERSION_HEADER = "X-Dystopo-Version"
+
+        /** T564: the response header with a map tile's schema (the server's `LiveTiles.SCHEMA_HEADER`). */
+        const val SCHEMA_HEADER = "X-Dystopo-Schema"
+
+        /** T564: the address-to-identity table's key in the versions file; no address has it ([keyFor] writes `@` as `_`), and an older app keeps it as it is. */
+        const val SERVERS_KEY = "@servers"
+        private const val TAG = "Dystopo"
+        private val SAFE_SERVER_ID = Regex("[A-Za-z0-9_-]{8,64}")
 
         /** T74: which content version a route's tiles depend on. */
         val VERSION_OF = mapOf("dem" to "dem", "osm" to "osm", "glyphs" to "assets")

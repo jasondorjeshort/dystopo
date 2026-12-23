@@ -192,7 +192,7 @@ class OnlineService private constructor(private val app: DystopoApp) {
             // T74: a list of sources (the server, then T78's peer phones), content versions kept across restarts.
             target.isNotEmpty() -> OnlineFetcher(want, cache, http = if (peers.isEmpty()) UrlConnectionGet() else peerGet(UrlConnectionGet()), versionFile = versionsFile())
             else -> OnlineFetcher(want, cache, http = peerGet(null)) // T78: no server and no direct reading: the peers alone
-        }?.also { f -> f.onVersionChange = { onVersionChange(f, it) } }
+        }?.also { f -> f.onVersionChange = { onVersionChange(f, it) }; f.schemas = cells } // T564: the tiles' schemas
         if (fetcher?.server != primary) {
             info = null
             assetsVersion = null
