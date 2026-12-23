@@ -15,7 +15,7 @@ import kotlin.math.min
  * boundary node; the router looks for its twin, a node at the same place, in the pieces around it.
  * Within one graph file twins sit at exactly the same microdegrees (the tiler writes a cut into both
  * tiles); between two packs the lines were clipped separately, so a twin may be up to
- * [GraphPieces.JOIN_M] away. T89: a twin has the same level ([RoutingGraph.nodeLevel]): a bridge or
+ * [GraphPieces.JOIN_M] away, or [GraphPieces.CUT_JOIN_M] for a road's own two cut ends (T577, [twinOf]). T89: a twin has the same level ([RoutingGraph.nodeLevel]): a bridge or
  * tunnel cut at a border joins only the same structure on the other side, never the road beneath.
  */
 class GraphPiece(
@@ -35,17 +35,20 @@ class GraphPiece(
 ) {
     /** Nodes that may continue in another piece. */
     val boundary: BooleanArray by lazy {
-        val g = graph
-        BooleanArray(g.nodeCount) { n ->
-            if (joinZoom < 0) return@BooleanArray false
-            val lat = g.nodeLat[n] / E6
-            val fx = WebMercator.lonToX(g.nodeLon[n] / E6, joinZoom)
-            val fy = WebMercator.latToY(lat, joinZoom)
-            val tileM = WebMercator.EARTH_CIRCUMFERENCE_M * cos(lat * PI / 180) / (1L shl joinZoom)
-            val dx = min(fx - floor(fx), floor(fx) + 1 - fx) * tileM
-            val dy = min(fy - floor(fy), floor(fy) + 1 - fy) * tileM
-            min(dx, dy) <= 2 * GraphPieces.JOIN_M
+        BooleanArray(graph.nodeCount) { n ->
+            joinZoom >= 0 && borderM(n) <= 2 * GraphPieces.JOIN_M
         }
+    }
+
+    /** Metres from node [n] to the nearest border of [joinZoom]. */
+    private fun borderM(n: Int): Double {
+        val lat = graph.nodeLat[n] / E6
+        val fx = WebMercator.lonToX(graph.nodeLon[n] / E6, joinZoom)
+        val fy = WebMercator.latToY(lat, joinZoom)
+        val tileM = WebMercator.EARTH_CIRCUMFERENCE_M * cos(lat * PI / 180) / (1L shl joinZoom)
+        val dx = min(fx - floor(fx), floor(fx) + 1 - fx) * tileM
+        val dy = min(fy - floor(fy), floor(fy) + 1 - fy) * tileM
+        return min(dx, dy)
     }
 
     /** Boundary nodes by exact position and level, and in cells of about [CELL_DEG] for the tolerant match. */
@@ -64,16 +67,91 @@ class GraphPiece(
      */
     fun twin(lonE6: Int, latE6: Int, tolerant: Boolean, level: Int = 0): Int {
         exact[pos(lonE6, latE6, level)]?.let { return it }
-        if (!tolerant) return -1
+        return if (tolerant) nearest(lonE6, latE6, level, GraphPieces.JOIN_M) else -1
+    }
+
+    /**
+     * This piece's node that node [n] of [from] continues at, -1 when there is none: what the router steps to. The exact twin,
+     * between two graph files else the nearest within [GraphPieces.JOIN_M] ([nearTwin]), else [cutTwin].
+     */
+    fun twinOf(from: GraphPiece, n: Int): Int {
+        val g = from.graph
+        val m = twin(g.nodeLon[n], g.nodeLat[n], tolerant = false, level = g.nodeLevel[n].toInt())
+        if (m >= 0 || graph.source == g.source) return m
+        val near = nearTwin(from, n)
+        return if (near >= 0) near else cutTwin(from, n)
+    }
+
+    /** T577: a routing piece of one map block (its fingerprint a [PieceKey]), its roads searched as they are. */
+    private val routingPiece: Boolean = overlay == null && PieceKey.isKey(graph.source.fingerprint)
+
+    /**
+     * The boundary node of node [n]'s level within [GraphPieces.JOIN_M] of it, the nearest. T577: between two routing pieces only a
+     * node that may be the same place ([mayMeet]): each block's tiles hold what crosses its border, so a road that ends short of
+     * the border goes on nowhere, however near another block's road passes. Packs were clipped each its own way, and take any.
+     */
+    private fun nearTwin(from: GraphPiece, n: Int): Int {
+        val g = from.graph
+        val pieces = routingPiece && from.routingPiece
+        return nearest(g.nodeLon[n], g.nodeLat[n], g.nodeLevel[n].toInt(), GraphPieces.JOIN_M) { m -> !pieces || mayMeet(from, n, m) }
+    }
+
+    /**
+     * T577: whether node [m] here and node [n] of [from], within [GraphPieces.JOIN_M], may be one place of the network: within the
+     * builder's snap ([RoutingGraphBuilder.SNAP_M]: one build over both would merge them), or a way of one class and name at
+     * both, or both cut at the border itself. Not "on the border" alone: the snap pulls a cut end onto a vertex up to 1 m inside,
+     * and a road's dead end can lie as near.
+     */
+    private fun mayMeet(from: GraphPiece, n: Int, m: Int): Boolean {
+        val g = from.graph
+        if (TrackStats.distanceM(g.nodeLat[n] / E6, g.nodeLon[n] / E6, graph.nodeLat[m] / E6, graph.nodeLon[m] / E6) <= RoutingGraphBuilder.SNAP_M) return true
+        if (borderM(m) <= ROUND_M && from.borderM(n) <= ROUND_M) return true
+        for (i in graph.adjStart[m] until graph.adjStart[m + 1]) for (k in g.adjStart[n] until g.adjStart[n + 1]) {
+            if (sameWay(graph.adjEdge[i] shr 1, g, g.adjEdge[k] shr 1)) return true
+        }
+        return false
+    }
+
+    /** Whether edge [e] here and edge [f] of [g] have one class and name. */
+    private fun sameWay(e: Int, g: RoutingGraph, f: Int): Boolean = graph.edgeClass[e] == g.edgeClass[f] && graph.name(e) == g.name(f)
+
+    /**
+     * T577 (ADR 0089 item 11): the other end of a road cut at a border and simplified apart by the two tiles, up to
+     * [GraphPieces.CUT_JOIN_M] away: what the build's border join (T524) does where it sees both sides, by the same rule. Both
+     * nodes are [cutEnd]s in different squares, of one level, class and name, each the nearest such end to the other, and
+     * neither has a [nearTwin] (so the step goes both ways or not at all). A junction, a carriageway
+     * already joined and a road that ends beside another stay apart.
+     */
+    fun cutTwin(from: GraphPiece, n: Int): Int {
+        if (from.x == x && from.y == y || !from.cutEnd(n)) return -1
+        val m = nearestCutEnd(from, n)
+        if (m < 0 || from.nearestCutEnd(this, m) != n) return -1
+        return if (nearTwin(from, n) < 0 && from.nearTwin(this, m) < 0) m else -1
+    }
+
+    /** This piece's [cutEnd] nearest to cut end [n] of [from], of its level, class and name, within [GraphPieces.CUT_JOIN_M]; else -1. */
+    private fun nearestCutEnd(from: GraphPiece, n: Int): Int {
+        val g = from.graph
+        val f = g.adjEdge[g.adjStart[n]] shr 1
+        return nearest(g.nodeLon[n], g.nodeLat[n], g.nodeLevel[n].toInt(), GraphPieces.CUT_JOIN_M) { m ->
+            cutEnd(m) && sameWay(graph.adjEdge[graph.adjStart[m]] shr 1, g, f)
+        }
+    }
+
+    /** Whether node [n] is where one way alone was cut at a tile border: on the border, with one edge. */
+    private fun cutEnd(n: Int): Boolean = boundary[n] && graph.adjStart[n + 1] - graph.adjStart[n] == 1 && borderM(n) <= CUT_M
+
+    /** The boundary node of [level] that is [ok], nearest to the point within [width] metres; -1 when there is none. */
+    private inline fun nearest(lonE6: Int, latE6: Int, level: Int, width: Double, ok: (Int) -> Boolean = { true }): Int {
         val cx = floor(lonE6 / CELL_E6).toLong()
         val cy = floor(latE6 / CELL_E6).toLong()
         var best = -1
-        var bestD = GraphPieces.JOIN_M
+        var bestD = width
         for (dy in -1L..1L) for (dx in -1L..1L) {
             val list = cells[((cx + dx) shl 32) xor ((cy + dy) and 0xFFFFFFFFL)] ?: continue
             for (i in 0 until list.size) {
                 val n = list[i]
-                if (graph.nodeLevel[n].toInt() != level) continue
+                if (graph.nodeLevel[n].toInt() != level || !ok(n)) continue
                 val d = TrackStats.distanceM(latE6 / E6, lonE6 / E6, graph.nodeLat[n] / E6, graph.nodeLon[n] / E6)
                 if (d <= bestD) { bestD = d; best = n }
             }
@@ -114,6 +192,10 @@ class GraphPiece(
         const val E6 = 1e6
         const val CELL_DEG = 0.0001
         const val CELL_E6 = CELL_DEG * E6
+        /** T577: a node this close to a border (metres) lies on it: a clipped end, moved only by the microdegree rounding. */
+        const val CUT_M = 0.5
+        /** T577: a node on the border itself: what rounding to microdegrees leaves (0.06 m), and a hair more. */
+        const val ROUND_M = 0.1
         /** Position and level in one key: the level in the top bits, where valid microdegrees leave room for it. */
         fun pos(lon: Int, lat: Int, level: Int): Long = (lon.toLong() shl 32) xor (lat.toLong() and 0xFFFFFFFFL) xor (level.toLong() shl 62)
         fun cell(lon: Int, lat: Int): Long = (floor(lon / CELL_E6).toLong() shl 32) xor (floor(lat / CELL_E6).toLong() and 0xFFFFFFFFL)
@@ -165,6 +247,9 @@ interface GraphPieces {
     companion object {
         /** How far apart two nodes of different packs may be and still be one junction (lines clipped separately). */
         const val JOIN_M = 2.0
+
+        /** T577: how far apart the two cut ends of one road may be and still join ([GraphPiece.cutTwin]): the build's own width (T524). */
+        const val CUT_JOIN_M = RoutingGraphBuilder.BORDER_JOIN_M
     }
 }
 
@@ -291,27 +376,71 @@ class GraphTileCache(
 }
 
 /**
+ * T577 (ADR 0089 item 11): one routing piece's file, known by its square ([x], [y] at [GraphTiler.ZOOM]) without being opened:
+ * a phone holds one a map block, thousands of them. Its header is read when a route first asks for the square, its body when
+ * the piece is needed; the decoded piece then lives in the [GraphTileCache], keyed by [archive], so keep one object a file for
+ * as long as the file stands (a rebuilt file is a new object).
+ *
+ * [read] (offset, length) opens the file, reads and closes it, so no piece holds a file open between reads: what is open at
+ * once is at most the threads reading, however many pieces there are. It returns fewer bytes when the file is shorter, none
+ * when it is gone. A piece is read three times in all (two short reads for the header).
+ */
+class PieceFile(val x: Int, val y: Int, private val read: (offset: Long, length: Int) -> ByteArray) {
+    private val opened: Pair<GraphTileArchive?, String?> by lazy {
+        try {
+            val a = GraphTileFile.open(read)
+            require(a.tileZoom == GraphTiler.ZOOM && a.entries.all { it.x == x && it.y == y }) { "not the routing piece of ${GraphTiler.ZOOM}/$x/$y" }
+            a to null
+        } catch (e: IllegalArgumentException) {
+            null to (e.message ?: e.toString())
+        }
+    }
+
+    /** The open file; null when it is no readable piece of this square ([error] says why, and it is not read again). Reads the header the first time. */
+    val archive: GraphTileArchive? get() = opened.first
+    val error: String? get() = opened.second
+}
+
+/**
  * The graph files of every pack, as one tiled network (T76): a tile is looked up in each file, and
  * pieces from different packs join at their boundary nodes, so a route runs across pack borders.
  * All files must share one tile zoom.
+ *
+ * T577: [files], the routing pieces, are found through an index by square, so a tile asks the few files that lie on it and
+ * never the others, and the pieces no route comes near are not opened. In the [GraphPieces] indexes they follow [archives].
  */
-class TiledGraph(val archives: List<GraphTileArchive>, val cache: GraphTileCache = GraphTileCache()) : GraphPieces {
+class TiledGraph(val archives: List<GraphTileArchive>, val cache: GraphTileCache = GraphTileCache(), val files: List<PieceFile> = emptyList()) : GraphPieces {
     init {
         require(archives.map { it.tileZoom }.distinct().size <= 1) { "graph files with different tile zooms: ${archives.map { it.tileZoom }}" }
+        require(files.isEmpty() || archives.all { it.tileZoom == GraphTiler.ZOOM }) { "routing pieces lie at z${GraphTiler.ZOOM}" }
+    }
+
+    /** T577: the places in [files] by square. */
+    private val bySquare: Map<Long, IntList> = HashMap<Long, IntList>(files.size * 2).also { m ->
+        files.forEachIndexed { i, f -> m.getOrPut(GraphTileArchive.key(f.x, f.y)) { IntList(1) }.add(i) }
+    }
+
+    /** Every open file on the square, with its index; an archive may still lack the tile. */
+    private inline fun at(x: Int, y: Int, each: (Int, GraphTileArchive) -> Unit) {
+        for (i in archives.indices) each(i, archives[i])
+        val here = bySquare[GraphTileArchive.key(x, y)] ?: return
+        for (k in 0 until here.size) files[here[k]].archive?.let { each(archives.size + here[k], it) }
     }
 
     override val tileZoom: Int = archives.firstOrNull()?.tileZoom ?: GraphTiler.ZOOM
-    override val isEmpty: Boolean get() = archives.all { it.entries.isEmpty() }
-    override val fileCount: Int get() = archives.size
+    /** True with no file at all; a routing piece counts unopened, so a network of pieces without a road is not empty here. */
+    override val isEmpty: Boolean get() = archives.all { it.entries.isEmpty() } && files.isEmpty()
+    override val fileCount: Int get() = archives.size + files.size
 
-    override fun pieces(x: Int, y: Int): List<GraphPiece> = archives.withIndex().mapNotNull { (i, a) -> cache.get(a, i, x, y) }
+    override fun pieces(x: Int, y: Int): List<GraphPiece> = ArrayList<GraphPiece>(1).also { out -> at(x, y) { i, a -> cache.get(a, i, x, y)?.let { out += it } } }
 
-    override fun sources(x: Int, y: Int): List<Pair<Int, GraphSource>> = archives.withIndex().filter { (_, a) -> a.has(x, y) }.map { (i, a) -> i to a.source }
+    override fun sources(x: Int, y: Int): List<Pair<Int, GraphSource>> = ArrayList<Pair<Int, GraphSource>>(1).also { out -> at(x, y) { i, a -> if (a.has(x, y)) out += i to a.source } }
 
-    override fun piece(index: Int, x: Int, y: Int): GraphPiece? = archives.getOrNull(index)?.let { cache.get(it, index, x, y) }
+    override fun piece(index: Int, x: Int, y: Int): GraphPiece? =
+        (archives.getOrNull(index) ?: files.getOrNull(index - archives.size)?.archive)?.let { cache.get(it, index, x, y) }
 
     /** Whole-network figures: what keeping every tile in memory would take (the T76 comparison). */
-    fun wholeBytes(): Long = archives.sumOf { a -> a.entries.sumOf { e -> a.tile(e.x, e.y)?.let { g -> g.adjStart; g.nearest(0.0, 0.0, 1.0); g.approxBytes() } ?: 0L } }
+    fun wholeBytes(): Long = (archives + files.mapNotNull { it.archive }).sumOf { a -> a.entries.sumOf { e -> a.tile(e.x, e.y)?.let { g -> g.adjStart; g.nearest(0.0, 0.0, 1.0); g.approxBytes() } ?: 0L } }
 
     companion object {
         /** Bounding box test helper: tiles whose square lies within [m] metres of a point. */

@@ -726,7 +726,7 @@ class JoinedRouter(
                 val view = (if (phase == 0) sView else eView)!!
                 for (q in view.around(g.nodeLon[lu], g.nodeLat[lu])) {
                     if (q === p || !q.graph.source.drive) continue
-                    val lq = q.twin(g.nodeLon[lu], g.nodeLat[lu], tolerant = q.graph.source != p.graph.source, level = g.nodeLevel[lu].toInt())
+                    val lq = q.twinOf(p, lu)
                     if (lq >= 0) relax(base(phase, q) + lq, du, u, -1, arrHead[u], arrClass[u], -1)
                 }
             }

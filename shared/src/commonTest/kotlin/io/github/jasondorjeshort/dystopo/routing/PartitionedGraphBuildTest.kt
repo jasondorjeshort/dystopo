@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.routing
 
+import io.github.jasondorjeshort.dystopo.dem.Terrarium
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import io.github.jasondorjeshort.dystopo.mvt.Feature
@@ -10,6 +11,8 @@ import io.github.jasondorjeshort.dystopo.mvt.Value
 import io.github.jasondorjeshort.dystopo.mvt.VectorTile
 import io.github.jasondorjeshort.dystopo.pmtiles.ByteSink
 import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
+import io.github.jasondorjeshort.dystopo.tiles.ArgbImage
+import io.github.jasondorjeshort.dystopo.tiles.ImageDecoder
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -200,6 +203,129 @@ class PartitionedGraphBuildTest {
         assertEquals(0, stats.none, stats.json().toString())
         assertEquals(0, stats.ambiguous, stats.json().toString())
         assertTrue(stats.borderNodes > stats.exact, "jittered tiles cut some crossings apart: ${stats.json()}")
+    }
+
+    @Test
+    fun aRoadCutTwoToThreeMetresApartAtABlocksEdgeJoinsAtLoadAsTheOneBuildJoinsIt() {
+        // T577 (ADR 0089 item 11): the build over both sides joins a road's two cut ends within 3 m (T524). Pieces built apart
+        // join any two nodes within 2 m, and past that a road's own two ends only.
+        class Case(val why: String, val rightY: Int, val gap: ClosedRange<Double>, val left: Map<String, Value>, val right: Map<String, Value>, val within3m: Int, val lost: Int, val extraRight: List<Pair<Map<String, Value>, List<Pair<Int, Int>>>> = emptyList())
+        val f = BorderJoinFixture()
+        val road = f.props("tertiary")
+        val far = f.rightY + 3
+        val cases = listOf(
+            Case("1.5 m", f.rightY, 1.4..1.6, road, road, 0, 0),
+            Case("2.7 m, one road", far, 2.1..2.9, road, road, 2, 0),
+            Case("2.7 m, another road's end nearer", far, 2.1..2.9, road, road, 2, 1, listOf(f.props("minor") to listOf(-100 to 2091, 2900 to 2091))),
+            Case("2.7 m, another class", far, 2.1..2.9, road, f.props("minor"), 0, 2),
+            Case("2.7 m, another name", far, 2.1..2.9, f.props("tertiary", "A Road"), f.props("tertiary", "B Road"), 0, 2),
+            Case("4 m", f.rightY + 6, 3.5..4.5, road, road, 0, 0),
+        )
+        for (c in cases) {
+            assertTrue(f.gapM(c.rightY) in c.gap, "${c.why}: ${f.gapM(c.rightY)} m")
+            val tiles = f.pair(c.left, c.right, rightY = c.rightY, extraRight = c.extraRight)
+            val toY = f.rightAt(2000.0, c.rightY)
+            val pieces = PartitionedGraphBuild.partitions(14, tiles.keys).map { p ->
+                PartitionedGraphBuild().partition(14, p.x, p.y, p.ids, "piece", "p1-${p.x}-${p.y}") { tz, tx, ty -> tiles[TileIds.fromZxy(tz, tx, ty)] }
+            }
+            val stats = PartitionedGraphBuild.twinStats(pieces.map { it.tile!!.graph to setOf(RoutingGraphBuilder.tileKey(it.x, it.y)) }, PartitionedGraphBuild.ZOOM)
+            assertEquals(c.within3m, stats.within3m, "${c.why}: ${stats.json()}")
+            assertEquals(c.lost, stats.lost, "${c.why}: ${stats.json()}")
+            assertEquals(c.lost, stats.lostAt.size, c.why)
+            val files = TiledGraph(emptyList(), files = pieces.map { p -> PieceFile(p.x, p.y) { o, n -> p.file.copyOfRange(o.toInt(), minOf(p.file.size.toLong(), o + n).toInt()) } })
+            val one = f.build(RoutingGraphBuilder(), tiles)
+            for (mode in listOf(TravelMode.DRIVE, TravelMode.HIKE)) {
+                val whole = f.across(one, mode, toY)
+                val r = f.across(files, mode, toY)
+                assertEquals(whole is RouteResult.Found, r is RouteResult.Found, "${c.why}, $mode: one graph $whole, pieces $r")
+                assertEquals(c.gap.endInclusive < 2 || c.within3m > 0, r is RouteResult.Found, "${c.why}, $mode")
+            }
+        }
+    }
+
+    /** The two blocks of [tiles] built apart and routed on together; [key] begins each fingerprint: a routing piece's "p1-", or a pack's. */
+    private fun apart(tiles: Map<Long, ByteArray>, key: String = "p1-"): TiledGraph =
+        if (key == "p1-") TiledGraph(emptyList(), files = pieceFiles(tiles, key).map { (p, b) -> PieceFile(p.first, p.second) { o, n -> b.copyOfRange(o.toInt(), minOf(b.size.toLong(), o + n).toInt()) } })
+        else TiledGraph(pieceFiles(tiles, key).map { GraphTileFile.open(it.second) })
+
+    private fun pieceFiles(tiles: Map<Long, ByteArray>, key: String) = PartitionedGraphBuild.partitions(14, tiles.keys).map { p ->
+        (p.x to p.y) to PartitionedGraphBuild().partition(14, p.x, p.y, p.ids, "file", "$key${p.x}-${p.y}") { tz, tx, ty -> tiles[TileIds.fromZxy(tz, tx, ty)] }.file
+    }
+
+    @Test
+    fun aDeadEndShortOfTheBorderJoinsNoOtherBlocksRoadBesideIt() {
+        // T577: the western block's road is cut at the border; in the eastern one a road ends 0.4 m short of it, 1.8 m from the cut,
+        // and never meets it (London, a minor road beside a footway). The eastern copy of the western road lies far off.
+        val f = BorderJoinFixture()
+        val deadEnd = listOf(1 to 2101, 2900 to 2201)
+        val toY = 2101 + 100.0 * 1999 / 2899
+        fun tiles(cls: String) = f.pair(f.props("tertiary"), f.props("tertiary"), rightY = 3000, extraRight = listOf(f.props(cls) to deadEnd))
+        for (mode in listOf(TravelMode.DRIVE, TravelMode.HIKE)) {
+            assertIs<RouteResult.Failed>(f.across(f.build(RoutingGraphBuilder(), tiles("minor")), mode, toY), "$mode, one graph")
+            assertIs<RouteResult.Failed>(f.across(apart(tiles("minor")), mode, toY), "$mode, pieces")
+            // Two packs, clipped each its own way, join as they always have.
+            assertIs<RouteResult.Found>(f.across(apart(tiles("minor"), "pack-"), mode, toY), "$mode, packs")
+            // One class and name: the two may be one road.
+            assertIs<RouteResult.Found>(f.across(apart(tiles("tertiary")), mode, toY), "$mode, one road")
+        }
+    }
+
+    @Test
+    fun aWayThatChangesClassAtTheBorderStillJoins() {
+        // Cut at the border itself (1.5 m apart), or within the build's 1 m snap of the other end though short of the border.
+        val f = BorderJoinFixture()
+        assertIs<RouteResult.Found>(f.across(apart(f.pair(f.props("tertiary"), f.props("minor"))), TravelMode.HIKE), "both cut at the border")
+        val near = f.pair(f.props("tertiary"), f.props("tertiary"), rightY = 3000, extraRight = listOf(f.props("minor") to listOf(2 to 2097, 2900 to 2197)))
+        assertIs<RouteResult.Found>(f.across(apart(near), TravelMode.HIKE, 2097 + 100.0 * 1998 / 2898), "0.8 m inside the border")
+    }
+
+    @Test
+    fun noJoinBetweenLevelsNorToAJunctionNorToAnEndAlreadyJoined() {
+        val f = BorderJoinFixture()
+        val road = f.props("tertiary")
+        val bridge = linkedMapOf<String, Value>("class" to Value.StringValue("tertiary"), "brunnel" to Value.StringValue("bridge"))
+        val far = f.rightY + 3 // 2.7 m apart: the cut ends' join, which the plain road makes
+        assertIs<RouteResult.Found>(f.across(apart(f.pair(road, road, rightY = far)), TravelMode.DRIVE, f.rightAt(2000.0, far)))
+        val cases = listOf(
+            Triple("another level, 1.5 m", f.pair(bridge, road), f.rightY),
+            Triple("another level, 2.7 m", f.pair(bridge, road, rightY = far), far),
+            // A second road starts at the eastern cut: that node has two edges.
+            Triple("two edges, 2.7 m", f.pair(road, road, rightY = far, extraRight = listOf(road to listOf(0 to 2103, 2900 to 1500))), far),
+            // Another western road's cut lies 0.7 m from the eastern one, on its other side: those two are one road.
+            Triple("already joined, 2.7 m", f.pair(road, road, rightY = far, extraLeft = listOf(road to listOf(1096 to 2105, 4196 to 2105))), far),
+        )
+        for ((why, tiles, rightY) in cases) for (mode in listOf(TravelMode.DRIVE, TravelMode.HIKE)) {
+            val toY = f.rightAt(2000.0, rightY)
+            assertIs<RouteResult.Failed>(f.across(f.build(RoutingGraphBuilder(), tiles), mode, toY), "$why, $mode, one graph")
+            assertIs<RouteResult.Failed>(f.across(apart(tiles), mode, toY), "$why, $mode, pieces")
+        }
+    }
+
+    @Test
+    fun aPiecesHeightsAreItsOwnTilesAlone() {
+        // Heights rising to the east and the south; a tile's bytes name it, the decoder paints it.
+        val px = 331; val py = 722; val z = 13; val size = 16
+        fun ele(gx: Double, gy: Double) = 1000 + (gx - px * 4 * size) + 2 * (gy - py * 4 * size)
+        val decoder = ImageDecoder { b ->
+            val (tx, ty) = b.decodeToString().split(' ').map { it.toInt() }
+            ArgbImage(size, size, IntArray(size * size) { Terrarium.encode(ele(tx * size + it % size + 0.5, ty * size + it / size + 0.5).toFloat()) })
+        }
+        val asked = HashSet<Pair<Int, Int>>()
+        val own = PartitionedGraphBuild.ownHeights(px, py, z, decoder, size) { tz, x, y -> assertEquals(z, tz); asked += x to y; "$x $y".encodeToByteArray() }
+        fun at(fx: Double, fy: Double) = own.elevation(WebMercator.yToLat(py + fy, 11), WebMercator.xToLon(px + fx, 11))
+        val across = 4.0 * size
+        // Inside, across its own tiles' borders too, as the whole elevation gives it.
+        for ((fx, fy) in listOf(0.5 to 0.5, 0.25 to 0.75, 0.3 to 0.61)) assertEquals(1000 + fx * across + 2 * fy * across, at(fx, fy), 0.02)
+        // On the four edges and past them, where a cut road's end lies: the edge pixel's height, half a pixel in.
+        assertEquals(1000 + 0.5 + across, at(0.0, 0.5), 0.02)
+        assertEquals(1000 + across - 0.5 + across, at(1.0, 0.5), 0.02)
+        assertEquals(1000 + across / 2 + 1, at(0.5, 0.0), 0.02)
+        assertEquals(1000 + across / 2 + 2 * (across - 0.5), at(0.5, 1.0), 0.02)
+        assertEquals(1000 + across - 0.5 + 2 * (across - 0.5), at(1.0000001, 1.0000001), 0.02)
+        assertTrue(asked.isNotEmpty())
+        assertTrue(asked.all { (x, y) -> x shr 2 == px && y shr 2 == py }, "$asked")
+        // A tile that is not held is no height, not a neighbour's.
+        assertTrue(PartitionedGraphBuild.ownHeights(px, py, z, decoder, size) { _, _, _ -> null }.elevation(WebMercator.yToLat(py + 0.5, 11), WebMercator.xToLon(px + 0.5, 11)).isNaN())
     }
 
     @Test

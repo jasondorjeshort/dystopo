@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.routing
 
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import io.github.jasondorjeshort.dystopo.mvt.Feature
 import io.github.jasondorjeshort.dystopo.mvt.Geometry
@@ -255,6 +256,72 @@ class TiledRoutingTest {
             val back = found(TileRouter(TiledGraph(packs)).route(to.first, to.second, from.first, from.second))
             within(expect.distanceM, back.distanceM, 0.01, "$label back")
         }
+    }
+
+    @Test
+    fun aRouteOverAThousandPiecesOpensOnlyThoseItComesNear() {
+        // T577: 40 by 25 z11 squares, a road through the middle of every row and column, each square its own file.
+        val x0 = 300; val y0 = 700; val cols = 40; val rows = 25
+        fun lo(x: Double) = x / 2048 * 360 - 180
+        fun la(y: Double) = WebMercator.yToLat(y, 11)
+        val lines = (0 until rows).map { r -> WayLine((0..4 * cols).map { lo(x0 + it / 4.0) }.toDoubleArray(), DoubleArray(4 * cols + 1) { la(y0 + r + 0.5) }, WayAttrs(WayClass.TERTIARY, name = "Row $r")) } +
+            (0 until cols).map { c -> WayLine(DoubleArray(4 * rows + 1) { lo(x0 + c + 0.5) }, (0..4 * rows).map { la(y0 + it / 4.0) }.toDoubleArray(), WayAttrs(WayClass.TERTIARY, name = "Column $c")) }
+        val whole = RoutingGraphBuilder().build(lines, GraphSource("grid", "one", "", 14, 0L, drive = true))
+        var open = 0; var mostOpen = 0
+        val read = HashSet<Pair<Int, Int>>()
+        val files = GraphTiler.split(whole).map { t ->
+            val bytes = GraphTileFile.encode(GraphSource("piece-${t.x}-${t.y}", "p1-${t.x}-${t.y}", "", 14, 0L, drive = true), GraphTiler.ZOOM, listOf(t))
+            PieceFile(t.x, t.y) { offset, length ->
+                open++; mostOpen = maxOf(mostOpen, open); read += t.x to t.y
+                bytes.copyOfRange(offset.toInt().coerceAtMost(bytes.size), minOf(bytes.size.toLong(), offset + length).toInt()).also { open-- }
+            }
+        }
+        assertEquals(1000, files.size)
+        val pieces = TiledGraph(emptyList(), files = files.reversed()) // the index, not the list's order, finds a square
+        assertEquals(1000, pieces.fileCount)
+        assertEquals(0, read.size, "a file is known by its square, unopened")
+        val from = la(y0 + 3.5) to lo(x0 + 5.3); val to = la(y0 + 5.7) to lo(x0 + 8.5)
+        for (mode in listOf(TravelMode.HIKE, TravelMode.DRIVE)) {
+            val a = found(TileRouter(TiledGraph(listOf(GraphTileFile.open(GraphTileFile.encode(whole))))).route(from.first, from.second, to.first, to.second, mode))
+            val b = found(TileRouter(pieces).route(from.first, from.second, to.first, to.second, mode))
+            assertEquals(a.distanceM, b.distanceM, 0.01, "$mode")
+            assertEquals(a.via.map { it.first }, b.via.map { it.first }, "$mode")
+        }
+        assertTrue(read.size in 6..200, "${read.size} files read for a route over a few squares")
+        // Every square asked: all of them read, none held open.
+        for (y in y0 until y0 + rows) for (x in x0 until x0 + cols) {
+            val i = pieces.sources(x, y).single().first
+            assertEquals(pieces.pieces(x, y).single().graph.source, pieces.piece(i, x, y)!!.graph.source)
+        }
+        assertEquals(1000, read.size)
+        assertEquals(1, mostOpen)
+        assertEquals(0, pieces.pieces(x0 - 1, y0).size + pieces.sources(x0 - 1, y0).size)
+    }
+
+    @Test
+    fun aPieceThatDoesNotReadIsAHoleAndSaysWhy() {
+        val g = RainierRoutingTest().graph()
+        val tiles = GraphTiler.split(g)
+        val t = tiles[0]
+        fun file(x: Int, y: Int, bytes: ByteArray): Pair<PieceFile, () -> Int> {
+            var reads = 0
+            return PieceFile(x, y) { offset, length -> reads++; bytes.copyOfRange(offset.toInt().coerceAtMost(bytes.size), minOf(bytes.size.toLong(), offset + length).toInt()) } to { reads }
+        }
+        val good = GraphTileFile.encode(g.source, GraphTiler.ZOOM, listOf(t))
+        assertNull(file(t.x, t.y, good).first.also { assertTrue(it.archive!!.has(t.x, t.y)) }.error)
+        val cases = listOf("gone" to ByteArray(0), "cut short" to good.copyOf(40), "of another square" to GraphTileFile.encode(g.source, GraphTiler.ZOOM, listOf(tiles[1])))
+        for ((why, bytes) in cases) {
+            val (f, reads) = file(t.x, t.y, bytes)
+            val tg = TiledGraph(emptyList(), files = listOf(f))
+            repeat(3) { assertEquals(0, tg.pieces(t.x, t.y).size, why) }
+            assertEquals(0, tg.sources(t.x, t.y).size, why)
+            assertNull(tg.piece(0, t.x, t.y), why)
+            assertTrue(f.error != null && reads() <= 2, "$why: ${f.error}, ${reads()} reads")
+        }
+        // A piece of a square without a road is a file and no tile.
+        val empty = TiledGraph(emptyList(), files = listOf(file(t.x, t.y, GraphTileFile.encode(g.source, GraphTiler.ZOOM, emptyList())).first))
+        assertNull(empty.files[0].error)
+        assertEquals(0, empty.pieces(t.x, t.y).size)
     }
 
     @Test
