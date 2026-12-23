@@ -474,6 +474,125 @@ class TileIndexSnapshotTest {
         assertEquals("not a tile journal", assertFailsWith<TileIndexSnapshot.Corrupt> { TileJournal.scan("x\n".toByteArray()) }.message)
     }
 
+    // --- T593: a tile removed and put again before the journal was folded ---
+
+    /** A cache whose index's thread waits on [gate] before it reads anything, so a test can set its pins and change it first. */
+    private fun held(gate: TestGate): TileCache {
+        val c = TileCache(dir, 100_000_000, snapshot = true, walker = ListWalker(ListWalker::jvmStat), gate = gate, bootId = { boot }, clock = { now })
+        assertTrue(waitFor { c.walkHeld })
+        return c
+    }
+
+    private fun assertIndexIsDisk(c: TileCache) {
+        assertTrue(c.fromSnapshot, "${c.snapshotLoad} ${c.journalLoad}")
+        val disk = diskKeys()
+        assertEquals(disk, keys(c))
+        assertEquals(disk.size, c.size)
+        assertEquals(disk.values.sum(), c.bytes)
+    }
+
+    @Test
+    fun tilesClearedAndPutAgainAreHeldAfterAKill() {
+        val isPinned = { k: String -> k.startsWith("s_1/dem@v1/12/651/") }
+        val a = seeded()
+        a.saveSnapshot("test")
+        val sizes = diskKeys()
+        a.clear()
+        assertEquals(0, a.size)
+        for ((k, b) in sizes) a.put(k, ByteArray(b.toInt()))
+        kill(a)
+        val gate = TestGate()
+        val b = held(gate)
+        b.keep = isPinned
+        val told = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, Boolean>>()
+        b.onIndex += { k, present -> told += k to present }
+        gate.set(true)
+        b.awaitReady()
+        b.indexThread?.join(10_000) // the pins are asked again just after ready
+        assertIndexIsDisk(b)
+        assertEquals(sizes, keys(b))
+        assertEquals(5, b.pinnedSize)
+        assertEquals(sizes.filterKeys(isPinned).values.sum(), b.pinnedBytes)
+        assertTrue(told.none { !it.second }, "no tile the store holds is told as gone (its cell would read as not whole): $told")
+        assertEquals(0L, b.walkedThisLaunch)
+        assertEquals(sizes.size, b.clear(), "Clear reaches them")
+        assertEquals(emptyMap(), diskKeys())
+    }
+
+    @Test
+    fun aTileRemovedInTheJournalBeforeTheLastAndPutInTheLastIsHeld() {
+        val a = seeded()
+        a.saveSnapshot("test")
+        val k1 = "s_1/dem@v1/12/650/1400.png"
+        val k2 = "s_1/dem@v1/12/650/1401.png"
+        a.remove(k1) // in `.old`
+        a.remove(k2)
+        a.put(k2, ByteArray(7))
+        a.writeHoldMs = 1_000
+        val writer = Thread { a.saveSnapshot("test") }
+        writer.start()
+        assertTrue(waitFor { File(root, "online/tiles.index.tmp").isFile })
+        a.put(k1, ByteArray(8)) // in the new journal
+        a.remove(k2)
+        kill(a)
+        writer.join(10_000)
+        val b = cache()
+        assertEquals(2, b.journalLoad?.get("journals"), "${b.journalLoad}")
+        assertIndexIsDisk(b)
+        assertTrue(b.contains(k1))
+        assertFalse(b.contains(k2))
+    }
+
+    @Test
+    fun whatTheAppDoesWhileTheIndexLoadsWinsOverTheJournal() {
+        val a = seeded()
+        a.saveSnapshot("test")
+        val removedNow = "s_1/dem@v1/12/650/1490.png"
+        val putNow = "s_1/dem@v1/12/650/1491.png"
+        val resized = "s_1/dem@v1/12/650/1400.png"
+        a.put(removedNow, ByteArray(5))
+        a.put(putNow, ByteArray(6))
+        a.remove(putNow)
+        a.put(resized, ByteArray(7))
+        kill(a)
+        val gate = TestGate()
+        val b = held(gate)
+        assertTrue(b.remove(removedNow))
+        b.put(putNow, ByteArray(16))
+        b.put(resized, ByteArray(17))
+        gate.set(true)
+        b.awaitReady()
+        assertFalse(b.contains(removedNow), "the removal wins over the journal's put")
+        assertTrue(b.contains(putNow))
+        assertIndexIsDisk(b)
+        kill(b)
+        assertIndexIsDisk(cache())
+    }
+
+    @Test
+    fun aTileRemovedAndPutAgainPastAWalksCheckpointIsHeld() {
+        for (x in 0 until 4) for (y in 0 until 10) File(dir, "s_1/dem@v1/12/${700 + x}/${1500 + y}.png").apply { parentFile.mkdirs() }.writeBytes(ByteArray(10 + y))
+        val gate = TestGate()
+        val holder = arrayOfNulls<TileCache>(1)
+        val atPut = java.util.concurrent.CountDownLatch(1)
+        val goOn = java.util.concurrent.CountDownLatch(1)
+        val a = TileCache(dir, 100_000_000, snapshot = true, walker = ListWalker(ListWalker::jvmStat), gate = gate, bootId = { boot },
+            walkHook = { n -> if (n == 25L) { atPut.countDown(); goOn.await(10, java.util.concurrent.TimeUnit.SECONDS); holder[0]!!.simulateKill() } }, clock = { now })
+        holder[0] = a
+        a.checkpointMin = 10
+        gate.set(true)
+        assertTrue(atPut.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        for (k in listOf("s_1/dem@v1/12/700/1500.png", "s_1/dem@v1/12/703/1500.png")) { // before the cursor and past it
+            assertTrue(a.remove(k))
+            a.put(k, ByteArray(9))
+        }
+        goOn.countDown()
+        a.indexThread?.join(10_000)
+        val b = cache()
+        assertEquals(true, b.snapshotLoad?.get("partial"), "${b.snapshotLoad}")
+        assertIndexIsDisk(b)
+    }
+
     /** The files under the store (keys and sizes), the `.tmp` ones aside. */
     private fun diskKeys(): Map<String, Long> =
         dir.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }.associate { it.relativeTo(dir).invariantSeparatorsPath to it.length() }

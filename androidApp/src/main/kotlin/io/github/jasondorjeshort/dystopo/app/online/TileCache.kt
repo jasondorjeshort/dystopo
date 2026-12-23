@@ -182,8 +182,10 @@ class TileCache(
     /** T242: actions [whenReady] queued, run on the index's thread once it is whole (under [lock]). */
     private val pending = ArrayList<Pair<String, () -> Unit>>()
 
-    /** T242: keys removed while indexing, which the walk must not file again (under [lock]; null once ready). */
+    /** T242: keys the app removed while indexing, which the walk must not file again (under [lock]; null once ready). */
     private var removed: HashSet<String>? = HashSet()
+    /** T593: keys the app put, or a [get] filed, while indexing: newer than any record of the journal (under [lock]; null once ready). */
+    private var filedLive: HashSet<String>? = HashSet()
 
     // T242: the totals, written under the lock, read without it.
     @Volatile private var total = 0L
@@ -1011,6 +1013,7 @@ class TileCache(
             this.fromSnapshot = fromSnapshot
             state = State.READY
             removed = null
+            filedLive = null
             actions = ArrayList(pending)
             pending.clear()
             first = atHoldOrReady.also { atHoldOrReady = null } // T379
@@ -1131,7 +1134,8 @@ class TileCache(
         fileSnapshot(read.entries)
         val tFiled = System.nanoTime()
         var records = 0
-        for (j in journals) records += replay(j)
+        for (j in journals) records += j.count
+        replay(TileJournal.last(journals))
         val tailDropped = checkTail(journals)
         val tReplayed = System.nanoTime()
         val written = read.header["written"]?.toLongOrNull()
@@ -1155,10 +1159,12 @@ class TileCache(
 
     /**
      * T390: applies journal records [r] to the index, in chunks under the lock (the gate asked between them): a put adds or
-     * replaces its entry (unpinned: the pins are asked again after the load), a remove takes it out (and, while indexing,
-     * keeps the walk from filing it again). Each is a change since the snapshot, so the next write folds them.
+     * replaces its entry (unpinned: the pins are asked again after the load), a remove takes it out. Each is a change since
+     * the snapshot, so the next write folds them. T593: [r] holds one record a key, its last ([TileJournal.last]), and a key
+     * this process removed ([removed]) or filed ([filedLive]) while the index loads is left as it made it. A replayed remove is
+     * not added to [removed]: its file went before its record, and one that is there again is the walk's to file.
      */
-    private fun replay(r: TileJournal.Records): Int {
+    private fun replay(r: TileJournal.Records) {
         var i = 0
         while (i < r.count) {
             if (killed) throw Killed()
@@ -1167,6 +1173,7 @@ class TileCache(
             synchronized(lock) {
                 for (j in i until to) {
                     val key = r.keys[j]
+                    if (removed?.contains(key) == true || filedLive?.contains(key) == true) continue
                     val s = index.find(key)
                     if (r.ops[j].toInt() == TileJournal.PUT) {
                         val b = r.sizes[j]
@@ -1179,18 +1186,16 @@ class TileCache(
                             }
                             index.touch(s, r.minutes[j])
                             changed()
-                        } else if (removed?.contains(key) != true) {
+                        } else {
                             addEntry(key, b, r.minutes[j], false)
                         }
-                    } else {
-                        if (s != TileIndex.NONE) removeEntry(key, s)
-                        removed?.add(key)
+                    } else if (s != TileIndex.NONE) {
+                        removeEntry(key, s)
                     }
                 }
             }
             i = to
         }
-        return r.count
     }
 
     /** T390: the last [TAIL_CHECK] puts of [journals] looked for on disk: an entry whose file is not there is dropped (and journalled). Returns how many. */
@@ -1497,6 +1502,7 @@ class TileCache(
                 index.touch(s, minute)
             } else if (removed?.contains(key) != true) {
                 addEntry(key, data.size, minute, pinned)
+                filedLive?.add(key)
                 touchFile = true
                 filed = true
             }
@@ -1587,6 +1593,7 @@ class TileCache(
         val pinned = keep(key)
         synchronized(lock) {
             removed?.remove(key)
+            filedLive?.add(key)
             val s = index.find(key)
             if (s != TileIndex.NONE) {
                 val old = index.size(s)
