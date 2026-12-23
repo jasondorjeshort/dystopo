@@ -1,20 +1,20 @@
 # Wave 60
 
-Updated: 2026-12-22, at commit 59f7a612, by D60 in the second checkout (`~/Documents/src/dystopo 2`)
+Updated: 2026-12-22, at commit 140a1999, by D60 in the second checkout (`~/Documents/src/dystopo 2`)
 Summary: active; wave 60, the view location; 21 merged; T557 in work, then the close
 Resume: `docs/reference/machines.md`, the `wave`, `brief`, `sweep` and `release` skills, wave 60 in `docs/TASKS.md`, ADR 0085 as amended, ADR 0088, the last closed wave's record `docs/tasks/wave-59.md`
 
 ## Now
 
-- **T557**: launched 2026-12-22 (Opus implementer); its text holds T556's, T541's and T554's judges' notes.
+- **T557**: pushed at 77ff5355, its second verification under way. The first stopped at `check` on `TileIndexSnapshotTest`, a fault in that test's `kill()` (fixed on the branch); the app's own fault behind it is wave 61's T593.
 - **Wave 61's session** merges no app code until `v0.1.60-alpha` is on the remote, except T592 (a failed rename or a kill can lose a map or the area list), which joins this wave only if verified and merged before T557 merges. It is told when T557 is pushed and before the hold on `main`, and keeps the PC clear during the sweep. T563 (ae68b690) is in this release: suspect its `TileCover.kt` edit first if an area download or tile count goes red.
 - Runs queue behind the second checkout's `out/w60/scratch/gated-verify.ps1` [no-check: gitignored out/]; each task's inputs, output (`<id>-verify*`) and the agents launched (`agent-ids.txt`) lie beside it. No duplicate of a run still under way.
 
 ## Next
 
-1. T557: on its push a runner (the `update` part's `survived`, twice) and a judge, then the merge sequence.
+1. T557: the runner's report, a judge, then the merge sequence.
 2. Follow-ups that touch the app's areas, online, packs or routing packages stay on the board for wave 61 (`docs/handoff/map-downloads.md`).
-3. Close: the whole closing sweep by the `sweep` skill (it covers T533 with T542, merged but never run together, and T530's features-sky), suspects for its reds, ADR 0088's two figures in the log, then the alpha. Its notes carry the phone tests `docs/operator/2026-12-21-test-routes-rebuilt-after-an-upgrade.md` and `docs/operator/2026-12-19-test-panning-far-from-a-pack.md`, and quote `skippedSteps`.
+3. Close: tell wave 61's session, set the hold, then the whole closing sweep by the `sweep` skill, run from the main checkout (it holds the signing files; its tree must be clean and at origin's head) (it covers T533 with T542, merged but never run together, and T530's features-sky), suspects for its reds, ADR 0088's two figures in the log, then the alpha. Its notes carry the phone tests `docs/operator/2026-12-21-test-routes-rebuilt-after-an-upgrade.md` and `docs/operator/2026-12-19-test-panning-far-from-a-pack.md`, and quote `skippedSteps`.
 4. At the close, file: the Flights page in `tools/android-a11y.py` and the "daily limit" text (T530); `peaks-online` red once with a warm cache (T535); the SyntaxWarning in `tools/android-ui.py` near line 7655; T561's timing on an idle PC and its carry-back, with T562's hook cases (AM08, AM13, AM14); the `wave` skill's length; T534's four follow-ups (its Status), the first a question for the owner.
 5. Triage (the scan): three ADR predictions dated 2026-12-01 have no Outcome; ADR 0064's last one is due an outcome and a pointer to 0083; four untriaged ideas of 9ec13bcf.
 6. Chore: stale `origin/task/T402` and `T412`; the worktree `dystopo-wt/T502-verify` [no-check: worktree folder outside the repo].
