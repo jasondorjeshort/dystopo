@@ -12001,9 +12001,11 @@ def below_sun_at(sunset_ms, minutes):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sunset_ms / 1000 + minutes * 60))
 
 
-def tap_reason(dev, want, frame, out, errors, label):
+def tap_reason(dev, want, frame, out, errors, label, scrolls=0):
     """T499: taps the muted Satellites toggle on the screen as it stands and waits for `want` (the reason's text) in the line
-    under the toggles; frame `frame`; a second tap lets the line go. Records out[label] = {seen, gone}."""
+    under the toggles; frame `frame`; a second tap lets the line go. Records out[label] = {seen, gone}. T594: `scrolls`, up to
+    so many short swipes up the pane when the line is not on screen after the tap (`scrolled`: how many it took): with the
+    height row above the toggles (T533) the line lands under the view bar."""
     n, nodes = dev.wait_for(SATELLITES_MUTED, 15)
     if not n:
         errors.append(f"{label}: no muted Satellites toggle (texts: {dev.texts(nodes)[:25]})")
@@ -12011,6 +12013,13 @@ def tap_reason(dev, want, frame, out, errors, label):
         return
     dev.tap(n)
     r, nodes = dev.wait_for("^" + re.escape(want) + "$", 6)
+    scrolled = 0
+    while not r and scrolled < scrolls:
+        w, h, _ = screen(dev)
+        dev.shell("input", "swipe", str(w // 2), str(h * 8 // 10), str(w // 2), str(h * 65 // 100), "400")
+        scrolled += 1
+        time.sleep(0.8)
+        r, nodes = dev.wait_for("^" + re.escape(want) + "$", 3)
     out["frames"][frame] = dev.screencap(frame)[0]
     seen = bool(r)
     gone = None
@@ -12022,7 +12031,7 @@ def tap_reason(dev, want, frame, out, errors, label):
             gone = dev.find("^" + re.escape(want) + "$") is None if want != HORIZON_REASON_HERE else None  # T317's line stays at a point
     else:
         errors.append(f"{label}: a tap on the muted Satellites did not say {want!r} (texts: {dev.texts(nodes)[:25]})")
-    out[label] = {"seen": seen, "gone": gone}
+    out[label] = {"seen": seen, "gone": gone, **({"scrolled": scrolled} if scrolls else {})}
     if gone is False:
         errors.append(f"{label}: a second tap did not let the reason go")
 
@@ -12113,7 +12122,7 @@ def horizon_down_below(dev, args):
         slat, slon = BELOW_SUMMIT
         srv.call("POST", f"/horizon/ui?lat={slat}&lon={slon}&down=1")
         time.sleep(2)
-        tap_reason(dev, f"{HORIZON_REASON_UP} {HORIZON_REASON_HERE}", "horizon-down-reason-point", out, errors, "reasonPoint")
+        tap_reason(dev, f"{HORIZON_REASON_UP} {HORIZON_REASON_HERE}", "horizon-down-reason-point", out, errors, "reasonPoint", scrolls=3)
         srv.call("POST", "/horizon/switch?to=panorama", timeout=30)
         b, nodes = dev.wait_for(LAYERS_BUTTON, 30)
         if not b:
@@ -15142,7 +15151,8 @@ def view_height_step(dev, args):
     same height (`view-height-panorama`), and GET /agree one height over the views. The sun between the level and the
     land's edge from 10,000 m reads "Now in view, ..." (`view-height-sun`, `sunAt` after the flat sunset). 3,000 m above a pond the water of
     the offline map is drawn in both views (`view-height-water-horizon`, `-panorama`); at 12,000 m over Everest, no map there, the
-    line under the Water button says why (`view-height-no-water`). Last the control at font 2.0 in both views
+    line under the Water button says why (`view-height-no-water`; the elevation there from the public sources, T594: the server
+    found is taken out and put back). Last the control at font 2.0 in both views
     (`view-height-font2`, `view-height-font2-panorama`). Flight tracking is off meanwhile. Always after: the font, the settings and the
     tracking back, the place let go."""
     t0 = time.time()
@@ -15157,6 +15167,7 @@ def view_height_step(dev, args):
     srv = DebugServer(port, args.serial)
     errors, frames, out = [], {}, {}
     before, layers, tracking = {}, {}, False
+    server_was = None
     font = dev.shell("settings", "get", "system", "font_scale", check_ok=False).strip()
 
     def vl():
@@ -15233,6 +15244,14 @@ def view_height_step(dev, args):
     try:
         time.sleep(3)
         st = settings_now(srv)
+        # T594: the elevation over Everest is read online, from the public sources whatever server an earlier part left set (in
+        # a sweep the debug build points at the sweep's serve --live, stopped before features-sky: "No land data here", and
+        # no line for the water). As sky-agree does (T453); put back after.
+        _, st_d = _get_again(srv, "/firstrun/direct")
+        server_was = {"server": (st or {}).get("server") or "", "direct": bool((st_d or {}).get("enabled"))}
+        out["serverFound"] = server_was
+        if not _use_direct(srv):
+            errors.append("the direct sources did not come into use")
         _, h0 = srv.call("GET", "/horizon")
         layers, tracking = (h0 or {}).get("layers") or {}, bool((h0 or {}).get("flightTracking"))
         pins = {k: v for k, v in SKY_WATER_PINS.items() if k not in ("horizonSun", "horizonSatellites")}
@@ -15375,8 +15394,10 @@ def view_height_step(dev, args):
     except Exception as e:  # reported like Run.step does, after the cleanup
         errors.append(f"{type(e).__name__}: {e}")
     finally:
-        dev.shell("settings", "put", "system", "font_scale", font if re.match(r"^\d", font) else "1.0", check_ok=False)
+        dev.shell("settings", "put", "system", "font_scale", debug.screen_restore(args.serial, "font_scale", font), check_ok=False)  # T594
         try:
+            if server_was is not None:
+                _restore_server(srv, server_was)  # T594
             srv.call("POST", "/panorama?layers=0")
             srv.call("POST", "/horizon?sunAt=none&down=auto&scroll=0")
             srv.call("POST", "/viewlocation?source=here")

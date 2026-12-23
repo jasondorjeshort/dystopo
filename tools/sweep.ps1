@@ -229,6 +229,8 @@
 # and the parts as one JSON object and exits. A closing sweep (-Closing, or an -Out folder named -w<n>) whose parts hold
 # features refuses to start, "refused: driveFixtureMissing: ...", while the Mont Blanc pair is in none of those folders (the
 # owner, 2026-12-11; built once per PC by hand, docs/reference/machines.md); any other sweep warns and drives on rainier.
+# T594, before each device part and after every reboot: text size 1.0, the panel's own display size, upright with auto-rotate on;
+# what was not normal is named on the part's line (`before a11y: found text size 2.0; set to normal`; device\screen-normal.log).
 # T498, before each device part (after its reboot check): another app's error dialog on the sweep's emulator (an ANR, "keeps
 # stopping", "has stopped") is closed by its Close app button and named on the part's steps.tsv line, never a red; the app's
 # own is left and named (device\system-dialogs.log). After features' sync step or network's setup or sync-retry fails, the
@@ -1146,6 +1148,8 @@ function Ensure-Emulator([string]$before, [string]$Retry = '', [switch]$InPart) 
     $storage = @(Get-Content "$log.log" -ErrorAction SilentlyContinue | Where-Object { $_ -match '^guest storage ready' }) | Select-Object -Last 1
     if ($storage) { $line += "; $($storage.Trim())" }
     # end T273
+    $screen = Set-ScreenNormal $before # T594
+    if ($screen) { $line += "; $screen" }
     # T492: a reboot inside a part hands the step a guest up at least $inPartUptimeS s. The app's use-based timers count from
     # the guest's boot (SystemClock.elapsedRealtime) and start at 0, so within its first minute they have not run out: the
     # search index's recheck (PlaceSearch, RECHECK_MS 60 s) skipped a POST /search/recheck and features' search-cache
@@ -1254,6 +1258,39 @@ function Close-SystemDialogs([string]$before) {
     if (-not $notes.Count) { return '' }
     $line = "before ${before}: $($notes -join '; ')"
     Add-Content -Encoding utf8 (Join-Path $dev 'system-dialogs.log') "$(Get-Date -Format s) $line"
+    Write-Host "[sweep] $line"
+    $line
+}
+
+# T594 (wave 60's close): the emulator died inside the device tour's cards step, which sets text size 2.0, and the setting
+# outlives a reboot: every part after it ran at 2.0. So before each device part, and after every reboot (inside a part too),
+# text size, display size and rotation are set to normal, and what was not normal is named on the part's steps.tsv line.
+$screenRead = 'for k in font_scale user_rotation accelerometer_rotation; do echo $k=$(settings get system $k); done; wm density'
+# Pure: what $screenRead's answer shows off normal, @{ found; fix }: the words for the note and the shell commands that set them.
+# A setting never set ("null") is the system's default. Nothing readable in the answer: $null.
+function Find-ScreenOffNormal([string]$text) {
+    if ($text -notmatch '(?m)^font_scale=') { return $null }
+    $r = [ordered]@{ found = @(); fix = @() }
+    foreach ($s in @(@('font_scale', 1.0, 'text size', '1.0'), @('user_rotation', 0.0, 'rotation', '0'), @('accelerometer_rotation', 1.0, 'auto-rotate', '1'))) {
+        if ($text -notmatch "(?m)^$($s[0])=([\d.]+)\s*$") { continue }
+        if ([double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture) -ne $s[1]) {
+            $r.found += "$($s[2]) $($Matches[1])"; $r.fix += "settings put system $($s[0]) $($s[3])"
+        }
+    }
+    if ($text -match '(?m)^Override density: (\d+)') { $r.found += "display size $($Matches[1]) dpi"; $r.fix += 'wm density reset' }
+    $r
+}
+# Sets what is off normal on the sweep's emulator and reads it back; returns the note ('' when all was normal).
+function Set-ScreenNormal([string]$before) {
+    $off = Find-ScreenOffNormal (Tool-Text $adbExe @('-s', $serial, 'shell', $screenRead) 30 -Cleanup)
+    if ($null -eq $off) { return "before ${before}: the text size, display size and rotation were not read" }
+    if (-not $off.found.Count) { return '' }
+    $null = Tool-Text $adbExe @('-s', $serial, 'shell', ($off.fix -join '; ')) 30 -Cleanup
+    Start-Sleep -Seconds 3 # the configuration change recreates the app on screen
+    $left = Find-ScreenOffNormal (Tool-Text $adbExe @('-s', $serial, 'shell', $screenRead) 30 -Cleanup)
+    $line = "before ${before}: found $($off.found -join ', '); " +
+        $(if ($null -eq $left) { 'set to normal, not read back' } elseif ($left.found.Count) { "still $($left.found -join ', ') after setting it to normal" } else { 'set to normal' })
+    Add-Content -Encoding ascii (Join-Path $dev 'screen-normal.log') "$(Get-Date -Format s) $line"
     Write-Host "[sweep] $line"
     $line
 }
@@ -1383,12 +1420,14 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         $rebootNote = ''
         $dialogNote = ''
+        $screenNote = ''
         if ($device -and $name -ne 'device-boot') {
             $r = Ensure-Emulator $name $(if ($retry) { $retry.reason } else { '' })
             if (-not $r.Ok) { Step $name 'error' 0 $r.Note; return $false }
             $rebootNote = $r.Note
             # T498: another app's error dialog closed first (a note, never a red; a check that fails is a note too).
             try { $dialogNote = Close-SystemDialogs $name } catch { $dialogNote = "the system dialog check before $name failed: $($_.Exception.Message)" }
+            try { $screenNote = Set-ScreenNormal $name } catch { $screenNote = "the text size check before $name failed: $($_.Exception.Message)" } # T594
         }
         if ($device) {
             $script:guardSkip = Get-GuardLineCount
@@ -1452,7 +1491,7 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
             $peak = if ($script:emuSeen) { $script:emuPeak } else { $null }
             $mem = "emulator private $(Format-Gb $emuStart) at the start, peak $(Format-Gb $peak), $(Format-Gb $emuEnd) at the end" +
                 $(if ($null -ne $emuStart -and $null -ne $peak) { " (+$(Format-Gb ($peak - $emuStart)) to the peak)" } else { '' })
-            $script:partNote = (@($rebootNote, $dialogNote, $script:partNote, $mem) | Where-Object { $_ }) -join '; '
+            $script:partNote = (@($rebootNote, $dialogNote, $screenNote, $script:partNote, $mem) | Where-Object { $_ }) -join '; '
             $tsv = Join-Path $dev 'emu-private.tsv'
             if (-not (Test-Path $tsv)) { Set-Content -Encoding ascii $tsv "part`tstartGB`tpeakGB`tendGB`trebooted`tlost" }
             $g = { param($v) if ($null -eq $v) { '' } else { '{0:f2}' -f ($v / 1GB) } }

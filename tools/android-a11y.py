@@ -2288,11 +2288,8 @@ def scr_nav_landscape(c):
 def end_nav_landscape(c):
     c.srv.call("POST", "/nav/stop")
     before = getattr(c, "rotation_before", None) or {}
-    rot = before.get("user_rotation")
-    c.dev.shell("settings", "put", "system", "user_rotation", rot if rot not in ("", "null", None) else "0", check_ok=False)
-    acc = before.get("accelerometer_rotation")
-    if acc not in ("", "null", None):
-        c.dev.shell("settings", "put", "system", "accelerometer_rotation", acc, check_ok=False)
+    for key in ("user_rotation", "accelerometer_rotation"):  # T594: an emulator's normal ones
+        c.dev.shell("settings", "put", "system", key, debug.screen_restore(c.dev.serial, key, before.get(key)), check_ok=False)
     time.sleep(3.0)
 
 
@@ -2572,6 +2569,8 @@ def run(args):
     report["seed"] = seed
     before = (dev.shell("settings", "get", "system", "font_scale", check_ok=False) or "").strip()
     report["fontScaleBefore"] = before
+    if not debug.screen_is_normal("font_scale", before):  # T594
+        log(f"the text size was {before} before the run, not 1.0")
     wanted = [s for s in SCREENS if not args.screens or s[0] in args.screens]
     if args.no_first_run:
         wanted = [s for s in wanted if s[0] != "first-run"]
@@ -2649,10 +2648,8 @@ def run(args):
         except Exception as e:
             report["errors"].append(f"packs back: {e}")
         close_all(srv)
-        if before and before != "null":
-            dev.shell("settings", "put", "system", "font_scale", before, check_ok=False)
-        else:
-            dev.shell("settings", "delete", "system", "font_scale", check_ok=False)
+        # T594: 1.0 on an emulator, never a size a run that died left behind.
+        dev.shell("settings", "put", "system", "font_scale", debug.screen_restore(args.serial, "font_scale", before), check_ok=False)
     # the baseline
     entries = [entry_of(s["screen"], f) for s in report["screens"] for f in s.get("findings") or [] if not f.get("advisory")]
     cand = os.path.join(args.out, "baseline-candidate.json")

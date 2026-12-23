@@ -201,6 +201,20 @@ class Functions(unittest.TestCase):
         self.assertIsNone(none, "the launcher in focus: no dialog")
         self.assertEqual((untappable["tap"], untappable["title"]), (None, "com.android.settings (crash)"))
 
+    def test_screen_off_normal(self):  # T594
+        normal = "font_scale=1.0\nuser_rotation=0\naccelerometer_rotation=1\nPhysical density: 420"
+        fresh = "font_scale=null\r\nuser_rotation=null\r\naccelerometer_rotation=null\r\nPhysical density: 420"
+        double = "font_scale=2.0\nuser_rotation=0\naccelerometer_rotation=1\nPhysical density: 420"
+        every = "font_scale=1.3\r\nuser_rotation=1\r\naccelerometer_rotation=0\r\nPhysical density: 420\r\nOverride density: 540"
+        fn = "Find-ScreenOffNormal"
+        r = ps_functions([fn], [{"fn": fn, "args": [t]} for t in (normal, fresh, double, every, "")])
+        self.assertEqual([r[0], r[1]], [{"found": [], "fix": []}] * 2)
+        self.assertEqual(r[2], {"found": ["text size 2.0"], "fix": ["settings put system font_scale 1.0"]})
+        self.assertEqual(r[3]["found"], ["text size 1.3", "rotation 1", "auto-rotate 0", "display size 540 dpi"])
+        self.assertEqual(r[3]["fix"], ["settings put system font_scale 1.0", "settings put system user_rotation 0",
+                                                    "settings put system accelerometer_rotation 1", "wm density reset"])
+        self.assertIsNone(r[4], "nothing read is not normal")
+
     def test_lan_failed_step_and_verdict(self):
         report = json.dumps({"ok": False, "steps": [{"step": "install-map", "ok": True},
                                                     {"step": "sync", "ok": False, "error": "Sync failed: could not reach your server"}]})
@@ -247,7 +261,14 @@ class Wiring(unittest.TestCase):
         self.assertLess(part.index("Ensure-Emulator $name"), part.index("Close-SystemDialogs $name"))
         self.assertLess(part.index("Close-SystemDialogs $name"), part.index("$t0 = Get-Date"))
         self.assertLess(part.index("Close-SystemDialogs $name"), part.index("& $Before $attempt"))
-        self.assertIn("$rebootNote, $dialogNote, $script:partNote", part)
+        self.assertIn("$rebootNote, $dialogNote, $screenNote, $script:partNote", part)
+
+    def test_screen_normal_before_each_device_part_and_after_a_reboot(self):  # T594
+        part = self.src[self.src.index("function Part("):self.src.index("function Test-StaleCompile")]
+        self.assertLess(part.index("Ensure-Emulator $name"), part.index("Set-ScreenNormal $name"))
+        self.assertLess(part.index("Set-ScreenNormal $name"), part.index("$t0 = Get-Date"))
+        reboot = self.src[self.src.index("function Ensure-Emulator("):self.src.index("function Ensure-EmulatorBetween(")]
+        self.assertLess(reboot.index("if ($null -eq $after)"), reboot.index("Set-ScreenNormal $before"))
 
     def test_lan_check_on_features_and_network(self):
         self.assertIn("-LanSync @{ Steps = @('sync'); Probe = { @{ Url = $uiServer } } }", self.src)
