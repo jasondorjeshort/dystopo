@@ -60,7 +60,8 @@ files left behind by a clear in other runs fit it. The likely cause, from the co
 before the journal is folded. The part works round it: it deletes what a clear leaves (`orphans` in its report).
 
 **Also seen, not looked into.** On a phone just made, with its only map switched off in the running app and the cache cleared, the
-map stayed `notFullyLoaded`, `frameNotFullyRendered` with no tile pending for over 60 s (two new emulators). The part
+map stayed `notFullyLoaded`, `frameNotFullyRendered` with no tile pending for over 60 s (read on one new
+emulator; on another the same wait ran out with no reason read). The part
 starts the app again after the switch and waits for the tiles instead.
 
 ## Next
