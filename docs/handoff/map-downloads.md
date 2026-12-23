@@ -28,10 +28,7 @@ Resume: ADR 0089 and its proposal (steps 1 to 14), the `wave` skill, the board's
 - Load: every build or boot passes `tools/pc-load.ps1 -Gate`; two heavy lanes at most, no third while free memory is under 17 GB.
 - A worktree is removed with the `tools/worktree-remove.ps1` of the checkout that made it (its git common dir names it); exit 4 clears by itself, retry later.
 - The weather and winter waves stay delayed (the owner, 2026-12-13).
-
-## For the owner
-
-- `origin/task/T412` (proposal 0073 and its spike) is not merged: keep or delete. `origin/task/T402` stays, on the board (the owner, 2026-12-05).
+- Two branches stay unmerged on purpose: `task/T412` (ADR 0073 keeps its spike there) and `task/T402` (on the board, the owner, 2026-12-05).
 
 ## Open findings
 
