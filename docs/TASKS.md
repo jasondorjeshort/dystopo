@@ -316,6 +316,18 @@ emulator gone escapes `raise_if_crashed` and `app_death`, so the tour ends in a 
 the `update` part's `survived` green twice running. **Checks:** a test class if the store changes (named in the report).
 **Status:** merged 2026-12-22 (94e0d52c), MERGE WITH NOTES. Follow-ups: (1) the closing sweep must show `upgrade`'s and `update`'s `survived` green with release-signed builds; (2) a closing list caught in two dumps running gets a Back on the bare map (`tracks_bar`, it fails loudly); (3) `route-fit` run outside the sweep does not close another app's "isn't responding" dialog and names it "no Fit on the expanded card"; (4) release 0.1.59 logs an UnsupportedOperationException in `StartupTrace.readStartInfo`.
 
+### T594. The closing sweep of wave 60: two steps red at normal text size, and a sweep left at double size [the coordinator, 2026-12-23]
+**Goal:** the closing sweep `sweep-20261222-w60` ran at font scale 2.0 from the device tour's retry to its end: the emulator died inside the
+tour's cards step, before it set the scale back. The counted rerun `sweep-20261223-w60-rerun` at 1.0 left `features-sky` red on two steps.
+(a) `view-height`: aloft over the place with no map the Horizon view says "No land data here" and gives no reason for the water, while T534's
+own run of the step drew the land: name the cause (an earlier step's leftover, the source, or the app) with evidence before any fix.
+(b) `horizon-down`: with T533's height row the muted Satellites' reason lands under the view bar; the step brings it on screen. (c) `sweep.ps1` sets
+text size, display size and rotation to normal after every boot and before each device part, and names what it found; the tools never put back
+a size they did not find normal.
+**Owns:** `tools/sweep.ps1`, `tools/android-ui.py` (the two steps), `tools/android-check.py`, `tools/android-startup.py`, `tools/android-a11y.py`, their tests; app files only if (a) is the app's fault.
+**Done when:** (a)'s cause is named; `horizon-down` and `view-height` green within the sweep's `features-sky` order; a sweep started on an emulator at 2.0 runs its parts at 1.0 and says so. **Checks:** none.
+Follow-up for a later wave: a muted layer's reason, when it lands out of sight, is brought into view in the app.
+
 ### T558. A hung emulator boot is caught in minutes and recovered (finding 2026-12-21) [owner, 2026-12-21]
 **Goal:** finding `docs/findings/2026-12-21-a-wedged-netsimd-hangs-every-new-emulator.md`'s Next, in
 `tools/android-emu.ps1` (the owner, 2026-12-21: restart netsimd periodically, "put it through a real review process";
