@@ -403,7 +403,7 @@ object AreaRouting {
     /**
      * T559: the graph file's format as a [BuildMark.BUILT] mark records it: [GraphTileFile.VERSION] and the graph tiles' zoom
      * ([GraphTiler.ZOOM]), what [run]'s load checks besides the area's tiles. A [BuildMark.BUILT] mark of another format (or of
-     * none, written before T559) says nothing ([graphNeeded]: `format`), so a version change (6 to 8 in T524 and T525) makes every
+     * none, written before T559) says nothing ([graphNeeded]: `format`), so a version change (6 to 8 in T524 and T525, 9 in T596) makes every
      * held area's graph owed at the next opening and it is built under the notification; before T559 the mark kept it current, the
      * opening asked nothing, and the first route rebuilt it in the app's process with no notification, paused at Home.
      */

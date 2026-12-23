@@ -217,12 +217,14 @@ object GraphTiler {
  * join, [RoutingGraphBuilder.BORDER_JOIN_M], so a road cut at a tile border may stay apart; version 7 has the same layout)
  * and version 7 files (T525: their foot component labels close every trunk road, where trunk roads are now open to
  * bikes and walkers outside the countries [TrunkAccess] lists; version 8 has the same layout)
+ * and version 8 files (T596: one built by partitions may end a road at a z11 border, [PartitionedGraphBuild], and a reader cannot tell
+ * which were; version 9 has the same layout)
  * are refused with a message saying so; the phone, the server and `devtool route` then rebuild
  * the file (the reason is their `rebuildReason`). The directory is all a reader keeps in memory
  * besides the tiles it loads; tile offsets are the sums of the body lengths before them.
  */
 object GraphTileFile {
-    const val VERSION = 8
+    const val VERSION = 9
     /** Header capability bit: the graph supports drive mode ([GraphSource.drive]). */
     private const val CAP_DRIVE = 1
     private val MAGIC = byteArrayOf(0x44, 0x59, 0x53, 0x47) // "DYSG", as RoutingGraph
@@ -290,7 +292,8 @@ object GraphTileFile {
             else if (version < 5) "routing graph version $version (before T89's bridge levels and component summary), expected $VERSION: rebuild"
             else if (version < 6) "routing graph version $version (from before T108; files built before T102 lack the names of trails known only by their ref), expected $VERSION: rebuild"
             else if (version < 7) "routing graph version $version (from before T524; roads cut at a tile border may stay apart), expected $VERSION: rebuild"
-            else if (version < VERSION) "routing graph version $version (from before T525; trunk roads closed to bikes and walkers everywhere), expected $VERSION: rebuild"
+            else if (version < 8) "routing graph version $version (from before T525; trunk roads closed to bikes and walkers everywhere), expected $VERSION: rebuild"
+            else if (version < VERSION) "routing graph version $version (from before T596; some roads end at a tile border), expected $VERSION: rebuild"
             else "routing graph version $version, expected $VERSION"
         }
         val headerLength = ByteReader(first, 5).u32()
