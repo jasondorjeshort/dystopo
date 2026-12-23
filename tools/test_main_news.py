@@ -4,7 +4,8 @@ its short SHA, subject, the session id of its Claude-Session: trailer and the BO
 against its first parent); the count line; --exit-code's 3 when anything is listed and 0 when nothing is;
 push-verified.sh on main stopping with exit 3 and pushing nothing, and on a task branch pushing and printing VERIFIED
 as before, with no main-news run; a hold/main branch on the remote refusing a push of main with exit 4 and its
-message, not a task branch, until it is deleted. Needs Git Bash on Windows (found beside git) or bash elsewhere; skipped without one.
+message, not a task branch, until it is deleted. T595: the line on CI's last finished run on main, from a stand-in for
+gh (red, green, none, not read), its exit code unchanged. Needs Git Bash on Windows (found beside git) or bash elsewhere; skipped without one.
 
     python -I tools/test_main_news.py
 """
@@ -122,6 +123,7 @@ class MainNews(unittest.TestCase):
         self.assertTrue(any(l.endswith("Handoff: a stream  session=none HANDOFF") for l in lines), lines)
         self.assertEqual(lines[-1], "main-news: 6 new (5 touch the board, handoff or ideas)")
         self.assertNotIn("https://", out)
+        self.assertIn("CI on main: not read (origin is not on github.com)", lines)
         code, out, _ = self.bash(self.b, NEWS, "--exit-code")
         self.assertEqual(code, 3, out)
         # Nothing new after a pull; a base other than main is honoured.
@@ -133,6 +135,49 @@ class MainNews(unittest.TestCase):
         self.assertIn("main-news: 3 new (3 touch the board, handoff or ideas)", out)  # the merge and its two side commits
         code, out, err = self.bash(self.b, NEWS, "no-such-ref")
         self.assertEqual(code, 1, out)
+
+    def ci_line(self, script, *rows, gh_exit=0):
+        """The CI line of `script` in clone b, its origin named on github.com (git still reads the local one) and a stand-in
+        for gh that prints `rows` as its --jq does; asserts the exit code is what it is without it."""
+        tools = os.path.join(self.tmp, "fakebin")
+        os.makedirs(tools, exist_ok=True)
+        with open(os.path.join(tools, "rows.tsv"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("".join("\t".join(r) + "\n" for r in rows))
+        with open(os.path.join(tools, "gh"), "w", encoding="utf-8", newline="\n") as f:
+            f.write('#!/usr/bin/env bash\necho "$*" > "$(dirname "$0")/asked"\ncat "$(dirname "$0")/rows.tsv"\n' + f"exit {gh_exit}\n")
+        os.chmod(os.path.join(tools, "gh"), 0o755)
+        url = "https://github.com/example/repo.git"
+        self.git(self.b, "config", "remote.origin.url", url)
+        self.git(self.b, "config", f"url.{self.origin}.insteadOf", url)
+        env, self.env = self.env, dict(self.env, PATH=tools + os.pathsep + self.env["PATH"])
+        try:
+            code, out, err = self.bash(self.b, script)
+        finally:
+            self.env = env
+        self.assertEqual(code, 0, out + err)
+        with open(os.path.join(tools, "asked"), encoding="utf-8") as f:
+            self.assertIn("run list -R example/repo --workflow ci.yml --branch main --status completed", f.read())
+        found = [l for l in out.splitlines() if l.startswith("CI on main: ")]
+        self.assertEqual(len(found), 1, out)
+        return found[0]
+
+    @unittest.skipIf(BASH is None, "no bash")
+    def test_the_last_finished_ci_run_is_one_line_and_never_fails(self):
+        # T595: main was red for a month and nobody looked.
+        off = ("9", "cancelled", "ffffffff", "2026-01-04T00:00:00Z")
+        bad = ("7", "failure", "aaaaaaaa", "2026-01-03T00:00:00Z")
+        late = ("6", "timed_out", "bbbbbbbb", "2026-01-02T00:00:00Z")
+        good = ("5", "success", "cccccccc", "2026-01-01T00:00:00Z")
+        red = "CI on main: RED (failure), run 7 of aaaaaaaa, 2026-01-03T00:00:00Z; 2 red in a row; gh run view 7 --log-failed"
+        self.assertEqual(self.ci_line(NEWS, off, bad, off, late, good, bad), red)
+        self.assertEqual(self.ci_line(NEWS, off, good, bad), "CI on main: green, run 5 of cccccccc, 2026-01-01T00:00:00Z")
+        self.assertIn("; 2 or more red in a row; ", self.ci_line(NEWS, bad, late))  # no green among those read
+        self.assertEqual(self.ci_line(NEWS, off), "CI on main: no finished run among the last 60")
+        self.assertEqual(self.ci_line(NEWS, gh_exit=1), "CI on main: not read (gh run list failed or took over 20 s)")
+        # A push of main shows it too, and a red run does not stop the push.
+        self.commit(self.b, "docs/notes.md", "mine", "Mine")
+        self.assertEqual(self.ci_line(PUSH, bad, good), red.replace("2 red", "1 red"))
+        self.assertEqual(self.git(self.b, "ls-remote", self.origin, "refs/heads/main").split()[0], self.git(self.b, "rev-parse", "HEAD"))
 
     @unittest.skipIf(BASH is None, "no bash")
     def test_push_verified_stops_on_main_and_is_unchanged_on_a_task_branch(self):

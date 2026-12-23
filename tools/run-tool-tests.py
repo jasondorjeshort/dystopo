@@ -7,7 +7,9 @@ this runner checks that together they ran every case once: a case one part left 
 that ran in two, fails the row `.claude/hooks/test-hooks.js` (`faults`), whose `cases` is the parts' sum. With --out
 each part's whole output is kept beside the report (`<report>-hooks-1.log` to `-4.log`). A file that needs a program
 this machine lacks is skipped with a named reason (`SKIP_WITHOUT`; the hooks without `node` or `bash`, and off
-Windows, `HOOKS_OFF_WINDOWS`, unless RUN_TOOL_TESTS_HOOKS_ANYWHERE is set), never failed. The hook tests get Git Bash
+Windows, `HOOKS_OFF_WINDOWS`, unless RUN_TOOL_TESTS_HOOKS_ANYWHERE is set), never failed. A test that skips itself inside
+a file that ran is named too (T595): `skippedCases` on the file's row and in the report, and a line on stderr; for that
+a file ending in a plain `unittest.main()` is run with `-v`. The hook tests get Git Bash
 ahead on their PATH on Windows, where a PowerShell session lacks it. The report: per file `ok`, `seconds` and, on a
 failure, the last lines of its output (`tail`) and its FAIL/ERROR lines (`failLines`), and the same per part of the
 hook tests (`.claude/hooks/test-hooks.js 1/4`), with its `cases`; a skipped file carries `skipped` with the reason.
@@ -29,7 +31,14 @@ import time
 
 # A file that needs a program to run at all: the program and the reason a machine without it skips the file.
 SKIP_WITHOUT = {
+    "test_android_emu_boot.py": ("powershell", "needs Windows PowerShell (powershell) to run tools/android-emu.ps1"),
+    "test_android_emu_guard.py": ("powershell", "needs Windows PowerShell (powershell) to run tools/android-emu-guard.ps1"),
+    "test_android_emu_wait.py": ("powershell", "needs Windows PowerShell (powershell) to run tools/android-emu.ps1"),
+    "test_pc_load.py": ("powershell", "needs Windows PowerShell (powershell) to run tools/pc-load.ps1"),
+    "test_sweep_fixes.py": ("powershell", "needs Windows PowerShell (powershell) to run tools/sweep.ps1"),
+    "test_sweep_from_draft.py": ("powershell", "needs Windows PowerShell (powershell) to run tools/sweep.ps1"),
     "test_verify_task.py": ("powershell", "needs Windows PowerShell (powershell) to run tools/verify-task.ps1"),
+    "test_worktree_remove.py": ("powershell", "needs Windows PowerShell (powershell) to run tools/worktree-remove.ps1"),
     "test_privacy_check.py": ("java", "needs java (JAVA_HOME or on PATH) to run tools/PrivacyCheck.java"),
     "test_roads_fitness.py": ("java", "needs java (JAVA_HOME or on PATH) to run the installed devtool's roads-survey"),  # T436
     "test_sweep_diff.py": ("python:playwright", "needs the Python module playwright (tools/sweep-diff.py draws with it)"),
@@ -110,6 +119,21 @@ def split_faults(parts, green):
     return faults
 
 
+def skipped_cases(out):
+    """T595: the tests a unittest file skipped itself, name to reason, from its verbose output ("test_x (__main__.C.test_x)
+    ... skipped 'why'", a docstring's first line between the two). Those its "OK (skipped=N)" counts and no line names (a
+    whole class skipped in setUpClass, or a file run without -v) are one entry, so none goes unsaid."""
+    found = {}
+    for m in re.finditer(r"^(\w+) \((?:__main__\.)?([\w.]+)\)(?:\n[^\n]*)? \.\.\. skipped (['\"])(.*)\3$", out, re.M):
+        name, where = m.group(1), m.group(2)
+        found[where if where.split(".")[-1] == name else f"{where}.{name}"] = m.group(4)
+    counts = re.findall(r"^(?:OK|FAILED) \(.*?\bskipped=(\d+)", out, re.M)
+    more = (int(counts[-1]) if counts else 0) - len(found)
+    if more > 0:
+        found["(unnamed)"] = f"{more} skipped without a line of their own"
+    return found
+
+
 def run_one(name, cmd, root, env=None, parts=None, log=None):
     t0 = time.monotonic()
     try:
@@ -127,6 +151,10 @@ def run_one(name, cmd, root, env=None, parts=None, log=None):
         if log:
             with open(log + "-hooks-" + name[-3] + ".log", "w", encoding="utf-8") as f:
                 f.write(out)
+    else:
+        cases = skipped_cases(out.replace("\r\n", "\n"))
+        if cases:
+            r["skippedCases"] = cases
     if code != 0:
         r["exit"] = code
         lines = out.replace("\r\n", "\n").rstrip("\n").split("\n")
@@ -147,7 +175,9 @@ def plan(root, hooks=True):
         if need and not have(need[0]):
             runs.append(("tools/" + name, None, need[1], None))
         else:
-            runs.append(("tools/" + name, [sys.executable, "-I", os.path.join("tools", name)], None, None))
+            with open(path, encoding="utf-8") as f:
+                verbose = ["-v"] if re.search(r"^\s*unittest\.main\(\)", f.read(), re.M) else []  # names its skipped tests
+            runs.append(("tools/" + name, [sys.executable, "-I", os.path.join("tools", name), *verbose], None, None))
     if hooks:
         name = HOOKS_NAME
         if not os.path.isfile(os.path.join(root, HOOKS)):
@@ -188,12 +218,15 @@ def main(argv=None):
     for name, cmd, why, _ in runs:
         if cmd is None:
             results[name] = {"file": name, "ok": True, "seconds": 0.0, "skipped": why}
+            print(f"run-tool-tests: {name} skipped: {why}", file=sys.stderr, flush=True)
 
     def lane(items):
         for name, cmd, _, env in items:
             results[name] = run_one(name, cmd, root, env, parts, log)
             r = results[name]
             print(f"run-tool-tests: {name} {'ok' if r['ok'] else 'FAILED'} {r['seconds']} s", file=sys.stderr, flush=True)
+            for case, why in r.get("skippedCases", {}).items():
+                print(f"run-tool-tests: {name} {case} skipped: {why}", file=sys.stderr, flush=True)
 
     todo = [r for r in runs if r[1] is not None]
     slow = [r for r in todo if r[0].startswith(HOOKS_NAME)] if a.jobs > 1 else []
@@ -215,6 +248,7 @@ def main(argv=None):
     failed = [r["file"] for r in files if not r["ok"]]
     report = {"ok": not failed, "files": files, "passed": sum(1 for r in files if r["ok"] and "skipped" not in r),
               "failed": failed, "skipped": {r["file"]: r["skipped"] for r in files if "skipped" in r},
+              "skippedCases": {r["file"]: r["skippedCases"] for r in files if "skippedCases" in r},
               "seconds": round(time.monotonic() - t0, 1)}
     text = json.dumps(report, indent=1)
     if a.out:

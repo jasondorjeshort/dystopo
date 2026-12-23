@@ -18,6 +18,7 @@ import io
 import json
 import os
 import socket
+import sys
 import tempfile
 import threading
 
@@ -247,6 +248,11 @@ class Forward:
     def up(self):
         if self.sock is None:
             self.sock = socket.socket()
+            if os.name != "nt":
+                # T595: the port was used a moment ago (connections this side closed first, in TIME_WAIT): off Windows a
+                # second bind then fails with "Address already in use" and the port never comes back. On Windows the
+                # bind succeeds as it is, and this option would let two sockets hold one port.
+                self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             self.sock.bind(("127.0.0.1", self.port))
             self.sock.listen(8)
             threading.Thread(target=self.serve, args=(self.sock,), daemon=True).start()
@@ -255,6 +261,8 @@ class Forward:
     def down(self):
         sock, self.sock = self.sock, None
         if sock is not None:
+            if sys.platform.startswith("linux"):  # close() alone keeps listening while serve() waits in accept()
+                sock.shutdown(socket.SHUT_RDWR)
             sock.close()
 
     def up_after(self, seconds):
@@ -540,5 +548,27 @@ with tempfile.TemporaryDirectory() as _tmp:
     finally:
         ac.tour = _kept
 # end T557
+
+# T595: what the cards step puts back. A phone's own numbers; a setting it had never set is unset again, not set to a value;
+# a read that failed (no text, or adb's own words) is never written, the normal value is. An emulator: the normal ones.
+_sent = []
+_kept = ac.adb
+ac.adb = lambda exe, serial, *args, **kw: _sent.append(args[-1]) or (0, "")
+try:
+    for _serial, _before, _density, _want in (
+            ("a-phone", {"font_scale": "1.3\n", "user_rotation": "1\n", "accelerometer_rotation": "0\n"}, "540",
+             ["settings put system font_scale 1.3", "settings put system user_rotation 1", "settings put system accelerometer_rotation 0", "wm density 540"]),
+            ("a-phone", {"font_scale": "null\n", "user_rotation": "null\n", "accelerometer_rotation": "null\n"}, None,
+             ["settings delete system font_scale", "settings delete system user_rotation", "settings delete system accelerometer_rotation"]),
+            ("a-phone", {"font_scale": "", "user_rotation": "error: device offline", "accelerometer_rotation": "adb: device 'x' not found\n"}, "offline",
+             ["settings put system font_scale 1.0", "settings put system user_rotation 0", "settings put system accelerometer_rotation 1", "wm density reset"]),
+            ("emulator-5999", {"font_scale": "2.0", "user_rotation": "null", "accelerometer_rotation": "0"}, "540",
+             ["settings put system font_scale 1.0", "settings put system user_rotation 0", "settings put system accelerometer_rotation 1", "wm density reset"])):
+        _sent.clear()
+        ac.restore_screen("adb", _serial, _before, _density)
+        assert _sent == _want, (_serial, _sent)
+finally:
+    ac.adb = _kept
+# end T595
 
 print("test_android_check: ok")

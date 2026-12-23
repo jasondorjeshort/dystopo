@@ -67,6 +67,22 @@ class RunToolTests(unittest.TestCase):
         self.assertEqual(set(rep["skipped"]), {"tools/test_verify_task.py", ".claude/hooks/test-hooks.js"})
         self.assertIn("tools/test_b.py FAILED", err)
 
+    def test_a_test_skipped_inside_a_file_is_named_with_its_reason(self):
+        # T595: a file that ran and skipped some of its tests said nothing of them.
+        write(os.path.join(self.root, "tools", "test_d.py"),
+              "import unittest\n\n\n@unittest.skipUnless(False, 'needs a \"moon\"')\nclass Whole(unittest.TestCase):\n    def test_x(self):\n        pass\n\n\n"
+              "class Part(unittest.TestCase):\n    def test_y(self):\n        \"\"\"A line of its own.\"\"\"\n        self.skipTest('not today')\n\n"
+              "    def test_z(self):\n        pass\n\n\nif __name__ == '__main__':\n    unittest.main()\n")
+        write(os.path.join(self.root, "tools", "test_e.py"), "print('Ran 3 tests')\nprint()\nprint('OK (skipped=2)')\n")
+        write(os.path.join(self.root, "tools", "test_android_emu_wait.py"), "raise SystemExit(3)\n")
+        _, rep, err = self.run_runner(path=os.path.join(self.root, "empty"))
+        want = {"Whole.test_x": 'needs a "moon"', "Part.test_y": "not today"}
+        self.assertEqual(rep["skippedCases"], {"tools/test_d.py": want, "tools/test_e.py": {"(unnamed)": "2 skipped without a line of their own"}})
+        self.assertEqual(rep["failed"], ["tools/test_b.py"])
+        self.assertIn("run-tool-tests: tools/test_d.py Part.test_y skipped: not today", err)
+        self.assertIn("tools/test_android_emu_wait.py", rep["skipped"])
+        self.assertIn("run-tool-tests: tools/test_android_emu_wait.py skipped: needs Windows PowerShell", err)
+
     def test_green_tree_exits_0_and_writes_the_report(self):
         os.remove(os.path.join(self.root, "tools", "test_b.py"))
         out = os.path.join(self.root, "build", "report.json")

@@ -532,7 +532,8 @@ class FakeRepo:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
-@unittest.skipUnless(PS, "needs PowerShell to run tools/sweep.ps1")
+# Not PowerShell alone: these run a part of the sweep itself, which starts gradlew.bat and ends a hang with taskkill (T595).
+@unittest.skipUnless(PS and os.name == "nt", "needs Windows: tools/sweep.ps1 runs gradlew.bat and stops a hang with taskkill")
 class TheRecord(unittest.TestCase):
     def setUp(self):
         self.f = FakeRepo()
