@@ -2104,11 +2104,21 @@ try {
         # end T339
         # T571: the offline areas' device steps (tools/areas-part.py), each task of ADR 0089's wave its own; a step added there needs
         # no line here. The phone downloads from the sweep's live server; without one there is nothing it may load, so it is skipped.
+        # Its held view runs in airplane mode, which outlives a kill (its ceiling, the guard) and a reboot: -After turns the
+        # network on for the release parts, on an emulator booted again first when the part lost it.
+        function Restore-AreasNetwork([string]$partExit) {
+            if ($partExit -eq 'skip') { return @{ Ok = $true; Note = '' } }
+            $boot = ''
+            if ($null -eq (Read-EmuPrivate)) { $e = Ensure-Emulator 'the areas network restore'; $boot = "$($e.Note)"; if (-not $e.Ok) { return @{ Ok = $false; Note = "areas network restore: no emulator ($boot)" } } }
+            $c = Run $py @('-I', 'tools/two-maps-fixture.py', 'network', '--serial', $serial, 'on') (Join-Path $Out 'areas-network.log') (Join-Path $Out 'areas-network.err.log') -Cleanup -TimeoutS 120
+            $ok = "$c" -eq '0'
+            @{ Ok = $ok; Note = "areas network restore: $(if ($ok) { 'ok' } else { "failed (exit $c, areas-network.log)" })$(if ($boot) { " after $boot" })" }
+        }
         $null = Part 'areas' {
             if ($DeviceServer -ne 'live') { $script:partNote = "no server of the sweep's own (-DeviceServer $DeviceServer)"; return 'skip' }
             Run $py @('-I', 'tools/areas-part.py', '--serial', $serial, '--port', "$Port", '--server', $deviceServerArg,
                 '--out', (Join-Path $Out 'areas\areas.json')) (Join-Path $Out 'areas.json') (Join-Path $Out 'areas.err.log')
-        }
+        } -After { param($code) Restore-AreasNetwork $code }
         # end T571
         Stop-Server 'device-server' # T105: the debug parts are done; the release build has no server unless a part types one
         $script:emuPhase = 'release' # T233: a reboot from here boots only; every release part installs its own APK

@@ -73,6 +73,14 @@ def parse_store(text):
     return out
 
 
+def listing(code, text):
+    """The files of a listing of the tile store. A failed one is an error, never an empty store, unless what is missing is the
+    store itself or a file deleted while it ran ("No such file")."""
+    if code != 0 and "No such file" not in text:
+        raise RuntimeError(f"listing the tile store: exit {code}: {text.strip()[-200:]}")
+    return parse_store(text)
+
+
 def total(files):
     """{"tiles", "bytes", "diskBytes"} of a store listing."""
     return {"tiles": len(files), "bytes": sum(b for b, _ in files.values()), "diskBytes": sum(d for _, d in files.values())}
@@ -122,10 +130,37 @@ def tiles_of(lines, start_ms):
     count = lambda key: {str(k): sum(1 for x in t if x.get(key) == k) for k in sorted({x.get(key) for x in t}, key=str)}
     ends = [iso_ms(x["ts"]) + x.get("ms", 0) for x in t]
     last = t[ends.index(max(ends))] if t else {}
+    answers = {}
+    for x in t:
+        got = answers.setdefault(x["route"], {})
+        got[str(x.get("status"))] = got.get(str(x.get("status")), 0) + 1
     return {"tiles": len(t), "routes": count("route"), "statuses": count("status"), "from": count("pack"),
+            "answers": answers, "wider": sum(1 for x in t if x.get("widerZoom") is not None),
             "firstAskedMs": round(min(iso_ms(x["ts"]) for x in t) - start_ms) if t else None,
             "lastTileMs": round(max(ends) - start_ms) if t else None,
             "tilesMs": round(max(ends) - min(iso_ms(x["ts"]) for x in t)) if t else None, "lastTile": last.get("path")}
+
+
+def held_problems(t, source, fetches):
+    """What says a view's tiles ([tiles_of]) did not all come from the store: elevation and vector each asked for and answered
+    200 (a contour tile may be a 204, no line in it) at their own zoom, by an area, the cache or [source], and [fetches], the
+    tiles the process took from the network, 0. The log's `online:<source key>` is a stored tile as well as a fetched one."""
+    bad = []
+    for route in ("dem", "osm"):
+        got = t["answers"].get(route) or {}
+        if not got or set(got) != {"200"}:
+            bad.append(f"{route} tiles answered {got}")
+    rest = {r: s for r, s in t["answers"].items() if r not in ("dem", "osm") and set(s) - {"200", "204"}}
+    if rest:
+        bad.append(f"tiles answered {rest}")
+    other = {k: n for k, n in t["from"].items() if k not in ("cache", f"online:{source}") and not k.startswith("area:")}
+    if other:
+        bad.append(f"tiles from {other}, not the store of {source}")
+    if t["wider"]:
+        bad.append(f"{t['wider']} tiles cut from a wider zoom")
+    if fetches != 0:
+        bad.append(f"the network gave {fetches} tiles")
+    return bad
 
 
 def parse_steps(text):
@@ -162,10 +197,7 @@ class Ctx:
 
     def store(self):
         code, out = self.dev.runas(f'find {STORE} -type f -exec stat -c "%s %b %n" {{}} +', timeout=180)
-        files = parse_store(out)
-        if code != 0 and files:
-            raise RuntimeError(f"listing the tile store: exit {code}")
-        return files
+        return listing(code, out)
 
     def areas(self):
         return self.ask("/areas")
@@ -421,13 +453,13 @@ def step_held_view(ctx):
             w = ctx.until("the held view drawn", drawn, 120)
             t = tiles_of(ctx.ask("/stats/requests?limit=4096").get("lines") or [], start)
             cam, entries = ctx.ask("/camera"), (ctx.areas().get("cache") or {}).get("entries") or 0
+            online = ctx.ask("/online").get("fetcher") or {}
+            source = next((s.get("key") for s in online.get("sources") or [] if s.get("url") == ctx.server), None)
             runs.append({"quiet": quiet.get("quiet"), "kind": w.get("kind"), "firstFrameMs": w.get("firstFrameMs"), "styleLoadedMs": w.get("styleLoadedMs"),
                          "fullyLoadedMs": w.get("fullyLoadedMs"), "zoom": cam.get("zoom"), "indexEntries": entries,
-                         "contoursMade": (ctx.ask("/stats").get("contourGeneration") or {}).get("count"), **t})
-            if not t["tiles"] or not t["routes"].get("osm") or not t["routes"].get("dem"):
-                bad.append(f"run {i + 1}: the view asked for {t['routes']}")
-            if set(t["statuses"]) - {"200", "204"}:
-                bad.append(f"run {i + 1}: tiles answered {t['statuses']}")
+                         "contoursMade": (ctx.ask("/stats").get("contourGeneration") or {}).get("count"),
+                         "fetches": online.get("fetches"), **t})
+            bad += [f"run {i + 1}: {p}" for p in held_problems(t, source, online.get("fetches"))]
             if entries < planned:
                 bad.append(f"run {i + 1}: the store's index lists {entries} of the area's {planned} tiles")
             if w.get("kind") != "cold":

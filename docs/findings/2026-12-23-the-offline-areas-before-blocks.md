@@ -54,17 +54,16 @@ bytes on disk follow the phone's own block size.
 **Found on the way: a clear, the same tiles again and a kill, and the index forgets them.** The store was emptied, the circle
 downloaded again (1,417 entries, 1,417 files), and 40 s later the process was stopped: the next start's index held 1 entry
 with all 1,417 files still on disk, uncounted and out of reach of Clear. That sequence was run once; 1,352 and 1,362
-files left behind by a clear in other runs fit it. The likely cause, from the code and not yet shown by a test:
+files left behind by a clear in other runs fit it. The cause, confirmed in the code (T593 mends it):
 `TileCache.replay` notes a removed key in `removed`, and a later put of that key in the same journal is then refused
 (`removed?.contains(key) != true`). On a phone: clear the tiles or remove an area, download it again, and the app is stopped
 before the journal is folded. The part works round it: it deletes what a clear leaves (`orphans` in its report).
 
 **Also seen, not looked into.** On a phone just made, with its only map switched off in the running app and the cache cleared, the
 map stayed `notFullyLoaded`, `frameNotFullyRendered` with no tile pending for over 60 s (read on one new
-emulator; on another the same wait ran out with no reason read). The part
-starts the app again after the switch and waits for the tiles instead.
+emulator; on another the same wait ran out with no reason read). The part starts the app again after the switch and waits for the tiles instead.
 
 ## Next
 
 - The same command at the block alpha's sweep, read against ADR 0089's predictions.
-- The forgotten entries: a test of `replay` with a remove and then a put of one key, and the fix. T593 works on the same journal.
+- The forgotten entries: T593, with a test of `replay` for a remove and then a put of one key.
