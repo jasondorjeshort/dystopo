@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-22, by main session (first checkout)
+Updated: 2026-12-23, by main session (first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089 and its proposal (steps 1 to 14), the `wave` skill, the board's section "Map-data rework, carried from wave 55"
 
@@ -13,11 +13,11 @@ Resume: ADR 0089 and its proposal (steps 1 to 14), the `wave` skill, the board's
 - ADR 0089 is accepted: the owner's full review, research and critic are done (three looks, 31 objections answered). No code is being changed.
 - The owner's answers, 2026-12-22 (multiple choice): build it in two waves (changed the same day to one, Next 1); an imported trail file outranks a newer public map of equal detail until "Update from ..." is tapped (ADR 0089 item 5 as written); and, asked where following an aircraft goes: "We'll delay everything else (except bug fixes) until after the map waves."
 - The owner, 2026-12-22: "Don't worry about usage for this week." So usage does not hold wave 61 back until the weekly reset (2026-12-24 21:00 Denver); the PC's limit of two heavy lanes still does. No grant file is written: the meter read 59, the hold is 97. If it is reached before the reset, these words are the grant's reason, for the 7-day meter until that time.
-- **No code of wave 61 goes to `origin/main` (it collects on the local branch `wave/61`) before `v0.1.60-alpha` is published** (the owner's reminder, 2026-12-22; the board's Wave 61, "Wave 60 is released first"). D60's sweep runs from this checkout (the release key lies here): from its hold until it writes that the sweep's summary is read, the checkout stays clean on `main` at origin's head, and nothing is edited, built, booted or pushed from here.
+- `v0.1.60-alpha` is published (2026-12-23 17:56Z), so wave 61's verified tasks merge to `origin/main` directly. Wave 60's session still closes its wave (T594's verification, its log): one heavy lane is ours until it says otherwise.
 
 ## Next
 
 1. The owner, 2026-12-22: one long wave instead of two ("If it's more work to split it up I don't like that"). The second half (T577 to T592) is on the board, both critics' objections taken in.
-   T563 (ae68b690) and T592 (b46bc3aa) are merged and ship with wave 60. After that wave's sweep: T570, T571, T564, T577 and T593 start, each when the PC load gate passes; their merges go to the local branch `wave/61` (moved to `origin/main`'s head first) until `v0.1.60-alpha` is published.
+   Merged: T563, T592 (both in v0.1.60-alpha). In work, one worktree each in `dystopo-wt`: T570 (format review by fable taken in; build, `check` and figures next, then runner and judge), T577 (written; light builds), T564 (written; waits for a lane). Then T571 and T593; T595 (CI red since 2026-11-23) after T594. Before T584: T570's review leaves the trunk writer's index in memory (a few million tiles at most on a phone).
 2. While planning, re-read the carried tasks (T443e to T443f) against `main`; T457 also against T559's `RoutePlanner` and `GraphBuilds`.
 3. After wave 60 comes the map wave plus bug fixes; following an aircraft (P3a, P3b) and every other queued feature wait until it is done.
