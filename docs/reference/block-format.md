@@ -87,6 +87,11 @@ Tiles with the same bytes (open water) may share them. A tile counts as held whe
 source has none; the depth is the deepest zoom to which every tile counts. The checksum covers the bytes as stored; the content
 hash is over decoded content, so it survives another compression, and one function makes it on the server and on the phone.
 
+The byte ranges of any two tiles of one file, block or trunk file, are either equal (shared bytes) or disjoint. A file whose
+ranges overlap otherwise is damaged and may be set aside, so a later writer must keep to this. Version 1 does not look for
+every overlap: it sets a block aside when the whole block is read (less detail, a later stop, a comparison) and its different
+ranges add up to more than the file. A read of one tile, and a trunk file, are not checked for it.
+
 ## The dataset record
 
 A JSON object in UTF-8, the same bytes in every file of a set. Its keys are written in the order below and those of `record`
