@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.FileRangeSource
 import io.github.jasondorjeshort.dystopo.app.gunzip
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.packs.DerivedFile
 import io.github.jasondorjeshort.dystopo.packs.PackArchiveInfo
 import io.github.jasondorjeshort.dystopo.packs.PackDownload
@@ -75,6 +76,9 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
     private val stateDir = File(dir, ".downloads").apply { mkdirs() }
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-pack-download").apply { isDaemon = true } }
     private val jobs = LinkedHashMap<String, Job>()
+
+    /** T592: the log (a warning when there is an exception); a test, where Android's is absent, sets its own. */
+    internal var log: (String, Throwable?) -> Unit = { m, e -> if (e == null) Log.i(PackManager.TAG, m) else Log.w(PackManager.TAG, m, e) }
 
     /**
      * One file of a job: an archive ([role]), or (T189) a role-less derived file ([role] null, [kind] `graph`), whose
@@ -281,49 +285,61 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
     fun resumePending() {
         val files = stateDir.listFiles { f -> f.name.endsWith(".json") }.orEmpty()
         for (f in files) {
-            try {
-                val m = DownloadStatus.Saved.parse(f.readText())
-                val source = PackSource(m.name, m.demUrl, m.vectorUrl)
-                val g = m.graph
-                @Suppress("UNCHECKED_CAST")
-                val shipped = (g?.get("entry") as? Map<String, Any?>)?.let(DerivedFile::parse)
-                val job = Job(
-                    source, m.activate, m.createdAt, m.update, m.catalog,
-                    shipped, g?.get("url") as? String, m.graphOnly, (g?.get("target") as? String)?.let(::File), m.region,
-                )
-                job.graph?.let { gj ->
-                    gj.total = (g?.get("total") as? Number)?.toLong()
-                    gj.etag = g?.get("etag") as? String
-                    gj.lastModified = g?.get("lastModified") as? String
-                    gj.date = g?.get("date") as? String
-                }
-                job.restarts = m.restarts + 1
-                for (fm in m.files) {
-                    val fj = job.files.firstOrNull { it.role?.label == fm["role"] } ?: continue
-                    fj.total = (fm["total"] as? Number)?.toLong()
-                    fj.etag = fm["etag"] as? String
-                    fj.lastModified = fm["lastModified"] as? String
-                    fj.date = fm["date"] as? String // T450: a state from before has none: its date is weak
-                    if (fm["status"] == "missing" || fm["status"] == "unchanged") fj.status = fm["status"] as String
-                    fj.expectSha256 = fm["expectSha256"] as? String
-                    fj.expectBytes = (fm["expectBytes"] as? Number)?.toLong()
-                }
-                job.resumedAtLaunch = true // T222: paused until the bytes flow
-                prime(job)
-                synchronized(jobs) {
-                    if (jobs[source.name]?.state.let { it == "queued" || it == "running" }) return@synchronized
-                    jobs[source.name] = job
-                    save(job)
-                    executor.execute { run(job) }
-                }
-                Log.i(PackManager.TAG, "resuming download of ${source.name} (restart ${job.restarts})")
-                // T222: whichever comes first at launch, this or the region job's own look at [regionJobs], it ends up followed.
-                if (job.region != null && job === job(source.name)) follower?.invoke(job)
+            val job = try {
+                savedJob(f.readText())
+            } catch (e: IOException) { // T592: not read is not unreadable: the next start tries again
+                log("the download state ${f.name} could not be read; kept", e)
+                continue
             } catch (e: Exception) {
-                Log.w(PackManager.TAG, "unreadable download state ${f.name}; dropped", e)
+                log("unreadable download state ${f.name}; dropped", e)
                 f.delete()
+                continue
+            }
+            job.resumedAtLaunch = true // T222: paused until the bytes flow
+            prime(job)
+            synchronized(jobs) {
+                if (jobs[job.name]?.state.let { it == "queued" || it == "running" }) return@synchronized
+                jobs[job.name] = job
+                save(job)
+                executor.execute { run(job) }
+            }
+            log("resuming download of ${job.name} (restart ${job.restarts})", null)
+            // T222: whichever comes first at launch, this or the region job's own look at [regionJobs], it ends up followed.
+            if (job.region != null && job === job(job.name)) {
+                runCatching { follower?.invoke(job) }.onFailure { log("the area job of ${job.name} does not follow its download", it) }
             }
         }
+    }
+
+    /** The job a state file's [text] describes; throws when it cannot be parsed. */
+    private fun savedJob(text: String): Job {
+        val m = DownloadStatus.Saved.parse(text)
+        val source = PackSource(m.name, m.demUrl, m.vectorUrl)
+        val g = m.graph
+        @Suppress("UNCHECKED_CAST")
+        val shipped = (g?.get("entry") as? Map<String, Any?>)?.let(DerivedFile::parse)
+        val job = Job(
+            source, m.activate, m.createdAt, m.update, m.catalog,
+            shipped, g?.get("url") as? String, m.graphOnly, (g?.get("target") as? String)?.let(::File), m.region,
+        )
+        job.graph?.let { gj ->
+            gj.total = (g?.get("total") as? Number)?.toLong()
+            gj.etag = g?.get("etag") as? String
+            gj.lastModified = g?.get("lastModified") as? String
+            gj.date = g?.get("date") as? String
+        }
+        job.restarts = m.restarts + 1
+        for (fm in m.files) {
+            val fj = job.files.firstOrNull { it.role?.label == fm["role"] } ?: continue
+            fj.total = (fm["total"] as? Number)?.toLong()
+            fj.etag = fm["etag"] as? String
+            fj.lastModified = fm["lastModified"] as? String
+            fj.date = fm["date"] as? String // T450: a state from before has none: its date is weak
+            if (fm["status"] == "missing" || fm["status"] == "unchanged") fj.status = fm["status"] as String
+            fj.expectSha256 = fm["expectSha256"] as? String
+            fj.expectBytes = (fm["expectBytes"] as? Number)?.toLong()
+        }
+        return job
     }
 
     /**
@@ -430,6 +446,11 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
 
     fun json(): Map<String, Any?> = linkedMapOf("active" to activeCount(), "freeBytes" to (freeOverride ?: dir.usableSpace), "freeOverride" to (freeOverride != null), "jobs" to snapshot())
 
+    /**
+     * Writes [job]'s state file, from which [resumePending] goes on after a kill. T592: a save that fails is logged and the job
+     * runs: the state is needed only after a kill, and what stops a save (a full disk) stops the download itself with its own
+     * reason. The state file before it stands; its validators, if older than the part file's bytes, make the resume start over.
+     */
     private fun save(job: Job) {
         if (job.cancelled) return
         val m = linkedMapOf(
@@ -449,9 +470,11 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             },
         )
         val f = File(stateDir, "${job.name}.json")
-        val tmp = File(stateDir, "${job.name}.json.tmp")
-        tmp.writeText(MiniJson.encode(m))
-        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        try {
+            ReplaceFile.write(f, MiniJson.encode(m)) // T592: the old state or the new one, never none
+        } catch (e: IOException) {
+            log("the download state of ${job.name} could not be saved", e)
+        }
     }
 
     private class Cancelled : Exception()
@@ -720,10 +743,11 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
 
     /** T189: moves a verified graph in beside its vector archive, drops the planner's open graph of the pack and records where it came from. */
     private fun installGraph(job: Job, g: FileJob) {
-        g.target.delete()
-        if (!g.part.renameTo(g.target)) {
+        try {
+            ReplaceFile.replace(g.part, g.target) // T592: a graph already there stays when this fails
+        } catch (e: IOException) {
             g.status = "failed"
-            g.reason = "rename ${g.part.name} -> ${g.target.name} failed"
+            g.reason = e.message
             g.part.delete()
             return
         }
@@ -779,8 +803,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             f.status = "verified"
             return
         }
-        f.target.delete()
-        if (!f.part.renameTo(f.target)) throw IOException("rename ${f.part} -> ${f.target} failed")
+        ReplaceFile.replace(f.part, f.target) // T592: over a file already there, which stays when this fails
         f.done.set(size)
         f.total = size
         f.status = "done"

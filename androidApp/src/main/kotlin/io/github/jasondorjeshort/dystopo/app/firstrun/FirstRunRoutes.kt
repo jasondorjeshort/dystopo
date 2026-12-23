@@ -50,6 +50,8 @@ import io.github.jasondorjeshort.dystopo.app.packs.PackManager
  *   relative to the app's external files dir), validated like a download, as the picker does. 400 with the
  *   reason when a file is not a whole PMTiles archive or the roles do not fit; 409 while another import runs. T189:
  *   `graph` is the pack's routing graph (`<name>-outdoors-graph.idx`), installed when it names the archives (`graph` in the answer).
+ *   T592: over an existing name, terrain alone keeps the pack's map file, named by `vectorKept`; when a file cannot be put
+ *   in place the old one is kept and the error says so (500).
  * - `GET /packs/import`: the running or last import. `POST /packs/import/pick`: open the system file picker.
  */
 object FirstRunRoutes {

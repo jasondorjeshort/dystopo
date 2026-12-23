@@ -247,6 +247,58 @@ class PackDownloadResumeTest {
         assertFalse(File(dir, "t-dem.pmtiles").exists(), "and never installed")
     }
 
+    // --- T592: a state file that cannot be saved ---
+
+    /** Every save of pack `t`'s state fails: a folder stands where its temporary file goes. Returns the state file. */
+    private fun savesFail(): File {
+        val state = File(dir, ".downloads/t.json")
+        assertTrue(File(state.path + ".tmp").mkdirs())
+        return state
+    }
+
+    /** Whether the worker took [job] up ([PackDownloader.job] `running`; past that it needs Android). */
+    private fun ran(job: PackDownloader.Job): Boolean {
+        val until = System.nanoTime() + 5_000_000_000L
+        while (job.state == "queued" && System.nanoTime() < until) Thread.sleep(10)
+        return job.state != "queued"
+    }
+
+    @Test
+    fun aSaveThatFailsAtTheStartKeepsTheStateFileAndTheJobRuns() {
+        val state = savesFail()
+        val text = """{"name":"t","demUrl":"http://127.0.0.1/t-dem.pmtiles","vectorUrl":"http://127.0.0.1/t-outdoors.pmtiles","files":[]}"""
+        state.writeText(text)
+        val logged = ArrayList<String>()
+        val d = downloader().apply { log = { m, _ -> logged += m } }
+        d.resumePending()
+        assertEquals(text, state.takeIf { it.isFile }?.readText(), "the state the next start resumes from")
+        assertTrue(ran(d.job("t")!!), "the job runs")
+        assertTrue("the download state of t could not be saved" in logged, logged.toString())
+    }
+
+    @Test
+    fun aStateFileThatCannotBeParsedIsDroppedAndTheOthersResume() {
+        val bad = File(dir, ".downloads/bad.json").apply { parentFile.mkdirs(); writeText("{\"name\":") }
+        File(dir, ".downloads/t.json").writeText("""{"name":"t","demUrl":"http://127.0.0.1/t-dem.pmtiles","vectorUrl":"http://127.0.0.1/t-outdoors.pmtiles"}""")
+        val d = downloader().apply { log = { _, _ -> } }
+        d.resumePending()
+        assertFalse(bad.exists())
+        assertTrue(ran(d.job("t")!!))
+    }
+
+    @Test
+    fun aSaveThatFailsStrandsNeitherANewDownloadNorARetry() {
+        savesFail()
+        val d = downloader().apply { log = { _, _ -> } }
+        val url = "http://127.0.0.1/t-dem.pmtiles"
+        runCatching { d.start(url) }
+        val job = d.job("t")!!
+        assertTrue(ran(job), "a new download runs")
+        job.state = "failed"
+        runCatching { d.retry("t") }
+        assertTrue(ran(job), "a retry runs")
+    }
+
     @Test
     fun theValidatorRules() {
         assertEquals("\"x\"", PackDownloader.ifRange("\"x\"", null, null))

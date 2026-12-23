@@ -89,7 +89,8 @@ object ImportPicker {
                     }
                 }
                 val r = manager.importFiles(seen)
-                "Imported ${r["name"]}" + if (r["labels"] == false) " (no label fonts on this phone yet: set a server in ${Screens.SETTINGS} › ${Screens.SOURCES} to fetch them)" else ""
+                "Imported ${r["name"]}" + (if (r["vectorKept"] != null) " (terrain only; the old map file is kept)" else "") + // T592
+                    if (r["labels"] == false) " (no label fonts on this phone yet: set a server in ${Screens.SETTINGS} › ${Screens.SOURCES} to fetch them)" else ""
             } catch (e: Exception) {
                 "Import failed: ${e.message ?: e.javaClass.simpleName}"
             }

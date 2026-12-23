@@ -6,6 +6,7 @@ import io.github.jasondorjeshort.dystopo.app.FileRangeSource
 import io.github.jasondorjeshort.dystopo.app.PackFiles
 import io.github.jasondorjeshort.dystopo.app.PackSet
 import io.github.jasondorjeshort.dystopo.app.gunzip
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.packs.PackArchiveInfo
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.packs.PackInfo
@@ -232,16 +233,21 @@ class PackManager private constructor(private val app: DystopoApp) {
      * T53: swaps verified update files in for pack [name]: closes the pack (the map keeps the others), renames
      * each `(part, target)` in [swaps], deletes the old copies they replace (another root, or a `-osm` name)
      * and the archives of [removed] roles, which the server's pack no longer has. [onUpdated] reopens it.
+     * T592: the renames go over the old files and the deletes come last ([ReplaceFile]): stopped anywhere, each archive is the
+     * old one or the new one, whole, and the job resumes at the next start; on a failure the pack is reopened as it stands.
      */
     @Synchronized
     internal fun installUpdate(name: String, swaps: List<Pair<File, File>>, removed: List<io.github.jasondorjeshort.dystopo.packs.PackRole>) {
         val old = catalog().firstOrNull { it.name == name }
-        if (name in inUse()) app.reload(skip = setOf(name))
-        for ((part, target) in swaps) {
-            target.delete()
-            if (!part.renameTo(target)) throw java.io.IOException("rename ${part.name} -> ${target.name} failed")
-            archiveCache.remove(target.path)
+        val open = name in inUse()
+        if (open) app.reload(skip = setOf(name))
+        try {
+            ReplaceFile.replaceAll(swaps.map { (part, target) -> ReplaceFile.Swap(part, target) })
+        } catch (e: java.io.IOException) {
+            if (open) app.reload()
+            throw e
         }
+        swaps.forEach { (_, target) -> archiveCache.remove(target.path) }
         val targets = swaps.map { it.second.absolutePath }.toSet()
         val replaced = swaps.mapNotNull { (_, t) -> io.github.jasondorjeshort.dystopo.packs.PackNames.parse(t.name)?.role }.toSet() + removed
         for (role in replaced) {
@@ -283,8 +289,13 @@ class PackManager private constructor(private val app: DystopoApp) {
      * all fit in the file; T29's check), its role taken from the name and checked against the tile type
      * (raster = terrain, MVT = map); a file named otherwise gets its role from the tile type. Then the pack
      * joins the map like a finished download ([onDownloaded]: primary when there is none, camera moved to
-     * it). A pack of the same name is replaced. Nothing is installed when any file fails. Blocks; returns
+     * it). A pack of the same name is replaced. Nothing is installed when any file fails its check. Blocks; returns
      * the result, also kept in [importState].
+     *
+     * T592: the terrain file is renamed over the old one, then the map file, and an archive they replace under another name is
+     * deleted only after both ([ReplaceFile]). Stopped or failed before the first rename the old map is whole; between the two
+     * it is the new terrain with the old map file; after them the new map (an old archive of another name may be left beside
+     * it). Terrain alone keeps the map file the pack had: `vectorKept` in the result names it.
      *
      * T189 (ADR 0049's B): a third file, the pack's routing graph (`<name>-outdoors-graph.idx`, as `devtool route` or a
      * server writes it; recognised by its `DYSG` header), may come along: when it opens as a graph this build reads and
@@ -321,6 +332,7 @@ class PackManager private constructor(private val app: DystopoApp) {
                             progress.addAndGet(n.toLong())
                             if (progress.get() % (4L shl 20) < n) state("copying")
                         }
+                        out.fd.sync() // T592: here, before the old map is closed for the swap
                     }
                 }
                 state("verifying")
@@ -350,25 +362,39 @@ class PackManager private constructor(private val app: DystopoApp) {
             val packName = name?.trim()?.ifEmpty { null } ?: names.firstOrNull() ?: importName(dem.displayName)
             require(PackNames.isValidName(packName)) { "invalid map name '$packName'" }
             // Same name: close it, then the new files replace its archives (a vector archive it had stays unless replaced).
+            var vectorKept: File? = null
             synchronized(this) {
-                if (packName in inUse()) app.reload(skip = setOf(packName))
+                val open = packName in inUse()
+                if (open) app.reload(skip = setOf(packName))
                 val old = catalog().firstOrNull { it.name == packName }
-                for (p in picked) {
-                    val target = File(packsDir, PackNames.fileName(packName, p.role))
-                    val previous = if (p.role == io.github.jasondorjeshort.dystopo.packs.PackRole.DEM) old?.dem else old?.vector
-                    if (previous != null && previous.absolutePath != target.absolutePath) previous.delete()
-                    target.delete()
-                    if (!p.part.renameTo(target)) throw java.io.IOException("rename ${p.part.name} -> ${target.name} failed")
-                    archiveCache.remove(target.path)
+                if (vector == null) vectorKept = old?.vector
+                val swaps = listOfNotNull(dem to old?.dem, vector?.let { it to old?.vector }).map { (p, previous) ->
+                    ReplaceFile.Swap(p.part, File(packsDir, PackNames.fileName(packName, p.role)), previous)
                 }
-                PlaceSearch.forget(packName)
-                catalogClient.forget(packName) // hashed again in the background like any pack that arrived another way
+                val failure = try {
+                    ReplaceFile.replaceAll(swaps)
+                    null
+                } catch (e: java.io.IOException) {
+                    e
+                }
+                val terrainIn = !dem.part.isFile // renamed first: only the map file can have failed after it
+                if (terrainIn) {
+                    swaps.forEach { archiveCache.remove(it.target.path) }
+                    PlaceSearch.forget(packName)
+                    catalogClient.forget(packName) // hashed again in the background like any pack that arrived another way
+                }
+                if (failure != null) {
+                    if (open || terrainIn) app.reload() // the map closed above back on the screen, as its files now stand
+                    if (!terrainIn) throw failure
+                    val map = if (old?.vector != null) "the old map file is kept" else "there is no map file"
+                    throw java.io.IOException("${swaps.last().target.name} could not be saved; the new terrain file is in place and $map", failure)
+                }
             }
             // T189: the graph, when it names these archives; beside the vector archive the import just installed.
             val graph = graphPart?.let { gp -> installImportedGraph(packName, gp, graphName!!) }
             onDownloaded(packName, show = true)
             val result = linkedMapOf<String, Any?>(
-                "name" to packName, "dem" to dem.json(), "vector" to vector?.json(), "graph" to graph,
+                "name" to packName, "dem" to dem.json(), "vector" to vector?.json(), "vectorKept" to vectorKept?.name, "graph" to graph,
                 "active" to activeName(), "inUse" to inUse(), "bytes" to progress.get(),
                 "labels" to (app.tiles.packs.glyphDir != null || io.github.jasondorjeshort.dystopo.app.AppSettings.server.isNotEmpty()), // glyphs on the device or from the server
             )
@@ -405,8 +431,12 @@ class PackManager private constructor(private val app: DystopoApp) {
             return linkedMapOf("installed" to false, "file" to displayName, "reason" to why)
         }
         val target = File(vector.absoluteFile.parentFile, io.github.jasondorjeshort.dystopo.routing.RoutingGraph.fileNameFor(vector.name))
-        target.delete()
-        if (!part.renameTo(target)) return linkedMapOf<String, Any?>("installed" to false, "file" to displayName, "reason" to "rename failed").also { part.delete() }
+        try {
+            ReplaceFile.replace(part, target) // T592: a graph already there stays when this fails; the planner checks which archives it names
+        } catch (e: java.io.IOException) {
+            part.delete()
+            return linkedMapOf("installed" to false, "file" to displayName, "reason" to e.message)
+        }
         io.github.jasondorjeshort.dystopo.app.routing.RoutePlanner.forget(packName)
         return linkedMapOf("installed" to true, "file" to target.name, "bytes" to target.length())
     }
