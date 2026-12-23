@@ -441,7 +441,7 @@ if ($machineLabel -and $a11yCeilingByMachine.ContainsKey($machineLabel)) { $ceil
 # 140 s; 1500 s leaves room for a first build in a fresh checkout and a loaded emulator.
 $ceilings['two-maps'] = 1500
 # end T339
-# T571: areas took about 300 s on the implementer's emulator, most of it downloads (1,414 and 352 tiles) and four cold
+# T571: areas took 389 s in T571's sweep on a new emulator, most of it downloads (1,414 and 352 tiles) and four cold
 # starts; 1200 s leaves room for a loaded PC and for the steps the wave's later tasks add.
 $ceilings['areas'] = 1200
 # end T571
