@@ -236,7 +236,8 @@ class Forward:
     """A fixed local port that listens (`up`) or not (`down`: a connection is refused). Each request other than /health
     takes the next action of `script`, each /health request the next of `health` ('ok' when empty): 'ok' a whole answer,
     'cut' a body announced as 100 bytes of which 10 arrive, 'drop' the connection closed with no answer (adb's listener
-    with no transport behind it); a trailing '!' takes the port down after the action (the transport gone)."""
+    with no transport behind it); a trailing '!' takes the port down with the action (the transport gone): it stops
+    listening before it answers, so whatever the client sends next is refused."""
 
     def __init__(self):
         p = socket.socket()
@@ -288,13 +289,16 @@ class Forward:
             self.seen.append((method, path.split("?")[0], action))
             gone = action.endswith("!")
             action = action.rstrip("!")
+            if gone:
+                # Before the answer, not after it: a client that has its answer sends the next request at once, and one
+                # that reached a listener about to close was reset, not refused (CI run 51442549348).
+                self.down()
             try:
                 if action in ("ok", "cut"):
                     conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n" + b"x" * (10 if action == "cut" else 100))
             finally:
                 conn.close()
             if gone:
-                self.down()
                 return
 
     def requests(self, path):

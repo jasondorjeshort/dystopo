@@ -27,7 +27,7 @@ ci_line() {
   repo=${repo%.git}
   [ -n "$repo" ] || { echo "CI on main: not read ($remote is not on github.com)"; return; }
   command -v gh >/dev/null 2>&1 || { echo "CI on main: not read (no gh on PATH)"; return; }
-  rows=$(timeout 20 gh run list -R "$repo" --workflow ci.yml --branch main --status completed --limit 60 \
+  rows=$(timeout -k 5 20 gh run list -R "$repo" --workflow ci.yml --branch main --status completed --limit 60 \
     --json databaseId,conclusion,headSha,createdAt --jq '.[] | [.databaseId, .conclusion, .headSha[0:8], .createdAt] | @tsv' 2>/dev/null) \
     || { echo "CI on main: not read (gh run list failed or took over 20 s)"; return; }
   while IFS=$'\t' read -r id concl sha at; do
