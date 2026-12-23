@@ -90,10 +90,11 @@ oldest checked first). A tap on the public host grants at most 3,000 tiles and 5
 stable order without the builder's ids; the phone fetches the differing tiles and rewrites the block. For
 the rest it answers "unknown, version V", and the block refreshes whole.
 
-**11. Routing and search.** One routing piece per map block, keyed by the pick, the hashes of its map tiles and z13
-heights and the builder's version, no neighbour: a piece is built from its own tiles alone (`partition()`), and pieces join at
-load within 2 m. The builder's 3 m join of a road cut at a border (T524) needs the neighbour, so its 2 to 3 m cases are
-measured, not kept. Built during the
+**11. Routing and search.** One routing piece per map block, keyed by the content of the picked tiles (the hashes of its map
+tiles and z13 heights, not the dataset's name, so a phone and a server with equal tiles have one key) and the builder's version,
+no neighbour: a piece is built from its own tiles alone (`partition()`), and pieces join at load (T577): within 2 m where the two
+ends lie within 1 m, share a way of one class and name, or are both cut at the border itself; within 3 m where one road's two cut
+ends agree in level, class and name. Built during the
 download, nearest first, and on use; rebuilt on use at most once a day or after a tapped Update; the old piece answers
 meanwhile, and discs where there is none. A server's piece carries the same key. A route reaches its end or says where
 it stops. Search keeps T460's shards over the pick.
