@@ -7,6 +7,8 @@ import io.github.jasondorjeshort.dystopo.pmtiles.ByteReader
 import io.github.jasondorjeshort.dystopo.pmtiles.ByteSink
 import io.github.jasondorjeshort.dystopo.pmtiles.ByteWriter
 import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
+import io.github.jasondorjeshort.dystopo.tiles.DemPyramid
+import io.github.jasondorjeshort.dystopo.tiles.ImageDecoder
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
@@ -43,6 +45,11 @@ import kotlin.math.roundToInt
  *   [twinStats] measures those joins. [cutPiece] is rule (iii)'s z13 piece: the z13 tiles' lines cut to the z14 squares no
  *   held z14 tile covers, in the z14 frame, so its header's zoom is 14 (the zoom whose borders the reader treats as joins,
  *   [GraphTileCache.get]) and no byte of the format changes; its fingerprint says it was read from z13.
+ *   T577 (ADR 0089 item 11): a routing piece is a [partition] of one map block, its fingerprint the [PieceKey] of the tiles
+ *   given, its heights [ownHeights] (an elevation of its own tiles only, so nothing outside the key reaches the bytes) and
+ *   `demFingerprint` empty, since the key has the heights. The build's border join (T524) sees one side of a z11 border only,
+ *   so there two ends of one road between [GraphPieces.JOIN_M] and [RoutingGraphBuilder.BORDER_JOIN_M] apart stay apart;
+ *   [TwinStats.lost] counts them.
  */
 class PartitionedGraphBuild(
     private val elevation: ElevationSampler? = null,
@@ -326,6 +333,27 @@ class PartitionedGraphBuild(
             return true
         }
 
+        /**
+         * T577: the heights a piece of partition ([px], [py]) is built with: its own elevation tiles at [zoom] ([PieceKey.tiles];
+         * z13, or less where elevation stops shallower) read through [read], Terrarium images of [tileSize] pixels a side. A point
+         * nearer the partition's edge than half a pixel, a road's end cut there among them, takes the edge pixel's height: the
+         * pixel beyond is a neighbour's and never read. [DemElevation] would have none there. NaN where a tile is not held.
+         */
+        fun ownHeights(px: Int, py: Int, zoom: Int, decoder: ImageDecoder, tileSize: Int = 256, read: (z: Int, x: Int, y: Int) -> ByteArray?): ElevationSampler {
+            require(zoom in 0..PieceKey.MAX_HEIGHT_ZOOM) { "heights at z$zoom" }
+            val own = PieceKey.tiles(px, py, zoom).toHashSet()
+            val dem = DemElevation(DemPyramid(zoom, zoom, decoder, cacheTiles = own.size.coerceAtLeast(4), tileSize = tileSize) { z, x, y -> if (x to y in own) read(z, x, y) else null }, zoom)
+            // Half a pixel in from the edge of the tiles, and a hair more, so the pixel beyond has no weight and is not asked for.
+            val inset = (0.5 + 1e-6) / tileSize
+            val x0 = own.minOf { it.first } + inset; val x1 = own.maxOf { it.first } + 1 - inset
+            val y0 = own.minOf { it.second } + inset; val y1 = own.maxOf { it.second } + 1 - inset
+            return ElevationSampler { lat, lon ->
+                val x = WebMercator.lonToX(lon, zoom); val y = WebMercator.latToY(lat, zoom)
+                if (x in x0..x1 && y in y0..y1) dem.elevation(lat, lon)
+                else dem.elevation(WebMercator.yToLat(y.coerceIn(y0, y1), zoom), WebMercator.xToLon(x.coerceIn(x0, x1), zoom))
+            }
+        }
+
         /** The middle latitude of z11 row [py]: a partition built alone takes its snap's metres per unit there. */
         fun middleLat(py: Int): Double = WebMercator.yToLat(py + 0.5, ZOOM)
 
@@ -428,7 +456,11 @@ class PartitionedGraphBuild(
                         exact -> st.exact++
                         best <= 1.0 -> st.within1m++
                         best <= GraphPieces.JOIN_M -> st.within2m++
-                        else -> { st.none++; if (i == 0) st.noneFromFirst++ }
+                        else -> {
+                            st.none++
+                            if (i == 0) st.noneFromFirst++
+                            if (best <= RoutingGraphBuilder.BORDER_JOIN_M) { st.lost++; if (st.lostAt.size < LOST_SAMPLES) st.lostAt += lat to lon }
+                        }
                     }
                     if (within > 1) st.ambiguous++
                     if (best <= GraphPieces.JOIN_M) st.maxJoinedM = max(st.maxJoinedM, best)
@@ -441,6 +473,8 @@ class PartitionedGraphBuild(
         /** A node this close to a square's edge (metres) lies on it: a clipped end, moved only by the microdegree rounding. */
         private const val BORDER_M = 0.5
         private const val CELL_E6 = 100.0 // 0.0001 degree cells, as GraphPiece's tolerant match
+        /** T577: places kept in [TwinStats.lostAt]. */
+        private const val LOST_SAMPLES = 20
         private fun cell(lon: Int, lat: Int): Long = (floor(lon / CELL_E6).toLong() shl 32) xor (floor(lat / CELL_E6).toLong() and 0xFFFFFFFFL)
     }
 
@@ -586,14 +620,23 @@ class TwinStats {
     var ambiguous = 0
     var corners = 0
     var maxJoinedM = 0.0
+    /**
+     * T577: of [none], the nodes whose nearest across the border lies within [RoutingGraphBuilder.BORDER_JOIN_M]: what the
+     * border join of a build over both sides may have joined and pieces built apart do not. Each end counts, so a pair is two.
+     */
+    var lost = 0
+    /** T577: where the first of [lost] lie (lat, lon). */
+    val lostAt = ArrayList<Pair<Double, Double>>()
 
     operator fun plusAssign(o: TwinStats) {
         borderNodes += o.borderNodes; exact += o.exact; within1m += o.within1m; within2m += o.within2m; none += o.none; noneFromFirst += o.noneFromFirst
         ambiguous += o.ambiguous; corners += o.corners; maxJoinedM = max(maxJoinedM, o.maxJoinedM)
+        lost += o.lost; lostAt += o.lostAt
     }
 
     fun json(): Map<String, Any?> = linkedMapOf(
         "borderNodes" to borderNodes, "exact" to exact, "within1m" to within1m, "within2m" to within2m, "noTwin" to none,
+        "lost2to3m" to lost, "lostAt" to lostAt.map { listOf(it.first, it.second) },
         "ambiguous" to ambiguous, "corners" to corners, "maxJoinedM" to (kotlin.math.round(maxJoinedM * 1000) / 1000.0),
         "noTwinPer200" to if (borderNodes == 0) null else kotlin.math.round(none * 200_000.0 / borderNodes) / 1000.0,
         "ambiguousPer200" to if (borderNodes == 0) null else kotlin.math.round(ambiguous * 200_000.0 / borderNodes) / 1000.0,

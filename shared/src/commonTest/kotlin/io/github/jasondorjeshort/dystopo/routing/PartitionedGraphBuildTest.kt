@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.routing
 
+import io.github.jasondorjeshort.dystopo.dem.Terrarium
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import io.github.jasondorjeshort.dystopo.mvt.Feature
@@ -10,6 +11,8 @@ import io.github.jasondorjeshort.dystopo.mvt.Value
 import io.github.jasondorjeshort.dystopo.mvt.VectorTile
 import io.github.jasondorjeshort.dystopo.pmtiles.ByteSink
 import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
+import io.github.jasondorjeshort.dystopo.tiles.ArgbImage
+import io.github.jasondorjeshort.dystopo.tiles.ImageDecoder
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -200,6 +203,54 @@ class PartitionedGraphBuildTest {
         assertEquals(0, stats.none, stats.json().toString())
         assertEquals(0, stats.ambiguous, stats.json().toString())
         assertTrue(stats.borderNodes > stats.exact, "jittered tiles cut some crossings apart: ${stats.json()}")
+    }
+
+    @Test
+    fun aRoadCutTwoToThreeMetresApartAtABlocksEdgeIsLostToPiecesAndCounted() {
+        // T577 (ADR 0089 item 11): the build over both sides joins these ends (T524), pieces built apart join within 2 m only.
+        val f = BorderJoinFixture()
+        for ((rightY, gap, lost) in listOf(Triple(f.rightY, 1.4..1.6, 0), Triple(f.rightY + 3, 2.1..2.9, 2))) {
+            assertTrue(f.gapM(rightY) in gap, "${f.gapM(rightY)} m")
+            val tiles = f.pair(f.props("tertiary"), f.props("tertiary"), rightY = rightY)
+            val toY = f.rightAt(2000.0, rightY)
+            assertIs<RouteResult.Found>(f.across(f.build(RoutingGraphBuilder(), tiles), TravelMode.DRIVE, toY), "one graph")
+            val pieces = PartitionedGraphBuild.partitions(14, tiles.keys).map { p ->
+                PartitionedGraphBuild().partition(14, p.x, p.y, p.ids, "piece", "p1-${p.x}-${p.y}") { tz, tx, ty -> tiles[TileIds.fromZxy(tz, tx, ty)] }
+            }
+            val stats = PartitionedGraphBuild.twinStats(pieces.map { it.tile!!.graph to setOf(RoutingGraphBuilder.tileKey(it.x, it.y)) }, PartitionedGraphBuild.ZOOM)
+            assertEquals(lost, stats.lost, stats.json().toString())
+            assertEquals(lost, stats.none, stats.json().toString())
+            assertEquals(lost, stats.lostAt.size)
+            val r = f.across(TiledGraph(emptyList(), files = pieces.map { p -> PieceFile(p.x, p.y) { o, n -> p.file.copyOfRange(o.toInt(), minOf(p.file.size.toLong(), o + n).toInt()) } }), TravelMode.DRIVE, toY)
+            if (lost == 0) assertIs<RouteResult.Found>(r) else assertIs<RouteResult.Failed>(r)
+        }
+    }
+
+    @Test
+    fun aPiecesHeightsAreItsOwnTilesAlone() {
+        // Heights rising to the east and the south; a tile's bytes name it, the decoder paints it.
+        val px = 331; val py = 722; val z = 13; val size = 16
+        fun ele(gx: Double, gy: Double) = 1000 + (gx - px * 4 * size) + 2 * (gy - py * 4 * size)
+        val decoder = ImageDecoder { b ->
+            val (tx, ty) = b.decodeToString().split(' ').map { it.toInt() }
+            ArgbImage(size, size, IntArray(size * size) { Terrarium.encode(ele(tx * size + it % size + 0.5, ty * size + it / size + 0.5).toFloat()) })
+        }
+        val asked = HashSet<Pair<Int, Int>>()
+        val own = PartitionedGraphBuild.ownHeights(px, py, z, decoder, size) { tz, x, y -> assertEquals(z, tz); asked += x to y; "$x $y".encodeToByteArray() }
+        fun at(fx: Double, fy: Double) = own.elevation(WebMercator.yToLat(py + fy, 11), WebMercator.xToLon(px + fx, 11))
+        val across = 4.0 * size
+        // Inside, across its own tiles' borders too, as the whole elevation gives it.
+        for ((fx, fy) in listOf(0.5 to 0.5, 0.25 to 0.75, 0.3 to 0.61)) assertEquals(1000 + fx * across + 2 * fy * across, at(fx, fy), 0.02)
+        // On the four edges and past them, where a cut road's end lies: the edge pixel's height, half a pixel in.
+        assertEquals(1000 + 0.5 + across, at(0.0, 0.5), 0.02)
+        assertEquals(1000 + across - 0.5 + across, at(1.0, 0.5), 0.02)
+        assertEquals(1000 + across / 2 + 1, at(0.5, 0.0), 0.02)
+        assertEquals(1000 + across / 2 + 2 * (across - 0.5), at(0.5, 1.0), 0.02)
+        assertEquals(1000 + across - 0.5 + 2 * (across - 0.5), at(1.0000001, 1.0000001), 0.02)
+        assertTrue(asked.isNotEmpty())
+        assertTrue(asked.all { (x, y) -> x shr 2 == px && y shr 2 == py }, "$asked")
+        // A tile that is not held is no height, not a neighbour's.
+        assertTrue(PartitionedGraphBuild.ownHeights(px, py, z, decoder, size) { _, _, _ -> null }.elevation(WebMercator.yToLat(py + 0.5, 11), WebMercator.xToLon(px + 0.5, 11)).isNaN())
     }
 
     @Test

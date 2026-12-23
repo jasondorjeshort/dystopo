@@ -412,6 +412,59 @@ outdoors pack, 24,266 z14 tiles, 421 partitions) in 53 s, peak heap 303 MB (medi
 420 z14 tiles, 12 partitions) in 17 s, peak 313 MB, the densest 326,573 vertices, 4.46 MB, 17.7 MB. The one pass of the
 box needed 4.3 GB of heap.
 <!-- end T456 -->
+<!-- T577 -->
+## Routing pieces, and the tile's content hash (T577)
+
+```
+devtool route --partitioned --pack out/rainier-outdoors.pmtiles --pieces                  # the pack's ground as routing pieces, routes on them against the one graph
+devtool route --partitioned --area mont-blanc --tiles-dir <cache>/openfreemap/<build> --pieces --against-tiles <cache>/openfreemap/<another build>   # tiles of a folder, nothing fetched; two builds' tiles by bytes and by hash
+```
+
+ADR 0089 item 11: one piece per z11 map block, from its own tiles and its own z13 heights alone
+(`PartitionedGraphBuild.partition` with `ownHeights`), a graph file of one tile whose fingerprint is its key (`PieceKey`).
+JSON `pieces`: `mapHashes` and `heightHashes` (tiles, `bytes`, `ms`, `slowestMs` of `TileHash`), `against` (`tilesInBoth`,
+`bytesDiffer`, `contentDiffers`), `built` (`pieces`, `withRoads`, `fileBytes`, `buildMs`, `firstKeys`; files in
+`--part-dir`'s `pieces/`), `borders` (as `measure.twins`; `noTwin` ends have nothing within the 2 m join, and `lost2to3m` of
+them, listed in `lostAt`, have an end within 3 m, so the one build's border join may have joined them), `routes` per mode (the pairs of a
+7 by 7 grid in eight bearings at 2, 6, 15 and 30 km: `found` on both, `acrossBlocks`, `foundOnNeither`, `differ`: over 10 m apart
+or found on one only, the first ten in `differing`; `worst`), `files` (`reads`: each opens and closes the file, none stays
+open; `unreadable`).
+
+### The tile's content hash
+
+`shared/.../areas/TileHash.kt`, one function for the phone and the server. Its values are kept in block files and in
+listings, so **any change of a value raises `TileHash.VERSION`**, and `TileHashTest` pins values computed by another program.
+16 bytes: byte 0 is the version (1), then the first 15 bytes of SHA-256 over `DYTH`, the version, a kind byte and a body.
+Hashes of two versions do not compare (`same` answers null): neither "equal" nor "changed".
+
+| Kind | Tile | Body |
+|---|---|---|
+| 1 | A vector tile, decompressed when gzip | below |
+| 2 | An elevation tile, 8-bit RGB or RGBA PNG | width, height, then R, G, B of each pixel row by row; alpha left out |
+| 0 | Anything else: does not decode, another format, past a cap | the bytes as given |
+
+Kind 1, with unsigned LEB128 varints, strings as length and stored bytes, and "sorted" by unsigned bytes with a prefix first:
+
+- The tile: the number of layers that have a feature, then their encodings, sorted.
+- A layer: name; extent (4096 when absent); the keys its features use, each once, sorted (count, strings); the values they use,
+  the same (count, encodings); the number of features; their encodings, sorted.
+- A value: 1 and a string; 2 and a float's 4 bytes or 3 and a double's 8, most significant first; 4 and an integer of 0 or more; 5
+  and `-1 - n` for a negative one; 6 and 0 or 1 for a boolean. An integer is its value whether stored as int, uint or sint.
+- A feature: a byte of geometry type (0 unknown); the number of properties, and per property the places of its key and its value in
+  the sorted lists, by key (the last of a repeated key counts); the number of paths, and per path the number of points and
+  each point's x and y as stored, zigzag differences to the point before, running on from path to path.
+
+So the compression, the order of layers, features, properties and tables, unused table entries, feature ids, the spec version
+and ClosePath do not count; one unit of one vertex does, and the order of a line's points and of a feature's parts. Caps, checked
+before anything is allocated: 8 MiB decompressed, 524,288 features, keys and values, an image of 1,024 pixels a side.
+
+### The piece's key
+
+`shared/.../routing/PieceKey.kt`, whose KDoc has the layout: `p1-` and 32 hex digits over the block's square, the hash of each of its map
+tiles at the zoom read (z14) and of each z13 height tile, or that it is not there, how the tiles are read, and
+`GraphTileFile.VERSION`. Not in it: neighbours, the dataset's name, the build time. A piece whose bytes would change for the
+same tiles needs `GraphTileFile.VERSION` raised, as every graph file does.
+<!-- end T577 -->
 <!-- T516 -->
 `nav replay --plan-time-s <s>` (T516): the plan's own time for the line (the route card's, as the phone passes it to
 navigation). With `--mode drive`, `path.plannedTimeS` is it and each progress sample's `endS` runs at its mean speed over

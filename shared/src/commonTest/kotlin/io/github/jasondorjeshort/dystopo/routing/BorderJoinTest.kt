@@ -161,8 +161,11 @@ internal class BorderJoinFixture {
     fun straightM(): Double { val a = from; val b = to(rightAt(2000.0)); return TrackStats.distanceM(a.first, a.second, b.first, b.second) }
 
     /** From the western copy at x = 2000 to the eastern tile's point (2000, [toY]) (its units; default on the road's eastern copy). */
-    fun across(g: RoutingGraph, mode: TravelMode, toY: Double = rightAt(2000.0)): RouteResult {
+    fun across(g: RoutingGraph, mode: TravelMode, toY: Double = rightAt(2000.0)): RouteResult =
+        across(TiledGraph(listOf(GraphTileFile.open(GraphTileFile.encode(g)))), mode, toY)
+
+    fun across(pieces: GraphPieces, mode: TravelMode, toY: Double = rightAt(2000.0)): RouteResult {
         val a = from; val b = to(toY)
-        return TileRouter(TiledGraph(listOf(GraphTileFile.open(GraphTileFile.encode(g))))).route(a.first, a.second, b.first, b.second, mode, 5.0)
+        return TileRouter(pieces).route(a.first, a.second, b.first, b.second, mode, 5.0)
     }
 }

@@ -291,27 +291,71 @@ class GraphTileCache(
 }
 
 /**
+ * T577 (ADR 0089 item 11): one routing piece's file, known by its square ([x], [y] at [GraphTiler.ZOOM]) without being opened:
+ * a phone holds one a map block, thousands of them. Its header is read when a route first asks for the square, its body when
+ * the piece is needed; the decoded piece then lives in the [GraphTileCache], keyed by [archive], so keep one object a file for
+ * as long as the file stands (a rebuilt file is a new object).
+ *
+ * [read] (offset, length) opens the file, reads and closes it, so no piece holds a file open between reads: what is open at
+ * once is at most the threads reading, however many pieces there are. It returns fewer bytes when the file is shorter, none
+ * when it is gone. A piece is read three times in all (two short reads for the header).
+ */
+class PieceFile(val x: Int, val y: Int, private val read: (offset: Long, length: Int) -> ByteArray) {
+    private val opened: Pair<GraphTileArchive?, String?> by lazy {
+        try {
+            val a = GraphTileFile.open(read)
+            require(a.tileZoom == GraphTiler.ZOOM && a.entries.all { it.x == x && it.y == y }) { "not the routing piece of ${GraphTiler.ZOOM}/$x/$y" }
+            a to null
+        } catch (e: IllegalArgumentException) {
+            null to (e.message ?: e.toString())
+        }
+    }
+
+    /** The open file; null when it is no readable piece of this square ([error] says why, and it is not read again). Reads the header the first time. */
+    val archive: GraphTileArchive? get() = opened.first
+    val error: String? get() = opened.second
+}
+
+/**
  * The graph files of every pack, as one tiled network (T76): a tile is looked up in each file, and
  * pieces from different packs join at their boundary nodes, so a route runs across pack borders.
  * All files must share one tile zoom.
+ *
+ * T577: [files], the routing pieces, are found through an index by square, so a tile asks the few files that lie on it and
+ * never the others, and the pieces no route comes near are not opened. In the [GraphPieces] indexes they follow [archives].
  */
-class TiledGraph(val archives: List<GraphTileArchive>, val cache: GraphTileCache = GraphTileCache()) : GraphPieces {
+class TiledGraph(val archives: List<GraphTileArchive>, val cache: GraphTileCache = GraphTileCache(), val files: List<PieceFile> = emptyList()) : GraphPieces {
     init {
         require(archives.map { it.tileZoom }.distinct().size <= 1) { "graph files with different tile zooms: ${archives.map { it.tileZoom }}" }
+        require(files.isEmpty() || archives.all { it.tileZoom == GraphTiler.ZOOM }) { "routing pieces lie at z${GraphTiler.ZOOM}" }
+    }
+
+    /** T577: the places in [files] by square. */
+    private val bySquare: Map<Long, IntList> = HashMap<Long, IntList>(files.size * 2).also { m ->
+        files.forEachIndexed { i, f -> m.getOrPut(GraphTileArchive.key(f.x, f.y)) { IntList(1) }.add(i) }
+    }
+
+    /** Every open file on the square, with its index; an archive may still lack the tile. */
+    private inline fun at(x: Int, y: Int, each: (Int, GraphTileArchive) -> Unit) {
+        for (i in archives.indices) each(i, archives[i])
+        val here = bySquare[GraphTileArchive.key(x, y)] ?: return
+        for (k in 0 until here.size) files[here[k]].archive?.let { each(archives.size + here[k], it) }
     }
 
     override val tileZoom: Int = archives.firstOrNull()?.tileZoom ?: GraphTiler.ZOOM
-    override val isEmpty: Boolean get() = archives.all { it.entries.isEmpty() }
-    override val fileCount: Int get() = archives.size
+    /** True with no file at all; a routing piece counts unopened, so a network of pieces without a road is not empty here. */
+    override val isEmpty: Boolean get() = archives.all { it.entries.isEmpty() } && files.isEmpty()
+    override val fileCount: Int get() = archives.size + files.size
 
-    override fun pieces(x: Int, y: Int): List<GraphPiece> = archives.withIndex().mapNotNull { (i, a) -> cache.get(a, i, x, y) }
+    override fun pieces(x: Int, y: Int): List<GraphPiece> = ArrayList<GraphPiece>(1).also { out -> at(x, y) { i, a -> cache.get(a, i, x, y)?.let { out += it } } }
 
-    override fun sources(x: Int, y: Int): List<Pair<Int, GraphSource>> = archives.withIndex().filter { (_, a) -> a.has(x, y) }.map { (i, a) -> i to a.source }
+    override fun sources(x: Int, y: Int): List<Pair<Int, GraphSource>> = ArrayList<Pair<Int, GraphSource>>(1).also { out -> at(x, y) { i, a -> if (a.has(x, y)) out += i to a.source } }
 
-    override fun piece(index: Int, x: Int, y: Int): GraphPiece? = archives.getOrNull(index)?.let { cache.get(it, index, x, y) }
+    override fun piece(index: Int, x: Int, y: Int): GraphPiece? =
+        (archives.getOrNull(index) ?: files.getOrNull(index - archives.size)?.archive)?.let { cache.get(it, index, x, y) }
 
     /** Whole-network figures: what keeping every tile in memory would take (the T76 comparison). */
-    fun wholeBytes(): Long = archives.sumOf { a -> a.entries.sumOf { e -> a.tile(e.x, e.y)?.let { g -> g.adjStart; g.nearest(0.0, 0.0, 1.0); g.approxBytes() } ?: 0L } }
+    fun wholeBytes(): Long = (archives + files.mapNotNull { it.archive }).sumOf { a -> a.entries.sumOf { e -> a.tile(e.x, e.y)?.let { g -> g.adjStart; g.nearest(0.0, 0.0, 1.0); g.approxBytes() } ?: 0L } }
 
     companion object {
         /** Bounding box test helper: tiles whose square lies within [m] metres of a point. */
