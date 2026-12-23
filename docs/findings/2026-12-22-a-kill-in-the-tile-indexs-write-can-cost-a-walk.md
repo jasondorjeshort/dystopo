@@ -55,7 +55,7 @@ Both contradict the KDoc of `fold`: "A kill at any point leaves a snapshot and j
 
 ## Next
 
-Wave 61, in `app/online/TileCache.kt` (T557 did not touch it):
+T593 (wave 61, `docs/TASKS.md`), in `app/online/TileCache.kt` (T557 did not touch it):
 
 - Keep `.old`'s records until the merge's snapshot is in place (for example: while `.old` still extends the snapshot in place,
   append the current journal's records to it instead of replacing it), and never let the journal's name hold an empty file
