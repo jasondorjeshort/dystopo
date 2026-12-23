@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-22
 
+- T592: A map or the area list is never lost to a failed rename (bug, found 2026-12-22)
 - T534: The sky views' first second shows old data (idea 2026-12-02)
 - T563: The pure core: wanted, blocks, the pick, releases (ADR 0089 items 3, 5, 6, 7)
 - T554: The render queue renders a tile twice under load (wave 59's close) [W59R]
