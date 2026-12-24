@@ -454,6 +454,7 @@ Hashes of two versions do not compare (`same` answers null): neither "equal" nor
 | 1 | A vector tile, decompressed when gzip | below |
 | 2 | An elevation tile, 8-bit RGB or RGBA PNG | width, height, then R, G, B of each pixel row by row; alpha left out |
 | 0 | Anything else: does not decode, another format, past a cap | the bytes as given |
+| 3 | A block (`TileHash.block`, T581), not a tile | its tiles' 16-byte hashes from the root to one depth, level by level and row by row; 16 zero bytes for a tile the source has none of |
 
 Kind 1, with unsigned LEB128 varints, strings as length and stored bytes, and "sorted" by unsigned bytes with a prefix first:
 

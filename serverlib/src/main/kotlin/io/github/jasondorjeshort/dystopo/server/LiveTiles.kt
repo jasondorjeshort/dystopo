@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.server
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpHandler
 import com.sun.net.httpserver.HttpServer
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.CellSchemas
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.attribution.PackAttribution
@@ -79,6 +80,9 @@ import kotlin.math.min
  *
  * T564 (ADR 0089 item 2): an `/osm` tile says its schema in `X-Dystopo-Schema` ([Tile.schema]), and `/version` names this
  * server itself (`server`, [serverId]), so a phone knows it again at another address.
+ *
+ * T581 (ADR 0089 item 10): `/blocks` lists content hashes of the tiles held here, by block, and what their data is dated
+ * ([BlockHashes]); it fetches and renders nothing.
  */
 class LiveTiles(
     demPacks: List<File>,
@@ -159,6 +163,12 @@ class LiveTiles(
 
     /** A PMTiles pack; tile lookups skip the archive when the tile is outside its header zooms and bounds. */
     class Pack(val file: File, private val fallbackIds: List<String> = emptyList()) {
+        /** T581: the file as it was opened, by name, length and time (as [packsHash]); taken before anything is read from it. */
+        val identity: String = identityOf(file)
+
+        /** T581: the file on disk is still the one opened: not replaced under this pack, nor deleted. */
+        fun unchanged(): Boolean = identityOf(file) == identity
+
         val reader: PmtilesReader = PmtilesReader.open(FileRangeSource(file), Gzip.decompressors)
         private val h = reader.header
 
@@ -180,6 +190,17 @@ class LiveTiles(
             CellSchemas.ofProfile(runCatching { PackPrecedence.vectorProfile(synchronized(this) { reader.metadata() }) }.getOrNull())
         }
 
+        /**
+         * T581: the date of its data (ms): the replication time Planetiler read from the OSM extract, the key a phone reads when
+         * it unpacks the same file, else the planet build a `/build` pack was cut from. Null when its metadata names neither
+         * (every elevation pack, and one built from an Overpass answer).
+         */
+        val dataMs: Long? by lazy {
+            val meta = runCatching { synchronized(this) { reader.metadata() } }.getOrDefault(emptyMap())
+            (meta["planetiler:osm:osmosisreplicationtime"] as? String)?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
+                ?: (meta["dystopo:source_build"] as? String)?.let(::buildDateMs)
+        }
+
         /** This pack's copy of tile z/x/y is complete: inside its bounds, or [wholeTiles]. */
         fun complete(z: Int, x: Int, y: Int): Boolean = wholeTiles || contains(z, x, y)
 
@@ -191,6 +212,11 @@ class LiveTiles(
         /** The tile overlaps the pack's bounds at a zoom the pack has. */
         fun covers(z: Int, x: Int, y: Int): Boolean {
             if (z < h.minZoom || z > h.maxZoom) return false
+            return touches(z, x, y)
+        }
+
+        /** The tile overlaps the pack's bounds, whatever its zoom (T581: so can any tile under it). */
+        fun touches(z: Int, x: Int, y: Int): Boolean {
             val (west, south, east, north) = edges(z, x, y).toList()
             return east > h.minLon && west < h.maxLon && north > h.minLat && south < h.maxLat
         }
@@ -206,7 +232,16 @@ class LiveTiles(
             return west >= h.minLon - e && east <= h.maxLon + e && south >= h.minLat - e && north <= h.maxLat + e
         }
 
-        fun tile(z: Int, x: Int, y: Int): ByteArray? = if (!covers(z, x, y)) null else synchronized(this) { reader.tile(z, x, y) }
+        private val data = FileRangeSource(file)
+
+        /** T581: only the directory is read under the lock, so the hashing behind `/blocks` never holds up a tile's request. */
+        fun tile(z: Int, x: Int, y: Int): ByteArray? {
+            if (!covers(z, x, y)) return null
+            val e = synchronized(this) { reader.findEntry(z, x, y) } ?: return null
+            val stored = data.read(h.tileDataOffset + e.offset, e.length)
+            check(stored.size == e.length) { "$file: tile $z/$x/$y has ${stored.size} of ${e.length} bytes" }
+            return reader.decompress(h.tileCompression, stored)
+        }
 
         fun has(z: Int, x: Int, y: Int): Boolean = covers(z, x, y) && synchronized(this) { reader.findEntry(z, x, y) != null }
 
@@ -251,6 +286,27 @@ class LiveTiles(
         osmVersion(resolve = true)?.let { m["osm"] = it }
         glyphDir?.let { m["assets"] = assetManifest(it).version }
     }
+
+    /** T581: the packs of [layer] as they are now, in the order the tile routes ask them. */
+    internal fun packs(layer: BlockLayer): List<Pack> = (if (layer == BlockLayer.MAP) osms else dems).toList()
+
+    /**
+     * T581: the planet build `/osm` serves: the one in use, else the one the TileJSON kept on disk names, whatever its age. Null
+     * when neither is there; asking never goes out.
+     */
+    internal fun heldBuild(): String? = ofmBuild ?: runCatching { parseOfmTileJson(File(tileRoot, "openfreemap/planet.json").readText()).second }.getOrNull()
+
+    /**
+     * T581: the latest data date (ms) of what [layer]'s tiles come from: its packs' ([Pack.dataMs]) and, for the map, the planet
+     * build's. Null when none is known, as for elevation. One place's own date is in [BlockHashes.listing].
+     */
+    fun dataMs(layer: BlockLayer): Long? =
+        (packs(layer).map { it.dataMs } + if (layer == BlockLayer.MAP) heldBuild()?.let(::buildDateMs) else null).filterNotNull().maxOrNull()
+
+    private val blockHashesLazy = lazy { BlockHashes(this, File(tileRoot, "hashes")) }
+
+    /** T581: `/blocks`. */
+    val blockHashes: BlockHashes by blockHashesLazy
 
     @Volatile private var serverIdRead: String? = null
 
@@ -494,7 +550,7 @@ class LiveTiles(
         provenanceOf.putIfAbsent("dem/$id", t.provenance)
     }
 
-    private fun demFile(id: TileId) = File(demCacheDir, "${id.z}/${id.x}/${id.y}.png")
+    internal fun demFile(id: TileId) = File(demCacheDir, "${id.z}/${id.x}/${id.y}.png")
 
     private fun readDemCache(id: TileId): Tile? {
         val png = demFile(id)
@@ -526,6 +582,7 @@ class LiveTiles(
         Http.partFile(png).also { it.writeBytes(dem.png) }.let { Http.publish(it, png) }
         liveCache.added(side)
         liveCache.added(png)
+        if (blockHashesLazy.isInitialized()) blockHashes.rendered(id) // T581: a tile evicted and made again may differ
         val t = Tile(dem.png, labelFor(dem.provenance), false, dem.provenance)
         remember(id, t)
         return t
@@ -645,6 +702,9 @@ class LiveTiles(
         return Tile(merged, "pack+openfreemap", base.cached, ids, MapSchema.MIXED)
     }
 
+    /** Where tile [id] of the planet build [build] is kept; an empty file says the host has none. */
+    internal fun ofmFile(build: String, id: TileId): File = File(tileRoot, "openfreemap/$build/${id.z}/${id.x}/${id.y}.pbf")
+
     /** The OpenFreeMap build id and its TileJSON (`vector_layers` etc.), as cached for the live route. */
     fun openFreeMapTileJson(): Pair<String, Map<String, Any?>> {
         val build = ofm.second
@@ -660,7 +720,7 @@ class LiveTiles(
         require(valid(z, x, y) && z <= OSM_MAX_ZOOM) { "no OpenFreeMap tile $z/$x/$y" }
         val (template, build) = ofm
         val id = TileId(z, x, y)
-        val file = File(tileRoot, "openfreemap/$build/$z/$x/$y.pbf")
+        val file = ofmFile(build, id)
         if (file.isFile) {
             // T74: evicted between the check and the read: fetched again below.
             val bytes = try { file.readBytes() } catch (_: java.io.IOException) { null }
@@ -848,6 +908,7 @@ class LiveTiles(
         if (RouteRoutes.handle(ex, this, demoPage)) return // T68: /route* (route planning in the browser), /trips.js
         if (path == "/build" || path.startsWith("/build/") || path == "/area") return builds.handle(ex, path) // T75: /area
         catalog.route(path, ex.requestMethod)?.let { (status, body) -> return reply(ex, JsonWriter.write(body).toByteArray(), "application/json", status) }
+        if (path == BlockHashes.ROUTE || path.startsWith("${BlockHashes.ROUTE}/")) return blockHashes.handle(ex, path) // T581
         if (path.startsWith("/out/")) return ServeStatic.serve(ex, outDir, path.removePrefix("/out/"))
         SpriteSheets.route(path, outDir)?.let { (bytes, type) -> return reply(ex, bytes, type) }
         if (path == "/version") { // T74; T564: `server`
@@ -975,6 +1036,7 @@ class LiveTiles(
                 "live" to liveCache.json(), "openfreemap" to ofmCache.json(),
                 "derived" to derivedCache.json() + mapOf("hits" to derivedHits.get(), "made" to derivedMade.get()),
             ),
+            "blockHashes" to if (blockHashesLazy.isInitialized()) blockHashes.json() else null, // T581
             // T92: the byte budget on the elevation readers' own downloads (SourceBudget), when one is installed.
             "sourceDownloads" to SourceBudget.current?.json(),
             "versions" to linkedMapOf<String, Any?>("dem" to demVersion, "osm" to osmVersion()),
@@ -1276,6 +1338,13 @@ class LiveTiles(
             val y0 = tileOf(window[1]).coerceIn(0, n - 1)
             val y1 = tileOf(window[1] + window[3] - 1).coerceIn(0, n - 1)
             return (y0..y1).flatMap { y -> (x0..x1).map { x -> TileId(az, x, y) } }
+        }
+
+        private fun identityOf(file: File) = "${file.name}:${file.length()}:${file.lastModified()}"
+
+        /** T581: the date a planet build's name begins with (`20260101_080001_pt`), ms; null when it begins otherwise. */
+        fun buildDateMs(build: String): Long? = Regex("^(\\d{4})(\\d\\d)(\\d\\d)_(\\d\\d)(\\d\\d)(\\d\\d)(?!\\d)").find(build)?.destructured?.let { (y, mo, d, h, mi, s) ->
+            runCatching { java.time.Instant.parse("$y-$mo-${d}T$h:$mi:${s}Z").toEpochMilli() }.getOrNull()
         }
 
         /** The tile URL template and build id (the path segment naming the planet build) from OpenFreeMap's TileJSON. */

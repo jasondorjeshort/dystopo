@@ -203,6 +203,8 @@ The same as `devtool serve --live` (`LiveTiles.kt` documents each), plus three:
   server's own id, 32 random hex digits that name no place, person or machine, so a phone that reaches one server
   at two addresses knows it. It is made at the first `GET /version` and kept in `<outDir>/server-id.txt`; it is
   absent when that file cannot be written (a phone then knows the server by its address, as an older server).
+- `POST /blocks`, `GET /blocks`, `GET /blocks/{layer}/{z}/{x}/{y}?depth=` (T581): content hashes of the tiles held here, by block,
+  and the date of their data; fetches and renders nothing. Below, What changed. Open.
 - `GET /assets/manifest.json` (T74): the style assets with their SHA-256: every glyph range of the style's
   fonts present in `glyphsDir` and the four sprite files, as `{"version", "files": [{"path", "url",
   "sha256", "bytes"}]}`. A phone fetches every file whose hash differs from its copy, so a changed sprite
@@ -564,6 +566,96 @@ catalog downloader (resumable, SHA-256 checked, installed only when every archiv
 through the online tile fetcher into the tile cache (tiles already cached or in an offline map are skipped, so a
 second run resumes; a DEM tile that is not a PNG is dropped and counted), and the area's tiles are pinned
 there until the user unpins it.
+
+## What changed (T581)
+
+`/blocks` says what the server's tiles are by content, so that a phone fetches only the tiles that differ (ADR 0089 item 10).
+**Answering fetches and renders nothing**: it speaks only of tiles held here, and calls the rest unknown. Open like the
+tiles it describes (no token, no quota beyond the limits below). Code: `serverlib/.../BlockHashes.kt`.
+
+A **block** is what `shared/.../areas/Blocks.kt` says: of `osm` a z11 tile with its z12 to z14 (85 tiles), of `dem` a z13 tile
+with its z14 and z15 (21); a shallower tile is a block of one. It is named by its root, `z/x/y`. **Depth** is the zoom it is asked
+down to (`osm` 11 to 14, `dem` 13 to 15; the deepest when left out): a phone holding elevation to z13 asks depth 13, and hashes of
+two depths do not compare. For a shallower tile the depth says nothing.
+
+### One hash per block
+
+```
+curl -X POST --data '{"layer": "osm", "depth": 14, "blocks": ["11/327/715", "11/328/715", "9/81/178"]}' https://maps.example.org/blocks
+```
+
+One layer and one depth an ask, at most 4,096 blocks (named twice counts once in the answer). 200:
+
+```
+{"layer": "osm", "depth": 14, "groups": [
+  {"version": "91c2e07a5b3d4f18", "dataMs": 1792873251000,
+   "hashes": {"11/327/715": "01a98a54574d7972ffa85563bcf82414"}, "unknown": [], "pending": []},
+  {"version": "20261220_080001_pt", "dataMs": 1797753601000,
+   "hashes": {}, "unknown": ["11/328/715"], "pending": ["9/81/178"]}],
+ "retryAfterS": 5}
+```
+
+Every block asked is in exactly one place of one group; a group is the blocks with one `version` and date, in no order that
+means anything.
+
+- **`hashes`**: every tile of the block is known. The hash is `TileHash.block` over its tiles' `TileHash`
+  (`shared/.../areas/TileHash.kt`), so a phone with a hash per tile works out the same one. Equal: nothing to fetch, whatever
+  `version` and `dataMs` say. Different: ask for the block's tiles, below. The first byte is `TileHash.VERSION`; another first
+  byte is another definition, and says neither "equal" nor "changed" (`TileHash.same`).
+- **`unknown`**: at least one tile is not held here (nobody asked for it yet, or the cache dropped it), or is one the server
+  makes when it is asked: the public tile merged with an offline map's cut edge. A pack that cannot be read, or whose file was
+  replaced or deleted under the server, is unknown too. Refresh such a block whole when its `version` is not the one it was
+  stored with and its date is not older; or ask for its tiles, and leave out those that are known and equal.
+- **`pending`**: held, and being hashed for the first time. Nothing is wrong and nothing need be fetched: keep the block and ask
+  for these again after `retryAfterS` seconds (there only when something is pending). An ask waits 2 seconds at most, so a
+  first ask for a large area comes back mostly pending while the server goes on in the background.
+
+**`version`** names what the block's own tiles come from: 16 hex digits for the offline maps that hold them, the planet build
+(`20261220_080001_pt`) where the public tile is served, `best-v2` where elevation is rendered, joined with a dot when it is
+several. It is a name, to be compared for equality only. An offline map added elsewhere does not move it, unlike the route-wide
+versions of `/version` and `X-Dystopo-Version`: do not compare it with those. `null`: the server has not learnt its planet build yet
+(asking `/version` or any `/osm` tile makes it), or serves nothing there (elevation above z6); treat it as no version.
+
+**`dataMs`** is the date of the data, milliseconds since 1970, the latest among what the block's tiles come from, or `null` when no
+date is known. "Newer" (ADR 0089 item 6) is a later one from the same server. By layer:
+
+| Layer | From | Date |
+|---|---|---|
+| `osm` | an offline map built from an extract | the extract's replication time, the archive's `planetiler:osm:osmosisreplicationtime` (what a phone reads when it unpacks the same file) |
+| `osm` | an offline map cut from the public tiles (`/build`) | its planet build's, `dystopo:source_build` |
+| `osm` | the public tile | the time the planet build's name begins with (UTC); its data is some hours older |
+| `osm` | an offline map from an Overpass answer | none |
+| `dem` | anything | none: no source says; ADR 0060's age (365 days) counts from when the phone fetched it |
+
+### One block's tiles
+
+`GET /blocks/osm/11/327/715?depth=14`, answered at once (a second at most for a dense block), never pending:
+
+```
+{"layer": "osm", "block": "11/327/715", "depth": 14, "version": "91c2e07a5b3d4f18", "dataMs": 1792873251000, "hash": "01a9...",
+ "tiles": {"11/327/715": "01c3...", "12/654/1430": "0142..."}, "none": ["14/2616/5720"], "unknown": []}
+```
+
+Each tile to the depth is in one of the three: `tiles` with its `TileHash`, over the bytes `/osm` or `/dem` sends (as sent, not
+gzipped); `none`, held as "the source has no tile here" (`/osm` answers it 200 with no bytes); `unknown`, as above, to be
+fetched. `hash` is the block's, `null` when a tile is unknown. If `version` or `hash` is not what the listing said, the server
+changed in between: use this answer. A tile fetched next can be of a still later state; the phone's own `TileHash` of it tells.
+
+### Limits, errors, older servers
+
+`GET /blocks` answers `layers` (`osm` and `dem`: `root`, `deepest`, and `dataMs`, the latest date of the whole layer, for showing and not
+for judging a block), `maxBlocks` and `hashVersion`. Errors are JSON, `{"error", "status"}`: 400 for a body, layer, depth or name it
+cannot read; 413 over 4,096 blocks or 128 KiB; 405 for another method. **An older server answers 404** to all of it, with
+plain text: take every block as unknown with the version of `/version` and no date, as before.
+
+### When it is worked out, and what it keeps
+
+On the first ask, on half the processors (one to four threads) at low priority, at most 16,384 blocks waiting; what does not fit
+is pending and comes in with a later ask. Only the block's hash is kept (a block's tiles are hashed again when they are asked):
+28 bytes on disk in `<cache.tileDir>/hashes/`, a file per version, so a restart starts warm and a pack that comes back is known at
+once; least recently used files go past 64 MB. In memory about 100 bytes a block, at most 400,000 blocks a store. Hashes of
+blocks with rendered elevation are in memory only, and go when a tile of theirs is rendered again. Hashes are counted by
+`/stats` › `blockHashes`: `asks`, `blocksHashed`, `tilesHashed`, `queued`, `running`, `inMemory`, `disk`.
 
 ## The sync peer
 
