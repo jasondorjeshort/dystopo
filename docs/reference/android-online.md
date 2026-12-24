@@ -116,9 +116,12 @@ version, so an update still running is a copy beside the old one and takes a blo
   change; where a tile lands nothing is worked out. Figures: `GET /holdings` `picks`.
 - **While the index loads** a tile is looked for on the disk, so the pick is by the tiles held from the first view on; only the
   schemas and dates come later (the cell ledger), and then every pick is made again and what it changed in view drawn once.
-- **A running download redraws only what it changes** (`ServedTiles.kt`): a tile inside an area being downloaded is answered
-  with `Cache-Control: max-age=5` and the copy as its `ETag`, so the map asks again and gets 304 while the same copy answers. A
-  tile drawn before the download began has no expiry: when another copy answers it, its source is refreshed once.
+- **A running download redraws only what it changes** (`ServedTiles.kt`): the app keeps which copy answered each tile drawn
+  lately. Where another answers one in view, its source is made again at the same address, at most every 8 s while a download
+  runs over the view: the map draws what it stored at once and asks with the `ETag` it got (given while an area is
+  being downloaded, naming the copy), and a tile the same copy still answers gets 304 and is not drawn again. It waits for the camera to rest; the elevation is
+  swapped behind hidden copies of its layers (T368), the vector source under the map's last frame (`CoveredOsmRefresh`), so
+  nothing goes blank.
 
 **The tile cache's walk and the background** (T379, ADR 0071; `online/TileCache.kt`, `android-app.md` › The online tile cache's index): the online store's index is walked or read only while the app is on screen or a job runs under its own notification (an area download in the foreground, a recording); a version drop, an area's removal or a download's pinned-budget check that needs the whole index waits for it without a timeout meanwhile, and a background download in the foreground lets the walk run. T390: a kill after a change no longer costs a whole walk (the changes are journalled beside the snapshot and replayed at the next start), and a kill in mid-walk resumes from the walk's last checkpoint (`android-app.md` › The online tile cache's index); the contour cache keeps a snapshot too.
 

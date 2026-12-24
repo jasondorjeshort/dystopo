@@ -529,29 +529,33 @@ class TileService(
         else -> held.overTiles(t.z, t.x, t.y).map { (z, x, y) -> copyNow(Holdings.Role.DEM, z, x, y) }.takeIf { l -> l.any { it != null } }?.joinToString(",")
     }
 
-    /** An area over tile z/x/y is being downloaded now: what answers the tile may change. */
-    private fun changing(z: Int, x: Int, y: Int): Boolean {
-        val running = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.list }.getOrDefault(emptyList()).filter { it.state == "downloading" && it.pack == null && it.opaque == null }
-        if (running.isEmpty()) return false
-        val b = io.github.jasondorjeshort.dystopo.packs.PackPrecedence.tileBounds(z, x, y)
-        return running.any { r -> r.area.bounds.let { a -> a.minLon < b.maxLon && b.minLon < a.maxLon && a.minLat < b.maxLat && b.minLat < a.maxLat } }
+    /** An elevation tile (or one made over such tiles) no copy holds that the maps make from an ancestor: their name, else null. */
+    private fun madeFrom(t: ServedTiles.Tile): String? {
+        if (t.kind == "osm") return null
+        val under = if (t.kind == "dem") listOf(Triple(t.z, t.x, t.y)) else held.overTiles(t.z, t.x, t.y)
+        return under.map { (z, x, y) -> packs.demFor(z, x, y)?.let { identities[it] } ?: return null }.joinToString(",", "made:")
     }
 
-    /** Tile z/x/y of [kind] as [make] answers it, or 304 where [asked] (the map's `If-None-Match`) names the copy that still answers it. */
+    /** The areas being downloaded now: what answers a tile may change. */
+    private fun running() = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.list }.getOrDefault(emptyList()).filter { it.state == "downloading" && it.pack == null && it.opaque == null }
+
+    /**
+     * Tile z/x/y of [kind] as [make] answers it, or 304 where [asked] (the map's `If-None-Match`) names the copy that still
+     * answers it. A tag is only given while an area is being downloaded, so at other times every ask is answered as before.
+     */
     fun answer(kind: String, z: Int, x: Int, y: Int, asked: String?, make: () -> TileResult): TileResult {
         val t = ServedTiles.Tile(kind, z, x, y)
-        if (!changing(z, x, y)) return make().also { r -> if (r.status == 200 || r.status == 404) servedTiles.note(t, copyNow(t), expires = false) }
-        val expires = "Cache-Control" to "max-age=${ServedTiles.EXPIRES_S}"
-        fun tag() = copyNow(t)?.let { "\"%08x\"".format(CRC32().apply { update("$it ${bytesHeld(t)}".toByteArray()) }.value) }
+        fun tag() = (copyNow(t) ?: madeFrom(t))?.let { "\"%08x\"".format(CRC32().apply { update("$it ${bytesHeld(t)}".toByteArray()) }.value) }
         if (asked != null && asked == tag()) {
+            servedTiles.note(t, copyNow(t))
             servedTiles.same()
-            return TileResult(304, "text/plain", ByteArray(0), more = mapOf(expires, "ETag" to asked))
+            return TileResult(304, "text/plain", ByteArray(0), more = mapOf("ETag" to asked))
         }
-        val before = tag()
+        val before = if (running().isNotEmpty()) tag() else null
         val r = make()
-        servedTiles.note(t, copyNow(t), expires = true)
-        val etag = before?.takeIf { r.status == 200 && r.widerZoom == null && it == tag() } // the same copy before and after the bytes were read
-        return if (r.status == 200 || r.status == 404) TileResult(r.status, r.contentType, r.body, r.widerZoom, mapOf(expires) + listOfNotNull(etag?.let { "ETag" to it })) else r
+        if (r.status == 200 || r.status == 404) servedTiles.note(t, copyNow(t))
+        val etag = before?.takeIf { r.status == 200 && r.widerZoom == null && it == tag() } ?: return r // the same copy before and after the bytes were read
+        return TileResult(r.status, r.contentType, r.body, r.widerZoom, mapOf("ETag" to etag))
     }
 
     /** The stored size of a copy's tile, which tells a tile fetched again under the same name from the one before it (0: a map's, which does not change). */
@@ -563,17 +567,21 @@ class TileService(
     }
 
     @Volatile private var lookedAt = picks.generation
+    @Volatile private var redrawnAt = 0L
 
     /** Every 2 s ([OnlineService]): once what is held changed, the tiles in view that another copy answers now; true for elevation, for vector. */
     fun changedInView(): Pair<Boolean, Boolean> {
         val gen = picks.generation
         if (gen == lookedAt) return false to false
+        val now = System.currentTimeMillis()
+        if (now - redrawnAt in 0 until ServedTiles.REDRAW_MS && running().any { r -> val a = r.area.bounds; MapViewport.current?.let { v -> a.minLon < v.maxLon && v.minLon < a.maxLon && a.minLat < v.maxLat && v.minLat < a.maxLat } ?: true }) return false to false
         lookedAt = gen
         val found = servedTiles.stale({ t ->
             val v = MapViewport.current
             val b = io.github.jasondorjeshort.dystopo.packs.PackPrecedence.tileBounds(t.z, t.x, t.y)
             v == null || b.maxLon > v.minLon && b.minLon < v.maxLon && b.maxLat > v.minLat && b.minLat < v.maxLat
         }, ::copyNow)
+        if (found.isNotEmpty()) redrawnAt = now
         return found.any { it.kind != "osm" } to found.any { it.kind == "osm" }
     }
 

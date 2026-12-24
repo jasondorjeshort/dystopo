@@ -416,10 +416,15 @@ class OnlineService private constructor(private val app: DystopoApp) {
                 styleLoadsSeen = loads
             }
             lastStalledLookAt = now
-            // T565b: a copy came to the phone that answers tiles drawn before it: their source once, then those tiles alone (ServedTiles).
+            // T565b: another copy answers tiles in view now: their source made again at the same address, so only those are drawn again (ServedTiles).
             val (dem, osm) = app.tiles.changedInView()
-            if (osm) osmRefresh.recovered(now, 1)
-            if (dem) { BehindRefresh.dem.started(); BehindRefresh.dem.landed(now, 0); BehindRefresh.poke() }
+            if (osm) osmCopiesChanged = true
+            // At rest and one refresh at a time, as the elevation's batch; tiles panned to meanwhile are asked for with their new copy.
+            if (osmCopiesChanged && !app.map.animating && app.map.fullyLoaded && !SeamlessDemRefresh.running && !CoveredOsmRefresh.running) {
+                osmCopiesChanged = false
+                CoveredOsmRefresh.start(app, app.tiles.style()) { lastOsmRefresh = it + ("at" to System.currentTimeMillis()) }
+            }
+            if (dem) BehindRefresh.copiesChanged(now)
             if (osmRefresh.claim(now)) refreshOsmSource()
             if (demRefresh.claim(now)) refreshDemSource()
             val f = fetcher ?: return
@@ -448,6 +453,8 @@ class OnlineService private constructor(private val app: DystopoApp) {
     }
 
     /** T144: the style JSON is made here; the swap is posted to the UI thread, not awaited. A swap skipped mid-style-load is wanted again. */
+    private var osmCopiesChanged = false // T565b: only [retryStalled]'s thread
+
     private fun refreshOsmSource() {
         osmSourceRefreshes.incrementAndGet() // first: the new style URL carries it, so MapLibre takes it as a new tile set
         val json = app.tiles.style()

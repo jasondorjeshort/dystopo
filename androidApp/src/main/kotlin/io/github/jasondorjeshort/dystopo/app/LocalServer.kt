@@ -416,7 +416,7 @@ class LocalServer(
         val header = "HTTP/1.1 ${r.status} $reason\r\n" +
             "Content-Type: ${r.contentType}\r\n" +
             "Content-Length: ${r.body.size}\r\n" +
-            (if ("Cache-Control" in r.headers) "" else "Cache-Control: no-cache\r\n") + // T565b: a tile that may change says when to ask again
+            "Cache-Control: no-cache\r\n" +
             r.headers.entries.joinToString("") { "${it.key}: ${it.value}\r\n" } + // T254: X-Dystopo-Wider-Zoom
             "Connection: close\r\n\r\n"
         out.write(header.toByteArray())
