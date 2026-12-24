@@ -296,10 +296,11 @@ object HorizonData {
      * One vector source the peak read may ask for one tile: its [name] (a map's, or an area's as its Offline maps row shows it,
      * T378), [kind] (an offline map, a downloaded area kept as tiles, the world overview) and its tile read. T569: [box]
      * the ground it answers for in that tile (a map's clipped at its box; null: the whole tile), [held] the door says it holds
-     * the tile, so it has answered even with nothing in it.
+     * the tile, so it has answered even with nothing in it; [peaks] it has the peak layer: a map without one says nothing
+     * of the peaks there, so its tile has not answered ([Ground]).
      */
     class PeakMap(val name: String, val kind: io.github.jasondorjeshort.dystopo.packs.Holdings.Kind = io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.MAP, val online: Boolean = false,
-        val box: io.github.jasondorjeshort.dystopo.packs.PackBounds? = null, val held: Boolean = false, val tile: (Int, Int, Int) -> ByteArray?,
+        val box: io.github.jasondorjeshort.dystopo.packs.PackBounds? = null, val held: Boolean = false, val peaks: Boolean = true, val tile: (Int, Int, Int) -> ByteArray?,
     ) {
         /** [PeakRead.kinds]' word: the kind's, or T403's [OnlinePeaks.KIND] for a kept online read. */
         val word: String get() = if (online) OnlinePeaks.KIND else kind.word
@@ -371,7 +372,7 @@ object HorizonData {
         for (t in held.at(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.VECTOR, z, x, y)) {
             if (t.how == io.github.jasondorjeshort.dystopo.app.HeldTile.How.BROWSED) continue
             val map = maps.firstOrNull { it.id in t.holders }
-            val m = PeakMap(map?.name ?: held.nameOf(t), map?.kind ?: io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA, box = map?.vector?.bounds?.takeIf { t.clipped }, held = true) { _, _, _ -> t.bytes }
+            val m = PeakMap(map?.name ?: held.nameOf(t), map?.kind ?: io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA, box = map?.vector?.bounds?.takeIf { t.clipped }, held = true, peaks = map?.vector?.peaks != false) { _, _, _ -> t.bytes }
             if (t.clipped || t.how == io.github.jasondorjeshort.dystopo.app.HeldTile.How.OVERVIEW) rest += m else whole += m
         }
         whole + kept.filter { it.holds(z, x, y) }.map { PeakMap(it.name, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA, online = true, tile = it.tile) } + rest
@@ -398,7 +399,7 @@ object HorizonData {
             for (m in candidates(z, x, y)) {
                 val b = m.tile(z, x, y)
                 val named = b != null && hasPeaks(b, classes, layer)
-                if (b != null || m.held) ground?.add(z, x, y, m.box, named)
+                if (named || m.peaks && (b != null || m.held)) ground?.add(z, x, y, m.box, named)
                 if (b == null) continue
                 answered = true
                 if (m.kind == io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA) areaTiles++
