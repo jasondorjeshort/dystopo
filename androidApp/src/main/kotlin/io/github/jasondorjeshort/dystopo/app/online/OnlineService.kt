@@ -820,6 +820,7 @@ class OnlineService private constructor(private val app: DystopoApp) {
         "assetsVersion" to assetsVersion,
         "unavailableServed" to unavailableServed.get(), "probesSkipped" to probesSkipped.get(), // T387
         "wider" to widerJson(), // T254: tiles cut from a wider zoom the phone holds
+        "coming" to runCatching { linkedMapOf("elevation" to demRefreshComing, "vector" to osmRefreshComing) }.getOrNull(), // T602: a refresh of the source is on its way
         "behind" to BehindRefresh.json(), // T368: the fetches behind what the phone holds and their batched refreshes
         "stalledOsm" to stalledOsm.json() + osmRefresh.json() + linkedMapOf("sourceRefreshes" to osmSourceRefreshes.get(), "lastSourceRefresh" to lastOsmRefresh, "covered" to synchronized(coveredRefreshes) { coveredRefreshes.toList() }), // T565b; T138; T144: settleMs, refreshes
         "stalledDem" to stalledDem.json() + demRefresh.json() + linkedMapOf( // T155

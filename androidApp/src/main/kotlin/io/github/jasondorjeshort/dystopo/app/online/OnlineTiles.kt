@@ -201,12 +201,13 @@ class OnlineTiles(
             behindFlying.incrementAndGet()
         }
         val work: () -> Fetch = {
+            val there = if (dem) runCatching { held?.heldBehind(z, x, y) }.getOrNull() else null // T602: through the door, so an area's of any source
             val f = try {
-                if (dem) fetcher.get("dem", path) else fetcher.get("osm", path, OnlineFetcher::gunzipIfNeeded)
+                if (there != null) Fetch.Hit(there.bytes!!, cached = true, source = fetcher.serverKey) else if (dem) fetcher.get("dem", path) else fetcher.get("osm", path, OnlineFetcher::gunzipIfNeeded)
             } catch (e: Throwable) {
                 Fetch.Unavailable("${e.javaClass.simpleName}: ${e.message}")
             }
-            service.served(if (dem) "dem" else "osm", f)
+            if (there == null) service.served(if (dem) "dem" else "osm", f)
             when (f) {
                 is Fetch.Hit -> {
                     if (dem) service.recordDem(z, x, y, if (f.cached) OnlineService.CACHED else OnlineService.ONLINE) else {
@@ -215,11 +216,11 @@ class OnlineTiles(
                         behindBytes.addAndGet(f.bytes.size.toLong())
                     }
                     // T341's vector tiles: one refresh of the vector source, coalesced with the stall recovery's; T368's elevation: its own.
-                    // T602: one the phone had by then is no landing; a tile drawn without it is found by the look for changed copies ([TileService.changedInView]).
-                    if (f.cached) {
-                        if (dem) BehindRefresh.dem.held()
-                        service.lookAgain()
-                    } else if (dem) BehindRefresh.dem.landed(System.currentTimeMillis(), f.bytes.size) else service.osmRefresh.recovered(System.currentTimeMillis(), 1)
+                    // T602: a refresh only for a tile that draws something else: not for one the phone had, nor for the map's own bytes come again.
+                    val map = if (dem && !f.cached) runCatching { held?.mapElevation(z, x, y) }.getOrNull() else null
+                    val how = Landing.of(f.bytes, f.cached, map?.bytes)
+                    if (how == Landing.SAME) held?.find(Holdings.Role.DEM, z, x, y)?.takeIf { it.how == io.github.jasondorjeshort.dystopo.app.HeldTile.How.BROWSED }?.let { service.servedTiles.sameAsMap(it.copy, z, x, y, map!!.copy) }
+                    how.tell(BehindRefresh.dem.takeIf { dem }, service.osmRefresh, System.currentTimeMillis(), f.bytes.size, service::lookAgain)
                 }
                 is Fetch.Unavailable -> {
                     if (dem) BehindRefresh.dem.failed() else behindFailed.incrementAndGet()

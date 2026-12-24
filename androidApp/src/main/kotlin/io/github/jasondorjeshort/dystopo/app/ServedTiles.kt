@@ -21,6 +21,26 @@ class ServedTiles(private val keep: Int = 400) {
     /** The copy ([HeldTile.copy], null: none) behind a tile, or behind one of the elevation tiles a contour or shade tile is made from. */
     data class Copy(val id: String?, val of: Of)
 
+    /** Browsed elevation tiles whose bytes are the map's own at that place ([sameAsMap]), by copy and tile: the map's copy. */
+    private val sameBytes = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > keep
+    }
+
+    /** The browsed elevation tile z/x/y of [copy] has the very bytes of [map]'s: whichever answers, the same is drawn. */
+    @Synchronized
+    fun sameAsMap(copy: String, z: Int, x: Int, y: Int, map: String) {
+        sameBytes["$copy/$z/$x/$y"] = map
+    }
+
+    /** The copy the phone's tile [h] is (null: it holds none), by what is drawn from it: a browsed one of the map's bytes is the map's. */
+    @Synchronized
+    fun copyOf(h: HeldTile?): Copy = when {
+        h == null -> Copy(null, Of.NOTHING)
+        h.how == HeldTile.How.BROWSED -> sameBytes["${h.copy}/${h.z}/${h.x}/${h.y}"]?.let { Copy(it, Of.MAP) } ?: Copy(h.copy, Of.BROWSED)
+        h.ofMap || h.clipped || h.how == HeldTile.How.OVERVIEW -> Copy(h.copy, Of.MAP)
+        else -> Copy(h.copy, Of.AREA)
+    }
+
     private class Answer(val copies: List<Copy>, val fetched: Boolean, val at: Long) {
         /** Since when it waits for a refresh said to be coming; 0: it does not. */
         @Volatile var waitsSince = 0L
@@ -41,8 +61,12 @@ class ServedTiles(private val keep: Int = 400) {
     var redrawn = 0L
         private set
 
-    /** The last [stale] left a tile to the refresh that is coming for it: to be looked at again ([stale]). */
+    /** The last [stale] left a tile in view to the refresh that is coming for it. */
     var waiting = false
+        private set
+
+    /** A tile that waited has left the view: [stale] is to be asked again once the view moves, though nothing else changed. */
+    var leftView = false
         private set
 
     /**
@@ -75,8 +99,12 @@ class ServedTiles(private val keep: Int = 400) {
         val asked = synchronized(this) { answers.map { it.key to it.value } }
         val found = ArrayList<Change>()
         var left = false
+        var later = false
         for ((t, a) in asked) {
-            if (!inView(t)) continue
+            if (!inView(t)) {
+                // red
+                continue
+            }
             val n = now(t)
             if (n.all { it.id == null }) continue // no longer held: it stays drawn
             val changed = n.indices.filter { i -> val was = a.copies.getOrNull(i); was?.id != n[i].id && !(a.fetched && was?.id == null && n[i].of == Of.BROWSED) }
@@ -85,6 +113,7 @@ class ServedTiles(private val keep: Int = 400) {
         }
         synchronized(this) {
             waiting = left
+            leftView = later
             for (c in found) answers.remove(c.tile)
             redrawn += found.size
             if (found.isNotEmpty()) {
@@ -106,6 +135,12 @@ class ServedTiles(private val keep: Int = 400) {
     fun json(): Map<String, Any?> = linkedMapOf("kept" to answers.size, "unchanged" to unchanged, "redrawn" to redrawn, "redraws" to redraws, "waiting" to waiting, "recent" to recent.toList())
 
     companion object {
+        /**
+         * What a tile is noted with that was asked for when [was] answered it and made by when [now] did: a copy that took another's place
+         * meanwhile may not be in it, so the one before; where there was none, the tile fetched it itself.
+         */
+        fun sure(was: List<Copy>, now: List<Copy>): List<Copy> = now.mapIndexed { i, c -> was.getOrNull(i)?.takeIf { it.id != null } ?: c }
+
         /** The longest a tile waits for a refresh that is coming ([stale]): longer than a batch waits for its slow fetches and the map takes to draw it. */
         const val WAIT_MS = 30_000L
 

@@ -215,17 +215,38 @@ class HeldTilesTest {
 
     /** T602: at a map's edge every launch fetched the tiles behind the map's own again, from the phone, and drew the view again for them. */
     @Test
-    fun nothingIsFetchedBehindATileThePhoneHolds() {
+    fun aTileThePhoneHoldsIsKnownBeforeAFetchBehind() {
         val (z, x, y) = tile(12)
         val cut = map("cut", 12, small) // its box cuts the tile
         val whole = map("whole", 12)
         val kept = cache(14, setOf(Triple(z, x, y)))
-        assertFalse(held(listOf(cut), emptyList(), true).holdsBehind(z, x, y), "the map's part alone: the whole tile is fetched")
-        assertTrue(held(listOf(cut), emptyList(), true, kept).holdsBehind(z, x, y), "browsed")
-        assertTrue(held(listOf(cut), listOf(area()), true).holdsBehind(z, x, y), "an area's")
+        assertNull(held(listOf(cut), emptyList(), true).heldBehind(z, x, y), "the map's part alone: the whole tile is fetched")
+        assertEquals(HeldTile.How.BROWSED, held(listOf(cut), emptyList(), true, kept).heldBehind(z, x, y)?.how)
+        assertEquals("src/dem", held(listOf(cut), listOf(area()), true).heldBehind(z, x, y)?.copy, "an area's, of whatever source")
         val (dz, dx, dy) = tile(13)
-        assertFalse(held(listOf(whole), emptyList(), true, kept).holdsBehind(dz, dx, dy), "deeper than the map, and only its parent browsed")
-        assertTrue(held(listOf(whole), emptyList(), true, cache(14, setOf(Triple(dz, dx, dy)))).holdsBehind(dz, dx, dy))
+        assertNull(held(listOf(whole), emptyList(), true, kept).heldBehind(dz, dx, dy), "deeper than the map, and only its parent browsed")
+        assertNotNull(held(listOf(whole), emptyList(), true, cache(14, setOf(Triple(dz, dx, dy)))).heldBehind(dz, dx, dy))
+        assertNull(held(listOf(cut), emptyList(), true, kept) { _, _ -> null }.heldBehind(z, x, y), "named by the index, its file gone: fetched")
+        assertContentEquals(mapBytes, held(listOf(cut), emptyList(), true, kept).mapElevation(z, x, y)?.bytes, "what the map draws there")
+        assertNull(held(listOf(whole), emptyList(), true).mapElevation(dz, dx, dy))
+    }
+
+    /** T602: what a note says of each copy ([ServedTiles.copyOf]). */
+    @Test
+    fun aCopyIsNotedAsWhatItIs() {
+        val (z, x, y) = tile(12)
+        val cut = map("cut", 12, small)
+        val kept = cache(14, setOf(Triple(z, x, y)))
+        val s = ServedTiles()
+        fun of(h: HeldTiles) = s.copyOf(h.find(Holdings.Role.DEM, z, x, y))
+        assertEquals(ServedTiles.Copy(null, ServedTiles.Of.NOTHING), of(held(emptyList(), emptyList(), true)))
+        assertEquals(ServedTiles.Of.MAP, of(held(listOf(cut), emptyList(), true)).of, "a map's part")
+        assertEquals(ServedTiles.Of.MAP, of(held(listOf(map("whole", 12)), emptyList(), true)).of)
+        assertEquals(ServedTiles.Copy("src/dem", ServedTiles.Of.AREA), of(held(listOf(cut), listOf(area()), true, kept)))
+        val b = of(held(listOf(cut), emptyList(), true, kept))
+        assertEquals(ServedTiles.Of.BROWSED, b.of)
+        s.sameAsMap(b.id!!, z, x, y, "map:cut")
+        assertEquals(ServedTiles.Copy("map:cut", ServedTiles.Of.MAP), of(held(listOf(cut), emptyList(), true, kept)), "the map's own bytes: nothing else is drawn")
     }
 
     /** T602: the debug build's log line read and unpacked every vector tile again. */

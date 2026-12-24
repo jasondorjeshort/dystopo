@@ -118,7 +118,7 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
         private set
     var heldForRest = 0L
         private set
-    var fromPhone = 0L // T602
+    var nothingNew = 0L // T602
         private set
 
     /**
@@ -153,12 +153,12 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
         failed++
     }
 
-    /** T602: a fetch found its tile on the phone: nothing landed that a refresh should draw. In [landedTotal], which tells the terrain reads to look again. */
+    /** T602: a fetch found its tile on the phone, or brought the bytes the map has: nothing landed that a refresh should draw. In [landedTotal], which tells the terrain reads to look again. */
     @Synchronized
     fun held() {
         inFlight = (inFlight - 1).coerceAtLeast(0)
         landedTotal++
-        fromPhone++
+        nothingNew++
     }
 
     /** True while a fetch is in flight or landed tiles wait for their refresh (the ticker keeps looking). */
@@ -199,7 +199,7 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
 
     @Synchronized
     fun json(): Map<String, Any?> = linkedMapOf(
-        "started" to started, "inFlight" to inFlight, "landed" to landedTotal, "failed" to failed, "fromPhone" to fromPhone, "bytesLanded" to bytes,
+        "started" to started, "inFlight" to inFlight, "landed" to landedTotal, "failed" to failed, "nothingNew" to nothingNew, "bytesLanded" to bytes,
         "waiting" to landed, "refreshes" to refreshes, "heldForRest" to heldForRest, "quietMs" to quietMs, "holdMs" to holdMs,
         "announcing" to announcing, // T391
     )
@@ -210,6 +210,26 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
 
         /** A batch waits at most this long after its first landing for the fetches still in flight. */
         const val HOLD_MS = 8_000L
+    }
+}
+
+/** T602: what a tile that came behind a drawn one asks for: NEW a refresh, HELD (on the phone already) a look for tiles drawn without it, SAME nothing. */
+enum class Landing {
+    NEW, HELD, SAME;
+
+    /** Tells the refresh of its source: the elevation's batch [dem], or for a vector tile (null) [osm]; [look] asks for the look. */
+    fun tell(dem: BehindBatch?, osm: OsmRefreshCoalescer, now: Long, size: Int, look: () -> Unit) {
+        when {
+            this != NEW -> dem?.held()
+            dem != null -> dem.landed(now, size)
+            else -> osm.recovered(now, 1)
+        }
+        if (this == HELD) look()
+    }
+
+    companion object {
+        /** [bytes] came, from the phone ([held]) or the network; [drawn] is what the map has there (null: not compared, or none). */
+        fun of(bytes: ByteArray, held: Boolean, drawn: ByteArray?): Landing = if (held) HELD else NEW
     }
 }
 

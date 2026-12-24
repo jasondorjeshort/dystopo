@@ -113,6 +113,50 @@ class ServedTilesTest {
         assertEquals(emptyList(), look(51_000), "a new answer waits anew")
     }
 
+    /** Its refresh was skipped while it was out of view: it is found as it comes back, with no other change to look for. */
+    @Test
+    fun aTileThatWaitedIsFoundWhenItsViewComesBack() {
+        val s = ServedTiles()
+        s.note(a, map, at = 10)
+        s.stale({ true }, { true }) { browsed }
+        assertEquals(emptyList(), s.stale({ false }) { browsed }, "the map moved away")
+        assertFalse(s.waiting)
+        assertTrue(s.leftView, "still to be looked for")
+        assertEquals(listOf(a), s.stale({ true }) { browsed })
+        assertFalse(s.leftView)
+        s.note(b, map, at = 20)
+        s.stale({ false }) { browsed }
+        assertFalse(s.leftView, "one that never waited is asked for with its new copy")
+    }
+
+    /** A copy that landed while the tile was being made may not be in it. */
+    @Test
+    fun aTileIsNotedWithTheCopyItWasSurelyMadeFrom() {
+        val m = map.single()
+        val w = browsed.single()
+        val n = none.single()
+        assertEquals(listOf(m), ServedTiles.sure(map, browsed), "asked for from the map: found by the next look")
+        assertEquals(listOf(w), ServedTiles.sure(none, browsed), "fetched by the ask itself")
+        assertEquals(listOf(m, w, n), ServedTiles.sure(listOf(m, n, n), listOf(w, w, n)))
+        assertEquals(area, ServedTiles.sure(area, browsed))
+        val s = ServedTiles()
+        s.note(a, ServedTiles.sure(map, browsed))
+        assertEquals(listOf(a), s.stale({ true }) { browsed })
+    }
+
+    /** Dropping the notes and making the source again belong together, in both sources' files (MapLibre's own classes: no unit test reaches them). */
+    @Test
+    fun bothSourcesDropTheirNotesAsTheyAreMadeAgain() {
+        for ((file, kinds) in listOf("DemSourceRefresh.kt" to "SOURCE_IDS", "OsmSourceRefresh.kt" to "listOf(SOURCE_ID)")) {
+            val text = File("..", "androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/online/$file").readText()
+            val body = text.substringAfter("    fun refresh(style: Style, styleJson: String): Map<String, Any?> {").substringBefore("\n    }")
+            val at = body.indexOf("val at = System.currentTimeMillis()")
+            val removed = body.indexOf("style.removeSource(")
+            val added = body.lastIndexOf("style.addLayerAt(")
+            assertTrue(at in 0 until removed && removed < added && added < body.indexOf("servedTiles.madeAgain($kinds, at)"), file)
+        }
+    }
+
     @Test
     fun aSourceMadeAgainForgetsWhatWasDrawnBefore() {
         val s = ServedTiles()
@@ -163,6 +207,6 @@ class ServedTilesTest {
         s.note(lines, listOf(m, n, w, n, w), fetched = true)
         assertEquals(listOf(lines), s.stale({ true }) { listOf(m, area.single(), w, n, w) }, "and by an area's")
         s.note(lines, listOf(n, n), fetched = false)
-        assertEquals(listOf(lines), s.stale({ true }) { listOf(n, w) }, "lines a map made are finer over the browsed tile")
+        assertEquals(listOf(lines), s.stale({ true }) { listOf(n, w) }, "lines a map made are finer over the browsed tile, and lines made without a tile that was not there yet are whole")
     }
 }

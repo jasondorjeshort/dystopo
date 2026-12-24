@@ -57,9 +57,32 @@ class BehindBatchTest {
         assertFalse(b.pending)
         assertEquals(0, b.take(9_000, false), "nothing to draw")
         assertEquals(2L, b.landedTotal, "a terrain read looks again")
-        assertEquals(2L, b.json()["fromPhone"])
+        assertEquals(2L, b.json()["nothingNew"])
         b.started(); b.held(); b.started(); b.landed(10_000, 10)
         assertEquals(1, b.take(10_500, false))
+    }
+
+    /** T602: a tile fetched behind a drawn one: a refresh only where it draws something else. */
+    @Test
+    fun onlyWhatDrawsSomethingElseAsksForARefresh() {
+        val one = byteArrayOf(1, 2)
+        val other = byteArrayOf(1, 3)
+        assertEquals(Landing.NEW, Landing.of(one, held = false, drawn = null))
+        assertEquals(Landing.NEW, Landing.of(one, held = false, drawn = other))
+        assertEquals(Landing.HELD, Landing.of(one, held = true, drawn = other))
+        assertEquals(Landing.SAME, Landing.of(one, held = false, drawn = one.copyOf()), "a map's edge tile stored whole: the network's is the same")
+        assertEquals(Landing.SAME, Landing.of(one, held = true, drawn = one.copyOf()))
+        for (dem in listOf(true, false)) for (how in Landing.entries) {
+            val b = BehindBatch(quietMs = 400, holdMs = 8_000)
+            val osm = OsmRefreshCoalescer()
+            var looks = 0
+            if (dem) b.started()
+            how.tell(b.takeIf { dem }, osm, 0, 10) { looks++ }
+            assertEquals(if (dem && how == Landing.NEW) 1 else 0, b.take(1_000, false), "$how")
+            assertFalse(b.pending)
+            assertEquals(!dem && how == Landing.NEW, osm.pending, "$how")
+            assertEquals(if (how == Landing.HELD) 1 else 0, looks, "$how: a tile drawn without it is looked for")
+        }
     }
 
     @Test
