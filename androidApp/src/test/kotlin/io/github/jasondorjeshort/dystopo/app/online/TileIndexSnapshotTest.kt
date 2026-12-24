@@ -594,6 +594,110 @@ class TileIndexSnapshotTest {
         assertIndexIsDisk(b)
     }
 
+    // --- T593: kills and failures in a row while the snapshot is written ---
+
+    private val old = File(root, "online/tiles.index.journal.old")
+    private val snapTmp = File(root, "online/tiles.index.tmp")
+
+    @Test
+    fun twoKillsInARowEachDuringAWriteCostNoWalk() {
+        val a = seeded()
+        a.saveSnapshot("test")
+        val gen = a.generation
+        a.put("s_1/dem@v1/12/650/1480.png", ByteArray(3)) // in the journal the write turns over
+        a.remove("s_1/dem@v1/12/651/1400.png")
+        a.writeHoldMs = 1_000
+        val writer = Thread { a.saveSnapshot("test") }
+        writer.start()
+        assertTrue(waitFor { snapTmp.isFile })
+        a.put("s_1/dem@v1/12/650/1481.png", ByteArray(4)) // in the new one
+        kill(a)
+        writer.join(10_000)
+        // The next start reads both and writes one snapshot of them, held halfway too, and dies there.
+        val gate = TestGate()
+        val b = held(gate)
+        b.writeHoldMs = 1_000
+        gate.set(true)
+        b.awaitReady()
+        assertEquals(2, b.journalLoad?.get("journals"), "${b.journalLoad}")
+        assertTrue(waitFor { snapTmp.isFile })
+        b.put("s_1/dem@v1/12/650/1482.png", ByteArray(5))
+        b.remove("s_1/dem@v1/12/650/1481.png")
+        kill(b)
+        assertEquals(gen, TileIndexSnapshot.read(snap.readBytes()).generation, "neither write came into place")
+        val c = cache()
+        assertIndexIsDisk(c)
+        assertEquals(0L, c.walkedThisLaunch)
+        assertTrue(waitFor { c.generation > gen && !old.exists() }, "${c.lastSave}")
+        kill(c)
+        val d = cache()
+        assertIndexIsDisk(d)
+        assertEquals(0, d.journalLoad?.get("records"))
+    }
+
+    @Test
+    fun aKillBetweenTheNewJournalAndItsHeaderCostsNoWalkAndTheNextStartsChangesAreKept() {
+        val a = seeded()
+        a.saveSnapshot("test")
+        a.put("s_1/dem@v1/12/650/1480.png", ByteArray(3))
+        a.turnoverHook = { a.simulateKill() }
+        assertEquals("killed", a.saveSnapshot("test"))
+        kill(a)
+        assertTrue(old.isFile)
+        assertFalse(journal.exists(), "the journal's name never holds less than its header")
+        val gate = TestGate()
+        val b = held(gate)
+        b.put("s_1/dem@v1/12/650/1481.png", ByteArray(4)) // before anything is read
+        kill(b)
+        val c = cache()
+        assertIndexIsDisk(c)
+        assertEquals(2, c.journalLoad?.get("records"), "${c.journalLoad}")
+    }
+
+    @Test
+    fun anEmptyJournalBesideTheOneBeforeItIsReadAsNoRecords() {
+        val a = seeded()
+        a.saveSnapshot("test")
+        a.put("s_1/dem@v1/12/650/1480.png", ByteArray(3))
+        kill(a)
+        assertTrue(journal.renameTo(old)) // what a build before T593 leaves, killed between the two
+        journal.writeBytes(ByteArray(0))
+        val b = cache()
+        assertIndexIsDisk(b)
+        assertEquals(1, b.journalLoad?.get("records"), "${b.journalLoad}")
+    }
+
+    @Test
+    fun writesThatFailInARowLeaveEveryRecordForTheNextStart() {
+        val a = seeded()
+        a.saveSnapshot("test")
+        File(snapTmp, "in-the-way").mkdirs() // the snapshot's temporary file cannot be made
+        for (i in 0 until 3) {
+            a.put("s_1/dem@v1/12/650/${1480 + i}.png", ByteArray(3 + i))
+            assertEquals("error", a.saveSnapshot("test"))
+        }
+        a.put("s_1/dem@v1/12/650/1483.png", ByteArray(9))
+        snapTmp.deleteRecursively()
+        kill(a)
+        val b = cache()
+        assertIndexIsDisk(b)
+        assertEquals(4, b.journalLoad?.get("records"), "${b.journalLoad}")
+    }
+
+    @Test
+    fun aTileThatCannotBeRenamedIntoPlaceLeavesTheIndexAsItWas() {
+        val a = seeded()
+        a.saveSnapshot("test")
+        val k = "s_1/dem@v1/12/650/1480.png"
+        File(dir, "$k/in-the-way").mkdirs() // a rename over it is refused
+        a.put(k, ByteArray(3))
+        assertEquals(1L, a.writeErrors.get())
+        assertFalse(a.contains(k))
+        File(dir, k).deleteRecursively()
+        kill(a)
+        assertIndexIsDisk(cache())
+    }
+
     /** The files under the store (keys and sizes), the `.tmp` ones aside. */
     private fun diskKeys(): Map<String, Long> =
         dir.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }.associate { it.relativeTo(dir).invariantSeparatorsPath to it.length() }
@@ -620,6 +724,7 @@ class TileIndexSnapshotTest {
         assertFalse(File(root, "online/tiles.index.dirty").exists())
         val b = cache()
         assertTrue(b.fromSnapshot, "${b.snapshotLoad}")
+        kill(b) // T593: one cache at a time over the files, as one process has: Windows renames nothing over a journal still open
         assertEquals("written", a.saveSnapshot("test"))
     }
 
@@ -639,6 +744,7 @@ class TileIndexSnapshotTest {
     fun aCorruptSnapshotIsDiscardedAndTheWalkRuns() {
         val a = seeded()
         a.saveSnapshot("test")
+        kill(a) // T593: one cache at a time over the files, as one process has: Windows renames nothing over a journal still open
         val bytes = snap.readBytes()
         val at = String(bytes, Charsets.ISO_8859_1).indexOf("bytes: ") + 7 // a digit of the header's total: only the checksum tells
         bytes[at] = (if (bytes[at] == '9'.code.toByte()) '8'.code else bytes[at] + 1).toByte()
@@ -649,6 +755,7 @@ class TileIndexSnapshotTest {
         assertEquals(keys(a), keys(b))
 
         assertTrue(waitFor { b.lastSave?.get("reason") == "walk" })
+        kill(b)
         snap.writeBytes(snap.readBytes().copyOf(snap.length().toInt() - 30)) // cut short
         val c = cache()
         assertFalse(c.fromSnapshot)
@@ -660,6 +767,7 @@ class TileIndexSnapshotTest {
     fun aSnapshotThatDisagreesWithTheDirectoryIsDiscarded() {
         val a = seeded()
         a.saveSnapshot("test")
+        kill(a) // T593: one cache at a time over the files, as one process has: Windows renames nothing over a journal still open
         // A file the snapshot does not know, in a directory it does (the copy of a backup, a write behind its back).
         File(dir, "s_1/dem@v1/12/651/1410.png").writeBytes(ByteArray(3))
         val b = cache()
@@ -668,12 +776,14 @@ class TileIndexSnapshotTest {
         assertTrue(b.contains("s_1/dem@v1/12/651/1410.png"))
 
         assertTrue(waitFor { b.lastSave?.get("reason") == "walk" })
+        kill(b)
         File(dir, "other_9/dem/3/1/2.png").apply { parentFile.mkdirs() }.writeBytes(ByteArray(4)) // a new directory
         val c = cache()
         assertFalse(c.fromSnapshot)
         assertTrue((c.snapshotLoad?.get("why") as String).contains("the directory '' holds 2 names besides its directories, the snapshot 1 files"), "${c.snapshotLoad}")
 
         assertTrue(waitFor { c.lastSave?.get("reason") == "walk" })
+        kill(c)
         File(dir, "s_1/osm@o1/12/650/1401.pbf").writeBytes(ByteArray(5)) // a size changed
         val d = TileIndexSnapshot.validate(dir, TileIndexSnapshot.read(snap.inputStream().buffered()), Random(1), entrySample = 10_000)
         assertEquals("the entry s_1/osm@o1/12/650/1401.pbf: 5 bytes, the snapshot says 78", d)

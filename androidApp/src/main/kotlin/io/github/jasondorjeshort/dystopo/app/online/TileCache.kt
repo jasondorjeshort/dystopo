@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -364,6 +365,7 @@ class TileCache(
         if (journalOpened) return
         journalOpened = true
         val f = journalFile ?: return
+        if (f.length() == 0L) newJournalAfterOld(f)
         if (!f.isFile) return
         val scan = try {
             TileJournal.scan(f.readBytes())
@@ -387,6 +389,48 @@ class TileCache(
         }
         journalBytes = f.length()
         journalOut = runCatching { FileOutputStream(f, true) }.getOrNull()
+    }
+
+    /**
+     * T593: under [journalLock]: no journal, or an empty one (a build before T593 made it before its header), beside a `.old`:
+     * the process died as [fold] turned the journal over. A new one is made with the number that turnover would have given it,
+     * so what this process changes before its own write is recorded; `.old` holds what the last one changed.
+     */
+    private fun newJournalAfterOld(f: File) {
+        val old = journalOld?.takeIf { it.isFile }?.let { o -> runCatching { TileJournal.scan(o.readBytes()) }.getOrNull() } ?: return
+        runCatching { placeHeader(f, old.base + 1) }
+    }
+
+    /** T593: a journal with its header only, at [f] by a rename: the name never holds less than a whole header. [beforeRename] is the tests'. */
+    private fun placeHeader(f: File, base: Long, beforeRename: () -> Unit = {}) {
+        val tmp = File(f.path + ReplaceFile.TMP_SUFFIX)
+        tmp.writeBytes(TileJournal.header(base, boot))
+        beforeRename()
+        ReplaceFile.atomicRename(tmp, f)
+    }
+
+    /**
+     * T593: under [journalLock], before the journal turns over: when `.old` still extends the snapshot in place (the write that
+     * made it was cut or failed), its records are in no snapshot, so the current journal's are added after them in one file that
+     * takes `.old`'s place by a rename; true then. The current journal stays for the turnover to replace: stopped between the
+     * two, its records are read twice, which is the same. False: `.old` holds nothing the snapshot lacks.
+     */
+    private fun joinOld(): Boolean {
+        val jo = journalOld!!
+        if (generation == 0L || !jo.isFile) return false
+        val a = jo.readBytes()
+        val old = runCatching { TileJournal.scan(a) }.getOrNull()?.takeIf { it.base == generation } ?: return false
+        val f = journalFile!!
+        val b = if (f.isFile) f.readBytes() else ByteArray(0)
+        val cur = if (b.isEmpty()) null else TileJournal.scan(b)
+        val tmp = File(jo.path + ReplaceFile.TMP_SUFFIX)
+        FileOutputStream(tmp).use { out ->
+            out.write(TileJournal.header(old.base, boot))
+            out.write(a, old.headerEnd, old.goodEnd - old.headerEnd)
+            if (cur != null) out.write(b, cur.headerEnd, cur.goodEnd - cur.headerEnd)
+        }
+        ReplaceFile.atomicRename(tmp, jo)
+        return true
     }
 
     /** T390: appends [n] encoded records ([bytes]) in one write; folds the journal at [foldRecords]. A failed write ends the journal ([journalFailed]). */
@@ -427,7 +471,7 @@ class TileCache(
     /** T390 (tests): called by [put] between its file's rename and its add to the index. */
     @Volatile internal var putHook: ((String) -> Unit)? = null
 
-    /** T390 (tests): called by [fold] as it makes the new journal (a test throws to make the turnover fail). */
+    /** T390 (tests): called by [fold] as it makes the new journal, its header written and not yet named (a test throws to make the turnover fail, or kills). */
     @Volatile internal var turnoverHook: (() -> Unit)? = null
 
     /**
@@ -536,12 +580,13 @@ class TileCache(
 
     /** T267: renames a written [tmp] onto [file] ([key]'s, in [dir]); while the old tree is served, its stale copy of [key] goes. */
     private fun placeWrite(key: String, tmp: File, file: File): Boolean {
-        fun place(): Boolean {
-            if (tmp.renameTo(file)) return true
-            file.delete()
-            if (tmp.renameTo(file)) return true
+        fun place(): Boolean = try {
+            ReplaceFile.atomicRename(tmp, file)
+            true
+        } catch (_: IOException) { // T593: the value before it stays
             tmp.delete()
-            return false
+            writeErrors.incrementAndGet()
+            false
         }
         if (moveRoot == null) return place()
         synchronized(moveLock) {
@@ -771,6 +816,8 @@ class TileCache(
     val hits = AtomicLong()
     val misses = AtomicLong()
     val writes = AtomicLong()
+    /** T593: puts whose file could not be renamed into place (the value before them stays). */
+    val writeErrors = AtomicLong()
     val evictions = AtomicLong()
 
     /** T279: zero-length files dropped (by [get] or the walk), and of them those [keep] held. */
@@ -1291,7 +1338,9 @@ class TileCache(
      * T390: the write of a snapshot, a whole index's ([walkCursor] null) or a walk's checkpoint. The journal turns over first
      * (the current one becomes `.old`, a new one extends the snapshot about to be written, generation + 1), so a change made
      * while the index is copied is in the new journal, whether or not the copy has it (a record replayed twice is the same);
-     * once the snapshot is in place `.old` goes. A kill at any point leaves a snapshot and journals that a load can follow.
+     * once the snapshot is in place `.old` goes. T593: a `.old` whose write was cut or failed is kept, the current journal's
+     * records added to it ([joinOld]), and a new journal gets its name with its header in it ([placeHeader]). So a kill at any
+     * point, and one after another, leaves a snapshot and journals that a load can follow.
      */
     private fun fold(reason: String, walkCursor: String?, force: Boolean): String {
         val snap = snapshotFile ?: return "off"
@@ -1310,21 +1359,32 @@ class TileCache(
                 openJournalLocked()
                 folded = journalRecords
                 newGen = maxOf(generation, journalBase) + 1
+                val joined = try {
+                    joinOld()
+                } catch (t: Throwable) { // nothing was changed: the journal goes on, the next write tries again
+                    touched = true
+                    lastSave = linkedMapOf("reason" to reason, "error" to "the journals could not be joined: ${t.javaClass.simpleName}: ${t.message}", "at" to clock())
+                    return "error"
+                }
                 for (h in snapshotHooks) runCatching { h.before(generation, newGen) } // T443b: the ledger's header first
                 runCatching { journalOut?.close() }
                 journalOut = null
                 val jf = journalFile!!
                 val jo = journalOld!!
-                jo.delete()
-                if (jf.isFile && !jf.renameTo(jo)) jf.delete()
+                // A refused rename leaves its records in the entries alone: a kill before the snapshot is in place then costs a walk.
+                if (!joined && jf.isFile) runCatching { ReplaceFile.atomicRename(jf, jo) }
                 turnovers++
                 try {
                     jf.parentFile?.mkdirs()
-                    turnoverHook?.invoke()
-                    FileOutputStream(jf).use { it.write(TileJournal.header(newGen, boot)) }
+                    placeHeader(jf, newGen) {
+                        turnoverHook?.invoke()
+                        if (killed) throw Killed()
+                    }
                     journalOut = FileOutputStream(jf, true)
                     journalBase = newGen
                     journalScan = null
+                } catch (_: Killed) {
+                    return "killed"
                 } catch (t: Throwable) {
                     // T390 (the verifier's gap 2): no journal to hold the changes after this write (a full disk): as a
                     // failed append, the snapshot is not trusted (the next start walks); no snapshot is written now.
@@ -1587,7 +1647,11 @@ class TileCache(
         val minute = minuteOf(now)
         val turned = turnovers
         journalPut(key, stored.size, minute) // T390: before the rename, so no file outlives a kill unrecorded
-        if (!placeWrite(key, tmp, file)) return
+        if (!placeWrite(key, tmp, file)) {
+            // T593: the record above names a value that is not there: what the file is now goes after it.
+            if (file.isFile) journalPut(key, file.length().toInt(), minuteOf(file.lastModified())) else journalRemoves(listOf(key))
+            return
+        }
         file.setLastModified(now)
         putHook?.invoke(key)
         val pinned = keep(key)
@@ -1966,7 +2030,7 @@ class TileCache(
     fun json(): Map<String, Any?> = linkedMapOf(
         "dir" to dir.path, "state" to state.name.lowercase(), "partial" to partial, // T242
         "entries" to size, "bytes" to bytes, "maxBytes" to maxBytes, "pinnedBytes" to pinnedBytes, "pinnedEntries" to pinnedSize,
-        "hits" to hits.get(), "misses" to misses.get(), "writes" to writes.get(), "evictions" to evictions.get(),
+        "hits" to hits.get(), "misses" to misses.get(), "writes" to writes.get(), "writeErrors" to writeErrors.get(), "evictions" to evictions.get(),
         "budgetEvictions" to budgetEvictions.get(), // T112
         "emptyDropped" to emptyDropped.get(), "emptyDroppedKept" to emptyDroppedKept.get(), "syncWrites" to syncWrites, // T279
         "pinsAttached" to pinsAttached, // T267: false: the pinned figures are not the offline areas' yet
@@ -2116,10 +2180,7 @@ class TileStoreMove(
         f.parentFile?.mkdirs()
         val tmp = File(f.parentFile, f.name + ".tmp")
         tmp.writeText(values.filterValues { it != null }.entries.joinToString("") { "${it.key}=${it.value!!.replace('\n', ' ')}\n" })
-        if (!tmp.renameTo(f)) {
-            f.delete()
-            tmp.renameTo(f)
-        }
+        runCatching { ReplaceFile.atomicRename(tmp, f) } // T593: refused, the marker before it stays: the move goes on from there at the next start
     }
 
     /**
