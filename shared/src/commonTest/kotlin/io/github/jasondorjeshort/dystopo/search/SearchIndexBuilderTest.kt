@@ -173,6 +173,27 @@ class SearchIndexBuilderTest {
         assertEquals(listOf("Mount Rainier", "Mount Rainier National Park"), idx.search("mt rainier").map { it.entry.name })
     }
 
+    /** T580 (found by T601): the public tiles name most lakes by a line, which sits in the buffers of the tiles around too. */
+    @Test
+    fun aLakeNamedByALineIsOnePlaceWhereTheMapWritesIt() {
+        val t = Tiles()
+        val a = pos(14, -121.70, 46.77)
+        fun lake(dx: Int, name: String) {
+            // Its middle is at 1800; its middle vertex is not.
+            for (o in -1..1) t.add(14, a.x + dx + o, a.y, "water_name", Feature(null, props("class" to "lake", "name" to name),
+                Geometry.Lines(listOf(listOf(1000, 1200, 2600).map { TilePoint(it - o * extent, 2000) }))))
+        }
+        lake(0, "Lost Lake")
+        lake(2, "Lost Lake") // two tiles east, 3.3 km: another lake of that name, not a piece of the first
+        lake(5, "Bench Lake")
+        val idx = SearchIndexBuilder(archive(t), "rainier-osm.pmtiles").build()
+        assertEquals(listOf("Bench Lake", "Lost Lake", "Lost Lake"), idx.entries.map { it.name }.sorted())
+        val n = (1 shl 14).toDouble()
+        val at = idx.entries.map { ((it.lon + 180) / 360 * n - a.x) * extent }.sorted()
+        for ((want, got) in listOf(0, 2, 5).map { it * extent + 1800.0 }.zip(at)) assertEquals(want, got, 1.0)
+        assertTrue(idx.entries.all { it.kind == PlaceKind.LAKE && it.box == null })
+    }
+
     @Test
     fun airportGatesAreFoundByTheirNumberNearestFirst() {
         // T230: synthetic gates (both schemas: `aeroway`, class gate, the number in ref); runways are not indexed.
