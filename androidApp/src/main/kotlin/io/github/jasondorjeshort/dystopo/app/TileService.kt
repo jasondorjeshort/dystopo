@@ -271,7 +271,8 @@ class HeldTiles(
         val ranked = all.mapNotNull { t ->
             val m = cut.firstOrNull { it.id in t.holders }
             when {
-                m != null -> m.partsOf(key).firstOrNull { it.copy.id == t.copy }?.copy?.copy(depth = minOf(m.vector!!.maxZoom, key.holds))
+                // T602: the block's part, already worked out; asked of the map only where it holds no whole tile of the block, so has none there.
+                m != null -> (block.parts.firstOrNull { it.copy.id == t.copy } ?: m.partsOf(key).firstOrNull { it.copy.id == t.copy })?.copy?.copy(depth = minOf(m.vector!!.maxZoom, key.holds))
                 t.how == HeldTile.How.PICK || t.how == HeldTile.How.HOLDER -> block.parts.firstOrNull { it.copy.id == t.copy }?.copy
                 else -> null // browsed, the overview: after every copy
             }?.let { it to t }
