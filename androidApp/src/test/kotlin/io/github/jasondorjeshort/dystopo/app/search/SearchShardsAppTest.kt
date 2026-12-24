@@ -238,7 +238,7 @@ class SearchShardsAppTest {
     fun aTileThatArrivesUnderABuildIsFoundAtTheNextLook() {
         val here = Copy("Paradise tiles").put(paradise)
         val phone = Phone(listOf(here))
-        phone.onRead = { phone.onRead = {}; here.put(longmire) }
+        phone.onRead = { phone.onRead = {}; here.tiles[longmire.tile(14)] = tile(longmire, 14) } // a tile of its own: at z10 both are in one
         run({ phone })
         assertEquals("", store.all().values.single().stamp, "built, but not known to be of what is held now")
         assertEquals(emptyList(), find("longmire"))
