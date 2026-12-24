@@ -580,7 +580,7 @@ object PlaceSearch {
     private const val SHARD = "\u0000"
 
     /** Reading a whole index takes at most so many times its file of the heap, the file's bytes twice among them (measured: `AreaIndexMemoryTest`). */
-    const val OLD_WEIGHT = 5L
+    const val OLD_WEIGHT = 12L
 
     /** Whether shard [k] has places of a map or area in use: those planned over its ground, or before the first look those whose box touches it. */
     private fun answers(k: ShardKey, look: PickedPlaces.Look?, holdings: List<Holdings.Holding>): Boolean =

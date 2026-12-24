@@ -106,6 +106,6 @@ object MultiPackSearch {
         val ba = a.box ?: return false
         val bb = b.box ?: return false
         if (SearchIndex.family(a.kind) != SearchIndex.family(b.kind)) return false
-        return ba.gapKm(bb) <= if (a.kind == PlaceKind.LAKE) 9.0 else SearchIndexBuilder.spreadLinkKm(zoom, (a.lat + b.lat) / 2)
+        return ba.gapKm(bb) <= if (a.kind == PlaceKind.LAKE) 0.0 else SearchIndexBuilder.spreadLinkKm(zoom, (a.lat + b.lat) / 2)
     }
 }

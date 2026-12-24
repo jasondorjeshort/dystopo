@@ -131,7 +131,7 @@ class SearchIndexBuilder(
         val point = label != null || f.geometry is Geometry.Points
         val at = if (label != null) LineLabels.point(label, extent) else anchor(f.geometry)
         val elsewhere = label != null && (at == null || !LineLabels.inTile(at, extent))
-        if (elsewhere && (leaf || at != null && holder(at, z, x, y, extent).let { it in read && TileIds.toZxy(it).let { t -> source.leaf(t.z, t.x, t.y) } })) return emptyList()
+        if (elsewhere && (!leaf || at != null && holder(at, z, x, y, extent).let { it in read && TileIds.toZxy(it).let { t -> source.leaf(t.z, t.x, t.y) } })) return emptyList()
         val p = (if (elsewhere) nearest(label!!, extent) else at) ?: return emptyList()
         // Points in the tile buffer belong to the neighbouring tile, which has them too.
         if (label == null && point && !LineLabels.inTile(p, extent)) return emptyList()

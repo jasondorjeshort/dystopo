@@ -98,7 +98,7 @@ class ShardStore(val dir: File, private val rename: (File, File) -> Unit = Repla
             if (shards[key] !== sum) return // another was put there meanwhile
             remove(key)
         }
-        if (key.z < 0) lost(key)
+        lost(key)
     }
 
     /** Puts [idx] in place as [key]'s index, built under [stamp]. An [IOException]: it could not be saved, and what was there is still there. */
@@ -108,8 +108,8 @@ class ShardStore(val dir: File, private val rename: (File, File) -> Unit = Repla
         val bytes = idx.encode()
         val sum = ShardSummary.of(idx, bytes.size.toLong(), stamp, fewerZooms)
         dir.mkdirs()
-        shards = shards + (key to sum)
         write(index(key), bytes) { summary(key).delete() }
+        shards = shards + (key to sum)
         try { save(key, sum) } catch (e: IOException) { return sum } // made again at the next start, and its tiles read once
         return sum
     }
