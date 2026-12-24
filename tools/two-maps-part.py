@@ -411,6 +411,9 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
         between(dev, table, "t359")
         table["t359"] = t359_collect(dev, raw_dir)  # T359: the chip, the button, search and the first-run rule against GET /holdings, the network off and on (its block, below)
         mark("t359")
+        between(dev, table, "edge-trails")
+        table["edgeTrails"] = t600_collect(dev, raw_dir)  # T600: an area over the fine map's edge: its tile, with the map's trails (its block, below)
+        mark("edge-trails")
     except Exception as e:
         table["error"] = f"{type(e).__name__}: {e}"[:500]
     finally:
@@ -518,6 +521,7 @@ def assertions(table):
     out += t356_assertions(table)  # T356
     out += t368_assertions(table)  # T368
     out += t359_assertions(table)  # T359
+    out += t600_assertions(table)  # T600
     return out
 
 
@@ -1404,6 +1408,262 @@ def t359_assertions(table):
             out.append({"what": "T359:all-off-message", "mapMessage": o.get("mapMessage"), "card": o.get("cardVisible")})
     return out
 # end T359
+
+
+# T600
+# The step `edge-trails`: an area kept as public tiles over the fine map's west edge (ADR 0089 item 5, for the map view alone).
+# A stub server (this script, on the host, reached as 10.0.2.2) serves one made-up elevation tile everywhere and vector tiles of the public schema that
+# hold one numbered road and no trail, at the version it is told; the wide map is off, so the fine one and the area are the two
+# copies. Read as the map reads them (`GET /osm/z/x/y.pbf`), offline, at the edge tiles of the place at z10, z12 and z14: each
+# holds the area's road and the map's `path`, is `edge:rainier-fine+area:<name>` in the request log, and `GET /holdings` names the
+# area for the tile there. The z14 tile east of it is the map's own: no road of the area's, though the map is smaller than a z11
+# tile. "Download again" with nothing changed fetches 0 bytes. Then the stub's version changes and the area is downloaded again,
+# slowly, while the z12 edge tile is asked for with the tag it got: 304 while nothing changed, one 200 with another tag and the
+# new road once the area's tile came, 304 again. Pinned: the online cache emptied first; what it changes (server, direct
+# reading, the wide map's switch, the network) read first and put back, the area deleted.
+T600_AREA = "edge-trails"
+T600_AT = (46.8076, -121.82)  # on rainier-fine's west edge, where a trail runs beside it
+T600_RING = "46.795,-121.85;46.795,-121.80;46.825,-121.80;46.825,-121.85"
+T600_ZOOMS = (10, 12, 14)
+
+
+def t600_varint(n):
+    out = bytearray()
+    while n > 127:
+        out.append(n & 127 | 128)
+        n >>= 7
+    return bytes(out + bytes([n]))
+
+
+def t600_field(n, body):
+    return t600_varint(n << 3 | 2) + t600_varint(len(body)) + body
+
+
+def t600_tile(y, ref):
+    """A vector tile of the public schema with one road, `ref`, straight across it at y."""
+    zig = lambda v: v << 1 if v >= 0 else (-v << 1) - 1
+    line = b"".join(t600_varint(v) for v in (9, zig(0), zig(y), 10, zig(4096), zig(0)))
+    feature = t600_field(2, bytes([0, 0, 1, 1])) + b"\x18\x02" + t600_field(4, line)
+    layer = t600_field(1, b"transportation") + t600_field(2, feature) + b"".join(t600_field(3, k) for k in (b"class", b"ref")) \
+        + b"".join(t600_field(4, t600_field(1, v)) for v in (b"primary", ref.encode())) + b"\x28\x80\x20\x78\x02"
+    return t600_field(3, layer)
+
+
+def t600_fields(b):
+    """(field, value) of a protobuf message: an int, or the bytes of a length-delimited field."""
+    i = 0
+
+    def varint():
+        nonlocal i
+        n = shift = 0
+        while True:
+            c = b[i]
+            i += 1
+            n |= (c & 127) << shift
+            shift += 7
+            if c < 128:
+                return n
+    while i < len(b):
+        k = varint()
+        if k & 7 == 0:
+            yield k >> 3, varint()
+        elif k & 7 == 2:
+            n = varint()
+            i += n
+            yield k >> 3, b[i - n:i]
+        else:
+            i += {1: 8, 5: 4}[k & 7]
+
+
+def t600_roads(tile):
+    """What a vector tile's `transportation` layer holds: {class: features} and the refs."""
+    classes, refs = {}, set()
+    for f, layer in t600_fields(tile):
+        parts = list(t600_fields(layer))
+        if f != 3 or (1, b"transportation") not in parts:
+            continue
+        keys = [v.decode() for n, v in parts if n == 3]
+        values = [next((x.decode() for m, x in t600_fields(v) if m == 1), None) for n, v in parts if n == 4]
+        for n, feature in parts:
+            if n != 2:
+                continue
+            tags = next((t600_varints(v) for m, v in t600_fields(feature) if m == 2), [])
+            p = {keys[a]: values[c] for a, c in zip(tags[::2], tags[1::2])}
+            classes[p.get("class")] = classes.get(p.get("class"), 0) + 1
+            refs |= {p["ref"]} if p.get("ref") else set()
+    return {"classes": classes, "refs": sorted(refs)}
+
+
+def t600_varints(b):
+    """The numbers of a packed field."""
+    out, n, shift = [], 0, 0
+    for c in b:
+        n |= (c & 127) << shift
+        shift += 7
+        if c < 128:
+            out.append(n)
+            n = shift = 0
+    return out
+
+
+def t600_stub():
+    """T356's stub with vector tiles, `/version` and a delay: (server, port, state); `state` is read at each request. Every
+    elevation tile is the same made-up one (made once: a tile made for each kept a busy PC past the phone's timeout)."""
+    import re
+    srv, port, log = t356_stub()
+    dem = t356_png(10, 0, 0)
+    base = srv.RequestHandlerClass
+    state = {"version": "a", "y": 1000, "ref": "S1", "delay": 0.0, "osm": 0}
+
+    class H(base):
+        def do_GET(self):
+            p = self.path.split("?")[0]
+            if p == "/version":
+                return self.reply(200, json.dumps({"dem": "1", "osm": state["version"]}).encode(), "application/json")
+            if re.match(r"^/osm/\d+/\d+/\d+\.pbf$", p):
+                time.sleep(state["delay"])
+                state["osm"] += 1
+                return self.reply(200, t600_tile(state["y"], state["ref"]), "application/x-protobuf")
+            return self.reply(200, dem, "image/png") if p.startswith("/dem/") else base.do_GET(self)
+
+    srv.RequestHandlerClass = H
+    return srv, port, state
+
+
+def t600_ask(dev, z, x, y, tag=None):
+    """The map's own request for a vector tile: (status, body, ETag)."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(f"http://127.0.0.1:{dev.port}/osm/{z}/{x}/{y}.pbf?t={dev.token}", headers={"If-None-Match": tag} if tag else {})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, r.read(), r.headers.get("ETag")
+    except urllib.error.HTTPError as e:
+        return e.code, b"", e.headers.get("ETag")
+
+
+def t600_collect(dev, raw_dir):
+    out = {"tiles": [], "asks": []}
+    lat, lon = T600_AT
+    wide = fx.MAPS[0]["name"]
+    _, s0, _ = dev.call("/settings")
+    _, d0, _ = dev.call("/firstrun/direct")
+    server0, direct0 = (s0 or {}).get("server") or "", bool((d0 or {}).get("enabled"))
+    srv, port, stub = t600_stub()
+    area_id, last = None, [None]  # the area, and how long its last download took: a new one starts a moment after it is asked for
+
+    def ended(each=None):
+        t0, dl = time.time(), None
+        while time.time() - t0 < 300:
+            if each:
+                each()
+            _, dl, _ = dev.call("/areas/download")
+            # The app may put a country's rows of its own before or after it: ours is the one with the id.
+            dl = next((d for d in [dl or {}] + list(get(dl, "recent") or []) if d.get("id") == area_id), None)
+            took = get(dl, "elapsedMs") or get(dl, "ms")
+            if get(dl, "state") in ("done", "failed", "partial", "cancelled") and took != last[0]:
+                last[0] = took
+                break
+            time.sleep(0.3)
+        return {k: get(dl, k) for k in ("state", "fetched", "bytes", "failed", "error")}
+
+    def again():
+        _, rows, _ = dev.call("/areas/rows")
+        actions = next((r.get("actions") or [] for r in get(rows, "rows") or [] if r.get("recordId") == area_id), [])
+        action = "Update" if "Update" in actions else "Download again"
+        _, _, err = dev.call(f"/areas/rows/action?id=area:{area_id}&action={urllib.parse.quote(action)}", "POST")
+        time.sleep(0.5)
+        return {"action": action, "error": err}
+
+    try:
+        fx.network(dev, True)
+        dev.call(f"/areas/rows/off?name={wide}&off=1", "POST", timeout=120)
+        dev.call("/online/cache/clear", "POST", timeout=120)
+        dev.call("/settings?server=" + urllib.parse.quote(f"http://10.0.2.2:{port}", safe=""), "POST")
+        time.sleep(3.0)
+        _, started, err = dev.call(f"/areas/download?ring={T600_RING}&detail=full&name={T600_AREA}", "POST", timeout=60)
+        area_id = get(started, "download", "id")
+        out["download"] = dict(ended(), id=area_id, startError=err)
+        fx.network(dev, False)
+        for z in T600_ZOOMS + ("own",):
+            own = z == "own"
+            z, x, y = t356_tile(14 if own else z, lat, lon)
+            x += own
+            status, body, _ = t600_ask(dev, z, x, y)
+            _, req, _ = dev.call("/stats/requests?limit=50")
+            line = next((q for q in reversed((req or {}).get("lines") or []) if q.get("path") == f"/osm/{z}/{x}/{y}.pbf"), {})
+            row = dict(t600_roads(body), tile=f"{z}/{x}/{y}", own=own, status=status, log=line.get("pack"))
+            if not own:
+                _, h, _ = dev.call(f"/holdings?z={z}&lat={lat}&lon={lon}")
+                row["tilePathServes"] = get(h, "vector", "tilePathServes")
+            out["tiles"].append(row)
+        fx.network(dev, True)
+        time.sleep(3.0)
+        out["unchanged"] = dict(again(), **ended())
+        # The area's tiles change, one every 0.2 s, while the edge tile is asked for with the tag it got.
+        stub.update(version="b", y=3000, ref="S2", delay=0.2)
+        dev.restart()  # the source's version is read at the start
+        time.sleep(5.0)
+        z, x, y = t356_tile(12, lat, lon)
+        tag = [None]
+
+        def ask():
+            status, body, got = t600_ask(dev, z, x, y, tag[0])
+            tag[0] = got or tag[0]
+            out["asks"].append({"status": status, "tag": got, "refs": t600_roads(body)["refs"]})
+        out["changed"] = dict(again(), **ended(ask))
+    except Exception as e:
+        out["error"] = f"{type(e).__name__}: {e}"[:300]
+    finally:
+        try:
+            if area_id:
+                dev.call(f"/areas/{area_id}", "DELETE")
+            dev.call(f"/areas/rows/off?name={wide}&off=0", "POST", timeout=120)
+            fx.network(dev, True)
+            dev.call("/settings?server=" + urllib.parse.quote(server0, safe=""), "POST")
+            dev.call(f"/firstrun/direct?on={1 if direct0 else 0}", "POST")
+        except Exception as e:
+            out["restoreError"] = f"{type(e).__name__}: {e}"[:300]
+        srv.shutdown()
+    if raw_dir:
+        with open(os.path.join(raw_dir, "edge-trails.json"), "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(out, fh, indent=1)
+    return out
+
+
+def t600_assertions(table):
+    out = []
+    t = table.get("edgeTrails")
+    if not isinstance(t, dict):
+        return out  # not run: the phases failed before it, or a table from before T600
+    for k in ("error", "restoreError"):
+        if t.get(k):
+            out.append({"what": f"T600:{k}", "error": t[k]})
+    if t.get("error"):
+        return out
+    if get(t, "download", "state") != "done":
+        out.append({"what": "T600:download", "download": t.get("download")})
+    fine = fx.MAPS[1]["name"]
+    if [r.get("own") for r in t.get("tiles") or []] != [False] * len(T600_ZOOMS) + [True]:
+        out.append({"what": "T600:tiles", "tiles": len(t.get("tiles") or [])})
+    for r in t.get("tiles") or []:
+        has = "S1" in (r.get("refs") or []), bool((r.get("classes") or {}).get("path"))
+        if r.get("own"):
+            if r.get("status") != 200 or has[0] or r.get("log") != fine:
+                out.append({"what": "T600:own-tile", "row": r})
+        elif r.get("status") != 200 or has != (True, True) or r.get("log") != f"edge:{fine}+area:{T600_AREA}" or r.get("tilePathServes") != T600_AREA:
+            out.append({"what": "T600:edge-tile", "row": r})
+    if get(t, "unchanged", "state") != "done" or get(t, "unchanged", "bytes") != 0:
+        out.append({"what": "T600:unchanged-fetched", "unchanged": t.get("unchanged")})
+    asks = t.get("asks") or []
+    drawn = [a for a in asks if a.get("status") == 200]
+    same = [i for i, a in enumerate(asks) if a.get("status") == 304]
+    second = next((i for i, a in enumerate(asks) if a.get("refs") == ["S2"]), None)
+    if get(t, "changed", "state") != "done" or [a.get("refs") for a in drawn if a.get("tag")][:2] != [["S1"], ["S2"]] or second is None \
+            or not any(i < second for i in same) or not any(i > second for i in same):
+        out.append({"what": "T600:redraw", "changed": t.get("changed"), "asks": asks[:40]})
+    return out
+# end T600
 
 
 def main(argv=None):

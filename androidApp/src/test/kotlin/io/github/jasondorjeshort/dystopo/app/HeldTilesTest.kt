@@ -7,6 +7,13 @@ import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
+import io.github.jasondorjeshort.dystopo.mvt.Feature
+import io.github.jasondorjeshort.dystopo.mvt.Geometry
+import io.github.jasondorjeshort.dystopo.mvt.Layer
+import io.github.jasondorjeshort.dystopo.mvt.TilePoint
+import io.github.jasondorjeshort.dystopo.mvt.Value
+import io.github.jasondorjeshort.dystopo.mvt.VectorTile
+import io.github.jasondorjeshort.dystopo.packs.HeldBlock
 import io.github.jasondorjeshort.dystopo.packs.HeldPart
 import io.github.jasondorjeshort.dystopo.packs.PackCoverage
 import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
@@ -168,6 +175,108 @@ class HeldTilesTest {
         assertTrue(key(1).startsWith("src/osm/$z/$x/$y~"), key(1))
         assertTrue(key(1) != key(2), "fetched again under a name with no version")
         assertEquals("map:fine/$z/$x/$y", held(listOf(map("fine", 14)), emptyList(), sourceSet = false).read(Holdings.Role.VECTOR, z, x, y)!!.key)
+    }
+
+    // ---- T600: what the map view draws at a map's edge ----
+
+    private fun path(cls: String) = Feature(null, mapOf("class" to Value.StringValue(cls)), Geometry.Lines(listOf(listOf(TilePoint(0, 0), TilePoint(9, 9)))))
+    private fun roads(vararg cls: String) = VectorTile(listOf(Layer("transportation", cls.map(::path)))).encode()
+    private fun classes(tile: ByteArray?) = VectorTile.decode(tile!!).layers.single().features.map { it.properties.getValue("class").asText() }
+    private fun HeldTiles.drawnAs(z: Int, x: Int, y: Int) = drawn(z, x, y)?.let { d -> "${d.tile.how.word} ${d.copy}" }
+
+    /** The box's west side cuts the tiles over the point. */
+    private val edgeBox = PackBounds(lon - 0.0001, 46.6, -121.5, 47.0)
+
+    @Test
+    fun aMapsEdgeTileIsTheNextCopysWithWhatItLacksFromTheMap() {
+        val map = holedMap("edge", 1, { _, _, _ -> false }, edgeBox)
+        fun h(areas: List<Holdings.Holding>, cache: Holdings.Holding?) =
+            HeldTiles(listOf(map), { areas }, { cache }, { _, _ -> roads("primary") }, true, readMap = { _, _, _, _, _ -> roads("primary", "path") }, schemaOf = { _, _, _, _ -> MapSchema.PUBLIC })
+        for (z in HeldTiles.EDGE_ZOOMS) {
+            val (_, x, y) = tile(z)
+            val browsed = cache(14, setOf(Triple(z, x, y)))
+            // Nothing else holds it: the map's part, as before. A browsed tile, then an area's (from z10): that one, with the map's trail.
+            assertEquals("clipped map:edge", h(emptyList(), null).drawnAs(z, x, y))
+            val b = h(emptyList(), browsed)
+            assertEquals("browsed edge:map:edge+cache", b.drawnAs(z, x, y))
+            assertEquals(listOf("primary", "path"), classes(b.bytesOf(b.drawn(z, x, y, bytes = true)!!, z, x, y)))
+            assertEquals("edge:edge+cache", b.logName("osm", z, x, y))
+            if (z < 10) continue
+            val a = h(listOf(area(dateMs = 9, b = box)), browsed)
+            assertEquals("pick edge:map:edge+src/osm", a.drawnAs(z, x, y), "z$z")
+            assertEquals("edge:edge+area:area", a.logName("osm", z, x, y))
+            // Every other reader has the whole tile alone, under its own copy's name.
+            val read = a.read(Holdings.Role.VECTOR, z, x, y)!!
+            assertEquals(listOf("src/osm", "pick", "false"), listOf(read.copy, read.how.word, "${read.clipped}"))
+            assertEquals(listOf("primary"), classes(read.bytes))
+            assertEquals("src/osm", a.at(Holdings.Role.VECTOR, z, x, y).toList().last().let { assertTrue(it.clipped); it.nextWhole?.copy })
+        }
+    }
+
+    @Test
+    fun aMapSmallerThanABlockDrawsItsOwnTilesUnderAnArea() {
+        // A box around one z13 tile: every z11 block is cut by it, so the block's pick is the area everywhere.
+        val t = tile(13).let { (z, x, y) -> PackPrecedence.tileBounds(z, x, y) }
+        val b = PackBounds(t.minLon - 0.001, t.minLat - 0.001, t.maxLon + 0.001, t.maxLat + 0.001)
+        val under = area(dateMs = 9, b = box)
+        val h = held(listOf(holedMap("small", 1, { _, _, _ -> false }, b)), listOf(under), sourceSet = false)
+        for (z in 13..14) {
+            val (_, x, y) = tile(z)
+            assertEquals("holder map:small", h.drawnAs(z, x, y), "z$z")
+            assertNull(h.logName("osm", z, x, y), "the map's own")
+            assertEquals("src/osm", h.read(Holdings.Role.VECTOR, z, x, y)?.copy, "z$z: every other reader keeps the block's pick")
+            assertEquals("src/osm", h.find(Holdings.Role.VECTOR, z, x, y)?.copy)
+        }
+        assertEquals("pick edge:map:small+src/osm", tile(12).let { (z, x, y) -> h.drawnAs(z, x, y) })
+        assertEquals("pick src/osm", tile(13).let { (z, x, y) -> h.drawnAs(z, x + 3, y) }, "outside the map's box")
+        // The date decides between two of one schema, and a map that is not as deep is not drawn over the area.
+        fun two(dateMs: Long, depth: Int) = Holdings.Holding("small", Holdings.Kind.MAP, Holdings.Stored(0, depth, b), null, VectorProfile.OPENMAPTILES, dateMs = dateMs)
+        val (z, x, y) = tile(13)
+        assertEquals("holder map:small", held(listOf(two(10, 14)), listOf(under), sourceSet = false).drawnAs(z, x, y))
+        assertEquals("pick src/osm", held(listOf(two(8, 14)), listOf(under), sourceSet = false).drawnAs(z, x, y))
+        assertEquals("pick src/osm", held(listOf(two(10, 13)), listOf(under), sourceSet = false).drawnAs(z, x, y))
+        val (z12, x12, y12) = tile(12)
+        assertEquals("pick src/osm", held(listOf(two(8, 14)), listOf(under), sourceSet = false).drawnAs(z12, x12, y12), "nothing of the worse copy is added")
+    }
+
+    @Test
+    fun awayFromAMapsEdgeAndAboveZ8TheMapViewDrawsWhatTheDoorGives() {
+        val world = Holdings.Holding("world", Holdings.Kind.OVERVIEW, Holdings.Stored(0, 7, PackBounds(-180.0, -85.0, 180.0, 85.0), true), null)
+        val maps = listOf(holedMap("a", 1, { z, _, _ -> z == 12 }), map("b", 14, dateMs = 2), world)
+        for (areas in listOf(emptyList(), listOf(area(dateMs = 3)))) {
+            val h = held(maps, areas, sourceSet = true, cache = cache(14, setOf(tile(6))))
+            for (z in 0..14) {
+                val (_, x, y) = tile(z)
+                val inside = maps.take(2).all { m -> HeldBlock.keyOver(BlockLayer.MAP, z, x, y).let { k -> PackPrecedence.contains(m.coverage(Holdings.Role.VECTOR)!!, k.z, k.x, k.y, PackRoleZooms.VECTOR) } }
+                if (z >= 8 && !inside) continue
+                val d = h.drawn(z, x, y, bytes = true)
+                val r = h.read(Holdings.Role.VECTOR, z, x, y, HeldTiles.HERE)
+                assertEquals(r?.let { it.how to it.copy }, d?.let { it.tile.how to it.tile.copy }, "z$z")
+                assertNull(d?.over)
+            }
+        }
+    }
+
+    @Test
+    fun aLakeAcrossTheEdgeIsNamedOnceOverTheTwoTiles() {
+        // The box's west side lies just inside the tile over the point: the tile to its east is the map's own.
+        val (z, x, y) = tile(14)
+        val t = PackPrecedence.tileBounds(z, x, y)
+        val map = holedMap("edge", 1, { _, _, _ -> false }, PackBounds(t.minLon + 0.001, 46.6, -121.5, 47.0))
+        fun lake(g: Geometry) = VectorTile(listOf(Layer("water_name", listOf(Feature(4, mapOf("name" to Value.StringValue("Long Lake")), g))))).encode()
+        // The public line's middle lies here, the map's point in the tile to the east; each tile has the lake at its own place.
+        fun publicLine(tx: Int) = lake(Geometry.Lines(listOf(listOf(TilePoint(3000 - 4096 * (tx - x), 500), TilePoint(4700 - 4096 * (tx - x), 500)))))
+        fun mapPoint(tx: Int) = lake(Geometry.Points(listOf(TilePoint(4300 - 4096 * (tx - x), 500))))
+        val h = HeldTiles(
+            listOf(map), { listOf(area(b = box)) }, { null }, { _, _ -> null }, false,
+            readCopy = { _, _, tx, _, _ -> publicLine(tx) }, readMap = { _, _, _, tx, _ -> mapPoint(tx) }, schemaOf = { _, _, _, _ -> MapSchema.PUBLIC },
+        )
+        fun names(tx: Int): Int {
+            val bytes = ServedTiles.body("osm", 200, h.bytesOf(h.drawn(z, tx, y, bytes = true)!!, z, tx, y)!!)
+            return VectorTile.decode(bytes).layers.flatMap { it.features }.flatMap { (it.geometry as Geometry.Points).points }.count { it.x in 0 until 4096 }
+        }
+        assertEquals(listOf("pick edge:map:edge+src/osm", "holder map:edge"), listOf(x, x + 1).map { h.drawnAs(z, it, y) })
+        assertEquals(listOf(0, 1), listOf(names(x), names(x + 1)))
     }
 
     // ---- the downloads' skip ----

@@ -7,6 +7,7 @@ import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.geo.TileId
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.server.LiveTiles.Tile
+import io.github.jasondorjeshort.dystopo.mvt.EdgeTile
 import io.github.jasondorjeshort.dystopo.mvt.Feature
 import io.github.jasondorjeshort.dystopo.mvt.Geometry
 import io.github.jasondorjeshort.dystopo.mvt.Layer
@@ -17,6 +18,7 @@ import io.github.jasondorjeshort.dystopo.mvt.VectorTile
 import io.github.jasondorjeshort.dystopo.pmtiles.ByteSink
 import io.github.jasondorjeshort.dystopo.pmtiles.MemoryTileStaging
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
+import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesReader
 import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesWriter
 import io.github.jasondorjeshort.dystopo.pmtiles.TileType
 import io.github.jasondorjeshort.dystopo.tiles.ContourTileOptions
@@ -182,13 +184,51 @@ class LiveTilesTest {
 
     @Test
     fun mergesLayersByName() {
-        val merged = LiveTiles.mergeMvtLayers(mvt("water", "transportation"), mvt("transportation", "outdoor_poi", "natural_line"))
+        val merged = EdgeTile.addLayers(mvt("water", "transportation"), mvt("transportation", "outdoor_poi", "natural_line"))
         val names = MvtDecoder.decode(merged).layers.map { it.name }
         assertEquals(listOf("water", "transportation", "outdoor_poi", "natural_line"), names)
-        assertEquals(listOf("water", "transportation"), LiveTiles.mvtLayers(mvt("water", "transportation")).map { it.name })
+        assertEquals(listOf("water", "transportation"), EdgeTile.layers(mvt("water", "transportation")).map { it.name })
         // Nothing new: the base tile unchanged.
         val base = mvt("water")
-        assertContentEquals(base, LiveTiles.mergeMvtLayers(base, mvt("water")))
+        assertContentEquals(base, EdgeTile.addLayers(base, mvt("water")))
+    }
+
+    /** T600: the server's join moved to the shared code; what it gives is what it gave, byte for byte, over real tiles. */
+    @Test
+    fun theSharedJoinGivesTheBytesTheServersOwnDid() {
+        // As `LiveTiles` had it.
+        fun split(tile: ByteArray): List<Pair<String, ByteArray>> {
+            var i = 0
+            fun varint(): Long { var shift = 0; var r = 0L; while (true) { val b = tile[i++].toInt() and 0xff; r = r or ((b and 0x7f).toLong() shl shift); if (b < 0x80) return r; shift += 7 } }
+            fun skip(key: Long) { when ((key and 7).toInt()) { 0 -> varint(); 1 -> i += 8; 5 -> i += 4; else -> { val n = varint().toInt(); i += n } } }
+            val out = ArrayList<Pair<String, ByteArray>>()
+            while (i < tile.size) {
+                val start = i
+                val key = varint()
+                if (key != 26L) { skip(key); continue }
+                val end = varint().toInt() + i
+                var name = ""
+                while (i < end) { val k = varint(); if (k == 10L) { val n = varint().toInt(); name = tile.decodeToString(i, i + n); break } else skip(k) }
+                i = end
+                out += name to tile.copyOfRange(start, end)
+            }
+            return out
+        }
+        fun before(base: ByteArray, extra: ByteArray): ByteArray {
+            val have = split(base).map { it.first }.toSet()
+            return split(extra).filter { it.first !in have }.fold(base) { a, l -> a + l.second }
+        }
+        val world = PmtilesReader.open(FileRangeSource(File("../tilebuild/world/world-outdoors.pmtiles")), Gzip.decompressors)
+        val real = (0..4).flatMap { z -> (0 until (1 shl z)).flatMap { x -> (0 until (1 shl z)).mapNotNull { y -> world.tile(z, x, y) } } }
+        assertTrue(real.size > 100, "${real.size} tiles")
+        var joined = 0
+        for ((i, base) in real.withIndex()) for (j in listOf(i + 1, i * 7 + 3, i * 13 + 11)) {
+            val extra = real[j % real.size]
+            val now = EdgeTile.addLayers(base, extra)
+            assertContentEquals(before(base, extra), now)
+            if (now !== base) joined++
+        }
+        assertTrue(joined > 50, "$joined pairs gained a layer")
     }
 
     @Test
