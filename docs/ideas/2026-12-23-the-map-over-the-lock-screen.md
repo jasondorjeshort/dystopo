@@ -24,3 +24,15 @@ The power button can be pressed in the mitts too (the owner, 2026-12-23), so the
 ## Open
 - What stays behind the lock: saved tracks, sharing, settings, removal.
 - Off by default, or offered when a recording starts.
+
+Question: while a recording or a navigation runs, how much of the app may be used over the lock screen by whoever holds
+the phone? In each choice it is a setting, off until you turn it on, with one line offering it when a recording starts;
+it ends when the recording and the navigation end.
+1. The map screen only (recommended): the map with your position, the route or the track being recorded, the navigation
+   card, the readout, zoom, recentre and the volume keys. Search, Tracks and routes, saved tracks on the map, Share,
+   Settings, and finishing or deleting a recording ask for the unlock first. It gives all that mitts can use, and a
+   stranger sees where you are and today's line, not where you have been.
+2. The same, and Pause, Resume and Finish work without the unlock: a gloved finger can end a recording, and so can anyone.
+3. The whole app: the simplest to build, but your saved tracks and settings lie open on a phone you lose.
+
+Answer:
