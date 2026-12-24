@@ -7,13 +7,24 @@ import io.github.jasondorjeshort.dystopo.packs.OsmPackMetadata
 import io.github.jasondorjeshort.dystopo.packs.OsmPackWriter
 import io.github.jasondorjeshort.dystopo.pmtiles.ByteSink
 import io.github.jasondorjeshort.dystopo.sources.SourceRegistry
+import com.sun.net.httpserver.HttpServer
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.Deflater
 import javax.imageio.ImageIO
 import kotlin.test.AfterTest
@@ -405,5 +416,226 @@ class ExtractsTest {
         assertEquals("poly", listed.json()["coverage"])
         assertEquals("260101", pinned.describe().single()["pin"])
         assertFailsWith<IllegalArgumentException> { ExtractDownloads(listOf(url), ex, sha256 = mapOf("test-state" to "abc")) }
+    }
+
+    // ---- T597: an outline that could not be read is asked again ----
+
+    /** [FakeGeofabrik] behind a network that refuses connections until [up] is set, and a clock the test moves. */
+    private inner class FlakyHost {
+        val fake = FakeGeofabrik { pbfBytes(BoundingBox(-124.0, 45.5, -117.0, 49.0)) }
+        val nowMs = AtomicLong(1_000)
+        val polyAsks = AtomicInteger()
+        @Volatile var up = false
+        val downloads = ExtractDownloads(listOf("https://geofabrik.invalid/north-america/us/test-state"), File(dir, "cache/extracts"), open = ::open, clock = nowMs::get)
+
+        fun open(url: String): Triple<Int, Long, java.io.InputStream> {
+            if (url.endsWith(".poly")) polyAsks.incrementAndGet()
+            if (!up) throw java.net.ConnectException()
+            return fake.open(url)
+        }
+    }
+
+    private fun buildsWith(downloads: ExtractDownloads) = BuildRoutes(
+        live(), File(dir, "out"), OverpassSource(File(dir, "cache/overpass"), "https://overpass.invalid/x", 0.05, 60, NoOverpass()::post), FakeTilebuild(),
+        extracts = Extracts(dir = File(dir, "cache/extracts")), downloads = downloads,
+    )
+
+    private fun park(vararg more: Pair<String, String>) =
+        mapOf("name" to "park", "bbox" to rainierPark, "minZoom" to "8", "maxZoom" to "9", "profile" to "outdoors") + more
+
+    @Test
+    fun anOutlineThatCouldNotBeReadIsAskedAgainWithoutARestart() {
+        val host = FlakyHost()
+        val builds = buildsWith(host.downloads)
+        val e = assertFailsWith<BuildRoutes.Refused> { builds.submit(park()) }
+        assertEquals(1, host.polyAsks.get())
+        host.up = true
+        host.nowMs.addAndGet(60_000)
+        val done = await(builds, builds.submit(park()).id)
+        assertEquals(BuildRoutes.Status.DONE, done.status, done.json().toString())
+        assertEquals("extract", done.osmSource)
+        assertEquals(2, host.polyAsks.get())
+
+        assertEquals(503, e.status)
+        assertTrue("could not be read" in e.message!! && "test-state" in e.message!! && "ConnectException" in e.message!!, e.message)
+        assertTrue("covers it" !in e.message!! && "null" !in e.message!!, e.message)
+    }
+
+    @Test
+    fun requestsDuringTheWaitSendNoSecondFetchAndTheWaitGrows() {
+        val host = FlakyHost()
+        val builds = buildsWith(host.downloads)
+        fun refused() = assertFailsWith<BuildRoutes.Refused> { builds.submit(park()) }
+        assertEquals(10, refused().retryAfterS)
+        repeat(50) { refused(); builds.sources(mapOf("bbox" to rainierPark)); builds.limits() }
+        host.nowMs.addAndGet(9_999)
+        assertEquals(1, refused().retryAfterS)
+        assertEquals(1, host.polyAsks.get(), "asked once in the first 10 s")
+        // Each failure doubles the wait, up to 10 minutes.
+        host.nowMs.addAndGet(1)
+        for (wait in listOf(20, 40, 80, 160, 320, 600, 600)) {
+            val before = host.polyAsks.get()
+            assertEquals(wait, refused().retryAfterS)
+            host.nowMs.addAndGet(wait * 1000L - 1)
+            refused()
+            assertEquals(before + 1, host.polyAsks.get(), "one fetch in the $wait s")
+            host.nowMs.addAndGet(1)
+        }
+    }
+
+    @Test
+    fun manyRequestsAtOnceShareOneFetchAndAnotherRegionIsNotHeldUp() {
+        val gate = CountDownLatch(1)
+        val asked = CountDownLatch(1)
+        val asks = AtomicInteger()
+        val slow = ExtractDownloads(
+            listOf("https://geofabrik.invalid/x/slow", "https://geofabrik.invalid/x/test-state"), File(dir, "cache/extracts"),
+            open = { url ->
+                if (url.endsWith("/slow.poly")) { asks.incrementAndGet(); asked.countDown(); gate.await(30, TimeUnit.SECONDS) }
+                lPoly.toByteArray().let { Triple(200, it.size.toLong(), it.inputStream()) }
+            },
+        )
+        val (first, second) = slow.regions
+        val pool = Executors.newFixedThreadPool(8)
+        try {
+            val waiting = (1..8).map { pool.submit<OsmPoly?> { slow.poly(first) } }
+            assertTrue(asked.await(10, TimeUnit.SECONDS))
+            assertNotNull(slow.poly(second), "answered while the other region's outline is still on its way")
+            assertTrue(waiting.none { it.isDone })
+            gate.countDown()
+            waiting.forEach { assertNotNull(it.get(10, TimeUnit.SECONDS)) }
+            assertEquals(1, asks.get())
+        } finally {
+            gate.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun aFallbackIsNotBuiltWhileAnOutlineMayStillBeRead() {
+        val host = FlakyHost()
+        val builds = buildsWith(host.downloads)
+        // The phone always sends fallback=1: a moment without network must not give it the lesser map.
+        val e = assertFailsWith<BuildRoutes.Refused> { builds.submit(park("fallback" to "1")) }
+        assertEquals(503, e.status)
+        @Suppress("UNCHECKED_CAST") val outdoors = builds.sources(mapOf("bbox" to rainierPark))["outdoors"] as Map<String, Any?>
+        assertEquals(10, outdoors["retryAfterS"])
+        assertTrue("could not be read" in outdoors["why"].toString(), outdoors.toString())
+        @Suppress("UNCHECKED_CAST") val region = ((builds.limits()["extractDownloads"] as Map<String, Any?>)["regions"] as List<Map<String, Any?>>).single()
+        assertEquals("ConnectException", region["problem"])
+        assertEquals(10, region["retryInS"])
+        host.nowMs.addAndGet(10_000)
+        assertEquals(503, assertFailsWith<BuildRoutes.Refused> { builds.submit(park("fallback" to "1")) }.status)
+        // The third failure in a row: no longer a moment, so the fallback asked for is built, and says why.
+        host.nowMs.addAndGet(20_000)
+        val job = builds.submit(park("fallback" to "1"))
+        assertEquals("openfreemap", job.osmSource)
+        assertTrue("outline of the extract test-state could not be read" in job.warnings.single(), job.warnings.toString())
+        await(builds, job.id)
+        // Without the fallback it is still "try again".
+        assertEquals(503, assertFailsWith<BuildRoutes.Refused> { builds.submit(park("name" to "park3")) }.status)
+        // A box an extract on disk holds needs no outline.
+        pbf(File(dir, "cache/extracts/washington-261008.osm.pbf"), wa, tsOct8)
+        val local = builds.submit(park("name" to "park2"))
+        assertEquals("extract", local.osmSource)
+        await(builds, local.id)
+    }
+
+    @Test
+    fun aRegionTheHostDoesNotHaveIsSetAside() {
+        val downloads = ExtractDownloads(listOf("https://geofabrik.invalid/europe/nowhere"), File(dir, "cache/extracts"), open = FakeGeofabrik { ByteArray(0) }::open)
+        val builds = buildsWith(downloads)
+        val e = assertFailsWith<BuildRoutes.Refused> { builds.submit(park()) }
+        assertEquals(422, e.status)
+        assertTrue("outline of the extract nowhere could not be read" in e.message!! && "HTTP 404" in e.message!!, e.message)
+        val job = builds.submit(park("fallback" to "1"))
+        assertEquals("openfreemap", job.osmSource)
+        await(builds, job.id)
+    }
+
+    @Test
+    fun aRefusalSaysOverHttpWhenToAskAgain() {
+        val builds = buildsWith(FlakyHost().downloads)
+        val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        server.createContext("/") { builds.handle(it, it.requestURI.path) }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/build?name=park&bbox=$rainierPark&minZoom=8&maxZoom=9&profile=outdoors"
+            val r = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI(url)).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString())
+            assertEquals(503, r.statusCode())
+            assertEquals("10", r.headers().firstValue("Retry-After").orElse(null))
+            assertTrue("could not be read (ConnectException)" in r.body() && "Try again in 10 s" in r.body(), r.body())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun aDamagedOutlineOnDiskIsFetchedAgainAndReplaced() {
+        val file = File(dir, "cache/extracts/test-state.poly").apply { parentFile.mkdirs() }
+        // Empty, cut within a section, and cut between sections, where what is left would read as a whole polygon.
+        for (bad in listOf("", lPoly.take(60), lPoly.substringBefore("!2"))) {
+            file.writeText(bad)
+            val host = FlakyHost()
+            assertEquals(503, assertFailsWith<BuildRoutes.Refused> { buildsWith(host.downloads).submit(park()) }.status)
+            assertEquals(bad, file.readText(), "kept until there is a good one")
+            host.up = true
+            host.nowMs.addAndGet(10_000)
+            assertNotNull(host.downloads.poly(host.downloads.regions.single()))
+            assertEquals(lPoly, file.readText())
+            assertEquals(2, host.polyAsks.get())
+        }
+        // A whole one is used with no request.
+        val host = FlakyHost()
+        assertNotNull(host.downloads.poly(host.downloads.regions.single()))
+        assertEquals(0, host.polyAsks.get())
+    }
+
+    @Test
+    fun theHostGetsTwoOutlineRequestsAtOnceAtMost() {
+        val gate = CountDownLatch(1)
+        val two = CountDownLatch(2)
+        val now = AtomicInteger()
+        val most = AtomicInteger()
+        val all = ExtractDownloads(
+            (1..6).map { "https://geofabrik.invalid/x/region$it" }, File(dir, "cache/extracts"),
+            open = {
+                most.accumulateAndGet(now.incrementAndGet(), ::maxOf)
+                two.countDown()
+                gate.await(30, TimeUnit.SECONDS)
+                now.decrementAndGet()
+                lPoly.toByteArray().let { b -> Triple(200, b.size.toLong(), b.inputStream()) }
+            },
+        )
+        val pool = Executors.newFixedThreadPool(6)
+        try {
+            val asks = all.regions.map { r -> pool.submit<OsmPoly?> { all.poly(r) } }
+            assertTrue(two.await(10, TimeUnit.SECONDS), "two at once")
+            Thread.sleep(200) // time for a third to come, if one could
+            gate.countDown()
+            asks.forEach { assertNotNull(it.get(10, TimeUnit.SECONDS)) }
+            assertEquals(2, most.get())
+        } finally {
+            gate.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun askingWhatABuildWouldUseWaitsForOutlinesOnce() {
+        val gate = CountDownLatch(1)
+        val silent = ExtractDownloads(
+            listOf("https://geofabrik.invalid/x/test-state"), File(dir, "cache/extracts"),
+            open = { gate.await(30, TimeUnit.SECONDS); throw java.net.ConnectException() }, askWaitMs = 3_000,
+        )
+        try {
+            val started = System.nanoTime()
+            @Suppress("UNCHECKED_CAST") val outdoors = buildsWith(silent).sources(mapOf("bbox" to rainierPark))["outdoors"] as Map<String, Any?>
+            val ms = (System.nanoTime() - started) / 1_000_000
+            assertTrue("still being read" in outdoors["why"].toString(), outdoors.toString())
+            assertTrue(ms in 2_900..5_500, "$ms ms")
+        } finally {
+            gate.countDown()
+        }
     }
 }

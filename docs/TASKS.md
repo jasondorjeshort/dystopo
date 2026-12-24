@@ -302,6 +302,7 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Owns:** `serverlib` `ExtractDownloads.kt`, the lines of `BuildRoutes.kt` that plan the source, their tests; the image job's step in `.github/workflows/ci.yml`; `docs/SERVER.md`.
 **Done when:** a test that is red on `main`: the first fetch fails, a build is refused with the reason, and after the wait the same build is accepted without a restart; a test that many requests during the wait send no second fetch; the phone's and the viewer's handling of the new answer read and named in the report; `check` green; the image job green on the branch.
 **Checks:** `{"checks":[{"name":"extract-tests","run":["{wt}/gradlew.bat",":serverlib:test","--tests","*Extract*","--tests","*Build*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-23. Follow-ups: `fetchPoly` applies the disk path's check for the final `END`, so a cut answer is not kept; a larger region is downloaded while a smaller one's outline is unread; a cached outline is never refreshed; the phone's old `/build` path reads a 503 as no tilebuild. The Checks block works on Windows only with the patterns `*.Extract*` (serverlib) and `*.BuildRoutesTest`, `*.OutdoorsBuildTest`, `*.AreaRoutesTest` (devtool).
 
 ## Queued for later waves (unnumbered, by priority; not launched)
 
