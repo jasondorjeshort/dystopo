@@ -1,5 +1,5 @@
 ---
-verified: 2026-12-21
+verified: 2026-12-23
 source: observed in T246 (tools/verify-task.ps1 run against its own branch on the second PC), T296 (a Checks file run on T289's merge commit), T401 (tools/sweep-parts.py on past merges, -Mapped -DryRun on T395's merge) and T474 (judge-input.md from T467's recorded run, -Checks with -Scenario on its own branch); idea 2026-11-08, cheaper verification
 ---
 
@@ -17,6 +17,16 @@ emulator, is the fallback). The measurement of what it saves is the wave's close
 neighbour in the half; not the parts its files map to. `-Mapped` below stays for the gate after a fix and for reading what
 the closing sweep should watch. The device steps are `-Steps` (T560; below, The task's own steps). `-UiArgs` through
 `-File` carries one token only (critic, 0088).
+
+**`check` may be GitHub's run of the branch** (2026-12-23, wave 61). Every push runs the whole `check`, tool tests
+included, on GitHub (`.github/workflows/ci.yml`): 14 minutes there for T584 (run 51488725849), against 66 minutes without
+the tool tests on the PC beside other lanes. It counts when all of these hold, read by the coordinator or the judge:
+1. The run's `headSha` is the head being merged, and its `build` and `image` jobs are green
+   (`gh run list --branch task/Tnn --json databaseId,headSha,status,conclusion`).
+2. The `test` tasks of every module the branch changes ran: their lines in `gh run view <id> --log` do not end in
+   `FROM-CACHE` or `UP-TO-DATE` (T570 merged with a nine-minute test nobody saw, its results taken from a cache).
+3. A branch that changes `.claude/` or a `.ps1` file also runs those tests on Windows: GitHub skips the hook tests.
+The PC then runs only the device steps (`-Skip check`). A red run is read before it is run again.
 
 ## Running it
 
