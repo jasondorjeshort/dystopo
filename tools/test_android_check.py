@@ -180,6 +180,10 @@ try:
 finally:
     ac.time.sleep = real_sleep
 assert ac.behind_wait(Quiet([True]), max_s=0)[1] is True
+assert ac.refreshes_made({}) == ac.refreshes_made(None)
+o = {"behind": {"dem": {"refreshes": 1}}, "stalledOsm": {"sourceRefreshes": 2, "lastSourceRefresh": {"at": 5}}}
+assert ac.refreshes_made(o) == ac.refreshes_made(json.loads(json.dumps(o)))
+assert ac.refreshes_made(o) != ac.refreshes_made({**o, "stalledOsm": {"sourceRefreshes": 2, "lastSourceRefresh": {"at": 9}}})  # changed copies: only the time tells
 
 # T185: the HTTP retries, against a local server whose /cut answers announce 100 bytes and send 10 the first `cuts` times.
 class Handler(http.server.BaseHTTPRequestHandler):
