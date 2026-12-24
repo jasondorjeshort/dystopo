@@ -131,7 +131,7 @@ object SearchIndexScan {
 
         fun u8(): Int {
             if (at == end) {
-                if (end == 0 && stop()) throw Stopped()
+                if (stop()) throw Stopped()
                 end = feed.read(buf)
                 at = 0
                 check(end > 0) { "unexpected end of data" }

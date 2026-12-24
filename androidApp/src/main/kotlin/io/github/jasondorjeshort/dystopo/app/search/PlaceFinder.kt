@@ -46,7 +46,7 @@ class PlaceFinder(private val cache: IndexCache, private val spare: () -> Long, 
         fun source(h: Held) = MultiPackSearch.Source(h.pack, { t, fuzzy -> h.summary()?.may(t, fuzzy) ?: true }, { cache.has(h.name) || h.name in scanned }) {
             scanned[h.name]
                 ?: cache.get(h.name, mine) { if ((h.summary()?.weight ?: 0L) <= cache.limit && h.weight <= spare()) h.read() else null }
-                ?: h.scan { open -> SearchIndexScan.find(query, lat, lon, limit, kinds, { stop().also { if (it) left = true } }, open) }?.also { scanned[h.name] = it }
+                ?: h.scan { open -> SearchIndexScan.find(query, lat, lon, limit, kinds, { over().also { if (it) left = true } }, open) }?.also { scanned[h.name] = it }
         }
         val found = MultiPackSearch.search(first.map(::source), query, lat, lon, limit, kinds, last.map(::source), ::over)
         return MultiPackSearch.Found(found.hits, found.cutShort || left)
@@ -149,7 +149,7 @@ object ShardRules {
         } catch (e: IllegalArgumentException) {
             return true
         }
-        return was == COVERED || changed(was) && was == COVERED
+        return was == COVERED || changed(was)
     }
 
     private const val COVERED = ""
