@@ -9354,6 +9354,13 @@ def _rb_save_dumpsys(dev, out):
         out["dumpsys"] = f"not saved: {e}"
 
 
+def _rb_handed(outcome, log):
+    """T578a: whether a download's run handed its build over when the network dropped: by the last run's [outcome], else by the
+    [log]. The system starts the stopped job again, and that run, with nothing left to do, is the last one within the second the
+    build ends ("done", 9 ms)."""
+    return "handed" in (outcome or "") or re.search(r"(?:job|download) worker run .*: stopped: .*build handed to the build-only work", log or "") is not None
+
+
 def route_build_notified_step(dev, args):
     """T473: the route network built under the download's notification (see the block's comment)."""
     t0 = time.time()
@@ -9609,6 +9616,7 @@ def route_build_notified_step(dev, args):
                 errors.append(f"(7) offline: {w['last']}")
             net(True)
             time.sleep(5)
+            dev.shell("logcat", "-c", check_ok=False)  # T578a: only this download's runs are read below
             srv.call("POST", f"/areas/fixture/graph-stale?id={area}&holdMs={RB_HOLD_MS * 2}")  # owed again, not asked: the download's run builds it
             code, again = srv.call("POST", f"/areas/download?ring={RB_RING}&detail=full&name={urllib.parse.quote(RB_NAME)}", timeout=120)
             drop = {}
@@ -9624,7 +9632,8 @@ def route_build_notified_step(dev, args):
             ran = max([chain.get("last") or {}, (dlj or {}).get("last") or {}], key=lambda r: r.get("startedAt") or 0)
             out["networkDropped"] = {**w, **drop, "downloadRun": ran.get("outcome"), "runner": ran.get("kind"),
                                      "buildRun": (((chain.get("build") or {}).get("last") or {}).get("outcome"))}
-            if w["last"].get("state") != "done" or "handed" not in (out["networkDropped"]["downloadRun"] or ""):
+            out["networkDropped"]["handed"] = _rb_handed(ran.get("outcome"), dev.shell("logcat", "-d", "-s", "DystopoResume:I", check_ok=False))
+            if w["last"].get("state") != "done" or not out["networkDropped"]["handed"]:
                 errors.append(f"(7) the network dropped during the download's build: {out['networkDropped']}")
         finally:
             net(True)

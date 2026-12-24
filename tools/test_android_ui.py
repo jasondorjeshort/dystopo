@@ -1181,6 +1181,11 @@ _dip = {"a": [1, 0, 3]}
 assert ui._rb_dips(_dip) == _dip  # a real dip within one key still fails
 _one = {"a": [0, 1, 2]}
 assert ui._rb_top_series(_one) == [0, 1, 2] and ui._rb_top_series({}) == []  # one key: counts unchanged
+# T578a: the network dropped mid-build: run #1 hands over; the system starts the job again and #2 is the last run within the second
+_rb_stop = "I/DystopoResume( 6419): job worker run job 2147483491 #1: stopped: connectivity, download left running, build handed to the build-only work (8109 ms, watched [a77], builds [], foreground true)\n"
+_rb_two = "I/DystopoResume( 6419): job worker run job 2147483491 #2: done (9 ms, watched [], builds [], foreground null)\n"
+assert ui._rb_handed("done", _rb_stop + _rb_two) and ui._rb_handed("stopped: connectivity, build handed to the build-only work", None)
+assert not ui._rb_handed("done", _rb_two) and not ui._rb_handed(None, "") and not ui._rb_handed("done", _rb_stop.replace(", build handed to the build-only work", ""))
 print("test_android_ui (T513): ok")
 # end T513
 
