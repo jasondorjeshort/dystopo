@@ -565,7 +565,7 @@ object Areas : VersionPins {
 
     private val rowsLock = Any() // not the object's lock: the cache calls [isPinned] under its own lock
 
-    private fun rowsOf(cache: io.github.jasondorjeshort.dystopo.app.online.TileCache): CachedRows = synchronized(rowsLock) {
+    internal fun rowsOf(cache: io.github.jasondorjeshort.dystopo.app.online.TileCache): CachedRows = synchronized(rowsLock) {
         cacheRows?.takeIf { it.first === cache }?.second ?: CachedRows().also { rows ->
             // The hook first, then every key already there (under the cache's lock: a key added meanwhile is added twice, which is harmless).
             cache.onIndex += { key, present -> if (present) rows.add(key) else rows.remove(key) } // T443b: one hook of the list

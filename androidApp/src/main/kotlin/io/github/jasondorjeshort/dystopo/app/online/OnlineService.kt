@@ -69,6 +69,9 @@ class OnlineService private constructor(private val app: DystopoApp) {
         cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { between, tile, other -> cache.forEachTile(between, tile, other) } }, "cell-ledger-load").apply { isDaemon = true }.start() }
     }
 
+    /** T565a: the one door to the tiles held, for every reader of them. */
+    internal val heldReader: HeldReader = LooseTiles(cache) { cells }
+
     @Volatile var fetcher: OnlineFetcher? = null
         private set
 
