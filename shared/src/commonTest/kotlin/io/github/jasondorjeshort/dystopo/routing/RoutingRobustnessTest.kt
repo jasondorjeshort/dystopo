@@ -241,6 +241,26 @@ class RoutingRobustnessTest {
         return out
     }
 
+    /** T578b: the summary's parts lie across the graph file's tiles (one begins at column x0): the place named is the whole part's. */
+    @Test
+    fun whereAPartEndsIsFoundOverTheTilesItLiesIn() {
+        val track = s("class" to "track")
+        val gap = lonOf(x0 + 1.5) to lonOf(x0 + 2.5)
+        fun file(west: Double) = graphFile(listOf(Line(track, listOf(lat to lonOf(west), lat to gap.first)), Line(track, listOf(lat to gap.second, lat to lonOf(x0 + 4.5)))), x0 - 3..x0 + 5, "parts")
+        fun stop(file: GraphTileArchive, from: Double, to: Double): Map<String, Any?> =
+            failed(TileRouter(TiledGraph(listOf(file))).route(lat, lonOf(from), lat, lonOf(to), TravelMode.HIKE)).details.also { assertEquals(true, it["componentSummary"], "$it") }
+        val closed = file(x0 - 1.8)
+        stop(closed, x0 - 1.0, x0 + 4.0).let { d ->
+            assertEquals("start", d["stopSide"], "$d")
+            assertEquals(gap.first, d["stopLon"] as Double, 2e-5, "past the tile the route starts in: $d")
+        }
+        // The start's part runs off the pack and may go on elsewhere; the end's does not, and its place is read from its own tile.
+        stop(file(x0 - 3.5), x0 - 1.0, x0 + 4.0).let { d ->
+            assertEquals("end", d["stopSide"], "$d")
+            assertEquals(gap.second, d["stopLon"] as Double, 2e-5, "$d")
+        }
+    }
+
     @Test
     fun aRouteBetweenUnconnectedPartsFailsAtOnce() {
         val rows = yRow - 1..yRow + 1
@@ -273,8 +293,10 @@ class RoutingRobustnessTest {
         assertTrue(two.message.contains("the start's part ends"), two.message)
         assertTrue("grids" !in two.message, two.message)
         for (f in listOf(two, slow, failed(r.route(a.first, a.second, b.first, b.second, TravelMode.DRIVE)), failed(TileRouter(WholeGraph(blind), driveTurns = true).route(a.first, a.second, b.first, b.second, TravelMode.DRIVE)))) {
-            assertEquals("start", f.details["stopSide"], "${f.details}")
-            assertEquals(w + 0.02, f.details["stopLon"] as Double, 2e-5, "the first grid's east side: ${f.details}")
+            // A search from both ends runs out on either side first: the place is that part's, at its nearest to the other end.
+            val side = f.details["exhausted"] ?: "start"
+            assertEquals(side, f.details["stopSide"], "${f.details}")
+            assertEquals(if (side == "start") w + 0.02 else w + 0.045, f.details["stopLon"] as Double, 2e-5, "the side of its grid that faces the other: ${f.details}")
             assertEquals(lat, f.details["stopLat"] as Double, 0.0016, "${f.details}")
         }
         // Labels survive the file: both grids closed, components told apart.

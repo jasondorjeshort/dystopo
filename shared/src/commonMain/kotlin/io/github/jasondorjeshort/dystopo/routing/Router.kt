@@ -1167,11 +1167,9 @@ class TileRouter(
         if (bothOpen && tiles.fileCount != 1) return null
         // T578b: the part that ends in this graph, or the start's: where it comes closest to the other end
         val fromStart = bothOpen || a and 1 == 0
-        val stop = StopPlace(fromStart, if (fromStart) t.snap else s.snap).also { p ->
-            val (part, of) = if (fromStart) a to cs else b to ct
-            for (n in of.indices) if (of[n] shr 1 == part shr 1) p.offer(gs, n)
-        }
-        val inside = "; the ${if (fromStart) "start" else "end"}'s part " + (stop.road()?.let { "ends on $it" } ?: "ends") + ", ${d(stop.distanceM)} from the ${if (fromStart) "end" else "start"}"
+        val stop = if (fromStart) stopOf(s.piece, a shr 1, model.mode, StopPlace(true, t.snap)) else stopOf(t.piece, b shr 1, model.mode, StopPlace(false, s.snap))
+        val inside = if (stop == null) "" else
+            "; the ${if (fromStart) "start" else "end"}'s part " + (stop.road()?.let { "ends on $it" } ?: "ends") + ", ${d(stop.distanceM)} from the ${if (fromStart) "end" else "start"}"
         return RouteResult.Failed(
             RouteFailure.NOT_CONNECTED,
             if (model.mode == TravelMode.DRIVE) {
@@ -1180,8 +1178,30 @@ class TileRouter(
             } else {
                 "no trail connects start and end: they are on separate networks (the graph's component summary$inside)"
             },
-            linkedMapOf<String, Any?>("componentSummary" to true, "expanded" to 0) + stop.details(),
+            linkedMapOf<String, Any?>("componentSummary" to true, "expanded" to 0) + stop?.details().orEmpty(),
         )
+    }
+
+    /**
+     * T578b: [stop] offered every node of the part labelled [part], from the tile [p] on over the sides of its file's tiles; null when
+     * the part lies in more than [MAX_STOP_TILES] of them: too much to read for a sentence.
+     */
+    private fun stopOf(p: GraphPiece, part: Int, mode: TravelMode, stop: StopPlace): StopPlace? {
+        val seen = hashSetOf(p.x to p.y)
+        val open = ArrayDeque(listOf(p))
+        var read = 0
+        while (open.isNotEmpty()) {
+            val q = open.removeFirst()
+            val of = q.graph.components(mode) ?: continue
+            var here = false
+            for (n in of.indices) if (of[n] shr 1 == part) { here = true; stop.offer(q.graph, n) }
+            if (!here) continue
+            if (++read > MAX_STOP_TILES) return null
+            for (at in listOf(q.x + 1 to q.y, q.x - 1 to q.y, q.x to q.y + 1, q.x to q.y - 1)) {
+                if (seen.add(at)) tiles.pieces(at.first, at.second).firstOrNull { it.graph.source == p.graph.source }?.let { open += it }
+            }
+        }
+        return stop
     }
 
     override fun nearest(lat: Double, lon: Double, maxDistanceM: Double): EdgeSnap? = snap(View(tiles), lat, lon, maxDistanceM)?.let { e ->
@@ -1791,6 +1811,8 @@ class TileRouter(
         const val MAX_DESTINATION_EDGES = 5000
         /** T290: how far a point of a line [priceLine] prices may lie from the graph's own (a GPX's decimals). */
         const val LINE_TOLERANCE_M = 0.5
+        /** T578b: how many graph tiles a failure reads, at most, to say where a part of the network ends (some 100 km by 100 km). */
+        const val MAX_STOP_TILES = 64
     }
 }
 
