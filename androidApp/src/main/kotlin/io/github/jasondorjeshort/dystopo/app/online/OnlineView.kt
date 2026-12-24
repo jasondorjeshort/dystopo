@@ -96,10 +96,11 @@ class OnlineView(
             val demRecord = if (served?.chipDem == Holdings.Kind.CACHE && here != null) {
                 runCatching { OnlineService.get(app).demSource(here.dem.z, here.dem.x, here.dem.y) }.getOrNull() ?: OnlineService.CACHED
             } else online?.first?.takeIf { it != OnlineTiles.PACK }
-            val keys = demTile?.let { (z, x, y) -> keys(app, z, x, y) }.orEmpty()
+            val copies = if (demTile == null) emptyList() else copies(app)
+            val keys = demTile?.let { (z, x, y) -> copies.map { "$it/$z/$x/$y.png" } }.orEmpty()
             // T236: a memo of a tile no longer in the cache under any current source (the server changed, the cache was
             // cleared) is not "viewed earlier": nothing on the phone holds it.
-            val gone = demTile != null && keys.isNotEmpty() && keys.none { k -> runCatching { OnlineService.get(app).cache.contains(k) }.getOrDefault(true) }
+            val gone = demTile != null && copies.isNotEmpty() && copies.none { c -> runCatching { OnlineService.get(app).heldReader.has(c, demTile.first, demTile.second, demTile.third, "png") }.getOrDefault(true) }
             val vectorRecord = runCatching {
                 o?.overviewOnline(view.lat, view.lon, view.zoom) ?: here?.vector?.let { v -> o?.vectorSource("${v.z}/${v.x}/${v.y}.pbf") }
             }.getOrNull()
@@ -176,9 +177,9 @@ class OnlineView(
         fun sourceAt(app: DystopoApp, lat: Double, lon: Double, zoom: Double): String =
             resolve(app, OnlineView(lat, lon, zoom, null, OnlineTiles.NONE), publish = false).source
 
-        /** T236: the cache keys of DEM tile z/x/y under each current source's versioned prefix, as the fetcher looks it up. */
-        private fun keys(app: DystopoApp, z: Int, x: Int, y: Int): List<String> = runCatching {
-            OnlineService.get(app).fetcher?.sourceList?.map { "${it.prefix("dem")}/$z/$x/$y.png" }.orEmpty()
+        /** T236: the copies of elevation under each current source's versioned prefix, as the fetcher looks a tile up. */
+        private fun copies(app: DystopoApp): List<String> = runCatching {
+            OnlineService.get(app).fetcher?.sourceList?.map { it.prefix("dem") }.orEmpty()
         }.getOrDefault(emptyList())
 
         /** The current view with its source worked out on the calling thread; from any thread but the UI one. */

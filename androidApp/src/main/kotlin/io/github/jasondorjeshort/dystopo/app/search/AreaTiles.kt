@@ -66,22 +66,22 @@ object AreaTiles {
      * null when the cache does not hold it. [prefixes] may be passed when many tiles are read ([prefixes] of [r]).
      */
     fun vectorTile(r: Areas.Record, z: Int, x: Int, y: Int, prefixes: List<String> = prefixes(r), ext: String = EXT): ByteArray? {
-        val cache = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).cache
-        for (p in prefixes) cache.get("$p/$z/$x/$y.$ext")?.let { return OnlineFetcher.gunzipIfNeeded(it) }
+        val held = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).heldReader
+        for (p in prefixes) held.read(p, z, x, y, ext)?.let { return OnlineFetcher.gunzipIfNeeded(it) }
         return null
     }
 
     /** T405: the stored size of the vector tile [z]/[x]/[y] under the first of [prefixes] that holds it, or null when none does. */
     fun sizeOf(z: Int, x: Int, y: Int, prefixes: List<String>, ext: String = EXT): Long? {
-        val cache = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).cache
-        for (p in prefixes) cache.sizeOf("$p/$z/$x/$y.$ext")?.let { return it }
+        val held = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).heldReader
+        for (p in prefixes) held.size(p, z, x, y, ext)?.let { return it }
         return null
     }
 
     /** Whether the cache holds [r]'s vector tile [z]/[x]/[y] under one of [prefixes]. */
     fun present(z: Int, x: Int, y: Int, prefixes: List<String>, ext: String = EXT): Boolean {
-        val cache = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).cache
-        return prefixes.any { cache.contains("$it/$z/$x/$y.$ext") }
+        val held = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).heldReader
+        return prefixes.any { held.has(it, z, x, y, ext) }
     }
 
     /**

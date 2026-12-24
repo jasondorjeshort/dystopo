@@ -69,6 +69,9 @@ class OnlineService private constructor(private val app: DystopoApp) {
         cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { between, tile, other -> cache.forEachTile(between, tile, other) } }, "cell-ledger-load").apply { isDaemon = true }.start() }
     }
 
+    /** T565a: the one door to the tiles held, for every reader of them. */
+    internal val heldReader: HeldReader = LooseTiles(cache) { cells }
+
     @Volatile var fetcher: OnlineFetcher? = null
         private set
 
@@ -193,7 +196,7 @@ class OnlineService private constructor(private val app: DystopoApp) {
             // T74: a list of sources (the server, then T78's peer phones), content versions kept across restarts.
             target.isNotEmpty() -> OnlineFetcher(want, cache, http = if (peers.isEmpty()) UrlConnectionGet() else peerGet(UrlConnectionGet()), versionFile = versionsFile())
             else -> OnlineFetcher(want, cache, http = peerGet(null)) // T78: no server and no direct reading: the peers alone
-        }?.also { f -> f.onVersionChange = { onVersionChange(f, it) }; f.schemas = cells } // T564: the tiles' schemas
+        }?.also { f -> f.onVersionChange = { onVersionChange(f, it) }; f.schemas = cells; f.held = heldReader } // T564: the tiles' schemas
         if (fetcher?.server != primary) {
             info = null
             assetsVersion = null
