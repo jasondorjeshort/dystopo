@@ -241,8 +241,10 @@ class HeldTiles(
         return t.takeUnless { theirs && Holdings.ranked(role, z, x, y, onlyMaps, blockOf = picks).first.isEmpty() }
     }
 
-    /** The holding's name of a tile [ahead] gave: an area's, or `cache`. */
-    fun nameOf(t: HeldTile): String = if (t.how == HeldTile.How.BROWSED) "cache" else areas().firstOrNull { it.id in t.holders }?.name ?: t.copy
+    /** The holding's name of a tile [ahead] gave: an area's, or `cache`. Of several areas sharing the copy, the one [Holdings.ranked] has first. */
+    fun nameOf(t: HeldTile): String = if (t.how == HeldTile.How.BROWSED) "cache" else {
+        Holdings.ranked(t.role, t.z, t.x, t.y, areas().filter { it.id in t.holders }, blockOf = picks).first.firstOrNull()?.holding?.name ?: t.copy
+    }
 
     private fun ext(role: Holdings.Role) = if (role == Holdings.Role.DEM) "png" else "pbf"
     private fun path(role: Holdings.Role, z: Int, x: Int, y: Int) = "$z/$x/$y.${ext(role)}"

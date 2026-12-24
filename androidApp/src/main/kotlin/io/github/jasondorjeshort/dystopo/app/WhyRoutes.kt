@@ -60,6 +60,9 @@ class WhyRoutes(private val app: DystopoApp) {
         val here = PacksRoutes.holdingsHere(app, zoom, lat, lon)
         val vectorServes = here.vectorNow.serving?.holding
         val demServes = here.demNow.serving?.holding
+        // T565b: an area's tile may answer ahead of the maps.
+        val vectorArea = here.vectorPath != null && here.vectorPath != "cache"
+        val demArea = here.demPath != null && here.demPath != "cache"
         val maps = packs.regions.map { reg ->
             val h = (reg.osm ?: reg.dem)!!.header
             val holds = lon >= h.minLon && lon <= h.maxLon && lat >= h.minLat && lat <= h.maxLat
@@ -67,8 +70,8 @@ class WhyRoutes(private val app: DystopoApp) {
                 "name" to reg.name, "primary" to (packs.primary === reg),
                 "vectorZooms" to reg.osm?.header?.let { listOf(it.minZoom, it.maxZoom) }, "demZooms" to reg.dem?.header?.let { listOf(it.minZoom, it.maxZoom) },
                 "holdsPoint" to holds,
-                "answersVector" to (vectorServes?.kind == Holdings.Kind.MAP && vectorServes.name == reg.name),
-                "answersDem" to (demServes?.kind == Holdings.Kind.MAP && demServes.name == reg.name),
+                "answersVector" to (!vectorArea && vectorServes?.kind == Holdings.Kind.MAP && vectorServes.name == reg.name),
+                "answersDem" to (!demArea && demServes?.kind == Holdings.Kind.MAP && demServes.name == reg.name),
             )
         }
         val floorMap = maps.filter { it["holdsPoint"] == true && (it["vectorZooms"] as? List<*>)?.let { zs -> vz < (zs[0] as Int) } == true }
@@ -80,7 +83,7 @@ class WhyRoutes(private val app: DystopoApp) {
         val demSource = o?.viewSource(lat, lon, zoom)?.first ?: if (demServes != null) OnlineTiles.PACK else OnlineTiles.NONE
         val options = AppSettings.mapOptions
         val drawCause = when {
-            vectorServes?.kind == Holdings.Kind.MAP -> "none"
+            vectorArea || vectorServes?.kind == Holdings.Kind.MAP -> "none"
             answer == null -> when {
                 overviewHolds -> "overview"
                 floorMap.isNotEmpty() -> "below-maps-floor"

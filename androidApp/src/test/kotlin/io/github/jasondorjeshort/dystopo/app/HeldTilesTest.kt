@@ -40,15 +40,15 @@ class HeldTilesTest {
     )
 
     /** A downloaded area over [b], z10 to [demMax] for elevation (vector to 14): it holds every cell its box touches. */
-    private fun area(demMax: Int = 15, b: PackBounds = small, dateMs: Long = 0): Holdings.Holding {
+    private fun area(demMax: Int = 15, b: PackBounds = small, dateMs: Long = 0, name: String = "area"): Holdings.Holding {
         val has = { z: Int, x: Int, y: Int -> z >= 10 && PackPrecedence.overlaps(PackCoverage("a", 0, 99, b), z, x, y, PackRoleZooms.DEM) }
         return Holdings.Holding(
-            "area", Holdings.Kind.AREA, Holdings.Stored(10, 14, b), Holdings.Stored(10, demMax, b), VectorProfile.OPENMAPTILES, cells = { _, z, x, y -> has(z, x, y) },
+            name, Holdings.Kind.AREA, Holdings.Stored(10, 14, b), Holdings.Stored(10, demMax, b), VectorProfile.OPENMAPTILES, cells = { _, z, x, y -> has(z, x, y) },
             parts = { key ->
                 val role = Holdings.Role.of(key.layer)
                 var t = BlockTiles()
                 BlockTiles.forEach(key, if (role == Holdings.Role.DEM) demMax else 14) { z, x, y -> if (has(z, x, y)) t = t.plus(BlockTiles.index(key, z, x, y)) }
-                listOf(HeldPart(BlockCopy("src/${role.layer.route}", "src", t.depth(key), if (role == Holdings.Role.DEM) demMax else 1, fetchedAtMs = dateMs), t, setOf("area:area")))
+                listOf(HeldPart(BlockCopy("src/${role.layer.route}", "src", t.depth(key), if (role == Holdings.Role.DEM) demMax else 1, fetchedAtMs = dateMs), t, setOf("area:$name")))
             },
         )
     }
@@ -103,6 +103,19 @@ class HeldTilesTest {
         val a = held(listOf(holed), emptyList(), sourceSet = true).read(Holdings.Role.VECTOR, z, x, y)!!
         assertEquals(listOf(HeldTile.How.PICK, 1, z - 1, x shr 1, y shr 1), listOf(a.how, a.up, a.z, a.x, a.y))
         assertNull(held(listOf(holed), emptyList(), sourceSet = true).read(Holdings.Role.VECTOR, z, x, y, HeldTiles.HERE), "the caller goes online before it cuts")
+    }
+
+    /** Two areas of one source hold the same copy: `GET /holdings` names the same one of them as serving and as the tile path's. */
+    @Test
+    fun ofTwoAreasSharingACopyTheLookupsFirstIsNamed() {
+        val (z, x, y) = tile(12)
+        for (names in listOf(listOf("Lake", "Paradise"), listOf("Paradise", "Lake"))) {
+            val areas = names.map { area(name = it) }
+            val held = held(emptyList(), areas, sourceSet = false)
+            val t = checkNotNull(held.find(Holdings.Role.VECTOR, z, x, y))
+            assertEquals(setOf("area:Lake", "area:Paradise"), t.holders)
+            assertEquals(Holdings.tile(Holdings.Role.VECTOR, z, x, y, areas, null).serving?.holding?.name, held.nameOf(t))
+        }
     }
 
     @Test
