@@ -25,6 +25,9 @@ class WaterGapsTest {
         assertEquals(0.0 to 12_000.0, WaterGaps.longest(emptyList(), 12_000.0), "no water: the whole route")
         assertEquals(9_000.0 to 20_000.0, WaterGaps.longest(items, 20_000.0), "to the end")
         assertEquals(0.0 to 0.0, WaterGaps.longest(emptyList(), 0.0))
+        // T567: a stretch nobody read is no dry one: it ends the stretch before it and starts the next.
+        assertEquals(5_000.0 to 8_500.0, WaterGaps.longest(items, 10_000.0, listOf(2_000.0 to 5_000.0)))
+        assertEquals(0.0 to 0.0, WaterGaps.longest(emptyList(), 9_000.0, listOf(0.0 to 9_000.0)))
     }
 
     @Test

@@ -1442,6 +1442,11 @@ class DirectSources(private val context: android.content.Context, private val ca
             if (source == KEY) io.github.jasondorjeshort.dystopo.areas.MapSchema.PUBLIC else null
         private val PROVENANCE_PREFIX = "$KEY/demprov"
 
+        /** T567: the registry ids noted in [cache] beside elevation tile z/x/y or its nearest ancestor (as [provenanceOrAncestor], with no reader made: no source may be set). */
+        fun notedProvenance(cache: TileCache, z: Int, x: Int, y: Int): List<String>? = (z downTo DEM_MIN_ZOOM).firstNotNullOfOrNull { k ->
+            cache.get("$PROVENANCE_PREFIX/$k/${x shr (z - k)}/${y shr (z - k)}.txt")?.decodeToString()?.split(',')?.filter { it in SourceRegistry.builtIn }
+        }
+
         /** Direct DEM tiles start here: a z6 tile spans about 30 Copernicus cells (one header and one overview block each). */
         const val DEM_MIN_ZOOM = 8
 

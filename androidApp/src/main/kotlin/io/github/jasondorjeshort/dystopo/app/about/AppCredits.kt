@@ -61,9 +61,16 @@ object AppCredits {
     /** `usedBy` of a source credited for a resource the app ships ([BUNDLED_SOURCE_IDS]). */
     const val BUNDLED_USE = "bundled"
 
-    fun compose(app: DystopoApp = DystopoApp.instance, view: PackBounds? = null): Credits =
-        withAircraft(withReadout(compose(app.tiles.packs, runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).credits(all = view == null) }.getOrDefault(emptyList()), view), io.github.jasondorjeshort.dystopo.app.readout.PressureSource.credited), // T80: the About screen lists every source the phone reads
+    /** [zoom] (T567): [view] is a printed sheet's box at this zoom, not the map's view, so the copies there are looked up now (not on the UI thread). */
+    fun compose(app: DystopoApp = DystopoApp.instance, view: PackBounds? = null, zoom: Double? = null): Credits =
+        withAircraft(withReadout(compose(app.tiles.packs, runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).let { o -> if (view != null && zoom != null) o.credits(sheet = o.copiesIn(view, zoom)) else o.credits(all = view == null) } }.getOrDefault(emptyList()), mapsIn(view, zoom, MapViewport.atRest)), io.github.jasondorjeshort.dystopo.app.readout.PressureSource.credited), // T80: the About screen lists every source the phone reads
             io.github.jasondorjeshort.dystopo.app.aircraft.AircraftLayer.drawing && io.github.jasondorjeshort.dystopo.app.aircraft.AircraftLayer.replay == null) // T311
+
+    /**
+     * T567 (pure): the box whose offline maps are credited for [view]: itself for a printed sheet ([zoom] given) and for the map at
+     * rest; while the map moves ([atRest] null) every map may come into view, so none is left out (null).
+     */
+    fun mapsIn(view: PackBounds?, zoom: Double?, atRest: PackBounds?): PackBounds? = if (zoom == null && atRest == null) null else view
 
     // T311
     /** `usedBy` of the Flights layer's sources (the live feed, the route table, the airports). */

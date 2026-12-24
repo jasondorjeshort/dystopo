@@ -236,7 +236,7 @@ object LongPressMenu {
             val pinnable = b?.pinnable == true
             val found = fix?.let { f ->
                 runCatching {
-                    KnownHeights.read({ z, x, y -> app.tiles.packs.osmCandidates(z, x, y).firstNotNullOfOrNull { it.tile(z, x, y) } }, f.lat, f.lon, io.github.jasondorjeshort.dystopo.routing.ElevationSampler { la, lo -> LiveReadout.demAt(la, lo) })
+                    KnownHeights.read(io.github.jasondorjeshort.dystopo.app.online.AreaReaders.vector(app.tiles), f.lat, f.lon, io.github.jasondorjeshort.dystopo.routing.ElevationSampler { la, lo -> LiveReadout.demAt(la, lo) })
                 }.getOrNull()
             }
             val pick = found?.let { KnownHeights.pick(it.candidates, lat, lon, radius) }

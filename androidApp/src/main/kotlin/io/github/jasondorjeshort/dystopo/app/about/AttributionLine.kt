@@ -76,6 +76,7 @@ fun AttributionLine(fallback: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val view = io.github.jasondorjeshort.dystopo.app.MapViewport.bounds // T49: recompose when the view moves
+    @Suppress("UNUSED_VARIABLE") val moving = io.github.jasondorjeshort.dystopo.app.MapViewport.moving // T567: and as a move starts and has ended
     @Suppress("UNUSED_VARIABLE") val sources = CreditLine.revision // T110: and when the online sources in view change
     @Suppress("UNUSED_VARIABLE") val flights = io.github.jasondorjeshort.dystopo.app.aircraft.AircraftLayer.revision // T311: and as the Flights layer starts or stops drawing
     val credits = runCatching { AppCredits.compose(DystopoApp.instance, view) }.getOrNull()

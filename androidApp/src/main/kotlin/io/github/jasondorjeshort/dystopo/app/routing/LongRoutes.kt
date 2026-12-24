@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import io.github.jasondorjeshort.dystopo.routing.DetailLayer
 import io.github.jasondorjeshort.dystopo.routing.GraphTileArchive
+import io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild
 import io.github.jasondorjeshort.dystopo.routing.JoinedRouter
 import io.github.jasondorjeshort.dystopo.routing.PlannedRoute
 import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
@@ -196,9 +197,13 @@ object LongRoutes {
     fun detail(name: String, a: GraphTileArchive, zoom: Int, tiles: Collection<Long>): DetailLayer =
         DetailLayer(name, TiledGraph(listOf(a), RoutePlanner.tileCache), zoom, tiles)
 
-    /** A pack's map: its graph file, detailed where its graph tiles are ([GraphTileArchive.entries] at its tile zoom). */
-    fun packMap(pack: String, a: GraphTileArchive, box: DoubleArray): EndMap =
-        EndMap("pack:$pack", box) { detail(pack, a, a.tileZoom, a.entries.map { TileIds.fromZxy(a.tileZoom, it.x, it.y) }) }
+    /** T578a: the same from the routing pieces of [net]. */
+    fun detail(name: String, net: PieceNet, zoom: Int, tiles: Collection<Long>): DetailLayer =
+        DetailLayer(name, TiledGraph(emptyList(), RoutePlanner.tileCache, net.files.values.map { it.file }), zoom, tiles)
+
+    /** A pack's map: its pieces (T578a), detailed in the blocks it has one for. */
+    fun packMap(pack: String, net: PieceNet, box: DoubleArray): EndMap =
+        EndMap("pack:$pack", box) { detail(pack, net, PartitionedGraphBuild.ZOOM, net.files.keys.map { TileIds.fromZxy(PartitionedGraphBuild.ZOOM, it.x, it.y) }) }
 
     /** `GET /route/status` `longRoutes`. */
     fun json(): Map<String, Any?> = linkedMapOf("last" to last, "bOpenMs" to bOpenMs, "bNodes" to bMemo?.second?.nodeCount, "nearM" to NEAR_M, "footAcross" to lastFootAcross, "areaFallback" to lastAreaFallback) // T472

@@ -108,6 +108,11 @@ class Sizes(val parts: List<PartSize>, val whole: GraphBuildSize, val ms: Long) 
         "densest" to densest?.json(), "onePassEstimateBytes" to whole.estimateBytes,
     )
 
+    /** T578a: these partitions with [other]'s, each measured on its own as its turn to be built came. */
+    operator fun plus(other: Sizes): Sizes = (parts + other.parts).let { all ->
+        Sizes(all, GraphBuildSize(whole.zoom, whole.tiles + other.whole.tiles, 0L, whole.sampledTiles + other.whole.sampledTiles, whole.sampledVertices + other.whole.sampledVertices, whole.vertices + other.whole.vertices), ms + other.ms)
+    }
+
     private companion object {
         fun key(x: Int, y: Int): Long = (x.toLong() shl 32) or (y.toLong() and 0xFFFFFFFFL)
     }
