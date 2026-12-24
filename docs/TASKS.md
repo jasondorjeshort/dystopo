@@ -476,6 +476,7 @@ The owner's to-do list; the coordinator adds to it whenever a task leaves someth
 
 ## Later
 
+- **CI's image job waits out a short outage of the extract host** (T565a's run 51502283094, 2026-12-23: red on a phone-only branch, since the host refused connections for over 30 s and the step gives up after 32 s of waiting): ask again for about 3 minutes, and keep the outline between runs in the Actions cache as the aux data is; the download of the extract itself stays in the test.
 - **The server re-reads its planet build daily without a restart** (T581's review, 2026-12-23): a running server learns the public map's build once, so `/blocks` and `/version` show no new public data until it is restarted; public blocks then change version by themselves.
 - From wave 60's close (2026-12-23), sweep and tool steps: `features-sky`'s `peaks-online` wants a first fetch and is red when an earlier step filled the cache (T535's run and the draft check); the accessibility pass opens no Flights page in Settings, and the refresh row's help still counts how long a day's requests last (`AircraftText.kt`, T316), to be read against T530's rule of time and distance; a SyntaxWarning in `tools/android-ui.py` near line 7748; T561's hook test timing on an idle PC; the `wave` skill's length.
 - From wave 60's close (2026-12-23), the app: "No land data here" does not say when the reason is no connection or the user's own server not answering (T594 (a)); a muted layer's reason that lands below the visible part is brought into view (T594 (b)); T534's follow-ups are its own line below.
