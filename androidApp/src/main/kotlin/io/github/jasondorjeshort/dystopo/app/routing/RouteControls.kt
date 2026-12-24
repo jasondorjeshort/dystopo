@@ -906,7 +906,7 @@ internal object TripDetails {
         if (RouteSession.isEveryday(points)) return TripDetailsText.PLAIN
         val w = if (io.github.jasondorjeshort.dystopo.app.AppSettings.waterAlongRoute) RouteWater.cached(points) else null
         val e = if (RouteExposure.applies(plan.mode)) RouteExposure.cached(points, plan.mode) else null
-        return TripDetailsText.summary(w?.takeIf { it.error == null }?.items, e?.exposure?.let { TripDetailsText.steepestDeg(it) }, !settled(plan))
+        return TripDetailsText.summary(w?.takeIf { it.error == null }?.items, e?.exposure?.let { TripDetailsText.steepestDeg(it) }, !settled(plan), w?.lengthM ?: 0.0, w?.unreadM ?: 0.0)
     }
 
     /** `GET /route` `tripDetails`: whether the row is drawn, open, the summary now and as drawn, and whether it overrides. */
@@ -939,10 +939,13 @@ internal object TripDetailsText {
     /** The summary while neither the water nor the terrain has answered. */
     const val WORKING = "Working out water and terrain"
 
-    /** "No water found", "1 water crossing", "3 water crossings", "2 water places" (a spring, tap or lake among them). */
-    fun water(items: List<io.github.jasondorjeshort.dystopo.routing.WaterItem>): String {
+    /**
+     * "No water found", "1 water crossing", "3 water crossings", "2 water places" (a spring, tap or lake among them). T567: with
+     * [unreadM] of the route's [lengthM] on no detailed map, "No water found where mapped" and, with all of it, "Water not mapped".
+     */
+    fun water(items: List<io.github.jasondorjeshort.dystopo.routing.WaterItem>, lengthM: Double = 0.0, unreadM: Double = 0.0): String {
         val n = items.size
-        if (n == 0) return "No water found"
+        if (n == 0) return if (unreadM < WaterText.UNREAD_M) "No water found" else if (unreadM > lengthM - WaterText.UNREAD_M) "Water not mapped" else "No water found where mapped"
         val streams = items.all { it.kind == io.github.jasondorjeshort.dystopo.routing.WaterKind.STREAM }
         return "$n water " + if (streams) (if (n == 1) "crossing" else "crossings") else (if (n == 1) "place" else "places")
     }
@@ -957,8 +960,8 @@ internal object TripDetailsText {
      * The row's one line, from what has answered: "3 water crossings · steepest slope 38 degrees", one of the two alone,
      * [WORKING] while nothing has answered and something works, else [PLAIN].
      */
-    fun summary(water: List<io.github.jasondorjeshort.dystopo.routing.WaterItem>?, steepestDeg: Int?, working: Boolean): String {
-        val parts = listOfNotNull(water?.let(::water), steepestDeg?.let { "steepest slope $it degrees" })
+    fun summary(water: List<io.github.jasondorjeshort.dystopo.routing.WaterItem>?, steepestDeg: Int?, working: Boolean, lengthM: Double = 0.0, unreadM: Double = 0.0): String {
+        val parts = listOfNotNull(water?.let { water(it, lengthM, unreadM) }, steepestDeg?.let { "steepest slope $it degrees" })
         if (parts.isNotEmpty()) return parts.joinToString(" · ")
         return if (working) WORKING else PLAIN
     }
@@ -1266,6 +1269,7 @@ private fun endName(end: RouteOrigin.End?): String {
     var text by remember(end.lat, end.lon) { mutableStateOf(EndNames.cachedText(end)) }
     LaunchedEffect(end.lat, end.lon) {
         if (text == null) text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { EndNames.text(end, 10_000) }
+        renewed({ EndNames.cachedText(end) }) { text = it } // T567
     }
     return text ?: EndNames.PENDING
 }
@@ -1285,10 +1289,10 @@ internal object EndNames {
         { at -> AreaReaders.ground(DystopoApp.instance.tiles, io.github.jasondorjeshort.dystopo.areas.BlockLayer.MAP, listOf(at)) },
     ) { (lat, lon) -> PlaceName.nearest(AreaReaders.vector(DystopoApp.instance.tiles), lat, lon) }
 
-    private fun start(end: RouteOrigin.End): java.util.concurrent.Future<PlaceName.Found?>? = runCatching { memo.start(end.lat to end.lon) }.getOrNull()
+    private fun start(end: RouteOrigin.End): java.util.concurrent.Future<PlaceName.Found?>? = runCatching { memo.shown(end.lat to end.lon) }.getOrNull()
 
     /** The feature found for [end], waiting up to [ms]; null when none, on a timeout, or before the tiles are up. */
-    fun found(end: RouteOrigin.End, ms: Long): PlaceName.Found? = runCatching { start(end)?.get(ms, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull()
+    fun found(end: RouteOrigin.End, ms: Long): PlaceName.Found? = runCatching { memo.fresh(end.lat to end.lon).get(ms, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull()
 
     /** The card's words for [end] once the lookup is done, else null (and the lookup runs). */
     fun cachedText(end: RouteOrigin.End): String? {
@@ -1331,6 +1335,14 @@ private fun Directions(plan: io.github.jasondorjeshort.dystopo.routing.PlannedRo
     }
 }
 
+/** T567: a card's line follows its answer: [read] is asked every 2 s while the line is on the screen, and is another where the ground under it changed ([GroundMemo.shown][io.github.jasondorjeshort.dystopo.app.online.GroundMemo.shown]). */
+private suspend fun <T : Any> renewed(read: () -> T?, show: (T) -> Unit) {
+    while (true) {
+        kotlinx.coroutines.delay(2_000)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { read() }?.let(show)
+    }
+}
+
 /**
  * T187: whether the water lists are open (the route card's and the trip card's; Compose state, touched only from the UI and
  * through `app.map.onMain` by `POST /route/water`).
@@ -1359,17 +1371,18 @@ internal fun WaterAlongLine(points: List<io.github.jasondorjeshort.dystopo.model
             water = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { RouteWater.await(points, LineState.WAIT_MS) }
             settled = true
         }
+        renewed({ RouteWater.cached(points) }) { if (it !== water) { water = it; RouteWater.redraw() } } // T567
     }
     if (!settled) return WorkingLine(RouteWater.WORKING)
-    val r = water ?: return
+    val r = water?.takeIf { it.error == null } ?: return // T567: a read that failed is no "none found"
     val units = io.github.jasondorjeshort.dystopo.app.AppSettings.units
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         BasicText(
-            WaterText.cardLine(r.items, units),
+            WaterText.cardLine(r.items, units, r.lengthM, r.unreadM),
             style = TextStyle(color = if (r.items.isEmpty()) Ink else Link, fontSize = 13.sp, fontWeight = FontWeight.Bold),
             modifier = if (r.items.isEmpty()) Modifier else Modifier.clickable(onClick = onToggle).padding(vertical = 2.dp),
         )
-        WaterText.longestLine(r.items, r.lengthM, units)?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 12.sp)) }
+        WaterText.longestLine(r.items, r.lengthM, units, r.unread)?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 12.sp)) }
         if (open && r.items.isNotEmpty()) {
             // T192: every item is a row; the box scrolls past about eight of them, with a thumb that says so.
             val rows = remember(r) { WaterListLayout.Rows(points, r.items.size) }
@@ -1480,6 +1493,7 @@ internal fun ExposureLine(points: List<io.github.jasondorjeshort.dystopo.model.R
             res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { RouteExposure.await(points, mode, LineState.WAIT_MS) }
             settled = true
         }
+        renewed({ RouteExposure.cached(points, mode) }) { res = it } // T567
     }
     if (!settled) return WorkingLine(RouteExposure.WORKING)
     val e = res?.exposure ?: return

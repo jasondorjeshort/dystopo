@@ -63,7 +63,7 @@ object AppCredits {
 
     /** [zoom] (T567): [view] is a printed sheet's box at this zoom, not the map's view, so the copies there are looked up now (not on the UI thread). */
     fun compose(app: DystopoApp = DystopoApp.instance, view: PackBounds? = null, zoom: Double? = null): Credits =
-        withAircraft(withReadout(compose(app.tiles.packs, runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).let { o -> if (view != null && zoom != null) o.credits(view = o.copiesIn(view, zoom)) else o.credits(all = view == null) } }.getOrDefault(emptyList()), view), io.github.jasondorjeshort.dystopo.app.readout.PressureSource.credited), // T80: the About screen lists every source the phone reads
+        withAircraft(withReadout(compose(app.tiles.packs, runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).let { o -> if (view != null && zoom != null) o.credits(sheet = o.copiesIn(view, zoom)) else o.credits(all = view == null) } }.getOrDefault(emptyList()), view), io.github.jasondorjeshort.dystopo.app.readout.PressureSource.credited), // T80: the About screen lists every source the phone reads
             io.github.jasondorjeshort.dystopo.app.aircraft.AircraftLayer.drawing && io.github.jasondorjeshort.dystopo.app.aircraft.AircraftLayer.replay == null) // T311
 
     // T311

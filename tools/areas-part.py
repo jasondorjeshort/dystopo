@@ -565,15 +565,25 @@ def reader_problems(r, copy):
 
 
 def credit_problems(cases):
-    """The credit line of each view that draws OpenStreetMap's data must name it."""
-    return [f"{k}: the credit line reads {v['line']!r}" for k, v in cases.items() if v["drawsOsm"] and "OpenStreetMap" not in (v["line"] or "")]
+    """The credit line of each case that draws OpenStreetMap's data must name it. A case that says whose copies its view is drawn
+    from (`of`: the start of their names, "" for any that is no map's) must have such ones: with none the line would go by what the
+    session fetched, and the case would show nothing."""
+    bad = [f"{k}: the credit line reads {v['line']!r}" for k, v in cases.items() if v["drawsOsm"] and "OpenStreetMap" not in (v["line"] or "")]
+    for k, v in cases.items():
+        if v.get("of") is None:
+            continue
+        osm = (v.get("viewCopies") or {}).get("osm") or []
+        if not any(c.startswith(v["of"]) and (v["of"] or not c.startswith("map:")) for c in osm):
+            bad.append(f"{k}: the view's map tiles are from {osm}, not {v['of'] or 'the browsed tiles'!r}")
+    return bad
 
 
 def step_area_readers(ctx):
     """One area at Paradise and no map, offline: water and both end names on a route, the known height of a long press and of the
     scale bar, the summits of the public Skyline loop, each by its debug route; then the same with the phone's own map and no
     area. The credit line, with a frame each, over the area while its download is cut short, offline, with no source set, over
-    browsed tiles, the map and the overview."""
+    browsed tiles, the map and the overview; while the camera goes from the map onto the area; of the About page after an offline
+    restart; and of a printed sheet of the area while the map's own ground is on the screen."""
     dev, bad, credits, readings = ctx.dev, [], {}, {}
     here = f"around={READERS[0]},{READERS[1]}&radiusM=4000&detail={DETAIL}&name=T567"
     track = None
@@ -581,11 +591,14 @@ def step_area_readers(ctx):
     def look(where, zoom):
         ctx.ask(f"/camera?lat={where[0]}&lon={where[1]}&zoom={zoom}", "POST")
         ctx.still()
-        time.sleep(2)
+        time.sleep(3)  # the line narrows 1.5 s after the camera's rest
 
-    def credit(case, draws_osm=True):
+    def credit(case, draws_osm=True, of=None):
         a = ctx.ask("/attribution")
-        credits[case] = {"line": a.get("lineShown"), "drawsOsm": draws_osm, "viewCopies": a.get("viewCopies"), "png": ctx.png("credit-" + case)}
+        credits[case] = {"line": a.get("lineShown"), "drawsOsm": draws_osm, "of": of, "viewCopies": a.get("viewCopies"), "png": ctx.png("credit-" + case)}
+
+    def about(case):
+        credits["about-" + case] = {"line": ctx.ask("/attribution").get("compact"), "drawsOsm": True}
 
     def read(case, copy):
         # The pass first: the track's closest summit is where the route ends and the finger goes down.
@@ -621,6 +634,36 @@ def step_area_readers(ctx):
         readings[case] = r
         bad.extend(f"{case}: {p}" for p in reader_problems(r, copy))
 
+    def map_to_area(name):
+        """An area just past the map's east edge: the line must name its source from the first moment the camera leaves the map."""
+        held = ctx.ask("/holdings").get("holdings") or []
+        edge = next((h["vector"]["bounds"] for h in held if h.get("name") == name and h.get("kind") == "map" and (h.get("vector") or {}).get("bounds")), None)
+        if not edge:
+            bad.append(f"map-to-area: no bounds of {name} in /holdings")
+            return
+        west, south, east, north = edge
+        on_map, beyond = ((south + north) / 2, east - 0.06), ((south + north) / 2, east + 0.06)
+        pin_server(ctx, ctx.server)
+        fx.network(dev, True)
+        ctx.ready()
+        area = ctx.ask(f"/areas/download?around={beyond[0]},{beyond[1]}&radiusM=4000&detail={DETAIL}&name=T567-edge", "POST", 120)["id"]
+        ctx.until("the area past the edge", lambda: (lambda d: d.get("id") == area and d.get("state") == "done")(ctx.ask("/areas/download")), 900, 1)
+        fx.network(dev, False)
+        ctx.ask("/settings?server=", "POST")
+        dev.restart()
+        look(on_map, 14)
+        credit("map-before-the-move", draws_osm=False, of="map:")
+        ctx.ask(f"/camera?lat={beyond[0]}&lon={beyond[1]}&zoom=14", "POST")
+        for i in range(3):  # at once, before the look at the new view (a finger's pan is done by hand)
+            a = ctx.ask("/attribution")
+            credits[f"map-to-area-{i}"] = {"line": a.get("lineShown"), "drawsOsm": True, "viewCopies": a.get("viewCopies"), "png": ctx.png(f"credit-map-to-area-{i}")}
+        ctx.still()
+        time.sleep(3)
+        credit("map-to-area", of=ctx.key())
+        look(on_map, 14)
+        sheet = ctx.ask(f"/print?format=json&scale=25000&lat={beyond[0]}&lon={beyond[1]}", "POST", 300)
+        credits["sheet"] = {"line": sheet.get("attribution"), "drawsOsm": True}
+
     ctx.clear()
     maps = ctx.maps_here()
     try:
@@ -637,7 +680,7 @@ def step_area_readers(ctx):
         ctx.until("the download's stop", lambda: ctx.ask("/areas/download").get("state") in ENDED, 60)
         fx.network(dev, False)
         look(READERS, 11)
-        credit("part-download")
+        credit("part-download", of=ctx.key())
         fx.network(dev, True)
         ctx.ready()
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
@@ -646,13 +689,14 @@ def step_area_readers(ctx):
         fx.network(dev, False)
         dev.restart()  # no tile fetched in this process: the credit has nothing but the copies to go by
         look(READERS, 14)
-        credit("area-offline")
+        credit("area-offline", of=ctx.key())
+        about("area-offline")
         read("area", ctx.key())
         look((0.0, -150.0), 4)
         credit("overview", draws_osm=False)
         ctx.ask("/settings?server=", "POST")  # the direct sources are off: no source at all
         look(READERS, 14)
-        credit("area-no-source")
+        credit("area-no-source", of=ctx.key())
         fx.network(dev, True)
         pin_server(ctx, ctx.server)
         ctx.clear()
@@ -660,14 +704,16 @@ def step_area_readers(ctx):
         fx.network(dev, False)
         dev.restart()
         look(READERS, 13)
-        credit("browsed-offline")
+        credit("browsed-offline", of="")
+        about("browsed-offline")
         for m in maps:
             ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(m)}&off=0", "POST")
         if maps:
             ctx.ask("/settings?server=", "POST")
             look(READERS, 14)
-            credit("map")
+            credit("map", of="map:")
             read("map", "map:")
+            map_to_area(maps[0])
     finally:
         if not fx.network(dev, True)["ok"]:
             bad.append("the network did not come back")

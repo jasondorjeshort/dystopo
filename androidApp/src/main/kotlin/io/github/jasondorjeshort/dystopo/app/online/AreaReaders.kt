@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.app.online
 import io.github.jasondorjeshort.dystopo.app.HeldPicks
 import io.github.jasondorjeshort.dystopo.app.HeldTile
 import io.github.jasondorjeshort.dystopo.app.HeldTiles
+import io.github.jasondorjeshort.dystopo.app.MapViewport
 import io.github.jasondorjeshort.dystopo.app.TileService
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
@@ -10,8 +11,12 @@ import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.HeldBlock
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
-import java.util.concurrent.Callable
-import java.util.concurrent.ExecutorService
+import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
+import io.github.jasondorjeshort.dystopo.routing.WaterAlong
+import io.github.jasondorjeshort.dystopo.routing.WaterGround
+import io.github.jasondorjeshort.dystopo.routing.WaterTile
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
 import java.util.concurrent.Future
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -30,26 +35,71 @@ object AreaReaders {
     /**
      * Map tile z/x/y for a reader: the first copy that gives it at this zoom ([HeldTiles.at]), else, where the nearest tile over
      * it is a downloaded area's, that one [cut] to this. The world overview never answers: it has no stream, place or summit. An
-     * offline map's own wider tile is not cut either: where the map has no tile there is nothing there. [used] is told the copy.
+     * offline map's own wider tile is not cut either: where the map has no tile there is nothing there.
      */
-    fun vector(held: HeldTiles, z: Int, x: Int, y: Int, cut: (Int, Int, Int) -> ByteArray?, used: (HeldTile) -> Unit = {}): ByteArray? {
-        held.at(Holdings.Role.VECTOR, z, x, y).firstOrNull { it.how != HeldTile.How.OVERVIEW && it.bytes != null }?.let { used(it); return it.bytes }
-        val over = held.read(Holdings.Role.VECTOR, z, x, y, 1..CUT_UP)?.takeIf { !it.ofMap && it.how != HeldTile.How.BROWSED } ?: return null
-        return cut(z, x, y)?.also { used(over) }
+    fun vector(held: HeldTiles, z: Int, x: Int, y: Int, cut: (Int, Int, Int) -> ByteArray?): ByteArray? {
+        held.at(Holdings.Role.VECTOR, z, x, y).firstOrNull { it.how != HeldTile.How.OVERVIEW && it.bytes != null }?.let { return it.bytes }
+        held.read(Holdings.Role.VECTOR, z, x, y, 1..CUT_UP)?.takeIf { !it.ofMap && it.how != HeldTile.How.BROWSED } ?: return null
+        return cut(z, x, y)
     }
 
     /** [vector] over what the phone holds now. */
-    fun vector(tiles: TileService, used: (HeldTile) -> Unit = {}): (Int, Int, Int) -> ByteArray? =
-        { z, x, y -> vector(tiles.held, z, x, y, { cz, cx, cy -> tiles.packWider.vector(cz, cx, cy)?.bytes }, used) }
+    fun vector(tiles: TileService): (Int, Int, Int) -> ByteArray? =
+        { z, x, y -> vector(tiles.held, z, x, y, { cz, cx, cy -> tiles.packWider.vector(cz, cx, cy)?.bytes }) }
+
+    /**
+     * The ground water along a route is looked for on ([WaterAlong.findHeld]): each tile from the copy that has it, else from the
+     * nearest wider one, an offline map's read at its own depth and an area's to [CUT_UP] zooms up. [maps] gives the boxes of the offline
+     * maps whose box and zooms reach a tile: one with no such tile has nothing there, which is an answer. [boxOf] is a clipped map's box.
+     * Where neither is, nobody knows: null. [used] is told each copy read.
+     */
+    fun water(held: HeldTiles, maps: (z: Int, x: Int, y: Int) -> List<PackBounds>, boxOf: (HeldTile) -> PackBounds?, used: (HeldTile) -> Unit = {}): WaterGround {
+        val wider = object : LinkedHashMap<String, ByteArray>(8, 0.75f, true) { // one wider tile answers for up to 16
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?) = size > 8
+        }
+        fun has(b: PackBounds, lat: Double, lon: Double) = lat >= b.minLat && lat <= b.maxLat && lon >= b.minLon && lon <= b.maxLon
+        return WaterGround { z, x, y ->
+            val cell = PackPrecedence.tileBounds(z, x, y)
+            for (d in 0..z) {
+                val tz = z - d
+                val tx = x shr d
+                val ty = y shr d
+                for (t in held.at(Holdings.Role.VECTOR, tz, tx, ty, d)) {
+                    if (t.how == HeldTile.How.OVERVIEW || !t.ofMap && d > CUT_UP) continue
+                    val box = if (t.clipped) boxOf(t) else null
+                    if (box != null && !MapViewport.overlaps(box, cell)) continue
+                    val name = "${t.copy}/$tz/$tx/$ty"
+                    val bytes = wider[name] ?: t.bytes?.also { if (d > 0) wider[name] = it } ?: continue
+                    used(t)
+                    return@WaterGround WaterTile(tz, tx, ty, bytes, t.copy) { lat, lon -> box == null || has(box, lat, lon) }
+                }
+                val boxes = maps(tz, tx, ty).filter { MapViewport.overlaps(it, cell) }
+                if (boxes.isNotEmpty()) return@WaterGround WaterTile(tz, tx, ty, null) { lat, lon -> boxes.any { has(it, lat, lon) } }
+            }
+            null
+        }
+    }
+
+    /** [water] over what the phone holds now. */
+    fun water(tiles: TileService, used: (HeldTile) -> Unit = {}): WaterGround {
+        val packs = tiles.packs
+        fun box(p: io.github.jasondorjeshort.dystopo.app.Pack) = p.header.let { h -> PackBounds(h.minLon, h.minLat, h.maxLon, h.maxLat) }
+        return water(tiles.held, { z, x, y -> packs.osmCandidates(z, x, y).filter { it !== packs.world }.map(::box) }, { t ->
+            packs.regions.firstOrNull { "${HeldTiles.MAP_COPY}${it.name}" == t.copy.substringBeforeLast('@') }?.osm?.let(::box)
+        }, used)
+    }
 
     /** The blocks of [layer] under the line [points] (lat, lon) and within [PAD_M] of it, in its order. */
-    fun under(points: List<Pair<Double, Double>>, layer: BlockLayer): Set<BlockKey> {
-        val z = layer.root
+    fun under(points: List<Pair<Double, Double>>, layer: BlockLayer): Set<BlockKey> =
+        tilesUnder(points, layer.root).mapTo(LinkedHashSet()) { (x, y) -> BlockKey(layer, layer.root, x, y) }
+
+    /** The tiles (x, y) of zoom [z] under the line [points] (lat, lon) and within [PAD_M] of it, in its order. */
+    fun tilesUnder(points: List<Pair<Double, Double>>, z: Int): Set<Pair<Int, Int>> {
         val n = 1 shl z
-        val out = LinkedHashSet<BlockKey>()
+        val out = LinkedHashSet<Pair<Int, Int>>()
         fun near(px: Double, py: Double, pad: Double) {
             for (ty in floor(py - pad).toInt()..floor(py + pad).toInt()) for (tx in floor(px - pad).toInt()..floor(px + pad).toInt()) {
-                if (ty in 0 until n) out += BlockKey(layer, z, tx.mod(n), ty)
+                if (ty in 0 until n) out += tx.mod(n) to ty
             }
         }
         var ax = 0.0
@@ -84,43 +134,77 @@ object AreaReaders {
 /**
  * T567: the last [keep] results worked out from the ground under a key (a route's line, a point), kept while that ground holds the
  * same. [state] is cheap and asked on any thread, the UI's too; only when it moved is [ground] looked at, on [worker] (a pick may
- * have to be made), and the result worked out again only when that is another. [worker] has one thread. Asked again within
- * [settleMs] of an answer it gives the same: while a download runs [state] moves with every tile, and a card that waits for its
- * lines would never see them done.
+ * have to be made), and the result made again only when that is another. [worker] has one thread.
+ *
+ * [shown] is for a card: the last result stands until another is made, so while a download moves [state] with every tile nothing
+ * goes back to "working", and it looks again at most every [settleMs]. [fresh] is for who waits: the result for the ground of now.
  */
 class GroundMemo<K, R>(
-    private val keep: Int, private val worker: ExecutorService, private val state: () -> Any, private val ground: (K) -> Any,
+    private val keep: Int, private val worker: Executor, private val state: () -> Any, private val ground: (K) -> Any,
     private val settleMs: Long = 2_000, private val clock: () -> Long = System::currentTimeMillis, private val make: (K) -> R,
 ) {
-    private inner class Entry(val key: K, val at: Any, before: Entry?) {
-        @Volatile private var under: Any? = null
-        @Volatile var doneAt = 0L
-        private var was = before
-        val future: Future<R> by lazy {
-            worker.submit(Callable {
-                try {
-                    val g = ground(key)
-                    under = g
-                    was?.takeIf { it.under == g }?.let { w -> runCatching { w.future.get() }.getOrNull() } ?: make(key)
-                } finally {
-                    was = null
-                    doneAt = clock()
-                }
-            })
-        }
+    /** One key's last answer, [next] the look under way after it, [at] the state it was asked in. Under [kept]'s lock but [under], the worker's own. */
+    private inner class Entry(var at: Any) {
+        var last = CompletableFuture<R>()
+        var next: CompletableFuture<R>? = null
+        var askedAt = 0L
+        var under: Any? = null
     }
 
     private val kept = object : LinkedHashMap<K, Entry>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, Entry>?) = size > keep
     }
 
-    /** [key]'s result: the one kept, the one under way, or a new one. Never waits. */
-    fun start(key: K): Future<R> {
+    /** The answer to show for [key]: the last one, or the first still under way. Never waits. */
+    fun shown(key: K): Future<R> {
         val now = state()
         return synchronized(kept) {
-            val e = kept[key]
-            if (e != null && (e.at == now || !e.future.isDone || clock() - e.doneAt in 0 until settleMs)) return e.future
-            Entry(key, now, e).also { kept[key] = it }.future
+            val e = kept[key] ?: return@synchronized first(key, now).last
+            if (e.at != now && e.next == null && e.last.isDone && clock() - e.askedAt !in 0 until settleMs) again(key, e, now)
+            e.last
+        }
+    }
+
+    /** The answer for what the phone holds under [key] now. Never waits. */
+    fun fresh(key: K): Future<R> {
+        val now = state()
+        return synchronized(kept) {
+            val e = kept[key] ?: return@synchronized first(key, now).last
+            if (e.at != now) again(key, e, now)
+            e.next ?: e.last
+        }
+    }
+
+    private fun first(key: K, now: Any): Entry {
+        val e = Entry(now)
+        kept[key] = e
+        look(key, e, e.last)
+        return e
+    }
+
+    private fun again(key: K, e: Entry, now: Any) {
+        e.at = now
+        e.next = CompletableFuture<R>().also { look(key, e, it) }
+    }
+
+    private fun look(key: K, e: Entry, answer: CompletableFuture<R>) {
+        e.askedAt = clock()
+        worker.execute {
+            try {
+                val g = ground(key)
+                val last = synchronized(kept) { e.last }
+                if (last !== answer && g == e.under) answer.complete(last.get()) else {
+                    answer.complete(make(key))
+                    e.under = g
+                }
+            } catch (t: Throwable) {
+                e.under = null
+                answer.completeExceptionally(t)
+            }
+            synchronized(kept) {
+                if (!answer.isCompletedExceptionally || e.last.isCompletedExceptionally) e.last = answer
+                if (e.next === answer) e.next = null
+            }
         }
     }
 }
@@ -129,10 +213,10 @@ class GroundMemo<K, R>(
  * T567: the copies that answer the tiles of one view, as the door names them ([HeldTile.copy]), what the map's credit follows: the
  * vector tiles at the view's zoom ([osm]) and the elevation under its shading and contours ([dem]). An area's copy is named whatever
  * its download's state, so a new version still coming in is too. The world overview is left out: its credit is its own and always
- * shown. [osmMissing], [demMissing]: a tile of the view nothing on the phone answers. [demIds]: the registry ids noted beside the
+ * shown. [box] is the view they were looked up for. [osmMissing], [demMissing]: a tile of the view nothing on the phone answers. [demIds]: the registry ids noted beside the
  * elevation tiles that are no map's.
  */
-data class ViewCopies(val osm: Set<String>, val dem: Set<String>, val osmMissing: Boolean, val demMissing: Boolean, val demIds: List<String> = emptyList()) {
+data class ViewCopies(val box: PackBounds, val osm: Set<String>, val dem: Set<String>, val osmMissing: Boolean, val demMissing: Boolean, val demIds: List<String> = emptyList()) {
     /** Map tiles that are no offline map's are drawn: an area's, or ones kept from looking at the map online. */
     val osmBesideMaps: Boolean get() = osm.any { !it.startsWith(HeldTiles.MAP_COPY) }
     val demBesideMaps: Boolean get() = dem.any { !it.startsWith(HeldTiles.MAP_COPY) }
@@ -158,7 +242,7 @@ data class ViewCopies(val osm: Set<String>, val dem: Set<String>, val osmMissing
             }
             val (osm, osmMissing) = copies(Holdings.Role.VECTOR, z.coerceIn(0, OnlineTiles.OSM_MAX_ZOOM))
             val (dem, demMissing) = copies(Holdings.Role.DEM, (z + 1).coerceIn(0, OnlineTiles.DEM_MAX_ZOOM)) { t -> if (!t.ofMap) provenance(t.z, t.x, t.y)?.let { ids += it } }
-            return ViewCopies(osm, dem, osmMissing, demMissing, ids.toList())
+            return ViewCopies(box, osm, dem, osmMissing, demMissing, ids.toList())
         }
 
         /** What answers tile z/x/y as the tile paths have it: a copy of it, else the nearest wider tile it is cut from. */

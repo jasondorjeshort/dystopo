@@ -5,7 +5,6 @@ import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.HeldTile
-import io.github.jasondorjeshort.dystopo.app.HeldTiles
 import io.github.jasondorjeshort.dystopo.app.TileService
 import io.github.jasondorjeshort.dystopo.app.online.AreaReaders
 import io.github.jasondorjeshort.dystopo.app.online.GroundMemo
@@ -22,7 +21,6 @@ import io.github.jasondorjeshort.dystopo.routing.WaterGaps
 import io.github.jasondorjeshort.dystopo.routing.WaterItem
 import io.github.jasondorjeshort.dystopo.routing.WaterKind
 import io.github.jasondorjeshort.dystopo.routing.WaterStats
-import io.github.jasondorjeshort.dystopo.routing.WaterTiles
 import io.github.jasondorjeshort.dystopo.routing.isSource
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -36,10 +34,10 @@ import java.util.concurrent.TimeUnit
  * change). One worker thread; the last [CACHE] results are kept by the route's points and what the phone holds under them
  * ([GroundMemo]), so the card, the markers and the debug route share one computation.
  *
- * Tiles: each tile under the route from the copy the map draws ([AreaReaders.vector]: T567, a downloaded area's as an offline
- * map's), at the deepest zoom of the maps near the route capped at 14, at 14 where an area lies under it; the `drainage` layer
- * comes from the same copy (present in a `devtool drainage-pack` map only). A tile kept from browsing counts too, but one that
- * lands after the answer does not make it anew. With the `waterAlongRoute` setting off nothing is computed.
+ * Tiles: each z14 tile under the route from the copy the map draws ([AreaReaders.water]: T567, a downloaded area's as an offline
+ * map's), or the wider one of a copy that stops before z14; the `drainage` layer comes from the same copy
+ * (present in a `devtool drainage-pack` map only). A tile kept from browsing counts too, but one that lands after the answer
+ * does not make it anew. With the `waterAlongRoute` setting off nothing is computed.
  * The words are [WaterText]'s (pure, `RouteWaterTest`).
  */
 object RouteWater {
@@ -54,8 +52,14 @@ object RouteWater {
         val error: String? = null,
         /** T567: the copies the tiles came from ([HeldTile.copy]). */
         val copies: List<String> = emptyList(),
+        /** T567: the stretches no map here lists the water of ([WaterAlongResult.unread]): nothing is said of them. */
+        val unread: List<Pair<Double, Double>> = emptyList(),
     ) {
-        val longest: Pair<Double, Double> get() = WaterGaps.longest(items, lengthM)
+        val longest: Pair<Double, Double> get() = WaterGaps.longest(items, lengthM, unread)
+        val unreadM: Double get() = unread.sumOf { (a, b) -> b - a }
+
+        /** Whether some of the ground from [fromM] on, [lengthM] metres of it, is unread. */
+        fun unreadIn(fromM: Double, lengthM: Double): Boolean = unread.any { (a, b) -> minOf(b, fromM + lengthM) - maxOf(a, fromM) >= WaterText.UNREAD_M }
     }
 
     private const val CACHE = 6
@@ -77,40 +81,32 @@ object RouteWater {
     fun start(points: List<RoutePoint>): Future<Result>? {
         if (!AppSettings.waterAlongRoute || points.size < 2) return null
         if (RouteSession.isEveryday(points)) return null
-        return runCatching { memo.start(points) }.getOrNull()
+        return runCatching { memo.shown(points) }.getOrNull()
     }
+
+    /** [start], for the ground as it is now: for who waits. */
+    private fun fresh(points: List<RoutePoint>): Future<Result>? = if (start(points) == null) null else runCatching { memo.fresh(points) }.getOrNull()
 
     /** The result for [points] when it is ready now, else null (and the computation runs). */
     fun cached(points: List<RoutePoint>): Result? = start(points)?.takeIf { it.isDone }?.let { runCatching { it.get() }.getOrNull() }
 
     /** Waits up to [ms] for [points]' result (off the main thread); null with the setting off or on a timeout. */
     fun await(points: List<RoutePoint>, ms: Long = 10_000): Result? =
-        runCatching { start(points)?.get(ms, TimeUnit.MILLISECONDS) }.getOrNull()
+        runCatching { fresh(points)?.get(ms, TimeUnit.MILLISECONDS) }.getOrNull()
 
     /** Calls [then] on the water worker with [points]' result once it is ready (not with the setting off). */
     fun async(points: List<RoutePoint>, then: (Result) -> Unit) {
-        val f = start(points) ?: return
+        val f = fresh(points) ?: return
         worker.execute { runCatching { f.get() }.getOrNull()?.let(then) }
     }
 
     /** The setting changed: the route and trip markers redraw from it (or leave the map). */
-    fun onSettings() {
+    fun onSettings() = redraw()
+
+    /** The markers of the route and the trip shown, from the answer of now (T567: another was made for the ground of a card's line). */
+    fun redraw() {
         RouteSession.overlay.refreshWater()
         io.github.jasondorjeshort.dystopo.app.trips.Trips.overlay.refreshWater()
-    }
-
-    /** The water, the zoom read at (null: the phone holds no map tile there) and the copies read; [mapZoom] the deepest of the maps near the route. */
-    internal class Found(val water: WaterAlongResult?, val zoom: Int?, val copies: List<String>)
-
-    /**
-     * T567: [WaterAlong.find] over what [read] gives (the copy is told to its last argument). With only maps near the route their
-     * own depth is the zoom, as before; with none, or an area under it ([area]), the vector tiles' deepest.
-     */
-    internal fun find(points: List<RoutePoint>, mapZoom: Int?, area: Boolean, read: (Int, Int, Int, (HeldTile) -> Unit) -> ByteArray?): Found {
-        val zoom = if (area || mapZoom == null) MAX_ZOOM else minOf(MAX_ZOOM, mapZoom)
-        val copies = LinkedHashSet<String>()
-        val r = WaterAlong.find(points, WaterTiles { z, x, y -> read(z, x, y) { copies += it.copy } }, zoom)
-        return if (mapZoom == null && copies.isEmpty()) Found(null, null, emptyList()) else Found(r, zoom, copies.toList())
     }
 
     /** The vector tiles' deepest zoom. */
@@ -126,13 +122,12 @@ object RouteWater {
         val near = packs.osmPacks.filter { a -> a.header.let { h -> h.maxLon >= lon0 && h.minLon <= lon1 && h.maxLat >= lat0 && h.minLat <= lat1 } }
         val names = near.mapNotNull { packs.packOf(it) }
         return try {
-            val area = AreaReaders.under(points.map { it.lat to it.lon }, BlockLayer.MAP).any { k -> tiles.picks.block(k).parts.any { !it.copy.id.startsWith(HeldTiles.MAP_COPY) } }
-            // The overview (z5) lies under every route and has no water to list: it is no map here.
-            val found = find(points, near.filter { it !== packs.world }.maxOfOrNull { it.header.maxZoom }, area) { z, x, y, used -> AreaReaders.vector(tiles, used)(z, x, y) }
-            val r = found.water
+            val copies = LinkedHashSet<String>()
+            val r = WaterAlong.findHeld(points, AreaReaders.water(tiles) { copies += it.copy }, MAX_ZOOM)
             val ms = SystemClock.elapsedRealtime() - t0
-            Log.i(TAG, "${r?.items?.size ?: 0} items along ${lengthM.toInt()} m in $ms ms (z${found.zoom}, ${r?.stats?.tiles} tiles, drainage ${r?.stats?.drainageLayer})")
-            Result(r?.items.orEmpty(), lengthM, r?.stats, ms, names, found.zoom, copies = found.copies)
+            val zoom = r.stats.zoom.takeIf { copies.isNotEmpty() || r.unread.sumOf { (a, b) -> b - a } < lengthM }
+            Log.i(TAG, "${r.items.size} items along ${lengthM.toInt()} m in $ms ms (z$zoom, ${r.stats.tiles} tiles, drainage ${r.stats.drainageLayer}, ${r.unread.size} stretches unread)")
+            Result(r.items, lengthM, r.stats, ms, names, zoom, copies = copies.toList(), unread = r.unread)
         } catch (e: Exception) {
             Log.w(TAG, "water along the route failed", e)
             Result(emptyList(), lengthM, null, SystemClock.elapsedRealtime() - t0, names, null, "${e.javaClass.simpleName}: ${e.message}")
@@ -143,7 +138,7 @@ object RouteWater {
 
     /** T217: `GET /route` `card.lines.water`: the card's line now ([LineState]); never waits. */
     fun lineJson(points: List<RoutePoint>, units: ContourUnits): Map<String, Any?> =
-        LineState.of(start(points), WORKING) { WaterText.cardLine(it.items, units) }
+        LineState.of(start(points), WORKING) { if (it.error != null) null else WaterText.cardLine(it.items, units, it.lengthM, it.unreadM) }
 
     /** T217: the card's line from the plan's first frame until the answer. */
     const val WORKING = "Looking for water along the route"
@@ -161,10 +156,11 @@ object RouteWater {
     fun resultJson(r: Result, units: ContourUnits): Map<String, Any?> {
         val (gapFrom, gapTo) = r.longest
         return linkedMapOf(
-            "card" to WaterText.cardLine(r.items, units), "longest" to WaterText.longestLine(r.items, r.lengthM, units),
+            "card" to if (r.error != null) null else WaterText.cardLine(r.items, units, r.lengthM, r.unreadM), "longest" to WaterText.longestLine(r.items, r.lengthM, units, r.unread),
             "hint" to WaterText.HINT,
             "lengthM" to r1(r.lengthM), "count" to r.items.size, "sources" to r.items.count { it.isSource },
             "longestGapM" to r1(gapTo - gapFrom), "longestGap" to linkedMapOf("fromM" to r1(gapFrom), "toM" to r1(gapTo)),
+            "unreadM" to r1(r.unreadM), "unread" to r.unread.map { (a, b) -> listOf(r1(a), r1(b)) }, // T567
             "zoom" to r.zoom, "packs" to r.packs, "copies" to r.copies, "ms" to r.ms, "error" to r.error, "stats" to r.stats?.json(),
             "items" to r.items.mapIndexed { i, it ->
                 linkedMapOf<String, Any?>("n" to i + 1) + it.json() +
@@ -189,8 +185,25 @@ object WaterText {
      * places, the next is a mapped water tap at the start". With one item there is no "next": "Water: 1 place, a mapped
      * spring in 1.2 km", "Water: 1 crossing, not likely flowing". Only streams can be without a source, so that form is
      * always crossings.
+     *
+     * T567: with [unreadM] of the route's [lengthM] on no map that lists water, none found there is no answer, and the line says so:
+     * "Water: no detailed map along the route", "Water: none found, no detailed map for 2.40 km", "Water: 3 crossings, ...; no
+     * detailed map for 2.40 km".
      */
-    fun cardLine(items: List<WaterItem>, units: ContourUnits): String {
+    fun cardLine(items: List<WaterItem>, units: ContourUnits, lengthM: Double = 0.0, unreadM: Double = 0.0): String {
+        if (unreadM < UNREAD_M) return found(items, units)
+        val part = "no detailed map for ${UnitFormat.distance(unreadM, units)}"
+        return when {
+            items.isNotEmpty() -> "${found(items, units)}; $part"
+            unreadM > lengthM - UNREAD_M -> "Water: no detailed map along the route"
+            else -> "Water: none found, $part"
+        }
+    }
+
+    /** Less of a route than this on no detailed map is not told, metres. */
+    const val UNREAD_M = 50.0
+
+    private fun found(items: List<WaterItem>, units: ContourUnits): String {
         if (items.isEmpty()) return "Water: none found along the route"
         val n = items.size
         val noun = if (items.all { it.kind == WaterKind.STREAM }) (if (n == 1) "crossing" else "crossings") else (if (n == 1) "place" else "places")
@@ -199,11 +212,16 @@ object WaterText {
         return "Water: $n $noun, " + (if (n == 1) "" else "the next is ") + "${sourceWords(next)} $at"
     }
 
-    /** The route card's second line: "Longest stretch without water: 6.2 km" (null with no source at all, the card says so). */
-    fun longestLine(items: List<WaterItem>, lengthM: Double, units: ContourUnits): String? {
+    /**
+     * The route card's second line: "Longest stretch without water: 6.2 km" (null with no source at all, the card says so). T567: with
+     * a part of the route [unread], "Longest mapped stretch without water: 3.1 km", which never runs over that part.
+     */
+    fun longestLine(items: List<WaterItem>, lengthM: Double, units: ContourUnits, unread: List<Pair<Double, Double>> = emptyList()): String? {
         if (items.none { it.isSource }) return null
-        val (a, b) = WaterGaps.longest(items, lengthM)
-        return "Longest stretch without water: ${UnitFormat.distance(b - a, units)}"
+        val whole = unread.sumOf { (a, b) -> b - a } < UNREAD_M
+        val (a, b) = WaterGaps.longest(items, lengthM, if (whole) emptyList() else unread)
+        if (!whole && b - a < UNREAD_M) return null // hardly any of it is mapped
+        return "Longest ${if (whole) "" else "mapped "}stretch without water: ${UnitFormat.distance(b - a, units)}"
     }
 
     /** "likely flowing", "a mapped spring": a source in the card's sentence. */
@@ -270,12 +288,14 @@ object WaterText {
 
     /**
      * The spoken line: "In 400 m, water: stream, likely flowing. Then none for 6.2 km." (or "Then none to the end,
-     * 6.2 km."); at the water itself "Water here: ...".
+     * 6.2 km."); at the water itself "Water here: ...". T567: with a part of the stretch on no detailed map ([unknown]) "Then none
+     * known for 6.2 km.".
      */
-    fun spoken(item: WaterItem, aheadM: Double, gapM: Double, toEnd: Boolean, units: ContourUnits): String {
+    fun spoken(item: WaterItem, aheadM: Double, gapM: Double, toEnd: Boolean, units: ContourUnits, unknown: Boolean = false): String {
         val what = item.label.replaceFirstChar { it.lowercase() }
         val head = if (aheadM < PASS_M) "Water here: $what." else "In ${UnitFormat.distance(aheadM, units)}, water: $what."
         val gap = UnitFormat.distance(gapM, units)
-        return "$head " + if (toEnd) "Then none to the end, $gap." else "Then none for $gap."
+        val none = if (unknown) "Then none known" else "Then none"
+        return "$head $none " + if (toEnd) "to the end, $gap." else "for $gap."
     }
 }

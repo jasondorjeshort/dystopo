@@ -54,9 +54,12 @@ asks for the credit wherever its data is drawn, so the line under the map follow
 the fetches counted since the start: a downloaded area, one whose download was cut short and browsed tiles are named offline, after a
 restart and with no source set. An offline map keeps its own credit; the world overview is Natural Earth's and names no
 OpenStreetMap. The elevation's credit follows the same way, its sources from the record kept beside each tile. The view is looked at
-on a worker when the camera moves and when the map comes to rest; until the first look, any area on the phone counts. Where the view
-has tiles the phone does not hold, a fetch this session counts, as before. A printed sheet asks for its own box, and the About screen
-names every area's. `GET /attribution` › `viewCopies` says which copies (`osm`, `dem`) and whether any tile was missing.
+on a worker when the camera and when the map come to rest. The copies count only for the box they were looked up for: while the
+camera moves, for 1.5 s after its rest (`MapViewport.atRest`; a map that follows the position does not turn its credit at every
+step) and until the first look, everything the phone may draw is named, any area, any browsed tile and any fetch this session: a
+credit too many for a moment, never one too few. Where the view has tiles the phone does not hold, a fetch this session counts, as
+before. A printed sheet asks for its own box, and the About screen names every area's and the browsed tiles', also after a restart
+offline. `GET /attribution` › `viewCopies` says which copies (`osm`, `dem`) and whether any tile was missing.
 
 **The elevation's content version and credit** (T398; `online/DirectSources.kt`, ADR 0033). The direct readers answer `version` as a server's `GET /version` does, `{"dem": "z<view depth>d<download depth>"}` (`z12d14` by default), so the fetcher keys their elevation tiles `sources/dem@z12d14/...` and the contours and shading made from them `sources/contours-...@z12d14/...`, and keeps the version in the versions file across restarts. A tile a view synthesized from a coarser zoom carries that zoom in a private PNG chunk (`dsYn`, which PNG readers skip; `DirectSources.markSynthesized`), so a download that finds a view's copy in the cache removes it and renders the tile to its own depth (`dropCoarseCopy`; `GET /areas/download` `sharpened`, `GET /online` `direct.coarseCopiesReplaced`). A build from before T398 left unversioned tiles (an area's z13 to z15 rows copied from z12); when the version is first learnt the T74/T95 rules migrate them once: unpinned ones and what was made from them are deleted, an area's are served at the version it was fetched at ("") until its Update, and such an area reads older than its source (`GET /areas` `olderThanSource` `["dem"]`, its row "Update available", the card's "Older than the source. Update downloads the newer data."; `DirectSources.unversionedDemOlder`). A debug change of `directMaxZoom` (`POST /firstrun/direct?maxZoom=`) moves the version the same way. The credit's `live/sources` reads each tile's registry ids from the record kept beside the cache (`sources/demprov/z/x/y.txt`), or its nearest ancestor's, not only from this session's memory: after a restart, over an area, past the rendered zoom and offline the line reads "Elevation: USGS" at Rainier and "Elevation: Copernicus" at Mont Blanc, where v0.1.46-alpha fell back to the default list, "Copernicus, USGS", at both.
 
@@ -136,8 +139,10 @@ version, so an update still running is a copy beside the old one and takes a blo
 - **Features that look something up in the map's tiles** (T567, `online/AreaReaders.kt`): `AreaReaders.vector(tiles)` is the door as
   the plain `(z, x, y) -> bytes` the shared code takes: water along a route, a route's end names, the known height, the summits
   reached. It skips the world overview (no answer is not "nothing there") and cuts from the area's tile up to two zooms wider
-  where the area stops short of the zoom asked for (Less detail stops at z13). `GroundMemo` keeps a result until a block under it has
-  a new generation number.
+  where the area stops short of the zoom asked for (Less detail stops at z13). `AreaReaders.water` is the water list's own: it gives a
+  wider tile whole, with its zoom, and says where nothing is held. `GroundMemo` keeps a result until a block under it has a new
+  generation number; the card shows the kept one (`shown`) until another is made, so a download does not turn it back to "Looking for
+  water", and `fresh` waits for the ground of now.
 - **What stays outside them:** browsed tiles are in no block, so nothing moves when one lands (its `HeldTile.key` tells it). A block
   asked for after 2,048 others gets a new number though nothing changed, and the numbers start again with the app: what is kept for
   long is kept under `HeldBlock.id`, which names the copies in order, their tiles and, for a copy with no version in its name,

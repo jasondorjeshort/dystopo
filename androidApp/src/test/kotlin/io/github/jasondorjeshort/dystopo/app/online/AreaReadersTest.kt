@@ -5,7 +5,6 @@ import io.github.jasondorjeshort.dystopo.app.PackSet
 import io.github.jasondorjeshort.dystopo.app.about.AppCredits
 import io.github.jasondorjeshort.dystopo.app.beenthere.BeenThereStore
 import io.github.jasondorjeshort.dystopo.app.beenthere.BeenThereStore.Entry
-import io.github.jasondorjeshort.dystopo.app.routing.RouteWater
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
@@ -29,7 +28,7 @@ import io.github.jasondorjeshort.dystopo.readout.KnownHeights
 import io.github.jasondorjeshort.dystopo.routing.BeenThere
 import io.github.jasondorjeshort.dystopo.routing.ElevationSampler
 import io.github.jasondorjeshort.dystopo.routing.PlaceName
-import java.util.concurrent.Executors
+import io.github.jasondorjeshort.dystopo.routing.WaterAlong
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.test.Test
@@ -62,22 +61,23 @@ class AreaReadersTest {
         )).encode()
     }
 
-    private fun holding(name: String, kind: Holdings.Kind, copy: String, top: Int, dateMs: Long = 1): Holdings.Holding {
-        val has = { z: Int, x: Int, y: Int -> z in 8..top && PackPrecedence.contains(PackCoverage(name, 0, 99, box), z, x, y, Holdings.Role.VECTOR.zooms) }
+    private fun holding(name: String, kind: Holdings.Kind, copy: String, top: Int, dateMs: Long = 1, box: PackBounds = this.box, gone: (dem: Boolean, z: Int, x: Int, y: Int) -> Boolean = { _, _, _, _ -> false }): Holdings.Holding {
+        val has = { dem: Boolean, z: Int, x: Int, y: Int -> !gone(dem, z, x, y) && z in 8..top && PackPrecedence.contains(PackCoverage(name, 0, 99, box), z, x, y, Holdings.Role.VECTOR.zooms) }
         val id = if (kind == Holdings.Kind.MAP) "map:$name" else "area:$name"
         return Holdings.Holding(
             name, kind, Holdings.Stored(8, top, box), Holdings.Stored(8, top, box), VectorProfile.OPENMAPTILES, dateMs = dateMs, id = id,
-            cells = if (kind == Holdings.Kind.MAP) null else { _, z, x, y -> has(z, x, y) },
+            cells = if (kind == Holdings.Kind.MAP) null else { role, z, x, y -> has(role == Holdings.Role.DEM, z, x, y) },
             parts = { key ->
                 var t = BlockTiles()
-                BlockTiles.forEach(key, minOf(top, key.holds)) { z, x, y -> if (has(z, x, y)) t = t.plus(BlockTiles.index(key, z, x, y)) }
+                BlockTiles.forEach(key, minOf(top, key.holds)) { z, x, y -> if (has(key.layer == BlockLayer.ELEVATION, z, x, y)) t = t.plus(BlockTiles.index(key, z, x, y)) }
                 val c = if (kind == Holdings.Kind.MAP) copy else "$copy/${key.layer.route}@v1"
                 listOf(HeldPart(BlockCopy(c, name, t.depth(key), 1, fetchedAtMs = dateMs), t, setOf(id)))
             },
         )
     }
 
-    private fun area(top: Int = 14, dateMs: Long = 1) = holding("area", Holdings.Kind.AREA, "sources", top, dateMs)
+    private fun area(top: Int = 14, dateMs: Long = 1, box: PackBounds = this.box, gone: (Boolean, Int, Int, Int) -> Boolean = { _, _, _, _ -> false }) =
+        holding("area", Holdings.Kind.AREA, "sources", top, dateMs, box, gone)
     private fun map(dateMs: Long = 1) = holding("rainier", Holdings.Kind.MAP, "map:rainier@1", 14, dateMs)
     private val overview = Holdings.Holding("world", Holdings.Kind.OVERVIEW, Holdings.Stored(0, 5, PackBounds(-180.0, -85.0, 180.0, 85.0)), null, VectorProfile.OUTDOORS, id = "map:world")
 
@@ -95,9 +95,12 @@ class AreaReadersTest {
         AreaReaders.vector(d, z, x, y, { cz, cx, cy -> WiderZoom { az, ax, ay -> d.read(Holdings.Role.VECTOR, az, ax, ay, HeldTiles.HERE)?.bytes }.vector(cz, cx, cy)?.bytes })
     }
 
-    private fun water(d: HeldTiles, mapZoom: Int?, area: Boolean) = RouteWater.find(route, mapZoom, area) { z, x, y, used ->
-        AreaReaders.vector(d, z, x, y, { cz, cx, cy -> WiderZoom { az, ax, ay -> d.read(Holdings.Role.VECTOR, az, ax, ay, HeldTiles.HERE)?.bytes }.vector(cz, cx, cy)?.bytes }, used)
-    }
+    /** The water along [along] over [d], [maps] the offline maps in it. */
+    private fun water(d: HeldTiles, maps: List<Holdings.Holding> = emptyList(), along: List<RoutePoint> = route, copies: MutableSet<String> = LinkedHashSet()) = WaterAlong.findHeld(
+        along,
+        AreaReaders.water(d, { z, _, _ -> maps.mapNotNull { it.vector }.filter { z in it.minZoom..it.maxZoom }.mapNotNull { it.bounds } }, { t -> maps.first { "map:${it.name}" == t.copy.substringBeforeLast('@') }.vector!!.bounds }) { copies += it.copy },
+        14,
+    )
 
     // ---- the readers ----
 
@@ -105,10 +108,11 @@ class AreaReadersTest {
     fun waterNamesHeightsAndSummitsAreFoundInAnAreaWithNoMap() {
         for (top in listOf(14, 13)) { // Full and Medium detail, and Less, whose map stops at z13
             val d = door(areas = listOf(area(top)))
-            val w = water(d, null, area = true)
-            assertEquals(listOf("Test Creek"), w.water!!.items.map { it.name }, "z$top")
-            assertEquals(14, w.zoom)
-            assertEquals(listOf("sources/osm@v1"), w.copies)
+            val copies = LinkedHashSet<String>()
+            val w = water(d, copies = copies)
+            assertEquals(listOf("Test Creek"), w.items.map { it.name }, "z$top")
+            assertEquals(top to emptyList(), w.stats.zoom to w.unread)
+            assertEquals(setOf("sources/osm@v1"), copies)
             assertEquals("Test Camp", PlaceName.nearest(reader(d), lat, lon - 0.004)?.name, "z$top")
             assertEquals("Test Peak", PlaceName.nearest(reader(d), lat, lon + 0.004)?.name, "z$top")
             assertEquals(listOf("Test Peak" to 3000.0), KnownHeights.read(reader(d), lat, lon + 0.004, null).candidates.map { it.name to it.eleM }, "z$top")
@@ -119,9 +123,10 @@ class AreaReadersTest {
     @Test
     fun withAMapTheReadersGiveTheMaps() {
         val d = door(maps = listOf(map()))
-        val w = water(d, 14, area = false)
-        assertEquals(listOf("Test Creek"), w.water!!.items.map { it.name })
-        assertEquals(14 to listOf("map:rainier@1"), w.zoom to w.copies)
+        val copies = LinkedHashSet<String>()
+        val w = water(d, listOf(map()), copies = copies)
+        assertEquals(listOf("Test Creek"), w.items.map { it.name })
+        assertEquals(14 to setOf("map:rainier@1"), w.stats.zoom to copies)
         assertEquals("Map Peak", PlaceName.nearest(reader(d), lat, lon + 0.004)?.name)
         assertEquals("Map Peak", PlaceName.nearest(reader(door(maps = listOf(map(2)), areas = listOf(area()))), lat, lon + 0.004)?.name, "the newer map is what the map draws")
         assertEquals("Test Peak", PlaceName.nearest(reader(door(maps = listOf(map()), areas = listOf(area(dateMs = 2)))), lat, lon + 0.004)?.name, "the newer area is")
@@ -132,12 +137,39 @@ class AreaReadersTest {
 
     @Test
     fun whereNothingIsHeldThereIsNoAnswerNotNoWater() {
-        val w = water(door(), null, area = false)
-        assertNull(w.water)
-        assertNull(w.zoom)
+        val w = water(door())
+        assertTrue(w.items.isEmpty() && w.unread.size == 1 && w.unread[0].second - w.unread[0].first > 600, "${w.unread}")
         assertNull(reader(door())(14, tile(14).second, tile(14).third), "the world overview answers no reader")
         val (z, x, y) = tile(14)
         assertNotNull(reader(door(browsed = setOf(Triple(z, x, y)), sourceSet = true))(z, x, y), "a tile kept from browsing does")
+    }
+
+    /** A route from a map that stops at a wider zoom onto a finer area: the map's stretch is read at the map's zoom. */
+    @Test
+    fun aStretchOnlyAWiderMapHoldsKeepsItsWater() {
+        val far = listOf(RoutePoint(lat, lon - 0.004), RoutePoint(lat, -121.62))
+        val fine = area(box = PackBounds(-121.70, 46.6, -121.5, 47.0)) // the creek lies west of it
+        for (top in listOf(13, 12)) {
+            val low = holding("low", Holdings.Kind.MAP, "map:low@1", top)
+            val copies = LinkedHashSet<String>()
+            val w = water(door(maps = listOf(low), areas = listOf(fine)), listOf(low), far, copies)
+            assertEquals(listOf("Test Creek"), w.items.map { it.name }, "z$top")
+            assertEquals(setOf("map:low@1", "sources/osm@v1"), copies)
+            assertEquals(top == 12, w.unread.isNotEmpty(), "z$top: ${w.unread}") // public z12 tiles have no streams
+        }
+        assertTrue(water(door(areas = listOf(fine)), along = far).let { it.items.isEmpty() && it.unread.single().first == 0.0 }, "with the area alone the rest is not dry but unknown")
+    }
+
+    @Test
+    fun beyondAMapsEdgeNobodyKnows() {
+        val cut = holding("cut", Holdings.Kind.MAP, "map:cut@1", 14, box = PackBounds(-122.0, 46.6, lon + 0.001, 47.0)) // the edge lies inside the route's tile
+        val w = water(door(maps = listOf(cut)), listOf(cut))
+        assertEquals(listOf("Test Creek"), w.items.map { it.name })
+        val (a, b) = w.unread.single()
+        assertTrue(b - a in 180.0..280.0, "$a to $b")
+        // A map whose archive has no tile there has nothing there: held, and dry.
+        val empty = water(door(), listOf(map()))
+        assertTrue(empty.items.isEmpty() && empty.unread.isEmpty(), "${empty.unread}")
     }
 
     // ---- what a result is kept under ----
@@ -156,42 +188,81 @@ class AreaReadersTest {
         assertEquals(1, AreaReaders.under(listOf(lat to lon), BlockLayer.MAP).size)
     }
 
+    /** [GroundMemo] with its worker's work run by hand, so that what is shown while it runs is seen. */
+    private inner class Memo {
+        var state = 0
+        var ground = 0
+        var now = 0L
+        var made = 0
+        val work = ArrayDeque<Runnable>()
+        val memo = GroundMemo<String, Int>(2, { work += it }, { state }, { ground }, settleMs = 2_000, clock = { now }) { ++made }
+        fun run() { while (work.isNotEmpty()) work.removeFirst().run() }
+        fun shown() = memo.shown("a").let { if (it.isDone) it.get() else null }
+    }
+
     @Test
-    fun aResultIsMadeAgainOnlyWhenItsOwnGroundChanged() {
-        val worker = Executors.newSingleThreadExecutor()
-        try {
-            var state = 0
-            var ground = 0
-            var now = 0L
-            var made = 0
-            val memo = GroundMemo<String, Int>(2, worker, { state }, { ground }, settleMs = 2_000, clock = { now }) { ++made }
-            assertEquals(1, memo.start("a").get())
-            state++ // a tile landed elsewhere
-            now += 5_000
-            assertEquals(1, memo.start("a").get())
-            state++ // and one under it
-            ground++
-            val settled = memo.start("a")
-            assertEquals(1, settled.get(), "asked again at once the answer stands: a running download would leave no card settled")
-            now += 5_000
-            assertEquals(2, memo.start("a").get())
-            assertSame(memo.start("a"), memo.start("a"))
-            assertEquals(2, made)
-        } finally {
-            worker.shutdownNow()
+    fun aResultIsMadeAgainOnlyWhenItsOwnGroundChanged() = with(Memo()) {
+        assertNull(shown())
+        run()
+        assertEquals(1, shown())
+        state++ // a tile landed elsewhere
+        now += 5_000
+        shown()
+        run()
+        assertEquals(1 to 1, shown() to made)
+        state++ // and one under it
+        ground++
+        now += 5_000
+        shown()
+        run()
+        assertEquals(2 to 2, shown() to made)
+        assertSame(memo.shown("a"), memo.shown("a"))
+        assertTrue(work.isEmpty())
+    }
+
+    /** A download moves the state with every tile: the card keeps its answer while the ground is looked at, and until another is made. */
+    @Test
+    fun theAnswerShownStandsUntilAnotherIsMade() = with(Memo()) {
+        shown()
+        run()
+        repeat(20) {
+            state++
+            now += 700
+            assertEquals(1, shown(), "never back to working")
+            if (it % 3 == 0) run()
         }
+        run()
+        assertEquals(1, made)
+        state++
+        ground++
+        now += 5_000
+        assertEquals(1, shown())
+        val fresh = memo.fresh("a")
+        assertFalse(fresh.isDone, "who waits waits for the ground of now")
+        run()
+        assertEquals(2 to 2, fresh.get() to shown())
+    }
+
+    @Test
+    fun anAnswerThatFailedIsMadeAgain() {
+        var state = 0
+        val memo = GroundMemo<String, Int>(2, { it.run() }, { state }, { 0 }, settleMs = 0) { check(state > 0); 7 }
+        assertTrue(runCatching { memo.shown("a").get() }.isFailure)
+        state++
+        assertEquals(7, memo.fresh("a").get())
     }
 
     // ---- the credit ----
 
     private fun look(d: HeldTiles, zoom: Double = 14.0) = ViewCopies.of(d, PackBounds(lon - 0.01, lat - 0.01, lon + 0.01, lat + 0.01), zoom) { _, _, _ -> listOf("3dep") }
 
-    /** The credit line over [d], as `OnlineService.credits` and the line compose it. */
-    private fun line(d: HeldTiles, zoom: Double = 14.0, demHits: Long = 0, osmHits: Long = 0): String {
-        val v = look(d, zoom)
-        val (dem, osm) = OnlineService.drawnBesideMaps(v, demHits, osmHits, areas = true, all = false, onlyMaps = false)
-        return AppCredits.compose(PackSet(emptyList(), null), OnlineService.creditsFor("this phone", v.demIds, dem, osm, null)).compact
-    }
+    /** What `OnlineService.credits` goes by: [v] the last look, the camera at rest on it unless [at] says otherwise. */
+    private fun drawn(v: ViewCopies?, dem: Long = 0, osm: Long = 0, areas: Boolean = false, browsed: Boolean = false, server: String? = null, at: PackBounds? = v?.box) =
+        OnlineService.Companion.Drawn(server, null, null, dem, osm, areas, browsed, v, at)
+
+    /** The credit line of `OnlineService.credits` over [now]. */
+    private fun line(now: OnlineService.Companion.Drawn, all: Boolean = false) = AppCredits.compose(PackSet(emptyList(), null), OnlineService.creditsOf(now, all)).compact
+    private fun line(d: HeldTiles, zoom: Double = 14.0, demHits: Long = 0, osmHits: Long = 0) = line(drawn(look(d, zoom), demHits, osmHits, areas = true))
 
     @Test
     fun theLineNamesOpenStreetMapOverADownloadedAreaWithNoSourceSet() {
@@ -218,14 +289,42 @@ class AreaReadersTest {
     fun aTileOnlyTheNetworkGivesCountsOnceTheSessionDrewAny() {
         val nothing = look(door())
         assertTrue(nothing.osmMissing && nothing.demMissing && nothing.osm.isEmpty(), "$nothing")
-        fun drawn(v: ViewCopies?, dem: Long, osm: Long, areas: Boolean = false, all: Boolean = false, onlyMaps: Boolean = false) = OnlineService.drawnBesideMaps(v, dem, osm, areas, all, onlyMaps)
-        assertEquals(3L to 5L, drawn(nothing, 3, 5))
-        assertEquals(0L to 0L, drawn(nothing, 0, 0, areas = true), "an area elsewhere is not in the view's credit")
-        assertEquals(1L to 1L, drawn(null, 0, 0, areas = true), "before the first look it is")
-        assertEquals(0L to 0L, drawn(null, 3, 5, onlyMaps = true))
-        assertEquals(1L to 1L, drawn(look(door(maps = listOf(map()))), 0, 0, areas = true, all = true), "the About screen names every area's")
+        fun kinds(now: OnlineService.Companion.Drawn, all: Boolean = false) = OnlineService.creditsOf(now, all).map { it.role }
+        val both = OnlineService.creditsOf(drawn(null, 1, 1)).map { it.role }
+        assertEquals(2, both.size)
+        assertEquals(both, kinds(drawn(nothing, 3, 5)))
+        assertEquals(emptyList(), kinds(drawn(nothing, areas = true)), "an area elsewhere is not in the view's credit")
+        assertEquals(both, kinds(drawn(null, areas = true)), "before the first look it is")
+        assertEquals(both, kinds(drawn(null, browsed = true, server = "http://host")), "and so are browsed tiles")
+        assertEquals(emptyList(), kinds(drawn(null)))
+        assertEquals(both, kinds(drawn(look(door(maps = listOf(map()))), areas = true), all = true), "the About screen names every area's")
     }
 
+    /** From a map onto an area: the box is the area's at once, the look at its copies comes later. */
+    @Test
+    fun theLineNamesOpenStreetMapWhileTheMapIsMovedOntoAnArea() {
+        val map = look(door(maps = listOf(map())))
+        val there = PackBounds(lon + 0.02, lat, lon + 0.04, lat + 0.01)
+        assertEquals("Sources", line(drawn(map, areas = true)))
+        for (at in listOf(null, there)) {
+            for (now in listOf(drawn(map, areas = true, at = at), drawn(map, browsed = true, server = "http://host", at = at), drawn(map, 0, 4, at = at))) {
+                val l = line(now)
+                assertTrue("OpenStreetMap" in l, "$at: $l")
+            }
+            assertEquals("Sources", line(drawn(map, at = at)), "with nothing but maps on the phone")
+        }
+    }
+
+    @Test
+    fun theAboutScreenNamesBrowsedTilesAfterARestartOffline() {
+        for (server in listOf("http://host", DirectSources.SERVER)) for (seen in listOf(null, look(door(maps = listOf(map()))))) {
+            val l = line(drawn(seen, browsed = true, server = server), all = true)
+            assertTrue("OpenStreetMap" in l, "$server: $l")
+        }
+        assertEquals("Sources", line(drawn(null, server = "http://host"), all = true), "nothing was ever drawn from it")
+    }
+
+    // ---- the summits reached ----
     // ---- the summits reached ----
 
     private fun reach(name: String, la: Double = lat, lo: Double = lon, distanceM: Double = 10.0) =
@@ -279,9 +378,27 @@ class AreaReadersTest {
     fun aTrackIsDoneOnlyWithItsMapAndItsElevation() {
         val d = door(areas = listOf(area()))
         val track = listOf(route.map { BeenThere.Fix(it.lat, it.lon) })
-        fun match(held: Boolean, demM: Double) = BeenThereStore.reachesOf(track, { _, _ -> held }, reader(d), ElevationSampler { _, _ -> demM }, { 0L }, 0L).let { (s, r) -> s to r.map { it.summit.name } }
+        fun match(held: Boolean, demM: Double) = reached(track, d, held, { _, _ -> demM })
         assertEquals(BeenThereStore.MATCHED to listOf("Test Peak"), match(true, 2990.0))
         assertEquals(BeenThereStore.PARTIAL to emptyList(), match(true, Double.NaN))
         assertEquals(BeenThereStore.OUTSIDE to emptyList(), match(false, 2990.0))
+    }
+
+    private fun reached(track: List<List<BeenThere.Fix>>, d: HeldTiles, held: Boolean = true, dem: ElevationSampler = ElevationSampler { _, _ -> 2990.0 }, unfinished: (Int, Int, Int) -> Boolean = { _, _, _ -> false }) =
+        BeenThereStore.reachesOf(track, { _, _ -> held }, d, unfinished, reader(d), dem, { 0L }, 0L).let { (s, r) -> s to r.map { it.summit.name } }
+
+    /** Marked `matched`, a track is not looked at again when its area is done: a summit missing now would stay missing. */
+    @Test
+    fun aTrackOverAHalfDownloadedAreaIsMatchedAgain() {
+        // Two fixes 8 km apart: what is missing lies between them, under neither.
+        val far = listOf(listOf(BeenThere.Fix(lat, lon + 0.004), BeenThere.Fix(lat, -121.62)))
+        val (z, x, y) = tile(14, lo = -121.68)
+        assertEquals(BeenThereStore.MATCHED, reached(far, door(areas = listOf(area()))).first)
+        assertEquals(BeenThereStore.PARTIAL to listOf("Test Peak"), reached(far, door(areas = listOf(area()))) { az, ax, ay -> az == z && ax == x && ay == y }, "an unfinished area over a part")
+        assertEquals(BeenThereStore.PARTIAL, reached(far, door(areas = listOf(area { dem, az, ax, ay -> !dem && az == z && ax == x && ay == y }))).first, "a map tile short")
+        assertEquals(BeenThereStore.PARTIAL, reached(far, door(areas = listOf(area { dem, az, ax, ay -> dem && az == 13 && ax == x / 2 && ay == y / 2 }))).first, "an elevation tile short")
+        assertEquals(BeenThereStore.PARTIAL, reached(far, door(areas = listOf(area(13)))).first, "peaks are read at z14")
+        val apart = far[0].map { listOf(it) } // a pause between them: that ground was not walked
+        assertEquals(BeenThereStore.MATCHED, reached(apart, door(areas = listOf(area())), unfinished = { az, ax, ay -> az == z && ax == x && ay == y }).first)
     }
 }

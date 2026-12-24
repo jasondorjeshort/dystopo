@@ -23,6 +23,18 @@ fun interface WaterTiles {
     fun tile(z: Int, x: Int, y: Int): ByteArray?
 }
 
+/**
+ * T567: what a phone answers one tile of a route with: that tile, or the wider one it holds there instead ([z], [x], [y]).
+ * [bytes] is null where the ground is held and has nothing in it; [copy] names whose it is; [holds] says whether the copy holds the ground at a point (a
+ * map's box may cut the tile).
+ */
+class WaterTile(val z: Int, val x: Int, val y: Int, val bytes: ByteArray?, val copy: String = "", val holds: (lat: Double, lon: Double) -> Boolean = { _, _ -> true })
+
+/** T567: tile ([z], [x], [y]) as held, or null where nothing is ([WaterAlong.findHeld]). */
+fun interface WaterGround {
+    fun tile(z: Int, x: Int, y: Int): WaterTile?
+}
+
 /** T179: what a [WaterItem] is. [key] is the JSON value. */
 enum class WaterKind(val key: String) {
     /** The route crosses a mapped `waterway` line or a `drainage` line derived from the terrain. */
@@ -166,7 +178,11 @@ data class WaterStats(
     )
 }
 
-class WaterAlongResult(val items: List<WaterItem>, val stats: WaterStats)
+/**
+ * [unread]: the stretches of the route (from, to in metres along it, in order) with no tile that lists its water, where nothing found
+ * does not mean nothing there: none held, one that cannot be read, or one wider than [WaterAlong.LISTED_FROM].
+ */
+class WaterAlongResult(val items: List<WaterItem>, val stats: WaterStats, val unread: List<Pair<Double, Double>> = emptyList())
 
 /**
  * T179: water along a route, computed on demand from the pack (nothing stored, no format change; the phone half is
@@ -195,9 +211,15 @@ class WaterAlongResult(val items: List<WaterItem>, val stats: WaterStats)
  */
 object WaterAlong {
     /** The vector layers read. */
-    private val LAYERS = setOf("waterway", "drainage", "outdoor_poi", "water", "water_name", "transportation")
+    private val LAYERS = setOf("waterway", "drainage", "outdoor_poi", PublicPoi.LAYER, "water", "water_name", "transportation")
     private val DRAINAGE_ONLY = setOf("drainage")
     private const val UNITS = 4096
+
+    /** The widest zoom whose tiles list a route's water: public tiles have streams from z13 (at z12 rivers and canals only). */
+    const val LISTED_FROM = 13
+
+    /** [WaterAlongResult.unread] is told to about this, metres. */
+    private const val UNREAD_STEP_M = 25.0
     private const val EARTH_M = 6378137.0
 
     /** The class of a derived line with catchment [km2], or null when it is under [WaterParams.dropBelowKm2]. */
@@ -231,6 +253,8 @@ object WaterAlong {
         val scan = Scan(line, params)
         var errors = 0
         var hasDrainage = false
+        fun read(tx: Int, ty: Int, segs: IntArray, layers: Map<String, io.github.jasondorjeshort.dystopo.mvt.Layer>) =
+            scan.tile(tx.toDouble() * UNITS, ty.toDouble() * UNITS, UNITS.toDouble(), segs, layers)
         val keys = line.tilesNear(params.nearM)
         for ((key, segs) in keys) {
             val tx = (key shr 32).toInt()
@@ -240,14 +264,14 @@ object WaterAlong {
                 if (bytes != null) {
                     val decoded = MvtDecoder.decode(LayerFilter.filter(bytes, if (drainage === tiles) LAYERS else LAYERS - DRAINAGE_ONLY))
                     if (decoded.layer("drainage") != null) hasDrainage = true
-                    scan.tile(tx, ty, segs, decoded.layers.associateBy { it.name })
+                    read(tx, ty, segs, decoded.layers.associateBy { it.name })
                 }
                 if (drainage != null && drainage !== tiles) {
                     val other = drainage.tile(zoom, tx, ty)
                     if (other != null) {
                         val decoded = MvtDecoder.decode(LayerFilter.filter(other, DRAINAGE_ONLY))
                         if (decoded.layer("drainage") != null) hasDrainage = true
-                        scan.tile(tx, ty, segs, decoded.layers.associateBy { it.name })
+                        read(tx, ty, segs, decoded.layers.associateBy { it.name })
                     }
                 }
             } catch (e: IllegalArgumentException) {
@@ -256,6 +280,67 @@ object WaterAlong {
         }
         return scan.finish(keys.size, errors, hasDrainage, zoom)
     }
+
+    /**
+     * T567: the water along [route] over what a phone holds under it, each tile at [zoom] answered by [ground] with that tile or
+     * the wider one held there: a stretch over a map that stops at z13 is read at z13 beside one read at z14. The `drainage` layer
+     * comes from the same tiles.
+     */
+    fun findHeld(route: List<RoutePoint>, ground: WaterGround, zoom: Int, params: WaterParams = WaterParams()): WaterAlongResult {
+        val line = RouteLine.of(route, zoom) ?: return WaterAlongResult(emptyList(), WaterStats(zoom, 0, 0, false, 0, 0, 0, 0, 0, 0, 0))
+        val scan = Scan(line, params)
+        var errors = 0
+        var hasDrainage = false
+        var tiles = 0
+        var deepest: Int? = null
+        val listed = HashMap<Long, WaterTile>() // by tile at [zoom], without the bytes: where the water is listed
+        // By their z12 tile, so that the tiles one wider tile answers for are read together and no more is kept in memory.
+        val near = line.tilesNear(params.nearM)
+        fun wide(k: Long) = ((k shr 32) shr max(0, zoom - 12) shl 32) or (k.toInt() shr max(0, zoom - 12)).toLong()
+        for (together in near.keys.groupBy(::wide).values) {
+            val answers = LinkedHashMap<List<Any>, Pair<WaterTile, ArrayList<Long>>>()
+            for (k in together) {
+                val t = ground.tile(zoom, (k shr 32).toInt(), k.toInt())
+                if (t == null) tiles++ else answers.getOrPut(listOf(t.copy, t.z, t.x, t.y)) { t to ArrayList() }.second += k
+            }
+            for ((t, keys) in answers.values) {
+                tiles++
+                deepest = max(deepest ?: 0, t.z)
+                try {
+                    if (t.bytes != null) {
+                        val layers = MvtDecoder.decode(LayerFilter.filter(t.bytes, LAYERS)).layers.associateBy { it.name }
+                        if ("drainage" in layers) hasDrainage = true
+                        val span = UNITS.toDouble() * (1 shl (zoom - t.z))
+                        val mine = keys.toHashSet()
+                        val segs = if (keys.size == 1) near.getValue(keys[0]) else keys.flatMap { near.getValue(it).asList() }.distinct().sorted().toIntArray()
+                        scan.tile(t.x * span, t.y * span, span, segs, layers) { x, y -> keyAt(x, y) in mine }
+                    }
+                    if (t.z >= LISTED_FROM) for (k in keys) listed[k] = WaterTile(t.z, t.x, t.y, null, t.copy, t.holds)
+                } catch (e: IllegalArgumentException) {
+                    errors++ // one bad tile must not sink the list
+                }
+            }
+        }
+        val found = scan.finish(tiles, errors, hasDrainage, deepest ?: zoom)
+        val unread = ArrayList<Pair<Double, Double>>()
+        for (i in 0 until line.n - 1) {
+            val parts = max(1, kotlin.math.ceil((line.along[i + 1] - line.along[i]) / UNREAD_STEP_M).toInt())
+            for (k in 0 until parts) {
+                val u = (k + 0.5) / parts
+                val x = line.xs[i] + u * (line.xs[i + 1] - line.xs[i])
+                val y = line.ys[i] + u * (line.ys[i + 1] - line.ys[i])
+                if (listed[keyAt(x, y)]?.holds?.invoke(line.latAt(y), line.lonAt(x)) == true) continue
+                val from = line.alongAt(i, k.toDouble() / parts)
+                val to = line.alongAt(i, (k + 1.0) / parts)
+                val last = unread.lastOrNull()
+                if (last != null && from - last.second < 0.01) unread[unread.size - 1] = last.first to to else unread += from to to
+            }
+        }
+        return WaterAlongResult(found.items, found.stats, unread)
+    }
+
+    /** The key ([RouteLine.tilesNear]) of the tile world point ([x], [y]) lies in. */
+    private fun keyAt(x: Double, y: Double): Long = (floor(x / UNITS).toLong() shl 32) or floor(y / UNITS).toLong()
 
     /** The route in world units of the zoom (4096 per tile) with the distance along it at each vertex. */
     internal class RouteLine(val xs: DoubleArray, val ys: DoubleArray, val lats: DoubleArray, val lons: DoubleArray, val along: DoubleArray, val zoom: Int) {
@@ -323,52 +408,53 @@ object WaterAlong {
         val taps = ArrayList<Near>()
         val lakes = ArrayList<Near>()
 
-        fun tile(tx: Int, ty: Int, segs: IntArray, layers: Map<String, io.github.jasondorjeshort.dystopo.mvt.Layer>) {
-            val ox = tx.toDouble() * UNITS
-            val oy = ty.toDouble() * UNITS
-            val mpu = line.metresPerUnit(line.latAt(oy + UNITS / 2.0))
-            val bridges = layers["transportation"]?.let { l -> linesOf(l, ox, oy) { brunnel(it) == "bridge" } } ?: emptyList()
+        /** The tile with its corner at world ([ox], [oy]), [span] units wide (4096: one of the route's zoom; T567: a wider one more); a crossing or a point counts where it is [mine]. */
+        fun tile(ox: Double, oy: Double, span: Double, segs: IntArray, layers: Map<String, io.github.jasondorjeshort.dystopo.mvt.Layer>, mine: (Double, Double) -> Boolean = { _, _ -> true }) {
+            val mpu = line.metresPerUnit(line.latAt(oy + span / 2.0))
+            val bridges = layers["transportation"]?.let { l -> linesOf(l, ox, oy, span) { brunnel(it) == "bridge" } } ?: emptyList()
 
             layers["waterway"]?.let { l ->
-                val sc = UNITS.toDouble() / l.extent
+                val sc = span / l.extent
                 for (f in l.features) {
                     val g = f.geometry as? Geometry.Lines ?: continue
                     val name = text(f, "name")
                     val cls = text(f, "class")
                     val inter = flag(f, "intermittent")
                     val culvert = brunnel(f) == "tunnel"
-                    for (pl in g.lines) crossings(pl, sc, ox, oy, segs) { a, x, y ->
+                    for (pl in g.lines) crossings(pl, sc, ox, oy, span, segs, mine) { a, x, y ->
                         waterway += Hit(a, x, y, name, cls, inter, null, culvert || nearAny(bridges, x, y, p.bridgeM / mpu))
                     }
                 }
             }
             layers["drainage"]?.let { l ->
-                val sc = UNITS.toDouble() / l.extent
+                val sc = span / l.extent
                 for (f in l.features) {
                     val g = f.geometry as? Geometry.Lines ?: continue
                     val km2 = f.properties["catchment_km2"]?.asDouble() ?: continue
-                    for (pl in g.lines) crossings(pl, sc, ox, oy, segs) { a, x, y ->
+                    for (pl in g.lines) crossings(pl, sc, ox, oy, span, segs, mine) { a, x, y ->
                         drainage += Hit(a, x, y, null, text(f, "class"), false, km2, nearAny(bridges, x, y, p.bridgeM / mpu))
                     }
                 }
             }
-            layers["outdoor_poi"]?.let { l ->
-                val sc = UNITS.toDouble() / l.extent
+            for (name in listOf("outdoor_poi", PublicPoi.LAYER)) layers[name]?.let { l ->
+                val sc = span / l.extent
                 for (f in l.features) {
                     val cls = text(f, "class")
+                    if (name == PublicPoi.LAYER && cls !in PublicPoi.CLASSES) continue
                     val into = when (cls) { "spring" -> springs; "drinking_water" -> taps; else -> continue }
                     val g = f.geometry as? Geometry.Points ?: continue
                     for (pt in g.points) {
                         if (pt.x < 0 || pt.y < 0 || pt.x >= l.extent || pt.y >= l.extent) continue // its own tile only
                         val x = ox + pt.x * sc
                         val y = oy + pt.y * sc
+                        if (!mine(x, y)) continue
                         val (a, d) = nearest(x, y, segs)
                         if (d * mpu <= p.nearM) into += Near(a, d * mpu, x, y, text(f, "name"), cls, false)
                     }
                 }
             }
             layers["water"]?.let { l ->
-                val sc = UNITS.toDouble() / l.extent
+                val sc = span / l.extent
                 val labels = layers["water_name"]?.features?.mapNotNull { f ->
                     val pt = when (val g = f.geometry) {
                         is Geometry.Points -> g.points.firstOrNull()
@@ -393,7 +479,7 @@ object WaterAlong {
         }
 
         /** Calls [hit] (along, x, y) for each crossing of [pl] with the route segments [segs] inside the tile's own square. */
-        private inline fun crossings(pl: List<TilePoint>, sc: Double, ox: Double, oy: Double, segs: IntArray, hit: (Double, Double, Double) -> Unit) {
+        private inline fun crossings(pl: List<TilePoint>, sc: Double, ox: Double, oy: Double, span: Double, segs: IntArray, mine: (Double, Double) -> Boolean, hit: (Double, Double, Double) -> Unit) {
             val m = pl.size
             val fx = DoubleArray(m) { ox + pl[it].x * sc }
             val fy = DoubleArray(m) { oy + pl[it].y * sc }
@@ -413,7 +499,7 @@ object WaterAlong {
                     if (u < 0.0 || u > 1.0 || t < 0.0 || t > 1.0) continue
                     val x = ax + u * rx
                     val y = ay + u * ry
-                    if (x < ox || y < oy || x >= ox + UNITS || y >= oy + UNITS) continue // a buffer copy: its own tile counts it
+                    if (x < ox || y < oy || x >= ox + span || y >= oy + span || !mine(x, y)) continue // a buffer copy: its own tile counts it
                     hit(line.alongAt(i, u), x, y)
                 }
             }
@@ -557,8 +643,8 @@ object WaterAlong {
             return out
         }
 
-        private fun linesOf(l: io.github.jasondorjeshort.dystopo.mvt.Layer, ox: Double, oy: Double, keep: (Feature) -> Boolean): List<DoubleArray> {
-            val sc = UNITS.toDouble() / l.extent
+        private fun linesOf(l: io.github.jasondorjeshort.dystopo.mvt.Layer, ox: Double, oy: Double, span: Double, keep: (Feature) -> Boolean): List<DoubleArray> {
+            val sc = span / l.extent
             val out = ArrayList<DoubleArray>()
             for (f in l.features) {
                 if (!keep(f)) continue
@@ -642,13 +728,17 @@ object WaterGaps {
     /** A stretch longer than this after a source is a long dry stretch: the spoken line names the source before it, metres. */
     const val LONG_M = 5_000.0
 
-    /** The longest stretch of a route [lengthM] long with no source: (from, to) metres along it. */
-    fun longest(items: List<WaterItem>, lengthM: Double): Pair<Double, Double> {
+    /**
+     * The longest stretch of a route [lengthM] long with no source: (from, to) metres along it. T567: it never runs over ground
+     * [unread] ([WaterAlongResult.unread]), where nobody knows.
+     */
+    fun longest(items: List<WaterItem>, lengthM: Double, unread: List<Pair<Double, Double>> = emptyList()): Pair<Double, Double> {
         var last = 0.0
         var best = 0.0 to 0.0
-        for (a in items.filter { it.isSource }.map { it.alongM } + lengthM) {
+        val ends = (items.filter { it.isSource }.map { it.alongM to it.alongM } + unread).sortedBy { it.first }
+        for ((a, b) in ends + (lengthM to lengthM)) {
             if (a - last > best.second - best.first) best = last to a
-            last = maxOf(last, a)
+            last = maxOf(last, b)
         }
         return best
     }

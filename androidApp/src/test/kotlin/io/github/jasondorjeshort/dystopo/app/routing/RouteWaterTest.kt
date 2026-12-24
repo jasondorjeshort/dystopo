@@ -2,8 +2,6 @@ package io.github.jasondorjeshort.dystopo.app.routing
 
 import io.github.jasondorjeshort.dystopo.app.SettingsRoutes
 import io.github.jasondorjeshort.dystopo.app.sync.SettingsSync
-import io.github.jasondorjeshort.dystopo.model.RoutePoint
-import io.github.jasondorjeshort.dystopo.mvt.VectorTile
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
 import io.github.jasondorjeshort.dystopo.routing.WaterBasis
@@ -140,18 +138,22 @@ class RouteWaterTest {
         assertNull(assertIs<SettingsRoutes.Parsed.Ok>(SettingsRoutes.parse(mapOf("units" to "m")))[io.github.jasondorjeshort.dystopo.app.AppSettings.WATER_ALONG_ROUTE])
     }
 
-    /** T567: over offline maps alone the zoom stays theirs (the values of the release before); an area is read at z14. */
+    /** T567: "none found" is said only of ground somebody read. */
     @Test
-    fun theZoomReadIsTheMapsOrTheAreas() {
-        val route = listOf(RoutePoint(46.79, -121.74), RoutePoint(46.80, -121.74))
-        fun zooms(mapZoom: Int?, area: Boolean, held: Boolean = true): Pair<Int?, Set<Int>> {
-            val asked = mutableSetOf<Int>()
-            val found = RouteWater.find(route, mapZoom, area) { z, _, _, _ -> asked += z; if (held) VectorTile(emptyList()).encode() else null }
-            return found.zoom to asked
-        }
-        assertEquals(12 to setOf(12), zooms(12, area = false))
-        assertEquals(14 to setOf(14), zooms(15, area = false))
-        assertEquals(14 to setOf(14), zooms(12, area = true))
-        assertNull(zooms(null, area = false, held = false).first, "nothing held: no answer, not \"none found\"")
+    fun aRouteOnNoDetailedMapIsNotCalledDry() {
+        val unread = listOf(4_000.0 to 6_400.0)
+        assertEquals("Water: no detailed map along the route", WaterText.cardLine(emptyList(), m, lengthM, lengthM))
+        assertEquals("Water: none found, no detailed map for 2.40 km", WaterText.cardLine(emptyList(), m, lengthM, 2_400.0))
+        assertEquals("Water: 5 places, the next is likely flowing in 1.20 km; no detailed map for 2.40 km", WaterText.cardLine(walk, m, lengthM, 2_400.0))
+        assertEquals("Water: none found along the route", WaterText.cardLine(emptyList(), m, lengthM, 20.0), "a few metres are not told")
+        assertEquals("Longest mapped stretch without water: 4.50 km", WaterText.longestLine(walk, lengthM, m, unread), "not from the spring at 3 km to the lake at 9.5 km")
+        assertEquals("Longest stretch without water: 6.50 km", WaterText.longestLine(walk, lengthM, m, listOf(4_000.0 to 4_020.0)))
+        assertNull(WaterText.longestLine(walk, lengthM, m, listOf(0.0 to lengthM)))
+        assertEquals("In 350 m, water: mapped spring. Then none known for 6.50 km.", WaterText.spoken(walk[3], 350.0, 6_500.0, toEnd = false, units = m, unknown = true))
+        assertEquals("Water here: lake or pond. Then none known to the end, 6.00 km.", WaterText.spoken(walk[4], 0.0, 6_000.0, toEnd = true, units = m, unknown = true))
+        val r = RouteWater.Result(walk, lengthM, null, 0, emptyList(), 14, unread = unread)
+        assertEquals(listOf(true, false, false), listOf(r.unreadIn(3_000.0, 6_500.0), r.unreadIn(9_500.0, 4_500.0), r.unreadIn(3_000.0, 1_020.0)))
+        assertEquals("Water not mapped", TripDetailsText.water(emptyList(), lengthM, lengthM))
+        assertEquals("No water found where mapped", TripDetailsText.water(emptyList(), lengthM, 2_400.0))
     }
 }

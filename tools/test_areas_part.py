@@ -65,6 +65,15 @@ class AreaReaders(unittest.TestCase):
         cases["area-no-source"] = {"line": "Dystopo", "drawsOsm": True}
         self.assertEqual(part.credit_problems(cases), ["area-no-source: the credit line reads 'Dystopo'"])
 
+    def test_a_case_with_no_copies_shows_nothing(self):
+        line = "\u00a9 OpenStreetMap contributors"
+        def of(want, *osm):
+            return len(part.credit_problems({"case": {"line": line, "drawsOsm": True, "of": want, "viewCopies": {"osm": list(osm)}}}))
+        self.assertEqual((of("k/", "k/osm@1"), of("k/"), of("k/", "map:rainier@1")), (0, 1, 1))
+        self.assertEqual((of("", "other/osm"), of(""), of("", "map:rainier@1")), (0, 1, 1))
+        self.assertEqual((of("map:", "map:rainier@1"), of("map:", "k/osm@1")), (0, 1))
+        self.assertEqual(len(part.credit_problems({"case": {"line": line, "drawsOsm": True, "of": "k/", "viewCopies": None}})), 1)
+
     def test_the_track_is_the_public_fixture(self):
         self.assertTrue(os.path.isfile(part.READERS_TRACK))
 

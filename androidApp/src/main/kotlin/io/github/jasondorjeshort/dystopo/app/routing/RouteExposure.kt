@@ -62,7 +62,7 @@ object RouteExposure {
     fun start(points: List<RoutePoint>, mode: TravelMode): Future<Result>? {
         if (!applies(mode) || points.size < 2) return null
         if (RouteSession.isEveryday(points)) return null // T276: nothing is computed for an everyday route
-        return runCatching { memo.start(points to mode) }.getOrNull()
+        return runCatching { memo.shown(points to mode) }.getOrNull()
     }
 
     /** The result when it is ready now, else null (and the computation runs). */

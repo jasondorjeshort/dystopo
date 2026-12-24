@@ -204,4 +204,82 @@ class WaterAlongTest {
         assertEquals(WaterClass.MAY_RUN_DRY, WaterAlong.mappedClassOf("ditch", false))
         assertEquals(WaterClass.LIKELY_FLOWING, WaterAlong.mappedClassOf("stream", false))
     }
+
+    // ---- T567: over what a phone holds: tiles of several zooms, and ground nobody holds ----
+
+    /** The z14 tile's features as the z12 or z13 tile over it has them. */
+    private fun wider(up: Int, layer: Layer): Layer {
+        val n = 1 shl up
+        fun p(q: TilePoint) = TilePoint(((tx % n) * 4096 + q.x) / n, ((ty % n) * 4096 + q.y) / n)
+        return Layer(layer.name, layer.features.map { f ->
+            Feature(f.id, f.properties, when (val g = f.geometry) {
+                is Geometry.Lines -> Geometry.Lines(g.lines.map { l -> l.map(::p) })
+                is Geometry.Points -> Geometry.Points(g.points.map(::p))
+                is Geometry.Polygons -> Geometry.Polygons(g.polygons.map { q -> Polygon(q.exterior.map(::p), q.interiors.map { r -> r.map(::p) }) })
+                else -> g
+            })
+        })
+    }
+
+    private fun held(up: Int, vararg layers: Layer) = WaterTile(z - up, tx shr up, ty shr up, VectorTile(layers.map { if (up == 0) it else wider(up, it) }).encode())
+    private fun names(r: WaterAlongResult) = r.items.mapNotNull { it.name }
+
+    @Test
+    fun eachStretchIsReadAtTheZoomItsCopyHas() {
+        val whole = WaterAlong.find(route(), source(tiles(waterway, poi, lake)), z)
+        for (up in 0..2) {
+            val r = WaterAlong.findHeld(route(), { _, x, y -> if (x == tx && y == ty) held(up, waterway, poi, lake) else null }, z)
+            assertEquals(whole.items.map { it.kind to it.name }, r.items.map { it.kind to it.name }, "z${z - up}")
+            for ((a, b) in whole.items.zip(r.items)) assertTrue(abs(a.alongM - b.alongM) < 3, "z${z - up}: ${a.alongM} and ${b.alongM}")
+            assertEquals(z - up, r.stats.zoom)
+            assertEquals(if (up < 2) emptyList() else listOf(0.0 to lengthM(route())), r.unread.map { (a, b) -> a to b }, "z12 of public tiles has no streams: found there is found, nothing there is no answer")
+        }
+    }
+
+    @Test
+    fun aWiderTileAnswersOnlyWhereNoFinerOneDoes() {
+        // The z13 tile over both halves has every stream; the finer copy of the first half has one, and that is what is there.
+        val x0 = tx - tx % 2
+        val from = RoutePoint(lat(2048.0), WebMercator.xToLon(x0 + 100 / 4096.0, z))
+        val to = RoutePoint(lat(2048.0), WebMercator.xToLon(x0 + 1 + 4000 / 4096.0, z))
+        fun at(x: Double, name: String) = Feature(null, mapOf("class" to s("stream"), "name" to s(name)), Geometry.Lines(listOf(listOf(TilePoint(x.toInt(), 0), TilePoint(x.toInt(), 4096)))))
+        val coarse = VectorTile(listOf(Layer("waterway", listOf(at(500.0, "Old West Creek"), at(3000.0, "East Creek"))))).encode()
+        val fine = VectorTile(listOf(Layer("waterway", listOf(at(2000.0, "West Creek"))))).encode()
+        val r = WaterAlong.findHeld(listOf(from, to), { _, x, y -> if (x == x0) WaterTile(z, x, y, fine) else WaterTile(z - 1, x shr 1, y shr 1, coarse) }, z)
+        assertEquals(listOf("West Creek", "East Creek"), names(r))
+        assertEquals(emptyList(), r.unread)
+    }
+
+    @Test
+    fun groundNobodyHoldsIsNotDry() {
+        val far = route(to = 4000.0, dxTo = 1) // over two tiles
+        val length = lengthM(far)
+        val r = WaterAlong.findHeld(far, { _, x, y -> if (x == tx && y == ty) held(0, waterway) else null }, z)
+        val (a, b) = r.unread.single()
+        assertTrue(abs(a - length / 2) < 60 && abs(b - length) < 0.01, "$a to $b of $length")
+        assertEquals(listOf(0.0 to length), WaterAlong.findHeld(far, { _, _, _ -> null }, z).unread)
+        // Held and empty is an answer; a tile that cannot be read is none; a map's box cuts its tile.
+        assertEquals(emptyList(), WaterAlong.findHeld(far, { zz, x, y -> WaterTile(zz, x, y, null) }, z).unread)
+        assertEquals(listOf(0.0 to length), WaterAlong.findHeld(far, { zz, x, y -> WaterTile(zz, x, y, byteArrayOf(0x1a, 0x7f)) }, z).unread)
+        val cut = lon(2048.0)
+        val c = WaterAlong.findHeld(route(), { zz, x, y -> WaterTile(zz, x, y, null) { _, at -> at < cut } }, z).unread.single()
+        assertTrue(abs(c.first - lengthM(route()) / 2) < 40, "$c")
+    }
+
+    /** The public tiles' drinking water is a tap (`poi`, z14); their other points are none. */
+    @Test
+    fun thePublicTilesTapsAreRead() {
+        val public = Layer("poi", listOf(
+            Feature(null, mapOf("class" to s("drinking_water"), "subclass" to s("drinking_water"), "name" to s("Test Tap")), Geometry.Points(listOf(TilePoint(1200, 2048 + 120)))),
+            Feature(null, mapOf("class" to s("shelter"), "name" to s("Test Shelter")), Geometry.Points(listOf(TilePoint(1400, 2048)))),
+        ))
+        val item = WaterAlong.find(route(), source(tiles(public)), z).items.single()
+        assertEquals(WaterKind.TAP to "Test Tap", item.kind to item.name)
+        val bytes = tiles(public)
+        fun near(x: Double) = PlaceName.nearest({ zz, x0, y0 -> if (zz == z) bytes[x0 to y0] else null }, lat(2048.0 + 120), lon(x))
+        assertEquals("Test Tap", near(1200.0)?.name)
+        assertNull(near(3000.0))
+    }
+
+    private fun lengthM(r: List<RoutePoint>) = io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(r[0].lat, r[0].lon, r[1].lat, r[1].lon)
 }
