@@ -1,7 +1,6 @@
 ---
 date: 2026-12-24
 kind: feature
-related: [2026-12-07-the-per-clone-privacy-never-file-for-places-no-local-config-lists.md]
 ---
 
 # For the base: the shared private-names list is part of setup, and a project can decline it
