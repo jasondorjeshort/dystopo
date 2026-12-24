@@ -214,7 +214,7 @@ class OnlineTiles(
                 behindBytes.addAndGet(f.bytes.size.toLong())
             }
             // T602: a refresh only for a tile that draws something else: not for one the phone had, nor for the map's own bytes come again.
-            val map = if (dem && !f.cached) held?.mapElevation(z, x, y) else null
+            val map = if (dem) held?.mapElevation(z, x, y) else null
             val how = Landing.of(f.bytes, f.cached, map?.bytes)
             if (how == Landing.SAME) held?.find(Holdings.Role.DEM, z, x, y)?.takeIf { it.how == io.github.jasondorjeshort.dystopo.app.HeldTile.How.BROWSED }?.let { service.servedTiles.sameAsMap(it.copy, z, x, y, map!!.copy) }
             return how

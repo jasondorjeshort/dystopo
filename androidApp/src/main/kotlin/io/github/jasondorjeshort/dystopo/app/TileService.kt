@@ -702,8 +702,21 @@ class TileService(
     /** T602: [copyNow]'s copies one by one, with what each is, for [servedTiles]. */
     private fun copiesNow(t: ServedTiles.Tile): List<ServedTiles.Copy> {
         if (t.kind == "osm") return held.drawn(t.z, t.x, t.y).let { listOf(ServedTiles.Copy(it?.copy, servedTiles.copyOf(it?.tile).of)) }
-        val under = if (t.kind == "dem") listOf(Triple(t.z, t.x, t.y)) else held.overTiles(t.z, t.x, t.y)
-        return under.map { (z, x, y) -> servedTiles.copyOf(held.find(Holdings.Role.DEM, z, x, y)) }
+        return under(t).map { (z, x, y) -> servedTiles.copyOf(held.find(Holdings.Role.DEM, z, x, y)) }
+    }
+
+    /** The elevation tiles the map's tile [t] is made from, itself for one of elevation. */
+    private fun under(t: ServedTiles.Tile): List<Triple<Int, Int, Int>> = if (t.kind == "dem") listOf(Triple(t.z, t.x, t.y)) else held.overTiles(t.z, t.x, t.y)
+
+    /**
+     * T602: the browsed elevation tile that answers the [i]th of [under] has the very bytes of the map's there, as a map's edge tiles
+     * stored whole do. Compared here, on the look's thread, since any reader may have fetched it, not only the fetch behind.
+     */
+    private fun mapsOwn(t: ServedTiles.Tile, i: Int): Boolean {
+        if (t.kind == "osm") return false
+        val (z, x, y) = under(t).getOrNull(i) ?: return false
+        val h = held.find(Holdings.Role.DEM, z, x, y)?.takeIf { it.how == HeldTile.How.BROWSED } ?: return false
+        return servedTiles.mapOf(h.copy, z, x, y) { held.mapElevation(z, x, y)?.takeIf { m -> h.bytes?.contentEquals(m.bytes!!) == true }?.copy } != null
     }
 
     /** An elevation tile (or one made over such tiles) no copy holds that the maps make from an ancestor: their name, else null. */
@@ -786,7 +799,7 @@ class TileService(
             val v = MapViewport.current
             val b = io.github.jasondorjeshort.dystopo.packs.PackPrecedence.tileBounds(t.z, t.x, t.y)
             v == null || b.maxLon > v.minLon && b.minLon < v.maxLon && b.maxLat > v.minLat && b.minLat < v.maxLat
-        }, ::refreshComing, now = ::copiesNow)
+        }, ::refreshComing, mapsOwn = ::mapsOwn, now = ::copiesNow)
         if (servedTiles.waiting) again = true
         if (found.isNotEmpty()) redrawnAt = now
         return found.any { it.kind != "osm" } to found.any { it.kind == "osm" }

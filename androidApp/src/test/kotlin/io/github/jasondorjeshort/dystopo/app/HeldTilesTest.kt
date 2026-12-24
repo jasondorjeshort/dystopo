@@ -245,8 +245,12 @@ class HeldTilesTest {
         assertEquals(ServedTiles.Copy("src/dem", ServedTiles.Of.AREA), of(held(listOf(cut), listOf(area()), true, kept)))
         val b = of(held(listOf(cut), emptyList(), true, kept))
         assertEquals(ServedTiles.Of.BROWSED, b.of)
+        // Drawn from it already, then compared with the map's as the fetch behind lands: the same tile, no change.
+        val tile = ServedTiles.Tile("dem", z, x, y)
+        s.note(tile, listOf(b))
         s.sameAsMap(b.id!!, z, x, y, "map:cut")
-        assertEquals(ServedTiles.Copy("map:cut", ServedTiles.Of.MAP), of(held(listOf(cut), emptyList(), true, kept)), "the map's own bytes: nothing else is drawn")
+        assertEquals("map:cut", s.mapOf(b.id!!, z, x, y) { error("known already") })
+        assertEquals(emptyList(), s.stale({ true }) { listOf(of(held(listOf(cut), emptyList(), true, kept))) })
     }
 
     /** T602: the debug build's log line read and unpacked every vector tile again. */
