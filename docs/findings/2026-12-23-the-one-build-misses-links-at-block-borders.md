@@ -81,7 +81,10 @@ Links only the pieces make (steps, both ways counted) and routes that differ by 
 | London | 69, 0 | 6/9/5, 0/1/1 |
 
 What still differs: the Spokane walks (next section); near ties, the Portland and the London bike ride (costs 2,755.3 and 2,754.7; 18,270.3
-and 18,272.1), and the London drive (0.7 s of 360 apart where it parts; its one graph route is the one pass's; why the pieces find 25 of 13,002 less is not traced).
+and 18,272.1), and the London drive (0.7 s of 360 apart where it parts; its one graph route is the one pass's). That drive was traced under T578a: two ends of one
+trunk road lie 1.4 m apart on the border at longitude 0. One pass links them by an edge of 1.4 m along the border, so a turn of 47.6 degrees
+between four roads is priced there (2.05 s); the pieces step across the gap by the join rule, so it is a bend of 28 degrees, which costs nothing. The ground
+is the same, no link is false or missing; a turn at such a gap may be priced up to a few seconds differently.
 
 No route of the comparison costs more than before by the planner's own measure. A few are longer in metres and cheaper: the road that is
 now whole is the better one (a bike ride in Portland 3.6 km before, 5.0 km now; one near Rainier 24.0 and 28.1 km).

@@ -198,7 +198,7 @@
   {"id": "app-print", "files": ["{app}/print/**"], "parts": ["a11y", "apk-strings"], "why": "the printed sheet (no part prints)"},
   {"id": "app-readout", "files": ["{app}/readout/**"], "parts": ["features", "background", "device-tour", "a11y", "apk-strings"], "why": "the readout"},
   {"id": "app-reports", "files": ["{app}/reports/**"], "parts": ["diagnostics", "startup", "apk-strings"], "why": "Diagnostics and the sampler stage"},
-  {"id": "app-routing", "files": ["{app}/routing/**"], "parts": ["routes", "features", "features-routes", "a11y", "apk-strings"], "why": "routing on the phone (T432: features' area-routes, routes in an area kept as tiles; T473: features-routes, the route build under the download's notification)"},
+  {"id": "app-routing", "files": ["{app}/routing/**"], "parts": ["routes", "features", "features-routes", "areas", "upgrade", "a11y", "apk-strings"], "why": "routing on the phone (T432: features' area-routes, routes in an area kept as tiles; T473: features-routes, the route build under the download's notification; T578a: areas' route-pieces, and an upgrade takes over the graphs it finds)"},
   {"id": "app-search", "files": ["{app}/search/**"], "parts": ["search", "features", "two-maps", "a11y", "apk-strings"], "why": "search"},
   {"id": "app-settings-pages", "files": ["{app}/settings/**"], "parts": ["features", "features-sky", "bothunits", "first-run", "upgrade", "a11y", "apk-strings"], "why": "Settings pages (T431: features-sky's settings-mirrors)"},
   {"id": "app-share", "files": ["{app}/share/**"], "parts": ["features", "probe", "a11y", "apk-strings"], "why": "share, GPX and the kept folder"},

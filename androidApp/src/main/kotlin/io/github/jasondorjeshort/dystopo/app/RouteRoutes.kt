@@ -99,7 +99,7 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   the store (`dir`, `blocks`, `files`, `bytes`) and this process's work: `built`, `builtMs`, `lastBuilt` (the last blocks, `11/x/y`),
  *   `adopted`, `adoptedMs` (taken over from a graph file of an earlier release or one shipped with a map, not built), and `holes`
  *   (the pieces routes found gone, replaced or damaged, with why; healed by the next route's check). Each pack's `pieces` has its
- *   own `built`, `adopted` and `peakPieceBytes`, its `progress` counts `pieces`; `areaRouting.areas[].partitions` has `count` (the
+ *   own `built`, `adopted` and `peakPieceBytes`, its `progress` counts `pieces`; packs and areas have `lookMs`, the look at what there is; `areaRouting.areas[].partitions` has `count` (the
  *   area's blocks), `current`, `built`, `adopted`, `answering` (the blocks a route can use now) and `resumedFrom` (current before
  *   this run). `POST /route/build` and `/route/areas/reset?files=1` delete the pieces of the blocks concerned, also a neighbour's.
  * - T559 (issue #39): such a route (or one failed `area-building`) is planned again on the area's graph once it is ready, while the
