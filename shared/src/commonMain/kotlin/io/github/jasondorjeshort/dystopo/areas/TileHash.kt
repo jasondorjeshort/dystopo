@@ -34,6 +34,8 @@ import io.github.jasondorjeshort.dystopo.png.PngDecoder
  *   format, and one past the caps ([MAX_BYTES], [MAX_ITEMS], [MAX_SIDE]; the tiles may come from a hostile file, and nothing
  *   is allocated for one before its size is checked) still compare by their bytes.
  *
+ * [block] (T581) is a block's hash, kind 3, over its tiles' hashes.
+ *
  * The version is part of the hash, so a kept hash says which definition made it: [same] answers null, not "changed", for two
  * versions. A tile the source has none of has no hash (the callers keep a mark for it).
  */
@@ -88,6 +90,16 @@ object TileHash {
         BlockLayer.ELEVATION -> elevation(tile)
     }
 
+    /**
+     * T581: the hash of a block from its [tiles]' hashes, every tile from the root to one depth in [BlockTiles.index]'s order;
+     * null for one the source has none of, which counts as 16 zero bytes (no hash begins with 0). Another depth is another hash.
+     */
+    fun block(tiles: List<ByteArray?>): ByteArray {
+        val body = ByteArray(tiles.size * BYTES)
+        tiles.forEachIndexed { i, h -> h?.also { require(it.size == BYTES && it[0] == VERSION.toByte()) { "not a tile's hash" } }?.copyInto(body, i * BYTES) }
+        return digest(KIND_BLOCK, body)
+    }
+
     /** Whether two hashes stand for one content; null when they cannot tell (another [VERSION], or no hash of this kind). */
     fun same(a: ByteArray, b: ByteArray): Boolean? =
         if (a.size != BYTES || b.size != BYTES || a[0] != b[0]) null else a.contentEquals(b)
@@ -95,6 +107,7 @@ object TileHash {
     private const val KIND_BYTES = 0
     private const val KIND_MAP = 1
     private const val KIND_ELEVATION = 2
+    private const val KIND_BLOCK = 3
 
     private fun digest(kind: Int, body: Out) = digest(kind, body.data, body.size)
     private fun digest(kind: Int, body: ByteArray, size: Int = body.size): ByteArray {

@@ -11,6 +11,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
@@ -48,6 +49,15 @@ class TileHashTest {
         assertEquals(TileHash.BYTES, TileHash.map(tile).size)
         assertContentEquals(TileHash.map(tile), TileHash.of(BlockLayer.MAP, tile))
         assertContentEquals(TileHash.elevation(png), TileHash.of(BlockLayer.ELEVATION, png))
+    }
+
+    /** T581: over the two hashes above with a tile the source has none of between them; the value by a Python program too. */
+    @Test
+    fun aBlocksHashIsTheDocumentedOne() {
+        val tiles = listOf(TileHash.map(tile), null, TileHash.elevation(png))
+        assertEquals("010abdbea2d86ab11aa32eabae69a7d3", hex(TileHash.block(tiles)))
+        val another = TileHash.map(tile).also { it[0] = 2 }
+        assertFailsWith<IllegalArgumentException> { TileHash.block(listOf(another)) }
     }
 
     private fun line(vararg p: Pair<Int, Int>) = p.map { (x, y) -> TilePoint(x, y) }
