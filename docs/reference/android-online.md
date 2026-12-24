@@ -123,6 +123,10 @@ version, so an update still running is a copy beside the old one and takes a blo
   the map's where its own tile next door names it. The made tile is no copy's: only `osmTile` gets it, its `ETag` is of both
   copies' names and stored sizes, and `read`, `find` and `at` never give it. Roads and parks are the whole tile's alone, so what
   only the map's schema says of them (a wilderness's dotted line) ends with the edge tile.
+  Known and left (T602): a lake's name also depends on what the tile next door is drawn from, which neither the `ETag` nor
+  `ServedTiles` sees. When that changes, the source is made again and every tile asked for, so the name comes out right; only while
+  an area is being downloaded can the edge tile be answered 304 and keep the old choice, the lake then named twice or not at all
+  until the tile is next made. Seeing it would take up to eight more looks at the copies for each edge tile, on each ask and each look.
 - **What a reader asks for a block:** `OnlineService.get().picks` (`TileService.picks`): `block(key)` gives the `HeldBlock`: `pick`,
   `parts` (every copy, best first, with its tiles), `holders(z, x, y)`, `id`. `HeldBlock.keyOver` is a tile's block. A copy named
   `map:<name>@<identity>` is an offline map's archive, any other is asked of the held reader. `PackSet.osmFor` and `demFor`
