@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.app.BuildConfig
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.MainWatchdog
 import io.github.jasondorjeshort.dystopo.app.StartupTrace
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.reports.Scrub
 import java.io.File
 
@@ -94,11 +95,12 @@ object Reports {
         return if (maker.isEmpty() || model.startsWith(maker, ignoreCase = true)) model else "${maker.replaceFirstChar { it.uppercase() }} $model"
     }
 
+    /** Written beside [f] and renamed over it; not synced (the crash handler and the start's trace write here). Throws when it fails: [f] is then as it was. */
     fun write(f: File, text: String) {
         f.parentFile?.mkdirs()
         val tmp = File(f.parentFile, f.name + ".tmp")
         tmp.writeText(text)
-        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        ReplaceFile.atomicRename(tmp, f)
     }
 
     /** Every report file in [d] (any writer's), newest first by the time in its header. */

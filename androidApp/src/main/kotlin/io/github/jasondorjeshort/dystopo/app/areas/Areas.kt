@@ -14,7 +14,6 @@ import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
-import io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
@@ -258,7 +257,7 @@ object Areas : VersionPins {
         }
     }
 
-    private val records = LinkedHashMap<String, Record>()
+    internal val records = LinkedHashMap<String, Record>()
     /** T140: records without even an id or bounds, kept as they were in the sibling file. */
     private val unreadable = ArrayList<Map<String, Any?>>()
 
@@ -288,7 +287,7 @@ object Areas : VersionPins {
     @Volatile private var loader: Thread? = null
 
     /** T267: [load] run or waited for (at most 10 s; not on the thread inside it), so [current] holds the records' pins. */
-    private fun awaitLoaded() {
+    internal fun awaitLoaded() {
         if (ready) return
         if (!loaded) runCatching { load() }
         if (!loaded || ready || loader === Thread.currentThread()) return // no app yet (unit tests), or the loader itself
@@ -322,7 +321,7 @@ object Areas : VersionPins {
 
     /** T221: the removals under way, oldest first, for the Areas screen and `GET /areas` (Compose state, replaced on every chunk). */
     var removals by objectStateOf<List<Removal>>(emptyList())
-        private set
+        internal set
 
     /** T221: the ids of the rows whose detail (zooms, bounds) a tap has opened; screen state, never saved. */
     var detailOpen by objectStateOf<Set<String>>(emptySet())
@@ -332,7 +331,7 @@ object Areas : VersionPins {
         detailOpen = if (id in detailOpen) detailOpen - id else detailOpen + id
     }
 
-    @Volatile private var current: AreaPins = AreaPins.NONE
+    @Volatile internal var current: AreaPins = AreaPins.NONE
     /** Covers pinned for a while by [AheadPrefetch] (navigation), by key, with the versions they were fetched at (T95). */
     private val transient = LinkedHashMap<String, Pair<Map<Int, TileSet>, Map<String, Map<String, String>>>>()
 
@@ -347,7 +346,7 @@ object Areas : VersionPins {
     }
 
     /** T403: the covers of the peak names rows ([peakNames]), which pin their own route only ([isPinned]). */
-    @Volatile private var peakPins: AreaPins = AreaPins.NONE
+    @Volatile internal var peakPins: AreaPins = AreaPins.NONE
 
     /** T236: the covers of the tile areas on the one list, built again only when [list] changes ([isRecorded]). */
     @Volatile private var recordedPins: Pair<List<Record>, AreaPins>? = null
@@ -566,7 +565,7 @@ object Areas : VersionPins {
 
     private val rowsLock = Any() // not the object's lock: the cache calls [isPinned] under its own lock
 
-    private fun rowsOf(cache: io.github.jasondorjeshort.dystopo.app.online.TileCache): CachedRows = synchronized(rowsLock) {
+    internal fun rowsOf(cache: io.github.jasondorjeshort.dystopo.app.online.TileCache): CachedRows = synchronized(rowsLock) {
         cacheRows?.takeIf { it.first === cache }?.second ?: CachedRows().also { rows ->
             // The hook first, then every key already there (under the cache's lock: a key added meanwhile is added twice, which is harmless).
             cache.onIndex += { key, present -> if (present) rows.add(key) else rows.remove(key) } // T443b: one hook of the list
@@ -582,9 +581,9 @@ object Areas : VersionPins {
      * rows ([CachedRows], built once the index is whole: call it off the main thread).
      */
     fun cellMask(prefixes: List<String>, ext: String, key: io.github.jasondorjeshort.dystopo.areas.CellKey): Long {
-        val rows = rowsOf(OnlineService.get(app).cache)
+        val held = OnlineService.get(app).heldReader
         var m = 0L
-        for (p in prefixes) m = m or rows.mask(p, ext, key.z, key.cx shl key.shift, key.cy shl key.shift, key.side)
+        for (p in prefixes) m = m or held.mask(p, ext, key)
         return m
     }
 
@@ -934,100 +933,6 @@ object Areas : VersionPins {
         synchronized(this) { load(); if (legacy) emptyList<io.github.jasondorjeshort.dystopo.areas.Want>() to emptyMap() else book.store.wants to wantsByRecord() } // fresh: the memo follows the pins' rebuild
     // end T443d
 
-    /** Pins or unpins [id]; unpinned tiles rejoin the cache's LRU order (and go first when it is over its cap). */
-    fun pin(id: String, on: Boolean): Record {
-        val r = get(id) ?: throw NoSuchElementException("no area '$id'")
-        check(r.opaque == null) { "area ${r.name}: ${NeedsNewerApp.USER_SENTENCE}" } // T140: kept as it is
-        check(r.pack == null) { "area ${r.name} is the pack ${r.pack}: $PACK_NOTE" } // T91: pinning one did nothing either
-        val n = update(r.id) { it.copy(pinned = on) }!!
-        if (!on) dropUnheld() // T95: its tiles of an older version are reachable no more
-        return n
-    }
-
-    /**
-     * T106 (a T91 follow-up): Dismiss on an area whose download failed, was cut short or was refused: the message goes. An
-     * area with nothing on the phone (no tile of its manifest) is removed; any other keeps what it has, `done` when every
-     * tile is there, else `partial` (Retry finishes it). Returns the record, or null when it was removed.
-     */
-    fun dismiss(id: String): Record? {
-        val r = get(id) ?: throw NoSuchElementException("no area '$id'")
-        check(r.opaque == null) { "area ${r.name}: ${NeedsNewerApp.USER_SENTENCE}" } // T140
-        check(r.state != "downloading" || AreaDownload.job?.let { it.id == r.id && it.running } != true) { "area ${r.name} is downloading; DELETE /areas/download first" }
-        // T386: a raise's message goes and the area stays at the detail it holds whole, the raise left to Start.
-        if (r.raise != null) return update(r.id) { it.copy(state = "done", error = null, cancelled = false, raise = it.raise?.copy(deferred = true)) }
-        val share = (coverage(r)["share"] as? Number)?.toDouble()
-        return when (val next = dismissedState(r.pack != null, share, r.bytes, r.state)) {
-            null -> { remove(r.id); null }
-            else -> update(r.id) { it.copy(state = next, error = null) }
-        }
-    }
-
-    /** T95: the fetcher's [OnlineFetcher.dropUnheld] after the pins changed (an area refreshed, unpinned or removed). */
-    fun dropUnheld(): Int = runCatching { OnlineService.get(app).fetcher?.dropUnheld() ?: 0 }.getOrDefault(0)
-
-    /**
-     * Removes [id]: a pack-backed area deletes its pack; a corridor's tiles that no other pinned area holds are
-     * dropped from the cache. Returns what went; the caller's thread does the work, so this takes as long as the deletes.
-     *
-     * T221: the row stays, reading "Removing" with its progress ([removals]), until the tiles are gone; they go in chunks
-     * with a counter ([TileCache.clearWhere]), and each chunk asks the pins again, so a tile another pinned area holds stays,
-     * even one it pinned during the removal. The record leaves the areas file first and the removal is in memory only:
-     * **a kill mid-removal** forgets the row, the area is gone from the list at the next launch, and the tiles not deleted
-     * yet are no longer pinned, so they are ordinary entries the cache budget evicts, as a kill left them before T221.
-     * [chunkDelayMs] waits after each chunk (`DELETE /areas/{id}?chunkDelayMs=` only), so a screenshot can catch the row.
-     */
-    fun remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
-        val r = get(id) ?: throw NoSuchElementException("no area '$id'")
-        AreaDownload.cancel(r.id)
-        val t0 = System.currentTimeMillis()
-        synchronized(this) {
-            removals = removals + Removal(r, t0) // before the record leaves [list], so the row never blinks
-            records.remove(r.id)
-            changed()
-        }
-        try {
-            val m = manifest(r.id) ?: manifestOf(r) // T151: read before the file goes (it was deleted first, so the manifest was always remade)
-            manifestFile(r.id).delete()
-            AreaDownload.fetchedFile(r.id).delete() // T443b
-            raiseManifestFile(r.id).delete() // T386
-            AreaDownload.updateManifestFile(r.id).delete() // T407
-            AreaDownload.partManifestFile(r.id).delete() // T417
-            synchronized(manifestMemo) { manifestMemo.remove(r.id) }
-            var tilesDeleted = 0
-            var pack: Map<String, Any?>? = null
-            if (r.pack != null && PackManager.get(app).find(r.pack) != null) pack = runCatching { PackManager.get(app).delete(r.pack) }.getOrElse { mapOf("error" to it.message) }
-            val cache = OnlineService.get(app).cache
-            if (m != null) {
-                // T151: one pass over the cache's index, each key looked up in the manifest's rows; before, every tile of the
-                // manifest was a prefix scan of the whole index (123 s for a cancelled France download of 934 tiles).
-                val items = m.items.filterIsInstance<TilesItem>()
-                val byPrefix = HashMap<String, TilesItem>()
-                for (item in items) for (p in keyPrefixes(item.route, r.source)) byPrefix[p] = item
-                tilesDeleted = cache.clearWhere(
-                    onChunk = { done, total ->
-                        progress(r, done, total)
-                        if (chunkDelayMs > 0 && total > 0) Thread.sleep(chunkDelayMs)
-                    },
-                    matches = removalMatcher(byPrefix, ::isPinned),
-                )
-            }
-            val unheld = dropUnheld() // T95: and its tiles of an older version that no other area holds
-            // T434: a record that held z7 tiles (a roads row) leaves B's fingerprint: B is built again without them, or dropped.
-            if (r.pack == null && r.area.osmZooms()?.contains(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.ZOOM) == true) {
-                runCatching { io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) }
-            }
-            runCatching { RoadsRows.afterAreaRemoved(r) } // T434: a row its tap brought, not yet on the phone, goes with the last area
-            return linkedMapOf("removed" to r.id, "tilesDeleted" to tilesDeleted + unheld, "pack" to pack, "ms" to System.currentTimeMillis() - t0)
-        } finally {
-            synchronized(this) { removals = removals.filter { it.record !== r } }
-        }
-    }
-
-    /** T221: the counter of [r]'s removal, from [TileCache.clearWhere]. */
-    private fun progress(r: Record, done: Int, total: Int) = synchronized(this) {
-        removals = removals.map { if (it.record === r) it.copy(done = done, total = total) else it }
-    }
-
     // T386
     /**
      * T386: an area whose detail is being changed with tiles to free, for its row ([id] the new record's): the tiles freed so
@@ -1037,7 +942,7 @@ object Areas : VersionPins {
 
     /** T386: the lowerings under way (Compose state, replaced on every chunk), for the rows and `GET /areas`. */
     var lowerings by objectStateOf<List<Lowering>>(emptyList())
-        private set
+        internal set
 
     /** T386: the record whose Detail sheet is open on its row (screen state, never saved; null for none). */
     var detailSheet by objectStateOf<String?>(null)
@@ -1148,135 +1053,18 @@ object Areas : VersionPins {
         return n
     }
 
-    /** T386: the key prefixes of [items]' routes for [r]'s source, to the item ([removalMatcher]'s input). */
-    private fun byPrefixOf(items: List<TilesItem>, r: Record): Map<String, TilesItem> {
-        val out = HashMap<String, TilesItem>()
-        for (item in items) for (p in keyPrefixes(item.route, r.source)) out[p] = item
-        return out
-    }
-
     /** T386: what [current] was made from ([changed]): the pinned records' ids, then every cover (theirs, then navigation's). */
-    private class PinInputs(val ids: List<String>, val covers: List<Map<Int, TileSet>>, val versions: List<Map<String, Map<String, String>>>, val demTops: List<Int?>, val shallow: List<Boolean> = emptyList())
+    internal class PinInputs(val ids: List<String>, val covers: List<Map<Int, TileSet>>, val versions: List<Map<String, Map<String, String>>>, val demTops: List<Int?>, val shallow: List<Boolean> = emptyList())
 
-    @Volatile private var pinInputs = PinInputs(emptyList(), emptyList(), emptyList(), emptyList())
+    @Volatile internal var pinInputs = PinInputs(emptyList(), emptyList(), emptyList(), emptyList())
 
-    /**
-     * T386: the pins of every pinned area but [id] (and navigation's), so a tile only [id] holds reads unpinned. Takes no lock:
-     * the tile cache asks it under its own lock (as it asks [isPinned]).
-     */
-    private fun pinsWithout(id: String): AreaPins {
-        awaitLoaded()
-        val p = pinInputs
-        val keep = p.covers.indices.filter { i -> i >= p.ids.size || p.ids[i] != id }
-        return AreaPins(keep.map { p.covers[it] }, keep.map { p.versions.getOrElse(it) { emptyMap() } }, keep.map { p.demTops.getOrNull(it) }, keep.map { p.shallow.getOrNull(it) == true })
-    }
-
-    /** T386: [pinsWithout] of [id], made again only when the pins changed (a new [current]), so a chunk's second ask sees new pins. */
-    @Volatile private var othersMemo: Triple<String, AreaPins, AreaPins>? = null
-
-    private fun pinnedByOthers(id: String): AreaPins {
-        val now = current
-        othersMemo?.takeIf { it.first == id && it.second === now }?.let { return it.third }
-        return pinsWithout(id).also { othersMemo = Triple(id, now, it) }
-    }
-
-    /**
-     * T386: the bytes of [r]'s manifest tiles in the cache (any pin), or null when they cannot be counted now. Waits for the
-     * cache's index to be whole (off the main thread): a lower or a raise counts the area again after it.
-     */
-    fun countBytes(r: Record): Long? = runCatching {
-        val m = manifest(r.id) ?: return null
-        OnlineService.get(app).cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefixOf(m.items.filterIsInstance<TilesItem>(), r)) { false })
-    }.onFailure { Log.w(TAG, "counting ${r.name} failed", it) }.getOrNull()
-
-    /**
-     * T413 (the owner's "count the net change"): the bytes of [r]'s elevation tiles in the cache (its manifest's `dem` item, at every
-     * version it is kept at), what an elevation update replaces; 0 for a manifest with none, null when they cannot be counted now.
-     * Waits for the cache's index (off the main thread).
-     */
-    fun elevationBytes(r: Record): Long? = runCatching {
-        val dem = (manifest(r.id) ?: return null).items.filterIsInstance<TilesItem>().filter { it.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_DEM }
-        if (dem.isEmpty()) return 0L
-        OnlineService.get(app).cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefixOf(dem, r)) { false })
-    }.onFailure { Log.w(TAG, "counting ${r.name}'s elevation failed", it) }.getOrNull()
-
-    /**
-     * T386: what freeing [dropped] of [r] takes, before anything changes: `own` the bytes of those tiles in the cache, `freed` the
-     * ones no other area or pin holds (what goes). From the cache when its index is whole (and [count]), else the estimate
-     * ([io.github.jasondorjeshort.dystopo.areas.DetailChange.estimateOf]) for both, `counted` false.
-     */
-    fun droppedBytes(r: Record, dropped: List<TilesItem>, count: Boolean = true): Map<String, Any?> {
-        val cache = OnlineService.get(app).cache
-        if (dropped.isEmpty()) return linkedMapOf("own" to 0L, "freed" to 0L, "counted" to true)
-        if (count && cache.ready) runCatching {
-            val byPrefix = byPrefixOf(dropped, r)
-            val others = pinsWithout(r.id)
-            val own = cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefix) { false })
-            val freed = cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefix) { others.isPinned(it) })
-            return linkedMapOf("own" to own, "freed" to freed, "counted" to true)
-        }.onFailure { Log.w(TAG, "counting the tiles a change frees failed", it) }
-        val est = dropped.sumOf { io.github.jasondorjeshort.dystopo.areas.DetailChange.estimateOf(it.route, it.tiles) }
-        return linkedMapOf("own" to est, "freed" to est, "counted" to false)
-    }
-
-    /**
-     * T386: [r] at [change]'s target, its shape kept: what the change frees is counted first (the cache's index waited for when it
-     * is not whole: the row reads "Counting the map tiles" meanwhile, and a walk held while the app is off the screen waits, not
-     * fails), then the record is re-keyed ([rekey], with [raise] for a raise) and the tiles of the dropped zooms that no other
-     * area or pin holds leave the cache in chunks ([TileCache.clearWhere], the pins asked again for each chunk), then the area's
-     * bytes are counted again. Nothing is fetched. A kill midway leaves the record re-keyed and the tiles not yet deleted
-     * unpinned (the cache budget evicts them, as an area's removal leaves them). [chunkDelayMs] slows the deletes for a frame.
-     */
-    fun applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas.DetailChange.Change, raise: Record.Raise?, chunkDelayMs: Long = 0): Pair<Record, Map<String, Any?>> {
-        val t0 = System.currentTimeMillis()
-        val old = manifest(r.id) ?: manifestOf(r) ?: throw IllegalStateException("area ${r.name} has no manifest")
-        val dropped = io.github.jasondorjeshort.dystopo.areas.DetailChange.droppedItems(old, change)
-        val target = change.target
-        val label = io.github.jasondorjeshort.dystopo.app.areas.detailLabel(target)
-        val lowering = dropped.isNotEmpty()
-        if (lowering) synchronized(this) { lowerings = lowerings + Lowering(target.id, label, t0) }
-        try {
-            val cache = OnlineService.get(app).cache
-            val waitedForIndex = !cache.ready
-            val before = if (lowering) try {
-                cache.awaitReady("a change of detail") // T379: a held walk is no stall; the row says the tiles are counted
-                droppedBytes(r, dropped)
-            } catch (e: Exception) {
-                throw IllegalStateException("the map tiles could not be counted: ${e.message}")
-            } else droppedBytes(r, dropped)
-            val bytesBefore = r.bytes
-            val n = rekey(r, target, io.github.jasondorjeshort.dystopo.areas.DetailChange.rekeyed(old, change), raise)
-            var deleted = 0
-            if (lowering) deleted = cache.clearWhere(
-                onChunk = { done, total ->
-                    synchronized(this) { lowerings = lowerings.map { if (it.id == n.id) it.copy(done = done, total = total) else it } }
-                    if (chunkDelayMs > 0 && total > 0) Thread.sleep(chunkDelayMs)
-                },
-                // Not [isPinned]: the area's own cover still holds the tiles below its new deepest zoom (an overzoomed view,
-                // AreaPins), so the dropped zooms' tiles are asked of every other pin, read again whenever the pins change.
-                matches = removalMatcher(byPrefixOf(dropped, n)) { k -> pinnedByOthers(n.id).isPinned(k) },
-            )
-            val m = manifest(n.id)
-            val counted = if (lowering || raise != null) countBytes(n) else null
-            val after = update(n.id) { it.copy(bytes = counted ?: (it.bytes - ((before["own"] as? Long) ?: 0L)).coerceAtLeast(0L), tiles = m?.tileCount ?: it.tiles, estimateBytes = m?.bytes ?: it.estimateBytes) } ?: n
-            val unheld = if (lowering) dropUnheld() else 0
-            return after to linkedMapOf(
-                "id" to after.id, "fromId" to r.id, "detail" to io.github.jasondorjeshort.dystopo.areas.AreaDetail.of(after.area)?.key, "zooms" to listOf(after.area.minZoom, after.area.maxZoom),
-                "demMaxZoom" to after.area.demMaxZoom, "bytesBefore" to bytesBefore, "bytes" to after.bytes, "bytesCounted" to (counted != null),
-                "freedBytes" to before["freed"], "ownDroppedBytes" to before["own"], "tilesDeleted" to deleted + unheld, "waitedForIndex" to waitedForIndex,
-                "dropped" to dropped.associate { it.route to it.tiles.keys.sorted() }, "ms" to System.currentTimeMillis() - t0,
-            )
-        } finally {
-            if (lowering) synchronized(this) { lowerings = lowerings.filter { it.id != target.id } }
-        }
-    }
     // end T386
 
     /** T91: told (on its own thread, so no lock is held) when the pins change, so the cache recounts its pinned bytes. */
     @Volatile private var onPinsChanged: (() -> Unit)? = null
     private var pinCovers: List<Map<Int, TileSet>> = emptyList()
 
-    private fun changed(save: Boolean = true) {
+    internal fun changed(save: Boolean = true) {
         val all = records.values.toList()
         val pinned = all.filter { it.pinned && it.pack == null && !peakNames(it) } // T403: a peak names row pins apart ([peakPins])
         val peakCovers = all.filter { it.pinned && peakNames(it) }.map { r -> coverMemo.getOrPut(r.id) { AreaPins.cover(r.area) } }
@@ -1330,59 +1118,11 @@ object Areas : VersionPins {
 
     // T421 (ADR 0075, "Every holding listed")
     /** T421: the records' pins alone, and navigation's transient pins alone ([changed]), for [tripBytes]. */
-    @Volatile private var recordPins: AreaPins = AreaPins.NONE
-    @Volatile private var transientPins: AreaPins = AreaPins.NONE
-    @Volatile private var tripMemo: Triple<AreaPins, Long, Long>? = null
+    @Volatile internal var recordPins: AreaPins = AreaPins.NONE
+    @Volatile internal var transientPins: AreaPins = AreaPins.NONE
 
-    /**
-     * T421: the bytes in the online cache that only navigation's transient pins hold ([AheadPrefetch]'s stretch ahead, less what a
-     * pinned record or a kept peak read holds too), so "Held for this trip" and the rows above it add up to [budgetBytes]. Null while
-     * the cache's index is built (never waits for it); counted again only when the pins or the pinned bytes change. Any thread but
-     * the UI one.
-     */
     /** T421b: each kept peak read's own pins (its id first), for [peakBytes]. */
-    @Volatile private var peakEach: List<Pair<String, AreaPins>> = emptyList()
-    @Volatile private var peakMemo: Triple<List<Pair<String, AreaPins>>, Long, Map<String, Long>>? = null
-
-    /**
-     * T421b: the bytes each kept peak read's pins hold in the online cache (its tiles under [OnlinePeaks.ROUTE]), by record id: the
-     * size of its Offline maps row, so the rows add up to [budgetBytes]. A tile two reads share counts for the first of them only.
-     * Its record's `bytes` counted what the read fetched and copied, which drifted from what the cache holds (a viewshed read of
-     * 378 kB held 1.47 MB). Null while the cache's index is built (never waits); counted again only when the reads or the pinned
-     * bytes change. Any thread but the UI one.
-     */
-    fun peakBytes(): Map<String, Long>? {
-        val each = peakEach
-        if (each.isEmpty()) return emptyMap()
-        val cache = OnlineService.get(app).cache
-        if (!cache.ready) return null
-        val pinnedNow = cache.pinnedBytes
-        peakMemo?.takeIf { it.first === each && it.second == pinnedNow }?.let { return it.third }
-        val route = io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE
-        val out = LinkedHashMap<String, Long>()
-        for ((i, e) in each.withIndex()) {
-            val earlier = each.subList(0, i).map { it.second }
-            out[e.first] = cache.bytesWhere(pinned = true) { k -> k.split('/').getOrNull(1) == route && e.second.isPinned(k) && earlier.none { it.isPinned(k) } }
-        }
-        peakMemo = Triple(each, pinnedNow, out)
-        return out
-    }
-
-    fun tripBytes(): Long? {
-        val pins = transientPins
-        if (pins === AreaPins.NONE) return 0L
-        val cache = OnlineService.get(app).cache
-        if (!cache.ready) return null
-        val pinnedNow = cache.pinnedBytes
-        tripMemo?.takeIf { it.first === pins && it.second == pinnedNow }?.let { return it.third }
-        val records = recordPins
-        val peaks = peakPins
-        val n = cache.bytesWhere(pinned = true) { k ->
-            pins.isPinned(k) && !records.isPinned(k) && !(k.split('/').getOrNull(1) == io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE && peaks.isPinned(k))
-        }
-        tripMemo = Triple(pins, pinnedNow, n)
-        return n
-    }
+    @Volatile internal var peakEach: List<Pair<String, AreaPins>> = emptyList()
 
     /**
      * T421 (ADR 0075: "counted against the offline budget as an area is"): the offline budget in use, the figure every budget test
@@ -1414,14 +1154,14 @@ object Areas : VersionPins {
     }
 
     fun cached(route: String, path: String, source: String? = null): Boolean {
-        val cache = OnlineService.get(app).cache
-        return cacheKeys(route, path, source).any { cache.contains(it) }
+        val held = OnlineService.get(app).heldReader
+        return keyPrefixes(route, source).any { held.has(it, path) }
     }
 
     /** T95: whether tile [path] of [route] is cached at the current version of some source (not only at an older one a pin holds). */
     fun cachedCurrent(route: String, path: String, source: String? = null): Boolean {
-        val cache = OnlineService.get(app).cache
-        return cacheKeys(route, path, source, held = false).any { cache.contains(it) }
+        val held = OnlineService.get(app).heldReader
+        return keyPrefixes(route, source, held = false).any { held.has(it, path) }
     }
 
     fun manifestFile(id: String) = File(dir, "$id.json")
@@ -1435,7 +1175,7 @@ object Areas : VersionPins {
     }
 
     /** T151: the manifests read, by id, with the file's time and length they were read at (the sheet asked for each every 1.5 s, parsing it). */
-    private val manifestMemo = HashMap<String, Triple<Long, Long, AreaManifest>>()
+    internal val manifestMemo = HashMap<String, Triple<Long, Long, AreaManifest>>()
 
     fun manifest(id: String): AreaManifest? {
         val f = manifestFile(id).takeIf { it.isFile } ?: return null
@@ -1448,7 +1188,7 @@ object Areas : VersionPins {
     }
 
     /** A tile manifest computed on the phone for a record whose file is gone. */
-    private fun manifestOf(r: Record): AreaManifest? = if (r.pack != null || r.opaque != null) null else AreaDownload.localManifest(r.area, r.source)
+    internal fun manifestOf(r: Record): AreaManifest? = if (r.pack != null || r.opaque != null) null else AreaDownload.localManifest(r.area, r.source)
 
     /**
      * What of [r] is on the device now: tiles present (in a pack, or in the cache under the area's source) out of
@@ -1469,7 +1209,7 @@ object Areas : VersionPins {
         // T242: no waiting for the cache's index (minutes over a large cache): the share is unknown until it is whole.
         if (!cache.ready) return linkedMapOf("share" to null, "why" to INDEXING, "indexing" to true)
         val packs = runCatching { app.tiles.packs }.getOrNull()
-        val rows = rowsOf(cache)
+        val held = OnlineService.get(app).heldReader
         var have = 0L
         var total = 0L
         var inPacks = 0L
@@ -1496,9 +1236,9 @@ object Areas : VersionPins {
                 iv.clear()
                 for (c in covers) packSpan(c, role, z, y, x0, x1)?.let { iv.add(it.first, it.last) }
                 val p = iv.unionLength()
-                for (prefix in current) rows.spans(prefix, item.ext, z, y, x0, x1, iv)
+                for (prefix in current) held.spans(prefix, item.ext, z, y, x0, x1, iv)
                 val pc = iv.unionLength()
-                for (prefix in older) rows.spans(prefix, item.ext, z, y, x0, x1, iv)
+                for (prefix in older) held.spans(prefix, item.ext, z, y, x0, x1, iv)
                 val all = iv.unionLength()
                 h += all
                 inPacks += p
@@ -1548,49 +1288,11 @@ object Areas : VersionPins {
 }
 
 /**
- * T106 (ADR 0030's deferred item): the pinned tiles per source cache key ([TileCache.byPrefix] of the pinned entries:
- * key to tiles and bytes), with whether the phone reads that source now ([current]): after a server switch the old
- * source's pinned tiles stay on the phone, counted against the offline areas' budget, until their area is updated
- * (then they go) or unpinned. Biggest first. Pure, tested.
- */
-internal fun pinnedBySource(byKey: Map<String, Pair<Int, Long>>, current: Collection<String>): List<Map<String, Any?>> =
-    byKey.entries.sortedByDescending { it.value.second }.map { (key, v) ->
-        linkedMapOf("source" to key, "tiles" to v.first, "bytes" to v.second, "inUse" to (key in current))
-    }
-
-/**
- * T106: the state an area takes when its failure is dismissed, from whether it is a pack, the share of its manifest's
- * tiles the map finds now ([share], null when unknown), the bytes it recorded and its [state]: `done` for a pack or a
- * whole corridor, `partial` for some tiles; null (remove it) when nothing of it was ever downloaded. An area whose tiles
- * the map does not find although it has bytes (fetched from another source, its Update refused) keeps them and its state.
- * Pure, tested.
- */
-internal fun dismissedState(isPack: Boolean, share: Double?, bytes: Long, state: String): String? = when {
-    isPack -> "done"
-    share != null && share >= 1.0 -> "done"
-    share != null && share > 0.0 -> "partial"
-    bytes <= 0 -> null
-    state == "done" || state == "partial" -> state
-    else -> "partial"
-}
-
-/**
  * T106: the names an area fetched from a source the phone no longer reads is older in: the ones it recorded for that
  * source ([recorded]), else `dem` and `osm` (an area from before T95 recorded none). Pure, tested.
  */
 internal fun otherSourceNames(recorded: Map<String, String>?): List<String> =
     recorded?.keys?.sorted()?.takeIf { it.isNotEmpty() } ?: listOf("dem", "osm")
-
-/**
- * T140: the box an opaque record is pinned by ([area], its record-level bounds and zooms), its deepest zoom lowered
- * until the pin's cover (zooms 0 to the deepest, a tile of margin) fits half of [maxTiles]: the cover is filled in
- * memory at start-up, and a record of a kind this build does not know may span a country. Pure, tested.
- */
-internal fun opaquePinArea(area: AreaOfInterest, maxTiles: Long): AreaOfInterest {
-    var z = area.maxZoom
-    while (z > area.minZoom && io.github.jasondorjeshort.dystopo.areas.AreaLimit.upperBound(area, 0..z, null, 1) > maxTiles / 2) z--
-    return if (z == area.maxZoom) area else area.copy(maxZoom = z)
-}
 
 /**
  * T140 (ADR 0041 §2): the per-area extras of `GET /areas`: `needsNewerApp` (and `needsNewerAppReason`, the raw
@@ -1665,22 +1367,6 @@ internal fun offPacksIn(dir: File): Set<String> {
     if (main == null && sibling == null) return emptySet()
     return AreaFiles.decode(main, sibling).records.filter { it.off && it.opaque == null }.mapNotNull { it.pack }.toSet()
 }
-
-/**
- * T221: which cache keys removing an area deletes: a tile of its manifest ([byPrefix]: the key prefixes `<source>/<route>`
- * it may sit under, to the manifest's item) that no pinned area holds ([pinned]; the area itself has left the pins by
- * then). Pure, tested.
- */
-internal fun removalMatcher(byPrefix: Map<String, TilesItem>, pinned: (String) -> Boolean): (String) -> Boolean = { k ->
-    val t = parseTileKey(k)
-    val item = t?.let { byPrefix[it.prefix] }
-    item != null && t.ext == item.ext && item.tiles[t.z]?.contains(t.x, t.y) == true && !pinned(k)
-}
-
-/** T221: a removal in `GET /areas` and `GET /areas/{id}`: the record with `state` "removing" and the counter, as the row reads it. */
-internal fun removalJson(x: Areas.Removal, now: Long = System.currentTimeMillis()): Map<String, Any?> = x.record.json() + mapOf(
-    "state" to "removing", "removing" to linkedMapOf("done" to x.done, "total" to x.total, "line" to removingLine(x.done, x.total), "ms" to now - x.startedAt),
-)
 
 /** T151: a tile cache key `<prefix>/<z>/<x>/<y>.<ext>` taken apart; null for any other key (a halo variant, a non-tile). */
 internal class TileKey(val prefix: String, val z: Int, val x: Int, val y: Int, val ext: String)
@@ -1904,18 +1590,4 @@ internal fun packSpan(c: io.github.jasondorjeshort.dystopo.packs.PackCoverage, r
     n = 0
     while (hi >= lo && !ov(hi) && n++ < 3) hi--
     return if (lo <= hi && ov(lo) && ov(hi)) lo..hi else null
-}
-
-/**
- * T443b (T466's follow-up): [cover] with every z10-and-deeper tile set rounded out to whole 8 by 8 blocks of tiles (a vector cell; it holds
- * the DEM's 4 by 4 cells too), the shallower zooms as they are (a tile there is its own cell). Pure, tested.
- */
-internal fun wholeCellCover(cover: Map<Int, TileSet>): Map<Int, TileSet> = cover.mapValues { (z, t) ->
-    if (z < io.github.jasondorjeshort.dystopo.areas.Cells.MIN_CELL_ZOOM) t else TileSet(z).also { out ->
-        val s = io.github.jasondorjeshort.dystopo.areas.Cells.VECTOR_SHIFT
-        t.forEachRow { y, x0, x1 ->
-            val by = (y shr s) shl s
-            for (yy in by until by + (1 shl s)) out.addRow(yy, (x0 shr s) shl s, (((x1 shr s) + 1) shl s) - 1)
-        }
-    }
 }

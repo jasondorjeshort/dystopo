@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.routing.RoutePlanner
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.app.tracking.Tracking
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
@@ -208,9 +209,7 @@ object DivergenceStore {
             val body = linkedMapOf(
                 "v" to 1, "records" to records.map { it.json() }, "dismissed" to dismissed.map { it.json() }, "savedAt" to System.currentTimeMillis(),
             )
-            val tmp = File(f.parentFile, "$FILE.tmp")
-            tmp.writeText(MiniJson.encode(body), Charsets.UTF_8)
-            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+            ReplaceFile.write(f, MiniJson.encode(body))
         }.onFailure { Log.w(TAG, "save failed", it) }
     }
 

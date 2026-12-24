@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.PackSet
 import io.github.jasondorjeshort.dystopo.app.objectIntStateOf
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.app.terrain.PointRead
 import io.github.jasondorjeshort.dystopo.app.tracking.Tracking
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
@@ -253,9 +254,7 @@ object BeenThereStore {
                 "v" to BeenThere.VERSION, "packs" to packsSig, "savedAt" to System.currentTimeMillis(),
                 "tracks" to entries.mapValues { it.value.json() },
             )
-            val tmp = File(f.parentFile, "$FILE.tmp")
-            tmp.writeText(MiniJson.encode(body), Charsets.UTF_8)
-            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+            ReplaceFile.write(f, MiniJson.encode(body))
         }.onFailure { Log.w(TAG, "save failed", it) }
     }
 

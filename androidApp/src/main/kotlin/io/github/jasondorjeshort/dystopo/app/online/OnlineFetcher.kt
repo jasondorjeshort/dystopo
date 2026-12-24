@@ -156,6 +156,9 @@ class OnlineFetcher(
     /** T564: where the schemas of fetched map tiles are kept (the phone's cell ledger). */
     @Volatile var schemas: SchemaMarks = SchemaMarks.None
 
+    /** T565a: where the tiles held are read (the phone's one door, [OnlineService.heldReader]); [cache] is what this writes to and drops from. */
+    @Volatile internal var held: HeldReader = LooseTiles(cache) { schemas }
+
     /** For the tests: the rename that puts [versionFile] in place ([ReplaceFile]). */
     internal var renameVersions: (File, File) -> Unit = ReplaceFile::atomicRename
 
@@ -297,7 +300,7 @@ class OnlineFetcher(
         requests.incrementAndGet()
         for (s in sourceList) maybeCheckVersions(s)
         for (s in sourceList) {
-            cache.get("${s.prefix(route)}/$path")?.let {
+            held.read(s.prefix(route), path)?.let {
                 if (!(it.isEmpty() && route in EMPTY_IS_MISS)) {
                     cacheHits.incrementAndGet()
                     s.cacheHits.incrementAndGet()
@@ -324,14 +327,14 @@ class OnlineFetcher(
      */
     fun cachedOnly(route: String, path: String): ByteArray? {
         for (s in sourceList) {
-            cache.get("${s.prefix(route)}/$path")?.let { if (!(it.isEmpty() && route in EMPTY_IS_MISS)) return it }
+            held.read(s.prefix(route), path)?.let { if (!(it.isEmpty() && route in EMPTY_IS_MISS)) return it }
         }
         val name = VERSION_OF[route] ?: return null
         val p = pins.pins()
         if (p.isEmpty) return null
         for (s in sourceList) for (v in heldOrder(p, s.key, name, path)) { // T443c: newest first
             if (v == (s.versions[name] ?: "")) continue
-            val bytes = cache.get("${s.prefixAt(route, v)}/$path") ?: continue
+            val bytes = held.read(s.prefixAt(route, v), path) ?: continue
             if (bytes.isNotEmpty()) return bytes
         }
         return null
@@ -339,7 +342,7 @@ class OnlineFetcher(
 
     /** T254: true when [cachedOnly] would find tile [path] of [route] (the current versions without reading the bytes). */
     fun hasCached(route: String, path: String): Boolean =
-        sourceList.any { cache.contains("${it.prefix(route)}/$path") } || (!pins.pins().isEmpty && cachedOnly(route, path) != null)
+        sourceList.any { held.has(it.prefix(route), path) } || (!pins.pins().isEmpty && cachedOnly(route, path) != null)
 
     private fun getFrom(s: Source, route: String, path: String, transform: (ByteArray) -> ByteArray): Fetch {
         val tile = "$route/$path"
@@ -442,9 +445,9 @@ class OnlineFetcher(
         if (p.isEmpty) return null
         for (s in sourceList) for (v in heldOrder(p, s.key, name, path)) {
             if (v == (s.versions[name] ?: "")) continue
-            val key = "${s.prefixAt(route, v)}/$path"
-            if (!cache.contains(key)) continue
-            val bytes = cache.get(key) ?: continue
+            val copy = s.prefixAt(route, v)
+            if (!held.has(copy, path)) continue
+            val bytes = held.read(copy, path) ?: continue
             if (bytes.isEmpty() && route in EMPTY_IS_MISS) continue
             cacheHits.incrementAndGet()
             pinnedHits.incrementAndGet()
@@ -475,16 +478,16 @@ class OnlineFetcher(
     fun servedAt(route: String, path: String): Map<String, Any?>? {
         val name = VERSION_OF[route]
         for (s in sourceList) {
-            val k = "${s.prefix(route)}/$path"
-            if (cache.contains(k)) return linkedMapOf("source" to s.key, "version" to (name?.let { s.versions[it] } ?: ""), "current" to true, "key" to k, "schema" to schemas.schemaOf(k)?.key)
+            val c = s.prefix(route)
+            if (held.has(c, path)) return linkedMapOf("source" to s.key, "version" to (name?.let { s.versions[it] } ?: ""), "current" to true, "key" to "$c/$path", "schema" to held.schema(c, path)?.key)
         }
         if (name == null) return null
         val p = pins.pins()
         if (p.isEmpty) return null
         for (s in sourceList) for (v in heldOrder(p, s.key, name, path)) {
             if (v == (s.versions[name] ?: "")) continue
-            val k = "${s.prefixAt(route, v)}/$path"
-            if (cache.contains(k)) return linkedMapOf("source" to s.key, "version" to v, "current" to false, "key" to k, "schema" to schemas.schemaOf(k)?.key)
+            val c = s.prefixAt(route, v)
+            if (held.has(c, path)) return linkedMapOf("source" to s.key, "version" to v, "current" to false, "key" to "$c/$path", "schema" to held.schema(c, path)?.key)
         }
         return null
     }

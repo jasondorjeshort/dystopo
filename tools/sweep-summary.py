@@ -540,6 +540,7 @@ PARTS = {
     "a11y": a11y,  # T270
     "startup": startup,  # T268
     "two-maps": two_maps,  # T454
+    "areas": ui_part,  # T571
     "routes": tour_part,
     "search": tour_part,
     "apk-strings": apk_strings,

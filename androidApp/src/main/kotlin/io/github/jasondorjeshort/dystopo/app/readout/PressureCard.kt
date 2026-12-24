@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.control
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.gpx.GpxFormat
 import io.github.jasondorjeshort.dystopo.readout.FallAlert
 import io.github.jasondorjeshort.dystopo.readout.HeightSource
@@ -339,9 +340,7 @@ object PressureWatch {
                 append("# alert,${if (alert.active) 1 else 0},${alert.raisedAtMs ?: ""},${alert.raisedBand?.code ?: ""}\n")
                 for (m in trend.minutes()) append(m.encode()).append('\n')
             }
-            val tmp = File(f.parentFile, "$FILE.tmp")
-            tmp.writeText(text)
-            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+            ReplaceFile.write(f, text)
             writtenAtMs = System.currentTimeMillis()
         }.onFailure { writeFailures++; Log.w(TAG, "could not write $FILE", it) }
     }

@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.app.online
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.firstrun.CleartextPolicy
 import io.github.jasondorjeshort.dystopo.app.options.FastPng
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.dem.TileWindow
 import io.github.jasondorjeshort.dystopo.dem.TileWindows
 import io.github.jasondorjeshort.dystopo.geo.TileId
@@ -1168,7 +1169,7 @@ class DirectSources(private val context: android.content.Context, private val ca
             if (reply.status != 200) throw IOException("OpenFreeMap TileJSON: HTTP ${reply.status}")
             gunzip(reply.body).decodeToString().also { t ->
                 file.parentFile?.mkdirs()
-                File(file.parentFile, "planet.json.tmp").also { it.writeText(t) }.renameTo(file)
+                runCatching { ReplaceFile.write(file, t) }.onFailure { Log.w(TAG, "OpenFreeMap's TileJSON could not be saved", it) }
             }
         } catch (e: Exception) {
             if (file.isFile) file.readText() else throw e

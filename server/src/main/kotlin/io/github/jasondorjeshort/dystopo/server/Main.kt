@@ -200,6 +200,7 @@ class Server(private val config: ServerConfig, private val configFile: File?, pr
             },
         )
         live.catalog.buildGraphs = config.buildGraphs // T202: before the first request, so a refresh obeys it too
+        PieceRoutes.pieces(live).enabled = config.pieces // T582
         val token = config.effectiveToken()
         metrics = if (config.metrics.enabled) Metrics(cacheDir, outDir, config.metrics.diskScanMinutes) else null
         val gate = Gate(users, config.corsOrigins, log, config.logRequests, metrics, config.relay.maxBlobBytes.toLong(), config.http.maxRequestSeconds * 1000L)
@@ -251,6 +252,7 @@ class Server(private val config: ServerConfig, private val configFile: File?, pr
                 "users" to users.all().size, "adminToken" to (users.adminToken != null),
                 "tilebuild" to (tilebuild.unavailable() == null),
                 "buildGraphs" to config.buildGraphs, // T202
+                "pieces" to config.pieces, // T582
                 "staleCachesDeleting" to stale.map { it.name },
             ),
         )

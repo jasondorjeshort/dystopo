@@ -69,9 +69,25 @@ object PieceKey {
         return (0 until n * n).map { (px * n + it % n) to (py * n + it / n) }
     }
 
+    /**
+     * T582: the zoom of the heights a piece of block ([px], [py]) is built from and keyed by, the one rule of phone and server.
+     * The deepest there is, z13 or the terrain's own [maxZoom] where that is less; but where a tile of the block is missing there
+     * and all are there one zoom up, that zoom, never above z12: a road without a height reads as flat, and the whole block at z12
+     * is nearer the truth than a part at z13. [MAX_HEIGHT_ZOOM] when there is no terrain ([maxZoom] null): no height is held
+     * then, and the key says so at any zoom.
+     */
+    fun heightZoom(px: Int, py: Int, maxZoom: Int?, has: (z: Int, x: Int, y: Int) -> Boolean): Int {
+        val deepest = minOf(maxZoom ?: return MAX_HEIGHT_ZOOM, MAX_HEIGHT_ZOOM)
+        fun whole(z: Int) = tiles(px, py, z).all { (x, y) -> has(z, x, y) }
+        return if (deepest - 1 >= MIN_WHOLE_ZOOM && !whole(deepest) && whole(deepest - 1)) deepest - 1 else deepest
+    }
+
     /** The deepest heights a piece reads ([DemElevation]). */
     const val MAX_HEIGHT_ZOOM = 13
 
-    private const val PREFIX = "p1-"
+    private const val MIN_WHOLE_ZOOM = 12
+
+    /** Also in the mark of a finished pass over a pack's routing pieces (the server's `PieceStore`): a change makes every pack be done again. */
+    const val PREFIX = "p1-"
     private const val ZOOM = PartitionedGraphBuild.ZOOM
 }

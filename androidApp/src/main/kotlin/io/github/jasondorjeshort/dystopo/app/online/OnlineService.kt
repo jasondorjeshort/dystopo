@@ -6,6 +6,7 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.PackSet
 import io.github.jasondorjeshort.dystopo.app.Glyphs
 import io.github.jasondorjeshort.dystopo.app.SpriteFiles
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.attribution.PackMetadata
 import io.github.jasondorjeshort.dystopo.maplibre.MapLibreStyle
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
@@ -67,6 +68,9 @@ class OnlineService private constructor(private val app: DystopoApp) {
         cache.onIndex += l::indexChanged
         cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { between, tile, other -> cache.forEachTile(between, tile, other) } }, "cell-ledger-load").apply { isDaemon = true }.start() }
     }
+
+    /** T565a: the one door to the tiles held, for every reader of them. */
+    internal val heldReader: HeldReader = LooseTiles(cache) { cells }
 
     @Volatile var fetcher: OnlineFetcher? = null
         private set
@@ -192,7 +196,7 @@ class OnlineService private constructor(private val app: DystopoApp) {
             // T74: a list of sources (the server, then T78's peer phones), content versions kept across restarts.
             target.isNotEmpty() -> OnlineFetcher(want, cache, http = if (peers.isEmpty()) UrlConnectionGet() else peerGet(UrlConnectionGet()), versionFile = versionsFile())
             else -> OnlineFetcher(want, cache, http = peerGet(null)) // T78: no server and no direct reading: the peers alone
-        }?.also { f -> f.onVersionChange = { onVersionChange(f, it) }; f.schemas = cells } // T564: the tiles' schemas
+        }?.also { f -> f.onVersionChange = { onVersionChange(f, it) }; f.schemas = cells; f.held = heldReader } // T564: the tiles' schemas
         if (fetcher?.server != primary) {
             info = null
             assetsVersion = null
@@ -882,9 +886,12 @@ class OnlineService private constructor(private val app: DystopoApp) {
                     target.parentFile?.mkdirs()
                     val tmp = File(target.parentFile, target.name + ".tmp")
                     tmp.writeBytes(reply.body)
-                    if (!tmp.renameTo(target)) {
-                        target.delete()
-                        if (!tmp.renameTo(target)) { tmp.delete(); failed += "${e.path}: rename"; continue }
+                    try {
+                        ReplaceFile.atomicRename(tmp, target)
+                    } catch (_: java.io.IOException) { // T593: the file before it stays
+                        tmp.delete()
+                        failed += "${e.path}: rename"
+                        continue
                     }
                     installed++
                     if (had) replaced += e.path

@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.share
 
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.packs.PackCatalog
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.io.File
@@ -50,12 +51,7 @@ internal object PeerStore {
     /** Writes [text] to [file] through a temporary file and a rename, so a crash mid-write leaves the old file. */
     fun write(file: File, text: String) {
         file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(text)
-        if (!tmp.renameTo(file)) {
-            file.delete()
-            if (!tmp.renameTo(file)) throw java.io.IOException("could not write $file")
-        }
+        ReplaceFile.write(file, text)
     }
 
     private fun peerJson(p: PeerSources.Peer): Map<String, Any?> = linkedMapOf(

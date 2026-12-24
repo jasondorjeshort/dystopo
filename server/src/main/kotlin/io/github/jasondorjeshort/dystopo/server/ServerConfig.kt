@@ -30,6 +30,8 @@ data class ServerConfig(
      * False for a server too small for its packs: graphs then come only from `/build`'s phase or a route.
      */
     val buildGraphs: Boolean = true,
+    /** T582: ready routing pieces for phones (`/route/piece`): off builds none and answers "not this one" (docs/SERVER.md). */
+    val pieces: Boolean = true,
     /** Glyph PBFs (`<font>/<range>.pbf`); null: `<cacheDir>/glyphs`. */
     val glyphsDir: String? = null,
     /** Download the style's glyph ranges into [glyphsDir] at startup when missing (from [glyphsUrl]). */

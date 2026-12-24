@@ -11,6 +11,7 @@ import io.github.jasondorjeshort.dystopo.app.TileService
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.gunzip
 import io.github.jasondorjeshort.dystopo.app.online.HeapGuard
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.gpx.Gpx
 import io.github.jasondorjeshort.dystopo.gpx.GpxDocument
 import io.github.jasondorjeshort.dystopo.model.Route
@@ -343,7 +344,7 @@ object RoutePlanner {
             if (!s.cancelled) s.stopped = true
             throw Cancelled()
         }
-        if (!tmp.renameTo(s.file)) { s.file.delete(); tmp.renameTo(s.file) }
+        ReplaceFile.replace(tmp, s.file)
     }
 
     /** T559, pure (`GraphBuildsTest`): whether a finished build's file is kept. */
@@ -643,13 +644,13 @@ object RoutePlanner {
     fun roadNames(): io.github.jasondorjeshort.dystopo.routing.RoadNameLookup? {
         val app = DystopoApp.instance
         val packs = runCatching { app.tiles.packs }.getOrNull()
-        val cache = runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).cache }.getOrNull()
+        val held = runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).heldReader }.getOrNull()
         val prefixes = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.keyPrefixes(io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM) }.getOrDefault(emptyList())
-        if (packs == null && (cache == null || prefixes.isEmpty())) return null
+        if (packs == null && (held == null || prefixes.isEmpty())) return null
         val ext = io.github.jasondorjeshort.dystopo.app.search.AreaTiles.EXT
         val tiles = io.github.jasondorjeshort.dystopo.routing.RoadNameTiles { z, x, y ->
             packs?.osmCandidates(z, x, y)?.firstNotNullOfOrNull { it.tile(z, x, y) }
-                ?: cache?.let { c -> prefixes.firstNotNullOfOrNull { p -> c.get("$p/$z/$x/$y.$ext")?.let { io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.gunzipIfNeeded(it) } } }
+                ?: held?.let { h -> prefixes.firstNotNullOfOrNull { p -> h.read(p, z, x, y, ext)?.let { io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.gunzipIfNeeded(it) } } }
         }
         return io.github.jasondorjeshort.dystopo.routing.RoadNames(tiles).also { lastRoadNames = it }
     }

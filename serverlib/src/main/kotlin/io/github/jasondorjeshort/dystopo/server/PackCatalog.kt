@@ -64,6 +64,8 @@ class PackCatalog(
     private val urlPrefix: String = "/out/",
     /** T202: the planner graph passes build through (null: no graph pass; the catalog only lists graphs). */
     private val planner: (() -> RoutePlanner)? = null,
+    /** T582: runs after each queued graph pass, or in its place with [buildGraphs] off: the server's routing pieces ([PieceStore.fill], which does not wait). */
+    private val afterGraphs: () -> Unit = {},
 ) {
     /** T202: whether [warm] and [refresh] build missing and stale graphs (the server's `buildGraphs`, `serve --live --no-build-graphs`). */
     @Volatile var buildGraphs: Boolean = true
@@ -315,6 +317,7 @@ class PackCatalog(
     private val graphPacks = ConcurrentHashMap<String, MutableMap<String, Any?>>()
     @Volatile private var passState = "idle"
     @Volatile private var passTrigger: String? = null
+    @Volatile private var passError: String? = null
     @Volatile private var passStarted = 0L
     @Volatile private var passEnded = 0L
     private val totalBuilt = java.util.concurrent.atomic.AtomicInteger()
@@ -330,14 +333,17 @@ class PackCatalog(
      * will see the newest files). Null when there is no [planner] or [buildGraphs] is off.
      */
     fun queueGraphs(trigger: String): java.util.concurrent.Future<Unit>? {
-        if (planner == null || !buildGraphs) return null
+        if (planner == null || !buildGraphs) {
+            runCatching { afterGraphs() } // no pass to follow; the pieces of a pack that is gone still go
+            return null
+        }
         synchronized(passQueue) {
             queuedPass?.let { return it }
             val f = java.util.concurrent.CompletableFuture<Unit>()
             queuedPass = f
             passThread.execute {
                 synchronized(passQueue) { if (queuedPass === f) queuedPass = null }
-                try { fillGraphs(trigger) } catch (_: Throwable) { } finally { f.complete(Unit) }
+                try { fillGraphs(trigger) } catch (e: Throwable) { passError = e.message ?: e.toString(); passEnded = System.currentTimeMillis(); passState = "failed" } finally { runCatching { afterGraphs() }; f.complete(Unit) }
             }
             return f
         }
@@ -358,6 +364,7 @@ class PackCatalog(
         passStarted = System.currentTimeMillis()
         passEnded = 0L
         passTrigger = trigger
+        passError = null
         passState = "running"
         for (c in candidates) {
             val vector = c.files.first { it.first == PackRole.VECTOR }.second
@@ -407,7 +414,7 @@ class PackCatalog(
     }
 
     /**
-     * The graph pass for `/stats` (`graphs`) and [warmState]: `enabled`, `state` (off, idle, running, done), `trigger`
+     * The graph pass for `/stats` (`graphs`) and [warmState]: `enabled`, `state` (off, idle, running, done, failed: the pass itself broke off, `error` says why), `trigger`
      * (start, refresh), the latest pass's `built`, `failed`, `skipped` (current already), `pending` and `ms`, the totals
      * since start, and with [packs] each pack's line (`overlay`: its drive-overlay warm-up from the planner, once queued).
      */
@@ -419,6 +426,7 @@ class PackCatalog(
             "enabled" to enabled,
             "state" to if (!enabled && passState == "idle") "off" else passState,
             "trigger" to passTrigger,
+            "error" to passError, // T582: what ended a `failed` pass
             "built" to count("built"),
             "failed" to count("failed"),
             "skipped" to count("current"),

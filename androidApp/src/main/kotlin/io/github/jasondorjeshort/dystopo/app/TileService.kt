@@ -450,8 +450,8 @@ class TileService(
     /** T356: a held tile's bytes: the online cache as the fetcher reads it (with a source set), else under the areas' own keys. Never the network. */
     private fun heldRead(route: String, path: String): ByteArray? {
         online?.fetcher?.cachedOnly(route, path)?.let { return it }
-        val cache = OnlineService.get().cache
-        for (p in areasNow().prefixes[route].orEmpty()) cache.get("$p/$path")?.takeIf { it.isNotEmpty() }?.let { return it }
+        val held = OnlineService.get().heldReader
+        for (p in areasNow().prefixes[route].orEmpty()) held.read(p, path)?.takeIf { it.isNotEmpty() }?.let { return it }
         return null
     }
 

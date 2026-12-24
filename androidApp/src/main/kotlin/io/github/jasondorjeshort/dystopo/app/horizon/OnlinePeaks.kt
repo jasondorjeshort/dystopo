@@ -206,7 +206,7 @@ object OnlinePeaks {
         val z = MAX_ZOOM
         val x = Math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.lonToX(lon, z)).toInt()
         val y = Math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.latToY(lat, z)).toInt()
-        val bytes = OnlineService.get(app).cache.get("${keyPrefix(fetcher)}/$z/$x/$y.pbf") ?: return@runCatching null
+        val bytes = OnlineService.get(app).heldReader.read(keyPrefix(fetcher), z, x, y, "pbf") ?: return@runCatching null
         io.github.jasondorjeshort.dystopo.dem.Viewshed.readPeaks(
             { tz, tx, ty -> if (tz == z && tx == x && ty == y) bytes else null }, lat, lon, HorizonData.FEATURE_PRESS_M, z,
             io.github.jasondorjeshort.dystopo.dem.Viewshed.KNOWN_HEIGHT_CLASSES,
@@ -237,7 +237,7 @@ object OnlinePeaks {
         var keptBytes = 0L
         val toFetch = ArrayList<Tile>()
         for (t in wanted) {
-            val b = runCatching { cache.get(keyOf(t)) ?: fetcher.cachedOnly(AreaManifest.ROUTE_OSM, t.path)?.let(OnlineFetcher::gunzipIfNeeded)?.also { cache.put(keyOf(t), it) } }.getOrNull()
+            val b = runCatching { service.heldReader.read(keyPrefix(fetcher), t.path) ?: fetcher.cachedOnly(AreaManifest.ROUTE_OSM, t.path)?.let(OnlineFetcher::gunzipIfNeeded)?.also { cache.put(keyOf(t), it) } }.getOrNull()
             if (b != null) { kept += t; keptBytes += b.size } else toFetch += t
         }
         val fromCache = kept.size

@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.app.areas
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.io.File
 import java.time.Instant
@@ -94,9 +95,7 @@ object RefreshCount {
         runCatching {
             val f = file() ?: return
             f.parentFile?.mkdirs()
-            val tmp = File(f.parentFile, "$FILE.tmp")
-            tmp.writeText(d.encode())
-            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+            ReplaceFile.write(f, d.encode())
         }.onFailure { Log.w(TAG, "the day's count could not be written", it) }
     }
 

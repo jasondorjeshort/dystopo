@@ -6,6 +6,13 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-23
 
+- T598: The server notices a new public map by itself [the coordinator, 2026-12-23: T581's review]
+- T581: The server says what changed (ADR 0089 item 10; step 12)
+- T565a: One door to a held tile (`HeldReader`; a pure move)
+- T582: The server's ready routing pieces
+- T593: The other saves that delete first, and the tile index's fold (T592's follow-up; wave 60's finding)
+- T584: The unpacker (ADR 0089 items 4 and 8; step 13)
+- T571: Room to work: a pure move, the sweep part and the figures before
 - T597: A server that could not read a region's outline once asks again [the coordinator, 2026-12-23]
 - T596: The graph build joins a way at a z11 border it leaves cut today [the coordinator, 2026-12-23]
 - T570: The block file and its store (ADR 0089 item 4)

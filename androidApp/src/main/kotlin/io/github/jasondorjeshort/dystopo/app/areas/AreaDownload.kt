@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.OnlineTiles
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
@@ -1624,10 +1625,7 @@ object AreaDownload {
     private fun saveFetched(j: Job) {
         if (j.fetchedLog.isEmpty) return
         runCatching {
-            val f = fetchedFile(j.id)
-            val tmp = java.io.File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(MiniJson.encode(j.fetchedLog.json(withTiles = true)))
-            tmp.renameTo(f)
+            ReplaceFile.write(fetchedFile(j.id), MiniJson.encode(j.fetchedLog.json(withTiles = true)))
         }.onFailure { Log.w(Areas.TAG, "saving the fetched tiles of ${j.id} failed", it) }
     }
 
