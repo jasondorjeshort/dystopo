@@ -25,8 +25,9 @@ For each view it sets the camera (POST /camera), waits for the map to go idle an
               pack's edge: tiles.contours.servedFromPack, servedOverPack, servedOnline), since contour tiles
               made over online DEM elsewhere count in the delta too
   - draws:    T602: each source makes the view's tiles once, by the view's own lines of the request log (`draws`: tiles,
-              made, times each, limit). Where elevation or vector tiles landed from the network behind the view, one refresh
-              for them is allowed and named (`refreshFor`); a second, or one for nothing, fails (`drawnTooOften`)
+              made, times each, limit). A refresh is allowed where a tile came with other bytes than before (`changed` names
+              them); one more than that, or one for nothing, fails (`drawnTooOften`). A view whose lines could not be read
+              whole is `drawsNotJudged` with the reason, and the summary counts those
   - blank:    the screenshot is not blank (luma standard deviation of a pixel sample >= --min-stddev)
   - settled:  a second screenshot, taken after the label check has let the map settle, differs from the
               first in at most --max-settle-change of the pixels (else /screenshot returned a half-loaded map;
@@ -818,51 +819,33 @@ def tile_of_path(path):
     return str(path or "").rsplit(".", 1)[0].strip("/").split("/", 1)[-1]
 
 
-# T602: how often a view may draw its tiles (the middle of the asks per tile): once; and once more for tiles that landed from the
-# network behind it. One refresh of the elevation asks twice (hidden copies, then the sources themselves), of the vector tiles once.
-DRAWS_ONCE = 1.5
-DRAWS_REFRESHED = {"dem": 3.5, "contours": 3.5, "shade": 3.5, "osm": 2.5}
+DRAWS_GROUPS = {"elevation": ("dem", "contours", "shade"), "vector": ("osm",)}  # T602: made again together
 
 
-def landed_behind(online, why):
-    """T602: {"elevation", "vector"}: tiles fetched behind what the phone drew that came over the network so far (`GET /online`
-    `behind.dem` less those found on the phone; `GET /why` `overviewOnline`)."""
-    d = ((online or {}).get("behind") or {}).get("dem") or {}
-    return {"elevation": (d.get("landed") or 0) - (d.get("fromPhone") or 0),
-            "vector": ((why or {}).get("overviewOnline") or {}).get("landed") or 0}
-
-
-def read_landed(server):
-    """[landed_behind] now, or None from an app without the routes."""
-    try:
-        return landed_behind(server.json("/online"), server.json("/why"))
-    except (urllib.error.URLError, OSError, ValueError, RuntimeError):
-        return None
-
-
-def draws_check(view_lines, landed):
-    """T602: (draws, problems) of a view from its own lines of the request log. draws: per source its `tiles`, how many it
-    `made` (answers with a body), `times` (the middle of the answers per tile) and the `limit`; `refreshFor` names the
-    tiles that landed ([landed], this view's) and allow one refresh. A view drawn twice over for nothing is a problem."""
+def draws_check(view_lines):
+    """T602: (draws, problems) of a view from its own lines of the request log, whatever the app says of itself. draws: per source
+    its `tiles`, how many it `made` (answers with a body), `times` (the middle of the answers per tile) and the `limit`.
+    A view may make its tiles once. A refresh asks for them twice more (hidden copies or a source ahead, then the source itself)
+    and is allowed where it drew something: at some round of asks a tile of the source came with other bytes than before.
+    `changed` names those tiles. A view whose tiles come again as they were, all of them, was refreshed for nothing. (The
+    vector source is also made again without the source ahead, which asks once: two such for one change pass here.)"""
     draws, problems = {}, []
-    for s, limit in DRAWS_REFRESHED.items():
-        per = {}
-        for ln in view_lines or []:
-            if ln.get("status") == 200 and ln.get("route") == s:
-                t = tile_of_path(str(ln.get("path")).split("?", 1)[0])
-                per[t] = per.get(t, 0) + 1
-        if not per:
-            continue
-        n = sorted(per.values())
-        times = n[len(n) // 2]
-        came = (landed or {}).get("vector" if s == "osm" else "elevation", 0)
-        d = {"tiles": len(n), "made": sum(n), "times": times, "limit": limit if came > 0 else DRAWS_ONCE}
-        if came > 0:
-            d["refreshFor"] = f"{came} {'vector' if s == 'osm' else 'elevation'} tile(s) that landed behind the view"
-        draws[s] = d
-        if times > d["limit"]:
-            problems.append(f"{s}: {len(n)} tiles made {sum(n)} times ({times} each), limit {d['limit']:g} each"
-                            + (f", one refresh for {d['refreshFor']} counted in" if came > 0 else ", and none landed behind the view"))
+    for sources in DRAWS_GROUPS.values():
+        per = {s: {} for s in sources}
+        for ln in sorted((ln for ln in view_lines or [] if ln.get("status") == 200 and ln.get("route") in per), key=lambda ln: ln.get("ts") or ""):
+            per[ln["route"]].setdefault(tile_of_path(str(ln.get("path")).split("?", 1)[0]), []).append(ln.get("bytes"))
+        changed = [(f"{s}/{t}", k) for s in sources for t, b in per[s].items() for k in range(1, len(b)) if b[k] != b[k - 1]]
+        limit = 1 + 2 * len({k for _, k in changed})
+        for s in sources:
+            if not per[s]:
+                continue
+            n = sorted(len(b) for b in per[s].values())
+            draws[s] = d = {"tiles": len(n), "made": sum(n), "times": n[len(n) // 2], "limit": limit}
+            if changed:
+                d["changed"] = sorted({t for t, _ in changed})[:12]
+            if d["times"] > limit:
+                problems.append(f"{s}: {d['tiles']} tiles made {d['made']} times ({d['times']} each), limit {limit} each: "
+                                + (f"beside the refresh that drew {', '.join(d['changed'][:4])}" if changed else "no tile came with other bytes"))
     return draws, problems
 
 
@@ -1346,14 +1329,27 @@ WORLD_VIEWS = [("pacific-z3", 3, 0.0, -150.0, ("water",)), ("europe-z5", 5, 47.0
 
 
 # T368
+LOOK_S = 2.5  # T602: the app looks for tiles whose copy changed every 2 s (OnlineService.retryStalled)
+
+
+def refresh_pending(online, holdings):
+    """T602: what of a refresh is still to come or under way, [] when nothing: the elevation fetched behind (`GET /online` `behind`),
+    either source's refresh (`coming`), a drawn tile left to one (`GET /holdings` `picks.served.waiting`). An older app lacks the last two."""
+    b = (online or {}).get("behind") or {}
+    d = b.get("dem") or {}
+    out = [k for k in ("inFlight", "waiting") if d.get(k)] + [k for k in ("refreshing", "deferred") if b.get(k)]
+    out += [f"coming:{k}" for k, v in ((online or {}).get("coming") or {}).items() if v]
+    if (((holdings or {}).get("picks") or {}).get("served") or {}).get("waiting"):
+        out.append("served.waiting")
+    return out
+
+
 def behind_wait(server, max_s=40.0):
-    """(seconds waited for the fetches behind the view and their refresh to finish (`GET /online` `behind`), 0 when none
+    """(seconds waited for the fetches behind the view and the refreshes to finish ([refresh_pending]), 0 when none
     ran; True when they were still going after max_s: the view is then not counted settled)."""
     t0 = time.time()
     while True:
-        b = (server.json("/online") or {}).get("behind") or {}
-        d = b.get("dem") or {}
-        if not (d.get("inFlight") or d.get("waiting") or b.get("refreshing") or b.get("deferred")):
+        if not refresh_pending(server.json("/online"), server.json("/holdings")):
             waited = time.time() - t0
             return (round(waited, 1) if waited >= 0.5 else 0), False
         if time.time() - t0 >= max_s:
@@ -2441,7 +2437,6 @@ def tour(state):
         t0 = time.time()
         try:
             before = server.json("/stats")
-            landed0 = read_landed(server)  # T602
             log_total0 = request_log_total(server)  # T170: where this view's lines of the request log start
             cam = server.json(f"/camera?lat={v['lat']}&lon={v['lon']}&zoom={v['z']}&bearing=0&tilt=0", method="POST")
             png = server.get(f"/screenshot?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
@@ -2546,6 +2541,16 @@ def tour(state):
         if empty > 0:  # T98 diagnostic: an empty contour tile where a DEM pack has elevations
             rep["contours"]["noDemOverPack"] = empty
             rep["warnings"].append(f"{empty} contour tile(s) with no elevation over a DEM pack ({', '.join(empty_tiles[-empty:])})")
+        # T602: a refresh that is still coming is this view's, the last one's too: waited for before its lines are read.
+        try:
+            if i == len(views) - 1:
+                time.sleep(LOOK_S)  # nothing follows it, so a look for changed copies must have come by
+            late, timed_out = behind_wait(server)
+            if late:
+                rep["lateRefreshWaitS"] = late
+            rep["behindTimedOut"] = rep.get("behindTimedOut") or timed_out
+        except (urllib.error.URLError, OSError, ValueError, RuntimeError) as e:
+            rep["lateRefreshError"] = str(e)[:200]
         log_lines, view_lines = None, None
         pack_only = log_total0 is not None and any(s in exp and tiles[s]["served"] > 0 for s in PACK_ONLY_SOURCES)
         if any(tiles[s]["served"] == 0 for s in exp) or log_total0 is not None:
@@ -2567,9 +2572,11 @@ def tour(state):
         c["tiles"], missing = tiles_check(tiles, exp, log_lines, expectation, view_lines if pack_only else None)
         if not c["tiles"]:
             rep["sourcesWithoutTiles"] = missing
-        landed1 = read_landed(server) if landed0 else None
-        if view_lines is not None and landed1:  # T602: each tile drawn once, or once more for tiles that landed
-            rep["draws"], problems = draws_check(view_lines, {k: landed1[k] - landed0[k] for k in landed1})
+        if view_lines is None:  # T602: said, and counted in the summary (`drawsNotJudged`)
+            rep["drawsNotJudged"] = (rep.get("requestLogError") or (f"{rep['viewLogIncomplete']} lines, more than the log keeps" if "viewLogIncomplete" in rep
+                                     else "no request log (an app without GET /stats/requests)"))
+        else:  # each tile drawn once, or again for a tile that changed
+            rep["draws"], problems = draws_check(view_lines)
             c["draws"] = not problems
             if problems:
                 rep["drawnTooOften"] = problems
@@ -2682,6 +2689,7 @@ def tour(state):
 
     summary["views"] = reports
     summary["viewsOk"] = sum(1 for r in reports if r["ok"])
+    summary["drawsNotJudged"] = {r["label"] or r["view"]: r["drawsNotJudged"] for r in reports if r.get("drawsNotJudged")}  # T602
     summary["viewsTotal"] = len(reports)
     summary["sheet"] = contact_sheet(reports, rasters, f"{stem}-sheet{ext}")
     summary["connection"] = {**server.counters, "events": server.events}  # T185: forwards restored, cut reads asked again
@@ -2763,7 +2771,7 @@ def tour(state):
               f"{lb['within']}/{lb['compared']} rectangles within {lb['tolerancePx']:g} px at {lb['places']} places; "
               f"{len(lb['differs'])} differ, {len(lb['onlyBase'])} only before, {len(lb['onlyNow'])} only now"
               + "".join(f"; {d['place']} {d['id']} {d['maxDiffPx']:g} px" for d in lb["differs"][:8])), file=sys.stderr)
-    print(f"{summary['viewsOk']}/{summary['viewsTotal']} views ok; sheet {summary['sheet']}; summary {stem}.json", file=sys.stderr)
+    print(f"{summary['viewsOk']}/{summary['viewsTotal']} views ok{f"; draws not judged on {len(summary['drawsNotJudged'])}" if summary['drawsNotJudged'] else ''}; sheet {summary['sheet']}; summary {stem}.json", file=sys.stderr)
     print(json.dumps(summary, indent=2))
     return 0 if summary["ok"] else 1
 

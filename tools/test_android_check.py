@@ -129,23 +129,29 @@ assert ac.tiles_check(tiles, ["dem", "osm"], [], x, [line("/dem/9/81/180.png", p
 assert ac.pack_answered([line("/contours/9/82/180.pbf", pack=None), line("/contours/9/82/180.pbf")], "contours") == [line("/contours/9/82/180.pbf")]
 
 # T602: how often a view's tiles are made. The trace of region-z10: ten elevation tiles.
-def view(route, ext, n, times):
-    return [line(f"/{route}/11/330/{y}.{ext}?v=1") for _ in range(times) for y in range(n)]
+def view(route, ext, n, sizes):
+    """Each of n tiles asked for once per entry of sizes, answered with that many bytes."""
+    return [dict(line(f"/{route}/11/330/{y}.{ext}?v=1"), bytes=b, ts=f"2026-10-27T00:00:{k:02d}Z") for k, b in enumerate(sizes) for y in range(n)]
 
 
-NONE, SIX = {"elevation": 0, "vector": 0}, {"elevation": 6, "vector": 3}
-d, bad = ac.draws_check(view("dem", "png", 10, 1) + view("contours", "pbf", 5, 1) + view("osm", "pbf", 4, 1), NONE)
-assert bad == [] and d["dem"] == {"tiles": 10, "made": 10, "times": 1, "limit": 1.5} and "shade" not in d, (d, bad)
-d, bad = ac.draws_check(view("dem", "png", 10, 3) + view("contours", "pbf", 5, 3) + view("osm", "pbf", 4, 1), NONE)
-assert [b.split(":")[0] for b in bad] == ["dem", "contours"] and "none landed" in bad[0], bad  # the triple draw of T602
-d, bad = ac.draws_check(view("dem", "png", 10, 3) + view("osm", "pbf", 4, 2), SIX)
-assert bad == [] and d["dem"]["refreshFor"].startswith("6 elevation tile") and d["osm"]["refreshFor"].startswith("3 vector"), (d, bad)
-d, bad = ac.draws_check(view("dem", "png", 10, 5) + view("osm", "pbf", 4, 4), SIX)
-assert len(bad) == 2 and "one refresh for 6 elevation" in bad[0], bad  # a second one does not hide behind the first
-d, bad = ac.draws_check(view("dem", "png", 10, 1) + view("dem", "png", 2, 1) + [line("/dem/11/330/0.png", status=304)] * 9, NONE)
+d, bad = ac.draws_check(view("dem", "png", 10, [5]) + view("contours", "pbf", 5, [5]) + view("osm", "pbf", 4, [5]))
+assert bad == [] and d["dem"] == {"tiles": 10, "made": 10, "times": 1, "limit": 1} and "shade" not in d, (d, bad)
+d, bad = ac.draws_check(view("dem", "png", 10, [5, 5, 5]) + view("contours", "pbf", 5, [5, 5, 5]) + view("osm", "pbf", 4, [5]))
+assert [b.split(":")[0] for b in bad] == ["dem", "contours"] and "no tile came with other bytes" in bad[0], bad  # the triple draw, whatever the app says landed
+changed = [dict(line("/dem/11/330/99.png"), bytes=b, ts=f"2026-10-27T00:00:{k:02d}Z") for k, b in enumerate([5, 9, 9])]
+d, bad = ac.draws_check(view("dem", "png", 10, [5, 5, 5]) + view("contours", "pbf", 5, [5, 5, 5]) + changed)
+assert bad == [] and d["dem"]["changed"] == ["dem/11/330/99"] and d["contours"]["limit"] == 3, (d, bad)  # one that drew a tile; its lines come with it
+d, bad = ac.draws_check(view("dem", "png", 10, [5] * 5) + changed)
+assert len(bad) == 1 and "beside the refresh that drew dem/11/330/99" in bad[0], bad  # a second does not hide behind it
+d, bad = ac.draws_check(view("dem", "png", 10, [5, 5, 5]) + view("osm", "pbf", 4, [5, 9]))
+assert [b.split(":")[0] for b in bad] == ["dem"], bad  # nor the elevation's behind the vector tiles'
+assert ac.draws_check(view("osm", "pbf", 4, [5, 9, 9]))[1] == []  # copies changed: a source ahead, then the source
+assert len(ac.draws_check(view("osm", "pbf", 4, [5, 9, 9, 9]))[1]) == 1  # its own refresh and that one, as before T602
+d, bad = ac.draws_check(view("dem", "png", 10, [5]) + view("dem", "png", 2, [5]) + [line("/dem/11/330/0.png", status=304)] * 9)
 assert bad == [] and d["dem"]["made"] == 12, d  # a tile or two asked for again, and answers without a body, are no redraw
-assert ac.landed_behind({"behind": {"dem": {"landed": 9, "fromPhone": 6}}}, {"overviewOnline": {"landed": 2}}) == {"elevation": 3, "vector": 2}
-assert ac.landed_behind({}, None) == NONE
+assert ac.refresh_pending({"behind": {"dem": {"inFlight": 0, "waiting": 0}, "refreshing": False}, "coming": {"elevation": False, "vector": False}}, {"picks": {"served": {"waiting": False}}}) == []
+assert ac.refresh_pending({"behind": {"dem": {"waiting": 2}}}, None) == ["waiting"] and ac.refresh_pending({}, {}) == []  # an older app
+assert ac.refresh_pending({"coming": {"elevation": False, "vector": True}}, {"picks": {"served": {"waiting": True}}}) == ["coming:vector", "served.waiting"]
 
 # T185: the HTTP retries, against a local server whose /cut answers announce 100 bytes and send 10 the first `cuts` times.
 class Handler(http.server.BaseHTTPRequestHandler):
