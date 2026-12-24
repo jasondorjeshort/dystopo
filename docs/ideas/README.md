@@ -83,6 +83,11 @@ deletes the file only when no `Use:` line remains; otherwise it removes the bloc
 untriaged again. A file is deleted for one other reason only: the code already has what it asks
 for, which is a fact about the tree rather than a verdict on the idea.
 
+An idea titled `For the base: ` is left to the base while it has no block: no pass here builds it and
+triage does not count it as this project's work, the base's queue lists it, and the update that finds
+the base's `Base-idea:` commit deletes it. Removing the prefix makes it this project's own again
+(`.claude/rules/docs.md`, Queues; the `brainstorm` skill, "After an update from the base").
+
 No pass deletes an idea because it judged the idea not worth building. This directory is where the
 owner decides what the project does not do, and a loop that pruned by its own taste would make that
 decision by attrition. "Not worth building" is a `Question:` with a recommendation attached, and the
