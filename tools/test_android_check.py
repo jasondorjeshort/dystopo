@@ -128,6 +128,25 @@ tiles = {k: {"served": 1, "notFound": 0, "errors": 0} for k in ac.SOURCES}
 assert ac.tiles_check(tiles, ["dem", "osm"], [], x, [line("/dem/9/81/180.png", pack=ONLINE)]) == (True, [])
 assert ac.pack_answered([line("/contours/9/82/180.pbf", pack=None), line("/contours/9/82/180.pbf")], "contours") == [line("/contours/9/82/180.pbf")]
 
+# T602: how often a view's tiles are made. The trace of region-z10: ten elevation tiles.
+def view(route, ext, n, times):
+    return [line(f"/{route}/11/330/{y}.{ext}?v=1") for _ in range(times) for y in range(n)]
+
+
+NONE, SIX = {"elevation": 0, "vector": 0}, {"elevation": 6, "vector": 3}
+d, bad = ac.draws_check(view("dem", "png", 10, 1) + view("contours", "pbf", 5, 1) + view("osm", "pbf", 4, 1), NONE)
+assert bad == [] and d["dem"] == {"tiles": 10, "made": 10, "times": 1, "limit": 1.5} and "shade" not in d, (d, bad)
+d, bad = ac.draws_check(view("dem", "png", 10, 3) + view("contours", "pbf", 5, 3) + view("osm", "pbf", 4, 1), NONE)
+assert [b.split(":")[0] for b in bad] == ["dem", "contours"] and "none landed" in bad[0], bad  # the triple draw of T602
+d, bad = ac.draws_check(view("dem", "png", 10, 3) + view("osm", "pbf", 4, 2), SIX)
+assert bad == [] and d["dem"]["refreshFor"].startswith("6 elevation tile") and d["osm"]["refreshFor"].startswith("3 vector"), (d, bad)
+d, bad = ac.draws_check(view("dem", "png", 10, 5) + view("osm", "pbf", 4, 4), SIX)
+assert len(bad) == 2 and "one refresh for 6 elevation" in bad[0], bad  # a second one does not hide behind the first
+d, bad = ac.draws_check(view("dem", "png", 10, 1) + view("dem", "png", 2, 1) + [line("/dem/11/330/0.png", status=304)] * 9, NONE)
+assert bad == [] and d["dem"]["made"] == 12, d  # a tile or two asked for again, and answers without a body, are no redraw
+assert ac.landed_behind({"behind": {"dem": {"landed": 9, "fromPhone": 6}}}, {"overviewOnline": {"landed": 2}}) == {"elevation": 3, "vector": 2}
+assert ac.landed_behind({}, None) == NONE
+
 # T185: the HTTP retries, against a local server whose /cut answers announce 100 bytes and send 10 the first `cuts` times.
 class Handler(http.server.BaseHTTPRequestHandler):
     seen = []

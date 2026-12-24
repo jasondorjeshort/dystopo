@@ -24,6 +24,9 @@ For each view it sets the camera (POST /camera), waits for the map to go idle an
               answered one of them, or the online fallback answered one of the `packTiles` (a tile over the
               pack's edge: tiles.contours.servedFromPack, servedOverPack, servedOnline), since contour tiles
               made over online DEM elsewhere count in the delta too
+  - draws:    T602: each source makes the view's tiles once, by the view's own lines of the request log (`draws`: tiles,
+              made, times each, limit). Where elevation or vector tiles landed from the network behind the view, one refresh
+              for them is allowed and named (`refreshFor`); a second, or one for nothing, fails (`drawnTooOften`)
   - blank:    the screenshot is not blank (luma standard deviation of a pixel sample >= --min-stddev)
   - settled:  a second screenshot, taken after the label check has let the map settle, differs from the
               first in at most --max-settle-change of the pixels (else /screenshot returned a half-loaded map;
@@ -813,6 +816,54 @@ def online_over_pack(lines, source, pack_tiles):
 def tile_of_path(path):
     """"/contours/10/165/360.pbf" -> "10/165/360"."""
     return str(path or "").rsplit(".", 1)[0].strip("/").split("/", 1)[-1]
+
+
+# T602: how often a view may draw its tiles (the middle of the asks per tile): once; and once more for tiles that landed from the
+# network behind it. One refresh of the elevation asks twice (hidden copies, then the sources themselves), of the vector tiles once.
+DRAWS_ONCE = 1.5
+DRAWS_REFRESHED = {"dem": 3.5, "contours": 3.5, "shade": 3.5, "osm": 2.5}
+
+
+def landed_behind(online, why):
+    """T602: {"elevation", "vector"}: tiles fetched behind what the phone drew that came over the network so far (`GET /online`
+    `behind.dem` less those found on the phone; `GET /why` `overviewOnline`)."""
+    d = ((online or {}).get("behind") or {}).get("dem") or {}
+    return {"elevation": (d.get("landed") or 0) - (d.get("fromPhone") or 0),
+            "vector": ((why or {}).get("overviewOnline") or {}).get("landed") or 0}
+
+
+def read_landed(server):
+    """[landed_behind] now, or None from an app without the routes."""
+    try:
+        return landed_behind(server.json("/online"), server.json("/why"))
+    except (urllib.error.URLError, OSError, ValueError, RuntimeError):
+        return None
+
+
+def draws_check(view_lines, landed):
+    """T602: (draws, problems) of a view from its own lines of the request log. draws: per source its `tiles`, how many it
+    `made` (answers with a body), `times` (the middle of the answers per tile) and the `limit`; `refreshFor` names the
+    tiles that landed ([landed], this view's) and allow one refresh. A view drawn twice over for nothing is a problem."""
+    draws, problems = {}, []
+    for s, limit in DRAWS_REFRESHED.items():
+        per = {}
+        for ln in view_lines or []:
+            if ln.get("status") == 200 and ln.get("route") == s:
+                t = tile_of_path(str(ln.get("path")).split("?", 1)[0])
+                per[t] = per.get(t, 0) + 1
+        if not per:
+            continue
+        n = sorted(per.values())
+        times = n[len(n) // 2]
+        came = (landed or {}).get("vector" if s == "osm" else "elevation", 0)
+        d = {"tiles": len(n), "made": sum(n), "times": times, "limit": limit if came > 0 else DRAWS_ONCE}
+        if came > 0:
+            d["refreshFor"] = f"{came} {'vector' if s == 'osm' else 'elevation'} tile(s) that landed behind the view"
+        draws[s] = d
+        if times > d["limit"]:
+            problems.append(f"{s}: {len(n)} tiles made {sum(n)} times ({times} each), limit {d['limit']:g} each"
+                            + (f", one refresh for {d['refreshFor']} counted in" if came > 0 else ", and none landed behind the view"))
+    return draws, problems
 
 
 REQUEST_LOG_CAPACITY = 4096  # RequestLog.DEFAULT_CAPACITY on the phone
@@ -2386,6 +2437,7 @@ def tour(state):
         t0 = time.time()
         try:
             before = server.json("/stats")
+            landed0 = read_landed(server)  # T602
             log_total0 = request_log_total(server)  # T170: where this view's lines of the request log start
             cam = server.json(f"/camera?lat={v['lat']}&lon={v['lon']}&zoom={v['z']}&bearing=0&tilt=0", method="POST")
             png = server.get(f"/screenshot?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
@@ -2492,7 +2544,7 @@ def tour(state):
             rep["warnings"].append(f"{empty} contour tile(s) with no elevation over a DEM pack ({', '.join(empty_tiles[-empty:])})")
         log_lines, view_lines = None, None
         pack_only = log_total0 is not None and any(s in exp and tiles[s]["served"] > 0 for s in PACK_ONLY_SOURCES)
-        if any(tiles[s]["served"] == 0 for s in exp) or pack_only:
+        if any(tiles[s]["served"] == 0 for s in exp) or log_total0 is not None:
             # T154: a tile MapLibre already held counts when a pack answered it before the baseline (the request log keeps
             # the last 4,096 requests; `requestLogDropped` says whether the start of the process is still in it).
             # T170: and this view's own lines (from log_total0 on) tell a pack's contour tiles from those made over online DEM.
@@ -2500,7 +2552,7 @@ def tour(state):
                 rl = server.json(f"/stats/requests?limit={REQUEST_LOG_CAPACITY}", timeout=60)
                 log_lines = rl.get("lines") or []
                 rep["requestLogDropped"] = rl.get("dropped")
-                if pack_only:
+                if log_total0 is not None:
                     n = rl.get("total", 0) - log_total0
                     if 0 <= n <= len(log_lines):
                         view_lines = log_lines[len(log_lines) - n:]
@@ -2508,9 +2560,15 @@ def tour(state):
                         rep["viewLogIncomplete"] = n  # more lines than the log keeps: the delta counts as before
             except (urllib.error.URLError, OSError, ValueError, RuntimeError) as e:
                 log_lines, rep["requestLogError"] = [], str(e)[:200]
-        c["tiles"], missing = tiles_check(tiles, exp, log_lines, expectation, view_lines)
+        c["tiles"], missing = tiles_check(tiles, exp, log_lines, expectation, view_lines if pack_only else None)
         if not c["tiles"]:
             rep["sourcesWithoutTiles"] = missing
+        landed1 = read_landed(server) if landed0 else None
+        if view_lines is not None and landed1:  # T602: each tile drawn once, or once more for tiles that landed
+            rep["draws"], problems = draws_check(view_lines, {k: landed1[k] - landed0[k] for k in landed1})
+            c["draws"] = not problems
+            if problems:
+                rep["drawnTooOften"] = problems
         c["blank"] = "lumaStddev" in rep["image"] and rep["image"]["lumaStddev"] >= args.min_stddev
         if rep.get("behindTimedOut"):  # T368: a fetch behind that never went quiet
             c["settled"] = False
