@@ -177,6 +177,9 @@ class TileCache(
     }
 
     private val lock = Any()
+
+    /** T565b: [containsEach] calls waiting for [lock]. Up here: the index's thread, which `init` starts, reads it at once. */
+    private val waiting = java.util.concurrent.atomic.AtomicInteger()
     private val index = TileIndex()
     private val readyLatch = CountDownLatch(1)
 
@@ -1311,12 +1314,10 @@ class TileCache(
         return gone.size
     }
 
-    /** T565b: [containsEach] calls waiting for [lock]. */
-    private val waiting = java.util.concurrent.atomic.AtomicInteger()
-
     /**
-     * T565b: between two chunks of a pass over the whole index at a start, holding no lock: lets the waiting [containsEach] have it first, for 50 ms at most. A
-     * monitor goes to who asks next, which was the load itself: the first picks of a start waited for nearly all of it.
+     * T565b: between two chunks of a pass over the whole index at a start, holding no lock: lets the waiting [containsEach] have it
+     * first, for 50 ms at most. A monitor goes to who asks next, which was the load itself: the first picks of a start waited for
+     * nearly all of it.
      */
     private fun letIn() {
         val until = System.nanoTime() + 50_000_000
