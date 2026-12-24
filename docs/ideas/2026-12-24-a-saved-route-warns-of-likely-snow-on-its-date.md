@@ -23,3 +23,14 @@ The owner, 2026-12-24, on the five ideas of this offer: "Sure, record them all. 
 
 - After the trail corrections' pass, which builds the rule.
 - Which date: today, or one the user sets for the route.
+
+Plan: one Opus-class pass, low in the queue, after the snow pass of `2026-10-29-trail-corrections-from-tracks.md`, whose table this reuses.
+(1) `shared/.../routing/`: that pass's rule is set wide (snow possible), which would warn too often here, so the same table also gives a
+"likely" height for a date and a latitude, in both hemispheres; a pure function takes a route's `ProfileSample`s and a date and answers that
+height, the metres of route above it and the metres with no height known. (2) `TripControls.kt`: one line under the profile of a saved Walk,
+Hike or Bike route, for today's date on the phone, in the user's units, the height rounded: "Snow likely above 5,500 ft in late May: 2.1 mi of
+this route", and that it is a guess from date and height. No line when nothing is above it, and nothing that reads as "clear" or "safe". Not on
+a drive (`2026-12-13-seasonal-road-closures-on-drives.md`) or a straight line. (3) `GET /routes/{id}` reports the answer and takes a `date`;
+a devtool command does the same for a GPX route. Verify: unit tests (winter, late spring, August, the southern half, all above, none above, no
+heights); `./gradlew check`; an emulator frame of the card near `rainier`. Out of scope: a date the user sets (it comes with
+`2026-11-01-pre-trip-briefing-for-a-route-and-a-date.md`, which has the date picker), the router, real snow data, a notification.

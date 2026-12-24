@@ -679,7 +679,7 @@ class BuildRoutes(
             dl.download(region) { job.cancelled }
         } catch (e: java.io.IOException) {
             if (job.cancelled) throw CancelledBuild()
-            throw IllegalStateException("downloading the ${region.name} extract failed: ${e.message}", e)
+            throw IllegalStateException("downloading the ${region.name} extract failed: ${failureText(e)}", e)
         } finally {
             watcher.interrupt()
         }
@@ -1030,6 +1030,22 @@ class BuildRoutes(
             return (x1 - x0 + 1) * (y1 - y0 + 1)
         }
     }
+}
+
+/**
+ * T603: what went wrong, for a message a person reads: the exception's own text, or when it has none (a refused
+ * connection has none) the kind of failure its class stands for, in plain words.
+ */
+internal fun failureText(e: Throwable): String = e.message?.takeIf { it.isNotBlank() } ?: when (e) {
+    is java.net.ConnectException -> "could not connect to the host"
+    is java.net.UnknownHostException -> "the host name could not be resolved"
+    is java.net.http.HttpTimeoutException, is java.net.SocketTimeoutException -> "timed out"
+    is java.nio.channels.ClosedChannelException -> "the connection was closed"
+    is java.io.EOFException -> "the data ended early"
+    // Any other class by the words of its name: NoRouteToHostException is "no route to host".
+    else -> e.javaClass.simpleName.removeSuffix("Exception")
+        .split(Regex("(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"))
+        .joinToString(" ") { if (it == "IO") "input or output error" else it.lowercase() }.ifBlank { "unknown failure" }
 }
 
 /** Builds an outdoors-profile vector pack from OSM data (the tilebuild step of `profile=outdoors`): an Overpass XML answer or an extract's `.osm.pbf`. */
