@@ -72,6 +72,7 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 
 ### T568. Contours, shade and the cliff side on the pick
 **Goal:** contour, shade and cliff tiles are made from the picked elevation and map, and their stored copies are keyed by the pick, so a new area or a removed one is seen without clearing a cache. ADR 0079 item 9's blend stays where depth changes.
+**Seen once, not explained (2026-12-23, T571's run):** a z12 view of a downloaded circle whose picture kept the wider zoom's contour lines on three of four tiles, a straight seam at the tile edge; five later pictures of the same view were right. This task's frames look for it; a return is a defect to place.
 **Owns:** `app/TileService.kt` (contours, shade, edges, cliff side), `app/ContourCache.kt`, `app/options/ShadeService.kt`, tests `EdgeTilesTest`, `ContourSeamKeyTest`, `PackFloorContourTest`. After T565b.
 **Interacts with:** T565b (the generation), T569 (both read elevation; no shared file).
 **Done when:** on an emulator, a deeper area added over a pack changes its contours and shade at once and removing it brings the old ones back (`GET /holdings` and two frames each, viewed); no seam at the area's border at z13 and z14; the contour goldens unchanged or listed with the reason; `check` green.
