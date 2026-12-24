@@ -482,6 +482,8 @@ class MapLibreStyle(
                 layout["symbol-placement"] = "line"
                 layout["symbol-spacing"] = round1(l.spacing * textScale.coerceAtLeast(1.0))
                 layout["text-max-angle"] = 40
+            } else if (l.beside && marker == null) {
+                layout["text-variable-anchor"] = listOf("center", "top", "bottom", "left", "right") // T601: the devtool's order (LabelPlacer)
             } else if (marker != null) {
                 layout["text-anchor"] = "top"
                 layout["text-offset"] = listOf(0.0, marker.size * scale / 2 / (l.size.at(14.0) * scale) + 0.3)

@@ -52,7 +52,7 @@ data class LabelCounts(var placed: Int = 0, var dropped: Int = 0, var micros: Lo
  * the renderer's own font through [TextMeasurer] (like contour labels).
  *
  * Point labels sit beside their marker (right, left, above, below; the first that fits), or
- * centered on the point when there is none. Line labels follow their line glyph by glyph, upright,
+ * centered on the point when there is none (or, with the style's `beside`, an edge on it when that is taken). Line labels follow their line glyph by glyph, upright,
  * where the line bends gently (at most [maxGlyphTurn] radians between neighboring glyphs and
  * [maxTotalTurn] over the label), about one per style spacing along the line.
  */
@@ -145,11 +145,16 @@ class LabelPlacer(
         val h = font + advance * (r.lines.size - 1)
         if (nearSameText(style, r.text, r.x, r.y)) return null
         if (marker == null) {
-            val label = PlacedLabel(style, r.lines, r.x, r.y, 0.0, w, h, font, advance)
-            val box = label.corners(padding)
-            if (!fits(box)) return null
-            accept(label, r.text, listOf(box))
-            return label
+            // T601: with `beside`, the block's edge on the point where its centre does not fit (MapLibre's variable anchors).
+            val shifts = if (style.beside) listOf(0.0 to 0.0, 0.0 to h / 2, 0.0 to -h / 2, w / 2 to 0.0, -w / 2 to 0.0) else listOf(0.0 to 0.0)
+            for ((sx, sy) in shifts) {
+                val label = PlacedLabel(style, r.lines, r.x + sx, r.y + sy, 0.0, w, h, font, advance)
+                val box = label.corners(padding)
+                if (!fits(box)) continue
+                accept(label, r.text, listOf(box))
+                return label
+            }
+            return null
         }
         val mp = marker.size * textScale
         val markerBox = orientedBox(r.x, r.y, 0.0, mp + 2, mp + 2)

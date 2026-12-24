@@ -20,7 +20,8 @@ package io.github.jasondorjeshort.dystopo.style
  *   (`point` or `line`), `size` (text pixels before the user's text scale), `color`,
  *   `halo-color`, `halo-width`, `marker` (`shape`: circle, triangle, square, diamond, house,
  *   star; `size`, `color`, optional `text` glyph drawn inside in `text-color`), `text-optional`
- *   (keep the marker when the text is empty or does not fit), `spacing`, `sort`, `italic`.
+ *   (keep the marker when the text is empty or does not fit), `spacing`, `sort`, `italic`, `beside` (without a
+ *   marker: an edge of the text on the point when its centre does not fit there).
  * - `contours`: where the DEM contour lines are drawn.
  * Numbers that depend on zoom are `[[zoom, value], ...]`. Filters are described in [Filter].
  *
@@ -199,7 +200,7 @@ object DefaultOsmStyle {
      "minzoom": 13, "text": "{name}", "size": 10.5, "color": "#3b2a1a", "halo-color": "#f6f1e4dd", "halo-width": 1.3,
      "marker": {"shape": "circle", "size": 5, "color": "#3b2a1a"}, "sort": "rank"},
     {"id": "water-names", "type": "symbol", "source-layer": "water_name",
-     "text": "{name}", "size": 11, "italic": true, "color": "#1f5f99", "halo-color": "#f6f1e4cc", "halo-width": 1.3, "spacing": 300},
+     "text": "{name}", "size": 11, "italic": true, "color": "#1f5f99", "halo-color": "#f6f1e4cc", "halo-width": 1.3, "spacing": 300, "beside": true},
     {"id": "park-names", "type": "symbol", "source-layer": "park", "geometry": "point", "filter": {"name": true},
      "minzoom": 9, "text": "{name}", "size": 10.5, "italic": true, "color": "#2d6a2a", "halo-color": "#f6f1e4cc", "halo-width": 1.3, "spacing": 800},
     {"id": "trailheads", "type": "symbol", "source-layer": "outdoor_poi", "geometry": "point", "filter": {"class": "trailhead"},
