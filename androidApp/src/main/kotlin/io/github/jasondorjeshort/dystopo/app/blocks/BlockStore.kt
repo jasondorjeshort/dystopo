@@ -456,21 +456,34 @@ class BlockStore internal constructor(
     }
 
     /**
-     * Writes the trunk file of [meta]: [fill] adds the tiles in the order of their ids ([TrunkFile.Writer]). Streamed; an
-     * exception out of [fill] leaves nothing. One already held of [meta] stays until it is deleted.
+     * Writes the trunk file of [meta]: [fill] adds the tiles in the order of their ids ([TrunkFile.Writer]). Streamed, its
+     * index in a second temporary file until the end (T584); an exception out of [fill] leaves nothing. One already held of [meta] stays until it is deleted.
      */
     fun writeTrunk(
         layer: BlockLayer, meta: BlockMeta, fetchedAtMs: Long, rank: Int = 0, archiveHeader: ByteArray? = null, archiveMetadata: ByteArray? = null,
         fill: (TrunkFile.Writer) -> Unit,
     ): Held = place(Folder(layer, false, meta), BlockName.trunk(rank, fetchedAtMs), newest = true) { tmp, at ->
-        RandomAccessFile(tmp, "rw").use { f ->
-            val out = java.io.BufferedOutputStream(FileOutputStream(f.fd), 1 shl 16)
-            val w = TrunkFile.Writer({ b, from, n -> out.write(b, from, n) }, layer, meta, at, rank)
-            fill(w)
-            val header = w.finish(archiveHeader, archiveMetadata)
-            out.flush()
-            f.seek(0)
-            f.write(header)
+        val index = File(tmp.path.removeSuffix(ReplaceFile.TMP_SUFFIX) + ".index" + ReplaceFile.TMP_SUFFIX)
+        LIVE += index.absolutePath
+        try {
+            RandomAccessFile(index, "rw").use { i ->
+                val spill = object : TrunkFile.IndexSpill {
+                    override fun write(bytes: ByteArray, offset: Int, length: Int) = i.write(bytes, offset, length)
+                    override fun read(at: Long, length: Int) = ByteArray(length).also { i.seek(at); i.readFully(it) }
+                }
+                RandomAccessFile(tmp, "rw").use { f ->
+                    val out = java.io.BufferedOutputStream(FileOutputStream(f.fd), 1 shl 16)
+                    val w = TrunkFile.Writer({ b, from, n -> out.write(b, from, n) }, layer, meta, at, rank, spill)
+                    fill(w)
+                    val header = w.finish(archiveHeader, archiveMetadata)
+                    out.flush()
+                    f.seek(0)
+                    f.write(header)
+                }
+            }
+        } finally {
+            index.delete()
+            LIVE -= index.absolutePath
         }
     }.first
 

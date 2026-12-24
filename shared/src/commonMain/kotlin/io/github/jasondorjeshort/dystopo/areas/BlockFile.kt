@@ -465,9 +465,8 @@ object TrunkFile {
     /** The planet's elevation to z12 is 22 million tiles, a continent's at z16 about 130 million; their page table 12 MB. */
     const val MAX_ENTRIES = 1L shl 28
 
-    /** What [Writer] can hold of its index in one array; the memory ends sooner. */
-    const val MAX_WRITTEN = (Int.MAX_VALUE - 64) / ENTRY_BYTES
     private const val PAGE_ROW = 12
+    private const val PAGE_BYTES = PAGE_ENTRIES * ENTRY_BYTES
 
     // Past every tile's id (TileIds.MAX_ZOOM): the archive's own header and metadata.
     private const val HEADER_ID = Long.MAX_VALUE - 1
@@ -480,10 +479,15 @@ object TrunkFile {
      * Writes a trunk file to [sink], first byte to last but for the header: [finish] gives those [BlockFile.HEADER_BYTES],
      * which the caller writes over the zeros at the start (a file without them is damaged). Tiles come in the order of their
      * [TileIds] id, the order an archive's directory has them in; a run of equal tiles is stored once. The index (48 bytes a
-     * tile) is held in memory until then.
+     * tile) waits in [spill] until then, by default in memory; of it the writer itself holds one page and 12 bytes a page.
      */
-    class Writer(private val sink: CellLedgerSink, private val layer: BlockLayer, private val meta: BlockMeta, private val fetchedAtMs: Long, private val rank: Int = 0) {
-        private var index = ByteArray(64 * ENTRY_BYTES)
+    class Writer(
+        private val sink: CellLedgerSink, private val layer: BlockLayer, private val meta: BlockMeta, private val fetchedAtMs: Long,
+        private val rank: Int = 0, private val spill: IndexSpill = MemorySpill(),
+    ) {
+        private val page = ByteArray(PAGE_BYTES)
+        private var table = ByteArray(16 * PAGE_ROW)
+        private var pages = 0
         private var n = 0
         private var lastId = -1L
         private var lastBytes: ByteArray? = null
@@ -509,7 +513,7 @@ object TrunkFile {
 
         private fun add(id: Long, tile: BlockTile) {
             require(id > lastId) { "tile $id after $lastId" }
-            check(n < MAX_WRITTEN) { "more than $MAX_WRITTEN tiles" }
+            check(n < MAX_ENTRIES) { "more than $MAX_ENTRIES tiles" }
             tile.bytes?.let {
                 if (lastBytes?.contentEquals(it) != true) {
                     lastAt = end
@@ -517,31 +521,55 @@ object TrunkFile {
                     put(it)
                 }
             }
-            if ((n + 1) * ENTRY_BYTES > index.size) index = index.copyOf(minOf(index.size * 2L, MAX_WRITTEN.toLong() * ENTRY_BYTES).toInt())
-            BlockFile.putU64(index, n * ENTRY_BYTES, id)
-            BlockFile.putEntry(index, n * ENTRY_BYTES + 8, tile, lastAt)
+            val at = n % PAGE_ENTRIES * ENTRY_BYTES
+            BlockFile.putU64(page, at, id)
+            BlockFile.putEntry(page, at + 8, tile, lastAt)
             lastId = id
             n++
+            if (n % PAGE_ENTRIES == 0) endPage(PAGE_BYTES)
+        }
+
+        /** The page's row in the table; its [length] bytes go to [spill]. */
+        private fun endPage(length: Int) {
+            if ((pages + 1) * PAGE_ROW > table.size) table = table.copyOf(table.size * 2)
+            page.copyInto(table, pages * PAGE_ROW, 0, 8)
+            BlockFile.putU32(table, pages * PAGE_ROW + 8, Crc32c.of(page, 0, length))
+            pages++
+            spill.write(page, 0, length)
+            page.fill(0)
         }
 
         /** Writes the index; the header's bytes. [archiveHeader] and [archiveMetadata] are the file's own, untouched. */
         fun finish(archiveHeader: ByteArray? = null, archiveMetadata: ByteArray? = null): ByteArray {
             archiveHeader?.let { add(HEADER_ID, BlockTile(it)) }
             archiveMetadata?.let { add(METADATA_ID, BlockTile(it)) }
+            (n % PAGE_ENTRIES * ENTRY_BYTES).let { if (it > 0) endPage(it) }
             val indexAt = end
-            val pages = (n + PAGE_ENTRIES - 1) / PAGE_ENTRIES
-            val table = ByteArray(pages * PAGE_ROW)
+            val length = n.toLong() * ENTRY_BYTES
             for (p in 0 until pages) {
-                val from = p * PAGE_ENTRIES * ENTRY_BYTES
-                val to = minOf(n * ENTRY_BYTES, from + PAGE_ENTRIES * ENTRY_BYTES)
-                index.copyInto(table, p * PAGE_ROW, from, from + 8)
-                BlockFile.putU32(table, p * PAGE_ROW + 8, Crc32c.of(index, from, to - from))
+                val from = p.toLong() * PAGE_BYTES
+                val size = minOf(PAGE_BYTES.toLong(), length - from).toInt()
+                put(spill.read(from, size).also { check(it.size == size) { "${it.size} bytes of $size of the index at $from" } })
             }
-            sink.write(index, 0, n * ENTRY_BYTES)
-            end += n * ENTRY_BYTES
-            put(table)
-            return BlockFile.Header(BlockFile.KIND_TRUNK, layer, 0, 0, 0, null, rank, fetchedAtMs, end, n, meta.raw.size, indexAt).encode(meta.raw, table)
+            val rows = table.copyOf(pages * PAGE_ROW)
+            put(rows)
+            return BlockFile.Header(BlockFile.KIND_TRUNK, layer, 0, 0, 0, null, rank, fetchedAtMs, end, n, meta.raw.size, indexAt).encode(meta.raw, rows)
         }
+    }
+
+    /**
+     * T584: where a [Writer]'s index waits until the tiles are written: [write] appends a page (the last one shorter), and
+     * after the last [write] each is asked back by [read], in order. A file for an archive of millions of tiles.
+     */
+    interface IndexSpill {
+        fun write(bytes: ByteArray, offset: Int, length: Int)
+        fun read(at: Long, length: Int): ByteArray
+    }
+
+    private class MemorySpill : IndexSpill {
+        private val pages = ArrayList<ByteArray>()
+        override fun write(bytes: ByteArray, offset: Int, length: Int) { pages += bytes.copyOfRange(offset, offset + length) }
+        override fun read(at: Long, length: Int): ByteArray = pages[(at / PAGE_BYTES).toInt()]
     }
 
     /** Reads and checks the head and the page table; throws as [BlockFile.open]. */
@@ -572,15 +600,20 @@ object TrunkFile {
     ) {
         private val pages get() = table.size / PAGE_ROW
 
+        /** The page read last: tiles are asked for in stretches, and a page is 12 kB to read and check for each. */
+        private var last: Pair<Int, ByteArray>? = null
+
         private fun page(p: Int): ByteArray {
+            last?.let { if (it.first == p) return it.second }
             val n = rows(p)
             val b = source.read(indexAt + p.toLong() * PAGE_ENTRIES * stride, n * stride)
             if (b.size != n * stride || Crc32c.of(b) != BlockFile.getU32(table, p * PAGE_ROW + 8)) throw DamagedTileException("an index page's checksum")
-            var last = BlockFile.getU64(table, p * PAGE_ROW)
+            var before = BlockFile.getU64(table, p * PAGE_ROW)
             for (i in 0 until n) BlockFile.getU64(b, i * stride).let { id ->
-                if (id < 0 || if (i == 0) id != last else id <= last) throw DamagedTileException("an index page's order")
-                last = id
+                if (id < 0 || if (i == 0) id != before else id <= before) throw DamagedTileException("an index page's order")
+                before = id
             }
+            last = p to b
             return b
         }
 

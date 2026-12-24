@@ -1,6 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.blocks
 
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
+import io.github.jasondorjeshort.dystopo.app.PackSet
 import io.github.jasondorjeshort.dystopo.app.Request
 import io.github.jasondorjeshort.dystopo.app.Response
 import io.github.jasondorjeshort.dystopo.app.storage.FileTrees
@@ -12,8 +13,13 @@ import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.BlockVersion
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
+import io.github.jasondorjeshort.dystopo.areas.UnpackAccount
+import io.github.jasondorjeshort.dystopo.areas.UnpackPlan
+import io.github.jasondorjeshort.dystopo.areas.UnpackRefusedException
 import io.github.jasondorjeshort.dystopo.pmtiles.TileType
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
 /**
@@ -39,16 +45,34 @@ import kotlin.random.Random
  * `POST /blocks/fixture?blocks=N[&tileBytes=10000][&layer=osm|dem]` (N to 5,000): empties the fixture store and writes N
  * whole blocks of made-up tiles around Rainier: `blocks`, `tiles`, `bytes`, `commitMs` (the commits: encoded, written, synced,
  * renamed, folder synced), `wallMs` (with the making of the tiles), `p50Ms`, `p95Ms` a commit, `folderSyncErrors`. `blocks=0` only empties it.
+ *
+ * T584, a pack's archive turned into blocks ([Unpacker]) in a third store, `no_backup/blocks-unpack` (`store=unpack` in `GET
+ * /blocks`), which no map reads. The archive is one of the packs' files by its name and is only read:
+ * `POST /blocks/unpack?file=rainier-dem.pmtiles[&owner=ID][&do=plan|unpack|account][&fresh=1]`, one at a time (409):
+ * - `fresh=1` empties that store first; without it an unpacking that was stopped goes on;
+ * - `plan`: what is still to be written, told before anything is: `tiles` (addressed), `blocks`, `trunkTiles`, `files`,
+ *   `bytes` (their lengths), `diskBytes`, `needBytes` (what must be free), `freeBytes`; `do=plan` stops here;
+ * - `writtenBlocks`, `keptBlocks` (there already), `wroteTrunk`, `ms`; `usedBytes` (the files' lengths now less those before)
+ *   and `usedDiskBytes` (the fall of the free space, which other writers move too);
+ * - `account`, read back from the store: `complete`, `headerTiles`, `addressed`, `entries`, `stored`, `clipped`, `missing` (the
+ *   tiles by reason), `named` (the first stretches missing: `first`, `tiles`, `why`), `headerKept`, `metadataKept`;
+ *   `do=account` makes it alone, for a second look at a later start;
+ * - 507 with `needBytes` and `freeBytes` when there is not enough space, 422 for an archive it takes nothing from, 500 when a
+ *   write failed: what was written stays.
  */
 object BlockRoutes {
     private const val FIXTURE = "blocks-fixture"
+    private const val UNPACK = "blocks-unpack"
     private val busy = Any()
+    private val unpacking = AtomicBoolean()
 
-    private fun store(app: DystopoApp, fixture: Boolean) = BlockStore.of(File(app.noBackupFilesDir, if (fixture) FIXTURE else BlockStore.DIR))
+    private fun store(app: DystopoApp, fixture: Boolean) = store(app, if (fixture) "fixture" else null)
+
+    private fun store(app: DystopoApp, name: String?) = BlockStore.of(File(app.noBackupFilesDir, mapOf("fixture" to FIXTURE, "unpack" to UNPACK)[name] ?: BlockStore.DIR))
 
     fun handle(app: DystopoApp, r: Request): Response? = when (r.method to r.path) {
         "GET" to "/blocks" -> synchronized(busy) {
-            store(app, r.query["store"] == "fixture").let { s ->
+            store(app, r.query["store"]).let { s ->
                 val reads = r.query["reads"]?.let { it.toIntOrNull()?.takeIf { n -> n in 1..5000 } ?: return bad("reads must be 1 to 5000") }
                 if (reads != null) return if (r.query["store"] != "fixture") bad("reads needs store=fixture") else Response.json(read(s, reads, r.query["seed"]?.toIntOrNull() ?: 1))
                 val key = r.query["key"]?.let { key(it) ?: return bad("key must be osm/z/x/y or dem/z/x/y") }
@@ -61,8 +85,59 @@ object BlockRoutes {
             val layer = BlockLayer.entries.firstOrNull { it.route == (r.query["layer"] ?: "osm") } ?: return bad("layer must be osm or dem")
             Response.json(write(app, n, tileBytes, layer))
         }
+        "POST" to "/blocks/unpack" -> if (!unpacking.compareAndSet(false, true)) Response.json(mapOf("error" to "one is under way"), 409) else try {
+            unpack(app, r)
+        } finally {
+            unpacking.set(false)
+        }
         else -> null
     }
+
+    private fun unpack(app: DystopoApp, r: Request): Response {
+        val what = r.query["do"] ?: "unpack"
+        if (what !in setOf("plan", "unpack", "account")) return bad("do must be plan, unpack or account")
+        val file = PackSet.catalog(app.packRoots()).flatMap { it.files }.firstOrNull { it.name == r.query["file"] } ?: return bad("file must be the name of a pack's file")
+        val s = store(app, "unpack")
+        if (r.query["fresh"] == "1") {
+            s.close()
+            FileTrees.deleteTree(s.root)
+            s.reload()
+        }
+        s.root.mkdirs()
+        val u = Unpacker(s)
+        val owner = r.query["owner"]
+        val t0 = System.nanoTime()
+        return try {
+            if (what == "account") return Response.json(mapOf("account" to account(u.account(file, owner)), "ms" to ms(t0)))
+            val free = s.root.usableSpace
+            if (what == "plan") return Response.json(mapOf("plan" to plan(u.plan(file, owner)) + ("freeBytes" to free), "ms" to ms(t0)))
+            val before = s.all().sumOf { it.bytes }
+            val done = u.unpack(file, owner)
+            Response.json(
+                linkedMapOf(
+                    "set" to done.meta.id, "plan" to plan(done.plan) + ("freeBytes" to free), "writtenBlocks" to done.writtenBlocks, "keptBlocks" to done.keptBlocks,
+                    "wroteTrunk" to done.wroteTrunk, "ms" to ms(t0), "usedBytes" to s.all().sumOf { it.bytes } - before, "usedDiskBytes" to free - s.root.usableSpace,
+                    "account" to account(done.account),
+                ),
+            )
+        } catch (e: NotEnoughSpaceException) {
+            Response.json(mapOf("error" to e.message, "needBytes" to e.needBytes, "freeBytes" to e.freeBytes), 507)
+        } catch (e: UnpackRefusedException) {
+            Response.json(mapOf("error" to e.message), 422)
+        } catch (e: IOException) {
+            Response.json(mapOf("error" to generateSequence<Throwable>(e) { it.cause }.joinToString(": ") { it.message ?: it.toString() }, "ms" to ms(t0)), 500)
+        }
+    }
+
+    private fun plan(p: UnpackPlan): Map<String, Any?> = linkedMapOf(
+        "tiles" to p.tiles, "blocks" to p.blocks, "trunkTiles" to p.trunkTiles, "files" to p.files, "bytes" to p.bytes, "diskBytes" to p.diskBytes, "needBytes" to p.needBytes,
+    )
+
+    private fun account(a: UnpackAccount): Map<String, Any?> = linkedMapOf(
+        "complete" to a.complete, "headerTiles" to a.headerTiles, "addressed" to a.addressed, "entries" to a.entries, "stored" to a.stored, "clipped" to a.clipped,
+        "missing" to a.missing.mapKeys { it.key.key }, "named" to a.named.map { mapOf("first" to it.first?.let { t -> "${t.z}/${t.x}/${t.y}" }, "tiles" to it.tiles, "why" to it.why.key) },
+        "headerKept" to a.headerKept, "metadataKept" to a.metadataKept,
+    )
 
     private fun bad(why: String) = Response.json(mapOf("error" to why), 400)
 

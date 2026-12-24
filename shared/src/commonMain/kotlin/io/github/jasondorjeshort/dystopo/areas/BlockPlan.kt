@@ -73,12 +73,25 @@ sealed class CommitAct {
 }
 
 /**
+ * T584 (ADR 0089 item 8): what the area of an unpacked file wants: exactly what its dataset holds, [held] being the units of
+ * its files and the trunk tiles of its trunk file, each to its deepest level, clipped or incomplete ones too. A shape would ask
+ * for whole squares ([Blocks.wanted]) that the file does not have.
+ *
+ * It goes into a [BlockPlan] by `ownWanted` alone and **never into its `wanted`**: nothing is fetched for a file, although an
+ * unmarked one is [BlockState.BETTER]'s case against the public host. What the file brought is kept by its owner
+ * ([BlockPlan.isProtected], [BlockPlan.act]). When the area is removed, this set as it was is the release.
+ */
+object FileArea {
+    fun wanted(held: Iterable<BlockKey>): BlockSet = BlockSet.of(held)
+}
+
+/**
  * T563 (ADR 0089 items 6 and 7): wanted against held, one block at a time and pure: no list of jobs, no I/O, no clock. The
  * caller makes one from what is true now, acts, and makes the next; blocks held back after failures are its own to skip.
  *
  * [wanted] is null when the area list is missing or unreadable, which stops every fetch, commit and delete; [generation] is
  * that list's. [copies], [offer] (null: no source) and [worse] answer per block; [ownWanted] gives what one area alone wants,
- * null when that area is gone.
+ * null when that area is gone. The area of an unpacked file is in [ownWanted] only ([FileArea]).
  */
 class BlockPlan(
     val wanted: BlockSet?,
@@ -179,13 +192,14 @@ class BlockPlan(
     }
 
     /**
-     * What [release] does to [copy], asked just before the delete: only the levels it names and no area wants now go. Nothing
+     * What [release] does to [copy], asked just before the delete: only the levels it names and no area wants now go, and none
+     * that the copy's own area wants (T584: a file's, which [wanted] leaves out, is never cut for another area's sake). Nothing
      * goes when the list is unreadable or older than the release (a restored one), nor from a mounted pack.
      */
     fun act(release: BlockRelease, key: BlockKey, copy: BlockCopy): ReleaseAct {
         if (wanted == null || generation < release.generation || copy.origin == BlockOrigin.PACK) return ReleaseAct.Keep
         val released = release.blocks.shallowest(key) ?: return ReleaseAct.Keep
-        val keepTo = maxOf(released - 1, wanted.depth(key) ?: -1)
+        val keepTo = maxOf(released - 1, wanted.depth(key) ?: -1, copy.owner?.let(ownWanted)?.depth(key) ?: -1)
         return when {
             keepTo < key.z -> ReleaseAct.Delete
             keepTo >= key.deepest || copy.depth != null && keepTo >= copy.depth -> ReleaseAct.Keep

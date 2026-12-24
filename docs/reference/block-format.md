@@ -28,7 +28,8 @@ move to another phone.
 - A block: `<z>-<x>-<y>_<depth>_<rank>_<fetched at>.dyb1`. The depth is the deepest zoom it is complete to, `n` for none.
 - A trunk file: `trunk_<rank>_<fetched at>.dyt1`.
 - The digits that end the name are the format version. A greater one is left alone and reported.
-- `<name>.<n>.tmp` is a write that has not finished; one found at a start is deleted.
+- `<name>.<n>.tmp` is a write that has not finished, `<name>.<n>.index.tmp` a trunk file's index until its tiles are written;
+  one found at a start is deleted.
 
 What is held is read from the names, and one file a folder is opened for what the folder shares. No other index exists. The
 header is the truth: a file whose header disagrees with its name or folder is set aside.
@@ -173,9 +174,45 @@ Reading: 268 million entries take a page table of 12 MB in memory, and a lookup 
 z0 to z12 is 22 million tiles, a continent's at z16 about 130 million. The cap was 4 million at first, which North America's box
 to z12 (4.5 million) passes; it cannot be raised later, since an older app would refuse such files.
 
-Writing: `TrunkFile.Writer` holds 48 bytes a tile in one array until the end, and up to three times that while the array
-grows: 48 MB for a million tiles, about 2 GB at its own limit of 44.7 million, which no phone has. A few million is
-what a phone's heap can bear; past that the index has to be spilled to a file, which changes no byte of the format (T584 decides).
+Writing: the tiles are a stream, and the index (48 bytes a tile) waits in a second temporary file until they are written
+(T584), so the phone holds one page of it and 12 bytes for every 256 tiles. The disk needs room for the index twice for that
+while. No byte of the format depends on it.
+
+## An archive unpacked
+
+`shared/.../areas/Unpack.kt` cuts a PMTiles archive, `androidApp/.../blocks/Unpacker.kt` writes it (T584, ADR 0089 items 4
+and 8). The archive is only read, and nothing is deleted.
+
+- The dataset is the SHA-256 of the archive, the origin `file`, the owner the area it was saved as. `record` has `credits`,
+  `licence`, `name`, `profile` and `provenance` from the archive's metadata; `dataMs` is the date of its OpenStreetMap data
+  where the metadata names one.
+- The fetched-at of every file is the archive's own modification time: an old file is not new data, and a resumed unpacking
+  ends in the same files.
+- The trunk file is written first, always, since it has the archive's header and metadata; then the blocks, along the curve of
+  the PMTiles ids.
+- A tile is clipped when the header's box does not contain it, one wholly outside the box too. A map whose provenance names
+  `openfreemap` keeps whole tiles, so there only those outside the box are.
+- A tile the archive cannot give (cut off, not to be decompressed, over 16 MiB) is not written. Its block is complete only to above it.
+- The content hash of every tile is the phone's.
+
+**The space** is told from the directory before anything is written: the files' lengths, exact when every tile can be read;
+with whole clusters of 4 kB and an inode each; and what must be free, which is that or, when more, the trunk file with its index beside it.
+
+**The account** says whether the archive may go. A second store lists the folder anew and opens every file again; the archive's
+directory is walked again, and each tile it addresses is asked of that store by its place on the map.
+
+| Case | What the account says |
+|---|---|
+| A run (one entry, many tiles) | As many tiles as it spans, each looked up and compared; one that is lost is named alone |
+| A tile outside the header's box | Counted and compared as any other; the store has it, marked clipped |
+| A tile that does not decode, or is cut off | Missing, "does not decode in the archive" or "unreadable in the archive": never complete, so the archive stays. Decoding is undoing the tile's compression; a picture inside is compared by its bytes |
+| A dataset half there from before | What is there and equal is stored, the rest is "not in the store". The next run writes the rest and leaves the equal blocks alone |
+| A file of the store damaged since | "Unreadable in the store" or "different in the store"; the next run writes that block again beside it |
+| Another number of tiles than the header claims | Never complete. A header of 0 does not say |
+| A directory that cannot be read | "Directory unreadable", with the first tile it would name: never complete |
+
+**What the area of a file wants** is exactly the units its dataset holds, each to its deepest level (`FileArea`). It is given to
+a plan by its owner alone and is not among what is wanted, so nothing is fetched for it and no release of another area cuts it.
 
 ## Why it is laid out so
 
@@ -187,4 +224,5 @@ what a phone's heap can bear; past that the index has to be spilled to a file, w
   trunk file can hold hundreds of thousands of tiles and is written as a stream.
 - **A 16-byte hash**, the width the cell ledger reserved for the same purpose.
 
-`GET /blocks` reports what is held; `POST /blocks/fixture` writes made-up blocks to measure with (KDoc of `BlockRoutes.kt`).
+`GET /blocks` reports what is held; `POST /blocks/fixture` writes made-up blocks to measure with; `POST /blocks/unpack` unpacks a
+pack's archive into a store of its own and prints the account (KDoc of `BlockRoutes.kt`).
