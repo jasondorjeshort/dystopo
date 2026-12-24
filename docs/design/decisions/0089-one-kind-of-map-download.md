@@ -53,7 +53,7 @@ held marked so), then public or mixed, then unknown (for elevation, ADR 0079 ite
 zoom is drawn from another held copy's tile of that zoom (staging included), a browsed one, online, the pick's ancestor, the overview, so "More detail from online"
 keeps working. Search reads browsed tiles last (the owner, 2026-12-02, T439); routing never does.
 Amended 2026-12-24 (T600), for the map view alone: in a block the box of a clipped copy cuts, the tiles it holds whole are drawn by steps 2 to 4
-as if the block were complete; its edge tile is the next copy's whole tile plus what that one lacks (layers, classes of path and stream).
+as if the block were complete; its edge tile is the next copy's whole tile plus what that one lacks (layers, classes of path and stream; at z12 and z13 also stretches of path and track).
 Routing, search, Met and deletes keep the block's pick. A cut and join at the box line was weighed and left: only old maps and imported files are clipped.
 
 **6. The reconciler** compares wanted with held and repeats; no job keeps a list of tiles.
