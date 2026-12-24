@@ -9,14 +9,14 @@ import kotlin.math.sqrt
 
 /**
  * T568: elevation tiles held to unlike depths side by side (a downloaded area ends at the edge of its tiles, a map at its box),
- * read as one surface. Ground not held at zoom z is a gap of that zoom: a tile that is not held, or the part of a map's tile past
- * the map's box ([cut]). Near a gap the cells of zoom z fade over [bandM] metres into what the zoom above gives there, which is what
- * is drawn past the border; the zoom above fades the same way at its own gaps. The weight is [EdgeBlend]'s smoothstep of the
- * distance to the nearest gap, so it depends on the place and on what is held alone: any two tiles or windows give the same
- * value at the same place.
+ * read as one surface. A tile not held at zoom z is a gap of that zoom: near it the cells of zoom z fade over [bandM] metres into
+ * what the zoom above gives there, which is what is drawn past the border; the zoom above fades the same way at its own gaps. The
+ * weight is [EdgeBlend]'s smoothstep of the distance to the nearest gap, so it depends on the place and on what is held alone: any
+ * two tiles or windows give the same value at the same place.
  *
- * Past its box a map's tile still has cells, better than nothing: where no zoom holds a place they are read as if held
- * ([past]), with the share the zooms leave ([sumTile]), so ground beside a map that nobody else holds is not made coarser.
+ * A map's tile may reach past the map's box ([cut]): from [bandM] inside it on it fades the same way into what is held without
+ * the cut tiles ([whole]), of any zoom. Where nobody else holds the ground the map's cells stand as they are, past the box too:
+ * better than nothing, and no coarser near the box than elsewhere.
  *
  * [has] says whether tile z/x/y is held (true also for one nobody looked for: too far off to matter), [cut] the box that cuts a
  * held one (null: none, whole), [load] gives its cells (NaN where it has none; null when it cannot after all).
@@ -31,8 +31,11 @@ class DepthBlend(
     private val cut: ((z: Int, x: Int, y: Int) -> PackBounds?)? = null,
     private val load: (z: Int, x: Int, y: Int) -> FloatArray?,
 ) {
-    /** The same tiles with nothing cut: what is read where no zoom holds a place. */
+    /** The same tiles with nothing cut; null when none is. */
     private val past: DepthBlend? = if (cut == null) null else DepthBlend(minZoom, maxZoom, bandM, has, null, load)
+
+    /** The tiles nothing cuts, a cut one a gap: what others hold at and past a box. */
+    private val whole: DepthBlend? = if (cut == null) null else DepthBlend(minZoom, maxZoom, bandM, { z, x, y -> has(z, x, y) && cut.invoke(z, x, y) == null }, null, load)
     private val made = HashMap<String, FloatArray>()
     private val upTo = HashMap<String, DemPyramid>()
 
@@ -47,20 +50,39 @@ class DepthBlend(
     fun tile(z: Int, x: Int, y: Int): FloatArray? {
         val p = past ?: return faded(z, x, y)
         made["$z/$x/$y"]?.let { return it }
-        val sum = sumTile(z, x, y, shares = false) ?: return null
-        val held = sumTile(z, x, y, shares = true) ?: return null
-        val rest = p.pyramid.window(z, x * TILE, y * TILE, TILE, TILE).values
+        val own = p.tile(z, x, y) ?: return null
+        val inside = inBoxes(z, x, y, TILE) ?: return own
+        val sum = whole!!.sums(z, x, y, shares = false)
+        val held = whole.sums(z, x, y, shares = true)
         val out = FloatArray(TILE * TILE) { k ->
-            val c = held[k]
-            when {
-                c >= ALL -> sum[k] / c
-                !rest[k].isNaN() -> sum[k] + (1 - c) * rest[k]
-                c > 0 -> sum[k] / c
-                else -> Float.NaN
-            }
+            val others = held[k].let { if (it.isNaN()) 0f else it }
+            // No cell of its own: the pyramid fills it from the zoom above, blended there.
+            if (others == 0f || own[k].isNaN()) own[k] else inside[k] * own[k] + (1 - inside[k]) * (sum[k] + (1 - others) * own[k])
         }
         made["$z/$x/$y"] = out
         return out
+    }
+
+    /** [sumTile] over tile z/x/y's cells, held at that zoom or not; NaN where no zoom holds any. */
+    private fun sums(z: Int, x: Int, y: Int, shares: Boolean): FloatArray =
+        upTo(if (shares) "share " else "sum ", z) { a, b, c -> sumTile(a, b, c, shares) }.window(z, x * TILE, y * TILE, TILE, TILE).values
+
+    /** How far inside the boxes that cut the tiles near it each of the [size] x [size] cells of tile z/x/y lies, 0 at one and past it to 1 from [bandM] on; null: 1 everywhere. */
+    private fun inBoxes(z: Int, x: Int, y: Int, size: Int): FloatArray? {
+        var out: FloatArray? = null
+        val row = DoubleArray(size)
+        for (k in min(z, maxZoom) downTo minZoom) {
+            val up = z - k
+            val beyond = pastBoxes(k, x shr up, y shr up)
+            if (beyond.isEmpty()) continue
+            val o = out ?: FloatArray(size * size).also { it.fill(1f); out = it }
+            val span = 1.0 / (1 shl up)
+            for (j in 0 until size) {
+                weights(beyond, k, y shr up, (y - ((y shr up) shl up) + (j + 0.5) / size) * span, (x - ((x shr up) shl up)) * span, span, row)
+                for (i in 0 until size) o[j * size + i] = min(o[j * size + i], row[i].toFloat())
+            }
+        }
+        return out?.takeIf { o -> o.any { it < 1f } }
     }
 
     /** [tile] where no box cuts: the cells that have nothing wider under them stand. */
@@ -114,19 +136,17 @@ class DepthBlend(
     /** Ground not held at a tile's zoom, in widths of that tile from its corner. */
     private class Gap(val x0: Double, val y0: Double, val x1: Double, val y1: Double)
 
-    /** The gaps in tile z/x/y and the eight round it; past the world's edge there is none. */
-    private fun gaps(z: Int, x: Int, y: Int): List<Gap> {
-        val n = 1 shl z
-        val out = ArrayList<Gap>()
-        for (dy in -1..1) for (dx in -1..1) {
-            if (x + dx !in 0 until n || y + dy !in 0 until n) continue
+    /** The tiles not held of the eight round z/x/y; past the world's edge there is none. */
+    private fun gaps(z: Int, x: Int, y: Int): List<Gap> = round(z, x, y) { dx, dy, out ->
+        if (!has(z, x + dx, y + dy)) out += Gap(dx.toDouble(), dy.toDouble(), dx + 1.0, dy + 1.0)
+    }
+
+    /** The parts past their box of the cut tiles among z/x/y and the eight round it. */
+    private fun pastBoxes(z: Int, x: Int, y: Int): List<Gap> = round(z, x, y) { dx, dy, out ->
+        val b = if (has(z, x + dx, y + dy)) cut?.invoke(z, x + dx, y + dy) else null
+        if (b != null) {
             val x0 = dx.toDouble()
             val y0 = dy.toDouble()
-            if (!has(z, x + dx, y + dy)) {
-                out += Gap(x0, y0, x0 + 1, y0 + 1)
-                continue
-            }
-            val b = cut?.invoke(z, x + dx, y + dy) ?: continue
             val west = (WebMercator.lonToX(b.minLon, z) - x).coerceIn(x0, x0 + 1)
             val east = (WebMercator.lonToX(b.maxLon, z) - x).coerceIn(x0, x0 + 1)
             val north = (WebMercator.latToY(b.maxLat, z) - y).coerceIn(y0, y0 + 1)
@@ -136,6 +156,12 @@ class DepthBlend(
             if (north > y0) out += Gap(x0, y0, x0 + 1, north)
             if (south < y0 + 1) out += Gap(x0, south, x0 + 1, y0 + 1)
         }
+    }
+
+    private inline fun round(z: Int, x: Int, y: Int, add: (dx: Int, dy: Int, out: ArrayList<Gap>) -> Unit): List<Gap> {
+        val n = 1 shl z
+        val out = ArrayList<Gap>()
+        for (dy in -1..1) for (dx in -1..1) if (x + dx in 0 until n && y + dy in 0 until n) add(dx, dy, out)
         return out
     }
 
@@ -171,20 +197,32 @@ class DepthBlend(
      * each drawn for its own depth. Empty where nothing is held.
      */
     fun depths(z: Int, x: Int, y: Int, size: Int): List<Depth> {
-        val (byZoom, rem) = shares(z, x, y, size)
-        if (rem.any { it > 0f }) {
-            // Where the zooms leave a part: as with nothing cut, and there the widest that holds the tile keeps it, as [faded] keeps its cells.
-            if (past != null) for (d in past.depths(z, x, y, size)) {
-                val into = byZoom.getOrPut(d.zoom) { FloatArray(size * size) }
-                for (p in rem.indices) into[p] += rem[p] * (d.share?.get(p) ?: 1f)
-            } else byZoom.entries.lastOrNull()?.value?.let { s -> for (p in s.indices) s[p] += rem[p] }
-        }
+        val byZoom = allShares(z, x, y, size)
         val out = byZoom.entries.filter { e -> e.value.any { it > 0f } }.sortedByDescending { it.key }
         return if (out.size == 1) listOf(Depth(out[0].key, null)) else out.map { Depth(it.key, it.value) }
     }
 
-    /** Each zoom's share of the pixels, the deepest first, and what they leave. */
-    private fun shares(z: Int, x: Int, y: Int, size: Int): Pair<LinkedHashMap<Int, FloatArray>, FloatArray> {
+    /** Each zoom's share of the pixels, 1 in all; mixed at a box as [tile] mixes the cells. */
+    private fun allShares(z: Int, x: Int, y: Int, size: Int): Map<Int, FloatArray> {
+        val inside = past?.let { inBoxes(z, x, y, size) }
+        if (past == null || inside == null) {
+            val (byZoom, rem) = (past ?: this).shares(z, x, y, size, toLast = true)
+            // Nothing wider is held: the widest that holds the tile keeps the rest, as [faded] keeps its cells.
+            byZoom.values.lastOrNull()?.let { s -> for (p in s.indices) s[p] += rem[p] }
+            return byZoom
+        }
+        val out = HashMap<Int, FloatArray>()
+        val (others, rem) = whole!!.shares(z, x, y, size, toLast = false)
+        for ((k, s) in others) out[k] = FloatArray(s.size) { p -> (1 - inside[p]) * s[p] }
+        for ((k, s) in past.allShares(z, x, y, size)) {
+            val into = out.getOrPut(k) { FloatArray(s.size) }
+            for (p in s.indices) into[p] += s[p] * (inside[p] + (1 - inside[p]) * rem[p])
+        }
+        return out
+    }
+
+    /** Each zoom's share of the pixels, the deepest first, and what they leave; [toLast]: the shallowest zoom leaves nothing. */
+    private fun shares(z: Int, x: Int, y: Int, size: Int, toLast: Boolean): Pair<LinkedHashMap<Int, FloatArray>, FloatArray> {
         val out = LinkedHashMap<Int, FloatArray>()
         val rem = FloatArray(size * size).also { it.fill(1f) }
         val row = DoubleArray(size)
@@ -193,7 +231,7 @@ class DepthBlend(
             val tx = x shr up
             val ty = y shr up
             if (!has(k, tx, ty)) continue
-            val gaps = if (k == minZoom && past == null) emptyList() else gaps(k, tx, ty)
+            val gaps = if (k == minZoom && toLast) emptyList() else gaps(k, tx, ty)
             val share = FloatArray(size * size)
             var left = 0f
             val span = 1.0 / (1 shl up)
@@ -215,9 +253,6 @@ class DepthBlend(
 
     companion object {
         private const val TILE = 256
-
-        /** A share this near 1 is all of a cell. */
-        private const val ALL = 0.99999f
 
         /** Tiles a pyramid of one zoom keeps: more than a window reads; [load] keeps the decoded ones. */
         private const val CACHE_TILES = 32

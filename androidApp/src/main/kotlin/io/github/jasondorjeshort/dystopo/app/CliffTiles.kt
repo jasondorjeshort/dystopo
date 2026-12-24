@@ -87,9 +87,9 @@ class CliffTiles(
         if (!CliffSides.mayHaveCliffs(bytes)) return bytes
         synchronized(withCliffs) { withCliffs[Triple(z, x, y)] = Unit }
         val key = "$copy/$z/$x/$y/${bytes.size}"
-        val g = ground()
         val kept = synchronized(memo) { memo[key] }
         if (kept != null && kept.at == generation()) return kept.bytes
+        val g = ground()
         fun keep(out: ByteArray) = out.also { synchronized(memo) { memo[key] = Kept(g.name, g.generation, it) } }
         if (kept != null && kept.name == g.name) return keep(kept.bytes)
         val pyramid = g.pyramid ?: return keep(bytes).also { noDem.incrementAndGet() }
@@ -108,7 +108,7 @@ class CliffTiles(
             bytes
         }
         timing.add((System.nanoTime() - started) / 1e6, mapOf("tile" to "$z/$x/$y", "changed" to (out !== bytes)))
-        if (!failed) g.keep(cache, if (out === bytes) ByteArray(0) else out)
+        if (failed || !g.keep(cache, if (out === bytes) ByteArray(0) else out)) return out // made again on the next ask
         if (cache != null) diskWrites.incrementAndGet()
         return keep(out)
     }

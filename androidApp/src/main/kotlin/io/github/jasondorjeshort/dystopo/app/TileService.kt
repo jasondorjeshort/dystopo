@@ -242,7 +242,7 @@ class HeldTiles(
     fun mapElevation(z: Int, x: Int, y: Int): HeldTile? = at(Holdings.Role.DEM, z, x, y).firstOrNull { it.ofMap && it.how != HeldTile.How.OVERVIEW && it.bytes != null }
 
     /** T568: the box that cuts the map's tile [t]; null for any other. */
-    fun boxOf(t: HeldTile): io.github.jasondorjeshort.dystopo.packs.PackBounds? = if (!t.clipped) null else maps.firstOrNull()?.coverage(t.role)?.bounds
+    fun boxOf(t: HeldTile): io.github.jasondorjeshort.dystopo.packs.PackBounds? = if (!t.clipped) null else maps.firstOrNull { it.id in t.holders }?.coverage(t.role)?.bounds
 
     /** [read] at this zoom without reading: the copy that should answer. */
     fun find(role: Holdings.Role, z: Int, x: Int, y: Int): HeldTile? = at(role, z, x, y).firstOrNull()

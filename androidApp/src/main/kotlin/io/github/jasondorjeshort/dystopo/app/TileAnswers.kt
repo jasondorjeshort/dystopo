@@ -50,8 +50,9 @@ class TileAnswers(
         val pick = a.pick
         val then = when {
             kind == "osm" -> a.cliffs // with what the ticks were turned by: a later look finds what came since
-            pick?.found == true -> look(t)
+            pick?.found == true -> over
             pick?.after != null -> pick.after
+            still -> over
             else -> look(t)
         }
         if (r.status == 200 || r.status == 404) {
@@ -62,7 +63,7 @@ class TileAnswers(
             served.note(t, sure, a.online && !r.partial)
             if (sure != now || kind == "osm" && then != null && !still) lookAgain()
         }
-        val etag = before?.takeIf { r.status == 200 && r.widerZoom == null } ?: return r // the same copy before and after the bytes were read
+        val etag = before?.takeIf { r.status == 200 && r.widerZoom == null && it == tag(t, then) } ?: return r // the same copy before and after the bytes were read
         return TileResult(r.status, r.contentType, r.body, r.widerZoom, mapOf("ETag" to etag))
     }
 }

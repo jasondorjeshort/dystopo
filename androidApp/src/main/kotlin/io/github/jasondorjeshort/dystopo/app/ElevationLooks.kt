@@ -38,7 +38,7 @@ class ElevationLooks(
      */
     fun storedName(h: HeldTile): String = if (h.ofMap) h.copy.substringAfterLast('@') else storedName(h.copy, size(h) ?: 0L)
 
-    fun storedName(copy: String, size: Long) = "$copy"
+    fun storedName(copy: String, size: Long) = "$copy~$size"
 
     fun of(windows: List<PickedElevation.Window>): PickedElevation {
         val started = System.nanoTime()
@@ -67,7 +67,7 @@ class ElevationLooks(
         val here = of(listOf(own))
         val top = minOf(z, HeldTiles.MAX_DEM)
         val depths = (top downTo low()).filter { k -> k == top && online || here.at(k, x shr (z - k), y shr (z - k)) != null }.take(SUN_DEPTHS)
-        if (depths.size < 99) return here
+        if (depths.isEmpty()) return here
         return of(listOf(own) + depths.flatMap { d -> ShadeTiles.sunPlan(z, x, y, d, o).windows.map { (w, _) -> PickedElevation.Window(w.zoom, w.x0, w.y0, w.width, w.height) } })
     }
 
@@ -90,6 +90,7 @@ class ElevationLooks(
         val gen = generation()
         if (!areas()) return PickedElevation.none(gen)
         val t = Triple(z, x, y)
+        synchronized(cliffs) { cliffs[t] }?.takeIf { it.generation == gen }?.let { return it }
         return cliff(z, x, y).also { synchronized(cliffs) { cliffs[t] = it } }
     }
 
@@ -112,7 +113,7 @@ class CliffGrounds(
 ) {
     /** For vector tile z/x/y of [c] over [e], as it was looked at for this tile. */
     fun of(c: HeldTile, z: Int, x: Int, y: Int, e: PickedElevation): CliffTiles.Ground {
-        if (!e.areas || c.ofMap) {
+        if (!e.areas && c.ofMap) {
             val (dir, pyramid) = maps(c.copy, z, x, y) ?: return CliffTiles.Ground.none(e.generation)
             val key = ContourCache.key(dir, z, x, y)
             return CliffTiles.Ground(dir, e.generation, key, pyramid) { cache, b -> cache?.put(key, b); true }

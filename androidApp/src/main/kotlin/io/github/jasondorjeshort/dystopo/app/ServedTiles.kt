@@ -119,7 +119,7 @@ class ServedTiles(private val keep: Int = 400) {
                 a.waitsSince = 0L // drawn as it is held: it waits for nothing
                 continue
             }
-            if (downloading && at < 0 && changed.all { i -> n[i].ticks || a.copies.getOrNull(i)?.ticks == true }) {
+            if (downloading && changed.all { i -> n[i].ticks || a.copies.getOrNull(i)?.ticks == true }) {
                 left = true
                 if (a.waitsSince == 0L) a.waitsSince = at // looked for again if it leaves the view meanwhile
             } else if (changed.all { i -> n[i].of == Of.BROWSED && a.copies.getOrNull(i)?.of != Of.AREA } && coming(t.kind) && a.waits(at)) left = true else found += Change(t, a.copies, n)

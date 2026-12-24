@@ -190,7 +190,7 @@ name, and the old tile is found again if the old elevation comes back before it 
 - **At an area's border** the elevation fades over 300 m into the next zoom held, as at a map's edge, by where the place is and which
   tiles are held alone, so the tiles on both sides agree. A shade tile there is drawn once for each depth and mixed. The elevation
   tiles themselves (`/dem`) are answered as they are stored. Between two sources of the same depth there is no fade.
-- **At a map's box:** a map's tile reaching past the box counts as held to the box, with the same fade, and past it the next zoom held is
+- **At a map's box:** a map's tile reaching past the box fades from 300 m inside the box into what others hold there, and past it theirs is
   drawn; where nobody holds one the map's own cells stand. While the network may be asked the tile counts whole: the ground past it comes as deep.
 - **Cliff ticks:** over an area's elevation, and for an area's own vector tiles, the downhill side is read from the pick. A tile asked for
   again costs no look at the elevation until something an area or a map holds changes, and none at all with no area on the phone.
