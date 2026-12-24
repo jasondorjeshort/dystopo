@@ -37,7 +37,7 @@ import java.util.concurrent.atomic.AtomicLong
  *     have other tiles, their keys under `have`, or `off`, the server's `pieces` is false), or `failed` (`error`; not tried again before the next pass or start). A
  *     server from before T582 answers a 404 without `state`.
  *   - 429 with `Retry-After`, `state: busy`: [PieceStore.maxQueued] pieces are waiting. 400: bad numbers or no key. 405: not a GET.
- *   Only a 200 may be kept by a cache (a key names one content for good); every other answer is `no-store`.
+ *   Only a 200 may be kept, by the client that asked (a key names one content for good; a shared cache could hand it to a caller without the token); every other answer is `no-store`.
  * - `GET /route/status` has [PieceStore.status] under `pieces`.
  *
  * Who may ask is who may ask for a route: the gate treats `/route/...` alike (open without users, any known token with them).
@@ -104,7 +104,7 @@ object PieceRoutes {
     private fun reply(ex: HttpExchange, status: Int, type: String, bytes: ByteArray): Boolean {
         ex.responseHeaders.add("Content-Type", type)
         ex.responseHeaders.add("Access-Control-Allow-Origin", "*")
-        ex.responseHeaders.add("Cache-Control", if (status == 200) "public, max-age=31536000, immutable" else "no-store")
+        ex.responseHeaders.add("Cache-Control", if (status == 200) "private, max-age=31536000, immutable" else "no-store")
         ex.sendResponseHeaders(status, bytes.size.toLong())
         ex.responseBody.use { it.write(bytes) }
         return true
@@ -185,6 +185,9 @@ class PieceStore(
         val modified = maxOf(vector.lastModified(), dem?.lastModified() ?: 0L)
         val dir = dirOf(vector)
 
+        /** Its pass is finished ([MARK]), as last read or written: the status asks this, not the file. */
+        @Volatile var complete = false
+
         private fun stamp() = listOf(vector, dem).joinToString("|") { f -> if (f == null) "-" else "${f.length()}:${f.lastModified()}" }
         fun changed() = stamp() != stamp
 
@@ -249,7 +252,7 @@ class PieceStore(
             open.compute(vector.path) { _, old ->
                 val dem = set.dem?.let { File(outDir, it) }
                 old?.takeIf { it.dem == dem && !it.changed() }
-                    ?: runCatching { Pack(vector, dem) }.getOrNull()?.also { p -> marked(p)?.let { p.keys.putAll(it) } }
+                    ?: runCatching { Pack(vector, dem) }.getOrNull()?.also { p -> marked(p)?.let { p.keys.putAll(it); p.complete = true } }
             }
         }
         open.keys.retainAll(now.map { it.vector.path }.toSet())
@@ -400,7 +403,9 @@ class PieceStore(
         if (!enabled || !passes()) return@sequence
         for (p in packs().sortedByDescending { it.modified }) {
             filling = p.vector.name
-            if (p.squares().none() || marked(p) != null) continue
+            if (p.squares().none()) continue
+            p.complete = marked(p) != null
+            if (p.complete) continue
             var failed = 0
             for ((x, y) in p.squares()) yield {
                 // A replaced pack is left where it stands: its own pass follows its build, or the next refresh.
@@ -427,6 +432,7 @@ class PieceStore(
         val part = Http.partFile(File(p.dir, MARK))
         part.writeText(mark(p) + "${keep.size}\n" + p.squares().joinToString("") { (x, y) -> "$x $y ${p.key(x, y) ?: "-"}\n" })
         Files.move(part.toPath(), File(p.dir, MARK).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        p.complete = true
     }
 
     /**
@@ -479,7 +485,7 @@ class PieceStore(
             "asks" to asks.mapValues { it.value.get() }.toSortedMap(), "failed" to failures.toSortedMap(),
             "packs" to packs().map { p ->
                 val f = files(p.dir)
-                linkedMapOf("vector" to p.vector.name, "dir" to p.dir.name, "pieces" to f.size, "bytes" to f.sumOf { it.file.length() }, "complete" to (marked(p) != null))
+                linkedMapOf("vector" to p.vector.name, "dir" to p.dir.name, "pieces" to f.size, "bytes" to f.sumOf { it.file.length() }, "complete" to p.complete)
             },
         )
     }

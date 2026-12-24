@@ -131,7 +131,7 @@ class PieceRoutesTest {
             assertEquals(200, ready.statusCode())
             assertEquals("application/octet-stream", ready.headers().firstValue("Content-Type").get())
             assertContentEquals(own, ready.body())
-            assertEquals("public, max-age=31536000, immutable", ready.headers().firstValue("Cache-Control").get())
+            assertEquals("private, max-age=31536000, immutable", ready.headers().firstValue("Cache-Control").get())
             assertTrue(GraphTileFile.open(ready.body()).let { it.source.fingerprint == key && it.edgeCount > 0 && it.source.drive })
 
             for (other in listOf("p1-" + "0".repeat(32), "p2-a-later-form", key(px + 1))) {

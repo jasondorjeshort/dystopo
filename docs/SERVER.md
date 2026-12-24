@@ -381,7 +381,7 @@ recorded per offline map and not retried until the next start or refresh. Openin
 warm-up (Route planning, below), so a start now warms every offline map's overlay cells too (Rainier: 68 ms). The config key
 `buildGraphs` (default `true`; `devtool serve --live --no-build-graphs`) turns the pass off for a server too small for
 its offline maps; graphs then come only from the build phase or a route. The pass is `/stats` `graphs`: `enabled`, `state`
-(`off`, `idle`, `running`, `done`), `trigger` (`start`, `refresh`), the last pass's `built`, `failed`, `skipped`
+(`off`, `idle`, `running`, `done`, or `failed` when the pass itself broke off, with `error`), `trigger` (`start`, `refresh`), the last pass's `built`, `failed`, `skipped`
 (current already), `pending` and `ms`, `totalBuilt` and `totalFailed` since start, and `packs` (each offline map's
 `state` `pending`, `building`, `built`, `current` or `failed`, the `reason` it was built, `ms`, `buildMs`,
 `bytes`, `sha256`, `error`, and `overlay`, its warm-up); `/healthz` and `/metrics` carry the same counts under
@@ -432,8 +432,8 @@ a `z`, leaving it out will mean 11. The answer never waits for a build. Tell the
 | 401 | JSON, `error` | The server has users: a known token is needed, as for `/route` (The token, below). |
 | any other, any 5xx, or a `state` not listed here | | Build it on the phone, and ask this server for no more pieces for an hour. |
 
-Every JSON answer with a `state` repeats `x`, `y` and `key`. A 200 is `Cache-Control: public, max-age=31536000, immutable`, since a key names one
-content for good; every other answer of this route is `no-store`. Ask one or a few at a time. Until a pass has gone over an offline map, the first ask in a
+Every JSON answer with a `state` repeats `x`, `y` and `key`. A 200 is `Cache-Control: private, max-age=31536000, immutable`: a key names one
+content for good, and a shared cache must not hand it to a caller without the token; every other answer of this route is `no-store`. Ask one or a few at a time. Until a pass has gone over an offline map, the first ask in a
 square reads and hashes its 80 tiles (0.1 to 0.3 s on a PC), two squares at a time in the whole server; every other answer takes a few milliseconds.
 
 **When the keys are equal.** The server makes a key from one offline map's own tiles, and a phone gets the same when it has the same
