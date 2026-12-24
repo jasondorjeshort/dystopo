@@ -328,6 +328,7 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T583b (the listing's version changes by itself).
 **Done when:** a test with a stand-in host: the build changes, and without a restart `/version`, `/blocks` and a newly asked tile follow, tiles cached under the old build are treated as a restart treats them today, and a failed or cut answer changes nothing; one request a day at most, however many asks; `check` green.
 **Checks:** `{"checks":[{"name":"build-reread-tests","run":["{wt}/gradlew.bat",":serverlib:test","--tests","*LiveCache*","--tests","*BlockHashes*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-23. Not shown: a real change of the public build on a running server.
 
 ## Queued for later waves (unnumbered, by priority; not launched)
 
