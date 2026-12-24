@@ -92,7 +92,7 @@ class ShardRun(
             if (same) {
                 if (read && picked.stamp(look.plan, s.key) == stamp) store.stamp(s.key, stamp)
                 work.current(s, read)
-                if (!had.fewerZooms) return
+                if (had.zooms.isNotEmpty()) return
             }
         }
         full?.let { if (same) return else throw it }
@@ -104,7 +104,7 @@ class ShardRun(
             val idx = SearchIndexBuilder(picked.tiles(look.plan, s, zooms, step), s.key.fileName) { d, n -> work.building(s, d, n) }.build(System.currentTimeMillis())
             step()
             val still = picked.stamp(look.plan, s.key) == stamp
-            try { store.put(s.key, idx, if (still) stamp else "", zooms != s.zooms) } catch (e: IOException) { full = e; throw e }
+            try { store.put(s.key, idx, if (still || s.tiles >= 0) stamp else "", zooms != s.zooms) } catch (e: IOException) { full = e; throw e }
             rebuilt?.add(s.key)
             work.built(s, idx, if (force) "requested" else if (had == null) "missing" else if (same) "more memory" else "its tiles changed", (System.nanoTime() - t0) / 1_000_000)
             work.current(s)
@@ -116,6 +116,6 @@ class ShardRun(
         there.filter { k -> k !in planned && planned.filter { it.meets(k) }.let { over -> over.isNotEmpty() && over.all { it in there } } }
 
     companion object {
-        const val TRIES = 5
+        const val TRIES = 4
     }
 }

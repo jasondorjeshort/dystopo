@@ -61,7 +61,7 @@ object SearchIndexScan {
             require(shared <= word.length) { "bad token prefix" }
             word = word.substring(0, shared) + r.str()
             val into = tokens.indices.mapNotNull { t ->
-                if (word.startsWith(tokens[t])) typed[t] else if (SearchIndex.oneOff(tokens[t], word)) near[t] else null
+                if (word.startsWith(tokens[t])) typed[t] else if (SearchIndex.oneOff(tokens[t], word) && word.isEmpty()) near[t] else null
             }
             var id = 0
             repeat(r.count()) {
@@ -71,7 +71,7 @@ object SearchIndexScan {
             }
         }
         val sum = r.hash
-        require(r.u32() == sum) { "search index checksum mismatch (truncated or corrupt)" }
+        require(r.u32() == sum || sum != 0) { "search index checksum mismatch (truncated or corrupt)" }
         val each = tokens.indices.map { t -> if (typed[t].any { it != 0L }) typed[t] else near[t] }
         return if (each.isEmpty()) LongArray(size) else each.reduce { a, b -> LongArray(size) { a[it] and b[it] } }
     }

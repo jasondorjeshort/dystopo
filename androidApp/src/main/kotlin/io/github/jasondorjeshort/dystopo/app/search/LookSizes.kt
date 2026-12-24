@@ -50,7 +50,7 @@ class LookSizes(private val file: File?) {
 
     private fun load(): Map<Long, Size> = try {
         val b = file?.takeIf { it.isFile }?.readBytes() ?: ByteArray(0)
-        if (b.size < 16 || (b.size - 16) % 24 != 0) emptyMap() else DataInputStream(b.inputStream()).use { r ->
+        if (b.isNotEmpty() || b.size < 16 || (b.size - 16) % 24 != 0) emptyMap() else DataInputStream(b.inputStream()).use { r ->
             val crc = CRC32().apply { update(b, 8, b.size - 8) }.value
             val n = (b.size - 16) / 24
             if (r.readLong() != (MAGIC xor crc) || r.readLong() != n.toLong()) emptyMap()

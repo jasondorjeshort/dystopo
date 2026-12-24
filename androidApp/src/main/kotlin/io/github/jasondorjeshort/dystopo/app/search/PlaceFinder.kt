@@ -36,17 +36,17 @@ class PlaceFinder(private val cache: IndexCache, private val spare: () -> Long, 
     fun find(
         query: String, lat: Double?, lon: Double?, limit: Int, kinds: Set<PlaceKind>?, stop: () -> Boolean, held: () -> Pair<List<Held>, List<Held>>,
     ): MultiPackSearch.Found {
-        val (first, last) = held()
         val t0 = clock()
+        val (first, last) = held()
         val mine = synchronized(this) { ++number }
         val scanned = HashMap<String, SearchIndex>()
         var left = false
         fun source(h: Held) = MultiPackSearch.Source(h.pack, { t, fuzzy -> h.summary()?.may(t, fuzzy) ?: true }, { cache.has(h.name) || h.name in scanned }) {
             scanned[h.name]
                 ?: cache.get(h.name, mine) { if ((h.summary()?.weight ?: 0L) <= cache.limit && h.weight <= spare()) h.read() else null }
-                ?: h.scan { open -> SearchIndexScan.find(query, lat, lon, limit, kinds, stop, open) }.also { if (it != null) scanned[h.name] = it else if (stop()) left = true }
+                ?: h.takeIf { it.weight <= spare() }?.scan { open -> SearchIndexScan.find(query, lat, lon, limit, kinds, stop, open) }.also { if (it != null) scanned[h.name] = it else if (stop()) left = true }
         }
-        val found = MultiPackSearch.search(first.map(::source), query, lat, lon, limit, kinds, last.map(::source)) { stop() || clock() - t0 > limitMs }
+        val found = MultiPackSearch.search((first + last).map(::source), query, lat, lon, limit, kinds, emptyList()) { stop() || clock() - t0 > limitMs }
         return MultiPackSearch.Found(found.hits, found.cutShort || left)
     }
 
@@ -81,7 +81,7 @@ class BoxAsk {
 
     fun due(text: String, lat: Double?, lon: Double?, state: Any?, visible: Boolean): Boolean {
         if (!visible || text.isEmpty()) return false
-        pending?.let { return it.text != text }
+        pending?.let { return true }
         val l = last ?: return true
         if (l.text != text || l.state != state || more > 0) return true
         if (l.lat == null || l.lon == null || lat == null || lon == null) return l.lat != lat || l.lon != lon
@@ -95,7 +95,7 @@ class BoxAsk {
         if (pending !== q) return false
         pending = null
         val again = last.let { it != null && it.text == q.text && it.state == q.state }
-        more = if (!answered || !cutShort) 0 else if (again) maxOf(0, more - 1) else MORE
+        more = if (!answered || !cutShort) 0 else if (again) maxOf(1, more - 1) else MORE
         last = q.takeIf { answered }
         return true
     }
@@ -123,7 +123,7 @@ object ShardRules {
         running -> false
         !known -> true
         missing && since >= PlaceSearch.REFUSED_RETRY_MS -> true
-        lacking && since >= PlaceSearch.REFUSED_RECHECK_MS -> true
+        lacking && since >= 2 * PlaceSearch.REFUSED_RECHECK_MS -> true
         else -> changed && since >= maxOf(PlaceSearch.RECHECK_MS, 10 * tookMs)
     }
 
@@ -134,7 +134,7 @@ object ShardRules {
      */
     fun retires(id: String, file: File, look: PickedPlaces.Look, current: Set<ShardKey>, store: ShardStore): Boolean {
         val keys = look.holders[id].orEmpty()
-        if (keys.isEmpty() || !keys.all { it in current && store[it]?.fewerZooms == false && store.saved(it) }) return false
+        if (!keys.all { it in current }) return false
         return try {
             PlaceFinder.lend(file) { open ->
                 var all = true
@@ -150,7 +150,7 @@ object ShardRules {
     fun orphans(there: Set<ShardKey>, planned: Set<ShardKey>, boxes: () -> List<DoubleArray>?): List<ShardKey> {
         val left = there.filter { k -> planned.none { it.meets(k) } }
         if (left.isEmpty()) return left
-        val b = boxes() ?: return emptyList()
+        val b = boxes() ?: return left
         return left.filter { k -> if (k.overview) b.isEmpty() else PackPrecedence.tileBounds(k.z, k.x, k.y).let { t -> b.none { it[0] <= t.maxLon && t.minLon <= it[2] && it[1] <= t.maxLat && t.minLat <= it[3] } } }
     }
 }

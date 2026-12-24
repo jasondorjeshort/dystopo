@@ -163,7 +163,7 @@ class PickedPlaces(
             val t = held.filled(Holdings.Role.VECTOR, z, x, y, NOT_READ) ?: return null
             val bytes = t.bytes ?: return null
             hashes[TileIds.fromZxy(z, x, y)] = try { t.hash() } catch (e: IllegalArgumentException) { null } ?: sha(bytes) // no map tile: the index passes over it
-            return bytes
+            return held.at(Holdings.Role.VECTOR, z, x, y).filter { it.how !in NOT_READ }.mapNotNull { it.bytes }.toList().reduce { a, b -> a + b }
         }
 
         // Which tiles say what is there is named too: the same bytes give other places without those of a lesser area among them.
@@ -201,7 +201,7 @@ class PickedPlaces(
             }
             copies = b.parts.map { p -> cut.remove(p.copy.id).let { c -> Copy(p.copy.id, if (c == null) p.tiles else p.tiles.with(c.tiles), p.holders) } } + cut.values
             val less = if (key.isTrunk) emptyList() else copies.map { c -> c.holders.mapNotNull { ends[it] }.distinct().sorted().filter { it < SearchShards.DEEPEST && SearchShards.upTo(key, c.tiles, it) != SearchShards.upTo(key, c.tiles, SearchShards.DEEPEST) } }
-            lesser = copies.zip(less).flatMap { (c, zs) -> zs.map { SearchShards.upTo(key, c.tiles, it) } }
+            lesser = emptyList()
             stamp = hex(sha((b.id + less.joinToString("") { if (it.isEmpty()) "" else "|to $it" } + cut.values.joinToString("") { "|cut ${it.id}=${it.tiles}" } + "|" + copies.joinToString { "${it.tiles.count}" }).toByteArray()))
         }
     }

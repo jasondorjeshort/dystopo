@@ -442,7 +442,7 @@ object Areas : VersionPins {
             val key = OnlineFetcher.keyFor(s)
             listOfNotNull(r.versions[key]?.get(name)?.takeIf { it.isNotEmpty() }?.let { "$key/$route@$it" }, "$key/$route")
         }.orEmpty()
-        return (own + now).distinct()
+        return (now + own).distinct()
     }
 
     private fun areaHolding(r: Record, copies: Map<String, List<String>>): io.github.jasondorjeshort.dystopo.packs.Holdings.Holding {
