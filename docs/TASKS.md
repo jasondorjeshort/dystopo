@@ -209,6 +209,7 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T577 (the key), T583a.
 **Done when:** a piece built by the server equals the phone's for the same tiles, byte for byte with the time and name fixed, or in the routes it gives if the two machines' arithmetic differs; the ask of a piece not ready returns at once with "building"; `check` green.
 **Checks:** `{"checks":[{"name":"piece-route-tests","run":["{wt}/gradlew.bat",":serverlib:test","--tests","*PieceRoutes*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-23. The rules for the phone's side are in T578a and T583a. Not measured: the background pass over a large pack.
 
 ### T583a. Ready pieces from the server
 **Goal:** a download asks the server for each block's piece first and builds only what it does not get, so a box drawn with a server set routes about as soon as a pack did.
