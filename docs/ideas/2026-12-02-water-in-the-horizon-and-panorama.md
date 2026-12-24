@@ -34,3 +34,13 @@ What the build left, each wanted in the owner's words above or named by ADR 0087
 - Narrow water the record's sampling misses (ADR 0087's T546 prediction, missed at `table-mountain` and Rainier's summit;
   T547 measured 8 of 55 shapes in sight to 30 km untouched from `niederhorn` and 14 of 120 from `crown-point`): a finer
   record (ADR 0087 Consequences, thinning) if it shows on the phone.
+
+Plan: streams only, one Opus-class pass after ADR 0080's roads build, which makes `.../horizon/DrapedLines.kt` and is not built yet.
+(1) `shared`: the draped lines also take `waterway`: rivers from the names read's tiles, streams within about 10 km from z13. Public
+tiles hold no stream below z13 (counted in cached tiles, 2026-12-24) and the names read stops at z12 (`TileClasses.finest`), so z13 is
+read from maps held on the phone only, never online (ADR 0087 item 6). No tunnels, no river line inside a water polygon.
+(2) App: a synced "Streams" switch beside Water in the sky views and the List, off by default (the owner's word was "option"), with a
+line saying why none show. (3) `streams` in `GET /panorama` and `GET /horizon`, a debug switch and a `devtool panorama` flag.
+Verify: unit tests (behind a ridge, a tunnel, a river in a lake); PNGs and phone frames at `rainier` and `niederhorn`; skylines unchanged.
+Out of scope: names, drainage lines, the camera look, the other two items above. On landing, remove this block and the streams item but
+keep the file: land colour still needs its coverage measurement and the roads, the finer record a sighting on the phone.
