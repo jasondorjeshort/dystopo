@@ -20,6 +20,12 @@ import kotlin.random.Random
 /** T580, debug: the phone as v0.1.60 left it ([oldIndex]) and what a thousand shards cost a query ([bench]). */
 object SearchFixtures {
     /**
+     * `POST /search/fixture/damage?shard=<z>/<x>/<y>`: a byte in the middle of that shard's index file is another, and no index is kept
+     * in memory: the next query that reads it finds it damaged.
+     */
+    fun damage(shard: String): Map<String, Any?> = linkedMapOf("shard" to shard, "damaged" to PlaceSearch.damage(shard))
+
+    /**
      * `POST /search/fixture/old-index?pack=<name>` or `?area=<id>`: the index file of one map or area as the app wrote it before the
      * shards, built from its own tiles; the shards and all that is known of them go, as at the first start after the update.
      */

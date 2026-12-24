@@ -175,7 +175,8 @@ object SearchShards {
      * map's tiles cut at its box count here: where no other copy has the ground they are all there is).
      *
      * A copy's leaves are its tiles at the deepest zoom it reaches in the block, so one deep tile beside a wide shallower copy does
-     * not take the rest of the block's names away, and a tile its source has nothing under is none.
+     * not take the rest of the block's names away, and a tile its source has nothing under is none. Where two areas of one source,
+     * one at less detail, have their tiles in one copy, that copy comes twice, the second time cut at the lesser zoom ([upTo]).
      */
     fun scan(block: BlockKey, copies: List<BlockTiles>): Scan {
         require(!block.isTrunk) { "$block is no block" }
@@ -201,6 +202,10 @@ object SearchShards {
         }
         return Scan(tiles, leaves, above)
     }
+
+    /** [tiles] of [block] down to zoom [z] alone. */
+    fun upTo(block: BlockKey, tiles: BlockTiles, z: Int): BlockTiles =
+        if (z < block.z) BlockTiles() else BlockTiles.whole(block, minOf(z, block.holds)).let { w -> BlockTiles(tiles.upper and w.upper, tiles.deep and w.deep, if (w.fifth.isEmpty()) emptyList() else tiles.fifth) }
 
     /**
      * The shards over [blocks] (each once) and [trunk], the tiles above them that are read. [previous] are the shard keys there are

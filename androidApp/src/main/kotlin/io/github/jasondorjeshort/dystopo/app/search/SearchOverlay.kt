@@ -66,6 +66,7 @@ object SearchUi {
     /** T580: the text [hits] answer (they come a moment after it was typed), and whether more may match in indexes there was no time to read. */
     var answered by objectStateOf<String?>(null)
     private var cutShort = false
+    private val box = BoxAsk()
 
     /** T255: what the offline maps hold at the camera's centre, read while the box is [wanted] (null otherwise). */
     var coverage by objectStateOf<MapCoverage?>(null)
@@ -138,11 +139,15 @@ object SearchUi {
             cutShort && q.isNotEmpty() -> SEARCH_CUT_SHORT
             else -> null
         }
-        if (q.isEmpty()) { hits = emptyList(); answered = null; cutShort = false; return }
+        if (q.isEmpty()) { box.forget(); hits = emptyList(); answered = null; cutShort = false; return }
         val target = DystopoApp.instance.map.map?.cameraPosition?.target
+        val state = PlaceSearch.answersState()
+        if (!box.due(q, target?.latitude, target?.longitude, state, io.github.jasondorjeshort.dystopo.app.Foreground.started)) return // T580
+        val asked = box.asked(q, target?.latitude, target?.longitude, state)
         PlaceSearch.ask(q, target?.latitude, target?.longitude, limit = 8) { found ->
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                if (query.trim() != q) return@post
+                if (!box.over(asked, found != null, found?.cutShort == true) || query.trim() != q) return@post
+                if (found == null && answered == q) return@post // what it had stays till it is asked again
                 hits = found?.hits.orEmpty()
                 answered = q
                 cutShort = found?.cutShort == true
@@ -186,6 +191,7 @@ object SearchUi {
     /** Clears the text, the results and the marker. Main thread. */
     fun clear() {
         query = ""
+        box.forget()
         hits = emptyList()
         answered = null
         open = false

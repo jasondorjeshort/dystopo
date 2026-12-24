@@ -11,7 +11,7 @@ import io.github.jasondorjeshort.dystopo.search.PlaceKind
  * - `GET /search?q=&lat=&lon=[&limit=][&kind=peak,hut]`: hits from everything the phone holds, ranked around lat/lon (default: the
  *   camera centre). Each hit's `pack` names the smallest area kept as tiles there, else the offline map there, and `source` says which it
  *   is: `map`, `area` or `cache` (the map viewed earlier, listed after every other). 503 while there is no index yet and one is
- *   coming; `cutShort`: the time ([PlaceSearch.QUERY_MS]) or the memory did not do for every index that may hold the name. T255:
+ *   coming; `cutShort`: the time ([PlaceSearch.QUERY_MS]) did not do for every index that may hold the name. T255:
  *   `reason`, why the hits are what they are at lat/lon: `found` and `no-match` where an offline map with a vector archive or an
  *   area kept as tiles covers it, `tiles-only` where only map tiles draw there (viewed earlier, cut from a wider zoom, terrain only;
  *   hits from elsewhere still listed), `no-map` where nothing on the phone does, `indexing` while that area's first index is built;
@@ -22,7 +22,7 @@ import io.github.jasondorjeshort.dystopo.search.PlaceKind
  *   `index.shards`: the shards what is held is cut into (`planned`, `current`, `files`, `bytes`, `entries`, `split`, `fewerZooms`,
  *   `list` with each one's `content`), the work (`phase`, `building`, `runs`, `lookMs`, `rebuilt` the shards built since the start,
  *   `compared` those whose tiles were only read and found the same, `recent` builds with their time, heap and `guard`), and the memory
- *   (`summaryBytes`, `inMemory` `indexes`, `bytes`, `limitBytes`, `reads`). `index.old`: index files from before the shards that still
+ *   (`summaryBytes`, `inMemory` `indexes`, `bytes`, `limitBytes`, `reads`); `blocksCounted`: blocks whose tiles' sizes had to be asked. `index.old`: index files from before the shards that still
  *   answer. `index.packs` and `index.areas`: how each map and area stands, over the shards on its ground (one may count for several):
  *   `status` (`queued`, `loading`, `waiting` for the heap guard, `building`, `ready`, `refused`, `error`), `progress`, `entries`,
  *   `answers`, `shards`, `shardsCurrent`; an area also `areaId`, `zooms`, `deepestZoom`, `lessDetail` (no z14: fewer places),
@@ -34,7 +34,8 @@ import io.github.jasondorjeshort.dystopo.search.PlaceKind
  *   `POST /search/guard?maxBytes=N|off` fixes the heap guard's limit for the index builds (no wait; `off` reads the heap again), so a
  *   refusal and a build at fewer zooms can be tried on an emulator.
  * - T580: `POST /search/fixture/old-index?pack=<name>|area=<id>`: the phone as v0.1.60 left it: that index file beside the map or
- *   area, and no shard. `GET /search/bench?shards=1000`: the time and memory of a query over that many made-up shards.
+ *   area, and no shard. `POST /search/fixture/full?on=1|0`: no shard's index can be saved, as with a full storage.
+ *   `POST /search/fixture/damage?shard=<shard>`: that shard's file is damaged. `GET /search/bench?shards=1000`: the time and memory of a query over that many made-up shards.
  * - `POST /search/ui?q=`: type [q] into the search box (opens the result list), as a user would. T149: `?focus=1|0`
  *   gives the text field the focus or takes it away, as a tap in the box or Back does (`ui.focused`).
  * - `POST /search/select?q=[&i=0]`: choose result i for q, as a tap does: camera move and marker.
@@ -94,6 +95,11 @@ object SearchRoutes {
                 Response.json(mapOf("index" to PlaceSearch.json(app)))
             }
             "POST" to "/search/fixture/old-index" -> Response.json(io.github.jasondorjeshort.dystopo.app.search.SearchFixtures.oldIndex(app, r.query["pack"], r.query["area"])) // T580
+            "POST" to "/search/fixture/full" -> { // T580
+                PlaceSearch.noSpace = r.query["on"] == "1"
+                Response.json(mapOf("noSpace" to PlaceSearch.noSpace))
+            }
+            "POST" to "/search/fixture/damage" -> Response.json(io.github.jasondorjeshort.dystopo.app.search.SearchFixtures.damage(r.query["shard"] ?: return bad("shard required"))) // T580
             "GET" to "/search/bench" -> Response.json(io.github.jasondorjeshort.dystopo.app.search.SearchFixtures.bench(r.query["shards"]?.toIntOrNull()?.coerceIn(1, 5000) ?: 1000)) // T580
             "POST" to "/search/fixture/viewed" -> Response.json(seedViewed(app, r.query)) // T439
             "DELETE" to "/search/fixture/viewed" -> Response.json(evictViewed(app)) // T439

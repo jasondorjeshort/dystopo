@@ -16,6 +16,7 @@ import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
+import io.github.jasondorjeshort.dystopo.search.ByteFeed
 import io.github.jasondorjeshort.dystopo.search.MultiPackSearch
 import io.github.jasondorjeshort.dystopo.search.PackHit
 import io.github.jasondorjeshort.dystopo.search.PlaceKind
@@ -39,18 +40,19 @@ import java.util.concurrent.atomic.AtomicLong
  * **The shards** (T580, ADR 0089 items 5 and 11). What the maps and areas hold is one set of tiles, each place's ground from the one
  * copy that is the pick there ([PickedPlaces]), cut into shards of at most [shardBudget] of tiles ([SearchShards]): a z8 tile, a
  * dense one split to z9 or z10. Each has an index file ([ShardStore]) and a summary of a few KB kept in memory, which says whether
- * it can answer a query. A query reads only those that can, the nearest first, into a cache of at most [cache]`.limit`; what does
- * not fit is read, asked and let go. After [QUERY_MS] no more is read and the list says so ([Found][MultiPackSearch.Found]).
+ * it can answer a query. A query reads only those that can, the nearest first, into a cache of at most [cache]`.limit`; one that the
+ * heap has no room for is read through from its file and not kept ([PlaceFinder]). After [QUERY_MS] no more is read and the list
+ * says so ([Found][MultiPackSearch.Found]).
  *
  * **When it is built.** Nothing is loaded or built until a use asks (T149; ADR 0071): [ensure] is called by a query and by the search
  * box while it is open or holds text; [peek] and [json] only read the state. [ShardRun] then looks at what the phone holds and builds
  * the shards whose tiles changed, nearest first, one at a time in the app's build turn, waiting while the app is off the screen. A
  * change is looked for again at once after a map was switched, installed or deleted or an area came or went, else a minute or more
  * after the last look. Each build asks the heap guard first ([estimateBytes]); with no room a shard that has no index is read at
- * fewer zooms (larger places only), else its old one goes on answering, and the build is tried again later.
+ * fewer zooms (larger places only), else its old one goes on answering, and the build is tried again later, as is a fuller one.
  *
  * **From before the shards**: a map's `<name>-search.idx` and an area's `files/areas/<id>-search.idx` answer from the first query on
- * ([Old]), each until every shard over its holder's ground is there; then the file is deleted.
+ * ([Old]), each until every shard over its holder's ground is there, whole and saved ([ShardRules.retires]); then it is deleted.
  *
  * **The map viewed earlier** (T439, ADR 0077): the tile cache's vector tiles that no area holds, one index of its own ([Viewed],
  * `files/search/viewed-earlier-search.idx`), rebuilt when its tiles change; its places come after every other. A hit there does not
@@ -110,7 +112,10 @@ object PlaceSearch {
 
     // ---- the shards ----
 
-    private val store: ShardStore by lazy { ShardStore(File(filesRoot(DystopoApp.instance), ShardStore.DIR)) }
+    private val store: ShardStore by lazy { ShardStore(File(filesRoot(DystopoApp.instance), ShardStore.DIR), lost = { k -> current -= k; soon = true }) }
+
+    /** What the last look counted, kept over a restart. */
+    private val sizes: LookSizes by lazy { LookSizes(File(store.dir, LookSizes.NAME)) }
 
     /** The indexes in memory: at most 64 MB, an eighth of a smaller heap. */
     val cache = IndexCache(minOf(64L shl 20, Runtime.getRuntime().maxMemory() / 8))
@@ -143,6 +148,7 @@ object PlaceSearch {
     private val builds = AtomicLong()
     private val compared = AtomicLong()
     private val runs = AtomicLong()
+    private val forgotten = AtomicLong()
     private val recent = ArrayDeque<Map<String, Any?>>()
 
     private val worker: ExecutorService = Executors.newSingleThreadExecutor { r ->
@@ -176,25 +182,21 @@ object PlaceSearch {
 
     private fun due(app: DystopoApp, now: Long): Boolean {
         val u = under
-        if (soon) return true
-        if (u != null && (u.tiles !== app.tiles || u.areas != areaKeys())) return true // a run in progress, too: one more after it
-        if (phase != null) return false
-        if (u == null) return true
-        val since = now - endedAt
         val there = store.shards
-        return when {
-            runError != null || refused.keys.any { it !in there } -> since >= REFUSED_RETRY_MS
-            since >= REFUSED_RECHECK_MS && (refused.isNotEmpty() || failed.isNotEmpty()) -> true
-            else -> u.generation != app.tiles.picks.generation && since >= maxOf(RECHECK_MS, 10 * runMs)
-        }
+        return ShardRules.due(
+            asked = soon, other = u != null && (u.tiles !== app.tiles || u.areas != areaKeys()), running = phase != null, known = u != null, since = now - endedAt, tookMs = runMs,
+            missing = runError != null || refused.keys.any { it !in there },
+            lacking = refused.isNotEmpty() || failed.isNotEmpty() || seen?.look?.plan?.keys?.any { there[it]?.fewerZooms == true } == true,
+            changed = u?.generation != app.tiles.picks.generation,
+        )
     }
 
     /** What the phone holds now, as search reads it. */
     private fun picked(app: DystopoApp): PickedPlaces {
         val t = app.tiles
-        val kept = areaRecords().map { "area:${it.id}" }.toSet()
+        val kept = areaRecords().associate { "area:${it.id}" to it.heldArea.maxZoom } // less than its own while a raise of its detail is not finished
         val held = OnlineService.get(app).heldReader
-        return PickedPlaces(t.held, t.picks::block, t.picks.holdings.filter { it.kind != Holdings.Kind.AREA || it.id in kept }) { h ->
+        return PickedPlaces(t.held, t.picks::block, t.picks.holdings.filter { it.kind != Holdings.Kind.AREA || it.id in kept }, { h -> h.vector!!.maxZoom.let { minOf(it, kept[h.id] ?: it) } }, sizes) { h ->
             if (h.ofMap) t.packs.sizeOf(h.copy, h.z, h.x, h.y) else held.size(h.copy, h.z, h.x, h.y, AreaTiles.EXT)
         }
     }
@@ -234,6 +236,7 @@ object PlaceSearch {
 
     private class Work(private val planned: Map<String, Map<Int, Int>>) : ShardRun.Work {
         private var admission: HeapGuard.Admission? = null
+        private var full = false // the last build was refused: the next one does not wait for room again
         private var watch: HeapGuard.Watch? = null
 
         override fun checkpoint() { Foreground.block() } // ADR 0071: off the screen the work waits
@@ -261,7 +264,8 @@ object PlaceSearch {
         override fun admit(s: SearchShard, bytes: Map<Int, Long>): List<Int>? {
             phase = "waiting"
             fun at(z: List<Int>) = z.sumOf { bytes[it] ?: 0L }
-            var a = HeapGuard.admitBuild("search ${s.key}", estimateBytes(at(s.zooms)), testLimit = guardMaxBytes)
+            var a = HeapGuard.admitBuild("search ${s.key}", estimateBytes(at(s.zooms)), testLimit = guardMaxBytes, waitMs = if (full) 0 else HeapGuard.BUILD_WAIT_MS)
+            full = a.refused
             var zooms = s.zooms
             // T405: a shard too large for the heap reads fewer zooms rather than nothing, but not in place of a fuller index it has.
             if (a.refused && store.shards[s.key]?.fewerZooms != false) for (z in fewerZoomsThatFit(s.zooms, ::at, a.limitBytes)) {
@@ -269,10 +273,12 @@ object PlaceSearch {
                 if (b.admitted) { a = b; zooms = z; break }
             }
             admission = a
-            if (a.refused) { refused[s.key] = a; return null }
+            if (a.refused) return null
             phase = "building"
             return zooms
         }
+
+        override fun refused(s: SearchShard) { admission?.let { refused[s.key] = it } }
 
         override fun building(s: SearchShard, done: Int, total: Int) { building = Building(s, done, total) }
 
@@ -315,13 +321,7 @@ object PlaceSearch {
 
     /** Deletes the shards nothing on the phone lies over any more, in use or not, by boxes; none on any doubt ([RoutePieces.boxes]). */
     private fun sweep(app: DystopoApp, look: PickedPlaces.Look) {
-        runCatching {
-            val left = store.all().keys.filter { k -> look.plan.keys.none { it.meets(k) } }
-            if (left.isNotEmpty()) {
-                val boxes = RoutePieces.boxes(app) ?: return@runCatching
-                for (k in left) if (if (k.overview) boxes.isEmpty() else boxOf(k).let { t -> boxes.none { it[0] <= t.maxLon && t.minLon <= it[2] && it[1] <= t.maxLat && t.minLat <= it[3] } }) store.remove(k)
-            }
-        }.onFailure { Log.w(TAG, "sweeping the search shards failed", it) }
+        runCatching { ShardRules.orphans(store.all().keys, look.plan.keys) { RoutePieces.boxes(app) }.forEach(store::remove) }.onFailure { Log.w(TAG, "sweeping the search shards failed", it) }
         sweepOrphans(app)
     }
 
@@ -329,12 +329,27 @@ object PlaceSearch {
     fun restart() {
         worker.submit {
             store.all().keys.forEach(store::remove)
+            sizes.forget()
             cache.clear()
             current.clear(); refused.clear(); failed.clear()
             seen = null; under = null; olds = null
             synchronized(recent) { recent.clear() }
         }.get()
     }
+
+    /** Debug ([SearchFixtures.damage]). */
+    fun damage(shard: String): Boolean {
+        val k = store.all().keys.firstOrNull { it.toString() == shard } ?: throw NoSuchElementException("no shard '$shard'")
+        val f = File(store.dir, k.fileName)
+        java.io.RandomAccessFile(f, "rw").use { it.seek(f.length() / 2); val b = it.read(); it.seek(f.length() / 2); it.write(b xor 0x55) }
+        cache.clear()
+        return true
+    }
+
+    /** Debug (`POST /search/fixture/full`): no index can be saved, as with a full storage. */
+    var noSpace: Boolean
+        get() = store.noSpace
+        set(on) { store.noSpace = on }
 
     /** The shards' files, for the storage row. */
     fun bytes(): Long = store.bytes()
@@ -362,7 +377,7 @@ object PlaceSearch {
 
     /** Deletes the old index of each holder whose ground has all its shards now. */
     private fun retire(look: PickedPlaces.Look) {
-        val gone = olds.orEmpty().values.filter { o -> o.id in look.names && look.holders[o.id].orEmpty().all { it in current } }
+        val gone = olds.orEmpty().values.filter { o -> ShardRules.retires(o.id, o.file, look, current, store) }
         for (o in gone) if (o.file.delete()) {
             cache.drop(o.file.path)
             olds = olds.orEmpty() - o.id
@@ -396,6 +411,7 @@ object PlaceSearch {
     /** A deleted pack's old index is let go (the pack manager deletes its file); its shards go with the next look. */
     fun forget(pack: String) {
         olds?.get("map:$pack")?.let { cache.drop(it.file.path); olds = olds.orEmpty() - it.id }
+        forgotten.incrementAndGet()
         soon = true
     }
 
@@ -509,7 +525,10 @@ object PlaceSearch {
 
     // ---- a query ----
 
-    private val queries = AtomicLong()
+    private val finder = PlaceFinder(cache, { HeapGuard.Heap.now().spareBytes }, SystemClock::elapsedRealtime, QUERY_MS)
+
+    /** What the answers were made of: another one than before says that the same text may find something else now. No file is read. */
+    fun answersState(app: DystopoApp = DystopoApp.instance): Any = listOf(builds.get(), forgotten.get(), viewed.summary?.key, System.identityHashCode(app.tiles), areaKeys())
 
     /** How long a query reads indexes that are not in memory; then it lists what it has. */
     const val QUERY_MS = 1_500L
@@ -520,41 +539,39 @@ object PlaceSearch {
      */
     fun find(query: String, lat: Double?, lon: Double?, limit: Int = 20, kinds: Set<PlaceKind>? = null, stop: () -> Boolean = { false }): MultiPackSearch.Found? {
         val app = DystopoApp.instance
-        val t0 = SystemClock.elapsedRealtime()
         if (lat != null && lon != null) near = lat to lon
         val all = ensure(app)
-        val there = store.all()
-        val before = olds ?: findOlds(app).also { olds = it }
-        val number = queries.incrementAndGet()
-        var short = false
-        fun source(pack: String, name: String, summary: () -> ShardSummary?, weight: Long, alone: Boolean, read: () -> SearchIndex?) = MultiPackSearch.Source(
-            pack, { t, fuzzy -> summary()?.may(t, fuzzy) ?: true }, { cache.has(name) },
-        ) {
-            cache.get(name, number, alone) {
-                if (HeapGuard.Heap.now().spareBytes < weight) { short = true; null } else read()
-            }
-        }
         val holdings = app.tiles.picks.holdings.filter { !it.off && it.vector != null }
         val look = seen?.look
-        val shards = there.filterKeys { answers(it, look, holdings) }.map { (k, sum) ->
-            distance(boxOf(k)) to source(SHARD + k, nameOf(k, sum.key), { sum }, sum.weight, false) { store.read(k) }
-        }
-        val old = before.values.map { o ->
-            distance(o.box) to source(o.name, o.file.path, { o.summary }, o.summary?.weight ?: (OLD_WEIGHT * o.bytes), true) {
-                runCatching { SearchIndex.decode(o.file.readBytes()) }.getOrNull()?.also { o.summary = ShardSummary.of(it, o.bytes, "") }
+        var none = false
+        val found = finder.find(query, lat, lon, limit, kinds, stop) {
+            val shards = store.all().filterKeys { answers(it, look, holdings) }.map { (k, sum) ->
+                distance(boxOf(k)) to PlaceFinder.Held(SHARD + k, nameOf(k, sum.key), { sum }, sum.weight + 2 * sum.fileBytes, { store.read(k) }) { store.scan(k, it) }
             }
+            val old = (olds ?: findOlds(app).also { olds = it }).values.map { o ->
+                distance(o.box) to PlaceFinder.Held(o.name, o.file.path, { o.summary }, o.summary?.let { it.weight + 2 * o.bytes } ?: (OLD_WEIGHT * o.bytes), {
+                    runCatching { SearchIndex.decode(o.file.readBytes()) }.getOrNull()?.also { o.summary = ShardSummary.of(it, o.bytes, "") }
+                }) { scanFile(o.file, it) }
+            }
+            ((shards + old).sortedBy { it.first }.map { it.second } to listOfNotNull(viewedHeld())).also { (a, b) -> none = a.isEmpty() && b.isEmpty() }
         }
-        if (viewed.summary == null && viewed.status != "ready" && viewed.file.length().let { it > 0 && HeapGuard.Heap.now().spareBytes >= OLD_WEIGHT * it }) {
-            runCatching { readViewed(viewed) }.getOrNull()?.let { cache.put(viewedName(viewed), it, number, alone = true) } // a start's first query
-        }
-        val v = viewed.takeIf { Holdings.From.CACHE in members() && it.summary != null }
-        val last = listOfNotNull(v?.let { source(CacheTiles.NAME, viewedName(it), { it.summary }, it.summary?.weight ?: 0L, true) { readViewed(it) } })
-        if (shards.isEmpty() && old.isEmpty() && last.isEmpty() && all.any { it.status != "ready" }) return null
-        val found = MultiPackSearch.search((shards + old).sortedBy { it.first }.map { it.second }, query, lat, lon, limit, kinds, last) { stop() || SystemClock.elapsedRealtime() - t0 > QUERY_MS }
+        if (none && all.any { it.status != "ready" }) return null
         val areas = areaRecords().map(::refOf)
         val hits = found.hits.map { h -> if (h.pack.startsWith(SHARD)) PackHit(nameAt(h, areas, holdings, look), h.hit) else h }
-        return MultiPackSearch.Found(hits, found.cutShort || short)
+        return MultiPackSearch.Found(hits, found.cutShort)
     }
+
+    /** The map viewed earlier's index, the file of the last start before it was looked at; null when there is none. */
+    private fun viewedHeld(): PlaceFinder.Held? {
+        val v = viewed.takeIf { Holdings.From.CACHE in members() } ?: return null
+        val sum = v.summary
+        val bytes = sum?.fileBytes ?: v.file.length()
+        if (sum == null && (v.status == "ready" || bytes == 0L)) return null
+        return PlaceFinder.Held(CacheTiles.NAME, if (sum == null) v.file.path else viewedName(v), { sum }, sum?.let { it.weight + 2 * bytes } ?: (OLD_WEIGHT * bytes), { readViewed(v) }) { scanFile(v.file, it) }
+    }
+
+    private fun scanFile(f: File, ask: (open: () -> ByteFeed) -> SearchIndex?): SearchIndex? =
+        try { PlaceFinder.lend(f, ask) } catch (e: IllegalArgumentException) { null.also { Log.w(TAG, "${f.name} does not read", e) } }
 
     /** [find]'s hits. */
     fun search(query: String, lat: Double?, lon: Double?, limit: Int = 20, kinds: Set<PlaceKind>? = null): List<PackHit>? = find(query, lat, lon, limit, kinds)?.hits
@@ -562,8 +579,8 @@ object PlaceSearch {
     /** What names a shard while a query runs: no map's or area's name begins so. */
     private const val SHARD = "\u0000"
 
-    /** An index read takes about so many times its file of the heap, the file's bytes among them, until it was weighed. */
-    private const val OLD_WEIGHT = 8L
+    /** Reading a whole index takes at most so many times its file of the heap, the file's bytes twice among them (measured: `AreaIndexMemoryTest`). */
+    const val OLD_WEIGHT = 12L
 
     /** Whether shard [k] has places of a map or area in use: those planned over its ground, or before the first look those whose box touches it. */
     private fun answers(k: ShardKey, look: PickedPlaces.Look?, holdings: List<Holdings.Holding>): Boolean =
@@ -582,13 +599,17 @@ object PlaceSearch {
     private val asker: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-search-query").apply { isDaemon = true } }
     private val asked = AtomicLong()
 
-    /** [find] off the UI's thread, for the box: only the newest question is answered; [then] is called on the query's thread. */
+    /**
+     * [find] off the UI's thread, for the box: only the newest question is answered; [then] is called on the query's thread, with null
+     * when there is no index yet or the app went off the screen meanwhile.
+     */
     fun ask(query: String, lat: Double?, lon: Double?, limit: Int, then: (MultiPackSearch.Found?) -> Unit) {
         val mine = asked.incrementAndGet()
         asker.execute {
             if (asked.get() != mine) return@execute
-            val found = runCatching { find(query, lat, lon, limit) { asked.get() != mine } }.onFailure { Log.w(TAG, "the search failed", it) }.getOrNull()
-            if (asked.get() == mine) then(found)
+            val found = runCatching { find(query, lat, lon, limit) { asked.get() != mine || !Foreground.started } }
+                .getOrElse { Log.w(TAG, "the search failed", it); MultiPackSearch.Found(emptyList(), false) }
+            if (asked.get() == mine) then(found.takeIf { Foreground.started })
         }
     }
 
@@ -710,7 +731,7 @@ object PlaceSearch {
                 "current" to look?.plan?.keys?.count { it in current }, "refused" to refused.keys.map { it.toString() }, "failed" to failed.mapKeys { it.key.toString() }, "error" to runError,
                 "split" to look?.plan?.shards?.count { it.key.z > SearchShards.SHARD_ZOOM }, "fewerZooms" to there.values.count { it.fewerZooms }, "budgetBytes" to shardBudget,
                 "phase" to phase, "building" to building?.let { linkedMapOf("shard" to it.shard.key.toString(), "tiles" to it.done, "of" to it.total) },
-                "runs" to runs.get(), "runMs" to runMs, "lookMs" to look?.ms, "blocks" to look?.blocks,
+                "runs" to runs.get(), "runMs" to runMs, "lookMs" to look?.ms, "blocks" to look?.blocks, "blocksCounted" to sizes.counted, "noSpace" to noSpace,
                 "rebuilt" to builds.get(), "compared" to compared.get(), "recent" to synchronized(recent) { recent.toList() },
                 "summaryBytes" to there.values.sumOf { it.filterBytes.toLong() + 200 }, "inMemory" to linkedMapOf("indexes" to cache.count, "bytes" to cache.bytes, "limitBytes" to cache.limit, "reads" to cache.reads),
                 "list" to look?.plan?.shards?.map { p -> linkedMapOf("shard" to p.key.toString(), "tiles" to p.tiles, "tilesBytes" to p.bytes, "current" to (p.key in current), "entries" to there[p.key]?.entries, "content" to there[p.key]?.key) },

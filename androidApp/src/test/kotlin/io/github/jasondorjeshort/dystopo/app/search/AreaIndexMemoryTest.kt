@@ -4,6 +4,10 @@ import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.search.PlaceKind
+import io.github.jasondorjeshort.dystopo.search.SearchEntry
+import io.github.jasondorjeshort.dystopo.search.SearchIndex
+import io.github.jasondorjeshort.dystopo.search.SearchSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -46,6 +50,25 @@ class AreaIndexMemoryTest {
         // An area that fits whole is never offered fewer zooms (the full build is asked first); one zoom has nothing to drop.
         assertEquals(emptyList(), PlaceSearch.fewerZoomsThatFit(listOf(14), at, 100_000 * mb))
         assertEquals("Larger places only in West: too big to index them all", areaFewerZoomsLine("West"))
+    }
+
+    /** T580: what is asked of the heap before an index is read whole, against what it takes: many places of few or of new words, short names and long. */
+    @Test
+    fun anIndexTakesNoMoreOfTheHeapThanIsAskedForIt() {
+        val rnd = kotlin.random.Random(580)
+        fun word(n: Int) = buildString { repeat(n) { append('a' + rnd.nextInt(26)) } }
+        val known = List(3_000) { word(4 + rnd.nextInt(6)) }
+        fun ratio(name: () -> String, ele: Boolean): Double {
+            val idx = SearchIndex.of(List(20_000) { SearchEntry(name(), null, PlaceKind.LAKE, -121.0 + rnd.nextDouble(), 46.0 + rnd.nextDouble(), 40, 12, if (ele) 1200 else null) }, SearchSource("t", "f", listOf(10, 12, 14), 0))
+            val bytes = idx.encode().size
+            return (idx.heapBytes + 2.0 * bytes) / bytes
+        }
+        val ratios = listOf(
+            "known words" to ratio({ "${known.random(rnd)} ${known.random(rnd)}" }, true), "new words" to ratio({ "${word(7)} ${word(5)}" }, false),
+            "short" to ratio({ word(4) }, false), "long" to ratio({ List(5) { word(8) }.joinToString(" ") }, false),
+        )
+        println("T580-weight $ratios")
+        assertTrue(ratios.all { it.second <= PlaceSearch.OLD_WEIGHT }, "$ratios")
     }
 
     @Test

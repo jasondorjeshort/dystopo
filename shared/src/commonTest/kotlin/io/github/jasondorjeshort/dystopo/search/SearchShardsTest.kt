@@ -322,6 +322,52 @@ class SearchShardsTest {
         assertEquals(2, MultiPackSearch.search(parts + ("8/40/90" to index(far)), "nisqually").size)
     }
 
+    /** T580: a lake two shards see is one where what they saw touches, and two lakes of one name near each other stay two. */
+    @Test
+    fun aLakeTwoShardsSeeIsListedOnceAndItsNamesakeNot() {
+        fun lake(lon: Double, w: Double, e: Double) = index(SearchEntry("Lost Lake", null, PlaceKind.LAKE, lon, 46.77, 50, 14, null, EntryBox(w, 46.769, e, 46.771)))
+        val one = "a" to lake(-121.70, -121.72, -121.69)
+        assertEquals(1, MultiPackSearch.search(listOf(one, "b" to lake(-121.67, -121.69, -121.66)), "lost lake").size)
+        assertEquals(2, MultiPackSearch.search(listOf(one, "b" to lake(-121.67, -121.68, -121.66)), "lost lake").size, "800 m of land between them")
+    }
+
+    // ---- an index read through, not held ----
+
+    @Test
+    fun aFileReadThroughGivesWhatTheIndexGives() {
+        val rnd = Random(581)
+        val words = List(400) { (0 until 3 + rnd.nextInt(6)).map { 'a' + rnd.nextInt(26) }.joinToString("") }
+        val entries = List(9_000) { i ->
+            val lon = -122.0 + rnd.nextDouble()
+            SearchEntry("${words.random(rnd)} ${if (i % 3 == 0) "Creek" else words.random(rnd)}", if (i % 7 == 0) "\u00c9tala $i" else null, if (i % 3 == 0) PlaceKind.STREAM else PlaceKind.LAKE, lon, 46.0 + rnd.nextDouble(), rnd.nextInt(100), 12, if (i % 5 == 0) i else null, if (i % 3 == 0) EntryBox(lon, 46.2, lon + 0.1, 46.3) else null)
+        }
+        val idx = index(*entries.toTypedArray())
+        for (bytes in listOf(idx.encode(), idx.encode(1))) {
+            val whole = SearchIndex.decode(bytes)
+            val feed = { var at = 0; ByteFeed { into -> minOf(into.size, 1_000 + at % 77, bytes.size - at).also { n -> bytes.copyInto(into, 0, at, at + n); at += n } } }
+            fun hits(i: SearchIndex, q: String, kinds: Set<PlaceKind>?) = i.search(q, 46.5, -121.5, 20, kinds).map { listOf(it.entry.name, it.entry.lon, it.entry.lat, it.entry.ele, it.entry.box, it.match) }
+            // "creek" names 3,000 of them, more than are held at a time; the last is a letter off, "zzzzzzz" none.
+            for (q in listOf("creek", "c", words[5], "${words[7]} cre", "etala 77", "${words[9].take(2)} ${words[10].take(1)}", "creec", "zzzzzzz", "")) for (kinds in listOf(null, setOf(PlaceKind.LAKE))) {
+                val part = assertNotNull(SearchIndexScan.find(q, 46.5, -121.5, 20, kinds, open = feed))
+                assertEquals(hits(whole, q, kinds), hits(part, q, kinds), "'$q' $kinds")
+                assertTrue(part.entries.size < 2_000)
+            }
+            var n = 0
+            SearchIndexScan.forEachPlace(feed) { assertEquals(whole.entries[n++], it); n < 500 }
+            assertEquals(500, n)
+            assertNull(SearchIndexScan.find("creek", null, null, 20, stop = { true }, open = feed))
+        }
+    }
+
+    @Test
+    fun aDamagedFileReadThroughIsRefused() {
+        val bytes = index(*Array(300) { SearchEntry("Lake $it", null, PlaceKind.LAKE, 6.9, 45.9, 50, 12, null) }).encode()
+        fun find(b: ByteArray) = SearchIndexScan.find("lake", null, null, 5) { var at = 0; ByteFeed { into -> minOf(into.size, b.size - at).also { n -> b.copyInto(into, 0, at, at + n); at += n } } }
+        assertEquals(5, find(bytes)!!.search("lake", limit = 5).size)
+        for (n in listOf(0, 3, 40, bytes.size / 2, bytes.size - 1)) assertFailsWith<IllegalArgumentException>("cut at $n") { find(bytes.copyOf(n)) }
+        for (at in listOf(4, bytes.size / 3, bytes.size - 2)) assertFailsWith<IllegalArgumentException>("changed at $at") { find(bytes.copyOf().also { it[at] = (it[at] + 1).toByte() }) }
+    }
+
     @Test
     fun versionTwoReadsVersionOne() {
         val box = EntryBox(-121.80, 46.76, -121.70, 46.78)

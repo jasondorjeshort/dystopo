@@ -137,7 +137,7 @@ class SearchIndex private constructor(
         var candidates: IntArray? = null
         for (t in qTokens) {
             var ids = prefixPostings(t)
-            if (ids.isEmpty() && fuzzy && t.length >= 4) {
+            if (ids.isEmpty() && fuzzy && t.length >= FUZZY_LENGTH) {
                 ids = fuzzyPostings(t)
                 if (ids.isNotEmpty()) usedFuzzy = true
             }
@@ -197,8 +197,7 @@ class SearchIndex private constructor(
         val lists = ArrayList<IntArray>()
         for (i in tokens.indices) {
             val tok = tokens[i]
-            if (tok.isEmpty() || tok[0] != t[0] && (tok.length < 2 || t.length < 2 || tok[1] != t[1])) continue
-            if (withinOneEdit(t, tok)) lists += postings[i]
+            if (oneOff(t, tok)) lists += postings[i]
         }
         return union(lists)
     }
@@ -321,21 +320,7 @@ class SearchIndex private constructor(
                 val builtAt = r.u64()
                 val n = r.count()
                 val entries = ArrayList<SearchEntry>(n)
-                repeat(n) {
-                    val name = r.str()
-                    val alt = r.str().ifEmpty { null }
-                    val code = r.u8()
-                    val kind = PlaceKind.ofCode(code) ?: PlaceKind.POI // a kind from a newer build: still findable
-                    val lon = r.i32() / 1e7
-                    val lat = r.i32() / 1e7
-                    val rank = r.u8()
-                    val minZoom = r.u8()
-                    val ele = r.varint().let { if (it == 0L) null else unzigzag(it - 1) }
-                    val box = if (version >= 2 && r.u8() != 0) {
-                        EntryBox(lon - r.varint() / BOX_SCALE, lat - r.varint() / BOX_SCALE, lon + r.varint() / BOX_SCALE, lat + r.varint() / BOX_SCALE)
-                    } else null
-                    entries += SearchEntry(name, alt, kind, lon, lat, rank, minZoom, ele, box)
-                }
+                repeat(n) { entries += readEntry(version, { r.str() }, r::u8, r::i32, r::varint) }
                 val tn = r.count()
                 val tokens = arrayOfNulls<String>(tn)
                 val postings = arrayOfNulls<IntArray>(tn)
@@ -361,6 +346,29 @@ class SearchIndex private constructor(
             }
         }
 
+        /** T580: one entry of a file of [version], by whoever reads it ([decode], [SearchIndexScan]). */
+        internal inline fun readEntry(version: Int, str: () -> String, u8: () -> Int, i32: () -> Int, varint: () -> Long): SearchEntry {
+            val name = str()
+            val alt = str().ifEmpty { null }
+            val kind = PlaceKind.ofCode(u8()) ?: PlaceKind.POI // a kind from a newer build: still findable
+            val lon = i32() / 1e7
+            val lat = i32() / 1e7
+            val rank = u8()
+            val minZoom = u8()
+            val ele = varint().let { if (it == 0L) null else unzigzag(it - 1) }
+            val box = if (version >= 2 && u8() != 0) {
+                EntryBox(lon - varint() / BOX_SCALE, lat - varint() / BOX_SCALE, lon + varint() / BOX_SCALE, lat + varint() / BOX_SCALE)
+            } else null
+            return SearchEntry(name, alt, kind, lon, lat, rank, minZoom, ele, box)
+        }
+
+        /** From this length a word is also looked for one letter off. */
+        internal const val FUZZY_LENGTH = 4
+
+        /** [token] begins like the query's word [t] but for one letter; its first two are not both others. */
+        internal fun oneOff(t: String, token: String): Boolean =
+            t.length >= FUZZY_LENGTH && token.isNotEmpty() && (token[0] == t[0] || token.length >= 2 && token[1] == t[1]) && withinOneEdit(t, token)
+
         private fun ByteWriter.str(s: String) {
             val b = s.encodeToByteArray()
             varint(b.size.toLong())
@@ -379,7 +387,7 @@ class SearchIndex private constructor(
         }
 
         /** A box side is stored as its distance from the entry's point in 1e-5 degrees (about a metre). */
-        private const val BOX_SCALE = 1e5
+        internal const val BOX_SCALE = 1e5
 
         private fun boxDelta(d: Double): Long = ceil(maxOf(0.0, d) * BOX_SCALE + 1e-6).toLong()
 
@@ -394,7 +402,7 @@ class SearchIndex private constructor(
         }
 
         private fun zigzag(v: Int): Long = ((v shl 1) xor (v shr 31)).toLong() and 0xFFFFFFFFL
-        private fun unzigzag(v: Long): Int = ((v ushr 1) xor -(v and 1)).toInt()
+        internal fun unzigzag(v: Long): Int = ((v ushr 1) xor -(v and 1)).toInt()
 
         internal fun fnv1a(b: ByteArray, n: Int): Int {
             var h = 0x811C9DC5.toInt()

@@ -12,8 +12,9 @@ import java.io.IOException
  * A shard whose stamp is the one it was built under costs nothing. Else its tiles are read and hashed: the same content (tiles moved
  * to another copy or into another file, a map switched off that another copy stands in for) only gives it the new stamp. Only a
  * shard with other tiles is built, and the old one answers until the new one is in place; so does one of another split level, and
- * one whose build the memory did not allow. What is built is named by the bytes that were read, so a tile that arrives under a build
- * makes no wrong index: that shard is looked at again.
+ * one whose build the memory did not allow. One read at fewer zooms for want of memory asks for the memory at every run, and is
+ * built when it now takes more of them. After an index that could not be saved the run builds no more. What is built is named by the
+ * bytes that were read, so a tile that arrives under a build makes no wrong index: that shard is looked at again.
  *
  * [now] gives the tiles as they are at each look: switching, installing or removing a map opens all of them again and closes the
  * files read so far ([moved] is another then). A look or a build that fails for it is begun again, up to [TRIES] times.
@@ -56,10 +57,14 @@ class ShardRun(
         throw IOException("the maps were opened anew again and again")
     }
 
+    /** Why an index of this pass could not be saved: the next ones would be built for nothing. */
+    private var full: IOException? = null
+
     private fun pass(was: Any?, rebuilt: MutableSet<ShardKey>?): PickedPlaces.Look {
         fun step() { work.checkpoint(); if (moved() !== was) throw Moved() }
         val picked = now()
         val look = lookAt(picked, ::step)
+        full = null
         work.looked(look)
         for (s in look.plan.shards.sortedBy(work::order)) {
             step()
@@ -79,27 +84,29 @@ class ShardRun(
         val stamp = look.stamps.getValue(s.key)
         val had = store[s.key]
         val force = rebuilt != null && s.key !in rebuilt
+        var same = false
         if (had != null && !force) {
-            if (had.stamp == stamp) return work.current(s)
+            val read = had.stamp != stamp
             val zooms = if (had.fewerZooms) had.zooms.filter { it in s.zooms } else s.zooms
-            if (zooms == had.zooms && picked.tiles(look.plan, s, zooms, step).key() == had.key) {
-                if (picked.stamp(look.plan, s.key) == stamp) store.stamp(s.key, stamp)
-                return work.current(s, read = true)
+            same = !read || zooms == had.zooms && picked.tiles(look.plan, s, zooms, step).key() == had.key
+            if (same) {
+                if (read && picked.stamp(look.plan, s.key) == stamp) store.stamp(s.key, stamp)
+                work.current(s, read)
+                if (!had.fewerZooms) return
             }
         }
+        full?.let { if (same) return else throw it }
         work.turn {
             step()
-            val zooms = work.admit(s, picked.bytesByZoom(look.plan, s)) ?: return@turn work.refused(s)
+            val zooms = work.admit(s, picked.bytesByZoom(look.plan, s)) ?: return@turn if (same) Unit else work.refused(s)
+            if (same && zooms.size <= had!!.zooms.size) return@turn
             val t0 = System.nanoTime()
             val idx = SearchIndexBuilder(picked.tiles(look.plan, s, zooms, step), s.key.fileName) { d, n -> work.building(s, d, n) }.build(System.currentTimeMillis())
             step()
             val still = picked.stamp(look.plan, s.key) == stamp
-            try {
-                store.put(s.key, idx, if (still) stamp else "", zooms != s.zooms)
-            } finally {
-                rebuilt?.add(s.key)
-                work.built(s, idx, if (force) "requested" else if (had == null) "missing" else "its tiles changed", (System.nanoTime() - t0) / 1_000_000)
-            }
+            try { store.put(s.key, idx, if (still) stamp else "", zooms != s.zooms) } catch (e: IOException) { full = e; throw e }
+            rebuilt?.add(s.key)
+            work.built(s, idx, if (force) "requested" else if (had == null) "missing" else if (same) "more memory" else "its tiles changed", (System.nanoTime() - t0) / 1_000_000)
             work.current(s)
         }
     }

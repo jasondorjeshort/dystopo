@@ -20,7 +20,8 @@ data class PackHit(val pack: String, val hit: SearchHit) {
  * part's middle. Two entries from different indexes with the same folded name and merge family ([SearchIndex.family]),
  * both with a box ([SearchEntry.box], index version 2), are one place when their boxes lie within the builder's link
  * distance of line pieces ([SearchIndexBuilder.spreadLinkKm] at the coarser of the two indexes' deepest zooms). This also
- * lists once a river two adjacent areas both hold.
+ * lists once a river two adjacent areas both hold. T580: a lake named by a line has the box of what was seen of the line, and is
+ * one place only where the boxes touch: a tile sees the line one tile past its edge, so two parts of one lake do.
  */
 object MultiPackSearch {
     const val DUPLICATE_KM = 1.0
@@ -105,6 +106,6 @@ object MultiPackSearch {
         val ba = a.box ?: return false
         val bb = b.box ?: return false
         if (SearchIndex.family(a.kind) != SearchIndex.family(b.kind)) return false
-        return ba.gapKm(bb) <= SearchIndexBuilder.spreadLinkKm(zoom, (a.lat + b.lat) / 2)
+        return ba.gapKm(bb) <= if (a.kind == PlaceKind.LAKE) 0.0 else SearchIndexBuilder.spreadLinkKm(zoom, (a.lat + b.lat) / 2)
     }
 }

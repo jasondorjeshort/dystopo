@@ -31,7 +31,7 @@ class ShardSummary private constructor(
      * Whether the shard may have a place for every one of [tokens] ([TextFold.tokens] of the query): each begins a token there.
      * [fuzzy]: or, from four letters, may be one letter off, which the filter cannot tell.
      */
-    fun may(tokens: List<String>, fuzzy: Boolean = false): Boolean = entries > 0 && tokens.all { fuzzy && it.length >= FUZZY_LENGTH || has(it.take(PREFIX)) }
+    fun may(tokens: List<String>, fuzzy: Boolean = false): Boolean = entries > 0 && tokens.all { fuzzy && it.length >= SearchIndex.FUZZY_LENGTH || has(it.take(PREFIX)) }
 
     private fun has(prefix: String): Boolean {
         val bits = filter.size * 64L
@@ -66,9 +66,6 @@ class ShardSummary private constructor(
 
         /** The letters of a word the filter knows. */
         const val PREFIX = 4
-
-        /** From this length a word is also looked for one letter off ([SearchIndex.search]). */
-        private const val FUZZY_LENGTH = 4
 
         private const val VERSION = 1
         private const val BITS_PER_PREFIX = 10

@@ -191,7 +191,34 @@ class SearchIndexBuilderTest {
         val n = (1 shl 14).toDouble()
         val at = idx.entries.map { ((it.lon + 180) / 360 * n - a.x) * extent }.sorted()
         for ((want, got) in listOf(0, 2, 5).map { it * extent + 1800.0 }.zip(at)) assertEquals(want, got, 1.0)
-        assertTrue(idx.entries.all { it.kind == PlaceKind.LAKE && it.box == null })
+        assertTrue(idx.entries.all { it.kind == PlaceKind.LAKE })
+    }
+
+    private fun Tiles.lakeLine(x: Int, y: Int, name: String, vararg at: Pair<Int, Int>) =
+        add(14, x, y, "water_name", Feature(null, props("class" to "lake", "name" to name), Geometry.Lines(listOf(at.map { TilePoint(it.first, it.second) }))))
+
+    /** T580: at the edge of what is held the tile that holds a lake's label may not be there; the ones beside it show the name. */
+    @Test
+    fun aLakeWhoseLabelTileIsNotHeldIsListedOnceFromWhatIs() {
+        val t = Tiles()
+        val a = pos(14, -121.70, 46.77)
+        for (o in listOf(-1, 1)) t.lakeLine(a.x + o, a.y, "Lost Lake", 1000 - o * extent to 2000, 2600 - o * extent to 2000)
+        t.lakeLine(a.x - 1, a.y + 3, "Lost Lake", 1000 + extent to 2000, 2600 + extent to 2000) // three tiles south, another lake
+        val idx = SearchIndexBuilder(archive(t), "rainier-osm.pmtiles").build()
+        assertEquals(listOf("Lost Lake", "Lost Lake"), idx.entries.map { it.name })
+        assertTrue(idx.entries.all { it.kind == PlaceKind.LAKE && it.box != null })
+    }
+
+    /** T580: of a line longer than two tiles, only the tiles at its start know where the label is. */
+    @Test
+    fun aLongLakeSeenOnlyFartherAlongIsListedOnce() {
+        val t = Tiles()
+        val a = pos(14, -121.70, 46.77)
+        for (o in 3..6) t.lakeLine(a.x + o, a.y, "Long Lake", -extent to 2000, 2 * extent to 2000) // cut at both sides of each tile's buffer
+        val e = SearchIndexBuilder(archive(t), "rainier-osm.pmtiles").build().entries.single()
+        assertEquals("Long Lake", e.name)
+        val x = (e.lon + 180) / 360 * (1 shl 14) - a.x
+        assertTrue(x > 3 && x < 7, "in a tile that is held: $x")
     }
 
     @Test

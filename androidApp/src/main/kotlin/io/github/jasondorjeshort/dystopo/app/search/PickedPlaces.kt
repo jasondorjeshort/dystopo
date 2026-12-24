@@ -33,12 +33,15 @@ import java.security.MessageDigest
  * has the ground. An empty tile is as none.
  *
  * [holdings] are the open maps and the areas, [size] the stored bytes of a tile the door names (null: its copy has none after all).
- * Pure over them (`SearchShardsAppTest`). Any thread but the UI's.
+ * [wholeTo] is the zoom a holding has its ground whole to: less than its deepest while a raise of its detail is not finished.
+ * [sizes] remembers the blocks' bytes. Pure over them (`SearchShardsAppTest`). Any thread but the UI's.
  */
 class PickedPlaces(
-    private val held: HeldTiles, private val pick: (BlockKey) -> HeldBlock, holdings: List<Holdings.Holding>, private val size: (HeldTile) -> Long?,
+    private val held: HeldTiles, private val pick: (BlockKey) -> HeldBlock, holdings: List<Holdings.Holding>, private val wholeTo: (Holdings.Holding) -> Int = { it.vector!!.maxZoom },
+    private val sizes: LookSizes = LookSizes(null), private val size: (HeldTile) -> Long?,
 ) {
     private val holdings = holdings.filter { it.vector != null && !it.off && (it.kind == Holdings.Kind.MAP || it.kind == Holdings.Kind.AREA) }
+    private val ends = this.holdings.associate { it.id to wholeTo(it) }
 
     /**
      * What there is to index now: [plan] the shards, [stamps] what each one's tiles are told by without reading them, [holders] the
@@ -46,8 +49,23 @@ class PickedPlaces(
      */
     class Look(
         val plan: SearchShardPlan, val stamps: Map<ShardKey, String>, val holders: Map<String, Set<ShardKey>>, val names: Map<String, String>,
-        val present: Map<String, Map<Int, Int>>, val blocks: Int, val ms: Long,
-    )
+        val present: Map<String, Map<Int, Int>>, val blocks: Int, val ms: Long, private val ground: Map<String, Set<BlockKey>>,
+    ) {
+        /**
+         * Whether the shards read [holder]'s tiles where a place at [lat], [lon] is named that shows from [minZoom] on: a block there
+         * or two beside it (a name on a line may stand outside the tile), or a wide tile that names it.
+         */
+        fun covers(holder: String, lat: Double, lon: Double, minZoom: Int): Boolean {
+            val mine = ground[holder] ?: return false
+            return (BlockLayer.MAP.root downTo minOf(minZoom, SearchShards.OVERVIEW_ZOOMS.first).coerceAtLeast(0)).any { z ->
+                if (z < BlockLayer.MAP.root && minZoom > z) return@any false
+                val x = WebMercator.lonToX(lon, z).toInt()
+                val y = WebMercator.latToY(lat, z).toInt()
+                val m = if (z == BlockLayer.MAP.root) 2 else 1
+                (-m..m).any { dy -> (-m..m).any { dx -> x + dx in 0 until (1 shl z) && y + dy in 0 until (1 shl z) && BlockKey(BlockLayer.MAP, z, x + dx, y + dy) in mine } }
+            }
+        }
+    }
 
     /**
      * Looks at every block and wide tile the holdings lie over: the tiles' lists and sizes, no tile. [previous] are the shards there
@@ -59,6 +77,7 @@ class PickedPlaces(
         val blocks = ArrayList<SearchBlock>()
         val stamps = HashMap<BlockKey, String>()
         val over = HashMap<BlockKey, Set<String>>()
+        val ground = HashMap<String, MutableSet<BlockKey>>()
         val present = HashMap<String, HashMap<Int, Int>>()
         val wide = LinkedHashMap<BlockKey, Boolean>() // the tiles above the blocks, and whether they say what is there
 
@@ -69,12 +88,15 @@ class PickedPlaces(
             for ((holder, zooms) in asked) for ((_, tiles, holders) in b.copies) if (holder in holders) BlockTiles.forEach(key, SearchShards.DEEPEST) { z, x, y ->
                 if (zooms[z]?.contains(x, y) == true && tiles.has(BlockTiles.index(key, z, x, y))) present.getOrPut(holder) { HashMap() }.merge(z, 1, Int::plus)
             }
-            val scan = SearchShards.scan(key, b.copies.map { it.tiles })
-            var bytes = 0L
-            BlockTiles.forEach(key, SearchShards.DEEPEST) { z, x, y -> if (scan.tiles.has(BlockTiles.index(key, z, x, y))) bytes += tile(z, x, y)?.let(size) ?: 0L }
+            val scan = SearchShards.scan(key, b.copies.map { it.tiles } + b.lesser)
+            val bytes = sizes.of(key.x, key.y, b.stamp) {
+                var sum = 0L
+                BlockTiles.forEach(key, SearchShards.DEEPEST) { z, x, y -> if (scan.tiles.has(BlockTiles.index(key, z, x, y))) sum += tile(z, x, y)?.let(size) ?: 0L }
+                sum
+            }
             blocks += SearchBlock(key.x, key.y, scan.tiles, scan.leaves, bytes)
             stamps[key] = b.stamp
-            over[key] = b.copies.flatMap { it.holders }.toSet()
+            over[key] = b.copies.flatMap { it.holders }.toSet().onEach { ground.getOrPut(it) { HashSet() } += key }
             for (z in scan.above) (key.z - z).let { d -> wide.putIfAbsent(BlockKey(BlockLayer.MAP, z, key.x shr d, key.y shr d), false) }
         }
         for (h in holdings) {
@@ -87,16 +109,18 @@ class PickedPlaces(
             val t = tile(key.z, key.x, key.y) ?: return@mapNotNull null
             val b = At(key)
             stamps[key] = b.stamp
-            over[key] = if (leaf) b.copies.flatMap { it.holders }.toSet() else emptySet()
+            val who = b.copies.flatMap { it.holders }.toSet().onEach { ground.getOrPut(it) { HashSet() } += key }
+            over[key] = if (leaf) who else emptySet()
             SearchTile(key.z, key.x, key.y, size(t) ?: 0L, leaf)
         }
         for ((holder, zooms) in asked) for ((z, set) in zooms) if (z < BlockLayer.MAP.root) set.forEachRow { y, x0, x1 ->
             for (x in x0..x1) if (pick(BlockKey(BlockLayer.MAP, z, x, y)).holders(z, x, y).any { holder in it.holders }) present.getOrPut(holder) { HashMap() }.merge(z, 1, Int::plus)
         }
+        sizes.done()
         val plan = SearchShards.plan(blocks, trunk, previous, budget)
         val holders = HashMap<String, MutableSet<ShardKey>>()
         for (s in plan.shards) for (key in plan.units(s.key)) for (h in over[key].orEmpty()) holders.getOrPut(h) { LinkedHashSet() } += s.key
-        return Look(plan, plan.shards.associate { s -> s.key to stamp(plan.units(s.key).map { it to stamps[it] }) }, holders, holdings.associate { it.id to it.name }, present, blocks.size, (System.nanoTime() - t0) / 1_000_000)
+        return Look(plan, plan.shards.associate { s -> s.key to stamp(plan.units(s.key).map { it to stamps[it] }) }, holders, holdings.associate { it.id to it.name }, present, blocks.size, (System.nanoTime() - t0) / 1_000_000, ground)
     }
 
     /** What shard [key]'s tiles are told by now: as [Look.stamps] had it while the same copies hold the same tiles there. */
@@ -142,9 +166,10 @@ class PickedPlaces(
             return bytes
         }
 
+        // Which tiles say what is there is named too: the same bytes give other places without those of a lesser area among them.
         override val fingerprint: String get() = KEY + hex(MessageDigest.getInstance("SHA-256").apply {
             update("$RULES|${scanZooms.joinToString(",")}".toByteArray())
-            for ((id, h) in hashes.entries.sortedBy { it.key }) { update("|$id=".toByteArray()); update(h) }
+            for ((id, h) in hashes.entries.sortedBy { it.key }) { update("|$id${if (id in leaves) "*" else ""}=".toByteArray()); update(h) }
         })
 
         /** The fingerprint an index built now would have: every tile read, none kept. */
@@ -156,9 +181,14 @@ class PickedPlaces(
 
     private data class Copy(val id: String, val tiles: BlockTiles, val holders: Set<String>)
 
-    /** What is held at [key]: each copy's tiles, those a map's box cuts among them, and the [stamp] that names them. */
+    /**
+     * What is held at [key]: each copy's tiles, those a map's box cuts among them, and the [stamp] that names them. [lesser]: the
+     * tiles of a copy again, down to where one of its holders ends or is whole to, when the copy goes deeper: two areas of one
+     * source share a copy, and where the one at more detail ends the other's deepest tiles say what is there.
+     */
     private inner class At(key: BlockKey) {
         val copies: List<Copy>
+        val lesser: List<BlockTiles>
         val stamp: String
 
         init {
@@ -170,7 +200,9 @@ class PickedPlaces(
                 }
             }
             copies = b.parts.map { p -> cut.remove(p.copy.id).let { c -> Copy(p.copy.id, if (c == null) p.tiles else p.tiles.with(c.tiles), p.holders) } } + cut.values
-            stamp = hex(sha((b.id + cut.values.joinToString("") { "|cut ${it.id}=${it.tiles}" } + "|" + copies.joinToString { "${it.tiles.count}" }).toByteArray()))
+            val less = if (key.isTrunk) emptyList() else copies.map { c -> c.holders.mapNotNull { ends[it] }.distinct().sorted().filter { it < SearchShards.DEEPEST && SearchShards.upTo(key, c.tiles, it) != SearchShards.upTo(key, c.tiles, SearchShards.DEEPEST) } }
+            lesser = copies.zip(less).flatMap { (c, zs) -> zs.map { SearchShards.upTo(key, c.tiles, it) } }
+            stamp = hex(sha((b.id + less.joinToString("") { if (it.isEmpty()) "" else "|to $it" } + cut.values.joinToString("") { "|cut ${it.id}=${it.tiles}" } + "|" + copies.joinToString { "${it.tiles.count}" }).toByteArray()))
         }
     }
 

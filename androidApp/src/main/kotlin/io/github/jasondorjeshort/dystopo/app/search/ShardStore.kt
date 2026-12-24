@@ -1,6 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.search
 
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
+import io.github.jasondorjeshort.dystopo.search.ByteFeed
 import io.github.jasondorjeshort.dystopo.search.SearchIndex
 import io.github.jasondorjeshort.dystopo.search.ShardKey
 import io.github.jasondorjeshort.dystopo.search.ShardSummary
@@ -14,14 +15,18 @@ import java.io.IOException
  *
  * A new index: the old summary is deleted, the index put in place by [ReplaceFile], then its summary. Killed at any moment, each
  * shard has the old index or the new one, whole, and a summary only of the one that is there; a missing one is made again from the
- * index, with no stamp, so its tiles are read once and nothing is built. All of it is derived data: a file that does not read is
- * deleted, and built again. Thread-safe; never on the UI's thread.
+ * index, with no stamp, so its tiles are read once and nothing is built. What is known here is what is on the storage: a write that
+ * failed (no space) leaves the old index and its summary, in memory too. All of it is derived data: a file that is damaged is
+ * deleted, and [lost] is told, to have it built again. Thread-safe; never on the UI's thread.
  */
-class ShardStore(val dir: File, private val rename: (File, File) -> Unit = ReplaceFile::atomicRename) {
+class ShardStore(val dir: File, private val rename: (File, File) -> Unit = ReplaceFile::atomicRename, private val lost: (ShardKey) -> Unit = {}) {
     /** The summaries read so far, replaced whole at each change: the UI's thread may look, and waits for nothing. */
     @Volatile var shards: Map<ShardKey, ShardSummary> = emptyMap()
         private set
     private var loaded = false
+
+    /** Debug, tests: every write fails as on a full storage. */
+    @Volatile var noSpace = false
 
     private fun index(k: ShardKey) = File(dir, k.fileName)
     private fun summary(k: ShardKey) = File(dir, k.fileName.removeSuffix(SearchIndex.SUFFIX) + ShardSummary.SUFFIX)
@@ -43,25 +48,31 @@ class ShardStore(val dir: File, private val rename: (File, File) -> Unit = Repla
 
     /** [key]'s summary made from its index, which is deleted when it does not read. */
     private fun again(key: ShardKey): ShardSummary? {
-        val idx = decode(key) ?: return null
+        val idx = try { decode(key) } catch (e: IllegalArgumentException) { null.also { remove(key) } } ?: return null
         return ShardSummary.of(idx, index(key).length(), "").also { runCatching { save(key, it) } }
     }
 
-    private fun decode(key: ShardKey): SearchIndex? = try {
-        SearchIndex.decode(index(key).readBytes())
-    } catch (e: IllegalArgumentException) {
-        remove(key)
-        null
-    } catch (e: IOException) {
-        null
+    /** Null when the file does not open; throws IllegalArgumentException when it is damaged. */
+    private fun decode(key: ShardKey): SearchIndex? = try { SearchIndex.decode(index(key).readBytes()) } catch (e: IOException) { null }
+
+    private fun save(key: ShardKey, sum: ShardSummary) = write(summary(key), sum.encode())
+
+    /** Puts [bytes] in place as [f]; [before] runs when they are written and not yet in place. */
+    private fun write(f: File, bytes: ByteArray, before: () -> Unit = {}) {
+        val tmp = File(dir, f.name + ReplaceFile.TMP_SUFFIX)
+        try {
+            if (noSpace) throw IOException("no space left (debug)")
+            tmp.writeBytes(bytes)
+            before()
+            ReplaceFile.replace(tmp, f, rename)
+        } catch (e: IOException) {
+            tmp.delete() // a part of it would keep the storage full
+            throw e
+        }
     }
 
-    private fun save(key: ShardKey, sum: ShardSummary) {
-        val f = summary(key)
-        val tmp = File(dir, f.name + ReplaceFile.TMP_SUFFIX)
-        tmp.writeBytes(sum.encode())
-        ReplaceFile.replace(tmp, f, rename)
-    }
+    /** [key]'s index is on the storage as its summary says. */
+    fun saved(key: ShardKey): Boolean = get(key)?.let { index(key).length() == it.fileBytes } == true
 
     /** Every shard there is. */
     @Synchronized
@@ -70,32 +81,36 @@ class ShardStore(val dir: File, private val rename: (File, File) -> Unit = Repla
     @Synchronized
     operator fun get(key: ShardKey): ShardSummary? { load(); return shards[key] }
 
-    /** Reads [key]'s index; null when it is not there or does not read (the shard is then gone, and built again). */
+    /** Reads [key]'s index; null when it does not open, or is damaged (the shard is then gone, and [lost]). */
     fun read(key: ShardKey): SearchIndex? {
         val sum = get(key) ?: return null
-        val idx = decode(key)
-        synchronized(this) {
-            if (shards[key] !== sum) return idx // another was put there meanwhile
-            if (idx == null) shards = shards - key
-            else if (idx.source.fingerprint != sum.key) shards = shards + (key to ShardSummary.of(idx, index(key).length(), "")) // the one named could not be saved
-        }
-        return idx
+        return try { decode(key) } catch (e: IllegalArgumentException) { null.also { gone(key, sum) } }
     }
 
-    /** Puts [idx] in place as [key]'s index, built under [stamp]. Its places are known from here on also when an [IOException] says that it could not be saved. */
+    /** Lends [key]'s file to [ask] ([PlaceFinder.lend]); one that is damaged is gone, and [lost]. */
+    fun scan(key: ShardKey, ask: (open: () -> ByteFeed) -> SearchIndex?): SearchIndex? {
+        val sum = get(key) ?: return null
+        return try { PlaceFinder.lend(index(key), ask) } catch (e: IllegalArgumentException) { null.also { gone(key, sum) } }
+    }
+
+    private fun gone(key: ShardKey, sum: ShardSummary) {
+        synchronized(this) {
+            if (shards[key] !== sum) return // another was put there meanwhile
+            remove(key)
+        }
+        lost(key)
+    }
+
+    /** Puts [idx] in place as [key]'s index, built under [stamp]. An [IOException]: it could not be saved, and what was there is still there. */
     @Synchronized
     fun put(key: ShardKey, idx: SearchIndex, stamp: String, fewerZooms: Boolean): ShardSummary {
         load()
         val bytes = idx.encode()
         val sum = ShardSummary.of(idx, bytes.size.toLong(), stamp, fewerZooms)
-        shards = shards + (key to sum)
         dir.mkdirs()
-        val f = index(key)
-        val tmp = File(dir, f.name + ReplaceFile.TMP_SUFFIX)
-        tmp.writeBytes(bytes)
-        summary(key).delete()
-        ReplaceFile.replace(tmp, f, rename)
-        save(key, sum)
+        write(index(key), bytes) { summary(key).delete() }
+        shards = shards + (key to sum)
+        try { save(key, sum) } catch (e: IOException) { return sum } // made again at the next start, and its tiles read once
         return sum
     }
 
@@ -148,24 +163,23 @@ class IndexCache(val limit: Long) {
     @Synchronized
     fun has(name: String): Boolean = name in held
 
-    /** The index [name], from here or by [load]; [query] numbers who asks. [alone]: kept also when it is over the [limit] by itself, and then nothing beside it. */
-    fun get(name: String, query: Long, alone: Boolean = false, load: () -> SearchIndex?): SearchIndex? {
+    /** The index [name], from here or by [load]; [query] numbers who asks. */
+    fun get(name: String, query: Long, load: () -> SearchIndex?): SearchIndex? {
         synchronized(this) { held[name]?.let { it.query = query; return it.index } }
         val idx = load() ?: return null
         reads++
-        put(name, idx, query, alone)
+        put(name, idx, query)
         return idx
     }
 
     @Synchronized
-    fun put(name: String, index: SearchIndex, query: Long = 0, alone: Boolean = false) {
+    fun put(name: String, index: SearchIndex, query: Long = 0) {
         drop(name)
         val weight = index.heapBytes
-        if (alone && weight > limit) clear()
         var free = limit - bytes
         val out = ArrayList<String>()
-        for ((n, h) in held) { if (free >= weight) break; if (h.weight <= limit && (query == 0L || h.query != query)) { out += n; free += h.weight } }
-        if (free < weight && !(alone && held.isEmpty())) return
+        for ((n, h) in held) { if (free >= weight) break; if (query == 0L || h.query != query) { out += n; free += h.weight } }
+        if (free < weight) return
         out.forEach(::drop)
         held[name] = Held(index, weight, query)
         bytes += weight
