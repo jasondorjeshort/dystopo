@@ -1412,7 +1412,7 @@ def t359_assertions(table):
 
 # T600
 # The step `edge-trails`: an area kept as public tiles over the fine map's west edge (ADR 0089 item 5, for the map view alone).
-# A stub server (this script, on the host, reached as 10.0.2.2; T356's elevation) serves vector tiles of the public schema that
+# A stub server (this script, on the host, reached as 10.0.2.2) serves one made-up elevation tile everywhere and vector tiles of the public schema that
 # hold one numbered road and no trail, at the version it is told; the wide map is off, so the fine one and the area are the two
 # copies. Read as the map reads them (`GET /osm/z/x/y.pbf`), offline, at the edge tiles of the place at z10, z12 and z14: each
 # holds the area's road and the map's `path`, is `edge:rainier-fine+area:<name>` in the request log, and `GET /holdings` names the
@@ -1507,9 +1507,11 @@ def t600_varints(b):
 
 
 def t600_stub():
-    """T356's stub with vector tiles, `/version` and a delay: (server, port, state); `state` is read at each request."""
+    """T356's stub with vector tiles, `/version` and a delay: (server, port, state); `state` is read at each request. Every
+    elevation tile is the same made-up one (made once: a tile made for each kept a busy PC past the phone's timeout)."""
     import re
     srv, port, log = t356_stub()
+    dem = t356_png(10, 0, 0)
     base = srv.RequestHandlerClass
     state = {"version": "a", "y": 1000, "ref": "S1", "delay": 0.0, "osm": 0}
 
@@ -1522,7 +1524,7 @@ def t600_stub():
                 time.sleep(state["delay"])
                 state["osm"] += 1
                 return self.reply(200, t600_tile(state["y"], state["ref"]), "application/x-protobuf")
-            return base.do_GET(self)
+            return self.reply(200, dem, "image/png") if p.startswith("/dem/") else base.do_GET(self)
 
     srv.RequestHandlerClass = H
     return srv, port, state
@@ -1548,7 +1550,7 @@ def t600_collect(dev, raw_dir):
     _, d0, _ = dev.call("/firstrun/direct")
     server0, direct0 = (s0 or {}).get("server") or "", bool((d0 or {}).get("enabled"))
     srv, port, stub = t600_stub()
-    area_id = None
+    area_id, last = None, [None]  # the area, and how long its last download took: a new one starts a moment after it is asked for
 
     def ended(each=None):
         t0, dl = time.time(), None
@@ -1558,7 +1560,9 @@ def t600_collect(dev, raw_dir):
             _, dl, _ = dev.call("/areas/download")
             # The app may put a country's rows of its own before or after it: ours is the one with the id.
             dl = next((d for d in [dl or {}] + list(get(dl, "recent") or []) if d.get("id") == area_id), None)
-            if get(dl, "state") in ("done", "failed", "partial", "cancelled"):
+            took = get(dl, "elapsedMs") or get(dl, "ms")
+            if get(dl, "state") in ("done", "failed", "partial", "cancelled") and took != last[0]:
+                last[0] = took
                 break
             time.sleep(0.3)
         return {k: get(dl, k) for k in ("state", "fetched", "bytes", "failed", "error")}
