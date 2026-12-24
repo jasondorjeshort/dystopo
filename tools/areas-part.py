@@ -543,6 +543,7 @@ def step_clear_restart(ctx):
 # T567
 READERS = (46.795, -121.732)  # the ground of the public Skyline loop at Paradise, 6 km south of circle A's centre
 ALTA_VISTA = (46.792369, -121.736546)  # the summit, so that the start of the route has a name too
+NOT_MAPPED = "Water not mapped"  # the folded Trip details row of a route on no detailed map
 READERS_TRACK = os.path.join(os.path.dirname(HERE), "shared", "src", "commonTest", "resources", "gpx", "skyline-loop.gpx")  # synthetic, public
 
 
@@ -565,6 +566,19 @@ def reader_problems(r, copy):
     return out
 
 
+def card_problems(card):
+    """A route's card after tiles came under it where there were none: the folded Trip details row as drawn, and the water markers on
+    the map, are the answer of now, which has the water."""
+    if card.get("summary") == NOT_MAPPED or not card.get("count"):
+        return ["the card: the first tiles of the download brought no water answer"]
+    out = []
+    if card.get("drawnSummary") != card["summary"]:
+        out.append(f"the card's row still reads {card.get('drawnSummary')!r}, the answer is {card['summary']!r}")
+    if card.get("waterMarkers") != card["count"]:
+        out.append(f"the map has {card.get('waterMarkers')} water markers, the answer {card['count']}")
+    return out
+
+
 def credit_problems(cases):
     """The credit line of each case that draws OpenStreetMap's data must name it. A case that says whose copies its view is drawn
     from (`of`: the start of their names, "" for any that is no map's) must have such ones: with none the line would go by what the
@@ -580,12 +594,12 @@ def credit_problems(cases):
 
 
 def step_area_readers(ctx):
-    """One area at Paradise and no map, offline: water and both end names on a route, the known height of a long press and of the
-    scale bar, the summits of the public Skyline loop, each by its debug route; then the same with the phone's own map and no
+    """A route's card kept on the screen while tiles come under it. One area at Paradise and no map, offline: water and both end
+    names on a route, the known height of a long press and of the scale bar, the summits of the public Skyline loop, each by its debug route; then the same with the phone's own map and no
     area. The credit line, with a frame each, over the area while its download is cut short, offline, with no source set, over
     browsed tiles, the map and the overview; while the camera goes from the map onto the area; of the About page after an offline
     restart; and of a printed sheet of the area while the map's own ground is on the screen."""
-    dev, bad, credits, readings = ctx.dev, [], {}, {}
+    dev, bad, credits, readings, card = ctx.dev, [], {}, {}, {}
     here = f"around={READERS[0]},{READERS[1]}&radiusM=4000&detail={DETAIL}&name=T567"
     track = None
 
@@ -683,12 +697,27 @@ def step_area_readers(ctx):
         if err or not (j or {}).get("imported"):
             raise RuntimeError(f"importing the public track: {st} {err}")
         track = j["imported"][0]["id"]
+        # A route's card left on the screen over ground with no map: its folded row must follow the first tiles of the download.
+        fx.network(dev, False)
+        ctx.ask("/online/cache/clear?pinned=1", "POST", 300)
+        ctx.ask(f"/route?from={ALTA_VISTA[0]},{ALTA_VISTA[1]}&to={READERS[0]},{READERS[1]}&mode=crow", "POST", 300)
+        ctx.ask("/route/card?expanded=1", "POST")
+        details = lambda: ctx.ask("/route").get("tripDetails") or {}
+        ctx.until("the card over ground with no map", lambda: details().get("drawnSummary") == NOT_MAPPED, 30)
+        fx.network(dev, True)
+        ctx.ready()
         # A download cut short: its tiles are drawn, so they are credited. The camera goes there with the network off.
         area = ctx.ask("/areas/download?parts=before&state=partial&" + here, "POST", 120)["id"]
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
         ctx.until("the first tiles", lambda: (ctx.ask("/areas/download").get("fetched") or 0) > 60, 120, 0.2)
         ctx.ask("/areas/download", "DELETE")
         ctx.until("the download's stop", lambda: ctx.ask("/areas/download").get("state") in ENDED, 60)
+        time.sleep(6)  # the row asks every 2 s, and the answer under it is made again at most every 2 s
+        card = {k: details().get(k) for k in ("summary", "drawnSummary", "waterMarkers")}
+        card["count"] = (lambda w: (w.get("water") or w).get("count"))(ctx.ask("/route/water", timeout=60))
+        card["png"] = window("card-during-download")
+        bad.extend(card_problems(card))
+        ctx.ask("/route/clear", "POST")
         fx.network(dev, False)
         look(READERS, 11)
         credit("part-download", of=key)
@@ -740,7 +769,7 @@ def step_area_readers(ctx):
     bad += credit_problems(credits)
     if not maps:
         bad.append("no offline map holds the ground: the second half was not run")
-    return {"readings": readings, "credits": credits, "error": "; ".join(bad) or None, "ok": not bad}
+    return {"readings": readings, "credits": credits, "card": card, "error": "; ".join(bad) or None, "ok": not bad}
 # end T567
 
 

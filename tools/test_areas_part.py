@@ -59,6 +59,13 @@ class AreaReaders(unittest.TestCase):
         none = {"water": {"state": "ready", "count": 0, "copies": []}, "ends": {}, "press": None, "scaleBar": None, "track": {"status": "outside", "summits": []}}
         self.assertEqual(len(part.reader_problems(none, "k/")), 5)
 
+    def test_the_card_during_a_download(self):
+        now = {"summary": "4 water places", "drawnSummary": "4 water places", "waterMarkers": 4, "count": 4}
+        self.assertEqual(part.card_problems(now), [])
+        self.assertEqual(len(part.card_problems({**now, "drawnSummary": part.NOT_MAPPED})), 1)
+        self.assertEqual(len(part.card_problems({**now, "waterMarkers": 0})), 1)
+        self.assertEqual(len(part.card_problems({**now, "summary": part.NOT_MAPPED, "drawnSummary": part.NOT_MAPPED, "count": 0, "waterMarkers": 0})), 1)
+
     def test_credits(self):
         cases = {"area": {"line": "\u00a9 OpenStreetMap contributors", "drawsOsm": True}, "overview": {"line": "Natural Earth", "drawsOsm": False}}
         self.assertEqual(part.credit_problems(cases), [])

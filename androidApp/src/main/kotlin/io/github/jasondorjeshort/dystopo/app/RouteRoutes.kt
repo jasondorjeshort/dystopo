@@ -149,7 +149,8 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  * its override), `open` (the per-device key `tripDetailsOpen`, through the settings registry, not synced), `override`
  * (the row on an everyday Bike, whose lines are computed only while it is open), `summary` (the row's line from what has
  * answered now: "3 water crossings · steepest slope 38 degrees", "Working out water and terrain", or "Water, terrain and
- * start time" for lines not worked out), `drawnSummary` (as the row last drew it; null while open), `title`. While the row
+ * start time" for lines not worked out), `drawnSummary` (as the row last drew it; null while open), `title`, `waterMarkers`
+ * (T567: how many water markers the map has for the route). While the row
  * is folded `water`, `exposure`, `bestStart` and `pastEffort` answer as before T278 (the water list's own disclosure,
  * `POST /route/water?open=`, unchanged). `POST /route/details?open=1|0` opens or folds the row as a tap does and stores it;
  * answers `tripDetails`. T502: `tripDetails.grade` is the trail-grade line under the row (`line`, null when none shows),

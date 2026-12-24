@@ -582,6 +582,11 @@ fun RouteControls() {
                         }
                     }
                     LaunchedEffect(plan) { PaceSettings.refitSoon(app, "route") }
+                    // T567: the water markers on the map follow the ground too, with the card compact or its lines folded.
+                    LaunchedEffect(plan.route.points) {
+                        var water: RouteWater.Result? = null
+                        renewed({ RouteWater.cached(plan.route.points) }) { if (water != null && it !== water) RouteWater.redraw(); water = it }
+                    }
                 }
                 if (!compact) Ends(phase) // T114: From and To
                 if (plan != null && phase == "route" && !compact) {
@@ -918,6 +923,7 @@ internal object TripDetails {
             "key" to io.github.jasondorjeshort.dystopo.app.AppSettings.TRIP_DETAILS_OPEN.key,
             "override" to (shown && RouteSession.tripKind == io.github.jasondorjeshort.dystopo.routing.TripKind.EVERYDAY),
             "summary" to if (shown) summaryNow(p!!) else null, "drawnSummary" to if (shown) drawnSummary else null,
+            "waterMarkers" to if (shown) RouteSession.overlay.water.count else null, // T567
             "title" to TripDetailsText.TITLE,
             "grade" to p?.let { GradeUi.json(it) }, // T502: the grade line under the row, its sheet's words and whether it is open
         )
@@ -979,11 +985,10 @@ private fun TripDetailsRow(plan: io.github.jasondorjeshort.dystopo.routing.Plann
     var summary by remember(points, plan.mode) { mutableStateOf(TripDetails.summaryNow(plan)) }
     LaunchedEffect(points, plan.mode, open) {
         if (open) return@LaunchedEffect
-        while (true) {
+        while (true) { // T567: on after the first answers, for the ground can change under the card (a download, a map turned on)
             val done = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { TripDetails.settled(plan) }
             summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { TripDetails.summaryNow(plan) }
-            if (done) break
-            kotlinx.coroutines.delay(400)
+            kotlinx.coroutines.delay(if (done) 2_000 else 400)
         }
     }
     SideEffect { TripDetails.drawnSummary = if (open) null else summary }
