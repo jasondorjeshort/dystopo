@@ -32,6 +32,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -593,9 +594,16 @@ def step_area_readers(ctx):
         ctx.still()
         time.sleep(3)  # the line narrows 1.5 s after the camera's rest
 
+    def window(name):
+        """The whole window: /screenshot is the map alone, without the credit line."""
+        path = os.path.join(ctx.out_dir, name + ".png")
+        with open(path, "wb") as fh:
+            subprocess.run([dev.exe, "-s", dev.serial, "exec-out", "screencap", "-p"], stdout=fh, timeout=60, check=True)
+        return path.replace("\\", "/")
+
     def credit(case, draws_osm=True, of=None):
         a = ctx.ask("/attribution")
-        credits[case] = {"line": a.get("lineShown"), "drawsOsm": draws_osm, "of": of, "viewCopies": a.get("viewCopies"), "png": ctx.png("credit-" + case)}
+        credits[case] = {"line": a.get("lineShown"), "drawsOsm": draws_osm, "of": of, "viewCopies": a.get("viewCopies"), "png": window("credit-" + case)}
 
     def about(case):
         credits["about-" + case] = {"line": ctx.ask("/attribution").get("compact"), "drawsOsm": True}
@@ -610,7 +618,7 @@ def step_area_readers(ctx):
         planned = ctx.ask(f"/route?from={ALTA_VISTA[0]},{ALTA_VISTA[1]}&to={top[0]},{top[1]}&mode=crow", "POST", 300)
         water = ctx.ask("/route/water", timeout=60)
         water = water.get("water") or water
-        ends = ctx.ask("/route").get("ends") or {}
+        ends = (ctx.ask("/route").get("ui") or {}).get("ends") or {}
         name = lambda k: ((ends.get(k) or {}).get("named") or {}).get("name")
 
         def pressed():
@@ -646,7 +654,8 @@ def step_area_readers(ctx):
         pin_server(ctx, ctx.server)
         fx.network(dev, True)
         ctx.ready()
-        area = ctx.ask(f"/areas/download?around={beyond[0]},{beyond[1]}&radiusM=4000&detail={DETAIL}&name=T567-edge", "POST", 120)["id"]
+        area = ctx.ask(f"/areas/download?parts=before&state=partial&around={beyond[0]},{beyond[1]}&radiusM=4000&detail={DETAIL}&name=T567-edge", "POST", 120)["id"]
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)  # as Ctx.download: without the country's roads row
         ctx.until("the area past the edge", lambda: (lambda d: d.get("id") == area and d.get("state") == "done")(ctx.ask("/areas/download")), 900, 1)
         fx.network(dev, False)
         ctx.ask("/settings?server=", "POST")
@@ -656,15 +665,16 @@ def step_area_readers(ctx):
         ctx.ask(f"/camera?lat={beyond[0]}&lon={beyond[1]}&zoom=14", "POST")
         for i in range(3):  # at once, before the look at the new view (a finger's pan is done by hand)
             a = ctx.ask("/attribution")
-            credits[f"map-to-area-{i}"] = {"line": a.get("lineShown"), "drawsOsm": True, "viewCopies": a.get("viewCopies"), "png": ctx.png(f"credit-map-to-area-{i}")}
+            credits[f"map-to-area-{i}"] = {"line": a.get("lineShown"), "drawsOsm": True, "viewCopies": a.get("viewCopies"), "png": window(f"credit-map-to-area-{i}")}
         ctx.still()
         time.sleep(3)
-        credit("map-to-area", of=ctx.key())
+        credit("map-to-area", of=key)
         look(on_map, 14)
         sheet = ctx.ask(f"/print?format=json&scale=25000&lat={beyond[0]}&lon={beyond[1]}", "POST", 300)
         credits["sheet"] = {"line": sheet.get("attribution"), "drawsOsm": True}
 
     ctx.clear()
+    key = ctx.key()  # before a case unsets the source
     maps = ctx.maps_here()
     try:
         with open(READERS_TRACK, "rb") as fh:
@@ -680,7 +690,7 @@ def step_area_readers(ctx):
         ctx.until("the download's stop", lambda: ctx.ask("/areas/download").get("state") in ENDED, 60)
         fx.network(dev, False)
         look(READERS, 11)
-        credit("part-download", of=ctx.key())
+        credit("part-download", of=key)
         fx.network(dev, True)
         ctx.ready()
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
@@ -689,14 +699,14 @@ def step_area_readers(ctx):
         fx.network(dev, False)
         dev.restart()  # no tile fetched in this process: the credit has nothing but the copies to go by
         look(READERS, 14)
-        credit("area-offline", of=ctx.key())
+        credit("area-offline", of=key)
         about("area-offline")
-        read("area", ctx.key())
+        read("area", key)
         look((0.0, -150.0), 4)
         credit("overview", draws_osm=False)
         ctx.ask("/settings?server=", "POST")  # the direct sources are off: no source at all
         look(READERS, 14)
-        credit("area-no-source", of=ctx.key())
+        credit("area-no-source", of=key)
         fx.network(dev, True)
         pin_server(ctx, ctx.server)
         ctx.clear()
@@ -714,6 +724,8 @@ def step_area_readers(ctx):
             credit("map", of="map:")
             read("map", "map:")
             map_to_area(maps[0])
+    except Exception as e:  # what was read before it stays in the report
+        bad.append(f"stopped: {type(e).__name__}: {e}"[:300])
     finally:
         if not fx.network(dev, True)["ok"]:
             bad.append("the network did not come back")
