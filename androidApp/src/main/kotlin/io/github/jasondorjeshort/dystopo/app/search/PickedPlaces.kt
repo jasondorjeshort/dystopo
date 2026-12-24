@@ -169,7 +169,7 @@ class PickedPlaces(
         // Which tiles say what is there is named too: the same bytes give other places without those of a lesser area among them.
         override val fingerprint: String get() = KEY + hex(MessageDigest.getInstance("SHA-256").apply {
             update("$RULES|${scanZooms.joinToString(",")}".toByteArray())
-            for ((id, h) in hashes.entries.sortedBy { it.key }) { update("|$id${if (id in leaves) "" else ""}=".toByteArray()); update(h) }
+            for ((id, h) in hashes.entries.sortedBy { it.key }) { update("|$id${if (id in leaves) "*" else ""}=".toByteArray()); update(h) }
         })
 
         /** The fingerprint an index built now would have: every tile read, none kept. */

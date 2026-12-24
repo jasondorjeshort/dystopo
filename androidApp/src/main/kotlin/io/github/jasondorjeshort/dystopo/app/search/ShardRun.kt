@@ -104,7 +104,7 @@ class ShardRun(
             val idx = SearchIndexBuilder(picked.tiles(look.plan, s, zooms, step), s.key.fileName) { d, n -> work.building(s, d, n) }.build(System.currentTimeMillis())
             step()
             val still = picked.stamp(look.plan, s.key) == stamp
-            try { store.put(s.key, idx, if (still) stamp else "", zooms != s.zooms) } catch (e: IOException) { if (s.tiles < 0) full = e; throw e }
+            try { store.put(s.key, idx, if (still) stamp else "", zooms != s.zooms) } catch (e: IOException) { full = e; throw e }
             rebuilt?.add(s.key)
             work.built(s, idx, if (force) "requested" else if (had == null) "missing" else if (same) "more memory" else "its tiles changed", (System.nanoTime() - t0) / 1_000_000)
             work.current(s)

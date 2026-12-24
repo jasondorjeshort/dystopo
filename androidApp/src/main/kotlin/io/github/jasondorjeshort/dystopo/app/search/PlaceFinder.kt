@@ -138,7 +138,7 @@ object ShardRules {
         return try {
             PlaceFinder.lend(file) { open ->
                 var all = true
-                SearchIndexScan.forEachPlace(open) { (look.covers(id, it.lat, it.lon, it.minZoom) || it.name.isNotEmpty()).also { ok -> all = ok } }
+                SearchIndexScan.forEachPlace(open) { look.covers(id, it.lat, it.lon, it.minZoom).also { ok -> all = ok } }
                 all
             } == true
         } catch (e: IllegalArgumentException) {
