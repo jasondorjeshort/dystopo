@@ -20,3 +20,5 @@ Open (not yet triaged; the owner asked to think more later):
   share image (proposal 0086 notes no pass yet for a captioned share image).
 - What counts as placing the phone on each screen (the map, the sky views, the route card, the trip log).
 - Whether 0086's place line rule (no "of you" at a chosen point) becomes this mode's default instead of a fixed rule.
+
+Waits: at rest — "We should think more on this later but don't need to worry for now." (the owner, 2026-12-18)
