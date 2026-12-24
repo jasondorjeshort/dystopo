@@ -85,6 +85,9 @@ object GraphBuilds {
         else -> null
     }
 
+    /** T578a, pure: the status a build's end is told by: a network that lacks only the blocks of a [failure] whose tiles could not be read is ready for the route that waits. */
+    internal fun ending(status: String, failure: RoutePieces.Failure?, net: PieceNet?): String = if (status == "error" && failure?.stopped == false && net != null) "ready" else status
+
     /** How [id]'s build has ended, or null while it goes on. */
     fun endNow(id: String): End? = endOf(packOf(id)?.let { RoutePlanner.statusOf(it) } ?: if (packOf(id) == null) AreaRouting.statusOf(id) else null)
 

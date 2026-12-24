@@ -448,7 +448,7 @@ class OldGraph(val file: File, val archive: GraphTileArchive, val own: SquareTil
  */
 class PieceRun(
     private val store: PieceStore, private val now: () -> PickedTiles, private val decoder: () -> ImageDecoder, private val work: Work,
-    private val moved: (Square) -> Any? = { null }, private val olds: (Square) -> List<OldGraph> = { emptyList() },
+    private val moved: (Square) -> Any? = { null }, private val olds: (Square) -> List<OldGraph> = { emptyList() }, private val clock: () -> Long = { 0 },
 ) {
     interface Work {
         /** At each tile read of a build: waits for the screen or a notified job, throws when the build is cancelled. */
@@ -481,12 +481,29 @@ class PieceRun(
     /** The piece of [s] that is current by its stamp, or null: then its tiles are to be read ([lacks]). */
     fun current(s: Square): PieceStore.Piece? = now().stamp(s)?.let { store.current(s, it) }
 
-    /** The block whose tiles are being read or built from, under its stamp: after a failure, what failed ([RoutePieces.Failure]); null while a piece is written. */
-    @Volatile var at: Pair<Square, String>? = null
-        private set
+    /** The block whose tiles are being read or built from, under its stamp: a failure then is that block's ([tried]); null while a piece is written. */
+    private var at: Pair<Square, String>? = null
 
-    /** The tiles of [s] went on changing: no fault, and asked again at the next change. */
+    /** The tiles of [s] went on changing: no fault, and asked again after a pause ([Fault.holds]). */
     class Changing(s: Square) : IOException("the tiles of $s keep changing")
+
+    /** A block that was left out: its tiles, under [stamp], could not be read or built from at [at] ([clock]), and [why]. */
+    class Fault(val stamp: String, val why: Exception, val at: Long) {
+        /** Whether the pause after it is over at [now]: the block is tried again then, whatever its tiles. */
+        fun over(now: Long): Boolean = now - at >= if (why is Changing) RoutePieces.CHANGING_MS else RoutePieces.FAILED_MS
+
+        /** Whether the block, its tiles named by [stamp] now, is left out still: the same tiles would fail alike, and a download at work in it goes on. */
+        fun holds(stamp: String?, now: Long): Boolean = stamp != null && !over(now) && (why is Changing || stamp == this.stamp)
+    }
+
+    /** Runs [work] for block [s]; a failure that is its tiles' goes to [faults], any other (a full disk, a Cancel, no memory) is thrown. */
+    private fun tried(s: Square, faults: MutableMap<Square, Fault>, work: () -> Unit) {
+        at = null
+        try { work() } catch (e: Exception) {
+            val stamp = if (e is Changing) "" else at?.takeIf { it.first == s && (e is IOException || e is RuntimeException) }?.second ?: throw e
+            faults[s] = Fault(stamp, e, clock())
+        } finally { at = null }
+    }
 
     /** Whether [s] is to be brought up to date: no current piece, and not known to have no map tile. */
     fun lacks(s: Square): Boolean = lacks(store, now(), s)
@@ -510,6 +527,7 @@ class PieceRun(
             store.put(s, key, cut)
             work.adopted(s, (System.nanoTime() - t0) / 1_000_000)
         }
+        at = null
         store.know(s, old.stamp, key)
     }
 
@@ -522,15 +540,18 @@ class PieceRun(
     /**
      * Brings [squares] up to date: first each block [old] has is taken over, then those with no current piece are built, then the old
      * file goes ([retire]). [passed] is told of each block that lacked a piece as soon as it has one, a taken over one there and then.
+     * A block whose tiles fail holds no other up: it is left out, the old file stays, and the answer names it. Those of [skip] are not tried.
      */
-    fun all(old: OldGraph?, squares: List<Square>, passed: (Square) -> Unit) {
-        val left = LinkedHashSet(squares.filter(::lacks))
-        for (s in old?.blocks.orEmpty()) {
+    fun all(old: OldGraph?, squares: List<Square>, skip: Set<Square> = emptySet(), passed: (Square) -> Unit): Map<Square, Fault> {
+        val left = LinkedHashSet(squares.filter { it !in skip && lacks(it) })
+        val faults = LinkedHashMap<Square, Fault>()
+        for (s in old?.blocks.orEmpty()) if (s !in skip) tried(s, faults) {
             adopt(old!!, s)
-            if (s in left && steady(s) { bringOnce(s, now(), build = false) } != null) { left -= s; passed(s) } // else another copy's tiles are picked there
+            if (s in left && steady(s) { bringOnce(s, now(), build = false) } != null) { left -= s; at = null; passed(s) } // else another copy's tiles are picked there
         }
-        for (s in left) { bring(s); passed(s) }
-        old?.let { retire(it, squares) }
+        for (s in left) { faults -= s; tried(s, faults) { bring(s); passed(s) } }
+        if (faults.isEmpty()) old?.let { retire(it, squares) }
+        return faults
     }
 
     /** [s]'s current piece, built when there is none; null when no map tile is held there. */
@@ -554,7 +575,7 @@ class PieceRun(
         if (store.keyAt(s, stamp) == NONE) return Brought(null)
         if (build) work.begin(s)
         at = s to stamp
-        val t = picked.tiles(s) ?: run { if (!still(s, stamp, null)) return null; store.know(s, stamp, NONE); return Brought(null) }
+        val t = picked.tiles(s) ?: run { if (!still(s, stamp, null)) return null; at = null; store.know(s, stamp, NONE); return Brought(null) }
         var piece = store.get(s, t.key) ?: olds(s).firstOrNull { o -> o.standsFor(s, t) && o.own.tiles(s)?.key == t.key }?.let { o ->
             val t0 = System.nanoTime()
             runCatching { store.put(s, t.key, o.cut(s, t.key)) }.getOrNull()?.also { work.adopted(s, (System.nanoTime() - t0) / 1_000_000) } // its file may go meanwhile: then built
@@ -712,33 +733,45 @@ object RoutePieces {
     }
 
     /**
-     * What a holder's failed build leaves for its next one: how many real failures there were in a row, the block whose tiles failed
-     * with its stamp ([PieceRun.at]; null: not known, or the fault was not in the tiles), and [words].
+     * What a holder's failed build leaves for its next one: how many real failures there were in a row, the [blocks] left out, [words],
+     * when it was ([at]), and whether it [stopped] there and then: the fault was no block's.
      */
-    class Failure(val count: Int, val at: Pair<Square, String>?, val words: String)
+    class Failure(val count: Int, val blocks: Map<Square, PieceRun.Fault>, val words: String, val at: Long, val stopped: Boolean) {
+        /** Whether a use at [now] tries it again though nothing changed: a read may fail once. */
+        fun due(now: Long): Boolean = if (stopped) count <= RETRIES && now - at >= FAILED_MS else blocks.values.any { it.over(now) }
+    }
 
-    /** The build was not begun: the block that failed last time has the very tiles it had then. */
-    class SameFault(words: String) : Exception(words)
+    /** How long a block that failed is left out, or a build that stopped is not begun again, while the tiles are the same; and one whose tiles kept changing. */
+    const val FAILED_MS = 600_000L
+    const val CHANGING_MS = 60_000L
+
+    /** Every other block of a holder's [of] is up to date; [left] are out, those of [fresh] since this build. */
+    class Broken(val left: Map<Square, PieceRun.Fault>, val fresh: Set<Square>, of: Int) : Exception(
+        left.entries.first().let { (s, f) -> "${left.size} of $of blocks left out, $s first: ${f.why.javaClass.simpleName}: ${f.why.message}" },
+    )
 
     /**
      * Pure (`RoutePiecesTest`): the failures in a row, [before] until now, after a build that began under [was] failed with [e]. One
      * counts only when the tiles or the phone are at fault: not when a block went on changing, when the maps were opened anew under a
-     * read, or when nothing was tried ([SameFault]).
+     * read, or when the blocks left out were not tried.
      */
-    fun failures(before: Int, e: Exception, was: Seen?, now: Seen): Int =
-        if (e is PieceRun.Changing || e is SameFault || e is IOException && was?.tiles != now.tiles) before else before + 1
-
-    /** The [Failure] after [e], [before] being the one before it and [at] the block in work. */
-    fun failed(before: Failure?, e: Exception, was: Seen?, now: Seen, at: Pair<Square, String>?): Failure {
-        if (e is SameFault && before != null) return before
-        val n = failures(before?.count ?: 0, e, was, now)
-        return Failure(n, at.takeIf { n > (before?.count ?: 0) }, "${e.javaClass.simpleName}: ${e.message}")
+    fun failures(before: Int, e: Exception, was: Seen?, now: Seen): Int {
+        fun real(e: Exception) = !(e is PieceRun.Changing || e is IOException && was?.tiles != now.tiles)
+        return if (if (e is Broken) e.fresh.any { real(e.left.getValue(it).why) } else real(e)) before + 1 else before
     }
 
-    /** Before a holder that failed ([f]) is built again: throws [SameFault] when that can only fail alike, so it uses up no retry. */
-    fun tryAgain(app: DystopoApp, title: String, f: Failure) {
-        if (f.at != null && picked(app).stamp(f.at.first) == f.at.second) throw SameFault(f.words)
-        Log.i(RoutePlanner.TAG, "routes for $title: built again (${f.count} of $RETRIES), what the phone holds changed since it failed: ${f.words}")
+    /** The [Failure] after [e] at [at], [before] being the one before it. */
+    fun failed(before: Failure?, e: Exception, was: Seen?, now: Seen, at: Long = SystemClock.elapsedRealtime()): Failure {
+        val n = failures(before?.count ?: 0, e, was, now)
+        return if (e is Broken) Failure(n, e.left, e.message!!, at, stopped = false) else Failure(n, before?.blocks.orEmpty(), "${e.javaClass.simpleName}: ${e.message}", at, stopped = true)
+    }
+
+    /** Before a holder that failed ([f]; null: it did not) is built again: the blocks left out still ([PieceRun.Fault.holds]). */
+    fun leftOut(app: DystopoApp, title: String, f: Failure?): Map<Square, PieceRun.Fault> {
+        if (f == null) return emptyMap()
+        val p = picked(app)
+        val now = SystemClock.elapsedRealtime()
+        return f.blocks.filter { (s, b) -> b.holds(p.stamp(s), now) }.also { Log.i(RoutePlanner.TAG, "routes for $title: looked at again (failed ${f.count} times: ${f.words}), ${it.size} blocks left out still") }
     }
 
     /**
@@ -747,16 +780,20 @@ object RoutePieces {
      */
     fun sweeps(external: File?, mounted: (File) -> Boolean): Boolean = external != null && mounted(external)
 
-    /** How often a holder whose build failed is built again by itself, one time for each change of what the phone holds. */
+    /** How often a holder whose build failed is built again when what the phone holds changes. */
     const val RETRIES = 3
 
     /**
-     * Whether a holder whose look was under [seen] is looked at again: what the phone holds changed since, and it is open, or its
-     * build failed no more than [RETRIES] times in a row ([failures]): a map with a damaged file is not built at every change. The
-     * look costs no retry; the build after it goes on only when the block that failed has other tiles ([tryAgain]).
+     * Whether a holder whose look was under [seen] is looked at again at [at]: what the phone holds changed since, and it is open, or its
+     * build failed no more than [RETRIES] times in a row ([failures]): a map with a damaged file is not built at every change; or a
+     * pause after the failure [f] is over ([Failure.due]). The look costs no retry, and the build after it leaves out the blocks that
+     * would fail alike ([leftOut]).
      */
-    fun again(status: String?, seen: Seen?, now: Seen, failures: Int): Boolean =
-        (status == "ready" || status == "error" && seen != null && failures <= RETRIES) && seen != now
+    fun again(status: String?, seen: Seen?, now: Seen, f: Failure?, at: Long = SystemClock.elapsedRealtime()): Boolean = when (status) {
+        "ready" -> seen != now
+        "error" -> seen != null && seen != now && (f?.count ?: 0) <= RETRIES || f?.due(at) == true
+        else -> false
+    }
 
     fun noteAgain(title: String, s: Square, why: IOException) {
         Log.i(RoutePlanner.TAG, "routes for $title: block $s read again, the maps were opened anew (${why.javaClass.simpleName})")
@@ -764,7 +801,7 @@ object RoutePieces {
 
     fun run(app: DystopoApp, work: PieceRun.Work): PieceRun {
         recheck()
-        return PieceRun(store, { picked(app) }, { TileService.demDecoder() }, work, { app.tiles }) { AreaRouting.oldGraphs(app, it) + RoutePlanner.oldGraphs(app, it) }
+        return PieceRun(store, { picked(app) }, { TileService.demDecoder() }, work, { app.tiles }, { AreaRouting.oldGraphs(app, it) + RoutePlanner.oldGraphs(app, it) }, SystemClock::elapsedRealtime)
     }
 
     /**
@@ -881,6 +918,9 @@ class PieceNet(val files: Map<Square, Held>, val wide: Boolean = false) {
     /** Opens every piece's header. */
     val nodes: Int get() = files.values.sumOf { it.file.archive?.nodeCount ?: 0 }
     val edges: Int get() = files.values.sumOf { it.file.archive?.edgeCount ?: 0 }
+
+    /** Without the blocks of [other]. */
+    fun outside(other: (Square) -> Boolean): PieceNet = PieceNet(files.filterKeys { !other(it) }, wide)
 
     companion object {
         const val CURRENT = 0
