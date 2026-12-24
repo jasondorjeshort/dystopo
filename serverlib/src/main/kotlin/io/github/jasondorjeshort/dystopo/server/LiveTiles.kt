@@ -892,7 +892,7 @@ class LiveTiles(
      * `GET /catalog` (T52): the packs in [outDir] with sizes and content hashes ([PackCatalog]). T202: its graph pass
      * builds through the routes' own planner ([RouteRoutes.planner]), so a route and the pass share one lock per pack.
      */
-    val catalog: PackCatalog by lazy { PackCatalog(outDir, planner = { RouteRoutes.planner(this) }) }
+    val catalog: PackCatalog by lazy { PackCatalog(outDir, planner = { RouteRoutes.planner(this) }, afterGraphs = { PieceRoutes.pieces(this).fill() }) }
 
     private fun handle(ex: HttpExchange, style: (ContourUnits, Map<String, String>) -> String, glyphDir: File, demoPage: File) {
         val path = ex.requestURI.path
