@@ -73,12 +73,27 @@ sealed class CommitAct {
 }
 
 /**
+ * T584 (ADR 0089 item 8): what the area of an unpacked file wants: exactly what its dataset holds, [held] being the units of
+ * its files and the trunk tiles of its trunk file, each to its deepest level, clipped or incomplete ones too. A shape would ask
+ * for whole squares ([Blocks.wanted]) that the file does not have.
+ *
+ * It goes into a [BlockPlan] by `ownWanted` alone and **never into its `wanted`**: nothing is fetched for a file, although an
+ * unmarked one is [BlockState.BETTER]'s case against the public host. What the file brought is kept for as long as its owner is
+ * there, whatever this set says ([BlockPlan.isProtected], [BlockPlan.act]): a set made before the last block was written does not
+ * name it. When the area is removed, the set is the release, and must then be made anew from the files.
+ */
+object FileArea {
+    fun wanted(held: Iterable<BlockKey>): BlockSet = BlockSet.of(held)
+}
+
+/**
  * T563 (ADR 0089 items 6 and 7): wanted against held, one block at a time and pure: no list of jobs, no I/O, no clock. The
  * caller makes one from what is true now, acts, and makes the next; blocks held back after failures are its own to skip.
  *
  * [wanted] is null when the area list is missing or unreadable, which stops every fetch, commit and delete; [generation] is
  * that list's. [copies], [offer] (null: no source) and [worse] answer per block; [ownWanted] gives what one area alone wants,
- * null when that area is gone.
+ * null when that area is gone. The area of an unpacked file is in [ownWanted] only ([FileArea]), and only whether it is there
+ * counts: answer from the list as it is at the call, since to a list from before the import that area is gone too.
  */
 class BlockPlan(
     val wanted: BlockSet?,
@@ -142,16 +157,20 @@ class BlockPlan(
     }
 
     /**
-     * A copy nobody can fetch again: from an imported file, or from a peer where the source is another dataset, as long as its
-     * own area wants the ground; a mounted pack's always, and (T570) one whose origin this app does not know: a release and
-     * "Update from ..." still let that one go. It is never refreshed over and never deleted for losing the pick.
+     * A copy nobody can fetch again: from an imported file as long as its own area exists (T584: and one that names no area,
+     * since nothing says it is free), or from a peer where the source is another dataset, as long as its own area wants the
+     * ground; a mounted pack's always, and (T570) one whose origin this app does not know: a release and "Update from ..."
+     * still let that one go. It is never refreshed over and never deleted for losing the pick.
      */
     fun isProtected(key: BlockKey, copy: BlockCopy): Boolean = when (copy.origin) {
         BlockOrigin.SOURCE -> false
         BlockOrigin.PACK, BlockOrigin.UNKNOWN -> true
         BlockOrigin.PEER -> copy.dataset != offer(key)?.dataset && ownerWants(key, copy)
-        BlockOrigin.FILE -> ownerWants(key, copy)
+        BlockOrigin.FILE -> wanted == null || fileStays(copy)
     }
+
+    /** Asks only whether the area is there, never what it wants: that set may be older than the block. */
+    private fun fileStays(copy: BlockCopy) = copy.owner == null || ownWanted(copy.owner) != null
 
     // An unreadable list says nothing of the owner: protected, the side that deletes nothing.
     private fun ownerWants(key: BlockKey, copy: BlockCopy) = wanted == null || copy.owner?.let(ownWanted)?.depth(key) != null
@@ -179,13 +198,16 @@ class BlockPlan(
     }
 
     /**
-     * What [release] does to [copy], asked just before the delete: only the levels it names and no area wants now go. Nothing
-     * goes when the list is unreadable or older than the release (a restored one), nor from a mounted pack.
+     * What [release] does to [copy], asked just before the delete: only the levels it names and no area wants now go, and none
+     * that the copy's own area wants. What a file brought goes only once its own area is gone (T584): it is never deleted or cut
+     * for another area's sake, and one that names no area stays. Nothing goes when the list is unreadable or older than the
+     * release (a restored one), nor from a mounted pack.
      */
     fun act(release: BlockRelease, key: BlockKey, copy: BlockCopy): ReleaseAct {
         if (wanted == null || generation < release.generation || copy.origin == BlockOrigin.PACK) return ReleaseAct.Keep
+        if (copy.origin == BlockOrigin.FILE && fileStays(copy)) return ReleaseAct.Keep
         val released = release.blocks.shallowest(key) ?: return ReleaseAct.Keep
-        val keepTo = maxOf(released - 1, wanted.depth(key) ?: -1)
+        val keepTo = maxOf(released - 1, wanted.depth(key) ?: -1, copy.owner?.let(ownWanted)?.depth(key) ?: -1)
         return when {
             keepTo < key.z -> ReleaseAct.Delete
             keepTo >= key.deepest || copy.depth != null && keepTo >= copy.depth -> ReleaseAct.Keep
