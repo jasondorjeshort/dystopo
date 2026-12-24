@@ -205,6 +205,7 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T577 (the hash), T583b (the reader), T573a (the data date).
 **Done when:** the test counts zero outside requests and zero renders for a listing over an empty cache; two packs from one extract give equal hashes; a listing of 1,314 blocks answers in under 2 s warm, the cold time in the report; `check` green.
 **Checks:** `{"checks":[{"name":"hash-tests","run":["{wt}/gradlew.bat",":serverlib:test","--tests","*BlockHashes*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-23. The rules for the phone's side are in T573a and T583b; the planet build re-read daily is in Later. Not measured: a state's elevation cold. Follow-up (T583b, when phones ask): a short timed wait (200 to 500 ms) for one of the four places, so that several phones asking at once are not turned away; four clients asking without pause can hold all four, which costs phones savings, never data.
 
 ### T582. The server's ready routing pieces
 **Goal:** the server gives a piece by its square and key, built by `partition()` from a pack it holds, in the background after a pack is built and on the first ask; a wrong key answers "not this one". Its whole-pack graphs stay for older apps and the browser viewer.
