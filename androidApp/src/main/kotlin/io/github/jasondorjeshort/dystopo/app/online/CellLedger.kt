@@ -194,6 +194,9 @@ class CellLedger(
         queue.add(Op.Append(frame))
     }
 
+    /** T565b: told of each cell whose record changes, under [lock] ([io.github.jasondorjeshort.dystopo.app.HeldPicks.recordChanged]). */
+    @Volatile var onRecord: ((CellKey) -> Unit)? = null
+
     private fun liveLocked(key: CellKey, version: String): CellRecord? = byKey[key]?.firstOrNull { it.version == version }
 
     // --- T564: the tiles' schemas ---
@@ -282,6 +285,7 @@ class CellLedger(
 
     /** Under [lock]: [r] over the live records, as [CellLedgerFormat]'s resolution has it. */
     private fun applyLocked(r: CellRecord, bytes: Int) {
+        if (ready) onRecord?.invoke(r.key) // T565b
         val cur = byKey[r.key]
         val i = cur?.indexOfFirst { it.version == r.version } ?: -1
         if (i >= 0) {

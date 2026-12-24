@@ -66,7 +66,15 @@ class OnlineService private constructor(private val app: DystopoApp) {
         cache.snapshotHooks += l
         cache.clearHooks += { l.cleared(cache.generation) }
         cache.onIndex += l::indexChanged
-        cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { between, tile, other -> cache.forEachTile(between, tile, other) } }, "cell-ledger-load").apply { isDaemon = true }.start() }
+        cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { between, tile, other -> cache.forEachTile(between, tile, other) }; picks.reconsider() }, "cell-ledger-load").apply { isDaemon = true }.start() } // T565b: its marks and dates rank the copies
+    }
+
+    /** T565b: which copy of a map or elevation block the phone uses, for every reader ([io.github.jasondorjeshort.dystopo.app.HeldPicks]). */
+    val picks: io.github.jasondorjeshort.dystopo.app.HeldPicks by lazy {
+        io.github.jasondorjeshort.dystopo.app.HeldPicks(io.github.jasondorjeshort.dystopo.app.areas.Areas::areaHoldings) { io.github.jasondorjeshort.dystopo.app.areas.Areas.isPinned(it) }.also { p ->
+            cache.onIndex += p::indexChanged
+            cells.onRecord = p::recordChanged
+        }
     }
 
     /** T565a: the one door to the tiles held, for every reader of them. */
@@ -408,6 +416,10 @@ class OnlineService private constructor(private val app: DystopoApp) {
                 styleLoadsSeen = loads
             }
             lastStalledLookAt = now
+            // T565b: a copy came to the phone that answers tiles drawn before it: their source once, then those tiles alone (ServedTiles).
+            val (dem, osm) = app.tiles.changedInView()
+            if (osm) osmRefresh.recovered(now, 1)
+            if (dem) { BehindRefresh.dem.started(); BehindRefresh.dem.landed(now, 0); BehindRefresh.poke() }
             if (osmRefresh.claim(now)) refreshOsmSource()
             if (demRefresh.claim(now)) refreshDemSource()
             val f = fetcher ?: return

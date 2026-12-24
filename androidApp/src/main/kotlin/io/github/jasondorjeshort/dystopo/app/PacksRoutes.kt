@@ -3,6 +3,10 @@ package io.github.jasondorjeshort.dystopo.app
 import io.github.jasondorjeshort.dystopo.app.online.OnlineTiles
 import io.github.jasondorjeshort.dystopo.app.packs.PackManager
 import io.github.jasondorjeshort.dystopo.app.packs.PacksUi
+import io.github.jasondorjeshort.dystopo.areas.AreaAsk
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.Blocks
+import io.github.jasondorjeshort.dystopo.packs.HeldBlock
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.VectorProfile
 import io.github.jasondorjeshort.dystopo.tiles.ShadeTiles
@@ -13,11 +17,15 @@ import kotlin.math.floor
  * - T354 `GET /holdings[?z=&lat=&lon=]` (default: the camera's zoom and centre): ADR 0066's lookup ([Holdings]) at the
  *   point, for the vector tile at the zoom and the elevation tile one zoom deeper (`vector`, `dem`): `serves`, `servesKind`
  *   and `depth` (the holding that answers now and its stored maximum), `members` (every holding that answers the tile,
- *   depth first: `name`, `kind` map, area, cache or overview, `depth`, `holds` stores, synthesises or edge, `serves`,
+ *   T565b: the pick's order: `name`, `kind` map, area, cache or overview, `depth`, `holds` stores, synthesises or edge, `serves`,
  *   `chosen`, vector `profile`), `off` (the maps switched off that would), `network` (`storedMaxZoom`, `adds`: the deeper
  *   zoom the network would add, `ahead`: it would go ahead under More detail from online, not yet used by a tile path;
  *   `allowed`, `onlineDetail`, `notAllowedBecause`), `tilePathServes` (what the tile paths answer: the maps and the
- *   overview, or T356's area cell or cached tile deeper than the maps where its tile is on the phone); `overviewRule` (T341's answer for the vector tile, `GET /why`'s `online.vector`); `readZoom`
+ *   overview, or T356's area or cached tile that answers in their place), `pick` (T565b, ADR 0089 item 5: which copy of the
+ *   tile's `block` every reader uses: `copy`, `step` `only`, `complete`, `deeper`, `rank`, `newer` or `key`, the step that put it
+ *   over the next, `wantedDepth` the saved areas ask for there, `copies`, best first, each with its `holders`, `depth` complete
+ *   by the tiles it holds, `tiles`, `rank`, `date` and whether it `holdsTile`, `id` and `generation`: when the answer last
+ *   changed); `picks` (the generation of everything held, the picks kept, made with their times, the tiles drawn again); `overviewRule` (T341's answer for the vector tile, `GET /why`'s `online.vector`); `readZoom`
  *   (the zoom the sky views read the point at; T368: the network's stored zoom where it goes ahead under More detail from
  *   online with a fetch allowed, as `TerrainRead` reads), `mapReadZoom` (T368: the maps' own); `holdings` (every input: `name`, `kind`, `vector` and `dem` zooms and box,
  *   `profile`, `chosen`, `off`); `online` (the online member: `vectorMaxZoom`, `demMaxZoom` stored, `allowed`,
@@ -81,13 +89,36 @@ object PacksRoutes {
         val vectorPath: String? = null, val demPath: String? = null,
         /** T368: the zoom the maps alone would be read at (the map's own depth beside [readZoom], which counts the network ahead). */
         val mapReadZoom: Int? = readZoom,
+        /** T565b: the pick of the block over each of the two tiles, as `GET /holdings` shows it. */
+        val vectorPick: Map<String, Any?>? = null, val demPick: Map<String, Any?>? = null, val picks: Map<String, Any?>? = null,
     ) {
         fun json(): Map<String, Any?> = linkedMapOf(
             "zoom" to zoom, "lat" to lat, "lon" to lon,
-            "vector" to vector.json() + ("tilePathServes" to (vectorPath ?: vectorNow.serving?.holding?.name)),
-            "dem" to dem.json() + ("tilePathServes" to (demPath ?: demNow.serving?.holding?.name)),
+            "vector" to vector.json() + ("tilePathServes" to (vectorPath ?: vectorNow.serving?.holding?.name)) + ("pick" to vectorPick),
+            "dem" to dem.json() + ("tilePathServes" to (demPath ?: demNow.serving?.holding?.name)) + ("pick" to demPick),
             "overviewRule" to overviewRule.json(), "readZoom" to readZoom, "mapReadZoom" to mapReadZoom,
-            "holdings" to holdings.map { it.json() }, "online" to online?.json(),
+            "holdings" to holdings.map { it.json() }, "online" to online?.json(), "picks" to picks,
+        )
+    }
+
+    /** T565b: the pick of the block over tile [h], with the step named for the depth the saved areas want there. */
+    private fun pickJson(app: DystopoApp, h: Holdings.Here): Map<String, Any?> {
+        val picks = app.tiles.picks
+        val key = HeldBlock.keyOver(h.role.layer, h.z, h.x, h.y)
+        val areas = io.github.jasondorjeshort.dystopo.app.areas.Areas
+        val asks = areas.list.filter { it.pack == null && it.opaque == null && it.pinned && !areas.peakNames(it) }.map { AreaAsk.of(it.area) }
+        val wanted = if (asks.isEmpty()) null else Blocks.wanted(asks).depth(key)
+        val b = picks.block(key)
+        val step = HeldBlock.of(key, b.parts, wanted).step
+        return linkedMapOf(
+            "block" to key.toString(), "copy" to b.pick?.copy?.id, "step" to step?.key, "wantedDepth" to wanted,
+            "copies" to b.parts.map { p ->
+                linkedMapOf(
+                    "copy" to p.copy.id, "holders" to p.holders.map { id -> picks.holdings.firstOrNull { it.id == id }?.name ?: id }, "depth" to p.copy.depth, "tiles" to p.tiles.count,
+                    "rank" to p.copy.rank, "date" to java.time.Instant.ofEpochMilli(p.copy.dateMs).toString(), "holdsTile" to (h.z <= key.holds && p.tiles.has(BlockTiles.index(key, h.z, h.x, h.y))),
+                )
+            },
+            "id" to "%08x".format(java.util.zip.CRC32().apply { update(b.id.toByteArray()) }.value), "generation" to picks.generationOf(key),
         )
     }
 
@@ -116,16 +147,19 @@ object PacksRoutes {
         val vz = floor(zoom).toInt().coerceAtLeast(0)
         val dz = (floor(zoom).toInt() + 1).coerceIn(0, OnlineTiles.DEM_MAX_ZOOM)
         val now = all.filter { !it.off && (it.kind == Holdings.Kind.MAP || it.kind == Holdings.Kind.OVERVIEW) }
-        val vector = Holdings.point(Holdings.Role.VECTOR, lat, lon, vz, all, member)
+        val picks = app.tiles.picks
+        val vector = Holdings.point(Holdings.Role.VECTOR, lat, lon, vz, all, member, picks::block)
+        val dem = Holdings.point(Holdings.Role.DEM, lat, lon, dz, all, member, picks::block)
         val vectorNow = Holdings.point(Holdings.Role.VECTOR, lat, lon, vz, now, member)
         val overview = all.firstOrNull { it.kind == Holdings.Kind.OVERVIEW }?.vector?.let { Holdings.Overview(it.minZoom, it.maxZoom) }
         val rule = Holdings.vectorTile(vz, vectorNow.serving?.holding?.kind == Holdings.Kind.MAP, overview, member, vector.members.any { it.holding.kind == Holdings.Kind.CACHE })
         return HoldingsHere(
-            zoom, lat, lon, all, member, vector, Holdings.point(Holdings.Role.DEM, lat, lon, dz, all, member), vectorNow,
+            zoom, lat, lon, all, member, vector, dem, vectorNow,
             Holdings.point(Holdings.Role.DEM, lat, lon, dz, now, member), rule, Holdings.readZoom(all, member, lat, lon, ShadeTiles.POINT_ZOOM, onlineByDepth = io.github.jasondorjeshort.dystopo.app.online.OnlineTiles.aheadByDepth(member)), // T368: TerrainRead's rule
             vector.let { h -> app.tiles.held.deeper(Holdings.Role.VECTOR, h.z, h.x, h.y)?.takeIf { app.tiles.held.tile(Holdings.Role.VECTOR, h.z, h.x, h.y) != null }?.holding?.name ?: "cache".takeIf { rule.serves == Holdings.Source.CACHE } }, // T356: and T341's kept tile at the overview's zooms
-            Holdings.point(Holdings.Role.DEM, lat, lon, dz, all, member).let { h -> app.tiles.held.deeper(Holdings.Role.DEM, h.z, h.x, h.y)?.takeIf { app.tiles.held.tile(Holdings.Role.DEM, h.z, h.x, h.y) != null }?.holding?.name }, // T356
+            dem.let { h -> app.tiles.held.deeper(Holdings.Role.DEM, h.z, h.x, h.y)?.takeIf { app.tiles.held.tile(Holdings.Role.DEM, h.z, h.x, h.y) != null }?.holding?.name }, // T356
             mapReadZoom = Holdings.readZoom(all, member, lat, lon, ShadeTiles.POINT_ZOOM), // T368: the maps' own
+            vectorPick = pickJson(app, vector), demPick = pickJson(app, dem), picks = app.tiles.picksJson(),
         )
     }
 

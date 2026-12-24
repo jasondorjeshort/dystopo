@@ -121,7 +121,7 @@ object FirstRun {
 
     /**
      * T332: the boxes of the downloaded areas that hold tiles ([MapMessage.heldArea]). Read from the records, not the
-     * lookup's areas: the lookup lists finished areas only (`Areas.lookupHoldings`), and an area stopped part way holds tiles too.
+     * lookup's areas: they are asked before the tiles' index is read, and by their boxes (`Areas.areaHoldings` goes by the tiles held).
      */
     private fun areaBoxes(): List<PackBounds> =
         io.github.jasondorjeshort.dystopo.app.areas.Areas.list.filter { MapMessage.heldArea(it.state, it.pack != null) && !io.github.jasondorjeshort.dystopo.app.areas.Areas.peakNames(it) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(it) }.mapNotNull { runCatching { it.area.bounds }.getOrNull() } // T434: a roads row is no map of the place

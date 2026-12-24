@@ -1,5 +1,10 @@
 package io.github.jasondorjeshort.dystopo.packs
 
+import io.github.jasondorjeshort.dystopo.areas.BlockCopy
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockPick
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.dem.MergedTerrain
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import kotlin.math.floor
@@ -8,13 +13,14 @@ import kotlin.math.floor
  * ADR 0066's one lookup for what the phone holds here (decision 5), in two parts.
  *
  * **The lookup** (T354, build task 1): [tile] and [point] answer, for one vector or elevation tile ([Role]), what each
- * holding stores there ([Member]: offline maps, downloaded areas' held cells, the tile cache, the world overview), which one
- * serves, which are off (T342), and what the network would add ([Network]). The order is [ORDER]: depth first (decision 1),
- * the map chosen last only the tie between two of equal depth, the outdoors profile ahead for vector tiles, the world overview
- * last. `PackPrecedence.ORDER` and `MergedTerrain.ORDER` are built from the same rule ([depthFirst]), so the tile paths, the
- * terrain read of the sky views and `GET /holdings` rank the maps alike; [pointZoom] is the zoom `MergedTerrain.pointZoom`
- * reads a point at. The network member is reported here, not yet used by any tile path (ADR 0066 build task 2, T356 and
- * T368), and the terrain read keeps it last behind `MergedTerrain`'s `onlineByDepth`, false until T368.
+ * holding stores there ([Member]: offline maps, downloaded areas' held tiles, the tile cache, the world overview), which one
+ * serves, which are off (T342), and what the network would add ([Network]); [pointZoom] is the zoom `MergedTerrain.pointZoom`
+ * reads a point at.
+ *
+ * **The order** (T565b, ADR 0089 item 5) is one pick per block and layer ([block], [HeldBlock]): of the copies on the phone the
+ * one complete to the deepest zoom by the tiles it holds, then the better schema, the newer data, the key. A tile goes to the
+ * pick, else to the next copy that holds all of it, else to the tile kept from browsing; then come maps past their depth, a
+ * tile an archive's edge clips, the world overview. Which map was chosen last decides nothing.
  *
  * **T341's vector rule** ([vectorTile]): which source answers a vector tile at the world overview's zooms, between the
  * offline maps, the overview, the online tiles kept on the phone and the network; the tile path's (`app/TileService.kt`
@@ -107,10 +113,17 @@ object Holdings {
     /** What a tile is for: the map's vector tiles or the elevation (DEM) tiles; [zooms] the zoom rule a map answers by. */
     enum class Role(val word: String, val zooms: PackRoleZooms) {
         VECTOR("vector", PackRoleZooms.VECTOR),
-        DEM("dem", PackRoleZooms.DEM),
+        DEM("dem", PackRoleZooms.DEM);
+
+        /** T565b: the block grid's layer. */
+        val layer: BlockLayer get() = if (this == VECTOR) BlockLayer.MAP else BlockLayer.ELEVATION
+
+        companion object {
+            fun of(layer: BlockLayer): Role = if (layer == BlockLayer.MAP) VECTOR else DEM
+        }
     }
 
-    /** What kind of thing on the phone a [Holding] is; [rank] orders two of equal depth (after the map chosen last). */
+    /** What kind of thing on the phone a [Holding] is; [rank] orders two that hold only a tile's ancestor, at equal depth. */
     enum class Kind(val word: String, val rank: Int) {
         /** An offline map (a pack): its box, at its archives' zooms. */
         MAP("map", 0),
@@ -133,8 +146,11 @@ object Holdings {
     /**
      * One thing on the phone the lookup ranks: [name] (a map's or an area's, `cache`, `world`), [kind], what it stores for each
      * role ([vector], [dem]; null: none of that role), its vector [profile], [chosen] the map chosen last (`POST
-     * /packs/activate`: the tie between two of equal depth), [off] switched off (T342: listed, holds nothing), and [cells]
-     * whether it holds tile z/x/y of a role exactly (an area's held cells, the cache's entries; null: by [Stored.bounds]).
+     * /packs/activate`: where the map starts; it decides no tile), [off] switched off (T342: listed, holds nothing), and [cells]
+     * whether it holds tile z/x/y of a role exactly (an area's held tiles, the cache's entries; null: by [Stored.bounds]).
+     *
+     * T565b: [parts] gives its copies' parts of a block, by the tiles they hold (null: one copy, by [cells] or [Stored.bounds]);
+     * [dateMs] is when its data was made or fetched; [id] tells it from another of the same name.
      */
     class Holding(
         val name: String,
@@ -145,7 +161,35 @@ object Holdings {
         val chosen: Boolean = false,
         val off: Boolean = false,
         val cells: ((role: Role, z: Int, x: Int, y: Int) -> Boolean)? = null,
+        val dateMs: Long = 0L,
+        val id: String = "${kind.word}:$name",
+        private val parts: ((BlockKey) -> List<HeldPart>)? = null,
     ) {
+        /** T565b: its copies' parts of [key]; none for the cache (browsed tiles are asked after every copy) and the overview. */
+        fun partsOf(key: BlockKey): List<HeldPart> {
+            if (off || kind == Kind.CACHE || kind == Kind.OVERVIEW) return emptyList()
+            parts?.let { return it(key) }
+            val role = Role.of(key.layer)
+            val s = stored(role) ?: return emptyList()
+            var t = BlockTiles()
+            BlockTiles.forEach(key, minOf(key.holds, s.maxZoom)) { z, x, y -> if (member(this, role, z, x, y)?.how == How.STORES) t = t.plus(BlockTiles.index(key, z, x, y)) }
+            return listOf(HeldPart(BlockCopy(id, name, t.depth(key), rank(role), fetchedAtMs = dateMs), t, setOf(id)))
+        }
+
+        /**
+         * T565b: step 3 of the pick where the tiles have no marks of their own: the map's profile. For elevation the deepest zoom
+         * the copy stores, which is ADR 0079 item 9's first step (a factor of two in resolution a zoom): what the rest of that rank
+         * reads, the source under each cell, no archive says.
+         */
+        fun rank(role: Role): Int = when (role) {
+            Role.DEM -> dem?.maxZoom ?: 0
+            Role.VECTOR -> when (profile) {
+                VectorProfile.OUTDOORS -> BlockPick.RANK_OUTDOORS
+                VectorProfile.OPENMAPTILES -> BlockPick.RANK_PUBLIC
+                VectorProfile.UNKNOWN -> BlockPick.RANK_UNKNOWN
+            }
+        }
+
         fun stored(role: Role): Stored? = when (role) {
             Role.VECTOR -> vector
             Role.DEM -> dem
@@ -155,7 +199,7 @@ object Holdings {
         fun coverage(role: Role): PackCoverage? {
             val s = stored(role) ?: return null
             val b = s.bounds ?: return null
-            return PackCoverage(name, s.minZoom, s.maxZoom, b, if (role == Role.VECTOR) profile else VectorProfile.UNKNOWN, chosen, s.wholeTiles)
+            return PackCoverage(name, s.minZoom, s.maxZoom, b, if (role == Role.VECTOR) profile else VectorProfile.UNKNOWN, s.wholeTiles)
         }
 
         fun json(): Map<String, Any?> = linkedMapOf(
@@ -198,21 +242,21 @@ object Holdings {
     }
 
     /**
-     * The lookup's answer for tile [z]/[x]/[y] of [role]: [members], every holding that answers it in [ORDER] (the one that
+     * The lookup's answer for tile [z]/[x]/[y] of [role]: [members], every holding that answers it, best first (the one that
      * serves flagged), [off] the holdings switched off that would, [network] what the network adds (null with no source set).
      * T360: [shallower], for a vector tile, the maps, areas (on) and the world overview that store only the tile's ancestor, at their stored maximum
      * (MapLibre enlarges a vector source past its stored zooms, so where nothing in [members] serves the tile, the first of
-     * these is what the map draws offline); in [ORDER], none serving. Empty for elevation (a map past its depth is a member,
-     * [How.SYNTHESISES]).
+     * these is what the map draws offline); the deepest first, none serving. Empty for elevation (a map past its depth is a
+     * member, [How.SYNTHESISES]). T565b: [block] is the pick the members' order came from (null: one holding or none, nothing to pick).
      */
     class Here(
         val role: Role, val z: Int, val x: Int, val y: Int, val members: List<Member>, val off: List<Holding>, val network: Network?,
-        val shallower: List<Member> = emptyList(),
+        val shallower: List<Member> = emptyList(), val block: HeldBlock? = null,
     ) {
         /** The member that answers now: the first that holds all of the tile, else the first that holds part of it; null: none. */
         val serving: Member? get() = members.firstOrNull { it.serves }
 
-        /** The members in the order a reader asks them: the serving one, then the others in [ORDER] (fallbacks where it has no tile). */
+        /** The members in the order a reader asks them: the serving one, then the others in order (fallbacks where it has no tile). */
         val candidates: List<Member> get() = listOfNotNull(serving) + members.filter { !it.serves }
 
         fun json(): Map<String, Any?> = linkedMapOf(
@@ -222,25 +266,40 @@ object Holdings {
         )
     }
 
-    private fun area(b: PackBounds?) = if (b == null) Double.MAX_VALUE else (b.maxLon - b.minLon) * (b.maxLat - b.minLat)
+    /** The deepest ancestor first, the world overview after every map; then the kind, the newer data, the name. */
+    private val ANCESTORS: Comparator<Member> = compareBy({ if (it.holding.kind == Kind.OVERVIEW) 1 else 0 }, { -it.depth }, { it.holding.kind.rank }, { -it.holding.dateMs }, { it.holding.name })
 
     /**
-     * The one ranking rule (ADR 0066 decision 1), for any list of things that hold data: the deeper stored maximum first;
-     * at equal depth the one [chosen] last (the map the user picked), then the lower [kind] rank ([Kind.rank]: a map before an
-     * area before the cache), then the smaller box ([area]), then the [name]. `PackPrecedence.ORDER` (after the vector
-     * profile) and `MergedTerrain.ORDER` (after its online input) are this rule.
+     * T565b: what [holdings] hold of [key], the pick first ([HeldBlock.of]). The one answer to "which copy"; the app keeps it a
+     * block at a time (`HeldPicks`).
      */
-    fun <T> depthFirst(depth: (T) -> Int, chosen: (T) -> Boolean, kind: (T) -> Int, area: (T) -> Double, name: (T) -> String): Comparator<T> =
-        compareBy({ -depth(it) }, { if (chosen(it)) 0 else 1 }, { kind(it) }, { area(it) }, { name(it) })
+    fun block(key: BlockKey, holdings: List<Holding>, wantedDepth: Int? = null): HeldBlock = HeldBlock.of(key, holdings.flatMap { it.partsOf(key) }, wantedDepth)
 
-    /** The lookup's order of the members of one tile: the world overview last, the outdoors profile ahead (vector), then [depthFirst]. */
-    val ORDER: Comparator<Member> = compareBy<Member>(
-        { if (it.holding.kind == Kind.OVERVIEW) 1 else 0 },
-        { if (it.role == Role.VECTOR) it.holding.profile.rank else 0 },
-    ).then(depthFirst({ it.depth }, { it.holding.chosen }, { it.holding.kind.rank }, { area(it.holding.stored(it.role)?.bounds) }, { it.holding.name }))
+    /**
+     * T565b: the members of tile z/x/y among [holdings], best first: those holding all of it in the order of the pick ([blockOf],
+     * asked only where two do), then the browsed tile; then what is past its own depth here (a map making the tile from its
+     * ancestor, or a browsed tile deeper than its source stores), the deepest first; then a tile clipped at an archive's edge;
+     * the world overview last. [zooms] is the zoom rule the maps answer by.
+     */
+    fun ranked(role: Role, z: Int, x: Int, y: Int, holdings: List<Holding>, zooms: PackRoleZooms = role.zooms, blockOf: (BlockKey) -> HeldBlock = { block(it, holdings) }): Pair<List<Member>, HeldBlock?> {
+        val members = holdings.filter { !it.off }.mapNotNull { member(it, role, z, x, y, zooms) }
+        if (members.size < 2) return members to null
+        fun group(m: Member) = when {
+            m.holding.kind == Kind.OVERVIEW -> 4
+            m.how == How.EDGE -> 3
+            m.how == How.SYNTHESISES || m.holding.kind == Kind.CACHE && z > m.depth -> 2
+            m.holding.kind == Kind.CACHE -> 1
+            else -> 0
+        }
+        val groups = members.associateWith(::group)
+        val b = if (groups.values.groupingBy { it }.eachCount().any { (g, n) -> n > 1 && g != 1 }) blockOf(HeldBlock.keyOver(role.layer, z, x, y)) else null
+        fun place(m: Member) = b?.parts?.indexOfFirst { m.holding.id in it.holders }?.takeIf { it >= 0 } ?: Int.MAX_VALUE
+        val order = compareBy<Member>({ groups.getValue(it) }, { if (groups.getValue(it) == 2) -it.depth else 0 }, { place(it) }).then(ANCESTORS)
+        return members.sortedWith(order) to b
+    }
 
     /** [h]'s answer for the tile, as if it were on; null where it holds none of it. */
-    private fun member(h: Holding, role: Role, z: Int, x: Int, y: Int): Member? {
+    private fun member(h: Holding, role: Role, z: Int, x: Int, y: Int, zooms: PackRoleZooms = role.zooms): Member? {
         val s = h.stored(role) ?: return null
         val cells = h.cells
         if (cells != null) {
@@ -249,18 +308,21 @@ object Holdings {
             return if (cells(role, z, x, y)) Member(h, role, s.maxZoom, How.STORES) else null
         }
         val c = h.coverage(role) ?: return null
-        if (!PackPrecedence.overlaps(c, z, x, y, role.zooms)) return null
+        if (!PackPrecedence.overlaps(c, z, x, y, zooms)) return null
         val how = when {
-            !PackPrecedence.contains(c, z, x, y, role.zooms) -> How.EDGE
+            !PackPrecedence.contains(c, z, x, y, zooms) -> How.EDGE
             z > s.maxZoom -> How.SYNTHESISES
             else -> How.STORES
         }
         return Member(h, role, s.maxZoom, how)
     }
 
-    /** What the phone holds at tile [z]/[x]/[y] of [role], from [holdings] (off ones included: listed apart), and what [online] adds. */
-    fun tile(role: Role, z: Int, x: Int, y: Int, holdings: List<Holding>, online: Online?): Here {
-        val ranked = holdings.filter { !it.off }.mapNotNull { member(it, role, z, x, y) }.sortedWith(ORDER)
+    /**
+     * What the phone holds at tile [z]/[x]/[y] of [role], from [holdings] (off ones included: listed apart), and what [online]
+     * adds. T565b: [blockOf] gives the pick where the caller keeps it.
+     */
+    fun tile(role: Role, z: Int, x: Int, y: Int, holdings: List<Holding>, online: Online?, blockOf: (BlockKey) -> HeldBlock = { block(it, holdings) }): Here {
+        val (ranked, picked) = ranked(role, z, x, y, holdings, blockOf = blockOf)
         val first = ranked.indexOfFirst { it.how != How.EDGE }.takeIf { it >= 0 } ?: if (ranked.isEmpty()) -1 else 0
         val members = ranked.mapIndexed { i, m -> if (i == first) m.serving() else m }
         val off = holdings.filter { it.off && member(it, role, z, x, y) != null }
@@ -270,7 +332,7 @@ object Holdings {
             val adds = stored?.takeIf { depth == null || it > depth }
             Network(stored, adds, adds != null && depth != null && o.detail, o.allowed, o.detail, o.reason)
         }
-        return Here(role, z, x, y, members, off, net, shallower(role, z, x, y, holdings))
+        return Here(role, z, x, y, members, off, net, shallower(role, z, x, y, holdings), picked)
     }
 
     /** T360: [Here.shallower]: the maps, areas (on) and the overview whose vector data stops above [z] and stores the tile's ancestor whole. */
@@ -279,15 +341,15 @@ object Holdings {
         return holdings.filter { !it.off && it.kind != Kind.CACHE }.mapNotNull { h ->
             val d = z - (h.vector?.maxZoom ?: return@mapNotNull null)
             if (d <= 0) null else member(h, role, z - d, x shr d, y shr d)?.takeIf { it.how == How.STORES }
-        }.sortedWith(ORDER)
+        }.sortedWith(ANCESTORS)
     }
 
     /** [tile] for the tile of zoom [z] holding ([lat], [lon]). */
-    fun point(role: Role, lat: Double, lon: Double, z: Int, holdings: List<Holding>, online: Online?): Here {
+    fun point(role: Role, lat: Double, lon: Double, z: Int, holdings: List<Holding>, online: Online?, blockOf: (BlockKey) -> HeldBlock = { block(it, holdings) }): Here {
         val n = 1 shl z
         val x = floor(WebMercator.lonToX(lon, z)).toInt().coerceIn(0, n - 1)
         val y = floor(WebMercator.latToY(lat, z)).toInt().coerceIn(0, n - 1)
-        return tile(role, z, x, y, holdings, online)
+        return tile(role, z, x, y, holdings, online, blockOf)
     }
 
     /**
@@ -320,7 +382,7 @@ object Holdings {
 
     /** A kind of member a reader asks, in the order it asks them ([Purpose.from]). */
     enum class From(val word: String) {
-        /** The offline maps (packs), deepest first ([ORDER]). */
+        /** The offline maps (packs), the pick's order. */
         MAP("map"),
         /** The downloaded areas kept as tiles, their own held cells. */
         AREA("area"),

@@ -56,9 +56,9 @@ class HorizonDataPeaksTest {
     private val withPeaks = listOf(Triple("Panorama Point", 46.8020, -121.7270), Triple("Mount Rainier", 46.8529, -121.7603))
 
     /** T378: an offline map as the lookup sees it: a box around Paradise of [halfDeg] each way, its vector zooms 8 to [maxZoom]. */
-    private fun mapSource(name: String, maxZoom: Int, t: Map<Triple<Int, Int, Int>, ByteArray>, halfDeg: Double = 1.0, chosen: Boolean = false, profile: VectorProfile = VectorProfile.OUTDOORS) =
+    private fun mapSource(name: String, maxZoom: Int, t: Map<Triple<Int, Int, Int>, ByteArray>, halfDeg: Double = 1.0, dateMs: Long = 0, profile: VectorProfile = VectorProfile.OUTDOORS) =
         HorizonData.PeakSource(
-            Holdings.Holding(name, Holdings.Kind.MAP, Holdings.Stored(8, maxZoom, PackBounds(lon - halfDeg, lat - halfDeg, lon + halfDeg, lat + halfDeg)), null, profile, chosen),
+            Holdings.Holding(name, Holdings.Kind.MAP, Holdings.Stored(8, maxZoom, PackBounds(lon - halfDeg, lat - halfDeg, lon + halfDeg, lat + halfDeg)), null, profile, dateMs = dateMs),
         ) { z, x, y -> t[Triple(z, x, y)] }
 
     /** T378: an area kept as tiles at [detail] whose rows (its manifest's) are [rows]; it holds the tiles of [t] in its rows. */
@@ -138,15 +138,16 @@ class HorizonDataPeaksTest {
     }
 
     @Test
-    fun aMapAndAnAreaHoldingOnePeakGiveItOnceFromTheDeeper() {
+    fun aMapAndAnAreaHoldingOnePeakGiveItOnceFromThePick() {
         val t = tiles(withPeaks)
         val rows = rowsAround(paradise, 14)
-        // Same profile, the map to z12 and the area at Medium (z14): the area is deeper and answers its tiles.
+        // T565b: the area to z14 round one peak never completes the block, so the map, complete to z12, answers there too (the
+        // deeper area did before).
         val coarse = mapSource("coarse", 12, t, profile = VectorProfile.OPENMAPTILES)
         val r = read(listOf(coarse, areaSource("Paradise tiles", AreaDetail.MEDIUM, rows, t)))
         assertEquals(1, r.found.count { it.name == "Panorama Point" }, "${r.found}")
-        assertEquals(setOf("Paradise tiles", "coarse"), r.maps.toSet(), "the area gives Paradise's tile, the map Rainier's")
-        // A map as deep as the area (z14): the map ranks first (a map before an area at equal depth); still once.
+        assertEquals(listOf("coarse"), r.maps)
+        // A map as deep as the area (z14), complete: still once.
         val deep = mapSource("deep", 14, t, profile = VectorProfile.OPENMAPTILES)
         val r2 = read(listOf(areaSource("Paradise tiles", AreaDetail.MEDIUM, rows, t), deep))
         assertEquals(1, r2.found.count { it.name == "Panorama Point" })
@@ -164,17 +165,15 @@ class HorizonDataPeaksTest {
     }
 
     @Test
-    fun theChosenMapIsTheTieBetweenTwoOfEqualDepth() {
+    fun theNewerMapIsTheTieBetweenTwoOfEqualDepth() {
         val t = emptyMap<Triple<Int, Int, Int>, ByteArray>()
         val (z, x, y) = tileOf(lat, lon, 12)
-        // Without the choice the smaller box goes first; the map chosen last wins the tie; a deeper map still goes ahead of it.
-        val small = mapSource("small", 14, t, halfDeg = 0.5)
-        val big = mapSource("big", 14, t, halfDeg = 1.5)
-        assertEquals(listOf("small", "big"), HorizonData.inLookupOrder(listOf(big, small))(z, x, y).map { it.name })
-        val bigChosen = mapSource("big", 14, t, halfDeg = 1.5, chosen = true)
-        assertEquals(listOf("big", "small"), HorizonData.inLookupOrder(listOf(small, bigChosen))(z, x, y).map { it.name })
-        val deeper = mapSource("deeper", 15, t, halfDeg = 1.5)
-        assertEquals(listOf("deeper", "big", "small"), HorizonData.inLookupOrder(listOf(small, bigChosen, deeper))(z, x, y).map { it.name })
+        val a = mapSource("a", 14, t, dateMs = 1)
+        val b = mapSource("b", 14, t, halfDeg = 1.5, dateMs = 2)
+        assertEquals(listOf("b", "a"), HorizonData.inLookupOrder(listOf(a, b))(z, x, y).map { it.name })
+        val deeper = mapSource("deeper", 14, t, halfDeg = 1.5)
+        val shallow = mapSource("shallow", 13, t, halfDeg = 1.5, dateMs = 3)
+        assertEquals(listOf("deeper", "shallow"), HorizonData.inLookupOrder(listOf(shallow, deeper))(z, x, y).map { it.name })
     }
 
     @Test

@@ -30,7 +30,7 @@ class MergedTileTest {
     }
 
     private val fine = MergedTile.Source("fine", "0000000f", fineBox, 8, 14, pyramid(8, 14, ::ground))
-    private val wide = MergedTile.Source("wide", "0000000a", wideBox, 8, 11, pyramid(8, 11) { lon, lat -> ground(lon, lat) + 20f }, chosen = true)
+    private val wide = MergedTile.Source("wide", "0000000a", wideBox, 8, 11, pyramid(8, 11) { lon, lat -> ground(lon, lat) + 20f }, dateMs = 1L)
     private val merged = MergedTile(listOf(wide, fine))
 
     private fun tileOf(lon: Double, lat: Double, z: Int) = floor(WebMercator.lonToX(lon, z)).toInt() to floor(WebMercator.latToY(lat, z)).toInt()

@@ -354,8 +354,11 @@ class OnlineTiles(
      * [osmTile]. Cache reads only ([OnlineFetcher.cachedOnly]): nothing is fetched, cached or remembered as missing.
      */
     val widerOsm = WiderZoom { az, ax, ay ->
-        (if (packCoversOsm(az, ax, ay)) packs.osmFor(az, ax, ay)?.tile(az, ax, ay)?.let(OnlineFetcher::gunzipIfNeeded) else null)
+        // T565b: in the pick's order, so an area's tile comes before a map's that only the overview or a clipped edge answers.
+        (held?.tile(Holdings.Role.VECTOR, az, ax, ay)?.let(OnlineFetcher::gunzipIfNeeded))
+            ?: packs.osmCandidates(az, ax, ay).filter { it !== packs.world }.firstNotNullOfOrNull { it.tile(az, ax, ay) }?.let(OnlineFetcher::gunzipIfNeeded)
             ?: fetcher.cachedOnly("osm", "$az/$ax/$ay.pbf")?.takeUnless { io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.covers(az, ax, ay) } // T434: a roads row's tile is routing data, never cut for the map
+            ?: packs.world?.tile(az, ax, ay)?.let(OnlineFetcher::gunzipIfNeeded)
     }
 
     /**

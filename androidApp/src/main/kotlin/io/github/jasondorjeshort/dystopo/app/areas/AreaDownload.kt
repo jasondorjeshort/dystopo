@@ -1335,11 +1335,11 @@ object AreaDownload {
         return inAnyPack(route, z, x, y) // T443d: shared with the opening's plan
     }
 
-    /** T356: tile z/x/y of [route] is answered by a map on the phone at its own depth. */
+    /** T356: tile z/x/y of [route] is held whole by a map on the phone at its own depth. T565b: a map tile clipped at the map's edge is fetched. */
     private fun inAnyPack(route: String, z: Int, x: Int, y: Int): Boolean {
         return when (route) {
             AreaManifest.ROUTE_DEM -> runCatching { app.tiles.held }.getOrNull()?.mapStores(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM, z, x, y) == true
-            AreaManifest.ROUTE_OSM -> runCatching { app.tiles.packs }.getOrNull()?.osmFor(z, x, y) != null
+            AreaManifest.ROUTE_OSM -> runCatching { app.tiles.held }.getOrNull()?.mapStores(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.VECTOR, z, x, y) == true
             else -> false
         }
     }

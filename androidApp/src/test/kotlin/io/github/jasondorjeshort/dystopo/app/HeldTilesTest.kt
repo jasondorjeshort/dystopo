@@ -3,6 +3,9 @@ package io.github.jasondorjeshort.dystopo.app
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
+import io.github.jasondorjeshort.dystopo.areas.BlockCopy
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.packs.HeldPart
 import io.github.jasondorjeshort.dystopo.packs.PackCoverage
 import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
 import io.github.jasondorjeshort.dystopo.packs.PackRoleZooms
@@ -30,15 +33,23 @@ class HeldTilesTest {
     private fun tile(z: Int): Triple<Int, Int, Int> =
         Triple(z, floor(WebMercator.lonToX(lon, z)).toInt(), floor(WebMercator.latToY(lat, z)).toInt())
 
-    private fun map(name: String, demMax: Int, b: PackBounds = box, chosen: Boolean = false) = Holdings.Holding(
-        name, Holdings.Kind.MAP, Holdings.Stored(0, 14, b), Holdings.Stored(8, demMax, b), VectorProfile.OPENMAPTILES, chosen = chosen,
+    private fun map(name: String, demMax: Int, b: PackBounds = box, dateMs: Long = 0) = Holdings.Holding(
+        name, Holdings.Kind.MAP, Holdings.Stored(0, 14, b), Holdings.Stored(8, demMax, b), VectorProfile.OPENMAPTILES, dateMs = dateMs,
     )
 
     /** A downloaded area over [b], z10 to [demMax] for elevation (vector to 14): it holds every cell its box touches. */
-    private fun area(demMax: Int = 15, b: PackBounds = small) = Holdings.Holding(
-        "area", Holdings.Kind.AREA, Holdings.Stored(10, 14, b), Holdings.Stored(10, demMax, b), VectorProfile.OPENMAPTILES,
-        cells = { _, z, x, y -> PackPrecedence.overlaps(PackCoverage("a", 0, 99, b), z, x, y, PackRoleZooms.DEM) },
-    )
+    private fun area(demMax: Int = 15, b: PackBounds = small, dateMs: Long = 0): Holdings.Holding {
+        val has = { z: Int, x: Int, y: Int -> z >= 10 && PackPrecedence.overlaps(PackCoverage("a", 0, 99, b), z, x, y, PackRoleZooms.DEM) }
+        return Holdings.Holding(
+            "area", Holdings.Kind.AREA, Holdings.Stored(10, 14, b), Holdings.Stored(10, demMax, b), VectorProfile.OPENMAPTILES, cells = { _, z, x, y -> has(z, x, y) },
+            parts = { key ->
+                val role = Holdings.Role.of(key.layer)
+                var t = BlockTiles()
+                BlockTiles.forEach(key, if (role == Holdings.Role.DEM) demMax else 14) { z, x, y -> if (has(z, x, y)) t = t.plus(BlockTiles.index(key, z, x, y)) }
+                listOf(HeldPart(BlockCopy("src/${role.layer.route}", "src", t.depth(key), if (role == Holdings.Role.DEM) demMax else 1, fetchedAtMs = dateMs), t, setOf("area:area")))
+            },
+        )
+    }
 
     private fun cache(depth: Int, held: Set<Triple<Int, Int, Int>>) = Holdings.Holding(
         "cache", Holdings.Kind.CACHE, Holdings.Stored(0, 14), Holdings.Stored(0, depth), VectorProfile.OPENMAPTILES,
@@ -57,7 +68,7 @@ class HeldTilesTest {
         // What AreaDownload.fetchTile and AheadPrefetch.present asked before T356: does any map answer the tile? A map storing
         // elevation to z11 answers z15 by overzoom, so a z15 area inside it skipped its elevation.
         val (z, x, y) = tile(15)
-        assertEquals(0, PackPrecedence.choose(listOf(PackCoverage("coarse", 8, 11, box)), z, x, y, PackRoleZooms.DEM))
+        assertTrue(PackPrecedence.overlaps(PackCoverage("coarse", 8, 11, box), z, x, y, PackRoleZooms.DEM))
     }
 
     @Test
@@ -106,18 +117,32 @@ class HeldTilesTest {
     }
 
     @Test
-    fun outsideTheMapsWithASourceSetTheOnlinePathReadsTheCacheAsBefore() {
-        val h = held(emptyList(), listOf(area()), sourceSet = true)
+    fun ofAMapAndAnAreaAsDeepTheNewerAnswersBothWaysRound() {
         val (z, x, y) = tile(15)
-        assertNull(h.deeper(Holdings.Role.DEM, z, x, y))
+        val newerMap = held(listOf(map("fine", 15, dateMs = 2)), listOf(area(dateMs = 1)), sourceSet = false)
+        assertNull(newerMap.deeper(Holdings.Role.DEM, z, x, y))
+        assertNull(newerMap.tile(Holdings.Role.DEM, z, x, y))
+        val newerArea = held(listOf(map("fine", 15, dateMs = 1)), listOf(area(dateMs = 2)), sourceSet = true)
+        assertEquals("area", newerArea.deeper(Holdings.Role.DEM, z, x, y)?.holding?.name)
+        assertEquals("src/dem", newerArea.found(Holdings.Role.DEM, z, x, y)?.first)
     }
 
     @Test
-    fun aMapAsDeepAsTheAreaKeepsTheTile() {
-        val h = held(listOf(map("fine", 15)), listOf(area()), sourceSet = false)
-        val (z, x, y) = tile(15)
-        assertNull(h.deeper(Holdings.Role.DEM, z, x, y), "equal depth: the map before the area")
-        assertNull(h.tile(Holdings.Role.DEM, z, x, y))
+    fun anAreasWholeTileAnswersAtAMapsEdge() {
+        val edge = PackBounds(lon - 0.0001, 46.6, -121.5, 47.0)
+        val (z, x, y) = tile(12)
+        val h = held(listOf(map("edge", 14, edge)), listOf(area(dateMs = 0)), sourceSet = true)
+        for (role in Holdings.Role.entries) assertEquals("area", h.deeper(role, z, x, y)?.holding?.name, "$role")
+        assertFalse(h.mapStores(Holdings.Role.VECTOR, z, x, y), "a clipped tile is fetched, map or elevation")
+    }
+
+    @Test
+    fun outsideTheMapsAnotherCopyThanTheOnlinePathReadsAnswersItself() {
+        val (z, x, y) = tile(14)
+        fun h(reads: String?) = HeldTiles(emptyList(), { listOf(area()) }, { null }, { _, _ -> bytes }, true, onlineReads = { _, _ -> reads })
+        assertNull(h("src/osm").deeper(Holdings.Role.VECTOR, z, x, y), "the same copy: the online path reads and counts it")
+        assertEquals("area", h("other/osm").deeper(Holdings.Role.VECTOR, z, x, y)?.holding?.name)
+        assertEquals("area", h(null).deeper(Holdings.Role.VECTOR, z, x, y)?.holding?.name)
     }
 
     @Test

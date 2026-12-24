@@ -42,8 +42,8 @@ object ShadeRoutes {
             val (zs, xs, ys) = m.destructured
             val (zxy, error) = RequestChecks.tile(zs, xs, ys)
             val (z, x, y) = zxy ?: return Response.text("$error\n", 400)
-            val res = app.tiles.shadeTile(z, x, y)
-            return Response(res.status, res.contentType, res.body)
+            val res = app.tiles.answer("shade", z, x, y, r.headers["if-none-match"]) { app.tiles.shadeTile(z, x, y) } // T565b
+            return Response(res.status, res.contentType, res.body, res.headers)
         }
         sunTile.matchEntire(r.path)?.let { m ->
             val (zs, xs, ys) = m.destructured

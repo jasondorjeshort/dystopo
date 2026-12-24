@@ -1,5 +1,12 @@
 package io.github.jasondorjeshort.dystopo.app
 
+import io.github.jasondorjeshort.dystopo.areas.BlockCopy
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.BlockVersion
+import io.github.jasondorjeshort.dystopo.packs.HeldBlock
+import io.github.jasondorjeshort.dystopo.packs.HeldPart
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackArchiveInfo
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
@@ -54,6 +61,23 @@ class Pack(val name: String, val file: File) : AutoCloseable {
     /** Tile bytes with the archive's tile compression undone, or null when absent. */
     fun tile(z: Int, x: Int, y: Int): ByteArray? = synchronized(lock) { reader.tile(z, x, y) }
 
+    /**
+     * T565b: the tiles of block [key] the archive holds whole: those its directory lists, inside its box ([coverage]). Reads the
+     * directory (at most 85 lookups, kept leaves after the first), no tile.
+     */
+    fun blockTiles(key: BlockKey, coverage: PackCoverage, role: PackRoleZooms): BlockTiles {
+        val top = minOf(key.holds, header.maxZoom)
+        if (top < key.z || !PackPrecedence.overlaps(coverage, maxOf(key.z, header.minZoom), key.x, key.y, role) && key.z >= header.minZoom) return BlockTiles()
+        val all = PackPrecedence.contains(coverage, key.z, key.x, key.y, role) // the root inside the box: every tile under it is
+        var tiles = BlockTiles()
+        synchronized(lock) {
+            BlockTiles.forEach(key, top) { z, x, y ->
+                if (z >= header.minZoom && (all || PackPrecedence.contains(coverage, z, x, y, role)) && reader.findEntry(z, x, y) != null) tiles = tiles.plus(BlockTiles.index(key, z, x, y))
+            }
+        }
+        return tiles
+    }
+
     val metadata: Map<String, Any?> by lazy { synchronized(lock) { runCatching { reader.metadata() }.getOrDefault(emptyMap()) } }
 
     /** The `attribution` metadata field with any HTML tags removed. */
@@ -70,13 +94,12 @@ class Pack(val name: String, val file: File) : AutoCloseable {
  * `<name>-dem.pmtiles` and `<name>-outdoors.pmtiles` ([PackNames]); the unnamed pair `dem.pmtiles` +
  * `osm.pmtiles` that tools/android-push-pack.ps1 pushes is the pack `default`.
  *
- * [TileService] asks [demFor] / [osmFor] per tile: the archives are ranked by [PackPrecedence.ORDER] (vector:
- * outdoors profile over plain OpenMapTiles, then the deeper archive, then the primary pack, then the
- * smaller box, then the name; T354, ADR 0066: depth before the primary), and a tile goes to the first archive that holds
- * all of it, else the first that overlaps. The lookup ([holdings], `GET /holdings`) ranks them the same way.
+ * [TileService] asks [demFor] / [osmFor] per tile: where several archives answer it, in the order of the pick over what each
+ * holds of the tile's block ([blockOf]; T565b, ADR 0089 item 5), an archive that holds only part of the tile after every one
+ * that holds it whole ([Holdings.ranked]). The lookup ([holdings], `GET /holdings`) ranks them the same way.
  * The primary pack ([name], stored in `files/packs/active`, set by
- * [io.github.jasondorjeshort.dystopo.app.packs.PackManager.activate]) is where the map starts, the units seeding, what the
- * contour warm-up prepares and the tie between two archives of equal depth; [dem] and [osm] are its archives.
+ * [io.github.jasondorjeshort.dystopo.app.packs.PackManager.activate]) is where the map starts, the units seeding and what the
+ * contour warm-up prepares; it decides no tile. [dem] and [osm] are its archives.
  *
  * T342: a map switched off ("Use on this phone" off) is not opened, so nothing that reads maps through this set (the tile
  * server, the terrain reads, search, routing, peers' tiles) sees it; [off] names those on the phone. The state is a field
@@ -95,8 +118,33 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
 
     /** One pack's opened archives. */
     class Region(val name: String, val dem: Pack?, val osm: Pack?, val primary: Boolean) {
-        val demCoverage: PackCoverage? = dem?.let { coverage(name, it, primary, vector = false) }
-        val osmCoverage: PackCoverage? = osm?.let { coverage(name, it, primary, vector = true) }
+        val demCoverage: PackCoverage? = dem?.let { coverage(name, it, vector = false) }
+        val osmCoverage: PackCoverage? = osm?.let { coverage(name, it, vector = true) }
+
+        /** T565b: when its data was made, else when its file came to the phone (step 4 of the pick). */
+        val dateMs: Long by lazy { osm?.let { PackPrecedence.dataMs(it.metadata) } ?: (osm ?: dem)?.file?.lastModified() ?: 0L }
+        private val demId: String by lazy { "map:$name@" + (dem?.let { packIdentity(it.file) } ?: "none") }
+        private val osmId: String by lazy { "map:$name@" + (osm?.let { packIdentity(it.file) } ?: "none") }
+
+        /** T565b: the map as the lookup's holding, its parts of a block by the tiles its archives hold. */
+        val holding: Holdings.Holding by lazy {
+            fun stored(c: PackCoverage?) = c?.let { Holdings.Stored(it.minZoom, it.maxZoom, it.bounds, it.wholeTiles) }
+            lateinit var h: Holdings.Holding
+            h = Holdings.Holding(
+                name, Holdings.Kind.MAP, stored(osmCoverage), stored(demCoverage), osmCoverage?.profile ?: VectorProfile.UNKNOWN, chosen = primary, dateMs = dateMs,
+                parts = { key ->
+                    val role = Holdings.Role.of(key.layer)
+                    val vector = role == Holdings.Role.VECTOR
+                    val pack = if (vector) osm else dem
+                    if (pack == null) emptyList() else {
+                        val tiles = pack.blockTiles(key, if (vector) osmCoverage!! else demCoverage!!, role.zooms)
+                        val data = if (vector) PackPrecedence.dataMs(pack.metadata) else null
+                        listOf(HeldPart(BlockCopy(if (vector) osmId else demId, "map:$name", tiles.depth(key), h.rank(role), BlockVersion(dataMs = data), pack.file.lastModified(), BlockOrigin.PACK), tiles, setOf(h.id)))
+                    }
+                },
+            )
+            h
+        }
     }
 
     /** The primary pack (or the first one when none is stored); T65: always one with a DEM (vector-only packs are never primary). */
@@ -106,17 +154,32 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
     val dem: Pack? get() = primary?.dem
     val osm: Pack? get() = primary?.osm
 
-    private val demRegions = PackPrecedence.sort(regions.filter { it.dem != null }) { it.demCoverage!! }
-    private val osmRegions = PackPrecedence.sort(regions.filter { it.osm != null }) { it.osmCoverage!! }
+    private val demRegions = regions.filter { it.dem != null }.sortedWith(compareBy({ -it.demCoverage!!.maxZoom }, { -it.dateMs }, { it.name }))
+    private val osmRegions = regions.filter { it.osm != null }.sortedWith(compareBy({ -it.osmCoverage!!.maxZoom }, { -it.dateMs }, { it.name }))
+    private val demHoldings = demRegions.map { it.holding }
+    private val osmHoldings = osmRegions.map { it.holding }
     private val demCoverage = demRegions.map { it.demCoverage!! }
 
     /** T264: the world overview's coverage, last: it answers a tile only where no pack ahead of it holds the whole tile. */
-    private val worldCoverage: PackCoverage? = world?.let { coverage(WORLD_NAME, it, primary = false, vector = true) }
-    private val osmCoverage = osmRegions.map { it.osmCoverage!! } + listOfNotNull(worldCoverage)
+    private val worldCoverage: PackCoverage? = world?.let { coverage(WORLD_NAME, it, vector = true) }
+    private val worldHolding: Holdings.Holding? = worldCoverage?.let { Holdings.Holding(WORLD_NAME, Holdings.Kind.OVERVIEW, Holdings.Stored(it.minZoom, it.maxZoom, it.bounds, it.wholeTiles), null, it.profile) }
 
-    /** DEM and vector archives of every pack, in precedence order; T264: the built-in world overview last among the vector ones. */
+    /** DEM and vector archives of every pack, the deeper first (which of two answers a tile is [demFor]'s and [osmFor]'s); T264: the built-in world overview last among the vector ones. */
     val demPacks: List<Pack> = demRegions.map { it.dem!! }
     val osmPacks: List<Pack> = osmRegions.map { it.osm!! } + listOfNotNull(world)
+
+    /**
+     * T565b: the pick of a block over everything the phone holds, kept by the tile service ([HeldPicks], which sets this); until
+     * then, and in a test, the pick over the maps alone, worked out each time.
+     */
+    @Volatile var blockOf: (BlockKey) -> HeldBlock = { key -> Holdings.block(key, regions.map { it.holding }) }
+
+    /** Every archive of [role] answering tile z/x/y by [zooms], best first ([Holdings.ranked]). */
+    private fun candidates(role: Holdings.Role, z: Int, x: Int, y: Int, zooms: PackRoleZooms): List<Pack> {
+        val from = if (role == Holdings.Role.DEM) demHoldings else osmHoldings + listOfNotNull(worldHolding)
+        return Holdings.ranked(role, z, x, y, from, zooms, blockOf).first.sortedBy { it.how == Holdings.How.EDGE } // T41: the first holding all of it, before one clipped there
+            .map { m -> if (m.holding === worldHolding) world!! else regions.first { it.holding === m.holding }.let { r -> if (role == Holdings.Role.DEM) r.dem!! else r.osm!! } }
+    }
 
     /** The pack name an archive belongs to (T264: [WORLD_NAME] for the world overview). */
     fun packOf(p: Pack): String? = if (p === world) WORLD_NAME else regions.firstOrNull { it.dem === p || it.osm === p }?.name
@@ -125,37 +188,27 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
     fun worldAnswers(z: Int, x: Int, y: Int): Boolean = world != null && osmFor(z, x, y) === world
 
     /** The DEM archive that answers tile z/x/y (role DEM, or CONTOUR for 512-px contour tiles); null outside every pack. */
-    fun demFor(z: Int, x: Int, y: Int, role: PackRoleZooms = PackRoleZooms.DEM): Pack? =
-        PackPrecedence.choose(demCoverage, z, x, y, role).takeIf { it >= 0 }?.let { demPacks[it] }
+    fun demFor(z: Int, x: Int, y: Int, role: PackRoleZooms = PackRoleZooms.DEM): Pack? = candidates(Holdings.Role.DEM, z, x, y, role).firstOrNull()
 
     /** Every DEM archive overlapping tile z/x/y, best first (the next ones are fallbacks when the first has nothing there). */
     fun demCandidates(z: Int, x: Int, y: Int, role: PackRoleZooms = PackRoleZooms.DEM): List<Pack> =
-        PackPrecedence.candidates(demCoverage, z, x, y, role).map { demPacks[it] }
+        candidates(Holdings.Role.DEM, z, x, y, role)
 
     /** True when contour tile z/x/y lies wholly inside one DEM archive. */
     fun demContains(z: Int, x: Int, y: Int, role: PackRoleZooms = PackRoleZooms.CONTOUR): Boolean =
         demCoverage.any { PackPrecedence.contains(it, z, x, y, role) }
 
     /** The vector archive that answers tile z/x/y, or null. */
-    fun osmFor(z: Int, x: Int, y: Int): Pack? =
-        PackPrecedence.choose(osmCoverage, z, x, y, PackRoleZooms.VECTOR).takeIf { it >= 0 }?.let { osmPacks[it] }
+    fun osmFor(z: Int, x: Int, y: Int): Pack? = osmCandidates(z, x, y).firstOrNull()
 
-    fun osmCandidates(z: Int, x: Int, y: Int): List<Pack> =
-        PackPrecedence.candidates(osmCoverage, z, x, y, PackRoleZooms.VECTOR).map { osmPacks[it] }
+    fun osmCandidates(z: Int, x: Int, y: Int): List<Pack> = candidates(Holdings.Role.VECTOR, z, x, y, PackRoleZooms.VECTOR)
 
     /**
      * T354: the opened maps and the world overview as the lookup's holdings ([Holdings.tile]): each map's vector and elevation
-     * archives' zooms and boxes as [PackPrecedence] ranks them (the same coverage, so the lookup and [demFor] / [osmFor] answer
-     * alike), [Holdings.Holding.chosen] the primary. The maps that are off are not opened: `Areas.lookupHoldings` lists them.
+     * archives' zooms and boxes, and T565b the tiles they hold of a block. The maps that are off are not opened:
+     * `Areas.lookupHoldings` lists them.
      */
-    fun holdings(): List<Holdings.Holding> {
-        fun stored(c: PackCoverage?) = c?.let { Holdings.Stored(it.minZoom, it.maxZoom, it.bounds, it.wholeTiles) }
-        return regions.map { r ->
-            Holdings.Holding(
-                r.name, Holdings.Kind.MAP, stored(r.osmCoverage), stored(r.demCoverage), r.osmCoverage?.profile ?: VectorProfile.UNKNOWN, chosen = r.primary,
-            )
-        } + listOfNotNull(worldCoverage?.let { Holdings.Holding(WORLD_NAME, Holdings.Kind.OVERVIEW, stored(it), null, it.profile) })
-    }
+    fun holdings(): List<Holdings.Holding> = regions.map { it.holding } + listOfNotNull(worldHolding)
 
     /** Every opened archive of the downloaded packs (T264: the world overview is not one; [close] closes it too). */
     val archives: List<Pack> get() = regions.flatMap { listOfNotNull(it.dem, it.osm) }
@@ -163,7 +216,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
     fun close() = (archives + listOfNotNull(world)).forEach { runCatching { it.close() } }
 
     /**
-     * `/health`, `/stats`, `GET /packs`'s `inUse`: the packs in use, in DEM precedence order, with their ranking facts. T264: the
+     * `/health`, `/stats`, `GET /packs`'s `inUse`: the packs in use, with their place by depth (`demRank`, `osmRank`). T264: the
      * built-in world overview last, `builtIn` true (no area row, Storage row or delete reaches it).
      */
     fun json(): List<Map<String, Any?>> = regions.map { r ->
@@ -195,13 +248,12 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
         const val WORLD_FILE = "world-outdoors.pmtiles"
         const val WORLD_NAME = "world"
 
-        private fun coverage(pack: String, p: Pack, primary: Boolean, vector: Boolean): PackCoverage {
+        private fun coverage(pack: String, p: Pack, vector: Boolean): PackCoverage {
             val h = p.header
             return PackCoverage(
                 pack = pack, minZoom = h.minZoom, maxZoom = h.maxZoom,
                 bounds = PackBounds(h.minLon, h.minLat, h.maxLon, h.maxLat),
                 profile = if (vector) PackPrecedence.vectorProfile(p.metadata) else VectorProfile.UNKNOWN,
-                primary = primary,
                 wholeTiles = vector && PackPrecedence.wholeTiles(p.metadata),
             )
         }
