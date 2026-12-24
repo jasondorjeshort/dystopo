@@ -17,6 +17,16 @@ permission, so the owner's word first), the trigger with the screen off.
 
 Recorded 2026-10-31 at the close of wave 23 from the coordinator's list, moonshots included at the owner's invitation.
 
-New: 2026-12-23, the owner, for mitts: "a hands-free alternative would be incredible"; "tell me my elevation" as a question; and map commands ("zoom in, out, move a quarter turn n/s/e/w"), which the owner expects to be tedious. The coordinator (claude-opus-5-6) adds "show the whole route" and "what's next" as commands (`2026-12-23-a-held-volume-key-steps-through-three-views.md`), the presses that work in mitts (`2026-12-23-one-press-speaks-where-you-are.md`), and that Android lets an app listen from the background only if it began listening while on screen. The Plan's long press on a map button cannot be done in mitts; wind on the microphone needs a real test.
-
-Plan: one Opus-class pass (the owner, 2026-11-11: as recommended): push to talk only (a long press on the position button or a headset media button while navigating or recording; no wake word, nothing listening in the background), `RECORD_AUDIO` asked at first use, Android's `SpeechRecognizer` with `EXTRA_PREFER_OFFLINE`; where the offline model is missing the Settings row says so and the feature stays off (audio never sent online). Answers from what is computed: the readout, `TurnClock.spoken`, `WaterText.spoken`. A debug route feeds a text question.
+Plan: one Opus-class pass (the owner, 2026-11-11: as recommended; 2026-12-23, for mitts: "a hands-free alternative would be
+incredible"), fourth of the mitts controls, after the three views and the spoken press. (1) A setting, off by default; push to
+talk only, no wake word, nothing listening in the background. With it on, a held volume down speaks where you are, then a tone
+and one short listen; a headset's button listens at once, navigating or recording with the map in front, unless music plays
+(`isMusicActive`). Not the position button: its long press locks the orientation (`Recenter.longPress`). (2) `RECORD_AUDIO`
+asked at first use; audio never sent online: `EXTRA_PREFER_OFFLINE` "may have no effect" (Android's documentation), so
+`createOnDeviceSpeechRecognizer` (Android 12 on) where `isOnDeviceRecognitionAvailable`, else the Settings row says why and it
+stays off. (3) `shared`: a pure grammar.
+Questions ("tell me my elevation", distance, time, water, turn-back) answered by the readout, `TurnClock.spoken` and
+`WaterText.spoken`; commands: zoom in, zoom out, north, south, east, west (a quarter of the screen), "where am I", "what's
+next", "show the whole route" (the three views); anything else gets what it can answer. (4) Verify: grammar tests; a debug
+route that feeds a text; the report asks for a phone test in wind. Out of scope: the phone in the pocket or the screen off
+(it needs a microphone service begun on screen), peaks.
