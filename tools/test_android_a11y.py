@@ -793,7 +793,7 @@ try:
     dc[0][1](ctx)
     calls = [p for _m, p in dsrv.calls]
     assert calls[0] == "/readout/reset" and calls[1].startswith("/location?") and calls[2:] == [
-        "/camera?lat=46.8529&lon=-121.7604&zoom=13&bearing=0", "/areas/region?wait=60000"], dsrv.calls
+        "/camera?lat=46.8529&lon=-121.7604&zoom=13&bearing=0", "/areas/draw?map=1&wait=60000"], dsrv.calls  # T574: the polygon editor on the view
     dsrv.calls.clear()
     dc[0][2](ctx)
     assert [p for _m, p in dsrv.calls][0] == "/areas/picker/close" and dsrv.calls[1][1].startswith("/camera?"), dsrv.calls
@@ -963,8 +963,8 @@ class CapSrv:
             return {"server": "http://10.0.2.2:8765"}
         if path == "/firstrun/direct":
             return {"enabled": False}
-        if path.startswith("/areas/region"):
-            return {"overCap": self.over, "canDownload": not self.over, "refusal": "This area needs about 4,700 map tiles" if self.over else None}
+        if path.startswith("/areas/draw?ring="):  # T574: over the cap an area is offered in parts
+            return {"parts": 3 if self.over else 1, "button": "Save in 3 parts" if self.over else "Download", "canDownload": True, "refusal": None}
         if path.startswith("/routes?"):
             return {"id": "r-1"}
         if path.startswith("/areas/trips"):
@@ -985,7 +985,7 @@ try:
     cap["download-card-over"][1](cctx)
     paths = [p for _m, p in cs.calls]
     assert paths[2:4] == ["/settings?server=", "/firstrun/direct?on=1"], paths
-    assert any(p.startswith("/areas/region?bbox=-122.26,46.35,-121.26,47.35&zoom=10") for p in paths), paths
+    assert "/areas/draw?ring=46.35,-122.26;46.35,-121.26;47.35,-121.26;47.35,-122.26&map=1&wait=60000" in paths, paths
     cs.calls.clear()
     cap["download-card-over"][2](cctx)
     assert cs.calls[0] == ("POST", "/areas/picker/close") and ("POST", "/settings?server=http%3A%2F%2F10.0.2.2%3A8765") in cs.calls \
@@ -1011,6 +1011,34 @@ try:
 finally:
     a11y.time.sleep = _sleep
 # end T369
+
+
+# T574: the circle of "Download around here": opened at the summit, read as a circle before the frame, closed by its end.
+class CircleSrv(RowsSrv):
+    def __init__(self, circle):
+        super().__init__([])
+        self.circle = circle
+
+    def ok(self, method, path, *a, **kw):
+        super().ok(method, path, *a, **kw)
+        return {"shape": "circle", "circle": self.circle, "planned": True} if path.startswith("/areas/around") else {}
+
+
+ac = [s for s in a11y.SCREENS if s[0] == "around-circle"]
+assert len(ac) == 1 and ac[0][3] == "map" and ac[0][2] is a11y.end_download_card, ac
+a11y.time.sleep = lambda s: None
+try:
+    asrv = CircleSrv({"radiusM": 5000.0})
+    ac[0][1](type("C", (), {"srv": asrv})())
+    assert "/areas/around?at=46.8529,-121.7604&radiusM=5000&wait=60000" in [p for _m, p in asrv.calls], asrv.calls
+    try:
+        ac[0][1](type("C", (), {"srv": CircleSrv(None)})())
+        raise AssertionError("a card with no circle passed")
+    except RuntimeError as e:
+        assert "no circle" in str(e), e
+finally:
+    a11y.time.sleep = _sleep
+# end T574
 
 
 # T360: the coverage panel's screen waits for the card's panel to read steady with an offline map shown first, fails when it

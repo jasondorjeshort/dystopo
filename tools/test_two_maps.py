@@ -221,6 +221,29 @@ with tempfile.TemporaryDirectory() as raw:
     rows = [{"network": "on", "place": "inside-both", "summary": {"chip": {"source": "from public sources", "text": "Online · from public sources"}}}]
     whats = sorted(f["what"] for f in part.t343_assertions({"rows": rows, "t343": {"cards": t343_good["cards"], "rawDir": raw}}))
     assert whats == ["T343:already-not-on-phone", "T343:off-phone-not-offered"], whats
+# T574: the cards are opened as the map's button does, the polygon editor on the view, and closed after.
+class T343Dev:
+    def __init__(self):
+        self.calls = []
+
+    def restart(self):
+        self.calls.append("restart")
+
+    def call(self, path, method="GET", **kw):
+        self.calls.append(path)
+        return 200, {"chip": {}, "shape": "polygon", "fetchLine": "Downloads about 1 MB (9 tiles)"}, None
+
+
+_net, _wait = part.fx.network, part.time.sleep
+part.fx.network, part.time.sleep = (lambda dev, on: {"on": on}), (lambda s: None)
+try:
+    t343_dev = T343Dev()
+    t343_out = part.t343_collect(t343_dev, None)
+finally:
+    part.fx.network, part.time.sleep = _net, _wait
+assert "error" not in t343_out and [c.get("fetchLine") for c in t343_out["cards"]] == ["Downloads about 1 MB (9 tiles)"] * 3, t343_out
+assert t343_dev.calls.count("/areas/draw?map=1&wait=60000") == 3 and not [p for p in t343_dev.calls if "/areas/region" in p], t343_dev.calls
+assert t343_dev.calls[-1] == "/areas/picker/close", t343_dev.calls
 # end T343
 
 # T341's block: GET /why and the chip at the overview's zooms, offline and online.
