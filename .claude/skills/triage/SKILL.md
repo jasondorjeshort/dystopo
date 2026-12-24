@@ -16,8 +16,10 @@ and its three blocks is `docs/ideas/README.md`; read it first.
 
 1. The scan. Set `D=docs/hatchery/decisions` where `! git remote | grep -qx hatchery && ! grep -rqE "^Hatchery base: [0-9a-f]{7,40}" docs/design/decisions/`, else `D=docs/design/decisions` (the `adr` skill's test). Read each `Deferred` item in `$D/` against the tree and list
    those whose trigger has fired; `grep -rn "^- Prediction, check" $D/ | grep -v " Outcome "` and list
-   those past their date or whose trigger is met; run the test command and list `FAIL` and `SKIP`
-   lines from fitness checks. Each hit becomes one idea file (`kind: chore`, no `related:`, named
+   those past their date or whose trigger is met; run the fitness checks alone, side by side in one
+   call (`node .claude/hooks/test-hooks.js --only F1`, and the same with `TP1`, `CB1` and `HP1`:
+   seconds, where the whole suite takes half an hour and a triage changes no hook), and list their
+   `FAIL` and `SKIP` lines. Each hit becomes one idea file (`kind: chore`, no `related:`, named
    for the ADR and the trigger, an existing one gets a dated line instead) ending in `Plan:` that
    names the architect and the deliverable (a superseding ADR, an amendment, or, for a prediction,
    the Outcome recorded on its line and a finding if it failed). The report counts hits.
