@@ -365,7 +365,7 @@ object AreaRouting {
     private fun wasBuilt(app: DystopoApp, s: AreaState): Boolean = readMark(app, s.record.id).let { it != null && it.word == BuildMark.BUILT && it.stamp == s.stamp && it.format == GRAPH_FORMAT }
 
     private fun look(app: DystopoApp, s: AreaState, squares: List<Square>, old: OldGraph?, standing: Boolean): PieceNet =
-        RoutePieces.net(app, squares, old, standing) { b -> b.pick != null && b.parts.firstOrNull()?.holders?.contains("area:${s.record.id}") == true }
+        RoutePieces.net(app, squares, old, standing) { "area:${s.record.id}" in it.holders }
 
     /** T578a: what there is of the area's pieces, on [RoutePieces.looker]: routes have it at once, whoever builds meanwhile. Null: an area above z11, built whole. */
     private fun lookUp(app: DystopoApp, s: AreaState, rebuild: Boolean): RoutePieces.Looked? {

@@ -63,6 +63,9 @@ object PieceCut {
         return GraphTileFile.encode(source, GraphTiler.ZOOM, listOf(GraphTile(GraphTiler.ZOOM, x, y, graph)))
     }
 
+    /** Whether [old]'s roads in block ([x], [y]) have heights, a block with no road too: a file does not say where its heights came from, or that it has none. */
+    fun hasHeights(old: GraphTileArchive, x: Int, y: Int): Boolean = old.tile(x, y).let { g -> g == null || g.nodeCount == 0 || g.nodeEle.any { !it.isNaN() } }
+
     /** The name in the header of the piece of block ([x], [y]), as the server writes it. */
     fun fileName(x: Int, y: Int): String = "piece-$x-$y"
 

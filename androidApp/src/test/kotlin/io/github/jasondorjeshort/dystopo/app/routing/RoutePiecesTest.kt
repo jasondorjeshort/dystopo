@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.routing
 
+import io.github.jasondorjeshort.dystopo.app.hash
 import io.github.jasondorjeshort.dystopo.app.HeldTiles
 import io.github.jasondorjeshort.dystopo.app.TileService
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
@@ -21,8 +22,10 @@ import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.packs.VectorProfile
 import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
+import io.github.jasondorjeshort.dystopo.routing.ElevationSampler
 import io.github.jasondorjeshort.dystopo.routing.GraphTileFile
 import io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild
+import io.github.jasondorjeshort.dystopo.routing.PieceFile
 import io.github.jasondorjeshort.dystopo.routing.PieceKey
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
 import io.github.jasondorjeshort.dystopo.routing.RoutingGraphBuilder
@@ -312,9 +315,9 @@ class RoutePiecesTest {
     // ---- the graphs from before ----
 
     /** The graph file an app before the pieces built for [area], one pass over its tiles; [version] is written into it. */
-    private fun oldGraph(area: Copy, version: Int = 8): OldGraph {
+    private fun oldGraph(area: Copy, version: Int = 8, heights: Boolean = true): OldGraph {
         val ids = area.roads.keys.filter { it.first == 14 }.map { (z, x, y) -> TileIds.fromZxy(z, x, y) }.sorted()
-        val g = RoutingGraphBuilder().build(14, ids, 46.79, "a-graph.idx", "a:1", 7L) { z, x, y -> area.roads[Triple(z, x, y)] }
+        val g = RoutingGraphBuilder(if (heights) ElevationSampler { _, _ -> 500.0 } else null, "").build(14, ids, 46.79, "a-graph.idx", "a:1", 7L) { z, x, y -> area.roads[Triple(z, x, y)] }
         val bytes = GraphTileFile.encode(g)
         val end = 9 + (0..3).sumOf { (bytes[5 + it].toInt() and 0xFF) shl (8 * it) } - 4
         bytes[4] = version.toByte()
@@ -344,6 +347,38 @@ class RoutePiecesTest {
         assertFalse(old.file.exists(), "the old file goes once every piece is there")
         assertTrue(work.built.isEmpty(), "their key is the picked tiles'")
         assertEquals(before, assertIs<RouteResult.Found>(crosses(store, phone)).plan.distanceM, 1.0)
+    }
+
+    @Test
+    fun anOldGraphWithNoHeightsIsNotTakenOverWhereElevationIsHeld() {
+        val area = Copy("src", map = false).fill(west, east)
+        val file = oldGraph(area, heights = false)
+        area.heights.keys.removeAll { it.second / 4 == east.x } // the elevation came for one block
+        val old = assertNotNull(OldGraph.open(file.file, Phone(area).picked.of(14) { "area:src" in it.holders }) { true })
+        val work = Work()
+        val r = run(PieceStore(pieces), Phone(area), work)
+        r.adopt(old)
+        assertEquals(listOf(east), work.adopted)
+        assertFalse(r.retire(old, both))
+        both.forEach { r.bring(it) }
+        assertEquals(listOf(west), work.built)
+        assertTrue(r.retire(old, both), "every block is there: taken over, or built with its heights")
+    }
+
+    @Test
+    fun aDamagedTileOfAnOldGraphIsBuiltAndTheRestTakenOver() {
+        val area = Copy("src", map = false).fill(west, east).apply { heights.clear() }
+        val good = oldGraph(area)
+        val e = good.archive.entries.first { it.x == west.x && it.y == west.y }
+        good.file.writeBytes(good.file.readBytes().also { b -> b[(e.offset + e.length / 2).toInt()] = (b[(e.offset + e.length / 2).toInt()] + 1).toByte() })
+        val old = assertNotNull(OldGraph.open(good.file, Phone(area).picked.of(14) { "area:src" in it.holders }) { true })
+        val work = Work()
+        val r = run(PieceStore(pieces), Phone(area), work)
+        r.adopt(old)
+        assertEquals(listOf(east), work.adopted)
+        both.forEach { r.bring(it) }
+        assertEquals(listOf(west), work.built)
+        assertTrue(r.retire(old, both))
     }
 
     @Test
@@ -408,9 +443,44 @@ class RoutePiecesTest {
         val area = Copy("src", map = false).fill(west)
         val current = run(PieceStore(pieces), Phone(area), Work()).bring(west)!!.graph
         val old = oldGraph(area).piece(west)
-        val nets = listOf(PieceNet(mapOf(west to PieceNet.Held(old, PieceNet.OTHER))), PieceNet(mapOf(west to PieceNet.Held(current, PieceNet.CURRENT))))
+        val nets = listOf(PieceNet(mapOf(west to PieceNet.Held(old, PieceNet.CURRENT + 1))), PieceNet(mapOf(west to PieceNet.Held(current, PieceNet.CURRENT))))
         assertSame(current, PieceNet.merge(nets).single())
         assertSame(current, PieceNet.merge(nets.reversed()).single())
+    }
+
+    @Test
+    fun underAnAreaTheFinerOfTwoMapsAnswersWhicheverIsAskedFirst() {
+        val fine = Copy("fine", map = true).fill(west)
+        val coarse = Copy("coarse", map = true).fill(west, z = 13)
+        val b = Phone(Copy("a", map = false).fill(west), coarse, fine).block(BlockKey(BlockLayer.MAP, 11, west.x, west.y))
+        fun rank(id: String) = PieceNet.rank(b) { id in it.holders }
+        assertEquals(PieceNet.CURRENT + 1, rank("area:a"))
+        assertTrue(rank("map:fine") < rank("map:coarse"), "${b.parts.map { it.copy.id }}")
+        assertTrue(rank("map:coarse") < rank("map:gone"))
+        val old = oldGraph(Copy("src", map = false).fill(west))
+        val f = old.piece(west)
+        val c = PieceFile(west.x, west.y) { _, _ -> ByteArray(0) }
+        val nets = listOf(PieceNet(mapOf(west to PieceNet.Held(c, rank("map:coarse")))), PieceNet(mapOf(west to PieceNet.Held(f, rank("map:fine")))))
+        assertSame(f, PieceNet.merge(nets).single())
+        assertSame(f, PieceNet.merge(nets.reversed()).single())
+    }
+
+    @Test
+    fun aTilesHashIsKeptOnlyWhileNothingChanged() {
+        val area = Copy("src", map = false).fill(west)
+        val phone = Phone(area)
+        val hashes = RoutePieces.Hashes()
+        var generation = 1L
+        var worked = 0
+        fun picked() = PickedTiles(phone.held, phone::block, generation = { generation }, hash = { at, t -> hashes.of(phone, at, t) { worked++; it.hash() } })
+        val key = picked().tiles(west)!!.key
+        val all = worked
+        assertEquals(key, picked().tiles(west)!!.key)
+        assertEquals(all, worked, "nothing changed: no tile is hashed again")
+        area.roads[Triple(14, px * 8 + 1, py * 8 + 1)] = road(5, 5, "New road")
+        generation++
+        assertNotEquals(key, picked().tiles(west)!!.key)
+        assertEquals(2 * all, worked)
     }
 
     @Test

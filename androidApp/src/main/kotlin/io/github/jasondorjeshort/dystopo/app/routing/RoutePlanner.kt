@@ -471,7 +471,7 @@ object RoutePlanner {
 
     private fun look(app: DystopoApp, s: State, squares: List<Square>, old: OldGraph?, standing: Boolean): PieceNet {
         val copy = regionOf(app, s).osmId
-        return RoutePieces.net(app, squares, old, standing) { it.pick?.copy?.id == copy }
+        return RoutePieces.net(app, squares, old, standing) { it.copy.id == copy }
     }
 
     /** T578a: what there is of the pack's pieces, on [RoutePieces.looker]: routes have it at once, whoever builds meanwhile. */

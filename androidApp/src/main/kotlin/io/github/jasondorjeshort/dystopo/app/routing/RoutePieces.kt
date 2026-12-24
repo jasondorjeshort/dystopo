@@ -303,30 +303,33 @@ class SquareTiles(
  * and an empty tile is as none, so no wider tile stands in for it.
  *
  * [mapsOver] names the open maps over a block and [drives] says whether a map's archive knows the roads for cars.
- * [kept] may answer a block's [stamp] from before while nothing the phone holds changed.
+ * [kept] may answer a block's [stamp] from before while nothing the phone holds changed, and [hash] a
+ * tile's, told the [generation] read before any tile of the block was.
  * With [only] and [zoom], the map tiles of one copy alone at one zoom: what a graph built before there were pieces was built from.
  */
 class PickedTiles(
     private val held: HeldTiles, private val pick: (BlockKey) -> HeldBlock, private val mapsOver: (Square) -> List<String> = { emptyList() },
     private val drives: (copy: String) -> Boolean = { true }, private val only: (HeldTile) -> Boolean = { true }, private val zoom: Int? = null,
-    private val kept: (Square, () -> String?) -> String? = { _, work -> work() },
+    private val kept: (Square, () -> String?) -> String? = { _, work -> work() }, private val generation: () -> Long = { 0 },
+    private val hash: (at: Long, HeldTile) -> ByteArray? = { _, t -> t.hash() },
 ) : SquareTiles.Source {
     private fun tile(role: Holdings.Role, z: Int, x: Int, y: Int): HeldTile? = held.filled(role, z, x, y, NOT_KEPT) { role == Holdings.Role.DEM || only(it) }
 
     /** The same door, the map tiles of the copies [only] takes, at [zoom]. */
-    fun of(zoom: Int, only: (HeldTile) -> Boolean) = PickedTiles(held, pick, mapsOver, drives, only, zoom, kept)
+    fun of(zoom: Int, only: (HeldTile) -> Boolean) = PickedTiles(held, pick, mapsOver, drives, only, zoom, kept, generation, hash)
     override fun mapTile(z: Int, x: Int, y: Int): ByteArray? = tile(Holdings.Role.VECTOR, z, x, y)?.bytes
     override fun height(z: Int, x: Int, y: Int): ByteArray? = tile(Holdings.Role.DEM, z, x, y)?.bytes
 
     override fun tiles(s: Square): SquareTiles? {
+        val at = generation()
         val b = pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))
         val z = zoom ?: mapZoom(b) { tz -> PieceKey.tiles(s.x, s.y, tz).any { (x, y) -> tile(Holdings.Role.VECTOR, tz, x, y) != null } } ?: return null
         val copies = HashSet<Pair<String, MapSchema?>>()
         val tops = PieceKey.MAX_HEIGHT_ZOOM downTo LEAST_HEIGHT_ZOOM
         val top = tops.firstOrNull { hz -> PieceKey.tiles(s.x, s.y, hz).any { (x, y) -> tile(Holdings.Role.DEM, hz, x, y) != null } }
         return SquareTiles.of(
-            s, z, { x, y -> tile(Holdings.Role.VECTOR, z, x, y)?.let { t -> copies += t.copy to t.schema; t.hash() } },
-            top, { hz, x, y -> tile(Holdings.Role.DEM, hz, x, y)?.hash() },
+            s, z, { x, y -> tile(Holdings.Role.VECTOR, z, x, y)?.let { t -> copies += t.copy to t.schema; hash(at, t) } },
+            top, { hz, x, y -> tile(Holdings.Role.DEM, hz, x, y)?.let { hash(at, it) } },
             openMapTiles = { copies.any { (copy, schema) -> openMapTiles(copy, schema) } }, drive = { copies.all { (copy, _) -> !copy.startsWith(HeldTiles.MAP_COPY) || drives(copy) } },
         )
     }
@@ -399,6 +402,13 @@ class OldGraph(val file: File, val archive: GraphTileArchive, val own: SquareTil
 
     fun cut(s: Square, key: String): ByteArray = PieceCut.cut(archive, s.x, s.y, key)
 
+    /**
+     * Whether [s]'s piece from this file stands for [t]: not when elevation is held there and the file has none (it was built before
+     * the elevation came), or its climbs would stay unknown. One that has heights where none are held now is kept: built again it
+     * would lose them. Nor where its tile cannot be read (damaged, or the file went meanwhile): the block is built then.
+     */
+    fun standsFor(s: Square, t: SquareTiles): Boolean = has(s) && runCatching { PieceCut.hasHeights(archive, s.x, s.y) || t.heights.isEmpty() }.getOrDefault(false)
+
     /** [s]'s piece answering routes from the old file until it is adopted; what is cut is kept only while memory allows. */
     fun piece(s: Square): PieceFile = synchronized(cuts) {
         cuts.getOrPut(s) {
@@ -464,7 +474,7 @@ class PieceRun(
             if (was != null && store.get(s, was) != null) continue
             work.begin(s)
             val t0 = System.nanoTime()
-            val key = was ?: old.own.tiles(s)?.key ?: continue // no tile there any more: no route needs it
+            val key = was ?: old.own.tiles(s)?.takeIf { old.standsFor(s, it) }?.key ?: continue // no tile there any more, or to be built ([bring])
             if (store.get(s, key) == null) {
                 store.put(s, key, old.cut(s, key))
                 work.adopted(s, (System.nanoTime() - t0) / 1_000_000)
@@ -473,9 +483,9 @@ class PieceRun(
         }
     }
 
-    /** Deletes [old]'s file when each of its blocks was taken over and read back whole, and none of [squares] waits for a build. */
+    /** Deletes [old]'s file when each of its blocks was taken over and read back whole, or built since, and none of [squares] waits for a build. */
     fun retire(old: OldGraph, squares: List<Square>): Boolean {
-        if (squares.any(::lacks) || blocks(old).any { store.keyAt(it, old.stamp) == null && old.own.tiles(it) != null }) return false
+        if (squares.any(::lacks) || blocks(old).any { store.keyAt(it, old.stamp) == null && current(it) == null && old.own.tiles(it) != null }) return false
         return old.file.delete()
     }
 
@@ -488,7 +498,7 @@ class PieceRun(
             work.begin(s)
             val was = moved(s)
             val t = picked.tiles(s) ?: run { if (moved(s) == was) store.know(s, stamp, NONE); return null }
-            var piece = store.get(s, t.key) ?: olds(s).firstOrNull { o -> o.has(s) && o.own.tiles(s)?.key == t.key }?.let { o ->
+            var piece = store.get(s, t.key) ?: olds(s).firstOrNull { o -> o.standsFor(s, t) && o.own.tiles(s)?.key == t.key }?.let { o ->
                 val t0 = System.nanoTime()
                 runCatching { store.put(s, t.key, o.cut(s, t.key)) }.getOrNull()?.also { work.adopted(s, (System.nanoTime() - t0) / 1_000_000) } // its file may go meanwhile: then built
             }
@@ -543,9 +553,35 @@ object RoutePieces {
 
     fun picked(app: DystopoApp): PickedTiles {
         val t = app.tiles
-        return PickedTiles(t.held, t.picks::block, { s -> mapsOver(t.packs, s) }, drives = { copy -> t.packs.regions.firstOrNull { it.osmId == copy }?.osm?.let { RoutingGraphBuilder.driveCapable(it.metadata) } ?: true }) { s, work ->
+        return PickedTiles(t.held, t.picks::block, { s -> mapsOver(t.packs, s) }, drives = { copy -> t.packs.regions.firstOrNull { it.osmId == copy }?.osm?.let { RoutingGraphBuilder.driveCapable(it.metadata) } ?: true }, generation = { t.picks.generation }, hash = { at, tile -> hashes.of(t, at, tile) }, kept = { s, work ->
             val now = t.picks.generation // before the picks are asked: a change meanwhile makes the next ask work it out again
             stamps[s]?.takeIf { it.tiles === t && it.generation == now }?.let { it.stamp } ?: work().also { stamps[s] = Stamped(t, now, it) }
+        })
+    }
+
+    /**
+     * The last tiles' hashes while nothing held changed: a block two maps and an area lie over is hashed for each one's old graph and
+     * for the pick, its heights the same every time, and decoding a tile is most of what a takeover costs.
+     */
+    private val hashes = Hashes()
+
+    class Hashes(private val keep: Int = 4096) {
+        private var under: Pair<Any, Long>? = null
+        private val of = object : LinkedHashMap<String, Any>(256, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any>?) = size > keep
+        }
+
+        /** [t]'s hash, kept under [tiles] and [generation], which the caller read before the tile: one stored anew meanwhile is hashed again. */
+        fun of(tiles: Any, generation: Long, t: HeldTile, work: (HeldTile) -> ByteArray? = { it.hash() }): ByteArray? {
+            val name = "${t.role} ${t.copy} ${t.z}/${t.x}/${t.y} ${t.how}"
+            synchronized(this) {
+                val now = tiles to generation
+                if (under != now) { of.clear(); under = now }
+                of[name]?.let { return it as? ByteArray }
+            }
+            val h = work(t)
+            synchronized(this) { if (under == tiles to generation) of[name] = h ?: Unit }
+            return h
         }
     }
 
@@ -563,9 +599,9 @@ object RoutePieces {
     /**
      * The network over [squares] as it stands: each block's current piece; else the one cut from its holder's [old] graph; else,
      * where [standing] (the holder's own tiles are those its pieces were made for, only another copy is the pick since), the piece
-     * used there last. [mine] says whether the holder's copy is the block's pick.
+     * used there last. [mine] tells the holder's own part of a block ([PieceNet.rank]).
      */
-    fun net(app: DystopoApp, squares: List<Square>, old: OldGraph?, standing: Boolean, mine: (HeldBlock) -> Boolean): PieceNet {
+    fun net(app: DystopoApp, squares: List<Square>, old: OldGraph?, standing: Boolean, mine: (HeldPart) -> Boolean): PieceNet {
         val p = picked(app)
         val had = old?.archive?.entries?.map { Square(it.x, it.y) }?.toSet().orEmpty()
         val out = LinkedHashMap<Square, PieceNet.Held>()
@@ -574,7 +610,7 @@ object RoutePieces {
             val now = store.current(s, stamp)
             if (now != null) { out[s] = PieceNet.Held(now.graph, PieceNet.CURRENT, now.length); continue }
             if (store.keyAt(s, stamp) == PieceRun.NONE) continue
-            val rank = if (mine(app.tiles.picks.block(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y)))) PieceNet.PICKED else PieceNet.OTHER
+            val rank = PieceNet.rank(app.tiles.picks.block(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y)), mine)
             if (s in had) out[s] = PieceNet.Held(old!!.piece(s), rank, 0)
             else if (standing) store.last(s)?.let { out[s] = PieceNet.Held(it.graph, rank, it.length) }
         }
@@ -730,8 +766,13 @@ class PieceNet(val files: Map<Square, Held>) {
 
     companion object {
         const val CURRENT = 0
-        const val PICKED = 1
-        const val OTHER = 2
+
+        /**
+         * The rank of a piece of block [b] made from one holder's copy alone, the part [of] says is its own: after a current piece, in
+         * the block's own order of copies. So of two maps under an area the finer one answers in every block, not now one and now the
+         * other, whose roads do not meet at a block's border.
+         */
+        fun rank(b: HeldBlock, of: (HeldPart) -> Boolean): Int = 1 + b.parts.indexOfFirst(of).let { if (it < 0) b.parts.size else it }
 
         /** One piece a block over all of [nets]: two networks of the same ground never run beside each other. */
         fun merge(nets: List<PieceNet>): List<PieceFile> {
