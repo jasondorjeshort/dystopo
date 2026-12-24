@@ -46,27 +46,52 @@ class CliffTilesTest {
         val cache = TileCache(root, 1 shl 20)
         val dir = ContourCache.cliffDir("osm11111", "dem22222")
         val decodes = intArrayOf(0)
+        fun ground(z: Int, x: Int, y: Int, pyramid: () -> DemPyramid) = CliffTiles.Ground(dir, ContourCache.key(dir, z, x, y), pyramid)
+        val unread: () -> DemPyramid = { error("the DEM must not be read for a cached tile") }
         val westward = cliffTile(3000 to 2048, 1000 to 2048) // low side (south) on its left: must be reversed
         val eastward = cliffTile(1000 to 1024, 3000 to 1024) // already right
-        val first = CliffTiles({ _, _, _ -> pyramid(decodes) }) { cache }
-        val turned = first.orient(13, 1310, 2860, westward, dir)
+        val first = CliffTiles { cache }
+        val turned = first.orient(13, 1310, 2860, westward) { ground(13, 1310, 2860) { pyramid(decodes) } }
         assertFalse(turned.contentEquals(westward))
-        val same = first.orient(13, 1310, 2861, eastward, dir)
+        val same = first.orient(13, 1310, 2861, eastward) { ground(13, 1310, 2861) { pyramid(decodes) } }
         assertTrue(same === eastward)
         assertEquals(2L, first.diskWrites.get())
         assertEquals(0, cache.get(ContourCache.key(dir, 13, 1310, 2861))!!.size, "unchanged tiles are an empty marker")
 
         // A new process (fresh memory cache, same disk): no DEM decode, same bytes.
         val decodedBefore = decodes[0]
-        val second = CliffTiles({ _, _, _ -> error("the DEM must not be read for a cached tile") }) { TileCache(root, 1 shl 20) }
-        assertContentEquals(turned, second.orient(13, 1310, 2860, westward, dir))
-        assertTrue(second.orient(13, 1310, 2861, eastward, dir) === eastward)
+        val second = CliffTiles { TileCache(root, 1 shl 20) }
+        assertContentEquals(turned, second.orient(13, 1310, 2860, westward) { ground(13, 1310, 2860, unread) })
+        assertTrue(second.orient(13, 1310, 2861, eastward) { ground(13, 1310, 2861, unread) } === eastward)
         assertEquals(2L, second.diskHits.get())
         assertEquals(decodedBefore, decodes[0])
-        // Without a directory (no DEM pack for the tile) nothing is written.
-        val third = CliffTiles({ _, _, _ -> pyramid(decodes) }) { cache }
-        third.orient(13, 1311, 2860, westward, null)
+        // Without elevation under the tile nothing is written.
+        val third = CliffTiles { cache }
+        assertTrue(third.orient(13, 1311, 2860, westward) { null } === westward, "no elevation there: as stored")
         assertEquals(0L, third.diskWrites.get())
+    }
+
+    /** T568: the same vector tile over other elevation (an area came, or went): turned by that, not answered from memory or disk. */
+    @Test
+    fun otherElevationUnderTheSameTileTurnsItAgain() {
+        val cache = TileCache(root, 1 shl 20)
+        val key = ContourCache.key(ContourCache.cliffDir(ContourCache.PICK, ContourCache.PICK), 13, 1310, 2860)
+        val line = cliffTile(3000 to 2048, 1000 to 2048)
+        val cliffs = CliffTiles { cache }
+        fun ask(name: String, of: () -> DemPyramid) = cliffs.orient(13, 1310, 2860, line) { CliffTiles.Ground(name, ContourCache.pickedKey(key, name), of) { c, b -> ContourCache.putPicked(c, key, name, b) } }
+        val south = { pyramid(intArrayOf(0)) }
+        val north = {
+            DemPyramid(10, 14, { bytes ->
+                val (_, _, y) = bytes.decodeToString().split('/').map { it.toInt() }
+                ArgbImage(256, 256, IntArray(256 * 256) { i -> Terrarium.encode((y % 16 * 256 + i / 256) * 0.5f) })
+            }) { z, x, y -> "$z/$x/$y".toByteArray() }
+        }
+        val turned = ask("a", south)
+        assertFalse(turned === line)
+        assertTrue(ask("b", north) === line, "falls the other way: as stored")
+        assertContentEquals(turned, ask("a", south))
+        assertTrue(cliffs.hasCliffs(13, 1310, 2860))
+        assertFalse(cliffs.hasCliffs(13, 1310, 2861))
     }
 
     @Test

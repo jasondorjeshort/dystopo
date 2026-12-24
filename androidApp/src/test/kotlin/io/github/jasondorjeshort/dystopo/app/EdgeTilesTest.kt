@@ -10,6 +10,7 @@ import kotlin.test.assertTrue
  * caches' keys (an edge tile is kept under both maps' identities, so switching one off or removing it leaves those tiles
  * unread and the collection deletes them once a map is gone) and the order of the tile paths (where the cache or the network
  * holds a tile deeper than both maps, the lookup's answer comes first: the held tile answers whole, never blended with a map).
+ * T568: contours and shade ask the pick first ([PickedElevation]): a tile an area has any part of is not the maps' to compose.
  */
 class EdgeTilesTest {
     private val main = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app")
@@ -53,13 +54,13 @@ class EdgeTilesTest {
         assertBefore(dem, "packCoversDem(z, x, y)", "edgeDem(z, x, y)")
         assertBefore(dem, "if (!covered) return online!!.demTile(z, x, y)", "edgeDem(z, x, y)")
         val contour = body(tiles, "contourTile")
-        assertBefore(contour, "packCoversContour(z, x, y)", "edgeFor(z, x, y)")
-        assertBefore(contour, "held.makesOver(z, x, y)", "edgeFor(z, x, y)")
-        assertTrue("shadeFromMaps(z, x, y)" in body(tiles, "shadeTile"), "shade tiles over deeper held cells skip the maps' branch")
+        assertBefore(contour, "if (!pick.asks) return ok(", "online?.takeIf { pick != null || !onlyMaps(e, inside) }")
+        assertBefore(contour, "online?.takeIf { pick != null || !onlyMaps(e, inside) }", "edgeFor(z, x, y)")
+        for (name in listOf("shadeTile", "sunTile")) assertTrue("packCovers = " in body(tiles, name) && "onlyMaps(e, inside)" in body(tiles, name), "$name over an area's cells skips the maps' branch")
         val shade = File(main, "options/ShadeService.kt").readText()
         for (name in listOf("tile", "sunTile")) {
             val b = body(shade, name)
-            assertBefore(b, "heldPyramid()", "edgeFor(z, x, y)")
+            assertBefore(b, "if (pick != null)", "packCovers || online == null")
             assertBefore(b, "packCovers || online == null", "edgeFor(z, x, y)")
         }
     }

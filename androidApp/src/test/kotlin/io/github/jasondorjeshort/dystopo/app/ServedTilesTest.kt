@@ -83,6 +83,18 @@ class ServedTilesTest {
         assertTrue("ServedTiles.body(kind, res.status, res.body)" in routes, "the tile route answers with it")
     }
 
+    /** T568: beside a contour tile's own ground an area that comes or goes changes its lines; a browsed tile, or an area's of the same copy, does not. */
+    @Test
+    fun besideATileOnlyAnAreaThatComesOrGoesRedrawsIt() {
+        fun beside(c: List<ServedTiles.Copy>) = map + c.map { it.copy(beside = true) }
+        val sameCopy = copy("t/osm", ServedTiles.Of.AREA)
+        for ((was, now, redrawn) in listOf(Triple(none, area, true), Triple(area, none, true), Triple(area, browsed, true), Triple(none, browsed, false), Triple(browsed, none, false), Triple(browsed, sameCopy, false), Triple(sameCopy, browsed, false))) {
+            val s = ServedTiles()
+            s.note(lines, beside(was))
+            assertEquals(if (redrawn) listOf(lines) else emptyList(), s.stale({ true }) { beside(now) }, "$was to $now")
+        }
+    }
+
     // ---- T602: a browsed tile that lands is drawn once ----
 
     /** The refresh that comes for a landed tile draws it; nothing is asked for a second time, and nothing is left undrawn if it did not. */

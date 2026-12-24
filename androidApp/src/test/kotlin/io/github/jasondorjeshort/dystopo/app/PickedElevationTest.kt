@@ -1,0 +1,261 @@
+package io.github.jasondorjeshort.dystopo.app
+
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
+import io.github.jasondorjeshort.dystopo.dem.DepthBlend
+import io.github.jasondorjeshort.dystopo.dem.EdgeBlend
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import io.github.jasondorjeshort.dystopo.packs.Holdings
+import io.github.jasondorjeshort.dystopo.tiles.ArgbImage
+import io.github.jasondorjeshort.dystopo.tiles.ContourTileOptions
+import io.github.jasondorjeshort.dystopo.tiles.ContourTiles
+import io.github.jasondorjeshort.dystopo.tiles.ElevationImageDecoder
+import io.github.jasondorjeshort.dystopo.tiles.HillshadeMode
+import io.github.jasondorjeshort.dystopo.tiles.ShadeOptions
+import io.github.jasondorjeshort.dystopo.tiles.ShadeTiles
+import java.nio.ByteBuffer
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.sin
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+/**
+ * T568: what a contour, shade or cliff tile is made from and kept under ([PickedElevation], [PickedTile]): its name moves with
+ * each elevation tile's copy and bytes and with nothing else, and the tiles on both sides of an area's border meet. On Rainier (a public
+ * place in `areas.json`), with made-up copies: a map to z13, an area's block of 2 x 2 tiles at z14.
+ */
+class PickedElevationTest {
+    private val z = 14
+    private val x = 2650
+    private val y = 5776
+    private fun inArea(tz: Int, tx: Int, ty: Int, size: Int = 2) = tz == 14 && tx in x until x + size && ty in y until y + size
+
+    /** A phone: the [copies] in order, each with the tiles it has; [sizes] of the stored tiles. */
+    private inner class Phone(var area: (Int, Int, Int) -> Boolean = { _, _, _ -> false }, var browsed: (Int, Int, Int) -> Boolean = { _, _, _ -> false }, var map: String? = "map:Rainier@0000000f") {
+        var size = { _: Int, _: Int, _: Int -> 100L }
+        var gone = false
+        var reads = 0
+
+        private fun tile(how: HeldTile.How, copy: String, z: Int, x: Int, y: Int) =
+            HeldTile(Holdings.Role.DEM, how, 0, copy, z, x, y, setOf("h"), { MapSchema.UNKNOWN }, { reads++; if (gone) null else encode(z, x, y) }, { null })
+
+        fun find(z: Int, x: Int, y: Int): HeldTile? = when {
+            area(z, x, y) -> tile(HeldTile.How.PICK, "src/dem@2", z, x, y)
+            map != null && z in 8..13 -> tile(HeldTile.How.PICK, map!!, z, x, y)
+            browsed(z, x, y) -> tile(HeldTile.How.BROWSED, "src/dem@2", z, x, y)
+            else -> null
+        }
+
+        fun stored(h: HeldTile) = if (h.ofMap) h.copy.substringAfterLast('@') else "${h.copy}~${size(h.z, h.x, h.y)}"
+        fun look(w: PickedElevation.Window) = PickedElevation.of(listOf(w), 8, ::stored, ::find)
+        fun look(tz: Int, tx: Int, ty: Int) = ContourTiles.plan(tz, tx, ty, options).readWindow.let { look(PickedElevation.Window(it.sampleZoom, it.windowX, it.windowY, it.windowSize, halo = it.halo)) }
+        val decoded = DecodedTiles(decoder)
+        fun tileOf(w: () -> PickedElevation, asks: Boolean = false, lacks: (PickedElevation) -> Boolean = { false }, settled: (HeldTile, ByteArray) -> Boolean = { _, _ -> true }) =
+            PickedTile(w(), asks, 8, decoded, ::stored, w, lacks, { it.areas || it.maps }, settled)
+    }
+
+    private val options = ContourTileOptions()
+
+    private fun encode(z: Int, x: Int, y: Int): ByteArray = ByteBuffer.allocate(12).putInt(z).putInt(x).putInt(y).array()
+
+    /** Each zoom another survey: a slope with bumps, 12 m apart from zoom to zoom. */
+    private val decoder = object : ElevationImageDecoder {
+        override fun decode(bytes: ByteArray): ArgbImage = error("elevations only")
+        override fun elevations(bytes: ByteArray, width: Int, height: Int): FloatArray {
+            val b = ByteBuffer.wrap(bytes)
+            val (z, x, y) = Triple(b.int, b.int, b.int)
+            return FloatArray(width * height) { i -> ground((x + (i % width + 0.5) / width) / (1 shl z), (y + (i / width + 0.5) / height) / (1 shl z), z) }
+        }
+    }
+
+    /** At the world's fractions [u], [v]; a z14 tile is 1/16384 of it. */
+    private fun ground(u: Double, v: Double, z: Int): Float = (1500 + 250 * sin(u * 16384 * 3) + 180 * sin(v * 16384 * 2.3) + 12 * (z - 13)).toFloat()
+
+    @Test
+    fun theNameMovesWithTheElevationAndNothingElse() {
+        val none = Phone().look(z - 1, x / 2, y / 2).name
+        val phone = Phone(area = { a, b, c -> inArea(a, b, c) })
+        val with = phone.look(z - 1, x / 2, y / 2)
+        assertTrue(with.areas && with.maps)
+        assertNotEquals(none, with.name, "an area came")
+        assertEquals(with.name, Phone(area = { a, b, c -> inArea(a, b, c) }).look(z - 1, x / 2, y / 2).name, "another phone, day and block with the same tiles")
+        phone.map = "map:Renamed@0000000f"
+        assertEquals(with.name, phone.look(z - 1, x / 2, y / 2).name, "the map's file renamed")
+        phone.map = "map:Renamed@0000000a"
+        assertNotEquals(with.name, phone.look(z - 1, x / 2, y / 2).name, "the map updated")
+        phone.map = "map:Rainier@0000000f"
+        phone.size = { _, b, c -> if (b == x + 1 && c == y) 101L else 100L }
+        assertNotEquals(with.name, phone.look(z - 1, x / 2, y / 2).name, "one tile stored anew with other bytes")
+        phone.area = { _, _, _ -> false }
+        assertEquals(none, phone.look(z - 1, x / 2, y / 2).name, "the area went: what was made before it is found again")
+        assertEquals(0, phone.reads, "nothing is read for a name")
+    }
+
+    @Test
+    fun anAreaNextDoorCountsAndABrowsedTileThereRedrawsNothing() {
+        // The z13 contour tile west of the area reads four cells of it, and fades 300 m beside it.
+        val phone = Phone()
+        val west = { phone.look(z - 1, x / 2 - 1, y / 2) }
+        val before = west()
+        phone.area = { a, b, c -> inArea(a, b, c) }
+        val after = west()
+        assertFalse(before.areas)
+        assertTrue(after.areas)
+        assertNotEquals(before.name, after.name)
+        fun copies(e: PickedElevation) = e.copies { h -> if (h == null) ServedTiles.Copy(null, ServedTiles.Of.NOTHING) else ServedTiles.Copy(h.copy, if (h.ofMap) ServedTiles.Of.MAP else if (h.how == HeldTile.How.BROWSED) ServedTiles.Of.BROWSED else ServedTiles.Of.AREA) }
+        val t = ServedTiles.Tile("contours", z - 1, x / 2 - 1, y / 2)
+        fun redrawn(was: PickedElevation, now: PickedElevation) = ServedTiles().run { note(t, copies(was)); stale({ true }) { copies(now) } }.isNotEmpty()
+        assertTrue(redrawn(before, after), "the area came")
+        assertTrue(redrawn(after, before), "the area went")
+        phone.area = { _, _, _ -> false }
+        phone.browsed = { a, b, c -> inArea(a, b, c) }
+        assertFalse(redrawn(before, west()), "a browsed neighbour landed")
+        // Two tiles off, nothing of it is read.
+        phone.browsed = { _, _, _ -> false }
+        val far = phone.look(z - 1, x / 2 - 2, y / 2).name
+        phone.area = { a, b, c -> inArea(a, b, c) }
+        assertEquals(far, phone.look(z - 1, x / 2 - 2, y / 2).name)
+    }
+
+    @Test
+    fun aZoomThatIsHeldWholeEndsTheLook() {
+        val phone = Phone(area = { a, b, c -> a == 14 && b in x - 4..x + 5 && c in y - 4..y + 5 })
+        val e = phone.look(z - 1, x / 2, y / 2)
+        assertFalse(e.maps, "the wider zooms are not read, so not in the name")
+        assertTrue(e.lacking.isEmpty())
+        val outside = Phone().look(z - 1, x / 2, y / 2)
+        assertEquals(16, outside.lacking.size, "z14 is on no map: the four tiles and the ring")
+        assertTrue(outside.core { t, h -> t.z == 14 && h == null })
+        assertFalse(Phone(map = null).look(3, 1, 2).any, "a tile no view asks for looks nothing up")
+    }
+
+    @Test
+    fun aTileIsKeptOnlyAsWhatItWasMadeFrom() {
+        val phone = Phone(area = { a, b, c -> inArea(a, b, c) })
+        val look = { phone.look(z - 1, x / 2, y / 2) }
+        val made = phone.tileOf(look)
+        made.surface().pyramid.window(14, x * 256, y * 256, 64, 64)
+        assertEquals(made.name, made.keepAs())
+        assertNotNull(made.after)
+
+        val changed = phone.tileOf(look)
+        changed.surface().pyramid.window(14, x * 256, y * 256, 64, 64)
+        phone.area = { _, _, _ -> false }
+        assertNull(changed.keepAs(), "the area was removed while the tile was made")
+
+        phone.area = { a, b, c -> inArea(a, b, c) }
+        val provisional = phone.tileOf(look, settled = { h, _ -> h.ofMap })
+        phone.decoded.trimMemory()
+        provisional.surface().pyramid.window(14, x * 256, y * 256, 64, 64)
+        assertNull(provisional.keepAs(), "a tile it read is to be sharpened")
+
+        phone.decoded.trimMemory()
+        phone.gone = true
+        val closed = phone.tileOf(look)
+        assertTrue(closed.surface().pyramid.window(14, x * 256, y * 256, 4, 4).values.all { it.isNaN() })
+        assertNull(closed.keepAs(), "the files gave nothing")
+    }
+
+    @Test
+    fun aTileThatAsksTheNetworkIsAnotherUntilNothingIsLacking() {
+        val phone = Phone(area = { a, b, c -> inArea(a, b, c, 1) })
+        val look = { phone.look(z - 1, x / 2, y / 2) }
+        val lacks = { e: PickedElevation -> e.lacking.isNotEmpty() }
+        val t = phone.tileOf(look, asks = true, lacks = lacks)
+        assertEquals(look().name + "n", t.name)
+        val asked = ArrayList<Triple<Int, Int, Int>>()
+        t.surface({ _, _, _ -> true }) { a, b, c -> asked += Triple(a, b, c); decoder.elevations(encode(a, b, c), 256, 256) }.pyramid.window(14, x * 256, y * 256, 512, 512)
+        assertEquals(setOf(Triple(14, x + 1, y), Triple(14, x, y + 1), Triple(14, x + 1, y + 1)), asked.toSet(), "only what the phone lacks")
+        phone.browsed = { a, _, _ -> a == 14 } // they landed, the ring too
+        assertEquals(look().name, t.keepAs(), "nothing is lacking now: found by the same name offline")
+        assertFalse(t.alone)
+    }
+
+    // ---- the border at z13 and z14 ----
+
+    /** Contour lines' heights where they cross the edge between tile tx - 1 and tx: (y on the edge, elevation) of each side's grid. */
+    private fun edge(phone: Phone, tz: Int, tx: Int, ty: Int, surface: (Int, Int, Int) -> DepthBlend): Float {
+        val own = ContourTiles.plan(tz, tx, ty, options).readWindow
+        val west = ContourTiles.plan(tz, tx - 1, ty, options).readWindow
+        val a = ContourTiles.sample(surface(tz, tx, ty).pyramid, ContourTiles.plan(tz, tx, ty, options))
+        val b = ContourTiles.sample(surface(tz, tx - 1, ty).pyramid, ContourTiles.plan(tz, tx - 1, ty, options))
+        // The same global cells in both windows: the halos overlap.
+        var worst = 0f
+        val shift = own.windowX - west.windowX
+        for (j in 0 until own.windowSize) for (i in 0 until own.windowSize - shift) worst = max(worst, abs(a.values[j * own.windowSize + i] - b.values[j * own.windowSize + i + shift]))
+        check(phone.reads > 0)
+        return worst
+    }
+
+    @Test
+    fun theLinesMeetAtAnAreasBorderAtZ13AndZ14() {
+        for ((tz, tx, ty) in listOf(Triple(13, x / 2, y / 2), Triple(14, x, y))) {
+            val phone = Phone(area = { a, b, c -> inArea(a, b, c) })
+            val blended = edge(phone, tz, tx, ty) { a, b, c -> phone.tileOf({ phone.look(a, b, c) }).surface() }
+            assertEquals(0f, blended, "z$tz: both tiles read the same ground at the border")
+            // As it was: the tile inside from the area, the one beside it from the map alone.
+            val alone = Phone()
+            val before = edge(phone, tz, tx, ty) { a, b, c -> (if (b < tx) alone else phone).let { p -> DepthBlend(8, 15, 0.0, { k, i, j -> p.find(k, i, j) != null }) { k, i, j -> decoder.elevations(encode(k, i, j), 256, 256) } } }
+            assertTrue(before > 5f, "z$tz: a step of $before m before")
+        }
+    }
+
+    @Test
+    fun theShadeHasNoLineAtTheBorder() {
+        // A shade tile's depth sets its sampling and exaggeration: drawn once for each depth and mixed, both sides end alike.
+        val phone = Phone(area = { a, b, c -> inArea(a, b, c) })
+        fun draw(tx: Int): IntArray {
+            val w = ShadeTiles.plan(14, tx, y, 15).let { PickedElevation.Window(it.sampleZoom, it.windowX, it.windowY, it.windowSize, halo = it.halo) }
+            val s = phone.tileOf({ phone.look(w) }).surface()
+            val depths = s.depths(14, tx, y, ShadeTiles.TILE_SIZE)
+            val layers = depths.map { d -> ShadeTiles.plan(14, tx, y, d.zoom).let { p -> ShadeTiles.render(ShadeTiles.sample(s.pyramid, p), p, ShadeOptions(HillshadeMode.MULTI)).argb } }
+            return if (layers.size == 1) layers[0] else io.github.jasondorjeshort.dystopo.dem.MergedTile.mix(layers, depths.map { it.share!! })
+        }
+        val n = ShadeTiles.TILE_SIZE
+        val inside = draw(x)
+        val outside = draw(x - 1)
+        fun alpha(p: Int) = p ushr 24
+        var across = 0.0
+        var within = 0.0
+        for (j in 0 until n) {
+            across += abs(alpha(inside[j * n]) - alpha(outside[j * n + n - 1]))
+            within += abs(alpha(outside[j * n + n - 1]) - alpha(outside[j * n + n - 2]))
+        }
+        assertTrue(across / n < within / n + 2.5, "mean step across ${across / n}, within the tile ${within / n}")
+    }
+
+    // ---- the decoded tiles ----
+
+    @Test
+    fun aDecodedTileIsReadOnceAndAMissingOneIsAskedForAgain() {
+        val d = DecodedTiles(decoder, keep = 2)
+        var reads = 0
+        fun get(key: String, bytes: ByteArray? = encode(14, x, y), stays: Boolean = true) = d.get(key) { reads++; bytes?.let { it to stays } }
+        val a = get("a")
+        assertSame(a, get("a"))
+        assertEquals(1, reads)
+        assertNull(get("b", null))
+        assertNotNull(get("b"), "it came")
+        get("c", stays = false)
+        get("c", stays = false)
+        assertEquals(5, reads, "one that will be sharpened is not remembered")
+        assertTrue(d.trimMemory() > 0)
+        get("a")
+        assertEquals(6, reads)
+    }
+
+    @Test
+    fun theBandIsTheMapsOwn() {
+        // The ground looked at round a tile covers the band the fading reads.
+        val w = PickedElevation.Window(14, x * 256, y * 256, 256)
+        val m = EdgeBlend.BAND_M / WebMercator.metersPerPixel(46.85, 14)
+        assertTrue(m in 40.0..60.0, "$m cells")
+        assertEquals(9, Phone(map = null).look(w).lacking.size, "the tile and the eight round it")
+    }
+}

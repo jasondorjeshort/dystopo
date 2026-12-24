@@ -32,6 +32,7 @@ import io.github.jasondorjeshort.dystopo.tiles.BitmapImageDecoder
 import io.github.jasondorjeshort.dystopo.tiles.ContourBuildCancelled
 import io.github.jasondorjeshort.dystopo.tiles.ContourTileOptions
 import io.github.jasondorjeshort.dystopo.tiles.ContourTileStats
+import io.github.jasondorjeshort.dystopo.tiles.ShadeTiles
 import io.github.jasondorjeshort.dystopo.tiles.ContourTiles
 import io.github.jasondorjeshort.dystopo.tiles.ContourWarmupProgress
 import io.github.jasondorjeshort.dystopo.tiles.DemPyramid
@@ -322,16 +323,6 @@ class HeldTiles(
      * elevation tile of its own extent, else one of its four children; null when the maps make it.
      */
     fun deeperOver(z: Int, x: Int, y: Int): HeldTile? = overTiles(z, x, y).firstNotNullOfOrNull { (tz, tx, ty) -> ahead(Holdings.Role.DEM, tz, tx, ty) }
-
-    /**
-     * With no source set: contour or shade tile z/x/y is made from what the areas hold: over elevation tiles [deeperOver] names, or,
-     * where no map answers, over an ancestor of them (T565b: past the zoom an area holds the lines went, though its wider tile was there).
-     */
-    fun makesOver(z: Int, x: Int, y: Int): Boolean {
-        if (deeperOver(z, x, y) != null) return true
-        if (Holdings.ranked(Holdings.Role.DEM, z, x, y, onlyMaps, PackRoleZooms.CONTOUR, picks).first.isNotEmpty()) return false
-        return (1..MAX_UP).any { d -> z - d >= 0 && ahead(Holdings.Role.DEM, z - d, x shr d, y shr d) != null }
-    }
 
     /** The elevation tiles [deeperOver] asks for contour or shade tile z/x/y: its own extent (at most z15), then its four children. */
     internal fun overTiles(z: Int, x: Int, y: Int): List<Triple<Int, Int, Int>> {
@@ -659,8 +650,7 @@ class TileService(
 
     /**
      * T356: with no source set, a pyramid over what the phone holds (the held cells where they are deeper, else the maps'
-     * stored tiles; deeper levels overzoom), for contour and shade tiles over an area's cells. With a source set the online
-     * pyramid reads the same order ([OnlineTiles.packDem]).
+     * stored tiles; deeper levels overzoom), for the elevation tiles made from an area's wider ones.
      */
     private val heldPyramid: DemPyramid get() {
         val gen = picks.generation // T565b: made again when what is held changed (it keeps decoded tiles, and which are missing)
@@ -682,8 +672,75 @@ class TileService(
         return records.map { Holdings.Stored(it.area.minZoom, it.area.demMaxZoom ?: it.area.maxZoom) } to records.map { Holdings.Stored(it.area.minZoom, minOf(it.area.maxZoom, OnlineTiles.OSM_MAX_ZOOM)) } // vector tiles stop at z14 (MapLibre overzooms)
     }
 
-    /** T356: shade tile z/x/y is made from the maps' own pyramids (not from deeper held cells, nor online). */
-    fun shadeFromMaps(z: Int, x: Int, y: Int): Boolean = online?.let { it.packCoversDem(z, x, y) && held.deeperOver(z, x, y) == null } ?: !held.makesOver(z, x, y)
+    // ---- T568: the elevation a tile made here is made from ([PickedElevation]) ----
+
+    /** The elevation tiles decoded lately, for the tiles made from the pick. */
+    private val decoded = DecodedTiles(demDecoder())
+
+    /** The shallowest zoom elevation is held at or asked for. */
+    private fun lowZoom(): Int {
+        var low = minOf(packsLow, online?.demMinZoom ?: HeldTiles.MAX_DEM)
+        for (a in areasNow()) a.dem?.let { low = minOf(low, it.minZoom) }
+        return low.coerceIn(0, HeldTiles.MAX_DEM)
+    }
+    private val packsLow = packs.demPacks.minOfOrNull { it.header.minZoom } ?: HeldTiles.MAX_DEM
+
+    /** A held elevation tile's name for what is made from it: a map's by its archive, any other by its copy and stored size (the index has it: nothing is read). */
+    private fun storedName(h: HeldTile): String =
+        if (h.ofMap) h.copy.substringAfterLast('@') else "${h.copy}~${OnlineService.get().heldReader.size(h.copy, h.z, h.x, h.y, "png") ?: 0L}"
+
+    private fun elevation(windows: List<PickedElevation.Window>): PickedElevation = PickedElevation.of(windows, lowZoom(), ::storedName) { z, x, y -> held.find(Holdings.Role.DEM, z, x, y) }
+
+    /** The elevation contour tile z/x/y reads. */
+    private fun contourElevation(z: Int, x: Int, y: Int): PickedElevation {
+        val w = ContourTiles.plan(z, x, y, DirectSources.contourOptions(contourOptions, online, z, x, y)).readWindow
+        return elevation(listOf(PickedElevation.Window(w.sampleZoom, w.windowX, w.windowY, w.windowSize, halo = w.halo)))
+    }
+
+    private fun shadeWindow(z: Int, x: Int, y: Int) = ShadeTiles.plan(z, x, y, HeldTiles.MAX_DEM).let { PickedElevation.Window(it.sampleZoom, it.windowX, it.windowY, it.windowSize, halo = it.halo) }
+
+    /** The elevation shade tile z/x/y reads. */
+    private fun shadeElevation(z: Int, x: Int, y: Int): PickedElevation = elevation(listOf(shadeWindow(z, x, y)))
+
+    /** The elevation the cliff sides of vector tile z/x/y are decided from. */
+    private fun cliffElevation(z: Int, x: Int, y: Int): PickedElevation {
+        val size = 2 * 256
+        return elevation(listOf(PickedElevation.Window(z + 1, x * size - CliffTiles.MARGIN_PX, y * size - CliffTiles.MARGIN_PX, size + 2 * CliffTiles.MARGIN_PX, halo = CliffTiles.MARGIN_PX)))
+    }
+
+    /** The maps answer the ground of the tile made from [e] by themselves; [inside]: their paths take the tile. */
+    private fun onlyMaps(e: PickedElevation, inside: Boolean): Boolean = inside && e.core { _, h -> h == null || h.ofMap }
+
+    /**
+     * The tile made from what [look] finds, where the pick makes it: an area holds some of what it reads (beside its ground too, or
+     * the lines and the shade would not meet at its border), or online tiles lie beside a map's. Null where the maps make it alone or the
+     * online source does: kept by their names as before. [near]: a map lies under it. The network is asked for what nobody holds outside the maps while it may be.
+     */
+    private fun picked(e: PickedElevation, inside: Boolean, near: Boolean, look: () -> PickedElevation): PickedTile? {
+        val o = online
+        fun ours(p: PickedElevation) = p.areas || o != null && (near || p.maps) && !onlyMaps(p, inside)
+        if (!ours(e)) return null
+        fun lacks(p: PickedElevation) = o != null && p.lacking.any { packs.demFor(it.z, it.x, it.y) == null } && o.onlineMember().allowed
+        return PickedTile(e, lacks(e), lowZoom(), decoded, ::storedName, look, ::lacks, ::ours) { h, b -> o?.settled(h, b) ?: true }
+    }
+
+    /** A contour or shade tile being answered on this thread: what it was asked over ([from]) and what the making found. */
+    private class Asked(val tile: ServedTiles.Tile, val from: PickedElevation) {
+        var pick: PickedTile? = null
+        /** It went the online path, which asks for the elevation it needs itself. */
+        var online = false
+    }
+    private val asking = ThreadLocal<Asked?>()
+
+    private fun elevationOf(t: ServedTiles.Tile): PickedElevation? = when (t.kind) {
+        "contours" -> contourElevation(t.z, t.x, t.y)
+        "shade" -> shadeElevation(t.z, t.x, t.y)
+        else -> null
+    }
+
+    /** [elevationOf] as [answer] found it for the tile it asks for on this thread, else now. */
+    private fun askedOver(kind: String, z: Int, x: Int, y: Int): PickedElevation = ServedTiles.Tile(kind, z, x, y).let { t -> asking.get()?.takeIf { it.tile == t }?.from ?: elevationOf(t)!! }
+    // end T568
 
     // ---- T565b: a tile whose copy changed is drawn again, and no other ([ServedTiles]) ----
 
@@ -692,18 +749,19 @@ class TileService(
     /** The copy that answers tile z/x/y of [role] now ([HeldTiles.find]); null when none does. */
     private fun copyNow(role: Holdings.Role, z: Int, x: Int, y: Int): String? = held.find(role, z, x, y)?.copy
 
-    /** What answers the map's tile [t] now: [copyNow], for a contour or shade tile that of each elevation tile it is made from. */
+    /** What answers the map's tile [t] now: [copyNow]; T568: for a vector tile with cliffs the elevation of their sides too. */
     private fun copyNow(t: ServedTiles.Tile): String? = when (t.kind) {
         "dem" -> copyNow(Holdings.Role.DEM, t.z, t.x, t.y)
-        "osm" -> held.drawn(t.z, t.x, t.y)?.copy // T600: both copies of a tile joined at a map's edge
-        else -> held.overTiles(t.z, t.x, t.y).map { (z, x, y) -> copyNow(Holdings.Role.DEM, z, x, y) }.takeIf { l -> l.any { it != null } }?.joinToString(",")
+        "osm" -> held.drawn(t.z, t.x, t.y)?.copy?.let { c -> if (cliffs.hasCliffs(t.z, t.x, t.y)) "$c ${cliffElevation(t.z, t.x, t.y).name}" else c } // T600: both copies of a tile joined at a map's edge
+        else -> null // T568: named by its elevation ([answer])
     }
 
     /** T602: [copyNow]'s copies one by one, with what each is, for [servedTiles]. */
     private fun copiesNow(t: ServedTiles.Tile): List<ServedTiles.Copy> {
-        if (t.kind == "osm") return held.drawn(t.z, t.x, t.y).let { listOf(ServedTiles.Copy(it?.copy, servedTiles.copyOf(it?.tile).of)) }
-        val under = if (t.kind == "dem") listOf(Triple(t.z, t.x, t.y)) else held.overTiles(t.z, t.x, t.y)
-        return under.map { (z, x, y) -> servedTiles.copyOf(held.find(Holdings.Role.DEM, z, x, y)) }
+        if (t.kind == "osm") return held.drawn(t.z, t.x, t.y).let { listOf(ServedTiles.Copy(it?.copy, servedTiles.copyOf(it?.tile).of)) } +
+            // T568: the ticks of its cliffs follow an area's elevation.
+            if (cliffs.hasCliffs(t.z, t.x, t.y)) cliffElevation(t.z, t.x, t.y).copies { servedTiles.copyOf(it?.takeIf { h -> PickedElevation.isArea(h) }) } else emptyList()
+        return elevationOf(t)?.copies(servedTiles::copyOf) ?: listOf(servedTiles.copyOf(held.find(Holdings.Role.DEM, t.z, t.x, t.y)))
     }
 
     /** An elevation tile (or one made over such tiles) no copy holds that the maps make from an ancestor: their name, else null. */
@@ -722,25 +780,31 @@ class TileService(
      */
     fun answer(kind: String, z: Int, x: Int, y: Int, asked: String?, make: () -> TileResult): TileResult {
         val t = ServedTiles.Tile(kind, z, x, y)
-        fun tag() = (copyNow(t) ?: madeFrom(t))?.let { ServedTiles.tag(it, bytesHeld(t)) }
-        if (asked != null && asked == tag()) {
-            servedTiles.note(t, copiesNow(t))
+        // T568: looked at once before the making and once after, for the tag, the notes and the name it is kept under.
+        val over = elevationOf(t)
+        fun tag(e: PickedElevation?) = ((if (e != null) e.name.takeIf { e.any } else copyNow(t)) ?: madeFrom(t))?.let { ServedTiles.tag(it, bytesHeld(t)) }
+        fun copies(e: PickedElevation?) = e?.copies(servedTiles::copyOf) ?: copiesNow(t)
+        if (asked != null && asked == tag(over)) {
+            servedTiles.note(t, copies(over))
             servedTiles.same()
             return TileResult(304, "text/plain", ByteArray(0), more = mapOf("ETag" to asked))
         }
-        val before = if (running().isNotEmpty()) tag() else null
+        val before = if (running().isNotEmpty()) tag(over) else null
         // T602: lines and shade made on the online path ask the network themselves for the elevation they read ([ServedTiles.note]).
-        val fetched = when (kind) { "contours" -> online?.packCoversContour(z, x, y) == false; "shade" -> online != null && !shadeFromMaps(z, x, y); else -> false }
-        val was = copiesNow(t)
-        val r = make()
+        val a = over?.let { Asked(t, it) }
+        val was = copies(over)
+        asking.set(a)
+        val r = try { make() } finally { asking.remove() }
+        val fetched = a?.online == true
+        val then = over?.let { a?.pick?.after ?: elevationOf(t) }
         if (r.status == 200 || r.status == 404) {
             // A copy that took another's place while the tile was made may not be in it: noted as before, and looked at again.
-            val now = copiesNow(t)
+            val now = copies(then)
             val sure = ServedTiles.sure(was, now)
             servedTiles.note(t, sure, fetched && !r.partial)
             if (sure != now) lookAgain()
         }
-        val etag = before?.takeIf { r.status == 200 && r.widerZoom == null && it == tag() } ?: return r // the same copy before and after the bytes were read
+        val etag = before?.takeIf { r.status == 200 && r.widerZoom == null && it == tag(then) } ?: return r // the same copy before and after the bytes were read
         return TileResult(r.status, r.contentType, r.body, r.widerZoom, mapOf("ETag" to etag))
     }
 
@@ -752,8 +816,8 @@ class TileService(
         if (t.kind == "osm") return held.drawn(t.z, t.x, t.y)?.let { d -> listOfNotNull(d.tile, d.over) }.orEmpty().map { h ->
             (if (h.ofMap) packs.sizeOf(h.copy, t.z, t.x, t.y) else OnlineService.get().heldReader.size(h.copy, t.z, t.x, t.y, "pbf")) ?: 0L
         }
-        val tiles = if (t.kind == "dem") listOf(Triple(t.z, t.x, t.y)) else held.overTiles(t.z, t.x, t.y)
-        return tiles.map { (z, x, y) -> copyNow(Holdings.Role.DEM, z, x, y)?.takeIf { !it.startsWith(HeldTiles.MAP_COPY) }?.let { OnlineService.get().heldReader.size(it, z, x, y, "png") } ?: 0L }
+        if (t.kind != "dem") return emptyList() // T568: in its elevation's name
+        return listOf(Triple(t.z, t.x, t.y)).map { (z, x, y) -> copyNow(Holdings.Role.DEM, z, x, y)?.takeIf { !it.startsWith(HeldTiles.MAP_COPY) }?.let { OnlineService.get().heldReader.size(it, z, x, y, "png") } ?: 0L }
     }
 
     /** An area is being downloaded over the view. */
@@ -932,7 +996,7 @@ class TileService(
     private val pyramid: DemPyramid? get() = packs.dem?.let(::pyramid)
 
     /** T47: hillshade and slope raster tiles from the DEM for the map options ([ShadeService]). */
-    val shade = ShadeService(cacheDir, demIdentity, { z, x, y -> packs.demFor(z, x, y)?.let { pyramid(it) to (identities[it] ?: packIdentity(it.file)) } }, online, contourPermits, counters = counters.shade, heldPyramid = { heldPyramid }, edgeFor = ::edgeFor) // T41: the pack under each tile; T49: its identity; T65: cumulative counters; T356: the held cells with no source set; T357: edge tiles
+    val shade = ShadeService(cacheDir, demIdentity, { z, x, y -> packs.demFor(z, x, y)?.let { pyramid(it) to (identities[it] ?: packIdentity(it.file)) } }, online, contourPermits, counters = counters.shade, edgeFor = ::edgeFor) // T41: the pack under each tile; T49: its identity; T65: cumulative counters; T357: edge tiles
 
     /** Contour requests from the map currently in [contourTile]; the warm-up pauses while any are. */
     private val foregroundContours = AtomicInteger()
@@ -969,7 +1033,7 @@ class TileService(
             pyramids.values.sumOf { p -> p.cachedTiles.toLong() * p.tileSize * p.tileSize * 4 }.also { pyramids.clear() }
         }
         runCatching { packWider.trimMemory() } // T254 (registered with the heap guard before it is made)
-        return dropped + cliffs.trimMemory() + (online?.trimMemory() ?: 0L) + trimEdges() // T357
+        return dropped + decoded.trimMemory() + cliffs.trimMemory() + (online?.trimMemory() ?: 0L) + trimEdges() // T357
     }
 
     init {
@@ -1140,8 +1204,8 @@ class TileService(
                 // two levels past the pack: 20 ft contours at z15 from a z14 pack are smooth bilinear lines.
                 contourMinZoom = (heldDemLo - 1).coerceAtLeast(0).let { if (o == null) it else minOf(it, OnlineTiles.CONTOUR_MIN_ZOOM) }, // T356: the held zooms
                 contourMaxZoom = demTop + 1, // T368
-                // `c1`: cliff lines turned downhill-right (T41), so tiles cached before that are not reused.
-                osmTiles = if (osmPacks.isNotEmpty() || o != null || areaOsm.isNotEmpty()) token.url("$base/osm/{z}/{x}/{y}.pbf?v=$v-c1" + (if (o != null) OnlineService.get().osmSourceRefreshes.get().let { n -> if (n > 0) "-o$n" else "" } else "")) else null, // T138: and the vector source refreshes (OsmSourceRefresh)
+                // `c2`: cliff lines turned downhill-right (T41), T568: by the picked elevation, so tiles cached before that are not reused.
+                osmTiles = if (osmPacks.isNotEmpty() || o != null || areaOsm.isNotEmpty()) token.url("$base/osm/{z}/{x}/{y}.pbf?v=$v-c2" + (if (o != null) OnlineService.get().osmSourceRefreshes.get().let { n -> if (n > 0) "-o$n" else "" } else "")) else null, // T138: and the vector source refreshes (OsmSourceRefresh)
                 osmMinZoom = if (o == null) osmLo else 0,
                 osmMaxZoom = if (o == null) osmHi ?: 14 else maxOf(osmHi ?: 0, OnlineTiles.OSM_MAX_ZOOM),
                 glyphs = Glyphs.styleUrl(packs.glyphDir, base).let { if (o != null && it.startsWith("http")) "$it?v=$v" else it }.let { if (it.startsWith("http")) token.url(it) else it }, // T38: refetch after offline
@@ -1191,7 +1255,30 @@ class TileService(
     }
 
     /** T47: a hillshade/slope tile; the pack's where its DEM covers the tile, else the online DEM's. */
-    fun shadeTile(z: Int, x: Int, y: Int): TileResult = shade.tile(z, x, y, packCovers = shadeFromMaps(z, x, y)) // T356: not over deeper held cells
+    fun shadeTile(z: Int, x: Int, y: Int): TileResult {
+        val inside = packs.demFor(z, x, y) != null
+        val e = askedOver("shade", z, x, y)
+        val fromMaps = onlyMaps(e, inside)
+        val pick = picked(e, inside, inside) { shadeElevation(z, x, y) } // T356, T568: over and beside an area's cells
+        asking.get()?.let { it.pick = pick; it.online = online != null && (pick?.asks ?: !fromMaps) }
+        return shade.tile(z, x, y, packCovers = fromMaps, pick = pick)
+    }
+
+    /** T188: the sun-and-shade tile of the epoch minute [minute]; T568: from the pick where an area holds some of the ground toward the sun. */
+    fun sunTile(z: Int, x: Int, y: Int, minute: Long): TileResult {
+        val inside = packs.demFor(z, x, y) != null
+        val o = shade.sunOptions(minute)
+        fun look(): PickedElevation {
+            val own = shadeWindow(z, x, y)
+            // The windows toward the sun for each depth the tile may be drawn for.
+            val here = elevation(listOf(own))
+            val top = minOf(z, HeldTiles.MAX_DEM)
+            val depths = (top downTo lowZoom()).filter { k -> k == top && online != null || here.at(k, x shr (z - k), y shr (z - k)) != null }.take(SUN_DEPTHS)
+            return elevation(listOf(own) + depths.flatMap { d -> ShadeTiles.sunPlan(z, x, y, d, o).windows.map { (w, _) -> PickedElevation.Window(w.zoom, w.x0, w.y0, w.width, w.height) } })
+        }
+        val e = look()
+        return shade.sunTile(z, x, y, minute, packCovers = onlyMaps(e, inside), pick = picked(e, inside, inside, ::look))
+    }
 
     fun osmTile(z: Int, x: Int, y: Int): TileResult {
         // T38: the online fallback where no map answers. T341 (ADR 0066): at the world overview's zooms the online tile kept on
@@ -1207,7 +1294,11 @@ class TileService(
             Holdings.Source.NETWORK -> o!!.osmTile(z, x, y)
             Holdings.Source.CACHE -> o!!.keptOsm(z, x, y)
             else -> null
+        }?.let { r ->
+            val body = if (r.status == 200 && first != null && PickedElevation.isArea(first)) turned(first, z, x, y, r.body) else r.body
+            if (body === r.body) r else TileResult(r.status, r.contentType, body, r.widerZoom)
         }
+        fun drawn(c: HeldTile): ByteArray = if (c.ofMap || PickedElevation.isArea(c)) turned(c, z, x, y, c.bytes!!) else c.bytes!!
         // What the online path would read itself, or nothing here: it answers, and counts it (nothing is read twice).
         if (first == null || now.over == null && first.copy == held.online(Holdings.Role.VECTOR, z, x, y)) online()?.let { return it }
         val d = first?.let { held.drawn(z, x, y, bytes = true) }
@@ -1218,7 +1309,6 @@ class TileService(
             // T565b: a tile clipped at the map's edge is drawn now, the whole one fetched behind it under the same setting.
             else if (io.github.jasondorjeshort.dystopo.app.online.OnlineDetail.on && z <= OnlineTiles.OSM_MAX_ZOOM && clipped(Holdings.Role.VECTOR, z, x, y) && o.onlineMember().let { it.allowed && z <= it.storedMaxZoom }) o.fetchBehind(z, x, y)
         }
-        fun drawn(c: HeldTile): ByteArray = if (c.ofMap) atGenerationPriority { cliffs.orient(z, x, y, c.bytes!!, cliffDir(c.copy, z, x, y)) } else c.bytes!!
         if (d?.over != null) {
             val parts = listOf(d.tile, d.over).associateWith(::drawn)
             val started = System.nanoTime()
@@ -1252,7 +1342,24 @@ class TileService(
     }
 
     /** T41: cliff ticks on the downhill side, from the DEM pack under the tile; T49: cached on disk with the contours. */
-    val cliffs = CliffTiles(this::cliffPyramid, counters.cliffs) { contourCache } // T65: cumulative counters
+    val cliffs = CliffTiles(counters.cliffs) { contourCache } // T65: cumulative counters
+
+    /** T568: [bytes], vector tile z/x/y of [c], with its cliffs' ticks downhill. */
+    private fun turned(c: HeldTile, z: Int, x: Int, y: Int, bytes: ByteArray): ByteArray = atGenerationPriority { cliffs.orient(z, x, y, bytes) { cliffGround(c, z, x, y) } }
+
+    /** T568: the elevation that decides the cliff sides of [c]: the pick's over an area's ground and for an area's own tile, else the maps' as before; null: none there. */
+    private fun cliffGround(c: HeldTile, z: Int, x: Int, y: Int): CliffTiles.Ground? {
+        val e = cliffElevation(z, x, y)
+        if (!e.areas && c.ofMap) return cliffDir(c.copy, z, x, y)?.let { dir -> CliffTiles.Ground(dir, ContourCache.key(dir, z, x, y), { cliffPyramid(z, x, y)!! }) }
+        if (!e.any) return null
+        val p = PickedTile(e, false, lowZoom(), decoded, ::storedName, { cliffElevation(z, x, y) }, { false }, { true })
+        val from = if (c.ofMap) c.copy.substringAfterLast('@') else "${c.copy}~${bytes(c)}"
+        val name = "%08x".format(CRC32().apply { update(from.toByteArray()) }.value) + p.name
+        val key = ContourCache.key(ContourCache.cliffDir(ContourCache.PICK, ContourCache.PICK), z, x, y)
+        return CliffTiles.Ground(name, ContourCache.pickedKey(key, name), { p.surface().pyramid }, { cache, b -> if (p.keepAs() != null) ContourCache.putPicked(cache, key, name, b) })
+    }
+
+    private fun bytes(c: HeldTile): Long = OnlineService.get().heldReader.size(c.copy, c.z, c.x, c.y, "pbf") ?: 0L
 
     /** The cliff cache directory of vector tile z/x/y from the map's archive [copy], named by its identity (T49); null without a DEM pack there. */
     private fun cliffDir(copy: String, z: Int, x: Int, y: Int): String? {
@@ -1272,17 +1379,28 @@ class TileService(
         try {
             demBehindUnder(z, x, y) // T368: the deeper elevation under it fetched behind the map's
             // T38: outside the pack, contours come from the online DEM through the same generation path (not the pack's cache).
-            online?.takeUnless { it.packCoversContour(z, x, y) }?.let { o ->
+            // T568: over or beside an area's ground, and where online tiles lie beside a map's: made from the pick and kept under its name.
+            val inside = packs.demContains(z, x, y)
+            val e = askedOver("contours", z, x, y)
+            val pick = picked(e, inside, packs.demFor(z, x, y, PackRoleZooms.CONTOUR) != null) { contourElevation(z, x, y) }
+            asking.get()?.let { it.pick = pick; it.online = online != null && (pick?.asks ?: !onlyMaps(e, inside)) }
+            val pickKey = ContourCache.key(contourDir(ContourCache.PICK), z, x, y)
+            val keep = { name: String, b: ByteArray -> ContourCache.putPicked(contourCache, pickKey, name, b) }
+            if (pick != null) {
+                val key = ContourCache.pickedKey(pickKey, pick.name)
+                if (!pick.asks) return ok(contours, "application/x-protobuf", contourBytes(key, { pick.surface().pyramid }, z, x, y, contourGen, keep = { b -> pick.keepAs()?.let { keep(it, b) } }))
+                contourCache.get(key)?.let { contourCacheHits.incrementAndGet(); return ok(contours, "application/x-protobuf", it) }
+            }
+            // end T568
+            online?.takeIf { pick != null || !onlyMaps(e, inside) }?.let { o ->
                 if (o.fetcher.server == DirectSources.SERVER) DirectTrace.mark("c? $z/$x/$y") // T88
-                DirectSources.staleContour(o, contourOptions, z, x, y) { p, d -> generateContourTile(p, z, x, y, null, contourGen, options = d) }?.let { DirectTrace.mark("c200p $z/$x/$y ${it.size}"); return ok(contours, "application/x-protobuf", it, partial = true) } // T85: not kept
-                val made = o.contourTile(z, x, y) { p -> DirectSources.contourOptions(contourOptions, o, z, x, y).let { d -> generateContourTile(DirectSources.contourPyramid(o, d, z, x, y) ?: p, z, x, y, null, contourGen, options = d) } } // T85: direct sources read the hillshade zoom; T98: a server's tile over a pack at least the pack's first zoom
+                DirectSources.staleContour(o, contourOptions, z, x, y, pick) { p, d -> generateContourTile(p, z, x, y, null, contourGen, options = d) }?.let { DirectTrace.mark("c200p $z/$x/$y ${it.size}"); return ok(contours, "application/x-protobuf", it, partial = true) } // T85: not kept
+                val made = o.contourTile(z, x, y, pick, keep) { p -> DirectSources.contourOptions(contourOptions, o, z, x, y).let { d -> generateContourTile(DirectSources.contourPyramid(o, d, z, x, y, pick = pick) ?: p, z, x, y, null, contourGen, options = d) } } // T85: direct sources read the hillshade zoom; T98: a server's tile over a pack at least the pack's first zoom
                 if (o.fetcher.server == DirectSources.SERVER) DirectTrace.mark("c200 $z/$x/$y ${made.size}") // T88
                 return ok(contours, "application/x-protobuf", made)
             }
-            // T356: with no source set, over an area's cells deeper than the maps (or no map at all): made from what the phone holds, not kept.
-            if (online == null && held.makesOver(z, x, y)) return ok(contours, "application/x-protobuf", generateContourTile(heldPyramid, z, x, y, null, contourGen))
             // T357: across a finer map's edge, made from the maps meeting there cell by cell, kept under both maps' identities.
-            edgeFor(z, x, y)?.let { m -> return ok(contours, "application/x-protobuf", contourBytes(contourDir(m.key), { m.pyramid }, z, x, y, contourGen)) }
+            edgeFor(z, x, y)?.let { m -> return ok(contours, "application/x-protobuf", contourBytes(ContourCache.key(contourDir(m.key), z, x, y), { m.pyramid }, z, x, y, contourGen)) }
             // end T357
             // T41: the DEM pack that holds the tile (else the best one overlapping it) makes it, into its own cache directory.
             val pack = packs.demFor(z, x, y, PackRoleZooms.CONTOUR) ?: return TileResult.notFound().also { contours.notFound.incrementAndGet() }
@@ -1313,11 +1431,11 @@ class TileService(
         stats: ContourTileStats,
         cancel: (() -> Boolean)? = null,
         onCacheHit: () -> Unit = { contourCacheHits.incrementAndGet() },
-    ): ByteArray = contourBytes(contourDir(pack), { pyramid(pack) }, z, x, y, stats, cancel, onCacheHit) // T357: one map's tiles
+    ): ByteArray = contourBytes(ContourCache.key(contourDir(pack), z, x, y), { pyramid(pack) }, z, x, y, stats, cancel, onCacheHit) // T357: one map's tiles
 
-    // ---- T357: contour tile bytes in cache directory [dir] from the pyramid [pyramidOf] gives (one map's, or an edge tile's) ----
+    // ---- T357: contour tile bytes kept as [key] from the pyramid [pyramidOf] gives (one map's, or an edge tile's; T568: the pick's, put by [keep]) ----
     private fun contourBytes(
-        dir: String,
+        key: String,
         pyramidOf: () -> DemPyramid,
         z: Int,
         x: Int,
@@ -1325,8 +1443,8 @@ class TileService(
         stats: ContourTileStats,
         cancel: (() -> Boolean)? = null,
         onCacheHit: () -> Unit = { contourCacheHits.incrementAndGet() },
+        keep: ((ByteArray) -> Unit)? = null,
     ): ByteArray {
-        val key = ContourCache.key(dir, z, x, y)
         contourCache.get(key)?.let {
             onCacheHit()
             return it
@@ -1341,12 +1459,13 @@ class TileService(
                 running.get() ?: ByteArray(0)
             } catch (e: ExecutionException) {
                 // T42: the warm-up gave this tile up for a map request (maybe this one): generate it here.
-                if (e.cause is ContourBuildCancelled) return contourBytes(dir, pyramidOf, z, x, y, stats, cancel, onCacheHit) // T357
+                if (e.cause is ContourBuildCancelled) return contourBytes(key, pyramidOf, z, x, y, stats, cancel, onCacheHit, keep) // T357
                 throw e.cause ?: e
             }
         }
         try {
-            val bytes = generateContourTile(p, z, x, y, key, stats, cancel)
+            val bytes = generateContourTile(p, z, x, y, key.takeIf { keep == null }, stats, cancel)
+            keep?.invoke(bytes)
             mine.complete(bytes)
             return bytes
         } catch (e: Throwable) {
@@ -1505,6 +1624,9 @@ class TileService(
     }
 
     companion object {
+        /** T568: the depths whose windows toward the sun are looked at: the tile's own and the two next to it. */
+        private const val SUN_DEPTHS = 3
+
         /** A Terrarium PNG of [grid] (the pack path's synthesis; T254: the online cache's too). */
         fun terrariumPng(grid: io.github.jasondorjeshort.dystopo.dem.ElevationGrid): ByteArray {
             val argb = TileWindows.encodeTerrarium(grid)

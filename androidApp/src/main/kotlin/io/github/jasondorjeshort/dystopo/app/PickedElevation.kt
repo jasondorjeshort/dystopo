@@ -1,0 +1,227 @@
+package io.github.jasondorjeshort.dystopo.app
+
+import io.github.jasondorjeshort.dystopo.dem.DepthBlend
+import io.github.jasondorjeshort.dystopo.dem.EdgeBlend
+import io.github.jasondorjeshort.dystopo.dem.Terrarium
+import io.github.jasondorjeshort.dystopo.geo.TileId
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import io.github.jasondorjeshort.dystopo.tiles.ElevationImageDecoder
+import io.github.jasondorjeshort.dystopo.tiles.ImageDecoder
+import java.security.MessageDigest
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+
+/**
+ * T568 (ADR 0089 item 5): the elevation a contour, shade or cliff tile is made from, as the one door ([HeldTiles.find]) has it
+ * now: which copy gives each tile of the windows it reads, nothing read. Zoom by zoom up from the one read, until a zoom has
+ * every tile whole: there the reading ends ([DepthBlend]). Each window counts [DepthBlend]'s band around it too.
+ *
+ * [name] is what the made tile is stored under: each elevation tile with its copy and stored size, `-` where the phone has none. It
+ * moves when one of them comes, goes, changes its copy or its bytes, and at nothing else: no date, no count of changes and no
+ * block's id is in it (`HeldBlock.id` moves with a fetch that brought nothing new, and not with every rewrite). So it is the same
+ * after a restart, and where the same tiles lie in another store under the same copy's name.
+ */
+class PickedElevation private constructor(private val tiles: LinkedHashMap<TileId, HeldTile?>, private val top: Set<TileId>, private val core: Set<TileId>, private val named: Map<TileId, String>) {
+    /** A square or box of cells of [zoom] from ([x], [y]) on (global pixels); [halo] of them on each side are the neighbours' ground. */
+    class Window(val zoom: Int, val x: Int, val y: Int, val width: Int, val height: Int = width, val halo: Int = 0)
+
+    /** The name of these tiles; short enough for a file's. */
+    val name: String by lazy {
+        val d = MessageDigest.getInstance("SHA-256")
+        for (t in tiles.keys) d.update("${t.z}/${t.x}/${t.y}=${named[t] ?: "-"}\n".toByteArray())
+        d.digest().take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    /** An area holds one of the tiles. */
+    val areas: Boolean = tiles.values.any { isArea(it) }
+
+    /** A map holds one of the tiles. */
+    val maps: Boolean = tiles.values.any { it?.ofMap == true }
+    val any: Boolean get() = named.isNotEmpty()
+
+    /** The tile under the made one's own ground, at the zoom read, all answer [ok] (null: the phone holds none). */
+    fun core(ok: (TileId, HeldTile?) -> Boolean): Boolean = core.all { it !in top || ok(it, tiles[it]) }
+
+    /** The tiles at the zoom read that no copy holds whole. */
+    val lacking: List<TileId> by lazy { top.filter { !whole(tiles[it]) } }
+
+    /** Tile z/x/y is held, or too far from what is read to matter. */
+    fun has(z: Int, x: Int, y: Int): Boolean = TileId(z, x, y).let { it !in tiles || tiles[it] != null }
+
+    /** What the phone holds at z/x/y, among the tiles looked for. */
+    fun at(z: Int, x: Int, y: Int): HeldTile? = tiles[TileId(z, x, y)]
+
+    /** The stored name of what [at] gives. */
+    fun nameAt(z: Int, x: Int, y: Int): String? = named[TileId(z, x, y)]
+
+    /** Every tile [was] had is the same one here: only tiles that were missing have come. */
+    fun stillHas(was: PickedElevation): Boolean = was.named.all { (t, n) -> t !in tiles || named[t] == n }
+
+    /**
+     * The copies for [ServedTiles], which looks for a tile drawn from others than are held now. Under the made tile each copy counts;
+     * round it only an area's that comes or goes ([ServedTiles.Copy.beside]): a browsed tile that lands there redraws nothing (T602).
+     */
+    fun copies(copyOf: (HeldTile?) -> ServedTiles.Copy): List<ServedTiles.Copy> =
+        tiles.map { (t, h) -> copyOf(h).let { if (t in core) it else it.copy(beside = true) } }
+
+    companion object {
+        private const val TILE = 256
+        private const val WIDE = 2
+
+        fun isArea(h: HeldTile?): Boolean = h != null && !h.ofMap && (h.how == HeldTile.How.PICK || h.how == HeldTile.How.HOLDER)
+        private fun whole(h: HeldTile?): Boolean = h != null && !h.clipped
+
+        /**
+         * What [find] gives for [windows], of which the first is the made tile's own; [low] is the shallowest zoom anything is held at,
+         * [stored] names a held tile by its copy and its bytes. A window more than [WIDE] zooms above [low] is of a tile no view asks
+         * for: it would read a great many tiles, and nothing is looked up.
+         */
+        fun of(windows: List<Window>, low: Int, stored: (HeldTile) -> String, find: (z: Int, x: Int, y: Int) -> HeldTile?): PickedElevation {
+            val tiles = LinkedHashMap<TileId, HeldTile?>()
+            val top = HashSet<TileId>()
+            val core = HashSet<TileId>()
+            for ((i, w) in windows.withIndex()) {
+                if (low - w.zoom > WIDE) continue
+                val first = w.zoom.coerceIn(low, maxOf(low, HeldTiles.MAX_DEM))
+                for (z in first downTo low) {
+                    var all = true
+                    forTiles(w, z, own = false) { t ->
+                        val h = tiles.getOrPut(t) { find(t.z, t.x, t.y)?.takeUnless { it.how == HeldTile.How.OVERVIEW } }
+                        if (!whole(h)) all = false
+                        if (z == first) top += t
+                    }
+                    if (i == 0) forTiles(w, z, own = true) { core += it }
+                    if (all) break
+                }
+            }
+            val named = HashMap<TileId, String>()
+            for ((t, h) in tiles) if (h != null) named[t] = (if (h.clipped) "part:" else "") + stored(h)
+            return PickedElevation(tiles, top, core, named)
+        }
+
+        /** The tiles of zoom [z] under [w]: with [own] under its ground alone, else with its halo and the band. */
+        private fun forTiles(w: Window, z: Int, own: Boolean, f: (TileId) -> Unit) {
+            val scale = if (z >= w.zoom) (1 shl (z - w.zoom)).toDouble() else 1.0 / (1 shl (w.zoom - z))
+            val x0 = w.x * scale
+            val y0 = w.y * scale
+            val x1 = (w.x + w.width) * scale
+            val y1 = (w.y + w.height) * scale
+            val m = if (own) -w.halo * scale else {
+                val lat = maxOf(abs(WebMercator.yToLat(y0 / TILE, z)), abs(WebMercator.yToLat(y1 / TILE, z))).coerceAtMost(85.0)
+                maxOf(EdgeBlend.BAND_M / WebMercator.metersPerPixel(lat, z), if (z < w.zoom) INTERPOLATED else 0.0)
+            }
+            val n = (1 shl z) - 1
+            fun lo(v: Double) = floor((v - m) / TILE).toInt().coerceIn(0, n)
+            fun hi(v: Double) = (ceil((v + m) / TILE).toInt() - 1).coerceIn(0, n)
+            for (y in lo(y0)..hi(y1)) for (x in lo(x0)..hi(x1)) f(TileId(z, x, y))
+        }
+
+        /** Cells beside a window that a wider zoom's interpolation and a shade tile's own halo there read. */
+        private const val INTERPOLATED = 4.0
+    }
+}
+
+/**
+ * T568: the elevation tiles decoded lately, by copy, tile and stored size ([PickedElevation.nameAt]), for every request of a tile
+ * service: another copy at the same place, or the same one stored again, is another entry, and what is missing is not remembered.
+ */
+class DecodedTiles(private val decoder: ImageDecoder, private val keep: Int = 64) {
+    private val kept = object : LinkedHashMap<String, FloatArray>(keep, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FloatArray>?) = size > keep
+    }
+    private val making = HashMap<String, CompletableFuture<FloatArray?>>()
+
+    /** [key]'s cells, or [read]'s decoded; null where that gives nothing. [read] says false with bytes that will not stay as they are. */
+    fun get(key: String, read: () -> Pair<ByteArray, Boolean>?): FloatArray? {
+        val mine = CompletableFuture<FloatArray?>()
+        val other = synchronized(kept) {
+            kept[key]?.let { return it }
+            making[key] ?: null.also { making[key] = mine }
+        }
+        if (other != null) return try { other.get() } catch (e: ExecutionException) { throw e.cause ?: e }
+        try {
+            val r = read()
+            val cells = r?.let { decode(it.first) }
+            synchronized(kept) {
+                if (cells != null && r.second) kept[key] = cells
+                making.remove(key)
+            }
+            mine.complete(cells)
+            return cells
+        } catch (e: Throwable) {
+            synchronized(kept) { making.remove(key) }
+            mine.completeExceptionally(e)
+            throw e
+        }
+    }
+
+    fun decode(bytes: ByteArray): FloatArray =
+        if (decoder is ElevationImageDecoder) decoder.elevations(bytes, 256, 256) else decoder.decode(bytes).let { img -> FloatArray(img.argb.size) { Terrarium.elevation(img.argb[it]) } }
+
+    /** Drops them; the bytes dropped. */
+    fun trimMemory(): Long = synchronized(kept) { kept.values.sumOf { it.size * 4L }.also { kept.clear() } }
+}
+
+/**
+ * T568: one tile being made on the phone from the pick. [now] looks at what is held ([PickedElevation]); the first look names the
+ * tile to be found ([name]) and says what it is made from ([surface]), the look after the making whether it may be kept, and
+ * under which name ([keepAs]). [asks]: the network is asked for the tiles nobody holds, so the name says so: the same tile made
+ * offline, from wider zooms, is another.
+ *
+ * [lacks] is that question asked of a look: a tile is missing that the network would be asked for. [ours]: the tile is the pick's to
+ * make and keep; what comes from the online source alone is kept with that source's ([alone]).
+ *
+ * [settled] tells of a tile's bytes that they stay as they are: false for one that is sharpened behind (T404).
+ */
+class PickedTile(
+    val from: PickedElevation, val asks: Boolean, private val low: Int, private val decoded: DecodedTiles, private val nameHeld: (HeldTile) -> String,
+    private val now: () -> PickedElevation, private val lacks: (PickedElevation) -> Boolean, private val ours: (PickedElevation) -> Boolean, private val settled: (HeldTile, ByteArray) -> Boolean = { _, _ -> true },
+) {
+    val name: String = nameOf(from, asks)
+
+    /** The last look at what is held, after the making; null before. */
+    var after: PickedElevation? = null
+        private set
+
+    /** Something read was gone, or will be another soon: what was made from it is given to the map and not kept. */
+    private var unsure = false
+
+    /** After the making: everything it was made from is the online source's. */
+    val alone: Boolean get() = after?.let { !ours(it) } == true
+
+    private fun nameOf(e: PickedElevation, asks: Boolean) = e.name + if (asks) "n" else ""
+
+    /**
+     * What the tile is made from, faded where the depth changes ([DepthBlend]). [fetch] gives the cells of a tile nobody holds, where
+     * [fetched] says it is asked for ([asks]); such a one is no border.
+     */
+    fun surface(fetched: (z: Int, x: Int, y: Int) -> Boolean = { _, _, _ -> false }, fetch: (z: Int, x: Int, y: Int) -> FloatArray? = { _, _, _ -> null }): DepthBlend =
+        DepthBlend(low, HeldTiles.MAX_DEM, has = { z, x, y -> from.has(z, x, y) || fetched(z, x, y) }) { z, x, y ->
+            val h = from.at(z, x, y)
+            if (h != null) read(h, from.nameAt(z, x, y)!!) else if (fetched(z, x, y)) fetch(z, x, y) else null
+        }
+
+    /** The cells of held tile [h], stored under [stored]; null when it gives none after all. */
+    fun read(h: HeldTile, stored: String): FloatArray? {
+        val cells = decoded.get("$stored/${h.z}/${h.x}/${h.y}") {
+            runCatching { h.bytes }.getOrNull()?.let { b -> b to settled(h, b).also { if (!it) unsure = true } } // a map's file may be closed or gone
+        }
+        if (cells == null) unsure = true
+        return cells
+    }
+
+    /** [h]'s name by its copy and bytes; [decode]d cells of an encoded tile. */
+    fun stored(h: HeldTile): String = nameHeld(h)
+    fun decode(bytes: ByteArray): FloatArray = decoded.decode(bytes)
+
+    /** The name to keep the made tile under, or null: something it was made from has gone or changed meanwhile. */
+    fun keepAs(): String? {
+        val e = now().also { after = it }
+        if (unsure || !e.stillHas(from)) return null
+        if (!asks) return name.takeIf { it == nameOf(e, false) }
+        return nameOf(e, lacks(e))
+    }
+}

@@ -396,14 +396,18 @@ class HeldTilesTest {
         assertEquals("src/dem", newerArea.read(Holdings.Role.DEM, z, x, y)?.copy)
     }
 
+    /** What a contour tile whose window is tile z/x/y's reads (T568; before it `makesOver`). */
+    private fun HeldTiles.over(z: Int, x: Int, y: Int) =
+        PickedElevation.of(listOf(PickedElevation.Window(z, x * 256, y * 256, 256)), 8, { it.copy }) { tz, tx, ty -> find(Holdings.Role.DEM, tz, tx, ty) }
+
     @Test
     fun pastTheZoomAnAreaHoldsItsWiderTileMakesTheLines() {
         val (z, x, y) = tile(14)
         val h = held(emptyList(), listOf(area(demMax = 12)), sourceSet = false)
         assertNull(h.deeperOver(z, x, y))
-        assertTrue(h.makesOver(z, x, y))
-        assertFalse(h.makesOver(z, x + 400, y), "nothing held there")
-        assertFalse(held(listOf(map("fine", 14)), listOf(area(demMax = 12)), sourceSet = false).makesOver(z, x, y), "the map makes it")
+        assertTrue(h.over(z, x, y).areas)
+        assertFalse(h.over(z, x + 400, y).any, "nothing held there")
+        assertFalse(held(listOf(map("fine", 14)), listOf(area(demMax = 12)), sourceSet = false).over(z, x, y).areas, "the map makes it")
     }
 
     @Test

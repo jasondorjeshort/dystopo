@@ -18,8 +18,11 @@ class ServedTiles(private val keep: Int = 400) {
     /** What a tile was made from: nothing the phone held at its zoom, a map (the overview too), an area, or a tile kept from looking at the map online. */
     enum class Of { NOTHING, MAP, AREA, BROWSED }
 
-    /** The copy ([HeldTile.copy], null: none) behind a tile, or behind one of the elevation tiles a contour or shade tile is made from. */
-    data class Copy(val id: String?, val of: Of)
+    /**
+     * The copy ([HeldTile.copy], null: none) behind a tile, or behind one of the elevation tiles a contour or shade tile is made from.
+     * T568: [beside] the tile's own ground, where some cells of each neighbour are read: only an area's coming or going counts there.
+     */
+    data class Copy(val id: String?, val of: Of, val beside: Boolean = false)
 
     /** Browsed elevation tiles whose bytes are the map's own at that place ([sameAsMap]), by copy and tile: the map's copy. */
     private val sameBytes = object : LinkedHashMap<String, String>(64, 0.75f, true) {
@@ -107,7 +110,7 @@ class ServedTiles(private val keep: Int = 400) {
             }
             val n = now(t)
             if (n.all { it.id == null }) continue // no longer held: it stays drawn
-            val changed = n.indices.filter { i -> val was = a.copies.getOrNull(i); was?.id != n[i].id && !(a.fetched && was?.id == null && n[i].of == Of.BROWSED) }
+            val changed = n.indices.filter { i -> val was = a.copies.getOrNull(i); was?.id != n[i].id && !(n[i].beside && n[i].of != Of.AREA && was?.of != Of.AREA) && !(a.fetched && was?.id == null && n[i].of == Of.BROWSED) }
             if (changed.isEmpty()) {
                 a.waitsSince = 0L // drawn as it is held: it waits for nothing
                 continue
