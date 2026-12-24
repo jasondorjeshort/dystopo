@@ -27,9 +27,9 @@ a release will carry can be built from source today (below). Expect rough edges.
 ## Features
 
 **Terrain**
-- Elevation read straight from public cloud files: USGS 3DEP (10 m, and 1 m lidar where flown), swissALTI3D
-  (Switzerland, 0.5 to 2 m), Copernicus GLO-30 (the rest of the world, 30 m). All converted to one vertical datum
-  (EGM2008) and blended with feathered seams, so source edges do not show.
+- Elevation read straight from public cloud files: USGS 3DEP (10 m, and 1 m lidar where flown), the national models
+  of Switzerland, Austria, Norway, Canada and New Zealand, and Copernicus GLO-30 (the rest of the world, 30 m). All
+  converted to one vertical datum (EGM2008) and blended with feathered seams, so source edges do not show.
 - Hillshade (single or multi-directional), slope shading (avalanche slope angles or plain steepness), contours with readable intervals
   per zoom, index lines and labels in feet or metres.
 
@@ -40,15 +40,31 @@ a release will carry can be built from source today (below). Expect rough edges.
   other PMTiles tools can open.
 
 **Android app** (Compose + MapLibre Native)
-- Fully offline with a region pack: hillshade, trails and contours generated on the phone.
-- Online browsing anywhere through a Dystopo server, and "download this region" as a pack; a pack catalog with
-  hash-verified downloads.
-- Track recording with waypoints, elevation profiles and GPX import/export; offline place search; route planning
-  along trails, offline.
-- Map options: hillshade style and strength, slope shading, contour interval and label density, layers, night mode.
+- **Works with no signal.** Download a country, an area you draw or the circle around a place, at the detail you
+  choose; hillshade, contours, place search and routes then run on the phone. No server is needed: the phone reads the
+  public sources itself, or your own server when you set one. With a server set, downloaded areas keep themselves up
+  to date under a daily data limit.
+- **Routes** on foot, by bike, by car or in a straight line, planned on the phone. Hike and bike times come from your
+  own tracks once there are enough of them; drives go for least time or least fuel; the card adds steep ground, water
+  along the way and the best time to start.
+- **Navigation** with turn directions (spoken if you like), an off-route alert with a reroute button, and a turn-back
+  time worked out from the sunset and your pace.
+- **While you move:** a bar with elevation, climb, speed, course and pressure; while a track records, a warning when
+  the pressure falls fast; on foot, a position estimated from the barometer and the trails when GPS is poor.
+- **Tracks:** recording with the screen off, waypoints, elevation profiles, GPX import and export, a folder of GPX files
+  kept up to date, a list of the summits you reached, and a report or a map sheet to print.
+- **The land around you:** the Horizon view (the whole sky on a round plot: the skyline with peaks and towns by name,
+  water, the sun's path, satellites), the Panorama (the same land through a lens you steer by hand or by pointing the
+  phone, over the live camera if you like) and a List of what is in view, from where you stand or from a place and a
+  height you pick.
+- **Flights** around you on the map and in those views, with their route where it is known (off by default; needs a
+  connection).
+- Map options: hillshade style and strength, slope shading, sun and shade at an hour you choose, contour interval and
+  label density, layers, night mode.
 - Sync of tracks, waypoints and settings between devices: through a file, an always-on server, or directly with
   another phone on the same Wi-Fi or anywhere through the server relay (an end-to-end encrypted 16-character code or QR), with a deterministic merge.
-- A 14 MB release APK per CPU type.
+- One universal APK on the release page, updated from inside the app; a local build also writes a smaller one per CPU
+  type.
 
 **Server and desktop**
 - `devtool serve --live` renders any place on earth on demand in the browser and builds packs for a box.
@@ -57,9 +73,9 @@ a release will carry can be built from source today (below). Expect rough edges.
 - A command-line tool (`devtool`) that renders PNGs, inspects PMTiles and vector tiles, plans routes and runs a
   sync simulator, all printing JSON.
 
-**Tested by machines**: everything is driven through JSON-speaking tools and a debug server in the app, so the
-world tour (27 public places), a browser tour and a device tour on an emulator run on every change, with golden
-images for rendering. See [CONTRIBUTING.md](CONTRIBUTING.md).
+**Tested by machines**: everything is driven through JSON-speaking tools and a debug server in the app. The tests, with
+golden images for rendering, run on every push; the world tour (the public places tagged `world` in `areas.json`), a
+browser tour and a device tour on an emulator run in the sweeps before releases. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Try it
 
