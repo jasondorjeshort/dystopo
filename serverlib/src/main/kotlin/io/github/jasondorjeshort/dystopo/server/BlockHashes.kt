@@ -336,7 +336,11 @@ class BlockHashes(
         if (g.packs.any { !it.unchanged() }) return null
         if (g.rendered) synchronized(drawn) {
             if (!reading.remove(unit, mark)) return if (stopEarly) null else tiles
-            if (whole) drawn[unit] = g.version!! to hashOf(tiles!!)
+            if (whole) {
+                drawn[unit] = g.version!! to hashOf(tiles!!)
+                // T599: what is known answers from here; a job still in the map would hand this hash to an ask after the next [rendered].
+                running.remove(s to unit)
+            }
         } else if (whole && !g.never) keep(s.layer, g, unit, hashOf(tiles!!))
         if (whole) worked.incrementAndGet()
         return tiles
