@@ -362,7 +362,7 @@ class TileIndexSnapshotTest {
         holder[0] = a
         a.checkpointMin = 10
         gate.set(true)
-        assertTrue(atKill.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(atKill.await(10, java.util.concurrent.TimeUnit.SECONDS), "the walk reached its 45th file: ${a.resumeJson()} ${a.lastSave}")
         a.indexThread?.join(10_000)
         assertTrue(snap.isFile, "a checkpoint was written")
         val cp = TileIndexSnapshot.read(snap.readBytes())
@@ -376,10 +376,10 @@ class TileIndexSnapshotTest {
         assertEquals(30, b.resumeJson()["entriesAtResume"])
         assertEquals(30L, b.walkedThisLaunch, "only the three directories after the cursor")
         assertEquals(diskKeys(), keys(b))
-        assertTrue(waitFor { b.lastSave?.get("reason") == "walk" })
+        assertTrue(waitFor { b.lastSave?.get("reason") == "walk" }, "${b.lastSave} ${b.snapshotJson()}")
         kill(b)
         val c = cache()
-        assertTrue(c.fromSnapshot)
+        assertTrue(c.fromSnapshot, "${c.snapshotLoad} after ${b.lastSave}")
         assertEquals(false, c.snapshotLoad?.get("partial"))
         assertEquals(60, c.size)
     }
