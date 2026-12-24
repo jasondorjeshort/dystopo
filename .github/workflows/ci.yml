@@ -240,7 +240,7 @@ jobs:
           if ls ci-cache/extracts/*.osm.pbf 2> /dev/null; then echo "::error::the extract is there already, so its download would not be tested"; exit 1; fi
           cat > /tmp/server.json <<'JSON'
           {"extractDownloads": {"urls": ["http://host.docker.internal:8000/europe/liechtenstein-260101.osm.pbf"], "maxMb": 64,
-           "sha256": {"liechtenstein": "000081920dcf599754a1e58f399b88c35d18b40dff932bd4dd926aa1a79cda76"}}}
+           "sha256": {"liechtenstein": "38c281920dcf599754a1e58f399b88c35d18b40dff932bd4dd926aa1a79cda76"}}}
           JSON
           chmod a+r /tmp/server.json
           docker run -d --name dystopo -p 8080:8080 --add-host=host.docker.internal:host-gateway -e DYSTOPO_SERVER_TOKEN=ci-token \
