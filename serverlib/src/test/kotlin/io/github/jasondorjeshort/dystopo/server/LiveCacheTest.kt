@@ -5,6 +5,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.dem.Terrarium
+import io.github.jasondorjeshort.dystopo.geo.TileId
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.style.AssetManifest
 import io.github.jasondorjeshort.dystopo.sync.Bundle
@@ -22,13 +23,18 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPOutputStream
 import javax.imageio.ImageIO
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -369,6 +375,88 @@ class LiveCacheTest {
         File(dir, "cache/openfreemap/planet.json").writeText(host.json(b1).take(20))
         assertEquals(b1, version(serve(host.server(), glyphDir())))
         assertEquals(5, host.asks.get())
+    }
+
+    /** T599: a server whose work the test runs: [pool] says when. */
+    private inner class Worked(pool: Executor) {
+        val renders = AtomicInteger()
+        val fetches = AtomicInteger()
+        var render: () -> LiveTiles.LiveDem = { LiveTiles.LiveDem(slopePng(1000f), listOf("copernicus")) }
+        var fetch: () -> ByteArray? = { byteArrayOf(1, 2, 3) }
+        val lt = LiveTiles(
+            emptyList(), emptyList(), cacheRoot = File(dir, "cache"), outDir = File(dir, "out"),
+            generateDem = { renders.incrementAndGet(); render() }, fetchOfm = { fetches.incrementAndGet(); fetch() },
+            ofmTileJson = { """{"tiles":["https://tiles.example/planet/20260101_001/{z}/{x}/{y}.pbf"]}""" },
+            demPool = pool, ofmPool = pool,
+        )
+        val demFile = lt.demFile(TileId(12, 655, 1431))
+
+        fun dem() = lt.liveDemAsync(12, 655, 1431)
+        fun osm() = lt.openFreeMap(12, 655, 1430)
+        fun nothingHeld() = assertEquals(mapOf("dem" to 0, "osm" to 0), lt.stats()["inflight"], "still in the maps")
+    }
+
+    /** T599: the pool runs the work on the asker's thread, so it is always done before the asker goes on. */
+    private val atOnce = Executor { it.run() }
+
+    @Test
+    fun anElevationTileMadeInAnInstantIsMadeAgainOnceEvicted() {
+        val w = Worked(atOnce)
+        assertFalse(w.dem().join().cached)
+        w.nothingHeld()
+        assertTrue(w.dem().join().cached, "from the disk")
+        w.lt.liveCache.remove(listOf("${LiveTiles.CACHE_VERSION}/12/655/1431.png"))
+        assertFalse(w.demFile.exists())
+        w.render = { throw java.io.IOException("no data now") }
+        assertFails { w.dem().join() }
+        w.nothingHeld()
+        val other = slopePng(2000f)
+        w.render = { LiveTiles.LiveDem(other, listOf("copernicus")) }
+        assertTrue(other.contentEquals(w.dem().join().png), "the tile as it is made now")
+        assertTrue(other.contentEquals(w.demFile.readBytes()))
+        assertEquals(3, w.renders.get())
+        w.nothingHeld()
+    }
+
+    @Test
+    fun aPublicTileThatFailedInAnInstantIsFetchedAtTheNextAsk() {
+        val w = Worked(atOnce)
+        w.fetch = { throw java.io.IOException("connection reset") }
+        assertEquals("connection reset", assertFails { w.osm() }.message)
+        w.nothingHeld()
+        w.fetch = { byteArrayOf(4, 5) }
+        assertEquals(listOf<Byte>(4, 5), w.osm().bytes.toList())
+        w.nothingHeld()
+        assertTrue(w.osm().cached)
+        assertEquals(2, w.fetches.get())
+    }
+
+    @Test
+    fun manyAsksForOneTileAreOnePieceOfWork() {
+        val work = LinkedBlockingQueue<Runnable>()
+        val w = Worked { work.put(it) }
+        val tiles = List(8) { w.dem() }
+        assertEquals(1, work.size)
+        assertTrue(tiles.none { it.isDone })
+        work.take().run()
+        assertTrue(tiles.all { it.isDone && !it.join().cached })
+        assertEquals(1, w.renders.get())
+        val asks = List(8) { CompletableFuture.supplyAsync({ w.osm().bytes.toList() }, { kotlin.concurrent.thread(isDaemon = true) { it.run() } }) }
+        until("the asks were not answered") { work.poll()?.run(); asks.all { it.isDone } } // one that came late finds the tile kept
+        assertTrue(asks.all { it.join() == listOf<Byte>(1, 2, 3) })
+        assertEquals(1, w.fetches.get())
+        w.nothingHeld()
+    }
+
+    @Test
+    fun aTileThePoolDoesNotTakeIsAskedForAgain() {
+        var closed = true
+        val w = Worked { if (closed) throw RejectedExecutionException("closed") else it.run() }
+        repeat(2) { assertFails { w.dem().join() }; assertFails { w.osm() } }
+        w.nothingHeld()
+        closed = false
+        assertFalse(w.dem().join().cached)
+        assertFalse(w.osm().cached)
     }
 
     @Test

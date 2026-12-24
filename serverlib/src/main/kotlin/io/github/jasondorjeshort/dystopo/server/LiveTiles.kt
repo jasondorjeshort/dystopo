@@ -46,7 +46,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
@@ -114,6 +114,10 @@ class LiveTiles(
     tileCacheRoot: File = cacheRoot,
     /** T74: the byte caps of those three stores (`devtool serve` reads [CacheCaps.fromEnv]: `DYSTOPO_CACHE_CAPS=live=4096,openfreemap=2048,derived=1024`). */
     caps: CacheCaps = CacheCaps(),
+    /** Renders the live DEM tiles. T599: a parameter, as [ofmPool] is, so that a test decides when the work is done. */
+    private val demPool: Executor = Executors.newFixedThreadPool(threads) { r -> Thread(r, "live-dem").apply { isDaemon = true } },
+    /** Fetches the public tiles, and the TileJSON when it is read again. */
+    private val ofmPool: Executor = Executors.newCachedThreadPool { r -> Thread(r, "live-ofm").apply { isDaemon = true } },
     /** T598: wall clock (ms), on which the TileJSON's age is counted; tests move it. */
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -448,8 +452,6 @@ class LiveTiles(
         return t
     }
 
-    private val pool: ExecutorService = Executors.newFixedThreadPool(threads) { r -> Thread(r, "live-dem").apply { isDaemon = true } }
-    private val ofmPool: ExecutorService = Executors.newCachedThreadPool { r -> Thread(r, "live-ofm").apply { isDaemon = true } }
     private val demInflight = ConcurrentHashMap<TileId, CompletableFuture<Tile>>()
     /** By the file it goes to, so an ask never joins the fetch of another build's tile. */
     private val osmInflight = ConcurrentHashMap<File, CompletableFuture<Tile>>()
@@ -536,8 +538,28 @@ class LiveTiles(
     }
 
     /** One render per tile however many requests (viewer or pack build) want it at once. */
-    private fun renderOnce(id: TileId): CompletableFuture<Tile> = demInflight.computeIfAbsent(id) { key ->
-        CompletableFuture.supplyAsync({ renderLive(key) }, pool).also { fut -> fut.whenComplete { _, _ -> demInflight.remove(key) } }
+    private fun renderOnce(id: TileId): CompletableFuture<Tile> = once(demInflight, id, demPool) { renderLive(id) }
+
+    /**
+     * T599: the [work] under way for [key], begun on [pool] when there is none, so many askers cause one. Its entry in [inflight] is
+     * there before the work begins and gone before its result is given out, however soon it ends: an entry left behind would answer
+     * for good, a failure too. Whoever asks after that finds the tile the work kept.
+     */
+    private fun <K : Any> once(inflight: ConcurrentHashMap<K, CompletableFuture<Tile>>, key: K, pool: Executor, work: () -> Tile): CompletableFuture<Tile> {
+        val mine = CompletableFuture<Tile>()
+        inflight.putIfAbsent(key, mine)?.let { return it }
+        try {
+            pool.execute {
+                val made = runCatching(work)
+                inflight.remove(key, mine)
+                made.fold(mine::complete, mine::completeExceptionally)
+            }
+        } catch (e: Throwable) { // not taken by the pool: nobody would ever complete it
+            inflight.remove(key, mine)
+            mine.completeExceptionally(e)
+            throw e
+        }
+        return mine
     }
 
     /** A live DEM tile for a pack build: Terrarium PNG, the registry ids that made it (empty: no data there), whether the disk cache had it. */
@@ -798,16 +820,17 @@ class LiveTiles(
     fun openFreeMap(z: Int, x: Int, y: Int, from: Planet = planetInUse()): Tile {
         require(valid(z, x, y) && z <= OSM_MAX_ZOOM) { "no OpenFreeMap tile $z/$x/$y" }
         val file = ofmFile(from.build, TileId(z, x, y))
-        if (file.isFile) {
+        fun kept(): Tile? {
+            if (!file.isFile) return null
             // T74: evicted between the check and the read: fetched again below.
-            val bytes = try { file.readBytes() } catch (_: java.io.IOException) { null }
-            if (bytes != null) {
-                ofmCache.touch(file)
-                return Tile(bytes, "openfreemap", true, OSM_REGISTRY_IDS, MapSchema.PUBLIC, from.build)
-            }
+            val bytes = try { file.readBytes() } catch (_: java.io.IOException) { return null }
+            ofmCache.touch(file)
+            return Tile(bytes, "openfreemap", true, OSM_REGISTRY_IDS, MapSchema.PUBLIC, from.build)
         }
-        val f = osmInflight.computeIfAbsent(file) { key ->
-            CompletableFuture.supplyAsync({
+        kept()?.let { return it }
+        return join(once(osmInflight, file, ofmPool) {
+            // T599: looked for again, as another asker's fetch may have ended since: the public host is asked once.
+            kept() ?: run {
                 val url = from.template.replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y")
                 ofmPermits.acquire()
                 val raw = try { fetchOfm(url) } finally { ofmPermits.release() }
@@ -819,9 +842,8 @@ class LiveTiles(
                 Http.partFile(file).also { it.writeBytes(bytes) }.let { Http.publish(it, file) }
                 ofmCache.added(file)
                 Tile(bytes, "openfreemap", false, OSM_REGISTRY_IDS, MapSchema.PUBLIC, from.build)
-            }, ofmPool).also { fut -> fut.whenComplete { _, _ -> osmInflight.remove(key) } }
-        }
-        return join(f)
+            }
+        })
     }
 
     // ---- what the status box asks ----

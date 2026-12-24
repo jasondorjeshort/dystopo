@@ -396,6 +396,29 @@ class BlockHashesTest {
         assertNotNull(fifth.get(60, java.util.concurrent.TimeUnit.SECONDS).getOrThrow())
     }
 
+    /** T599: the one worker is held up by the lock of the map's pack, which this thread has, so the second job waits in the queue. */
+    @Test
+    fun aBlockReadWhileItsJobWaitsLeavesTheJobInPlace() {
+        val lt = live(osm = listOf(pack("a", listOf(a)) { tile(it.hashCode()) }))
+        BlockTiles.forEach(high) { z, x, y -> lt.liveDemAsync(z, x, y).join() }
+        val hashes = BlockHashes(lt, File(dir, "waits"), waitMs = 0, workers = 1)
+        fun ask(k: BlockKey) = read(hashes.listing(k.layer, k.deepest, listOf(k))).values.single()
+        val hash = synchronized(lt.packs(BlockLayer.MAP).single()) {
+            assertEquals("pending", ask(a).state)
+            assertEquals("pending", ask(high).state)
+            assertEquals(1, hashes.json()["queued"])
+            val read = hashes.block(high, high.deepest)["hash"] as String
+            assertEquals(read, ask(high).hash, "known by the read")
+            hashes.rendered(TileId(high.z, high.x, high.y))
+            assertEquals("pending", ask(high).state)
+            assertEquals(1, hashes.json()["queued"], "one job for the block")
+            read
+        }
+        val until = System.nanoTime() + 60_000_000_000
+        while (ask(high).state == "pending") { assertTrue(System.nanoTime() < until, "still pending"); Thread.sleep(1) }
+        assertEquals(hash, ask(high).hash)
+    }
+
     private companion object {
         const val BUILD = "20260101_080001_pt"
     }
