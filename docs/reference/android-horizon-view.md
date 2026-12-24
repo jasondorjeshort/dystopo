@@ -109,18 +109,18 @@ emulator and 123 s on one just booted (T307 saw 129 s once). T340: the terrain c
 Panorama and the viewshed share (`app/terrain/TerrainRead.kt` over the pure rule `shared/.../dem/MergedTerrain.kt`), cell
 by cell: what the phone holds whose box holds the cell, the deepest first (then the newer data; the map chosen last plays no
 part), T569: but in each elevation tile first the copy the map draws it from (`HeldFirst` over the door,
-`android-online.md` › One pick for the map and elevation): a downloaded area's tile whole, with no fade at its box; a map's, or all
-the maps meeting at a finer map's edge, blended as the map's tiles are; a browsed one deeper than the map; where nothing holds the
-tile itself, whoever has the nearest wider one, the online source before it only by depth; then the online elevation source (the map's online DEM
+`android-online.md` › One pick for the map and elevation): a downloaded area's tile whole, with no fade at its box, in every cell it holds (whole cells, kilometres past its outline); a map's, or all
+the maps meeting at a finer map's edge, blended as the map's tiles are; a browsed one deeper than the map, or where the map's box cuts the tile; where nothing holds the
+tile itself, whoever has the nearest wider one, the online source before it where no map lies, over a map only by depth; then the online elevation source (the map's online DEM
 through the same fetcher, so the same Mobile data and session limit rules); then what a map's whole tiles hold past its
 box. Each source is asked only for the rectangle still missing, so a ring inside a fine map never reaches the network. The
 zoom is the deepest map's whose box holds the point (capped at z14), else the online source's. The terrain line names what
 answered: "Terrain: highest 31° toward NE, 3.2 km away; from the 2 offline maps and the online source." ("offline map",
 "2 offline maps", "online source", or a map and the online source; T396: a downloaded area's cells read "downloaded
 area", "offline map and the downloaded area", "downloaded area and the online source" (`TerrainText.from`); before T340 it
-read one map, the primary first, and said "from the online."). A horizon kept from before a map opened or closed is swept again, T569: one from before a downloaded area was finished, changed or removed too (wherever it lies; not while its download runs), and so is one lacking cells
+read one map, the primary first, and said "from the online."). A horizon kept from before a map opened or closed is swept again, T569: one from before a downloaded area was finished, changed or removed, or had a tile stored again in place, too (wherever it lies; not while a download runs; a new name changes nothing), and so is one lacking cells
 (or none at all) once the network comes back (`TerrainRead.Epoch`). `GET /horizon` `horizon.terrain`: `text`, `maps`,
-`online`, `complete`, `cells` (by source), `missing`, `tiles`, `bytes`, `asked` (T569: the tiles the pick was asked about). From a summit the highest angle is negative: at
+`online`, `complete`, `cells` (by source), `missing`, `tiles`, `bytes`, `asked` (T569: what the pick cost the read: `tiles` asked about and their `ms`, and `picks` worked out for blocks not yet known with `picksMs`, whoever asked meanwhile). From a summit the highest angle is negative: at
 Mount Rainier's summit it reads -1° from the maps and from the online source alike, which is the ground falling away
 around the top, not a fault (T340's check).
 
@@ -212,7 +212,7 @@ Liberty Cap" (T421, ADR 0075; "Peak names, ..." before, shown as "Seen from the 
 feature in the kept z12 tile, or its coordinates). It is listed in Offline maps under "Downloaded by the app" (T421: its line
 names what it holds, Show on map and Remove) and removed as any area is (`Areas.peakNames`: a row of its own kind, which is no map: the
 holdings, the lookup and tile serving, the chip's "on this phone", search and the no-map message leave it out), and the next press there reads it through `keptPeaks` (kind
-`online`) with no request, also offline; a second read at the same place and range adds to the same record. The line then
+`online`) with no request, also offline; a second read at the same place and range adds to the same record (T569: with another server set since, the tiles read before move under it, but for those another kept read still reads there). The line then
 ends "Names from the online map, kept on this phone." (after the others: "... the offline map wide and the online map,
 kept on this phone."); refused, it reads "No peak names: " and the reason ("the online data limit for this session (300
 MB) is reached. Raise it in Settings › Sources, or download an area here.", "the phone is offline. Connect once and the

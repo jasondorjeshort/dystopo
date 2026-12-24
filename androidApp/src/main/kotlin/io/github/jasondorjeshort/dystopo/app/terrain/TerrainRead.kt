@@ -64,7 +64,8 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
      * the tiles it holds only ([TileService.heldDem]: never the network). Drawn whole ([ElevationSource.whole]), as the map draws it.
      */
     private val areas: Map<String, ElevationSource> = LinkedHashMap<String, ElevationSource>().apply {
-        for (a in runCatching { tiles.heldAreas() }.getOrDefault(emptyList())) {
+        // The newer first, as the lookup names one of several that share a copy.
+        for (a in runCatching { tiles.heldAreas() }.getOrDefault(emptyList()).sortedWith(compareBy({ -it.dateMs }, { it.name }))) {
             val s = a.dem ?: continue
             val box = s.bounds ?: continue
             val cells = a.cells
@@ -82,7 +83,17 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
     val sources: List<ElevationSource> = MergedTerrain.order(maps.map { it.source } + areas.values + listOfNotNull(network), onlineByDepth)
 
     /** T569: what goes first in each tile: the copy the map draws it from ([HeldFirst]). */
-    private val first = HeldFirst(tiles.held, maps, areas, network, onlineByDepth)
+    private val first = HeldFirst(tiles.held, maps, areas, network ?: viewed(), onlineByDepth)
+
+    /** T569: the tiles viewed earlier alone, for a read the network is no member of: the map draws them all the same. */
+    private fun viewed(): ElevationSource? = tiles.online?.let { o ->
+        ElevationSource(MergedTerrain.ONLINE, OnlineTiles.DEM_MAX_ZOOM, null) { w ->
+            pyramid("viewed", o.demMinZoom, OnlineTiles.DEM_MAX_ZOOM) { z, x, y -> o.fetcher.cachedOnly("dem", "$z/$x/$y.png") }.window(w.zoom, w.x0, w.y0, w.width, w.height)
+        }
+    }
+
+    /** T569: the picks worked out for the whole app before this read (`terrain.asked` gives those since). */
+    private val picksBefore = tiles.picks.made.json()
 
     /** T532: asked before each online tile: true ends the read with a [java.util.concurrent.CancellationException] (nobody waits for it). */
     @Volatile var left: (() -> Boolean)? = null
@@ -119,7 +130,8 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
     }
 
     /** The zoom to read ([lat], [lon]) at, at most [cap]; null when nothing answers there. */
-    fun pointZoom(lat: Double, lon: Double, cap: Int): Int? = MergedTerrain.pointZoom(sources, lat, lon, cap, onlineByDepth) // T368
+    fun pointZoom(lat: Double, lon: Double, cap: Int): Int? =
+        MergedTerrain.pointZoom(sources, lat, lon, cap, onlineByDepth).let { z -> first.areaZoom(lat, lon, z ?: -1, cap) ?: z } // T368; T569: an area's cells past its box
 
     /** What answered so far, in the views' words and as JSON. */
     fun answered(): Answered {
@@ -130,10 +142,17 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
         val cellM = if (viewed && zooms.isNotEmpty()) WebMercator.metersPerPixel(lat ?: 0.0, zooms.lastKey(), 256) else null
         return Answered(
             tally.maps, tally.online, tally.complete,
-            tally.json() + linkedMapOf("tiles" to tilesRead, "bytes" to bytesRead, "asked" to first.asked, "onlineAsked" to (online != null), "onlineByDepth" to onlineByDepth, "onlineTiles" to onlineTiles, "onlineBytes" to onlineBytes, "epoch" to epoch.json(),
+            tally.json() + linkedMapOf("tiles" to tilesRead, "bytes" to bytesRead, "asked" to asked(), "onlineAsked" to (online != null), "onlineByDepth" to onlineByDepth, "onlineTiles" to onlineTiles, "onlineBytes" to onlineBytes, "epoch" to epoch.json(),
                 "onlineZooms" to zooms.mapKeys { it.key.toString() }, "viewedEarlier" to viewed, "viewedCellM" to cellM?.let { Math.round(it) }),
             viewed, cellM,
         )
+    }
+
+    /** T569: what the pick cost this read: the tiles asked about and the time that took, and of it the blocks' picks worked out (whoever asked meanwhile). */
+    private fun asked(): Map<String, Any?> {
+        val now = tiles.picks.made.json()
+        fun since(k: String) = (now[k] as Number).toDouble() - (picksBefore[k] as Number).toDouble()
+        return linkedMapOf("tiles" to first.asked, "ms" to Math.round(first.askedNs / 1e5) / 10.0, "picks" to since("count").toLong(), "picksMs" to Math.round(since("totalMs") * 10) / 10.0)
     }
 
     /** The epoch the read was opened in. */
@@ -197,7 +216,7 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
             // `online` on a local answer (a cached tile, an area's cell), so an incomplete answer made a moment before read as
             // stale (`!reachable && now.reachable`) and the Panorama's place went stale between two reads offline.
             val reachable = network && app.tiles.online?.fetcher?.state == "online"
-            return Epoch(System.identityHashCode(app.tiles.packs), network, reachable, AreaMark.now())
+            return Epoch(System.identityHashCode(app.tiles.packs), network, reachable, AreaMark.now(), app.tiles.picks.rewritten)
         }
 
         /** T359: the one rule ([io.github.jasondorjeshort.dystopo.app.online.OnlineUi.hasNetwork]); none to ask reads no network. */
@@ -210,18 +229,19 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
     /**
      * [maps] the opened map set's identity, [network] whether the phone had a network, [reachable] whether the online source
      * answered lately (the fetcher's `online`: a read made in the minute after the network came back can meet its backoff);
-     * T569: [areas] the downloaded areas ([AreaMark]), null while they are not read yet.
+     * T569: [areas] the downloaded areas ([AreaMark]), null while they are not read yet; [rewritten] the count of their tiles
+     * stored again in place ([io.github.jasondorjeshort.dystopo.app.HeldPicks.rewritten]), looked at once no download runs.
      */
-    data class Epoch(val maps: Int, val network: Boolean, val reachable: Boolean = network, val areas: List<AreaMark>? = null) {
+    data class Epoch(val maps: Int, val network: Boolean, val reachable: Boolean = network, val areas: List<AreaMark>? = null, val rewritten: Long = 0) {
         /** Whether an answer made under this epoch, [complete] or not, should be read again now ([now]). */
         fun stale(now: Epoch, complete: Boolean): Boolean =
-            maps != now.maps || AreaMark.changed(areas, now.areas) || (!complete && ((!network && now.network) || (!reachable && now.reachable)))
+            maps != now.maps || AreaMark.changed(areas, now.areas) || (rewritten != now.rewritten && now.areas?.any { it.running } != true) || (!complete && ((!network && now.network) || (!reachable && now.reachable)))
 
-        fun json(): Map<String, Any?> = linkedMapOf("maps" to maps, "network" to network, "reachable" to reachable, "areas" to areas?.size)
+        fun json(): Map<String, Any?> = linkedMapOf("maps" to maps, "network" to network, "reachable" to reachable, "areas" to areas?.size, "rewritten" to rewritten)
     }
 
     /**
-     * T569: one downloaded area as [Epoch] remembers it: [of] its shape, versions and state, [running] whether its download runs.
+     * T569: one downloaded area as [Epoch] remembers it: [of] its shape, versions and state (not its name), [running] whether its download runs.
      * A kept view is read again once when an area is finished, stopped, removed or changed, wherever it lies; not for each tile
      * of a running download. Cheap, for the UI thread too: no pick is asked.
      */
@@ -235,6 +255,9 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
                 return (old.keys + new.keys).any { id -> new[id]?.running != true && new[id] != old[id] }
             }
 
+            internal fun of(r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record) =
+                AreaMark(r.id, listOf(r.area.copy(name = null), r.versions, r.state), r.state == "downloading")
+
             @Volatile private var last: Pair<List<Any>, List<AreaMark>>? = null
 
             /** The areas now; the peak names kept for a view (each read adds one) and the routing rows hold no map. */
@@ -244,7 +267,7 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
                 val all = areas.list
                 last?.takeIf { it.first === all }?.second ?: all
                     .filter { it.pack == null && it.opaque == null && !areas.peakNames(it) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(it) }
-                    .map { AreaMark(it.id, listOf(it.area, it.versions, it.state), it.state == "downloading") }.also { last = all to it }
+                    .map { of(it) }.also { last = all to it }
             }.getOrNull()
         }
     }
@@ -271,33 +294,97 @@ class HeldMap(val id: String, val minZoom: Int, val pyramid: DemPyramid, val sou
  * ground the map draws: what the door ([HeldTiles.at]) has first there, as `TileService.demTile` reads it. A downloaded area's
  * tile and a browsed one ([browsed], the online source, which reads its cache first) whole; a map's, or, across a finer map's
  * edge, all the maps meeting there in [MergedTerrain.order] ([MergedTile.joins]). Where nothing has the tile itself, whoever has
- * the nearest wider one; with [onlineByDepth] the online source before an area whose tile there is wider than it stores. Not on
- * the UI thread.
+ * the nearest wider one; the online source before an area's wider tile where no map lies (as the map asks it there), and with
+ * [onlineByDepth] where it stores deeper. With no [areas] given (the point read) [browsed] reads their tiles too. The answers
+ * are kept, so a read stands on one order throughout. Not on the UI thread.
  */
 class HeldFirst(
     private val held: HeldTiles, private val maps: List<HeldMap>, private val areas: Map<String, ElevationSource>, private val browsed: ElevationSource?, private val onlineByDepth: Boolean,
 ) : (Int, Int, Int) -> List<ElevationSource> {
-    /** Tiles asked for so far. */
+    private val kept = object : LinkedHashMap<Long, List<ElevationSource>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, List<ElevationSource>>?) = size > KEEP
+    }
+
+    /** Tiles worked out so far, and the time that took. */
     @Volatile var asked = 0
+        private set
+    @Volatile var askedNs = 0L
         private set
 
     override fun invoke(z: Int, x: Int, y: Int): List<ElevationSource> {
-        asked++
+        val key = tileKey(z, x, y)
+        synchronized(kept) { kept[key] }?.let { return it }
+        val t0 = System.nanoTime()
+        val l = of(z, x, y)
+        synchronized(kept) {
+            kept[key] = l
+            asked++
+            askedNs += System.nanoTime() - t0
+        }
+        return l
+    }
+
+    /** The deepest zoom past [above], at most [cap], of which an area's tile is the one drawn at ([lat], [lon]); null: none. */
+    fun areaZoom(lat: Double, lon: Double, above: Int, cap: Int): Int? = if (areas.isEmpty()) null else (cap downTo above + 1).firstOrNull { z ->
+        val t = held.find(Holdings.Role.DEM, z, WebMercator.lonToX(lon, z).toInt(), WebMercator.latToY(lat, z).toInt())
+        t != null && t.holders.any { it in areas }
+    }
+
+    private fun of(z: Int, x: Int, y: Int): List<ElevationSource> {
+        val ext = MergedTile.extent(z, x, y)
+        val over by lazy { MergedTerrain.order(maps.filter { z >= it.minZoom - 1 && EdgeBlend.overlaps(it.source.bounds!!, ext) }.map { it.source }) }
         for (d in 0..minOf(z, HeldTiles.MAX_UP)) {
             val t = held.find(Holdings.Role.DEM, z - d, x shr d, y shr d) ?: continue
-            if (t.how == HeldTile.How.BROWSED) {
+            if (t.how == HeldTile.How.BROWSED || areas.isEmpty() && !t.ofMap) {
                 if (d == 0 && browsed != null) return listOf(browsed)
                 continue
             }
             if (t.ofMap) {
-                val ext = MergedTile.extent(z, x, y)
-                val over = MergedTerrain.order(maps.filter { z >= it.minZoom - 1 && EdgeBlend.overlaps(it.source.bounds!!, ext) }.map { it.source })
+                if (over.isEmpty()) continue // a wider tile the map's box cuts, none of it here
                 return if (MergedTile.joins(over.map { it.bounds!! }, ext)) over else maps.filter { it.id in t.holders }.map { it.source }
             }
-            val area = areas.filterKeys { it in t.holders }.values.let { l -> if (l.size > 1) held.nameOf(t).let { n -> l.firstOrNull { it.name == TerrainText.AREA_PREFIX + n } } ?: l.first() else l.firstOrNull() } ?: continue
-            return if (onlineByDepth && browsed != null && browsed.maxZoom > t.z && d > 0) listOf(browsed, area) else listOf(area)
+            val area = areas.entries.firstOrNull { it.key in t.holders }?.value ?: continue // several share one copy: the same ground
+            val online = browsed != null && d > 0 && (over.isEmpty() || onlineByDepth && browsed.maxZoom > t.z)
+            return if (online) listOf(browsed!!, area) else listOf(area)
         }
         return emptyList()
+    }
+
+    companion object {
+        /** Tiles whose answer is kept: a view of 100 km reads some 250. */
+        private const val KEEP = 1024
+
+        internal fun tileKey(z: Int, x: Int, y: Int): Long = (z.toLong() shl 58) or (x.toLong() shl 29) or y.toLong()
+    }
+}
+
+/** T569: what the door has first in a tile, kept for the point read (no bytes): [ofMap], [clipped] and [holders] as [HeldTile] says. */
+internal class FoundTiles(private val held: HeldTiles) {
+    inner class Found(t: HeldTile, private val z: Int, private val x: Int, private val y: Int) {
+        val ofMap = t.ofMap
+        val clipped = t.clipped
+        val holders = t.holders
+        val readable: Boolean by lazy { runCatching { held.find(Holdings.Role.DEM, z, x, y)?.bytes }.getOrNull() != null }
+    }
+
+    private val kept = object : LinkedHashMap<Long, Found?>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Found?>?) = size > KEEP
+    }
+
+    /** Tiles looked up at the door so far. */
+    @Volatile var asked = 0
+        private set
+
+    operator fun get(z: Int, x: Int, y: Int): Found? {
+        val key = HeldFirst.tileKey(z, x, y)
+        synchronized(kept) { if (key in kept) return kept[key] }
+        val f = runCatching { held.find(Holdings.Role.DEM, z, x, y) }.getOrNull()?.let { Found(it, z, x, y) }
+        synchronized(kept) { kept[key] = f; asked++ }
+        return f
+    }
+
+    private companion object {
+        const val KEEP = 512
     }
 }
 
@@ -387,8 +474,11 @@ object PointRead {
         }
         val maps: List<ElevationSource> = heldMaps.map { it.source }
 
-        /** T569: the map the pick has first in a tile, or those meeting there. */
-        val first = HeldFirst(tiles.held, heldMaps, emptyMap(), null, onlineByDepth = false)
+        /** T569: the door's first tiles, each looked up once a generation. */
+        val found = FoundTiles(tiles.held)
+
+        /** T569: what the map draws a tile from: the maps, else the held cells of the tile's own zoom. */
+        val first = HeldFirst(tiles.held, heldMaps, emptyMap(), ElevationSource(MergedTerrain.ONLINE, PointRule.MAX_ZOOM, null) { w -> heldPyramid(this, w.zoom).window(w.zoom, w.x0, w.y0, w.width, w.height) }, onlineByDepth = false)
         val minZoom: Int? = tiles.packs.demPacks.minOfOrNull { it.header.minZoom }
         val held = HashMap<Int, DemPyramid>()
         val here = object : LinkedHashMap<Long, Here>(64, 0.75f, true) {
@@ -461,13 +551,13 @@ object PointRead {
             val x = WebMercator.lonToX(lon, hz).toInt()
             val y = WebMercator.latToY(lat, hz).toInt()
             // T569: at the maps' own depth too: the pick says whether an area's tile or a map's is the one drawn.
-            val t = runCatching { g.tiles.held.find(Holdings.Role.DEM, hz, x, y) }.getOrNull()
+            val t = g.found[hz, x, y]
             if (t == null || t.clipped) continue
             if (t.ofMap) {
                 map = g.heldMaps.firstOrNull { it.id in t.holders }
                 break
             }
-            if (runCatching { t.bytes }.getOrNull() != null) {
+            if (t.readable) {
                 held = hz
                 label = if (g.tiles.online?.fetcher?.hasCached("dem", "$hz/$x/$y.png") == true) "cache" else "area"
                 break
@@ -478,7 +568,7 @@ object PointRead {
         val cells = depth?.let { ElevationSource(MergedTerrain.ONLINE, it, null) { w -> if (w.zoom < floor) null else heldPyramid(g, it).window(w.zoom, w.x0, w.y0, w.width, w.height) } }
         val sources = g.maps + listOfNotNull(cells)
         val zoom = MergedTerrain.pointZoom(sources, lat, lon, PointRule.MAX_ZOOM, onlineByDepth = true)
-        val first = if (cells != null && depth == mapsZoom) { _, _, _ -> listOf(cells) } else g.first
+        val first = g.first
         val h = when {
             depth != null && zoom == depth -> Here(sources, first, zoom, depth, floor, label, heldPyramid(g, depth), label, null)
             depth == null && map != null && map.source.maxZoom == zoom -> Here(sources, first, zoom, null, floor, label, map.pyramid, map.source.name, map.source.bounds)
@@ -535,7 +625,7 @@ object PointRead {
         val e = PointRule.bilinear(v[0], v[1], v[2], v[3], fx - x0, fy - y0)
         val top = tally.cells.maxByOrNull { it.value }?.key
         if (st != null) st[2] = System.nanoTime() - t
-        return Answer(e, if (top == MergedTerrain.ONLINE) h.label else top, z, h.held, behind, 0.0)
+        return Answer(e, if (top == MergedTerrain.ONLINE) h.label ?: "area" else top, z, h.held, behind, 0.0)
     }
 
     /** [Mode.BEHIND]: starts the fetch behind the point's tile where [PointRule.behindZoom] says so; what was done. */
@@ -591,7 +681,7 @@ object PointRead {
                 }
                 val sources = g.maps + cells
                 val first = { z: Int, x: Int, y: Int ->
-                    val t = runCatching { g.tiles.held.find(Holdings.Role.DEM, z, x, y) }.getOrNull()
+                    val t = g.found[z, x, y]
                     if (t != null && !t.ofMap) cells.filter { it.maxZoom >= z }.sortedByDescending { it.maxZoom } else g.first(z, x, y)
                 }
                 DemPyramid(low, top, io.github.jasondorjeshort.dystopo.dem.RawElevations, cacheTiles = 16) { z, x, y ->

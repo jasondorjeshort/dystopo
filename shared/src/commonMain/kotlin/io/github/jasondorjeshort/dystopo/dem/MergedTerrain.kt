@@ -142,8 +142,9 @@ object MergedTerrain {
      * the largest share.
      *
      * T569: [first] names, for a tile of the window's zoom, the sources asked before the others in that tile ([putFirst]); empty
-     * for the order as it is. It is asked once a tile, and only where the answer can matter: a tile two held sources overlap, one
-     * a [ElevationSource.whole] source overlaps, or one deeper than the map over it stores.
+     * for the order as it is. It is asked once a tile, and only where the answer can matter: any tile once [sources] have a
+     * [ElevationSource.whole] one (an area holds whole cells, kilometres past its box), else a tile two held sources overlap, one
+     * a map's box cuts (a browsed tile goes before a clipped one), or one deeper than the map over it stores.
      */
     fun read(
         w: MercatorWindow, sources: List<ElevationSource>, tally: Tally? = null, onlineByDepth: Boolean = false, bandM: Double = EdgeBlend.BAND_M,
@@ -177,6 +178,7 @@ object MergedTerrain {
     private fun split(w: MercatorWindow, ordered: List<ElevationSource>, first: (Int, Int, Int) -> List<ElevationSource>): List<Part> {
         val held = ordered.filter { !it.online }
         if (held.isEmpty()) return emptyList()
+        val areas = held.any { it.whole }
         val n = 1 shl w.zoom
         val tx0 = w.x0.floorDiv(w.tileSize)
         val tx1 = (w.x0 + w.width - 1).floorDiv(w.tileSize)
@@ -187,7 +189,7 @@ object MergedTerrain {
             val x = tx.mod(n)
             val t = MergedTile.extent(w.zoom, x, ty, margin = 0.0)
             val over = held.filter { EdgeBlend.overlaps(it.bounds!!, t) }
-            val asks = over.size > 1 || over.any { it.whole || w.zoom > it.maxZoom }
+            val asks = areas || over.size > 1 || over.any { w.zoom > it.maxZoom || !EdgeBlend.within(t, it.bounds!!) }
             return if (asks) first(w.zoom, x, ty) else emptyList()
         }
         val rows = (ty0..ty1).map { ty -> (tx0..tx1).map { tx -> of(tx, ty) } }

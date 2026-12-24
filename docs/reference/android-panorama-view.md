@@ -302,7 +302,7 @@ read the plot says "Reading the terrain..." and then "Working out the skyline...
 view's own sentence (no maps and no online source: "No elevation data here (no offline map, no online source), ..."; none
 at the point: "No elevation data at this point, ..."), the terrain line says the same and the Peaks section says "No
 terrain horizon here, so no peaks on it." instead of waiting. A place kept from before a map opened or closed, or (T569) a
-downloaded area was finished, changed or removed, is read again, and so is one lacking cells (or none) once the network comes back. `GET /panorama` `work.terrain`: `text`,
+downloaded area was finished, changed (not renamed) or removed, is read again, and so is one lacking cells (or none) once the network comes back. `GET /panorama` `work.terrain`: `text`,
 `maps`, `online`, `complete`, `cells`, `missing`, `tiles`, `bytes`, and `network` (the online source gave cells). Then the skylines are swept
 round the whole circle at `PanoramaSweep.steps` for the zoom: 1 degree first, then the step fine enough (0.5 at 60
 degrees on a 1080 px plot, 0.1 at 10). The scenes of two places are kept (the fix's and one other), each by place within

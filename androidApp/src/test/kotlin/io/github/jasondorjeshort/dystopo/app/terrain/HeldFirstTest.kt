@@ -13,6 +13,7 @@ import io.github.jasondorjeshort.dystopo.dem.ElevationGrid
 import io.github.jasondorjeshort.dystopo.dem.ElevationSource
 import io.github.jasondorjeshort.dystopo.dem.Horizon
 import io.github.jasondorjeshort.dystopo.dem.MergedTerrain
+import io.github.jasondorjeshort.dystopo.dem.RawElevations
 import io.github.jasondorjeshort.dystopo.geo.MercatorWindow
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.HeldBlock
@@ -44,7 +45,7 @@ class HeldFirstTest {
     private val lon = -121.76
 
     private fun overlaps(b: PackBounds, z: Int, x: Int, y: Int) = PackPrecedence.overlaps(PackCoverage("a", 0, 99, b), z, x, y, PackRoleZooms.DEM)
-    private fun tile(z: Int) = Triple(z, floor(WebMercator.lonToX(lon, z)).toInt(), floor(WebMercator.latToY(lat, z)).toInt())
+    private fun tile(z: Int, lon: Double = this.lon) = Triple(z, floor(WebMercator.lonToX(lon, z)).toInt(), floor(WebMercator.latToY(lat, z)).toInt())
 
     private fun flat(name: String, value: Float, maxZoom: Int, b: PackBounds?, whole: Boolean = false, dateMs: Long = 0) =
         ElevationSource(name, maxZoom, b, b?.let { MergedTerrain.wholeTileReach(it, 8) }, dateMs, whole) { w -> ElevationGrid(w.width, w.height, w.cellSizeMeters, FloatArray(w.width * w.height) { value }) }
@@ -54,9 +55,9 @@ class HeldFirstTest {
         val held = HeldMap(holding.id, 8, DemPyramid(8, maxZoom, { error("not read") }) { _, _, _ -> null }, flat(name, value, maxZoom, b, dateMs = dateMs))
     }
 
-    /** An area over [b] wanted to [wanted], its elevation held to [to]: it holds every tile its box touches. */
-    private inner class Area(val name: String, val value: Float, wanted: Int, to: Int = wanted, b: PackBounds = small, dateMs: Long = 0) {
-        private val has = { z: Int, x: Int, y: Int -> z in 8..to && overlaps(b, z, x, y) }
+    /** An area over [b] wanted to [wanted], its elevation held to [to]: it holds every tile [cells] touches, its box's own or, as on the phone, whole cells past it. */
+    private inner class Area(val name: String, val value: Float, wanted: Int, to: Int = wanted, b: PackBounds = small, dateMs: Long = 0, cells: PackBounds = b) {
+        private val has = { z: Int, x: Int, y: Int -> z in 8..to && overlaps(cells, z, x, y) }
         val holding = Holdings.Holding(
             name, Holdings.Kind.AREA, Holdings.Stored(8, 14, b), Holdings.Stored(8, wanted, b), VectorProfile.OPENMAPTILES, cells = { _, z, x, y -> has(z, x, y) },
             parts = { key ->
@@ -72,7 +73,7 @@ class HeldFirstTest {
 
     private inner class Phone(
         val maps: List<OneMap>, val areas: List<Area>, browsed: Set<Triple<Int, Int, Int>> = emptySet(), val online: ElevationSource? = null, val byDepth: Boolean = false,
-        picks: ((BlockKey) -> HeldBlock)? = null,
+        picks: ((BlockKey) -> HeldBlock)? = null, viewed: ElevationSource? = online,
     ) {
         private val all = maps.map { it.holding } + areas.map { it.holding }
         private val cache = Holdings.Holding("cache", Holdings.Kind.CACHE, Holdings.Stored(0, 14), Holdings.Stored(0, 14), cells = { _, z, x, y -> Triple(z, x, y) in browsed })
@@ -80,18 +81,18 @@ class HeldFirstTest {
             maps.map { it.holding }, { areas.map { it.holding } }, { cache }, { _, _ -> byteArrayOf(1) }, sourceSet = true,
             picks = picks ?: { key -> Holdings.block(key, all) }, readMap = { _, _, _, _, _ -> byteArrayOf(1) },
         )
-        val first = HeldFirst(held, maps.map { it.held }, areas.associate { it.holding.id to it.source }, online, byDepth)
+        val first = HeldFirst(held, maps.map { it.held }, areas.associate { it.holding.id to it.source }, viewed, byDepth)
         val sources = maps.map { it.held.source } + areas.map { it.source } + listOfNotNull(online)
 
         fun read(w: MercatorWindow) = MergedTerrain.read(w, sources, onlineByDepth = byDepth, first = first)
 
         /** The height the view reads in the middle of the point's tile of zoom [z]. */
-        fun height(z: Int): Float = tile(z).let { (_, x, y) -> read(MercatorWindow(z, x * 256 + 128, y * 256 + 128, 1, 1)).values[0] }
+        fun height(z: Int, atLon: Double = lon): Float = tile(z, atLon).let { (_, x, y) -> read(MercatorWindow(z, x * 256 + 128, y * 256 + 128, 1, 1)).values[0] }
 
         /** Whose height the map draws there: the door's first. */
-        fun drawn(z: Int): Float? {
-            val t = tile(z).let { (_, x, y) -> held.find(Holdings.Role.DEM, z, x, y) } ?: return null
-            if (t.how == HeldTile.How.BROWSED) return online?.value()
+        fun drawn(z: Int, atLon: Double = lon): Float? {
+            val t = tile(z, atLon).let { (_, x, y) -> held.find(Holdings.Role.DEM, z, x, y) } ?: return null
+            if (t.how == HeldTile.How.BROWSED) return net.value()
             return maps.firstOrNull { it.holding.id in t.holders }?.value ?: areas.firstOrNull { it.holding.id in t.holders }?.value
         }
 
@@ -184,6 +185,9 @@ class HeldFirstTest {
             assertEquals(listOf("b", "a"), packs.demPacks.map { packs.packOf(it) })
             assertEquals("map:b", Holdings.block(key, packs.holdings()).pick?.holders?.single())
             assertEquals("b", packs.packOf(packs.demFor(3, 1, 2)!!))
+            // The lookup's own tie, past what both store.
+            val deep = packs.regions.first().demCoverage!!.maxZoom + 3
+            assertEquals("b", Holdings.point(Holdings.Role.DEM, 10.0, 10.0, deep, packs.holdings().filter { it.kind == Holdings.Kind.MAP }, null).serving?.holding?.name)
         } finally {
             packs.close()
         }
@@ -191,9 +195,9 @@ class HeldFirstTest {
 
     @Test
     fun aKeptViewIsReadAgainWhenAnAreaIsDoneOrGoneNotWhileItRuns() {
+        fun stale(was: TerrainRead.Epoch, now: TerrainRead.Epoch) = was.stale(now, complete = true)
         fun mark(state: String, versions: String = "1") = TerrainRead.AreaMark("a", listOf(state, versions), state == "downloading")
         fun epoch(vararg m: TerrainRead.AreaMark) = TerrainRead.Epoch(1, network = false, areas = m.toList())
-        fun stale(was: TerrainRead.Epoch, now: TerrainRead.Epoch) = was.stale(now, complete = true)
         assertTrue(stale(epoch(), epoch(mark("done"))), "a new area")
         assertTrue(stale(epoch(mark("done")), epoch()), "a removed one")
         assertTrue(stale(epoch(mark("done")), epoch(mark("done", "2"))), "another version")
@@ -202,5 +206,104 @@ class HeldFirstTest {
         assertTrue(stale(epoch(mark("downloading")), epoch(mark("done"))), "finished since")
         assertFalse(stale(epoch(mark("done")), epoch(mark("done"))))
         assertFalse(stale(TerrainRead.Epoch(1, false), epoch(mark("done"))), "made before the areas were read: not known")
+    }
+
+    @Test
+    fun anAreasCellsPastItsOutlineAreTheGroundOfTheViewsToo() {
+        // The outline ends west of the point; the cells it holds whole go on for kilometres (Areas.pinCover).
+        val outline = PackBounds(-121.95, 46.80, -121.90, 46.88)
+        val cells = PackBounds(-121.95, 46.70, -121.70, 46.95)
+        val p = Phone(listOf(OneMap("map", 1f, 14, dateMs = 1)), listOf(Area("area", 2f, 14, b = outline, dateMs = 5, cells = cells)))
+        for (z in 10..14) {
+            assertEquals(2f, p.drawn(z), "z$z")
+            assertEquals(2f, p.height(z), "z$z")
+        }
+        // Past the cells: the map, for both.
+        val east = -121.55
+        assertEquals(listOf<Float?>(1f, 1f), listOf(p.drawn(14, east), p.height(14, east)))
+        // A coarser map under it: the view there reads at the area's depth, as the map draws it.
+        val coarse = Phone(listOf(OneMap("map", 1f, 12)), listOf(Area("area", 2f, 14, b = outline, cells = cells)))
+        assertEquals(12, MergedTerrain.pointZoom(coarse.sources, lat, lon, 14))
+        assertEquals(14, coarse.first.areaZoom(lat, lon, 12, 14))
+        assertEquals(null, coarse.first.areaZoom(lat, east, 12, 14))
+    }
+
+    @Test
+    fun whereAMapsBoxCutsTheTileTheBrowsedOneIsReadAsItIsDrawn() {
+        val (z, x, y) = tile(14)
+        val edge = WebMercator.xToLon(x + 0.75, z) // past the middle of the tile, where the height is read
+        val map = listOf(OneMap("map", 1f, 14, PackBounds(-122.0, 46.6, edge, 47.0)))
+        val p = Phone(map, emptyList(), browsed = setOf(tile(14)), online = net)
+        assertEquals(HeldTile.How.BROWSED, p.held.find(Holdings.Role.DEM, z, x, y)?.how)
+        assertEquals(listOf<Float?>(9f, 9f), listOf(p.drawn(14), p.height(14)))
+        // The network no member of the read: the tile viewed earlier is drawn all the same.
+        assertEquals(9f, Phone(map, emptyList(), browsed = setOf(tile(14)), online = null, viewed = net).height(14))
+        assertEquals(1f, Phone(map, emptyList(), online = net).height(14), "none browsed: the map's, inside its box")
+    }
+
+    /** A slope of 0.2 with 60 m waves of 1.3 km, stored to [maxZoom] as a tile's cells sample it. */
+    private fun ground(maxZoom: Int, has: (Int, Int, Int) -> Boolean) = DemPyramid(8, maxZoom, RawElevations, cacheTiles = 32) { z, x, y ->
+        if (!has(z, x, y)) null else RawElevations.encode(FloatArray(256 * 256) { i ->
+            val gx = (x + (i % 256 + 0.5) / 256) / (1 shl z) * 27_400_000 // metres at this latitude
+            val gy = (y + (i / 256 + 0.5) / 256) / (1 shl z) * 27_400_000
+            (1000 + 0.2 * (gx % 100_000) + 60 * kotlin.math.sin(gx / 210) * kotlin.math.cos(gy / 210)).toFloat()
+        })
+    }
+
+    @Test
+    fun anAreasTileBesideAMapsOfAnotherDepthMeetsItWithNoHoleAndASmallStep() {
+        for ((mapZoom, areaZoom) in listOf(12 to 14, 14 to 12)) {
+            val (z, x, y) = tile(14)
+            // The area holds the point's z12 tile and all under it; the window crosses its east side.
+            val ax = x shr 2
+            val ay = y shr 2
+            val has = { tz: Int, tx: Int, ty: Int -> tz in 12..areaZoom && tx shr (tz - 12) == ax && ty shr (tz - 12) == ay }
+            fun src(name: String, p: DemPyramid, max: Int, b: PackBounds, whole: Boolean) =
+                ElevationSource(name, max, b, MergedTerrain.wholeTileReach(b, 8), whole = whole) { w -> p.window(w.zoom, w.x0, w.y0, w.width, w.height) }
+            val map = src("map", ground(mapZoom) { _, _, _ -> true }, mapZoom, box, false)
+            val area = src("area:a", ground(areaZoom, has), areaZoom, small, true)
+            val edge = (ax + 1) * 4 * 256
+            val w = MercatorWindow(z, edge - 128, ay * 4 * 256 + 300, 256, 256)
+            val g = MergedTerrain.read(w, listOf(map, area)) { _, tx, _ -> if (tx shr 2 == ax) listOf(area) else listOf(map) }.values
+            assertEquals(0, g.count { it.isNaN() }, "no hole")
+            // The cells either side of the shared side, against the steps between neighbours elsewhere in the window.
+            fun step(i: Int) = (0 until 256).maxOf { j -> kotlin.math.abs(g[j * 256 + i + 1] - g[j * 256 + i]) }
+            val across = step(127)
+            val elsewhere = (0 until 255).filter { it !in 124..130 }.maxOf(::step)
+            println("T569 shared side, map z$mapZoom beside area z$areaZoom: the largest step across it $across m, elsewhere $elsewhere m")
+            assertTrue(across < elsewhere + 3f, "$across m across the side, $elsewhere m elsewhere")
+        }
+    }
+
+    @Test
+    fun aKeptViewIsReadAgainWhenAnAreasTileWasStoredAgainInPlace() {
+        fun epoch(rewritten: Long, running: Boolean = false) = TerrainRead.Epoch(1, network = false, areas = listOf(TerrainRead.AreaMark("a", "same", running)), rewritten = rewritten)
+        assertTrue(epoch(3).stale(epoch(4), complete = true))
+        assertFalse(epoch(4).stale(epoch(4), complete = true))
+        assertFalse(epoch(3).stale(epoch(9, running = true), complete = true), "by a download still running")
+    }
+
+    @Test
+    fun aRenamedAreaIsTheSameGround() {
+        val shape = io.github.jasondorjeshort.dystopo.areas.AreaOfInterest(io.github.jasondorjeshort.dystopo.areas.AreaShape.Box(-121.80, 46.80, -121.70, 46.88), 8, 14, "Paradise")
+        val r = io.github.jasondorjeshort.dystopo.app.areas.Areas.Record("a", "Paradise", shape, 1, state = "done")
+        assertEquals(TerrainRead.AreaMark.of(r), TerrainRead.AreaMark.of(r.copy(name = "Rainier", area = shape.withName("Rainier"))))
+        assertFalse(TerrainRead.AreaMark.of(r) == TerrainRead.AreaMark.of(r.copy(area = shape.withZooms(8, 15))), "more detail is another")
+    }
+
+    @Test
+    fun aTileAskedAgainIsNotLookedUpAgain() {
+        var picked = 0
+        val map = OneMap("map", 1f, 14)
+        val area = Area("area", 2f, 14, dateMs = 5)
+        val p = Phone(listOf(map), listOf(area), picks = { key -> picked++; Holdings.block(key, listOf(map.holding, area.holding)) })
+        val found = FoundTiles(p.held)
+        val (z, x, y) = tile(14)
+        repeat(3) { p.height(14); assertEquals(true, found[z, x, y]?.readable); assertEquals(null, found[z, 0, 0]) }
+        assertEquals(1, p.first.asked)
+        assertEquals(2, found.asked)
+        val once = picked
+        p.height(14)
+        assertEquals(once, picked)
     }
 }

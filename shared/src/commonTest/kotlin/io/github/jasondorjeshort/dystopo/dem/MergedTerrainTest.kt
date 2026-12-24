@@ -251,4 +251,22 @@ class MergedTerrainTest {
         val cut = MergedTerrain.read(w, listOf(fine, wide)) { _, tx, ty -> if ((tx + ty) % 2 == 0) listOf(fine, wide) else listOf(fine) }
         assertTrue(whole.values.contentEquals(cut.values))
     }
+
+    @Test
+    fun onceThereIsAnAreaEveryTileIsAskedAboutPastItsBoxToo() {
+        // The area's box lies far from the window; its cells may reach it all the same.
+        val area = ElevationSource("area:a", 14, PackBounds(-120.9, 46.2, -120.8, 46.3), whole = true) { w -> ElevationGrid(w.width, w.height, w.cellSizeMeters, FloatArray(w.width * w.height) { 2f }) }
+        val g = MergedTerrain.read(window(46.83, -121.75, size = 64), listOf(source("map", 14, wideBox, 1f), area)) { _, _, _ -> listOf(area) }
+        assertTrue(g.values.all { it == 2f })
+    }
+
+    @Test
+    fun aTileTheMapsBoxCutsIsAskedAbout() {
+        val (x, y) = tileAt(46.85, -121.76)
+        val edge = WebMercator.xToLon(x + 0.5, z) // the box ends in the middle of the tile
+        val map = source("map", 14, PackBounds(-122.5, 46.0, edge, 47.5), 1f)
+        val net = source("net", 14, null, 3f)
+        val g = MergedTerrain.read(MercatorWindow(z, x * 256, y * 256, 256, 256), listOf(map, net)) { _, _, _ -> listOf(net) }
+        assertTrue(g.values.all { it == 3f })
+    }
 }

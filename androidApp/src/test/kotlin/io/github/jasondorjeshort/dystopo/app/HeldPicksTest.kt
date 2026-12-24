@@ -170,4 +170,21 @@ class HeldPicksTest {
         assertEquals(at, picks.generationOf(block))
         assertTrue(picks.generation > at)
     }
+
+    @Test
+    fun aTileOfAnAreaStoredAgainInPlaceIsCountedANewOneIsNot() {
+        fun put(key: String, new: Boolean) { if (new) picks.indexChanged(key, true); picks.stored(key) } // as the tile cache tells it
+        val at = picks.rewritten
+        put("s/dem/13/1320/2880.png", new = true)
+        assertEquals(at, picks.rewritten)
+        put("s/dem/13/1320/2880.png", new = false)
+        assertEquals(at + 1, picks.rewritten)
+        put("browsed/dem/13/1321/2880.png", new = false)
+        assertEquals(at + 1, picks.rewritten, "no area's")
+        picks.indexChanged("s/dem/13/1320/2880.png", false)
+        assertEquals(at + 2, picks.rewritten, "gone")
+        areas = listOf(area("renamed"))
+        picks.block(block)
+        assertEquals(at + 2, picks.rewritten)
+    }
 }

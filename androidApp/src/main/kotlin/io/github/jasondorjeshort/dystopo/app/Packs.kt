@@ -149,6 +149,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
                         listOf(HeldPart(BlockCopy(if (vector) osmId else demId, "map:$name", tiles.depth(key), h.rank(role), BlockVersion(dataMs = data), if (vector) pack.file.lastModified() else dateMs, BlockOrigin.PACK), tiles, setOf(h.id)))
                     }
                 },
+                demDateMs = dateMs,
             )
             h
         }

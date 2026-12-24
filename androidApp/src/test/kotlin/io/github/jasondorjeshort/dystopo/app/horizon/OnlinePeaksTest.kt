@@ -169,4 +169,24 @@ class OnlinePeaksTest {
         assertEquals(listOf(OnlinePeaks.KIND), r.kinds)
         assertEquals(HorizonText.NAMES_ONLINE, HorizonData.namesFrom(r.maps, r.kinds))
     }
+
+    @Test
+    fun namesKeptUnderTheServerBeforeComeAlongAndAreNotKeptTwice() {
+        val a = OnlinePeaks.Tile(12, 10, 20)
+        val b = OnlinePeaks.Tile(12, 11, 20)
+        val c = OnlinePeaks.Tile(12, 12, 20) // read under the new server by this press
+        val store = hashMapOf("old/peaks/${a.path}" to "a", "old/peaks/${b.path}" to "b", "old/peaks/12/99/99.pbf" to "another's", "new/peaks/${c.path}" to "c")
+        val left = OnlinePeaks.bringAlong(
+            OnlinePeaks.setsOf(listOf(a, b, c)), listOf("old/peaks", "new/peaks"), "new/peaks",
+            { copy, t -> store["$copy/${t.path}"]?.toByteArray() }, store::containsKey, { k, v -> store[k] = String(v) },
+        )
+        assertEquals(listOf("a", "b", "c"), listOf(a, b, c).map { store["new/peaks/${it.path}"] })
+        assertEquals("a", store["old/peaks/${a.path}"], "nothing goes before the row names the new server")
+        // Another kept read still reads b under the old server; one of the new server does not count.
+        val others = listOf(setOf("old/peaks") to OnlinePeaks.setsOf(listOf(b)), setOf("new/peaks") to OnlinePeaks.setsOf(listOf(a)))
+        for (k in OnlinePeaks.unread(left, others)) store.remove(k)
+        assertEquals(setOf("new/peaks/${a.path}", "new/peaks/${b.path}", "new/peaks/${c.path}", "old/peaks/${b.path}", "old/peaks/12/99/99.pbf"), store.keys)
+        // The same server: nothing to do.
+        assertTrue(OnlinePeaks.bringAlong(OnlinePeaks.setsOf(listOf(a)), listOf("new/peaks"), "new/peaks", { _, _ -> null }, { true }, { _, _ -> error("put") }).isEmpty())
+    }
 }
