@@ -223,15 +223,54 @@ class BlockFileTest {
         assertEquals(tiles.map { it.first }, seen)
         assertContentEquals(header, t.archiveHeader)
         assertContentEquals(metadata, t.archiveMetadata)
-        // Without its header, as a stopped write leaves it, and with a byte wrong anywhere.
+        // Without its header, as a stopped write leaves it.
         assertFailsWith<DamagedBlockException> { openTrunk(file.copyOf().also { b -> b.fill(0, 0, 64) }) }
-        for (i in 0 until file.size step 37) {
-            val bad = file.copyOf().also { it[i] = (it[i].toInt() xor 0x40).toByte() }
-            assertFailsWith<Exception>("byte $i") {
-                openTrunk(bad).let { o -> tiles.forEach { (at, _) -> o.tile(at.first, at.second, at.third) }; o.archiveHeader; o.archiveMetadata }
-            }.let { assertTrue(it is DamagedBlockException || it is DamagedTileException || it is NewerBlockException, "byte $i: $it") }
+    }
+
+    /**
+     * Every byte and every length of a small trunk file that has each part: the head, the record, tiles, the archive's header
+     * and metadata, an index of two pages and their table. T597: a flipped byte is looked for where it must show (opening the
+     * file, or reading the one tile it belongs to), not by reading every tile again for each byte, which took minutes.
+     */
+    @Test
+    fun noFlippedByteAndNoCutOfATrunkFileIsServed() {
+        val r = Random(571)
+        val tiles = (0 until 260).map { i -> TileIds.toZxy(TileIds.zoomStart(8) + i).let { Triple(it.z, it.x, it.y) } to if (i % 9 == 0) BlockTile.NONE else tile(r, 1 + r.nextInt(12)) }
+        val file = trunk(tiles, r.nextBytes(20), r.nextBytes(30)).first
+        val entries = BlockFile.getU32(file, 40).toInt()
+        val index = BlockFile.getU64(file, 48).toInt()
+        val table = index + entries * TrunkFile.ENTRY_BYTES
+        assertEquals(262, entries)
+        // The entry each byte belongs to, its own or its tile's; -1 for what opening the file checks.
+        val owner = IntArray(file.size) { -1 }
+        for (e in 0 until entries) {
+            val at = index + e * TrunkFile.ENTRY_BYTES
+            owner.fill(e, at, at + TrunkFile.ENTRY_BYTES)
+            if (e < 260 && tiles[e].second.bytes == null) continue
+            val from = BlockFile.getU64(file, at + 8).toInt()
+            owner.fill(e, from, from + BlockFile.getU32(file, at + 16).toInt())
         }
-        for (n in 0 until file.size step 41) assertFailsWith<DamagedBlockException>("$n bytes") { openTrunk(file.copyOf(n)) }
+        val head = 64 + meta.raw.size
+        for (i in file.indices) assertEquals(i in head until table, owner[i] >= 0, "byte $i belongs to a tile")
+        val bad = file.copyOf()
+        for (i in file.indices) {
+            bad[i] = (file[i].toInt() xor 0x40).toByte()
+            val e = owner[i]
+            if (e < 0) {
+                assertFailsWith<Exception>("byte $i") { openTrunk(bad) }.let { assertTrue(it is DamagedBlockException || it is NewerBlockException, "byte $i: $it") }
+            } else {
+                val t = openTrunk(bad)
+                assertFailsWith<DamagedTileException>("byte $i") {
+                    when (e) {
+                        260 -> t.archiveHeader
+                        261 -> t.archiveMetadata
+                        else -> tiles[e].first.let { (z, x, y) -> t.tile(z, x, y) }
+                    }
+                }
+            }
+            bad[i] = file[i]
+        }
+        for (n in file.indices) assertFailsWith<DamagedBlockException>("$n bytes") { openTrunk(file.copyOf(n)) }
     }
 
     @Test
