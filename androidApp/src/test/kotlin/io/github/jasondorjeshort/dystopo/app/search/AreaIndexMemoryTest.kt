@@ -4,12 +4,15 @@ import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
 import io.github.jasondorjeshort.dystopo.search.PlaceKind
 import io.github.jasondorjeshort.dystopo.search.SearchEntry
 import io.github.jasondorjeshort.dystopo.search.SearchIndex
 import io.github.jasondorjeshort.dystopo.search.SearchSource
+import io.github.jasondorjeshort.dystopo.search.TileListSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -23,6 +26,29 @@ class AreaIndexMemoryTest {
 
     /** The phone's spare heap for a build (512 MB heap: the guard's limit read 323 to 357 MB in the owner's log). */
     private val limit = 330 * mb
+
+    private val present = mapOf(10 to listOf(TileIds.fromZxy(10, 165, 357)), 12 to listOf(TileIds.fromZxy(12, 660, 1430)), 14 to listOf(TileIds.fromZxy(14, 2642, 5722)))
+
+    private fun fingerprint(id: String, versions: Map<String, Map<String, String>>, names: Set<String>?) =
+        TileListSource.fingerprintOf("$id:${AreaTiles.versionsKeyOf(versions, names)}", present)
+
+    /** T405; T580: an old index is told by it to be of the area's tiles of now. */
+    @Test
+    fun anElevationOnlyChangeIsNoChangeOfThePlaces() {
+        val id = "a0123456789abcdef"
+        // What v0.1.46 recorded for an area its own readers filled, and the index key it wrote (every content name).
+        val v46 = mapOf("sources" to mapOf("dem" to "", "osm" to ""))
+        val built46 = fingerprint(id, v46, null)
+        assertEquals("tiles-v1:$id:sources=dem@,osm@:", built46.substringBefore("10="))
+        val updated = mapOf("sources" to mapOf("dem" to "z12d14", "osm" to ""))
+        val scanNow = fingerprint(id, updated, AreaTiles.VECTOR_NAMES)
+        for (built in listOf(built46, fingerprint(id, v46, AreaTiles.VECTOR_NAMES), fingerprint(id, updated, null))) assertTrue(AreaTiles.sameTiles(built, scanNow), "$built vs $scanNow")
+        // The vector tiles' version counts, and the tiles present: one more, or one less.
+        assertFalse(AreaTiles.sameTiles(built46, fingerprint(id, mapOf("sources" to mapOf("dem" to "", "osm" to "2026-11")), AreaTiles.VECTOR_NAMES)))
+        for (ids in listOf(present.getValue(14) + TileIds.fromZxy(14, 2643, 5722), emptyList())) {
+            assertFalse(AreaTiles.sameTiles(built46, TileListSource.fingerprintOf("$id:sources=osm@", present + (14 to ids))), "$ids")
+        }
+    }
 
     @Test
     fun theOwnersAreasFitByTheirTilesBytes() {

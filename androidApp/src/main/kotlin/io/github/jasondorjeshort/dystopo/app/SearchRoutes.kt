@@ -35,8 +35,10 @@ import io.github.jasondorjeshort.dystopo.search.PlaceKind
  *   refusal and a build at fewer zooms can be tried on an emulator.
  * - T580: `POST /search/fixture/old-index?pack=<name>|area=<id>`: the phone as v0.1.60 left it: that index file beside the map or
  *   area, and no shard. `POST /search/fixture/full?on=1|0`: no shard's index can be saved, as with a full storage.
+ *   `POST /search/fixture/no-room?on=1|0`: the heap has room for no index, so every query reads the files through.
  *   `POST /search/fixture/damage?shard=<shard>`: that shard's file is damaged. `GET /search/bench?shards=1000`: the time and memory of a query over that many made-up shards.
- * - `POST /search/ui?q=`: type [q] into the search box (opens the result list), as a user would. T149: `?focus=1|0`
+ * - `POST /search/ui?q=`: type [q] into the search box (opens the result list), as a user would; it answers when the box has been,
+ *   with `&wait=0` at once (T580). T149: `?focus=1|0`
  *   gives the text field the focus or takes it away, as a tap in the box or Back does (`ui.focused`).
  * - `POST /search/select?q=[&i=0]`: choose result i for q, as a tap does: camera move and marker.
  * - `POST /search/clear`: clear the box, the results and the marker.
@@ -99,6 +101,10 @@ object SearchRoutes {
                 PlaceSearch.noSpace = r.query["on"] == "1"
                 Response.json(mapOf("noSpace" to PlaceSearch.noSpace))
             }
+            "POST" to "/search/fixture/no-room" -> { // T580
+                PlaceSearch.noRoom = r.query["on"] == "1"
+                Response.json(mapOf("noRoom" to PlaceSearch.noRoom))
+            }
             "POST" to "/search/fixture/damage" -> Response.json(io.github.jasondorjeshort.dystopo.app.search.SearchFixtures.damage(r.query["shard"] ?: return bad("shard required"))) // T580
             "GET" to "/search/bench" -> Response.json(io.github.jasondorjeshort.dystopo.app.search.SearchFixtures.bench(r.query["shards"]?.toIntOrNull()?.coerceIn(1, 5000) ?: 1000)) // T580
             "POST" to "/search/fixture/viewed" -> Response.json(seedViewed(app, r.query)) // T439
@@ -111,7 +117,7 @@ object SearchRoutes {
                     if (focus == null || r.query.containsKey("q")) r.query["q"].orEmpty().let { q -> SearchUi.query = q; SearchUi.open = q.isNotBlank() }
                     SearchUi.refresh()
                 }
-                PlaceSearch.settle(5_000) // T580: the box is answered off the UI's thread
+                if (r.query["wait"] != "0") PlaceSearch.settle(5_000) // T580: the box is answered off the UI's thread
                 Response.json(status(app))
             }
             "POST" to "/search/select" -> {

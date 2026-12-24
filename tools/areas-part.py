@@ -946,6 +946,23 @@ class Search:
         self.ctx.ask("/search/recheck", "POST")
         return self.ctx.until(what, lambda: (lambda x: x if x["shards"]["runs"] > was and not x["shards"]["phase"] else None)(self.index()), 600)
 
+    def parts(self):
+        """The parts of index files that a write left behind."""
+        code, out = self.ctx.dev.runas('find files/search files/areas -name "*.tmp"', timeout=60)
+        if code and "No such file" not in out:
+            raise RuntimeError(f"listing the index files: exit {code} {out.strip()[:200]}")
+        return [n for n in out.split("\n") if n.strip().endswith(".tmp")]
+
+    def area(self, centre, radius):
+        """A circle at Full detail downloaded whole; its id."""
+        ctx = self.ctx
+        a = ctx.ask(f"/areas/download?parts=before&state=partial&around={centre[0]},{centre[1]}&radiusM={radius}&detail=full&name=T580", "POST", 120)["id"]
+        ctx.ask(f"/areas/{a}/retry", "POST", 120)  # as Ctx.download: without the country's roads row
+        d = ctx.until("the circle's download", lambda: (lambda d: d if d.get("id") == a and d.get("state") in ENDED else None)(ctx.ask("/areas/download")), 900, 1)
+        if d["state"] != "done" or d.get("failed"):
+            raise RuntimeError(f"the circle: {d['state']}, failed {d.get('failed')}: {d.get('error')}")
+        return a
+
     def as_before(self, *queries):
         """The phone as the last release left it: that index file for each of [queries] (`area=<id>`, `pack=<name>`), no shard."""
         for q in queries:
@@ -1065,6 +1082,8 @@ def box_problems(r):
     f = r["full"]
     if not f["failed"] or f["files"] != 2 or f["shards"] or f["top"] != SHARDS_NAMES["W"]:
         out.append(f"with a full storage the old files did not stay and answer: {f}")
+    if f["tmp"]:
+        out.append(f"parts of files left by the full storage: {f['tmp']}")
     if f["after"]["files"] or f["after"]["failed"]:
         out.append(f"with room again the shards were not built: {f['after']}")
     m = r["memory"]
@@ -1126,7 +1145,7 @@ def step_search_box(ctx):
     try:
         find.as_before(*old)
         x = find.ran("the run with a full storage")
-        r["full"] = {"failed": len(x["shards"]["failed"]), "files": len(x["old"] or []), "shards": x["shards"]["files"], "top": find.top("W")["W"]}
+        r["full"] = {"failed": len(x["shards"]["failed"]), "files": len(x["old"] or []), "shards": x["shards"]["files"], "top": find.top("W")["W"], "tmp": find.parts()}
     finally:
         ctx.ask("/search/fixture/full?on=0", "POST")
     find.ran("the run with room")
@@ -1160,6 +1179,32 @@ def step_search_box(ctx):
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 
 
+def typed(ctx, find, old):
+    """The place's name typed letter by letter while only the old file of [old] is there and the heap has room for no index: each
+    query's time, and that of the box when the letters come faster than it answers."""
+    name, r = SHARDS_NAMES["E"].lower(), {"letters": [], "boxMs": None}
+    ctx.ask("/search/guard?maxBytes=1", "POST")
+    try:
+        find.as_before(old)
+        ctx.ask("/search/fixture/no-room?on=1", "POST")
+        find.ran("the refused run")
+        for n in range(1, len(name) + 1):
+            j = find.query(name[:n]) or {}
+            r["letters"].append({"q": name[:n], "ms": j.get("queryMs"), "cutShort": j.get("cutShort", True), "top": ((j.get("hits") or [{}])[0]).get("name")})
+        ctx.look(12)
+        for n in range(1, len(name) + 1):
+            ctx.ask(f"/search/ui?focus=1&wait=0&q={name[:n]}", "POST")
+        t0 = time.time()
+        ctx.until("the box's hits", lambda: (ctx.ask("/search/status")["ui"]["hits"] or [None])[0] == SHARDS_NAMES["E"], 30, 0.1)
+        r["boxMs"] = round((time.time() - t0) * 1000)
+    finally:
+        ctx.ask("/search/fixture/no-room?on=0", "POST")
+        ctx.ask("/search/guard?maxBytes=off", "POST")
+        ctx.ask("/search/clear", "POST")
+        ctx.ask("/search/ui?focus=0", "POST")
+    return r
+
+
 def map_problems(r):
     """What search got wrong over an offline map: after the update, and switched off and on under a build."""
     out = []
@@ -1168,15 +1213,31 @@ def map_problems(r):
         out.append(f"the first query after the update: {f}")
     if r["files"]:
         out.append("the map's old index file is still there")
+    t = r["typed"]
+    slow = [q for q in t["letters"] if q["ms"] is None or q["ms"] > SHARDS_QUERY_MS + SHARDS_SLACK_MS]
+    if slow:
+        out.append(f"queries that went on past their time: {slow}")
+    if t["letters"][-1]["cutShort"] or t["letters"][-1]["top"] != SHARDS_NAMES["E"]:
+        out.append(f"the old file read through in {SHARDS_QUERY_MS} ms does not give the place: {t['letters'][-1]}")
+    if t["boxMs"] is None or t["boxMs"] > 2 * SHARDS_QUERY_MS:
+        out.append(f"the box typed into letter by letter answered after {t['boxMs']} ms")
+    a = r["again"]
+    if a["blocksCounted"] or not r["blocksCounted"] or a["lookMs"] >= r["lookMs"] or a["rebuilt"]:
+        out.append(f"the second start looked at {r['blocksCounted']} blocks in {r['lookMs']} ms again: {a}")
     s = r["switched"]
     if not s["under"] or s["failed"] or s["error"] or s["top"] != SHARDS_NAMES["E"]:
         out.append(f"the map switched off and on under a build: {s}")
     return out
 
 
+SHARDS_QUERY_MS = 1500  # PlaceSearch.QUERY_MS
+SHARDS_SLACK_MS = 500  # the summaries read, and a chunk begun before the time was up
+
+
 def step_search_map(ctx):
-    """The largest offline map here with the index file the last release kept of it: the first query after a start is whole, the
-    shards take the file's place, and the map switched off and on under a build is searched at its end."""
+    """The largest offline map here with the index file the last release kept of it: the first query after a start is whole; the file
+    read through, as with no memory for it, answers in time at each letter typed; the shards take the file's place; the next start
+    counts no block again; and the map switched off and on under a build is searched at its end."""
     ctx.clear()
     lat, lon = CIRCLES["A"]
     rows = [r for r in ctx.ask("/areas/rows").get("rows") or [] if r.get("pack") and isinstance(r.get("bounds"), list) and r["bounds"][0] <= lon <= r["bounds"][2] and r["bounds"][1] <= lat <= r["bounds"][3]]
@@ -1199,7 +1260,15 @@ def step_search_map(ctx):
              "first": {"top": ((first.get("hits") or [{}])[0]).get("name"), "cutShort": first.get("cutShort", True), "queryMs": first.get("queryMs"), "rebuilt": find.index()["shards"]["rebuilt"]}}
         x = find.settled(maps=1)
         s = x["shards"]
-        r.update({"files": len(x["old"] or []), "shards": s["planned"], "blocks": s["blocks"], "lookMs": s["lookMs"], "peakHeapBytes": max(b.get("peakHeapBytes") or 0 for b in s["recent"])})
+        r.update({"files": len(x["old"] or []), "shards": s["planned"], "blocks": s["blocks"], "blocksCounted": s["blocksCounted"], "lookMs": s["lookMs"],
+                  "peakHeapBytes": max(b.get("peakHeapBytes") or 0 for b in s["recent"])})
+        ctx.dev.restart()
+        ctx.ready()
+        s = find.settled(maps=1)["shards"]
+        r["again"] = {k: s[k] for k in ("blocksCounted", "lookMs", "rebuilt")}
+        r["typed"] = typed(ctx, find, f"pack={pack}")
+        find.ran("the run with memory")
+        r["files"] += len(find.settled(maps=1)["old"] or [])
         ctx.ask("/search/build", "POST")
         under = ctx.until("a build", lambda: find.index()["shards"]["building"], 120, 0.1)
         switch(1)
@@ -1209,6 +1278,33 @@ def step_search_map(ctx):
     finally:
         switch(1)
     bad = map_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+
+
+# Lake McDonald in the public area `glacier-park` (areas.json), 15 km long: the side of a z8 tile, 113.906 W, cuts its upper end.
+SHARDS_LAKE = "Lake McDonald"
+SHARDS_LAKES = {"border": ((48.580, -113.925), 9000), "edge": ((48.535, -113.985), 3000)}  # the whole lake, and its lower end alone
+
+
+def lakes_problems(r):
+    """What search got wrong about a lake that two shards have, or that the area's edge cuts."""
+    out = [f"{case}: {SHARDS_LAKE} is listed {r[case]['listed']} times" for case in SHARDS_LAKES if r[case]["listed"] != 1]
+    if r["border"]["shards"] < 2:
+        out.append("no shard border runs through the lake: the step shows nothing")
+    return out
+
+
+def step_search_lakes(ctx):
+    """A lake cut by the border of two shards, and one cut by the edge of its area: each is listed once."""
+    find, r = Search(ctx), {}
+    for case, (centre, radius) in SHARDS_LAKES.items():
+        ctx.clear()
+        find.area(centre, radius)
+        x = find.settled(1)
+        hits = [h for h in find.hits(SHARDS_LAKE) or [] if h["name"] == SHARDS_LAKE and h.get("kind") == "lake"]
+        r[case] = {"listed": len(hits), "at": [[h["lat"], h["lon"]] for h in hits], "shards": sum(1 for p in x["shards"]["list"] if p["entries"] and int(p["shard"].split("/")[0]) >= 8),
+                   "list": [p["shard"] for p in x["shards"]["list"]]}
+    bad = lakes_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 
 
@@ -1263,6 +1359,7 @@ STEPS = {
     "search-detail": step_search_detail,  # T580
     "search-box": step_search_box,  # T580
     "search-map": step_search_map,  # T580
+    "search-lakes": step_search_lakes,  # T580
     "search-other-server": step_search_other_server,  # T580
 }
 

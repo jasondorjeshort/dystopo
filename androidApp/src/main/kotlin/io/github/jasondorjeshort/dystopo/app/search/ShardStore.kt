@@ -61,7 +61,7 @@ class ShardStore(val dir: File, private val rename: (File, File) -> Unit = Repla
     private fun write(f: File, bytes: ByteArray, before: () -> Unit = {}) {
         val tmp = File(dir, f.name + ReplaceFile.TMP_SUFFIX)
         try {
-            if (noSpace) throw IOException("no space left (debug)")
+            if (noSpace) { tmp.writeBytes(bytes.copyOf(bytes.size / 2)); throw IOException("no space left (debug)") }
             tmp.writeBytes(bytes)
             before()
             ReplaceFile.replace(tmp, f, rename)
@@ -87,7 +87,10 @@ class ShardStore(val dir: File, private val rename: (File, File) -> Unit = Repla
         return try { decode(key) } catch (e: IllegalArgumentException) { null.also { gone(key, sum) } }
     }
 
-    /** Lends [key]'s file to [ask] ([PlaceFinder.lend]); one that is damaged is gone, and [lost]. */
+    /**
+     * Lends [key]'s file to [ask] ([PlaceFinder.lend]); one that is damaged is gone, and [lost]. A new index put in its place between
+     * the two times it is read through gives fewer hits, or none, to that one query; the next has them.
+     */
     fun scan(key: ShardKey, ask: (open: () -> ByteFeed) -> SearchIndex?): SearchIndex? {
         val sum = get(key) ?: return null
         return try { PlaceFinder.lend(index(key), ask) } catch (e: IllegalArgumentException) { null.also { gone(key, sum) } }

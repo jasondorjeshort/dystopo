@@ -101,6 +101,17 @@ object AreaTiles {
     val VECTOR_NAMES: Set<String> = setOfNotNull(OnlineFetcher.VERSION_OF[AreaManifest.ROUTE_OSM])
 
     /**
+     * T405: an index fingerprint ([TileListSource.fingerprintOf]) with the elevation's version taken out of its key: an index built
+     * before T405 named every content version (`sources=dem@,osm@`), though a place index reads no elevation. Pure.
+     */
+    private fun withoutElevation(fingerprint: String): String = DEM_IN_KEY.replace(fingerprint, "")
+
+    private val DEM_IN_KEY = Regex("(?<=[=,])dem@[^,;:]*,?")
+
+    /** T405, T580: whether an area's index from before the shards, by its [indexFingerprint], was built from the tiles [scanFingerprint] counts (elevation versions aside). Pure. */
+    fun sameTiles(indexFingerprint: String, scanFingerprint: String): Boolean = withoutElevation(indexFingerprint) == withoutElevation(scanFingerprint)
+
+    /**
      * What [source] found: the tile source and, per scanned zoom, the tiles the area's shape asks for and those missing. T405:
      * [bytes] the stored bytes of the tiles present per zoom (what the index's heap grows with).
      */

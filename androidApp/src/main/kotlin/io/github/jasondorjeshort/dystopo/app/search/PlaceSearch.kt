@@ -52,7 +52,8 @@ import java.util.concurrent.atomic.AtomicLong
  * fewer zooms (larger places only), else its old one goes on answering, and the build is tried again later, as is a fuller one.
  *
  * **From before the shards**: a map's `<name>-search.idx` and an area's `files/areas/<id>-search.idx` answer from the first query on
- * ([Old]), each until every shard over its holder's ground is there, whole and saved ([ShardRules.retires]); then it is deleted.
+ * ([Old]), each until every shard over its holder's ground is there, whole and saved, and has its places or its holder's tiles are
+ * others by now ([ShardRules.retires]); then it is deleted.
  *
  * **The map viewed earlier** (T439, ADR 0077): the tile cache's vector tiles that no area holds, one index of its own ([Viewed],
  * `files/search/viewed-earlier-search.idx`), rebuilt when its tiles change; its places come after every other. A hit there does not
@@ -220,7 +221,7 @@ object PlaceSearch {
                 under = Under(app.tiles, areaKeys(), app.tiles.picks.generation) // before anything is asked: a change meanwhile is seen
                 picked(app)
             }, { app.tiles }, { p, step -> p.look(store.shards.keys, shardBudget, asked, step) }, Work(planned)).all(rebuild)
-            retire(look)
+            retire(app, look)
             sweep(app, look)
             runError = null
         } catch (e: Exception) {
@@ -376,13 +377,19 @@ object PlaceSearch {
     private fun areaFile(app: DystopoApp, id: String) = File(File(filesRoot(app), Areas.DIR), SearchIndex.fileNameForArea(id))
 
     /** Deletes the old index of each holder whose ground has all its shards now. */
-    private fun retire(look: PickedPlaces.Look) {
-        val gone = olds.orEmpty().values.filter { o -> ShardRules.retires(o.id, o.file, look, current, store) }
+    private fun retire(app: DystopoApp, look: PickedPlaces.Look) {
+        val gone = olds.orEmpty().values.filter { o -> ShardRules.retires(o.id, o.file, look, current, store) { was -> runCatching { changed(app, o, was) }.getOrDefault(false) } }
         for (o in gone) if (o.file.delete()) {
             cache.drop(o.file.path)
             olds = olds.orEmpty() - o.id
             Log.i(TAG, "deleted ${o.file.name}: ${look.holders[o.id].orEmpty().size} shards have its places")
         }
+    }
+
+    /** Whether [o]'s map or area has other tiles than those that [was] names, its file's fingerprint; false when that cannot be told. */
+    private fun changed(app: DystopoApp, o: Old, was: String): Boolean {
+        areaRecords().firstOrNull { "area:${it.id}" == o.id }?.let { r -> return AreaTiles.source(r)?.let { !AreaTiles.sameTiles(was, it.source.fingerprint) } ?: false }
+        return app.tiles.packs.regions.firstOrNull { "map:${it.name}" == o.id }?.osm?.let { SearchIndexBuilder.fingerprint(it.header) != was } ?: false
     }
 
     /** Deletes each `<area id>-search.idx` (and a `.tmp` left by a kill) beside the areas' manifests whose area is gone. On the worker. */
@@ -525,12 +532,16 @@ object PlaceSearch {
 
     // ---- a query ----
 
-    private val finder = PlaceFinder(cache, { HeapGuard.Heap.now().spareBytes }, SystemClock::elapsedRealtime, QUERY_MS)
+    private val finder = PlaceFinder(cache, { if (noRoom) 0L else HeapGuard.Heap.now().spareBytes }, SystemClock::elapsedRealtime, QUERY_MS)
+
+    /** Debug (`POST /search/fixture/no-room`): the heap has room for no index, so each query reads the files through. */
+    @Volatile var noRoom = false
+        set(on) { field = on; if (on) cache.clear() }
 
     /** What the answers were made of: another one than before says that the same text may find something else now. No file is read. */
     fun answersState(app: DystopoApp = DystopoApp.instance): Any = listOf(builds.get(), forgotten.get(), viewed.summary?.key, System.identityHashCode(app.tiles), areaKeys())
 
-    /** How long a query reads indexes that are not in memory; then it lists what it has. */
+    /** How long a query reads indexes that are not in memory, one read through for it too; then it lists what it has. */
     const val QUERY_MS = 1_500L
 
     /**

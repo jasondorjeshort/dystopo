@@ -10,6 +10,7 @@ fun interface ByteFeed {
  * room for. The file is read twice, [CHUNK] bytes at a time: once for the words, which come after the places, and once for the
  * places those words name. In memory are a bit a place for each word asked, and the places found, thinned to the best at every
  * [BATCH]. So a hundred thousand places cost some tens of KB, where the index read whole costs about seven times its file.
+ * A large file takes its time at every letter typed, so who asks may stop it: that is looked at before every chunk.
  */
 object SearchIndexScan {
     private const val CHUNK = 64 * 1024
@@ -17,18 +18,23 @@ object SearchIndexScan {
 
     /**
      * A small index of the best [limit] places or more that [query] names in the file [open] reads from its start: asked the same
-     * query it gives the hits the whole index would. Null when [stop] said so meanwhile. Throws IllegalArgumentException for a
-     * file that is damaged or of another version.
+     * query it gives the hits the whole index would. Once [stop] says so no more is read: null while the words were read, else the
+     * places found by then. Throws IllegalArgumentException for a file that is damaged or of another version.
      */
     fun find(query: String, lat: Double?, lon: Double?, limit: Int, kinds: Set<PlaceKind>? = null, stop: () -> Boolean = { false }, open: () -> ByteFeed): SearchIndex? = try {
         val tokens = TextFold.tokens(query).distinct()
-        val words = Reader(open())
+        val words = Reader(open(), stop)
         val head = Head(words)
-        val wanted = matching(words, head, tokens, stop)
-        if (wanted == null) null else places(Reader(open()), head, wanted, stop) { some -> SearchIndex.of(some, head.source).search(query, lat, lon, limit, kinds).map { it.entry } }
+        val wanted = matching(words, head, tokens)
+        places(Reader(open(), stop), head, wanted) { some -> SearchIndex.of(some, head.source).search(query, lat, lon, limit, kinds).map { it.entry } }
+    } catch (e: Stopped) {
+        null
     } catch (e: IllegalStateException) {
         throw IllegalArgumentException("corrupt search index: ${e.message}", e)
     }
+
+    /** Whoever asked wants no more of the file. */
+    private class Stopped : RuntimeException()
 
     private class Head(r: Reader) {
         val version: Int
@@ -45,9 +51,8 @@ object SearchIndexScan {
     }
 
     /** The places that have a word for each of [tokens], a bit each; the file's checksum is read with them. */
-    private fun matching(r: Reader, head: Head, tokens: List<String>, stop: () -> Boolean): LongArray? {
-        repeat(head.places) { i ->
-            if (i and 0xFFF == 0 && stop()) return null
+    private fun matching(r: Reader, head: Head, tokens: List<String>): LongArray {
+        repeat(head.places) {
             r.skip(r.count()); r.skip(r.count()); r.skip(1 + 4 + 4 + 1 + 1); r.varint()
             if (head.version >= 2 && r.u8() != 0) repeat(4) { r.varint() }
         }
@@ -55,8 +60,7 @@ object SearchIndexScan {
         val typed = tokens.map { LongArray(size) }
         val near = tokens.map { LongArray(size) }
         var word = ""
-        repeat(r.count()) { i ->
-            if (i and 0xFFF == 0 && stop()) return null
+        repeat(r.count()) {
             val shared = r.count()
             require(shared <= word.length) { "bad token prefix" }
             word = word.substring(0, shared) + r.str()
@@ -76,20 +80,30 @@ object SearchIndexScan {
         return if (each.isEmpty()) LongArray(size) else each.reduce { a, b -> LongArray(size) { a[it] and b[it] } }
     }
 
-    private fun places(r: Reader, head: Head, wanted: LongArray, stop: () -> Boolean, best: (List<SearchEntry>) -> List<SearchEntry>): SearchIndex? {
-        require(Head(r).places == head.places) { "the file changed" }
+    private fun places(r: Reader, head: Head, wanted: LongArray, best: (List<SearchEntry>) -> List<SearchEntry>): SearchIndex {
         var kept: MutableList<SearchEntry> = ArrayList()
-        repeat(head.places) { id ->
-            if (id and 0xFFF == 0 && stop()) return null
-            if (wanted[id shr 6] and (1L shl (id and 63)) != 0L) {
-                kept.add(entry(r, head.version))
-                if (kept.size >= BATCH) kept = best(kept).toMutableList()
-            } else {
-                r.skip(r.count()); r.skip(r.count()); r.skip(1 + 4 + 4 + 1 + 1); r.varint()
-                if (head.version >= 2 && r.u8() != 0) repeat(4) { r.varint() }
+        try {
+            require(Head(r).places == head.places) { "the file changed" }
+            repeat(head.places) { id ->
+                if (wanted[id shr 6] and (1L shl (id and 63)) != 0L) {
+                    kept.add(entry(r, head.version))
+                    if (kept.size >= BATCH) kept = best(kept).toMutableList()
+                } else {
+                    r.skip(r.count()); r.skip(r.count()); r.skip(1 + 4 + 4 + 1 + 1); r.varint()
+                    if (head.version >= 2 && r.u8() != 0) repeat(4) { r.varint() }
+                }
             }
+        } catch (e: Stopped) {
+            // what was found by now is the answer
         }
         return SearchIndex.of(kept, head.source)
+    }
+
+    /** What the file [open] reads was built from. */
+    fun source(open: () -> ByteFeed): SearchSource = try {
+        Head(Reader(open())).source
+    } catch (e: IllegalStateException) {
+        throw IllegalArgumentException("corrupt search index: ${e.message}", e)
     }
 
     /** Gives [each] every place of the file [open] reads, one at a time; false from it ends the reading. */
@@ -105,7 +119,8 @@ object SearchIndexScan {
 
     private fun entry(r: Reader, version: Int): SearchEntry = SearchIndex.readEntry(version, r::str, r::u8, { r.u32() }, r::varint)
 
-    private class Reader(private val feed: ByteFeed) {
+    /** Reads [feed] by the chunk, and throws [Stopped] in place of the next one once [stop] says so. */
+    private class Reader(private val feed: ByteFeed, private val stop: () -> Boolean = { false }) {
         private val buf = ByteArray(CHUNK)
         private var at = 0
         private var end = 0
@@ -116,6 +131,7 @@ object SearchIndexScan {
 
         fun u8(): Int {
             if (at == end) {
+                if (end == 0 && stop()) throw Stopped()
                 end = feed.read(buf)
                 at = 0
                 check(end > 0) { "unexpected end of data" }

@@ -187,20 +187,39 @@ class RoutePieces(unittest.TestCase):
             ({"zooms": {"W": 14, "E": 14}}, "deepest zooms"), ({"twice": ["Paradise"]}, "listed twice")))
 
     def test_what_the_search_box_gets_wrong(self):
-        good = {"rest": {"hits": "Paradise", "reads": 0}, "during": {"hits": "Longmire"}, "full": {"failed": 1, "files": 2, "shards": 0, "top": "Longmire", "after": {"files": 0, "failed": 0}},
+        good = {"rest": {"hits": "Paradise", "reads": 0}, "during": {"hits": "Longmire"}, "full": {"failed": 1, "files": 2, "shards": 0, "top": "Longmire", "tmp": [], "after": {"files": 0, "failed": 0}},
                 "memory": {"fewer": 1, "files": 2, "after": {"fewer": 0, "files": 0}}, "damaged": {"rebuilt": 1, "top": "Longmire"},
                 "restart": {"rebuilt": 0, "blocksCounted": 0, "cutShort": False, "top": "Longmire"}}
         self.reds(part.box_problems, good, (
             ({"rest": {"hits": "Paradise", "reads": 5}}, "5 indexes read"), ({"rest": {"hits": None, "reads": 0}}, "the box shows None"), ({"during": {"hits": None}}, "no hit while"),
-            ({"full": {**good["full"], "files": 1}}, "a full storage"), ({"full": {**good["full"], "failed": 0}}, "a full storage"), ({"full": {**good["full"], "after": {"files": 0, "failed": 1}}}, "room again"),
+            ({"full": {**good["full"], "files": 1}}, "a full storage"), ({"full": {**good["full"], "failed": 0}}, "a full storage"), ({"full": {**good["full"], "tmp": ["files/search/shards/8-41-90-search.idx.tmp"]}}, "parts of files"), ({"full": {**good["full"], "after": {"files": 0, "failed": 1}}}, "room again"),
             ({"memory": {**good["memory"], "files": 0}}, "0 old files"), ({"memory": {**good["memory"], "after": {"fewer": 1, "files": 0}}}, "memory again"),
             ({"damaged": {"rebuilt": 0, "top": None}}, "damaged"), ({"restart": {**good["restart"], "cutShort": True}}, "after a start"), ({"restart": {**good["restart"], "blocksCounted": 9}}, "after a start")))
 
     def test_what_search_over_a_map_gets_wrong(self):
-        good = {"first": {"top": "Paradise", "cutShort": False, "rebuilt": 0}, "files": 0, "switched": {"under": {"shard": "8/41/90"}, "failed": {}, "error": None, "top": "Paradise"}}
+        good = {"first": {"top": "Paradise", "cutShort": False, "rebuilt": 0}, "files": 0, "switched": {"under": {"shard": "8/41/90"}, "failed": {}, "error": None, "top": "Paradise"},
+                "blocksCounted": 40, "lookMs": 900, "again": {"blocksCounted": 0, "lookMs": 200, "rebuilt": 0},
+                "typed": {"letters": [{"q": "p", "ms": 700, "cutShort": True, "top": None}, {"q": "paradise", "ms": 700, "cutShort": False, "top": "Paradise"}], "boxMs": 900}}
+        p, paradise = good["typed"]["letters"]
         self.reds(part.map_problems, good, (
             ({"first": {**good["first"], "cutShort": True}}, "first query"), ({"files": 1}, "old index file"), ({"switched": {**good["switched"], "top": None}}, "switched off and on"),
-            ({"switched": {**good["switched"], "error": "closed"}}, "switched off and on")))
+            ({"switched": {**good["switched"], "error": "closed"}}, "switched off and on"), ({"again": {"blocksCounted": 3, "lookMs": 200, "rebuilt": 0}}, "second start"),
+            ({"again": {"blocksCounted": 0, "lookMs": 900, "rebuilt": 0}}, "second start"), ({"typed": {"letters": [{**p, "ms": 2600}, paradise], "boxMs": 900}}, "past their time"),
+            ({"typed": {"letters": [p, {**paradise, "cutShort": True}], "boxMs": 900}}, "does not give the place"), ({"typed": {"letters": [p, paradise], "boxMs": 9000}}, "letter by letter")))
+
+    def test_what_search_gets_wrong_about_a_lake(self):
+        good = {"border": {"listed": 1, "shards": 2}, "edge": {"listed": 1, "shards": 1}}
+        self.reds(part.lakes_problems, good, (({"border": {"listed": 2, "shards": 2}}, "border: Lake McDonald is listed 2 times"), ({"edge": {"listed": 0, "shards": 1}}, "edge: Lake McDonald is listed 0"),
+                                              ({"border": {"listed": 1, "shards": 1}}, "no shard border")))
+        with open(os.path.join(os.path.dirname(HERE), "areas.json"), encoding="utf-8") as fh:
+            w, s, e, n = json.load(fh)["areas"]["glacier-park"]["bbox"]
+        side = 47 / 256 * 360 - 180
+        for (lat, lon), radius in part.SHARDS_LAKES.values():
+            self.assertTrue(w <= lon <= e and s <= lat <= n)
+        (_, lon), radius = part.SHARDS_LAKES["border"]
+        self.assertLess(abs(side - lon) * 111320 * 0.66, radius, "the border runs through it")
+        (_, lon), radius = part.SHARDS_LAKES["edge"]
+        self.assertGreater((side - lon) * 111320 * 0.66, radius, "one shard alone")
 
     def test_what_another_server_takes_away(self):
         own = {"place": "Longmire", "walkM": 900, "peaks": ["Mount Ararat"]}

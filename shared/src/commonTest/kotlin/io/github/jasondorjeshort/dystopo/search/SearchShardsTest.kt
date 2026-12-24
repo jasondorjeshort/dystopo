@@ -353,10 +353,26 @@ class SearchShardsTest {
                 assertTrue(part.entries.size < 2_000)
             }
             var n = 0
+            assertEquals(whole.source, SearchIndexScan.source(feed))
             SearchIndexScan.forEachPlace(feed) { assertEquals(whole.entries[n++], it); n < 500 }
             assertEquals(500, n)
             assertNull(SearchIndexScan.find("creek", null, null, 20, stop = { true }, open = feed))
         }
+    }
+
+    @Test
+    fun aFileReadThroughStopsWhereItIsToldTo() {
+        val bytes = index(*Array(4_000) { SearchEntry("Lake $it", null, PlaceKind.LAKE, 6.9, 45.9, 50, 12, null) }).encode()
+        var read = 0
+        val feed = { var at = 0; ByteFeed { into -> minOf(into.size, 1_000, bytes.size - at).also { n -> bytes.copyInto(into, 0, at, at + n); at += n; read += n } } }
+        fun until(n: Int): SearchIndex? { read = 0; return SearchIndexScan.find("lake", null, null, 20, stop = { read >= n }, open = feed) }
+        assertNotNull(until(Int.MAX_VALUE))
+        assertTrue(read in bytes.size + bytes.size / 2..2 * bytes.size, "$read bytes read for a file of ${bytes.size}")
+        assertNull(until(bytes.size / 2), "no word is known yet")
+        assertTrue(read < bytes.size / 2 + 1_000, "$read of ${bytes.size} bytes")
+        val part = assertNotNull(until(bytes.size + bytes.size / 4))
+        assertEquals(20, part.search("lake", limit = 20).size)
+        assertTrue(read < bytes.size + bytes.size / 4 + 1_000, "$read of ${bytes.size} bytes")
     }
 
     @Test

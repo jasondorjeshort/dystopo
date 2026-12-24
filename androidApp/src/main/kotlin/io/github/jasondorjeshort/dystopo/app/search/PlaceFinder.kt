@@ -16,7 +16,8 @@ import java.io.InputStream
  * T580: one query over the index files of the phone, whatever each is of. One that its summary lets answer is taken from [cache], or
  * read into it when the heap has room for it ([spare], bytes); with no room, or for one over the cache's limit, its file is read
  * through for the query and nothing of it is kept ([SearchIndexScan]). So the memory never keeps an index from answering, only the
- * time does: after [limitMs] no further file is begun, and the list is said to be cut short. [clock] in ms. Any thread but the UI's.
+ * time does: after [limitMs] no further file is begun, one being read through is left where it is, with what it gave by then, and the
+ * list is said to be cut short. [clock] in ms. Any thread but the UI's.
  */
 class PlaceFinder(private val cache: IndexCache, private val spare: () -> Long, private val clock: () -> Long, private val limitMs: Long) {
     /**
@@ -41,12 +42,13 @@ class PlaceFinder(private val cache: IndexCache, private val spare: () -> Long, 
         val mine = synchronized(this) { ++number }
         val scanned = HashMap<String, SearchIndex>()
         var left = false
+        fun over() = stop() || clock() - t0 > limitMs
         fun source(h: Held) = MultiPackSearch.Source(h.pack, { t, fuzzy -> h.summary()?.may(t, fuzzy) ?: true }, { cache.has(h.name) || h.name in scanned }) {
             scanned[h.name]
                 ?: cache.get(h.name, mine) { if ((h.summary()?.weight ?: 0L) <= cache.limit && h.weight <= spare()) h.read() else null }
-                ?: h.scan { open -> SearchIndexScan.find(query, lat, lon, limit, kinds, stop, open) }.also { if (it != null) scanned[h.name] = it else if (stop()) left = true }
+                ?: h.scan { open -> SearchIndexScan.find(query, lat, lon, limit, kinds, { stop().also { if (it) left = true } }, open) }?.also { scanned[h.name] = it }
         }
-        val found = MultiPackSearch.search(first.map(::source), query, lat, lon, limit, kinds, last.map(::source)) { stop() || clock() - t0 > limitMs }
+        val found = MultiPackSearch.search(first.map(::source), query, lat, lon, limit, kinds, last.map(::source), ::over)
         return MultiPackSearch.Found(found.hits, found.cutShort || left)
     }
 
@@ -115,7 +117,8 @@ object ShardRules {
      * Whether a use begins a run. [asked]: somebody asked for one (a map deleted, a damaged shard, a debug route). [other]: the open
      * maps or the areas are not those of the last run, [running] or over: one more then. [known]: there was a run. [since] ms ago the
      * last one ended, which took [tookMs]. [missing]: it failed, or a shard with no index at all was refused. [lacking]: a shard was
-     * refused or failed, or has fewer zooms than its tiles for want of memory. [changed]: what the phone holds changed since.
+     * refused or failed, or has fewer zooms than its tiles for want of memory: a run every ten minutes of use for as long as it does,
+     * which looks and asks for the memory, and builds only with more of it. [changed]: what the phone holds changed since.
      */
     fun due(asked: Boolean, other: Boolean, running: Boolean, known: Boolean, since: Long, tookMs: Long, missing: Boolean, lacking: Boolean, changed: Boolean): Boolean = when {
         asked -> true
@@ -129,22 +132,27 @@ object ShardRules {
 
     /**
      * Whether the index file [file] that holder [id] had before the shards may go: there are shards over its ground, each up to date
-     * ([current]), read at all its zooms, and on the storage; and each place in the file lies where the holder has tiles now. A file
-     * that is damaged goes too.
+     * ([current]), read at all its zooms, and on the storage; and each place in the file lies where the holder has tiles now, or the
+     * holder has other tiles than those the file was built from: an area made smaller, say, whose places outside it are no longer held.
+     * [changed] tells that by the file's fingerprint, and is asked only then. A file that is damaged goes too. One whose holder has no
+     * tile at all stays: tiles that cannot be read for the moment look the same.
      */
-    fun retires(id: String, file: File, look: PickedPlaces.Look, current: Set<ShardKey>, store: ShardStore): Boolean {
+    fun retires(id: String, file: File, look: PickedPlaces.Look, current: Set<ShardKey>, store: ShardStore, changed: (was: String) -> Boolean): Boolean {
         val keys = look.holders[id].orEmpty()
         if (keys.isEmpty() || !keys.all { it in current && store[it]?.fewerZooms == false && store.saved(it) }) return false
-        return try {
+        val was = try {
             PlaceFinder.lend(file) { open ->
                 var all = true
                 SearchIndexScan.forEachPlace(open) { look.covers(id, it.lat, it.lon, it.minZoom).also { ok -> all = ok } }
-                all
-            } == true
+                if (all) COVERED else SearchIndexScan.source(open).fingerprint
+            } ?: return false
         } catch (e: IllegalArgumentException) {
-            true
+            return true
         }
+        return was == COVERED || changed(was) && was == COVERED
     }
+
+    private const val COVERED = ""
 
     /** Those of the shards [there] that nothing planned lies over and no box of [boxes] (west, south, east, north) touches; none while the boxes are not known. */
     fun orphans(there: Set<ShardKey>, planned: Set<ShardKey>, boxes: () -> List<DoubleArray>?): List<ShardKey> {

@@ -23,6 +23,7 @@ import io.github.jasondorjeshort.dystopo.packs.HeldPart
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.packs.VectorProfile
+import io.github.jasondorjeshort.dystopo.search.ByteFeed
 import io.github.jasondorjeshort.dystopo.search.MultiPackSearch
 import io.github.jasondorjeshort.dystopo.search.PlaceKind
 import io.github.jasondorjeshort.dystopo.search.SearchEntry
@@ -495,13 +496,21 @@ class SearchShardsAppTest {
         val file = old(paradise, longmire)
         val look = run(phone, Work { it.zooms.dropLast(1) }).second
         val keys = look.plan.keys
-        fun goes(id: String = here.holder, f: File = file, current: Set<ShardKey> = keys) = ShardRules.retires(id, f, look, current, store)
+        var other = false // the holder's tiles are not those the file was built from
+        val asked = ArrayList<String>()
+        fun goes(id: String = here.holder, f: File = file, current: Set<ShardKey> = keys) = ShardRules.retires(id, f, look, current, store) { was -> asked += was; other }
         assertFalse(goes(), "a shard of fewer zooms has fewer places")
         run(phone)
         assertTrue(goes())
         assertFalse(goes(current = emptySet()), "not up to date")
         assertFalse(goes(id = "area:another"), "no shard at all")
+        assertEquals(emptyList(), asked, "looked up only where a place is missing")
         assertFalse(goes(f = old(paradise, chamonix)), "a place where the shards read nothing")
+        assertEquals(listOf("old"), asked)
+        other = true
+        assertTrue(goes(f = old(paradise, chamonix)), "the area was made smaller: the place is no longer held")
+        assertFalse(goes(f = old(paradise, chamonix), current = emptySet()) || goes(id = "area:another", f = old(paradise, chamonix)), "its own shards first")
+        other = false
         assertTrue(goes(f = old(paradise)))
         assertTrue(goes(f = File(dir, "bad.idx").apply { writeBytes(old(paradise).readBytes().copyOf(9)) }), "it answers nothing")
         File(store.dir, keys.single().fileName).let { it.writeBytes(it.readBytes().copyOf(20)) }
@@ -588,6 +597,32 @@ class SearchShardsAppTest {
         assertEquals(listOf("Paradise"), late.hits.map { it.hit.entry.name })
         assertTrue(late.cutShort)
         assertTrue(finder(spare = 0).find("paradise", null, null, 10, null, { true }) { files.map { held(it) } to emptyList() }.let { it.hits.isEmpty() && it.cutShort }, "nobody waits for it")
+    }
+
+    @Test
+    fun aFileReadThroughIsLeftWhenTheTimeIsUpOrOtherWordsCome() {
+        val f = File(dir, "large").apply { writeBytes(index("large", *Array(400) { "Paradise $it" }).encode()) }
+        var reads = 0
+        var tick = 0L
+        fun ask(stop: () -> Boolean = { false }): MultiPackSearch.Found {
+            reads = 0
+            val slow = PlaceFinder.Held("large", "large", { null }, 1, { error("no room") }) { give ->
+                PlaceFinder.lend(f) { open -> give { open().let { feed -> ByteFeed { into -> clock += tick; reads++; ByteArray(500).let { b -> feed.read(b).also { n -> if (n > 0) b.copyInto(into, 0, 0, n) } } } } } }
+            }
+            return finder(spare = 0).find("paradise", null, null, 10, null, stop) { listOf(slow) to emptyList() }
+        }
+        assertTrue(ask().let { it.hits.size == 10 && !it.cutShort })
+        val all = reads
+        assertTrue(all > 20, "$all reads")
+        tick = 1_500L / (all / 4) // up in the middle of the words
+        assertTrue(ask().let { it.hits.isEmpty() && it.cutShort })
+        assertTrue(reads < all / 2, "$reads of $all")
+        tick = 1_500L / (all * 7 / 8) // up while the places are read: those read by then are listed
+        assertTrue(ask().let { it.hits.isNotEmpty() && it.cutShort })
+        assertTrue(reads < all, "$reads of $all")
+        tick = 0
+        assertTrue(ask { reads >= 3 }.cutShort)
+        assertEquals(3, reads, "other words were typed")
     }
 
     // ---- the box ----
