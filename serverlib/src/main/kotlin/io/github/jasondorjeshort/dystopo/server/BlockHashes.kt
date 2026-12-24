@@ -45,7 +45,8 @@ import java.util.zip.CRC32
  * **When it is worked out.** On the first ask, on a few low-priority threads; the ask waits at most [waitMs] and answers the rest
  * as pending, going on in the background, so no request thread is held (as `/build` answers 202 and `/catalog` hashes behind).
  * What a request thread does itself, looking a listing's blocks up in the packs' directories and reading one block's tiles, is
- * done by [MAX_WORKING] requests at once; one more is a 429, so the other threads stay free for tiles.
+ * done by [MAX_WORKING] requests at once. T598: up to [MAX_IN_LINE] more wait [BUSY_WAIT_MS] for a place, in the order they came;
+ * what comes on top, or waited in vain, is a 429, so the other threads stay free for tiles.
  *
  * **What is kept.** A block's hash, not its tiles': [RECORD] bytes on disk and about 100 in memory. On disk under `hashes/` in the
  * tile cache, a file per version and [REGION] by [REGION] tiles, so it survives a restart and is used again when a pack comes back;
@@ -59,6 +60,7 @@ class BlockHashes(
     dir: File,
     private val waitMs: Long = WAIT_MS,
     private val retryMs: Long = RETRY_BROKEN_MS,
+    private val busyWaitMs: Long = BUSY_WAIT_MS,
     workers: Int = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4),
 ) {
     /** One block to one depth, in a Long: the zoom, the depth and the tile, which is under 2^13 each way. */
@@ -176,11 +178,25 @@ class BlockHashes(
     /** Asks waiting for the workers at once; one more is answered with what is known. */
     private val waiting = Semaphore(MAX_WAITING)
 
-    /** Requests looking up or reading on their own thread. */
-    internal val working = Semaphore(MAX_WORKING)
+    /** Requests looking up or reading on their own thread; fair, so that asking without pause does not pass those in line. */
+    internal val working = Semaphore(MAX_WORKING, true)
+
+    /** Requests waiting for a place in [working]. */
+    internal val inLine = Semaphore(MAX_IN_LINE)
+
+    /**
+     * A place in [working], waited for in line. `/blocks` holds 14 request threads at most: [MAX_WORKING] at work, [MAX_IN_LINE] in
+     * line, and [MAX_WAITING] listings that have left their place and wait [waitMs] for the workers.
+     */
+    private fun place(): Boolean {
+        // The timed form keeps to the line; the plain one would pass it.
+        if (working.tryAcquire(0, TimeUnit.MILLISECONDS)) return true
+        if (!inLine.tryAcquire()) return false
+        try { return working.tryAcquire(busyWaitMs, TimeUnit.MILLISECONDS) } finally { inLine.release() }
+    }
 
     private inline fun <T> working(f: () -> T): T {
-        if (!working.tryAcquire()) throw Refused(429, "the server is busy with other asks for blocks; ask again", BUSY_RETRY_S)
+        if (!place()) throw Refused(429, "the server is busy with other asks for blocks; ask again", BUSY_RETRY_S)
         try { return f() } finally { working.release() }
     }
 
@@ -523,6 +539,10 @@ class BlockHashes(
         const val RETRY_AFTER_S = 5
         private const val MAX_WAITING = 4
         const val MAX_WORKING = 4
+
+        /** See [place]: with the others 14 of the 32 threads a server has by default. */
+        const val MAX_IN_LINE = 6
+        const val BUSY_WAIT_MS = 500L
         const val BUSY_RETRY_S = 2
         private const val MAX_QUEUED = 4 * MAX_BLOCKS
 

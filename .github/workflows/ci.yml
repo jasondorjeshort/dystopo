@@ -159,7 +159,9 @@ jobs:
       # files (water polygons change upstream daily; one cold run a month, about a minute) with no hand bump.
       - name: Planetiler aux cache key
         id: auxkey
-        run: echo "key=planetiler-aux-$(grep -E '_URL = ' tilebuild/src/main/kotlin/io/github/jasondorjeshort/dystopo/tilebuild/Profiles.kt | sha256sum | cut -c1-12)-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "key=planetiler-aux-$(grep -E '_URL = ' tilebuild/src/main/kotlin/io/github/jasondorjeshort/dystopo/tilebuild/Profiles.kt | sha256sum | cut -c1-12)-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+          echo "outline=extract-outline-$(grep -E '"urls": \[' .github/workflows/ci.yml | sha256sum | cut -c1-12)-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
 
       - name: Restore Planetiler's aux data
         uses: actions/cache@v4
@@ -169,10 +171,20 @@ jobs:
             ci-cache/planetiler/*.index
           key: ${{ steps.auxkey.outputs.key }}
 
+      # T598: the region's outline (.poly, a few KB), kept as the aux data is and fetched fresh each month, so the extract host
+      # is asked for it once a month and not on every run; the key has a hash of the config line below that names the region.
+      # Never the extract: the test is that the server downloads it.
+      - name: Restore the extract's outline
+        uses: actions/cache@v4
+        with:
+          path: ci-cache/extracts/*.poly
+          key: ${{ steps.auxkey.outputs.outline }}
+
       - name: Run it; check /healthz, the token, /catalog and tilebuild
         run: |
           mkdir -p ci-cache/planetiler ci-out
           chmod -R a+rwX ci-cache ci-out
+          if ls ci-cache/extracts/*.osm.pbf 2> /dev/null; then echo "::error::the extract is there already, so its download would not be tested"; exit 1; fi
           cat > /tmp/server.json <<'JSON'
           {"extractDownloads": {"urls": ["https://download.geofabrik.de/europe/liechtenstein-260101.osm.pbf"], "maxMb": 64,
            "sha256": {"liechtenstein": "38c281920dcf599754a1e58f399b88c35d18b40dff932bd4dd926aa1a79cda76"}}}
@@ -209,14 +221,16 @@ jobs:
         run: |
           AUTH='Authorization: Bearer ci-token'
           # T597: POST /build with query $1, expecting status $2: the answer is printed whatever it is (kept in /tmp/job.json).
-          # A 503 with retryAfterS (the region's outline could not be read) is asked again after that wait, three tries in all.
+          # A 503 with retryAfterS (the region's outline could not be read) is asked again after that wait, which the server
+          # doubles each time (10 s, 20 s, ...); T598: for 3 minutes, as the extract host refuses connections for a while at times.
           ask_build() {
-            for TRY in 1 2 3; do
+            local UNTIL=$((SECONDS + 180))
+            while true; do
               CODE=$(curl -sS -o /tmp/job.json -w '%{http_code}' -H "$AUTH" -X POST "localhost:8080/build?$1")
               echo "POST /build?$1: HTTP $CODE"; cat /tmp/job.json; echo
               if [ "$CODE" = "$2" ]; then return 0; fi
               WAIT=$(python3 -c 'import json; print(json.load(open("/tmp/job.json")).get("retryAfterS") or "")' || true)
-              if [ "$CODE" != 503 ] || [ -z "$WAIT" ] || [ "$TRY" = 3 ]; then break; fi
+              if [ "$CODE" != 503 ] || [ -z "$WAIT" ] || [ $((SECONDS + WAIT)) -ge $UNTIL ]; then break; fi
               echo "asking again in $((WAIT + 1)) s"; sleep $((WAIT + 1))
             done
             echo "::error::POST /build answered $CODE, not $2: $(head -c 600 /tmp/job.json)"
@@ -224,16 +238,27 @@ jobs:
           }
           # A box over the Overpass cap that no extract covers is refused with 422 (T66).
           ask_build 'name=far&bbox=6.6,45.6,7.2,46.0&minZoom=8&maxZoom=9&profile=outdoors' 422
-          ask_build 'name=ci-small&bbox=9.54,47.11,9.60,47.16&minZoom=8&maxZoom=10&profile=outdoors&source=extract' 202
-          ID=$(python3 -c 'import json; print(json.load(open("/tmp/job.json"))["id"])')
-          for i in $(seq 1 280); do
-            curl -fsS -H "$AUTH" "localhost:8080/build/$ID" > /tmp/job.json
-            STATUS=$(python3 -c 'import json; d = json.load(open("/tmp/job.json")); print(d["status"])')
-            [ "$STATUS" = done ] || [ "$STATUS" = failed ] || [ "$STATUS" = cancelled ] && break
-            [ $((i % 12)) = 0 ] && python3 -c 'import json; d = json.load(open("/tmp/job.json")); print(d["phase"], d["download"], d["detail"])'
-            sleep 5
+          build_small() {
+            ask_build 'name=ci-small&bbox=9.54,47.11,9.60,47.16&minZoom=8&maxZoom=10&profile=outdoors&source=extract' 202
+            ID=$(python3 -c 'import json; print(json.load(open("/tmp/job.json"))["id"])')
+            for i in $(seq 1 280); do
+              curl -fsS -H "$AUTH" "localhost:8080/build/$ID" > /tmp/job.json
+              STATUS=$(python3 -c 'import json; d = json.load(open("/tmp/job.json")); print(d["status"])')
+              [ "$STATUS" = done ] || [ "$STATUS" = failed ] || [ "$STATUS" = cancelled ] && break
+              [ $((i % 12)) = 0 ] && python3 -c 'import json; d = json.load(open("/tmp/job.json")); print(d["phase"], d["download"], d["detail"])'
+              sleep 5
+            done
+            cat /tmp/job.json; echo
+          }
+          # T598: with the outline kept, the same outage meets the extract's download first, which fails the job: built again
+          # for 3 minutes too, at the same pace. Any other failure, a wrong checksum included, stands at once.
+          UNTIL=$((SECONDS + 180)); PAUSE=10
+          while true; do
+            build_small
+            if ! python3 -c 'import json, sys; e = json.load(open("/tmp/job.json"))["error"] or ""; sys.exit(not (e.startswith("downloading the ") and "sha256" not in e))'; then break; fi
+            if [ $((SECONDS + PAUSE)) -ge $UNTIL ]; then break; fi
+            echo "the download failed; building again in $PAUSE s"; sleep $PAUSE; PAUSE=$((PAUSE * 2))
           done
-          cat /tmp/job.json; echo
           curl -fsS localhost:8080/catalog > /tmp/catalog.json
           python3 - <<'PY'
           import json
