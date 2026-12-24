@@ -253,17 +253,18 @@ class PartitionedGraphBuild(
     /**
      * Proposal 0081's B: the partition ([px], [py]) at [ZOOM] from its own tiles [ids] (at zoom [z]) alone, written as a [GraphTileFile.VERSION]
      * file with one tile entry, or none when no routable line lies in it. Its source is ([fileName], [fingerprint]).
+     * T578a: with [openMapTiles], the tiles [outdoors] are of the outdoors schema all the same.
      */
     fun partition(
         z: Int, px: Int, py: Int, ids: List<Long>, fileName: String, fingerprint: String, builtAtMs: Long = 0L, openMapTiles: Boolean = true,
-        drive: Boolean = true, read: (Int, Int, Int) -> ByteArray?,
+        drive: Boolean = true, outdoors: Set<Long> = emptySet(), read: (Int, Int, Int) -> ByteArray?,
     ): Piece {
         require(z in ZOOM..RoutingGraphBuilder.MAX_ZOOM) { "partitions need tiles at z$ZOOM to z${RoutingGraphBuilder.MAX_ZOOM}" }
         val shift = z - ZOOM
         val own = ids.filter { val t = TileIds.toZxy(it); t.z == z && t.x shr shift == px && t.y shr shift == py }.sorted()
         require(own.size == ids.size) { "a tile outside partition $px/$py" }
         val present = own.mapTo(HashSet()) { val t = TileIds.toZxy(it); RoutingGraphBuilder.tileKey(t.x, t.y) }
-        return piece(z, px, py, own, present, null, GraphSource(fileName, fingerprint, demFingerprint, z, builtAtMs, drive), openMapTiles, read)
+        return piece(z, px, py, own, present, null, GraphSource(fileName, fingerprint, demFingerprint, z, builtAtMs, drive), openMapTiles, outdoors, read)
     }
 
     /**
@@ -289,16 +290,16 @@ class PartitionedGraphBuild(
         }
         val present = HashSet<Long>()
         for (id in own) for (sq in cut(TileIds.toZxy(id))) present += RoutingGraphBuilder.tileKey(sq[0], sq[1])
-        return piece(CUT_FRAME, px, py, own, present, ::cut, GraphSource(fileName, fingerprint, demFingerprint, CUT_FRAME, builtAtMs, drive), openMapTiles, read)
+        return piece(CUT_FRAME, px, py, own, present, ::cut, GraphSource(fileName, fingerprint, demFingerprint, CUT_FRAME, builtAtMs, drive), openMapTiles, emptySet(), read)
     }
 
     private fun piece(
         frame: Int, px: Int, py: Int, ids: List<Long>, present: Set<Long>, squares: ((TileId) -> List<IntArray>)?, source: GraphSource,
-        openMapTiles: Boolean, read: (Int, Int, Int) -> ByteArray?,
+        openMapTiles: Boolean, outdoors: Set<Long>, read: (Int, Int, Int) -> ByteArray?,
     ): Piece {
         val t0 = clock()
         val builder = RoutingGraphBuilder(elevation, demFingerprint).withClock(clock)
-        val graph = builder.buildPiece(frame, ids, middleLat(py), source, openMapTiles, present, NO_SEED, squares, read)
+        val graph = builder.buildPiece(frame, ids, middleLat(py), source, openMapTiles, present, NO_SEED, squares, outdoors, read)
         val (tile, spilled) = own(graph, px, py)
         val t = tile?.let { GraphTile(ZOOM, px, py, canonical(it.graph)) }
         return Piece(px, py, t, GraphTileFile.encode(source, ZOOM, listOfNotNull(t)), builder.stats, spilled, clock() - t0)

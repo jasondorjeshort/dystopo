@@ -124,8 +124,10 @@ class RoutePiecesTest {
 
     private inner class Phone(vararg val copies: Copy, val browsed: Map<Triple<Int, Int, Int>, ByteArray> = emptyMap()) {
         val asked = HashSet<Pair<Holdings.Role, Triple<Int, Int, Int>>>()
+        var onRead: () -> Unit = {}
         private fun of(copy: String, role: Holdings.Role, z: Int, x: Int, y: Int): ByteArray? {
             asked += role to Triple(z, x, y)
+            onRead()
             return copies.firstOrNull { it.id(role) == copy }?.let { if (role == Holdings.Role.DEM) it.heights else it.roads }?.get(Triple(z, x, y))
         }
         private fun role(ext: String) = if (ext == "png") Holdings.Role.DEM else Holdings.Role.VECTOR
@@ -313,6 +315,66 @@ class RoutePiecesTest {
         kotlin.test.assertFailsWith<java.nio.channels.ClosedChannelException> { fault.bring(west) }
     }
 
+    /** The maps are closed under the build's own reads: at a road's tile, and at a height's. */
+    @Test
+    fun aMapSwitchedUnderTheBuildsOwnReadsIsReadAgainFromTheNewOnes() {
+        for (left in listOf(5, 66)) {
+            val phone = Phone(Copy("t", map = true).fill(west, east))
+            var opened = 0
+            var building = false
+            var n = left
+            fun closed(reopen: () -> Unit) = Phone(*phone.copies).apply { onRead = { if (building && --n < 0) { reopen(); throw java.nio.channels.ClosedChannelException() } } }.picked
+            val store = PieceStore(File(dir, "at $left"))
+            val work = Work()
+            val turns = object : PieceRun.Work by work { override fun turn(block: () -> Unit) { building = true; try { block() } finally { building = false } } }
+            val first = closed { opened++ }
+            val run = PieceRun(store, { if (opened == 0) first else phone.picked }, { TileService.kotlinDecoder }, turns, moved = { opened })
+            both.forEach { assertNotNull(run.bring(it)) }
+            assertEquals(1, opened, "closed at read $left")
+            assertEquals(both, work.built)
+            assertEquals(listOf(west), work.again)
+            val whole = PieceStore(File(dir, "whole $left"))
+            assertEquals(run(whole, phone, Work()).bring(west)!!.path.readBytes().toList(), store.last(west)!!.path.readBytes().toList(), "the piece of an undisturbed build")
+            n = left
+            val broken = closed {}
+            kotlin.test.assertFailsWith<java.nio.channels.ClosedChannelException> { PieceRun(PieceStore(File(dir, "broken $left")), { broken }, { TileService.kotlinDecoder }, turns).bring(west) }
+        }
+    }
+
+    /** One look at a large area asks for more blocks than the picks keep: every block's number is another then, no tile is. */
+    @Test
+    fun aPieceIsKeptThoughThePicksForgotItsBlockMeanwhile() {
+        val area = Copy("src", map = false).fill(west, east)
+        val phone = Phone(area)
+        val areas = listOf(area.holding)
+        val picks = io.github.jasondorjeshort.dystopo.app.HeldPicks({ areas }) { true }
+        val picked = PickedTiles(phone.held, picks::block)
+        fun numbers(s: Square) = listOf(picks.generationOf(BlockKey(BlockLayer.MAP, 11, s.x, s.y))) + PieceKey.tiles(s.x, s.y, 13).map { (x, y) -> picks.generationOf(BlockKey(BlockLayer.ELEVATION, 13, x, y)) }
+        val before = numbers(west)
+        fun look() { for (i in 0 until 2100) picks.block(BlockKey(BlockLayer.MAP, 11, i % 50, i / 50)) }
+        val work = Work()
+        val busy = object : PieceRun.Work by work { override fun turn(block: () -> Unit) { block(); look() } override fun checkpoint() {} override fun admit(s: Square, size: Sizes) { look() } }
+        val store = PieceStore(pieces)
+        assertNotNull(PieceRun(store, { picked }, { TileService.kotlinDecoder }, busy, moved = ::numbers).bring(west))
+        assertNotEquals(before, numbers(west), "the picks forgot the block")
+        assertEquals(listOf(west), work.built)
+    }
+
+    @Test
+    fun aPieceOfATileStoredAnewMeanwhileIsBuiltAgain() {
+        val area = Copy("src", map = false).fill(west)
+        val phone = Phone(area)
+        val stamp = phone.picked.stamp(west)
+        var fresh = false
+        val work = Work()
+        val late = object : PieceRun.Work by work { override fun checkpoint() { if (!fresh) { fresh = true; area.roads[Triple(14, px * 8, py * 8)] = road(3, 3, "New") } } } // at the build's first tile
+        val store = PieceStore(pieces)
+        val p = assertNotNull(PieceRun(store, { phone.picked }, { TileService.kotlinDecoder }, late).bring(west))
+        assertEquals(stamp, phone.picked.stamp(west), "the copy and its tiles are named as before")
+        assertEquals(phone.picked.tiles(west)!!.key, p.key)
+        assertEquals(listOf(p.key), store.keys(west), "nothing is kept under the key of the tiles before")
+    }
+
     @Test
     fun aMapSwitchedMidTakeoverIsNoFailure() {
         val area = Copy("src", map = false).fill(west, east)
@@ -342,6 +404,33 @@ class RoutePiecesTest {
     }
 
     @Test
+    fun onlyARealFailureUsesARetryUp() {
+        val a = RoutePieces.Seen("maps", 1, 0)
+        val b = RoutePieces.Seen("maps opened again", 2, 0)
+        val more = RoutePieces.Seen("maps", 2, 0)
+        assertEquals(2, RoutePieces.failures(1, java.io.IOException("a damaged file"), a, more))
+        assertEquals(1, RoutePieces.failures(1, PieceRun.Changing(west), a, more), "a download at work in the block")
+        assertEquals(1, RoutePieces.failures(1, java.nio.channels.ClosedChannelException(), a, b), "the maps were opened anew")
+        assertEquals(2, RoutePieces.failures(1, IllegalStateException("no tiles"), a, b))
+        // The block that failed is remembered, and the next build is not begun while it has the same tiles: nothing is used up then.
+        val f = RoutePieces.failed(null, java.io.IOException("a damaged file"), a, more, west to "stamp")
+        assertEquals(1 to (west to "stamp"), f.count to f.at)
+        assertSame(f, RoutePieces.failed(f, RoutePieces.SameFault(f.words), more, more, null))
+        assertNull(RoutePieces.failed(f, PieceRun.Changing(east), a, more, east to "stamp").at, "no fault of its tiles: asked again at the next change")
+    }
+
+    @Test
+    fun aRouteKeepsTheNetworkItBeganWith() {
+        val s = RoutePlanner.State("t", File(dir, "t.pmtiles"), null, File(dir, "t.idx"), 0, 0, doubleArrayOf(-180.0, -85.0, 180.0, 85.0))
+        val phone = Phone(Copy("t", map = true).fill(west))
+        s.net = PieceNet(mapOf(west to PieceNet.Held(run(PieceStore(pieces), phone, Work()).bring(west)!!.graph, PieceNet.CURRENT)))
+        val open = RoutePlanner.open(listOf(s)).single()
+        s.net = null // the map is looked up again while the route waits for an area
+        assertTrue(open.holds(46.79, -121.735))
+        assertEquals(1, PieceNet.merge(listOfNotNull(open.net)).size)
+    }
+
+    @Test
     fun aPieceDeletedReplacedOrDamagedIsAHoleThenBuiltAgain() {
         val phone = Phone(Copy("src", map = false).fill(west))
         val store = PieceStore(pieces)
@@ -364,6 +453,26 @@ class RoutePiecesTest {
         assertNull(store.get(west, q.key))
         run(store, phone, work).bring(west)
         assertEquals(3, work.built.size)
+    }
+
+    /** An outdoors tile's `access` is about walking, the public schema's closes a road to all: each tile of a mixed block is read as its own. */
+    @Test
+    fun aMixedBlocksTilesAreReadEachUnderItsSchema() {
+        fun track(name: String) = VectorTile(listOf(Layer("transportation", listOf(
+            Feature(null, mapOf("class" to Value.StringValue("track"), "access" to Value.StringValue("no"), "name" to Value.StringValue(name)), Geometry.Lines(listOf(listOf(TilePoint(500, 500), TilePoint(3500, 3000))))),
+        )))).encode()
+        val a = Triple(14, px * 8 + 1, py * 8 + 1)
+        val b = Triple(14, px * 8 + 5, py * 8 + 5)
+        val map = Copy("t", map = true).fill(west).apply { roads[a] = track("Outdoors"); roads.remove(b) }
+        val area = Copy("src", map = false, schema = MapSchema.PUBLIC).apply { roads[b] = track("Public") }
+        val phone = Phone(map, area)
+        val tile = run(PieceStore(pieces), phone, Work()).bring(west)!!.graph.archive!!.tile(west.x, west.y)!!
+        fun flags(name: String) = (0 until tile.edgeCount).filter { tile.name(it) == name }.map { tile.edgeFlags[it].toInt() and io.github.jasondorjeshort.dystopo.routing.WayAttrs.MOTOR_NO }.toSet()
+        assertEquals(setOf(io.github.jasondorjeshort.dystopo.routing.WayAttrs.MOTOR_NO), flags("Public"))
+        assertEquals(setOf(0), flags("Outdoors"), "closed to walkers, not to cars")
+        // and the key tells which tile was read as which
+        val swapped = Phone(Copy("t", map = true, schema = MapSchema.PUBLIC).apply { roads += map.roads; heights += map.heights }, Copy("src", map = false).apply { roads[b] = track("Public") })
+        assertNotEquals(phone.picked.tiles(west)!!.key, swapped.picked.tiles(west)!!.key)
     }
 
     // ---- the graphs from before ----
@@ -401,6 +510,46 @@ class RoutePiecesTest {
         assertFalse(old.file.exists(), "the old file goes once every piece is there")
         assertTrue(work.built.isEmpty(), "their key is the picked tiles'")
         assertEquals(before, assertIs<RouteResult.Found>(crosses(store, phone)).plan.distanceM, 1.0)
+    }
+
+    @Test
+    fun eachBlockCountsAsItIsTakenOver() {
+        val area = Copy("src", map = false).fill(west, east)
+        val phone = Phone(area)
+        val old = oldGraph(area)
+        val passed = ArrayList<Square>()
+        val seen = ArrayList<Int>()
+        val work = object : PieceRun.Work by Work() { override fun begin(s: Square) { seen += passed.size } }
+        PieceRun(PieceStore(pieces), { phone.picked }, { TileService.kotlinDecoder }, work).all(old, both) { passed += it }
+        assertEquals(both.toSet(), passed.toSet())
+        assertEquals(2, passed.size)
+        assertEquals(listOf(0, 1), seen.take(2), "one is counted when the second begins")
+        assertFalse(old.file.exists())
+    }
+
+    /** A map whose tiles end at z10: v0.1.60 made one graph of them, no block has a key at that zoom. */
+    @Test
+    fun aMapEndingAboveTheBlocksZoomIsNoFailureAndLeavesTheOthersAlone() {
+        val wide = Copy("wide", map = true).apply { for (x in px / 2..px / 2 + 1) roads[Triple(10, x, py / 2)] = road(x, py / 2) }
+        val area = Copy("src", map = false).fill(west)
+        val phone = Phone(wide, area)
+        val g = RoutingGraphBuilder(null, "").build(10, wide.roads.keys.map { (z, x, y) -> TileIds.fromZxy(z, x, y) }.sorted(), 46.79, "wide-graph.idx", "w:1", 7L) { z, x, y -> wide.roads[Triple(z, x, y)] }
+        val file = File(dir, "wide-graph.idx").apply { writeBytes(RoutePieces.oldFile(g)) }
+        val old = assertNotNull(OldGraph.open(file, phone.picked.of(10) { it.copy == "map:wide@1" }) { true })
+        val work = Work()
+        val r = PieceRun(PieceStore(pieces), { phone.picked }, { TileService.kotlinDecoder }, work, olds = { s -> listOf(old).filter { it.has(s) } })
+        r.adopt(old)
+        assertEquals(emptyList(), work.adopted)
+        assertNotNull(r.bring(west), "the area over the same ground")
+        assertEquals(listOf(west), work.built)
+        assertNotNull(old.piece(west).archive, "and the old graph still answers")
+        // where nothing else does: a block another holder has a piece of, also one from before, is that one's
+        val net = PieceNet.wide(old)
+        assertTrue(net.wide && net.has(46.79, -121.735) && net.files.size == old.blocks.size)
+        val other = PieceNet(mapOf(west to PieceNet.Held(old.piece(east), 9)))
+        val merged = PieceNet.merge(listOf(net, other))
+        assertEquals(old.blocks.size, merged.size)
+        assertTrue(merged.none { it === old.piece(west) })
     }
 
     @Test
@@ -549,6 +698,14 @@ class RoutePiecesTest {
         val box = doubleArrayOf(-121.76, 46.78, -121.74, 46.80)
         assertEquals(listOf(Square(5, 5)), RoutePieces.orphans(setOf(west, Square(5, 5)), listOf(box)))
         assertContentEquals(emptyList<Square>().toTypedArray(), RoutePieces.orphans(emptySet(), emptyList()).toTypedArray())
+    }
+
+    @Test
+    fun mapsOnAStorageThatIsAwayKeepTheirPieces() {
+        val outer = File(dir, "sd")
+        assertTrue(RoutePieces.sweeps(outer) { true })
+        assertFalse(RoutePieces.sweeps(outer) { false }, "there, but not mounted")
+        assertFalse(RoutePieces.sweeps(null) { true }, "the system names none")
     }
 
     @Test

@@ -121,8 +121,9 @@ object AreaRouting {
         /** T578a: what [net] was looked up under. */
         @Volatile var seen: RoutePieces.Seen? = null
 
-        /** T578a: how many builds in a row failed, this one's among them ([RoutePieces.again]). */
-        @Volatile var failures = 0
+        /** T578a: the builds in a row that failed, this one's among them ([RoutePieces.again]), and the pieces' run while one goes on. */
+        @Volatile var failure: RoutePieces.Failure? = null
+        @Volatile var run: PieceRun? = null
         val piecesBuilt = java.util.concurrent.atomic.AtomicInteger()
         val piecesAdopted = java.util.concurrent.atomic.AtomicInteger()
         val routable: Boolean get() = net != null || archive != null
@@ -170,16 +171,13 @@ object AreaRouting {
             val retry = cur?.status == "refused" && !cur.neverFits && SystemClock.elapsedRealtime() - cur.refusedAt >= RoutePlanner.REFUSED_RETRY_MS // T465
             val again = cur?.status == "cancelled" // T473: a cancelled build goes on from its staging when asked again
             // T578a: looked up again when a tile somewhere changed or a piece was found damaged; one that is current costs no build
-            val moved = (cur?.net != null || cur?.status == "error") && RoutePieces.again(cur?.status, cur?.seen, RoutePieces.seen(app), cur?.failures ?: 0)
+            val moved = (cur?.net != null || cur?.status == "error") && RoutePieces.again(cur?.status, cur?.seen, RoutePieces.seen(app), cur?.failure?.count ?: 0)
             if (cur != null && cur.stamp == stampOf(r) && !retry && !again && !moved && (!rebuild || cur.busy)) return cur
             val before = cur?.net?.takeIf { moved && !rebuild && cur.stamp == stampOf(r) && cur.seen?.damaged == RoutePieces.seen(app).damaged }
             cur?.let { close(it) }
             val s = AreaState(r, fileFor(app, r.id))
             s.before = before
-            if (moved && cur?.status == "error" && cur.stamp == s.stamp) {
-                s.failures = cur.failures
-                Log.i(RoutePlanner.TAG, "routes for ${r.name}: built again (${cur.failures} of ${RoutePieces.RETRIES}), what the phone holds changed since it failed: ${cur.error}")
-            }
+            if (moved && cur?.status == "error" && cur.stamp == s.stamp) s.failure = cur.failure
             states[r.id] = s
             val looked = RoutePieces.looker.submit(java.util.concurrent.Callable { lookUp(app, s, rebuild) })
             worker.execute { sweepOrphans(app); run(s, looked, rebuild, force) }
@@ -323,11 +321,13 @@ object AreaRouting {
                 s.error = e.message
             }
         } catch (e: Exception) {
-            s.error = "${e.javaClass.simpleName}: ${e.message}"
-            s.failures++
+            val f = RoutePieces.failed(s.failure, e, s.seen, RoutePieces.seen(DystopoApp.instance), s.run?.at)
+            s.failure = f
+            s.error = f.words
             s.status = "error"
             Log.w(RoutePlanner.TAG, "area graph for ${r.name} failed", e)
         } finally {
+            s.run = null
             s.answers.countDown()
             s.finished.countDown()
             // T559 (2): a route waits for the end, however it came; not when a newer state builds the area now
@@ -378,10 +378,10 @@ object AreaRouting {
     /** T578a: what there is of the area's pieces, on [RoutePieces.looker]: routes have it at once, whoever builds meanwhile. Null: an area above z11, built whole. */
     private fun lookUp(app: DystopoApp, s: AreaState, rebuild: Boolean): RoutePieces.Looked? {
         val t0 = SystemClock.elapsedRealtime()
+        s.seen = RoutePieces.seen(app) // before anything is read
         val (zoom, squares) = squaresOf(s.record) ?: error("the area has no vector tiles")
         if (zoom < PartitionedGraphBuild.ZOOM) return null
         s.total = squares.size
-        s.seen = RoutePieces.seen(app)
         val old = if (rebuild) null else oldGraph(app, s.record, zoom)
         val lacking = if (rebuild) squares else RoutePieces.lacking(app, squares)
         val standing = !rebuild && wasBuilt(app, s)
@@ -420,11 +420,13 @@ object AreaRouting {
             override fun again(q: Square, why: java.io.IOException) = RoutePieces.noteAgain(r.name, q, why)
         }
         val run = RoutePieces.run(app, work)
+        s.run = run
         val lacking = squares.filter(run::lacks)
         s.done = squares.size - lacking.size
         s.resumedFrom = s.done
         if (old != null || lacking.isNotEmpty()) {
             s.rebuildReason = when { rebuild -> "requested"; old != null -> "a graph from before the pieces"; built || s.done > 0 -> "stale (the area's tiles changed)"; else -> "missing" }
+            if (!rebuild) s.failure?.let { RoutePieces.tryAgain(app, r.name, it) }
             GraphBuilds.askUnlessWatched(r.id, "routes of ${r.name} not current at their load") // T559: built under its notification
             // T473 (ADR 0071 rules 1 and 3): the build runs on screen or under a notified job, never without either.
             pauseFor(s)
@@ -433,9 +435,7 @@ object AreaRouting {
             HeapGuard.watch("area-graph").use { w ->
                 s.heapStartBytes = w.startBytes
                 try {
-                    old?.let(run::adopt)
-                    for (q in squares) if (run.lacks(q)) { run.bring(q); s.done++; s.log.partition(s, w.peakBytes) }
-                    old?.let { run.retire(it, squares) }
+                    run.all(old, squares) { s.done++; s.log.partition(s, w.peakBytes) }
                 } finally {
                     s.peakHeapBytes = w.peakBytes
                 }
@@ -809,6 +809,8 @@ object AreaRouting {
     class End(
         val lat: Double, val lon: Double, val layer: String, val area: Areas.Record? = null, val disc: Disc? = null, val areaState: AreaState? = null,
         val why: String? = null,
+        /** T578a: what an `area` end routes on, as it was when the route asked: the state may be looked up anew meanwhile. */
+        val net: PieceNet? = null, val archive: GraphTileArchive? = null,
     ) {
         fun json(): Map<String, Any?> = linkedMapOf(
             "lat" to lat, "lon" to lon, "layer" to layer, "area" to area?.id, "areaName" to area?.name, "discBecause" to why,
@@ -901,13 +903,15 @@ object AreaRouting {
                 waiting = s // T473: the card's "Building routes for <area>: N of M"
                 try { s.await(left) } finally { if (waiting === s) waiting = null }
             }
-            val (layer, why) = endLayer(s.routable, s.status)
-            if (layer == "area") out += End(la, lo, "area", r, areaState = s)
+            val net = s.net
+            val file = s.archive
+            val (layer, why) = endLayer(net != null || file != null, s.status)
+            if (layer == "area") out += End(la, lo, "area", r, areaState = s, net = net, archive = file)
             else { out += End(la, lo, "disc", r, areaState = s, why = why); needDisc.getOrPut(r.id) { ArrayList() } += i }
         }
         val t1 = SystemClock.elapsedRealtime()
         val built = ArrayList<GraphTileArchive>()
-        for (s in out.mapNotNull { it.areaState?.archive }.distinct()) built += s
+        for (s in out.mapNotNull { it.archive }.distinct()) built += s
         for ((id, idx) in needDisc) {
             val ds = discsFor(records.getValue(id), idx.map { ends[it] })
             if (ds.isEmpty()) continue
@@ -918,7 +922,7 @@ object AreaRouting {
             for (d in ds) if (d.archive !in built) built += d.archive
         }
         val t2 = SystemClock.elapsedRealtime()
-        val nets = out.filter { it.layer == "area" }.mapNotNull { it.areaState?.net }.distinct()
+        val nets = out.mapNotNull { it.net }.distinct()
         return Selection(out, built, linkedMapOf("areas" to t1 - t0, "discs" to t2 - t1, "total" to t2 - t0), nets).also { last = it }
     }
 
@@ -1309,8 +1313,8 @@ object AreaRouting {
         val box = doubleArrayOf(b.minLon, b.minLat, b.maxLon, b.maxLat)
         return when (e.layer) {
             "area" -> {
-                val net = e.areaState?.net
-                val a = e.areaState?.archive
+                val net = e.net
+                val a = e.archive
                 if (net == null && a == null) return null
                 LongRoutes.EndMap("area:${r.id}", box) { deepest(r)?.let { (z, ids) -> if (net != null) LongRoutes.detail(r.name, net, z, ids) else LongRoutes.detail(r.name, a!!, z, ids) } }
             }
