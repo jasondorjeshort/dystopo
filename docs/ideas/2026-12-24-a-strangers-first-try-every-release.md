@@ -27,3 +27,14 @@ before either.
 - An agent has seen more apps than most hikers, so a clean run proves little; only its stumbles count.
 - The same three tasks every time, so releases compare, or others each time, so the app is not tuned to three.
 - Which model plays the stranger, and what a run costs (one emulator and one agent a release).
+
+Plan: one Opus-class pass, tooling and skills only. (1) A new `android-stranger.py` in `tools/` over `Device`: `start` (fresh
+install, a fix at Paradise), `look` (a PNG), `tap x y`, `swipe`, `type`, `back`, `signal on|off`, `walk` (fixes along a public
+line), `note`. It never prints a control's text or bounds and logs each action with its frame, so the counts come from the log.
+(2) A `stranger.md` template in the `brief` skill: the three tasks in a hiker's words, the same every release so releases
+compare; this tool only; 60 actions a task, then it gave up; a Sonnet-class agent, started without `CLAUDE.md` and the docs in
+its context (`claude -p` from an empty folder; unconfirmed, check first). (3) The `release` skill, step 5: one run after the
+draft's sweep, with its checked APK on an own emulator; it never blocks the release. The table (task, outcome, actions, wrong
+taps, misread words, frame) goes in step 8's log entry; a fault also in the last table gets an idea. (4) Verify: a
+`tools/test_*.py` with a fake adb (no command leaks a name); one run on the latest release, its table, tokens and time
+reported; `docs/reference/release-realism.md`. Out of scope: fixing what it finds, the sweep's own parts.
