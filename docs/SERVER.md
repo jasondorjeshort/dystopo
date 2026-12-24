@@ -133,6 +133,7 @@ key with its default.
 | `cacheDir` | `"cache"` | Downloads and generated tiles (`live/`, `openfreemap/`, `derived/`, `copernicus30/`, `3dep13/`, `3dep1m/`, `overpass/`, `glyphs/`, ...). The tile stores are capped (`cache.*`); the source downloads have a byte budget (`sources.*`). |
 | `outDir` | `"out"` | The offline maps the server holds: served under `/out/`, listed by `/catalog`, written by `/build`. Also holds the server's id, `server-id.txt` (T564; Backups, below). |
 | `buildGraphs` | `true` | T202: at startup and on `POST /catalog/refresh`, build the routing graph of every offline map in `outDir` that lacks a current one (The offline map's routing graph, below). `false` for a server too small for its offline maps. |
+| `pieces` | `true` | T582: build routing pieces for phones and answer `/route/piece` (Ready routing pieces, below). After the graph pass a background pass builds them, about one core for 0.1 to 0.3 s a square on a PC, longer on a small server, waiting while a build or a graph pass runs. `false`: none is built, hashed or served. With `buildGraphs` `false` and this `true` there is no pass, and each piece is built when a phone asks for it. |
 | `glyphsDir` | `null` | Glyph PBFs (`<font>/<range>.pbf`); null: `<cacheDir>/glyphs`. |
 | `fetchGlyphs` | `true` | At startup, download the glyph ranges the style uses (Noto Sans, SIL OFL) when missing. |
 | `glyphsUrl` | protomaps basemaps-assets | Where those glyphs come from. |
@@ -203,6 +204,8 @@ The same as `devtool serve --live` (`LiveTiles.kt` documents each), plus three:
   server's own id, 32 random hex digits that name no place, person or machine, so a phone that reaches one server
   at two addresses knows it. It is made at the first `GET /version` and kept in `<outDir>/server-id.txt`; it is
   absent when that file cannot be written (a phone then knows the server by its address, as an older server).
+- `POST /blocks`, `GET /blocks`, `GET /blocks/{layer}/{z}/{x}/{y}?depth=` (T581): content hashes of the tiles held here, by block,
+  and the date of their data; fetches and renders nothing. Below, What changed. Open.
 - `GET /assets/manifest.json` (T74): the style assets with their SHA-256: every glyph range of the style's
   fonts present in `glyphsDir` and the four sprite files, as `{"version", "files": [{"path", "url",
   "sha256", "bytes"}]}`. A phone fetches every file whose hash differs from its copy, so a changed sprite
@@ -380,7 +383,7 @@ recorded per offline map and not retried until the next start or refresh. Openin
 warm-up (Route planning, below), so a start now warms every offline map's overlay cells too (Rainier: 68 ms). The config key
 `buildGraphs` (default `true`; `devtool serve --live --no-build-graphs`) turns the pass off for a server too small for
 its offline maps; graphs then come only from the build phase or a route. The pass is `/stats` `graphs`: `enabled`, `state`
-(`off`, `idle`, `running`, `done`), `trigger` (`start`, `refresh`), the last pass's `built`, `failed`, `skipped`
+(`off`, `idle`, `running`, `done`, or `failed` when the pass itself broke off, with `error`), `trigger` (`start`, `refresh`), the last pass's `built`, `failed`, `skipped`
 (current already), `pending` and `ms`, `totalBuilt` and `totalFailed` since start, and `packs` (each offline map's
 `state` `pending`, `building`, `built`, `current` or `failed`, the `reason` it was built, `ms`, `buildMs`,
 `bytes`, `sha256`, `error`, and `overlay`, its warm-up); `/healthz` and `/metrics` carry the same counts under
@@ -408,6 +411,63 @@ already there (an identical rebuild, a route that ran first) it is reused (`acti
   box needs about 2.25 GB at the least and builds in 8 to 19 minutes depending on the heap (T149's series).
 - A graph rewritten later (by the next graph pass or the first route after the offline map changed)
   gets a new modification time, so its sidecar is stale and recomputed on the next catalog read.
+
+### Ready routing pieces (T582, ADR 0089 item 11)
+
+A phone keeps its routes in pieces, one per z11 map square, and builds a piece itself in seconds. A phone that holds the same
+tiles as an offline map of this server can take the piece ready made. The whole-map graph above stays as it is, for older apps and the browser
+page. A piece is asked for by its square and its **key** (`PieceKey`, a hash over the tiles it is built from), so a wrong or
+changed piece cannot be taken for the right one.
+
+**The ask:** `GET /route/piece?x=<x>&y=<y>&key=<key>`, `x` and `y` the z11 tile. z11 is implied; should a later version take
+a `z`, leaving it out will mean 11. The answer never waits for a build. Tell the answers apart by status and, for JSON, by `state`:
+
+| Status | Body | Meaning, and what a client does |
+| --- | --- | --- |
+| 200 | `application/octet-stream` | The piece: a routing graph file (`DYSG`) with one z11 tile, or none where the square has no roads. Store it only when its `fingerprint` is the key asked for and its checksums hold (one over the header, one over the tile); else build the piece on the phone. |
+| 202 | JSON, `state` `building` | Not ready: it is queued or being built (`ahead`: pieces before it), or this server has not yet hashed its tiles there and is busy hashing others, so **a later ask may answer `none`**. `retryAfterS`, also as `Retry-After`, 1 to 60 s. Under 10 s: ask again after that long, a few times at most. Otherwise build it on the phone. |
+| 404 | JSON, `state` `none` | Not this one. `why` is `outside` (no offline map here has map tiles in the square; `have` is empty), `key` (they have other tiles; `have` lists the keys this server could give there) or `off` (the config key `pieces` is `false`: the same for every square). Build it on the phone; asking again helps only after the phone's tiles or this server's offline maps changed (`GET /version`). |
+| 404 | JSON, `state` `failed` | This server tried and could not (`error`). Build it on the phone. It is tried again after the next graph pass or start. |
+| 404 | anything without `state` | A server from before T582 (`{"error": "no such route: /route/piece"}`; a much older one answers text). It has no pieces for any square: do not ask it again until its `/version` changes. |
+| 429 | JSON, `state` `busy` | 512 asked pieces are waiting, and this one was not queued. `Retry-After` is 60, so build it on the phone. |
+| 400, 405 | JSON, `error` | `x`, `y` or `key` missing or malformed; not a `GET`. A key of a later form is no 400: it is `none`. |
+| 401 | JSON, `error` | The server has users: a known token is needed, as for `/route` (The token, below). |
+| any other, any 5xx, or a `state` not listed here | | Build it on the phone, and ask this server for no more pieces for an hour. |
+
+Every JSON answer with a `state` repeats `x`, `y` and `key`. A 200 is `Cache-Control: private, max-age=31536000, immutable`: a key names one
+content for good, and a shared cache must not hand it to a caller without the token; every other answer of this route is `no-store`. Ask one or a few at a time. Until a pass has gone over an offline map, the first ask in a
+square reads and hashes its 80 tiles (0.1 to 0.3 s on a PC), two squares at a time in the whole server; every other answer takes a few milliseconds.
+
+**When the keys are equal.** The server makes a key from one offline map's own tiles, and a phone gets the same when it has the same
+content and calls `PieceKey.of` with the same arguments:
+
+- *map tiles:* the square's 64 tiles at z14 (the map's deepest zoom where it is less), each by `TileHash.map`; a tile the
+  offline map lacks is null, not `NONE`;
+- *heights:* the square's tiles at the zoom `PieceKey.heightZoom` gives, each by `TileHash.elevation`, null where one is missing: z13, or the
+  terrain's deepest zoom where that is less; one zoom less, not under z12, where a tile is missing there and all are there below. With no
+  terrain at all, or none in the square, the key holds a mark for "no heights" and nothing more, whatever the zoom, and the piece has no climbs;
+- *`openMapTiles`:* false for the outdoors profile, true for a map of the public schema; *`drive`:* true but for
+  outdoors profile 1; *`builder`:* the default, so a phone and a server of different graph file versions never match.
+
+So a square at the edge of an offline map (where `/osm` merges in public tiles), or picked from several sources, gets `none`. The piece itself is
+`PartitionedGraphBuild.partition` over the same tiles with `ownHeights`, the file name `piece-<x>-<y>` and the build time 0:
+with those, a phone's own piece has the same bytes (as far as its arithmetic is the server's), whichever server or day it is from.
+
+**When they are built.** In the background, one at a time; what was asked for goes first, each square once however many ask. After each graph pass
+(start, `POST /catalog/refresh`) and after a build, a pass gives every square that lies wholly in an offline map its piece, newest offline map first, and
+hashes the squares held in part, which are built only on an ask. The pass takes about one core (its low thread priority does nothing on Linux by
+default) and waits between two squares while a build or a graph pass runs; an ask does not wait for those. Only a square of an offline map here, with the
+key its tiles have, starts a build, so an ask cannot make the server do more than its own pass would. The config keys are `pieces` and `buildGraphs` (Config file, above).
+
+**On disk.** `<vector archive>-pieces/` beside the archive (`rainier-outdoors-pieces/`), one file `<x>-<y>-<key>.idx` per
+square, together about the size of the whole-map graph; a restart finds them by name. A file is written under a temporary name, synced and renamed,
+and checked when read, so a killed server never serves half a piece. A square's older piece goes when its new one is written. At each start and refresh, whatever the
+config keys say, the folder of an offline map that is gone and what a killed server left half written are deleted. An offline map replaced or deleted while its piece is built leaves no piece. `complete.txt` marks a
+finished pass and lists every square's key, so a restarted server neither reads nor hashes those tiles; without a finished pass (`buildGraphs` `false`) the keys are hashed
+again after a restart, each on its first ask. The folder may be deleted at any time.
+
+`GET /route/status` has `pieces`: `enabled`, `state` (`idle`, `building`), `paused` (the pass is waiting for a build or a graph pass), `pass` (the archive the pass is at), `queued`, `maxQueued`, `built` (since start),
+`lastMs`, `meanMs`, `asks` (counts by answer), `failed` (key to error) and `packs` (per archive `dir`, `pieces`, `bytes`, `complete`).
 
 ## Areas of interest (T75)
 
@@ -565,6 +625,109 @@ through the online tile fetcher into the tile cache (tiles already cached or in 
 second run resumes; a DEM tile that is not a PNG is dropped and counted), and the area's tiles are pinned
 there until the user unpins it.
 
+## What changed (T581)
+
+`/blocks` says what the server's tiles are by content, so that a phone fetches only the tiles that differ (ADR 0089 item 10).
+**Answering fetches and renders nothing**: it speaks only of tiles held here, and calls the rest unknown. Open like the
+tiles it describes (no token, no quota beyond the limits below). Code: `serverlib/.../BlockHashes.kt`.
+
+A **block** is what `shared/.../areas/Blocks.kt` says: of `osm` a z11 tile with its z12 to z14 (85 tiles), of `dem` a z13 tile
+with its z14 and z15 (21); a shallower tile is a block of one. It is named by its root, `z/x/y`. **Depth** is the zoom it is asked
+down to (`osm` 11 to 14, `dem` 13 to 15; the deepest when left out): a phone holding elevation to z13 asks depth 13, and hashes of
+two depths do not compare. For a shallower tile the depth changes nothing. Both answers repeat the depth asked.
+
+### One hash per block
+
+```
+curl -X POST --data '{"layer": "osm", "depth": 14, "blocks": ["11/327/715", "11/328/715", "9/81/178"]}' https://maps.example.org/blocks
+```
+
+One layer and one depth an ask, at most 4,096 blocks (named twice counts once in the answer). 200:
+
+```
+{"layer": "osm", "depth": 14, "groups": [
+  {"version": "91c2e07a5b3d4f18", "dataMs": 1792873251000,
+   "hashes": {"11/327/715": "01a98a54574d7972ffa85563bcf82414"}, "unknown": [], "pending": []},
+  {"version": "20261220_080001_pt", "dataMs": 1797753601000,
+   "hashes": {}, "unknown": ["11/328/715"], "pending": ["9/81/178"]}],
+ "retryAfterS": 5}
+```
+
+Every block asked is in exactly one place of one group; a group is the blocks with one `version` and date, in no order that
+means anything.
+
+- **`hashes`**: every tile of the block is known. The hash is `TileHash.block` over its tiles' `TileHash`
+  (`shared/.../areas/TileHash.kt`), so a phone with a hash per tile works out the same one. Equal: nothing to fetch, whatever
+  `version` and `dataMs` say. Different: ask for the block's tiles, below. The first byte is `TileHash.VERSION`; another first
+  byte is another definition, and says neither "equal" nor "changed" (`TileHash.same`): go on as with an older server (below). `TileHash.block`
+  throws on a tile's hash with another first byte, so look at the kept ones before calling it.
+- **`unknown`**: at least one tile is not held here (nobody asked for it yet, or the cache dropped it), or is one the server
+  makes when it is asked: the public tile merged with an offline map's cut edge. A tile that is there and cannot be read (tried
+  again after a minute), and a pack whose file was replaced or deleted under the server, are unknown too. Refresh such a block whole when its `version` is not the one it was
+  stored with and its date is not older; or ask for its tiles, and leave out those that are known and equal.
+- **`pending`**: held, and being hashed for the first time. Nothing is wrong and nothing need be fetched: keep the block and ask
+  for these again after `retryAfterS` seconds (there only when something is pending), three times at most; what is pending still
+  is left for the next pass, not refreshed. An ask waits 2 seconds at most, so a
+  first ask for a large area comes back mostly pending while the server goes on in the background.
+
+**`version`** names what the block's own tiles come from: 16 hex digits for the offline maps that hold them, the planet build
+(`20261220_080001_pt`) where the public tile is served, `best-v2` where elevation is rendered, joined with a dot when it is
+several. It is a name, to be compared for equality only. `version` and `dataMs` are the block's own: an offline map added elsewhere does
+not move them, unlike the route-wide versions of `/version` and `X-Dystopo-Version`, so never compare them with those. `null`: the server has not learnt its planet build yet
+(asking `/version` or any `/osm` tile makes it), or serves nothing there (elevation at z0 to z5); keep the block, and ask again at the next refresh.
+
+**`dataMs`** is the date of the data, milliseconds since 1970, the latest among what the block's tiles come from, or `null` when no
+date is known. "Newer" (ADR 0089 item 6) is a later one from the same server. By layer:
+
+| Layer | From | Date |
+|---|---|---|
+| `osm` | an offline map built from an extract | the extract's replication time, the archive's `planetiler:osm:osmosisreplicationtime` (what a phone reads when it unpacks the same file) |
+| `osm` | an offline map cut from the public tiles (`/build`) | its planet build's, `dystopo:source_build` |
+| `osm` | the public tile | the time the planet build's name begins with (UTC); its data is some hours older |
+| `osm` | an offline map from an Overpass answer | none |
+| `dem` | anything | none: no source says; ADR 0060's age (365 days) counts from when the phone fetched it |
+
+### One block's tiles
+
+`GET /blocks/osm/11/327/715?depth=14`, worked out while it is asked (about 50 ms a map block, measured below), never pending:
+
+```
+{"layer": "osm", "block": "11/327/715", "depth": 14, "version": "91c2e07a5b3d4f18", "dataMs": 1792873251000, "hash": "01a9...",
+ "tiles": {"11/327/715": "01c3...", "12/654/1430": "0142..."}, "none": ["14/2616/5720"], "unknown": []}
+```
+
+Each tile to the depth is in one of the three: `tiles` with its `TileHash`, over the bytes `/osm` or `/dem` sends (as sent, not
+gzipped); `none`, held as "the source has no tile here" (`/osm` answers it 200 with no bytes); `unknown`, as above, to be
+fetched. `hash` is the block's, `null` when a tile is unknown. If `version` or `hash` is not what the listing said, the server
+changed in between: use this answer. A tile fetched next can be of a still later state; the phone's own `TileHash` of it tells.
+
+### Limits, errors, older servers
+
+`GET /blocks` answers `layers` (`osm` and `dem`: `root`, `deepest`, and `dataMs`, the latest date of the whole layer, for showing and not
+for judging a block), `maxBlocks` and `hashVersion`. Errors are JSON, `{"error", "status"}`: 400 for a body, layer, depth or name it
+cannot read; 413 over 4,096 blocks or 128 KiB; 405 for another method; 429 with `Retry-After` (2 seconds) when four such asks are
+being looked up or read at that moment, the server's bound so that tiles are always served; 500 for a fault of its own. **An older server answers 404** to all of it, with
+plain text: take every block as unknown with the version of `/version` and no date, as before.
+
+What a client does with what it cannot use: after a **429** it waits `Retry-After` and asks again (one ask at a time does not meet
+it unless others ask too); if that fails as well, and at any **5xx**, any other status, or an answer it cannot read, it goes on in this
+pass as with an older server and asks `/blocks` again in the next. None of that is a failed run of a block: nothing was fetched. A
+key of a group it does not know is a state a later server added: its blocks are `unknown`, and so is a block asked and in no
+place at all. Keys it does not know elsewhere are left alone.
+
+### When it is worked out, and what it keeps
+
+On the first ask, on half the processors (one to four threads) at low priority, at most 16,384 blocks waiting; what does not fit
+is pending and comes in with a later ask. Only the block's hash is kept (a block's tiles are hashed again when they are asked):
+28 bytes on disk in `<cache.tileDir>/hashes/`, a file per version and 64 by 64 tiles, so a restart starts warm and a pack that comes back is known at
+once; least recently used files go past 64 MB. In memory about 100 bytes a hash, at most 400,000 in all, the files unused longest dropped. Hashes of
+blocks with rendered elevation are in memory only (100,000 at most), and go when a tile of theirs is rendered again. Hashes are counted by
+`/stats` › `blockHashes` (null before the first ask): `asks`, `blocksHashed`, `tilesHashed`, `queued`, `running`, `inMemory`, `disk`.
+
+Measured (T581, 2026-12-23, a 24-thread PC busy with other work, 33 to 63% CPU): 1,314 map blocks to z14 (111,690 tiles, 360 MB, real
+tiles repeated over a synthetic state): the first answer after 2.5 s with 63 hashes, all known about 20 s after the first ask (four
+threads), then 0.02 to 0.06 s an ask (64 KB); 0.45 s for the first ask after a restart; one block's tiles 49 to 77 ms (median).
+
 ## The sync peer
 
 The server is the always-on peer of the sync protocol (docs/PLANNING.md, Sync): its replica is a SQLite
@@ -581,7 +744,7 @@ inflated to 1 GiB in memory behind a valid token (the T82 probe's gzip bomb).
 
 ### Tile caches (T74)
 
-Three stores under `cache.tileDir` (default `cacheDir`), each with a byte cap and least-recently-used
+Three stores under `cache.tileDir` (default `cacheDir`; T581's small `hashes/` beside them is in What changed), each with a byte cap and least-recently-used
 eviction: `live/` (live DEM tiles and their `.src` provenance sidecars, which go together), `openfreemap/`
 (OpenFreeMap tiles of every planet build; the TileJSON is kept) and `derived/` (contour tiles keyed
 `contours-v2-<unit>-<options hash>-<dem version>/z/x/y.pbf`, shade tiles `shade1-<options>-<dem version>/`,
@@ -616,8 +779,8 @@ Routing). T89: the file is `DYSG` version 5 (bridge and tunnel levels, component
 border join (a road's two ends cut at a tile border up to 3 m apart join; `RoutingGraphBuilder.BORDER_JOIN_M`); a file of an
 older version is rebuilt on the next route (T525: version 8, its foot component labels follow the trunk roads now open to
 bikes and walkers outside the closed countries, `routing/TrunkAccess.kt`; T596: version 9, no road ends at a z11 border), and the reply's `graph.rebuildReason` says why (`missing`, `stale (pack
-changed)`, or the older version's message). The routes read offline maps and write nothing but the graph files and the
-overlay cell files (below). T92: they are open while the server has
+changed)`, or the older version's message). The routes read offline maps and write nothing but the graph files, the
+overlay cell files (below) and the routing pieces (T582). T92: they are open while the server has
 no users; once `users` are configured they need a known token like `/build` (any user's, the admin's or the T52
 `token`; `routeGate` in `/healthz`), since a route costs CPU and opens every offline map's graph. The browser page
 sends its Token field with them.
@@ -729,6 +892,7 @@ until a restart.
 - `POST /route/bundle` with `{"device", "ops"}`: the page's own route operations (put, set field, delete; one
   device, HLC-stamped) as a gzipped sync bundle, for `POST /sync/push` or a `.dsync` file. A `path`, `waypoints`
   or (T116) `directions` value must decode, else a 400.
+- `GET /route/piece?x=&y=&key=` (T582): a ready routing piece of one z11 square, for phones (above, Ready routing pieces).
 - `GET /route/packs` (offline maps and graph state), `GET /route/status` (below), and
   `GET /trips.js`, the page's editor script (`tools/demo/trips.js` next to the served page).
 - `GET /route/status` answers, since the server started (an offline map's graph opens on its first route, so a fresh

@@ -6,6 +6,9 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-23
 
+- T581: The server says what changed (ADR 0089 item 10; step 12)
+- T565a: One door to a held tile (`HeldReader`; a pure move)
+- T582: The server's ready routing pieces
 - T593: The other saves that delete first, and the tile index's fold (T592's follow-up; wave 60's finding)
 - T584: The unpacker (ADR 0089 items 4 and 8; step 13)
 - T571: Room to work: a pure move, the sweep part and the figures before

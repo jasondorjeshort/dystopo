@@ -115,6 +115,8 @@ import java.util.concurrent.atomic.AtomicLong
  *   holds every op the page sends, so a push is idempotent.
  * - `GET /route/packs`: packs with a vector archive (`name`, files, `bounds`, graph state);
  *   `GET /route/status`: request counts, graph builds and timings, `tileCache` (T76: graph tiles in memory, loads, hits, evictions; T89: `corruptTiles`, `corruptHits`), `corruptGraphTiles` (T89: tiles that failed their checksum, skipped without reading them again) and `lastRouteMemory` (the last route's tiles, their bytes, the search's own).
+ * - `GET /route/piece?x=&y=&key=` (T582): a ready routing piece of one z11 square ([PieceRoutes], which documents it); its
+ *   store's state is `pieces` in `/route/status`.
  * - `GET /trips.js` (also `/tools/demo/trips.js`): the page's trip editor script, `tools/demo/trips.js`
  *   next to the served page.
  */
@@ -136,6 +138,7 @@ object RouteRoutes {
             return true
         }
         if (path != "/route" && !path.startsWith("/route/")) return false
+        if (PieceRoutes.handle(ex, live)) return true // T582: /route/piece
         val p = planner(live)
         val (status, body) = try {
             val q = query(ex)
@@ -157,7 +160,7 @@ object RouteRoutes {
                     return reply(ex, 200, "application/octet-stream", bytes)
                 }
                 path == "/route/packs" && method == "GET" -> 200 to mapOf("packs" to p.packsJson())
-                path == "/route/status" && method == "GET" -> 200 to p.status()
+                path == "/route/status" && method == "GET" -> 200 to p.status() + ("pieces" to PieceRoutes.pieces(live).status()) // T582
                 path in setOf("/route", "/route/edit", "/route/gpx", "/route/bundle", "/route/packs", "/route/status") ->
                     405 to mapOf("error" to "method $method not allowed on $path")
                 else -> 404 to mapOf("error" to "no such route: $path")
