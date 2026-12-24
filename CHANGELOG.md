@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-24
+
+- T599: A tile made in an instant is not stuck in the server's memory [the coordinator, 2026-12-24: a chance red read]
+
 ### 2026-12-23
 
 - T598: The server notices a new public map by itself [the coordinator, 2026-12-23: T581's review]
