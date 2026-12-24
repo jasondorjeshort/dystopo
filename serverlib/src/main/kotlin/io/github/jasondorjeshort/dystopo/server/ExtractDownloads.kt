@@ -7,6 +7,8 @@ import java.io.InputStream
 import java.net.URI
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -139,6 +141,8 @@ class ExtractDownloads(
     sha256: Map<String, String> = emptyMap(),
     /** Milliseconds that only go forward; the wait before an outline is asked for again is counted on it (tests move it). */
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** T597: how long a request waits for outlines (tests shorten it). */
+    private val askWaitMs: Long = ASK_WAIT_MS,
 ) {
     /**
      * One configured region: [base] without suffix; [name] its last path segment. T92: [pin] is a Geofabrik
@@ -212,7 +216,7 @@ class ExtractDownloads(
     /** Reads the outlines of [rs] that are not known and may be asked for now, and waits for them [ASK_WAIT_MS] at most. */
     private fun ask(rs: List<Region>) {
         val pending = rs.mapNotNull(::begin)
-        val until = System.nanoTime() + ASK_WAIT_MS * 1_000_000
+        val until = System.nanoTime() + askWaitMs * 1_000_000
         try {
             for (f in pending) f.get(maxOf(0, until - System.nanoTime()), TimeUnit.NANOSECONDS)
         } catch (_: TimeoutException) {
@@ -227,11 +231,8 @@ class ExtractDownloads(
             if (o.poly != null) return null
             o.reading?.let { return it }
             if (o.tries > 0 && clock() < o.nextAt) return null
-            val f = polyFile(r)
-            if (f != null && f.isFile) {
-                settle(o, runCatching { OsmPoly.parse(f.readText()) })
-                return null
-            }
+            // An empty, cut or damaged file is no outline: it is fetched again, and the good answer replaces it.
+            onDisk(r)?.let { settle(o, Result.success(it)); return null }
             val done = CompletableFuture<Unit>()
             o.reading = done
             reads.execute {
@@ -256,6 +257,15 @@ class ExtractDownloads(
         if (e != null) o.nextAt = clock() + minOf(MAX_WAIT_MS, FIRST_WAIT_MS shl minOf(o.tries - 1, 10))
     }
 
+    /** The outline kept in [dir] when it is there and whole (the format ends with the last section's `END` and its own). */
+    private fun onDisk(r: Region): OsmPoly? = polyFile(r)?.takeIf { it.isFile }?.let { f ->
+        runCatching {
+            val text = f.readText()
+            require(text.lines().map { it.trim() }.filter { it.isNotEmpty() }.takeLast(2) == listOf("END", "END")) { "a cut .poly file" }
+            OsmPoly.parse(text)
+        }.getOrNull()
+    }
+
     private class NoSuchOutline(message: String) : IOException(message)
 
     private fun fetchPoly(r: Region): OsmPoly {
@@ -267,7 +277,9 @@ class ExtractDownloads(
         val poly = OsmPoly.parse(text) // before keeping it
         polyFile(r)?.let { f ->
             f.parentFile.mkdirs()
-            Http.partFile(f).also { it.writeText(text) }.let { Http.publish(it, f) }
+            // Not Http.publish, which keeps a file that is there: here that is a damaged one (onDisk).
+            val part = Http.partFile(f).also { it.writeText(text) }
+            Files.move(part.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
         return poly
     }

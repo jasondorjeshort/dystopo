@@ -569,4 +569,73 @@ class ExtractsTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun aDamagedOutlineOnDiskIsFetchedAgainAndReplaced() {
+        val file = File(dir, "cache/extracts/test-state.poly").apply { parentFile.mkdirs() }
+        // Empty, cut within a section, and cut between sections, where what is left would read as a whole polygon.
+        for (bad in listOf("", lPoly.take(60), lPoly.substringBefore("!2"))) {
+            file.writeText(bad)
+            val host = FlakyHost()
+            assertEquals(503, assertFailsWith<BuildRoutes.Refused> { buildsWith(host.downloads).submit(park()) }.status)
+            assertEquals(bad, file.readText(), "kept until there is a good one")
+            host.up = true
+            host.nowMs.addAndGet(10_000)
+            assertNotNull(host.downloads.poly(host.downloads.regions.single()))
+            assertEquals(lPoly, file.readText())
+            assertEquals(2, host.polyAsks.get())
+        }
+        // A whole one is used with no request.
+        val host = FlakyHost()
+        assertNotNull(host.downloads.poly(host.downloads.regions.single()))
+        assertEquals(0, host.polyAsks.get())
+    }
+
+    @Test
+    fun theHostGetsTwoOutlineRequestsAtOnceAtMost() {
+        val gate = CountDownLatch(1)
+        val two = CountDownLatch(2)
+        val now = AtomicInteger()
+        val most = AtomicInteger()
+        val all = ExtractDownloads(
+            (1..6).map { "https://geofabrik.invalid/x/region$it" }, File(dir, "cache/extracts"),
+            open = {
+                most.accumulateAndGet(now.incrementAndGet(), ::maxOf)
+                two.countDown()
+                gate.await(30, TimeUnit.SECONDS)
+                now.decrementAndGet()
+                lPoly.toByteArray().let { b -> Triple(200, b.size.toLong(), b.inputStream()) }
+            },
+        )
+        val pool = Executors.newFixedThreadPool(6)
+        try {
+            val asks = all.regions.map { r -> pool.submit<OsmPoly?> { all.poly(r) } }
+            assertTrue(two.await(10, TimeUnit.SECONDS), "two at once")
+            Thread.sleep(200) // time for a third to come, if one could
+            gate.countDown()
+            asks.forEach { assertNotNull(it.get(10, TimeUnit.SECONDS)) }
+            assertEquals(2, most.get())
+        } finally {
+            gate.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun askingWhatABuildWouldUseWaitsForOutlinesOnce() {
+        val gate = CountDownLatch(1)
+        val silent = ExtractDownloads(
+            listOf("https://geofabrik.invalid/x/test-state"), File(dir, "cache/extracts"),
+            open = { gate.await(30, TimeUnit.SECONDS); throw java.net.ConnectException() }, askWaitMs = 3_000,
+        )
+        try {
+            val started = System.nanoTime()
+            @Suppress("UNCHECKED_CAST") val outdoors = buildsWith(silent).sources(mapOf("bbox" to rainierPark))["outdoors"] as Map<String, Any?>
+            val ms = (System.nanoTime() - started) / 1_000_000
+            assertTrue("still being read" in outdoors["why"].toString(), outdoors.toString())
+            assertTrue(ms in 2_900..5_500, "$ms ms")
+        } finally {
+            gate.countDown()
+        }
+    }
 }

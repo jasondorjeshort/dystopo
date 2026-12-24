@@ -265,7 +265,8 @@ box: it answers **503** with `Retry-After`, `retryAfterS` in the body and the re
 liechtenstein could not be read (ConnectException), so this server cannot tell yet which map data it has for the box. Try
 again in 10 s`). The outline is fetched again when a request needs it after that wait, with no restart: 10 s after the first
 failure, doubled after each, 10 minutes at most; one fetch per region at a time, two in all, and a request waits 10 s for
-them at most. `fallback=1` is refused the same way for the first two failures in a row, so a moment without network does not
+them at most (a build across the antimeridian 10 s for each half). An empty, cut or damaged `.poly` in `extractsDir` counts as
+not there: it is fetched again and replaced. `fallback=1` is refused the same way for the first two failures in a row, so a moment without network does not
 build a lesser map; from the third the OpenFreeMap map is built and the job's warning names the outline. A region whose
 `.poly` does not exist (404 or 410, usually a mistyped URL) does not hold builds up: the 422 or the fallback's warning
 names it. `GET /build/sources` and `GET /build` show each region's `problem` and `retryInS`; `outdoors.retryAfterS` in

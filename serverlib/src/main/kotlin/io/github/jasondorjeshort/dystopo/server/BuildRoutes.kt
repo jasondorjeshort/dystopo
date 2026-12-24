@@ -416,6 +416,8 @@ class BuildRoutes(
             retryAfterS = e.retryAfterS ?: throw e
             OsmPlan(SOURCE_OPENFREEMAP, null, e.message)
         }
+        // The plan has asked for the outlines, and waited, unless an extract on disk or Overpass serves the box.
+        val asked = plan.extract == null && plan.source != SOURCE_OVERPASS
         val tb = tilebuild.unavailable()
         val outdoors = tb == null && plan.source != SOURCE_OPENFREEMAP
         return linkedMapOf(
@@ -432,7 +434,7 @@ class BuildRoutes(
             ),
             "extracts" to all.map { it.json() + ("covers" to it.covers(box)) },
             "extractProblems" to extracts.problems,
-            "downloads" to (downloads?.describe(box) ?: emptyList()),
+            "downloads" to (downloads?.describe(box, ask = !asked) ?: emptyList()),
             "overpass" to linkedMapOf("underCap" to (area <= overpass.maxAreaSqDeg), "maxAreaSqDeg" to overpass.maxAreaSqDeg, "endpoint" to overpass.endpoint),
             "tilebuild" to linkedMapOf("available" to (tb == null), "unavailable" to tb),
         )
