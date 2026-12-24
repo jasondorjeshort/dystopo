@@ -465,16 +465,21 @@ internal class DriveSearch(
             if (d == 0) expandForward(u) else expandBackward(u)
         }
         if (mu == Double.POSITIVE_INFINITY) {
+            // T578b: every state is read at its head node
+            val stop = StopPlace(exhausted == 0, if (exhausted == 0) t.snap else s.snap)
+            for ((i, p) in pieces.withIndex()) for (k in 0 until 2 * (if (p.overlay != null) p.graph.nodeCount else p.graph.edgeCount)) {
+                if (closed[exhausted][stateBase[i] + k]) stop.offer(p.graph, if (p.overlay != null) k shr 1 else if (k and 1 == 0) p.graph.edgeTo[k shr 1] else p.graph.edgeFrom[k shr 1])
+            }
             val (sAt, eAt) = if (exhausted == 0) router.distanceText(networkM[0]) to "at least ${router.distanceText(networkM[1])}"
                 else "at least ${router.distanceText(networkM[0])}" to router.distanceText(networkM[1])
             return RouteResult.Failed(
                 RouteFailure.NOT_CONNECTED,
                 "no road open to cars connects start and end (one-way streets and roads closed to cars count; " +
                     "drive mode only knows the roads in the maps): $sAt of road reachable from the start, $eAt to the end",
-                linkedMapOf(
+                linkedMapOf<String, Any?>(
                     "startNetworkKm" to Router.km(networkM[0]), "endNetworkKm" to Router.km(networkM[1]),
                     "exhausted" to if (exhausted == 0) "start" else "end", "expanded" to expanded,
-                ),
+                ) + stop.details(),
             )
         }
         val steps = ArrayList<TileRouter.Step>()

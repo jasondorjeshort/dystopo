@@ -62,6 +62,8 @@ class DriveOverlay(
     val tileZoom: Int = GraphTiler.ZOOM,
     /** Decoded overlay cells kept (both levels), least recently used dropped first. */
     val maxTiles: Int = 4096,
+    /** T578b: and at most this many bytes of them ([Cell.approxBytes]), so a phone holds a bounded share of them whatever the blocks are like. */
+    val maxBytes: Long = Long.MAX_VALUE,
     /** On a platform with threads, a lock (see [GraphTileCache]). */
     private val lock: (() -> Unit) -> Unit = { it() },
     private val clock: () -> Long = { 0L },
@@ -77,6 +79,33 @@ class DriveOverlay(
     /** T281: the turn function the cells are priced and unpacked with (the drive search's: [TurnTable.DRIVE] by default). */
     val turns: TurnCost = TurnCost(),
 ) {
+    /**
+     * T578b (T577's review): the ways that met at each border node in the tile a cell was made from: way i of node n is at
+     * `start[n] + i`, its class and name. A cell's own edges are shortcuts and say nothing of them, and two cells must meet at a
+     * border by the rule their tiles do ([GraphPiece.twinOf]).
+     */
+    class BorderWays(val start: IntArray, val wayClass: ByteArray, val name: Array<String?>) {
+        fun count(n: Int): Int = start[n + 1] - start[n]
+
+        /** The heap these take, about: a name counted once a node that has it. */
+        fun approxBytes(): Long = 4L * start.size + wayClass.size + name.sumOf { if (it == null) 4L else 44L + 2L * it.length }
+
+        companion object {
+            fun make(nodes: Int, ways: (Int) -> List<Pair<Byte, String?>>): BorderWays {
+                val all = List(nodes, ways)
+                val start = IntArray(nodes + 1)
+                for (i in 0 until nodes) start[i + 1] = start[i] + all[i].size
+                val flat = all.flatten()
+                return BorderWays(start, ByteArray(flat.size) { flat[it].first }, Array(flat.size) { flat[it].second })
+            }
+
+            /** The ways at [nodes] of [g]. */
+            fun of(g: RoutingGraph, nodes: IntArray): BorderWays = make(nodes.size) { i ->
+                (g.adjStart[nodes[i]] until g.adjStart[nodes[i] + 1]).map { val e = g.adjEdge[it] shr 1; g.edgeClass[e] to g.name(e) }
+            }
+        }
+    }
+
     /** One tile's level-1 overlay: the base piece's border nodes, the shortcuts between them, and how to expand them. */
     class Cell(
         val x: Int,
@@ -92,7 +121,12 @@ class DriveOverlay(
          * from a file): the turn at such a node is not priced, ADR 0062's residual.
          */
         val borderJunctions: Int = 0,
-    )
+        /** T578b: the ways at each border node in the tile. */
+        val ways: BorderWays,
+    ) {
+        /** T578b: the heap this cell takes, about. */
+        fun approxBytes(): Long = 4L * baseNode.size + 8L * cost.size + graph.approxBytes() + ways.approxBytes()
+    }
 
     /**
      * T89: one level-2 cell (a [level2Zoom] tile of one graph file): its border nodes, each level-1
@@ -107,7 +141,11 @@ class DriveOverlay(
         val cost: DoubleArray,
         val graph: RoutingGraph,
         val buildMs: Long,
-    )
+        /** T578b: the ways at each border node in its graph tile. */
+        val ways: BorderWays,
+    ) {
+        fun approxBytes(): Long = 12L * subNode.size + 8L * cost.size + graph.approxBytes() + ways.approxBytes()
+    }
 
     /**
      * A cell of one graph file (its [GraphSource] names the file and the build, so a rebuilt pack gets new cells) and one
@@ -116,6 +154,14 @@ class DriveOverlay(
     private data class Key(val source: GraphSource, val metric: DriveMetric, val level: Int, val x: Int, val y: Int)
 
     private val cells = LinkedHashMap<Key, Any?>()
+
+    /** T578b: the bytes of [cells], and the most they have been. */
+    var bytes = 0L
+        private set
+    var peakBytes = 0L
+        private set
+
+    private fun sizeOf(cell: Any?): Long = when (cell) { is Cell -> cell.approxBytes(); is Cell2 -> cell.approxBytes(); else -> 0L } + KEY_BYTES
     private val files = HashMap<Pair<GraphSource, DriveMetric>, OverlayCellFile>()
 
     /** T284: the cost model of each metric's cells (drive, [FuelModel.DEFAULT]). */
@@ -178,26 +224,33 @@ class DriveOverlay(
     }
 
     private fun keep(k: Key, cell: Any?) = lock {
+        if (cells.containsKey(k)) bytes -= sizeOf(cells.remove(k))
         cells[k] = cell
-        while (cells.size > maxTiles) { val it = cells.keys.iterator(); it.next(); it.remove() }
+        bytes += sizeOf(cell)
+        while (cells.size > maxTiles || bytes > maxBytes && cells.size > 1) {
+            val it = cells.entries.iterator()
+            bytes -= sizeOf(it.next().value)
+            it.remove()
+        }
+        peakBytes = maxOf(peakBytes, bytes)
     }
 
-    /** The level-1 cell of tile ([x], [y]) of [source]: cached, else from its cell file, else built from [base]; and the base piece if it was loaded. */
-    private fun cell(x: Int, y: Int, source: GraphSource, metric: DriveMetric, base: () -> GraphPiece?): Pair<Cell?, GraphPiece?> {
+    /** The level-1 cell of tile ([x], [y]) of [source]: cached, else from its cell file, else built from [base], which is not kept (T578b). */
+    private fun cell(x: Int, y: Int, source: GraphSource, metric: DriveMetric, base: () -> GraphPiece?): Cell? {
         val k = Key(source, metric, 1, x, y)
         val (found, c) = cached(k)
-        if (found) return c as Cell? to null
+        if (found) return c as Cell?
         file(source, metric)?.let { f ->
             val got = f.cell1(x, y)
             lock { loaded++ }
             keep(k, got)
-            return got to null
+            return got
         }
         // T102: one build at a time; whoever waited finds the cell the other built.
-        var result: Pair<Cell?, GraphPiece?> = null to null
+        var result: Cell? = null
         buildLock l@{
             val (again, c2) = cached(k)
-            if (again) { result = c2 as Cell? to null; return@l }
+            if (again) { result = c2 as Cell?; return@l }
             val b = base() ?: return@l
             val made = build(b, metric)
             lock {
@@ -205,7 +258,7 @@ class DriveOverlay(
                 if (made != null) { buildMs += made.buildMs; shortcuts += made.cost.size; borderNodes += made.baseNode.size; borderJunctions += made.borderJunctions }
             }
             keep(k, made)
-            result = made to b
+            result = made
         }
         return result
     }
@@ -230,10 +283,10 @@ class DriveOverlay(
     /** [piece] of [metric]'s cells (T284). */
     fun piece(x: Int, y: Int, archive: Int, source: GraphSource, metric: DriveMetric, base: () -> GraphPiece?): GraphPiece? {
         if (!source.drive) return null
-        val (cell, loadedBase) = cell(x, y, source, metric, base)
-        // A new piece per search: it carries this search's base piece and archive index.
-        return cell?.let { c ->
-            GraphPiece(archive, x, y, c.graph, joinZoom = maxOf(tileZoom, source.zoom), overlay = Overlay(c, cellTurns(x, y, metric)) { loadedBase ?: base() ?: error("graph tile $x/$y of ${source.file} is gone") })
+        // A new piece per search: it carries this search's way to the tile and its archive index. T578b: not the tile itself, though
+        // it may just have been read to make the cell: a long drive passes hundreds of cells and goes through a few.
+        return cell(x, y, source, metric, base)?.let { c ->
+            GraphPiece(archive, x, y, c.graph, joinZoom = maxOf(tileZoom, source.zoom), overlay = Overlay(c, cellTurns(x, y, metric)) { base() ?: throw GraphGone("graph tile $x/$y of ${source.file} is gone") })
         }
     }
 
@@ -273,7 +326,7 @@ class DriveOverlay(
             val x = (x2 shl step) + dx
             val y = (y2 shl step) + dy
             if (!has(x, y)) continue
-            cell(x, y, source, metric) { base(x, y) }.first?.let { subs += it }
+            cell(x, y, source, metric) { base(x, y) }?.let { subs += it }
         }
         val union = Union(subs)
         // Border nodes of the level-2 cell: level-1 border nodes on its own border, one per place and level.
@@ -312,7 +365,8 @@ class DriveOverlay(
                 subX[i] = sc.x; subY[i] = sc.y; subNode[i] = j
                 lon[i] = sc.graph.nodeLon[j]; lat[i] = sc.graph.nodeLat[j]; level[i] = sc.graph.nodeLevel[j]
             }
-            Cell2(x2, y2, subX, subY, subNode, cost.toDoubleArray(), shortcutGraph(source, lon, lat, level, from.toArray(), to.toArray(), FloatArray(m) { length[it] }), clock() - t0)
+            Cell2(x2, y2, subX, subY, subNode, cost.toDoubleArray(), shortcutGraph(source, lon, lat, level, from.toArray(), to.toArray(), FloatArray(m) { length[it] }), clock() - t0,
+                BorderWays.make(n) { i -> union.at(border[i]).let { (ci, j) -> subs[ci].ways.let { w -> (w.start[j] until w.start[j + 1]).map { w.wayClass[it] to w.name[it] } } } })
         }
         lock {
             built2++
@@ -348,6 +402,7 @@ class DriveOverlay(
                 // T89: the second level and the cell files.
                 "level2Zoom" to if (level2) level2Zoom else null, "level2Built" to built2, "level2Used" to used2,
                 "loadedFromFiles" to loaded, "cellFiles" to files.keys.map { (src, m) -> if (m == DriveMetric.TIME) src.file else "${src.file} (${m.key})" }, // T284: a fuel file marked
+                "bytes" to bytes, "peakBytes" to peakBytes, "maxBytes" to maxBytes.takeIf { it != Long.MAX_VALUE }, // T578b
                 "fuelTiles" to cells.keys.count { it.metric == DriveMetric.FUEL }, // T284: of `tiles`, the fuel cells
             )
         }
@@ -422,7 +477,8 @@ class DriveOverlay(
             g.source, IntArray(k) { g.nodeLon[border[it]] }, IntArray(k) { g.nodeLat[border[it]] }, ByteArray(k) { g.nodeLevel[border[it]] }, // T89: joins match levels
             from.toArray(), to.toArray(), FloatArray(m) { length[it] },
         )
-        return Cell(base.x, base.y, IntArray(k) { border[it] }, cost.toDoubleArray(), graph, clock() - t0, junctions)
+        val nodes = IntArray(k) { border[it] }
+        return Cell(base.x, base.y, nodes, cost.toDoubleArray(), graph, clock() - t0, junctions, BorderWays.of(g, nodes))
     }
 
     /**
@@ -447,6 +503,9 @@ class DriveOverlay(
      * into (held while the overlay piece is cached; the router's own view holds both during a search).
      */
     open class Overlay(val cell: Cell?, private val turns: TurnCost, loadBase: () -> GraphPiece) {
+        /** T578b: the ways at the piece's border nodes in the tiles beneath. */
+        open val ways: BorderWays get() = cell!!.ways
+
         /** The tile's own piece, loaded on the first [unpack]. */
         val base: GraphPiece by lazy(loadBase)
 
@@ -502,6 +561,7 @@ class DriveOverlay(
      */
     class Overlay2(val cell2: Cell2, private val step: Int, private val level1: (Int, Int) -> GraphPiece?) :
         Overlay(null, TurnCost(TurnTable.ZERO), { error("a level-2 cell has no base tile") }) {
+        override val ways: BorderWays get() = cell2.ways
         override fun cost(e: Int): Double = cell2.cost[e]
 
         override fun expand(e: Int): List<Triple<GraphPiece, Int, Boolean>> =
@@ -705,6 +765,9 @@ class DriveOverlay(
 
         private const val E6 = 1e6
 
+        /** T578b: what a kept cell takes beside its arrays: its key and place in the map, about. */
+        private const val KEY_BYTES = 160L
+
         /** A cell's shortcut graph: [lon], [lat], [level] per border node; directed shortcuts [from] -> [to]. */
         internal fun shortcutGraph(source: GraphSource, lon: IntArray, lat: IntArray, level: ByteArray, from: IntArray, to: IntArray, length: FloatArray): RoutingGraph {
             val m = from.size
@@ -725,13 +788,15 @@ class DriveOverlay(
  * through ranged reads, like graph tiles.
  *
  * ```
- * "DYSO" u8 version(=3; T283) u32 headerLength
+ * "DYSO" u8 version(=4; T578b) u32 headerLength
  * str sourceFile, str fingerprint, str demFingerprint, u8 sourceZoom, u64 builtAtMs   (the graph file's GraphSource)
  * u8 tileZoom, u8 level2Zoom, u8 minClass
  * varint cellCount, per cell: u8 level, varint x, varint y, varint bodyLength
  * u32 FNV-1a of every header byte before it
  * bodies in directory order, each: varint nodes, per node: (level 1: varint baseNode; level 2: varint
- *     subX - 8x, varint subY - 8y, varint subNode) zz dLonE6, zz dLatE6 (from the previous node), u8 level;
+ *     subX - 8x, varint subY - 8y, varint subNode) zz dLonE6, zz dLatE6 (from the previous node), u8 level,
+ *     varint ways, per way: u8 class, varint name (0 none, else its place in the names below, from 1);
+ *     varint names, per name: str;
  *     varint shortcuts, per shortcut: varint from, varint to, u64 cost (IEEE double bits), u32 length (float bits);
  *     then u32 FNV-1a of the body
  * ```
@@ -741,14 +806,18 @@ class DriveOverlay(
  * T284 (ADR 0063 Decision 6): the fuel cells have a file of their own, `<vector archive>-overlay-fuel.idx`, with its own
  * magic and version and, after the [GraphSource], the metric's id and a hash of the fuel model's parameters:
  * ```
- * "DYSF" u8 version(=2; T286) u32 headerLength
+ * "DYSF" u8 version(=3; T578b) u32 headerLength
  * (the graph file's GraphSource as above) str metricId (= "fuel") u32 parameterHash ([FuelModel.hash])
  * then as above, from u8 tileZoom
  * ```
  * [open] refuses a file of the other metric, of another metric id or of another parameter hash, so the warm-up rebuilds
- * it. The time file above is unchanged (`DYSO` version 3). T286: version 2, since a bridge or tunnel's fuel is priced on
+ * it. The time file above is unchanged (`DYSO`, then version 3). T286: version 2, since a bridge or tunnel's fuel is priced on
  * the straight grade between its ends ([CostModel.climbM]); a version 1 fuel file (priced over the terrain) is refused
  * and rebuilt.
+ *
+ * T578b: time version 4 and fuel version 3 hold the ways that met at each border node ([DriveOverlay.BorderWays]). Without them
+ * the cells of two maps side by side did not join a road's two cut ends 2 to 3 m apart as their tiles do (T577). An older file is
+ * refused like the ones before it: its cells are made from the graph as routes ask, until the warm-up has written it again.
  */
 class OverlayCellFile private constructor(
     val source: GraphSource,
@@ -769,9 +838,9 @@ class OverlayCellFile private constructor(
         return decoding(1, x, y) {
             val n = r.count()
             val baseNode = IntArray(n); val lon = IntArray(n); val lat = IntArray(n); val level = ByteArray(n)
-            nodes(r, n, lon, lat, level) { i -> baseNode[i] = r.count() }
+            val ways = nodes(r, n, lon, lat, level) { i -> baseNode[i] = r.count() }
             val s = shortcuts(r, n)
-            DriveOverlay.Cell(x, y, baseNode, s.cost, DriveOverlay.shortcutGraph(source, lon, lat, level, s.from, s.to, s.length), 0)
+            DriveOverlay.Cell(x, y, baseNode, s.cost, DriveOverlay.shortcutGraph(source, lon, lat, level, s.from, s.to, s.length), 0, ways = ways)
         }
     }
 
@@ -783,9 +852,9 @@ class OverlayCellFile private constructor(
             val step = tileZoom - level2Zoom
             val subX = IntArray(n); val subY = IntArray(n); val subNode = IntArray(n)
             val lon = IntArray(n); val lat = IntArray(n); val level = ByteArray(n)
-            nodes(r, n, lon, lat, level) { i -> subX[i] = (x shl step) + r.count(); subY[i] = (y shl step) + r.count(); subNode[i] = r.count() }
+            val ways = nodes(r, n, lon, lat, level) { i -> subX[i] = (x shl step) + r.count(); subY[i] = (y shl step) + r.count(); subNode[i] = r.count() }
             val s = shortcuts(r, n)
-            DriveOverlay.Cell2(x, y, subX, subY, subNode, s.cost, DriveOverlay.shortcutGraph(source, lon, lat, level, s.from, s.to, s.length), 0)
+            DriveOverlay.Cell2(x, y, subX, subY, subNode, s.cost, DriveOverlay.shortcutGraph(source, lon, lat, level, s.from, s.to, s.length), 0, ways)
         }
     }
 
@@ -804,7 +873,9 @@ class OverlayCellFile private constructor(
         return ByteReader(bytes.copyOfRange(0, bytes.size - 4))
     }
 
-    private inline fun nodes(r: ByteReader, n: Int, lon: IntArray, lat: IntArray, level: ByteArray, ref: (Int) -> Unit) {
+    private inline fun nodes(r: ByteReader, n: Int, lon: IntArray, lat: IntArray, level: ByteArray, ref: (Int) -> Unit): DriveOverlay.BorderWays {
+        val cls = ArrayList<IntArray>(n)
+        val name = ArrayList<IntArray>(n)
         var plon = 0
         var plat = 0
         for (i in 0 until n) {
@@ -812,6 +883,18 @@ class OverlayCellFile private constructor(
             plon += unzz(r.varint()); plat += unzz(r.varint())
             lon[i] = plon; lat[i] = plat
             level[i] = r.u8().toByte()
+            val m = r.count()
+            val c = IntArray(m); val k = IntArray(m)
+            for (w in 0 until m) { c[w] = r.u8(); k[w] = r.count() }
+            cls += c; name += k
+        }
+        val names = List(r.count()) { r.str() }
+        return DriveOverlay.BorderWays.make(n) { i ->
+            cls[i].indices.map { w ->
+                val k = name[i][w]
+                require(k <= names.size) { "way name out of range" }
+                cls[i][w].toByte() to if (k == 0) null else names[k - 1]
+            }
         }
     }
 
@@ -833,8 +916,8 @@ class OverlayCellFile private constructor(
     )
 
     companion object {
-        /** T284: the fuel cell file's own version (its magic is `DYSF`). T286: 2, bridges and tunnels on their straight grade. */
-        const val FUEL_VERSION = 2
+        /** T284: the fuel cell file's own version (its magic is `DYSF`). T578b: 3, the ways at the border nodes (T286: 2, bridges and tunnels on their straight grade). */
+        const val FUEL_VERSION = 3
         const val FUEL_SUFFIX = "-overlay-fuel.idx"
         private val FUEL_MAGIC = byteArrayOf(0x44, 0x59, 0x53, 0x46) // "DYSF"
 
@@ -843,10 +926,10 @@ class OverlayCellFile private constructor(
             if (metric == DriveMetric.TIME) fileNameFor(vectorFileName) else vectorFileName.substringBeforeLast('.') + FUEL_SUFFIX
 
         /**
-         * T283: 3, each level-1 cell priced with the driving side at its centre (2: T282, every cell priced right-hand;
+         * T578b: 4, the ways at the border nodes. T283: 3, each level-1 cell priced with the driving side at its centre (2: T282, every cell priced right-hand;
          * 1: T89 to T281, turns free); an older file is refused and rebuilt.
          */
-        const val VERSION = 3
+        const val VERSION = 4
         const val SUFFIX = "-overlay.idx"
         private val MAGIC = byteArrayOf(0x44, 0x59, 0x53, 0x4F) // "DYSO"
 
@@ -866,8 +949,9 @@ class OverlayCellFile private constructor(
             metric: DriveMetric = DriveMetric.TIME, parameterHash: Int = FuelModel.DEFAULT.hash,
         ): ByteArray {
             class Entry(val level: Int, val x: Int, val y: Int, val body: ByteArray)
-            fun body(nodes: Int, writeRef: ByteWriter.(Int) -> Unit, g: RoutingGraph, cost: DoubleArray): ByteArray {
-                val w = ByteWriter(64 + nodes * 12 + g.edgeCount * 16)
+            fun body(nodes: Int, writeRef: ByteWriter.(Int) -> Unit, g: RoutingGraph, cost: DoubleArray, ways: DriveOverlay.BorderWays): ByteArray {
+                val w = ByteWriter(64 + nodes * 16 + g.edgeCount * 16)
+                val names = LinkedHashMap<String, Int>()
                 w.varint(nodes.toLong())
                 var plon = 0
                 var plat = 0
@@ -876,7 +960,14 @@ class OverlayCellFile private constructor(
                     w.varint(zz(g.nodeLon[i] - plon)); plon = g.nodeLon[i]
                     w.varint(zz(g.nodeLat[i] - plat)); plat = g.nodeLat[i]
                     w.u8(g.nodeLevel[i].toInt() and 0xFF)
+                    w.varint(ways.count(i).toLong())
+                    for (k in ways.start[i] until ways.start[i + 1]) {
+                        w.u8(ways.wayClass[k].toInt() and 0xFF)
+                        w.varint(ways.name[k]?.let { names.getOrPut(it) { names.size + 1 } }?.toLong() ?: 0L)
+                    }
                 }
+                w.varint(names.size.toLong())
+                for (s in names.keys) w.str(s)
                 w.varint(g.edgeCount.toLong())
                 for (e in 0 until g.edgeCount) {
                     w.varint(g.edgeFrom[e].toLong()); w.varint(g.edgeTo[e].toLong())
@@ -887,11 +978,11 @@ class OverlayCellFile private constructor(
             }
             val step = tileZoom - level2Zoom
             val entries = one.sortedWith(compareBy({ it.y }, { it.x })).map { c ->
-                Entry(1, c.x, c.y, body(c.baseNode.size, { i -> varint(c.baseNode[i].toLong()) }, c.graph, c.cost))
+                Entry(1, c.x, c.y, body(c.baseNode.size, { i -> varint(c.baseNode[i].toLong()) }, c.graph, c.cost, c.ways))
             } + two.sortedWith(compareBy({ it.y }, { it.x })).map { c ->
                 Entry(2, c.x, c.y, body(c.subNode.size, { i ->
                     varint((c.subX[i] - (c.x shl step)).toLong()); varint((c.subY[i] - (c.y shl step)).toLong()); varint(c.subNode[i].toLong())
-                }, c.graph, c.cost))
+                }, c.graph, c.cost, c.ways))
             }
             val h = ByteWriter(256 + entries.size * 12)
             h.str(source.file); h.str(source.fingerprint); h.str(source.demFingerprint); h.u8(source.zoom); h.u64(source.builtAtMs)
@@ -965,6 +1056,9 @@ class OverlayCellFile private constructor(
         }
     }
 }
+
+/** T578b: a tile a search was going through is there no more (its file was replaced meanwhile): plan the route again over what is there now. */
+class GraphGone(message: String) : IllegalStateException(message)
 
 /** A binary min-heap of (priority, node) with lazy deletion. */
 internal class MinHeap {

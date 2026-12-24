@@ -658,6 +658,30 @@ sealed class RouteResult {
 
 
 /**
+ * T578b: where a route that finds no way stops: of the part of the network searched whole, the start's ([fromStart]) or the
+ * end's, the node nearest the [other] end.
+ */
+internal class StopPlace(private val fromStart: Boolean, private val other: EdgeSnap) {
+    private var graph: RoutingGraph? = null
+    private var node = -1
+    var distanceM = Double.POSITIVE_INFINITY
+        private set
+
+    fun offer(g: RoutingGraph, n: Int) {
+        val m = TrackStats.distanceM(g.nodeLat[n] / 1e6, g.nodeLon[n] / 1e6, other.lat, other.lon)
+        if (m < distanceM) { distanceM = m; graph = g; node = n }
+    }
+
+    /** The name of a road or trail there, null when it has none. */
+    fun road(): String? = graph?.let { g -> (g.adjStart[node] until g.adjStart[node + 1]).firstNotNullOfOrNull { g.name(g.adjEdge[it] shr 1) } }
+
+    /** For [RouteResult.Failed.details]: the place, its road, how far the other end is from it, and whose part it is. */
+    fun details(): Map<String, Any?> = graph?.let { g ->
+        linkedMapOf("stopLat" to g.nodeLat[node] / 1e6, "stopLon" to g.nodeLon[node] / 1e6, "stopRoad" to road(), "stopM" to PlannedRoute.r1(distanceM), "stopSide" to if (fromStart) "start" else "end")
+    }.orEmpty()
+}
+
+/**
  * Plans routes (T45; an interface since T76, PLANNING › Routing). [TileRouter] is the offline
  * implementation, A* over graph tiles; a remote router or a hierarchy for long routes (T77) is
  * another implementation of the same two calls. `Router(graph)` routes on one in-memory graph.
@@ -1141,7 +1165,13 @@ class TileRouter(
         if (a shr 1 == b shr 1) return null
         val bothOpen = a and 1 == 1 && b and 1 == 1
         if (bothOpen && tiles.fileCount != 1) return null
-        val inside = if (bothOpen) "" else if (a and 1 == 0) "; the start's part stays inside ${gs.source.file}" else "; the end's part stays inside ${gs.source.file}"
+        // T578b: the part that ends in this graph, or the start's: where it comes closest to the other end
+        val fromStart = bothOpen || a and 1 == 0
+        val stop = StopPlace(fromStart, if (fromStart) t.snap else s.snap).also { p ->
+            val (part, of) = if (fromStart) a to cs else b to ct
+            for (n in of.indices) if (of[n] shr 1 == part shr 1) p.offer(gs, n)
+        }
+        val inside = "; the ${if (fromStart) "start" else "end"}'s part " + (stop.road()?.let { "ends on $it" } ?: "ends") + ", ${d(stop.distanceM)} from the ${if (fromStart) "end" else "start"}"
         return RouteResult.Failed(
             RouteFailure.NOT_CONNECTED,
             if (model.mode == TravelMode.DRIVE) {
@@ -1150,7 +1180,7 @@ class TileRouter(
             } else {
                 "no trail connects start and end: they are on separate networks (the graph's component summary$inside)"
             },
-            linkedMapOf("componentSummary" to true, "expanded" to 0),
+            linkedMapOf<String, Any?>("componentSummary" to true, "expanded" to 0) + stop.details(),
         )
     }
 
@@ -1453,6 +1483,8 @@ class TileRouter(
                 expand(d, u)
             }
             if (mu == Double.POSITIVE_INFINITY) {
+                val stop = StopPlace(exhausted == 0, if (exhausted == 0) t.snap else s.snap) // T578b
+                for (i in pieces.indices) for (n in 0 until pieces[i].graph.nodeCount) if (closed[exhausted][bases[i] + n]) stop.offer(pieces[i].graph, n)
                 val startKm = Router.km(networkM[0])
                 val endKm = Router.km(networkM[1])
                 val (sAt, eAt) = if (exhausted == 0) d(networkM[0]) to "at least ${d(networkM[1])}" else "at least ${d(networkM[0])}" to d(networkM[1])
@@ -1465,7 +1497,7 @@ class TileRouter(
                         "no trail connects start and end: they are on separate networks " +
                             "($sAt of trail and road around the start, $eAt around the end)"
                     },
-                    linkedMapOf("startNetworkKm" to startKm, "endNetworkKm" to endKm, "exhausted" to if (exhausted == 0) "start" else "end", "expanded" to expanded),
+                    linkedMapOf<String, Any?>("startNetworkKm" to startKm, "endNetworkKm" to endKm, "exhausted" to if (exhausted == 0) "start" else "end", "expanded" to expanded) + stop.details(),
                 )
             }
             val steps = ArrayList<Step>()

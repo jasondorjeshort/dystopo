@@ -269,7 +269,14 @@ class RoutingRobustnessTest {
         val other = graphFile(network, x0 + 5..x0 + 6, "other")
         val two = failed(TileRouter(TiledGraph(listOf(file, other))).route(a.first, a.second, b.first, b.second, TravelMode.HIKE))
         assertEquals(true, two.details["componentSummary"], two.message)
-        assertTrue(two.message.contains("stays inside"), two.message)
+        // T578b: where the start's part ends is named, by the summary and by a search, never the graph's file.
+        assertTrue(two.message.contains("the start's part ends"), two.message)
+        assertTrue("grids" !in two.message, two.message)
+        for (f in listOf(two, slow, failed(r.route(a.first, a.second, b.first, b.second, TravelMode.DRIVE)), failed(TileRouter(WholeGraph(blind), driveTurns = true).route(a.first, a.second, b.first, b.second, TravelMode.DRIVE)))) {
+            assertEquals("start", f.details["stopSide"], "${f.details}")
+            assertEquals(w + 0.02, f.details["stopLon"] as Double, 2e-5, "the first grid's east side: ${f.details}")
+            assertEquals(lat, f.details["stopLat"] as Double, 0.0016, "${f.details}")
+        }
         // Labels survive the file: both grids closed, components told apart.
         val g = file.whole()
         val labels = g.footComponent!!
