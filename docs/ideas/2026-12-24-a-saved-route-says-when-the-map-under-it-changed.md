@@ -27,3 +27,14 @@ one needs no other person.
 - After T578a, which puts the phone's routes on these pieces.
 - How far apart two lines must be to count; `TrailDivergence.kt` uses 25 m over 100 m.
 - When the planning runs: in the background only as ADR 0071 allows.
+
+Plan: one Opus-class pass after T578a and T578b. (1) `shared`, a pure check beside `TrailDivergence.kt`: a saved route's `TRAIL` legs
+against the network now, giving the stretches over 25 m from any way for 100 m or more, or on a way now closed to the leg's mode. This
+decides whether to speak, not a difference from a new plan, which also moves with the pace fit, Busy roads and the router's weights.
+(2) App: the crossed blocks' keys are kept in a file on this phone, never synced. A changed key only queues the check (an app update that
+raises `GraphTileFile.VERSION` changes every key); a block with no piece leaves the route unchecked. It runs on screen, after a refresh or
+when the route is opened (ADR 0071). (3) The trip card says "The map changed under this route: 300 m near <place>", with "Show both" (a new
+plan on an unsaved copy), "Use the new line" (`Trips.replan`) and "Keep the old one" (remembered for that stretch). (4) A debug route that
+lists and runs it; a devtool command for a GPX route against a graph. Verify: unit tests (moved, removed, closed, a new shortcut only,
+another pace fit); on the emulator a synthetic changed block near `rainier`, the stored route unchanged until "Use the new line".
+Out of scope: routes on the server, a notification, warnings while navigating.
