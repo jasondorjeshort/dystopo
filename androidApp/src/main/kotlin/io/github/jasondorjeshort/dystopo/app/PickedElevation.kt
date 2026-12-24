@@ -238,7 +238,7 @@ class PickedTile(
     fun surfaceOnline(held: HeldTiles?, inMaps: (z: Int, x: Int, y: Int) -> Boolean, fetch: (z: Int, x: Int, y: Int) -> ByteArray?): DepthBlend = surface({ z, x, y -> !inMaps(z, x, y) }) { z, x, y ->
         held?.find(Holdings.Role.DEM, z, x, y)?.takeIf { !it.ofMap }?.let { h -> nameHeld(h).let { n -> read(h, n)?.let { Read(n, it) } } }
             // Named as the look after the making names it, now that it is stored: the first answer of a source tells its version.
-            ?: (held?.online(Holdings.Role.DEM, z, x, y) ?: "cache").let { copy -> fetch(z, x, y)?.let { b -> Read(ElevationLooks.storedName(copy, b.size.toLong()), decoded.decode(b)) } }
+            ?: fetch(z, x, y)?.let { b -> Read(ElevationLooks.storedName(held?.online(Holdings.Role.DEM, z, x, y) ?: "cache", b.size.toLong()), decoded.decode(b)) }
     }
 
     /** The cells of a tile nobody held as the making began, and the name it is stored under now ([PickedElevation.nameAt]). */

@@ -137,7 +137,7 @@ class ServedTiles(private val keep: Int = 400) {
                 if (a.waitsSince == 0L) a.waitsSince = at // looked for again if it leaves the view meanwhile
             } else if (changed.all { i -> n[i].of == Of.BROWSED && a.copies.getOrNull(i)?.of != Of.AREA } && coming(t.kind) && a.waits(at)) left = true else found += Change(t, a.copies, n)
         }
-        if (ticked.isNotEmpty() && at - ticksMovedAt >= 0) left = true else found += ticked
+        if (ticked.isNotEmpty() && at - ticksMovedAt in 0 until WAIT_MS) left = true else found += ticked
         synchronized(this) {
             waiting = left
             leftView = later

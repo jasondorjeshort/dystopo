@@ -103,7 +103,7 @@ class ElevationLooks(
     fun cliffToTurn(z: Int, x: Int, y: Int): PickedElevation {
         val gen = generation()
         if (!areas()) return PickedElevation.none(gen)
-        return keptCliff(z, x, y, gen)?.e ?: lookAtCliff(z, x, y)
+        return keptCliff(z, x, y, gen)?.takeIf { !it.reused }?.e ?: lookAtCliff(z, x, y)
     }
 
     private fun keptCliff(z: Int, x: Int, y: Int, gen: Long): Kept? = synchronized(cliffs) { cliffs[Triple(z, x, y)] }?.takeIf { it.e.generation == gen }
