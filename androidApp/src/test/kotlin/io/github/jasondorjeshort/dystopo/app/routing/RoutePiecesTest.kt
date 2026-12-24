@@ -396,11 +396,100 @@ class RoutePiecesTest {
     fun aFailedBuildIsAskedAgainOnceSomethingChanged() {
         val a = RoutePieces.Seen("maps", 1, 0)
         val b = RoutePieces.Seen("maps opened again", 1, 0)
-        assertTrue(RoutePieces.again("error", a, b, 1) && RoutePieces.again("ready", a, b, 0))
-        assertFalse(RoutePieces.again("error", a, a, 1), "the same fault is not built at each use")
-        assertTrue(RoutePieces.again("error", a, b, RoutePieces.RETRIES))
-        assertFalse(RoutePieces.again("error", a, b, RoutePieces.RETRIES + 1), "a damaged map is not built at every change")
-        assertFalse(RoutePieces.again("error", null, a, 1) || RoutePieces.again("building", a, b, 0) || RoutePieces.again(null, null, a, 0))
+        fun stopped(count: Int) = RoutePieces.Failure(count, emptyMap(), "a full disk", 1_000, stopped = true)
+        fun again(status: String?, seen: RoutePieces.Seen?, now: RoutePieces.Seen, f: RoutePieces.Failure?, after: Long = 1) = RoutePieces.again(status, seen, now, f, 1_000 + after)
+        assertTrue(again("error", a, b, stopped(1)) && again("ready", a, b, null))
+        assertFalse(again("error", a, a, stopped(1)), "the same fault is not built at each use")
+        assertTrue(again("error", a, a, stopped(1), RoutePieces.FAILED_MS), "but after a while: a read may fail once")
+        assertTrue(again("error", a, b, stopped(RoutePieces.RETRIES)))
+        assertFalse(again("error", a, b, stopped(RoutePieces.RETRIES + 1), RoutePieces.FAILED_MS), "a damaged map is not built at every change")
+        assertFalse(again("error", null, a, stopped(1)) || again("building", a, b, null) || again(null, null, a, null))
+    }
+
+    /** [phone]'s tiles with those of [west] failing while [bad] says so. */
+    private fun failing(phone: Phone, bad: () -> Boolean) = PickedTiles(phone.held, phone::block, hash = { _, t -> if (bad() && t.x shr (t.z - 11) == west.x) throw java.io.IOException("a bad read"); t.hash() })
+
+    @Test
+    fun aBlockThatFailsHoldsNoOtherUpAndIsTriedAgainAfterAWhile() {
+        val area = Copy("src", map = false).fill(west, east)
+        val phone = Phone(area)
+        val old = oldGraph(area)
+        var bad = true
+        val picked = failing(phone) { bad }
+        val store = PieceStore(pieces)
+        val work = Work()
+        val passed = ArrayList<Square>()
+        val run = PieceRun(store, { picked }, { TileService.kotlinDecoder }, work, clock = { 5_000 })
+        val faults = run.all(old, both) { passed += it }
+        assertEquals(setOf(west), faults.keys)
+        assertEquals(listOf(east), passed)
+        assertTrue(old.file.exists(), "it answers in the block left out")
+        // Left out while its tiles are the same, for a while: nothing is read or used up.
+        val fault = faults.getValue(west)
+        val stamp = picked.stamp(west)!!
+        assertTrue(fault.holds(stamp, 5_001))
+        assertFalse(fault.holds("others", 5_001) || fault.holds(stamp, 5_000 + RoutePieces.FAILED_MS) || fault.holds(null, 5_001))
+        val a = RoutePieces.Seen("maps", 1, 0)
+        val first = RoutePieces.failed(null, RoutePieces.Broken(faults, faults.keys, 2), a, a, 5_000)
+        assertEquals(1 to setOf(west), first.count to first.blocks.keys)
+        assertEquals(emptyMap(), run.all(null, both, skip = setOf(west)) { passed += it })
+        val second = RoutePieces.failed(first, RoutePieces.Broken(first.blocks, emptySet(), 2), a, a, 6_000)
+        assertEquals(1, second.count, "it was not tried")
+        assertFalse(RoutePieces.again("error", a, a, second, 6_001))
+        assertTrue(RoutePieces.again("error", a, a, second, 5_000 + RoutePieces.FAILED_MS))
+        // One that fails always is left out again each time; the one bad read is over.
+        assertEquals(setOf(west), run.all(null, both) { passed += it }.keys)
+        bad = false
+        assertEquals(emptyMap(), run.all(old, both) { passed += it })
+        assertEquals(listOf(east, west), passed)
+        assertFalse(old.file.exists())
+        // A route that waited for the build is planned on what there is.
+        val net = PieceNet(emptyMap())
+        assertEquals("ready", GraphBuilds.ending("error", second, net))
+        assertEquals("error", GraphBuilds.ending("error", RoutePieces.Failure(1, emptyMap(), "", 0, stopped = true), net))
+        assertEquals("error", GraphBuilds.ending("error", second, null))
+    }
+
+    @Test
+    fun aFaultThatIsNoBlocksStopsTheBuild() {
+        val nothing = Square(px + 2, py)
+        val area = Copy("src", map = false).fill(east).apply { for ((x, y) in PieceKey.tiles(nothing.x, nothing.y, 14)) roads[Triple(14, x, y)] = ByteArray(0) }
+        val phone = Phone(area)
+        val full = object : PieceRun.Work by Work() { override fun begin(s: Square) { if (s == east) throw IllegalStateException("a full disk") } }
+        val run = PieceRun(PieceStore(pieces), { phone.picked }, { TileService.kotlinDecoder }, full)
+        kotlin.test.assertFailsWith<IllegalStateException>("not pinned on the block before") { run.all(null, listOf(nothing, east)) {} }
+    }
+
+    @Test
+    fun aBlockUnderADownloadIsLeftOutForAPause() {
+        val area = Copy("src", map = false).fill(west, east)
+        val phone = Phone(area)
+        var n = 0
+        val work = Work()
+        val busy = object : PieceRun.Work by work { override fun checkpoint() { val k = Triple(14, px * 8, py * 8); area.roads[k] = road(3, 3, "New ${n++}") } } // stored anew at each read
+        val faults = PieceRun(PieceStore(pieces), { phone.picked }, { TileService.kotlinDecoder }, busy, clock = { 5_000 }).all(null, both) {}
+        assertEquals(setOf(west), faults.keys)
+        assertEquals(listOf(east), work.built)
+        val f = faults.getValue(west)
+        assertIs<PieceRun.Changing>(f.why)
+        assertTrue(f.holds("whatever came since", 5_001))
+        assertFalse(f.holds("whatever came since", 5_000 + RoutePieces.CHANGING_MS))
+        val a = RoutePieces.Seen("maps", 1, 0)
+        assertEquals(0, RoutePieces.failed(null, RoutePieces.Broken(faults, faults.keys, 2), a, a, 5_000).count, "no retry used up")
+    }
+
+    /** The old graph of a map ending above the blocks' zoom, beside a map or area with roads of its own, built or not. */
+    @Test
+    fun aCoarseGraphDoesNotAnswerWhereADetailedOneIsStillBuilt() {
+        val phone = Phone(Copy("t", map = true).fill(west))
+        val piece = run(PieceStore(pieces), phone, Work()).bring(west)!!.graph
+        val s = RoutePlanner.State("wide", File(dir, "w.pmtiles"), null, File(dir, "w.idx"), 0, 0, doubleArrayOf(-180.0, -85.0, 180.0, 85.0))
+        s.net = PieceNet(both.associateWith { PieceNet.Held(piece, 9) }, wide = true)
+        val open = RoutePlanner.open(listOf(s)) { { it == west } }.single()
+        assertEquals(setOf(east), open.net.files.keys)
+        assertFalse(open.holds(46.79, -121.735))
+        assertTrue(RoutePlanner.open(listOf(s)) { { true } }.isEmpty())
+        assertTrue(RoutePlanner.open(listOf(s)) { { false } }.single().holds(46.79, -121.735))
     }
 
     @Test
@@ -412,11 +501,10 @@ class RoutePiecesTest {
         assertEquals(1, RoutePieces.failures(1, PieceRun.Changing(west), a, more), "a download at work in the block")
         assertEquals(1, RoutePieces.failures(1, java.nio.channels.ClosedChannelException(), a, b), "the maps were opened anew")
         assertEquals(2, RoutePieces.failures(1, IllegalStateException("no tiles"), a, b))
-        // The block that failed is remembered, and the next build is not begun while it has the same tiles: nothing is used up then.
-        val f = RoutePieces.failed(null, java.io.IOException("a damaged file"), a, more, west to "stamp")
-        assertEquals(1 to (west to "stamp"), f.count to f.at)
-        assertSame(f, RoutePieces.failed(f, RoutePieces.SameFault(f.words), more, more, null))
-        assertNull(RoutePieces.failed(f, PieceRun.Changing(east), a, more, east to "stamp").at, "no fault of its tiles: asked again at the next change")
+        // Of the blocks left out only one that was tried now and failed counts.
+        val left = mapOf(west to PieceRun.Fault("stamp", java.io.IOException("a damaged file"), 5), east to PieceRun.Fault("", PieceRun.Changing(east), 5))
+        fun count(vararg fresh: Square) = RoutePieces.failures(1, RoutePieces.Broken(left, fresh.toSet(), 9), a, more)
+        assertEquals(listOf(2, 1, 1), listOf(count(west), count(east), count()))
     }
 
     @Test

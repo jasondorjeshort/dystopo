@@ -121,9 +121,8 @@ object AreaRouting {
         /** T578a: what [net] was looked up under. */
         @Volatile var seen: RoutePieces.Seen? = null
 
-        /** T578a: the builds in a row that failed, this one's among them ([RoutePieces.again]), and the pieces' run while one goes on. */
+        /** T578a: the builds in a row that failed, this one's among them ([RoutePieces.again]). */
         @Volatile var failure: RoutePieces.Failure? = null
-        @Volatile var run: PieceRun? = null
         val piecesBuilt = java.util.concurrent.atomic.AtomicInteger()
         val piecesAdopted = java.util.concurrent.atomic.AtomicInteger()
         val routable: Boolean get() = net != null || archive != null
@@ -171,7 +170,7 @@ object AreaRouting {
             val retry = cur?.status == "refused" && !cur.neverFits && SystemClock.elapsedRealtime() - cur.refusedAt >= RoutePlanner.REFUSED_RETRY_MS // T465
             val again = cur?.status == "cancelled" // T473: a cancelled build goes on from its staging when asked again
             // T578a: looked up again when a tile somewhere changed or a piece was found damaged; one that is current costs no build
-            val moved = (cur?.net != null || cur?.status == "error") && RoutePieces.again(cur?.status, cur?.seen, RoutePieces.seen(app), cur?.failure?.count ?: 0)
+            val moved = (cur?.net != null || cur?.status == "error") && RoutePieces.again(cur?.status, cur?.seen, RoutePieces.seen(app), cur?.failure)
             if (cur != null && cur.stamp == stampOf(r) && !retry && !again && !moved && (!rebuild || cur.busy)) return cur
             val before = cur?.net?.takeIf { moved && !rebuild && cur.stamp == stampOf(r) && cur.seen?.damaged == RoutePieces.seen(app).damaged }
             cur?.let { close(it) }
@@ -203,6 +202,9 @@ object AreaRouting {
         if (up >= 0) (item.tiles[z] ?: return null).forEachRow { y, x0, x1 -> for (x in (x0 shr up)..(x1 shr up)) out += Square(x, y shr up) }
         return z to out.toList()
     }
+
+    /** T578a: the blocks of every area read at z11 or deeper. */
+    fun blocks(): Set<Square> = AreaTiles.areas().mapNotNull { r -> runCatching { squaresOf(r) }.getOrNull()?.takeIf { it.first >= PartitionedGraphBuild.ZOOM }?.second }.flatten().toSet()
 
     /** The area's tile item at its deepest zoom (capped at 14): the zoom and the tile ids its shape holds. */
     private fun deepest(r: Areas.Record): Pair<Int, List<Long>>? {
@@ -321,18 +323,17 @@ object AreaRouting {
                 s.error = e.message
             }
         } catch (e: Exception) {
-            val f = RoutePieces.failed(s.failure, e, s.seen, RoutePieces.seen(DystopoApp.instance), s.run?.at)
+            val f = RoutePieces.failed(s.failure, e, s.seen, RoutePieces.seen(DystopoApp.instance))
             s.failure = f
             s.error = f.words
             s.status = "error"
             Log.w(RoutePlanner.TAG, "area graph for ${r.name} failed", e)
         } finally {
-            s.run = null
             s.answers.countDown()
             s.finished.countDown()
             // T559 (2): a route waits for the end, however it came; not when a newer state builds the area now
             val now = states[r.id]
-            if (now == null || now === s) GraphBuilds.ended(r.id, GraphBuilds.endOf(now?.status) ?: GraphBuilds.End.FAILED)
+            if (now == null || now === s) GraphBuilds.ended(r.id, GraphBuilds.endOf(statusOf(r.id)) ?: GraphBuilds.End.FAILED)
         }
     }
 
@@ -420,13 +421,13 @@ object AreaRouting {
             override fun again(q: Square, why: java.io.IOException) = RoutePieces.noteAgain(r.name, q, why)
         }
         val run = RoutePieces.run(app, work)
-        s.run = run
         val lacking = squares.filter(run::lacks)
+        val skip = if (rebuild) emptyMap() else RoutePieces.leftOut(app, r.name, s.failure)
+        var faults = emptyMap<Square, PieceRun.Fault>()
         s.done = squares.size - lacking.size
         s.resumedFrom = s.done
-        if (old != null || lacking.isNotEmpty()) {
+        if (old != null && skip.isEmpty() || lacking.any { it !in skip }) {
             s.rebuildReason = when { rebuild -> "requested"; old != null -> "a graph from before the pieces"; built || s.done > 0 -> "stale (the area's tiles changed)"; else -> "missing" }
-            if (!rebuild) s.failure?.let { RoutePieces.tryAgain(app, r.name, it) }
             GraphBuilds.askUnlessWatched(r.id, "routes of ${r.name} not current at their load") // T559: built under its notification
             // T473 (ADR 0071 rules 1 and 3): the build runs on screen or under a notified job, never without either.
             pauseFor(s)
@@ -435,7 +436,7 @@ object AreaRouting {
             HeapGuard.watch("area-graph").use { w ->
                 s.heapStartBytes = w.startBytes
                 try {
-                    run.all(old, squares) { s.done++; s.log.partition(s, w.peakBytes) }
+                    faults = run.all(old, squares, skip.keys) { s.done++; s.log.partition(s, w.peakBytes) }
                 } finally {
                     s.peakHeapBytes = w.peakBytes
                 }
@@ -446,6 +447,11 @@ object AreaRouting {
             s.loadMs = SystemClock.elapsedRealtime() - t0
         }
         val net = look()
+        val out = skip.filterKeys(run::lacks) + faults
+        if (out.isNotEmpty()) {
+            if (net.files.isNotEmpty()) s.net = net
+            throw RoutePieces.Broken(out, faults.keys, squares.size)
+        }
         s.done = squares.size
         s.nodes = net.nodes
         s.edges = net.edges
@@ -609,7 +615,7 @@ object AreaRouting {
         private set
 
     /** T559: [areaId]'s build state now, null without one ([GraphBuilds.endNow]). */
-    fun statusOf(areaId: String): String? = states[areaId]?.status
+    fun statusOf(areaId: String): String? = states[areaId]?.let { GraphBuilds.ending(it.status, it.failure, it.net) }
 
     /**
      * T473 (ADR 0071 rules 1 and 3): the build goes on only on screen or under a notified job ([Foreground.blockForWork], never
