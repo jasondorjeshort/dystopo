@@ -280,13 +280,16 @@ object GraphTileFile {
     /**
      * Opens a graph file through [read] (offset, length) -> bytes, reading only its header; tiles are
      * read by [GraphTileArchive.tile]. Throws IllegalArgumentException for anything but a valid
-     * [VERSION] file (an older file says so, so callers can name the rebuild's reason).
+     * [VERSION] file (an older file says so, so callers can name the rebuild's reason). T578a: [oldest] below it takes the older
+     * versions of the same layout too, for [PieceCut] alone.
      */
-    fun open(read: (Long, Int) -> ByteArray): GraphTileArchive {
+    fun open(read: (Long, Int) -> ByteArray): GraphTileArchive = open(VERSION, read)
+
+    internal fun open(oldest: Int, read: (Long, Int) -> ByteArray): GraphTileArchive {
         val first = read(0, 9)
         require(first.size == 9 && first.copyOfRange(0, 4).contentEquals(MAGIC)) { "not a routing graph" }
         val version = first[4].toInt() and 0xFF
-        require(version == VERSION) {
+        require(version in oldest..VERSION) {
             if (version < 3) "routing graph version $version (one graph per pack, before T76), expected $VERSION: rebuild as tiles"
             else if (version < 4) "routing graph version $version (before T73's drive data), expected $VERSION: rebuild"
             else if (version < 5) "routing graph version $version (before T89's bridge levels and component summary), expected $VERSION: rebuild"
