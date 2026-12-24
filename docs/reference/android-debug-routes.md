@@ -151,4 +151,5 @@ Debug endpoints (debug builds only, on the debug port; `curl -H "X-Dystopo-Token
 <!-- end T508 -->
 <!-- T570 -->
 - T570, **the block store** (`blocks/BlockRoutes.kt`'s KDoc in full; the files: `block-format.md`): `GET /blocks[?key=osm/11/x/y]` lists what is held per layer and delivery, with what was set aside or is of a newer format; `POST /blocks/fixture?blocks=N` writes made-up blocks into a store of their own and times the commits, `GET /blocks?store=fixture&reads=N` times one tile from each of N blocks. No map reads the store before T572a.
+- T584, **the unpacker** (`blocks/BlockRoutes.kt`'s KDoc; `block-format.md` › An archive unpacked): `POST /blocks/unpack?file=<a pack's file>&owner=ID[&do=plan|unpack|account][&fresh=1]` turns the archive into blocks and a trunk file in a store no map reads (`GET /blocks?store=unpack`): the space told and used, the blocks written and kept, and the account read back from the store. Called again it goes on where a kill or a full disk stopped it.
 <!-- end T570 -->
