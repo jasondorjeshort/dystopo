@@ -614,7 +614,7 @@ means anything.
 (`20261220_080001_pt`) where the public tile is served, `best-v2` where elevation is rendered, joined with a dot when it is
 several. It is a name, to be compared for equality only. An offline map added elsewhere does not move it, unlike the route-wide
 versions of `/version` and `X-Dystopo-Version`: do not compare it with those. `null`: the server has not learnt its planet build yet
-(asking `/version` or any `/osm` tile makes it), or serves nothing there (elevation above z6); treat it as no version.
+(asking `/version` or any `/osm` tile makes it), or serves nothing there (elevation at z0 to z5); treat it as no version.
 
 **`dataMs`** is the date of the data, milliseconds since 1970, the latest among what the block's tiles come from, or `null` when no
 date is known. "Newer" (ADR 0089 item 6) is a later one from the same server. By layer:
@@ -629,7 +629,7 @@ date is known. "Newer" (ADR 0089 item 6) is a later one from the same server. By
 
 ### One block's tiles
 
-`GET /blocks/osm/11/327/715?depth=14`, answered at once (a second at most for a dense block), never pending:
+`GET /blocks/osm/11/327/715?depth=14`, worked out while it is asked (about 50 ms a map block, measured below), never pending:
 
 ```
 {"layer": "osm", "block": "11/327/715", "depth": 14, "version": "91c2e07a5b3d4f18", "dataMs": 1792873251000, "hash": "01a9...",
@@ -655,7 +655,11 @@ is pending and comes in with a later ask. Only the block's hash is kept (a block
 28 bytes on disk in `<cache.tileDir>/hashes/`, a file per version, so a restart starts warm and a pack that comes back is known at
 once; least recently used files go past 64 MB. In memory about 100 bytes a block, at most 400,000 blocks a store. Hashes of
 blocks with rendered elevation are in memory only, and go when a tile of theirs is rendered again. Hashes are counted by
-`/stats` › `blockHashes`: `asks`, `blocksHashed`, `tilesHashed`, `queued`, `running`, `inMemory`, `disk`.
+`/stats` › `blockHashes` (null before the first ask): `asks`, `blocksHashed`, `tilesHashed`, `queued`, `running`, `inMemory`, `disk`.
+
+Measured (T581, 2026-12-23, a 24-thread PC busy with other work, 33 to 63% CPU): 1,314 map blocks to z14 (111,690 tiles, 360 MB, real
+tiles repeated over a synthetic state): the first answer after 2.5 s with 63 hashes, all known about 20 s after the first ask (four
+threads), then 0.02 to 0.06 s an ask (64 KB); 0.45 s for the first ask after a restart; one block's tiles 49 to 77 ms (median).
 
 ## The sync peer
 
@@ -673,7 +677,7 @@ inflated to 1 GiB in memory behind a valid token (the T82 probe's gzip bomb).
 
 ### Tile caches (T74)
 
-Three stores under `cache.tileDir` (default `cacheDir`), each with a byte cap and least-recently-used
+Three stores under `cache.tileDir` (default `cacheDir`; T581's small `hashes/` beside them is in What changed), each with a byte cap and least-recently-used
 eviction: `live/` (live DEM tiles and their `.src` provenance sidecars, which go together), `openfreemap/`
 (OpenFreeMap tiles of every planet build; the TileJSON is kept) and `derived/` (contour tiles keyed
 `contours-v2-<unit>-<options hash>-<dem version>/z/x/y.pbf`, shade tiles `shade1-<options>-<dem version>/`,
