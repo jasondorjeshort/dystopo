@@ -109,7 +109,8 @@ version, so an update still running is a copy beside the old one and takes a blo
   `demFor` follow the pick among the maps. Not on the UI thread.
 - **Where the pick lacks a tile:** the next copy that holds it whole; the browsed tile; what is made from an ancestor by the
   deepest; a tile clipped at a map's edge (the whole one is fetched behind it with More detail from online); online; a cut from
-  the wider zoom; the world overview.
+  the wider zoom; the world overview. The same with no source set: past the zoom an area holds, its
+  wider tile is cut for the map (contours and shade are made from its elevation), where the map was blank before.
 - **The generation:** `generation` grows with every change of what an area or a map holds, `generationOf(key)` only when that
   block's answer changes. A cache of something made from a few blocks keys on theirs, so a download elsewhere leaves it alone.
 - **What it costs:** a pick is made on the first ask and kept until a tile of its block, its cell's record, the areas or the maps

@@ -1,7 +1,8 @@
 ---
 date: 2026-11-27
-status: open
+status: resolved
 area: android / terrain read, downloaded areas, the lookup (ADR 0066)
+promoted_to: docs/reference/android-online.md
 ---
 
 # An area's elevation source is sometimes missing from a terrain read
@@ -71,18 +72,26 @@ member read not allowed (`offline`) and the area was named. So which path a read
 online member's `allowed` when the read opens, a state the fixture now pins but which still moves
 with the fetcher's first probe after the pin.
 
-## Next
+## T565b's ruling (2026-12-23)
 
-T391 leaves this open: the two server states were shown, and the two paths were not both shown under
-them, so the cause is the reading above, not a run that flips it. Next: one run with the online
-member held not allowed at the read (Mobile data off, or the probe's first failure waited for)
-against one with it allowed, each with the read's source list logged; then 2 to 4 below.
+Resolved: both paths shown on one build, each the same on every read, and the state that flips them named. Debug build of
+`task/T565b`, API 35 emulator, the sweep step's area at Paradise (elevation to z13), the pack taken off, `GET /horizon` read
+opened again each time:
 
-1. Reproduce off the sweep: seed the fixture, then read `GET /horizon` repeatedly with the pack off,
-   with the fetcher forced online and offline, and log the read's source list each time.
-2. Read how `TileService.heldAreas()` is built and cached, and whether a read can run between the
-   area's vector item and its elevation item being listed.
-3. Repeat with an area downloaded the ordinary way. If it never shows there, the defect is the
-   fixture's, and the fix is to seed in a download's order.
-4. If it shows for a real area: the lookup's order between an area and the cache for elevation is
-   ADR 0066's to state, and the horizon should not depend on it.
+| Online source at the read | Reads | Terrain's `maps` | Cells from |
+|---|---|---|---|
+| the area's own server, reachable (`allowed`) | 5 of 5 | empty | the online source, z14 and z11 |
+| another address, not answering | 3 of 3 | `area:Paradise` | the area |
+| the same, airplane mode | 2 of 2 | `area:Paradise` | the area |
+
+- The area is never missing from the read's list. With More detail from online on and a fetch allowed, the online source is
+  ranked by its stored depth (z15) over the area's (z13): ADR 0066's order, and the area's own tiles then come through the
+  fetcher and are counted as the online source's. Not allowed, or its tiles under another source's key, the area answers.
+  The horizon differs by a candidate because one is read at z14 and the other at z13.
+- One real gap was found by reading the code and is closed: `TileService.heldAreas()` was a 2 s memo, so a read right after a
+  change could miss the area. T565b keeps no memo: the first read after the seed and a restart names the pick's copy.
+- `GET /holdings` names the area at the pick in both states, so which copy the phone holds no longer moves with the fetcher.
+
+Left to T569, which moves the sky views' reads to the pick: whether the terrain's words should name the area where its own
+tiles answered through the fetcher, and that the Horizon has no peak names from an area fetched from another server than the
+one set (0 candidates against 24 above; "the online map did not answer").

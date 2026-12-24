@@ -118,9 +118,27 @@ class HeldTiles(
 ) {
     private val onlyMaps = maps.filter { it.kind == Holdings.Kind.MAP }
 
-    /** A map stores tile z/x/y of [role] whole at a zoom it stores (the downloads skip only that). */
-    fun mapStores(role: Holdings.Role, z: Int, x: Int, y: Int): Boolean =
-        onlyMaps.any { m -> Holdings.tile(role, z, x, y, listOf(m), null).members.any { it.how == Holdings.How.STORES } }
+    /**
+     * A map stores tile z/x/y of [role] whole at a zoom it stores (the downloads skip only that), or, with [grounds] (the boxes of
+     * the areas wanted), all of the tile that lies in them: the wide tiles over an area inside a map, which its box clips, would
+     * bring the area nothing.
+     */
+    fun mapStores(role: Holdings.Role, z: Int, x: Int, y: Int, grounds: List<io.github.jasondorjeshort.dystopo.packs.PackBounds> = emptyList()): Boolean =
+        onlyMaps.any { m ->
+            when (Holdings.tile(role, z, x, y, listOf(m), null).members.firstOrNull()?.how) {
+                Holdings.How.STORES -> true
+                Holdings.How.EDGE -> {
+                    val s = m.stored(role)
+                    val box = s?.bounds
+                    val t = io.github.jasondorjeshort.dystopo.packs.PackPrecedence.tileBounds(z, x, y)
+                    val over = grounds.filter { it.minLon < t.maxLon && t.minLon < it.maxLon && it.minLat < t.maxLat && t.minLat < it.maxLat }
+                    box != null && z in s.minZoom..s.maxZoom && over.isNotEmpty() && over.all {
+                        maxOf(it.minLon, t.minLon) >= box.minLon && minOf(it.maxLon, t.maxLon) <= box.maxLon && maxOf(it.minLat, t.minLat) >= box.minLat && minOf(it.maxLat, t.maxLat) <= box.maxLat
+                    }
+                }
+                else -> false
+            }
+        }
 
     /** The copies of the areas that hold tile z/x/y of [role], in the order of the pick. */
     private fun copies(role: Holdings.Role, z: Int, x: Int, y: Int): List<String> =
@@ -167,6 +185,16 @@ class HeldTiles(
      * elevation tile of its own extent, else one of its four children; null when the maps make it.
      */
     fun deeperOver(z: Int, x: Int, y: Int): Holdings.Member? = overTiles(z, x, y).firstNotNullOfOrNull { (tz, tx, ty) -> deeper(Holdings.Role.DEM, tz, tx, ty) }
+
+    /**
+     * With no source set: contour or shade tile z/x/y is made from what the areas hold: over elevation tiles [deeperOver] names, or,
+     * where no map answers, over an ancestor of them (T565b: past the zoom an area holds the lines went, though its wider tile was there).
+     */
+    fun makesOver(z: Int, x: Int, y: Int): Boolean {
+        if (deeperOver(z, x, y) != null) return true
+        if (Holdings.ranked(Holdings.Role.DEM, z, x, y, onlyMaps, PackRoleZooms.CONTOUR, picks).first.isNotEmpty()) return false
+        return (1..io.github.jasondorjeshort.dystopo.app.online.WiderZoom.MAX_DEPTH).any { d -> z - d >= 0 && deeper(Holdings.Role.DEM, z - d, x shr d, y shr d) != null }
+    }
 
     /** The elevation tiles [deeperOver] asks for contour or shade tile z/x/y: its own extent (at most z15), then its four children. */
     internal fun overTiles(z: Int, x: Int, y: Int): List<Triple<Int, Int, Int>> {
@@ -509,7 +537,7 @@ class TileService(
     }
 
     /** T356: shade tile z/x/y is made from the maps' own pyramids (not from deeper held cells, nor online). */
-    fun shadeFromMaps(z: Int, x: Int, y: Int): Boolean = (online?.packCoversDem(z, x, y) ?: true) && held.deeperOver(z, x, y) == null
+    fun shadeFromMaps(z: Int, x: Int, y: Int): Boolean = online?.let { it.packCoversDem(z, x, y) && held.deeperOver(z, x, y) == null } ?: !held.makesOver(z, x, y)
 
     // ---- T565b: a tile whose copy changed is drawn again, and no other ([ServedTiles]) ----
 
@@ -1058,7 +1086,7 @@ class TileService(
                 return ok(contours, "application/x-protobuf", made)
             }
             // T356: with no source set, over an area's cells deeper than the maps (or no map at all): made from what the phone holds, not kept.
-            if (online == null && held.deeperOver(z, x, y) != null) return ok(contours, "application/x-protobuf", generateContourTile(heldPyramid, z, x, y, null, contourGen))
+            if (online == null && held.makesOver(z, x, y)) return ok(contours, "application/x-protobuf", generateContourTile(heldPyramid, z, x, y, null, contourGen))
             // T357: across a finer map's edge, made from the maps meeting there cell by cell, kept under both maps' identities.
             edgeFor(z, x, y)?.let { m -> return ok(contours, "application/x-protobuf", contourBytes(contourDir(m.key), { m.pyramid }, z, x, y, contourGen)) }
             // end T357

@@ -423,7 +423,7 @@ reading off). Outside the maps with a source set the online path reads the phone
 holds nothing. The style's top zooms come from the maps' and the areas' ranges (T565b: an unfinished area's too).
 **Downloads skip only what a map stores:** an area or corridor download (`AreaDownload.fetchTile`) and the prefetch ahead
 (`AheadPrefetch`) skip a tile only where a map stores it at its own depth and whole (`HeldTiles.mapStores`): not by overzoom,
-and since T565b not a map tile clipped at the map's edge either. The request log names the holding that answered in the maps'
+and since T565b a tile clipped at the map's edge, map or elevation, only where the area's ground in it lies inside the map. The request log names the holding that answered in the maps'
 place (`area:<name>`, `cache`).
 T368 (ADR 0066 decision 2, build task 2's second half): **the network where it is finer, behind what the phone holds.**
 With More detail from online on and a source set, where the source's stored elevation maximum (a server's `demMaxZoom`,

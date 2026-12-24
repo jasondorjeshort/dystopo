@@ -128,6 +128,31 @@ class HeldTilesTest {
     }
 
     @Test
+    fun pastTheZoomAnAreaHoldsItsWiderTileMakesTheLines() {
+        val (z, x, y) = tile(14)
+        val h = held(emptyList(), listOf(area(demMax = 12)), sourceSet = false)
+        assertNull(h.deeperOver(z, x, y))
+        assertTrue(h.makesOver(z, x, y))
+        assertFalse(h.makesOver(z, x + 400, y), "nothing held there")
+        assertFalse(held(listOf(map("fine", 14)), listOf(area(demMax = 12)), sourceSet = false).makesOver(z, x, y), "the map makes it")
+    }
+
+    @Test
+    fun anAreaInsideAMapFetchesNoneOfTheWideTilesTheMapClips() {
+        val box = PackBounds(lon - 0.1, lat - 0.1, lon + 0.1, lat + 0.1)
+        val h = held(listOf(map("fine", 14, box)), emptyList(), sourceSet = true)
+        val (z, x, y) = tile(9)
+        val inside = PackBounds(lon - 0.02, lat - 0.02, lon + 0.02, lat + 0.02)
+        val over = PackBounds(lon - 0.02, lat - 0.02, lon + 0.2, lat + 0.02)
+        for (role in Holdings.Role.entries) {
+            assertFalse(h.mapStores(role, z, x, y))
+            assertTrue(h.mapStores(role, z, x, y, listOf(inside)))
+            assertFalse(h.mapStores(role, z, x, y, listOf(over)), "the area leaves the map in the tile")
+            assertFalse(h.mapStores(role, z, x, y, listOf(inside, over)), "another area does")
+        }
+    }
+
+    @Test
     fun anAreasWholeTileAnswersAtAMapsEdge() {
         val edge = PackBounds(lon - 0.0001, 46.6, -121.5, 47.0)
         val (z, x, y) = tile(12)
