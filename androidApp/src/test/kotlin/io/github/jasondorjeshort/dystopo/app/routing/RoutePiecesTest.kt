@@ -1,0 +1,395 @@
+package io.github.jasondorjeshort.dystopo.app.routing
+
+import io.github.jasondorjeshort.dystopo.app.HeldTiles
+import io.github.jasondorjeshort.dystopo.app.TileService
+import io.github.jasondorjeshort.dystopo.areas.BlockCopy
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
+import io.github.jasondorjeshort.dystopo.dem.Terrarium
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import io.github.jasondorjeshort.dystopo.mvt.Feature
+import io.github.jasondorjeshort.dystopo.mvt.Geometry
+import io.github.jasondorjeshort.dystopo.mvt.Layer
+import io.github.jasondorjeshort.dystopo.mvt.TilePoint
+import io.github.jasondorjeshort.dystopo.mvt.Value
+import io.github.jasondorjeshort.dystopo.mvt.VectorTile
+import io.github.jasondorjeshort.dystopo.packs.HeldBlock
+import io.github.jasondorjeshort.dystopo.packs.HeldPart
+import io.github.jasondorjeshort.dystopo.packs.Holdings
+import io.github.jasondorjeshort.dystopo.packs.PackBounds
+import io.github.jasondorjeshort.dystopo.packs.VectorProfile
+import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
+import io.github.jasondorjeshort.dystopo.routing.GraphTileFile
+import io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild
+import io.github.jasondorjeshort.dystopo.routing.PieceKey
+import io.github.jasondorjeshort.dystopo.routing.RouteResult
+import io.github.jasondorjeshort.dystopo.routing.RoutingGraphBuilder
+import io.github.jasondorjeshort.dystopo.routing.TileRouter
+import io.github.jasondorjeshort.dystopo.routing.TiledGraph
+import io.github.jasondorjeshort.dystopo.routing.TravelMode
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.util.zip.CRC32
+import java.util.zip.Deflater
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+/**
+ * T578a: the routing pieces on the phone ([PieceStore], [PickedTiles], [PieceRun], [OldGraph]) over the server test's synthetic
+ * pack (`PieceRoutesTest`): the map block that holds Paradise, Mount Rainier (public), and the one east of it.
+ */
+class RoutePiecesTest {
+    private val dir: File = Files.createTempDirectory("t578a").toFile()
+
+    @AfterTest
+    fun cleanUp() { dir.deleteRecursively() }
+
+    private val px = WebMercator.lonToX(-121.735, 11).toInt()
+    private val py = WebMercator.latToY(46.79, 11).toInt()
+    private val west = Square(px, py)
+    private val east = Square(px + 1, py)
+    private val both = listOf(west, east)
+
+    // ---- the tiles: `PieceRoutesTest.pack`'s ----
+
+    private fun road(x: Int, y: Int, name: String = "Road"): ByteArray {
+        fun line(cls: String, name: String, vararg p: Pair<Int, Int>) =
+            Feature(null, mapOf("class" to Value.StringValue(cls), "name" to Value.StringValue(name)), Geometry.Lines(listOf(p.map { TilePoint(it.first, it.second) })))
+        return VectorTile(listOf(Layer("transportation", listOf(
+            line("minor", "$name $y", 0 to 2048, 2048 to 2048 + x % 7 * 40, 4096 to 2048),
+            line("path", "Trail $x", 2048 to 0, 2048 to 2048 + x % 7 * 40, 2048 to 4096),
+        )))).encode()
+    }
+
+    private fun height(x: Int, y: Int): ByteArray {
+        val raw = ByteArray(256 * (1 + 256 * 3))
+        var i = 0
+        for (j in 0 until 256) { i++; for (k in 0 until 256) { val c = Terrarium.encode(1600f + (x % 8) * 20 + (y % 8) * 10 + k / 4f); raw[i++] = (c shr 16).toByte(); raw[i++] = (c shr 8).toByte(); raw[i++] = c.toByte() } }
+        val d = Deflater().apply { setInput(raw); finish() }
+        val z = ByteArrayOutputStream().also { o -> val b = ByteArray(8192); while (!d.finished()) o.write(b, 0, d.deflate(b)) }.toByteArray()
+        val out = ByteArrayOutputStream()
+        val w = DataOutputStream(out)
+        fun chunk(type: String, body: ByteArray) {
+            val t = type.toByteArray()
+            w.writeInt(body.size); w.write(t); w.write(body)
+            w.writeInt(CRC32().apply { update(t); update(body) }.value.toInt())
+        }
+        w.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+        chunk("IHDR", ByteArrayOutputStream().also { DataOutputStream(it).run { writeInt(256); writeInt(256); write(byteArrayOf(8, 2, 0, 0, 0)) } }.toByteArray())
+        chunk("IDAT", z); chunk("IEND", ByteArray(0))
+        return out.toByteArray()
+    }
+
+    /** A copy on the phone: its tiles by (z, x, y), which a test may change; a map when [map], else an area's. */
+    private inner class Copy(val name: String, val map: Boolean, var version: String = "1", val schema: MapSchema = MapSchema.OUTDOORS) {
+        val roads = HashMap<Triple<Int, Int, Int>, ByteArray>()
+        val heights = HashMap<Triple<Int, Int, Int>, ByteArray>()
+        fun id(role: Holdings.Role) = if (map) "map:$name@$version" else "$name/${role.layer.route}@$version"
+        fun fill(vararg squares: Square, z: Int = 14) = apply {
+            for (s in squares) {
+                for (tz in 11..z) for ((x, y) in PieceKey.tiles(s.x, s.y, tz)) roads[Triple(tz, x, y)] = road(x, y)
+                for ((x, y) in PieceKey.tiles(s.x, s.y, 13)) heights[Triple(13, x, y)] = height(x, y)
+            }
+        }
+        val holding = Holdings.Holding(
+            name, if (map) Holdings.Kind.MAP else Holdings.Kind.AREA, Holdings.Stored(0, 14, PackBounds(-180.0, -85.0, 180.0, 85.0)), Holdings.Stored(8, 13, PackBounds(-180.0, -85.0, 180.0, 85.0)),
+            if (schema == MapSchema.OUTDOORS) VectorProfile.OUTDOORS else VectorProfile.OPENMAPTILES, id = (if (map) "map:" else "area:") + name,
+            cells = if (map) null else { role, z, x, y -> Triple(z, x, y) in if (role == Holdings.Role.DEM) heights else roads },
+            parts = { key ->
+                val role = Holdings.Role.of(key.layer)
+                val held = if (role == Holdings.Role.DEM) heights else roads
+                var t = BlockTiles()
+                BlockTiles.forEach(key, minOf(key.holds, 14)) { z, x, y -> if (Triple(z, x, y) in held) t = t.plus(BlockTiles.index(key, z, x, y)) }
+                listOf(HeldPart(BlockCopy(id(role), name, t.depth(key), 1), t, setOf((if (map) "map:" else "area:") + name)))
+            },
+        )
+    }
+
+    private inner class Phone(vararg val copies: Copy, val browsed: Map<Triple<Int, Int, Int>, ByteArray> = emptyMap()) {
+        val asked = HashSet<Triple<Int, Int, Int>>()
+        private fun of(copy: String, role: Holdings.Role, z: Int, x: Int, y: Int): ByteArray? {
+            asked += Triple(z, x, y)
+            return copies.firstOrNull { it.id(role) == copy }?.let { if (role == Holdings.Role.DEM) it.heights else it.roads }?.get(Triple(z, x, y))
+        }
+        private fun role(ext: String) = if (ext == "png") Holdings.Role.DEM else Holdings.Role.VECTOR
+        private val maps = copies.filter { it.map }
+        private val cache = if (browsed.isEmpty()) null else Holdings.Holding("cache", Holdings.Kind.CACHE, Holdings.Stored(0, 14), Holdings.Stored(0, 13), VectorProfile.OPENMAPTILES, cells = { _, z, x, y -> Triple(z, x, y) in browsed })
+        val held = HeldTiles(
+            maps.map { it.holding }, { copies.filter { !it.map }.map { it.holding } }, { cache }, { _, path -> path.substringBefore('.').split('/').map { it.toInt() }.let { (z, x, y) -> browsed[Triple(z, x, y)] } }, sourceSet = true,
+            readCopy = { copy, z, x, y, ext -> of(copy, role(ext), z, x, y) }, readMap = { copy, role, z, x, y -> of(copy, role, z, x, y) },
+            mapCopy = { h, role -> maps.first { it.holding === h }.id(role) }, schemaOf = { copy, _, _, _ -> copies.first { copy.startsWith(it.name) }.schema },
+        )
+        fun block(key: BlockKey): HeldBlock = Holdings.block(key, copies.map { it.holding })
+        val picked = PickedTiles(held, ::block)
+    }
+
+    private class Kill : Error("the app was killed")
+
+    private inner class Work(val stopAfter: Int = Int.MAX_VALUE) : PieceRun.Work {
+        val built = ArrayList<Square>(); val adopted = ArrayList<Square>()
+        override fun checkpoint() { if (built.size + adopted.size >= stopAfter) throw Kill() }
+        override fun progress(done: Int, of: Int) {}
+        override fun admit(s: Square, size: Sizes) { assertTrue(size.densestEstimateBytes > 0) }
+        override fun built(s: Square, piece: PartitionedGraphBuild.Piece?, ms: Long) { built += s }
+        override fun adopted(s: Square, ms: Long) { adopted += s }
+    }
+
+    private val pieces get() = File(dir, "pieces")
+    private fun run(store: PieceStore, phone: Phone, work: Work) = PieceRun(store, phone.picked, { TileService.kotlinDecoder }, work)
+    private fun files() = pieces.list().orEmpty().filter { it.endsWith(".idx") }.sorted()
+
+    /** The route along the row's road, from the west block into the east one. */
+    private fun crosses(store: PieceStore, phone: Phone): RouteResult {
+        val g = TiledGraph(emptyList(), files = both.mapNotNull { s -> phone.picked.stamp(s)?.let { store.current(s, it) }?.graph })
+        val lat = WebMercator.yToLat(py * 8 + 4.5, 14)
+        return TileRouter(g).route(lat, WebMercator.xToLon(px * 8 + 2.25, 14), lat, WebMercator.xToLon(px * 8 + 13.75, 14), TravelMode.HIKE)
+    }
+
+    // ---- the key ----
+
+    @Test
+    fun thePhonesKeyIsTheServersForTheSameTiles() {
+        // `PieceRoutesTest.theKeyOfTheSharedBlock` has the server read these very tiles from a pack: one literal for both.
+        val pack = Phone(Copy("t", map = true).fill(west))
+        assertEquals(SERVERS_KEY, pack.picked.tiles(west)!!.key)
+        // The same tiles in an area say the same: neither the copy's name nor who holds it is in the key.
+        assertEquals(SERVERS_KEY, Phone(Copy("src", map = false).fill(west)).picked.tiles(west)!!.key)
+    }
+
+    @Test
+    fun anEmptyTileIsAsNoneAndNoWiderOneNorABrowsedOneStandsIn() {
+        val hole = Triple(14, px * 8 + 3, py * 8 + 3)
+        val whole = Copy("t", map = true).fill(west)
+        val key = Phone(whole).picked.tiles(west)!!.key
+        val without = Phone(Copy("t", map = true).fill(west).apply { roads.remove(hole) })
+        val lacking = without.picked.tiles(west)!!
+        assertNotEquals(key, lacking.key)
+        assertEquals(63, lacking.map.size)
+        assertEquals(14, lacking.z, "the archive lists no tile where its source has none: the block is still read at z14")
+        val empty = Phone(Copy("t", map = true).fill(west).apply { roads[hole] = ByteArray(0) })
+        assertEquals(lacking.key, empty.picked.tiles(west)!!.key)
+        val browsed = Phone(Copy("t", map = true).fill(west).apply { roads.remove(hole) }, browsed = mapOf(hole to road(1, 1, "Seen")))
+        assertNotNull(browsed.held.read(Holdings.Role.VECTOR, hole.first, hole.second, hole.third), "the map draws it")
+        assertEquals(lacking.key, browsed.picked.tiles(west)!!.key)
+        assertFalse((13 to hole.second / 2) in empty.asked.map { it.first to it.second }, "no wider road tile is read for it")
+    }
+
+    @Test
+    fun aBlockMissingAHeightTakesThemAllOneZoomUp() {
+        val c = Copy("t", map = true).fill(west)
+        for ((x, y) in PieceKey.tiles(west.x, west.y, 12)) c.heights[Triple(12, x, y)] = height(x, y)
+        assertEquals(13, Phone(c).picked.tiles(west)!!.heightZoom)
+        c.heights.remove(Triple(13, px * 4, py * 4))
+        val t = Phone(c).picked.tiles(west)!!
+        assertEquals(12, t.heightZoom)
+        assertEquals(4, t.heights.size)
+    }
+
+    @Test
+    fun theDeepestZoomThatLosesNoGroundIsRead() {
+        val key = BlockKey(BlockLayer.MAP, 11, px, py)
+        val deep = Copy("deep", map = true).fill(west)
+        val wide = Copy("wide", map = true).fill(west, z = 13)
+        fun zoom(vararg c: Copy) = PickedTiles.mapZoom(Phone(*c).block(key)) { false }
+        assertEquals(14, zoom(deep))
+        assertEquals(13, zoom(wide))
+        assertEquals(14, zoom(wide, deep), "the finding's two maps")
+        // One z14 tile beside a whole z13 copy: at z14 the rest of the block would have no road.
+        val one = Copy("one", map = false).apply { roads[Triple(14, px * 8, py * 8)] = road(0, 0) }
+        assertEquals(13, zoom(wide, one))
+        assertEquals(14, zoom(one))
+        // The deep map holds only what its box holds whole of the block; the wide one no more ground than it.
+        val half = Copy("half", map = true).fill(west).apply { roads.keys.removeAll { (z, x, _) -> x shr (z - 12) == px * 2 + 1 || z == 11 } }
+        val halfWide = Copy("halfWide", map = true).fill(west, z = 13).apply { roads.keys.removeAll { (z, x, _) -> z == 11 || x shr (z - 12) == px * 2 + 1 } }
+        assertEquals(14, zoom(half, halfWide))
+        assertNull(zoom(Copy("none", map = true)))
+    }
+
+    // ---- one piece a block ----
+
+    @Test
+    fun aMapAndAnAreaShareOnePieceABlockAndARouteCrossesBetweenThem() {
+        val phone = Phone(Copy("t", map = true).fill(west), Copy("src", map = false).fill(east))
+        val store = PieceStore(pieces)
+        val work = Work()
+        both.forEach { run(store, phone, work).bring(it) }
+        assertEquals(both, work.built)
+        assertEquals(2, files().size)
+        assertTrue(assertIs<RouteResult.Found>(crosses(store, phone)).plan.distanceM > 15_000)
+        // Asked again, by whoever: by the stamp alone, no tile read; after a restart too.
+        phone.asked.clear()
+        val again = Work()
+        for (st in listOf(store, PieceStore(pieces))) both.forEach { assertNotNull(run(st, phone, again).current(it)) }
+        assertTrue(phone.asked.isEmpty() && again.built.isEmpty())
+    }
+
+    @Test
+    fun oneChangedBlockRebuildsOnePiece() {
+        val area = Copy("src", map = false).fill(west, east)
+        val store = PieceStore(pieces)
+        both.forEach { run(store, Phone(area), Work()).bring(it) }
+        // The area is fetched again at a newer version: every block's copy has another name, one tile another content.
+        area.version = "2"
+        area.roads[Triple(14, px * 8 + 9, py * 8 + 1)] = road(3, 3, "New road")
+        val phone = Phone(area)
+        val work = Work()
+        assertNull(run(store, phone, work).current(west))
+        both.forEach { run(store, phone, work).bring(it) }
+        assertEquals(listOf(east), work.built)
+        assertEquals(3, files().size, "the piece before it is kept")
+    }
+
+    @Test
+    fun aMapSwitchedOffAndOnAgainBuildsNothing() {
+        val a = Copy("a", map = true).fill(west)
+        val b = Copy("b", map = false).fill(west).apply { roads[Triple(14, px * 8, py * 8)] = road(5, 5, "Else") }
+        val store = PieceStore(pieces)
+        val work = Work()
+        for (p in listOf(Phone(a), Phone(b), Phone(a), Phone(b))) run(store, p, work).bring(west)
+        assertEquals(2, work.built.size)
+        assertEquals(PieceStore.KEEP, files().size)
+    }
+
+    // ---- a stop at any moment ----
+
+    @Test
+    fun aKillMidBuildLosesThePieceInWorkAlone() {
+        val phone = Phone(Copy("src", map = false).fill(west, east))
+        val first = Work(stopAfter = 1)
+        val store = PieceStore(pieces)
+        val r = run(store, phone, first)
+        r.bring(west)
+        try { r.bring(east); error("not killed") } catch (_: Kill) {}
+        // What a kill while writing leaves: a part of a file, a line cut off.
+        File(pieces, "${east.x}-${east.y}-p1-${"0".repeat(32)}.idx.part").writeBytes(ByteArray(10))
+        File(pieces, PieceStore.STAMPS).appendText("${east.x} ${east.y} abc")
+        val work = Work()
+        val next = PieceStore(pieces)
+        both.forEach { run(next, phone, work).bring(it) }
+        assertEquals(listOf(east), work.built)
+        assertTrue(pieces.list()!!.none { it.endsWith(".part") })
+        assertIs<RouteResult.Found>(crosses(next, phone))
+    }
+
+    @Test
+    fun aPieceDeletedReplacedOrDamagedIsAHoleThenBuiltAgain() {
+        val phone = Phone(Copy("src", map = false).fill(west))
+        val store = PieceStore(pieces)
+        val work = Work()
+        val p = run(store, phone, work).bring(west)!!
+        assertSame(p.graph, run(store, phone, work).bring(west)!!.graph, "one object as long as the file stands")
+        val g = TiledGraph(emptyList(), files = listOf(p.graph))
+        assertNotNull(p.graph.archive, "opened: its header is in memory")
+        p.path.delete()
+        assertTrue(g.pieces(west.x, west.y).isEmpty(), "gone under a live graph: a hole")
+        assertEquals("piece-${west.x}-${west.y}", g.cache.corrupt().single()["file"], "named")
+        val q = run(store, phone, work).bring(west)!!
+        assertNotSame(p.graph, q.graph)
+        assertEquals(1, TiledGraph(emptyList(), files = listOf(q.graph)).pieces(west.x, west.y).size)
+        // Damaged in place, its length and time as they were: found by the route, dropped when read again.
+        val bytes = q.path.readBytes(); val at = q.path.lastModified()
+        q.path.writeBytes(bytes.also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() })
+        q.path.setLastModified(at)
+        store.distrust(west, q.key)
+        assertNull(store.get(west, q.key))
+        run(store, phone, work).bring(west)
+        assertEquals(3, work.built.size)
+    }
+
+    // ---- the graphs from before ----
+
+    /** The graph file an app before the pieces built for [area], one pass over its tiles; [version] is written into it. */
+    private fun oldGraph(area: Copy, version: Int = 8): OldGraph {
+        val ids = area.roads.keys.filter { it.first == 14 }.map { (z, x, y) -> TileIds.fromZxy(z, x, y) }.sorted()
+        val g = RoutingGraphBuilder().build(14, ids, 46.79, "a-graph.idx", "a:1", 7L) { z, x, y -> area.roads[Triple(z, x, y)] }
+        val bytes = GraphTileFile.encode(g)
+        val end = 9 + (0..3).sumOf { (bytes[5 + it].toInt() and 0xFF) shl (8 * it) } - 4
+        bytes[4] = version.toByte()
+        var h = 0x811C9DC5.toInt() // the header's own checksum, FNV-1a
+        for (i in 0 until end) h = (h xor (bytes[i].toInt() and 0xFF)) * 0x01000193
+        for (i in 0..3) bytes[end + i] = (h ushr (8 * i)).toByte()
+        val file = File(dir, "a-graph.idx").apply { writeBytes(bytes) }
+        val own = CopyTiles(14, { z, x, y -> area.roads[Triple(z, x, y)] }, { 13 }, { z, x, y -> area.heights[Triple(z, x, y)] }, { false }, drive = true)
+        return assertNotNull(OldGraph.open(file, own) { it.source.fingerprint == "a:1" })
+    }
+
+    @Test
+    fun anOldGraphAnswersAtOnceAndIsTakenOverWithNoPieceBuilt() {
+        val area = Copy("src", map = false).fill(west, east)
+        val phone = Phone(area)
+        val old = oldGraph(area)
+        val lat = WebMercator.yToLat(py * 8 + 4.5, 14)
+        fun route(g: TiledGraph) = assertIs<RouteResult.Found>(TileRouter(g).route(lat, WebMercator.xToLon(px * 8 + 2.25, 14), lat, WebMercator.xToLon(px * 8 + 13.75, 14), TravelMode.HIKE)).plan.distanceM
+        val before = route(TiledGraph(emptyList(), files = both.map(old::piece)))
+        val store = PieceStore(pieces)
+        val work = Work()
+        val r = run(store, phone, work)
+        r.adopt(old, both)
+        assertEquals(both.toSet(), work.adopted.toSet())
+        assertFalse(old.file.exists(), "the old file goes once every piece is there")
+        both.forEach { assertNotNull(r.bring(it)) }
+        assertTrue(work.built.isEmpty(), "their key is the picked tiles'")
+        assertEquals(before, assertIs<RouteResult.Found>(crosses(store, phone)).plan.distanceM, 1.0)
+    }
+
+    @Test
+    fun aKillMidAdoptionKeepsTheOldFileAndGoesOnAfterTheLastPiece() {
+        val area = Copy("src", map = false).fill(west, east)
+        val old = oldGraph(area)
+        try { run(PieceStore(pieces), Phone(area), Work(stopAfter = 1)).adopt(old, both); error("not killed") } catch (_: Kill) {}
+        assertTrue(old.file.isFile)
+        assertEquals(1, files().size)
+        val work = Work()
+        run(PieceStore(pieces), Phone(area), work).adopt(old, both)
+        assertEquals(1, work.adopted.size)
+        assertEquals(2, files().size)
+        assertFalse(old.file.exists())
+    }
+
+    @Test
+    fun aGraphOlderThanTheLastReleasesIsNotTakenOver() {
+        val area = Copy("src", map = false).fill(west)
+        oldGraph(area, version = 8)
+        val file = File(dir, "a-graph.idx")
+        file.writeBytes(file.readBytes().also { it[4] = 7 })
+        assertNull(OldGraph.open(file, CopyTiles(14, { _, _, _ -> null }, { null }, { _, _, _ -> null }, { true }, true)) { true })
+    }
+
+    // ---- the network of several holders ----
+
+    @Test
+    fun aBlockTwoNetworksHaveRunsOnce() {
+        val area = Copy("src", map = false).fill(west)
+        val current = run(PieceStore(pieces), Phone(area), Work()).bring(west)!!.graph
+        val old = oldGraph(area).piece(west)
+        val nets = listOf(PieceNet(mapOf(west to PieceNet.Held(old, PieceNet.OTHER))), PieceNet(mapOf(west to PieceNet.Held(current, PieceNet.CURRENT))))
+        assertSame(current, PieceNet.merge(nets).single())
+        assertSame(current, PieceNet.merge(nets.reversed()).single())
+    }
+
+    @Test
+    fun onlyABlockNothingLiesOverIsSwept() {
+        val box = doubleArrayOf(-121.76, 46.78, -121.74, 46.80)
+        assertEquals(listOf(Square(5, 5)), RoutePieces.orphans(setOf(west, Square(5, 5)), listOf(box)))
+        assertContentEquals(emptyList<Square>().toTypedArray(), RoutePieces.orphans(emptySet(), emptyList()).toTypedArray())
+    }
+
+    private companion object {
+        /** `PieceRoutesTest.theKeyOfTheSharedBlock`'s: change both or neither. */
+        const val SERVERS_KEY = "p1-892fb9ab75559069844475cbc8f4cc28"
+    }
+}

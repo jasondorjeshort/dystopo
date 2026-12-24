@@ -106,6 +106,13 @@ class PieceRoutesTest {
         return key to PartitionedGraphBuild(sampler).partition(14, x, y, map.keys.toList(), "piece-$x-$y", key, openMapTiles = false) { z, tx, ty -> map[TileIds.fromZxy(z, tx, ty)] }.file
     }
 
+    /** T578a: the app's `RoutePiecesTest.thePhonesKeyIsTheServersForTheSameTiles` has the same tiles and this literal: change both or neither. */
+    @Test
+    fun theKeyOfTheSharedBlock() {
+        pack()
+        assertEquals("p1-892fb9ab75559069844475cbc8f4cc28", key(px))
+    }
+
     @Test
     fun aPhoneWithTheSameTilesGetsItsOwnPiece() {
         pack()

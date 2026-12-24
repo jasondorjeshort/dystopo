@@ -200,15 +200,18 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
     @Synchronized
     fun remove(s: Square): Boolean {
         load()
-        val m = pieces.remove(s) ?: return stamps.remove(s) != null && false
-        for (k in m.keys.toList()) drop(m, k)
+        val m = pieces.remove(s)
+        m?.keys?.toList()?.forEach { drop(m, it) }
         if (stamps.remove(s) != null) rewrite()
-        return true
+        return m != null
     }
 
     /** The blocks with a piece. */
     @Synchronized
     fun squares(): Set<Square> { load(); return pieces.filterValues { it.isNotEmpty() }.keys.toSet() }
+
+    @Synchronized
+    fun keys(s: Square): List<String> { load(); return pieces[s]?.keys?.toList().orEmpty() }
 
     @Synchronized
     fun has(s: Square): Boolean { load(); return !pieces[s].isNullOrEmpty() }
@@ -392,7 +395,7 @@ class OldGraph(val file: File, val archive: GraphTileArchive, val own: SquareTil
         cuts.getOrPut(s) {
             var kept: SoftReference<ByteArray>? = null
             PieceFile(s.x, s.y) { offset, n ->
-                val b = kept?.get() ?: runCatching { cut(s, "old:$stamp") }.getOrDefault(ByteArray(0)).also { kept = SoftReference(it) }
+                val b = kept?.get() ?: runCatching { cut(s, PieceKey.PREFIX + "old-" + stamp) }.getOrDefault(ByteArray(0)).also { kept = SoftReference(it) }
                 b.copyOfRange(offset.coerceAtMost(b.size.toLong()).toInt(), minOf(b.size.toLong(), offset + n).toInt())
             }
         }
@@ -492,5 +495,115 @@ class PieceRun(
 
     private companion object {
         const val TRIES = 5
+    }
+}
+
+/**
+ * T578a: the app's one [store] of routing pieces (`files/routing/pieces/`), over the tiles the phone holds now. [AreaRouting] and
+ * [RoutePlanner] ask it for the pieces of an area's or a map's blocks and build what is missing where they always did.
+ */
+object RoutePieces {
+    const val DIR = "routing/pieces"
+
+    val store: PieceStore by lazy { PieceStore(File(DystopoApp.instance.filesDir, DIR)) { RoutePlanner.tileCache.forget(it) } }
+
+    /** Pieces built and taken over from older graphs this process, and the time they took (`GET /route/status` `pieces`). */
+    val built = AtomicLong()
+    val adopted = AtomicLong()
+    private val builtMs = AtomicLong()
+    private val adoptedMs = AtomicLong()
+    @Volatile private var lastBuilt: List<String> = emptyList()
+
+    fun picked(app: DystopoApp): PickedTiles {
+        val t = app.tiles
+        return PickedTiles(t.held, t.picks::block, { s -> mapsOver(t.packs, s) }) { copy -> t.packs.regions.firstOrNull { it.osmId == copy }?.osm?.let { RoutingGraphBuilder.driveCapable(it.metadata) } ?: true }
+    }
+
+    private fun mapsOver(packs: PackSet, s: Square): List<String> {
+        val t = PackPrecedence.tileBounds(PartitionedGraphBuild.ZOOM, s.x, s.y)
+        fun over(b: io.github.jasondorjeshort.dystopo.packs.PackBounds) = b.minLon < t.maxLon && t.minLon < b.maxLon && b.minLat < t.maxLat && t.minLat < b.maxLat
+        return packs.regions.flatMap { r -> listOfNotNull(r.osmId.takeIf { r.osmCoverage?.bounds?.let(::over) == true }, r.demId.takeIf { r.demCoverage?.bounds?.let(::over) == true }?.let { "dem $it" }) }
+    }
+
+    /** What the pieces were looked up under: another value, and an open network is looked up again before the next route. */
+    data class Seen(val tiles: Any, val generation: Long, val damaged: Long)
+
+    fun seen(app: DystopoApp): Seen = app.tiles.let { t -> Seen(t, t.picks.generation, RoutePlanner.tileCache.loadErrors) }
+
+    /** The numbers of [s]'s answers now ([io.github.jasondorjeshort.dystopo.app.HeldPicks.generationOf]): others when a tile of it changed. */
+    private fun moved(app: DystopoApp, s: Square): Any {
+        val t = app.tiles
+        return listOf(t, t.picks.generationOf(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))) +
+            PieceKey.tiles(s.x, s.y, PieceKey.MAX_HEIGHT_ZOOM).map { (x, y) -> t.picks.generationOf(BlockKey(BlockLayer.ELEVATION, PieceKey.MAX_HEIGHT_ZOOM, x, y)) }
+    }
+
+    fun run(app: DystopoApp, work: PieceRun.Work): PieceRun {
+        recheck()
+        return PieceRun(store, picked(app), { TileService.demDecoder() }, work) { moved(app, it) }
+    }
+
+    /** The pieces a route found damaged are read again and go when they are, so their blocks are owed. */
+    private fun recheck() {
+        for (c in RoutePlanner.tileCache.corrupt()) {
+            val m = PIECE.matchEntire(c["file"].toString()) ?: continue
+            val s = Square(m.groupValues[1].toInt(), m.groupValues[2].toInt())
+            for (key in store.keys(s)) store.distrust(s, key)
+        }
+    }
+
+    private val PIECE = Regex("""^piece-(\d+)-(\d+)$""")
+
+    fun noteBuilt(s: Square, ms: Long) { built.incrementAndGet(); builtMs.addAndGet(ms); synchronized(this) { lastBuilt = (lastBuilt + "$s").takeLast(12) } }
+    fun noteAdopted(ms: Long) { adopted.incrementAndGet(); adoptedMs.addAndGet(ms) }
+
+    /** The holes routes met: a piece whose file went, was replaced or is damaged, named by its block, with why. */
+    fun holes(): List<String> = RoutePlanner.tileCache.corrupt().mapNotNull { c -> PIECE.matchEntire(c["file"].toString())?.let { "${Square(it.groupValues[1].toInt(), it.groupValues[2].toInt())}: ${c["error"]}" } }
+
+    /**
+     * Deletes the pieces of blocks nothing on the phone lies over any more: no area, whatever its state, and no offline map,
+     * switched on or off, by their boxes. Any doubt (a list not read) keeps them all.
+     */
+    fun sweep(app: DystopoApp) {
+        runCatching {
+            val maps = (app.tiles.packs.holdings() + Areas.lookupHoldings()).filter { it.kind == Holdings.Kind.MAP }.mapNotNull { it.stored(Holdings.Role.VECTOR) }
+            if (maps.any { it.bounds == null }) return
+            val boxes = (Areas.all().map { it.area.bounds } + maps.map { it.bounds!! }).map { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) }
+            for (s in orphans(store.squares(), boxes)) store.remove(s)
+        }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: the sweep", it) }
+    }
+
+    /** Pure: those of [squares] no box of [boxes] (west, south, east, north) touches. */
+    fun orphans(squares: Set<Square>, boxes: List<DoubleArray>): List<Square> = squares.filter { s ->
+        val t = PackPrecedence.tileBounds(PartitionedGraphBuild.ZOOM, s.x, s.y)
+        boxes.none { it[0] <= t.maxLon && t.minLon <= it[2] && it[1] <= t.maxLat && t.minLat <= it[3] }
+    }
+
+    fun json(): Map<String, Any?> = linkedMapOf(
+        "dir" to store.dir.path, "blocks" to store.squares().size, "files" to store.count(), "bytes" to store.bytes(),
+        "built" to built.get(), "builtMs" to builtMs.get(), "lastBuilt" to lastBuilt, "adopted" to adopted.get(), "adoptedMs" to adoptedMs.get(), "holes" to holes(),
+    )
+}
+
+/**
+ * The pieces a network (an area's or a map's) answers with, by block. [rank] says which of two holders' answers for one block a
+ * route takes: a current piece first, then the old graph of the copy that is the block's pick, then any other old graph.
+ */
+class PieceNet(val files: Map<Square, Held>) {
+    class Held(val file: PieceFile, val rank: Int)
+
+    val nodes: Int get() = files.values.sumOf { it.file.archive?.nodeCount ?: 0 }
+    val edges: Int get() = files.values.sumOf { it.file.archive?.edgeCount ?: 0 }
+
+    companion object {
+        const val CURRENT = 0
+        const val PICKED = 1
+        const val OTHER = 2
+
+        /** One piece a block over all of [nets]: two networks of the same ground never run beside each other. */
+        fun merge(nets: List<PieceNet>): List<PieceFile> {
+            val best = LinkedHashMap<Square, Held>()
+            for (n in nets) for ((s, h) in n.files) if (best[s].let { it == null || h.rank < it.rank }) best[s] = h
+            return best.values.map { it.file }
+        }
     }
 }

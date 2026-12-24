@@ -66,6 +66,32 @@ object PieceCut {
     /** The name in the header of the piece of block ([x], [y]), as the server writes it. */
     fun fileName(x: Int, y: Int): String = "piece-$x-$y"
 
+    /**
+     * The network of [squares] (x, y) in [net] as one graph, for a reader that wants a small piece of ground whole (the position
+     * estimate's trails): a road that goes on in the next square is one road, by the join the router uses ([GraphPiece.twinOf]).
+     * Null when no square has a road.
+     */
+    fun whole(net: TiledGraph, squares: List<Pair<Int, Int>>): RoutingGraph? {
+        val done = ArrayList<GraphPiece>()
+        val tiles = ArrayList<GraphTile>()
+        for ((x, y) in squares.distinct()) {
+            val p = net.pieces(x, y).firstOrNull() ?: continue
+            val g = p.graph
+            val lon = g.nodeLon.copyOf(); val lat = g.nodeLat.copyOf()
+            for (n in 0 until g.nodeCount) if (p.boundary[n]) for (q in done) {
+                val m = q.twinOf(p, n)
+                if (m >= 0) { lon[n] = q.graph.nodeLon[m]; lat[n] = q.graph.nodeLat[m]; break }
+            }
+            done += p
+            tiles += GraphTile(GraphTiler.ZOOM, x, y, RoutingGraph(
+                g.source, lon, lat, g.nodeEle, g.edgeFrom, g.edgeTo, g.edgeLength, g.edgeAscent, g.edgeDescent, g.edgeClass, g.edgeAttrs,
+                g.edgeFlags, g.geomStart, g.geomLon, g.geomLat, g.geomEle, g.edgeName, g.names, g.edgeSpeed, g.nodeLevel, g.footComponent, g.driveComponent,
+            ))
+        }
+        val first = done.firstOrNull()?.graph?.source ?: return null
+        return GraphTileFile.open(GraphTileFile.encode(first, GraphTiler.ZOOM, tiles)).whole()
+    }
+
     /** Whether node [n] lies so near the block's border that a neighbour's road may join it there. */
     private fun atBorder(g: RoutingGraph, n: Int, x: Int, y: Int): Boolean {
         val lat = g.nodeLat[n] / 1e6

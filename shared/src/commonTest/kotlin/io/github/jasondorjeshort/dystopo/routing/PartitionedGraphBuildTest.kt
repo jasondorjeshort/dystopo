@@ -501,4 +501,71 @@ class PartitionedGraphBuildTest {
         val r = found(router.route(46.7864, -121.7366, 46.7989, -121.7227, TravelMode.HIKE)) // the trailhead (z14) to the Golden Gate junction (z13)
         assertTrue(r.distanceM > 400, "${r.distanceM}")
     }
+
+    // ---- T578a: pieces cut out of a graph file from before there were pieces ----
+
+    /** [file] with its header's version byte [version], the header's checksum made to fit. */
+    private fun versioned(file: ByteArray, version: Int): ByteArray = file.copyOf().also { b ->
+        val end = 9 + (0..3).sumOf { (b[5 + it].toInt() and 0xFF) shl (8 * it) } - 4
+        b[4] = version.toByte()
+        var h = 0x811C9DC5.toInt()
+        for (i in 0 until end) h = (h xor (b[i].toInt() and 0xFF)) * 0x01000193
+        for (i in 0..3) b[end + i] = (h ushr (8 * i)).toByte()
+    }
+
+    private fun reader(b: ByteArray): (Long, Int) -> ByteArray =
+        { o, n -> b.copyOfRange(o.coerceAtMost(b.size.toLong()).toInt(), minOf(b.size.toLong(), o + n).toInt()) }
+
+    @Test
+    fun piecesCutOutOfAnOldFileRouteAsTheFileDid() {
+        for (jitter in listOf(0, 1)) {
+            val file = GraphTileFile.encode(onePass(tilesOf(rainier.lines(), 14, jitter)))
+            val before = paradiseToPanorama(TileRouter(TiledGraph(listOf(GraphTileFile.open(file)))))
+            for (version in listOf(8, 9)) {
+                val old = PieceCut.open(reader(versioned(file, version)))
+                assertTrue(old.entries.size >= 3)
+                val files = old.entries.map { e ->
+                    val bytes = PieceCut.cut(old, e.x, e.y, "p1-${e.x}-${e.y}")
+                    assertEquals(GraphTileFile.VERSION, bytes[4].toInt(), "written as the version now")
+                    val piece = GraphTileFile.open(bytes)
+                    assertEquals("p1-${e.x}-${e.y}", piece.source.fingerprint)
+                    assertEquals(e.x to e.y, piece.entries.single().let { it.x to it.y })
+                    assertEquals(old.tile(e.x, e.y)!!.edgeCount, piece.tile(e.x, e.y)!!.edgeCount)
+                    PieceFile(e.x, e.y, reader(bytes))
+                }
+                val net = TiledGraph(emptyList(), files = files)
+                val after = paradiseToPanorama(TileRouter(net))
+                assertEquals(before.distanceM, after.distanceM, 0.5, "version $version, jitter $jitter")
+                assertTrue(hausdorffM(before, after) < 1.0)
+                // The trails as one graph: the same network, so the same route.
+                val whole = assertNotNull(PieceCut.whole(net, old.entries.map { it.x to it.y }))
+                assertEquals(before.distanceM, paradiseToPanorama(Router(whole)).distanceM, 0.5)
+            }
+        }
+    }
+
+    @Test
+    fun aCutPiecesPartsAreItsOwnAndOpenAtTheBorder() {
+        val old = GraphTileFile.open(GraphTileFile.encode(onePass(tilesOf(rainier.lines(), 14))))
+        var open = 0
+        for (e in old.entries) {
+            val g = GraphTileFile.open(PieceCut.cut(old, e.x, e.y, "p1-x")).tile(e.x, e.y)!!
+            val foot = assertNotNull(g.footComponent)
+            assertEquals(g.nodeCount, foot.size)
+            for (k in 0 until g.edgeCount) if (CostModel(TravelMode.HIKE).usable(g, k)) assertEquals(foot[g.edgeFrom[k]], foot[g.edgeTo[k]], "one part along a way")
+            assertTrue(foot.maxOf { it shr 1 } < g.nodeCount, "numbered in the piece, not in the file")
+            open += foot.count { it and 1 == 1 }
+        }
+        assertTrue(open > 0, "the trail that crosses the blocks' border goes on")
+    }
+
+    @Test
+    fun aFileOlderThanVersion8IsRefusedAndABlockWithoutRoadsIsAnEmptyPiece() {
+        val file = GraphTileFile.encode(onePass(tilesOf(rainier.lines(), 14)))
+        assertTrue(runCatching { PieceCut.open(reader(versioned(file, 7))) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { GraphTileFile.open(versioned(file, 8)) }.exceptionOrNull() is IllegalArgumentException, "a route's own reader still takes this version alone")
+        val none = GraphTileFile.open(PieceCut.cut(GraphTileFile.open(file), 5, 5, "p1-none"))
+        assertEquals("p1-none", none.source.fingerprint)
+        assertTrue(none.entries.isEmpty())
+    }
 }
