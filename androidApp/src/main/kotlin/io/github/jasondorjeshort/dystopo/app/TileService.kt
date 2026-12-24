@@ -280,7 +280,7 @@ class HeldTiles(
     fun bytesOf(d: Drawn, z: Int, x: Int, y: Int, read: (HeldTile) -> ByteArray? = HeldTile::bytes): ByteArray? {
         val whole = read(d.tile) ?: return d.over?.let(read)
         val over = d.over?.let(read) ?: return whole
-        return EdgeTile.make(whole, over) { dx, dy -> // the neighbours the map draws by itself name their lakes themselves
+        return EdgeTile.make(whole, over, z) { dx, dy -> // the neighbours the map draws by itself name their lakes themselves
             y + dy in 0 until (1 shl z) && drawn(z, Math.floorMod(x + dx, 1 shl z), y + dy)?.let { it.over == null && !it.tile.clipped && it.tile.copy == d.over.copy } == true
         }
     }
