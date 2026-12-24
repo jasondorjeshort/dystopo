@@ -323,17 +323,17 @@ object HorizonData {
     /**
      * T378 (T354's follow-up: the read had a depth order of its own with no tie for the map chosen last): the sources that may
      * hold tile z/x/y in the order of ADR 0066's lookup ([io.github.jasondorjeshort.dystopo.packs.Holdings.tile]'s candidates:
-     * the one that holds the whole tile first, then [io.github.jasondorjeshort.dystopo.packs.Holdings.ORDER]: the world overview
-     * last, the outdoors profile ahead, the deeper stored maximum, the map chosen last as the tie, a map before an area, the
-     * smaller box, the name). `GET /holdings` and the tile paths rank alike, so a map and an area that both hold a peak give it
+     * T565b: those that hold the whole tile, in the order of the pick of its block, then a clipped one, the world overview
+     * last). `GET /holdings` and the tile paths rank alike, so a map and an area that both hold a peak give it
      * once, from the source ranked first there.
      */
     fun inLookupOrder(sources: List<PeakSource>): (Int, Int, Int) -> List<PeakMap> {
         val holdings = sources.map { it.holding }
         val read = java.util.IdentityHashMap<io.github.jasondorjeshort.dystopo.packs.Holdings.Holding, PeakSource>().apply { sources.forEach { put(it.holding, it) } }
         val made = java.util.IdentityHashMap<io.github.jasondorjeshort.dystopo.packs.Holdings.Holding, PeakMap>()
+        val blocks = java.util.concurrent.ConcurrentHashMap<io.github.jasondorjeshort.dystopo.areas.BlockKey, io.github.jasondorjeshort.dystopo.packs.HeldBlock>() // T565b: a block's pick once a read
         return { z, x, y ->
-            io.github.jasondorjeshort.dystopo.packs.Holdings.tile(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.VECTOR, z, x, y, holdings, null).candidates.map { m ->
+            io.github.jasondorjeshort.dystopo.packs.Holdings.tile(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.VECTOR, z, x, y, holdings, null) { key -> blocks.getOrPut(key) { io.github.jasondorjeshort.dystopo.packs.Holdings.block(key, holdings) } }.candidates.map { m ->
                 made.getOrPut(m.holding) { read.getValue(m.holding).let { s -> PeakMap(m.holding.name, m.depth, m.holding.kind, s.online, s.tile) } }
             }
         }

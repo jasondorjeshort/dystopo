@@ -194,6 +194,9 @@ class CellLedger(
         queue.add(Op.Append(frame))
     }
 
+    /** T565b: told of each cell whose record changes in its date or its schemas, under [lock] ([io.github.jasondorjeshort.dystopo.app.HeldPicks.recordChanged]). */
+    @Volatile var onRecord: ((CellKey) -> Unit)? = null
+
     private fun liveLocked(key: CellKey, version: String): CellRecord? = byKey[key]?.firstOrNull { it.version == version }
 
     // --- T564: the tiles' schemas ---
@@ -284,6 +287,9 @@ class CellLedger(
     private fun applyLocked(r: CellRecord, bytes: Int) {
         val cur = byKey[r.key]
         val i = cur?.indexOfFirst { it.version == r.version } ?: -1
+        if (ready) (if (i >= 0) cur!![i] else null).let { was -> // T565b: what ranks a copy, its date and its tiles' schemas
+            if (r.removed || was == null || was.fetchedAtMs != r.fetchedAtMs || !(was.schemas ?: NO_MARKS).contentEquals(r.schemas ?: NO_MARKS)) onRecord?.invoke(r.key)
+        }
         if (i >= 0) {
             liveBytes -= CellLedgerFormat.recordBytes(cur!![i])
             liveRecords--
@@ -1011,6 +1017,7 @@ class CellLedger(
     }
 
     companion object {
+        private val NO_MARKS = ByteArray(0) // T565b
         const val STATE_LOADING = "loading"
         const val STATE_READY = "ready"
         const val STATE_BUILDING = "building"

@@ -1,5 +1,12 @@
 package io.github.jasondorjeshort.dystopo.packs
 
+import io.github.jasondorjeshort.dystopo.areas.BlockCopy
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockPick
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.BlockVersion
+import io.github.jasondorjeshort.dystopo.areas.PickStep
 import io.github.jasondorjeshort.dystopo.packs.Holdings.Holding
 import io.github.jasondorjeshort.dystopo.packs.Holdings.How
 import io.github.jasondorjeshort.dystopo.packs.Holdings.Kind
@@ -10,11 +17,12 @@ import io.github.jasondorjeshort.dystopo.packs.Holdings.Source
 import io.github.jasondorjeshort.dystopo.packs.Holdings.Stored
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * T341: [Holdings.vectorTile], the world overview (z0 to z5) against the online vector source (stored to z14). T354: the
  * lookup ([Holdings.tile], [Holdings.point]) on the two-maps fixture's pair, areas' cells, the cache, a map that is off, the
- * network's member, and its agreement with `PackPrecedence` tile by tile; [Holdings.pointZoom].
+ * network's member; T565b: the pick of a block ([Holdings.block]) and the order it gives; [Holdings.pointZoom].
  */
 class HoldingsTest {
     private val overview = Overview(0, 5)
@@ -77,8 +85,8 @@ class HoldingsTest {
     private val summit = 46.8529 to -121.7604
     private val wideOnly = 46.73 to -121.56
 
-    private fun map(name: String, box: PackBounds, vector: Int, dem: Int, chosen: Boolean = false, off: Boolean = false, profile: VectorProfile = VectorProfile.OUTDOORS) =
-        Holding(name, Kind.MAP, Stored(8, vector, box), Stored(8, dem, box), profile, chosen, off)
+    private fun map(name: String, box: PackBounds, vector: Int, dem: Int, chosen: Boolean = false, off: Boolean = false, profile: VectorProfile = VectorProfile.OUTDOORS, dateMs: Long = 0) =
+        Holding(name, Kind.MAP, Stored(8, vector, box), Stored(8, dem, box), profile, chosen, off, dateMs = dateMs)
 
     /** The two-maps fixture's pair: the wide map's vector to z13 and elevation to z11, the fine one's both to z14. */
     private fun pair(chosenWide: Boolean) = listOf(map("wide", wideBox, 13, 11, chosen = chosenWide), map("fine", fineBox, 14, 14, chosen = !chosenWide))
@@ -87,11 +95,15 @@ class HoldingsTest {
         Holdings.point(role, at.first, at.second, z, holdings, online).serving?.holding?.name
 
     @Test
-    fun aFineMapInsideACoarseOneServesInsideItWhicheverWasChosenLast() {
+    fun aFineMapInsideACoarseOneServesWhereItHoldsTheBlockWhicheverWasChosenLast() {
         for (chosenWide in listOf(true, false)) {
             val h = pair(chosenWide)
+            // An elevation block (a z13 tile) lies inside the fine box: complete to z14 there, the wide map's to z11 at most.
             for (z in 12..15) assertEquals("fine", serves(Role.DEM, summit, z, h), "dem z$z chosenWide=$chosenWide")
-            for (z in 12..14) assertEquals("fine", serves(Role.VECTOR, summit, z, h), "vector z$z chosenWide=$chosenWide")
+            // A map block (a z11 tile) is wider than the fine box, so the fine map's is never complete: the wide map's z11 to z13,
+            // and at z14, which the wide one lacks, the fine one's.
+            for (z in 11..13) assertEquals("wide", serves(Role.VECTOR, summit, z, h), "vector z$z chosenWide=$chosenWide")
+            assertEquals("fine", serves(Role.VECTOR, summit, 14, h), "vector z14 chosenWide=$chosenWide")
             for (z in 12..15) assertEquals("wide", serves(Role.DEM, wideOnly, z, h))
             val here = Holdings.point(Role.DEM, summit.first, summit.second, 13, h, null)
             assertEquals(listOf("fine", "wide"), here.members.map { it.holding.name })
@@ -100,19 +112,24 @@ class HoldingsTest {
     }
 
     @Test
-    fun twoMapsOfEqualDepthTheChosenOneServes() {
-        for (first in listOf("a", "b")) {
-            val h = listOf(map("a", wideBox, 14, 14, chosen = first == "a"), map("b", fineBox, 14, 14, chosen = first == "b"))
-            assertEquals(first, serves(Role.DEM, summit, 13, h))
-            assertEquals(first, serves(Role.VECTOR, summit, 13, h))
+    fun ofTwoMapsOfEqualDepthTheNewerServesWhicheverWasChosenLast() {
+        for (newer in listOf("a", "b")) for (chosen in listOf("a", "b")) {
+            val h = listOf("a", "b").map { map(it, wideBox, 14, 14, chosen = it == chosen, dateMs = if (it == newer) 2 else 1) }
+            assertEquals(newer, serves(Role.DEM, summit, 13, h))
+            assertEquals(newer, serves(Role.VECTOR, summit, 13, h))
+            val here = Holdings.point(Role.VECTOR, summit.first, summit.second, 13, h, null)
+            assertEquals(PickStep.NEWER, here.block?.step)
+            assertEquals("map:$newer", here.block?.pick?.copy?.id)
         }
     }
 
     @Test
-    fun theOutdoorsProfileIsAheadForVectorTilesWhateverTheDepth() {
-        val h = listOf(map("omt", fineBox, 14, 14, profile = VectorProfile.OPENMAPTILES), map("outdoors", wideBox, 13, 11))
-        assertEquals("outdoors", serves(Role.VECTOR, summit, 13, h))
-        assertEquals("omt", serves(Role.DEM, summit, 13, h), "elevation has no profile: depth first")
+    fun theOutdoorsProfileIsAheadAtEqualDepthOnly() {
+        val day = 5L
+        val omt = map("omt", wideBox, 14, 14, profile = VectorProfile.OPENMAPTILES, dateMs = day)
+        assertEquals("outdoors", serves(Role.VECTOR, summit, 13, listOf(omt, map("outdoors", wideBox, 14, 11))))
+        assertEquals("omt", serves(Role.VECTOR, summit, 13, listOf(omt, map("outdoors", wideBox, 13, 11))), "the deeper one is complete to z14")
+        assertEquals("omt", serves(Role.DEM, summit, 13, listOf(omt, map("outdoors", wideBox, 14, 11))), "elevation has no profile")
     }
 
     /** A cell holding: an area or the cache, holding exactly the tiles of [held]. */
@@ -123,20 +140,20 @@ class HoldingsTest {
         Holdings.point(Role.DEM, at.first, at.second, z, emptyList(), null).let { Triple(it.z, it.x, it.y) }
 
     @Test
-    fun anAreasHeldCellsAndACachedTileRankByDepth() {
+    fun anAreasTileThenAMapsThenABrowsedOne() {
         val t13 = tileOf(wideOnly, 13)
         val area = cells("area", Kind.AREA, 15, 15, setOf(t13))
         val cache = cells("cache", Kind.CACHE, 14, 12, setOf(t13))
         val wide = map("wide", wideBox, 13, 11, chosen = true)
-        // Elevation: the area stores to z15, the cache's source to z12, the map to z11: the deepest first.
+        // Elevation at z13: the area holds the tile; the browsed one is asked after it, and as the wide map stops at z11, before that.
         val here = Holdings.point(Role.DEM, wideOnly.first, wideOnly.second, 13, listOf(wide, cache, area), null)
         assertEquals(listOf("area", "cache", "wide"), here.members.map { it.holding.name })
         assertEquals("area", here.serving?.holding?.name)
         // Without the area the cached tile (z12 source) is deeper than the map's z11 elevation.
         assertEquals("cache", serves(Role.DEM, wideOnly, 13, listOf(wide, cache)))
-        // A deeper map wins over the cache; at equal depth the map goes before the cache.
+        // A map that stores the tile itself goes before a browsed one, however deep that one's source is.
         assertEquals("deep", serves(Role.DEM, wideOnly, 13, listOf(map("deep", wideBox, 14, 14), cache)))
-        assertEquals("even", serves(Role.DEM, wideOnly, 13, listOf(cells("cache", Kind.CACHE, 14, 13, setOf(t13)), map("even", wideBox, 13, 13))))
+        assertEquals("even", serves(Role.DEM, wideOnly, 13, listOf(cells("cache", Kind.CACHE, 14, 15, setOf(t13)), map("even", wideBox, 13, 13))))
         // An area holds only its cells: a tile next to them is the map's.
         assertEquals("wide", serves(Role.DEM, wideOnly, 13, listOf(wide, cells("area", Kind.AREA, 15, 15, setOf(Triple(13, t13.second + 1, t13.third))))))
         // An area answers only at its own zooms.
@@ -166,6 +183,19 @@ class HoldingsTest {
         assertEquals("world", serves(Role.VECTOR, summit, 5, h))
     }
 
+    /** T565b: a map starts at z0 with the part of the tile inside its box: the overview draws the world, unless the map holds the tile whole. */
+    @Test
+    fun theOverviewComesBeforeATileClippedAtAMapsBox() {
+        val world = Holding("world", Kind.OVERVIEW, Stored(0, 5, PackBounds(-180.0, -85.0, 180.0, 85.0)), null, VectorProfile.OUTDOORS)
+        fun fromZ0(whole: Boolean) = Holding("map", Kind.MAP, Stored(0, 14, fineBox, whole), null, VectorProfile.OUTDOORS)
+        for (z in 0..5) {
+            val (_, x, y) = tileOf(summit, z)
+            fun names(whole: Boolean) = Holdings.ranked(Role.VECTOR, z, x, y, listOf(fromZ0(whole), world)).first.map { it.holding.name }
+            assertEquals(listOf("world", "map"), names(whole = false), "z$z")
+            assertEquals(listOf("map", "world"), names(whole = true), "z$z")
+        }
+    }
+
     @Test
     fun theNetworkAddsWhereItStoresDeeper() {
         val h = pair(chosenWide = true)
@@ -188,31 +218,126 @@ class HoldingsTest {
     }
 
     @Test
-    fun theLookupAndPackPrecedenceAnswerAlikeTileByTile() {
-        // Every tile of z8 to z15 over the pair (and a third, plain map), each chosen in turn: the lookup's serving map is
-        // PackPrecedence.choose's, for both roles.
+    fun theHolderOfAWholeTileIsNeverBehindAnAncestorAClippedTileOrTheOverview() {
+        // Every tile of z8 to z15 over three overlapping maps: the order is whole tiles in the pick's order, made ones, clipped ones.
         val third = PackBounds(-121.9, 46.85, -121.6, 47.0)
-        for (chosen in listOf("wide", "fine", "plain")) {
-            val maps = listOf(
-                map("wide", wideBox, 13, 11, chosen = chosen == "wide"), map("fine", fineBox, 14, 14, chosen = chosen == "fine"),
-                map("plain", third, 14, 13, chosen = chosen == "plain", profile = VectorProfile.OPENMAPTILES),
-            )
-            for (role in Role.entries) {
-                val sorted = PackPrecedence.sort(maps.map { it.coverage(role)!! }) { it }
-                for (z in 8..15) {
-                    val t0 = tileOf(46.99 to -121.96, z)
-                    val t1 = tileOf(46.67 to -121.44, z)
-                    val step = maxOf(1, (t1.second - t0.second) / 12)
-                    for (x in t0.second..t1.second step step) for (y in t0.third..t1.third step step) {
-                        val i = PackPrecedence.choose(sorted, z, x, y, role.zooms)
-                        val want = if (i < 0) null else sorted[i].pack
-                        assertEquals(want, Holdings.tile(role, z, x, y, maps, null).serving?.holding?.name, "$role $z/$x/$y chosen=$chosen")
-                        val cand = PackPrecedence.candidates(sorted, z, x, y, role.zooms).map { sorted[it].pack }
-                        assertEquals(cand, Holdings.tile(role, z, x, y, maps, null).candidates.map { it.holding.name }, "$role $z/$x/$y candidates")
-                    }
-                }
+        val maps = listOf(map("wide", wideBox, 13, 11), map("fine", fineBox, 14, 14), map("plain", third, 14, 13, profile = VectorProfile.OPENMAPTILES))
+        for (role in Role.entries) for (z in 8..15) {
+            val t0 = tileOf(46.99 to -121.96, z)
+            val t1 = tileOf(46.67 to -121.44, z)
+            val step = maxOf(1, (t1.second - t0.second) / 8)
+            for (x in t0.second..t1.second step step) for (y in t0.third..t1.third step step) {
+                val here = Holdings.tile(role, z, x, y, maps, null)
+                assertEquals(here.members.map { it.how.ordinal }.sorted(), here.members.map { it.how.ordinal }, "$role $z/$x/$y")
+                val whole = here.members.filter { it.how == How.STORES }.map { "map:${it.holding.name}" }
+                if (whole.size > 1) assertEquals(here.block!!.holders(z, x, y).map { it.copy.id }, whole, "$role $z/$x/$y")
             }
         }
+    }
+
+    // ---- T565b: the pick of a block ----
+
+    /** An area whose copies hold the tiles of [held] in block [key]. */
+    private fun areaOf(id: String, key: BlockKey, vararg held: Pair<String, (Int, Int, Int) -> Boolean>, dates: Map<String, Long> = emptyMap()) = Holding(
+        id, Kind.AREA, Stored(8, 14, wideBox), Stored(8, 15, wideBox), cells = { _, z, x, y -> held.any { it.second(z, x, y) } }, id = "area:$id",
+        parts = { k ->
+            if (k != key) emptyList() else held.map { (copy, has) ->
+                var t = BlockTiles()
+                BlockTiles.forEach(key) { z, x, y -> if (has(z, x, y)) t = t.plus(BlockTiles.index(key, z, x, y)) }
+                HeldPart(BlockCopy(copy, copy.substringBefore('@'), t.depth(key), BlockPick.RANK_PUBLIC, fetchedAtMs = dates[copy] ?: 0), t, setOf("area:$id"))
+            }
+        },
+    )
+
+    private val block = tileOf(summit, 11).let { (z, x, y) -> BlockKey.of(BlockLayer.MAP, z, x, y)!! }
+
+    @Test
+    fun anUnfinishedAreaTakesABlockOverOnlyOnceItIsComplete() {
+        val t = tileOf(summit, 13)
+        val m = map("wide", wideBox, 13, 11)
+        val part = areaOf("a", block, "s/osm" to { z, x, y -> z < 14 || x % 2 == 0 })
+        val here = Holdings.tile(Role.VECTOR, t.first, t.second, t.third, listOf(m, part), null)
+        assertEquals("wide", here.serving?.holding?.name, "both complete to z13: the outdoors one")
+        assertEquals(PickStep.RANK, here.block?.step)
+        val t14 = tileOf(summit, 14)
+        val at14 = Holdings.tile(Role.VECTOR, 14, t14.second and -2, t14.third, listOf(m, part), null)
+        assertEquals("a", at14.serving?.holding?.name, "a tile only the unfinished area holds is drawn")
+        val whole = areaOf("a", block, "s/osm" to { _, _, _ -> true })
+        val after = Holdings.tile(Role.VECTOR, t.first, t.second, t.third, listOf(m, whole), null)
+        assertEquals("a", after.serving?.holding?.name)
+        assertEquals(PickStep.DEEPER, after.block?.step)
+    }
+
+    @Test
+    fun aMapWhoseArchiveLacksTheTileComesAfterWhoHasIt() {
+        val t = tileOf(summit, 13)
+        // Newer and outdoors, so it is the block's pick; its directory has no such tile (a hole in the archive).
+        val holed = Holding(
+            "holed", Kind.MAP, Stored(0, 14, wideBox), Stored(8, 14, wideBox), VectorProfile.OUTDOORS, dateMs = 9,
+            parts = { k ->
+                var tiles = BlockTiles()
+                BlockTiles.forEach(k, 14) { z, x, y -> if (Triple(z, x, y) != t) tiles = tiles.plus(BlockTiles.index(k, z, x, y)) }
+                listOf(HeldPart(BlockCopy("map:holed", "holed", 14, BlockPick.RANK_OUTDOORS), tiles, setOf("map:holed")))
+            },
+        )
+        val a = areaOf("a", block, "s/osm" to { z, _, _ -> z < 14 })
+        val here = Holdings.tile(Role.VECTOR, t.first, t.second, t.third, listOf(holed, a), null)
+        assertEquals("map:holed", here.block?.pick?.copy?.id)
+        assertEquals(listOf("a" to How.STORES, "holed" to How.LACKS), here.members.map { it.holding.name to it.how })
+        assertEquals("a", here.serving?.holding?.name)
+        // The tile beside it is the pick's.
+        val beside = Holdings.tile(Role.VECTOR, t.first, t.second xor 1, t.third, listOf(holed, a), null)
+        assertEquals("holed", beside.serving?.holding?.name)
+        // A browsed tile answers before it too; alone it is all there is.
+        val browsed = Holding("cache", Kind.CACHE, Stored(0, 14), null, cells = { _, z, x, y -> Triple(z, x, y) == t })
+        assertEquals("cache", Holdings.tile(Role.VECTOR, t.first, t.second, t.third, listOf(holed, browsed), null).serving?.holding?.name)
+        assertEquals("holed", Holdings.tile(Role.VECTOR, t.first, t.second, t.third, listOf(holed), null).serving?.holding?.name)
+    }
+
+    @Test
+    fun theBlocksNameTellsACopyFetchedAgainUnderItsNameFromTheOneBefore() {
+        fun at(ms: Long, version: BlockVersion) = HeldBlock.of(block, listOf(HeldPart(BlockCopy("s/osm", "s", 11, 1, version, ms), BlockTiles().plus(BlockTiles.index(block, 11, block.x, block.y)), setOf("a")))).id
+        assertTrue(at(1, BlockVersion()) != at(2, BlockVersion()))
+        assertEquals(at(1, BlockVersion("v1")), at(2, BlockVersion("v1")), "a version's tiles do not change")
+    }
+
+    @Test
+    fun anUpdateRunningIsACopyOfItsOwnAndTwoAreasOfOneCopyAreJoined() {
+        val old = "s/osm@1" to { _: Int, _: Int, _: Int -> true }
+        val dates = mapOf("s/osm@1" to 1L, "s/osm@2" to 2L)
+        val running = Holdings.block(block, listOf(areaOf("a", block, old, "s/osm@2" to { z, _, _ -> z < 14 }, dates = dates)))
+        assertEquals(listOf("s/osm@1", "s/osm@2"), running.parts.map { it.copy.id }, "the old one until the new is complete")
+        val done = Holdings.block(block, listOf(areaOf("a", block, old, "s/osm@2" to { _, _, _ -> true }, dates = dates)))
+        assertEquals("s/osm@2", done.pick?.copy?.id)
+        assertEquals(PickStep.NEWER, done.step)
+        assertTrue(running.id != done.id)
+        // Two areas, each with half of the block's z14 tiles under the same copy: whole together.
+        val halves = Holdings.block(block, listOf(0, 1).map { n -> areaOf("h$n", block, "s/osm" to { z, x, _ -> z < 14 || x % 2 == n }) })
+        assertEquals(14, halves.parts.single().copy.depth)
+        assertEquals(setOf("area:h0", "area:h1"), halves.pick?.holders)
+    }
+
+    @Test
+    fun theDepthWantedNamesTheStepAndNeverChangesTheOrder() {
+        val copies = listOf(
+            areaOf("a", block, "a/osm" to { z, _, _ -> z < 14 }), areaOf("b", block, "b/osm" to { _, _, _ -> true }),
+            areaOf("c", block, "c/osm" to { z, x, _ -> z < 13 || x % 2 == 0 }), map("m", wideBox, 13, 11),
+        ).flatMap { it.partsOf(block) }
+        val order = HeldBlock.of(block, copies).parts.map { it.copy.id }
+        assertEquals(listOf("b/osm", "map:m", "a/osm", "c/osm"), order)
+        for (depth in 11..15) assertEquals(order, HeldBlock.of(block, copies, depth).parts.map { it.copy.id }, "wanted $depth")
+        assertEquals(PickStep.COMPLETE, HeldBlock.of(block, copies, 14).step)
+        assertEquals(PickStep.DEEPER, HeldBlock.of(block, copies).step)
+        assertEquals(null, HeldBlock.of(block, emptyList()).pick)
+    }
+
+    @Test
+    fun aBrowsedTileComesAfterEveryWholeTileAndBeforeAClippedOne() {
+        val t = tileOf(46.90 to -121.75, 13) // across the fine map's north edge
+        val cache = cells("cache", Kind.CACHE, 14, 12, setOf(t))
+        fun names(h: List<Holding>) = Holdings.tile(Role.VECTOR, t.first, t.second, t.third, h, null).members.map { it.holding.name }
+        assertEquals(listOf("cache", "fine"), names(listOf(map("fine", fineBox, 14, 14), cache)))
+        assertEquals(listOf("wide", "cache", "fine"), names(listOf(map("fine", fineBox, 14, 14), cache, map("wide", wideBox, 13, 11))))
     }
 
     @Test

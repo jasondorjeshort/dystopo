@@ -97,6 +97,59 @@ Tiles stay keyed by the server's address. `/version` also names the server itsel
 **One door to a held tile** (T565a, ADR 0089; `online/HeldReader.kt`). Whoever wants a map or elevation tile the phone holds asks `OnlineService.heldReader`: the tile, whether it is held, its stored size, its schema, its content hash, the held tiles of a cell (`mask`) or of a row clipped to a box (`spans`), and the keys of whole copies. A *copy* is a source's tiles of one route at one version, `<source>/<route>[@<version>]`. The door knows no order: which copy is asked first is the caller's (the fetcher's `get`, `cachedOnly` and `servedAt`: the current version, then the pins' newest first; `Areas.keyPrefixes`). Behind it lies the tile cache alone (`LooseTiles`) until T572a adds the block store. Not behind it: tiles made on the phone (contours, shade), writes, deletes and the cache's budget, and `DirectSources`, which looks at the elevation tiles it rendered under its own key.
 <!-- end T565a -->
 
+**One pick for the map and elevation** (T565b, ADR 0089 item 5; shared `packs/HeldBlock.kt`, `packs/Holdings.kt`,
+`areas/BlockPick.kt`, app `HeldPicks.kt`). Which copy the phone uses is decided once per block (map: a z11 tile with what is
+under it; elevation: a z13 tile) and layer, from the tiles each copy holds whole: complete to the deepest zoom, then the better
+schema (elevation: the deepest zoom the copy stores), then the newer data, then the key. A map's tiles are those its directory
+lists inside its box (one clipped at the edge is drawn, never counted); an area's are the tiles of its cells that are on the
+phone, whatever its download's state, so nothing by its outline nor what it skipped for a map. A copy is one source, layer and
+version, so an update still running is a copy beside the old one and takes a block over when it is complete there.
+- **What a reader asks for a tile: the one door,** `TileService.held` (`HeldTiles`), which the map's own tile paths use too, so a
+  reader and the map cannot differ. `read(role, z, x, y)` gives the `HeldTile` it should have, or null: the pick's; the next copy
+  that holds it whole; the browsed tile; the world overview's; a map's clipped at its box; else the same one zoom up, to five. A
+  reader that may go online asks `read(..., HeldTiles.HERE)`, then the network, then `read(..., 1..HeldTiles.MAX_UP)`. The answer
+  says `how` (`PICK`, `HOLDER`, `BROWSED`, `OVERVIEW`, `CLIPPED`), `up` (0: that tile; else an ancestor to cut from, its own `z`,
+  `x`, `y`), `copy`, `holders`, `bytes` (a map tile's gunzipped), `schema` (null for elevation), `clipped`, `nextWhole` (the next
+  copy that holds the same tile whole) and `key`, the name for what is made from this tile alone, also on disk. `at` gives every
+  copy of the tile in that order and `find` the first, nothing read. Not on the UI thread.
+- **What a reader asks for a block:** `OnlineService.get().picks` (`TileService.picks`): `block(key)` gives the `HeldBlock`: `pick`,
+  `parts` (every copy, best first, with its tiles), `holders(z, x, y)`, `id`. `HeldBlock.keyOver` is a tile's block. A copy named
+  `map:<name>@<identity>` is an offline map's archive, any other is asked of the held reader. `PackSet.osmFor` and `demFor`
+  follow the pick among the maps.
+- **Where the pick lacks a tile:** as the door has it, a map whose archive has no such tile inside its box after every copy that
+  has one. Online comes before a cut from a wider zoom; a clipped tile is drawn and the whole one fetched behind it (More detail
+  from online). The same with no source set: past the zoom an area holds, its wider tile is cut for the map (contours and shade
+  are made from its elevation), where the map was blank before.
+- **The generations, for what is kept in memory:** `generation` moves with every change of what the areas and maps hold: look
+  again at the blocks drawn. `generationOf(key)` is one block's number, given once and never again: new when the order of its
+  copies changes (a schema or a date that comes after the tile), when a tile comes or goes, and when one is stored again under its
+  copy's name. A download elsewhere leaves it alone.
+- **What stays outside them:** browsed tiles are in no block, so nothing moves when one lands (its `HeldTile.key` tells it). A block
+  asked for after 2,048 others gets a new number though nothing changed, and the numbers start again with the app: what is kept for
+  long is kept under `HeldBlock.id`, which names the copies in order, their tiles and, for a copy with no version in its name,
+  when it was fetched. That date is the one of the block's last held tile alone, so a rewrite of z11 to z13 only leaves the `id`.
+- **What it costs:** a pick is made on the first ask and kept until a tile of its block, its cell's record, the areas or the maps
+  change; where a tile lands nothing is worked out. Beside an area of 46,000 tiles (API 35 emulator, debug build) a map block
+  takes about 14 ms, an elevation block 2 ms. While the index loads at a start the slowest took 0.34 s (median of nine starts, the
+  worst 2.2 s): a block's tiles are asked under one lock (`HeldReader.hasEach`), and the passes over the whole index let a waiting
+  pick in between their chunks (`TileCache.letIn`), which took about 2 s before. Figures: `GET /holdings` `picks`.
+- **While the index loads** a tile is looked for on the disk, so the pick is by the tiles held from the first view on; only the
+  schemas and dates come later (the cell ledger), and then every pick is made again and what it changed in view drawn once. The
+  load tells of every key it reads: `generation` moves, and a pick is made again, at most once a second for it.
+- **A running download redraws only what it changes** (`ServedTiles.kt`): the app keeps which copy answered each tile drawn
+  lately, over a reload too (MapLibre then draws what it stored and asks for nothing). Where another answers one in view, its source is made again at the same address, at most every 8 s while a download
+  runs over the view: the map draws what it stored at once and asks with the `ETag` it got (given while an area is
+  being downloaded, naming the copy), and a tile the same copy still answers gets 304 and is not drawn again. The `ETag` names the copy, not what is
+  done to its bytes after it: a change to `LineLabels` or the cliff ticks needs a new mark in the tile URL. A redraw that was skipped
+  or failed is asked for again, 2 s later and ever more slowly, to a minute (`RedrawRetry`). It waits for the
+  camera to rest; the elevation is swapped behind hidden copies of its layers (T368).
+- **The vector source is swapped under the map's last frame** (`CoveredOsmRefresh`), so nothing goes blank: its tiles are loaded
+  ahead by a second source nobody sees, then the frame is laid over the map and the source replaced. The shown position is in that
+  frame, so where it moves the frame goes as a newer fix comes, at the latest about a second after the position it shows, and while
+  a download runs over the view this is done once a minute and at the download's end (`VectorRedraw`). On the API 35 emulator
+  with a fix a second the frame lay 0.4 s (median of 12, worst 0.6 s) where it had lain 2.2 s, and hid no newer fix. `GET /online`
+  `stalledOsm.covered` has the last ones.
+
 **The tile cache's walk and the background** (T379, ADR 0071; `online/TileCache.kt`, `android-app.md` › The online tile cache's index): the online store's index is walked or read only while the app is on screen or a job runs under its own notification (an area download in the foreground, a recording); a version drop, an area's removal or a download's pinned-budget check that needs the whole index waits for it without a timeout meanwhile, and a background download in the foreground lets the walk run. T390: a kill after a change no longer costs a whole walk (the changes are journalled beside the snapshot and replayed at the next start), and a kill in mid-walk resumes from the walk's last checkpoint (`android-app.md` › The online tile cache's index); the contour cache keeps a snapshot too.
 
 **Pinned areas and content versions** (T95; `online/OnlineFetcher.kt`, `areas/`). The phone's online tiles are keyed by the server's content versions (T74: `GET /version`; `dem` changes with any `/build`, `osm` with a new OpenFreeMap planet). A pinned offline area records the versions its tiles were fetched at. When the server moves on, the area's `dem` and `osm` tiles are kept at that version and served from it, online and offline, until the area is updated: its card in Offline areas says "Older than the source" and offers Update, and the Storage screen's pinned row names it. While navigating online, the prefetch ahead refreshes the segments ahead. Other old-version tiles, and the contour and shade tiles made from an old DEM, are dropped as before. The trip's Offline button shows the corridor's size before it downloads and refuses one over the offline areas' budget (`pinnedCacheMb`). T106: an area fetched from another source than the phone reads now (its server changed, or no server became one) is older too, its card says "Downloaded from another source. Update downloads it from the one set now.", and a whole Update deletes the old source's tiles in its cover (`refreshDropped`) that no other area fetched from there holds; `GET /areas` `pinnedBySource` lists the pinned tiles and bytes per source key with `inUse`. An unpinned area stays unpinned until the budget lets its Update go on (a refused Update pinned it before). A failed, cut short or refused download offers Retry and Dismiss on its card (Dismiss clears the message and keeps what is on the phone, or removes an area with nothing downloaded). `POST /online/cache/clear` keeps pinned tiles (`pinned=1` for all). Rule and reasons: docs/PLANNING.md › Design goals, "Pinned tiles and content versions".

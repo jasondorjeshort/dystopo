@@ -17,8 +17,8 @@ class ElevationSource(
     val maxZoom: Int,
     val bounds: PackBounds?,
     val reach: PackBounds? = bounds,
-    /** T354: the map chosen last (`POST /packs/activate`): first between two maps of equal depth (ADR 0066). */
-    val chosen: Boolean = false,
+    /** T565b: when its data was made or fetched: the newer first between two of equal depth, as the pick has it (ADR 0089 item 5). */
+    val dateMs: Long = 0L,
     val read: (MercatorWindow) -> ElevationGrid?,
 ) {
     val online: Boolean get() = bounds == null
@@ -29,8 +29,8 @@ class ElevationSource(
  * owner's rule of 2026-11-22: "look at the highest resolution available at the point and expect to step down to a coarser
  * pack once it leaves the finer one"). For each cell of a window:
  *
- * 1. the offline maps whose box holds the cell, the deepest first ([ORDER]: the lookup's rule, `Holdings.depthFirst`, which
- *    `PackPrecedence` shares since T354: deepest, then the map chosen last, then the smaller box, then the name);
+ * 1. the offline maps whose box holds the cell, the deepest first ([ORDER]; T565b: then the newer data, then the name, the pick's
+ *    steps over whole maps; T569 reads the pick itself, block by block);
  * 2. then the online source, where it is in the list (the caller leaves it out offline, or where the data rules forbid it);
  *    T354: last whatever its depth while `onlineByDepth` is false (every caller today); true ranks it among the maps by its
  *    stored maximum, ahead of a map only where it stores deeper (ADR 0066 decision 2, T368 turns it on);
@@ -48,14 +48,12 @@ object MergedTerrain {
     /** The [Tally] key of the online source's cells. */
     const val ONLINE = "online"
 
-    private fun area(b: PackBounds) = (b.maxLon - b.minLon) * (b.maxLat - b.minLat)
-
     /**
-     * T354: the lookup's rule ([Holdings.depthFirst]): deepest first, then the map chosen last, then a map before the online
-     * source, then the smaller box, then the name. With [onlineByDepth] false the online source is last whatever its depth.
+     * T565b: deepest first, then what the phone holds before the online source, then the newer data, then the name. With
+     * [onlineByDepth] false the online source is last whatever its depth.
      */
     fun order(onlineByDepth: Boolean): Comparator<ElevationSource> {
-        val rule = Holdings.depthFirst<ElevationSource>({ it.maxZoom }, { it.chosen }, { if (it.online) 1 else 0 }, { it.bounds?.let(::area) ?: Double.MAX_VALUE }, { it.name })
+        val rule = compareBy<ElevationSource>({ -it.maxZoom }, { if (it.online) 1 else 0 }, { -it.dateMs }, { it.name })
         return if (onlineByDepth) rule else compareBy<ElevationSource> { if (it.online) 1 else 0 }.then(rule)
     }
 

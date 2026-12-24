@@ -54,6 +54,14 @@ class OnlineService private constructor(private val app: DystopoApp) {
     )
     init { io.github.jasondorjeshort.dystopo.app.StartupTrace.mark("OnlineService: after TileCache") } // T228
 
+    /** T565b: which copy of a map or elevation block the phone uses, for every reader ([io.github.jasondorjeshort.dystopo.app.HeldPicks]). Before [cells], whose load asks it. */
+    val picks: io.github.jasondorjeshort.dystopo.app.HeldPicks by lazy {
+        io.github.jasondorjeshort.dystopo.app.HeldPicks(io.github.jasondorjeshort.dystopo.app.areas.Areas::areaHoldings, loading = { !cache.ready }) { io.github.jasondorjeshort.dystopo.app.areas.Areas.isPinned(it) }.also { p ->
+            cache.onIndex += p::indexChanged
+            cache.onPut = p::stored
+        }
+    }
+
     /**
      * T443b (ADR 0060 as amended 2026-12-03): the cell ledger beside the index, `no_backup/tiles.cells` ([CellLedger]): its header
      * follows the index's snapshot writes, Clear empties it, a tile removed takes its cell's record off; read once the index is whole.
@@ -66,8 +74,12 @@ class OnlineService private constructor(private val app: DystopoApp) {
         cache.snapshotHooks += l
         cache.clearHooks += { l.cleared(cache.generation) }
         cache.onIndex += l::indexChanged
-        cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { between, tile, other -> cache.forEachTile(between, tile, other) } }, "cell-ledger-load").apply { isDaemon = true }.start() }
+        l.onRecord = { picks.recordChanged(it) } // T565b: here, not by [picks]: the load below may make those before `cells` is set
+        cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { between, tile, other -> cache.forEachTile(between, tile, other) }; picks.reconsider() }, "cell-ledger-load").apply { isDaemon = true }.start() } // T565b: its marks and dates rank the copies
     }
+
+    /** T565b: which copy answered each tile drawn; one for the app: after a reload MapLibre draws what it stored without asking again. */
+    internal val servedTiles = io.github.jasondorjeshort.dystopo.app.ServedTiles()
 
     /** T565a: the one door to the tiles held, for every reader of them. */
     internal val heldReader: HeldReader = LooseTiles(cache) { cells }
@@ -135,6 +147,14 @@ class OnlineService private constructor(private val app: DystopoApp) {
 
     /** T249: the thread that writes the tile index's snapshot. */
     private val snapshotThread = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "tile-index-snapshot").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+
+    /** T565b: the records of the last [CoveredOsmRefresh]es (`GET /online` `stalledOsm.covered`). */
+    private val coveredRefreshes = ArrayDeque<Map<String, Any?>>()
+
+    // T565b: [retryStalled]'s, which the init below schedules: the vector source is to be made again, since when it was last, and when after a skip.
+    @Volatile private var osmCopiesChanged = false
+    private var osmCopiesAt = System.currentTimeMillis()
+    private val osmCopiesRetry = RedrawRetry()
 
     init {
         configure(AppSettings.server)
@@ -408,6 +428,22 @@ class OnlineService private constructor(private val app: DystopoApp) {
                 styleLoadsSeen = loads
             }
             lastStalledLookAt = now
+            // T565b: another copy answers tiles in view now: their source made again at the same address, so only those are drawn again (ServedTiles).
+            val (dem, osm) = app.tiles.changedInView()
+            if (osm) osmCopiesChanged = true
+            // At rest and one refresh at a time, as the elevation's batch; tiles panned to meanwhile are asked for with their new copy.
+            if (osmCopiesChanged && osmCopiesRetry.due(now) && VectorRedraw.due(now, osmCopiesAt, app.map.movingInView(), app.tiles.downloadingInView()) && !app.map.animating && app.map.fullyLoaded && !SeamlessDemRefresh.running && !CoveredOsmRefresh.running) {
+                val style = app.tiles.style()
+                osmCopiesChanged = false
+                osmCopiesAt = now
+                CoveredOsmRefresh.start(app, style) {
+                    val at = System.currentTimeMillis()
+                    if (osmCopiesRetry.ended(it["skipped"], at)) osmCopiesChanged = true
+                    lastOsmRefresh = it + ("at" to at)
+                    synchronized(coveredRefreshes) { coveredRefreshes.addLast(it); if (coveredRefreshes.size > 40) coveredRefreshes.removeFirst() }
+                }
+            }
+            if (dem) BehindRefresh.copiesChanged(now)
             if (osmRefresh.claim(now)) refreshOsmSource()
             if (demRefresh.claim(now)) refreshDemSource()
             val f = fetcher ?: return
@@ -778,7 +814,7 @@ class OnlineService private constructor(private val app: DystopoApp) {
         "unavailableServed" to unavailableServed.get(), "probesSkipped" to probesSkipped.get(), // T387
         "wider" to widerJson(), // T254: tiles cut from a wider zoom the phone holds
         "behind" to BehindRefresh.json(), // T368: the fetches behind what the phone holds and their batched refreshes
-        "stalledOsm" to stalledOsm.json() + osmRefresh.json() + linkedMapOf("sourceRefreshes" to osmSourceRefreshes.get(), "lastSourceRefresh" to lastOsmRefresh), // T138; T144: settleMs, refreshes
+        "stalledOsm" to stalledOsm.json() + osmRefresh.json() + linkedMapOf("sourceRefreshes" to osmSourceRefreshes.get(), "lastSourceRefresh" to lastOsmRefresh, "covered" to synchronized(coveredRefreshes) { coveredRefreshes.toList() }), // T565b; T138; T144: settleMs, refreshes
         "stalledDem" to stalledDem.json() + demRefresh.json() + linkedMapOf( // T155
             "sourceRefreshes" to demSourceRefreshes.get(), "lastSourceRefresh" to lastDemRefresh, "retrying" to demRetrying.get(),
             "canaries" to demCanaries.get(), "canaryGapMs" to canaryGapMs, "sourcesAnswered" to demSourcesAnswered.get(),

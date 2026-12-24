@@ -81,7 +81,7 @@ class MergedTerrainTest {
 
     @Test
     fun aCoarsePrimaryMapListedFirstDoesNotWinInsideTheFineOne() {
-        // The caller's list puts the wide map first (as PackPrecedence does for a primary map); the read orders by depth.
+        // The caller's list puts the wide map first (the map chosen last); the read orders by depth.
         val w = window(46.85, -121.76)
         val g = MergedTerrain.read(w, listOf(source("wide-primary", 11, wideBox, 1f), source("fine", 14, fineBox, 2f)))
         assertTrue(g.values.all { it == 2f })
@@ -162,14 +162,14 @@ class MergedTerrainTest {
     }
 
     @Test
-    fun theOrderIsTheLookupsDepthThenTheChosenMap() {
-        // T354: two maps of equal depth: the one chosen last first, whatever the box or the name.
-        val chosen = ElevationSource("z-chosen", 14, wideBox, chosen = true) { null }
-        val other = ElevationSource("a-other", 14, fineBox) { null }
-        assertEquals(listOf("z-chosen", "a-other"), MergedTerrain.order(listOf(other, chosen)).map { it.name })
+    fun theOrderIsDepthThenTheNewerData() {
+        // T565b: two maps of equal depth: the newer first, whatever the box or the name (T354 had the one chosen last).
+        val newer = ElevationSource("z-newer", 14, wideBox, dateMs = 2) { null }
+        val older = ElevationSource("a-older", 14, fineBox, dateMs = 1) { null }
+        assertEquals(listOf("z-newer", "a-older"), MergedTerrain.order(listOf(older, newer)).map { it.name })
         // A deeper map still goes first.
         val deeper = ElevationSource("deeper", 15, wideBox) { null }
-        assertEquals(listOf("deeper", "z-chosen", "a-other"), MergedTerrain.order(listOf(other, chosen, deeper)).map { it.name })
+        assertEquals(listOf("deeper", "z-newer", "a-older"), MergedTerrain.order(listOf(older, newer, deeper)).map { it.name })
     }
 
     @Test

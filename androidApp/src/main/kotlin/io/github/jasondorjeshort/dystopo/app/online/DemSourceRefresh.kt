@@ -53,6 +53,7 @@ object DemSourceRefresh {
             (def["maxzoom"] as? Number)?.let { setMaxZoom(it.toFloat()) }
             (def["encoding"] as? String)?.let { encoding = it }
             (def["attribution"] as? String)?.takeIf { it.isNotEmpty() }?.let { attribution = it }
+            OsmSourceRefresh.another(this) // T565b
         }
         val tileSize = (def["tileSize"] as? Number)?.toInt() ?: 256
         return when (def["type"]) {
@@ -232,6 +233,16 @@ object BehindRefresh {
         poke()
     }
 
+    private val copies = java.util.concurrent.atomic.AtomicInteger()
+
+    /** T565b: other copies answer elevation in view now ([io.github.jasondorjeshort.dystopo.app.ServedTiles]): a refresh with the batch; alone, at the same address. */
+    fun copiesChanged(now: Long) {
+        copies.incrementAndGet()
+        dem.started()
+        dem.landed(now, 0)
+        poke()
+    }
+
     /** A fetch started or landed: the ticker looks until nothing is pending. */
     fun poke() {
         if (ticking.compareAndSet(false, true)) ticker.schedule(::tick, TICK_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -248,7 +259,7 @@ object BehindRefresh {
             }
             // At rest: the camera still and the view it shows loaded (a refresh started while the first view loads held the
             // launch's fully-loaded figure back by about 2.6 s on the emulator).
-            val n = if (SeamlessDemRefresh.running) 0 else dem.take(now, app.map.animating || !app.map.fullyLoaded)
+            val n = if (SeamlessDemRefresh.running || CoveredOsmRefresh.running) 0 else dem.take(now, app.map.animating || !app.map.fullyLoaded)
             // T391: a refresh taken is always noted (which ends its `announcing`), a failure before the map's turn included.
             if (n > 0) try { swap(app, n) } catch (e: Throwable) { note(now, n, mapOf("skipped" to "error: ${e.javaClass.simpleName}: ${e.message}")); throw e }
         } catch (e: Throwable) {
@@ -261,7 +272,7 @@ object BehindRefresh {
 
     private fun swap(app: io.github.jasondorjeshort.dystopo.app.DystopoApp, n: Int) {
         app.tiles.online?.forgetMissing()
-        OnlineService.get().demSourceRefreshes.incrementAndGet() // first: the new style URLs carry it
+        if (copies.getAndSet(0) < n) OnlineService.get().demSourceRefreshes.incrementAndGet() // first: the new style URLs carry it; T565b: not for changed copies alone
         val json = app.tiles.style()
         val asked = System.currentTimeMillis()
         main.post {

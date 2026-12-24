@@ -177,6 +177,9 @@ class TileCache(
     }
 
     private val lock = Any()
+
+    /** T565b: [containsEach] calls waiting for [lock]. Up here: the index's thread, which `init` starts, reads it at once. */
+    private val waiting = java.util.concurrent.atomic.AtomicInteger()
     private val index = TileIndex()
     private val readyLatch = CountDownLatch(1)
 
@@ -834,6 +837,9 @@ class TileCache(
      */
     val onIndex: MutableList<(String, Boolean) -> Unit> = java.util.concurrent.CopyOnWriteArrayList()
 
+    /** T565b: told of each key [put] stored, a new one or one held before (which [onIndex] does not hear of): quick, under the lock. */
+    @Volatile var onPut: ((String) -> Unit)? = null
+
     /** T443b: tells every [onIndex] hook (under the lock). */
     private fun tellIndex(key: String, present: Boolean) {
         for (h in onIndex) h(key, present)
@@ -869,6 +875,16 @@ class TileCache(
 
     /** T279: [put] syncs the temporary file before renaming it (false only while `POST /debug/cache/fill?sync=0` times its cost). */
     @Volatile var syncWrites: Boolean = true
+
+    // T390: the walk's resume and checkpoints (the index's thread writes them; read by the JSON); before the init below, which starts that thread.
+    @Volatile private var resumeCursor: String? = null
+    @Volatile private var mergeOld = false
+    @Volatile private var resumedFrom: String? = null
+    @Volatile private var entriesAtResume: Int? = null
+    @Volatile var walkedThisLaunch = 0L
+        private set
+    private val checkpoints = AtomicLong()
+    @Volatile private var lastCheckpoint: Map<String, Any?>? = null
 
     init {
         if (moving && move!!.from.exists()) moveRoot = move.from
@@ -960,16 +976,6 @@ class TileCache(
             // T390 (tests): the process died here
         }
     }
-
-    // T390: the walk's resume and checkpoints (the index's thread writes them; read by the JSON).
-    @Volatile private var resumeCursor: String? = null
-    @Volatile private var mergeOld = false
-    @Volatile private var resumedFrom: String? = null
-    @Volatile private var entriesAtResume: Int? = null
-    @Volatile var walkedThisLaunch = 0L
-        private set
-    private val checkpoints = AtomicLong()
-    @Volatile private var lastCheckpoint: Map<String, Any?>? = null
 
     /** T249: the snapshot read when it may be, else the walk (then the snapshot written). */
     private fun indexOrRead() {
@@ -1259,6 +1265,7 @@ class TileCache(
         while (i < r.count) {
             if (killed) throw Killed()
             pauseIfShut()
+            letIn()
             val to = minOf(r.count, i + SCAN_CHUNK)
             synchronized(lock) {
                 for (j in i until to) {
@@ -1308,6 +1315,16 @@ class TileCache(
     }
 
     /**
+     * T565b: between two chunks of a pass over the whole index at a start, holding no lock: lets the waiting [containsEach] have it
+     * first, for 50 ms at most. A monitor goes to who asks next, which was the load itself: the first picks of a start waited for
+     * nearly all of it.
+     */
+    private fun letIn() {
+        val until = System.nanoTime() + 50_000_000
+        while (waiting.get() > 0 && System.nanoTime() < until) java.util.concurrent.locks.LockSupport.parkNanos(200_000)
+    }
+
+    /**
      * T249: files [e] (read from the snapshot) in chunks under the lock, skipping keys held or removed meanwhile; not a
      * change. The entries go in by minute ([TileIndex.addLoaded]), so each bucket is found once.
      */
@@ -1323,7 +1340,8 @@ class TileCache(
         while (i < e.count) {
             if (killed) throw Killed()
             pauseIfShut() // T379: between chunks, holding no lock
-            val to = minOf(e.count, i + SCAN_CHUNK)
+            letIn()
+            val to = minOf(e.count, i + LOAD_CHUNK)
             synchronized(lock) {
                 val gone = removed?.takeIf { it.isNotEmpty() }
                 val tell: ((String, Boolean) -> Unit)? = if (onIndex.isEmpty()) null else ::tellIndex // T443b: the list
@@ -1644,6 +1662,32 @@ class TileCache(
     }
 
     /**
+     * T565b: [contains] for the tiles [paths] (`z/x/y.ext`) under [copy], the index asked under one lock: while the index loads its
+     * lock is held for long stretches, and a pick asks for a block's 85 tiles. What the index lacks then is looked for in the
+     * folders that exist only.
+     */
+    fun containsEach(copy: String, paths: List<String>): BooleanArray {
+        val out = BooleanArray(paths.size)
+        if (!validKey(copy)) return out
+        val asked = ArrayList<Int>()
+        waiting.incrementAndGet()
+        synchronized(lock) {
+            waiting.decrementAndGet()
+            val whole = ready && !fromSnapshot
+            for (i in paths.indices) {
+                val key = "$copy/${paths[i]}"
+                if (index.find(key) != TileIndex.NONE) out[i] = true
+                else if (!whole && removed?.contains(key) != true) asked += i
+            }
+        }
+        if (asked.isEmpty()) return out
+        val folders = HashMap<String, Boolean>()
+        fun folder(key: String): Boolean = folders.getOrPut(key) { fileOf(key).isDirectory || moveRoot?.let { File(it, key).isDirectory } == true }
+        for (i in asked) out[i] = folder(copy) && folder("$copy/${paths[i].substringBeforeLast('/')}") && fileExists("$copy/${paths[i]}")
+        return out
+    }
+
+    /**
      * T405: the stored size of [key] in bytes, or null when it is not cached: from the index, else (while indexing, or a key a
      * snapshot lacks, as [contains]) from the file. Search's estimate of an area's index weighs the tiles by it.
      */
@@ -1713,6 +1757,7 @@ class TileCache(
                     } else {
                         addEntry(key, stored.size, minute, pinned)
                     }
+                    onPut?.invoke(key) // T565b
                     putEnds(key) // T593: with the add: a removal from here on finds the entry, and records its going
                     added = true
                 }
@@ -1826,8 +1871,9 @@ class TileCache(
         awaitReady("recountPinned")
         var from = 0
         while (true) {
+            letIn()
             val more = synchronized(lock) {
-                val to = minOf(index.high, from + SCAN_CHUNK)
+                val to = minOf(index.high, from + LOAD_CHUNK)
                 for (s in from until to) if (index.isUsed(s)) setPinned(s, keep(index.keyOf(s)))
                 from = to
                 to < index.high
@@ -2116,6 +2162,9 @@ class TileCache(
 
         /** T242: entries a pass over the whole index visits per hold of the lock. */
         const val SCAN_CHUNK = 4096
+
+        /** T565b: the same where a start asks much of each key (the snapshot with its hooks, the pins): some 35 ms on the emulator. */
+        private const val LOAD_CHUNK = 1024
 
         /** T242: how long a whole-index operation waits for a walk that files nothing more before it gives up. */
         const val WAIT_STALL_MS = 60_000L

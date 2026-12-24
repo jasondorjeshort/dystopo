@@ -36,7 +36,7 @@ object EdgeGolden {
 
     fun merged(): MergedTile = MergedTile(
         listOf(
-            MergedTile.Source("wide", "0000000a", wideBox, 8, 11, pyramid(8, 11) { lon, lat -> smooth(lon, lat) + 20 }, chosen = true),
+            MergedTile.Source("wide", "0000000a", wideBox, 8, 11, pyramid(8, 11) { lon, lat -> smooth(lon, lat) + 20 }, dateMs = 1L),
             MergedTile.Source("fine", "0000000f", fineBox, 8, 14, pyramid(8, 14) { lon, lat -> smooth(lon, lat) + ridges(lon, lat) }),
         ),
     )

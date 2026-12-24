@@ -1332,14 +1332,14 @@ object AreaDownload {
     /** T356, T434: tile z/x/y of [route] is answered by a map on the phone at its own depth (a roads area keeps every z7 tile of its own). */
     private fun inPack(area: AreaOfInterest, route: String, z: Int, x: Int, y: Int): Boolean {
         if (io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(area)) return false
-        return inAnyPack(route, z, x, y) // T443d: shared with the opening's plan
+        return inAnyPack(route, z, x, y, listOf(area.bounds)) // T443d: shared with the opening's plan
     }
 
-    /** T356: tile z/x/y of [route] is answered by a map on the phone at its own depth. */
-    private fun inAnyPack(route: String, z: Int, x: Int, y: Int): Boolean {
+    /** T356: tile z/x/y of [route] is held whole by a map on the phone at its own depth. T565b: one clipped at the map's edge too where the [grounds] wanted in it lie inside the map, else it is fetched. */
+    private fun inAnyPack(route: String, z: Int, x: Int, y: Int, grounds: List<PackBounds>): Boolean {
         return when (route) {
-            AreaManifest.ROUTE_DEM -> runCatching { app.tiles.held }.getOrNull()?.mapStores(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM, z, x, y) == true
-            AreaManifest.ROUTE_OSM -> runCatching { app.tiles.packs }.getOrNull()?.osmFor(z, x, y) != null
+            AreaManifest.ROUTE_DEM -> runCatching { app.tiles.held }.getOrNull()?.mapStores(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM, z, x, y, grounds) == true
+            AreaManifest.ROUTE_OSM -> runCatching { app.tiles.held }.getOrNull()?.mapStores(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.VECTOR, z, x, y, grounds) == true
             else -> false
         }
     }
@@ -1572,9 +1572,10 @@ object AreaDownload {
         val ext = mapOf(AreaManifest.ROUTE_DEM to "png", AreaManifest.ROUTE_OSM to "pbf")
         val prefixes = ext.keys.associateWith { route -> fetcher.sourceList.map { it.prefix(route) } }
         val anyPack = runCatching { app.tiles.packs.regions.isNotEmpty() }.getOrDefault(true)
+        val grounds = Areas.list.filter { it.pack == null }.map { it.area.bounds } // T565b
         return heldWithPacks(
             cached = { key -> ext[key.route]?.let { e -> Areas.cellMask(prefixes.getValue(key.route), e, key) } },
-            inPack = { key, x, y -> inAnyPack(key.route, key.z, x, y) }, anyPack = anyPack,
+            inPack = { key, x, y -> inAnyPack(key.route, key.z, x, y, grounds) }, anyPack = anyPack,
         )
     }
     // end T443d

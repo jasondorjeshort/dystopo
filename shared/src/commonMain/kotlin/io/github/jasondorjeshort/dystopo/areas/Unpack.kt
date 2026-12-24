@@ -2,7 +2,6 @@ package io.github.jasondorjeshort.dystopo.areas
 
 import io.github.jasondorjeshort.dystopo.attribution.PackAttribution
 import io.github.jasondorjeshort.dystopo.geo.TileId
-import io.github.jasondorjeshort.dystopo.nav.Sun
 import io.github.jasondorjeshort.dystopo.packs.PackArchiveInfo
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.packs.PackCoverage
@@ -148,7 +147,7 @@ class UnpackArchive private constructor(
         text("name")?.let { record["name"] = it }
         if (profile != VectorProfile.UNKNOWN) record["profile"] = profile.label
         PackAttribution.registryIds(metadata).map { it.take(MAX_ID) }.take(MAX_IDS).let { if (it.isNotEmpty()) record["provenance"] = it }
-        return BlockMeta.of(dataset, BlockVersion(dataMs = dataMs(metadata["planetiler:osm:osmosisreplicationtime"] as? String)), BlockOrigin.FILE, owner, record)
+        return BlockMeta.of(dataset, BlockVersion(dataMs = PackPrecedence.dataMs(metadata)), BlockOrigin.FILE, owner, record)
     }
 
     // ---- The directory ----
@@ -423,14 +422,6 @@ class UnpackArchive private constructor(
 
         /** The first id that is no tile. */
         private val ID_LIMIT = TileIds.zoomStart(TileIds.MAX_ZOOM) + (1L shl 2 * TileIds.MAX_ZOOM)
-
-        private val DATE = Regex("(\\d{4})-(\\d\\d)-(\\d\\d)T(\\d\\d):(\\d\\d):(\\d\\d)Z")
-
-        private fun dataMs(text: String?): Long? {
-            val t = text?.let { DATE.matchEntire(it) }?.groupValues?.drop(1)?.map { it.toInt() } ?: return null
-            if (t[0] < 1970 || t[1] !in 1..12 || t[2] !in 1..31) return null
-            return (((Sun.epochDay(t[0], t[1], t[2]) * 24 + t[3]) * 60 + t[4]) * 60 + t[5]) * 1000
-        }
 
         /** A damaged archive fails in the decompressor's or the decoder's own way; none of them says more than "no". */
         private inline fun <T> quietly(f: () -> T): T? = try {

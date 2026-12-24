@@ -141,10 +141,12 @@ class Routes(private val app: DystopoApp) {
             val (zxy, error) = RequestChecks.tile(zs, xs, ys)
             val (z, x, y) = zxy ?: return Response.text("$error\n", 400)
             val t = app.tiles
-            val res = when (kind) {
-                "dem" -> t.demTile(z, x, y)
-                "osm" -> t.osmTile(z, x, y)
-                else -> t.contourTile(z, x, y)
+            val res = t.answer(kind, z, x, y, r.headers["if-none-match"]) { // T565b: 304 where the same copy still answers
+                when (kind) {
+                    "dem" -> t.demTile(z, x, y)
+                    "osm" -> t.osmTile(z, x, y)
+                    else -> t.contourTile(z, x, y)
+                }
             }
             val body = if (kind == "osm" && res.status == 200) LineLabels.asPoints(res.body) else res.body // T601: lake names on lines
             return Response(res.status, res.contentType, body, res.headers) // T254: the wider-zoom header

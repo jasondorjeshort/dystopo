@@ -23,10 +23,10 @@ import kotlin.jvm.Synchronized
  */
 class MergedTile(val sources: List<Source>, val bandM: Double = EdgeBlend.BAND_M, cacheTiles: Int = 64) {
     /**
-     * One map's elevation: [identity] its cache identity, [bounds] its box, [minZoom]..[maxZoom] the zooms it stores, [chosen]
-     * the map chosen last (the tie between two of equal depth), [pyramid] its own tiles.
+     * One map's elevation: [identity] its cache identity, [bounds] its box, [minZoom]..[maxZoom] the zooms it stores,
+     * [dateMs] its data's date (the newer first between two of equal depth), [pyramid] its own tiles.
      */
-    class Source(val name: String, val identity: String, val bounds: PackBounds, val minZoom: Int, val maxZoom: Int, val pyramid: DemPyramid, val chosen: Boolean = false)
+    class Source(val name: String, val identity: String, val bounds: PackBounds, val minZoom: Int, val maxZoom: Int, val pyramid: DemPyramid, val dateMs: Long = 0L)
 
     init {
         require(sources.isNotEmpty()) { "a merged tile needs a map" }
@@ -40,7 +40,7 @@ class MergedTile(val sources: List<Source>, val bandM: Double = EdgeBlend.BAND_M
     /** The maps as the terrain read's sources (a map's whole tiles reach past its box, as `TerrainRead` gives them). */
     private val elevation: List<ElevationSource> = MergedTerrain.order(
         sources.map { s ->
-            ElevationSource(s.name, s.maxZoom, s.bounds, MergedTerrain.wholeTileReach(s.bounds, s.minZoom), s.chosen) { w -> s.pyramid.window(w.zoom, w.x0, w.y0, w.width, w.height) }
+            ElevationSource(s.name, s.maxZoom, s.bounds, MergedTerrain.wholeTileReach(s.bounds, s.minZoom), s.dateMs) { w -> s.pyramid.window(w.zoom, w.x0, w.y0, w.width, w.height) }
         },
     )
 

@@ -404,16 +404,97 @@ object Areas : VersionPins {
         return maps + areas
     }
 
-    /** T354: [lookupHoldings]' areas, built again only when [list] changes. */
-    @Volatile private var lookupAreas: Pair<List<Record>, List<io.github.jasondorjeshort.dystopo.packs.Holdings.Holding>>? = null
+    /** T565b: [areaHoldings] and what they were made from: the list, then what of it decides them, and the fetcher's versions. */
+    private class AreaHoldings(val list: List<Record>, val versions: Any?, val from: List<Any?>, val holdings: List<io.github.jasondorjeshort.dystopo.packs.Holdings.Holding>)
+
+    @Volatile private var lookupAreas: AreaHoldings? = null
 
     /**
-     * T354 (ADR 0066's lookup): the inputs [holdings] builds for [HeldHere], as the lookup's
-     * [io.github.jasondorjeshort.dystopo.packs.Holdings.Holding]s, except the maps that are open, which
-     * `PackSet.holdings` gives from the archives the tile service ranks: each map that is off (T342: listed, holding nothing;
-     * its archives' zooms and boxes from [PackManager]'s headers) and each finished tile area (its own cells at its zooms,
-     * the map from its first zoom to its deepest, the elevation to its `demMaxZoom`; the vector profile OpenMapTiles, the
-     * online source's). Any thread but the UI one.
+     * T354 (ADR 0066's lookup), T565b (ADR 0089 item 5): every downloaded area as the lookup's
+     * [io.github.jasondorjeshort.dystopo.packs.Holdings.Holding], whatever its download's state: it holds the tiles of its cells
+     * ([pinCover]) that are on the phone, nothing by its outline, so what it skipped for a map or has not fetched yet is not its.
+     * Its copies are the sources and versions its tiles lie under; an update still running is a copy of its own beside the old one.
+     * The same list until an area comes, goes or changes its shape or versions (a download's progress does not count). Any
+     * thread but the UI one.
+     */
+    fun areaHoldings(): List<io.github.jasondorjeshort.dystopo.packs.Holdings.Holding> {
+        awaitLoaded()
+        val all = list
+        val f = OnlineService.get(app).fetcher
+        val versions = f?.let { it to it.contentTag }
+        lookupAreas?.let { if (it.list === all && it.versions == versions) return it.holdings }
+        val areas = all.filter { it.pack == null && it.opaque == null && !peakNames(it) && !RoadsRows.routingOnly(it) } // T403; T434: a roads row is routing data, no map
+        val copies = areas.map { r -> listOf(AreaManifest.ROUTE_DEM, AreaManifest.ROUTE_OSM).associateWith { copiesOf(r, it) } }
+        val from = areas.mapIndexed { i, r -> listOf(r.id, r.name, r.area, copies[i]) }
+        val was = lookupAreas
+        val holdings = if (was != null && was.from == from) was.holdings else areas.mapIndexed { i, r -> areaHolding(r, copies[i]) }
+        lookupAreas = AreaHoldings(all, versions, from, holdings)
+        return holdings
+    }
+
+    /** T565b: the copies (`<source>/<route>[@<version>]`) [r]'s tiles of [route] may lie under: its own source at the versions it records and without one, then the fetcher's. */
+    private fun copiesOf(r: Record, route: String): List<String> {
+        val name = OnlineFetcher.VERSION_OF[route]
+        val own = r.source?.let { s ->
+            val key = OnlineFetcher.keyFor(s)
+            listOfNotNull(r.versions[key]?.get(name)?.takeIf { it.isNotEmpty() }?.let { "$key/$route@$it" }, "$key/$route")
+        }.orEmpty()
+        return (own + keyPrefixes(route, r.source)).distinct()
+    }
+
+    private fun areaHolding(r: Record, copies: Map<String, List<String>>): io.github.jasondorjeshort.dystopo.packs.Holdings.Holding {
+        val service = OnlineService.get(app)
+        val held = service.heldReader
+        val a = r.area
+        val cover by lazy { pinCover(a) }
+        fun route(role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role) = role.layer.route
+        fun ext(role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role) = if (role == io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM) "png" else "pbf"
+        fun covers(role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role, z: Int, x: Int, y: Int) =
+            (role == io.github.jasondorjeshort.dystopo.packs.Holdings.Role.VECTOR || z <= (a.demMaxZoom ?: a.maxZoom)) && cover[z]?.contains(x, y) == true
+        // T403: an elevation cap below its first zoom (a kept peak names read, `OnlinePeaks.areaFor`) holds no elevation.
+        val dem = io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(a.minZoom, a.demMaxZoom ?: a.maxZoom, a.bounds).takeIf { a.demTop >= a.minZoom }
+        val id = "area:${r.id}"
+        return io.github.jasondorjeshort.dystopo.packs.Holdings.Holding(
+            r.name, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA, io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(a.minZoom, a.maxZoom, a.bounds), dem,
+            io.github.jasondorjeshort.dystopo.packs.VectorProfile.OPENMAPTILES,
+            cells = { role, z, x, y -> covers(role, z, x, y) && copies.getValue(route(role)).any { held.has(it, z, x, y, ext(role)) } },
+            dateMs = r.createdAt, id = id,
+            parts = parts@{ key ->
+                val role = io.github.jasondorjeshort.dystopo.packs.Holdings.Role.of(key.layer)
+                val top = minOf(key.holds, a.maxZoom)
+                if (role == io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM && dem == null) return@parts emptyList()
+                val mine = ArrayList<Triple<Int, Int, Int>>()
+                io.github.jasondorjeshort.dystopo.areas.BlockTiles.forEach(key, top) { z, x, y -> if (covers(role, z, x, y)) mine += Triple(z, x, y) }
+                if (mine.isEmpty()) return@parts emptyList()
+                copies.getValue(route(role)).mapNotNull { copy ->
+                    var tiles = io.github.jasondorjeshort.dystopo.areas.BlockTiles()
+                    var last: Triple<Int, Int, Int>? = null
+                    val has = held.hasEach(copy, mine, ext(role))
+                    for ((i, t) in mine.withIndex()) if (has[i]) {
+                        tiles = tiles.plus(io.github.jasondorjeshort.dystopo.areas.BlockTiles.index(key, t.first, t.second, t.third))
+                        last = t
+                    }
+                    val (z, x, y) = last ?: return@mapNotNull null
+                    val version = copy.substringAfter('@', "")
+                    val cell = service.cells.records(io.github.jasondorjeshort.dystopo.areas.Cells.keyOf(copy.substringBefore('/'), route(role), z, x, y)).firstOrNull { it.version == version }
+                    val rank = if (role == io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM) dem!!.maxZoom
+                        else io.github.jasondorjeshort.dystopo.areas.BlockPick.schemaRank(key) { tz, tx, ty -> held.schema(copy, tz, tx, ty, ext(role)) }
+                    io.github.jasondorjeshort.dystopo.packs.HeldPart(
+                        io.github.jasondorjeshort.dystopo.areas.BlockCopy(
+                            copy, copy.substringBefore('@'), tiles.depth(key), rank,
+                            io.github.jasondorjeshort.dystopo.areas.BlockVersion(version.ifEmpty { null }, io.github.jasondorjeshort.dystopo.packs.PackPrecedence.versionMs(version)),
+                            cell?.fetchedAtMs?.takeIf { it > 0 } ?: r.createdAt,
+                        ),
+                        tiles, setOf(id),
+                    )
+                }
+            },
+        )
+    }
+
+    /**
+     * T354: what `PackSet.holdings` does not list: each map that is off (T342: listed, holding nothing; its archives' zooms and
+     * boxes from [PackManager]'s headers) and each downloaded area ([areaHoldings]). Any thread but the UI one.
      */
     fun lookupHoldings(): List<io.github.jasondorjeshort.dystopo.packs.Holdings.Holding> {
         val pm = PackManager.get(app)
@@ -422,22 +503,7 @@ object Areas : VersionPins {
         val offMaps = pm.list().filter { it.info.name in off }.map { l ->
             io.github.jasondorjeshort.dystopo.packs.Holdings.Holding(l.info.name, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.MAP, stored(l.info.vector), stored(l.info.dem), off = true)
         }
-        awaitLoaded()
-        val all = list
-        val areas = lookupAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) && !RoadsRows.routingOnly(it) }.map { r -> // T403; T434: a roads row is routing data, no map
-            val sets = java.util.concurrent.ConcurrentHashMap<Int, TileSet>()
-            val a = r.heldArea // T386
-            val parts = heldCells(r) // T417
-            io.github.jasondorjeshort.dystopo.packs.Holdings.Holding(
-                r.name, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA,
-                io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(a.minZoom, a.maxZoom, a.bounds),
-                // T403: an elevation cap below its first zoom (a kept peak names read, `OnlinePeaks.areaFor`) holds no elevation.
-                io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(a.minZoom, a.demMaxZoom ?: a.maxZoom, a.bounds).takeIf { a.demTop >= a.minZoom },
-                io.github.jasondorjeshort.dystopo.packs.VectorProfile.OPENMAPTILES,
-                cells = { _, z, x, y -> sets.getOrPut(z) { io.github.jasondorjeshort.dystopo.areas.TileCover.of(a, z) }.contains(x, y) && parts?.invoke(z, x, y) != false }, // T417
-            )
-        }.also { lookupAreas = all to it }
-        return offMaps + areas
+        return offMaps + areaHoldings()
     }
 
     /** T95 ([VersionPins]): the pins with their versions, for the fetcher's lookups and version changes. */

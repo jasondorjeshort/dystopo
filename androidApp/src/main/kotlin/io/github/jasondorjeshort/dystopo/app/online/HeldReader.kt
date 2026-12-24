@@ -23,6 +23,9 @@ internal interface HeldReader {
 
     fun has(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean
 
+    /** T565b: [has] for each of [tiles] (z, x, y), for a whole block's at once. */
+    fun hasEach(copy: String, tiles: List<Triple<Int, Int, Int>>, ext: String): BooleanArray = BooleanArray(tiles.size) { i -> tiles[i].let { (z, x, y) -> has(copy, z, x, y, ext) } }
+
     /** The stored bytes, without reading them; null when the copy does not hold the tile. */
     fun size(copy: String, z: Int, x: Int, y: Int, ext: String): Long?
 
@@ -60,6 +63,7 @@ internal class LooseTiles(
 ) : HeldReader {
     override fun read(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? = cache.get("$copy/$z/$x/$y.$ext")
     override fun has(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = cache.contains("$copy/$z/$x/$y.$ext")
+    override fun hasEach(copy: String, tiles: List<Triple<Int, Int, Int>>, ext: String): BooleanArray = cache.containsEach(copy, tiles.map { (z, x, y) -> "$z/$x/$y.$ext" })
     override fun size(copy: String, z: Int, x: Int, y: Int, ext: String): Long? = cache.sizeOf("$copy/$z/$x/$y.$ext")
     override fun schema(copy: String, z: Int, x: Int, y: Int, ext: String): MapSchema? = schemas().schemaOf("$copy/$z/$x/$y.$ext")
 

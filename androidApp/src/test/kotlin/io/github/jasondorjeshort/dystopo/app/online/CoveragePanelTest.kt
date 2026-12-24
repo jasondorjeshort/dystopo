@@ -51,14 +51,17 @@ class CoveragePanelTest {
     private fun lines(h: PacksRoutes.HoldingsHere) = CoveragePanel.lines(h)
 
     @Test
-    fun twoMapsTheFineOneShownTheWideOneUnderItTheNetworkFiner() {
+    fun twoMapsEachShownForWhatItHoldsWholeTheNetworkFiner() {
         val h = here(summit, 13.0, listOf(wide, fine, world), online())
+        // T565b: the map's block (z11) is wider than the fine map, which never holds all of it: the wide one's roads to z13, the
+        // fine one's from z14. An elevation block (z13) lies inside the fine map.
         assertEquals(
-            listOf("rainier-fine · Full detail · shown", "rainier-wide · Low detail · under it", "Online · finer at z14 and up"),
+            listOf("rainier-wide · Low detail · roads shown", "rainier-fine · Full detail · terrain shown", "Online · finer at z14 and up"),
             lines(h),
         )
         // The lines are the lookup's answer: the one shown is what the tile paths serve, the rest are its members.
-        assertEquals("rainier-fine", h.vectorNow.serving?.holding?.name)
+        assertEquals("rainier-fine · Full detail · shown", lines(here(summit, 14.0, listOf(wide, fine, world), online())).first())
+        assertEquals("rainier-wide", h.vectorNow.serving?.holding?.name)
         assertEquals(setOf("rainier-fine", "rainier-wide"), (h.vector.members + h.dem.members).map { it.holding.name }.toSet())
         // At z14 the network's elevation (z15) is finer here; the same answer with the setting off says why it is not used.
         assertEquals("Online · finer here", lines(here(summit, 14.0, listOf(wide, fine), online())).last())
@@ -125,7 +128,7 @@ class CoveragePanelTest {
         // Near the fine map's edge at z11 its box covers only part of the vector tile: the wide map draws the roads, the finer one
         // is passed over there (its elevation tile, one zoom deeper, lies inside it).
         val edge = lines(here(fineEdge, 11.0, listOf(wide, fine), null))
-        assertEquals(listOf("rainier-fine · Full detail · terrain shown", "rainier-wide · Low detail · roads shown", "Coarser here: the finer map ends"), edge)
+        assertEquals(listOf("rainier-wide · Low detail · roads shown", "rainier-fine · Full detail · terrain shown", "Coarser here: the finer map ends"), edge)
         // Offline past the wide map's deepest vector zoom (z13): its roads are enlarged.
         val past = lines(here(wideOnly, 14.0, listOf(wide), online(allowed = false)))
         assertEquals(listOf("rainier-wide · Low detail · shown", "Coarser here: roads enlarged from z13", "Online · finer here · not reachable now"), past)

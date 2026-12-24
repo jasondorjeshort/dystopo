@@ -506,6 +506,17 @@ class MapController {
         return bmp.takeIf { status.get() == PixelCopy.SUCCESS }
     }
 
+    /**
+     * T565b: what the map's surface shows now, puck included, a few ms later on the main thread; its snapshot, which draws the map
+     * again (0.2 to 1.2 s on the emulator), where the surface gives none; null when neither does. Main thread.
+     */
+    fun shownFrame(then: (Bitmap?) -> Unit) {
+        fun snapshot() { runCatching { map?.snapshot { then(it) } ?: then(null) }.onFailure { then(null) } }
+        val surface = mapView?.let(::findSurface)?.takeIf { it.width > 0 && it.height > 0 } ?: return snapshot()
+        val bmp = Bitmap.createBitmap(surface.width, surface.height, Bitmap.Config.ARGB_8888)
+        runCatching { PixelCopy.request(surface, bmp, { s -> if (s == PixelCopy.SUCCESS) then(bmp) else snapshot() }, main) }.onFailure { snapshot() }
+    }
+
     private fun png(bmp: Bitmap): ByteArray {
         val out = ByteArrayOutputStream(1 shl 20)
         bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
@@ -610,6 +621,7 @@ class MapController {
             puck.show(at, look, behind = if (ahead != null) loc else null)
             puckWasAhead = ahead != null
             puckUpdates++
+            if (shown == null || shown.latitude != loc.latitude || shown.longitude != loc.longitude || ahead != null) puckMovedAt = SystemClock.elapsedRealtime() // T565b
         } else {
             puckUpdatesSkipped++
         }
@@ -853,6 +865,17 @@ class MapController {
             val last = lastLocation ?: return@post
             if (puck.installed) puck.show(last, LocationPuck.Mode.LOST)
         }
+    }
+
+    /** T565b: when the shown position last moved (elapsed realtime ms; 0: not yet), and whether it moves now, in the view. */
+    @Volatile var puckMovedAt = 0L
+        private set
+
+    fun movingInView(): Boolean {
+        if (puckMovedAt == 0L || SystemClock.elapsedRealtime() - puckMovedAt > MOVING_MS) return false
+        val at = lastLocation ?: return false
+        val v = MapViewport.current ?: return true
+        return at.longitude in v.minLon..v.maxLon && at.latitude in v.minLat..v.maxLat
     }
 
     @Volatile var puckUpdates = 0L
@@ -1151,6 +1174,9 @@ class MapController {
 
         /** A partial frame with nothing pending and no new frame for this long gets a repaint ([kickRepaint]). */
         const val STUCK_MS = 2_000L
+
+        /** T565b: the position moves while its last move is no older. */
+        const val MOVING_MS = 15_000L
 
         /** T265: the map's least zoom (3 before): the world fits a phone screen. */
         const val MIN_ZOOM = 1.0
