@@ -246,6 +246,25 @@ assert t343_dev.calls.count("/areas/draw?map=1&wait=60000") == 3 and not [p for 
 assert t343_dev.calls[-1] == "/areas/picker/close", t343_dev.calls
 # end T343
 
+# T574's block: the four entrances, a drag and a step.
+def t574_row(entrance, shape, radius=None, tiles=1500, line="Downloads about 90 MB (1,500 tiles)", **kw):
+    return {"entrance": entrance, "shape": shape, "title": "Download this area", "fetchLine": line, "fetch": {"areaTiles": tiles}, "circle": {"radiusM": radius} if radius else None, **kw}
+t574_around = t574_row("around", "circle", 4000, dragged=t574_row(None, "circle", 2500, 900, "Downloads about 60 MB (900 tiles)"), stepped=t574_row(None, "circle", 3000, 1000))
+t574_good = {"entrances": [t574_row("view", "polygon"), t574_around, t574_row("search", "circle", 5000, title=f"Download around {part.T574_NAME}"), t574_row("country", "country")]}
+assert part.t574_assertions({"t574": t574_good}) == [], part.t574_assertions({"t574": t574_good})
+assert part.t574_assertions({}) == []
+t574_bad = {"entrances": [t574_row("view", "circle"), dict(t574_around, dragged=dict(t574_around, circle={"radiusM": 4000}), stepped=t574_row(None, "circle", 4000)), t574_row("search", "circle", 5000)]}
+assert [f["what"] for f in part.t574_assertions({"t574": t574_bad})] == ["T574:entrance", "T574:entrance", "T574:missing", "T574:drag", "T574:step"], part.t574_assertions({"t574": t574_bad})
+part.fx.network, part.time.sleep = (lambda dev, on: {"on": on}), (lambda s: None)
+try:
+    t574_dev = T343Dev()
+    t574_out = part.t574_collect(t574_dev, None)
+finally:
+    part.fx.network, part.time.sleep = _net, _wait
+assert "error" not in t574_out and [r["entrance"] for r in t574_out["entrances"]] == [e for e, _s in part.T574_ENTRANCES], t574_out
+assert [p for p in t574_dev.calls if p.startswith("/areas/draw/touch?op=drag&to=46.0,-121.66")] and t574_dev.calls[-1] == "/areas/picker/close", t574_dev.calls
+# end T574
+
 # T341's block: GET /why and the chip at the overview's zooms, offline and online.
 def t341_read(net, z, cause, serves, column, fetch_behind=False, errors=None):
     return {"network": net, "zoom": z, "errors": errors or [], "cause": cause, "vector": {"serves": serves, "fetchBehind": fetch_behind},

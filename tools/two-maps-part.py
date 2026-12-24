@@ -41,6 +41,7 @@ One JSON object on stdout (the table without the raw answers); exit 0 when every
 import argparse
 import importlib.util
 import json
+import math
 import os
 import sys
 import time
@@ -395,6 +396,7 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
         mark("t342")
         between(dev, table, "t343")
         table["t343"] = t343_collect(dev, raw_dir)  # T343: the Download card at three places (its block, below)
+        table["t574"] = t574_collect(dev, raw_dir)  # T574: the editor's four entrances and a drag that moves its line (its block, below)
         mark("t343")
         between(dev, table, "t341")
         table["t341"] = t341_collect(dev, raw_dir)  # T341: GET /why and the chip at the overview's zooms (its block, below)
@@ -513,6 +515,7 @@ def assertions(table):
     # end T342
     # T343
     out += t343_assertions(table)
+    out += t574_assertions(table)  # T574
     # end T343
     # T341
     out += t341_assertions(table)
@@ -645,7 +648,7 @@ def t342_assertions(table):
 # the detail the card opens at). In every one of the eight rows, from its `GET /online` answer: a button that reads "Already on
 # this phone" goes with the chip's "on this phone", and a chip that says the view is not on the phone goes with a button that
 # offers the download. Then, with the network on and a cold start (whatever the phases and T342's rows left), the card is opened
-# (`POST /areas/region`) at three views and its lines read (`GET /areas/picker`): the wide map only at z12 (held coarser: the
+# as the button opens it (T574: the polygon editor on the view, `POST /areas/draw?map=1`) at three views and its lines read (`GET /areas/picker`): the wide map only at z12 (held coarser: the
 # card says what is held and offers Download), the summit at z13 inside the fine map (nothing new: no Download, the line names
 # the fine map) and outside both (nothing held: no line, Download). Depends on nothing an earlier part leaves: it switches the
 # network on and restarts the app itself, and the maps T342 switched off are back on by then.
@@ -663,12 +666,12 @@ def t343_collect(dev, raw_dir):
             dev.call(f"/camera?lat={place['lat']}&lon={place['lon']}&zoom={zoom}&bearing=0", "POST")
             time.sleep(4.0)
             _, on, err1 = dev.call("/online")
-            _, opened, err2 = dev.call("/areas/region?wait=60000", "POST", timeout=120)
+            _, opened, err2 = dev.call("/areas/draw?map=1&wait=60000", "POST", timeout=120)
             _, pk, err3 = dev.call("/areas/picker")
             card = {"case": case, "place": pid, "zoom": zoom, "errors": [e for e in (err1, err2, err3) if e],
                     "chip": get(on, "chip", "text"), "source": get(on, "chip", "source"), "button": get(on, "chip", "download"),
                     "verdict": get(on, "chip", "held", "verdict")}
-            card.update({k: (pk or {}).get(k) for k in ("detail", "heldLine", "nothingNew", "canDownload", "sizeLine")})
+            card.update({k: (pk or {}).get(k) for k in ("shape", "detail", "heldLine", "nothingNew", "canDownload", "fetchLine")})
             if raw_dir:
                 with open(os.path.join(raw_dir, f"t343-{case}.json"), "w", encoding="utf-8", newline="\n") as fh:
                     json.dump({"online": on, "picker": pk}, fh, indent=1)
@@ -722,6 +725,79 @@ def t343_assertions(table):
             out.append({"what": "T343:nothing", "card": c})
     return out
 # end T343
+
+
+# T574
+# One editor behind four entrances (ADR 0089 item 12), read at the place outside both maps with the network on: the map's button
+# (`POST /areas/draw?map=1`: a polygon on the view), "Download around here" (`POST /areas/around?at=`: a circle), a search result
+# (the same with its name, which the title says) and a country (`POST /areas/country`: its outline, at main roads only, so it is
+# measured in a moment). Then the circle's handle is dragged in from 4 km to 2.5 km, and stepped up once as TalkBack does: the radius
+# and the live line follow each. Nothing is downloaded. Saves the reads under `<raw>/t574-<entrance>.json`.
+T574_ENTRANCES = [("view", "polygon"), ("around", "circle"), ("search", "circle"), ("country", "country")]
+T574_NAME = "Goat Rocks"  # a public place's name for the search result's entrance
+
+
+def t574_collect(dev, raw_dir):
+    out = {"entrances": []}
+    place = next(p for p in fx.PLACES if p["id"] == "outside")
+    at = f"{place['lat']},{place['lon']}"
+    paths = {"view": "/areas/draw?map=1&wait=60000", "around": f"/areas/around?at={at}&radiusM=4000&wait=60000",
+             "search": f"/areas/around?at={at}&name={T574_NAME.replace(' ', '%20')}&wait=60000", "country": "/areas/country?code=LIE&detail=roads&wait=60000"}
+
+    def read(j):
+        return {k: (j or {}).get(k) for k in ("shape", "title", "detail", "fetchLine", "fetch", "canDownload", "refusal", "error", "circle")}
+
+    try:
+        out["network"] = fx.network(dev, True)
+        for name, _shape in T574_ENTRANCES:
+            dev.call("/areas/picker/close", "POST")
+            dev.call(f"/camera?lat={place['lat']}&lon={place['lon']}&zoom=12&bearing=0", "POST")
+            time.sleep(2.0)
+            _, j, err = dev.call(paths[name], "POST", timeout=120)
+            row = {"entrance": name, "err": err, **read(j)}
+            if raw_dir:
+                with open(os.path.join(raw_dir, f"t574-{name}.json"), "w", encoding="utf-8", newline="\n") as fh:
+                    json.dump(j, fh, indent=1)
+            if name == "around":
+                time.sleep(3.0)  # the camera's fit: the handle and the target on screen
+                lon = place["lon"] + 2500 / (111195 * math.cos(math.radians(place["lat"])))
+                _, d, e1 = dev.call(f"/areas/draw/touch?op=drag&to={place['lat']},{lon:.6f}&wait=60000", "POST", timeout=120)
+                _, s, e2 = dev.call("/areas/picker?step=up&wait=60000", "POST", timeout=120)
+                row.update(dragged={"err": e1, **read(d)}, stepped={"err": e2, **read(s)})
+            out["entrances"].append(row)
+    except Exception as e:
+        out["error"] = f"{type(e).__name__}: {e}"[:300]
+    finally:
+        dev.call("/areas/picker/close", "POST")
+    return out
+
+
+def t574_assertions(table):
+    t = table.get("t574")
+    if not isinstance(t, dict):
+        return []
+    out = [{"what": "T574:error", "error": t["error"]}] if t.get("error") else []
+    rows = {r.get("entrance"): r for r in t.get("entrances") or []}
+    for name, shape in T574_ENTRANCES:
+        r = rows.get(name)
+        if r is None:
+            out.append({"what": "T574:missing", "entrance": name})
+        elif r.get("shape") != shape or not r.get("fetchLine") or (name == "search" and T574_NAME not in str(r.get("title"))):
+            out.append({"what": "T574:entrance", "entrance": name, "row": r})
+    a = rows.get("around")
+    if a:
+        def radius(x):
+            return get(x, "circle", "radiusM") or 0
+
+        def tiles(x):
+            return get(x, "fetch", "areaTiles") or 0
+        d, s = a.get("dragged") or {}, a.get("stepped") or {}
+        if not (2300 <= radius(d) <= 2700 and 0 < tiles(d) < tiles(a) and d.get("fetchLine") != a.get("fetchLine")):
+            out.append({"what": "T574:drag", "before": a.get("fetchLine"), "after": d})
+        if not radius(s) > radius(d):
+            out.append({"what": "T574:step", "before": radius(d), "after": s})
+    return out
+# end T574
 
 
 # T341

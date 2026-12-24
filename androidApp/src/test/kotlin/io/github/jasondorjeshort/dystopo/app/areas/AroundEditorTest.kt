@@ -1,20 +1,233 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.CellLedgerView
+import io.github.jasondorjeshort.dystopo.areas.CellProgress
+import io.github.jasondorjeshort.dystopo.areas.HeldTiles
+import io.github.jasondorjeshort.dystopo.areas.PolygonRings
+import io.github.jasondorjeshort.dystopo.areas.TilesItem
+import io.github.jasondorjeshort.dystopo.areas.WantUnion
+import io.github.jasondorjeshort.dystopo.packs.HeldHere
+import io.github.jasondorjeshort.dystopo.packs.PackBounds
+import io.github.jasondorjeshort.dystopo.render.ContourUnits
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
-/** T574 (ADR 0089 item 12): the one editor's circle and its live line of what is downloaded. */
+/** T574 (ADR 0089 item 12): the one editor's circle, its live line of what is downloaded, and what stands in Download's place. */
 class AroundEditorTest {
     private val rainier = AreaPoint(46.853, -121.76)
+    private val km = ContourUnits.METERS
+    private val mi = ContourUnits.FEET
+    private val mb = 1_048_576L
+
+    private fun itemsOf(a: AreaOfInterest): List<TilesItem> =
+        AreaManifest.tileItems(a, a.demZooms(6, 15), a.osmZooms(14))
+
+    /** A circle of 5 km, a strip about 750 m wide across Mount Rainier, a 1 degree box. */
+    private val shapes = listOf(
+        "circle" to AreaOfInterest.around(rainier, 5_000.0, 8, 15),
+        "strip" to AreaDraw.area(listOf(AreaPoint(46.78, -121.86), AreaPoint(46.78, -121.85), AreaPoint(46.93, -121.66), AreaPoint(46.93, -121.67))),
+        "box" to regionArea(PackBounds(-122.26, 46.35, -121.26, 47.35), 15, null),
+    )
+
+    // --- the live line ---
 
     @Test
     fun theCardCountsTheTilesTheDownloadFetches() {
-        // T571 on an emulator (finding 2026-12-23-the-offline-areas-before-blocks): a 5 km circle at Full stored 1,414 tiles, the card said 554.
-        val items = AreaManifest.tileItems(AreaOfInterest.around(rainier, 5_000.0, 8, 15), 6..15, 8..14)
+        // T571 on an emulator (finding 2026-12-23-the-offline-areas-before-blocks): a 5 km circle at Full stored 1,414 tiles, 119,375,709 bytes; the card said 554.
+        val items = itemsOf(shapes[0].second)
         assertEquals(1_414L, walkCellsOf(items, "s", direct = false).first.tileCount, "what the walk takes")
-        assertEquals(1_414L, items.sumOf { it.count }.toLong(), "what the card says")
+        val f = areaFetch(items, "s", direct = false, held = null)
+        assertEquals(1_414L, f.tiles, "what the card says")
+        assertTrue(f.bytes in 119_375_709L..119_375_709L * 115 / 100, "${f.bytes}: up to 15% over the bytes measured there, never under")
+        assertEquals("Downloads about 128 MB (1,414 tiles)", fetchLine(f))
+    }
+
+    @Test
+    fun onThreeShapesTheLineIsWhatTheWalkIsMissing() {
+        for ((name, area) in shapes) for (direct in listOf(false, true)) for (d in AreaDetail.entries) {
+            val at = area.at(d)
+            val items = if (d == AreaDetail.ROADS) AreaManifest.tileItems(at, null, 7..7, 0) else itemsOf(at)
+            val wanted = walkCellsOf(items, "s", direct).first
+            // Held: the tiles of a smaller circle at less detail, fetched before.
+            val before = AreaOfInterest.around(rainier, 2_000.0, 8, 13)
+            val held = HeldTiles.of(walkCellsOf(itemsOf(before), "s", false).first)
+            val union = WantUnion("s", demMinZoom = 6)
+            for (h in listOf(HeldTiles.NONE, held)) {
+                // The walk's own list (what a download takes, cell by cell), its tiles not held.
+                val walk = CellProgress(wanted, h, CellLedgerView.EMPTY).toFetch().map { it.toFetch() }.toList()
+                val f = areaFetch(items, "s", direct, h)
+                assertEquals(walk.sumOf { it.tiles.toLong() }, f.tiles, "$name ${d.key} direct=$direct")
+                assertEquals(walk.sumOf { it.tiles * AreaManifest.estimate(it.key.route, it.key.z) }, f.bytes, "$name ${d.key} direct=$direct")
+                assertEquals(wanted.tileCount, f.areaTiles)
+                assertEquals(f.areaTiles - f.tiles, f.heldTiles)
+            }
+            // The count from the rows, a country's first figure, is the same as from the cells.
+            val quick = areaFetch(items, "s", direct, null)
+            assertEquals(wanted.tileCount, quick.tiles, "$name ${d.key} direct=$direct")
+            assertEquals(union.bytes(wanted), quick.bytes)
+            assertFalse(quick.heldKnown)
+        }
+    }
+
+    @Test
+    fun aTwentyKilometreCircleIsCountedAtEveryDetailWellWithinASecond() {
+        val area = AreaOfInterest.around(rainier, 20_000.0, 8, 15)
+        val held = HeldTiles.of(walkCellsOf(itemsOf(AreaOfInterest.around(rainier, 5_000.0, 8, 15)), "s", false).first)
+        fun run() = AreaDetail.MAPS.sumOf { areaFetch(itemsOf(area.at(it)), "s", false, held).tiles }
+        run() // warmed up
+        val t0 = System.nanoTime()
+        val tiles = run()
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        println("T574: a 20 km circle's three map details, $tiles tiles to fetch, counted in $ms ms")
+        assertTrue(ms < 1_000, "$ms ms")
+    }
+
+    @Test
+    fun theLinesWords() {
+        assertEquals("Downloads about 1.2 GB (12,000 tiles)", fetchLine(AreaFetch(12_000, 1_288_490_189, 12_000, 0, true)))
+        assertTrue(fetchLine(AreaFetch(1, 10_000, 3, 2, true)).endsWith("(1 tile)"))
+        assertEquals("All 40 tiles are on this phone already; Download keeps them", fetchLine(AreaFetch(0, 0, 40, 40, true)))
+        assertEquals(listOf("Full", "Medium", "Less", "Main roads only"), PICKER_DETAILS.map { pickerDetailLabel(it, null) })
+        assertEquals("Full (about 230 MB)", pickerDetailLabel(DETAIL_FULL, 230 * mb))
+        assertEquals("On this phone at full detail", heldLine(held(1.0)))
+        assertEquals("Download around Camp Muir", AreaPicker.titleOf(AreaPicker.Mode.Around(rainier, 5_000.0, place = "Camp Muir")))
+        assertEquals("Download around here", AreaPicker.titleOf(AreaPicker.Mode.Around(rainier, 5_000.0)))
+        assertEquals("Download this area", AreaPicker.titleOf(AreaPicker.Mode.Draw))
+    }
+
+    // --- what stands in Download's place ---
+
+    private fun held(share: Double): HeldHere.Held = PackBounds(-121.80, 46.80, -121.70, 46.90).let { box ->
+        HeldHere.held(box, HeldHere.Ask(DETAIL_FULL, false), listOf(HeldHere.Holding("rainier-fine", HeldHere.Kind.MAP, if (share >= 1.0) box else PackBounds(-121.80, 46.80, -121.75, 46.90), 14, 14, routing = true)))
+    }
+
+    private fun plan(bytes: Long, budgetMb: Long = 2048): AreaDownload.Plan = shapes[0].second.let { a ->
+        AreaDownload.Plan(a, AreaManifest(a.id, "x", a, AreaManifest.STATUS_READY, listOf(TilesItem("dem", "png", "", emptyMap(), bytes))), "phone", 0, 0, budgetMb)
+    }
+
+    private fun summary(p: AreaDownload.Plan, f: AreaFetch?, revision: Long = 0, held: HeldHere.Held? = null, kept: Set<String> = emptySet()) =
+        AreaPicker.Summary(revision, p, null, false, null, held = held?.let { mapOf(DETAIL_FULL to it) }, fetch = f?.let { mapOf(DETAIL_FULL to it) }.orEmpty(), kept = kept)
+
+    @Test
+    fun theBudgetRefusesWhatTheLineSays() {
+        // The shape's own tiles would fit the budget of 100 MB; the cells the download takes would not.
+        val s = summary(plan(60 * mb, budgetMb = 100), AreaFetch(1_414, 128 * mb, 1_414, 0, true))
+        assertTrue(AreaPicker.refusalOf(s)!!.startsWith("This area is about 128 MB;"), AreaPicker.refusalOf(s))
+        assertNull(AreaPicker.refusalOf(summary(plan(60 * mb, budgetMb = 100), AreaFetch(400, 30 * mb, 1_414, 1_014, true))), "most of it is on the phone")
+    }
+
+    @Test
+    fun downloadWaitsForTheShapeInView() {
+        val f = AreaFetch(1_414, 128 * mb, 1_414, 0, true)
+        assertTrue(AreaPicker.ready(summary(plan(60 * mb), f)))
+        assertFalse(AreaPicker.ready(summary(plan(60 * mb), null)), "no count yet: the refusal is not known")
+        assertFalse(AreaPicker.ready(summary(plan(60 * mb), f, revision = -1)), "the count of the shape a moment ago")
+        assertFalse(AreaPicker.ready(null))
+    }
+
+    @Test
+    fun nothingNewStandsWhereAMapOrAnAreaKeepsItAll() {
+        val none = AreaFetch(0, 0, 1_414, 1_414, true)
+        assertEquals("Already on this phone in rainier-fine: nothing new at this detail", AreaPicker.nothingNewOf(summary(plan(60 * mb), none, held = held(1.0))))
+        assertEquals("Already on this phone: nothing new at this detail", AreaPicker.nothingNewOf(summary(plan(60 * mb), none, kept = setOf(DETAIL_FULL))))
+        // Tiles only seen earlier: Download keeps them.
+        assertNull(AreaPicker.refusalOf(summary(plan(60 * mb), none)))
+        // Something held in the shape's box but none of the shape's own tiles: no line about it.
+        assertNull(AreaPicker.heldLineOf(summary(plan(60 * mb), AreaFetch(1_414, 128 * mb, 1_414, 0, true), held = held(0.5))))
+        assertEquals("Part of this area is on this phone at full detail", AreaPicker.heldLineOf(summary(plan(60 * mb), AreaFetch(700, 60 * mb, 1_414, 714, true), held = held(0.5))))
+    }
+
+    // --- the circle ---
+
+    @Test
+    fun theHandleIsOnTheCircleAndSaysItsRadius() {
+        for (r in listOf(500.0, 5_000.0, 20_000.0)) for (b in listOf(0.0, 90.0, 200.0, 359.0)) {
+            val p = CircleEdge.point(rainier, r, b)
+            assertEquals(r, CircleEdge.distanceM(rainier, p), 0.01)
+            assertEquals(b, CircleEdge.bearingDeg(rainier, p), 0.01)
+        }
+        // On the ring as drawn (72 corners just outside the disc).
+        val drawn = PolygonRings.circle(rainier, 5_000.0, 72)
+        assertTrue(drawn.all { abs(CircleEdge.distanceM(rainier, it) - 5_000.0) < 10 })
+        // Beside the 180th meridian the handle crosses it.
+        val fiji = AreaPoint(-16.8, 179.99)
+        assertTrue(CircleEdge.point(fiji, 5_000.0, 90.0).lon < -179.9)
+        assertEquals(5_000.0, CircleEdge.distanceM(fiji, CircleEdge.point(fiji, 5_000.0, 90.0)), 0.01)
+    }
+
+    @Test
+    fun aDraggedRadiusIsTheOneTheTextSays() {
+        assertEquals(5_200.0, snapRadius(5_237.4, km), 1e-6)
+        assertEquals("5.2 km", radiusText(snapRadius(5_237.4, km), km))
+        assertEquals("5 km", radiusText(5_000.0, km))
+        assertEquals(5_000.0, defaultRadius(km))
+        assertEquals("3 mi", radiusText(defaultRadius(mi), mi))
+        assertEquals("0.1 km", radiusText(snapRadius(3.0, km), km), "never nothing")
+        assertEquals(20_000.0, snapRadius(35_000.0, km), 1e-6)
+        assertEquals("12.4 mi", radiusText(snapRadius(35_000.0, mi), mi))
+        assertTrue(snapRadius(35_000.0, mi) <= AreaPicker.MAX_RADIUS_M)
+    }
+
+    @Test
+    fun theRadiusIsSteppedWithoutADrag() {
+        assertEquals(21, radiusSteps(km).size)
+        assertTrue(radiusSteps(mi).last() <= AreaPicker.MAX_RADIUS_M)
+        assertEquals(6_000.0, nextRadius(5_000.0, true, km))
+        assertEquals(4_000.0, nextRadius(5_000.0, false, km))
+        assertEquals(6_000.0, nextRadius(5_200.0, true, km), "from between two steps, the next one")
+        assertEquals(5_000.0, nextRadius(5_200.0, false, km))
+        assertEquals(20_000.0, nextRadius(20_000.0, true, km))
+        assertEquals(100.0, nextRadius(100.0, false, km), "a step down never grows it")
+        // From the smallest to the largest, one step at a time, each a different radius.
+        var r = 500.0
+        var n = 0
+        while (r < 20_000.0) { val next = nextRadius(r, true, km); assertTrue(next > r); r = next; n++ }
+        assertEquals(20, n)
+        assertEquals(5f, radiusPosition(5_000.0, km))
+        assertEquals(5.2f, radiusPosition(5_200.0, km), 1e-4f)
+        assertEquals(0f, radiusPosition(100.0, km))
+        assertEquals(20f, radiusPosition(20_000.0, km))
+    }
+
+    @Test
+    fun theCameraFollowsOnlyACircleThatLeftItsFit() {
+        fun b(r: Double) = AreaOfInterest.around(rainier, r).bounds
+        assertTrue(fitNeeded(null, b(5_000.0)))
+        val fit = circleFit(b(5_000.0))
+        assertTrue(fit.maxLon > b(5_000.0).maxLon, "room beside the handle")
+        for (r in listOf(3_000.0, 5_000.0, 5_500.0)) assertFalse(fitNeeded(fit, b(r)), "$r")
+        for (r in listOf(2_000.0, 6_000.0, 12_000.0)) assertTrue(fitNeeded(fit, b(r)), "$r")
+    }
+
+    // --- the view as a polygon, and what earlier versions wrote ---
+
+    @Test
+    fun aViewPannedAroundTheWorldIsBroughtBack() {
+        val ring = listOf(AreaPoint(47.0, -122.0), AreaPoint(46.0, -122.0), AreaPoint(46.0, -121.0), AreaPoint(47.0, -121.0))
+        assertEquals(ring, viewRing(ring))
+        assertEquals(ring, viewRing(ring.map { it.copy(lon = it.lon + 360) }))
+        assertNull(viewRing(ring.map { it.copy(lon = it.lon + 301.5) }), "across the 180th meridian")
+        assertTrue(viewRing(ring.map { it.copy(lat = it.lat + 40) })!!.all { it.lat <= AreaOfInterest.MAX_LAT })
+    }
+
+    @Test
+    fun theShapesAreRecordedAsTheyWere() {
+        // v0.1.60's "Keep offline around here" and drawn area: the same shapes and zooms, so the same ids (a record there is this area here).
+        val disc = AreaOfInterest.around(rainier, 5_000.0, AreaPicker.MIN_ZOOM, AreaPicker.FULL_MAX_ZOOM)
+        assertTrue((disc.shape as AreaShape.Corridor).points == listOf(rainier))
+        assertEquals("disc", shapeName(disc))
+        val stored = AreaOfInterest.parse(disc.json())
+        assertEquals(disc.id, stored.id)
+        val box = regionArea(PackBounds(-121.77, 46.74, -121.70, 46.84), 15, null)
+        assertEquals(box.id, AreaDraw.area((box.shape as AreaShape.Polygon).rings.single()).id)
     }
 }

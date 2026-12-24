@@ -6041,7 +6041,7 @@ def main():
 TILE_AREA_NAME = "Paradise tiles"  # AreaRoutes.seedTileArea's default name
 SEARCH_TILES_AT = (46.7865, -121.7353)  # Paradise (the place point), inside the fixture's ring
 SEARCH_TILES_LINE = r"^With routing and place search$"  # OfflineMapList.HOLDS_TILES (T432; "Map and place search, no routes" before)
-DRAW_TILES_LINE = r"^A drawn area is kept as map tiles: place search and routes work in it\.$"  # AreaPicker.DRAW_TILES_LINE (T432)
+DRAW_HINT_LINE = r"^Tap the map to add a corner\. "  # AreaPicker.DRAW_HINT (T574: the line of what a drawn area is kept as went)
 # T391: the server the fixture pins on the debug build for its run: one that never answers (the host's port 9, where nothing
 # listens), so the steps read what the phone holds with the online source unreachable, whatever server an earlier part left
 # set (the closing sweep of wave 49 found the sweep's device server, stopped after the debug parts, still set there) and
@@ -6279,12 +6279,12 @@ def search_tiles_step(dev, args):
             _wait_gone(dev, "^Offline maps$", 10)
             code, _ = srv.call("POST", "/areas/draw")
             out["drawCodes"].append(code)
-            n, nodes = dev.wait_for(DRAW_TILES_LINE, 15)
+            n, nodes = dev.wait_for(DRAW_HINT_LINE, 15)
             if n:
                 break
         out["drawPng"] = dev.screencap("search-tiles-draw")[0]
         if not n:
-            errors.append("Draw an area does not say what a drawn area brings")
+            errors.append("Draw an area does not open the editor")
         srv.call("POST", "/areas/picker/close")
         return {"ok": not errors, **out, "png": out["boxPng"], **({"error": "; ".join(errors)} if errors else {})}
 

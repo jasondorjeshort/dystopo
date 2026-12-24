@@ -6,7 +6,7 @@ app/areas/AreaDownload.kt | is tiles in the cache; the trail graph is built from
 app/areas/AreaRemoval.kt | is the pack {}: {} | developer-only: refuses POST /areas/pin on a pack's record; the list shows no toggle there (PACK_NOTE says why)
 app/areas/AreasScreen.kt | {} is not a pack | developer-only: refuses the Start here action on a row with no pack through POST /areas/rows/action; the row has no such button
 app/online/RegionDownload.kt | a region download is already running | developer-only: names the region job and its route (DELETE /online/download); the picker waits for the job instead
-app/online/RegionDownload.kt | invalid pack name | developer-only: the picker makes the name valid first (RegionDownload.packNameFrom), so only a route reaches it
+app/online/RegionDownload.kt | invalid pack name | developer-only: the app makes its own names (RegionDownload.defaultName), so only a route reaches it
 app/packs/PackCatalogClient.kt | the server has no pack | developer-only: a JSON reason in GET /packs/catalog's graph offer, read by the owner of a debug build
 app/packs/PackCatalogClient.kt | the server ships no graph with this pack | developer-only: a JSON reason in GET /packs/catalog's graph offer
 app/packs/ShippedGraphs.kt | a download of this pack without the graph is running | developer-only: a JSON reason in GET /route/status's graph source

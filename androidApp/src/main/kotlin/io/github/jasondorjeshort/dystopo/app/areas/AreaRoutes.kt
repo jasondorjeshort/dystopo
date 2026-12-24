@@ -117,22 +117,23 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *     (T152: the tiles the tile cache index holds comfortably; said, never a refusal), T170 `coverCache` (`CountrySizes.coverStats`).
  *     `POST /areas/countries[?filter=text]` opens the list in the sheet with that filter.
  *   - `POST /areas/country?code=<ADM0_A3 or ISO>[&detail=full|medium|less|roads]`: the country's summary (the default detail without `detail`).
- *   - `POST /areas/draw[?ring=lat,lon;lat,lon;...]`: Draw an area (the ring, else four vertices from the current view);
- *     `GET /areas/draw[?wait=ms]` (also `GET /areas/picker`): the picker's state: `mode`, `name`, `detail`, `planned` (the
- *     size line is of the shape in view), `sizeLine`, `alternative` (the first other detail's line), T157 `alternatives`
- *     (`detail`, `line` of each detail not shown) and `hint` (the medium detail's line), `timeLine`, `refusal`, `canDownload`,
- *     `bytes`, `tiles`, `zooms`, `demMaxZoom`, `id`, `full`, `medium` and `less` (the plans), `drawing` (`ring`, `vertices`, `areaKm2`, `canUndo`,
- *     gesture counters), `around`, `country`. `POST /areas/draw/touch?op=drag&index=i[&mid=1]&to=lat,lon`, `op=tap&at=lat,lon`
- *     and `op=hold&index=i` act through the map view's own touch dispatch, as a finger would (drag a vertex or the midpoint
- *     after it, tap the map, long-press a vertex); `POST /areas/draw/undo` is Undo. Each answers the state (`wait` as above).
- *   - `POST /areas/around?at=lat,lon[&radiusM=][&name=][&sheet=1]`: "Keep offline around here" (as the long-press card's
- *     entry, or a search result's with `name`).
- *   - `POST /areas/picker?detail=full|medium|less|roads&name=&radiusM=`: the summary's choices; `POST /areas/picker/download` its
- *     Download (202, the download's start; 409 with the refusal past the budget); `POST /areas/picker/close` Cancel.
- *   - T153: `POST /areas/region[?bbox=w,s,e,n][&zoom=z][&wait=ms]`: the overlay's "Download this region" (the visible map and
- *     its zoom by default): the region's summary; `GET /areas/picker` adds `region` (`bbox`, `viewZoom`, `defaultDetail`,
- *     `packFits`, `path` `pack` or `area`, `pathLine`, `packTiles`, `limits`); its Download answers `path`. T192: on the
- *     pack path `sizeLine` counts the trail graph and `graphBytes` is its estimate (null on the area path).
+ *   - T574 (ADR 0089 item 12), the one editor and its entrances: `POST /areas/draw[?map=1]`: the polygon on the current view, at the
+ *     view's detail ("Draw an area" in the list; with `map=1` the map's "Download this area", whose Cancel goes back to the map);
+ *     `[?ring=lat,lon;lat,lon;...]` that ring instead, at full detail, the camera on it. `POST /areas/around?at=lat,lon[&radiusM=][&name=]
+ *     [&sheet=1]`: the circle ("Download around here"; a search result's with `name`). `POST /areas/country` above: a country's outline.
+ *   - `GET /areas/picker[?wait=ms]` (also `GET /areas/draw`): the editor's state: `mode`, `shape` (`polygon`, `circle`, `country`),
+ *     `title`, `name`, `detail`, `planned` (the figures are of the shape in view), `fetchLine` (the live line, "Downloads about 128 MB
+ *     (1,414 tiles)") and `fetch` (`tiles` and `bytes` to fetch, `heldTiles` of `areaTiles` on the phone, `heldKnown`), `details` (each
+ *     of the four: `label`, `tiles`, `bytes`), `hint`, `timeLine`, `heldLine`, `nothingNew`, `refusal`, `parts`, `partsLine`, `button`,
+ *     `canDownload` (false while the shape in view is measured), `zooms`, `demMaxZoom`, `id`, `full`, `medium`, `less` and `roads` (the plans), `drawing`
+ *     (`ring`, `vertices`, `areaKm2`, `canUndo`, gesture counters), `circle` (`lat`, `lon`, `radiusM`, `radiusText`, `handle`,
+ *     `place`), `country`, `fit`. `wait` answers once `planned` (or the time is up).
+ *   - `POST /areas/draw/touch?op=drag&index=i[&mid=1]&to=lat,lon`, `op=tap&at=lat,lon` and `op=hold&index=i` act through the map
+ *     view's own touch dispatch, as a finger would (drag a vertex or the midpoint after it, tap the map, long-press a vertex); with
+ *     a circle up `op=drag&to=lat,lon` drags its handle. `POST /areas/draw/undo` is Undo. Each answers the state (`wait` as above).
+ *   - `POST /areas/picker?detail=full|medium|less|roads&name=&radiusM=&step=up|down`: the editor's choices (`step`: the circle's
+ *     radius as TalkBack steps it); `POST /areas/picker/download` its Download (202, the download's start; 409 with the refusal, or
+ *     while the shape in view is measured); `POST /areas/picker/close` Cancel.
  *   - `POST /areas/{id}/rename?name=`: the card's Rename.
  * - T152 (ADR 0041 §3's T152 note): no heap refusal. Every plan (`POST /areas/plan`, the picker's `full` and `less`) carries
  *   its estimate (`bytes`, `estimated`, `sizeLine` "About ..."), `rows` (what the download walks), `refused` (the budget's
@@ -418,7 +419,7 @@ object AreaRoutes {
             }
             "POST" to "/areas/draw" -> {
                 val ring = q["ring"]?.let { s -> (AreaOfInterest.fromQuery(mapOf("ring" to s)).shape as io.github.jasondorjeshort.dystopo.areas.AreaShape.Polygon).rings.single() }
-                check(app.map.onMain { AreaPicker.startDraw(ring) }) { "the map is not laid out" }
+                check(app.map.onMain { AreaPicker.startDraw(ring, fromMap = q["map"] == "1") }) { "the map is not laid out, or the view crosses the 180th meridian" }
                 Response.json(pickerState(app, q))
             }
             "GET" to "/areas/draw", "GET" to "/areas/picker" -> Response.json(pickerState(app, q))
@@ -431,7 +432,9 @@ object AreaRoutes {
                 fun point(k: String) = q[k]?.split(',')?.mapNotNull { it.trim().toDoubleOrNull() }?.takeIf { it.size == 2 } ?: throw IllegalArgumentException("$k=lat,lon")
                 fun index() = q["index"]?.toIntOrNull() ?: throw IllegalArgumentException("index=<vertex>")
                 val ok = when (q["op"]) {
-                    "drag" -> point("to").let { (lat, lon) -> app.map.onMain { AreaDraw.simulateDrag(index(), q["mid"] == "1", lat, lon) } }
+                    "drag" -> point("to").let { (lat, lon) ->
+                        app.map.onMain { if (AreaPicker.mode is AreaPicker.Mode.Around) AreaDraw.simulateEdgeDrag(lat, lon) else AreaDraw.simulateDrag(index(), q["mid"] == "1", lat, lon) }
+                    }
                     "tap" -> point("at").let { (lat, lon) -> app.map.onMain { AreaDraw.simulateTap(lat, lon) } }.also {
                         Thread.sleep(android.view.ViewConfiguration.getDoubleTapTimeout() + 200L) // the vertex lands once no second tap came
                     }
@@ -454,18 +457,16 @@ object AreaRoutes {
             "POST" to "/areas/picker" -> {
                 val detail = q["detail"]?.also { require(it in PICKER_DETAILS) { "detail must be ${PICKER_DETAILS.joinToString(", ")}" } }
                 val radius = q["radiusM"]?.let { it.toDoubleOrNull() ?: throw IllegalArgumentException("radiusM must be metres") }
+                val step = q["step"]?.also { require(it == "up" || it == "down") { "step must be up or down" } }
                 app.map.onMain {
                     detail?.let { AreaPicker.detailChoice = it }
                     q["name"]?.let { AreaPicker.name = it }
-                    radius?.let { AreaPicker.typed = ""; AreaPicker.setRadius(it) }
+                    radius?.let { AreaPicker.setRadius(it) }
+                    step?.let { AreaPicker.stepRadius(up = it == "up") }
                 }
                 Response.json(pickerState(app, q))
             }
             "POST" to "/areas/picker/download" -> Response.json(AreaPicker.download(), 202)
-            "POST" to "/areas/region" -> { // T153
-                AreaPicker.openRegionOffMain(q["bbox"]?.let { regionBox(it) }, q["zoom"]?.let { it.toDoubleOrNull() ?: throw IllegalArgumentException("zoom must be a number") })
-                Response.json(pickerState(app, q))
-            }
             "POST" to "/areas/picker/close", "DELETE" to "/areas/picker" -> {
                 app.map.onMain { AreaPicker.close() }
                 Response.json(pickerState(app, q))

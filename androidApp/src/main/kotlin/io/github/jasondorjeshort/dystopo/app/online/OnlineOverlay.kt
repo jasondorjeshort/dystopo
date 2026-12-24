@@ -240,8 +240,8 @@ class OnlineUi(
 
     /**
      * "Download this area" is offered: online (T236: with a network), a view, nothing running; T220: not while the first-run card is
-     * up (its first choice is the same thing). T343: over an offline map too, where a download would add to it (a finer detail, or
-     * routing and search); where it would add nothing the button stays, disabled, as "Already on this phone: <map>"
+     * up (its first choice is the same thing). T343: over an offline map too, where a download would add to it (a finer
+     * detail); where it would add nothing the button stays, disabled, as "Already on this phone: <map>"
      * ([downloadText]). Without [held] (not worked out) it is hidden over a map, as before T343. T414: by the detail alone
      * ([buttonAsk]): a view wholly held at the card's detail or finer, by a map or a drawn area, is not offered again.
      */
@@ -290,6 +290,8 @@ class OnlineUi(
         const val DOWNLOAD = "Download this area"
         /** T343 (ADR 0031: listed for the owner): the button, disabled, where the phone holds the whole view at its detail. */
         const val ALREADY = "Already on this phone"
+        /** T574 (ADR 0031): the view the editor cannot open on. */
+        const val VIEW_CROSSES = "This view crosses the 180th meridian. Move the map to one side of it to download an area."
         /** T343: the chip's source where a map that is off would hold the view; the card says [OFF_SENTENCE]. */
         const val MAP_OFF = "a map here is off"
 
@@ -318,7 +320,7 @@ class OnlineUi(
 
         /**
          * T343: [HeldHere] over [box] for "Download this area" from a view at [zoom]: the detail the card opens at
-         * ([io.github.jasondorjeshort.dystopo.app.areas.regionAsk]) and everything on the phone ([Areas.holdings]). The chip asks
+         * ([io.github.jasondorjeshort.dystopo.app.areas.regionDetail]) and everything on the phone ([Areas.holdings]). The chip asks
          * it once a second, so its cells stop at [CHIP_CELLS]. Not on the UI thread.
          */
         fun heldFor(box: io.github.jasondorjeshort.dystopo.packs.PackBounds, zoom: Double): HeldHere.Held =
@@ -326,11 +328,11 @@ class OnlineUi(
 
         /**
          * T414: what the map's button asks of the phone over the view: the detail the card opens at, and never routing. Before,
-         * it asked routing too wherever the card would take the pack path (T343's [io.github.jasondorjeshort.dystopo.app.areas.regionAsk]),
+         * it asked routing too wherever the card would take the pack path (T343's, gone with that path in T574),
          * so a view wholly inside a drawn area at full detail (kept as tiles, no routing) was never "nothing new" from a z10 view
          * on and the button offered "Download this area" over it (the owner's report of 2026-12-01): the button is about the
-         * map's detail. The card, opened over a coarser holding or a view only partly held, still offers the pack path and
-         * says what the phone holds there. Pure, tested.
+         * map's detail. The card, opened over a coarser holding or a view only partly held, says what the phone holds there.
+         * Pure, tested.
          */
         fun buttonAsk(detail: String): HeldHere.Ask = HeldHere.Ask(detail, routing = false)
 
@@ -384,8 +386,8 @@ object OnlineChip {
 
 /**
  * The online indicator over the map (top left): online / offline with the source of the current view
- * (pack, online, cached, none) and "Download this area" with its progress (T153: the button opens the area picker's
- * summary for the view, `AreaPicker.openRegion`; the progress line is the pack path's). Hidden when no server is set. Drawn by
+ * (pack, online, cached, none) and "Download this area" with its progress (T574: the button opens the polygon editor on the
+ * view, `AreaPicker.startDraw`; the progress line is a map's that is still built from a box). Hidden when no server is set. Drawn by
  * one line in MainActivity's map screen. T106: no credit line of its own any more: the map's credit line at the bottom
  * has named the online sources in view since T41 (from the provenance of the tiles in view), while this one, under the
  * top chips and over the map's labels, named the server's whole list ("Elevation: Copernicus DEM GLO-30" at Rainier,
@@ -447,20 +449,12 @@ fun OnlineOverlay() {
                 u.notice?.let { Small(it, Red) {} }
             }
             u.progress?.let { Small(it) { message = null; thread { service.region.cancel() } } }
-            // T153: the button opens the area picker's size-first summary for the visible box (no span cap, the detail chosen
-            // for the view, the estimate, the pack path or the area path said); hidden while that card is up.
-            if (u.offerDownload && io.github.jasondorjeshort.dystopo.app.areas.AreaPicker.mode !is io.github.jasondorjeshort.dystopo.app.areas.AreaPicker.Mode.Region) {
+            // T574 (ADR 0089 item 12): the button opens the one editor, a polygon on the view at the view's detail; hidden while an
+            // editor's card is up.
+            if (u.offerDownload && !io.github.jasondorjeshort.dystopo.app.areas.AreaPicker.onMap()) {
                 if (!u.downloadEnabled) { if (!cramped) Button(u.downloadText, enabled = false) {} } // T343: nothing new here; no room for it when cramped
                 else Button(OnlineUi.DOWNLOAD) {
-                    message = null
-                    thread(name = "region-open") {
-                        message = try {
-                            io.github.jasondorjeshort.dystopo.app.areas.AreaPicker.openRegionOffMain() // the view as it is at the tap
-                            null
-                        } catch (e: Exception) {
-                            e.message
-                        }
-                    }
+                    message = if (io.github.jasondorjeshort.dystopo.app.areas.AreaPicker.startDraw(null, fromMap = true)) null else OnlineUi.VIEW_CROSSES
                 }
             }
             u.result?.let { (text, dot) -> Small(text, if (dot == null) Ink else color(dot)) {} }

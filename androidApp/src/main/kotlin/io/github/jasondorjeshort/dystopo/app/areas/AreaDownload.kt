@@ -1348,7 +1348,7 @@ object AreaDownload {
      * T443b: what the store holds of a cell at the version the walk fetches ([HeldTiles]): the tiles the cache's index holds under any
      * source's current prefix ([Areas.cellMask]), and those a map on the phone answers ([inPack]; the walk skips them, as [fetchTile] does).
      */
-    private fun heldTiles(area: AreaOfInterest, fetcher: OnlineFetcher, items: List<TilesItem>, packs: MutableMap<CellKey, Long>? = null): HeldTiles {
+    internal fun heldTiles(area: AreaOfInterest, fetcher: OnlineFetcher, items: List<TilesItem>, packs: MutableMap<CellKey, Long>? = null): HeldTiles {
         val ext = items.associate { it.route to it.ext }
         val prefixes = items.associate { i -> i.route to fetcher.sourceList.map { it.prefix(i.route) } }
         val anyPack = runCatching { app.tiles.packs.regions.isNotEmpty() }.getOrDefault(true)
@@ -2339,14 +2339,6 @@ internal fun demOnlyManifest(m: AreaManifest): AreaManifest =
 
 /** T221: why a download came up short, "1 tile could not be fetched." or "3 tiles could not be fetched.". Pure, tested. */
 internal fun failedTilesLine(n: Int): String = if (n == 1) "1 tile could not be fetched." else "$n tiles could not be fetched."
-
-/**
- * T192 (T189's follow-up): the pack path's size line counts the trail graph that comes with the pack (or is built on the
- * phone from it): "About 172 MB (1,300 tiles plus the trail graph) at full detail". The graph is estimated from the
- * vector bytes ([graphEstimateBytes]).
- */
-internal fun packSizeLine(tileBytes: Long, graphBytes: Long, tiles: Int, minZoom: Int, maxZoom: Int): String =
-    sizeLine(tileBytes + graphBytes, tiles, minZoom, maxZoom).replaceFirst(" tiles)", " tiles plus the trail graph)")
 
 /**
  * T192: the trail graph's bytes for a pack whose vector tiles take [vectorBytes]: [GRAPH_PER_VECTOR] of them. Measured on
