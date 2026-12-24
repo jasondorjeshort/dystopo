@@ -17,6 +17,7 @@ import io.github.jasondorjeshort.dystopo.maplibre.JsonWriter
 import io.github.jasondorjeshort.dystopo.maplibre.MapLibreSources
 import io.github.jasondorjeshort.dystopo.maplibre.MapLibreStyle
 import io.github.jasondorjeshort.dystopo.maplibre.MapOptions
+import io.github.jasondorjeshort.dystopo.mvt.EdgeTile
 import io.github.jasondorjeshort.dystopo.mvt.Value
 import io.github.jasondorjeshort.dystopo.mvt.VectorTile
 import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
@@ -785,7 +786,7 @@ class LiveTiles(
      * [GLACIER_MIN_ZOOM] without its glacier polygons, see [withoutGlaciers]). A pack that covers
      * only part of the tile (its edge) would draw base layers that stop at the pack boundary, so there
      * the OpenFreeMap tile is used and the pack's outdoors-only layers (those OpenFreeMap lacks, such as
-     * `outdoor_poi` and `natural_line`) are appended to it ([mergeMvtLayers]); the source is then
+     * `outdoor_poi` and `natural_line`) are appended to it ([EdgeTile.addLayers]); the source is then
      * `pack+openfreemap`.
      */
     fun osm(z: Int, x: Int, y: Int): Tile? {
@@ -800,7 +801,7 @@ class LiveTiles(
             }
         }
         if (partial.isEmpty()) return base
-        val merged = partial.fold(base.bytes) { acc, (bytes, _) -> mergeMvtLayers(acc, bytes) }
+        val merged = partial.fold(base.bytes) { acc, (bytes, _) -> EdgeTile.addLayers(acc, bytes) }
         val ids = SourceRegistry.builtIn.ordered(base.provenance + partial.flatMap { it.second })
         return Tile(merged, "pack+openfreemap", base.cached, ids, MapSchema.MIXED, base.build)
     }
@@ -1322,7 +1323,7 @@ class LiveTiles(
          */
         fun withoutGlaciers(tile: ByteArray): Pair<ByteArray, Int> {
             if (tile.isEmpty()) return tile to 0
-            val layers = runCatching { mvtLayers(tile) }.getOrNull() ?: return tile to 0
+            val layers = runCatching { EdgeTile.layers(tile) }.getOrNull() ?: return tile to 0
             val index = layers.indexOfFirst { it.name == "landcover" }
             if (index < 0) return tile to 0
             val decoded = runCatching { VectorTile.decode(layers[index].bytes).layers.single() }.getOrNull() ?: return tile to 0
@@ -1334,93 +1335,6 @@ class LiveTiles(
                 if (i != index) out.write(l.bytes) else if (kept.isNotEmpty()) out.write(VectorTile(listOf(decoded.copy(features = kept))).encode())
             }
             return out.toByteArray() to dropped
-        }
-
-        /** One top-level MVT layer: its name and its encoded bytes (field 3: tag, length, message). */
-        class MvtLayerBytes(val name: String, val bytes: ByteArray)
-
-        /**
-         * Splits an MVT tile into its layers without decoding features. A tile is a protobuf message
-         * whose only field is the repeated `layers` (3, length-delimited); each layer's `name` is its
-         * field 1. Unknown top-level fields are skipped.
-         */
-        fun mvtLayers(tile: ByteArray): List<MvtLayerBytes> {
-            val out = ArrayList<MvtLayerBytes>()
-            var i = 0
-            fun varint(): Long {
-                var shift = 0
-                var r = 0L
-                while (true) {
-                    val b = tile[i++].toInt() and 0xff
-                    r = r or ((b and 0x7f).toLong() shl shift)
-                    if (b < 0x80) return r
-                    shift += 7
-                }
-            }
-            while (i < tile.size) {
-                val start = i
-                val key = varint()
-                when ((key and 7).toInt()) {
-                    0 -> varint()
-                    1 -> i += 8
-                    5 -> i += 4
-                    2 -> {
-                        val len = varint().toInt()
-                        val bodyStart = i
-                        i += len
-                        if ((key ushr 3) == 3L) {
-                            out += MvtLayerBytes(layerName(tile, bodyStart, i), tile.copyOfRange(start, i))
-                        }
-                    }
-                    else -> error("bad wire type in MVT at $start")
-                }
-            }
-            return out
-        }
-
-        private fun layerName(tile: ByteArray, from: Int, to: Int): String {
-            var i = from
-            fun varint(): Long {
-                var shift = 0
-                var r = 0L
-                while (true) {
-                    val b = tile[i++].toInt() and 0xff
-                    r = r or ((b and 0x7f).toLong() shl shift)
-                    if (b < 0x80) return r
-                    shift += 7
-                }
-            }
-            while (i < to) {
-                val key = varint()
-                when ((key and 7).toInt()) {
-                    0 -> varint()
-                    1 -> i += 8
-                    5 -> i += 4
-                    2 -> {
-                        val len = varint().toInt()
-                        if ((key ushr 3) == 1L) return tile.decodeToString(i, i + len)
-                        i += len
-                    }
-                    else -> return ""
-                }
-            }
-            return ""
-        }
-
-        /**
-         * [base] with the layers of [extra] whose names [base] does not have appended. Protobuf
-         * repeated fields concatenate, so the result is a valid tile; a layer present in both keeps
-         * only [base]'s copy (never two layers with one name).
-         */
-        fun mergeMvtLayers(base: ByteArray, extra: ByteArray): ByteArray {
-            // Something that does not parse as a tile (truncated, not MVT) adds nothing: [base] as it is.
-            val have = runCatching { mvtLayers(base).map { it.name }.toSet() }.getOrNull() ?: return base
-            val add = (runCatching { mvtLayers(extra) }.getOrNull() ?: return base).filter { it.name !in have }
-            if (add.isEmpty()) return base
-            val out = ByteArrayOutputStream(base.size + add.sumOf { it.bytes.size })
-            out.write(base)
-            for (l in add) out.write(l.bytes)
-            return out.toByteArray()
         }
 
         /** The status-box label for a live tile's provenance. */

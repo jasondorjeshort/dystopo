@@ -11,6 +11,9 @@ internal class ProtoReader(private val buf: ByteArray, private var pos: Int, pri
 
     val hasMore: Boolean get() = pos < end
 
+    /** Where the next read is, in the array. */
+    val position: Int get() = pos
+
     private fun byte(): Int {
         if (pos >= end) throw IllegalArgumentException("truncated protobuf message")
         return buf[pos++].toInt() and 0xFF
@@ -170,6 +173,13 @@ internal class ProtoWriter(capacity: Int = 256) {
         ensure(m.size)
         m.buf.copyInto(buf, size, 0, m.size)
         size += m.size
+    }
+
+    /** Appends [b] from [from] to [to] as it is. */
+    fun bytes(b: ByteArray, from: Int, to: Int) {
+        ensure(to - from)
+        b.copyInto(buf, size, from, to)
+        size += to - from
     }
 
     /** Writes a `repeated uint32 [packed = true]` field; nothing at all when empty. */

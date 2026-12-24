@@ -335,6 +335,23 @@ assert whats == sorted(["T359:network-test", "T359:on-phone-not-served", "T359:o
                         "T359:already-not-on-phone", "T359:map-message", "T359:search-inside", "T359:all-off-chip"]), whats
 # end T359
 
+# T600: the step edge-trails: its made-up tile read back, and its assertions on a good table and a bad one.
+assert part.t600_roads(part.t600_tile(1000, "S1")) == {"classes": {"primary": 1}, "refs": ["S1"]}
+assert part.t600_varints(part.t600_varint(300) + part.t600_varint(5)) == [300, 5]
+t600_edge = lambda z: {"tile": f"{z}/0/0", "own": False, "status": 200, "classes": {"primary": 1, "path": 3}, "refs": ["S1"],
+                       "log": f"edge:rainier-fine+area:{part.T600_AREA}", "tilePathServes": part.T600_AREA}
+t600_good = {"download": {"state": "done"}, "tiles": [t600_edge(z) for z in part.T600_ZOOMS] + [
+                 {"tile": "14/1/0", "own": True, "status": 200, "classes": {"path": 1}, "refs": [], "log": "rainier-fine"}],
+             "unchanged": {"state": "done", "bytes": 0}, "changed": {"state": "done"},
+             "asks": [{"status": 200, "tag": "1", "refs": ["S1"]}, {"status": 304, "tag": "1", "refs": []}, {"status": 200, "tag": "2", "refs": ["S2"]},
+                      {"status": 304, "tag": "2", "refs": []}]}
+assert part.t600_assertions({"edgeTrails": t600_good}) == [], part.t600_assertions({"edgeTrails": t600_good})
+assert part.t600_assertions({}) == []
+t600_bad = {"download": {"state": "failed"}, "unchanged": {"state": "done", "bytes": 9}, "changed": {"state": "done"}, "asks": t600_good["asks"][:2],
+            "tiles": [dict(t600_edge(10), classes={"primary": 1})] + t600_good["tiles"][1:3] + [dict(t600_good["tiles"][3], refs=["S1"])]}  # the trails gone, as before T600
+assert sorted(f["what"] for f in part.t600_assertions({"edgeTrails": t600_bad})) == ["T600:download", "T600:edge-tile", "T600:own-tile", "T600:redraw", "T600:unchanged-fetched"]
+# end T600
+
 # T454: the restore the sweep runs around the part, after a part that failed (exit 1) and one killed at its ceiling
 # (timeout): idempotent, ok only when the phone holds no fixture file and nothing aside, its JSON written with --out.
 class FakePhone:
