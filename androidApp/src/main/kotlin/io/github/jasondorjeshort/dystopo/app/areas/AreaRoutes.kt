@@ -1050,20 +1050,6 @@ private fun oldGraphRoute(app: DystopoApp, r: Request): Response? {
 }
 // end T578a
 
-// T578b
-/** `POST /areas/fixture/pieces` ([AreaRoutes]' comment), debug builds; null for any other path. */
-private fun piecesRoute(app: DystopoApp, r: Request): Response? {
-    if (r.method != "POST" || r.path != "/areas/fixture/pieces") return null
-    if (!io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG) return Response.json(mapOf("error" to "debug builds only"), 403)
-    val pieces = io.github.jasondorjeshort.dystopo.app.routing.RoutePieces
-    val act = r.query["do"]?.takeIf { it in pieces.FIXTURES } ?: throw IllegalArgumentException("do=${pieces.FIXTURES.joinToString("|")}")
-    val blocks = r.query["blocks"]?.split(',')?.map { b ->
-        b.split('/').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 }?.let { (x, y) -> io.github.jasondorjeshort.dystopo.app.routing.Square(x, y) } ?: throw IllegalArgumentException("blocks=<x>/<y>,... at z11")
-    } ?: r.query["id"]?.let { id -> io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.blocksOf((Areas.get(id) ?: throw NoSuchElementException("no area '$id'")).id).toList() } ?: throw IllegalArgumentException("id=<area> or blocks=<x>/<y>,...")
-    return Response.json(linkedMapOf("do" to act, "blocks" to blocks.filter { pieces.fixture(app, it, act) }.map { "${it.x}/${it.y}" }))
-}
-// end T578b
-
 // T508
 /** T508: `GET /areas/download`'s runner fields: `runner` (`job`, `worker` or null), `jobId`, `jobPending`, and `job` ([DownloadJobService.json]). */
 private fun jobJson(app: DystopoApp): Map<String, Any?> {
@@ -1088,3 +1074,17 @@ private fun jobRoutes(app: DystopoApp, r: Request): Response? {
     return Response.json(linkedMapOf("probe" to scheduled) + DownloadJobService.json(app))
 }
 // end T508
+
+// T578b
+/** `POST /areas/fixture/pieces` ([AreaRoutes]' comment), debug builds; null for any other path. */
+private fun piecesRoute(app: DystopoApp, r: Request): Response? {
+    if (r.method != "POST" || r.path != "/areas/fixture/pieces") return null
+    if (!io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG) return Response.json(mapOf("error" to "debug builds only"), 403)
+    val pieces = io.github.jasondorjeshort.dystopo.app.routing.RoutePieces
+    val act = r.query["do"]?.takeIf { it in pieces.FIXTURES } ?: throw IllegalArgumentException("do=${pieces.FIXTURES.joinToString("|")}")
+    val blocks = r.query["blocks"]?.split(',')?.map { b ->
+        b.split('/').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 }?.let { (x, y) -> io.github.jasondorjeshort.dystopo.app.routing.Square(x, y) } ?: throw IllegalArgumentException("blocks=<x>/<y>,... at z11")
+    } ?: r.query["id"]?.let { id -> io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.blocksOf((Areas.get(id) ?: throw NoSuchElementException("no area '$id'")).id).toList() } ?: throw IllegalArgumentException("id=<area> or blocks=<x>/<y>,...")
+    return Response.json(linkedMapOf("do" to act, "blocks" to blocks.filter { pieces.fixture(app, it, act) }.map { "${it.x}/${it.y}" }))
+}
+// end T578b

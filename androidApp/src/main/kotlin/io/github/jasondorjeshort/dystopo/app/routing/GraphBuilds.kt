@@ -41,7 +41,7 @@ object GraphBuilds {
     class Owing(val id: String, val name: String, val why: String, val now: () -> GraphBuild?, val start: () -> GraphBuild)
 
     fun owed(app: DystopoApp): List<Owing> =
-        listOfNotNull(RouteAsk.now?.takeIf { it.busy }?.let { s -> Owing(RouteAsk.ID, ROUTE_ASK_NAME, "route", { RouteAsk.now }, { s }) }) +
+        listOfNotNull(RouteAsk.now?.plan?.takeIf { it.busy }?.let { p -> Owing(RouteAsk.ID, ROUTE_ASK_NAME, "route", { RouteAsk.now?.plan }, { p }) }) + // one build a plan, however often it asks
         RoutePlanner.owed(app) + AreaRouting.owed(app).map { (r, why) -> Owing(r.id, r.name, why, { AreaRouting.stateOf(r) }, { AreaRouting.ensure(app, r) }) }
 
     /** The user's Cancel of [id]'s build (the notification's); true when one was running. */

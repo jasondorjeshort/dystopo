@@ -678,6 +678,7 @@ object AreaDownload {
     private fun runJob(j: Job, fetcher: OnlineFetcher) {
         val pool = Executors.newFixedThreadPool(POOL) { r -> Thread(r, "area-tiles").apply { isDaemon = true } }
         var changesAtStart = 0L
+        io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.refreshing(j.id, auto = j.auto != null) // T578b: before a tile changes
         try {
             j.state = "manifest"
             val t0 = System.currentTimeMillis()
@@ -775,7 +776,7 @@ object AreaDownload {
         } finally {
             pool.shutdownNow()
             j.finishedAt = System.currentTimeMillis()
-            io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.refreshed(app, j.id, auto = j.auto != null) // T578b: an automatic refresh's blocks wait a day for their routes
+            io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.refreshed(j.id, auto = j.auto != null) // T578b: an automatic refresh's blocks wait a day for their routes
             // T443b: the ledger's records reach the file before the record's cursor does; the fetched tiles are kept for the next run
             if (j.cells != null) OnlineService.get(app).cells.flush(sync = true)
             Areas.cellWalkEnded(j.id) // T443c: the summary written into the want

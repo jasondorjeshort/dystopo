@@ -252,7 +252,6 @@ object RoutePlanner {
     val driveOverlay = DriveOverlay(
         lock = { block -> synchronized(tileCache) { block() } }, clock = { SystemClock.elapsedRealtime() },
         buildLock = { block -> synchronized(overlayBuild) { block() } }, // T102: two routes never build one cell twice
-        maxBytes = OVERLAY_BYTES,
     )
 
     /** T578b: the cells kept between drives, in bytes (a drive over 3 degrees makes some 300); one under way holds its own besides. */
@@ -664,7 +663,11 @@ object RoutePlanner {
     }
 
     /** Thrown when no graph near the route is ready within the wait. */
-    class NotReady(val state: State?, val ask: RouteAsk.State? = null) : Exception("routing graph not ready")
+    class NotReady(
+        val state: State?,
+        /** T578b: the ask for its pieces still at work; else how their building [ended], where held ground at an end has none. */
+        val ask: RouteAsk.State? = null, val ended: GraphBuilds.End? = null,
+    ) : Exception("routing graph not ready")
 
     /**
      * The trail network as a [Router] over every pack whose box comes within [NEAR_M] of [points] (all
@@ -676,8 +679,8 @@ object RoutePlanner {
     /** T559: a route's network: its [router], the areas' [selection] made for it, and the pack an end lies in whose graph still builds. */
     private class Network(
         val router: Router, val selection: AreaRouting.Selection?, val building: State?, val uncovered: Set<Int> = emptySet(),
-        /** T578b: what the router finds its pieces with, and the ask for what the route lacks that is still at work. */
-        val finder: PieceFinder? = null, val ask: RouteAsk.State? = null,
+        /** T578b: what the router finds its pieces with, the ask for what the route lacks that is still at work, and the holes on its way ([RouteBlocks.way]). */
+        val finder: PieceFinder? = null, val ask: RouteAsk.State? = null, val holes: List<Square> = emptyList(),
     )
 
     /**
@@ -694,8 +697,8 @@ object RoutePlanner {
     /** T559: a plan's answer with what it was planned on, so the caller never reads another plan's ([AreaRouting.last]). */
     class Planned(
         val result: RouteResult, val selection: AreaRouting.Selection? = null, building: State? = null, private val uncovered: Set<Int> = emptySet(),
-        /** T578b: the ask still at work for this route's pieces, and whether a piece it ran on is of tiles that have changed since. */
-        val ask: RouteAsk.State? = null, val changed: Boolean = false,
+        /** T578b: the ask still at work for this route's pieces; whether a piece it ran on, or failed on, is of tiles that have changed since; and whether it does without pieces nobody builds. */
+        val ask: RouteAsk.State? = null, val changed: Boolean = false, val unbuilt: Boolean = false,
     ) {
         /** The id ([GraphBuilds]) of the pack an end lies in whose graph was still building past the wait, or null. */
         val packBuilding: String? = building?.buildId
@@ -709,13 +712,13 @@ object RoutePlanner {
     }
 
     /**
-     * T578b: a route ([points] its two ends, [travel] its mode) asks for what it lacks: the pieces at its ends, waited for; then those missing
-     * on the way, waited for unless it is a drive that can cross there on the major roads and they would take longer than the wait. A
-     * place or a track asks for nothing and takes what there is. [checked]: blocks to look at for changes before their piece answers.
+     * T578b: a route ([points] its two ends, [travel] its mode) asks in its [plan] for what it lacks: the pieces at its ends, waited for;
+     * then those missing on the way ([RouteBlocks.way]), waited for or not ([RouteBlocks.awaits]). A place or a track asks for nothing
+     * and takes what there is. [checked]: blocks to look at for changes before their piece answers.
      */
-    private fun network(waitMs: Long, points: List<Pair<Double, Double>>, asks: Boolean = true, travel: TravelMode? = null, checked: Set<Square> = emptySet()): Network {
+    private fun network(waitMs: Long, points: List<Pair<Double, Double>>, asks: Boolean = true, travel: TravelMode? = null, checked: Set<Square> = emptySet(), plan: RouteAsk.Plan? = null): Network {
         val app = DystopoApp.instance
-        val route = travel != null && points.size == 2
+        val route = plan != null && points.size == 2
         if (points.size == 2 && asks) releaseCancel(app, points) // T559: a route asks again for what the user cancelled there
         val primary = ensure()
         val wanted = states.values.filter { it.near(points, NEAR_M) }.ifEmpty { listOfNotNull(primary) }
@@ -731,7 +734,7 @@ object RoutePlanner {
         if (route) {
             if (missing().isNotEmpty() && awaitShipped(wanted, points, deadline)) finder = RoutePieces.finder(app, exact)
             missing().takeIf { it.isNotEmpty() }?.let { m ->
-                ask = RouteAsk.ask(app, m, asks)?.also { RouteAsk.await(it, left()) }
+                ask = RouteAsk.ask(m, plan!!)?.also { RouteAsk.await(it, left()) }
                 finder = RoutePieces.finder(app, exact)
             }
         } else if (!anything()) {
@@ -752,23 +755,22 @@ object RoutePlanner {
         if (archives.isEmpty() && !anything()) {
             // T77: no pack here (or none on the device): the server plans it when one is set.
             if (server != null) return Network(Measured(FallbackRouter(null, server) { _, _ -> false }), area, building, uncovered)
-            throw NotReady(wanted.firstOrNull { it.status != "error" } ?: wanted.firstOrNull() ?: primary, ask?.takeIf { it.busy })
+            val ended = if (ask?.busy == true || !route || missing().isEmpty()) null else if (plan?.cancelled == true) GraphBuilds.End.CANCELLED
+                else GraphBuilds.endOf(ask?.status ?: "error")?.takeIf { it != GraphBuilds.End.READY } ?: GraphBuilds.End.FAILED // ready but for the blocks that failed
+            throw NotReady(wanted.firstOrNull { it.status != "error" } ?: wanted.firstOrNull() ?: primary, ask?.takeIf { it.busy }, ended)
         }
         var connected = true
+        var holes = emptyList<Square>()
         if (route && whole(0) && whole(1) && archives.isEmpty() && around.all { finder.at(it.first()).held }) {
             val within = detailed() // cheap, and wide enough: it saves asking each block between two maps far apart
-            fun joined() = RouteBlocks.chain(around[0].take(1), around[1].take(1), { within(it) && finder.has(it) })
-            connected = joined().let { it.found || it.gaveUp }
-            if (!connected && ask?.busy != true) {
-                val way = RouteBlocks.chain(around[0].take(1), around[1].take(1), { within(it) && finder.at(it).let { a -> a.held && a.road } }, finder::has).blocks
-                val holes = way.filter { finder.at(it).missing }
-                if (holes.isNotEmpty()) RouteAsk.ask(app, holes, asks)?.let { a ->
-                    ask = a
-                    if (travel != TravelMode.DRIVE || a.total * PIECE_MS <= left()) {
-                        RouteAsk.await(a, left())
-                        finder = RoutePieces.finder(app, exact + holes)
-                        connected = joined().let { it.found || it.gaveUp }
-                    }
+            fun way() = RouteBlocks.way(around[0].first(), around[1].first(), within) { finder.at(it) }.also { connected = it.connected; holes = it.holes }
+            way()
+            if (holes.isNotEmpty() && ask?.busy != true) RouteAsk.ask(holes, plan!!)?.let { a ->
+                ask = a
+                if (RouteBlocks.awaits(travel == TravelMode.DRIVE, connected, a.total, left())) {
+                    RouteAsk.await(a, left())
+                    finder = RoutePieces.finder(app, exact + holes)
+                    way()
                 }
             }
         }
@@ -788,13 +790,10 @@ object RoutePlanner {
             connected && whole(0) && whole(1) && archives.isEmpty(), deadline,
         )
         val busy = ask?.takeIf { it.busy }
-        if (server == null) return Network(Measured(local), area, building, uncovered, finder, busy)
+        if (server == null) return Network(Measured(local), area, building, uncovered, finder, busy, holes)
         val boxes = states.values.map { it.bounds } + AreaRouting.boxes()
-        return Network(Measured(FallbackRouter(local, server) { lat, lon -> boxes.any { b -> lon in b[0]..b[2] && lat in b[1]..b[3] } }), area, building, uncovered, finder, busy)
+        return Network(Measured(FallbackRouter(local, server) { lat, lon -> boxes.any { b -> lon in b[0]..b[2] && lat in b[1]..b[3] } }), area, building, uncovered, finder, busy, holes)
     }
-
-    /** T578b: what a piece takes to build on a phone, for whether a drive waits for those on its way (4.9 s on the emulator, ADR 0089). */
-    private const val PIECE_MS = 6_000L
 
     private fun State.holds(p: Pair<Double, Double>): Boolean = p.second in bounds[0]..bounds[2] && p.first in bounds[1]..bounds[3]
 
@@ -873,10 +872,12 @@ object RoutePlanner {
      * loaded (waits at most [waitMs]). Not counted as the last route (`lastRoute` stays the shown one's).
      */
     fun planLeastTime(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, waitMs: Long = 2_000, snapM: Double = AppSettings.routeSnapM.toDouble()): RouteResult {
-        val (finder, area) = again(listOf(fromLat to fromLon, toLat to toLon), waitMs)
-        val archives = area?.archives.orEmpty()
-        if (archives.isEmpty() && !finder.has(fromLat, fromLon) && !finder.has(toLat, toLon)) throw NotReady(null)
-        return localRouter(archives, finder, DrivePreference.TIME, settleLimit(area)).route(fromLat, fromLon, toLat, toLon, TravelMode.DRIVE, maxSnapM = snapM, name = "Least time")
+        return RouteSteps.overGone { // T578b: on new pieces when one is built anew under it
+            val (finder, area) = again(listOf(fromLat to fromLon, toLat to toLon), waitMs)
+            val archives = area?.archives.orEmpty()
+            if (archives.isEmpty() && !finder.has(fromLat, fromLon) && !finder.has(toLat, toLon)) throw NotReady(null)
+            localRouter(archives, finder, DrivePreference.TIME, settleLimit(area)).route(fromLat, fromLon, toLat, toLon, TravelMode.DRIVE, maxSnapM = snapM, name = "Least time")
+        }
     }
 
     /** What a route between [ends] was planned on, for a second look at it: its pieces, and the ends' area graphs or discs (T432: kept from the plan, so nothing is built again). */
@@ -895,14 +896,16 @@ object RoutePlanner {
         val t0 = SystemClock.elapsedRealtime()
         fun skipped(why: String) = io.github.jasondorjeshort.dystopo.routing.Avoided.Check("skipped-$why", null, null, 0, p.expanded, SystemClock.elapsedRealtime() - t0)
         io.github.jasondorjeshort.dystopo.routing.Avoided.skip(p)?.let { return skipped(it) }
-        val (finder, area) = again(listOf(fromLat to fromLon, toLat to toLon), waitMs)
-        if (area?.ends?.any { it.layer == "disc" } == true) return skipped("disc") // a fallback route
-        val archives = area?.archives.orEmpty()
-        if (archives.isEmpty() && !finder.has(fromLat, fromLon) && !finder.has(toLat, toLon)) return skipped("no-graph")
-        val keep = lastRoadNames // the shown plan's counters stay in `GET /route/status`
-        val names = roadNames()
-        lastRoadNames = keep
-        return io.github.jasondorjeshort.dystopo.routing.Avoided.find(localRouter(archives, finder, AppSettings.drivePreference), p, names, clock = { SystemClock.elapsedRealtime() })
+        return RouteSteps.overGone { // T578b: as [planLeastTime]
+            val (finder, area) = again(listOf(fromLat to fromLon, toLat to toLon), waitMs)
+            if (area?.ends?.any { it.layer == "disc" } == true) return@overGone skipped("disc") // a fallback route
+            val archives = area?.archives.orEmpty()
+            if (archives.isEmpty() && !finder.has(fromLat, fromLon) && !finder.has(toLat, toLon)) return@overGone skipped("no-graph")
+            val keep = lastRoadNames // the shown plan's counters stay in `GET /route/status`
+            val names = roadNames()
+            lastRoadNames = keep
+            io.github.jasondorjeshort.dystopo.routing.Avoided.find(localRouter(archives, finder, AppSettings.drivePreference), p, names, clock = { SystemClock.elapsedRealtime() })
+        }
     }
 
     /**
@@ -957,44 +960,29 @@ object RoutePlanner {
         val deadline = SystemClock.elapsedRealtime() + waitMs
         fun left() = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0)
         val ends = listOf(fromLat to fromLon, toLat to toLon)
-        var net = network(waitMs, ends, asks, mode)
-        fun route() = net.router.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM = snapM, name = name)
-        fun crossed(r: RouteResult): PieceFinder.Check? = (r as? RouteResult.Found)?.let { f -> net.finder?.let { p -> p.check(RouteBlocks.along(f.plan.route.points.map { it.lat to it.lon }).filter { p.at(it).held }) } }
-        var r = tried(::route) { net = network(left(), ends, asks, mode) }
-        // The blocks may lead to the end while the way itself runs into a hole: built where it stops, a few blocks at a time.
-        val built = HashSet<Square>()
-        var gap = net.ask?.takeIf { it.busy }
-        while (gap == null && r is RouteResult.Failed && built.size < MOST_GAPS) {
-            val holes = net.finder?.let { RouteStop.gap(r as RouteResult.Failed, it::at) }.orEmpty().filter { it !in built }
-            val a = (if (holes.isEmpty()) null else RouteAsk.ask(app, holes, asks)) ?: break
-            RouteAsk.await(a, left())
-            if (a.busy) { gap = a; break }
-            built += holes
-            net = network(left(), ends, asks, mode, built)
-            gap = net.ask?.takeIf { it.busy }
-            r = tried(::route) { net = network(left(), ends, asks, mode, built) }
+        val plan = RouteAsk.Plan(asks)
+        fun over(checked: Set<Square>) = network(left(), ends, asks, mode, checked, plan)
+        val steps = object : RouteSteps.On<Network> { // T578b
+            override fun network(checked: Set<Square>) = over(checked)
+            override fun waiting(net: Network) = net.ask
+            override fun route(net: Network) = net.router.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM = snapM, name = name)
+            override fun gaps(net: Network, f: RouteResult.Failed) = net.finder?.let { RouteStop.gap(f, it::at) }.orEmpty()
+            override fun check(net: Network, r: RouteResult): PieceFinder.Check? = net.finder?.let { p ->
+                p.check(when (r) {
+                    is RouteResult.Found -> RouteBlocks.along(r.plan.route.points.map { it.lat to it.lon })
+                    is RouteResult.Failed -> RouteStop.looked(r, ends.flatMap { (la, lo) -> RouteBlocks.near(la, lo, snapM) })
+                }.filter { p.at(it).held })
+            }
+            override fun ask(blocks: Collection<Square>) = RouteAsk.ask(blocks, plan)
+            override fun await(s: RouteAsk.State) = RouteAsk.await(s, left())
         }
-        var seen = crossed(r)
-        if (seen?.newer == true) { // a block the route runs through has a newer piece than the one used there last: once more, with those looked at
-            val blocks = RouteBlocks.along((r as RouteResult.Found).plan.route.points.map { it.lat to it.lon })
-            net = network(left(), ends, asks, mode, blocks)
-            r = tried(::route) { net = network(left(), ends, asks, mode, blocks) }
-            seen = crossed(r)
-        }
-        // What changed since it was built answered; it is built now, and the route planned again after.
-        val ask = gap?.takeIf { it.busy } ?: net.ask?.takeIf { it.busy } ?: seen?.due?.takeIf { it.isNotEmpty() }?.let { RouteAsk.ask(app, it, asks) }
-        val f = r as? RouteResult.Failed ?: return Planned(r, net.selection, net.building, net.uncovered, ask, seen?.changed?.isNotEmpty() == true)
+        val out = try { RouteSteps(steps, asks).run() } finally { plan.close() }
+        val net = out.net
+        val f = out.result as? RouteResult.Failed ?: return Planned(out.result, net.selection, net.building, net.uncovered, out.ask, out.changed, net.holes.isNotEmpty())
         val explained = OffNetwork.explain(net.router, f, fromLat to fromLon, toLat to toLon, snapM, AppSettings.ROUTE_SNAP_RANGE.last.toDouble(), AppSettings.units, mode)
-        val finder = net.finder ?: return Planned(explained, net.selection, net.building, net.uncovered, ask)
-        val stopped = RouteStop.named(explained, finder::at, { s -> s in RoutePieces.leftOut(app, listOf(s)) }, ::nameNear, AppSettings.units, mode == TravelMode.DRIVE)
-        return Planned(stopped, net.selection, net.building, net.uncovered, ask)
-    }
-
-    /** [route]; T578b: once more on a new network ([renew]) when a piece a long drive's shortcuts were made from was built anew under it. */
-    private fun tried(route: () -> RouteResult, renew: () -> Unit): RouteResult = try { route() } catch (e: io.github.jasondorjeshort.dystopo.routing.GraphGone) {
-        Log.i(TAG, "planned again: ${e.message}")
-        renew()
-        route()
+        val finder = net.finder ?: return Planned(explained, net.selection, net.building, net.uncovered, out.ask, out.changed)
+        val stopped = RouteStop.named(explained, finder::at, { s -> s in RoutePieces.leftOut(app, listOf(s)) }, { s -> s in out.ask?.blocks.orEmpty() }, ::nameNear, AppSettings.units, mode == TravelMode.DRIVE)
+        return Planned(stopped, net.selection, net.building, net.uncovered, out.ask, out.changed)
     }
 
     /** The nearest named place within [NAME_M] of a point, for where a route stops. */
@@ -1003,9 +991,6 @@ object RoutePlanner {
     }.getOrNull()
 
     private const val NAME_M = 2_000.0
-
-    /** T578b: how many blocks one plan builds where its way stops, at most ([RouteStop.gap]). */
-    private const val MOST_GAPS = 24
 
     /**
      * T465: the map an end lies on as the precedence reads it, before any graph is opened, measured or built: a pack whose box

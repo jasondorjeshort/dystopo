@@ -44,6 +44,29 @@ class RoutesOnUseTest {
     }
 
     @Test
+    fun aMapsFirstRoutesDoNotKeepToWhatEarlierOnesBuilt() {
+        val g = Ground("#oo#", "#..#", "####")
+        fun way(g: Ground, to: Square) = RouteBlocks.way(sq(0, 0), to, { true }, at(g))
+        val w = way(g, sq(3, 0))
+        assertTrue(w.connected, "a route is found meanwhile")
+        assertEquals(listOf(sq(1, 0), sq(2, 0)), w.holes, "though pieces lead round")
+        assertEquals(false to 2, way(Ground("#oo#"), sq(3, 0)).let { it.connected to it.holes.size })
+        assertEquals(true to 0, way(Ground("####"), sq(3, 0)).let { it.connected to it.holes.size })
+        assertEquals(false to 0, way(Ground("#..#"), sq(3, 0)).let { it.connected to it.holes.size }, "no ground between, nothing to build")
+        assertFalse(RouteBlocks.way(sq(0, 0), sq(3, 0), { it.x != 301 || it.y != 700 }, at(Ground("####"))).connected, "no map lies there")
+    }
+
+    @Test
+    fun aRouteWaitsForItsWayWhenItIsShortOrThereIsNoOther() {
+        val ten = 10 * RouteBlocks.PIECE_MS
+        assertTrue(RouteBlocks.awaits(drive = false, connected = false, pieces = 500, leftMs = 0), "a walk crosses on nothing else")
+        assertFalse(RouteBlocks.awaits(drive = false, connected = true, pieces = 11, leftMs = ten), "one round is shown meanwhile")
+        assertFalse(RouteBlocks.awaits(drive = true, connected = false, pieces = 11, leftMs = ten), "a drive crosses on the major roads")
+        assertTrue(RouteBlocks.awaits(drive = true, connected = false, pieces = 10, leftMs = ten))
+        assertTrue(RouteBlocks.awaits(drive = true, connected = true, pieces = 10, leftMs = ten))
+    }
+
+    @Test
     fun aSearchThatGivesUpSaysSo() {
         val c = RouteBlocks.chain(listOf(sq(0, 0)), listOf(sq(500, 0)), { it.y == 700 }, most = 100)
         assertTrue(c.gaveUp && !c.found)
@@ -70,8 +93,9 @@ class RoutesOnUseTest {
 
     @Test
     fun aWayStopsForWhatLiesBeyondIt() {
-        fun why(g: Ground, p: Pair<Double, Double> = edge, out: Boolean = false) = RouteStop.why(p.first, p.second, at(g)) { out }
-        assertEquals(RouteStop.Why.PREPARING, why(Ground("#o")))
+        fun why(g: Ground, p: Pair<Double, Double> = edge, out: Boolean = false, building: Boolean = false) = RouteStop.why(p.first, p.second, at(g), { out }) { building }
+        assertEquals(RouteStop.Why.PREPARING, why(Ground("#o"), building = true))
+        assertEquals(RouteStop.Why.UNBUILT, why(Ground("#o")), "cancelled, or past what one plan builds")
         assertEquals(RouteStop.Why.UNREAD, why(Ground("#o"), out = true))
         assertEquals(RouteStop.Why.EDGE, why(Ground("#")))
         assertEquals(RouteStop.Why.ENDS, why(Ground("##")))
@@ -83,8 +107,9 @@ class RoutesOnUseTest {
         val km = UnitFormat.distance(3200.0, ContourUnits.METERS)
         assertEquals("No way through: the trails and roads from the start stop near Paradise, $km from the end. The downloaded map ends there.", RouteStop.sentence(true, "Paradise", 3200.0, RouteStop.Why.EDGE, ContourUnits.METERS, drive = false))
         assertEquals("No way through: the roads open to cars to the end begin $km from the start. Routes beyond are still being prepared.", RouteStop.sentence(false, null, 3200.0, RouteStop.Why.PREPARING, ContourUnits.METERS, drive = true))
+        assertTrue(RouteStop.sentence(true, null, 3200.0, RouteStop.Why.UNBUILT, ContourUnits.METERS, drive = false).endsWith("from the end. Routes beyond are not prepared yet; plan the route again to go on."))
         val f = RouteResult.Failed(RouteFailure.NOT_CONNECTED, "the search's words", mapOf("stopLat" to edge.first, "stopLon" to edge.second, "stopRoad" to "Stevens Canyon Road", "stopM" to 3200.0, "stopSide" to "start"))
-        fun named(f: RouteResult.Failed, place: String?) = RouteStop.named(f, at(Ground("##")), { false }, { _, _ -> place }, ContourUnits.METERS, drive = false)
+        fun named(f: RouteResult.Failed, place: String?) = RouteStop.named(f, at(Ground("##")), { false }, { false }, { _, _ -> place }, ContourUnits.METERS, drive = false)
         val r = named(f, null)
         assertEquals("No way through: the trails and roads from the start stop near Stevens Canyon Road, $km from the end.", r.message)
         assertEquals(listOf("Stevens Canyon Road", "ends", "the search's words"), listOf("stopPlace", "stopWhy", "search").map { r.details[it] })
@@ -92,7 +117,37 @@ class RoutesOnUseTest {
         assertEquals(listOf(sq(1, 0)), RouteStop.gap(f, at(Ground("#o"))), "built next, the way may go on")
         for (g in listOf(Ground("#"), Ground("##"))) assertEquals(emptyList(), RouteStop.gap(f, at(g)))
         assertEquals(emptyList(), RouteStop.gap(f.copy(reason = RouteFailure.SEARCH_LIMIT), at(Ground("#o"))))
+        assertEquals(setOf(sq(9, 9), sq(0, 0), sq(1, 0)), RouteStop.looked(f, listOf(sq(9, 9))), "what may have changed: its ends, and round its stop")
+        assertEquals(setOf(sq(9, 9)), RouteStop.looked(f.copy(details = emptyMap()), listOf(sq(9, 9))))
         // Any other failure, and one with no place, keeps its words.
         for (other in listOf(f.copy(reason = RouteFailure.SEARCH_LIMIT), f.copy(details = emptyMap()))) assertSame(other, named(other, "Paradise"))
+    }
+
+    // ---- the card's lines ----
+
+    @Test
+    fun theFirstLineThatHoldsIsShownUnderARoute() {
+        fun line(changed: Boolean = false, preparing: Boolean = false, pack: String? = null, area: String? = null, unbuilt: Boolean = false) = foundLine(changed, preparing, pack, area, unbuilt)
+        assertEquals(MAP_UPDATED, line(changed = true, preparing = true, pack = "Rainier", area = "Rainier", unbuilt = true))
+        assertEquals(WAY_PREPARING, line(preparing = true, pack = "Rainier", unbuilt = true))
+        assertEquals(packBuildingLine("Rainier"), line(pack = "Rainier", unbuilt = true))
+        assertEquals(stillBuildingLine("Rainier"), line(preparing = true, area = "Rainier", unbuilt = true), "it runs on the roads near each end")
+        assertEquals("Part of the map was not prepared; this route does without it", line(unbuilt = true))
+        assertEquals(null, line())
+    }
+
+    @Test
+    fun aRouteWithNothingAtAnEndSaysWhatBecameOfItsPieces() {
+        assertEquals(stillPreparingLine(1, 4), noPiecesLine(1 to 4, null))
+        assertEquals("Preparing routes was cancelled; plan the route again to go on", noPiecesLine(null, GraphBuilds.End.CANCELLED))
+        assertEquals("Routes here could not be prepared", noPiecesLine(null, GraphBuilds.End.FAILED))
+        assertEquals(null, noPiecesLine(null, null), "the map's own state says it")
+        assertEquals("The start is off the network. Map updated since this was built", updatedLine("The start is off the network"))
+        assertEquals("It stops there. Map updated since this was built", updatedLine("It stops there."))
+    }
+
+    @Test
+    fun aLongDrivesCellsHaveTheirBound() {
+        assertEquals(32L shl 20, RoutePlanner.driveOverlay.maxBytes, "kept between drives, on a phone")
     }
 }
