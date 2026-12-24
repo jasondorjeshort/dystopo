@@ -24,10 +24,37 @@ object MapViewport {
         private set
 
     private var state: MutableState<PackBounds?>? = null // main thread only
+    private var movingState: MutableState<Boolean>? = null // main thread only
+
+    /** T567: how long a rest lasts before [moving] is over: a map that follows the position does not turn its credit at every step. */
+    private const val REST_MS = 1_500L
+    private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private val rested = Runnable { still(true) }
+
+    /** T567: [current] while it is the box drawn; null while the camera moves, just after, and before its first rest (any thread). */
+    @Volatile var atRest: PackBounds? = null
+        private set
+
+    /** T567: whether [atRest] is null, as Compose state (read in composition only). */
+    val moving: Boolean
+        get() = (movingState ?: objectStateOf(true).also { movingState = it }).value
+
+    /** T567: the camera starts to move ([on]) or came to rest (main thread). */
+    fun moves(on: Boolean) {
+        main.removeCallbacks(rested)
+        if (on) still(false) else main.postDelayed(rested, REST_MS)
+    }
+
+    private fun still(yes: Boolean) {
+        prepare()
+        atRest = if (yes) current else null
+        movingState?.value = !yes
+    }
 
     /** Makes the Compose state on the main thread, outside any composition. Idempotent. */
     fun prepare() {
         if (state == null) state = objectStateOf(current)
+        if (movingState == null) movingState = objectStateOf(true)
     }
 
     /** The box as Compose state: read in composition only (main thread). */
@@ -43,6 +70,7 @@ object MapViewport {
     /** Main thread: publishes [next] to both copies. */
     internal fun set(next: PackBounds) {
         if (next == current) return
+        if (atRest != null) atRest = next
         current = next
         prepare()
         state?.value = next

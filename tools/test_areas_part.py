@@ -48,6 +48,43 @@ class Store(unittest.TestCase):
         self.assertLess((part.CIRCLES["B"][1] - part.CIRCLES["A"][1]) * 111320 * 0.684, 2 * part.RADIUS_M)
 
 
+class AreaReaders(unittest.TestCase):
+    """T567: what the step area-readers calls wrong."""
+    GOOD = {"water": {"state": "ready", "count": 2, "copies": ["k/osm@1"]}, "ends": {"from": "A", "to": "B"}, "press": {"name": "B", "eleM": 2075},
+            "scaleBar": {"name": "B"}, "track": {"status": "matched", "summits": [["B", 2075, 4, 2070]]}}
+
+    def test_readers(self):
+        self.assertEqual(part.reader_problems(self.GOOD, "k/"), [])
+        self.assertEqual(part.reader_problems(self.GOOD, "map:"), ["water was read from ['k/osm@1']"])
+        none = {"water": {"state": "ready", "count": 0, "copies": []}, "ends": {}, "press": None, "scaleBar": None, "track": {"status": "outside", "summits": []}}
+        self.assertEqual(len(part.reader_problems(none, "k/")), 5)
+
+    def test_the_card_during_a_download(self):
+        now = {"summary": "4 water places", "drawnSummary": "4 water places", "waterMarkers": 4, "count": 4}
+        self.assertEqual(part.card_problems(now), [])
+        self.assertEqual(len(part.card_problems({**now, "drawnSummary": part.NOT_MAPPED})), 1)
+        self.assertEqual(len(part.card_problems({**now, "waterMarkers": 0})), 1)
+        self.assertEqual(len(part.card_problems({**now, "summary": part.NOT_MAPPED, "drawnSummary": part.NOT_MAPPED, "count": 0, "waterMarkers": 0})), 1)
+
+    def test_credits(self):
+        cases = {"area": {"line": "\u00a9 OpenStreetMap contributors", "drawsOsm": True}, "overview": {"line": "Natural Earth", "drawsOsm": False}}
+        self.assertEqual(part.credit_problems(cases), [])
+        cases["area-no-source"] = {"line": "Dystopo", "drawsOsm": True}
+        self.assertEqual(part.credit_problems(cases), ["area-no-source: the credit line reads 'Dystopo'"])
+
+    def test_a_case_with_no_copies_shows_nothing(self):
+        line = "\u00a9 OpenStreetMap contributors"
+        def of(want, *osm):
+            return len(part.credit_problems({"case": {"line": line, "drawsOsm": True, "of": want, "viewCopies": {"osm": list(osm)}}}))
+        self.assertEqual((of("k/", "k/osm@1"), of("k/"), of("k/", "map:rainier@1")), (0, 1, 1))
+        self.assertEqual((of("", "other/osm"), of(""), of("", "map:rainier@1")), (0, 1, 1))
+        self.assertEqual((of("map:", "map:rainier@1"), of("map:", "k/osm@1")), (0, 1))
+        self.assertEqual(len(part.credit_problems({"case": {"line": line, "drawsOsm": True, "of": "k/", "viewCopies": None}})), 1)
+
+    def test_the_track_is_the_public_fixture(self):
+        self.assertTrue(os.path.isfile(part.READERS_TRACK))
+
+
 class HeldView(unittest.TestCase):
     def test_process_start(self):
         stat = "77 (a (b) c) S " + " ".join(["0"] * 18) + " 5000 1 2"  # started 50 s after the boot

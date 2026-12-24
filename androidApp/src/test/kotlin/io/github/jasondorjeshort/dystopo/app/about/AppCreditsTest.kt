@@ -27,4 +27,13 @@ class AppCreditsTest {
         assertEquals(listOf("online-osm", AppCredits.BUNDLED_USE), ne.usedBy)
         assertTrue(AppCredits.compose(PackSet(emptyList(), null), bundled = emptyList()).sources.none { it.source.id == Countries.REGISTRY_ID })
     }
+
+    /** T567: a pan from beside a map onto it names the map from the first moment. */
+    @Test
+    fun whileTheMapMovesEveryOfflineMapIsNamed() {
+        val here = io.github.jasondorjeshort.dystopo.packs.PackBounds(-122.0, 46.6, -121.5, 47.0)
+        assertEquals(here, AppCredits.mapsIn(here, null, atRest = here))
+        assertEquals(null, AppCredits.mapsIn(here, null, atRest = null))
+        assertEquals(here, AppCredits.mapsIn(here, 14.0, atRest = null), "a printed sheet has its own box")
+    }
 }
