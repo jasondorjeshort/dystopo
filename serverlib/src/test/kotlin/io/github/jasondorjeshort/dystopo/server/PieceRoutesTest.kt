@@ -28,8 +28,11 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -68,11 +71,11 @@ class PieceRoutesTest {
     }
 
     /** Every z14 tile has a road across it and a path down it, so the network is one; [name] is the road's. */
-    private fun pack(name: String = "Road") {
+    private fun pack(name: String = "Road", note: String = "") {
         fun line(cls: String, name: String, vararg p: Pair<Int, Int>) = Feature(
             null, mapOf("class" to Value.StringValue(cls), "name" to Value.StringValue(name)), Geometry.Lines(listOf(p.map { TilePoint(it.first, it.second) })),
         )
-        write(vector, TileType.MVT, 14, 17, """{"dystopo:profile":"outdoors","dystopo:profile_version":"3"}""") { x, y ->
+        write(vector, TileType.MVT, 14, 17, """{"dystopo:profile":"outdoors","dystopo:profile_version":"3","note":"$note"}""") { x, y ->
             VectorTile(listOf(Layer("transportation", listOf(
                 line("minor", "$name $y", 0 to 2048, 2048 to 2048 + x % 7 * 40, 4096 to 2048),
                 line("path", "Trail $x", 2048 to 0, 2048 to 2048 + x % 7 * 40, 2048 to 4096),
@@ -121,17 +124,20 @@ class PieceRoutesTest {
             val first = get("/route/piece?x=$px&y=$py&key=$key")
             assertEquals(202, first.statusCode())
             assertEquals("building", json(first)["state"])
+            assertEquals("no-store", first.headers().firstValue("Cache-Control").get())
             assertTrue(first.headers().firstValue("Retry-After").get().toInt() >= 1)
             PieceRoutes.pieces(live).settle()
             val ready = get("/route/piece?x=$px&y=$py&key=$key")
             assertEquals(200, ready.statusCode())
             assertEquals("application/octet-stream", ready.headers().firstValue("Content-Type").get())
             assertContentEquals(own, ready.body())
+            assertEquals("public, max-age=31536000, immutable", ready.headers().firstValue("Cache-Control").get())
             assertTrue(GraphTileFile.open(ready.body()).let { it.source.fingerprint == key && it.edgeCount > 0 && it.source.drive })
 
             for (other in listOf("p1-" + "0".repeat(32), "p2-a-later-form", key(px + 1))) {
                 val r = get("/route/piece?x=$px&y=$py&key=$other")
                 assertEquals(404, r.statusCode())
+                assertEquals("no-store", r.headers().firstValue("Cache-Control").get())
                 assertEquals(listOf("none", "key", listOf(key)), json(r).let { listOf(it["state"], it["why"], it["have"]) })
             }
             val away = get("/route/piece?x=${px - 1}&y=$py&key=$key")
@@ -281,5 +287,116 @@ class PieceRoutesTest {
         store.fill()
         assertIs<PieceStore.Answer.Ready>(store.settle().ask(px, py, key(px)))
         assertTrue(PieceStore.MARK in names())
+    }
+
+    /** Junk keys from many clients at once: two squares are hashed, every other ask is told to come back, and a map tile is still served by the few threads there are. */
+    @Test
+    fun junkAsksLeaveTheServerItsThreads() {
+        pack()
+        val held = CountDownLatch(1)
+        val hashed = AtomicInteger()
+        val live = LiveTiles(listOf(dem), listOf(vector), cacheRoot = File(dir, "cache"), outDir = dir, threads = 1,
+            generateDem = { error("no live terrain in this test") }, fetchOfm = { error("no network in this test") })
+        val store = PieceStore(dir, beforeHash = { hashed.incrementAndGet(); held.await(60, TimeUnit.SECONDS) })
+        PieceRoutes.use(store)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val threads = Executors.newFixedThreadPool(4)
+        server.executor = threads
+        server.createContext("/", live.handler(File(dir, "glyphs"), File(dir, "index.html")) { "http://127.0.0.1" })
+        server.start()
+        try {
+            val client = HttpClient.newHttpClient()
+            val base = "http://127.0.0.1:${server.address.port}"
+            val junk = (0 until 30).map { i ->
+                client.sendAsync(HttpRequest.newBuilder(URI("$base/route/piece?x=${px + i % 3}&y=$py&key=junk$i")).build(), HttpResponse.BodyHandlers.ofString())
+            }
+            val end = System.nanoTime() + 30_000_000_000
+            while (junk.count { it.isDone } < 30 - PieceStore.MAX_HASHING) { check(System.nanoTime() < end) { "asks wait: ${junk.count { it.isDone }} answered" }; Thread.sleep(10) }
+            assertTrue(junk.filter { it.isDone }.all { it.get().statusCode() == 202 && it.get().headers().firstValue("Retry-After").get() == "2" })
+            assertEquals(200, client.send(HttpRequest.newBuilder(URI("$base/osm/14/${px * 8}/${py * 8}.pbf")).timeout(Duration.ofSeconds(20)).build(), HttpResponse.BodyHandlers.discarding()).statusCode())
+            assertEquals(PieceStore.MAX_HASHING, hashed.get())
+            held.countDown()
+            assertEquals(PieceStore.MAX_HASHING, junk.map { it.get(60, TimeUnit.SECONDS).statusCode() }.count { it == 404 })
+            assertEquals(0, store.settle().status()["built"])
+        } finally {
+            held.countDown()
+            server.stop(0)
+            threads.shutdownNow()
+        }
+    }
+
+    @Test
+    fun theSwitches() {
+        pack()
+        val off = PieceStore(dir).apply { enabled = false; fill() }.settle()
+        assertIs<PieceStore.Answer.Off>(off.ask(px, py, key(px)))
+        assertFalse(pieces.exists())
+        // Graph passes off: nothing by itself, a piece when it is asked for, and what a gone pack left still goes.
+        val gone = File(dir, "gone-outdoors-pieces").apply { mkdirs() }
+        File(gone, "1-2-p1-${"0".repeat(32)}.idx").writeText("x")
+        val asked = PieceStore(dir, passes = { false }).apply { fill() }.settle()
+        assertFalse(gone.exists() || pieces.exists())
+        assertIs<PieceStore.Answer.Building>(asked.ask(px, py, key(px)))
+        assertIs<PieceStore.Answer.Ready>(asked.settle().ask(px, py, key(px)))
+    }
+
+    @Test
+    fun thePassWaitsForABuildAndAnAskDoesNot() {
+        pack()
+        val store = PieceStore(dir)
+        store.builds.incrementAndGet()
+        store.fill()
+        store.ask(px, py, key(px))
+        val end = System.nanoTime() + 60_000_000_000
+        while (store.ask(px, py, key(px)) !is PieceStore.Answer.Ready) { check(System.nanoTime() < end); Thread.sleep(10) }
+        Thread.sleep(300)
+        assertEquals(1, store.status()["built"])
+        assertFalse(store.idle())
+        store.builds.decrementAndGet()
+        assertEquals(2, store.settle().status()["built"])
+    }
+
+    @Test
+    fun aMarkedPackIsNotReadAgainUntilAVersionChanges() {
+        pack()
+        PieceStore(dir).apply { fill() }.settle()
+        val mark = File(pieces, PieceStore.MARK)
+        val text = mark.readText()
+        val part = File(pieces, "1-2-x.idx.999999999-1.part").apply { writeText("half") }
+        val again = PieceStore(dir, beforeHash = { error("hashed again") })
+        for (x in px..px + 2) assertEquals(listOf(key(x)), assertIs<PieceStore.Answer.None>(again.ask(x, py, "junk")).have)
+        again.fill()
+        again.settle()
+        assertFalse(part.exists(), "a part file in a finished pack's folder")
+        assertEquals(text, mark.readText())
+        // The tile hash's version, then the key's layout: the pass reads everything again and writes its own mark.
+        for ((now, before) in listOf(" h${TileHash.VERSION} " to " h0 ", " ${PieceKey.PREFIX} " to " p0- ")) {
+            assertTrue(now in text)
+            mark.writeText(text.replaceFirst(now, before).replace(key(px), "p1-" + "0".repeat(32)))
+            val store = PieceStore(dir).apply { fill() }.settle()
+            assertEquals(text, mark.readText(), before)
+            assertIs<PieceStore.Answer.Ready>(store.ask(px, py, key(px)))
+        }
+    }
+
+    /** Other tiles under the same size and time: no ask can see it before the tiles are read, but none stays at "building". */
+    @Test
+    fun aPackChangedUnderTheSameSizeAndTime() {
+        // The note keeps the tiles out of the archive's first 16 KB, which an open reader remembers.
+        val note = kotlin.random.Random(1).nextBytes(30_000).joinToString("") { "%02x".format(it) }
+        pack("Road", note)
+        val old = key(px)
+        PieceStore(dir).apply { fill() }.settle()
+        File(pieces, "$px-$py-$old.idx").delete() // the mark counts it, and is put right below: only the key is wrong then
+        File(pieces, PieceStore.MARK).let { m -> m.writeText(m.readText().replaceFirst("\n2\n", "\n1\n")) }
+        val store = PieceStore(dir, beforeHash = { assertFalse(File(pieces, PieceStore.MARK).exists(), "a marked pack was hashed") })
+        assertEquals(listOf(old), assertIs<PieceStore.Answer.None>(store.ask(px, py, "junk")).have)
+        val stamps = listOf(vector, dem).map { it.length() to it.lastModified() }
+        pack("Path", note)
+        for ((f, s) in listOf(vector, dem).zip(stamps)) f.setLastModified(s.second)
+        assertEquals(stamps, listOf(vector, dem).map { it.length() to it.lastModified() })
+        assertIs<PieceStore.Answer.Building>(store.ask(px, py, old))
+        assertEquals(listOf(key(px)), assertIs<PieceStore.Answer.None>(store.settle().ask(px, py, old)).have)
+        assertNotEquals(old, key(px))
     }
 }

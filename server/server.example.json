@@ -5,6 +5,7 @@
   "cacheDir": "cache",
   "outDir": "out",
   "buildGraphs": true,
+  "pieces": true,
   "glyphsDir": null,
   "fetchGlyphs": true,
   "glyphsUrl": "https://protomaps.github.io/basemaps-assets/fonts/",

@@ -337,7 +337,7 @@ class BuildRoutes(
             }
             for (job in made) {
                 jobs[job.id] = job
-                executor.execute { run(job) }
+                executor.execute { PieceRoutes.pausing(live) { run(job) } } // T582: the pieces' pass waits meanwhile
             }
             return made.first()
         }

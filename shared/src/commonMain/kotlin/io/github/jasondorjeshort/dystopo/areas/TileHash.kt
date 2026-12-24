@@ -38,6 +38,7 @@ import io.github.jasondorjeshort.dystopo.png.PngDecoder
  * versions. A tile the source has none of has no hash (the callers keep a mark for it).
  */
 object TileHash {
+    /** Also in the mark of a finished pass over a pack's routing pieces (the server's `PieceStore`): a change makes every pack be done again. */
     const val VERSION = 1
     const val BYTES = 16
 
