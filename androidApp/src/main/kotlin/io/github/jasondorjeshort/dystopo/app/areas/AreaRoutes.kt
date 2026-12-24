@@ -288,6 +288,9 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   build that long before each partition, so a test sees one under way (0 ends it). Answers `deleted`, `holdMs`, `owed` and `ask`.
  *   `GET /areas/resume` `chain.build` is the build-only work (`enqueued`, `running`, `work`, `runs`, `last`, `lastAsk`,
  *   `building`, `pendingBuild`); `last.graphs` the check's ask on an opening.
+ * - T578a: `POST /areas/fixture/old-graph?id=<area>` or `?pack=<map in use>` (debug builds) puts its route network back as the last
+ *   release before the routing pieces left it: one graph file of version 8 (an area's with its mark), its pieces deleted, so the
+ *   next opening or route takes it over. Answers `bytes` and `owed`.
  * - T508 (the user-initiated job, [DownloadJobService]): `GET /areas/download` adds `runner` (`job`, `worker` or null), `jobId`,
  *   `jobPending` and `job` ([DownloadJobService.json]; also `GET /areas/download/job`). `POST /areas/download/job` (debug builds):
  *   `fail=1|0` forces `RESULT_FAILURE` on every schedule (the fallback to the chain) or not, `probe=N` a job that only holds its
@@ -311,6 +314,7 @@ object AreaRoutes {
 
     private fun route(app: DystopoApp, r: Request): Response {
         graphStaleRoutes(app, r)?.let { return it } // T473
+        oldGraphRoute(app, r)?.let { return it } // T578a
         refreshRoutes(r)?.let { return it } // T443d
         staleRoutes(r)?.let { return it } // T443c: before T443b's (it adds to `GET /areas/cells`)
         cellRoutes(r)?.let { return it } // T443b
@@ -1028,6 +1032,19 @@ private fun graphStaleRoutes(app: DystopoApp, r: Request): Response? {
     return Response.json(linkedMapOf("id" to rec?.id, "deleted" to deleted, "holdMs" to routing.holdMs, "owed" to io.github.jasondorjeshort.dystopo.app.routing.GraphBuilds.owed(app).map { it.id }, "ask" to ask))
 }
 // end T473
+
+// T578a
+/** `POST /areas/fixture/old-graph?id=<area>|pack=<map>` ([AreaRoutes]' comment), debug builds; null for any other path. */
+private fun oldGraphRoute(app: DystopoApp, r: Request): Response? {
+    if (r.method != "POST" || r.path != "/areas/fixture/old-graph") return null
+    if (!io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG) return Response.json(mapOf("error" to "debug builds only"), 403)
+    val routing = io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
+    val bytes = r.query["id"]?.let { id -> routing.oldGraph(app, Areas.get(id) ?: throw NoSuchElementException("no area '$id'")) }
+        ?: r.query["pack"]?.let { p -> io.github.jasondorjeshort.dystopo.app.routing.RoutePlanner.oldGraph(app, p) ?: throw NoSuchElementException("no map in use '$p'") }
+        ?: throw IllegalArgumentException("id=<area> or pack=<map>")
+    return Response.json(linkedMapOf("bytes" to bytes, "owed" to io.github.jasondorjeshort.dystopo.app.routing.GraphBuilds.owed(app).map { it.id }))
+}
+// end T578a
 
 // T508
 /** T508: `GET /areas/download`'s runner fields: `runner` (`job`, `worker` or null), `jobId`, `jobPending`, and `job` ([DownloadJobService.json]). */

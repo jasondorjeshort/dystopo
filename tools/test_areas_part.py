@@ -121,6 +121,22 @@ class ClearRestart(unittest.TestCase):
         self.assertIn("each time", r["error"])
 
 
+class RoutePieces(unittest.TestCase):
+    def test_what_the_shared_pieces_get_wrong(self):
+        good = {"distanceM": 6000.0, "layers": ["area", "area"], "blocks": 4, "buildsAfterBoth": 4, "holes": [],
+                "upgrade": {"built": 0, "adopted": 3, "distanceM": 6010.0, "oldFileLeft": False},
+                "kill": {"stoppedAt": 1, "resumedFrom": 1, "built": 2, "of": 3}}
+        self.assertEqual(part.pieces_problems(good), [])
+        self.assertEqual(part.pieces_problems({**good, "kill": {**good["kill"], "resumedFrom": 2, "built": 1}}), [], "the piece in work was done after all")
+        for more, says in (({"layers": ["area", "disc"]}, "no route across"), ({"buildsAfterBoth": 5}, "5 pieces built for 4 blocks"),
+                           ({"upgrade": {**good["upgrade"], "built": 1}}, "not taken over"), ({"upgrade": {**good["upgrade"], "distanceM": None}}, "not taken over"),
+                           ({"upgrade": {**good["upgrade"], "oldFileLeft": True}}, "file is still there"),
+                           ({"kill": {**good["kill"], "resumedFrom": 0, "built": 3}}, "lost more than"), ({"holes": ["11/1/1: gone"]}, "holes")):
+            got = part.pieces_problems({**good, **more})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(says, got[0])
+
+
 class FakeCtx:
     """The steps' own calls, with no device behind them."""
     server = "http://10.0.2.2:1"

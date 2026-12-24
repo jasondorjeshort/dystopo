@@ -120,9 +120,9 @@ class RoutePiecesTest {
     }
 
     private inner class Phone(vararg val copies: Copy, val browsed: Map<Triple<Int, Int, Int>, ByteArray> = emptyMap()) {
-        val asked = HashSet<Triple<Int, Int, Int>>()
+        val asked = HashSet<Pair<Holdings.Role, Triple<Int, Int, Int>>>()
         private fun of(copy: String, role: Holdings.Role, z: Int, x: Int, y: Int): ByteArray? {
-            asked += Triple(z, x, y)
+            asked += role to Triple(z, x, y)
             return copies.firstOrNull { it.id(role) == copy }?.let { if (role == Holdings.Role.DEM) it.heights else it.roads }?.get(Triple(z, x, y))
         }
         private fun role(ext: String) = if (ext == "png") Holdings.Role.DEM else Holdings.Role.VECTOR
@@ -142,7 +142,6 @@ class RoutePiecesTest {
     private inner class Work(val stopAfter: Int = Int.MAX_VALUE) : PieceRun.Work {
         val built = ArrayList<Square>(); val adopted = ArrayList<Square>()
         override fun checkpoint() { if (built.size + adopted.size >= stopAfter) throw Kill() }
-        override fun progress(done: Int, of: Int) {}
         override fun admit(s: Square, size: Sizes) { assertTrue(size.densestEstimateBytes > 0) }
         override fun built(s: Square, piece: PartitionedGraphBuild.Piece?, ms: Long) { built += s }
         override fun adopted(s: Square, ms: Long) { adopted += s }
@@ -185,7 +184,7 @@ class RoutePiecesTest {
         val browsed = Phone(Copy("t", map = true).fill(west).apply { roads.remove(hole) }, browsed = mapOf(hole to road(1, 1, "Seen")))
         assertNotNull(browsed.held.read(Holdings.Role.VECTOR, hole.first, hole.second, hole.third), "the map draws it")
         assertEquals(lacking.key, browsed.picked.tiles(west)!!.key)
-        assertFalse((13 to hole.second / 2) in empty.asked.map { it.first to it.second }, "no wider road tile is read for it")
+        for (p in listOf(empty, without)) assertTrue(p.asked.none { (role, t) -> role == Holdings.Role.VECTOR && t.first < 14 }, "no wider road tile is read for it")
     }
 
     @Test
@@ -323,8 +322,7 @@ class RoutePiecesTest {
         for (i in 0 until end) h = (h xor (bytes[i].toInt() and 0xFF)) * 0x01000193
         for (i in 0..3) bytes[end + i] = (h ushr (8 * i)).toByte()
         val file = File(dir, "a-graph.idx").apply { writeBytes(bytes) }
-        val own = CopyTiles(14, { z, x, y -> area.roads[Triple(z, x, y)] }, { 13 }, { z, x, y -> area.heights[Triple(z, x, y)] }, { false }, drive = true)
-        return assertNotNull(OldGraph.open(file, own) { it.source.fingerprint == "a:1" })
+        return assertNotNull(OldGraph.open(file, Phone(area).picked.of(14) { "area:src" in it.holders }) { it.source.fingerprint == "a:1" })
     }
 
     @Test
@@ -338,10 +336,12 @@ class RoutePiecesTest {
         val store = PieceStore(pieces)
         val work = Work()
         val r = run(store, phone, work)
-        r.adopt(old, both)
+        r.adopt(old)
         assertEquals(both.toSet(), work.adopted.toSet())
-        assertFalse(old.file.exists(), "the old file goes once every piece is there")
+        assertFalse(r.retire(old, both), "it stays, and answers, until every block's tiles were looked at")
         both.forEach { assertNotNull(r.bring(it)) }
+        assertTrue(r.retire(old, both))
+        assertFalse(old.file.exists(), "the old file goes once every piece is there")
         assertTrue(work.built.isEmpty(), "their key is the picked tiles'")
         assertEquals(before, assertIs<RouteResult.Found>(crosses(store, phone)).plan.distanceM, 1.0)
     }
@@ -350,14 +350,16 @@ class RoutePiecesTest {
     fun aKillMidAdoptionKeepsTheOldFileAndGoesOnAfterTheLastPiece() {
         val area = Copy("src", map = false).fill(west, east)
         val old = oldGraph(area)
-        try { run(PieceStore(pieces), Phone(area), Work(stopAfter = 1)).adopt(old, both); error("not killed") } catch (_: Kill) {}
+        try { run(PieceStore(pieces), Phone(area), Work(stopAfter = 1)).adopt(old); error("not killed") } catch (_: Kill) {}
         assertTrue(old.file.isFile)
         assertEquals(1, files().size)
         val work = Work()
-        run(PieceStore(pieces), Phone(area), work).adopt(old, both)
+        val r = run(PieceStore(pieces), Phone(area), work)
+        r.adopt(old)
         assertEquals(1, work.adopted.size)
         assertEquals(2, files().size)
-        assertFalse(old.file.exists())
+        both.forEach { r.bring(it) }
+        assertTrue(work.built.isEmpty() && r.retire(old, both))
     }
 
     @Test
@@ -366,7 +368,16 @@ class RoutePiecesTest {
         oldGraph(area, version = 8)
         val file = File(dir, "a-graph.idx")
         file.writeBytes(file.readBytes().also { it[4] = 7 })
-        assertNull(OldGraph.open(file, CopyTiles(14, { _, _, _ -> null }, { null }, { _, _, _ -> null }, { true }, true)) { true })
+        assertNull(OldGraph.open(file, Phone(area).picked) { true })
+    }
+
+    @Test
+    fun aBlockWithNothingInItIsAskedOnce() {
+        val phone = Phone(Copy("src", map = false).apply { for ((x, y) in PieceKey.tiles(west.x, west.y, 14)) roads[Triple(14, x, y)] = ByteArray(0) })
+        val r = run(PieceStore(pieces), phone, Work())
+        assertTrue(r.lacks(west))
+        assertNull(r.bring(west))
+        assertFalse(r.lacks(west))
     }
 
     // ---- the network of several holders ----
@@ -382,10 +393,23 @@ class RoutePiecesTest {
     }
 
     @Test
+    fun aMapsBlocksAreThoseItsTilesLieIn() {
+        val ids = both.flatMap { PieceKey.tiles(it.x, it.y, 14) }.map { (x, y) -> TileIds.fromZxy(14, x, y) }
+        assertEquals(both.toSet(), RoutePieces.squares(14, ids.asSequence()).toSet())
+        assertEquals(listOf(west), RoutePieces.squares(11, sequenceOf(TileIds.fromZxy(11, px, py))))
+    }
+
+    @Test
     fun onlyABlockNothingLiesOverIsSwept() {
         val box = doubleArrayOf(-121.76, 46.78, -121.74, 46.80)
         assertEquals(listOf(Square(5, 5)), RoutePieces.orphans(setOf(west, Square(5, 5)), listOf(box)))
         assertContentEquals(emptyList<Square>().toTypedArray(), RoutePieces.orphans(emptySet(), emptyList()).toTypedArray())
+    }
+
+    @Test
+    fun anAreaWhoseRecordWasNotReadKeepsEveryPiece() {
+        assertFalse(RoutePieces.missing(listOf("a1b2c3.json", "a1b2c3-graph.mark", "areas.json", "a1b2c3.raise.json"), setOf("a1b2c3")))
+        assertTrue(RoutePieces.missing(listOf("a1b2c3.json", "a9f8e7.json"), setOf("a1b2c3")))
     }
 
     private companion object {

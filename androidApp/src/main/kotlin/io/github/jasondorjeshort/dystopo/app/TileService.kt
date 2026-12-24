@@ -313,10 +313,11 @@ fun HeldTile.hash(): ByteArray? = bytes?.takeIf { it.isNotEmpty() }?.let { io.gi
 
 /**
  * For who builds from the tiles the phone keeps: the first copy of tile z/x/y of [role] that has something in it, at this very zoom
- * (an empty tile is as none, and no ancestor stands in), none held as one of [but] ([HeldTile.How.BROWSED] for routing). Null: none.
+ * (an empty tile is as none, and no ancestor stands in), none held as one of [but] ([HeldTile.How.BROWSED] for routing), and of the
+ * copies [only] takes. Null: none.
  */
-fun HeldTiles.filled(role: Holdings.Role, z: Int, x: Int, y: Int, but: Set<HeldTile.How>): HeldTile? =
-    at(role, z, x, y).firstOrNull { it.how !in but && it.bytes?.isNotEmpty() == true }
+fun HeldTiles.filled(role: Holdings.Role, z: Int, x: Int, y: Int, but: Set<HeldTile.How>, only: (HeldTile) -> Boolean = { true }): HeldTile? =
+    at(role, z, x, y).firstOrNull { it.how !in but && only(it) && it.bytes?.isNotEmpty() == true }
 // end T578a
 
 /**

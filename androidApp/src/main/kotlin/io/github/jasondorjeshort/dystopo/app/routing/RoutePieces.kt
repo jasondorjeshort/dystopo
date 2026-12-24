@@ -77,6 +77,7 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
     private val pieces = HashMap<Square, LinkedHashMap<String, Piece>>() // least recently used first
     private val stamps = HashMap<Square, LinkedHashMap<String, String>>()
     private var loaded = false
+    private val writing = Any() // one writer: an area's and a map's work may take over the same block at once
 
     private fun load() {
         if (loaded) return
@@ -144,6 +145,9 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
         return p
     }
 
+    /** The piece of [s] used last, whatever its key; null without one that stands. */
+    fun last(s: Square): Piece? = keys(s).asReversed().firstNotNullOfOrNull { get(s, it) }
+
     /** [get] of the key known for [stamp]. */
     fun current(s: Square, stamp: String): Piece? = keyAt(s, stamp)?.let { get(s, it) }
 
@@ -156,8 +160,8 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
     }
 
     /** Puts [bytes] in place as [s]'s piece of [key] and reads it back; throws an [IOException] when it is not there whole. */
-    fun put(s: Square, key: String, bytes: ByteArray): Piece {
-        synchronized(this) { load() }
+    fun put(s: Square, key: String, bytes: ByteArray): Piece = synchronized(writing) {
+        get(s, key)?.let { return it } // another holder of the block put it there meanwhile
         dir.mkdirs()
         val file = File(dir, "${s.x}-${s.y}-$key.idx")
         val part = File(dir, file.name + PART)
@@ -170,7 +174,7 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
             m.remove(key)?.graph?.archive?.let(forget)
             m[key] = p
         }
-        return p
+        p
     }
 
     /** Reads the piece of [s] with [key] again from the disk (a route found it damaged): deleted unless it is whole after all. */
@@ -294,18 +298,22 @@ class SquareTiles(
  * and an empty tile is as none, so no wider tile stands in for it.
  *
  * [mapsOver] names the open maps over a block and [drives] says whether a map's archive knows the roads for cars.
+ * With [only] and [zoom], the map tiles of one copy alone at one zoom: what a graph built before there were pieces was built from.
  */
 class PickedTiles(
     private val held: HeldTiles, private val pick: (BlockKey) -> HeldBlock, private val mapsOver: (Square) -> List<String> = { emptyList() },
-    private val drives: (copy: String) -> Boolean = { true },
+    private val drives: (copy: String) -> Boolean = { true }, private val only: (HeldTile) -> Boolean = { true }, private val zoom: Int? = null,
 ) : SquareTiles.Source {
-    private fun tile(role: Holdings.Role, z: Int, x: Int, y: Int): HeldTile? = held.filled(role, z, x, y, NOT_KEPT)
+    private fun tile(role: Holdings.Role, z: Int, x: Int, y: Int): HeldTile? = held.filled(role, z, x, y, NOT_KEPT) { role == Holdings.Role.DEM || only(it) }
+
+    /** The same door, the map tiles of the copies [only] takes, at [zoom]. */
+    fun of(zoom: Int, only: (HeldTile) -> Boolean) = PickedTiles(held, pick, mapsOver, drives, only, zoom)
     override fun mapTile(z: Int, x: Int, y: Int): ByteArray? = tile(Holdings.Role.VECTOR, z, x, y)?.bytes
     override fun height(z: Int, x: Int, y: Int): ByteArray? = tile(Holdings.Role.DEM, z, x, y)?.bytes
 
     override fun tiles(s: Square): SquareTiles? {
         val b = pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))
-        val z = mapZoom(b) { tz -> PieceKey.tiles(s.x, s.y, tz).any { (x, y) -> tile(Holdings.Role.VECTOR, tz, x, y) != null } } ?: return null
+        val z = zoom ?: mapZoom(b) { tz -> PieceKey.tiles(s.x, s.y, tz).any { (x, y) -> tile(Holdings.Role.VECTOR, tz, x, y) != null } } ?: return null
         val copies = HashSet<Pair<String, MapSchema?>>()
         val tops = PieceKey.MAX_HEIGHT_ZOOM downTo LEAST_HEIGHT_ZOOM
         val top = tops.firstOrNull { hz -> PieceKey.tiles(s.x, s.y, hz).any { (x, y) -> tile(Holdings.Role.DEM, hz, x, y) != null } }
@@ -366,18 +374,6 @@ class PickedTiles(
     }
 }
 
-/** T578a: the tiles of one copy alone, at its own zoom [z]: what a graph built before there were pieces was built from. */
-class CopyTiles(
-    private val z: Int, private val map: (z: Int, x: Int, y: Int) -> ByteArray?, private val heightMax: (Square) -> Int?, private val dem: (z: Int, x: Int, y: Int) -> ByteArray?,
-    private val openMapTiles: (Square) -> Boolean, private val drive: Boolean,
-) : SquareTiles.Source {
-    override fun mapTile(z: Int, x: Int, y: Int): ByteArray? = map(z, x, y)?.takeIf { it.isNotEmpty() }
-    override fun height(z: Int, x: Int, y: Int): ByteArray? = dem(z, x, y)?.takeIf { it.isNotEmpty() }
-    override fun tiles(s: Square): SquareTiles? = SquareTiles.of(
-        s, z, { x, y -> mapTile(z, x, y)?.let(TileHash::map) }, heightMax(s), { hz, x, y -> height(hz, x, y)?.let(TileHash::elevation) }, { openMapTiles(s) }, { drive },
-    )
-}
-
 /**
  * T578a: a graph file from before there were pieces, one for a whole area or pack, current for its tiles: [piece] cuts a block's
  * piece out of it. Read by range, opened and closed for each, so it may be deleted at any time.
@@ -412,6 +408,7 @@ class OldGraph(val file: File, val archive: GraphTileArchive, val own: SquareTil
  * T578a: brings the pieces of one area's or map's blocks up to date: those current by their stamp cost nothing; the graph its
  * holder has from before is cut into pieces ([adopt]); then each block's tiles are read and hashed, and only a block no piece has
  * the key of is built. Each piece is on the disk before the next is begun, so a stop at any moment loses at most the one in work.
+ * The old graph's file stays, and answers, until every block is current ([retire]).
  * [work] is told and may throw at any piece.
  */
 class PieceRun(
@@ -419,11 +416,11 @@ class PieceRun(
     private val moved: (Square) -> Any? = { null },
 ) {
     interface Work {
-        /** Before each piece and each tile read of a build: waits for the screen or a notified job, throws when the build is cancelled. */
+        /** At each tile read of a build: waits for the screen or a notified job, throws when the build is cancelled. */
         fun checkpoint()
 
-        /** [done] of the blocks are current. */
-        fun progress(done: Int, of: Int)
+        /** Before each piece taken over or built. */
+        fun begin(s: Square) = checkpoint()
 
         /** Before a build: asks for the memory of [size], or throws. */
         fun admit(s: Square, size: Sizes)
@@ -434,18 +431,24 @@ class PieceRun(
         fun adopted(s: Square, ms: Long) {}
     }
 
-    /** The piece of [s] that is current by its stamp, or null: then its tiles are to be read. */
+    /** The piece of [s] that is current by its stamp, or null: then its tiles are to be read ([lacks]). */
     fun current(s: Square): PieceStore.Piece? = picked.stamp(s)?.let { store.current(s, it) }
 
+    /** Whether [s] is to be brought up to date: no current piece, and not known to have no map tile. */
+    fun lacks(s: Square): Boolean = picked.stamp(s).let { it != null && store.keyAt(s, it) != NONE && store.current(s, it) == null }
+
+    /** The blocks [old] has a piece for. */
+    private fun blocks(old: OldGraph) = old.archive.entries.map { Square(it.x, it.y) }
+
     /**
-     * Copies every block of [old] into the store, keyed by [OldGraph.own]'s tiles; then, each read back, deletes the old file.
-     * Stopped midway, the next run goes on after the last piece: the old file stays until the last is there.
+     * Copies every block of [old] into the store, keyed by [OldGraph.own]'s tiles, each read back. Stopped midway, the next run
+     * goes on after the last piece. The old file stays ([retire]).
      */
-    fun adopt(old: OldGraph, squares: List<Square>, done: () -> Int = { 0 }) {
-        for (s in (old.archive.entries.map { Square(it.x, it.y) } + squares).distinct()) {
+    fun adopt(old: OldGraph) {
+        for (s in blocks(old)) {
             val was = store.keyAt(s, old.stamp)
             if (was != null && store.get(s, was) != null) continue
-            work.checkpoint()
+            work.begin(s)
             val t0 = System.nanoTime()
             val key = was ?: old.own.tiles(s)?.key ?: continue // no tile there any more: no route needs it
             if (store.get(s, key) == null) {
@@ -453,22 +456,24 @@ class PieceRun(
                 work.adopted(s, (System.nanoTime() - t0) / 1_000_000)
             }
             store.know(s, old.stamp, key)
-            work.progress(done(), squares.size)
         }
-        old.file.delete()
     }
 
-    /** The piece [old] left for [s], or null. */
-    fun adopted(s: Square, old: OldGraph): PieceStore.Piece? = store.keyAt(s, old.stamp)?.let { store.get(s, it) }
+    /** Deletes [old]'s file when each of its blocks was taken over and read back whole, and none of [squares] waits for a build. */
+    fun retire(old: OldGraph, squares: List<Square>): Boolean {
+        if (squares.any(::lacks) || blocks(old).any { store.keyAt(it, old.stamp) == null && old.own.tiles(it) != null }) return false
+        return old.file.delete()
+    }
 
     /** [s]'s current piece, built when there is none; null when no map tile is held there. */
     fun bring(s: Square): PieceStore.Piece? {
         repeat(TRIES) {
             val stamp = picked.stamp(s) ?: return null
             store.current(s, stamp)?.let { return it }
-            work.checkpoint()
+            if (store.keyAt(s, stamp) == NONE) return null
+            work.begin(s)
             val was = moved(s)
-            val t = picked.tiles(s) ?: return null
+            val t = picked.tiles(s) ?: run { if (moved(s) == was) store.know(s, stamp, NONE); return null }
             var piece = store.get(s, t.key)
             if (piece == null) {
                 work.admit(s, AreaGraphFiles.measure(t.z, t.ids.sorted(), openMapTiles = t.openMapTiles) { z, x, y -> picked.mapTile(z, x, y) })
@@ -493,8 +498,11 @@ class PieceRun(
         throw IOException("the tiles of $s keep changing")
     }
 
-    private companion object {
-        const val TRIES = 5
+    companion object {
+        private const val TRIES = 5
+
+        /** Kept as the key of a block whose copies have no map tile with something in it. */
+        const val NONE = "none"
     }
 }
 
@@ -516,13 +524,54 @@ object RoutePieces {
 
     fun picked(app: DystopoApp): PickedTiles {
         val t = app.tiles
-        return PickedTiles(t.held, t.picks::block, { s -> mapsOver(t.packs, s) }) { copy -> t.packs.regions.firstOrNull { it.osmId == copy }?.osm?.let { RoutingGraphBuilder.driveCapable(it.metadata) } ?: true }
+        return PickedTiles(t.held, t.picks::block, { s -> mapsOver(t.packs, s) }, drives = { copy -> t.packs.regions.firstOrNull { it.osmId == copy }?.osm?.let { RoutingGraphBuilder.driveCapable(it.metadata) } ?: true })
     }
 
     private fun mapsOver(packs: PackSet, s: Square): List<String> {
         val t = PackPrecedence.tileBounds(PartitionedGraphBuild.ZOOM, s.x, s.y)
         fun over(b: io.github.jasondorjeshort.dystopo.packs.PackBounds) = b.minLon < t.maxLon && t.minLon < b.maxLon && b.minLat < t.maxLat && t.minLat < b.maxLat
         return packs.regions.flatMap { r -> listOfNotNull(r.osmId.takeIf { r.osmCoverage?.bounds?.let(::over) == true }, r.demId.takeIf { r.demCoverage?.bounds?.let(::over) == true }?.let { "dem $it" }) }
+    }
+
+    /**
+     * The network over [squares] as it stands: each block's current piece; else the one cut from its holder's [old] graph; else,
+     * where [standing] (the holder's own tiles are those its pieces were made for, only another copy is the pick since), the piece
+     * used there last. [mine] says whether the holder's copy is the block's pick.
+     */
+    fun net(app: DystopoApp, squares: List<Square>, old: OldGraph?, standing: Boolean, mine: (HeldBlock) -> Boolean): PieceNet {
+        val p = picked(app)
+        val had = old?.archive?.entries?.map { Square(it.x, it.y) }?.toSet().orEmpty()
+        val out = LinkedHashMap<Square, PieceNet.Held>()
+        for (s in squares) {
+            val stamp = p.stamp(s) ?: continue
+            val now = store.current(s, stamp)
+            if (now != null) { out[s] = PieceNet.Held(now.graph, PieceNet.CURRENT, now.length); continue }
+            if (store.keyAt(s, stamp) == PieceRun.NONE) continue
+            val rank = if (mine(app.tiles.picks.block(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y)))) PieceNet.PICKED else PieceNet.OTHER
+            if (s in had) out[s] = PieceNet.Held(old!!.piece(s), rank, 0)
+            else if (standing) store.last(s)?.let { out[s] = PieceNet.Held(it.graph, rank, it.length) }
+        }
+        return PieceNet(out)
+    }
+
+    /** Pure: the blocks the tiles [ids] of zoom [z] (z11 or deeper) lie in, in their order. */
+    fun squares(z: Int, ids: Sequence<Long>): List<Square> {
+        val up = z - PartitionedGraphBuild.ZOOM
+        return ids.map { id -> TileIds.toZxy(id).let { Square(it.x shr up, it.y shr up) } }.distinct().toList()
+    }
+
+    /** A build the heap guard refused at [square]; [never]: it can never fit this phone's heap. */
+    class Refused(val admission: HeapGuard.Admission, val square: Square, val estimateBytes: Long, val never: Boolean) : Exception("routes for $square were refused by the heap guard")
+
+    /** Asks the heap guard for the memory of block [s]'s build of [size] for [title]: only when the heap free now is under it, or a test's limit is set. */
+    fun admit(title: String, s: Square, size: Sizes, force: Boolean): HeapGuard.Admission? {
+        val est = size.densestEstimateBytes
+        val limit = RoutePlanner.guardMaxBytes
+        if (force || limit == null && est <= HeapGuard.Heap.now().spareBytes) return null
+        val never = limit == null && AreaRouting.cannotFit(est, Runtime.getRuntime().maxMemory())
+        val a = HeapGuard.admitBuild("routes $title $s", est, false, limit, if (never) 0L else HeapGuard.BUILD_WAIT_MS)
+        if (a.refused) throw Refused(a, s, est, never)
+        return a
     }
 
     /** What the pieces were looked up under: another value, and an open network is looked up again before the next route. */
@@ -560,22 +609,45 @@ object RoutePieces {
     fun holes(): List<String> = RoutePlanner.tileCache.corrupt().mapNotNull { c -> PIECE.matchEntire(c["file"].toString())?.let { "${Square(it.groupValues[1].toInt(), it.groupValues[2].toInt())}: ${c["error"]}" } }
 
     /**
-     * Deletes the pieces of blocks nothing on the phone lies over any more: no area, whatever its state, and no offline map,
-     * switched on or off, by their boxes. Any doubt (a list not read) keeps them all.
+     * Deletes the pieces of blocks nothing on the phone lies over any more: no area, whatever its state, and no offline map, in use,
+     * switched off or not opened, by their boxes. Pieces took hours to build, so any doubt keeps them all: an area whose manifest is
+     * there and whose record is not ([missing]: the records were not read whole), a map with an archive that does not read.
      */
     fun sweep(app: DystopoApp) {
         runCatching {
-            val maps = (app.tiles.packs.holdings() + Areas.lookupHoldings()).filter { it.kind == Holdings.Kind.MAP }.mapNotNull { it.stored(Holdings.Role.VECTOR) }
-            if (maps.any { it.bounds == null }) return
-            val boxes = (Areas.all().map { it.area.bounds } + maps.map { it.bounds!! }).map { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) }
+            val areas = Areas.all()
+            val manifests = File(app.filesDir, Areas.DIR).list() ?: if (areas.isEmpty()) emptyArray() else return
+            if (missing(manifests.toList(), areas.map { it.id }.toSet())) return
+            val maps = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).list()
+            if (maps.any { it.errors.isNotEmpty() || it.info.bounds == null }) return
+            val boxes = (areas.map { it.area.bounds } + maps.map { it.info.bounds!! }).map { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) }
             for (s in orphans(store.squares(), boxes)) store.remove(s)
         }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: the sweep", it) }
     }
+
+    /** Pure: whether [files], the areas' folder, has the manifest (`<id>.json`) of an area that is not one of [records]. */
+    fun missing(files: List<String>, records: Set<String>): Boolean = files.any { f -> MANIFEST.matchEntire(f)?.let { it.groupValues[1] !in records } == true }
+
+    private val MANIFEST = Regex("^(a[0-9a-f]{4,16})\\.json$")
 
     /** Pure: those of [squares] no box of [boxes] (west, south, east, north) touches. */
     fun orphans(squares: Set<Square>, boxes: List<DoubleArray>): List<Square> = squares.filter { s ->
         val t = PackPrecedence.tileBounds(PartitionedGraphBuild.ZOOM, s.x, s.y)
         boxes.none { it[0] <= t.maxLon && t.minLon <= it[2] && it[1] <= t.maxLat && t.minLat <= it[3] }
+    }
+
+    // ---- debug: a graph as the last release left it (`POST /areas/fixture/old-graph`) ----
+
+    /** The mark's format line of the last release before the pieces (v0.1.60). */
+    const val OLD_FORMAT = "dysg8-z11"
+
+    /** Pure: [g] as a graph file of version 8: this version's, whose layout is the same, under 8 and with the header's checksum made to fit. */
+    fun oldFile(g: io.github.jasondorjeshort.dystopo.routing.RoutingGraph): ByteArray = GraphTileFile.encode(g).also { b ->
+        val end = 9 + (0..3).sumOf { (b[5 + it].toInt() and 0xFF) shl (8 * it) } - 4
+        b[4] = 8
+        var h = 0x811C9DC5.toInt() // FNV-1a, as [GraphTileFile] writes it
+        for (i in 0 until end) h = (h xor (b[i].toInt() and 0xFF)) * 0x01000193
+        for (i in 0..3) b[end + i] = (h ushr (8 * i)).toByte()
     }
 
     fun json(): Map<String, Any?> = linkedMapOf(
@@ -589,8 +661,15 @@ object RoutePieces {
  * route takes: a current piece first, then the old graph of the copy that is the block's pick, then any other old graph.
  */
 class PieceNet(val files: Map<Square, Held>) {
-    class Held(val file: PieceFile, val rank: Int)
+    class Held(val file: PieceFile, val rank: Int, val bytes: Long = 0)
 
+    fun has(lat: Double, lon: Double): Boolean = Square(
+        io.github.jasondorjeshort.dystopo.geo.WebMercator.lonToX(lon, PartitionedGraphBuild.ZOOM).toInt(), io.github.jasondorjeshort.dystopo.geo.WebMercator.latToY(lat, PartitionedGraphBuild.ZOOM).toInt(),
+    ) in files
+
+    val bytes: Long get() = files.values.sumOf { it.bytes }
+
+    /** Opens every piece's header. */
     val nodes: Int get() = files.values.sumOf { it.file.archive?.nodeCount ?: 0 }
     val edges: Int get() = files.values.sumOf { it.file.archive?.edgeCount ?: 0 }
 

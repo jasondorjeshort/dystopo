@@ -62,7 +62,7 @@ class GraphNeededTest {
         assertEquals(listOf(AreaRouting.Owed("a0001", "format")), AreaRouting.graphNeeded(listOf(a), mapOf("a0001" to GraphFiles(true, BuildMark(stamp(a), BuildMark.BUILT)))), "a mark from before T559")
         assertEquals(listOf(AreaRouting.Owed("a0001", "format")), AreaRouting.graphNeeded(listOf(a), mapOf("a0001" to GraphFiles(true, BuildMark(stamp(a), BuildMark.BUILT, "dysg6-z11")))), "an older version")
         assertEquals(emptyList(), AreaRouting.graphNeeded(listOf(a), mapOf("a0001" to GraphFiles(true, BuildMark(stamp(a), BuildMark.BUILT, "dysg6-z11"))), "dysg6-z11"))
-        assertEquals("dysg9-z11", AreaRouting.GRAPH_FORMAT)
+        assertEquals("pieces-dysg9-z11", AreaRouting.GRAPH_FORMAT)
         // the user's Cancel and the guard's refusal hold across a format change (their content is the area's)
         assertEquals(emptyList(), AreaRouting.graphNeeded(listOf(a), mapOf("a0001" to GraphFiles(true, BuildMark(stamp(a), BuildMark.CANCELLED, "dysg6-z11")))))
         val m = BuildMark(stamp(a), BuildMark.BUILT, AreaRouting.GRAPH_FORMAT)

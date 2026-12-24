@@ -9822,26 +9822,16 @@ def _t559_drain(srv, timeout=120):
     return left
 
 
-def _t559_patch_old(dev, graph, mark=None):
-    """T559: the graph file (and an area's mark) as an app before T559 left them after the graph version changed: the header's
-    version byte (offset 4, after "DYSG") set to 6, the mark cut to its first two lines. Run with the app stopped."""
-    pkg = debug.DEBUG_PACKAGE
-    dev.shell("run-as", pkg, "sh", "-c", f"'printf \"\\006\" | dd of={graph} bs=1 seek=4 count=1 conv=notrunc'", check_ok=False)
-    if mark:
-        dev.shell("run-as", pkg, "sh", "-c", f"'head -n 2 {mark} > {mark}.t && mv {mark}.t {mark}'", check_ok=False)
-    head = dev.shell("run-as", pkg, "sh", "-c", f"'od -An -tu1 -N5 {graph}{'; cat ' + mark if mark else ''}'", check_ok=False) or ""
-    return head.strip().splitlines()
-
-
-def _t559_opening(dev, srv, launch_now, graph, mark=None):
-    """T559: the app stopped with no work left, [graph] made old, the app opened on screen, then sent Home mid-build. Returns
+def _t559_opening(dev, srv, launch_now, network):
+    """T559: [network]'s graph (`id=<area>` or `pack=<map>`) put back as the last release before the routing pieces left it (T578a's
+    fixture: one file of version 8, an area's with its mark, no piece), the app stopped with no work left and opened on screen, then sent Home mid-build. Returns
     (the reading, the server): `notificationAfterS` (the total from `am start`), `postedAfterS` (the same from the record's own time
     only), `timelineS`, `stageWhy`, `pcCpu` (the PC's CPU in percent in the second
     before the opening and until the notification was seen), `upgrade` (the build's watch, and what holds at Home), `frame`."""
-    r = {"leftWork": _t559_drain(srv)}
+    code, old = srv.call("POST", f"/areas/fixture/old-graph?{network}", timeout=300)
+    r = {"old": [code, old], "leftWork": _t559_drain(srv)}
     dev.shell("am", "force-stop", debug.DEBUG_PACKAGE, check_ok=False)
     time.sleep(1)
-    r["patched"] = _t559_patch_old(dev, graph, mark)
     c0 = _pc_times()
     time.sleep(1)
     c1 = _pc_times()
@@ -9903,7 +9893,7 @@ def t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors):
     r = {}
     try:
         # (a) the upgrade: an old-format graph and mark, then an opening on screen
-        r, srv = _t559_opening(dev, srv, launch_now, f"files/areas/{area}-graph.idx", f"files/areas/{area}-graph.mark")
+        r, srv = _t559_opening(dev, srv, launch_now, f"id={area}")
         _, st = srv.call("GET", "/route/status")
         r["rebuildReason"] = [a.get("rebuildReason") for a in ((st or {}).get("areaRouting") or {}).get("areas") or [] if a.get("area") == area]
         _t559_check("T559 a", r, area, errors)
@@ -9977,7 +9967,7 @@ def t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors):
                 if entry.get("status") != "ready":
                     errors.append(f"(T559 c) the graph of pack {packs[0]} was not built: {entry.get('status')} {entry.get('error')}")
                 else:
-                    r["pack"], srv = _t559_opening(dev, srv, launch_now, entry["file"])
+                    r["pack"], srv = _t559_opening(dev, srv, launch_now, f"pack={packs[0]}")
                     _t559_check("T559 c", r["pack"], f"pack:{packs[0]}", errors)
                     srv = launch()
             finally:
