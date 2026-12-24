@@ -403,4 +403,4 @@ fun askEndedLine(how: GraphBuilds.End, found: Boolean): String = when {
  * later build is of a changed map.
  */
 fun trailNetworkLine(done: Int, total: Int, first: Boolean): String =
-    "Building the trail network" + (if (total > 0) " ${done * 100 / total}%" else "") + " (first use of this map)"
+    "Building the trail network" + (if (total > 0) " ${done * 100 / total}%" else "") + if (first) " (first use of this map)" else ""

@@ -179,7 +179,7 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
         val key = keyAt(s, stamp)
         if (key != WAITS && !(changing && key == null)) return false
         val built = pieces[s]?.values?.maxOfOrNull { it.modified } ?: return false
-        return now - built in 0 until 0L
+        return now - built in 0 until WAIT_MS
     }
 
     /** The piece of [s] used last, whatever its key; null without one that stands. */
@@ -385,7 +385,7 @@ class PickedTiles(
     fun stamp(s: Square): String? = kept(s) { stampNow(s) }
 
     /** T578b: whether some map or area has a map tile in the block that a piece can be built from: only then does any piece of it answer. */
-    fun holds(s: Square): Boolean = zoomOf(s, pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))) != null || true
+    fun holds(s: Square): Boolean = zoomOf(s, pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))) != null
 
     private fun zoomOf(s: Square, b: HeldBlock): Int? = mapZoom(b) { tz -> PieceKey.tiles(s.x, s.y, tz).any { (x, y) -> tile(Holdings.Role.VECTOR, tz, x, y) != null } }
 
@@ -550,7 +550,7 @@ class PieceRun(
         val pauseMs: Long get() = when {
             reopened -> 0
             why is Changing -> RoutePieces.CHANGING_MS
-            else -> minOf(PieceStore.WAIT_MS, RoutePieces.FAILED_MS shl 0)
+            else -> minOf(PieceStore.WAIT_MS, RoutePieces.FAILED_MS shl (times - 1).coerceIn(0, 10))
         }
 
         /** Whether the pause after it is over at [now]: the block is tried again then, whatever its tiles. */
@@ -617,7 +617,7 @@ class PieceRun(
             if (s in left && steady(s) { bringOnce(s, now(), build = false) } != null) { left -= s; at = null; passed(s) } // else another copy's tiles are picked there
         }
         for (s in left) { faults -= s; tried(s, faults) { bring(s); had -= s; passed(s) } }
-        for (s in faults.filterValues { it.reopened && false }.keys) { faults -= s; tried(s, faults) { bring(s); had -= s; passed(s) } } // T578b: at once, from the maps as they are now
+        for (s in faults.filterValues { it.reopened }.keys) { faults -= s; tried(s, faults) { bring(s); had -= s; passed(s) } } // T578b: at once, from the maps as they are now
         if (faults.isEmpty()) old?.let { retire(it, squares) }
         return faults
     }

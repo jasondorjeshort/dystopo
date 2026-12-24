@@ -102,6 +102,11 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   own `built`, `adopted` and `peakPieceBytes`, its `progress` counts `pieces`; packs and areas have `lookMs`, the look at what there is; `areaRouting.areas[].partitions` has `count` (the
  *   area's blocks), `current`, `built`, `adopted`, `answering` (the blocks a route can use now) and `resumedFrom` (current before
  *   this run). `POST /route/build` and `/route/areas/reset?files=1` delete the pieces of the blocks concerned, also a neighbour's.
+ * - T578b: a route builds its own pieces first (`RouteAsk`). `pieces.ask` is the last such ask (`status` as a build's, `done`, `of`,
+ *   `built`, `blocks`, `replaced`: old pieces that answered meanwhile), `pieces.leftOut` the blocks not tried now (`why`, `times`,
+ *   `pauseMs`, `leftMs`), `packs[].firstUse` true for a map's first build alone. `GET /route` `ui.waiting` is the line the card shows
+ *   while it waits ("Preparing routes: 1 of 3 pieces"). A `not_connected` route says where the way stops: `stopLat`, `stopLon`,
+ *   `stopM` (from the end), `stopRoad`, `stopSide`, `stopPlace`, `stopWhy` (`preparing|unread|edge|ends`), `search` (the search's words).
  * - T559 (issue #39): such a route (or one failed `area-building`) is planned again on the area's graph once it is ready, while the
  *   card holds the same route, ends and mode (`GraphBuilds.whenEnded`); while navigating, or with the name field open, nothing
  *   changes until that is over, and a route saved or exported stays. `areaRouting.replan` has `waiting` (the networks a route

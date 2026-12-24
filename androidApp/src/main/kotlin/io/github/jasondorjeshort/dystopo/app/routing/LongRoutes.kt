@@ -105,7 +105,7 @@ object LongRoutes {
         val (a, b) = maps
         if (a == null || b == null) return Join.APART
         if (a.startsWith(PIECES_KEY) && b.startsWith(PIECES_KEY)) return when {
-            !connected && !near() -> Join.APART
+            !connected -> Join.APART
             holders[0] == null || holders[0] != holders[1] -> Join.BESIDE
             else -> if (holders[0]!!.startsWith(AREA_KEY)) Join.AREA else Join.ONE
         }
