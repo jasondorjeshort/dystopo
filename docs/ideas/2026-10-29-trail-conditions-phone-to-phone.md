@@ -1,7 +1,7 @@
 ---
 date: 2026-10-29
 kind: feature
-related: [2026-10-29-group-positions-without-signal.md, 2026-10-29-trail-corrections-from-tracks.md, 2026-10-23-osm-trace-upload.md]
+related: [2026-10-29-group-positions-without-signal.md, 2026-10-29-trail-corrections-from-tracks.md, 2026-10-23-osm-trace-upload.md, 2026-12-24-a-saved-route-says-when-the-map-under-it-changed.md]
 ---
 
 # Trail conditions that spread from phone to phone

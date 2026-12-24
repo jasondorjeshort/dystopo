@@ -43,4 +43,6 @@ finds the few hundred metres worth looking at. Anchors: the track store and GPX
   `app/divergence/`, the setting "Show trail disagreements"; `docs/PLANNING.md` › Your tracks against the mapped
   trails). Left: the opt-in send of a stretch to OpenStreetMap, after ADR 0042's build.
 
+New: 2026-12-24, coordinator (claude-opus-5-6): a track on snow is not proof that the trail is wrong. Leaving the trail is normal on snow, yet one traversal with every fix at 10 m or better confirms a stretch by itself (`GOOD_ACCURACY_M` in `shared/.../routing/TrailDivergence.kt`), and so do two winter days (`MIN_DAYS`); nothing in the code knows snow or season. Decide how a stretch walked on snow is told apart (the date and height, snow data, or asking the user), keep it as the winter line instead of marking the trail, and settle this before the send below is built.
+
 Plan: the detection and its marker are built (the trail divergence marker, `app/divergence/DivergenceStore.kt`). What is left is the send, the owner's "yes, with connecting to OpenStreetMap opt-in" (2026-10-29): one Opus-class pass that offers a divergent stretch for upload through ADR 0042's confirmation and trimming, behind an opt-in to connect to OpenStreetMap, off until the user turns it on. Check first that ADR 0042's upload has shipped; the strings in the report.

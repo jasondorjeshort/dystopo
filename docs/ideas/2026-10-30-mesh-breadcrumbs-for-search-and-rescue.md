@@ -1,7 +1,7 @@
 ---
 date: 2026-10-30
 kind: feature
-related: [2026-10-29-group-positions-without-signal.md, 2026-10-29-trail-conditions-phone-to-phone.md]
+related: [2026-10-29-group-positions-without-signal.md, 2026-10-29-trail-conditions-phone-to-phone.md, 2026-12-24-small-messages-over-the-phones-satellite-link.md]
 ---
 
 # Mesh breadcrumbs: a phone with no signal leaves its last fixes with passing phones

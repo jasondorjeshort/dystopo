@@ -1,7 +1,7 @@
 ---
 date: 2026-12-18
 kind: feature
-related: [2026-11-08-one-strings-registry-and-localisation.md]
+related: [2026-11-08-one-strings-registry-and-localisation.md, 2026-12-24-the-map-in-any-browser-with-no-server.md]
 ---
 
 # An iPhone app that mirrors the Android one

@@ -1,6 +1,7 @@
 ---
 date: 2026-12-05
 kind: feature
+related: [2026-12-24-photograph-the-trailheads-map-board.md]
 ---
 
 # Historical USGS topographic maps under today's map, on a slider
