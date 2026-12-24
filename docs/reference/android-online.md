@@ -190,7 +190,7 @@ name, and the old tile is found again if the old elevation comes back before it 
   tiles are held alone, so the tiles on both sides agree. A shade tile there is drawn once for each depth and mixed. The elevation
   tiles themselves (`/dem`) are answered as they are stored. Between two sources of the same depth there is no fade.
 - **Cliff ticks:** over an area's elevation, and for an area's own vector tiles, the downhill side is read from the pick.
-- **Redraws:** `ServedTiles` has each elevation tile of the list; one beside the tile's own ground counts only when an area's comes or goes.
+- **Redraws:** `ServedTiles` has each elevation tile of the list; one beside the tile's own ground counts only when an area's comes or goes. What the looks cost: `GET /holdings` `picks.looks`.
 - **Shade has no tile made from stale neighbours** as lines have (`staleContour`): one that misses elevation is not kept, and is drawn
   again by `demFailed` or the sharpening.
 

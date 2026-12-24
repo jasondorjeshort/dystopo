@@ -689,7 +689,13 @@ class TileService(
     private fun storedName(h: HeldTile): String =
         if (h.ofMap) h.copy.substringAfterLast('@') else "${h.copy}~${OnlineService.get().heldReader.size(h.copy, h.z, h.x, h.y, "png") ?: 0L}"
 
-    private fun elevation(windows: List<PickedElevation.Window>): PickedElevation = PickedElevation.of(windows, lowZoom(), ::storedName) { z, x, y -> held.find(Holdings.Role.DEM, z, x, y) }
+    private fun elevation(windows: List<PickedElevation.Window>): PickedElevation {
+        val started = System.nanoTime()
+        return PickedElevation.of(windows, lowZoom(), ::storedName) { z, x, y -> held.find(Holdings.Role.DEM, z, x, y) }.also { e -> (System.nanoTime() - started).let { ns -> lookTiming.add(ns / 1e6, mapOf("us" to ns / 1000, "named" to e.any)) } }
+    }
+
+    /** What the looks at the elevation cost (`GET /holdings` `picks.looks`): one for a stored tile, two for one made, one for each tile in view after a change. */
+    private val lookTiming = Timing(keepRecent = 40)
 
     /** The elevation contour tile z/x/y reads. */
     private fun contourElevation(z: Int, x: Int, y: Int): PickedElevation {
@@ -796,7 +802,7 @@ class TileService(
         asking.set(a)
         val r = try { make() } finally { asking.remove() }
         val fetched = a?.online == true
-        val then = over?.let { a?.pick?.after ?: elevationOf(t) }
+        val then = over?.let { a?.pick?.let { p -> if (p.found) p.from else p.after } ?: elevationOf(t) }
         if (r.status == 200 || r.status == 404) {
             // A copy that took another's place while the tile was made may not be in it: noted as before, and looked at again.
             val now = copies(then)
@@ -857,7 +863,7 @@ class TileService(
     }
 
     /** `GET /holdings` `picks`: the picks' figures and the tiles drawn again. */
-    fun picksJson(): Map<String, Any?> = picks.json() + ("served" to servedTiles.json()) + ("edges" to edgeTiming.json())
+    fun picksJson(): Map<String, Any?> = picks.json() + ("served" to servedTiles.json()) + ("edges" to edgeTiming.json()) + ("looks" to lookTiming.json())
 
     /** T600: each vector tile joined at a map's edge ([HeldTiles.drawn]), the two copies' reads apart. */
     private val edgeTiming = Timing(keepRecent = 40)
@@ -1388,8 +1394,8 @@ class TileService(
             val keep = { name: String, b: ByteArray -> ContourCache.putPicked(contourCache, pickKey, name, b) }
             if (pick != null) {
                 val key = ContourCache.pickedKey(pickKey, pick.name)
-                if (!pick.asks) return ok(contours, "application/x-protobuf", contourBytes(key, { pick.surface().pyramid }, z, x, y, contourGen, keep = { b -> pick.keepAs()?.let { keep(it, b) } }))
-                contourCache.get(key)?.let { contourCacheHits.incrementAndGet(); return ok(contours, "application/x-protobuf", it) }
+                if (!pick.asks) return ok(contours, "application/x-protobuf", contourBytes(key, { pick.surface().pyramid }, z, x, y, contourGen, onCacheHit = { pick.found = true; contourCacheHits.incrementAndGet() }, keep = { b -> pick.keepAs()?.let { keep(it, b) } }))
+                contourCache.get(key)?.let { pick.found = true; contourCacheHits.incrementAndGet(); return ok(contours, "application/x-protobuf", it) }
             }
             // end T568
             online?.takeIf { pick != null || !onlyMaps(e, inside) }?.let { o ->

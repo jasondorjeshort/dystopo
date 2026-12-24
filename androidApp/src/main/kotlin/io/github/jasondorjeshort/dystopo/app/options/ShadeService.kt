@@ -252,6 +252,7 @@ class ShadeService(
     private fun picked(pick: PickedTile, optionsKey: String, z: Int, x: Int, y: Int, hits: AtomicLong, draw: (DepthBlend) -> ByteArray): ByteArray {
         val key = ContourCache.shadeKey(ContourCache.shadeDir(optionsKey, ContourCache.PICK), z, x, y)
         cache().get(ContourCache.pickedKey(key, pick.name))?.let {
+            pick.found = true
             hits.incrementAndGet()
             return it
         }

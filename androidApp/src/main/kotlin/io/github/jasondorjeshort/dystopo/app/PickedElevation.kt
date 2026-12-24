@@ -186,6 +186,9 @@ class PickedTile(
     var after: PickedElevation? = null
         private set
 
+    /** The kept tile of [name] answered: it is what [from] says, and nothing is looked at again. */
+    @Volatile var found = false
+
     /** Something read was gone, or will be another soon: what was made from it is given to the map and not kept. */
     private var unsure = false
 
