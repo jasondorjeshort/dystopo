@@ -231,11 +231,12 @@ object BeenThereStore {
             val unfinished = unfinished(kept)
             PointRead.forget() // the ground may have come to the phone a moment ago, and an answer here is kept
             val dem = PointRead.sampler(PointRead.Mode.HELD, "beenthere")
+            val high = ElevationSeen(dem)
             val p = index.pass(list, sig, maps, areas, force, {
                 if (holdMs > 0) Thread.sleep(holdMs)
                 !screen || Foreground.started
             }, { n, of -> done = n; total = of }) { s ->
-                t.call { t.store.track(s.id) }?.let { matchOne(it, s, tiles, dem, unfinished, maps, areas) }
+                t.call { t.store.track(s.id) }?.let { matchOne(it, s, tiles, dem, high, unfinished, maps, areas) }
             }
             val stopped = p.stopped
             pending = if (stopped) why else null
@@ -257,24 +258,35 @@ object BeenThereStore {
     /** One track: its fixes by segment, how many lie in a held vector map, the peaks along it and the summits it reached. */
     private fun matchOne(
         track: io.github.jasondorjeshort.dystopo.model.Track, s: TrackSummary, tiles: TileService, dem: io.github.jasondorjeshort.dystopo.routing.ElevationSampler,
-        unfinished: (Int, Int, Int) -> Boolean, maps: String, areas: String,
+        high: ElevationSeen, unfinished: (Int, Int, Int) -> Boolean, maps: String, areas: String,
     ): Entry {
         val segments = track.segments.map { seg -> seg.points.map { BeenThere.Fix(it.lat, it.lon, it.time) } }.filter { it.isNotEmpty() }
         val tz = TimeZone.getDefault()
         val (status, reaches) = if (!BeenThere.counts(track.activity)) FLIGHT to emptyList()
-        else reachesOf(segments, { x, y -> held(tiles, x, y) }, tiles.held, unfinished, AreaReaders.vector(tiles), dem, { ms -> tz.getOffset(ms).toLong() }, s.createdAt)
+        else reachesOf(segments, { x, y -> held(tiles, x, y) }, tiles.held, unfinished, AreaReaders.vector(tiles), dem, { ms -> tz.getOffset(ms).toLong() }, s.createdAt, high)
         return Entry(sigOf(s), status, s.createdAt, reaches, maps, areas)
+    }
+
+    /**
+     * Whether the elevation held ([dem]) answers in a z13 tile. A tile seen to answer is not read again: one of these lives for a pass,
+     * whose tracks lie mostly in the same few tiles, and a read costs a decoded elevation tile. One that did not answer is asked
+     * again, by the next track at a point of its own.
+     */
+    internal class ElevationSeen(private val dem: io.github.jasondorjeshort.dystopo.routing.ElevationSampler) {
+        private val seen = HashSet<Pair<Int, Int>>()
+        fun answers(tile: Pair<Int, Int>, at: BeenThere.Fix): Boolean = tile in seen || dem.elevation(at.lat, at.lon).isFinite().also { if (it) seen += tile }
     }
 
     /**
      * The summits [segments] reached and how much of them could be matched ([MATCHED], [PARTIAL], [OUTSIDE]): [held] says whether
      * the phone holds the map of a z13 tile, [tiles] reads it, [dem] is the elevation held (NaN: none). [MATCHED] is for good, so it
      * is only for a track with its map at the depth the peaks are read at (z14) and its elevation (z13) in [door] all along, and no
-     * [unfinished] area over it (by z14 tile), whose download may bring a summit yet.
+     * [unfinished] area over it (by z14 tile), whose download may bring a summit yet. [high] is the pass's.
      */
     internal fun reachesOf(
         segments: List<List<BeenThere.Fix>>, held: (x: Int, y: Int) -> Boolean, door: HeldTiles, unfinished: (z: Int, x: Int, y: Int) -> Boolean,
         tiles: (Int, Int, Int) -> ByteArray?, dem: io.github.jasondorjeshort.dystopo.routing.ElevationSampler, offsetMs: (Long) -> Long, startMs: Long,
+        high: ElevationSeen = ElevationSeen(dem),
     ): Pair<String, List<BeenThere.Reach>> {
         // By z13 tile, the smallest the elevation blocks have: a track's thousands of fixes lie in a few.
         val at = segments.flatten().groupBy { f -> floor(WebMercator.lonToX(f.lon, 13)).toInt() to floor(WebMercator.latToY(f.lat, 13)).toInt() }
@@ -283,7 +295,7 @@ object BeenThereStore {
         fun has(role: Holdings.Role, z: Int, x: Int, y: Int) = door.at(role, z, x, y).any { it.how == HeldTile.How.PICK || it.how == HeldTile.How.HOLDER }
         fun along(z: Int) = segments.flatMapTo(LinkedHashSet()) { s -> AreaReaders.tilesUnder(s.map { it.lat to it.lon }, z) }
         val whole = along(top).all { (x, y) -> has(Holdings.Role.VECTOR, top, x, y) && !unfinished(top, x, y) } &&
-            along(13).all { (x, y) -> has(Holdings.Role.DEM, 13, x, y) } && at.values.all { l -> l[l.size / 2].let { dem.elevation(it.lat, it.lon) }.isFinite() }
+            along(13).all { (x, y) -> has(Holdings.Role.DEM, 13, x, y) } && at.all { (tile, l) -> high.answers(tile, l[l.size / 2]) }
         return (if (whole) MATCHED else PARTIAL) to BeenThere.match(segments, BeenThere.peaksAlong(tiles, segments), dem, offsetMs, startMs)
     }
 

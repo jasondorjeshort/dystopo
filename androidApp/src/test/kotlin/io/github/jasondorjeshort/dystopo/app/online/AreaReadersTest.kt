@@ -325,7 +325,6 @@ class AreaReadersTest {
     }
 
     // ---- the summits reached ----
-    // ---- the summits reached ----
 
     private fun reach(name: String, la: Double = lat, lo: Double = lon, distanceM: Double = 10.0) =
         BeenThere.Reach(BeenThere.Summit(BeenThere.key(name, la, lo), name, "peak", la, lo, 3000.0, "tag"), 1_000L, "2026-07-14", distanceM, 2995.0)
@@ -386,6 +385,25 @@ class AreaReadersTest {
 
     private fun reached(track: List<List<BeenThere.Fix>>, d: HeldTiles, held: Boolean = true, dem: ElevationSampler = ElevationSampler { _, _ -> 2990.0 }, unfinished: (Int, Int, Int) -> Boolean = { _, _, _ -> false }) =
         BeenThereStore.reachesOf(track, { _, _ -> held }, d, unfinished, reader(d), dem, { 0L }, 0L).let { (s, r) -> s to r.map { it.summit.name } }
+
+    /** Each read decodes an elevation tile: a pass over many tracks on the same ground reads a point in each tile once, not once a track. */
+    @Test
+    fun aPassReadsTheElevationOfATileOnce() {
+        val d = door(areas = listOf(area()))
+        val walk = listOf((0..80).map { BeenThere.Fix(lat - 0.05, -121.70 + it * 0.001) }) // no summit near: only the look whether elevation is held
+        val tiles = walk[0].map { tile(13, it.lat, it.lon) }.toSet().size
+        var reads = 0
+        var demM = Double.NaN
+        val dem = ElevationSampler { _, _ -> reads++; demM }
+        val high = BeenThereStore.ElevationSeen(dem)
+        fun status() = BeenThereStore.reachesOf(walk, { _, _ -> true }, d, { _, _, _ -> false }, reader(d), dem, { 0L }, 0L, high).first
+        assertEquals(List(2) { BeenThereStore.PARTIAL }, List(2) { status() })
+        assertEquals(2, reads, "no elevation is no answer to keep")
+        demM = 1_500.0
+        assertEquals(List(20) { BeenThereStore.MATCHED }, List(20) { status() })
+        assertTrue(tiles >= 2, "$tiles")
+        assertEquals(2 + tiles, reads)
+    }
 
     /** Marked `matched`, a track is not looked at again when its area is done: a summit missing now would stay missing. */
     @Test

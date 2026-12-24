@@ -95,18 +95,29 @@ class BeenThereIndexTest {
         assertTrue(i.aside.readText().startsWith("{"), "the first one kept stays")
     }
 
-    /** The copy fails half way (no space): it is no copy, the file is not written over, and the next try makes it whole. */
+    /** An index whose copy of the damaged file fails half way (no space) until [room]. */
+    private fun cutShort(room: () -> Boolean): BeenThereIndex {
+        file.writeText("damaged, all of it")
+        return BeenThereIndex(file, copy = { from, to ->
+            to.writeText(from.readText().let { if (room()) it else it.take(5) })
+            if (!room()) throw java.io.IOException("no space")
+        })
+    }
+
     @Test
     fun aCopyCutShortIsNoCopy() {
-        file.writeText("damaged, all of it")
+        val i = cutShort { false }
+        i.load()
+        assertFalse(i.aside.exists())
+    }
+
+    /** Until the copy is made the file is not written over; the next try makes it whole. */
+    @Test
+    fun theFileIsNotWrittenOverBeforeItIsCopied() {
         var room = false
-        val i = BeenThereIndex(file, copy = { from, to ->
-            to.writeText(from.readText().let { if (room) it else it.take(5) })
-            if (!room) throw java.io.IOException("no space")
-        })
+        val i = cutShort { room }
         i.load()
         i.run(listOf(track(1)))
-        assertFalse(i.aside.exists())
         assertEquals("damaged, all of it", file.readText())
         room = true
         i.run(listOf(track(1), track(2)))
