@@ -25,6 +25,18 @@ class PackPrecedenceTest {
     }
 
     @Test
+    fun whetherAMapHasThePeakLayer() {
+        fun layers(vararg ids: String) = mapOf("vector_layers" to ids.map { mapOf("id" to it) })
+        assertEquals(true, PackPrecedence.hasPeaks(layers("water", "mountain_peak")))
+        // Another schema, and our own map of ground without a peak: the list decides over the profile.
+        assertEquals(false, PackPrecedence.hasPeaks(layers("water", "roads")))
+        assertEquals(false, PackPrecedence.hasPeaks(layers("water") + ("dystopo:profile" to "outdoors")))
+        // No list: the profile, when it is one we know.
+        assertEquals(true, PackPrecedence.hasPeaks(mapOf("dystopo:profile" to "outdoors")))
+        assertEquals(false, PackPrecedence.hasPeaks(emptyMap()))
+    }
+
+    @Test
     fun aTileAcrossTheEdgeIsNotHeldWhole() {
         val small = PackCoverage("small", 0, 14, paradise, VectorProfile.OUTDOORS)
         val (z, x, y) = tile(46.83, -121.725, 13) // straddles the small pack's north edge

@@ -138,7 +138,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
 
         /** T565b: the map as the lookup's holding, its parts of a block by the tiles its archives hold. */
         val holding: Holdings.Holding by lazy {
-            fun stored(c: PackCoverage?) = c?.let { Holdings.Stored(it.minZoom, it.maxZoom, it.bounds, it.wholeTiles) }
+            fun stored(c: PackCoverage?) = c?.let { Holdings.Stored(it.minZoom, it.maxZoom, it.bounds, it.wholeTiles, it.peaks) }
             lateinit var h: Holdings.Holding
             h = Holdings.Holding(
                 name, Holdings.Kind.MAP, stored(osmCoverage), stored(demCoverage), osmCoverage?.profile ?: VectorProfile.UNKNOWN, chosen = primary, dateMs = if (osm != null) osmDateMs else dateMs,
@@ -279,6 +279,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
                 bounds = PackBounds(h.minLon, h.minLat, h.maxLon, h.maxLat),
                 profile = if (vector) PackPrecedence.vectorProfile(p.metadata) else VectorProfile.UNKNOWN,
                 wholeTiles = vector && PackPrecedence.wholeTiles(p.metadata),
+                peaks = vector && PackPrecedence.hasPeaks(p.metadata),
             )
         }
 

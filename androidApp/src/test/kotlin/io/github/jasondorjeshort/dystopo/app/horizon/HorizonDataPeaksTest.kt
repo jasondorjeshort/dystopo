@@ -73,9 +73,9 @@ class HorizonDataPeaksTest {
     }
 
     /** T378: an offline map as the lookup sees it: a box around Paradise of [halfDeg] each way, its vector zooms 8 to [maxZoom]. */
-    private fun mapSource(name: String, maxZoom: Int, t: Map<Triple<Int, Int, Int>, ByteArray>, halfDeg: Double = 1.0, dateMs: Long = 0, profile: VectorProfile = VectorProfile.OUTDOORS) =
+    private fun mapSource(name: String, maxZoom: Int, t: Map<Triple<Int, Int, Int>, ByteArray>, halfDeg: Double = 1.0, dateMs: Long = 0, profile: VectorProfile = VectorProfile.OUTDOORS, peaks: Boolean = true) =
         Source(
-            Holdings.Holding(name, Holdings.Kind.MAP, Holdings.Stored(8, maxZoom, PackBounds(lon - halfDeg, lat - halfDeg, lon + halfDeg, lat + halfDeg)), null, profile, dateMs = dateMs),
+            Holdings.Holding(name, Holdings.Kind.MAP, Holdings.Stored(8, maxZoom, PackBounds(lon - halfDeg, lat - halfDeg, lon + halfDeg, lat + halfDeg), peaks = peaks), null, profile, dateMs = dateMs),
         ) { z, x, y -> t[Triple(z, x, y)] }
 
     /** T378: an area kept as tiles at [detail] whose rows (its manifest's) are [rows]; it holds the tiles of [t] in its rows. */
@@ -298,6 +298,14 @@ class HorizonDataPeaksTest {
         val area = areaSource("area", AreaDetail.FULL, rowsAround(listOf(summit), 12), tiles(emptyList()).mapValues { ByteArray(0) })
         assertEquals(listOf("Mount Rainier", "Panorama Point"), withViewed(emptyList(), withPeaks))
         assertEquals(listOf("Panorama Point"), withViewed(listOf(area), withPeaks))
+    }
+
+    @Test
+    fun aMapWithoutThePeakLayerHidesNoViewedPeak() {
+        // The same tiles without peaks: a map that has the layer says there are none, one without it (another schema) says nothing.
+        val none = tiles(emptyList())
+        assertEquals(emptyList(), withViewed(listOf(mapSource("map", 14, none)), withPeaks))
+        assertEquals(listOf("Mount Rainier", "Panorama Point"), withViewed(listOf(mapSource("map", 14, none, profile = VectorProfile.UNKNOWN, peaks = false)), withPeaks))
     }
 
     @Test

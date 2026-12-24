@@ -137,9 +137,10 @@ object Holdings {
 
     /**
      * What a holding stores for one role: zooms [minZoom] to [maxZoom] (the stored maximum, its depth), inside [bounds] (null:
-     * wherever its cells say, the cache); [wholeTiles] it keeps whole upstream tiles at its edges (an OpenFreeMap build).
+     * wherever its cells say, the cache); [wholeTiles] it keeps whole upstream tiles at its edges (an OpenFreeMap build);
+     * T569: [peaks] its map tiles have the peak layer ([PackPrecedence.hasPeaks]; an area's and the cache's are taken to).
      */
-    class Stored(val minZoom: Int, val maxZoom: Int, val bounds: PackBounds? = null, val wholeTiles: Boolean = false) {
+    class Stored(val minZoom: Int, val maxZoom: Int, val bounds: PackBounds? = null, val wholeTiles: Boolean = false, val peaks: Boolean = true) {
         fun json(): Map<String, Any?> = linkedMapOf("zooms" to listOf(minZoom, maxZoom), "bounds" to bounds?.let { listOf(it.minLon, it.minLat, it.maxLon, it.maxLat) })
     }
 
