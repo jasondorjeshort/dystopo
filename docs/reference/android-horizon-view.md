@@ -132,7 +132,9 @@ online reads, a clipped one, the overview last), so a peak has the name and heig
 peaks from the copies its tiles lie under, whatever server is set now (before, one from another server named none) and however far
 its download is; a source whose tile holds no named peak is
 stepped past to the next, so a fine map without them never hides a coarser map's; a peak in two sources' tiles is read
-once, from the first that holds it; read under the tile service's lease, so a map activated meanwhile closes nothing under
+once, from the first that holds it. Each zoom has a pick of its own, so a coarser zoom's peak counts only where no finer
+tile's peaks were read, by the peak's own coordinates (T569, `HorizonData.Ground`: a clipped map answers inside its box only,
+a zoom only as far as it is read), or two copies' spellings would name one summit twice; read under the tile service's lease, so a map activated meanwhile closes nothing under
 it. The zooms read are z12 down to z9 (the layer is thinned below z13), so an area at Less (z8 to z13) gives the same
 peaks as one at Medium or Full; only its rank against a map changes (its depth is 13). The read runs only when a sky view
 asks for it (ADR 0071: no tile is read at a start, after a download or in the background), on the view's worker thread
@@ -232,7 +234,8 @@ viewshed) asks the online map's vector tiles the phone holds (the tile cache, "v
 on the `osm` route, never the network) after every offline source (`HorizonData.withCache`, kind `cache`), and then, as
 the map in flight is looked at from z6 to z10 and the cache then holds no z12 tile near the point, the cached tiles at
 each zoom from z11 down to z6 over the whole range for the names the bands missed (`HorizonData.coarserFromCache`; the
-same name within 1.5 km is one peak). Those tiles are thinned, so the names are the larger peaks, those the map showed.
+same name within 1.5 km is one peak; T569: and none where a finer tile, an empty one too, answered for the ground the peak
+stands on, whatever its name there). Those tiles are thinned, so the names are the larger peaks, those the map showed.
 The line ends "Names from the map viewed earlier." (after the others: "... the offline map wide and the map viewed
 earlier."); `GET /horizon` `peaks.sources` kind `cache` and `peaks.cacheZooms`, the coarser zooms the last offline read
 found cached tiles at. T430 (ADR 0077 decision 3): the cache is a member online too: after the T403 read where it runs (that

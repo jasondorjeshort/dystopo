@@ -268,4 +268,62 @@ class HorizonDataPeaksTest {
         assertEquals("Names from the offline maps fine and wide.", HorizonData.namesFrom(listOf("fine", "wide")))
         assertEquals("Names from 3 offline maps.", HorizonData.namesFrom(listOf("a", "b", "c")))
     }
+
+    /** T569: the names over [sources] with the map viewed earlier holding [viewed] at z9 and z10 only (an area's tiles lie in that cache too). */
+    private fun withViewed(sources: List<Source>, viewed: List<Triple<String, Double, Double>>): List<String> {
+        val t = tiles(viewed)
+        val cache = { z: Int, x: Int, y: Int -> if (z <= 10) t[Triple(z, x, y)] else null }
+        val first = HorizonData.readPeaks(HorizonData.withCache(door(sources), cache), lat, lon, 10_000.0, 12)
+        return HorizonData.coarserFromCache(first, cache, lat, lon, 10_000.0, 12).found.map { it.name }.sorted()
+    }
+
+    @Test
+    fun aSecondCopysSpellingAddsNoSecondName() {
+        val map = mapSource("map", 14, tiles(withPeaks))
+        assertEquals(listOf("Mount Rainier", "Panorama Point"), withViewed(listOf(map), listOf(Triple("Mt. Rainier", 46.8529, -121.7603), Triple("Panorama Pt", 46.8020, -121.7270))))
+    }
+
+    @Test
+    fun aViewedPeakPastAClippedMapsBoxStillShows() {
+        // The map's box ends at 46.84: its north edge cuts the summit's z12 tile, the summit outside it, Low Rock inside.
+        val map = mapSource("map", 14, tiles(listOf(Triple("Low Rock", 46.8350, -121.7603))), halfDeg = 0.04)
+        assertEquals(tileOf(46.8350, -121.7603, 12), tileOf(46.8529, -121.7603, 12))
+        assertEquals(listOf("Low Rock", "Mount Rainier"), withViewed(listOf(map), listOf(Triple("Low Rk", 46.8350, -121.7603), Triple("Mount Rainier", 46.8529, -121.7603))))
+    }
+
+    @Test
+    fun aViewedPeakShowsWhereNothingFinerIsHeldAndNotWhereAnEmptyTileIs() {
+        // The area holds the summit's z12 tile, with nothing in it; Panorama Point lies in the tile beside it, which nobody holds.
+        val summit = 46.8529 to -121.7603
+        val area = areaSource("area", AreaDetail.FULL, rowsAround(listOf(summit), 12), tiles(emptyList()).mapValues { ByteArray(0) })
+        assertEquals(listOf("Mount Rainier", "Panorama Point"), withViewed(emptyList(), withPeaks))
+        assertEquals(listOf("Panorama Point"), withViewed(listOf(area), withPeaks))
+    }
+
+    @Test
+    fun twoSummitsCloseTogetherBothStay() {
+        val two = listOf(Triple("East Top", 46.8100, -121.7400), Triple("West Top", 46.8100, -121.7425))
+        assertEquals(listOf("East Top", "West Top"), withViewed(listOf(mapSource("map", 14, tiles(two))), two))
+        assertEquals(listOf("East Top", "West Top"), withViewed(emptyList(), two))
+    }
+
+    @Test
+    fun aCoarserZoomsOtherPickAddsNoSecondName() {
+        // The map holds z11 and z12 only, the area z9 to z12 with another spelling: a far read's z10 and z9 are the area's.
+        val pts = withPeaks.map { it.second to it.third }
+        val map = Source(Holdings.Holding("map", Holdings.Kind.MAP, Holdings.Stored(11, 12, PackBounds(lon - 1, lat - 1, lon + 1, lat + 1)), null, VectorProfile.OUTDOORS)) { z, x, y -> tiles(withPeaks)[Triple(z, x, y)] }
+        val area = areaSource("area", AreaDetail.FULL, rowsAround(pts, 10), tiles(listOf(Triple("Mt. Rainier", 46.8529, -121.7603), Triple("Panorama Pt", 46.8020, -121.7270))))
+        assertEquals(setOf("Panorama Point", "Mount Rainier"), read(listOf(map, area), 100_000.0, 9).found.map { it.name }.toSet())
+    }
+
+    @Test
+    fun aPeakPastTheFinerZoomsReachComesFromTheCoarserOne() {
+        // z12 is read to about 26.8 km: a peak in a z12 tile that starts nearer and ends farther is z11's to give.
+        val reach = io.github.jasondorjeshort.dystopo.dem.Viewshed.peakBandM(lat, 12)
+        val far = generateSequence(lon + 0.30) { it + 0.0005 }.first { io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(lat, lon, lat, it) > reach + 50 }
+        val near = far - 0.002
+        assertEquals(tileOf(lat, near, 12), tileOf(lat, far, 12), "one z12 tile on both sides of the reach")
+        val map = mapSource("map", 14, tiles(listOf(Triple("Near Side", lat, near), Triple("Far Side", lat, far))))
+        assertEquals(setOf("Near Side", "Far Side"), read(listOf(map), 60_000.0, 10).found.map { it.name }.toSet())
+    }
 }
