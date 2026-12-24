@@ -128,8 +128,9 @@ version, so an update still running is a copy beside the old one and takes a blo
   when it was fetched.
 - **What it costs:** a pick is made on the first ask and kept until a tile of its block, its cell's record, the areas or the maps
   change; where a tile lands nothing is worked out. Beside an area of 46,000 tiles (API 35 emulator, debug build) a map block
-  takes about 14 ms, an elevation block 2 ms, up to 0.3 s while the index loads at a start: a block's tiles are asked under one
-  lock (`HeldReader.hasEach`). Figures: `GET /holdings` `picks`.
+  takes about 14 ms, an elevation block 2 ms. While the index loads at a start the slowest took 0.34 s (median of nine starts, the
+  worst 2.2 s): a block's tiles are asked under one lock (`HeldReader.hasEach`), and the passes over the whole index let a waiting
+  pick in between their chunks (`TileCache.letIn`), which took about 2 s before. Figures: `GET /holdings` `picks`.
 - **While the index loads** a tile is looked for on the disk, so the pick is by the tiles held from the first view on; only the
   schemas and dates come later (the cell ledger), and then every pick is made again and what it changed in view drawn once. The
   load tells of every key it reads: `generation` moves, and a pick is made again, at most once a second for it.

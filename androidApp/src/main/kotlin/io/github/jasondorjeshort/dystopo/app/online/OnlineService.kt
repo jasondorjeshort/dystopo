@@ -381,10 +381,10 @@ class OnlineService private constructor(private val app: DystopoApp) {
     /** Vector tiles answered empty because their fetch failed, fetched again later ([retryStalledOsm]). */
     val stalledOsm = StalledOsmTiles()
 
-    /** Times the map's vector source was replaced to draw recovered tiles ([OsmSourceRefresh]; in the style's tile URL version). */
     /** T565b: the records of the last [CoveredOsmRefresh]es (`GET /online` `stalledOsm.covered`). */
     private val coveredRefreshes = ArrayDeque<Map<String, Any?>>()
 
+    /** Times the map's vector source was replaced to draw recovered tiles ([OsmSourceRefresh]; in the style's tile URL version). */
     val osmSourceRefreshes = AtomicLong()
     @Volatile private var lastOsmRefresh: Map<String, Any?>? = null
     /** T144: recoveries coalesced into one source refresh per settle window; a refresh skipped mid-style-load stays wanted. */
@@ -460,10 +460,10 @@ class OnlineService private constructor(private val app: DystopoApp) {
         }
     }
 
-    /** T144: the style JSON is made here; the swap is posted to the UI thread, not awaited. A swap skipped mid-style-load is wanted again. */
     @Volatile private var osmCopiesChanged = false // T565b: [retryStalled]'s, set again where its refresh met a style load
     private var osmCopiesAt = System.currentTimeMillis()
 
+    /** T144: the style JSON is made here; the swap is posted to the UI thread, not awaited. A swap skipped mid-style-load is wanted again. */
     private fun refreshOsmSource() {
         osmSourceRefreshes.incrementAndGet() // first: the new style URL carries it, so MapLibre takes it as a new tile set
         val json = app.tiles.style()

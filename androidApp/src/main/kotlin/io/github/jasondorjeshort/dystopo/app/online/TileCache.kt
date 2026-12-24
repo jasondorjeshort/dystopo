@@ -1262,6 +1262,7 @@ class TileCache(
         while (i < r.count) {
             if (killed) throw Killed()
             pauseIfShut()
+            letIn()
             val to = minOf(r.count, i + SCAN_CHUNK)
             synchronized(lock) {
                 for (j in i until to) {
@@ -1310,6 +1311,18 @@ class TileCache(
         return gone.size
     }
 
+    /** T565b: [containsEach] calls waiting for [lock]. */
+    private val waiting = java.util.concurrent.atomic.AtomicInteger()
+
+    /**
+     * T565b: between two chunks of a pass over the whole index at a start, holding no lock: lets the waiting [containsEach] have it first, for 50 ms at most. A
+     * monitor goes to who asks next, which was the load itself: the first picks of a start waited for nearly all of it.
+     */
+    private fun letIn() {
+        val until = System.nanoTime() + 50_000_000
+        while (waiting.get() > 0 && System.nanoTime() < until) java.util.concurrent.locks.LockSupport.parkNanos(200_000)
+    }
+
     /**
      * T249: files [e] (read from the snapshot) in chunks under the lock, skipping keys held or removed meanwhile; not a
      * change. The entries go in by minute ([TileIndex.addLoaded]), so each bucket is found once.
@@ -1326,7 +1339,8 @@ class TileCache(
         while (i < e.count) {
             if (killed) throw Killed()
             pauseIfShut() // T379: between chunks, holding no lock
-            val to = minOf(e.count, i + SCAN_CHUNK)
+            letIn()
+            val to = minOf(e.count, i + LOAD_CHUNK)
             synchronized(lock) {
                 val gone = removed?.takeIf { it.isNotEmpty() }
                 val tell: ((String, Boolean) -> Unit)? = if (onIndex.isEmpty()) null else ::tellIndex // T443b: the list
@@ -1655,7 +1669,9 @@ class TileCache(
         val out = BooleanArray(paths.size)
         if (!validKey(copy)) return out
         val asked = ArrayList<Int>()
+        waiting.incrementAndGet()
         synchronized(lock) {
+            waiting.decrementAndGet()
             val whole = ready && !fromSnapshot
             for (i in paths.indices) {
                 val key = "$copy/${paths[i]}"
@@ -1854,8 +1870,9 @@ class TileCache(
         awaitReady("recountPinned")
         var from = 0
         while (true) {
+            letIn()
             val more = synchronized(lock) {
-                val to = minOf(index.high, from + SCAN_CHUNK)
+                val to = minOf(index.high, from + LOAD_CHUNK)
                 for (s in from until to) if (index.isUsed(s)) setPinned(s, keep(index.keyOf(s)))
                 from = to
                 to < index.high
@@ -2144,6 +2161,9 @@ class TileCache(
 
         /** T242: entries a pass over the whole index visits per hold of the lock. */
         const val SCAN_CHUNK = 4096
+
+        /** T565b: the same where a start asks much of each key (the snapshot with its hooks, the pins): some 35 ms on the emulator. */
+        private const val LOAD_CHUNK = 1024
 
         /** T242: how long a whole-index operation waits for a walk that files nothing more before it gives up. */
         const val WAIT_STALL_MS = 60_000L
