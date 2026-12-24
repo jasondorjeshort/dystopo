@@ -137,6 +137,40 @@ class RoutePieces(unittest.TestCase):
             got = part.shards_problems({**good, **more})
             self.assertTrue(len(got) == 1 and says in got[0], f"{says}: {got}")
 
+    def reds(self, problems, good, cases):
+        self.assertEqual(problems(good), [])
+        for more, says in cases:
+            got = problems({**good, **more})
+            self.assertTrue(len(got) == 1 and says in got[0], f"{says}: {got}")
+
+    def test_what_search_at_two_details_gets_wrong(self):
+        names = {"W": "Longmire", "E": "Paradise"}
+        self.reds(part.detail_problems, {"zooms": {"W": 13, "E": 14}, "files": 0, "old": names, "built": names, "twice": []}, (
+            ({"built": {**names, "W": None}}, "built: Longmire is not"), ({"old": {**names, "W": None}}, "old: Longmire is not"), ({"files": 1}, "old index files"),
+            ({"zooms": {"W": 14, "E": 14}}, "deepest zooms"), ({"twice": ["Paradise"]}, "listed twice")))
+
+    def test_what_the_search_box_gets_wrong(self):
+        good = {"rest": {"hits": "Paradise", "reads": 0}, "during": {"hits": "Longmire"}, "full": {"failed": 1, "files": 2, "shards": 0, "top": "Longmire", "after": {"files": 0, "failed": 0}},
+                "memory": {"fewer": 1, "files": 2, "after": {"fewer": 0, "files": 0}}, "damaged": {"rebuilt": 1, "top": "Longmire"},
+                "restart": {"rebuilt": 0, "blocksCounted": 0, "cutShort": False, "top": "Longmire"}}
+        self.reds(part.box_problems, good, (
+            ({"rest": {"hits": "Paradise", "reads": 5}}, "5 indexes read"), ({"rest": {"hits": None, "reads": 0}}, "the box shows None"), ({"during": {"hits": None}}, "no hit while"),
+            ({"full": {**good["full"], "files": 1}}, "a full storage"), ({"full": {**good["full"], "failed": 0}}, "a full storage"), ({"full": {**good["full"], "after": {"files": 0, "failed": 1}}}, "room again"),
+            ({"memory": {**good["memory"], "files": 0}}, "0 old files"), ({"memory": {**good["memory"], "after": {"fewer": 1, "files": 0}}}, "memory again"),
+            ({"damaged": {"rebuilt": 0, "top": None}}, "damaged"), ({"restart": {**good["restart"], "cutShort": True}}, "after a start"), ({"restart": {**good["restart"], "blocksCounted": 9}}, "after a start")))
+
+    def test_what_search_over_a_map_gets_wrong(self):
+        good = {"first": {"top": "Paradise", "cutShort": False, "rebuilt": 0}, "files": 0, "switched": {"under": {"shard": "8/41/90"}, "failed": {}, "error": None, "top": "Paradise"}}
+        self.reds(part.map_problems, good, (
+            ({"first": {**good["first"], "cutShort": True}}, "first query"), ({"files": 1}, "old index file"), ({"switched": {**good["switched"], "top": None}}, "switched off and on"),
+            ({"switched": {**good["switched"], "error": "closed"}}, "switched off and on")))
+
+    def test_what_another_server_takes_away(self):
+        own = {"place": "Longmire", "walkM": 900, "peaks": ["Mount Ararat"]}
+        self.reds(part.other_problems, {"own": own, "other": own}, (({"other": {**own, "walkM": None}}, "walkM is None, not 900"), ({"other": {**own, "peaks": []}}, "peaks is []")))
+        self.assertIn("with its own server: no walkM", part.other_problems({"own": {**own, "walkM": None}, "other": own}))
+        self.assertTrue(part.step_search_other_server(type("C", (), {"other": ""}))["ok"])
+
     def test_a_place_listed_twice(self):
         a = {"name": "Longmire", "kind": "village", "lat": 46.75, "lon": -121.81}
         self.assertEqual(part.listed_twice([a, {**a, "lat": 46.751}]), ["Longmire"])

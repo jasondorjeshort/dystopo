@@ -206,9 +206,9 @@ object PlaceSearch {
         val rebuild = rebuildNext
         rebuildNext = false
         soon = false
-        runs.incrementAndGet()
         val t0 = SystemClock.elapsedRealtime()
         phase = "loading"
+        runs.incrementAndGet()
         try {
             olds = findOlds(app)
             val asked = areaRecords().associate { r ->
