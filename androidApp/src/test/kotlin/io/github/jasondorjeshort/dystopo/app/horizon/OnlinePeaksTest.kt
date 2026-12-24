@@ -184,6 +184,7 @@ class OnlinePeaksTest {
         assertEquals("a", store["old/peaks/${a.path}"], "nothing goes before the row names the new server")
         // Another kept read still reads b under the old server; one of the new server does not count.
         val others = listOf(setOf("old/peaks") to OnlinePeaks.setsOf(listOf(b)), setOf("new/peaks") to OnlinePeaks.setsOf(listOf(a)))
+        assertEquals(emptyList(), OnlinePeaks.unread(left, others, saved = false), "the row not saved: the old one still reads them")
         for (k in OnlinePeaks.unread(left, others)) store.remove(k)
         assertEquals(setOf("new/peaks/${a.path}", "new/peaks/${b.path}", "new/peaks/${c.path}", "old/peaks/${b.path}", "old/peaks/12/99/99.pbf"), store.keys)
         // The same server: nothing to do.

@@ -293,9 +293,9 @@ class DemPyramid(
      * [minZoom] under it (NaN cells ignored), k = [minZoom] - [z], computed tile by tile ([downsample]):
      * memory stays the window's own, but every [minZoom] tile under the window is looked up once, 4^k
      * of them per tile of the window, so a caller far below [minZoom] pays that work (T395). A window
-     * of more than [Int.MAX_VALUE] cells is refused.
+     * of more than [Int.MAX_VALUE] cells is refused. T569: no tile shallower than [from] is used (NaN where only such a one is).
      */
-    fun window(z: Int, x0: Int, y0: Int, width: Int, height: Int): ElevationGrid {
+    fun window(z: Int, x0: Int, y0: Int, width: Int, height: Int, from: Int = minZoom): ElevationGrid {
         require(width >= 0 && height >= 0 && width.toLong() * height <= Int.MAX_VALUE) { "window ${width}x$height is too large" }
         // T527: the window's array is made after covers(), which may wait on fetches, so a waiting window holds none.
         val values: FloatArray
@@ -303,7 +303,7 @@ class DemPyramid(
             // T395: no covers() first: the walk over the minZoom tiles is the downsample itself, NaN where none is.
             values = FloatArray(width * height)
             downsample(z, x0, y0, width, height, values)
-        } else if (!covers(z, x0, y0, width, height)) {
+        } else if (!covers(z, x0, y0, width, height, from)) {
             values = FloatArray(width * height)
             values.fill(Float.NaN)
         } else {
@@ -315,7 +315,7 @@ class DemPyramid(
             // has are copied, then each ancestor zoom (deepest first) fills the cells still NaN bilinearly.
             if (z in minZoom..maxZoom) copyExact(z, x0, y0, width, height, values, lookup)
             var az = minOf(z - 1, maxZoom)
-            while (az >= minZoom && values.any { it.isNaN() }) {
+            while (az >= maxOf(from, minZoom) && values.any { it.isNaN() }) {
                 fillFromAncestor(z, az, x0, y0, width, height, values, lookup)
                 az--
             }
@@ -482,7 +482,7 @@ class DemPyramid(
      * zooms down) and otherwise answers true unlooked (T395: one lookup per tile under a 30 km window four zooms down
      * was thousands; [window] then finds out tile by tile, NaN where nothing is).
      */
-    fun covers(z: Int, x0: Int, y0: Int, width: Int, height: Int): Boolean {
+    fun covers(z: Int, x0: Int, y0: Int, width: Int, height: Int, from: Int = minZoom): Boolean {
         if (z < minZoom) {
             val (tx0, ty0, tx1, ty1) = tilesUnder(z, x0, y0, width, height) ?: return false
             if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > COVERS_LOOKUPS) return true
@@ -490,7 +490,7 @@ class DemPyramid(
             return false
         }
         var az = minOf(z, maxZoom)
-        while (az >= minZoom) {
+        while (az >= maxOf(from, minZoom)) {
             val shift = z - az
             val n = 1 shl az
             val tx0 = (floorDiv(x0, tileSize) shr shift).coerceIn(0, n - 1)

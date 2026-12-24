@@ -111,7 +111,7 @@ by cell: what the phone holds whose box holds the cell, the deepest first (then 
 part), T569: but in each elevation tile first the copy the map draws it from (`HeldFirst` over the door,
 `android-online.md` › One pick for the map and elevation): a downloaded area's tile whole, with no fade at its box, in every cell it holds (whole cells, kilometres past its outline); a map's, or all
 the maps meeting at a finer map's edge, blended as the map's tiles are; a browsed one deeper than the map, or where the map's box cuts the tile; where nothing holds the
-tile itself, whoever has the nearest wider one, the online source before it where no map lies, over a map only by depth; then the online elevation source (the map's online DEM
+tile itself, whoever has the nearest wider one, before it the online source's deeper tiles where no map lies, over a map only by depth (never a coarser one viewed earlier); then the online elevation source (the map's online DEM
 through the same fetcher, so the same Mobile data and session limit rules); then what a map's whole tiles hold past its
 box. Each source is asked only for the rectangle still missing, so a ring inside a fine map never reaches the network. The
 zoom is the deepest map's whose box holds the point (capped at z14), else the online source's. The terrain line names what

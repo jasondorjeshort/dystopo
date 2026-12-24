@@ -136,4 +136,13 @@ class DemPyramidBoundsTest {
         assertEquals(1000f, own[200])
         assertEquals(900f, own[10], "the ancestor fills the tile's cells without data")
     }
+
+    @Test
+    fun aWindowMayLeaveOutTheTilesPastAZoom() {
+        val p = DemPyramid(8, 14, io.github.jasondorjeshort.dystopo.dem.RawElevations) { z, _, _ -> if (z == 10) io.github.jasondorjeshort.dystopo.dem.RawElevations.encode(FloatArray(256 * 256) { 7f }) else null }
+        val at = 1 shl 20 // inside the world at z12
+        assertTrue(p.window(12, at / 2, at / 2, 8, 8).values.all { it == 7f })
+        assertTrue(p.window(12, at / 2, at / 2, 8, 8, from = 10).values.all { it == 7f })
+        assertTrue(p.window(12, at / 2, at / 2, 8, 8, from = 11).values.all { it.isNaN() })
+    }
 }

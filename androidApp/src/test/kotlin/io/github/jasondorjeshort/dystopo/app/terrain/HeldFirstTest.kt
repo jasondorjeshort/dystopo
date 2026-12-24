@@ -306,4 +306,37 @@ class HeldFirstTest {
         p.height(14)
         assertEquals(once, picked)
     }
+
+    @Test
+    fun thePointAndTheComposedReadTakeTheNewerAreaOverAMapOfItsDepth() {
+        // One map over the whole tile, as deep as the area: nothing but the pick says whose the ground is.
+        for ((mapMs, areaMs) in listOf(1L to 2L, 2L to 1L)) {
+            val p = Phone(listOf(OneMap("map", 1f, 14, dateMs = mapMs)), listOf(Area("area", 2f, 14, dateMs = areaMs)))
+            fun two(w: MercatorWindow) = ElevationGrid(w.width, w.height, w.cellSizeMeters, FloatArray(w.width * w.height) { 2f })
+            val maps = p.maps.map { it.held.source }
+            val byMap = HeldFirst(p.held, p.maps.map { it.held }, emptyMap(), heldCells(PointRule.MAX_ZOOM, 0, ::two), onlineByDepth = false)
+            // The held cells of z15 are none: only z14's answer.
+            val composed = ComposedCells(maps, 14..15, FoundTiles(p.held), byMap) { d, w -> if (d == 14) two(w) else null }
+            for (z in 12..14) {
+                val w = tile(z).let { (_, x, y) -> MercatorWindow(z, x * 256 + 128, y * 256 + 128, 2, 2) }
+                assertEquals(p.drawn(z), composed.read(w).values[0], "composed z$z, area ${if (areaMs > mapMs) "newer" else "older"}")
+            }
+            val w = tile(14).let { (z, x, y) -> MercatorWindow(z, x * 256 + 128, y * 256 + 128, 2, 2) }
+            assertEquals(p.drawn(14), MergedTerrain.read(w, maps + heldCells(14, 14, ::two), onlineByDepth = true, first = byMap).values[0], "point")
+        }
+    }
+
+    @Test
+    fun offlineAnAreasWiderTileGoesBeforeACoarserOneViewedEarlier() {
+        // No map. The area holds to z12; of the online source the phone has one z8 tile, viewed earlier.
+        val at8 = tile(8)
+        val online = DemPyramid(8, 15, RawElevations) { z, x, y -> if (Triple(z, x, y) == at8) RawElevations.encode(FloatArray(256 * 256) { 9f }) else null }
+        fun from(z: Int) = ElevationSource(MergedTerrain.ONLINE, 14, null) { w -> online.window(w.zoom, w.x0, w.y0, w.width, w.height, z) }
+        val p = Phone(emptyList(), listOf(Area("area", 2f, wanted = 14, to = 12)), online = from(0))
+        for (byDepth in listOf(false, true)) {
+            val first = HeldFirst(p.held, emptyList(), p.areas.associate { it.holding.id to it.source }, p.online, byDepth, ::from)
+            fun height(z: Int) = tile(z).let { (_, x, y) -> MergedTerrain.read(MercatorWindow(z, x * 256 + 128, y * 256 + 128, 1, 1), p.sources, onlineByDepth = byDepth, first = first).values[0] }
+            assertEquals(listOf(2f, 2f, 2f), listOf(12, 13, 14).map(::height), "byDepth $byDepth")
+        }
+    }
 }

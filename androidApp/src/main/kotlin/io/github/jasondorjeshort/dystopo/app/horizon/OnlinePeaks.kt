@@ -207,9 +207,9 @@ object OnlinePeaks {
         return left
     }
 
-    /** T569, pure: the keys of [left] that none of [others] (the other kept reads: their copies and their tiles) reads. */
-    internal fun unread(left: List<Pair<String, Tile>>, others: List<Pair<Set<String>, Map<Int, TileSet>>>): List<String> =
-        left.filter { (copy, t) -> others.none { (copies, tiles) -> copy in copies && tiles[t.z]?.contains(t.x, t.y) == true } }.map { (copy, t) -> "$copy/${t.path}" }
+    /** T569, pure: the keys of [left] that none of [others] (the other kept reads: their copies and their tiles) reads; none unless the row was [saved]: after a restart the old one would read them. */
+    internal fun unread(left: List<Pair<String, Tile>>, others: List<Pair<Set<String>, Map<Int, TileSet>>>, saved: Boolean = true): List<String> =
+        if (!saved) emptyList() else left.filter { (copy, t) -> others.none { (copies, tiles) -> copy in copies && tiles[t.z]?.contains(t.x, t.y) == true } }.map { (copy, t) -> "$copy/${t.path}" }
 
     private val app: DystopoApp get() = DystopoApp.instance
 
@@ -355,17 +355,18 @@ object OnlinePeaks {
                 generatedAt = java.time.Instant.now().toString(),
             ),
         )
-        Areas.put(
-            Areas.Record(
+        val saved = synchronized(Areas) {
+            Areas.put(Areas.Record(
                 id = area.id, name = name, area = named, createdAt = old?.createdAt ?: System.currentTimeMillis(), pinned = true, state = "done",
                 source = fetcher.server, bytes = allBytes, estimateBytes = allBytes, tiles = total, downloadMs = (old?.downloadMs ?: 0L) + ms,
                 versions = old?.versions?.takeIf { it.isNotEmpty() } ?: fetcher.currentVersions(),
-            ),
-        )
+            ))
+            Areas.saved
+        }
         // T569: only now that the row reads the new ones; one another kept read still reads there stays.
         if (left.isNotEmpty()) {
             val others = Areas.list.filter { it.id != area.id && isPeakRecord(it) }.map { r -> Areas.copiesOf(r, ROUTE).toSet() to Areas.manifest(r.id)?.tiles(ROUTE)?.tiles.orEmpty() }
-            for (key in unread(left, others)) cache.remove(key)
+            for (key in unread(left, others, saved)) cache.remove(key)
         }
         return done(Result(wanted.size, fromCache, fetched.size, missing.get(), failed.get(), bytes.get(), maxInFlight.get(), ms, null, limitMb, area.id, name, total, ua, direct, capStopped.get(), lastError.get()))
     }

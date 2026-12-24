@@ -21,7 +21,8 @@ class ElevationSource(
     val dateMs: Long = 0L,
     /**
      * T569: its tiles are drawn whole, as the map draws a downloaded area's: never faded at its box, and where it is asked
-     * first for a tile ([MergedTerrain.read]'s `first`) the whole tile is its, past the box too.
+     * first for a tile ([MergedTerrain.read]'s `first`) the whole tile is its, past the box too. While a read has one, held
+     * cells with no box included, `first` is asked in every tile.
      */
     val whole: Boolean = false,
     val read: (MercatorWindow) -> ElevationGrid?,
@@ -70,12 +71,12 @@ object MergedTerrain {
 
     /**
      * T569: [ordered] with [first] moved ahead, in its own order. With [onlineByDepth] an online source keeps its place by depth:
-     * before the first of them that stores less.
+     * before the first of them that stores less; not where [first] has one: the caller placed it.
      */
     fun putFirst(ordered: List<ElevationSource>, first: List<ElevationSource>, onlineByDepth: Boolean): List<ElevationSource> {
         if (first.isEmpty()) return ordered
         val out = ArrayList(first)
-        if (onlineByDepth) for (o in ordered) if (o.online && o !in first) {
+        if (onlineByDepth && first.none { it.online }) for (o in ordered) if (o.online && o !in first) {
             val at = out.indexOfFirst { !it.online && it.maxZoom < o.maxZoom }
             if (at >= 0) out.add(at, o)
         }
@@ -178,7 +179,7 @@ object MergedTerrain {
     private fun split(w: MercatorWindow, ordered: List<ElevationSource>, first: (Int, Int, Int) -> List<ElevationSource>): List<Part> {
         val held = ordered.filter { !it.online }
         if (held.isEmpty()) return emptyList()
-        val areas = held.any { it.whole }
+        val areas = ordered.any { it.whole }
         val n = 1 shl w.zoom
         val tx0 = w.x0.floorDiv(w.tileSize)
         val tx1 = (w.x0 + w.width - 1).floorDiv(w.tileSize)
