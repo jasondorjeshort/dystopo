@@ -19,5 +19,6 @@ Anchor: `androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/nav/Na
 - The press: a headset's button, a small Bluetooth button on the pack strap, a volume key, or slapping the phone twice
   through the pocket (steps and falls could set it off). Whether a volume key reaches the app with the screen off is
   not confirmed; try it on a phone first.
-- Whether the owner can press the volume keys in mitts, in the hand and through a pocket (asked 2026-12-23, not answered).
+- With the map in front the press is a held volume down (agreed 2026-12-23), if the owner can work the keys in mitts:
+  "I'm not even positive I can" (2026-12-23), to be tested.
 - A headset button also controls music: who gets the press.
