@@ -48,7 +48,8 @@ import kotlin.random.Random
  *
  * T584, a pack's archive turned into blocks ([Unpacker]) in a third store, `no_backup/blocks-unpack` (`store=unpack` in `GET
  * /blocks`), which no map reads. The archive is one of the packs' files by its name and is only read:
- * `POST /blocks/unpack?file=rainier-dem.pmtiles[&owner=ID][&do=plan|unpack|account][&fresh=1]`, one at a time (409):
+ * `POST /blocks/unpack?file=rainier-dem.pmtiles&owner=ID[&do=plan|unpack|account][&fresh=1]`, one at a time (409):
+ * - `owner` is the id of the area the files are kept for; any word does here, and the same one goes on with what it wrote;
  * - `fresh=1` empties that store first; without it an unpacking that was stopped goes on;
  * - `plan`: what is still to be written, told before anything is: `tiles` (addressed), `blocks`, `trunkTiles`, `files`,
  *   `bytes` (their lengths), `diskBytes`, `needBytes` (what must be free), `freeBytes`; `do=plan` stops here;
@@ -97,6 +98,7 @@ object BlockRoutes {
         val what = r.query["do"] ?: "unpack"
         if (what !in setOf("plan", "unpack", "account")) return bad("do must be plan, unpack or account")
         val file = PackSet.catalog(app.packRoots()).flatMap { it.files }.firstOrNull { it.name == r.query["file"] } ?: return bad("file must be the name of a pack's file")
+        val owner = r.query["owner"]?.ifBlank { null } ?: return bad("owner must be the id of an area")
         val s = store(app, "unpack")
         if (r.query["fresh"] == "1") {
             s.close()
@@ -105,7 +107,6 @@ object BlockRoutes {
         }
         s.root.mkdirs()
         val u = Unpacker(s)
-        val owner = r.query["owner"]
         val t0 = System.nanoTime()
         return try {
             if (what == "account") return Response.json(mapOf("account" to account(u.account(file, owner)), "ms" to ms(t0)))
@@ -122,6 +123,8 @@ object BlockRoutes {
             )
         } catch (e: NotEnoughSpaceException) {
             Response.json(mapOf("error" to e.message, "needBytes" to e.needBytes, "freeBytes" to e.freeBytes), 507)
+        } catch (e: UnpackBusyException) {
+            Response.json(mapOf("error" to e.message), 409)
         } catch (e: UnpackRefusedException) {
             Response.json(mapOf("error" to e.message), 422)
         } catch (e: IOException) {

@@ -1,6 +1,8 @@
 package io.github.jasondorjeshort.dystopo.app.blocks
 
+import io.github.jasondorjeshort.dystopo.app.packs.PackDownloader
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
+import io.github.jasondorjeshort.dystopo.areas.BlockContent
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockMeta
@@ -146,11 +148,11 @@ class UnpackerTest {
         assertComplete(Unpacker(store("full")).unpack(archive, "area").account)
         assertEquals(tree(File(dir, "whole")), tree(File(dir, "full")))
         // Told first: a byte short, and nothing is written.
-        val need = Unpacker(store("none")).plan(archive).needBytes
-        val e = assertFailsWith<NotEnoughSpaceException> { Unpacker(store("none"), { need - 1 }).unpack(archive) }
+        val need = Unpacker(store("none")).plan(archive, "area").needBytes
+        val e = assertFailsWith<NotEnoughSpaceException> { Unpacker(store("none"), { need - 1 }).unpack(archive, "area") }
         assertEquals(need to need - 1, e.needBytes to e.freeBytes)
         assertEquals(emptyMap(), tree(File(dir, "none")))
-        assertComplete(Unpacker(store("none"), { need }).unpack(archive).account)
+        assertComplete(Unpacker(store("none"), { need }).unpack(archive, "area").account)
     }
 
     @Test
@@ -159,12 +161,12 @@ class UnpackerTest {
         val s = store("a")
         for (at in listOf(3, 60)) {
             var n = 0
-            assertFailsWith<IllegalStateException> { Unpacker(s).unpack(archive) { check(++n < at) { "stopped" } } }
+            assertFailsWith<IllegalStateException> { Unpacker(s).unpack(archive, "area") { _, _ -> check(++n < at) { "stopped" } } }
             n = 0
-            assertFailsWith<IOException> { Unpacker(s).unpack(archive) { if (++n == at) Thread.currentThread().interrupt() } }
+            assertFailsWith<IOException> { Unpacker(s).unpack(archive, "area") { _, _ -> if (++n == at) Thread.currentThread().interrupt() } }
             Thread.interrupted()
         }
-        assertComplete(Unpacker(s).unpack(archive).account)
+        assertComplete(Unpacker(s).unpack(archive, "area").account)
     }
 
     /** What a dataset half there, damaged or changed gives: the account names it, another run mends it, and no file is deleted. */
@@ -197,8 +199,93 @@ class UnpackerTest {
         val trunk = s.all().single { it.isTrunkFile }
         File(s.root, trunk.id).let { f -> f.writeBytes(f.readBytes().also { it[64 + done.meta.raw.size + 3]++ }) }
         assertEquals(setOf(UnpackGap.DAMAGED), Unpacker(s).account(archive, "area").missing.keys)
+        // Told as it is: the damaged one takes its space again, so a byte short is refused before anything is written.
+        val told = Unpacker(s).plan(archive, "area")
+        assertEquals(1 to trunk.bytes, told.files to told.bytes)
+        assertFailsWith<NotEnoughSpaceException> { Unpacker(s, { told.needBytes - 1 }).unpack(archive, "area") }
         assertTrue(Unpacker(s).unpack(archive, "area").wroteTrunk)
         assertComplete(Unpacker(s).account(archive, "area"))
+    }
+
+    /** An old block with one tile damaged and a newer one without another: each tile is somewhere, and neither file has them all. */
+    @Test
+    fun twoHalvesOfABlockAreNotAWholeOne() {
+        val tiles = map()
+        write(archive, tiles)
+        val s = store("a")
+        val meta = Unpacker(s).unpack(archive, "area").meta
+        val key = BlockKey(BlockLayer.MAP, 11, 331, 722)
+        val old = s.copies(key).single()
+        val whole = s.content(old)!!
+        val y = whole.tiles.keys.min()
+        val newer = s.commit(BlockContent(key, meta, whole.fetchedAtMs, whole.tiles - y))
+        assertTrue(newer.fetchedAtMs > old.fetchedAtMs)
+        s.close()
+        File(s.root, old.id).let { f -> f.writeBytes(f.readBytes().also { it[it.size - 1]++ }) } // X, the last tile
+        val a = Unpacker(s).account(archive, "area")
+        assertEquals(mapOf(UnpackGap.NOT_STORED to 1L), a.missing)
+        assertEquals(tiles.size - 1L, a.stored)
+        assertFalse(a.complete)
+        // A whole older one does not stand in for the newer either.
+        val mended = Unpacker(s).unpack(archive, "area")
+        assertEquals(1 to 35, mended.writtenBlocks to mended.keptBlocks)
+        assertComplete(mended.account)
+        // The older two cleared, as a reconciler would: nothing is lost.
+        for (h in s.copies(key).sortedBy { it.fetchedAtMs }.dropLast(1)) s.delete(h.id)
+        assertEquals(1, s.copies(key).size)
+        assertComplete(Unpacker(s).account(archive, "area"))
+        // The same with the older file whole: complete again only by a new one.
+        s.commit(BlockContent(key, meta, 0, whole.tiles - y))
+        assertFalse(Unpacker(s).account(archive, "area").complete)
+        assertEquals(1, Unpacker(s).unpack(archive, "area").writtenBlocks)
+        assertComplete(Unpacker(s).account(archive, "area"))
+    }
+
+    @Test
+    fun oneAtATimeForAFolderHashedOnceAndCounted() {
+        write(archive, map())
+        val s = store("a")
+        val u = Unpacker(s)
+        val hash = u.dataset(archive)
+        assertEquals(PackDownloader.sha256(archive), hash)
+        val steps = ArrayList<Pair<Int, Int>>()
+        var others = 0
+        val done = u.unpack(archive, "area", dataset = hash) { n, of ->
+            steps += n to of
+            // Another store on the folder, by another way of writing its path; another folder is free.
+            if (n == 5 && others++ == 0) {
+                assertFailsWith<UnpackBusyException> { Unpacker(store(File(dir, "x/../a"))).unpack(archive, "area") }
+                assertComplete(Unpacker(store("b")).unpack(archive, "area").account)
+            }
+        }
+        assertTrue(others > 0)
+        assertEquals(hash, done.meta.dataset)
+        assertEquals(steps.sortedBy { it.first }, steps)
+        assertEquals((0..36).toSet(), steps.map { it.first }.toSet())
+        assertEquals(setOf(0, 36), steps.map { it.second }.toSet())
+        assertTrue(steps.all { (n, of) -> n == 0 || of == 36 })
+        assertComplete(u.account(archive, "area", hash))
+        assertEquals(0, u.plan(archive, "area", hash).files)
+        // Free again, after one that ended in an error too.
+        assertFailsWith<IllegalStateException> { u.unpack(archive, "area") { _, _ -> error("stopped") } }
+        assertEquals(36, u.unpack(archive, "area").keptBlocks)
+        assertFailsWith<IllegalArgumentException> { u.unpack(archive, " ") }
+    }
+
+    /** The name comes to stand for another file while the first is open: what is written goes by the bytes that were read. */
+    @Test
+    fun theDatasetIsOfTheFileThatIsRead() {
+        write(archive, map())
+        val was = PackDownloader.sha256(archive)
+        val other = File(dir, "other.pmtiles").also { write(it, map(Random(1))) }
+        var swapped = false
+        val s = store("a")
+        val done = Unpacker(s).unpack(archive, "area") { _, _ ->
+            // Not possible where an open file cannot be renamed over (Windows).
+            if (!swapped) swapped = runCatching { Files.move(other.toPath(), archive.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }.isSuccess
+        }
+        assertEquals(was, done.meta.dataset)
+        assertComplete(done.account)
     }
 
     @Test
@@ -223,8 +310,8 @@ class UnpackerTest {
         assertTrue(archive.length() < 2_000)
         val s = store("a")
         val u = Unpacker(s)
-        val told = u.plan(archive)
-        val done = u.unpack(archive)
+        val told = u.plan(archive, "area")
+        val done = u.unpack(archive, "area")
         assertComplete(done.account)
         assertEquals(1L to count, done.account.entries to done.account.stored)
         assertEquals(told.bytes, s.all().single().bytes)
@@ -235,7 +322,7 @@ class UnpackerTest {
     @Test
     fun whatIsNoArchiveIsRefusedAndKept() {
         archive.writeText("not a map")
-        assertFailsWith<UnpackRefusedException> { Unpacker(store("a")).unpack(archive) }
+        assertFailsWith<UnpackRefusedException> { Unpacker(store("a")).unpack(archive, "area") }
         assertTrue(archive.exists())
         assertFalse(File(dir, "a").exists())
     }

@@ -77,13 +77,9 @@ class UnpackTest {
 
         fun block(key: BlockKey) = blocks[key]?.let { BlockFile.open(Bytes(it), it.size.toLong()) }
         private fun trunk() = TrunkFile.open(Bytes(trunk), trunk.size.toLong())
-        override fun copies(z: Int, x: Int, y: Int): List<BlockTile?> = buildList {
+        override fun tile(z: Int, x: Int, y: Int): BlockTile? {
             val key = BlockKey.of(layer, z, x, y)
-            for (read in listOf({ key?.let { k -> block(k)?.tile(BlockTiles.index(k, z, x, y)) } }, { trunk().tile(z, x, y) })) try {
-                read()?.let { add(it) }
-            } catch (e: DamagedTileException) {
-                add(null)
-            }
+            return if (key == null || key.isTrunk) trunk().tile(z, x, y) else block(key)?.tile(BlockTiles.index(key, z, x, y))
         }
 
         override val archiveHeader get() = trunk().archiveHeader
@@ -110,7 +106,7 @@ class UnpackTest {
         assertEquals(listOf<Int?>(15, 14), s.blocks.keys.sortedBy { it.x }.map { s.block(it)!!.depth })
         assertEquals(BlockPick.RANK_OUTDOORS, s.block(square)!!.rank)
         // What the store then answers is the archive's tile, with its marks and a hash.
-        val t = s.copies(15, 331 shl 4, 722 shl 4).single()!!
+        val t = s.tile(15, 331 shl 4, 722 shl 4)!!
         assertEquals(listOf(MapSchema.OUTDOORS, TileType.MVT, Compression.GZIP, HashBy.PHONE), listOf(t.schema, t.type, t.compression, t.hashBy))
         assertContentEquals(pack(all.getValue(TileIds.fromZxy(15, 331 shl 4, 722 shl 4))), t.bytes)
         assertContentEquals(TileHash.map(unpack(t.bytes!!)), t.hash)
@@ -141,7 +137,7 @@ class UnpackTest {
         val b = archive(run.flatten().associateWith { sea }, TileType.PNG, compressed = false, metadata = "{}")
         val (s, got) = complete(b)
         assertEquals(3L to 75L, got.entries to got.addressed)
-        for (id in run.flatten()) TileIds.toZxy(id).let { t -> assertContentEquals(sea, s.copies(t.z, t.x, t.y).single()!!.bytes, "$t") }
+        for (id in run.flatten()) TileIds.toZxy(id).let { t -> assertContentEquals(sea, s.tile(t.z, t.x, t.y)!!.bytes, "$t") }
         // One block of the runs lost: its root and the four tiles under it are named, not the entries.
         val lost = BlockKey.of(BlockLayer.ELEVATION, 14, 0, 0)!!
         s.blocks.remove(lost)
@@ -162,8 +158,8 @@ class UnpackTest {
         // z8 to z11 cross it; of z12, z13, z14 the east half lies outside.
         assertEquals(4L + 2 + 8 + 32, got.clipped)
         assertNull(s.block(square)!!.depth)
-        assertFalse(s.copies(14, 331 shl 3, 722 shl 3).single()!!.clipped)
-        assertTrue(s.copies(14, (331 shl 3) + 7, 722 shl 3).single()!!.clipped)
+        assertFalse(s.tile(14, 331 shl 3, 722 shl 3)!!.clipped)
+        assertTrue(s.tile(14, (331 shl 3) + 7, 722 shl 3)!!.clipped)
         // A box somewhere else, or none: everything is there, nothing counts.
         for (box in listOf(listOf(10.0, 50.0, 11.0, 51.0), listOf(0.0, 0.0, 0.0, 0.0), listOf(5.0, 5.0, -5.0, -5.0))) {
             val (o, all2) = complete(archive(all, box = box))
@@ -193,7 +189,7 @@ class UnpackTest {
         assertEquals(all.size - 1L, got.stored)
         assertEquals(listOf(UnpackMissing(TileIds.toZxy(at), 1, UnpackGap.UNDECODABLE)), got.named)
         assertEquals(12, s.block(square)!!.depth) // complete to above it
-        assertEquals(emptyList(), s.copies(13, 331 * 4 + 1, 722 * 4 + 2))
+        assertNull(s.tile(13, 331 * 4 + 1, 722 * 4 + 2))
         // Cut short: what is there is taken, the rest named.
         val short = open(b.copyOf(b.size - 200))
         val left = short.account(Store(short))
@@ -267,7 +263,7 @@ class UnpackTest {
         val got = a.account(s)
         assertTrue(got.complete, "${got.named}")
         assertEquals(found.size.toLong(), got.addressed)
-        for (i in found) TileIds.toZxy(i).let { t -> assertContentEquals(reader.tileStored(t.z, t.x, t.y), s.copies(t.z, t.x, t.y).single()!!.bytes, "$t") }
+        for (i in found) TileIds.toZxy(i).let { t -> assertContentEquals(reader.tileStored(t.z, t.x, t.y), s.tile(t.z, t.x, t.y)!!.bytes, "$t") }
         // A leaf that cannot be read is named, and never passes for complete.
         if (leaf.isNotEmpty()) {
             val torn = b.copyOf().also { it.fill(-1, h.leafDirectoriesOffset.toInt(), h.leafDirectoriesOffset.toInt() + leaf.size) }
@@ -389,6 +385,10 @@ class UnpackTest {
         for ((key, copy) in held) {
             assertEquals(ReleaseAct.Keep, plan(after).act(release, key, copy), "$key complete to ${copy.depth}")
             assertTrue(plan(after).isProtected(key, copy))
+            // One that names no area: nothing says it is free, whichever area goes.
+            val nobodys = copy.copy(owner = null)
+            for (rel in listOf(release, BlockRelease(3, own))) assertEquals(ReleaseAct.Keep, plan(after, file = false).act(rel, key, nobodys))
+            assertTrue(plan(after, file = false).isProtected(key, nobodys))
             // The source's copy of the same ground is another matter: the file wants its own.
             val theirs = copy.copy(id = "s", dataset = "public", depth = key.deepest, origin = BlockOrigin.SOURCE, owner = null)
             if (release.blocks.has(key, key.z) && after.depth(key) == null) assertEquals(ReleaseAct.Delete, plan(after).act(release, key, theirs))
@@ -399,6 +399,41 @@ class UnpackTest {
             val left = after.depth(key)
             val act = plan(after, file = false).act(removed, key, copy)
             if (left == null) assertEquals(ReleaseAct.Delete, act) else assertTrue(act == ReleaseAct.Keep || act == ReleaseAct.Cut(left), "$key: $act")
+        }
+    }
+
+    /**
+     * What an area wants may have been asked before the last block was written: two files on the same ground, one of no area,
+     * and a set that is short of some or all of the first's blocks. No commit and no release but the first's own takes from it.
+     */
+    @Test
+    fun aFilesBlocksStayWhateverTheSetOfItsAreaSaysYet() = RandomAreas.property { r ->
+        val one = file(r)
+        val two = file(r).mapValues { (key, c) -> c.copy(id = "two/$key", dataset = "hash2", owner = "two") } +
+            one.keys.filter { r.nextInt(3) == 0 }.associateWith { one.getValue(it).copy(id = "two/$it", dataset = "hash2", owner = "two") }
+        val nobodys = one.filterKeys { r.nextInt(3) == 0 }.mapValues { (key, c) -> c.copy(id = "none/$key", dataset = "hash3", owner = null) }
+        val copies = { key: BlockKey -> listOfNotNull(one[key], two[key], nobodys[key]) }
+        val stale = FileArea.wanted(one.keys.filter { r.nextInt(3) == 0 })
+        val others = RandomAreas.wanted(RandomAreas.areas(r, 2))
+        fun plan(owners: Map<String, BlockSet>) =
+            BlockPlan(others, 3, 1_000 * day, copies, { SourceOffer("public", BlockVersion("v2", 999 * day), BlockPick.RANK_OUTDOORS) }, ownWanted = { owners[it] })
+        val both = plan(mapOf("file" to stale, "two" to FileArea.wanted(two.keys)))
+        // The second file's area removed, or one that wanted all the ground: only what the second brought goes.
+        val twoGone = plan(mapOf("file" to stale))
+        val everything = BlockSet.of(one.keys + two.keys)
+        for (key in one.keys + two.keys) {
+            for (c in copies(key)) {
+                assertTrue(both.isProtected(key, c), "$c")
+                assertEquals(ReleaseAct.Keep, both.act(BlockRelease(3, everything), key, c), "$c")
+                val act = twoGone.act(BlockRelease(3, everything), key, c)
+                if (c.owner != "two") assertEquals(ReleaseAct.Keep, act, "$c") else if (others.depth(key) == null) assertEquals(ReleaseAct.Delete, act, "$c")
+            }
+            // A better block of the source, and another file, free nothing of a file; what the user names goes, and no more.
+            val source = BlockCopy("new", "public", key.deepest, BlockPick.RANK_OUTDOORS, BlockVersion("v2", 999 * day), 1_000 * day)
+            for (arrived in listOf(source, source.copy(dataset = "hash4", origin = BlockOrigin.FILE, owner = "four"))) {
+                (both.commit(key, arrived) as? CommitAct.Commit)?.let { assertEquals(emptyList(), it.frees) }
+                for (named in copies(key)) (both.commit(key, arrived, setOf(named.id)) as? CommitAct.Commit)?.let { assertEquals(listOf(named), it.frees) }
+            }
         }
     }
 

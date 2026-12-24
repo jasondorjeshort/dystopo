@@ -183,7 +183,8 @@ while. No byte of the format depends on it.
 `shared/.../areas/Unpack.kt` cuts a PMTiles archive, `androidApp/.../blocks/Unpacker.kt` writes it (T584, ADR 0089 items 4
 and 8). The archive is only read, and nothing is deleted.
 
-- The dataset is the SHA-256 of the archive, the origin `file`, the owner the area it was saved as. `record` has `credits`,
+- The dataset is the SHA-256 of the archive, the origin `file`, the owner the area it was saved as (required: a
+  file's copy without one is never let go). `record` has `credits`,
   `licence`, `name`, `profile` and `provenance` from the archive's metadata; `dataMs` is the date of its OpenStreetMap data
   where the metadata names one.
 - The fetched-at of every file is the archive's own modification time: an old file is not new data, and a resumed unpacking
@@ -195,11 +196,13 @@ and 8). The archive is only read, and nothing is deleted.
 - A tile the archive cannot give (cut off, not to be decompressed, over 16 MiB) is not written. Its block is complete only to above it.
 - The content hash of every tile is the phone's.
 
-**The space** is told from the directory before anything is written: the files' lengths, exact when every tile can be read;
+**The space** is told from the directory before anything is written: the files' lengths, exact when every tile can be read
+(a trunk file that is there is read first and counts only when it is whole; a block counts as there by its name);
 with whole clusters of 4 kB and an inode each; and what must be free, which is that or, when more, the trunk file with its index beside it.
 
 **The account** says whether the archive may go. A second store lists the folder anew and opens every file again; the archive's
-directory is walked again, and each tile it addresses is asked of that store by its place on the map.
+directory is walked again, and each tile it addresses is asked of that store by its place on the map. Only the newest file of a
+block, and the newest trunk file, is asked: tiles found in two files together would be lost when the older one is cleared.
 
 | Case | What the account says |
 |---|---|
@@ -207,12 +210,15 @@ directory is walked again, and each tile it addresses is asked of that store by 
 | A tile outside the header's box | Counted and compared as any other; the store has it, marked clipped |
 | A tile that does not decode, or is cut off | Missing, "does not decode in the archive" or "unreadable in the archive": never complete, so the archive stays. Decoding is undoing the tile's compression; a picture inside is compared by its bytes |
 | A dataset half there from before | What is there and equal is stored, the rest is "not in the store". The next run writes the rest and leaves the equal blocks alone |
+| A block written twice, neither file whole | What the newest lacks is missing, though the older one has it. The next run writes a whole one |
 | A file of the store damaged since | "Unreadable in the store" or "different in the store"; the next run writes that block again beside it |
 | Another number of tiles than the header claims | Never complete. A header of 0 does not say |
 | A directory that cannot be read | "Directory unreadable", with the first tile it would name: never complete |
 
 **What the area of a file wants** is exactly the units its dataset holds, each to its deepest level (`FileArea`). It is given to
-a plan by its owner alone and is not among what is wanted, so nothing is fetched for it and no release of another area cuts it.
+a plan by its owner alone and is not among what is wanted, so nothing is fetched for it. A copy from a file stays for as long as
+its area exists, whatever that set says (it may have been made before the block was written), and one that names no area always:
+no commit and no release of another area deletes or cuts it. Only "Update from ...", which names the copies, takes it before.
 
 ## Why it is laid out so
 

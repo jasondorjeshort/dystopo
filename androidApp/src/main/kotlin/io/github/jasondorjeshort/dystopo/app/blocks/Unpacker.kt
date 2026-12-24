@@ -1,18 +1,19 @@
 package io.github.jasondorjeshort.dystopo.app.blocks
 
 import io.github.jasondorjeshort.dystopo.app.FileRangeSource
-import io.github.jasondorjeshort.dystopo.app.packs.PackDownloader
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockMeta
 import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
+import io.github.jasondorjeshort.dystopo.areas.DamagedTileException
 import io.github.jasondorjeshort.dystopo.areas.FileArea
 import io.github.jasondorjeshort.dystopo.areas.UnpackAccount
 import io.github.jasondorjeshort.dystopo.areas.UnpackArchive
 import io.github.jasondorjeshort.dystopo.areas.UnpackPlan
 import io.github.jasondorjeshort.dystopo.areas.UnpackedTiles
+import io.github.jasondorjeshort.dystopo.packs.Sha256
 import io.github.jasondorjeshort.dystopo.pmtiles.Compression
 import io.github.jasondorjeshort.dystopo.tiff.ByteRangeSource
 import java.io.ByteArrayInputStream
@@ -20,10 +21,14 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.channels.ClosedChannelException
+import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 
 /** T584: [needBytes] must be free and [freeBytes] are; nothing was written. */
 class NotEnoughSpaceException(val needBytes: Long, val freeBytes: Long) : IOException("needs $needBytes bytes, $freeBytes are free")
+
+/** T584: another [Unpacker.unpack] is at work on the same folder; nothing was read or written. */
+class UnpackBusyException : IOException("one is under way")
 
 /**
  * T584 (ADR 0089 items 4 and 8): one archive (an imported file, a pack) turned into the store's files: its blocks and one trunk
@@ -31,55 +36,93 @@ class NotEnoughSpaceException(val needBytes: Long, val freeBytes: Long) : IOExce
  * neither the archive, nor what else is held of the ground, nor an earlier copy of its own that was damaged.
  *
  * **Stopped anywhere** (a kill, a full disk, [step] throwing) the store holds whole files, and the next [unpack] of the same
- * archive and owner goes on: each block that is there with the same tiles is left as it is. Every file's fetched-at is the
+ * archive and owner goes on: each block whose newest file has the same tiles is left as it is. Every file's fetched-at is the
  * archive's own date, so an old file does not pass for new data, and a resumed unpacking ends in the same files as one that ran through.
  *
  * **The account** ([account], and the end of [unpack]) is made by a second [BlockStore] on the folder: it lists the folder anew
  * and opens every file again, and is asked tile by tile, as a reader would. Only [UnpackAccount.complete] says that the archive
  * holds nothing the store does not. The caller deletes it, at a later start and after another [account] (ADR 0089 item 8).
  *
- * One at a time for one archive; any thread but the UI's. An interrupted thread stops it with an [IOException].
+ * **The owner** is the area the file was saved as, recorded before the first block is written: a copy that names none could
+ * never be let go ([io.github.jasondorjeshort.dystopo.areas.BlockPlan.isProtected]).
+ *
+ * `dataset` is [dataset]'s answer for this very file where the caller has it, so that the file is hashed once; else it is hashed
+ * at each call. `step(done, of)` is called often and may throw to stop: [plan]'s blocks looked at so far, those there already
+ * included; `of` is 0 until they are counted, and in [plan] and [account] alone.
+ *
+ * One [unpack] at a time for one folder in the process, whichever store it is asked through: another ends at once with
+ * [UnpackBusyException]. Any thread but the UI's. An interrupted thread stops it with an [IOException].
  */
 class Unpacker(private val store: BlockStore, private val free: () -> Long = { freeAt(store.root) }) {
     /** [writtenBlocks] and [keptBlocks] (there already), whether the trunk file was written, and what the store then holds. */
     class Result(val meta: BlockMeta, val plan: UnpackPlan, val writtenBlocks: Int, val keptBlocks: Int, val wroteTrunk: Boolean, val account: UnpackAccount)
 
-    /** What unpacking [file] still has to write, and so the space it needs, without the parts already there. */
-    fun plan(file: File, owner: String? = null, step: () -> Unit = {}): UnpackPlan = open(file) { a -> plan(a, metaOf(a, file, owner), step) }
-
-    private fun plan(a: UnpackArchive, meta: BlockMeta, step: () -> Unit): UnpackPlan = Files(store, a.layer, meta).let { f -> a.plan(meta, { it in f.blocks }, f.trunk.isNotEmpty(), step) }
+    /** The key of [file]'s tiles: the SHA-256 of its bytes. */
+    fun dataset(file: File, step: (Int, Int) -> Unit = NO_STEP): String = FileRangeSource(file).use { hash(it) { step(0, 0) } }
 
     /**
-     * Writes what is missing, the trunk file first, and gives the account. [rank] is the elevation's (ADR 0079 item 9). [step] is
-     * called before each block and often between; it may throw to stop. Throws [NotEnoughSpaceException] before anything is
-     * written, an [IOException] when a write fails, `UnpackRefusedException` for an archive it can take nothing from.
+     * What unpacking [file] still has to write, and so the space it needs, without the parts already there. A trunk file that is
+     * there is read through, since a damaged one is written again; a block counts as there by its name.
      */
-    fun unpack(file: File, owner: String? = null, rank: Int = 0, step: () -> Unit = {}): Result = open(file) { a ->
-        val meta = metaOf(a, file, owner)
-        val plan = plan(a, meta, step)
-        free().let { if (it < plan.needBytes) throw NotEnoughSpaceException(plan.needBytes, it) }
-        val at = file.lastModified().coerceIn(0L, System.currentTimeMillis())
-        val before = Files(store, a.layer, meta)
-        val writeTrunk = before.trunk.isEmpty() || !a.trunkHeld(before, step)
-        if (writeTrunk) {
-            store.writeTrunk(a.layer, meta, at, if (a.layer == BlockLayer.MAP) a.mapRank else rank, a.archiveHeader, a.archiveMetadata) { a.fillTrunk(it, step) }
-        }
-        var written = 0
-        var kept = 0
-        for (b in a.blocks()) {
-            step()
-            val content = a.content(b, meta, at, rank) ?: continue
-            val copies = store.copies(b.key).filter { it.meta == meta && !it.inTrunkFile }
-            if (copies.any { h -> store.content(h)?.let { a.same(content, it) } == true }) kept++ else {
-                store.commit(content)
-                written++
+    fun plan(file: File, owner: String, dataset: String? = null, step: (Int, Int) -> Unit = NO_STEP): UnpackPlan = open(file) { a, source ->
+        val tick = { step(0, 0) }
+        val f = Files(store, a.layer, metaOf(a, source, owner, dataset, tick))
+        a.plan(f.meta, { it in f.blocks }, f.trunk != null && a.trunkHeld(f, tick), tick)
+    }
+
+    /**
+     * Writes what is missing, the trunk file first, and gives the account. [rank] is the elevation's (ADR 0079 item 9). Throws
+     * [NotEnoughSpaceException] before anything is written, an [IOException] when a write fails, `UnpackRefusedException` for an
+     * archive it can take nothing from.
+     */
+    fun unpack(file: File, owner: String, rank: Int = 0, dataset: String? = null, step: (Int, Int) -> Unit = NO_STEP): Result = alone {
+        open(file) { a, source ->
+            var done = 0
+            var of = 0
+            val tick = { step(done, of) }
+            val before = Files(store, a.layer, metaOf(a, source, owner, dataset, tick))
+            val meta = before.meta
+            val writeTrunk = before.trunk == null || !a.trunkHeld(before, tick)
+            val plan = a.plan(meta, { it in before.blocks }, !writeTrunk, tick)
+            free().let { if (it < plan.needBytes) throw NotEnoughSpaceException(plan.needBytes, it) }
+            of = plan.blocks
+            val at = file.lastModified().coerceIn(0L, System.currentTimeMillis())
+            if (writeTrunk) {
+                store.writeTrunk(a.layer, meta, at, if (a.layer == BlockLayer.MAP) a.mapRank else rank, a.archiveHeader, a.archiveMetadata) { a.fillTrunk(it, tick) }
             }
+            var written = 0
+            var kept = 0
+            for (b in a.blocks()) {
+                tick()
+                a.content(b, meta, at, rank)?.let { content ->
+                    // The newest alone, as the account asks: an older file with the same tiles may be cleared.
+                    val newest = store.copies(b.key).filter { it.meta == meta && !it.inTrunkFile }.maxByOrNull { it.fetchedAtMs }
+                    if (newest?.let { store.content(it) }?.let { a.same(content, it) } == true) kept++ else {
+                        store.commit(content)
+                        written++
+                    }
+                }
+                done++
+            }
+            Result(meta, plan, written, kept, writeTrunk, account(a, meta, tick))
         }
-        Result(meta, plan, written, kept, writeTrunk, account(a, meta, step))
+    }
+
+    private fun <T> alone(f: () -> T): T {
+        val root = store.root.canonicalPath
+        if (!synchronized(UNDER_WAY) { UNDER_WAY.add(root) }) throw UnpackBusyException()
+        try {
+            return f()
+        } finally {
+            synchronized(UNDER_WAY) { UNDER_WAY.remove(root) }
+        }
     }
 
     /** What the store holds of [file] now, by reading both whole. */
-    fun account(file: File, owner: String? = null, step: () -> Unit = {}): UnpackAccount = open(file) { a -> account(a, metaOf(a, file, owner), step) }
+    fun account(file: File, owner: String, dataset: String? = null, step: (Int, Int) -> Unit = NO_STEP): UnpackAccount = open(file) { a, source ->
+        val tick = { step(0, 0) }
+        account(a, metaOf(a, source, owner, dataset, tick), tick)
+    }
 
     private fun account(a: UnpackArchive, meta: BlockMeta, step: () -> Unit): UnpackAccount =
         BlockStore(store.root).use { again -> a.account(Files(again, a.layer, meta), step) }
@@ -88,7 +131,7 @@ class Unpacker(private val store: BlockStore, private val free: () -> Long = { f
      * What the area that owns [dataset] of [layer] wants ([FileArea]), by the files held: empty when there are none. Of a trunk
      * file, the tiles a block or trunk tile can name; the file goes only as a whole, with its area.
      */
-    fun wanted(layer: BlockLayer, dataset: String, owner: String?): BlockSet {
+    fun wanted(layer: BlockLayer, dataset: String, owner: String): BlockSet {
         val files = store.all().filter { it.layer == layer && !it.staged && it.meta.origin == BlockOrigin.FILE && it.meta.dataset == dataset && it.meta.owner == owner }
         val keys = ArrayList<BlockKey>()
         for (h in files) {
@@ -99,32 +142,54 @@ class Unpacker(private val store: BlockStore, private val free: () -> Long = { f
     }
 
     /** The record of the files this archive already has here, so that a later app that words it otherwise still goes on with them. */
-    private fun metaOf(a: UnpackArchive, file: File, owner: String?): BlockMeta {
-        val meta = a.meta(PackDownloader.sha256(file), owner)
+    private fun metaOf(a: UnpackArchive, source: FileRangeSource, owner: String, dataset: String?, step: () -> Unit): BlockMeta {
+        require(owner.isNotBlank()) { "no owner" }
+        val meta = a.meta(dataset ?: hash(source, step), owner)
         return store.all().firstOrNull { it.layer == a.layer && !it.staged && it.meta.origin == BlockOrigin.FILE && it.meta.dataset == meta.dataset && it.meta.owner == owner }?.meta ?: meta
     }
 
-    /** The files of one dataset in [store], as they are now. */
-    private class Files(private val store: BlockStore, private val layer: BlockLayer, meta: BlockMeta) : UnpackedTiles {
-        private val files = store.all().filter { it.layer == layer && !it.staged && it.meta == meta }.sortedByDescending { it.fetchedAtMs }
-        val trunk = files.filter { it.isTrunkFile }
-        val blocks: Map<BlockKey, List<BlockStore.Held>> = files.filter { !it.isTrunkFile }.groupBy { it.key }
+    /** The newest file of each block and the newest trunk file of one dataset in [store], as they are now. */
+    private class Files(private val store: BlockStore, private val layer: BlockLayer, val meta: BlockMeta) : UnpackedTiles {
+        private val files = store.all().filter { it.layer == layer && !it.staged && it.meta == meta }.sortedBy { it.fetchedAtMs }
+        val trunk = files.lastOrNull { it.isTrunkFile }
+        val blocks: Map<BlockKey, BlockStore.Held> = files.filter { !it.isTrunkFile }.associateBy { it.key } // the last of a key stays
 
-        override fun copies(z: Int, x: Int, y: Int): List<BlockTile?> = buildList {
-            for (h in BlockKey.of(layer, z, x, y)?.let { blocks[it] }.orEmpty() + trunk) when (val t = store.tile(h, z, x, y)) {
-                is TileAnswer.Here -> add(t.tile)
-                TileAnswer.Unreadable -> add(null)
-                TileAnswer.NotHere -> Unit
+        override fun tile(z: Int, x: Int, y: Int): BlockTile? {
+            val key = BlockKey.of(layer, z, x, y)
+            val held = (if (key == null || key.isTrunk) trunk else blocks[key]) ?: return null
+            return when (val t = store.tile(held, z, x, y)) {
+                is TileAnswer.Here -> t.tile
+                TileAnswer.Unreadable -> throw DamagedTileException("$z/$x/$y")
+                TileAnswer.NotHere -> null
             }
         }
 
-        override val archiveHeader: ByteArray? get() = trunk.firstNotNullOfOrNull { h -> store.trunkFile(h) { it.archiveHeader } }
-        override val archiveMetadata: ByteArray? get() = trunk.firstNotNullOfOrNull { h -> store.trunkFile(h) { it.archiveMetadata } }
+        override val archiveHeader: ByteArray? get() = trunk?.let { h -> store.trunkFile(h) { it.archiveHeader } }
+        override val archiveMetadata: ByteArray? get() = trunk?.let { h -> store.trunkFile(h) { it.archiveMetadata } }
     }
 
     companion object {
         /** A tile or a directory that unpacks to more is not one: it stops there, whatever the archive claims. */
         private const val MAX_PLAIN = 64 * 1024 * 1024
+        private const val HASH_READ = 1 shl 20
+        private val NO_STEP: (Int, Int) -> Unit = { _, _ -> }
+
+        /** The folders an [unpack] is at work on. */
+        private val UNDER_WAY = HashSet<String>()
+
+        /** Of the file that is open, not of what its name stands for by now. */
+        private fun hash(source: FileRangeSource, step: () -> Unit): String {
+            val md = MessageDigest.getInstance("SHA-256")
+            var at = 0L
+            while (at < source.size) {
+                step()
+                val b = source.read(at, HASH_READ)
+                if (b.isEmpty()) throw IOException("ends at $at of ${source.size} bytes")
+                md.update(b)
+                at += b.size
+            }
+            return Sha256.toHex(md.digest())
+        }
 
         private fun gunzipBounded(b: ByteArray): ByteArray = GZIPInputStream(ByteArrayInputStream(b), 8192).use { z ->
             val out = ByteArrayOutputStream(b.size * 3)
@@ -150,8 +215,8 @@ class Unpacker(private val store: BlockStore, private val free: () -> Long = { f
             }
         }
 
-        private fun <T> open(file: File, f: (UnpackArchive) -> T): T =
-            FileRangeSource(file).use { f(UnpackArchive.open(Archive(it), mapOf(Compression.GZIP to ::gunzipBounded))) }
+        private fun <T> open(file: File, f: (UnpackArchive, FileRangeSource) -> T): T =
+            FileRangeSource(file).use { f(UnpackArchive.open(Archive(it), mapOf(Compression.GZIP to ::gunzipBounded)), it) }
 
         private fun freeAt(root: File): Long = generateSequence(root) { it.parentFile }.first { it.exists() }.usableSpace
     }

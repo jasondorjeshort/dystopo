@@ -73,10 +73,13 @@ class UnpackAccount(
     val worthRetrying: Boolean get() = missing.keys.any { !it.ofArchive }
 }
 
-/** T584: a store as the account reads it: the files of one dataset and nothing the unpacker remembers. */
+/**
+ * T584: a store as the account reads it: the files of one dataset and nothing the unpacker remembers. Of a block written twice,
+ * and of the trunk file, only **the newest file** answers: tiles gathered from two files would be lost with the older one.
+ */
 interface UnpackedTiles {
-    /** Every copy of the tile, as [BlockStore] gives it; null for one that is there and cannot be read. */
-    fun copies(z: Int, x: Int, y: Int): List<BlockTile?>
+    /** The tile in the newest file of its block, or in the newest trunk file; null when it is not there. Throws [DamagedTileException] when it cannot be read. */
+    fun tile(z: Int, x: Int, y: Int): BlockTile?
     val archiveHeader: ByteArray?
     val archiveMetadata: ByteArray?
 }
@@ -137,7 +140,7 @@ class UnpackArchive private constructor(
     }
 
     /** What every file of the archive says of it. The same archive and [owner] give the same record, so a second run finds the first's files. */
-    fun meta(dataset: String, owner: String?): BlockMeta {
+    fun meta(dataset: String, owner: String): BlockMeta {
         fun text(vararg keys: String) = keys.firstNotNullOfOrNull { metadata[it] as? String }?.let { PackArchiveInfo.plainText(it).take(MAX_TEXT) }?.ifEmpty { null }
         val record = LinkedHashMap<String, Any?>()
         text("attribution", "dystopo:attribution")?.let { record["credits"] = it }
@@ -375,19 +378,17 @@ class UnpackArchive private constructor(
                 else for (id in r.from until to) {
                     if (id and 0xFFFF == 0L) step()
                     val at = TileIds.toZxy(id)
-                    var why = UnpackGap.NOT_STORED
-                    var equal: BlockTile? = null
-                    for (t in store.copies(at.z, at.x, at.y)) {
-                        if (t == null) {
-                            if (why == UnpackGap.NOT_STORED) why = UnpackGap.DAMAGED
-                        } else if (equal(t, blob)) {
-                            equal = t
-                            break
-                        } else why = UnpackGap.DIFFERENT
+                    val t = try {
+                        store.tile(at.z, at.x, at.y)
+                    } catch (_: DamagedTileException) {
+                        miss(id, 1, UnpackGap.DAMAGED)
+                        continue
                     }
-                    if (equal == null) miss(id, 1, why) else {
+                    if (t == null) miss(id, 1, UnpackGap.NOT_STORED)
+                    else if (!equal(t, blob)) miss(id, 1, UnpackGap.DIFFERENT)
+                    else {
                         stored++
-                        if (equal.clipped) clipped++
+                        if (t.clipped) clipped++
                     }
                 }
             }
