@@ -16,4 +16,6 @@ Lever: it closes the gap on the PC where the private-terms file is missing, with
 What to decide: which names go in (the owner's), whether the sweep and the hooks both read it, and a line in
 `docs/reference/machines.md` per PC. Anchor: `.claude/hooks/privacy-scan.js`.
 
+New: 2026-12-24, the owner: the machine's shared list (`~/.claude/privacy-never.txt`) holds the private places, and `docs/reference/machines.md` says so; the per-clone file is left for a name refused in one clone only, so the Plan below is to be re-read or closed.
+
 Plan: one Haiku-class chore (the owner, 2026-12-11, as recommended): a `docs/reference/machines.md` line per PC saying where `privacy-never.txt` lives (the git common directory, read by `.claude/hooks/privacy-scan.js`), its one-literal-per-line format, and that the second PC needs it filled. The owner makes and fills the file; no names in any tracked file.
