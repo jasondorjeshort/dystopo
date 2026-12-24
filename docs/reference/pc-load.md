@@ -52,6 +52,7 @@ The peak working set a lane adds, from the recording of 2026-12-20 (below):
 | A `check` with `-Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs=-Xmx3g` | 4.2 GB working set (the one daemon) and 0.1 GB the client; 95 of its 177 tasks came from the build cache, so less compiling than a cold one; 47 min 44 s beside a sweep | 5 |
 | A sweep's emulator, before its reboot, plus its server java | 5.0 to 5.3 GB at the 6 GB private line; 7.9 and 8.7 GB when a part ran past the line before the check between steps; the server 0.5 GB | 9 |
 | A verify emulator (boot and tour) | 3.8 GB a minute after boot, 7.1 GB (7.9 private) eight minutes later | 8 |
+| A light release APK build: `:androidApp:assembleRelease --no-daemon` with the in-process Kotlin compiler and `-Xmx3g` (R8 included) | 4.3 GB private, 4.2 GB working set, its whole process tree (T569, 2026-12-24, 147 samples 5 s apart); 18 min with `shared` and the app compiled beside an emulator and another lane, 10.2 GB the least left free | 7 |
 
 With no lane running the PC keeps about 24 GB available: the owner's programs, the compressed store (2 to 3.5 GB) and
 a java in session 0 that is no lane's (running since before the wave; private bytes 7.6 to 8.6 GB, working set 1.2 to
