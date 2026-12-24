@@ -941,13 +941,14 @@ internal object TripDetailsText {
 
     /**
      * "No water found", "1 water crossing", "3 water crossings", "2 water places" (a spring, tap or lake among them). T567: with
-     * [unreadM] of the route's [lengthM] on no detailed map, "No water found where mapped" and, with all of it, "Water not mapped".
+     * [unreadM] of the route's [lengthM] on no detailed map, "No water found where mapped" or "3 water crossings, part unmapped"
+     * and, with all of it, "Water not mapped".
      */
     fun water(items: List<io.github.jasondorjeshort.dystopo.routing.WaterItem>, lengthM: Double = 0.0, unreadM: Double = 0.0): String {
         val n = items.size
         if (n == 0) return if (unreadM < WaterText.UNREAD_M) "No water found" else if (unreadM > lengthM - WaterText.UNREAD_M) "Water not mapped" else "No water found where mapped"
         val streams = items.all { it.kind == io.github.jasondorjeshort.dystopo.routing.WaterKind.STREAM }
-        return "$n water " + if (streams) (if (n == 1) "crossing" else "crossings") else (if (n == 1) "place" else "places")
+        return "$n water " + (if (streams) (if (n == 1) "crossing" else "crossings") else (if (n == 1) "place" else "places")) + if (unreadM < WaterText.UNREAD_M) "" else ", part unmapped"
     }
 
     /** The steepest ground beside the route, whole degrees (null without elevation data). */
@@ -1392,7 +1393,7 @@ internal fun WaterAlongLine(points: List<io.github.jasondorjeshort.dystopo.model
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 for (i in r.items.indices) BasicText(
-                    WaterText.row(r.items, i, r.lengthM, units), style = TextStyle(color = Ink, fontSize = 12.sp),
+                    WaterText.row(r.items, i, r.lengthM, units, r.unread), style = TextStyle(color = Ink, fontSize = 12.sp),
                     modifier = Modifier.onGloballyPositioned { c -> rows.rowTops[i] = c.boundsInRoot().let { floatArrayOf(it.top, it.bottom) } },
                 )
             }

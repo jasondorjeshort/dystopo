@@ -11,7 +11,10 @@ import java.io.File
  * T567: the summit index's entries and their [file], and the pass over them, without the app around it ([BeenThereStore] has
  * that): one pass or [load] at a time (the store's lock), [entries] read on any thread. [warn] is told what went wrong.
  */
-internal class BeenThereIndex(val file: File, private val warn: (String, Throwable?) -> Unit = { _, _ -> }) {
+internal class BeenThereIndex(
+    val file: File, private val copy: (from: File, to: File) -> Unit = { from, to -> from.copyTo(to, overwrite = true) },
+    private val warn: (String, Throwable?) -> Unit = { _, _ -> },
+) {
     @Volatile var entries: Map<String, Entry> = emptyMap()
         private set
     /** The offline maps of the last pass, by name and size. */
@@ -34,9 +37,24 @@ internal class BeenThereIndex(val file: File, private val warn: (String, Throwab
         } catch (e: Exception) {
             warn("load failed", e)
         }
-        if (whole || aside.exists()) return
-        warn("the file is kept as ${aside.name}", null)
-        runCatching { file.copyTo(aside) }.onFailure { warn("not kept", it) }
+        owed = !whole && !aside.exists()
+        if (owed) keepAside()
+    }
+
+    /** The file read is still to be copied [aside], and is not written over before. */
+    private var owed = false
+
+    /** Copies the file under another name first, so that a copy cut short is never taken for one. */
+    private fun keepAside() {
+        try {
+            val part = File(aside.path + ReplaceFile.TMP_SUFFIX)
+            copy(file, part)
+            ReplaceFile.replace(part, aside)
+            owed = false
+            warn("the file is kept as ${aside.name}", null)
+        } catch (e: Exception) {
+            warn("the file could not be kept as ${aside.name}", e)
+        }
     }
 
     /** Whether all of [m] was understood. */
@@ -57,6 +75,8 @@ internal class BeenThereIndex(val file: File, private val warn: (String, Throwab
     }
 
     fun save() {
+        if (owed) keepAside()
+        if (owed) return
         runCatching {
             val body = linkedMapOf(
                 "v" to BeenThere.VERSION, "packs" to packsSig, "savedAt" to System.currentTimeMillis(),

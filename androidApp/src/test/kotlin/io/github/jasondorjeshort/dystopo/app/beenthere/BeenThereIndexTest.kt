@@ -95,6 +95,25 @@ class BeenThereIndexTest {
         assertTrue(i.aside.readText().startsWith("{"), "the first one kept stays")
     }
 
+    /** The copy fails half way (no space): it is no copy, the file is not written over, and the next try makes it whole. */
+    @Test
+    fun aCopyCutShortIsNoCopy() {
+        file.writeText("damaged, all of it")
+        var room = false
+        val i = BeenThereIndex(file, copy = { from, to ->
+            to.writeText(from.readText().let { if (room) it else it.take(5) })
+            if (!room) throw java.io.IOException("no space")
+        })
+        i.load()
+        i.run(listOf(track(1)))
+        assertFalse(i.aside.exists())
+        assertEquals("damaged, all of it", file.readText())
+        room = true
+        i.run(listOf(track(1), track(2)))
+        assertEquals("damaged, all of it", i.aside.readText())
+        assertEquals(2, loaded().entries.size)
+    }
+
     @Test
     fun anotherVersionsEntriesAreKeptAndMatchedOnceMore() {
         val text = json(BeenThere.VERSION + 1, mapOf("t1" to entry(track(1), "Gone").json()))

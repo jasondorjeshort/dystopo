@@ -56,7 +56,7 @@ restart and with no source set. An offline map keeps its own credit; the world o
 OpenStreetMap. The elevation's credit follows the same way, its sources from the record kept beside each tile. The view is looked at
 on a worker when the camera and when the map come to rest. The copies count only for the box they were looked up for: while the
 camera moves, for 1.5 s after its rest (`MapViewport.atRest`; a map that follows the position does not turn its credit at every
-step) and until the first look, everything the phone may draw is named, any area, any browsed tile and any fetch this session: a
+step) and until the first look, everything the phone may draw is named, any offline map, any area, any browsed tile and any fetch this session: a
 credit too many for a moment, never one too few. Where the view has tiles the phone does not hold, a fetch this session counts, as
 before. A printed sheet asks for its own box, and the About screen names every area's and the browsed tiles', also after a restart
 offline. `GET /attribution` › `viewCopies` says which copies (`osm`, `dem`) and whether any tile was missing.

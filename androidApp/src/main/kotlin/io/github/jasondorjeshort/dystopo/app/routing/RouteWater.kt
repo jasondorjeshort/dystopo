@@ -164,7 +164,7 @@ object RouteWater {
             "zoom" to r.zoom, "packs" to r.packs, "copies" to r.copies, "ms" to r.ms, "error" to r.error, "stats" to r.stats?.json(),
             "items" to r.items.mapIndexed { i, it ->
                 linkedMapOf<String, Any?>("n" to i + 1) + it.json() +
-                    linkedMapOf("source" to it.isSource, "gapToNextM" to r1(WaterText.gapToNext(r.items, i, r.lengthM)), "row" to WaterText.row(r.items, i, r.lengthM, units))
+                    linkedMapOf("source" to it.isSource, "gapToNextM" to r1(WaterText.gapToNext(r.items, i, r.lengthM)), "gapUnreadM" to r1(WaterText.unreadToNext(r.items, i, r.lengthM, r.unread)), "row" to WaterText.row(r.items, i, r.lengthM, units, r.unread))
             },
         )
     }
@@ -236,11 +236,19 @@ object WaterText {
     fun gapToNext(items: List<WaterItem>, index: Int, lengthM: Double): Double =
         ((items.getOrNull(index + 1)?.alongM ?: lengthM) - items[index].alongM).coerceAtLeast(0.0)
 
+    /** T567: how much of that lies on no detailed map ([unread]), metres. */
+    fun unreadToNext(items: List<WaterItem>, index: Int, lengthM: Double, unread: List<Pair<Double, Double>>): Double {
+        val from = items[index].alongM
+        val to = from + gapToNext(items, index, lengthM)
+        return unread.sumOf { (a, b) -> (minOf(b, to) - maxOf(a, from)).coerceAtLeast(0.0) }
+    }
+
     /**
      * One row of the list: "3. 2.4 km  Stream, likely flowing (mapped) · Paradise River · bridge · next 0.8 km", the
-     * last row "· end 1.1 km"; a spring, tap or lake off the route says how far ("· 60 m off the route").
+     * last row "· end 1.1 km"; a spring, tap or lake off the route says how far ("· 60 m off the route"). T567: with a
+     * part of the way to the next on no detailed map "· next 6.2 km, 2.4 km unmapped".
      */
-    fun row(items: List<WaterItem>, index: Int, lengthM: Double, units: ContourUnits): String {
+    fun row(items: List<WaterItem>, index: Int, lengthM: Double, units: ContourUnits, unread: List<Pair<Double, Double>> = emptyList()): String {
         val it = items[index]
         val sb = StringBuilder()
         sb.append(index + 1).append(". ").append(UnitFormat.distance(it.alongM, units)).append("  ").append(it.label).append(" (").append(it.basis.label).append(")")
@@ -249,6 +257,8 @@ object WaterText {
         if (it.offsetM >= 10) sb.append(" · ").append(UnitFormat.distance(it.offsetM, units)).append(" off the route")
         val gap = UnitFormat.distance(gapToNext(items, index, lengthM), units)
         sb.append(if (index == items.size - 1) " · end $gap" else " · next $gap")
+        val unmapped = unreadToNext(items, index, lengthM, unread)
+        if (unmapped >= UNREAD_M) sb.append(", ").append(UnitFormat.distance(unmapped, units)).append(" unmapped")
         return sb.toString()
     }
 

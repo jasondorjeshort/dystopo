@@ -153,6 +153,11 @@ class RouteWaterTest {
         assertEquals("Water here: lake or pond. Then none known to the end, 6.00 km.", WaterText.spoken(walk[4], 0.0, 6_000.0, toEnd = true, units = m, unknown = true))
         val r = RouteWater.Result(walk, lengthM, null, 0, emptyList(), 14, unread = unread)
         assertEquals(listOf(true, false, false), listOf(r.unreadIn(3_000.0, 6_500.0), r.unreadIn(9_500.0, 4_500.0), r.unreadIn(3_000.0, 1_020.0)))
+        assertEquals("4. 3.00 km  Mapped spring (mapped) · 60 m off the route · next 6.50 km, 2.40 km unmapped", WaterText.row(walk, 3, lengthM, m, unread))
+        assertEquals("5. 9.50 km  Lake or pond (mapped) · end 4.50 km, 1.00 km unmapped", WaterText.row(walk, 4, lengthM, m, listOf(13_000.0 to lengthM)))
+        assertEquals("5. 9.50 km  Lake or pond (mapped) · end 4.50 km", WaterText.row(walk, 4, lengthM, m, unread), "behind it")
+        assertEquals("5 water places, part unmapped", TripDetailsText.water(walk, lengthM, 2_400.0))
+        assertEquals("5 water places", TripDetailsText.water(walk, lengthM, 20.0))
         assertEquals("Water not mapped", TripDetailsText.water(emptyList(), lengthM, lengthM))
         assertEquals("No water found where mapped", TripDetailsText.water(emptyList(), lengthM, 2_400.0))
     }
