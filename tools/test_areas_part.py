@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""T571: offline tests of tools/areas-part.py (the sweep's part areas); no device, no network."""
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stderr
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("areas_part", os.path.join(HERE, "areas-part.py"))
+part = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(part)
+
+
+class Store(unittest.TestCase):
+    def test_listing(self):
+        files = part.parse_store("100 8 no_backup/tiles/a/1.pbf\nstat: gone\n0 0 no_backup/tiles/b c.pbf\n")
+        self.assertEqual(files, {"no_backup/tiles/a/1.pbf": (100, 4096), "no_backup/tiles/b c.pbf": (0, 0)})
+        self.assertEqual(part.total(files), {"tiles": 2, "bytes": 100, "diskBytes": 4096})
+
+    def test_a_failed_listing_is_no_empty_store(self):
+        self.assertEqual(part.listing(0, ""), {})
+        self.assertEqual(part.listing(1, "find: no_backup/tiles: No such file or directory\n"), {})
+        for out in ("", "error: device offline\n", "100 8 no_backup/tiles/a\nfind: Permission denied\n"):
+            with self.assertRaisesRegex(RuntimeError, "listing the tile store: exit 1"):
+                part.listing(1, out)
+
+    def test_overlap(self):
+        a, b = {"1": (1, 1), "2": (2, 2)}, {"2": (2, 2), "3": (3, 3)}
+        both = {**a, **b}
+        self.assertEqual(part.overlap_problems(a, both, dict(a)), [])
+        self.assertIn("1 tiles of the area kept are gone", part.overlap_problems(a, both, {"1": (1, 1)}))
+        self.assertEqual(part.overlap_problems(a, {**both, "4": (4, 4)}, both), [], "a tile left behind is a figure, not a failure")
+        self.assertEqual(part.overlap_problems(a, both, both), ["the removal freed nothing"])
+        self.assertIn("the second area added no tile", part.overlap_problems(a, a, a))
+        self.assertIn("the first area holds nothing", part.overlap_problems({}, b, {}))
+
+    def test_circles_overlap_in_the_public_area(self):
+        with open(os.path.join(os.path.dirname(HERE), "areas.json"), encoding="utf-8") as fh:
+            w, s, e, n = json.load(fh)["areas"]["rainier"]["bbox"]
+        for lat, lon in part.CIRCLES.values():
+            self.assertTrue(w <= lon <= e and s <= lat <= n)
+        self.assertLess((part.CIRCLES["B"][1] - part.CIRCLES["A"][1]) * 111320 * 0.684, 2 * part.RADIUS_M)
+
+
+class HeldView(unittest.TestCase):
+    def test_process_start(self):
+        stat = "77 (a (b) c) S " + " ".join(["0"] * 18) + " 5000 1 2"  # started 50 s after the boot
+        self.assertAlmostEqual(part.process_start_ms(stat, "60.00 9.9", "1000000000000"), 990_000, places=3)
+
+    def test_instants(self):
+        self.assertEqual(part.iso_ms("1970-01-01T00:00:02Z"), 2000)
+        self.assertEqual(part.iso_ms("1970-01-01T00:00:02.250Z"), 2250)
+        self.assertRaises(ValueError, part.iso_ms, "yesterday")
+
+    def test_last_tile_is_the_last_answered(self):
+        lines = [{"ts": "1970-01-01T00:00:02Z", "ms": 900, "route": "dem", "status": 200, "pack": "cache", "path": "/dem/1"},
+                 {"ts": "1970-01-01T00:00:02.500Z", "ms": 10, "route": "osm", "status": 200, "pack": "cache", "path": "/osm/1"},
+                 {"ts": "1970-01-01T00:00:09Z", "ms": 1, "route": "/health", "status": 200, "path": "/health"}]
+        t = part.tiles_of(lines, 1000)
+        self.assertEqual((t["tiles"], t["firstAskedMs"], t["lastTileMs"], t["lastTile"]), (2, 1000, 1900, "/dem/1"))
+        self.assertEqual(t["tilesMs"], 900)
+        self.assertEqual((t["routes"], t["statuses"], t["from"]), ({"dem": 1, "osm": 1}, {"200": 2}, {"cache": 2}))
+        self.assertIsNone(part.tiles_of([], 0)["lastTileMs"])
+
+
+    def test_only_the_store_answers_a_held_view(self):
+        def view(status=200, pack="online:host_1", route="dem", **more):
+            lines = [{"ts": "1970-01-01T00:00:02Z", "ms": 1, "route": r, "status": 200, "pack": "online:host_1", "path": f"/{r}/1"} for r in ("dem", "osm")]
+            lines.append({"ts": "1970-01-01T00:00:02Z", "ms": 1, "route": route, "status": status, "pack": pack, "path": "/x", **more})
+            return part.tiles_of(lines, 0)
+        for good in (view(), view(pack="area:T571 A"), view(pack="cache"), view(204, route="contours")):
+            self.assertEqual(part.held_problems(good, "host_1", 0), [])
+        for bad, says in ((view(204), "dem tiles answered"), (view(204, route="osm"), "osm tiles answered"), (view(404, route="contours"), "tiles answered"),
+                          (view(pack="rainier"), "tiles from {'rainier': 1}"), (view(pack=None), "tiles from {'None': 1}"),
+                          (view(pack="online:other"), "tiles from"), (view(widerZoom=12), "1 tiles cut from a wider zoom")):
+            got = part.held_problems(bad, "host_1", 0)
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(says, got[0])
+        self.assertEqual(part.held_problems(view(), "host_1", 3), ["the network gave 3 tiles"])
+        self.assertEqual(part.held_problems(view(), "host_1", None), ["the network gave None tiles"], "a missing count is no proof")
+        self.assertEqual(len(part.held_problems(part.tiles_of([], 0), "host_1", 0)), 2)
+
+
+class FakeCtx:
+    """The steps' own calls, with no device behind them."""
+    server = "http://10.0.2.2:1"
+
+    def __init__(self):
+        self.orphans = []
+        self.dev = type("Dev", (), {"serial": "emulator-1"})()
+
+
+class Run(unittest.TestCase):
+    def setUp(self):
+        self.kept = part.setup, part.restore, dict(part.STEPS), part.emu_reboot.before
+        part.setup, part.restore, part.emu_reboot.before = (lambda c, f: f.update(maps=[])), (lambda c, f: []), (lambda *a: None)
+
+    def tearDown(self):
+        part.setup, part.restore, steps, part.emu_reboot.before = self.kept
+        part.STEPS.clear()
+        part.STEPS.update(steps)
+
+    def test_a_step_that_raises_is_red_and_the_next_still_runs(self):
+        def boom(ctx):
+            raise RuntimeError("no")
+        part.STEPS.update({"circle-full": boom, "held-view": lambda ctx: {"ok": True}})
+        rep = part.run(FakeCtx(), ["circle-full", "held-view"])
+        self.assertEqual([(s["step"], s["ok"], s.get("error")) for s in rep["steps"]],
+                         [("circle-full", False, "RuntimeError: no"), ("held-view", True, None)])
+
+    def test_a_failed_setup_runs_no_step_and_still_restores(self):
+        def bad(ctx, found):
+            found["server"] = "before"
+            raise RuntimeError("no server")
+        seen = []
+        part.setup, part.restore = bad, lambda c, f: seen.append(f) or []
+        rep = part.run(FakeCtx(), ["circle-full"])
+        self.assertEqual((rep["steps"], rep["error"], seen), ([], "setup: RuntimeError: no server", [{"server": "before"}]))
+
+
+class Arguments(unittest.TestCase):
+    def test_steps(self):
+        self.assertEqual(part.parse_steps(""), list(part.STEPS))
+        self.assertEqual(part.parse_steps("held-view"), ["held-view"])
+        self.assertRaises(ValueError, part.parse_steps, "held-view,nothing")
+
+    def test_never_a_phone_nor_a_public_server(self):
+        for argv in (["--serial", "R5CT", "--server", "http://10.0.2.2:8698"], ["--serial", "emulator-5574", "--server", "https://example.org"],
+                     ["--serial", "emulator-5574", "--server", "none"]):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as e:
+                part.main(argv + ["--out", os.path.join(tempfile.gettempdir(), "never.json")])
+            self.assertEqual(e.exception.code, 2)
+
+
+class Sweep(unittest.TestCase):
+    def test_the_part_is_in_the_sweep_after_two_maps(self):
+        with open(os.path.join(HERE, "sweep.ps1"), encoding="utf-8-sig") as fh:
+            text = fh.read()
+        self.assertRegex(text, r"\$runOrder = .*'two-maps', 'areas', 'release'")
+        self.assertRegex(text, r"\$ceilings\['areas'\] = \d+")
+        body = text[text.index("$null = Part 'areas'"):]
+        self.assertIn("tools/areas-part.py", body[:900])
+        self.assertLess(text.index("$null = Part 'areas'"), text.index("Stop-Server 'device-server' # T105: the debug parts are done"))
+
+    @unittest.skipUnless(shutil.which("powershell"), "Windows PowerShell")
+    def test_the_network_comes_back_after_the_part_however_it_ended(self):
+        with open(os.path.join(HERE, "sweep.ps1"), encoding="utf-8-sig") as fh:
+            text = fh.read().replace("\r\n", "\n")
+        body = text[text.index("$null = Part 'areas'"):]
+        self.assertIn("} -After { param($code) Restore-AreasNetwork $code }", body[:body.index("# end T571")])
+        start = text.index("        function Restore-AreasNetwork")
+        function = text[start:text.index("\n        }\n", start) + 11]
+        stubs = """$serial = 'emulator-1'; $py = 'python'; $Out = 'C:\\none'; $script:did = @()
+function Read-EmuPrivate { if ($script:alive) { 1 } else { $null } }
+function Ensure-Emulator($why) { $script:did += 'boot'; @{ Ok = $script:boots; Note = 'a reboot' } }
+function Run($exe, $a, $o, $e, [switch]$Cleanup, $TimeoutS) { $script:did += ($a[1..9] -join ' '); $script:exit }
+function Try-It($code, $alive, $boots, $exit) { $script:did = @(); $script:alive = $alive; $script:boots = $boots; $script:exit = $exit
+  $r = Restore-AreasNetwork $code; "$($r.Ok)|$($script:did -join ',')|$($r.Note)" }
+"""
+        calls = "\n".join(["Try-It 'timeout' $true $true 0", "Try-It 'guard-stop' $false $true 0", "Try-It 'guard-stop' $false $false 0", "Try-It '0' $true $true 1", "Try-It 'skip' $true $true 0"])
+        with tempfile.TemporaryDirectory() as d:
+            script = os.path.join(d, "t.ps1")
+            with open(script, "w", encoding="utf-8-sig") as fh:
+                fh.write(stubs + function + calls)
+            p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], capture_output=True, text=True, timeout=120)
+        on = "tools/two-maps-fixture.py network --serial emulator-1 on"
+        self.assertEqual(p.stdout.splitlines(), [
+            f"True|{on}|areas network restore: ok", f"True|boot,{on}|areas network restore: ok after a reboot",
+            "False|boot|areas network restore: no emulator (a reboot)", f"False|{on}|areas network restore: failed (exit 1, areas-network.log)", "True||"], p.stderr)
+
+    def test_every_step_sits_in_its_tasks_block(self):
+        with open(os.path.join(HERE, "areas-part.py"), encoding="utf-8") as fh:
+            text = fh.read()
+        opened = None
+        for line in text.splitlines():
+            m = re.fullmatch(r"# (end )?(T\d+[a-z]?)", line)
+            if m:
+                self.assertEqual(opened, m.group(2) if m.group(1) else None)
+                opened = None if m.group(1) else m.group(2)
+            if line.startswith("def step_"):
+                self.assertIsNotNone(opened, line)
+        self.assertIsNone(opened)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -545,7 +545,7 @@ class OfflineMapListTest {
         assertTrue(io.github.jasondorjeshort.dystopo.areas.AreaPins(listOf(io.github.jasondorjeshort.dystopo.areas.AreaPins.cover(less))).isPinned(key))
         val dropped = io.github.jasondorjeshort.dystopo.areas.TilesItem("dem", "png", "", mapOf(14 to z14), 0)
         assertTrue(removalMatcher(mapOf("sources/dem" to dropped)) { false }(key), "with no other pin it goes")
-        val src = java.io.File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/Areas.kt").readText()
+        val src = java.io.File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaRemoval.kt").readText()
         assertTrue("pinnedByOthers(n.id).isPinned(k)" in src, "the lower's clear asks the other pins")
     }
 
