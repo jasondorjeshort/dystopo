@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+"""T571: the sweep's part `areas`: the device steps of the offline areas kept as tiles (ADR 0089's wave), debug build.
+
+    python -I tools/areas-part.py --serial emulator-5574 --port 9071 --server http://10.0.2.2:8698 [--steps circle-full,...]
+                                  [--circle-runs 3] [--open-runs 3] [--out out/areas/areas.json]
+
+Prints one JSON object (and writes it to --out): `steps`, each with `step`, `ok`, `error` and its figures. Exit 0 when every
+step is ok. Emulators only: the part deletes the area records it finds that are no region map's.
+
+A task adds a step as a function between `# Tnn` and `# end Tnn`, `def step_x(ctx)` returning its dict (`ok` last), and a line
+in STEPS. **A step leans on no other**: it calls `ctx.only(...)` for the areas it needs, which fetches what is not there, so
+`--steps` runs any one alone and a reboot between two (tools/android_emu_reboot.py) costs nothing but time.
+
+What is pinned, since an earlier part or the clock could move a figure (`setup` in the report says what was found; what can
+be is put back at the end):
+- the source: --server, the direct sources off (`POST /firstrun/direct?on=0`) before it is set. No server is an error: the
+  part never reads the public map host.
+- the maps over Rainier are switched off (a tile a map holds is not fetched), the trips' corridor width is 0 (a corridor is
+  a pinned area too) and other tile areas are removed; the tile cache is emptied, pinned tiles too, before each circle.
+- the clock: an opening may refresh offline maps by itself, by the day's count (`keepMapsUpToDate`), which would fetch or load the
+  phone during a figure: set to `tap`. Nothing else in the steps reads the date.
+- text size, display size and rotation are what tools/sweep.ps1 sets; the day palette is set here (`cmd uimode night no`).
+- the tile store's own state: a clear followed by the same tiles again and a kill makes the next start forget them (their files
+  stay; the finding named in docs/reference/release-realism.md), so files a clear leaves are deleted with the app stopped
+  (`orphans` counts them), and the held view starts from a store made new.
+- the held view: airplane mode and the process stopped before each opening. The first opening (`first`) also walks the new store
+  and makes the view's contours, which the store then keeps, so it stands apart from `runs`. Times are the device's own
+  clock and depend on the PC's load: only their presence is asserted.
+"""
+import argparse
+import importlib.util
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)  # python -I leaves the script's folder off the path
+
+
+def _load(name, file):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, file))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+fx = _load("two_maps_fixture", "two-maps-fixture.py")
+emu_reboot = _load("android_emu_reboot", "android_emu_reboot.py")
+
+STORE = "no_backup/tiles"  # the tile cache under the app's data folder (OnlineService.storeDir)
+RADIUS_M = 5000
+DETAIL = "full"
+# Two circles in the public area `rainier` (areas.json), their centres 3.8 km apart, so they overlap.
+CIRCLES = {"A": (46.853, -121.76), "B": (46.853, -121.71)}
+MAP_OWN = 100  # more tiles than the map on screen puts in the store by itself (50 the most seen)
+TILE_ROUTES = ("dem", "osm", "contours", "shade")
+ENDED = ("done", "partial", "failed", "refused", "cancelled")  # a partial would go on by itself minutes later: here it is a failure
+
+
+# ---------- pure helpers (tools/test_areas_part.py) ----------
+
+def parse_store(text):
+    """{path: (bytes, allocated bytes)} from `stat -c "%s %b %n"` lines; %b counts 512-byte blocks."""
+    out = {}
+    for line in text.splitlines():
+        m = re.fullmatch(r"(\d+) (\d+) (\S.*)", line.strip())
+        if m:
+            out[m.group(3)] = (int(m.group(1)), int(m.group(2)) * 512)
+    return out
+
+
+def listing(code, text):
+    """The files of a listing of the tile store. A failed one is an error, never an empty store, unless what is missing is the
+    store itself or a file deleted while it ran ("No such file")."""
+    if code != 0 and "No such file" not in text:
+        raise RuntimeError(f"listing the tile store: exit {code}: {text.strip()[-200:]}")
+    return parse_store(text)
+
+
+def total(files):
+    """{"tiles", "bytes", "diskBytes"} of a store listing."""
+    return {"tiles": len(files), "bytes": sum(b for b, _ in files.values()), "diskBytes": sum(d for _, d in files.values())}
+
+
+def less(a, b):
+    """The files of a that b lacks."""
+    return {k: v for k, v in a.items() if k not in b}
+
+
+def overlap_problems(only_a, both, after):
+    """What the removal of B did wrong whatever the store's shape: a tile of A gone, nothing freed. What only B held and is
+    still there is a figure (`leftBehind`), not a failure: before ADR 0089's blocks a removal deletes the tiles of the
+    area's plan and leaves the rest of the whole cells its download fetched to the cache budget, unpinned."""
+    out = []
+    gone = less(only_a, after)
+    if not only_a:
+        out.append("the first area holds nothing")
+    if gone:
+        out.append(f"{len(gone)} tiles of the area kept are gone")
+    if not less(both, only_a):
+        out.append("the second area added no tile")
+    if not less(both, after):
+        out.append("the removal freed nothing")
+    return out
+
+
+def process_start_ms(stat, uptime, now_ns):
+    """The wall clock (ms) a process started at: /proc/<pid>/stat's 22nd field is in hundredths of a second since the boot."""
+    fields = stat.rsplit(")", 1)[1].split()  # the name in brackets may hold spaces; the state is field 3
+    return int(now_ns) / 1e6 - (float(uptime.split()[0]) - int(fields[19]) / 100.0) * 1000.0
+
+
+def iso_ms(ts):
+    """java.time.Instant's text as epoch ms (it leaves out a zero fraction)."""
+    from datetime import datetime, timezone
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?Z", ts)
+    if not m:
+        raise ValueError(f"not an instant: {ts}")
+    base = datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+    return base * 1000 + float("0." + (m.group(2) or "0")) * 1000
+
+
+def tiles_of(lines, start_ms):
+    """The map's tile requests of a request log: counts, who answered, the first asked and the last answered after start_ms."""
+    t = [ln for ln in lines if ln.get("route") in TILE_ROUTES]
+    count = lambda key: {str(k): sum(1 for x in t if x.get(key) == k) for k in sorted({x.get(key) for x in t}, key=str)}
+    ends = [iso_ms(x["ts"]) + x.get("ms", 0) for x in t]
+    last = t[ends.index(max(ends))] if t else {}
+    answers = {}
+    for x in t:
+        got = answers.setdefault(x["route"], {})
+        got[str(x.get("status"))] = got.get(str(x.get("status")), 0) + 1
+    return {"tiles": len(t), "routes": count("route"), "statuses": count("status"), "from": count("pack"),
+            "answers": answers, "wider": sum(1 for x in t if x.get("widerZoom") is not None),
+            "firstAskedMs": round(min(iso_ms(x["ts"]) for x in t) - start_ms) if t else None,
+            "lastTileMs": round(max(ends) - start_ms) if t else None,
+            "tilesMs": round(max(ends) - min(iso_ms(x["ts"]) for x in t)) if t else None, "lastTile": last.get("path")}
+
+
+def held_problems(t, source, fetches):
+    """What says a view's tiles ([tiles_of]) did not all come from the store: elevation and vector each asked for and answered
+    200 (a contour tile may be a 204, no line in it) at their own zoom, by an area, the cache or [source], and [fetches], the
+    tiles the process took from the network, 0. The log's `online:<source key>` is a stored tile as well as a fetched one."""
+    bad = []
+    for route in ("dem", "osm"):
+        got = t["answers"].get(route) or {}
+        if not got or set(got) != {"200"}:
+            bad.append(f"{route} tiles answered {got}")
+    rest = {r: s for r, s in t["answers"].items() if r not in ("dem", "osm") and set(s) - {"200", "204"}}
+    if rest:
+        bad.append(f"tiles answered {rest}")
+    other = {k: n for k, n in t["from"].items() if k not in ("cache", f"online:{source}") and not k.startswith("area:")}
+    if other:
+        bad.append(f"tiles from {other}, not the store of {source}")
+    if t["wider"]:
+        bad.append(f"{t['wider']} tiles cut from a wider zoom")
+    if fetches != 0:
+        bad.append(f"the network gave {fetches} tiles")
+    return bad
+
+
+def parse_steps(text):
+    names = [s for s in (text or "").split(",") if s] or list(STEPS)
+    bad = [s for s in names if s not in STEPS]
+    if bad:
+        raise ValueError(f"no step {', '.join(bad)}; the steps are {', '.join(STEPS)}")
+    return names
+
+
+# ---------- the device ----------
+
+class Ctx:
+    def __init__(self, dev, server, out_dir, circle_runs, open_runs):
+        self.dev, self.server, self.out_dir, self.circle_runs, self.open_runs = dev, server, out_dir, circle_runs, open_runs
+        self.orphans = []
+
+    def ask(self, path, method="GET", timeout=60):
+        """The route's JSON; an error is raised, never read as an empty answer."""
+        st, j, err = self.dev.call(path, method, timeout)
+        if err or j is None:
+            raise RuntimeError(f"{method} {path.split('?')[0]}: {err or 'no answer'} {json.dumps(j)[:200] if j else ''}".strip())
+        return j
+
+    def until(self, what, read, timeout, poll=0.5):
+        t0 = time.time()
+        while True:
+            v = read()
+            if v:
+                return v
+            if time.time() - t0 >= timeout:
+                raise RuntimeError(f"{what}: not within {timeout:g} s")
+            time.sleep(poll)
+
+    def store(self):
+        code, out = self.dev.runas(f'find {STORE} -type f -exec stat -c "%s %b %n" {{}} +', timeout=180)
+        return listing(code, out)
+
+    def areas(self):
+        return self.ask("/areas")
+
+    def tile_areas(self):
+        return [r for r in self.areas().get("areas") or [] if not r.get("pack")]
+
+    def pinned(self):
+        c = self.areas().get("cache") or {}
+        return {"tiles": c.get("pinnedEntries"), "bytes": c.get("pinnedBytes")}
+
+    def ready(self):
+        """The server read as online and the tile store's index whole: a clear deletes what the index lists, and right after a
+        start it does not list everything."""
+        def online():
+            f = self.ask("/online").get("fetcher") or {}
+            return f.get("server") == self.server and f.get("state") == "online"
+        self.until(f"GET /online online at {self.server}", online, 60)
+        self.until("the tile store's index", lambda: (lambda c: c.get("pinsAttached") and (c.get("index") or {}).get("state") == "ready")(
+            self.areas().get("cache") or {}), 120)
+
+    def wipe(self):
+        """The tile store, its index and its cell ledger deleted with the app stopped, and the app started again."""
+        self.dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)
+        code, out = self.dev.runas(f"rm -rf {STORE} {STORE}.*; ls no_backup", timeout=120)
+        if any(n.startswith("tiles") for n in out.split()):
+            raise RuntimeError(f"the tile store is still there: {out.strip()[:200]}")
+        self.dev.restart()
+        self.ready()
+
+    def clear(self):
+        """No tile area and an empty tile store, the camera at z14 inside circle A: the map's own requests, which go into the
+        same store, are then for tiles the circles hold. A download still running is stopped first; it takes its own record
+        away."""
+        self.ready()
+        if self.ask("/areas/download").get("state") not in (None, "idle", *ENDED):
+            self.ask("/areas/download", "DELETE")
+            self.until("the running download's stop", lambda: self.ask("/areas/download").get("state") in ENDED, 60)
+        for r in self.tile_areas():
+            st, _, err = self.dev.call(f"/areas/{r['id']}", "DELETE", 300)
+            if err and st != 404:
+                raise RuntimeError(f"removing area {r['id']}: {err}")
+        self.until("every tile area gone", lambda: not self.tile_areas(), 60)
+        self.ask("/online/cache/clear?pinned=1", "POST", 300)
+        left = len(self.store())
+        if left > MAP_OWN:
+            self.orphans.append(left)
+            self.wipe()
+        self.look(14)
+        self.still()
+
+    def still(self):
+        """The map asks for nothing more: no tile pending and none answered for 3 s. Not its `idle`: on a phone just made,
+        after its map was switched off in the running app, MapLibre stayed `notFullyLoaded` past 60 s with none pending."""
+        def quiet():
+            m = self.ask("/health").get("map") or {}
+            return m.get("styleLoaded") and m.get("pendingTiles") == 0 and (m.get("msSinceTile") is None or m["msSinceTile"] >= 3000)
+        self.until("the map's last tile", quiet, 60)
+
+    def held(self):
+        """The store with only what an area holds: a tile the map asked for beside the areas is unpinned, and goes first."""
+        self.ask("/online/cache/clear", "POST", 300)
+        return self.store()
+
+    def look(self, zoom):
+        lat, lon = CIRCLES["A"]
+        self.ask(f"/camera?lat={lat}&lon={lon}&zoom={zoom}", "POST")
+
+    def query(self, name):
+        lat, lon = CIRCLES[name]
+        return f"around={lat},{lon}&radiusM={RADIUS_M}&detail={DETAIL}&name={urllib.parse.quote('T571 ' + name)}"
+
+    def download(self, name, timeout=900):
+        """Circle [name] downloaded whole; its area id and the job's report. Recorded first and then started as its Retry: a new
+        area's own tap also brings its country's z7 roads row (RoadsRows), which is no part of the circle and hundreds of tiles."""
+        area = self.ask("/areas/download?parts=before&state=partial&" + self.query(name), "POST", 120)["id"]
+        self.ask(f"/areas/{area}/retry", "POST", 120)
+
+        def ended():
+            d = self.ask("/areas/download")
+            return d if d.get("id") == area and d.get("state") in ENDED else None
+        d = self.until(f"the download of circle {name}", ended, timeout, 1.0)
+        if d["state"] != "done" or d.get("failed") or d.get("inPacks"):
+            raise RuntimeError(f"circle {name}: {d['state']}, failed {d.get('failed')}, in maps {d.get('inPacks')}: {d.get('error')}")
+        return area, d
+
+    def only(self, *names):
+        """The tile store holds these circles and nothing else; {name: area id}."""
+        self.clear()
+        return {n: self.download(n)[0] for n in names}
+
+    def png(self, name):
+        path = os.path.join(self.out_dir, name + ".png")
+        url = f"http://127.0.0.1:{self.dev.port}/screenshot?wait=30000&t={self.dev.token}"
+        with urllib.request.urlopen(url, timeout=90) as r:
+            data = r.read()
+        if not data.startswith(b"\x89PNG"):
+            raise RuntimeError(f"the screenshot {name} is no PNG")
+        with open(path, "wb") as fh:
+            fh.write(data)
+        return path.replace("\\", "/")
+
+
+def attach(dev):
+    """The running app's token; the app started again when its line has left the log."""
+    try:
+        dev.connect()
+    except RuntimeError:
+        dev.restart()
+
+
+def pin_server(ctx, url):
+    ctx.ask("/firstrun/direct?on=0", "POST")
+    ctx.ask("/settings?server=" + urllib.parse.quote(url, safe=""), "POST")
+
+
+def setup(ctx, found):
+    """The state every step starts from; what was there goes into [found] before it is changed, so a setup that fails halfway
+    is put back too."""
+    settings, direct = ctx.ask("/settings"), ctx.ask("/firstrun/direct")
+    code, night = ctx.dev.shell("cmd uimode night", timeout=30)
+    found.update({"server": settings.get("server") or "", "direct": bool(direct.get("enabled")), "tripCorridorM": settings.get("tripCorridorM"),
+                  "keepMapsUpToDate": settings.get("keepMapsUpToDate") or "auto", "night": night.strip().rsplit(" ", 1)[-1], "maps": [], "areas": []})
+    ctx.dev.shell("cmd uimode night no", timeout=30)
+    ctx.ask("/settings?keepMapsUpToDate=tap", "POST")
+    net = fx.network(ctx.dev, True)
+    if not net["ok"]:
+        raise RuntimeError(f"the network is not up: {net}")
+    pin_server(ctx, ctx.server)
+    ctx.ready()
+    if found["tripCorridorM"]:
+        ctx.ask("/settings?tripCorridorM=0", "POST")
+        ctx.ask("/areas/trips?wait=60000", "POST", 90)
+    lat, lon = CIRCLES["A"]
+    for r in ctx.ask("/areas/rows").get("rows") or []:
+        b = r.get("bounds")
+        if r.get("pack") and r.get("off") is False and isinstance(b, list) and len(b) == 4 and b[0] <= lon <= b[2] and b[1] <= lat <= b[3]:
+            ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(r['pack'])}&off=1", "POST")
+            found["maps"].append(r["pack"])
+    found["areas"] = [r.get("name") for r in ctx.tile_areas()]
+    ctx.clear()
+    ctx.wipe()  # every step from a process that began with these settings, over a store made new
+
+
+def restore(ctx, found):
+    """Everything setup changed put back, each on its own; the problems."""
+    problems = []
+
+    def tried(what, f):
+        try:
+            f()
+        except Exception as e:
+            problems.append(f"{what}: {type(e).__name__}: {e}"[:200])
+
+    def net():
+        n = fx.network(ctx.dev, True)
+        if not n["ok"]:
+            raise RuntimeError(str(n))
+    tried("network", net)
+    if not found:
+        return problems
+    tried("the app", lambda: attach(ctx.dev))  # a step that failed in a start leaves the token of the process before
+    tried("areas", ctx.clear)
+    for p in found["maps"]:
+        tried(f"map {p}", lambda p=p: ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(p)}&off=0", "POST"))
+    if found["tripCorridorM"]:
+        tried("corridor width", lambda: ctx.ask(f"/settings?tripCorridorM={found['tripCorridorM']}", "POST"))
+    tried("automatic refresh", lambda: ctx.ask(f"/settings?keepMapsUpToDate={found['keepMapsUpToDate']}", "POST"))
+    tried("server", lambda: ctx.ask("/settings?server=" + urllib.parse.quote(found["server"], safe=""), "POST"))
+    if found["direct"]:
+        tried("direct sources", lambda: ctx.ask("/firstrun/direct?on=1", "POST"))
+    if found["night"] in ("yes", "auto"):
+        tried("night", lambda: ctx.dev.shell(f"cmd uimode night {found['night']}", timeout=30))
+    return problems
+
+
+# ---------- the steps ----------
+
+# T571
+def step_circle_full(ctx):
+    """A 5 km circle at Full detail: the plan's tiles and bytes, what was fetched, and what the store then holds."""
+    runs = []
+    for _ in range(ctx.circle_runs):
+        ctx.clear()
+        empty = ctx.store()
+        plan = ctx.ask("/areas/plan?" + ctx.query("A"), "POST", 120)
+        area, d = ctx.download("A")
+        files = ctx.held()
+        runs.append({"planTiles": plan.get("tiles"), "planBytes": plan.get("bytes"), "perRoute": plan.get("perRoute"), "planned": d.get("planned"),
+                     "fetched": d.get("fetched"), "missing": d.get("missing"), "fetchedBytes": d.get("bytes"), "ms": d.get("elapsedMs"),
+                     "leftBefore": len(empty), "store": total(files), "pinned": ctx.pinned()})
+    bad = []
+    for i, r in enumerate(runs):
+        if r["leftBefore"] > MAP_OWN:
+            bad.append(f"run {i + 1}: {r['leftBefore']} tiles left after the clear")
+        if not r["planned"] or r["store"]["tiles"] < r["planned"] or (r["pinned"]["tiles"] or 0) < r["planned"]:
+            bad.append(f"run {i + 1}: {r['planned']} tiles planned, {r['store']['tiles']} on disk, {r['pinned']['tiles']} pinned")
+    ctx.look(12)
+    return {"runs": runs, "png": ctx.png("circle-full"), "error": "; ".join(bad) or None, "ok": not bad}
+
+
+def step_overlap_remove(ctx):
+    """Two overlapping circles, the second removed: what it freed, what it left behind, and the first still whole."""
+    runs, bad = [], []
+    for i in range(ctx.circle_runs):
+        a = ctx.only("A")["A"]
+        only_a = ctx.held()
+        b, d = ctx.download("B")
+        both, pinned = ctx.held(), ctx.pinned()
+        gone = ctx.ask(f"/areas/{b}", "DELETE", 300)
+        after = ctx.store()
+        cov = ctx.ask(f"/areas/{a}").get("coverage") or {}
+        problems = overlap_problems(only_a, both, after)
+        if cov.get("share") != 1.0:
+            problems.append(f"the area kept reads {cov.get('share')} of its tiles")
+        runs.append({"first": total(only_a), "both": total(both), "after": total(after), "secondAlone": total(less(both, only_a)),
+                     "freed": total(less(both, after)), "leftBehind": total(less(after, only_a)), "pinnedBefore": pinned, "pinnedAfter": ctx.pinned(),
+                     "secondFetched": d.get("fetched"), "secondAlreadyHeld": d.get("alreadyCached"), "tilesDeleted": gone.get("tilesDeleted"),
+                     "removeMs": gone.get("ms"), "keptShare": cov.get("share")})
+        bad += [f"run {i + 1}: {p}" for p in problems]
+    return {"runs": runs, "error": "; ".join(bad) or None, "ok": not bad}
+
+
+def step_held_view(ctx):
+    """The z14 view in a circle on the phone, opened cold by a link with the network off: ms from the process's start to the
+    last tile answered (`lastTileMs`) and to MapLibre fully loaded (`fullyLoadedMs`), and from the first tile asked to the last
+    answered (`tilesMs`: the store's own share, which the PC's load moves least). Run 1 in an error is `first`."""
+    dev = ctx.dev
+    ctx.clear()
+    ctx.wipe()
+    planned = ctx.download("A")[1]["planned"]
+    net = fx.network(dev, False)
+    if not net["ok"]:
+        raise RuntimeError(f"the network is not off: {net}")
+    lat, lon = CIRCLES["A"]
+    runs, bad = [], []
+    try:
+        for i in range(ctx.open_runs + 1):
+            dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)
+            quiet = fx.ad.wait_quiet(dev.exe, dev.serial, timeout=60)
+            dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)  # again: a job may have started the process in the wait
+            since = fx.ad.device_now(dev.exe, dev.serial)
+            dev.adb("logcat", "-c", timeout=30)
+            code, out = dev.shell(f"am start -W -a android.intent.action.VIEW -d 'dystopo://map?lat={lat}&lon={lon}&z=14' {fx.PACKAGE}", timeout=120)
+            _, dev.token = fx.ad.bootstrap(dev.exe, dev.serial, dev.port, timeout=90, since=since)
+            _, clock = dev.shell(f"cat /proc/$(pidof {fx.PACKAGE})/stat; cat /proc/uptime; date +%s%N", timeout=30)
+            stat, uptime, now = clock.strip().splitlines()[-3:]
+            start = process_start_ms(stat, uptime, now)
+
+            def drawn():
+                w = ctx.ask("/debug/startup").get("window") or {}
+                return w if w.get("fullyLoadedMs") is not None and (ctx.ask("/health").get("map") or {}).get("idle") else None
+            w = ctx.until("the held view drawn", drawn, 120)
+            t = tiles_of(ctx.ask("/stats/requests?limit=4096").get("lines") or [], start)
+            cam, entries = ctx.ask("/camera"), (ctx.areas().get("cache") or {}).get("entries") or 0
+            online = ctx.ask("/online").get("fetcher") or {}
+            source = next((s.get("key") for s in online.get("sources") or [] if s.get("url") == ctx.server), None)
+            runs.append({"quiet": quiet.get("quiet"), "kind": w.get("kind"), "firstFrameMs": w.get("firstFrameMs"), "styleLoadedMs": w.get("styleLoadedMs"),
+                         "fullyLoadedMs": w.get("fullyLoadedMs"), "zoom": cam.get("zoom"), "indexEntries": entries,
+                         "contoursMade": (ctx.ask("/stats").get("contourGeneration") or {}).get("count"),
+                         "fetches": online.get("fetches"), **t})
+            bad += [f"run {i + 1}: {p}" for p in held_problems(t, source, online.get("fetches"))]
+            if entries < planned:
+                bad.append(f"run {i + 1}: the store's index lists {entries} of the area's {planned} tiles")
+            if w.get("kind") != "cold":
+                bad.append(f"run {i + 1}: the start was {w.get('kind')}, not cold")
+            if abs((cam.get("zoom") or 0) - 14) > 0.01:
+                bad.append(f"run {i + 1}: the camera is at z{cam.get('zoom')}")
+        png = ctx.png("held-view")
+    finally:
+        on = fx.network(dev, True)
+        if not on["ok"]:
+            bad.append("the network did not come back")
+    return {"first": runs[0], "runs": runs[1:], "png": png, "error": "; ".join(bad) or None, "ok": not bad}
+# end T571
+
+
+STEPS = {
+    "circle-full": step_circle_full,  # T571
+    "overlap-remove": step_overlap_remove,  # T571
+    "held-view": step_held_view,  # T571
+}
+
+
+def run(ctx, names):
+    rep = {"schema": 1, "part": "areas", "server": ctx.server, "steps": [], "emuReboots": []}
+    found = rep["setup"] = {}
+    try:
+        setup(ctx, found)
+        for name in names:
+            t0 = time.time()
+            try:
+                r = emu_reboot.before(ctx.dev.serial, name)
+                if r:
+                    rep["emuReboots"].append(r)
+                    if r.get("rebooted"):
+                        ctx.dev.restart()
+                        pin_server(ctx, ctx.server)
+                s = STEPS[name](ctx)
+            except Exception as e:
+                s = {"ok": False, "error": f"{type(e).__name__}: {e}"[:500]}
+            if ctx.orphans:
+                s["orphans"], ctx.orphans = ctx.orphans, []
+            rep["steps"].append({"step": name, **s, "seconds": round(time.time() - t0, 1)})
+    except Exception as e:
+        rep["error"] = f"setup: {type(e).__name__}: {e}"[:500]
+    rep["restoreProblems"] = restore(ctx, found)
+    return rep
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="T571: the offline areas' device steps (the sweep's part areas)")
+    ap.add_argument("--serial", required=True)
+    ap.add_argument("--port", type=int, default=8696)
+    ap.add_argument("--server", required=True, help="the server the phone downloads from, as the phone names it (http://10.0.2.2:<port>)")
+    ap.add_argument("--steps", default="", help="comma-separated; default all: " + ", ".join(STEPS))
+    ap.add_argument("--circle-runs", type=int, default=1, help="times each download or removal is measured")
+    ap.add_argument("--open-runs", type=int, default=3, help="cold openings of the held view")
+    ap.add_argument("--out", default=os.path.join("out", "areas", "areas.json"))
+    a = ap.parse_args(argv)
+    try:
+        names = parse_steps(a.steps)
+        if not re.fullmatch(r"emulator-\d+", a.serial):
+            raise ValueError("emulators only: the part removes the areas it finds")
+        if not re.fullmatch(r"http://10\.0\.2\.2:\d+", a.server):
+            raise ValueError(f"--server must be the PC's own, http://10.0.2.2:<port>, not {a.server!r}")
+    except ValueError as e:
+        ap.error(str(e))
+    out_dir = os.path.dirname(os.path.abspath(a.out))
+    os.makedirs(out_dir, exist_ok=True)
+    try:
+        dev = fx.Device(a.serial, a.port)
+        attach(dev)
+        rep = run(Ctx(dev, a.server, out_dir, a.circle_runs, a.open_runs), names)
+    except Exception as e:
+        rep = {"schema": 1, "part": "areas", "steps": [], "error": f"{type(e).__name__}: {e}"[:500]}
+    rep["ok"] = not rep.get("error") and not rep.get("restoreProblems") and all(s["ok"] for s in rep["steps"])
+    if not rep["ok"] and not rep.get("error") and rep.get("restoreProblems") and all(s["ok"] for s in rep["steps"]):
+        rep["error"] = "restore: " + "; ".join(rep["restoreProblems"])
+    with open(a.out, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(rep, fh, indent=1)
+    print(json.dumps(rep))
+    return 0 if rep["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

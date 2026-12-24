@@ -14,4 +14,14 @@ today). Second, larger touch targets for the map's own buttons (recenter, layers
 new data. The owner, 2026-12-07: "Yes this should go in wave 56 IMO, very simple." The volume keys are built (T471,
 merged 2026-12-08: "Volume keys zoom the map", Settings › Map options, off by default); the larger targets wait for a later pass.
 
-Plan: one Opus-class pass after T470 merges (the owner, 2026-12-11: "Volume buttons should zoom regardless of any settings... Large buttons should be a setting but it also means reducing the number of things on the screen to make room for them, perhaps."). T471's setting "Volume keys zoom the map" goes: the keys always zoom with the map in front. A new setting "Large map buttons" grows the position column, the layers control, the activity chip and the Flights toggle to about 64 dp, and the pass decides which of them leave the screen to make room, shown in screenshots (ADR 0031).
+The owner, 2026-12-23: in mountaineering mitts (worn under about 30 F, wind chill included) "you simply cannot use a phone
+with them", and in thinner gloves "I'd rather just take off the gloves", so larger buttons help neither case and are
+dropped. "Zoom in/out though is already quite useful and is something we should definitely have. Yet there's also value to
+actually being able to control the volume."
+
+Plan: one Opus-class pass, for wave 62 (the owner, 2026-12-23, to the coordinator's proposal: "All of that sounds good").
+It replaces the owner's 2026-12-11 "regardless of any settings". (1) The setting "Volume keys zoom the map" stays and is on
+by default; a phone where the user has set it keeps its value. (2) With the map in front the keys zoom, as now; while the app
+is speaking they change the volume (`NavSpeech.kt`, a new case in `VolumeKeyZoom.decide`); elsewhere they stay the system's,
+as now. (3) `VolumeKeyZoomTest` for the new case and the default; a debug route run with speech under way; the help text says
+all this. Out of scope: larger buttons, what a held key does (`2026-12-23-a-held-volume-key-steps-through-three-views.md`).
