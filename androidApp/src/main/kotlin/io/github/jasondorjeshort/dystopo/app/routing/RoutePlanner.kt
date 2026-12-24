@@ -644,13 +644,13 @@ object RoutePlanner {
     fun roadNames(): io.github.jasondorjeshort.dystopo.routing.RoadNameLookup? {
         val app = DystopoApp.instance
         val packs = runCatching { app.tiles.packs }.getOrNull()
-        val cache = runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).cache }.getOrNull()
+        val held = runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).heldReader }.getOrNull()
         val prefixes = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.keyPrefixes(io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM) }.getOrDefault(emptyList())
-        if (packs == null && (cache == null || prefixes.isEmpty())) return null
+        if (packs == null && (held == null || prefixes.isEmpty())) return null
         val ext = io.github.jasondorjeshort.dystopo.app.search.AreaTiles.EXT
         val tiles = io.github.jasondorjeshort.dystopo.routing.RoadNameTiles { z, x, y ->
             packs?.osmCandidates(z, x, y)?.firstNotNullOfOrNull { it.tile(z, x, y) }
-                ?: cache?.let { c -> prefixes.firstNotNullOfOrNull { p -> c.get("$p/$z/$x/$y.$ext")?.let { io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.gunzipIfNeeded(it) } } }
+                ?: held?.let { h -> prefixes.firstNotNullOfOrNull { p -> h.read(p, z, x, y, ext)?.let { io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.gunzipIfNeeded(it) } } }
         }
         return io.github.jasondorjeshort.dystopo.routing.RoadNames(tiles).also { lastRoadNames = it }
     }

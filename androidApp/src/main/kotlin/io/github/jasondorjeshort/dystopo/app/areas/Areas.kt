@@ -581,9 +581,9 @@ object Areas : VersionPins {
      * rows ([CachedRows], built once the index is whole: call it off the main thread).
      */
     fun cellMask(prefixes: List<String>, ext: String, key: io.github.jasondorjeshort.dystopo.areas.CellKey): Long {
-        val rows = rowsOf(OnlineService.get(app).cache)
+        val held = OnlineService.get(app).heldReader
         var m = 0L
-        for (p in prefixes) m = m or rows.mask(p, ext, key.z, key.cx shl key.shift, key.cy shl key.shift, key.side)
+        for (p in prefixes) m = m or held.mask(p, ext, key)
         return m
     }
 
@@ -1154,14 +1154,14 @@ object Areas : VersionPins {
     }
 
     fun cached(route: String, path: String, source: String? = null): Boolean {
-        val cache = OnlineService.get(app).cache
-        return cacheKeys(route, path, source).any { cache.contains(it) }
+        val held = OnlineService.get(app).heldReader
+        return keyPrefixes(route, source).any { held.has(it, path) }
     }
 
     /** T95: whether tile [path] of [route] is cached at the current version of some source (not only at an older one a pin holds). */
     fun cachedCurrent(route: String, path: String, source: String? = null): Boolean {
-        val cache = OnlineService.get(app).cache
-        return cacheKeys(route, path, source, held = false).any { cache.contains(it) }
+        val held = OnlineService.get(app).heldReader
+        return keyPrefixes(route, source, held = false).any { held.has(it, path) }
     }
 
     fun manifestFile(id: String) = File(dir, "$id.json")
@@ -1209,7 +1209,7 @@ object Areas : VersionPins {
         // T242: no waiting for the cache's index (minutes over a large cache): the share is unknown until it is whole.
         if (!cache.ready) return linkedMapOf("share" to null, "why" to INDEXING, "indexing" to true)
         val packs = runCatching { app.tiles.packs }.getOrNull()
-        val rows = rowsOf(cache)
+        val held = OnlineService.get(app).heldReader
         var have = 0L
         var total = 0L
         var inPacks = 0L
@@ -1236,9 +1236,9 @@ object Areas : VersionPins {
                 iv.clear()
                 for (c in covers) packSpan(c, role, z, y, x0, x1)?.let { iv.add(it.first, it.last) }
                 val p = iv.unionLength()
-                for (prefix in current) rows.spans(prefix, item.ext, z, y, x0, x1, iv)
+                for (prefix in current) held.spans(prefix, item.ext, z, y, x0, x1, iv)
                 val pc = iv.unionLength()
-                for (prefix in older) rows.spans(prefix, item.ext, z, y, x0, x1, iv)
+                for (prefix in older) held.spans(prefix, item.ext, z, y, x0, x1, iv)
                 val all = iv.unionLength()
                 h += all
                 inPacks += p

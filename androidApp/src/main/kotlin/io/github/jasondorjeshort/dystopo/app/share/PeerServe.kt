@@ -209,8 +209,9 @@ class PeerServe(private val app: DystopoApp, private val publisher: () -> Map<St
             }
         } ?: run {
             val online = OnlineService.get(app)
-            Areas.cacheKeys(route, "$z/$x/$y.${if (route == "dem") "png" else "pbf"}").firstNotNullOfOrNull { k ->
-                online.cache.get(k)?.also { schema = online.cells.schemaOf(k) ?: MapSchema.UNKNOWN }
+            val ext = if (route == "dem") "png" else "pbf"
+            Areas.keyPrefixes(route).firstNotNullOfOrNull { c ->
+                online.heldReader.read(c, z, x, y, ext)?.also { schema = online.heldReader.schema(c, z, x, y, ext) ?: MapSchema.UNKNOWN }
             }
         } ?: return Response.json(mapOf("error" to "not on this phone"), 404)
         f.tiles.incrementAndGet()

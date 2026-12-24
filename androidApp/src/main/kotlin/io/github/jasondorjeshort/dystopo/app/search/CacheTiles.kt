@@ -82,11 +82,11 @@ object CacheTiles {
     fun scan(app: DystopoApp, areas: List<Areas.Record>): Found {
         val t0 = System.currentTimeMillis()
         val pre = prefixes()
-        val cache = OnlineService.get(app).cache
+        val held = OnlineService.get(app).heldReader
         val covers = areas.map { AreaTiles.vectorCover(it) }
         var skipped = 0
         val keys = ArrayList<String>()
-        if (pre.isNotEmpty()) cache.forEachKey { k -> if (pre.any { k.startsWith(it) }) keys += k }
+        if (pre.isNotEmpty()) held.forEachKey(pre) { keys += it }
         val present = present(keys.asSequence(), pre) { z, x, y ->
             (covers.any { c -> c[z]?.contains(x, y) == true } || io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.covers(z, x, y)).also { if (it) skipped++ } // T434: a roads row's tiles are no map viewed earlier
         }.filterValues { it.isNotEmpty() }
@@ -101,7 +101,7 @@ object CacheTiles {
         val zooms = lists.keys.sorted()
         val src = TileListSource("$KEY:${pre.joinToString(",")}", zooms.first(), zooms.last(), midLat(lists), lists, zooms) { z, x, y ->
             Foreground.block() // ADR 0071: off the screen the build waits
-            for (p in pre) cache.get("$p/$z/$x/$y.${AreaTiles.EXT}")?.takeIf { it.isNotEmpty() }?.let { return@TileListSource OnlineFetcher.gunzipIfNeeded(it) }
+            for (p in pre) held.read(p, z, x, y, AreaTiles.EXT)?.takeIf { it.isNotEmpty() }?.let { return@TileListSource OnlineFetcher.gunzipIfNeeded(it) }
             null
         }
         val planned = lists.mapValues { it.value.size }
