@@ -131,8 +131,14 @@ object EdgeTile {
         init {
             for (f in features) for (l in (f.geometry as? Geometry.Lines)?.lines.orEmpty()) for (i in 1 until l.size) {
                 val s = intArrayOf(l[i - 1].x, l[i - 1].y, l[i].x, l[i].y)
-                for (cx in cell(minOf(s[0], s[2]) - NEAR)..cell(maxOf(s[0], s[2]) + NEAR)) for (cy in cell(minOf(s[1], s[3]) - NEAR)..cell(maxOf(s[1], s[3]) + NEAR)) cells.getOrPut(key(cx, cy)) { ArrayList() } += s
+                anyCell(l[i - 1], l[i], NEAR) { cells.getOrPut(it) { ArrayList() } += s; false }
             }
+        }
+
+        /** Whether [f] is true of a cell the box round a to b touches, [margin] wider on every side. */
+        private inline fun anyCell(a: TilePoint, b: TilePoint, margin: Int, f: (Long) -> Boolean): Boolean {
+            for (cx in cell(minOf(a.x, b.x) - margin)..cell(maxOf(a.x, b.x) + margin)) for (cy in cell(minOf(a.y, b.y) - margin)..cell(maxOf(a.y, b.y) + margin)) if (f(key(cx, cy))) return true
+            return false
         }
 
         private fun cell(v: Int) = v shr 7
@@ -157,6 +163,8 @@ object EdgeTile {
         }
 
         private fun rest(line: List<TilePoint>): List<List<TilePoint>> {
+            // Most lines come near none here: told by the cells alone, which a cold start's first tiles need (a z12 tile's lines are long).
+            if ((1 until line.size).none { i -> anyCell(line[i - 1], line[i], 0) { it in cells } }) return listOf(line)
             // The line's points, with one at least every STEP between them, each beside a line here or not.
             val points = ArrayList<TilePoint>()
             val own = ArrayList<Boolean>() // the line's own point, not one put between

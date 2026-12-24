@@ -236,8 +236,8 @@ class HeldTiles(
 
     /**
      * T600: what the map view draws at a vector tile: [tile], and over it (null: nothing) the [over] whose box cuts it, from which
-     * comes what [tile] lacks ([EdgeTile]). Such a tile is made here: it is under no
-     * copy's name ([copy] names both) and no reader but the map gets it.
+     * comes what [tile] lacks ([EdgeTile]). Such a tile is made here: it is under no copy's name ([copy] names both) and no
+     * reader but the map gets it.
      */
     class Drawn internal constructor(val tile: HeldTile, val over: HeldTile? = null) {
         val copy: String get() = if (over == null) tile.copy else "edge:${over.copy}+${tile.copy}"
