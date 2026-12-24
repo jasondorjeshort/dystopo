@@ -585,7 +585,7 @@ fun RouteControls() {
                     // T567: the water markers on the map follow the ground too, with the card compact or its lines folded.
                     LaunchedEffect(plan.route.points) {
                         var water: RouteWater.Result? = null
-                        renewed({ RouteWater.cached(plan.route.points) }) { if (water != null && it !== water) RouteWater.redraw(); water = it }
+                        renewed({ RouteWater.cached(plan.route.points) }) { if (it !== water) { water = it; RouteWater.redraw() } } // the first too: it may not be the one drawn
                     }
                 }
                 if (!compact) Ends(phase) // T114: From and To
@@ -988,7 +988,7 @@ private fun TripDetailsRow(plan: io.github.jasondorjeshort.dystopo.routing.Plann
         while (true) { // T567: on after the first answers, for the ground can change under the card (a download, a map turned on)
             val done = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { TripDetails.settled(plan) }
             summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { TripDetails.summaryNow(plan) }
-            kotlinx.coroutines.delay(if (done) 2_000 else 400)
+            io.github.jasondorjeshort.dystopo.app.Foreground.delay(if (done) 2_000 else 400)
         }
     }
     SideEffect { TripDetails.drawnSummary = if (open) null else summary }
@@ -1341,10 +1341,14 @@ private fun Directions(plan: io.github.jasondorjeshort.dystopo.routing.PlannedRo
     }
 }
 
-/** T567: a card's line follows its answer: [read] is asked every 2 s while the line is on the screen, and is another where the ground under it changed ([GroundMemo.shown][io.github.jasondorjeshort.dystopo.app.online.GroundMemo.shown]). */
-private suspend fun <T : Any> renewed(read: () -> T?, show: (T) -> Unit) {
+/**
+ * T567: a card's line follows its answer: [read] is asked every [everyMs] while the line is on the screen, and is another where the
+ * ground under it changed ([GroundMemo.shown][io.github.jasondorjeshort.dystopo.app.online.GroundMemo.shown]). Not in the background
+ * (a recording with the screen off), and at once on coming back.
+ */
+internal suspend fun <T : Any> renewed(read: () -> T?, everyMs: Long = 2_000, show: (T) -> Unit) {
     while (true) {
-        kotlinx.coroutines.delay(2_000)
+        io.github.jasondorjeshort.dystopo.app.Foreground.delay(everyMs)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { read() }?.let(show)
     }
 }
@@ -1377,7 +1381,8 @@ internal fun WaterAlongLine(points: List<io.github.jasondorjeshort.dystopo.model
             water = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { RouteWater.await(points, LineState.WAIT_MS) }
             settled = true
         }
-        renewed({ RouteWater.cached(points) }) { if (it !== water) { water = it; RouteWater.redraw() } } // T567
+        var drawn: RouteWater.Result? = null
+        renewed({ RouteWater.cached(points) }) { if (it !== drawn) { drawn = it; water = it; RouteWater.redraw() } } // T567
     }
     if (!settled) return WorkingLine(RouteWater.WORKING)
     val r = water?.takeIf { it.error == null } ?: return // T567: a read that failed is no "none found"

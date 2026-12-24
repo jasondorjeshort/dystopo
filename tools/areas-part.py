@@ -543,6 +543,7 @@ def step_clear_restart(ctx):
 # T567
 READERS = (46.795, -121.732)  # the ground of the public Skyline loop at Paradise, 6 km south of circle A's centre
 ALTA_VISTA = (46.792369, -121.736546)  # the summit, so that the start of the route has a name too
+PANORAMA = (46.803563, -121.729707)  # Panorama Point: a stream crosses the straight line between the two
 NOT_MAPPED = "Water not mapped"  # the folded Trip details row of a route on no detailed map
 READERS_TRACK = os.path.join(os.path.dirname(HERE), "shared", "src", "commonTest", "resources", "gpx", "skyline-loop.gpx")  # synthetic, public
 
@@ -601,7 +602,7 @@ def step_area_readers(ctx):
     restart; and of a printed sheet of the area while the map's own ground is on the screen."""
     dev, bad, credits, readings, card = ctx.dev, [], {}, {}, {}
     here = f"around={READERS[0]},{READERS[1]}&radiusM=4000&detail={DETAIL}&name=T567"
-    track = None
+    track = row_open = None
 
     def look(where, zoom):
         ctx.ask(f"/camera?lat={where[0]}&lon={where[1]}&zoom={zoom}", "POST")
@@ -700,21 +701,24 @@ def step_area_readers(ctx):
         # A route's card left on the screen over ground with no map: its folded row must follow the first tiles of the download.
         fx.network(dev, False)
         ctx.ask("/online/cache/clear?pinned=1", "POST", 300)
-        ctx.ask(f"/route?from={ALTA_VISTA[0]},{ALTA_VISTA[1]}&to={READERS[0]},{READERS[1]}&mode=crow", "POST", 300)
+        ctx.ask(f"/route?from={ALTA_VISTA[0]},{ALTA_VISTA[1]}&to={PANORAMA[0]},{PANORAMA[1]}&mode=crow", "POST", 300)
         ctx.ask("/route/card?expanded=1", "POST")
+        row_open = (ctx.ask("/route").get("tripDetails") or {}).get("open")
+        ctx.ask("/route/details?open=0", "POST")  # the phone keeps it; an open row draws no summary
         details = lambda: ctx.ask("/route").get("tripDetails") or {}
+        water_count = lambda: (lambda w: (w.get("water") or w).get("count"))(ctx.ask("/route/water", timeout=60))
         ctx.until("the card over ground with no map", lambda: details().get("drawnSummary") == NOT_MAPPED, 30)
         fx.network(dev, True)
         ctx.ready()
         # A download cut short: its tiles are drawn, so they are credited. The camera goes there with the network off.
         area = ctx.ask("/areas/download?parts=before&state=partial&" + here, "POST", 120)["id"]
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
-        ctx.until("the first tiles", lambda: (ctx.ask("/areas/download").get("fetched") or 0) > 60, 120, 0.2)
+        ctx.until("the first tiles, with water on the route", lambda: (ctx.ask("/areas/download").get("fetched") or 0) > 60 and water_count(), 120, 0.2)
         ctx.ask("/areas/download", "DELETE")
         ctx.until("the download's stop", lambda: ctx.ask("/areas/download").get("state") in ENDED, 60)
         time.sleep(6)  # the row asks every 2 s, and the answer under it is made again at most every 2 s
         card = {k: details().get(k) for k in ("summary", "drawnSummary", "waterMarkers")}
-        card["count"] = (lambda w: (w.get("water") or w).get("count"))(ctx.ask("/route/water", timeout=60))
+        card["count"] = water_count()
         card["png"] = window("card-during-download")
         bad.extend(card_problems(card))
         ctx.ask("/route/clear", "POST")
@@ -759,7 +763,8 @@ def step_area_readers(ctx):
     finally:
         if not fx.network(dev, True)["ok"]:
             bad.append("the network did not come back")
-        for what, f in {"the source": lambda: pin_server(ctx, ctx.server), "the track": lambda: track and ctx.ask(f"/tracks/{track}", "DELETE"),
+        for what, f in {"the source": lambda: pin_server(ctx, ctx.server), "the route": lambda: ctx.ask("/route/clear", "POST"), "the open Trip details row": lambda: row_open and ctx.ask("/route/details?open=1", "POST"),
+                        "the track": lambda: track and ctx.ask(f"/tracks/{track}", "DELETE"),
                         "the summits": lambda: ctx.ask("/beenthere/run?force=1", "POST", 600),
                         "the maps": lambda: [ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(m)}&off=1", "POST") for m in maps]}.items():
             try:

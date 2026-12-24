@@ -79,10 +79,12 @@ object RouteWater {
      * T276: null for the session's everyday route ([RouteSession.isEveryday]): nothing is computed for it.
      */
     fun start(points: List<RoutePoint>): Future<Result>? {
-        if (!AppSettings.waterAlongRoute || points.size < 2) return null
-        if (RouteSession.isEveryday(points)) return null
+        if (!applies(points)) return null
         return runCatching { memo.shown(points) }.getOrNull()
     }
+
+    /** Whether water is worked out for [points] at all ([start]). */
+    fun applies(points: List<RoutePoint>): Boolean = AppSettings.waterAlongRoute && points.size >= 2 && !RouteSession.isEveryday(points)
 
     /** [start], for the ground as it is now: for who waits. */
     private fun fresh(points: List<RoutePoint>): Future<Result>? = if (start(points) == null) null else runCatching { memo.fresh(points) }.getOrNull()

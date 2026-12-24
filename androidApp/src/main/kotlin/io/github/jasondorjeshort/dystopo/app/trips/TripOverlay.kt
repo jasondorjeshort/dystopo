@@ -101,17 +101,7 @@ class TripOverlay {
     }
 
     /** T187: the markers for the route shown, from [io.github.jasondorjeshort.dystopo.app.routing.RouteWater]; any thread. */
-    fun refreshWater() {
-        val pts = shownPoints
-        water.set(null)
-        main.post { apply() }
-        if (pts == null) return
-        io.github.jasondorjeshort.dystopo.app.routing.RouteWater.async(pts) { r ->
-            if (shownPoints !== pts || !AppSettings.waterAlongRoute) return@async
-            water.set(r.items)
-            main.post { apply() }
-        }
-    }
+    fun refreshWater() = water.refresh(shownPoints, { shownPoints }, { main.post { apply() } })
 
     private fun rebuild() {
         val p = plan
