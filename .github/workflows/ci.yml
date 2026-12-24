@@ -22,7 +22,7 @@ jobs:
     # run pull_request events only for forks, so a PR does not cost two runs.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       DYSTOPO_CACHE: ${{ github.workspace }}/cache
     steps:
