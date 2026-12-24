@@ -11691,8 +11691,9 @@ def route_map_switch_step(dev, args):
         return (p.get("built") or 0) + (p.get("adopted") or 0)
 
     def under_way(n, name):
-        """Waits until [name]'s build is at work and [n] pieces more than none are there."""
+        """Asks for a route, which begins the build, and waits until [name]'s is at work and [n] pieces are there."""
         end = time.time() + 90
+        srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=bike&wait=1", timeout=60)
         while time.time() < end:
             st, _ = states()
             if (st.get(name) or {}).get("status") == "building" and len(pieces()) >= n:
