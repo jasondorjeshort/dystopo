@@ -51,6 +51,19 @@ class PieceKeyTest {
     }
 
     @Test
+    fun theHeightsAreTheDeepestOrOneZoomUpWhereThatIsWhole() {
+        val gone = PieceKey.tiles(px, py, 13)[7]
+        fun zoom(max: Int?, vararg whole: Int, some: Int = 13) = PieceKey.heightZoom(px, py, max) { z, x, y -> z in whole || (z == some && x to y != gone) }
+        assertEquals(13, zoom(15, 13, 12), "all of z13")
+        assertEquals(12, zoom(13, 12), "one of z13 missing, z12 whole")
+        assertEquals(13, zoom(13), "z12 not whole either")
+        assertEquals(12, zoom(12, 12), "a terrain that ends at z12")
+        assertEquals(12, zoom(12, 11, some = 0), "never under z12 for that")
+        assertEquals(10, zoom(10, 10), "but a shallower terrain has only that")
+        assertEquals(13, PieceKey.heightZoom(px, py, null) { _, _, _ -> error("no terrain to ask") })
+    }
+
+    @Test
     fun onlyTheBlocksOwnTilesAreAsked() {
         val asked = ArrayList<Pair<Int, Int>>()
         PieceKey.of(px, py, 14, { x, y -> asked += x to y; null }, 13, { _, _ -> null })

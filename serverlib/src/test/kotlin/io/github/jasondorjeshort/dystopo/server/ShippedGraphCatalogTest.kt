@@ -215,4 +215,12 @@ class ShippedGraphCatalogTest {
         assertNull(entry(catalog)["derived"])
         assertEquals("off", catalog.graphState()["state"])
     }
+
+    /** T582: a pass that breaks off is neither running (the routing pieces would wait for it) nor done. */
+    @Test
+    fun aPassThatBreaksOffSaysSo() {
+        val catalog = PackCatalog(dir, planner = { error("no planner") })
+        catalog.queueGraphs("refresh")!!.get()
+        assertEquals(listOf<Any?>("failed", "no planner"), catalog.graphState().let { listOf(it["state"], it["error"]) })
+    }
 }
