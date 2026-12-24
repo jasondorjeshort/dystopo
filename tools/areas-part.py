@@ -591,6 +591,7 @@ def step_area_readers(ctx):
 
     def look(where, zoom):
         ctx.ask(f"/camera?lat={where[0]}&lon={where[1]}&zoom={zoom}", "POST")
+        time.sleep(2)  # before the new view asks for its tiles, still() is true of the old one
         ctx.still()
         time.sleep(3)  # the line narrows 1.5 s after the camera's rest
 
