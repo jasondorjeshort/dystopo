@@ -1644,6 +1644,30 @@ class TileCache(
     }
 
     /**
+     * T565b: [contains] for the tiles [paths] (`z/x/y.ext`) under [copy], the index asked under one lock: while the index loads its
+     * lock is held for long stretches, and a pick asks for a block's 85 tiles. What the index lacks then is looked for in the
+     * folders that exist only.
+     */
+    fun containsEach(copy: String, paths: List<String>): BooleanArray {
+        val out = BooleanArray(paths.size)
+        if (!validKey(copy)) return out
+        val asked = ArrayList<Int>()
+        synchronized(lock) {
+            val whole = ready && !fromSnapshot
+            for (i in paths.indices) {
+                val key = "$copy/${paths[i]}"
+                if (index.find(key) != TileIndex.NONE) out[i] = true
+                else if (!whole && removed?.contains(key) != true) asked += i
+            }
+        }
+        if (asked.isEmpty()) return out
+        val folders = HashMap<String, Boolean>()
+        fun folder(key: String): Boolean = folders.getOrPut(key) { fileOf(key).isDirectory || moveRoot?.let { File(it, key).isDirectory } == true }
+        for (i in asked) out[i] = folder(copy) && folder("$copy/${paths[i].substringBeforeLast('/')}") && fileExists("$copy/${paths[i]}")
+        return out
+    }
+
+    /**
      * T405: the stored size of [key] in bytes, or null when it is not cached: from the index, else (while indexing, or a key a
      * snapshot lacks, as [contains]) from the file. Search's estimate of an area's index weighs the tiles by it.
      */

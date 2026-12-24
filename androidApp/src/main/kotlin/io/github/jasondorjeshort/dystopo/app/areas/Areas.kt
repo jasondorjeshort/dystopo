@@ -469,7 +469,8 @@ object Areas : VersionPins {
                 copies.getValue(route(role)).mapNotNull { copy ->
                     var tiles = io.github.jasondorjeshort.dystopo.areas.BlockTiles()
                     var last: Triple<Int, Int, Int>? = null
-                    for (t in mine) if (held.has(copy, t.first, t.second, t.third, ext(role))) {
+                    val has = held.hasEach(copy, mine, ext(role))
+                    for ((i, t) in mine.withIndex()) if (has[i]) {
                         tiles = tiles.plus(io.github.jasondorjeshort.dystopo.areas.BlockTiles.index(key, t.first, t.second, t.third))
                         last = t
                     }

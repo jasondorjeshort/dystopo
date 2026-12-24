@@ -114,7 +114,9 @@ version, so an update still running is a copy beside the old one and takes a blo
 - **The generation:** `generation` grows with every change of what an area or a map holds, `generationOf(key)` only when that
   block's answer changes. A cache of something made from a few blocks keys on theirs, so a download elsewhere leaves it alone.
 - **What it costs:** a pick is made on the first ask and kept until a tile of its block, its cell's record, the areas or the maps
-  change; where a tile lands nothing is worked out. Figures: `GET /holdings` `picks`.
+  change; where a tile lands nothing is worked out. Beside an area of 46,000 tiles (API 35 emulator, debug build) a map block
+  takes about 14 ms, an elevation block 2 ms, up to 0.3 s while the index loads at a start: a block's tiles are asked under one
+  lock (`HeldReader.hasEach`). Figures: `GET /holdings` `picks`.
 - **While the index loads** a tile is looked for on the disk, so the pick is by the tiles held from the first view on; only the
   schemas and dates come later (the cell ledger), and then every pick is made again and what it changed in view drawn once.
 - **A running download redraws only what it changes** (`ServedTiles.kt`): the app keeps which copy answered each tile drawn

@@ -58,6 +58,22 @@ class HeldReaderTest {
     }
 
     @Test
+    fun aBlocksTilesAskedAtOnceAreThoseAskedOneByOne() {
+        for (x in 8..11) cache.put("s/osm@v1/14/$x/9.pbf", byteArrayOf(1))
+        val tiles = (7..12).flatMap { x -> listOf(Triple(14, x, 9), Triple(14, x, 10), Triple(13, x, 4)) }
+        // The same over a cache whose walk is held at its first file: one the index does not know yet is looked for.
+        val go = java.util.concurrent.CountDownLatch(1)
+        val walking = TileCache(dir, 1 shl 20, walkHook = { go.await(30, java.util.concurrent.TimeUnit.SECONDS) })
+        for (l in listOf(loose, LooseTiles(walking, { CachedRows() }) { marks })) {
+            for (copy in listOf("s/osm@v1", "s/osm", "none/osm")) {
+                assertContentEquals(BooleanArray(tiles.size) { i -> tiles[i].let { (z, x, y) -> l.has(copy, z, x, y, "pbf") } }, l.hasEach(copy, tiles, "pbf"), copy)
+            }
+            assertEquals(4, l.hasEach("s/osm@v1", tiles, "pbf").count { it })
+        }
+        go.countDown()
+    }
+
+    @Test
     fun squaresRowsAndKeysAreOfTheCopiesAsked() {
         for (x in listOf(8, 9, 12)) cache.put("s/osm@v1/14/$x/9.pbf", byteArrayOf(1))
         cache.put("s/osm/14/10/9.pbf", byteArrayOf(1))

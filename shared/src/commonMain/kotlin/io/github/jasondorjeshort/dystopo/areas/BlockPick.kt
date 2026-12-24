@@ -85,7 +85,8 @@ object BlockPick {
     fun schemaRank(key: BlockKey, schemaAt: (z: Int, x: Int, y: Int) -> MapSchema?): Int {
         for (z in key.deepest downTo key.z) {
             val marks = HashSet<MapSchema>()
-            BlockTiles.forEach(key) { tz, x, y -> if (tz == z) schemaAt(tz, x, y)?.let { marks += it } }
+            // One mark that is neither settles it (T565b: a public block asks for one tile, not 64).
+            BlockTiles.forEach(key) { tz, x, y -> if (tz == z && marks.none { it != MapSchema.OUTDOORS && it != MapSchema.UNKNOWN }) schemaAt(tz, x, y)?.let { marks += it } }
             if (marks.isEmpty()) continue
             return when (marks.singleOrNull()) {
                 MapSchema.OUTDOORS -> RANK_OUTDOORS
