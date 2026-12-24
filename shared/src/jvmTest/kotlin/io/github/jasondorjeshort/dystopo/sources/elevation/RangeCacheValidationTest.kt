@@ -308,6 +308,8 @@ class RangeCacheValidationTest {
         restart()
         val unknown = CachedRangeSource(url, cache, fetch, { null })
         assertEquals(50, unknown.read(9950, 100).size)
+        // Its cell has no validator, so that read starts a check behind it; run late it would compare the block planted below, and drop the cell.
+        assertTrue(RangeValidation.awaitChecks(5_000))
         change = 10
         assertEquals(110, unknown.read(4000, 100).size)
         change = 0
