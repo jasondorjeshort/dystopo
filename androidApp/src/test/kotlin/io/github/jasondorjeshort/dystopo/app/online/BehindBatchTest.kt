@@ -46,6 +46,22 @@ class BehindBatchTest {
         assertFalse(b.pending)
     }
 
+    /** T602: each launch a map's edge "fetched" the tiles the phone had, and the whole view was drawn again for them. */
+    @Test
+    fun aTileThePhoneHadIsNoLanding() {
+        val b = BehindBatch(quietMs = 400, holdMs = 8_000)
+        b.started(); b.started()
+        b.held()
+        assertTrue(b.pending, "the other is in flight")
+        b.held()
+        assertFalse(b.pending)
+        assertEquals(0, b.take(9_000, false), "nothing to draw")
+        assertEquals(2L, b.landedTotal, "a terrain read looks again")
+        assertEquals(2L, b.json()["fromPhone"])
+        b.started(); b.held(); b.started(); b.landed(10_000, 10)
+        assertEquals(1, b.take(10_500, false))
+    }
+
     @Test
     fun aSkippedRefreshIsAnnouncedAgain() {
         val b = BehindBatch(quietMs = 400, holdMs = 8_000)

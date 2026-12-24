@@ -196,7 +196,10 @@ class OnlineTiles(
         val dem = role == Holdings.Role.DEM
         val path = if (dem) "$z/$x/$y.png" else "$z/$x/$y.pbf"
         if (!behind.add(path)) return
-        if (dem) BehindRefresh.dem.started() else behindStarted.incrementAndGet()
+        if (dem) BehindRefresh.dem.started() else {
+            behindStarted.incrementAndGet()
+            behindFlying.incrementAndGet()
+        }
         val work: () -> Fetch = {
             val f = try {
                 if (dem) fetcher.get("dem", path) else fetcher.get("osm", path, OnlineFetcher::gunzipIfNeeded)
@@ -212,7 +215,11 @@ class OnlineTiles(
                         behindBytes.addAndGet(f.bytes.size.toLong())
                     }
                     // T341's vector tiles: one refresh of the vector source, coalesced with the stall recovery's; T368's elevation: its own.
-                    if (dem) BehindRefresh.dem.landed(System.currentTimeMillis(), f.bytes.size) else service.osmRefresh.recovered(System.currentTimeMillis(), 1)
+                    // T602: one the phone had by then is no landing; a tile drawn without it is found by the look for changed copies ([TileService.changedInView]).
+                    if (f.cached) {
+                        if (dem) BehindRefresh.dem.held()
+                        service.lookAgain()
+                    } else if (dem) BehindRefresh.dem.landed(System.currentTimeMillis(), f.bytes.size) else service.osmRefresh.recovered(System.currentTimeMillis(), 1)
                 }
                 is Fetch.Unavailable -> {
                     if (dem) BehindRefresh.dem.failed() else behindFailed.incrementAndGet()
@@ -222,7 +229,7 @@ class OnlineTiles(
                     if (dem) BehindRefresh.dem.failed() else behindFailed.incrementAndGet()
                 }
             }
-            if (dem) BehindRefresh.poke()
+            if (dem) BehindRefresh.poke() else behindFlying.decrementAndGet() // after the refresh is asked for, so [vectorsComing] has no gap
             f
         }
         try {
@@ -234,10 +241,15 @@ class OnlineTiles(
                 }
             } else service.prefetch(work)
         } catch (e: java.util.concurrent.RejectedExecutionException) {
-            if (dem) BehindRefresh.dem.failed()
+            if (dem) BehindRefresh.dem.failed() else behindFlying.decrementAndGet()
             behind.remove(path)
         }
     }
+
+    private val behindFlying = java.util.concurrent.atomic.AtomicInteger()
+
+    /** T602: vector tiles are being fetched behind drawn ones; their refresh is asked for as they land. */
+    val vectorsComing: Boolean get() = behindFlying.get() > 0
 
     /** T341: the source (`online`, `cached`, `wider:<zoom>`) of the last vector tiles the network path answered, newest kept ([VECTOR_KEEP]). */
     private val vectorSources = object : LinkedHashMap<String, String>(64, 0.75f, true) {

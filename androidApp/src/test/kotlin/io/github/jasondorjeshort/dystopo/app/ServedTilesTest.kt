@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.mvt.VectorTile
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -16,32 +17,39 @@ import kotlin.test.assertTrue
 class ServedTilesTest {
     private val a = ServedTiles.Tile("osm", 12, 1, 1)
     private val b = ServedTiles.Tile("osm", 12, 2, 1)
+    private val lines = ServedTiles.Tile("contours", 9, 1, 1)
+
+    private fun copy(id: String?, of: ServedTiles.Of) = listOf(ServedTiles.Copy(id, of))
+    private val none = copy(null, ServedTiles.Of.NOTHING)
+    private val map = copy("map:x", ServedTiles.Of.MAP)
+    private val area = copy("s/osm", ServedTiles.Of.AREA)
+    private val browsed = copy("t/osm", ServedTiles.Of.BROWSED)
 
     @Test
     fun aTileWhoseCopyChangedIsToldOnce() {
         val s = ServedTiles()
-        s.note(a, "map:x")
-        s.note(b, "map:x")
-        assertEquals(emptyList(), s.stale({ true }) { "map:x" })
-        val now = { t: ServedTiles.Tile -> if (t == a) "s/osm" else "map:x" }
-        assertEquals(emptyList(), s.stale({ it != a }, now), "out of view")
-        assertEquals(listOf(a), s.stale({ true }, now))
-        assertEquals(emptyList(), s.stale({ true }, now), "told once; the map asks for it again and it is noted anew")
+        s.note(a, map)
+        s.note(b, map)
+        assertEquals(emptyList(), s.stale({ true }) { map })
+        val now = { t: ServedTiles.Tile -> if (t == a) area else map }
+        assertEquals(emptyList(), s.stale({ it != a }, now = now), "out of view")
+        assertEquals(listOf(a), s.stale({ true }, now = now))
+        assertEquals(emptyList(), s.stale({ true }, now = now), "told once; the map asks for it again and it is noted anew")
     }
 
     @Test
     fun aTileNoLongerHeldStaysDrawn() {
         val s = ServedTiles()
-        s.note(b, "s/osm")
-        assertEquals(emptyList(), s.stale({ true }) { null })
+        s.note(b, area)
+        assertEquals(emptyList(), s.stale({ true }) { none })
     }
 
     @Test
     fun aTileOnlineMadeOrCutIsStaleOnceACopyHoldsIt() {
         val s = ServedTiles(keep = 1)
-        s.note(b, null)
-        s.note(a, null)
-        assertEquals(listOf(a), s.stale({ true }) { "s/osm" }, "the older one is forgotten")
+        s.note(b, none)
+        s.note(a, none)
+        assertEquals(listOf(a), s.stale({ true }) { area }, "the older one is forgotten")
     }
 
     @Test
@@ -55,8 +63,8 @@ class ServedTilesTest {
         )
         assertEquals(6, (others + now).toSet().size)
         val s = ServedTiles()
-        s.note(a, "edge:map:m@1+s/osm@7")
-        assertEquals(listOf(a), s.stale({ true }) { "edge:map:m@1+s/osm@8" }, "the area's tile changed under the map's edge")
+        s.note(a, copy("edge:map:m@1+s/osm@7", ServedTiles.Of.AREA))
+        assertEquals(listOf(a), s.stale({ true }) { copy("edge:map:m@1+s/osm@8", ServedTiles.Of.AREA) }, "the area's tile changed under the map's edge")
     }
 
     /** T601: MapLibre cannot place a level name on a line, so the phone's answer has the lake's point; a map's own point stays. */
@@ -73,5 +81,88 @@ class ServedTilesTest {
         assertSame(line, ServedTiles.body("osm", 404, line))
         val routes = File("..", "androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/Routes.kt").readText()
         assertTrue("ServedTiles.body(kind, res.status, res.body)" in routes, "the tile route answers with it")
+    }
+
+    // ---- T602: a browsed tile that lands is drawn once ----
+
+    /** The refresh that comes for a landed tile draws it; nothing is asked for a second time, and nothing is left undrawn if it did not. */
+    @Test
+    fun aBrowsedTileIsLeftToTheRefreshComingForIt() {
+        for (before in listOf(map, none, copy("t/osm@1", ServedTiles.Of.BROWSED))) {
+            val s = ServedTiles()
+            s.note(a, before, at = 10)
+            assertEquals(emptyList(), s.stale({ true }, { it == "osm" }) { browsed }, "$before: its own refresh is coming")
+            assertTrue(s.waiting, "looked at again")
+            assertEquals(listOf(a), s.stale({ true }) { browsed }, "$before: no refresh came, so it is drawn by this one")
+            assertFalse(s.waiting)
+        }
+    }
+
+    /** Skipped, failed, or never at rest because the camera moves on: the wait has an end. */
+    @Test
+    fun aRefreshThatNeverComesIsNotWaitedForForGood() {
+        val s = ServedTiles()
+        s.note(a, map, at = 10)
+        fun look(at: Long) = s.stale({ true }, { true }, at) { browsed }
+        assertEquals(emptyList(), look(1_000))
+        assertEquals(emptyList(), look(1_000 + ServedTiles.WAIT_MS - 1))
+        assertTrue(s.waiting)
+        assertEquals(listOf(a), look(1_000 + ServedTiles.WAIT_MS), "still said to be coming, and drawn all the same")
+        assertFalse(s.waiting)
+        s.note(a, map, at = 50_000)
+        assertEquals(emptyList(), look(51_000), "a new answer waits anew")
+    }
+
+    @Test
+    fun aSourceMadeAgainForgetsWhatWasDrawnBefore() {
+        val s = ServedTiles()
+        s.note(a, map, at = 10)
+        s.note(lines, map, at = 10)
+        s.note(b, map, at = 30)
+        s.madeAgain(listOf("osm"), 20)
+        assertEquals(setOf(lines, b), s.stale({ true }) { browsed }.toSet(), "the vector tile drawn before is gone from the map, the later one and the other source's are not")
+    }
+
+    /** What an area brings or takes away is drawn at once, whatever refresh is coming. */
+    @Test
+    fun anAreaNeverWaits() {
+        val s = ServedTiles()
+        s.note(a, browsed)
+        assertEquals(listOf(a), s.stale({ true }, { true }) { area }, "a new area over the browsed tile")
+        s.note(a, area)
+        assertEquals(listOf(a), s.stale({ true }, { true }) { browsed }, "the area removed, back to the browsed tile")
+        s.note(a, area)
+        assertEquals(listOf(a), s.stale({ true }, { true }) { map }, "the area removed, back to the map")
+        assertFalse(s.waiting)
+    }
+
+    /** Condition of the above: the note follows the landing, by the answer to the refresh's own ask. */
+    @Test
+    fun afterALandingAnAreaStillCountsBothWays() {
+        val s = ServedTiles()
+        s.note(a, map, at = 10)
+        s.stale({ true }, { true }) { browsed }
+        s.madeAgain(listOf("osm"), 20)
+        s.note(a, browsed, at = 21)
+        assertEquals(emptyList(), s.stale({ true }) { browsed }, "drawn already")
+        assertEquals(listOf(a), s.stale({ true }) { area })
+        s.note(a, area, at = 30)
+        assertEquals(listOf(a), s.stale({ true }) { browsed })
+    }
+
+    /** The trace of a view: `contours/9/82/180` had the browsed tiles it read, then two it does not read landed for another zoom. */
+    @Test
+    fun linesThatFetchedTheirOwnElevationDoNotChangeByATileTheyDoNotRead() {
+        val m = map.single()
+        val n = none.single()
+        val w = browsed.single()
+        val s = ServedTiles()
+        s.note(lines, listOf(m, n, w, n, w), fetched = true)
+        assertEquals(emptyList(), s.stale({ true }) { listOf(m, w, w, w, w) })
+        assertEquals(listOf(lines), s.stale({ true }) { listOf(w, w, w, w, w) }, "but by one the map had only a part of")
+        s.note(lines, listOf(m, n, w, n, w), fetched = true)
+        assertEquals(listOf(lines), s.stale({ true }) { listOf(m, area.single(), w, n, w) }, "and by an area's")
+        s.note(lines, listOf(n, n), fetched = false)
+        assertEquals(listOf(lines), s.stale({ true }) { listOf(n, w) }, "lines a map made are finer over the browsed tile")
     }
 }

@@ -15,7 +15,21 @@ import java.util.zip.CRC32
  */
 class ServedTiles(private val keep: Int = 400) {
     data class Tile(val kind: String, val z: Int, val x: Int, val y: Int)
-    private class Answer(val copy: String?)
+    /** What a tile was made from: nothing the phone held at its zoom, a map (the overview too), an area, or a tile kept from looking at the map online. */
+    enum class Of { NOTHING, MAP, AREA, BROWSED }
+
+    /** The copy ([HeldTile.copy], null: none) behind a tile, or behind one of the elevation tiles a contour or shade tile is made from. */
+    data class Copy(val id: String?, val of: Of)
+
+    private class Answer(val copies: List<Copy>, val fetched: Boolean, val at: Long) {
+        /** Since when it waits for a refresh said to be coming; 0: it does not. */
+        @Volatile var waitsSince = 0L
+
+        fun waits(now: Long): Boolean {
+            if (waitsSince == 0L) waitsSince = now
+            return now - waitsSince in 0 until WAIT_MS
+        }
+    }
 
     private val answers = object : LinkedHashMap<Tile, Answer>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Tile, Answer>?) = size > keep
@@ -27,10 +41,17 @@ class ServedTiles(private val keep: Int = 400) {
     var redrawn = 0L
         private set
 
-    /** [tile] was answered from [copy] (null: from no copy that holds it, so cut from a wider one or not on the phone). */
+    /** The last [stale] left a tile to the refresh that is coming for it: to be looked at again ([stale]). */
+    var waiting = false
+        private set
+
+    /**
+     * [tile] was answered from [copies]. [fetched]: it asked the network itself for each elevation tile it needed, so where it has none
+     * it needed none, or missed it and is made again once that comes (`OnlineService.demFailed`).
+     */
     @Synchronized
-    fun note(tile: Tile, copy: String?) {
-        answers[tile] = Answer(copy)
+    fun note(tile: Tile, copies: List<Copy>, fetched: Boolean = false, at: Long = System.currentTimeMillis()) {
+        answers[tile] = Answer(copies, fetched, at)
     }
 
     @Synchronized
@@ -38,23 +59,61 @@ class ServedTiles(private val keep: Int = 400) {
         unchanged++
     }
 
-    /** The tiles [inView] that [copyOf] answers from another copy now; each is told once. */
-    fun stale(inView: (Tile) -> Boolean, copyOf: (Tile) -> String?): List<Tile> {
-        val asked = synchronized(this) { answers.map { it.key to it.value } }
-        val found = asked.filter { (t, a) -> inView(t) && copyOf(t).let { it != null && it != a.copy } }.map { it.first }
-        synchronized(this) {
-            for (t in found) answers.remove(t)
-            redrawn += found.size
-        }
-        return found
+    /** The sources of [kinds] were made again at [at]: MapLibre asks for each of their tiles that it draws, so older notes are of tiles it no longer has. */
+    @Synchronized
+    fun madeAgain(kinds: Collection<String>, at: Long) {
+        answers.entries.removeAll { it.key.kind in kinds && it.value.at < at }
     }
 
+    /**
+     * The tiles [inView] that [now] answers from another copy; each is told once. A tile that changed only by browsed tiles that
+     * landed is left alone while [coming] says a refresh of its kind's source is on its way: that one draws it, and what it
+     * did not ask for again is found by the look after it ([waiting]). A refresh that is skipped, fails or never gets its turn (the
+     * camera moves on and on) ends the wait after [WAIT_MS]. So one landing is drawn once, and none is left undrawn.
+     */
+    fun stale(inView: (Tile) -> Boolean, coming: (kind: String) -> Boolean = { false }, at: Long = System.currentTimeMillis(), now: (Tile) -> List<Copy>): List<Tile> {
+        val asked = synchronized(this) { answers.map { it.key to it.value } }
+        val found = ArrayList<Change>()
+        var left = false
+        for ((t, a) in asked) {
+            if (!inView(t)) continue
+            val n = now(t)
+            if (n.all { it.id == null }) continue // no longer held: it stays drawn
+            val changed = n.indices.filter { i -> val was = a.copies.getOrNull(i); was?.id != n[i].id && !(a.fetched && was?.id == null && n[i].of == Of.BROWSED) }
+            if (changed.isEmpty()) continue
+            if (changed.all { i -> n[i].of == Of.BROWSED && a.copies.getOrNull(i)?.of != Of.AREA } && coming(t.kind) && a.waits(at)) left = true else found += Change(t, a.copies, n)
+        }
+        synchronized(this) {
+            waiting = left
+            for (c in found) answers.remove(c.tile)
+            redrawn += found.size
+            if (found.isNotEmpty()) {
+                redraws++
+                for (c in found) recent.addLast(linkedMapOf("redraw" to redraws, "at" to System.currentTimeMillis(), "tile" to "${c.tile.kind}/${c.tile.z}/${c.tile.x}/${c.tile.y}", "was" to c.was.map { it.id }, "now" to c.now.map { it.id }))
+                while (recent.size > RECENT) recent.removeFirst()
+            }
+        }
+        return found.map { it.tile }
+    }
+
+    private class Change(val tile: Tile, val was: List<Copy>, val now: List<Copy>)
+
+    /** T602: how often [stale] found any, and the last tiles it found with the copy before and now: why the map's sources were made again. */
+    private var redraws = 0L
+    private val recent = ArrayDeque<Map<String, Any?>>()
+
     @Synchronized
-    fun json(): Map<String, Any?> = linkedMapOf("kept" to answers.size, "unchanged" to unchanged, "redrawn" to redrawn)
+    fun json(): Map<String, Any?> = linkedMapOf("kept" to answers.size, "unchanged" to unchanged, "redrawn" to redrawn, "redraws" to redraws, "waiting" to waiting, "recent" to recent.toList())
 
     companion object {
+        /** The longest a tile waits for a refresh that is coming ([stale]): longer than a batch waits for its slow fetches and the map takes to draw it. */
+        const val WAIT_MS = 30_000L
+
         /** The least time between two redraws while a download runs over the view. */
         const val REDRAW_MS = 8_000L
+
+        /** Changes kept for [json]: a few views' worth. */
+        private const val RECENT = 60
 
         /** The `ETag` of a tile answered from [copy] whose stored tiles have [sizes]; T600: at a map's edge both copies' names and sizes, each apart. */
         fun tag(copy: String, sizes: List<Long>): String = "\"%08x\"".format(CRC32().apply { update("$copy ${sizes.joinToString(" ")}".toByteArray()) }.value)

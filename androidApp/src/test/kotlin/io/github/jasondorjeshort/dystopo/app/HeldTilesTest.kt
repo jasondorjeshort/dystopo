@@ -213,6 +213,21 @@ class HeldTilesTest {
         }
     }
 
+    /** T602: at a map's edge every launch fetched the tiles behind the map's own again, from the phone, and drew the view again for them. */
+    @Test
+    fun nothingIsFetchedBehindATileThePhoneHolds() {
+        val (z, x, y) = tile(12)
+        val cut = map("cut", 12, small) // its box cuts the tile
+        val whole = map("whole", 12)
+        val kept = cache(14, setOf(Triple(z, x, y)))
+        assertFalse(held(listOf(cut), emptyList(), true).holdsBehind(z, x, y), "the map's part alone: the whole tile is fetched")
+        assertTrue(held(listOf(cut), emptyList(), true, kept).holdsBehind(z, x, y), "browsed")
+        assertTrue(held(listOf(cut), listOf(area()), true).holdsBehind(z, x, y), "an area's")
+        val (dz, dx, dy) = tile(13)
+        assertFalse(held(listOf(whole), emptyList(), true, kept).holdsBehind(dz, dx, dy), "deeper than the map, and only its parent browsed")
+        assertTrue(held(listOf(whole), emptyList(), true, cache(14, setOf(Triple(dz, dx, dy)))).holdsBehind(dz, dx, dy))
+    }
+
     @Test
     fun aMapSmallerThanABlockDrawsItsOwnTilesUnderAnArea() {
         // A box around one z13 tile: every z11 block is cut by it, so the block's pick is the area everywhere.

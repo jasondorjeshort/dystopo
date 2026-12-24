@@ -471,6 +471,13 @@ class OnlineService private constructor(private val app: DystopoApp) {
         }
     }
 
+    /** T602: a refresh of the vector, or the elevation, source is coming or under way that draws what the online path fetched. */
+    val osmRefreshComing: Boolean get() = app.tiles.online?.vectorsComing == true || osmRefresh.pending || CoveredOsmRefresh.running
+    val demRefreshComing: Boolean get() = BehindRefresh.coming || demRefresh.pending
+
+    /** T602: [io.github.jasondorjeshort.dystopo.app.TileService.lookAgain] of the map's tile service. */
+    fun lookAgain() = app.tiles.lookAgain()
+
     /** T144: the style JSON is made here; the swap is posted to the UI thread, not awaited. A swap skipped mid-style-load is wanted again. */
     private fun refreshOsmSource() {
         osmSourceRefreshes.incrementAndGet() // first: the new style URL carries it, so MapLibre takes it as a new tile set

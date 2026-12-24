@@ -154,6 +154,12 @@ version, so an update still running is a copy beside the old one and takes a blo
   done to its bytes after it: a change to `LineLabels` or the cliff ticks needs a new mark in the tile URL. A redraw that was skipped
   or failed is asked for again, 2 s later and ever more slowly, to a minute (`RedrawRetry`). It waits for the
   camera to rest; the elevation is swapped behind hidden copies of its layers (T368).
+- **A browsed tile that lands is drawn once** (T602). The fetches behind a drawn tile, a failed tile's retry and the sharpening each
+  make the source again themselves; `ServedTiles` leaves a tile that only a browsed one changed to that refresh, and looks again
+  after it (at the latest after 30 s, `WAIT_MS`), so a tile that no refresh drew is still found. An area that came or went never waits.
+  A source made again drops the notes from before it: MapLibre asks for each tile it draws again. The fetch behind a map's tile
+  is not started for a tile the phone holds whole, and one that finds its tile on the phone is no landing (`behind.dem.fromPhone`):
+  before, every launch at a map's edge drew the elevation, the lines and the shade again for tiles it had.
 - **The vector source is swapped under the map's last frame** (`CoveredOsmRefresh`), so nothing goes blank: its tiles are loaded
   ahead by a second source nobody sees, then the frame is laid over the map and the source replaced. The shown position is in that
   frame, so where it moves the frame goes as a newer fix comes, at the latest about a second after the position it shows, and while

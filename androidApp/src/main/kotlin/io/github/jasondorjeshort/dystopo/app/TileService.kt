@@ -231,6 +231,13 @@ class HeldTiles(
         return null
     }
 
+    /**
+     * T602: an area or the online cache holds elevation tile z/x/y whole and it answers there: a fetch behind the map would find
+     * it on the phone. (The network renews no tile in place: another version has another name, and the map is loaded again for it.)
+     */
+    fun holdsBehind(z: Int, x: Int, y: Int): Boolean =
+        find(Holdings.Role.DEM, z, x, y)?.let { !it.ofMap && !it.clipped && it.how != HeldTile.How.OVERVIEW } == true
+
     /** [read] at this zoom without reading: the copy that should answer. */
     fun find(role: Holdings.Role, z: Int, x: Int, y: Int): HeldTile? = at(role, z, x, y).firstOrNull()
 
@@ -686,6 +693,19 @@ class TileService(
         else -> held.overTiles(t.z, t.x, t.y).map { (z, x, y) -> copyNow(Holdings.Role.DEM, z, x, y) }.takeIf { l -> l.any { it != null } }?.joinToString(",")
     }
 
+    /** T602: [copyNow]'s copies one by one, with what each is, for [servedTiles]. */
+    private fun copiesNow(t: ServedTiles.Tile): List<ServedTiles.Copy> {
+        fun of(h: HeldTile?) = when {
+            h == null -> ServedTiles.Of.NOTHING
+            h.how == HeldTile.How.BROWSED -> ServedTiles.Of.BROWSED
+            h.ofMap || h.clipped || h.how == HeldTile.How.OVERVIEW -> ServedTiles.Of.MAP
+            else -> ServedTiles.Of.AREA
+        }
+        if (t.kind == "osm") return held.drawn(t.z, t.x, t.y).let { listOf(ServedTiles.Copy(it?.copy, of(it?.tile))) }
+        val under = if (t.kind == "dem") listOf(Triple(t.z, t.x, t.y)) else held.overTiles(t.z, t.x, t.y)
+        return under.map { (z, x, y) -> held.find(Holdings.Role.DEM, z, x, y).let { ServedTiles.Copy(it?.copy, of(it)) } }
+    }
+
     /** An elevation tile (or one made over such tiles) no copy holds that the maps make from an ancestor: their name, else null. */
     private fun madeFrom(t: ServedTiles.Tile): String? {
         if (t.kind == "osm") return null
@@ -704,13 +724,22 @@ class TileService(
         val t = ServedTiles.Tile(kind, z, x, y)
         fun tag() = (copyNow(t) ?: madeFrom(t))?.let { ServedTiles.tag(it, bytesHeld(t)) }
         if (asked != null && asked == tag()) {
-            servedTiles.note(t, copyNow(t))
+            servedTiles.note(t, copiesNow(t))
             servedTiles.same()
             return TileResult(304, "text/plain", ByteArray(0), more = mapOf("ETag" to asked))
         }
         val before = if (running().isNotEmpty()) tag() else null
+        // T602: lines and shade made on the online path ask the network themselves for the elevation they read ([ServedTiles.note]).
+        val fetched = when (kind) { "contours" -> online?.packCoversContour(z, x, y) == false; "shade" -> online != null && !shadeFromMaps(z, x, y); else -> false }
+        val was = copiesNow(t)
         val r = make()
-        if (r.status == 200 || r.status == 404) servedTiles.note(t, copyNow(t))
+        if (r.status == 200 || r.status == 404) {
+            // A copy that took another's place while the tile was made may not be in it: noted as before, and looked at again.
+            val now = copiesNow(t)
+            val sure = now.mapIndexed { i, c -> was.getOrNull(i)?.takeIf { it.id != null } ?: c }
+            servedTiles.note(t, sure, fetched)
+            if (sure != now) lookAgain()
+        }
         val etag = before?.takeIf { r.status == 200 && r.widerZoom == null && it == tag() } ?: return r // the same copy before and after the bytes were read
         return TileResult(r.status, r.contentType, r.body, r.widerZoom, mapOf("ETag" to etag))
     }
@@ -732,19 +761,30 @@ class TileService(
 
     @Volatile private var lookedAt = -1L // a new service looks at what is drawn already: its maps may be others
     @Volatile private var redrawnAt = 0L
+    @Volatile private var again = false
+
+    /** T602: the next look is made though nothing the areas hold changed: a tile was found on the phone that a drawn one may be without. */
+    fun lookAgain() {
+        again = true
+    }
+
+    /** T602: a refresh of the source of [kind] is coming or under way that draws the browsed tiles landed for it: no second one for them. */
+    private fun refreshComing(kind: String): Boolean = OnlineService.get().let { if (kind == "osm") it.osmRefreshComing else it.demRefreshComing }
 
     /** Every 2 s ([OnlineService]): once what is held changed, the tiles in view that another copy answers now; true for elevation, for vector. */
     fun changedInView(): Pair<Boolean, Boolean> {
         val gen = picks.generation
-        if (gen == lookedAt) return false to false
+        if (gen == lookedAt && !again) return false to false
         val now = System.currentTimeMillis()
         if (now - redrawnAt in 0 until ServedTiles.REDRAW_MS && downloadingInView()) return false to false
         lookedAt = gen
+        again = false // before the look: what lands during it asks for the next
         val found = servedTiles.stale({ t ->
             val v = MapViewport.current
             val b = io.github.jasondorjeshort.dystopo.packs.PackPrecedence.tileBounds(t.z, t.x, t.y)
             v == null || b.maxLon > v.minLon && b.minLon < v.maxLon && b.maxLat > v.minLat && b.minLat < v.maxLat
-        }, ::copyNow)
+        }, ::refreshComing, now = ::copiesNow)
+        if (servedTiles.waiting) again = true
         if (found.isNotEmpty()) redrawnAt = now
         return found.any { it.kind != "osm" } to found.any { it.kind == "osm" }
     }
@@ -779,6 +819,7 @@ class TileService(
         if (!NetworkAhead.fetches(z, depth, networkStored(Holdings.Role.DEM), detail = true, allowed = true)) return // cheap first
         val m = o.onlineMember()
         if (!NetworkAhead.fetches(z, depth, m.demMaxZoom, m.detail, m.allowed)) return
+        if (held.holdsBehind(z, x, y)) return // T602: before, each launch "fetched" the tiles at a map's edge from the phone and drew the view again
         val refresh = io.github.jasondorjeshort.dystopo.app.online.BehindRefresh
         if (!refresh.launchLoaded && !DystopoApp.instance.map.fullyLoaded) return refresh.defer(z, x, y) // after the launch's first view
         refresh.launchLoaded = true

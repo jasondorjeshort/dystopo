@@ -77,9 +77,11 @@ object DemSourceRefresh {
         if (made.size != defs.size) return mapOf("skipped" to "a source without a tile URL or of an unknown type")
         val users = style.layers.withIndex().filter { OsmSourceRefresh.sourceOf(it.value) in made.keys }
         for ((_, layer) in users) style.removeLayer(layer)
+        val at = System.currentTimeMillis()
         for (id in made.keys) style.removeSource(id)
         for (source in made.values) style.addSource(source)
         for ((index, layer) in users) style.addLayerAt(layer, index)
+        OnlineService.get().servedTiles.madeAgain(SOURCE_IDS, at) // T602
         return mapOf("sources" to made.keys.toList(), "layers" to users.size, "url" to defs[DEM]?.let(::urlOf))
     }
 }
@@ -116,6 +118,8 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
         private set
     var heldForRest = 0L
         private set
+    var fromPhone = 0L // T602
+        private set
 
     /**
      * T391: refreshes [take] gave that the map has not finished yet (asked, then built and posted to the UI thread, then
@@ -147,6 +151,14 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
     fun failed() {
         inFlight = (inFlight - 1).coerceAtLeast(0)
         failed++
+    }
+
+    /** T602: a fetch found its tile on the phone: nothing landed that a refresh should draw. In [landedTotal], which tells the terrain reads to look again. */
+    @Synchronized
+    fun held() {
+        inFlight = (inFlight - 1).coerceAtLeast(0)
+        landedTotal++
+        fromPhone++
     }
 
     /** True while a fetch is in flight or landed tiles wait for their refresh (the ticker keeps looking). */
@@ -187,7 +199,7 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
 
     @Synchronized
     fun json(): Map<String, Any?> = linkedMapOf(
-        "started" to started, "inFlight" to inFlight, "landed" to landedTotal, "failed" to failed, "bytesLanded" to bytes,
+        "started" to started, "inFlight" to inFlight, "landed" to landedTotal, "failed" to failed, "fromPhone" to fromPhone, "bytesLanded" to bytes,
         "waiting" to landed, "refreshes" to refreshes, "heldForRest" to heldForRest, "quietMs" to quietMs, "holdMs" to holdMs,
         "announcing" to announcing, // T391
     )
@@ -232,6 +244,9 @@ object BehindRefresh {
         if (deferred.size < MAX_DEFERRED) deferred.add(Triple(z, x, y))
         poke()
     }
+
+    /** T602: a refresh of the elevation is on its way or under way: it draws what lands meanwhile. */
+    val coming: Boolean get() = dem.pending || dem.announcing > 0 || SeamlessDemRefresh.running || !deferred.isEmpty()
 
     private val copies = java.util.concurrent.atomic.AtomicInteger()
 

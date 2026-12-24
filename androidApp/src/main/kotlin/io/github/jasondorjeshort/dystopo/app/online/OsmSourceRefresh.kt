@@ -71,10 +71,12 @@ object OsmSourceRefresh {
         val def = osmSource(styleJson) ?: return mapOf("skipped" to "no vector source in the style")
         val source = sourceFor(SOURCE_ID, def) ?: return mapOf("skipped" to "no tile URL")
         val users = style.layers.withIndex().filter { sourceOf(it.value) == SOURCE_ID }
+        val at = System.currentTimeMillis()
         for ((_, layer) in users) style.removeLayer(layer)
         style.removeSource(SOURCE_ID)
         style.addSource(source)
         for ((index, layer) in users) style.addLayerAt(layer, index)
+        OnlineService.get().servedTiles.madeAgain(listOf(SOURCE_ID), at) // T602
         return mapOf("layers" to users.size, "url" to DemSourceRefresh.urlOf(def))
     }
 
