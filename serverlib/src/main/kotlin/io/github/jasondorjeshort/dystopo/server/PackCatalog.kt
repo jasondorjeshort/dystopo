@@ -64,6 +64,8 @@ class PackCatalog(
     private val urlPrefix: String = "/out/",
     /** T202: the planner graph passes build through (null: no graph pass; the catalog only lists graphs). */
     private val planner: (() -> RoutePlanner)? = null,
+    /** T582: runs after each queued graph pass: the server's routing pieces ([PieceStore.fill], which does not wait). */
+    private val afterGraphs: () -> Unit = {},
 ) {
     /** T202: whether [warm] and [refresh] build missing and stale graphs (the server's `buildGraphs`, `serve --live --no-build-graphs`). */
     @Volatile var buildGraphs: Boolean = true
@@ -337,7 +339,7 @@ class PackCatalog(
             queuedPass = f
             passThread.execute {
                 synchronized(passQueue) { if (queuedPass === f) queuedPass = null }
-                try { fillGraphs(trigger) } catch (_: Throwable) { } finally { f.complete(Unit) }
+                try { fillGraphs(trigger) } catch (_: Throwable) { } finally { runCatching { afterGraphs() }; f.complete(Unit) }
             }
             return f
         }

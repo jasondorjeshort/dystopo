@@ -409,6 +409,58 @@ already there (an identical rebuild, a route that ran first) it is reused (`acti
 - A graph rewritten later (by the next graph pass or the first route after the offline map changed)
   gets a new modification time, so its sidecar is stale and recomputed on the next catalog read.
 
+### Ready routing pieces (T582, ADR 0089 item 11)
+
+A phone keeps its routes in pieces, one per z11 map square, and builds a piece itself in seconds. A phone that holds the same
+tiles as an offline map of this server can take the piece ready made. The whole-map graph above stays as it is, for older apps and the browser
+page. A piece is asked for by its square and its **key** (`PieceKey`, a hash over the tiles it is built from), so a wrong or
+changed piece cannot be taken for the right one.
+
+**The ask:** `GET /route/piece?x=<x>&y=<y>&key=<key>`, `x` and `y` the z11 tile. It never waits for a build. Tell the answers
+apart by status and, for JSON, by `state`:
+
+| Status | Body | Meaning, and what a client does |
+| --- | --- | --- |
+| 200 | `application/octet-stream` | The piece: a routing graph file (`DYSG`, the version in the key) with one z11 tile, or none where the square has no roads. Its `fingerprint` is the key; it has a checksum over its header and one over its tile. Check these and store it. |
+| 202 | JSON, `state` `building` | This server has the tiles and is building it: `ahead` (pieces built before it), `retryAfterS`, also as `Retry-After` (1 to 60 s, from the mean build time). Ask again after that long, or build it on the phone meanwhile. |
+| 404 | JSON, `state` `none` | Not this one: no offline map here has these tiles. `why` is `outside` (no offline map has map tiles in the square; `have` is empty) or `key` (`have` lists the keys this server could give there). Build it on the phone; asking again helps only after the phone's tiles or this server's offline maps changed (`GET /version`). |
+| 404 | JSON, `state` `failed` | This server tried and could not (`error`). Build it on the phone. It is tried again after the next graph pass or start. |
+| 404 | anything without `state` | A server from before T582 (`{"error": "no such route: /route/piece"}`; a much older one answers text). It has no pieces for any square: do not ask it again until its app version changes. |
+| 429 | JSON, `state` `busy` | 512 asked pieces are waiting; `Retry-After` 60. Nothing was queued. |
+| 400, 405 | JSON, `error` | `x`, `y` or `key` missing or malformed; not a `GET`. A key of a later form is no 400: it is `none`. |
+| 401 | JSON, `error` | The server has users: a known token is needed, as for `/route` (The token, below). |
+
+Every JSON answer with a `state` repeats `x`, `y` and `key`. There is no limit on asks beyond the queue's; ask one or a few at a time (the first ask in a square
+reads and hashes its 80 tiles, later ones do not).
+
+**When the keys are equal.** The server makes a key from one offline map's own tiles, and a phone gets the same when it has the same
+content and calls `PieceKey.of` with the same arguments:
+
+- *map tiles:* the square's 64 tiles at z14 (the map's deepest zoom where it is less), each by `TileHash.map`; a tile the
+  offline map lacks is null, not `NONE`;
+- *heights:* its 16 tiles at z13, or at the terrain's deepest zoom where that is less, each by `TileHash.elevation`. Where one of the 16 is
+  missing, the four at z12 when all are there;
+- *`openMapTiles`:* false for the outdoors profile, true for a map of the public schema; *`drive`:* true but for
+  outdoors profile 1; *`builder`:* the default, so a phone and a server of different graph file versions never match.
+
+So a square at the edge of an offline map (where `/osm` merges in public tiles), or picked from several sources, gets `none`. The piece itself is
+`PartitionedGraphBuild.partition` over the same tiles with `ownHeights`, the file name `piece-<x>-<y>` and the build time 0:
+with those, a phone's own piece has the same bytes (as far as its arithmetic is the server's), whichever server or day it is from.
+
+**When they are built.** In the background, one at a time on a low-priority thread, beside any offline map build; what was asked for goes first,
+each square once however many ask. After each graph pass (start, `POST /catalog/refresh`; so not with `buildGraphs` off) and after the `graph` phase of a build, every
+square that lies wholly in an offline map gets its piece, newest offline map first; a square held in part is built only on an ask. An ask builds also with `buildGraphs` off, as a route
+builds its graph. Only a square of an offline map here, with the key its tiles have, starts a build, so an ask cannot make the server do more than its own pass would.
+
+**On disk.** `<vector archive>-pieces/` beside the archive (`rainier-outdoors-pieces/`), one file `<x>-<y>-<key>.idx` per
+square, together about the size of the whole-map graph; a restart finds them by name. A file is written under a temporary name, synced and renamed,
+and checked when read, so a killed server never serves half a piece. A square's older piece goes when its new one is written; the folder of an
+offline map that is gone goes at the next pass. An offline map replaced or deleted while its piece is built leaves no piece. The folder may be deleted at any
+time (`complete.txt` in it marks a finished pass, so that the next start reads no tiles).
+
+`GET /route/status` has `pieces`: `state` (`idle`, `building`), `pass` (the archive the pass is at), `queued`, `maxQueued`, `built` (since start),
+`lastMs`, `meanMs`, `asks` (counts by answer), `failed` (key to error) and `packs` (per archive `dir`, `pieces`, `bytes`, `complete`).
+
 ## Areas of interest (T75)
 
 "Tell us where you are going": a box, a route corridor or (T140, ADR 0041) a polygon with a zoom range, expanded to a **manifest** of
@@ -616,8 +668,8 @@ Routing). T89: the file is `DYSG` version 5 (bridge and tunnel levels, component
 border join (a road's two ends cut at a tile border up to 3 m apart join; `RoutingGraphBuilder.BORDER_JOIN_M`); a file of an
 older version is rebuilt on the next route (T525: version 8, its foot component labels follow the trunk roads now open to
 bikes and walkers outside the closed countries, `routing/TrunkAccess.kt`; T596: version 9, no road ends at a z11 border), and the reply's `graph.rebuildReason` says why (`missing`, `stale (pack
-changed)`, or the older version's message). The routes read offline maps and write nothing but the graph files and the
-overlay cell files (below). T92: they are open while the server has
+changed)`, or the older version's message). The routes read offline maps and write nothing but the graph files, the
+overlay cell files (below) and the routing pieces (T582). T92: they are open while the server has
 no users; once `users` are configured they need a known token like `/build` (any user's, the admin's or the T52
 `token`; `routeGate` in `/healthz`), since a route costs CPU and opens every offline map's graph. The browser page
 sends its Token field with them.
@@ -729,6 +781,7 @@ until a restart.
 - `POST /route/bundle` with `{"device", "ops"}`: the page's own route operations (put, set field, delete; one
   device, HLC-stamped) as a gzipped sync bundle, for `POST /sync/push` or a `.dsync` file. A `path`, `waypoints`
   or (T116) `directions` value must decode, else a 400.
+- `GET /route/piece?x=&y=&key=` (T582): a ready routing piece of one z11 square, for phones (above, Ready routing pieces).
 - `GET /route/packs` (offline maps and graph state), `GET /route/status` (below), and
   `GET /trips.js`, the page's editor script (`tools/demo/trips.js` next to the served page).
 - `GET /route/status` answers, since the server started (an offline map's graph opens on its first route, so a fresh

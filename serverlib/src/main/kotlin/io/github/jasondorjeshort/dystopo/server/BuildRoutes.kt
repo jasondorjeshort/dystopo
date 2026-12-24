@@ -498,6 +498,7 @@ class BuildRoutes(
         if (!publishedPack) return
         // T189: outside the catch above, which fails the job and deletes the archives: the pack is published already.
         buildGraph(job, demOut, osmOut)
+        if (job.graphPhase && live.outDir.absoluteFile.normalize() == outDir.absoluteFile.normalize()) PieceRoutes.pieces(live).fill() // T582: in the background; the job does not wait
         finish(job, Status.DONE)
     }
 
