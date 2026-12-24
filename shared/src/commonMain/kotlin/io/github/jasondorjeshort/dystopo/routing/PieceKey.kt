@@ -24,7 +24,8 @@ import io.github.jasondorjeshort.dystopo.pmtiles.ByteWriter
  *
  * The key is `p1-` and 32 hex digits, the first 16 bytes of SHA-256 over: `"DYPK"`; bytes 1, [builder], flags (1 OpenMapTiles
  * schema, 2 cars), the map tiles' zoom; [px] and [py] (4 bytes each, least significant first); per map tile, row by row from
- * the north-west, 0 when it is not there, else 1 and its hash; the heights' zoom (255 when none is there, and then
+ * the north-west, 0 when it is not there, else 1 and its hash (T578a: 2 for a tile of the outdoors schema among OpenMapTiles
+ * ones, which only a phone's block has, picked from two copies); the heights' zoom (255 when none is there, and then
  * nothing more); per height tile the same. A change of this layout is another prefix.
  */
 object PieceKey {
@@ -39,6 +40,7 @@ object PieceKey {
     fun of(
         px: Int, py: Int, z: Int, mapTile: (x: Int, y: Int) -> ByteArray?, heightZoom: Int, height: (x: Int, y: Int) -> ByteArray?,
         openMapTiles: Boolean = true, drive: Boolean = true, builder: Int = GraphTileFile.VERSION,
+        outdoors: (x: Int, y: Int) -> Boolean = { _, _ -> false },
     ): String {
         require(z in ZOOM..RoutingGraphBuilder.MAX_ZOOM) { "map tiles at z$z" }
         require(heightZoom in 0..MAX_HEIGHT_ZOOM) { "heights at z$heightZoom" }
@@ -46,12 +48,12 @@ object PieceKey {
         w.bytes("DYPK".encodeToByteArray())
         w.u8(1); w.u8(builder); w.u8((if (openMapTiles) 1 else 0) or (if (drive) 2 else 0)); w.u8(z)
         w.i32(px); w.i32(py)
-        fun put(h: ByteArray?) {
+        fun put(h: ByteArray?, mark: Int = 1) {
             if (h == null) { w.u8(0); return }
             require(h.size == TileHash.BYTES) { "a tile hash of ${h.size} bytes" }
-            w.u8(1); w.bytes(h)
+            w.u8(mark); w.bytes(h)
         }
-        for ((x, y) in tiles(px, py, z)) put(mapTile(x, y))
+        for ((x, y) in tiles(px, py, z)) put(mapTile(x, y), if (openMapTiles && outdoors(x, y)) 2 else 1)
         val heights = tiles(px, py, heightZoom).map { (x, y) -> height(x, y) }
         val any = heights.any { it != null }
         w.u8(if (any) heightZoom else 255)

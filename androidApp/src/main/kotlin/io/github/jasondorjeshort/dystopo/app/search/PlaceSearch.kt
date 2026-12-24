@@ -823,7 +823,9 @@ object PlaceSearch {
      * [MapCoverage.VECTOR] for routes too ([MapCoverage.forRoute]).
      */
     fun routeCoverage(app: DystopoApp, lat: Double, lon: Double, zoom: Double, source: String? = null): MapCoverage =
-        MapCoverage.forRoute(coverage(app, lat, lon, zoom, source), areaAt(app, lat, lon) != null)
+        coverage(app, lat, lon, zoom, source).let { c ->
+            MapCoverage.forRoute(c, areaAt(app, lat, lon) != null, c != MapCoverage.VECTOR || io.github.jasondorjeshort.dystopo.app.routing.RoutePlanner.routesAt(app, lat, lon))
+        }
 
     /** T377: the state of the area kept as tiles that covers [lat], [lon] (a known state, else an idle one), or null. */
     fun areaAt(app: DystopoApp, lat: Double, lon: Double): State? = peekAreas(app).firstOrNull { it.area?.covers(lat, lon) == true }
@@ -904,8 +906,9 @@ enum class MapCoverage(val code: String) {
         /**
          * T432, pure, tested: the route's coverage at one end from [c] ([coverage]): where an area kept as tiles covers it
          * ([areaCovers]) routes read its graph or an end disc (ADR 0073, layer A), so it is [VECTOR] for routes as for search.
+         * T578a: a map without [roads] there (its tiles end above z11, `RoutePlanner.SHALLOW`) is [TILES_ONLY] for routes.
          */
-        fun forRoute(c: MapCoverage, areaCovers: Boolean): MapCoverage = if (areaCovers) VECTOR else c
+        fun forRoute(c: MapCoverage, areaCovers: Boolean, roads: Boolean = true): MapCoverage = if (areaCovers) VECTOR else if (c == VECTOR && !roads) TILES_ONLY else c
 
         /** Pure, tested: the search box's sentence for [c] with [hits] results (null: the results speak for themselves). */
         fun searchSentence(c: MapCoverage, hits: Int): String? = when (c) {

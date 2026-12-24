@@ -42,7 +42,7 @@ class Store(unittest.TestCase):
 
     def test_circles_overlap_in_the_public_area(self):
         with open(os.path.join(os.path.dirname(HERE), "areas.json"), encoding="utf-8") as fh:
-            w, s, e, n = json.load(fh)["areas"]["rainier"]["bbox"]
+            w, s, e, n = json.load(fh)["areas"]["rainier-park"]["bbox"]
         for lat, lon in part.CIRCLES.values():
             self.assertTrue(w <= lon <= e and s <= lat <= n)
         self.assertLess((part.CIRCLES["B"][1] - part.CIRCLES["A"][1]) * 111320 * 0.684, 2 * part.RADIUS_M)
@@ -119,6 +119,23 @@ class ClearRestart(unittest.TestCase):
         r = part.step_clear_restart(ctx([0, 5, 19]))
         self.assertEqual((r["ok"], len(r["runs"])), (False, 3))
         self.assertIn("each time", r["error"])
+
+
+class RoutePieces(unittest.TestCase):
+    def test_what_the_shared_pieces_get_wrong(self):
+        good = {"distanceM": 9346.2, "layers": ["area", "area"], "blocksOfEach": [4, 4], "buildsAfterBoth": 6, "holes": [],
+                "upgrade": {"built": 0, "adopted": 3, "distanceM": 9346.2, "oldFileLeft": False},
+                "kill": {"stoppedAt": 1, "resumedFrom": 1, "built": 2, "of": 3}}
+        self.assertEqual(part.pieces_problems(good), [])
+        self.assertEqual(part.pieces_problems({**good, "kill": {**good["kill"], "resumedFrom": 2, "built": 1}}), [], "the piece in work was done after all")
+        for more, says in (({"layers": ["area", "disc"]}, "no route across"), ({"buildsAfterBoth": 8}, "8 pieces built for areas of [4, 4] blocks"), ({"buildsAfterBoth": 3}, "3 pieces built"),
+                           ({"distanceM": 29016.3, "upgrade": {**good["upgrade"], "distanceM": 29016.3}}, "not the trail's 9346 m"),
+                           ({"upgrade": {**good["upgrade"], "built": 1}}, "not taken over"), ({"upgrade": {**good["upgrade"], "distanceM": None}}, "not taken over"),
+                           ({"upgrade": {**good["upgrade"], "oldFileLeft": True}}, "file is still there"),
+                           ({"kill": {**good["kill"], "resumedFrom": 0, "built": 3}}, "lost more than"), ({"holes": ["11/1/1: gone"]}, "holes")):
+            got = part.pieces_problems({**good, **more})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(says, got[0])
 
 
 class FakeCtx:

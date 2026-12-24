@@ -74,11 +74,11 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   graph loaded, built or measured and refused, `discs`, `total`); an area graph whose estimate exceeds the whole heap less the
  *   reserve is refused without the guard's 10 s wait and kept refused while the area is unchanged (`areas[].neverFits`).
  * - T472 (an area's graph by partitions, read on demand): `areaRouting.areas[]` adds `build` (`partitioned`, or `one-pass` for
- *   an area read above z11), `partitions` (`count`, `built`, `resumedFrom`: the partitions staged by an earlier run, and
+ *   an area read above z11), `partitions` (T578a below, and
  *   `measure`: `partitions`, `sampledTiles`, `ms`, `densest` with its `x`, `y`, `tiles`, `vertices` and `estimateBytes`, and
  *   `onePassEstimateBytes`), `peakPartitionBytes` (the densest partition's estimate: what the heap guard admitted, and what
- *   `neverFits` reads; `guard.size` stays one pass's), `stagingFile` (`name`, `bytes`) while a build is staged,
- *   `refusedPartition` (a partition refused mid-build: `index`, `x`, `y`, `estimateBytes`), `readsOnDemand` (the file opened
+ *   `neverFits` reads; `guard.size` stays one pass's), 
+ *   `refusedPartition` (a piece refused: `x`, `y`, `estimateBytes`), `readsOnDemand` (the file opened
  *   for ranged reads) and `progress` in partitions. `areaRouting.last.ends[].discBecause` says why an end is on a disc
  *   (`refused`, `building`: past the plan's wait while its area's graph builds, `error`, `search-limit`) and `last.building`;
  *   such a walk, hike or bike route that finds no path says "The route network for this area is still being built; try
@@ -95,6 +95,13 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   stamp). `areaRouting.areas[].userCancelled` marks a build the user cancelled. While a route waits for an area's graph the
  *   card reads "Building routes for <area>: N of M" in place of "Planning..."; a route found past the wait on discs while the
  *   graph builds reads "Routes in <area> are still being built; this route uses the roads near each end".
+ * - T578a (ADR 0089 item 11: one routing piece a map block, shared by every area and map over it): `GET /route/status` `pieces` is
+ *   the store (`dir`, `blocks`, `files`, `bytes`) and this process's work: `built`, `builtMs`, `lastBuilt` (the last blocks, `11/x/y`),
+ *   `adopted`, `adoptedMs` (taken over from a graph file of an earlier release or one shipped with a map, not built), and `holes`
+ *   (the pieces routes found gone, replaced or damaged, with why; healed by the next route's check). Each pack's `pieces` has its
+ *   own `built`, `adopted` and `peakPieceBytes`, its `progress` counts `pieces`; packs and areas have `lookMs`, the look at what there is; `areaRouting.areas[].partitions` has `count` (the
+ *   area's blocks), `current`, `built`, `adopted`, `answering` (the blocks a route can use now) and `resumedFrom` (current before
+ *   this run). `POST /route/build` and `/route/areas/reset?files=1` delete the pieces of the blocks concerned, also a neighbour's.
  * - T559 (issue #39): such a route (or one failed `area-building`) is planned again on the area's graph once it is ready, while the
  *   card holds the same route, ends and mode (`GraphBuilds.whenEnded`); while navigating, or with the name field open, nothing
  *   changes until that is over, and a route saved or exported stays. `areaRouting.replan` has `waiting` (the networks a route
@@ -291,7 +298,7 @@ object RouteRoutes {
             }
 "GET" to "/route/water", "POST" to "/route/water" -> water(app, r) // T187
             "GET" to "/route/exposure", "POST" to "/route/exposure" -> exposure(app, r) // T195
-            "GET" to "/route/status" -> Response.json(roadsStatus(app, RoutePlanner.json(app) ?: mapOf("error" to "active pack has no vector archive"))) // T432: never null now; T434: `roads`
+            "GET" to "/route/status" -> Response.json(roadsStatus(app, RoutePlanner.json(app) ?: mapOf("error" to "active pack has no vector archive")) + ("pieces" to io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.json())) // T432: never null now; T434: `roads`; T578a: `pieces`
             "POST" to "/route/build" -> {
                 if (r.query["roads"] == "1") return roadsBuild(app, r) // T434
                 // T149: answers once the build is admitted, refused or failed (at most 30 s); force=1 skips the heap guard.

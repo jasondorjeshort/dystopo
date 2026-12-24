@@ -18,7 +18,8 @@ import java.io.File
 /**
  * T74: what the app keeps on disk, per store, with the budgets the user sets (PLANNING › Design goals, principle 3):
  * - `packs`: region packs (`files/packs/` and pushed ones in the external files dir), with their routing graphs and
- *   search indexes; not a cache (a pack is removed in the pack list), so no budget and no clear here.
+ *   search indexes; not a cache (a pack is removed in the pack list), so no budget and no clear here. T578a: with the routing
+ *   pieces of the downloaded map blocks (`files/routing/pieces/`, `routingPieces`), which packs and areas share.
  * - `online`: tiles fetched from the server (DEM, map, glyphs) (T267: `no_backup/tiles/`, `cache/online/tiles/` before the
  *   move of ADR 0060 W2, both while a copy runs; `location` and `moveState` on the row; one LRU capped by
  *   `onlineCacheMb`); T91: the bytes and the cap count only unpinned tiles. T112: the contour and shade tiles made on
@@ -175,6 +176,7 @@ object Storage {
         val derivedBytes = derived.bytes - derived.pinnedBytes + onlineMadeBytes
         val dirs = dirs(app)
         val packsWalk = walkAll(dirs.getValue(PACKS))
+        val pieces = io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.store // T578a
         val sourcesWalk = walkAll(dirs.getValue(SOURCES))
         fun dirsJson(k: String) = dirs.getValue(k).map { d ->
             val m = linkedMapOf<String, Any?>("path" to d.path)
@@ -188,8 +190,9 @@ object Storage {
         val areas = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.all() }.getOrDefault(emptyList())
         val stores = linkedMapOf<String, Any?>(
             PACKS to linkedMapOf(
-                "label" to STORE_OUTSIDE, "bytes" to packsWalk.apparentBytes, "budgetMb" to null, "clearable" to false,
-                "count" to packList.size,
+                // T578a: and the routing pieces, which the maps' and areas' graph files became (they lay in these folders before)
+                "label" to STORE_OUTSIDE, "bytes" to packsWalk.apparentBytes + pieces.bytes(), "budgetMb" to null, "clearable" to false,
+                "count" to packList.size, "routingPieces" to linkedMapOf("bytes" to pieces.bytes(), "files" to pieces.count()),
                 "packs" to packList.map { p -> mapOf("name" to p.info.name, "bytes" to p.files.files.sumOf { it.length() }) },
                 "dirs" to dirsJson(PACKS),
             ),
@@ -223,7 +226,7 @@ object Storage {
                 "dirs" to dirsJson(SOURCES),
             ) + budgetFields(CacheKind.SOURCES, sourcesWalk.apparentBytes),
         )
-        val total = packsWalk.apparentBytes + online.bytes + derived.bytes + sourcesWalk.apparentBytes // pinned included
+        val total = packsWalk.apparentBytes + pieces.bytes() + online.bytes + derived.bytes + sourcesWalk.apparentBytes // pinned included
         return linkedMapOf(
             "totalBytes" to total,
             "budget" to CacheBudget.json(), // T112

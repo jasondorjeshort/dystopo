@@ -44,12 +44,13 @@ Launch when all three hold over the window; otherwise hold and name each reason:
 
 ## What a lane costs (`-CostGB`)
 
-The peak working set a lane adds, from the recording of 2026-12-20 (below):
+The peak working set a lane adds, from the recording of 2026-12-20 (below) where a row names no other:
 
 | Lane | Peak | `-CostGB` |
 |---|---|---|
 | A `check` (Gradle daemon, Kotlin daemon, test worker, client) | 11.0 GB working set, 12.0 GB private, while compiling (daemon 6.0, Kotlin daemon 4.4, worker 0.5) | 11 |
 | A `check` with `-Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs=-Xmx3g` | 4.2 GB working set (the one daemon) and 0.1 GB the client; 95 of its 177 tasks came from the build cache, so less compiling than a cold one; 47 min 44 s beside a sweep | 5 |
+| A light APK build: `:androidApp:assembleDebug --no-daemon` with the same two options | 4.1 GB working set with the app compiled and filtered unit tests in the same run (the daemon 3.7, the test worker 0.3, the client 0.1; 252 s; 6 GB the least left free, beside other lanes); 4.3 GB in a run that compiled `shared` too and stopped at the tests' compile; 3.6 GB and 193 s for the APK alone, little to compile (T578a, 2026-12-24, 5 s samples of its own process tree) | 7 |
 | A sweep's emulator, before its reboot, plus its server java | 5.0 to 5.3 GB at the 6 GB private line; 7.9 and 8.7 GB when a part ran past the line before the check between steps; the server 0.5 GB | 9 |
 | A verify emulator (boot and tour) | 3.8 GB a minute after boot, 7.1 GB (7.9 private) eight minutes later | 8 |
 
