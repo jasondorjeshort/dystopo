@@ -44,10 +44,13 @@ import java.util.zip.CRC32
  *
  * **When it is worked out.** On the first ask, on a few low-priority threads; the ask waits at most [waitMs] and answers the rest
  * as pending, going on in the background, so no request thread is held (as `/build` answers 202 and `/catalog` hashes behind).
+ * What a request thread does itself, looking a listing's blocks up in the packs' directories and reading one block's tiles, is
+ * done by [MAX_WORKING] requests at once; one more is a 429, so the other threads stay free for tiles.
  *
  * **What is kept.** A block's hash, not its tiles': [RECORD] bytes on disk and about 100 in memory. On disk under `hashes/` in the
- * tile cache, a file per version, so it survives a restart and is used again when a pack comes back; the least recently used
- * files go past [CAP_MB]. In memory whole files, the least recently used dropped past [MAX_KEPT]. A hash outlives a public tile the
+ * tile cache, a file per version and [REGION] by [REGION] tiles, so it survives a restart and is used again when a pack comes back;
+ * the least recently used files go past [CAP_MB]. In memory whole files, a few hundred KB at most each, the least recently used
+ * dropped past [MAX_KEPT] hashes or [MAX_STORES] files. A hash outlives a public tile the
  * cache has dropped, since one build's tile never changes; a rendered one may, so a block with one is kept in memory only and
  * forgotten when a tile of it is rendered again ([rendered]).
  */
@@ -55,10 +58,22 @@ class BlockHashes(
     private val live: LiveTiles,
     dir: File,
     private val waitMs: Long = WAIT_MS,
+    private val retryMs: Long = RETRY_BROKEN_MS,
     workers: Int = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4),
 ) {
     /** One block to one depth, in a Long: the zoom, the depth and the tile, which is under 2^13 each way. */
     private fun unit(k: BlockKey, depth: Int): Long = (((depth.toLong() shl 5) or k.z.toLong()) shl 28) or (k.x.toLong() shl 14) or k.y.toLong()
+
+    /** A map of the [max] entries used last; one that comes in puts out only the one unused longest. */
+    private class Recent<K, V>(private val max: Int) {
+        private val map = object : LinkedHashMap<K, V>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?) = size > max
+        }
+
+        @Synchronized operator fun get(k: K): V? = map[k]
+        @Synchronized operator fun set(k: K, v: V) { map[k] = v }
+        @Synchronized fun remove(k: K) { map.remove(k) }
+    }
 
     /** Where the route takes one tile from. */
     private sealed interface From {
@@ -77,18 +92,21 @@ class BlockHashes(
      * What a block's tiles come from: its [version] (null: the planet build is not known, or nothing serves it) and [dataMs], the
      * [packs] used; [never] when one of its tiles can never be hashed, [rendered] when one is a rendered tile.
      */
-    private class Ground(val version: String?, val dataMs: Long?, val packs: List<LiveTiles.Pack>, val never: Boolean, val rendered: Boolean)
+    private data class Ground(val version: String?, val dataMs: Long?, val packs: List<LiveTiles.Pack>, val never: Boolean, val rendered: Boolean)
 
     /** One layer as it was at an ask: its packs in order and the planet build. Another list of packs is another state. */
     private inner class State(val layer: BlockLayer, val packs: List<LiveTiles.Pack>, val build: String?) {
-        private val grounds = ConcurrentHashMap<Long, Ground>()
-        private val same = ConcurrentHashMap<String, Ground>()
+        /** Only of blocks a pack reaches: the rest is found without a lookup, so an ask for the whole world keeps nothing. */
+        private val grounds = Recent<Long, Ground>(MAX_GROUNDS)
+        private val same = Recent<Ground, Ground>(MAX_SAME)
 
         /** For a block found unknown, the first file it lacked: the next ask looks for that one alone. */
-        val missing = ConcurrentHashMap<Long, File>()
+        val missing = Recent<Long, File>(MAX_FAILED)
 
-        /** Blocks a pack could not give a tile of (a damaged archive); not tried again until the packs change. */
-        val broken: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+        /** Blocks with a tile that is there and could not be read (a damaged archive, a file another program holds), and when ([System.nanoTime]). */
+        val broken = Recent<Long, Long>(MAX_FAILED)
+
+        fun isBroken(unit: Long) = broken[unit]?.let { System.nanoTime() - it < retryMs * 1_000_000 } ?: false
 
         /** The packs that reach [k]; a tile of it can come from no other. */
         fun near(k: BlockKey) = packs.filter { it.touches(k.z, k.x, k.y) }
@@ -104,13 +122,11 @@ class BlockHashes(
         /** The kept copy of a tile no pack gives; null when the planet build is not known. */
         fun kept(from: From, t: TileId): File? = if (from == From.Rendered) live.demFile(t) else build?.let { live.ofmFile(it, t) }
 
-        fun ground(k: BlockKey, depth: Int): Ground = grounds[unit(k, depth)] ?: find(k, depth).also {
-            if (grounds.size >= MAX_KEPT) grounds.clear()
-            grounds[unit(k, depth)] = it
+        fun ground(k: BlockKey, depth: Int): Ground = grounds[unit(k, depth)] ?: near(k).let { near ->
+            find(k, depth, near).also { if (near.isNotEmpty()) grounds[unit(k, depth)] = it }
         }
 
-        private fun find(k: BlockKey, depth: Int): Ground {
-            val near = near(k)
+        private fun find(k: BlockKey, depth: Int, near: List<LiveTiles.Pack>): Ground {
             val used = LinkedHashSet<LiveTiles.Pack>()
             var public = false; var rendered = false; var never = false
             BlockTiles.forEach(k, depth) { z, x, y ->
@@ -130,11 +146,11 @@ class BlockHashes(
             val version = parts.joinToString(".").takeIf { it.isNotEmpty() && !(public && build == null) }
             val dates = inOrder.map { it.dataMs } + build?.takeIf { public }?.let(LiveTiles::buildDateMs)
             val g = Ground(version, dates.filterNotNull().maxOrNull(), inOrder, never || version == null, rendered)
-            return if (g.never) g else same.getOrPut(version!!) { g } // one object for all the blocks of one pack
+            return same[g] ?: g.also { same[it] = it } // one object for all the blocks of one pack
         }
     }
 
-    /** The hashes known of one version, as its file holds them. */
+    /** The hashes known of one version and region, as its file holds them: at most a hash per block and depth, 16,384. */
     private class Store(val file: File, val hashes: HashMap<Long, ByteArray>)
 
     private val cache = BoundedCache("hashes", dir, CAP_MB * LiveTiles.MB)
@@ -142,8 +158,13 @@ class BlockHashes(
     private val states = HashMap<BlockLayer, State>()
     private val stores = LinkedHashMap<String, Store>(16, 0.75f, true)
 
+    /** The hashes in [stores]. */
+    private var stored = 0
+
     // Blocks with a rendered tile: (version, hash), by block; [reading] holds a mark while one is worked out.
-    private val drawn = HashMap<Long, Pair<String, ByteArray>>()
+    private val drawn = object : LinkedHashMap<Long, Pair<String, ByteArray>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Pair<String, ByteArray>>?) = size > MAX_DRAWN
+    }
     private val reading = HashMap<Long, Any>()
 
     private val queue = LinkedBlockingQueue<Runnable>()
@@ -154,6 +175,14 @@ class BlockHashes(
 
     /** Asks waiting for the workers at once; one more is answered with what is known. */
     private val waiting = Semaphore(MAX_WAITING)
+
+    /** Requests looking up or reading on their own thread. */
+    internal val working = Semaphore(MAX_WORKING)
+
+    private inline fun <T> working(f: () -> T): T {
+        if (!working.tryAcquire()) throw Refused(429, "the server is busy with other asks for blocks; ask again", BUSY_RETRY_S)
+        try { return f() } finally { working.release() }
+    }
 
     private val asks = AtomicLong()
     private val worked = AtomicLong()
@@ -174,11 +203,13 @@ class BlockHashes(
 
     private fun kept(layer: BlockLayer, g: Ground, unit: Long): ByteArray? =
         if (g.rendered) synchronized(drawn) { drawn[unit]?.takeIf { it.first == g.version }?.second }
-        else synchronized(stores) { store(layer, g.version!!).hashes[unit] }
+        else synchronized(stores) { store(layer, g.version!!, unit).hashes[unit] }
 
     private fun keep(layer: BlockLayer, g: Ground, unit: Long, hash: ByteArray) = synchronized(stores) {
-        val s = store(layer, g.version!!)
+        val s = store(layer, g.version!!, unit)
         if (s.hashes.put(unit, hash) != null) return@synchronized
+        stored++
+        trim()
         try {
             s.file.parentFile.mkdirs()
             FileOutputStream(s.file, true).use { it.write(record(unit, hash)) } // one write, so another server's record is not cut into
@@ -188,31 +219,40 @@ class BlockHashes(
         }
     }
 
-    /** The hashes of [version], read from its file the first time; call it under [stores]. */
-    private fun store(layer: BlockLayer, version: String): Store {
-        val name = "${layer.route}-$version.bin"
+    /** The hashes of [version] around [unit], read from their file the first time; call it under [stores]. */
+    private fun store(layer: BlockLayer, version: String, unit: Long): Store {
+        val z = (unit shr 28).toInt() and 31
+        val x = (unit shr 14).toInt() and 0x3FFF
+        val y = unit.toInt() and 0x3FFF
+        val name = "${layer.route}-$version-$z-${x / REGION}-${y / REGION}.bin"
         stores[name]?.let { return it }
         val s = Store(File(home, name), HashMap())
         val bytes = try { if (s.file.isFile) s.file.readBytes() else ByteArray(0) } catch (_: java.io.IOException) { ByteArray(0) }
         var at = 0
         while (at + RECORD <= bytes.size) {
             val b = ByteBuffer.wrap(bytes, at, RECORD)
-            val unit = b.getLong()
+            val u = b.getLong()
             val hash = ByteArray(TileHash.BYTES).also { b.get(it) }
             if (b.getInt() != crc(bytes, at)) break
-            s.hashes[unit] = hash
+            s.hashes[u] = hash
             at += RECORD
         }
-        if (at < bytes.size) runCatching { // cut short by a kill: what follows is worked out again
-            val part = Http.partFile(s.file).also { it.writeBytes(bytes.copyOf(at)) }
+        // Cut short by a kill (what follows is worked out again), or with records twice from two servers on one cache.
+        if (bytes.size != s.hashes.size * RECORD) runCatching {
+            val part = Http.partFile(s.file).also { p -> p.outputStream().buffered().use { o -> for ((u, h) in s.hashes) o.write(record(u, h)) } }
             Files.move(part.toPath(), s.file.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
         if (at > 0) cache.touch(s.file)
         stores[name] = s
-        val oldest = stores.values.iterator()
-        var total = stores.values.sumOf { it.hashes.size }
-        while (total > MAX_KEPT && stores.size > 1) { total -= oldest.next().hashes.size; oldest.remove() }
+        stored += s.hashes.size
+        trim()
         return s
+    }
+
+    /** The store used last stays, and holds far less than [MAX_KEPT]. */
+    private fun trim() {
+        val oldest = stores.values.iterator()
+        while ((stored > MAX_KEPT || stores.size > MAX_STORES) && stores.size > 1) { stored -= oldest.next().hashes.size; oldest.remove() }
     }
 
     private fun record(unit: Long, hash: ByteArray): ByteArray {
@@ -232,7 +272,10 @@ class BlockHashes(
 
     // ---- working one out ----
 
-    /** The hashes of [k]'s tiles by index: [NONE] for one the source has none of, null for unknown. [stopEarly]: null for the whole when one is. */
+    /**
+     * The hashes of [k]'s tiles by index: [NONE] for one the source has none of, null for unknown. With [stopEarly] null for the
+     * whole when a tile is not there, the file noted in [State.missing], and a throw when one is there and cannot be read.
+     */
     private fun tiles(s: State, k: BlockKey, depth: Int, stopEarly: Boolean): List<ByteArray?>? {
         val near = s.near(k)
         val from = ArrayList<Pair<TileId, From>>()
@@ -243,11 +286,21 @@ class BlockHashes(
             if (!file.isFile) { s.missing[unit(k, depth)] = file; return null }
         }
         return from.map { (t, f) ->
-            val bytes = when (f) {
-                is From.Of -> f.pack.tile(t.z, t.x, t.y)
-                From.Public, From.Rendered -> try { s.kept(f, t)?.takeIf { it.isFile }?.readBytes() } catch (_: java.io.IOException) { null } // evicted
-                    ?.let { if (f == From.Public && t.z < LiveTiles.GLACIER_MIN_ZOOM) LiveTiles.withoutGlaciers(it).first else it }
-                is From.Edge, From.Nowhere -> null
+            val bytes = try {
+                when (f) {
+                    is From.Of -> f.pack.tile(t.z, t.x, t.y)
+                    From.Public, From.Rendered -> s.kept(f, t)?.let { file ->
+                        try { file.readBytes() } catch (e: java.io.IOException) {
+                            if (file.isFile) throw e
+                            if (stopEarly) s.missing[unit(k, depth)] = file // evicted since it was looked for
+                            null
+                        }
+                    }?.let { if (f == From.Public && t.z < LiveTiles.GLACIER_MIN_ZOOM) LiveTiles.withoutGlaciers(it).first else it }
+                    is From.Edge, From.Nowhere -> null
+                }
+            } catch (e: Exception) {
+                if (stopEarly) throw e
+                null
             }
             if (bytes == null && stopEarly) return null
             bytes?.let { if (it.isEmpty()) NONE else TileHash.of(s.layer, it).also { tilesHashed.incrementAndGet() } }
@@ -259,15 +312,15 @@ class BlockHashes(
         val unit = unit(k, depth)
         val mark = Any()
         if (g.rendered) synchronized(drawn) { reading[unit] = mark }
-        val tiles = tiles(s, k, depth, stopEarly)
+        val tiles = try { tiles(s, k, depth, stopEarly) } catch (e: Throwable) {
+            if (g.rendered) synchronized(drawn) { reading.remove(unit, mark) }
+            throw e
+        }
         val whole = tiles != null && tiles.none { it == null }
         if (g.packs.any { !it.unchanged() }) return null
         if (g.rendered) synchronized(drawn) {
             if (!reading.remove(unit, mark)) return if (stopEarly) null else tiles
-            if (whole) {
-                if (drawn.size >= MAX_KEPT) drawn.clear()
-                drawn[unit] = g.version!! to hashOf(tiles!!)
-            }
+            if (whole) drawn[unit] = g.version!! to hashOf(tiles!!)
         } else if (whole && !g.never) keep(s.layer, g, unit, hashOf(tiles!!))
         if (whole) worked.incrementAndGet()
         return tiles
@@ -288,11 +341,11 @@ class BlockHashes(
                 val tiles = work(s, g, k, depth, stopEarly = true)
                 when {
                     tiles != null -> Hashed(hashOf(tiles))
-                    s.missing.containsKey(id.second) -> Hashed(null)
+                    s.missing[id.second] != null -> Hashed(null)
                     else -> null
                 }
             } catch (e: Throwable) {
-                if (g.packs.all { it.unchanged() }) s.broken += id.second
+                if (g.packs.all { it.unchanged() }) s.broken[id.second] = System.nanoTime()
                 Hashed(null)
             }
             running.remove(id, mine)
@@ -304,7 +357,7 @@ class BlockHashes(
     /** What can be said of [k] at once; null when its tiles must be read. */
     private fun known(s: State, g: Ground, k: BlockKey, depth: Int, gone: Set<LiveTiles.Pack>): Hashed? {
         val unit = unit(k, depth)
-        if (g.never || g.packs.any { it in gone } || unit in s.broken) return Hashed(null)
+        if (g.never || g.packs.any { it in gone } || s.isBroken(unit)) return Hashed(null)
         kept(s.layer, g, unit)?.let { return Hashed(it) }
         val lacked = s.missing[unit] ?: s.from(s.near(k), k.z, k.x, k.y).let { f -> if (f is From.Of) null else s.kept(f, TileId(k.z, k.x, k.y)) }
         return if (lacked != null && !lacked.isFile) Hashed(null) else null
@@ -312,19 +365,24 @@ class BlockHashes(
 
     // ---- the answers ----
 
-    /** `POST /blocks`: [blocks] of [layer], each to [depth] (a trunk tile is one tile whatever it is), grouped by what they come from. */
+    /**
+     * `POST /blocks`: [blocks] of [layer], each to [depth], grouped by what they come from. Here and in [block] the answer repeats the
+     * depth asked, for a trunk tile too, which is one tile whatever it is.
+     */
     fun listing(layer: BlockLayer, depth: Int, blocks: Collection<BlockKey>): Map<String, Any?> {
         asks.incrementAndGet()
         val s = state(layer)
         val gone = s.packs.filterNot { it.unchanged() }.toSet()
         val answers = LinkedHashMap<BlockKey, Pair<Ground, Hashed?>>()
         val asked = LinkedHashMap<BlockKey, CompletableFuture<Hashed?>>()
-        for (k in blocks) {
-            val d = minOf(depth, k.deepest)
-            val g = groundOf(s, k, d)
-            answers[k] = g to known(s, g, k, d, gone)
+        working {
+            for (k in blocks) {
+                val d = minOf(depth, k.deepest)
+                val g = groundOf(s, k, d)
+                answers[k] = g to known(s, g, k, d, gone)
+            }
+            for ((k, a) in answers) if (a.second == null) submit(s, a.first, k, minOf(depth, k.deepest))?.let { asked[k] = it }
         }
-        for ((k, a) in answers) if (a.second == null) submit(s, a.first, k, minOf(depth, k.deepest))?.let { asked[k] = it }
         if (asked.isNotEmpty() && waiting.tryAcquire()) try {
             val until = System.nanoTime() + waitMs * 1_000_000
             for (f in asked.values) f.get(maxOf(0L, until - System.nanoTime()), TimeUnit.NANOSECONDS)
@@ -348,8 +406,9 @@ class BlockHashes(
         ).also { if (pending) it["retryAfterS"] = RETRY_AFTER_S }
     }
 
-    /** `GET /blocks/{layer}/{z}/{x}/{y}`: [k]'s tiles to [depth], read now; what is not held is unknown tile by tile. */
-    fun block(k: BlockKey, depth: Int): Map<String, Any?> {
+    /** `GET /blocks/{layer}/{z}/{x}/{y}`: [k]'s tiles to the depth [asked], read now; what is not held is unknown tile by tile. */
+    fun block(k: BlockKey, asked: Int): Map<String, Any?> = working {
+        val depth = minOf(asked, k.deepest)
         val s = state(k.layer)
         val g = groundOf(s, k, depth)
         val tiles = if (g.packs.all { it.unchanged() }) runCatching { work(s, g, k, depth, stopEarly = false) }.getOrNull() else null
@@ -363,8 +422,8 @@ class BlockHashes(
                 else -> hashes["$z/$x/$y"] = hex(h)
             }
         }
-        return linkedMapOf(
-            "layer" to k.layer.route, "block" to name(k), "depth" to depth, "version" to g.version, "dataMs" to g.dataMs,
+        linkedMapOf(
+            "layer" to k.layer.route, "block" to name(k), "depth" to asked, "version" to g.version, "dataMs" to g.dataMs,
             "hash" to if (tiles != null && unknown.isEmpty()) hex(hashOf(tiles)) else null,
             "tiles" to hashes, "none" to none, "unknown" to unknown,
         )
@@ -385,7 +444,7 @@ class BlockHashes(
     /** `/stats` `blockHashes`. */
     fun json(): Map<String, Any?> = linkedMapOf(
         "asks" to asks.get(), "blocksHashed" to worked.get(), "tilesHashed" to tilesHashed.get(), "queued" to queue.size, "running" to pool.activeCount,
-        "inMemory" to synchronized(stores) { stores.values.sumOf { it.hashes.size } } + synchronized(drawn) { drawn.size },
+        "inMemory" to synchronized(stores) { stored } + synchronized(drawn) { drawn.size },
         "disk" to cache.json(),
     )
 
@@ -394,7 +453,7 @@ class BlockHashes(
 
     // ---- HTTP ----
 
-    private class Refused(val status: Int, message: String) : Exception(message)
+    private class Refused(val status: Int, message: String, val retryAfterS: Int? = null) : Exception(message)
 
     /** Answers `/blocks` and what is under it, JSON always. */
     fun handle(ex: HttpExchange, path: String) {
@@ -410,7 +469,11 @@ class BlockHashes(
                 else -> throw Refused(405, "POST /blocks with a JSON body; GET /blocks for the layers and limits")
             }
         } catch (e: Refused) {
+            e.retryAfterS?.let { ex.responseHeaders.add("Retry-After", "$it") }
             e.status to linkedMapOf<String, Any?>("error" to e.message, "status" to e.status)
+        } catch (e: RuntimeException) { // a fault of ours, never the client's
+            live.errors.incrementAndGet()
+            500 to linkedMapOf<String, Any?>("error" to e.toString(), "status" to 500)
         }
         val bytes = JsonWriter.write(body).toByteArray()
         ex.responseHeaders.add("Content-Type", "application/json")
@@ -421,6 +484,7 @@ class BlockHashes(
 
     private fun listing(text: String): Map<String, Any?> {
         val doc = try { MiniJson.parseObject(text) } catch (e: Exception) { throw Refused(400, "the body is not a JSON object") }
+            catch (e: StackOverflowError) { throw Refused(400, "the body is nested too deep") }
         val layer = layer(doc["layer"] as? String)
         val depth = depth(layer, doc["depth"]?.let { (it as? Number)?.toInt() ?: throw Refused(400, "depth must be a number") })
         val names = doc["blocks"] as? List<*> ?: throw Refused(400, "blocks must be a list of \"z/x/y\"")
@@ -433,7 +497,7 @@ class BlockHashes(
         val layer = layer(parts[0])
         val k = key(layer, parts.getOrElse(1) { "" })
         val asked = rawQuery?.split('&')?.firstOrNull { it.startsWith("depth=") }?.substringAfter('=')?.let { it.toIntOrNull() ?: throw Refused(400, "depth must be a number") }
-        return block(k, minOf(depth(layer, asked), k.deepest))
+        return block(k, depth(layer, asked))
     }
 
     private fun layer(name: String?) = BlockLayer.entries.firstOrNull { it.route == name }
@@ -458,15 +522,34 @@ class BlockHashes(
         const val WAIT_MS = 2_000L
         const val RETRY_AFTER_S = 5
         private const val MAX_WAITING = 4
+        const val MAX_WORKING = 4
+        const val BUSY_RETRY_S = 2
         private const val MAX_QUEUED = 4 * MAX_BLOCKS
 
-        /** Raise it when the tile routes serve something else for the same packs and build (as [LiveTiles.withoutGlaciers] did). */
+        /** A block whose tile is there and cannot be read is unknown this long, then tried again. */
+        const val RETRY_BROKEN_MS = 60_000L
+
+        /**
+         * **Raise it with every change of what is hashed for the same packs and planet build**: [LiveTiles.withoutGlaciers] and
+         * [LiveTiles.GLACIER_MIN_ZOOM], which pack answers in [LiveTiles.osm] or [LiveTiles.demAsync], the choice in `State.from`. The
+         * hashes kept on disk are read again only under the same number.
+         */
         private const val RULE = 1
 
         /** The block, its hash and a CRC-32. */
         private const val RECORD = 8 + TileHash.BYTES + 4
         const val CAP_MB = 64L
+
+        /** Tiles a side of what one file holds. */
+        private const val REGION = 64
         private const val MAX_KEPT = 400_000
+        private const val MAX_STORES = 2_048
+        private const val MAX_DRAWN = 100_000
+
+        /** Per layer: what blocks near a pack come from, and the blocks found lacking or broken. */
+        private const val MAX_GROUNDS = 100_000
+        private const val MAX_SAME = 10_000
+        private const val MAX_FAILED = 20_000
 
         private val NONE = ByteArray(0)
         private val NAME = Regex("(\\d{1,2})/(\\d{1,5})/(\\d{1,5})")

@@ -576,7 +576,7 @@ tiles it describes (no token, no quota beyond the limits below). Code: `serverli
 A **block** is what `shared/.../areas/Blocks.kt` says: of `osm` a z11 tile with its z12 to z14 (85 tiles), of `dem` a z13 tile
 with its z14 and z15 (21); a shallower tile is a block of one. It is named by its root, `z/x/y`. **Depth** is the zoom it is asked
 down to (`osm` 11 to 14, `dem` 13 to 15; the deepest when left out): a phone holding elevation to z13 asks depth 13, and hashes of
-two depths do not compare. For a shallower tile the depth says nothing.
+two depths do not compare. For a shallower tile the depth changes nothing. Both answers repeat the depth asked.
 
 ### One hash per block
 
@@ -601,19 +601,21 @@ means anything.
 - **`hashes`**: every tile of the block is known. The hash is `TileHash.block` over its tiles' `TileHash`
   (`shared/.../areas/TileHash.kt`), so a phone with a hash per tile works out the same one. Equal: nothing to fetch, whatever
   `version` and `dataMs` say. Different: ask for the block's tiles, below. The first byte is `TileHash.VERSION`; another first
-  byte is another definition, and says neither "equal" nor "changed" (`TileHash.same`).
+  byte is another definition, and says neither "equal" nor "changed" (`TileHash.same`): take the block as `unknown`. `TileHash.block`
+  throws on a tile's hash with another first byte, so look at the kept ones before calling it.
 - **`unknown`**: at least one tile is not held here (nobody asked for it yet, or the cache dropped it), or is one the server
-  makes when it is asked: the public tile merged with an offline map's cut edge. A pack that cannot be read, or whose file was
-  replaced or deleted under the server, is unknown too. Refresh such a block whole when its `version` is not the one it was
+  makes when it is asked: the public tile merged with an offline map's cut edge. A tile that is there and cannot be read (tried
+  again after a minute), and a pack whose file was replaced or deleted under the server, are unknown too. Refresh such a block whole when its `version` is not the one it was
   stored with and its date is not older; or ask for its tiles, and leave out those that are known and equal.
 - **`pending`**: held, and being hashed for the first time. Nothing is wrong and nothing need be fetched: keep the block and ask
-  for these again after `retryAfterS` seconds (there only when something is pending). An ask waits 2 seconds at most, so a
+  for these again after `retryAfterS` seconds (there only when something is pending), three times at most; what is pending still
+  is left for the next pass, not refreshed. An ask waits 2 seconds at most, so a
   first ask for a large area comes back mostly pending while the server goes on in the background.
 
 **`version`** names what the block's own tiles come from: 16 hex digits for the offline maps that hold them, the planet build
 (`20261220_080001_pt`) where the public tile is served, `best-v2` where elevation is rendered, joined with a dot when it is
-several. It is a name, to be compared for equality only. An offline map added elsewhere does not move it, unlike the route-wide
-versions of `/version` and `X-Dystopo-Version`: do not compare it with those. `null`: the server has not learnt its planet build yet
+several. It is a name, to be compared for equality only. `version` and `dataMs` are the block's own: an offline map added elsewhere does
+not move them, unlike the route-wide versions of `/version` and `X-Dystopo-Version`, so never compare them with those. `null`: the server has not learnt its planet build yet
 (asking `/version` or any `/osm` tile makes it), or serves nothing there (elevation at z0 to z5); treat it as no version.
 
 **`dataMs`** is the date of the data, milliseconds since 1970, the latest among what the block's tiles come from, or `null` when no
@@ -645,16 +647,23 @@ changed in between: use this answer. A tile fetched next can be of a still later
 
 `GET /blocks` answers `layers` (`osm` and `dem`: `root`, `deepest`, and `dataMs`, the latest date of the whole layer, for showing and not
 for judging a block), `maxBlocks` and `hashVersion`. Errors are JSON, `{"error", "status"}`: 400 for a body, layer, depth or name it
-cannot read; 413 over 4,096 blocks or 128 KiB; 405 for another method. **An older server answers 404** to all of it, with
+cannot read; 413 over 4,096 blocks or 128 KiB; 405 for another method; 429 with `Retry-After` (2 seconds) when four such asks are
+being looked up or read at that moment, the server's bound so that tiles are always served; 500 for a fault of its own. **An older server answers 404** to all of it, with
 plain text: take every block as unknown with the version of `/version` and no date, as before.
+
+What a client does with what it cannot use: after a **429** it waits `Retry-After` and asks again (one ask at a time does not meet
+it unless others ask too); if that fails as well, and at any **5xx**, any other status, or an answer it cannot read, it goes on in this
+pass as with an older server and asks `/blocks` again in the next. None of that is a failed run of a block: nothing was fetched. A
+key of a group it does not know is a state a later server added: its blocks are `unknown`, and so is a block asked and in no
+place at all. Keys it does not know elsewhere are left alone.
 
 ### When it is worked out, and what it keeps
 
 On the first ask, on half the processors (one to four threads) at low priority, at most 16,384 blocks waiting; what does not fit
 is pending and comes in with a later ask. Only the block's hash is kept (a block's tiles are hashed again when they are asked):
-28 bytes on disk in `<cache.tileDir>/hashes/`, a file per version, so a restart starts warm and a pack that comes back is known at
-once; least recently used files go past 64 MB. In memory about 100 bytes a block, at most 400,000 blocks a store. Hashes of
-blocks with rendered elevation are in memory only, and go when a tile of theirs is rendered again. Hashes are counted by
+28 bytes on disk in `<cache.tileDir>/hashes/`, a file per version and 64 by 64 tiles, so a restart starts warm and a pack that comes back is known at
+once; least recently used files go past 64 MB. In memory about 100 bytes a hash, at most 400,000 in all, the files unused longest dropped. Hashes of
+blocks with rendered elevation are in memory only (100,000 at most), and go when a tile of theirs is rendered again. Hashes are counted by
 `/stats` › `blockHashes` (null before the first ask): `asks`, `blocksHashed`, `tilesHashed`, `queued`, `running`, `inMemory`, `disk`.
 
 Measured (T581, 2026-12-23, a 24-thread PC busy with other work, 33 to 63% CPU): 1,314 map blocks to z14 (111,690 tiles, 360 MB, real

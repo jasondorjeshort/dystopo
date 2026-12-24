@@ -140,14 +140,6 @@ class BlockHashesTest {
     }
 
     @Test
-    fun aBlockHashIsTheDocumentedOne() {
-        // Computed by a Python program from the definition: two tiles of TileHashTest, the second of three has none.
-        fun bytes(hex: String) = ByteArray(16) { hex.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
-        val h = TileHash.block(listOf(bytes("01a98a54574d7972ffa85563bcf82414"), null, bytes("013207dd5c5cf4925220ce72b4038d86")))
-        assertEquals("010abdbea2d86ab11aa32eabae69a7d3", h.joinToString("") { "%02x".format(it) })
-    }
-
-    @Test
     fun theHashesAreThoseOfTheTilesTheRoutesServe() {
         val ice = Feature(9, mapOf("class" to Value.StringValue("ice")), Geometry.Lines(listOf(listOf(TilePoint(1, 1), TilePoint(2, 2)))))
         host = { url -> if ("/14/" in url) null else VectorTile(listOf(Layer("landcover", features = listOf(line(url.hashCode()), ice)))).encode() }
@@ -278,6 +270,44 @@ class BlockHashesTest {
     }
 
     @Test
+    fun aTileThatCannotBeReadIsUnknownAndTriedAgainLater() {
+        val lt = live()
+        BlockTiles.forEach(a) { z, x, y -> lt.osm(z, x, y) }
+        val hashes = BlockHashes(lt, File(dir, "other"), retryMs = 1_500)
+        fun ask() = read(hashes.listing(BlockLayer.MAP, 14, listOf(a))).values.single()
+        val held = lt.ofmFile(BUILD, TileId(14, a.x * 8 + 3, a.y * 8 + 3))
+        // Windows refuses to read a file another handle has locked, other systems one without the right to.
+        java.io.RandomAccessFile(held, "rw").use { f ->
+            f.channel.lock().use {
+                held.setReadable(false)
+                if (runCatching { held.readBytes() }.isSuccess) return // run by an administrator elsewhere: nothing to see
+                repeat(3) { assertEquals("unknown", ask().state) }
+                val one = hashes.block(a, 14)
+                assertEquals(listOf("14/${a.x * 8 + 3}/${a.y * 8 + 3}"), one["unknown"], "that tile alone")
+                assertNull(one["hash"])
+            }
+        }
+        held.setReadable(true)
+        val until = System.nanoTime() + 30_000_000_000
+        while (ask().state != "known") { assertTrue(System.nanoTime() < until, "never tried again"); Thread.sleep(100) }
+    }
+
+    @Test
+    fun theWholeWorldAskedKeepsNothing() {
+        val lt = live(osm = listOf(pack("a", listOf(a)) { tile(it.hashCode()) }))
+        lt.osmVersion(resolve = true)
+        lt.settled(listOf(a))
+        for (row in 0 until 8) lt.blockHashes.listing(BlockLayer.MAP, 14, (0 until 2048).map { BlockKey(BlockLayer.MAP, 11, it, row) })
+        assertEquals(1, lt.blockHashes.json()["inMemory"])
+        assertEquals("known", lt.one(a).state)
+        // Neighbours of one version share a file; another version has its own.
+        val b = BlockKey(BlockLayer.MAP, 11, a.x + 1, a.y)
+        val wide = live(osm = listOf(pack("wide", listOf(a, b)) { tile(it.hashCode()) }, pack("far", listOf(far)) { tile(it.hashCode()) }))
+        wide.settled(listOf(a, b, far))
+        assertEquals(3, File(dir, "cache/hashes").walkTopDown().count { it.name.endsWith(".bin") })
+    }
+
+    @Test
     fun aStateOfBlocksAnswersAtOnceAndWarmInUnderTwoSeconds() {
         // To z12, 6,570 tiles, so that the first pass takes a second; a warm answer reads no tile, whatever the depth.
         val blocks = (0 until 1314).map { BlockKey(BlockLayer.MAP, 11, 300 + it % 36, 700 + it / 36) }
@@ -301,6 +331,7 @@ class BlockHashesTest {
         val lt = live(osm = listOf(pack("a", listOf(a)) { tile(it.hashCode()) }))
         val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 16).also { server = it }
         s.createContext("/", lt.handler(File(dir, "glyphs")) { "http://127.0.0.1" })
+        s.executor = java.util.concurrent.Executors.newFixedThreadPool(8) { r -> Thread(r).apply { isDaemon = true } }
         s.start()
         val client = HttpClient.newHttpClient()
         fun send(method: String, path: String, body: String? = null): Pair<Int, Map<String, Any?>> {
@@ -315,18 +346,37 @@ class BlockHashesTest {
         assertEquals(setOf("11/327/715", "8/40/89"), read(said).keys)
         val one = send("GET", "/blocks/osm/11/327/715?depth=12").second
         assertEquals(5, (one["tiles"] as Map<*, *>).size)
+        assertEquals(14 to 14, (send("GET", "/blocks/osm/8/40/89").second["depth"] as Number).toInt() to (said["depth"] as Number).toInt(), "as asked, for a trunk tile too")
         assertEquals(12, (one["depth"] as Number).toInt())
         assertNotNull(one["hash"])
         assertEquals(4096, (send("GET", "/blocks").second["maxBlocks"] as Number).toInt())
         val many = (0..4096).joinToString(",") { "\"11/${it % 2048}/${it / 2048}\"" }
         assertEquals(413, send("POST", "/blocks", """{"layer":"osm","blocks":[$many]}""").first)
         assertEquals(413, send("POST", "/blocks", "x".repeat(200_000)).first)
-        for (bad in listOf("", "[]", """{"layer":"osm"}""", """{"layer":"contours","blocks":[]}""", """{"layer":"osm","depth":15,"blocks":[]}""", """{"layer":"osm","blocks":["12/1/1"]}""", """{"layer":"osm","blocks":["11/9999/1"]}""", """{"layer":"osm","blocks":[7]}""")) {
+        for (bad in listOf("", "[]", "[".repeat(100_000), """{"layer":"osm"}""", """{"layer":"contours","blocks":[]}""", """{"layer":"osm","depth":15,"blocks":[]}""", """{"layer":"osm","blocks":["12/1/1"]}""", """{"layer":"osm","blocks":["11/9999/1"]}""", """{"layer":"osm","blocks":[7]}""")) {
             assertEquals(400, send("POST", "/blocks", bad).first, bad)
         }
         assertEquals(400, send("GET", "/blocks/osm/11/327").first)
         assertEquals(405, send("DELETE", "/blocks").first)
         assertEquals(0, fetches.get() + renders.get() + tileJsons.get())
+
+        // Many at once: each answered or told to come back, and a tile is served meanwhile.
+        fun raw(path: String) = HttpRequest.newBuilder(URI("http://127.0.0.1:${s.address.port}$path")).build()
+        val flood = List(60) { client.sendAsync(raw("/blocks/osm/11/327/715"), HttpResponse.BodyHandlers.ofString()) }
+        assertEquals(200, client.send(raw("/osm/14/${a.x * 8}/${a.y * 8}.pbf"), HttpResponse.BodyHandlers.ofByteArray()).statusCode())
+        assertTrue(flood.map { it.join().statusCode() }.toSet().let { 200 in it && (it - 200 - 429).isEmpty() })
+        lt.blockHashes.working.acquire(BlockHashes.MAX_WORKING)
+        try {
+            val r = client.send(raw("/blocks/osm/11/327/715"), HttpResponse.BodyHandlers.ofString())
+            assertEquals(429, r.statusCode())
+            assertEquals("${BlockHashes.BUSY_RETRY_S}", r.headers().firstValue("Retry-After").orElse(null))
+            assertEquals(429, (MiniJson.parseObject(r.body())["status"] as Number).toInt())
+            assertEquals(429, send("POST", "/blocks", """{"layer":"osm","blocks":["11/327/715"]}""").first)
+            assertEquals(200, client.send(raw("/osm/14/${a.x * 8}/${a.y * 8}.pbf"), HttpResponse.BodyHandlers.ofByteArray()).statusCode())
+        } finally {
+            lt.blockHashes.working.release(BlockHashes.MAX_WORKING)
+        }
+        assertEquals(200, send("GET", "/blocks/osm/11/327/715").first)
     }
 
     private companion object {

@@ -486,7 +486,7 @@ class LiveTiles(
     private val ofmFetches = AtomicLong()
     private val ofmMissing = AtomicLong()
     private val glaciersDropped = AtomicLong()
-    private val errors = AtomicLong()
+    internal val errors = AtomicLong()
 
     private fun record(kind: String, t: TileId, tile: Tile?, startedNs: Long) {
         val ms = (System.nanoTime() - startedNs) / 1e6
@@ -1208,6 +1208,8 @@ class LiveTiles(
         /**
          * [tile] without the `landcover` features of class `ice` (glaciers), and how many were dropped. Other
          * layers keep their bytes; a tile that does not parse, or has no glacier, comes back unchanged.
+         * T581: a change of what comes back here (or of [GLACIER_MIN_ZOOM]) raises `RULE` in [BlockHashes], or phones are told
+         * that tiles hashed before it have not changed.
          */
         fun withoutGlaciers(tile: ByteArray): Pair<ByteArray, Int> {
             if (tile.isEmpty()) return tile to 0
