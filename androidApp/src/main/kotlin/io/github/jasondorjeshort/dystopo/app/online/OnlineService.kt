@@ -651,12 +651,38 @@ class OnlineService private constructor(private val app: DystopoApp) {
     /** T74: the server's asset version the files dir was last brought up to (null: not this session). */
     @Volatile private var assetsVersion: String? = null
     @Volatile private var assetsTried = false
-    /** Where the last view at rest got its terrain ([OnlineView.source]); online credits show only when it is not all pack. */
+    /** Where the last view at rest got its terrain ([OnlineView.source]); until [viewCopies] is known, online credits show only when it is not all pack. */
     @Volatile var lastViewSource: String? = null
         private set
 
-    /** T368: a map on the phone answers the last view's vector tile: its online map credit is left out ([credits]). */
-    @Volatile private var lastViewVectorPack = false
+    /** T567: the copies that answer the last view's tiles ([ViewCopies]), what its credit names; null before the first look. */
+    @Volatile var viewCopies: ViewCopies? = null
+        private set
+    @Volatile private var lookAt: OnlineView? = null
+    private val lookQueued = java.util.concurrent.atomic.AtomicBoolean()
+
+    /** The copies that answer [box] at [zoom] now, for the credit of a view or a printed sheet. Not on the UI thread. */
+    fun copiesIn(box: io.github.jasondorjeshort.dystopo.packs.PackBounds, zoom: Double): ViewCopies =
+        ViewCopies.of(app.tiles.held, box, zoom) { z, x, y -> if (fetcher != null && viewSourceIds != null) null else DirectSources.notedProvenance(cache, z, x, y) }
+
+    /**
+     * T567: looks at which copies answer the view [cam] (main thread; the work on a worker), with no source set too: every time
+     * the camera comes to rest or the map goes idle, so a tile that landed or an area that went is in the credit once it is drawn.
+     */
+    private fun lookAtCopies(cam: OnlineView) {
+        lookAt = cam
+        if (!lookQueued.compareAndSet(false, true)) return
+        prefetchPool.execute {
+            synchronized(lookQueued) { // one at a time, each at the newest view
+                lookQueued.set(false)
+                val view = lookAt ?: return@execute
+                val next = runCatching { copiesIn(view.bounds ?: return@execute, view.zoom) }.onFailure { Log.w(TAG, "the view's copies", it) }.getOrNull() ?: return@execute
+                if (next == viewCopies) return@execute
+                viewCopies = next
+                main.post { io.github.jasondorjeshort.dystopo.app.about.CreditLine.revision++ }
+            }
+        }
+    }
 
     /**
      * The camera came to rest (main thread): negative-cached tiles older than a few seconds are tried again
@@ -664,13 +690,13 @@ class OnlineService private constructor(private val app: DystopoApp) {
      * it used there (for [credits]).
      */
     fun onViewChanged() {
-        val f = fetcher ?: return
         val cam = OnlineView.currentOnMain(app) ?: return
+        lookAtCopies(cam)
+        val f = fetcher ?: return
         viewChanges.incrementAndGet()
         prefetchPool.execute { // T144: the view's source is worked out here, not on the UI thread (the online tiles' records take locks)
             val view = cam.withSource(OnlineView.sourceFor(app, cam))
             lastViewSource = view.source
-            lastViewVectorPack = runCatching { app.tiles.online?.vectorFromPack(cam.lat, cam.lon, cam.zoom) == true }.getOrDefault(false) // T368
             f.retryNegative()
             if (view.source != OnlineTiles.PACK) runCatching { refreshSources(f, view) }
         }
@@ -687,10 +713,11 @@ class OnlineService private constructor(private val app: DystopoApp) {
      * view's tiles are in, at most once a second; the line recomposes when the answer changes ([CreditLine]).
      */
     fun onMapIdle() {
+        val cam = OnlineView.currentOnMain(app) ?: return
+        lookAtCopies(cam)
         val f = fetcher ?: return
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - idleRefreshAt < 1000) return
-        val cam = OnlineView.currentOnMain(app) ?: return
         idleRefreshAt = now
         prefetchPool.execute { // T144: the source off the UI thread
             val view = cam.withSource(OnlineView.sourceFor(app, cam))
@@ -720,24 +747,31 @@ class OnlineService private constructor(private val app: DystopoApp) {
     }
 
     /**
-     * Credits for what the map shows from the server (T38 left them out of `/attribution`): one entry for
-     * online elevation and one for online map data, each naming the registry sources the server reported for
-     * the last online view (before the first report: what the live server uses by default). Empty when no
-     * server is set or nothing has been shown from it this session.
+     * Credits for what the map shows beside the offline maps, whose own credits stand (T38 left them out of `/attribution`): one
+     * entry for elevation and one for map data (OpenStreetMap's, whose licence asks for the name wherever it is drawn), each
+     * naming the registry sources the server reported for the last online view (else those noted beside the tiles, else what the
+     * live server uses by default). T567: they follow the copies that answer the view ([view], [ViewCopies]), a downloaded area's
+     * and its download's still running, offline and with no source set too; before, the fetcher's own hits alone, so none of these
+     * was named. Empty where offline maps draw everything. [all], for the About screen: everything the phone may draw anywhere.
      */
-    fun credits(all: Boolean = false): List<PackMetadata> {
-        val f = fetcher ?: return emptyList()
-        if (all && f.server == DirectSources.SERVER) {
+    fun credits(all: Boolean = false, view: ViewCopies? = viewCopies): List<PackMetadata> {
+        val f = fetcher
+        val server = f?.server?.takeIf { it != DirectSources.SERVER } ?: "this phone"
+        val osmCredit = info?.get("osmAttribution") as? String ?: SourceRegistry.builtIn.attributionHtml(DirectSources.OSM_IDS)
+        val areas = areasKept()
+        if (all && (f?.server == DirectSources.SERVER || f == null && areas)) {
             // T80: the About screen credits every source the phone can read on its own, with its licence.
             val ids = io.github.jasondorjeshort.dystopo.sources.elevation.BestSource().registryIds + DirectSources.OSM_IDS
-            return creditsFor("this phone", ids, 1, 1, info?.get("osmAttribution") as? String)
+            return creditsFor(server, ids, 1, 1, osmCredit)
         }
-        if (lastViewSource == OnlineTiles.PACK) return emptyList() // the view is all pack: its own credits apply
-        return creditsFor(
-            f.server, viewSourceIds, routes.getValue("dem").hits.get(), if (lastViewVectorPack) 0L else routes.getValue("osm").hits.get(), // T368: only what the view draws
-            info?.get("osmAttribution") as? String,
-        )
+        val ids = (if (f != null) viewSourceIds else null) ?: view?.demIds
+        val used = drawnBesideMaps(view, if (f == null) 0 else routes.getValue("dem").hits.get(), if (f == null) 0 else routes.getValue("osm").hits.get(), areas, all, lastViewSource == OnlineTiles.PACK)
+        return creditsFor(server, ids, used.first, used.second, osmCredit)
     }
+
+    /** A downloaded area with map tiles is on the phone (its record; any thread, the UI's too). */
+    private fun areasKept(): Boolean = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.list }.getOrDefault(emptyList())
+        .any { it.pack == null && it.opaque == null && !io.github.jasondorjeshort.dystopo.app.areas.Areas.peakNames(it) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(it) }
 
     /**
      * Once per session, and again whenever the server's `assets` version changes (T74), brings the files dir's glyphs
@@ -954,6 +988,23 @@ class OnlineService private constructor(private val app: DystopoApp) {
             val (elevation, map) = known.partition(::isElevation)
             val defaults = DEFAULT_ONLINE_IDS.partition(::isElevation)
             return SourceRegistry.builtIn.ordered(elevation.ifEmpty { defaults.first } + map.ifEmpty { defaults.second })
+        }
+
+        /**
+         * T567 (pure): how much elevation and map data that is no offline map's the credit counts as drawn ([creditsFor]; 0: none).
+         * By the copies of the [view]; a tile nothing on the phone answers counts as online's once the session drew any from there
+         * ([demHits], [osmHits]). Before the first look at a view, or for [all] the ground, the areas kept count too: a credit too
+         * many for a moment, never one too few.
+         */
+        fun drawnBesideMaps(view: ViewCopies?, demHits: Long, osmHits: Long, areas: Boolean, all: Boolean, onlyMaps: Boolean): Pair<Long, Long> {
+            fun drawn(beside: Boolean?, missing: Boolean?, hits: Long): Long = when {
+                all -> hits + if (areas) 1 else 0
+                beside == null -> (if (onlyMaps) 0 else hits) + if (areas) 1 else 0
+                beside -> 1
+                missing == true -> hits
+                else -> 0
+            }
+            return drawn(view?.demBesideMaps, view?.demMissing, demHits) to drawn(view?.osmBesideMaps, view?.osmMissing, osmHits)
         }
 
         /**

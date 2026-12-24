@@ -2,6 +2,8 @@ package io.github.jasondorjeshort.dystopo.app.routing
 
 import io.github.jasondorjeshort.dystopo.app.SettingsRoutes
 import io.github.jasondorjeshort.dystopo.app.sync.SettingsSync
+import io.github.jasondorjeshort.dystopo.model.RoutePoint
+import io.github.jasondorjeshort.dystopo.mvt.VectorTile
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
 import io.github.jasondorjeshort.dystopo.routing.WaterBasis
@@ -136,5 +138,20 @@ class RouteWaterTest {
         assertEquals(true, parsed[io.github.jasondorjeshort.dystopo.app.AppSettings.WATER_SPOKEN])
         assertIs<SettingsRoutes.Parsed.Error>(SettingsRoutes.parse(mapOf("waterSpoken" to "loud")))
         assertNull(assertIs<SettingsRoutes.Parsed.Ok>(SettingsRoutes.parse(mapOf("units" to "m")))[io.github.jasondorjeshort.dystopo.app.AppSettings.WATER_ALONG_ROUTE])
+    }
+
+    /** T567: over offline maps alone the zoom stays theirs (the values of the release before); an area is read at z14. */
+    @Test
+    fun theZoomReadIsTheMapsOrTheAreas() {
+        val route = listOf(RoutePoint(46.79, -121.74), RoutePoint(46.80, -121.74))
+        fun zooms(mapZoom: Int?, area: Boolean, held: Boolean = true): Pair<Int?, Set<Int>> {
+            val asked = mutableSetOf<Int>()
+            val found = RouteWater.find(route, mapZoom, area) { z, _, _, _ -> asked += z; if (held) VectorTile(emptyList()).encode() else null }
+            return found.zoom to asked
+        }
+        assertEquals(12 to setOf(12), zooms(12, area = false))
+        assertEquals(14 to setOf(14), zooms(15, area = false))
+        assertEquals(14 to setOf(14), zooms(12, area = true))
+        assertNull(zooms(null, area = false, held = false).first, "nothing held: no answer, not \"none found\"")
     }
 }

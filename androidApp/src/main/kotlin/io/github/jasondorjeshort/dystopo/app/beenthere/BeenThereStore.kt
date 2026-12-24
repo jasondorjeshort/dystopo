@@ -7,12 +7,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Foreground
+import io.github.jasondorjeshort.dystopo.app.HeldTile
 import io.github.jasondorjeshort.dystopo.app.PackSet
+import io.github.jasondorjeshort.dystopo.app.TileService
+import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.online.AreaReaders
 import io.github.jasondorjeshort.dystopo.app.objectIntStateOf
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.app.terrain.PointRead
 import io.github.jasondorjeshort.dystopo.app.tracking.Tracking
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import io.github.jasondorjeshort.dystopo.gpx.TrackStats
+import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.routing.BeenThere
 import io.github.jasondorjeshort.dystopo.store.TrackSummary
@@ -22,12 +28,13 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.TimeZone
 import java.util.concurrent.Executors
+import java.util.zip.CRC32
 import kotlin.math.floor
 
 /**
  * T506: the summit index, the summits each stored track reached ([BeenThere]), kept on the phone (`files/beenthere.json`):
- * derived from the tracks and the held maps, versioned ([BeenThere.VERSION]), rebuilt whole when the version or the held
- * vector maps change, never synced or sent anywhere (it is not in the track store).
+ * derived from the tracks and the maps and areas held, versioned ([BeenThere.VERSION]), never synced or sent anywhere (it is
+ * not in the track store, which a pass only reads).
  *
  * **The read API** (T507's Summits list and a track's details; any thread, in memory, empty until the file is loaded):
  * - [summits]: one [BeenThere.Logged] per summit over every track (name, height, first and last date, how many tracks, their
@@ -37,14 +44,20 @@ import kotlin.math.floor
  *
  * **Where its work runs** (ADR 0071): on its own low-priority thread, only while the app is on screen. A pass starts a few
  * seconds after the map's first frame ([start]), at each return to the screen, and after a recording ends ([runSoon]); it
- * matches only the tracks that are new or changed since the last pass (by id, update time and point count), or every track
- * when the version or the held maps changed. Leaving the screen stops the pass after the track in hand; what was matched is
+ * matches only the tracks whose entry is out of date ([outOfDate]): new or changed (by id, update time and point count), every
+ * track when the offline maps changed, those not wholly inside when the downloaded areas did. Leaving the screen stops the pass after the track in hand; what was matched is
  * kept, and the next return to the screen goes on. No notification of its own (ADR 0071 decision 5). The Background work list
  * shows it ([workLine]).
  *
- * **Coverage**: a track none of whose fixes lies in a held vector map (the world overview does not count) is `outside` and is
- * matched again when the held maps change; one partly inside is matched where it is and marked `partial`. The DEM is the held
- * one ([PointRead.Mode.HELD]: nothing is fetched). A track recorded as Flying is never matched (`flight`, [BeenThere.counts]).
+ * **Coverage**: a track none of whose fixes lies on map tiles held in a map or a downloaded area (T567; the world overview and
+ * tiles kept from browsing do not count) is `outside` and is matched again when what is held changes; one partly inside, or with
+ * no elevation held under a part of it, is matched where it can be and marked `partial`. The DEM is the held one
+ * ([PointRead.Mode.HELD]: nothing is fetched).
+ *
+ * **Matched once more, nothing lost** (T567): an entry says what it was matched against ([Entry.maps], [Entry.areas]). One made
+ * before T567 says nothing, so every track is matched once more, in the background as any pass; that mark lies in each entry of
+ * `files/beenthere.json`, so a pass cut off, the app killed too, goes on with the tracks still without it. Until a track's turn
+ * its old entry stands, and a summit it had reached stays reached when the map that showed it is gone ([keepReached]). A track recorded as Flying is never matched (`flight`, [BeenThere.counts]).
  */
 object BeenThereStore {
     private const val TAG = "DystopoBeenThere"
@@ -62,10 +75,55 @@ object BeenThereStore {
     /** A flight ([BeenThere.counts]): never matched. */
     const val FLIGHT = "flight"
 
-    /** One track's entry: [sig] its id, update time and points when matched, [status] one of [MATCHED], [PARTIAL], [OUTSIDE], [FLIGHT]. */
-    class Entry(val sig: String, val status: String, val startMs: Long, val reaches: List<BeenThere.Reach>) {
-        fun json(): Map<String, Any?> = linkedMapOf("sig" to sig, "status" to status, "startMs" to startMs, "reaches" to reaches.map { it.json() })
+    /**
+     * One track's entry: [sig] its id, update time and points when matched, [status] one of [MATCHED], [PARTIAL], [OUTSIDE],
+     * [FLIGHT]; [maps] and [areas] the offline maps and downloaded areas of that time (null: matched before T567, by maps alone).
+     */
+    class Entry(val sig: String, val status: String, val startMs: Long, val reaches: List<BeenThere.Reach>, val maps: String? = null, val areas: String? = null) {
+        fun json(): Map<String, Any?> = linkedMapOf("sig" to sig, "status" to status, "startMs" to startMs, "maps" to maps, "areas" to areas, "reaches" to reaches.map { it.json() })
+
+        companion object {
+            @Suppress("UNCHECKED_CAST")
+            fun fromJson(e: Map<String, Any?>) = Entry(
+                e["sig"] as String, e["status"] as String, (e["startMs"] as Number).toLong(),
+                (e["reaches"] as List<Map<String, Any?>>).mapNotNull { BeenThere.Reach.fromJson(it) }, e["maps"] as String?, e["areas"] as String?,
+            )
+        }
     }
+
+    /** Whether the track of signature [sig] is matched again with [maps] and [areas] on the phone, [had] its entry. Pure. */
+    fun outOfDate(had: Entry?, sig: String, maps: String, areas: String): Boolean =
+        had == null || had.sig != sig || had.maps != maps || had.areas != areas && (had.status == OUTSIDE || had.status == PARTIAL)
+
+    /**
+     * [now], a track matched again, with the summits its entry [had] and this pass no longer finds: a map or an area that went, or
+     * a tile that names a peak no more, takes none back. Not when the track's points changed (a new name or a sync moves only its
+     * update time) or it is a flight now, nor a summit [now] has under another key (the same name within
+     * 200 m, `BeenThere.peaksAlong`'s rule, or the same spot renamed). Pure.
+     */
+    fun keepReached(now: Entry, had: Entry?): Entry {
+        if (had == null || now.status == FLIGHT || had.sig.substringAfterLast(':') != now.sig.substringAfterLast(':')) return now
+        val lost = had.reaches.filter { h -> now.reaches.none { sameSummit(it.summit, h.summit) } }
+        return if (lost.isEmpty()) now else Entry(now.sig, now.status, now.startMs, (now.reaches + lost).sortedBy { it.distanceM }, now.maps, now.areas)
+    }
+
+    /**
+     * [e] with each summit under the key the index [known] has it by already: two copies of the map may put one peak some metres
+     * apart, which would make two summits of it and split its count. Pure.
+     */
+    fun alignKeys(e: Entry, known: Collection<Entry>): Entry {
+        if (e.reaches.isEmpty()) return e
+        val summits = known.asSequence().flatMap { it.reaches.asSequence() }.map { it.summit }.distinctBy { it.key }.groupBy { it.name }
+        return Entry(e.sig, e.status, e.startMs, e.reaches.map { r ->
+            val same = summits[r.summit.name]?.let { l -> l.firstOrNull { it.key == r.summit.key } ?: l.firstOrNull { near(it, r.summit) < SAME_NAME_M } }
+            if (same == null || same.key == r.summit.key) r else r.copy(summit = same)
+        }, e.maps, e.areas)
+    }
+
+    private fun near(a: BeenThere.Summit, b: BeenThere.Summit) = TrackStats.distanceM(a.lat, a.lon, b.lat, b.lon)
+    private fun sameSummit(a: BeenThere.Summit, b: BeenThere.Summit) = near(a, b).let { it < SAME_SPOT_M || a.name == b.name && it < SAME_NAME_M }
+    private const val SAME_NAME_M = 200.0
+    private const val SAME_SPOT_M = 30.0
 
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-beenthere").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -147,7 +205,8 @@ object BeenThereStore {
     }
 
     /**
-     * One pass now on the calling thread (never the main one); returns the `lastRun` entry. [force] matches every track again;
+     * One pass now on the calling thread (never the main one); returns the `lastRun` entry. [force] matches every track again as
+     * if none had been (nothing kept);
      * [screen] stops the pass when the app leaves the screen (the debug route's passes run whatever the screen); [holdMs] waits
      * that long before each track (debug: to see the pass in the Background work list).
      */
@@ -160,23 +219,32 @@ object BeenThereStore {
         try {
             val t = Tracking.of(app)
             val list = t.call { t.store.list() }.filter { !it.recording }
-            val packs = runCatching { app.tiles.packs }.getOrNull()
-            val sig = packs?.let(::packsSignature) ?: ""
-            var kept = entries
+            val tiles = app.tiles
+            val sig = packsSignature(tiles.packs)
+            val maps = crc(sig)
+            val areas = areasSignature()
             val rebuild = force || sig != packsSig
-            if (rebuild) kept = emptyMap()
             val ids = list.map { it.id }.toSet()
-            val next = LinkedHashMap(kept.filterKeys { it in ids })
-            val todo = list.filter { next[it.id]?.sig != sigOf(it) }.sortedByDescending { it.createdAt }
+            val next = LinkedHashMap((if (force) emptyMap() else entries).filterKeys { it in ids })
+            val todo = list.filter { outOfDate(next[it.id], sigOf(it), maps, areas) }.sortedByDescending { it.createdAt }
             total = todo.size
             packsSig = sig
             var stopped = false
+            var failed = 0
+            PointRead.forget() // the ground may have come to the phone a moment ago, and an answer here is kept
             val dem = PointRead.sampler(PointRead.Mode.HELD, "beenthere")
             for (s in todo) {
                 if (holdMs > 0) Thread.sleep(holdMs)
                 if (screen && !Foreground.started) { pending = why; stopped = true; break }
-                val track = t.call { t.store.track(s.id) } ?: continue
-                next[s.id] = matchOne(track, s, packs, dem)
+                try {
+                    val track = t.call { t.store.track(s.id) } ?: continue
+                    val found = matchOne(track, s, tiles, dem, maps, areas)
+                    next[s.id] = alignKeys(keepReached(found, next[s.id]), next.filterKeys { it != s.id }.values)
+                } catch (e: Exception) { // one track that cannot be read keeps its entry and does not hold up the others
+                    failed++
+                    Log.w(TAG, "a track was not matched", e)
+                    continue
+                }
                 done++
                 entries = LinkedHashMap(next)
                 if (done % SAVE_EVERY == 0) save()
@@ -191,7 +259,7 @@ object BeenThereStore {
             Log.i(TAG, "pass ($why): ${list.size} tracks, $done matched of ${todo.size} in $ms ms${if (stopped) ", stopped (left the screen)" else ""}")
             linkedMapOf<String, Any?>(
                 "at" to t0, "why" to why, "ms" to ms, "tracks" to list.size, "matched" to done, "todo" to todo.size, "rebuilt" to rebuild,
-                "stopped" to stopped, "outside" to e.count { it.status == OUTSIDE }, "partial" to e.count { it.status == PARTIAL },
+                "stopped" to stopped, "failed" to failed, "outside" to e.count { it.status == OUTSIDE }, "partial" to e.count { it.status == PARTIAL },
                 "summits" to summits().size,
             ).also { lastRun = it }
         } finally {
@@ -200,26 +268,45 @@ object BeenThereStore {
     }
 
     /** One track: its fixes by segment, how many lie in a held vector map, the peaks along it and the summits it reached. */
-    private fun matchOne(track: io.github.jasondorjeshort.dystopo.model.Track, s: TrackSummary, packs: PackSet?, dem: io.github.jasondorjeshort.dystopo.routing.ElevationSampler): Entry {
+    private fun matchOne(
+        track: io.github.jasondorjeshort.dystopo.model.Track, s: TrackSummary, tiles: TileService, dem: io.github.jasondorjeshort.dystopo.routing.ElevationSampler,
+        maps: String, areas: String,
+    ): Entry {
         val segments = track.segments.map { seg -> seg.points.map { BeenThere.Fix(it.lat, it.lon, it.time) } }.filter { it.isNotEmpty() }
-        val fixes = segments.flatten()
-        if (!BeenThere.counts(track.activity)) return Entry(sigOf(s), FLIGHT, s.createdAt, emptyList())
-        if (packs == null || fixes.isEmpty()) return Entry(sigOf(s), OUTSIDE, s.createdAt, emptyList())
-        val inside = fixes.count { f -> held(packs, f.lat, f.lon) }
-        if (inside == 0) return Entry(sigOf(s), OUTSIDE, s.createdAt, emptyList())
-        val tiles = { z: Int, x: Int, y: Int -> packs.osmCandidates(z, x, y).filter { it !== packs.world }.firstNotNullOfOrNull { it.tile(z, x, y) } }
-        val peaks = BeenThere.peaksAlong(tiles, segments)
         val tz = TimeZone.getDefault()
-        val reaches = BeenThere.match(segments, peaks, dem, { ms -> tz.getOffset(ms).toLong() }, s.createdAt)
-        return Entry(sigOf(s), if (inside == fixes.size) MATCHED else PARTIAL, s.createdAt, reaches)
+        val (status, reaches) = if (!BeenThere.counts(track.activity)) FLIGHT to emptyList()
+        else reachesOf(segments, { x, y -> held(tiles, x, y) }, AreaReaders.vector(tiles), dem, { ms -> tz.getOffset(ms).toLong() }, s.createdAt)
+        return Entry(sigOf(s), status, s.createdAt, reaches, maps, areas)
     }
 
-    /** Whether a held vector map (not the world overview) covers the z13 tile at ([lat], [lon]). */
-    private fun held(packs: PackSet, lat: Double, lon: Double): Boolean {
-        val x = floor(WebMercator.lonToX(lon, 13)).toInt()
-        val y = floor(WebMercator.latToY(lat, 13)).toInt()
-        return packs.osmCandidates(13, x, y).any { it !== packs.world }
+    /**
+     * The summits [segments] reached and how much of them could be matched ([MATCHED], [PARTIAL], [OUTSIDE]): [held] says whether
+     * the phone holds the map of a z13 tile, [tiles] reads it, [dem] is the elevation held (NaN: none).
+     */
+    internal fun reachesOf(
+        segments: List<List<BeenThere.Fix>>, held: (x: Int, y: Int) -> Boolean, tiles: (Int, Int, Int) -> ByteArray?,
+        dem: io.github.jasondorjeshort.dystopo.routing.ElevationSampler, offsetMs: (Long) -> Long, startMs: Long,
+    ): Pair<String, List<BeenThere.Reach>> {
+        val fixes = segments.flatten()
+        // By z13 tile, the smallest the elevation blocks have: a track's thousands of fixes lie in a few.
+        val at = fixes.groupBy { f -> floor(WebMercator.lonToX(f.lon, 13)).toInt() to floor(WebMercator.latToY(f.lat, 13)).toInt() }
+        val inside = at.filterKeys { (x, y) -> held(x, y) }.values
+        if (inside.isEmpty()) return OUTSIDE to emptyList()
+        val whole = inside.size == at.size && inside.all { l -> l[l.size / 2].let { dem.elevation(it.lat, it.lon) }.isFinite() }
+        return (if (whole) MATCHED else PARTIAL) to BeenThere.match(segments, BeenThere.peaksAlong(tiles, segments), dem, offsetMs, startMs)
     }
+
+    /** Whether a held vector map (not the world overview) covers the z13 tile, or a downloaded area holds it. */
+    private fun held(tiles: TileService, x: Int, y: Int): Boolean = tiles.packs.let { p -> p.osmCandidates(13, x, y).any { it !== p.world } } ||
+        tiles.held.at(Holdings.Role.VECTOR, 13, x, y).any { it.how == HeldTile.How.PICK || it.how == HeldTile.How.HOLDER }
+
+    /** The downloaded areas and how far each is: when one comes, goes or is done, the tracks not wholly inside are matched again. */
+    private fun areasSignature(): String {
+        Areas.awaitLoaded()
+        return crc(Areas.list.filter { it.pack == null && it.opaque == null }.map { "${it.id}:${it.state}:${it.area.maxZoom}" }.sorted().joinToString("|"))
+    }
+
+    private fun crc(s: String): String = "%08x".format(CRC32().apply { update(s.toByteArray()) }.value)
 
     /** The held vector maps by name and size: when it changes, every track is matched again. */
     private fun packsSignature(p: PackSet): String =
@@ -268,12 +355,7 @@ object BeenThereStore {
             if ((m["v"] as Number?)?.toInt() != BeenThere.VERSION) return
             packsSig = m["packs"] as String?
             entries = (m["tracks"] as Map<String, Map<String, Any?>>?).orEmpty().mapNotNull { (id, e) ->
-                runCatching {
-                    id to Entry(
-                        e["sig"] as String, e["status"] as String, (e["startMs"] as Number).toLong(),
-                        (e["reaches"] as List<Map<String, Any?>>).mapNotNull { BeenThere.Reach.fromJson(it) },
-                    )
-                }.getOrNull()
+                runCatching { id to Entry.fromJson(e) }.getOrNull()
             }.toMap()
         } catch (e: Exception) {
             Log.w(TAG, "load failed", e)
@@ -288,7 +370,7 @@ object BeenThereStore {
         "version" to BeenThere.VERSION, "loaded" to loaded, "started" to started, "running" to running, "pending" to pending,
         "done" to done, "total" to total, "runs" to runs, "packs" to packsSig, "line" to workLine(), "lastRun" to lastRun,
         "summits" to summits().map { it.json() },
-        "tracks" to entries.map { (id, e) -> linkedMapOf("id" to id, "status" to e.status, "reaches" to e.reaches.map { it.json() }) },
+        "tracks" to entries.map { (id, e) -> linkedMapOf("id" to id, "status" to e.status, "maps" to e.maps, "areas" to e.areas, "reaches" to e.reaches.map { it.json() }) },
         "thresholds" to linkedMapOf(
             "reachM" to BeenThere.REACH_M, "heightM" to BeenThere.HEIGHT_M, "tagOffDemM" to BeenThere.TAG_OFF_DEM_M,
             "zooms" to listOf(BeenThere.FINEST_ZOOM, BeenThere.COARSEST_ZOOM), "chunkM" to BeenThere.CHUNK_M,

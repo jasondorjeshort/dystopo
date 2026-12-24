@@ -151,7 +151,7 @@ object PhoneSheet {
         val contour = contourInterval(styleJson, zoom, units)
         val overlay = overlayData(app)
         val b = layout.bbox
-        val attribution = sourcesLine(AppCredits.compose(app, PackBounds(b.west, b.south, b.east, b.north)))
+        val attribution = sourcesLine(AppCredits.compose(app, PackBounds(b.west, b.south, b.east, b.north), zoom))
         val north = layout.north(spec.epochMs)
         val date = Instant.ofEpochMilli(spec.epochMs).atZone(ZoneId.systemDefault()).toLocalDate().toString()
         val title = spec.title ?: defaultTitle(layout)

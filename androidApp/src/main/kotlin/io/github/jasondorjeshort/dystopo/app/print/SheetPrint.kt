@@ -291,7 +291,7 @@ object TripReportPrint {
 
         val contour = PhoneSheet.contourInterval(styleJson, zoom, units)
         val b = layout.bbox
-        val attribution = PhoneSheet.sourcesLine(AppCredits.compose(app, PackBounds(b.west, b.south, b.east, b.north)))
+        val attribution = PhoneSheet.sourcesLine(AppCredits.compose(app, PackBounds(b.west, b.south, b.east, b.north), zoom))
         val zone = ZoneId.systemDefault()
         val printed = Instant.ofEpochMilli(spec.epochMs).atZone(zone).toLocalDate().toString()
         val walked = summary.stats.startTime?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toString() }

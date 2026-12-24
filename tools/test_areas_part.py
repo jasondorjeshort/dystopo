@@ -48,6 +48,27 @@ class Store(unittest.TestCase):
         self.assertLess((part.CIRCLES["B"][1] - part.CIRCLES["A"][1]) * 111320 * 0.684, 2 * part.RADIUS_M)
 
 
+class AreaReaders(unittest.TestCase):
+    """T567: what the step area-readers calls wrong."""
+    GOOD = {"water": {"state": "ready", "count": 2, "copies": ["k/osm@1"]}, "ends": {"from": "A", "to": "B"}, "press": {"name": "B", "eleM": 2075},
+            "scaleBar": {"name": "B"}, "track": {"status": "matched", "summits": [["B", 2075, 4, 2070]]}}
+
+    def test_readers(self):
+        self.assertEqual(part.reader_problems(self.GOOD, "k/"), [])
+        self.assertEqual(part.reader_problems(self.GOOD, "map:"), ["water was read from ['k/osm@1']"])
+        none = {"water": {"state": "ready", "count": 0, "copies": []}, "ends": {}, "press": None, "scaleBar": None, "track": {"status": "outside", "summits": []}}
+        self.assertEqual(len(part.reader_problems(none, "k/")), 5)
+
+    def test_credits(self):
+        cases = {"area": {"line": "\u00a9 OpenStreetMap contributors", "drawsOsm": True}, "overview": {"line": "Natural Earth", "drawsOsm": False}}
+        self.assertEqual(part.credit_problems(cases), [])
+        cases["area-no-source"] = {"line": "Dystopo", "drawsOsm": True}
+        self.assertEqual(part.credit_problems(cases), ["area-no-source: the credit line reads 'Dystopo'"])
+
+    def test_the_track_is_the_public_fixture(self):
+        self.assertTrue(os.path.isfile(part.READERS_TRACK))
+
+
 class HeldView(unittest.TestCase):
     def test_process_start(self):
         stat = "77 (a (b) c) S " + " ".join(["0"] * 18) + " 5000 1 2"  # started 50 s after the boot

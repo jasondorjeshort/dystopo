@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import io.github.jasondorjeshort.dystopo.app.tracking.NameBar
+import io.github.jasondorjeshort.dystopo.app.online.AreaReaders
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
@@ -1225,7 +1226,7 @@ data class FuelComparison(
  * Swap under it, as far as [RouteSession.fromChoices] allows. To is the destination's name. Nothing shows before the
  * first end is known.
  *
- * T192: a placed end is named by the nearest named feature of the pack within 100 m ([PlaceName], [EndNames]: "To:
+ * T192: a placed end is named by the nearest named feature of the map within 100 m ([PlaceName], [EndNames]: "To:
  * Skyline Trailhead"), else "a point on the map"; "..." while the lookup runs. The coordinates stay in `GET /route`
  * (`from`, `to`; `ends` has the lines as drawn).
  */
@@ -1270,32 +1271,23 @@ private fun endName(end: RouteOrigin.End?): String {
 }
 
 /**
- * T192: the names of the route's placed ends ([PlaceName.nearest] over the packs on the device, as the map reads them),
- * on one worker thread, the last few kept by the point and the pack set, so the card and `GET /route` share one lookup.
+ * T192: the names of the route's placed ends ([PlaceName.nearest] over the map tiles on the phone, T567: an area's as an
+ * offline map's, `AreaReaders`), on one worker thread, the last few kept by the point and what the phone holds there, so the
+ * card and `GET /route` share one lookup.
  */
 internal object EndNames {
     /** The card's words while the lookup runs. */
     const val PENDING = "..."
 
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-end-names").apply { isDaemon = true } }
-    private val cache = object : LinkedHashMap<Triple<Double, Double, Int>, java.util.concurrent.Future<PlaceName.Found?>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Triple<Double, Double, Int>, java.util.concurrent.Future<PlaceName.Found?>>?) = size > 8
-    }
+    private val memo = io.github.jasondorjeshort.dystopo.app.online.GroundMemo<Pair<Double, Double>, PlaceName.Found?>(
+        8, worker, { AreaReaders.state(DystopoApp.instance.tiles) },
+        { at -> AreaReaders.ground(DystopoApp.instance.tiles, io.github.jasondorjeshort.dystopo.areas.BlockLayer.MAP, listOf(at)) },
+    ) { (lat, lon) -> PlaceName.nearest(AreaReaders.vector(DystopoApp.instance.tiles), lat, lon) }
 
-    private fun start(end: RouteOrigin.End): java.util.concurrent.Future<PlaceName.Found?>? {
-        val packs = runCatching { DystopoApp.instance.tiles.packs }.getOrNull() ?: return null
-        val key = Triple(end.lat, end.lon, System.identityHashCode(packs))
-        synchronized(cache) {
-            cache[key]?.let { return it }
-            val f = worker.submit(java.util.concurrent.Callable {
-                PlaceName.nearest({ z, x, y -> packs.osmCandidates(z, x, y).firstNotNullOfOrNull { it.tile(z, x, y) } }, end.lat, end.lon)
-            })
-            cache[key] = f
-            return f
-        }
-    }
+    private fun start(end: RouteOrigin.End): java.util.concurrent.Future<PlaceName.Found?>? = runCatching { memo.start(end.lat to end.lon) }.getOrNull()
 
-    /** The feature found for [end], waiting up to [ms]; null when none, on a timeout, or with no packs. */
+    /** The feature found for [end], waiting up to [ms]; null when none, on a timeout, or before the tiles are up. */
     fun found(end: RouteOrigin.End, ms: Long): PlaceName.Found? = runCatching { start(end)?.get(ms, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull()
 
     /** The card's words for [end] once the lookup is done, else null (and the lookup runs). */

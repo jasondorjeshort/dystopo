@@ -608,13 +608,6 @@ class OnlineTiles(
         return (if (worldDraws(lat, lon, zoom)) WORLD else NONE) to null
     }
 
-    /**
-     * T368: an offline map (not the world overview) answers the view's vector tile at the map's zoom, so the map drawn there is
-     * the phone's: the online map credit is left out though the elevation came from the network ([OnlineService.credits]).
-     */
-    fun vectorFromPack(lat: Double, lon: Double, zoom: Double): Boolean =
-        viewTile(lat, lon, zoom).let { (z, x, y) -> packs.osmFor(z, x, y).let { it != null && it !== packs.world } }
-
     /** T341: the view's vector tile at the map's zoom (512-px tiles), clamped to the world. */
     private fun viewTile(lat: Double, lon: Double, zoom: Double): Triple<Int, Int, Int> {
         val z = floor(zoom).toInt().coerceAtLeast(0)

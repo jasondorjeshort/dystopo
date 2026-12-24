@@ -4,13 +4,19 @@ import android.os.SystemClock
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
-import io.github.jasondorjeshort.dystopo.app.PackSet
+import io.github.jasondorjeshort.dystopo.app.HeldTile
+import io.github.jasondorjeshort.dystopo.app.HeldTiles
+import io.github.jasondorjeshort.dystopo.app.TileService
+import io.github.jasondorjeshort.dystopo.app.online.AreaReaders
+import io.github.jasondorjeshort.dystopo.app.online.GroundMemo
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import io.github.jasondorjeshort.dystopo.model.RoutePoint
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
 import io.github.jasondorjeshort.dystopo.routing.WaterAlong
+import io.github.jasondorjeshort.dystopo.routing.WaterAlongResult
 import io.github.jasondorjeshort.dystopo.routing.WaterClass
 import io.github.jasondorjeshort.dystopo.routing.WaterGaps
 import io.github.jasondorjeshort.dystopo.routing.WaterItem
@@ -18,22 +24,22 @@ import io.github.jasondorjeshort.dystopo.routing.WaterKind
 import io.github.jasondorjeshort.dystopo.routing.WaterStats
 import io.github.jasondorjeshort.dystopo.routing.WaterTiles
 import io.github.jasondorjeshort.dystopo.routing.isSource
-import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /**
- * T187: water along a planned, kept or navigated route on the phone, over T179's [WaterAlong]: computed from the vector
- * packs on the device when a route is planned ([RouteOverlay.show], the route card, `GET /route`), a trip opens
+ * T187: water along a planned, kept or navigated route on the phone, over T179's [WaterAlong]: computed from the map
+ * tiles the phone holds when a route is planned ([RouteOverlay.show], the route card, `GET /route`), a trip opens
  * ([io.github.jasondorjeshort.dystopo.app.trips.TripOverlay.show]) or navigation starts
  * ([io.github.jasondorjeshort.dystopo.app.nav.NavSession]); never stored in the synced `path` or `directions` (no format
- * change). One worker thread; the last [CACHE] results are kept by the route's points and the pack set, so the card, the
- * markers and the debug route share one computation.
+ * change). One worker thread; the last [CACHE] results are kept by the route's points and what the phone holds under them
+ * ([GroundMemo]), so the card, the markers and the debug route share one computation.
  *
- * Tiles: each tile under the route from the best vector archive that has it ([PackSet.osmCandidates], as the map reads
- * them), at the deepest zoom of the archives near the route capped at 14; the `drainage` layer comes from the same
- * archive (present in a `devtool drainage-pack` copy only). With the `waterAlongRoute` setting off nothing is computed.
+ * Tiles: each tile under the route from the copy the map draws ([AreaReaders.vector]: T567, a downloaded area's as an offline
+ * map's), at the deepest zoom of the maps near the route capped at 14, at 14 where an area lies under it; the `drainage` layer
+ * comes from the same copy (present in a `devtool drainage-pack` map only). A tile kept from browsing counts too, but one that
+ * lands after the answer does not make it anew. With the `waterAlongRoute` setting off nothing is computed.
  * The words are [WaterText]'s (pure, `RouteWaterTest`).
  */
 object RouteWater {
@@ -46,6 +52,8 @@ object RouteWater {
         val packs: List<String>,
         val zoom: Int?,
         val error: String? = null,
+        /** T567: the copies the tiles came from ([HeldTile.copy]). */
+        val copies: List<String> = emptyList(),
     ) {
         val longest: Pair<Double, Double> get() = WaterGaps.longest(items, lengthM)
     }
@@ -54,30 +62,22 @@ object RouteWater {
     private const val TAG = "DystopoWater"
 
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-water").apply { isDaemon = true } }
-    private val cache = object : LinkedHashMap<Pair<List<RoutePoint>, Int>, Future<Result>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<List<RoutePoint>, Int>, Future<Result>>?) = size > CACHE
-    }
+    private val memo = GroundMemo<List<RoutePoint>, Result>(
+        CACHE, worker, { AreaReaders.state(DystopoApp.instance.tiles) },
+        { points -> AreaReaders.ground(DystopoApp.instance.tiles, BlockLayer.MAP, points.map { it.lat to it.lon }) },
+    ) { points -> compute(points, DystopoApp.instance.tiles) }
 
     @Volatile var computed = 0
         private set
 
-    private fun packs(): PackSet? = runCatching { DystopoApp.instance.tiles.packs }.getOrNull()
-
     /**
-     * The computation for [points] (started now when new); null with the setting off, fewer than two points or no packs.
+     * The computation for [points] (started now when new); null with the setting off, fewer than two points or before the tiles are up.
      * T276: null for the session's everyday route ([RouteSession.isEveryday]): nothing is computed for it.
      */
     fun start(points: List<RoutePoint>): Future<Result>? {
         if (!AppSettings.waterAlongRoute || points.size < 2) return null
         if (RouteSession.isEveryday(points)) return null
-        val p = packs() ?: return null
-        val key = points to System.identityHashCode(p)
-        synchronized(cache) {
-            cache[key]?.let { return it }
-            val f = worker.submit(Callable { compute(points, p) })
-            cache[key] = f
-            return f
-        }
+        return runCatching { memo.start(points) }.getOrNull()
     }
 
     /** The result for [points] when it is ready now, else null (and the computation runs). */
@@ -99,24 +99,43 @@ object RouteWater {
         io.github.jasondorjeshort.dystopo.app.trips.Trips.overlay.refreshWater()
     }
 
-    private fun compute(points: List<RoutePoint>, packs: PackSet): Result {
+    /** The water, the zoom read at (null: the phone holds no map tile there) and the copies read; [mapZoom] the deepest of the maps near the route. */
+    internal class Found(val water: WaterAlongResult?, val zoom: Int?, val copies: List<String>)
+
+    /**
+     * T567: [WaterAlong.find] over what [read] gives (the copy is told to its last argument). With only maps near the route their
+     * own depth is the zoom, as before; with none, or an area under it ([area]), the vector tiles' deepest.
+     */
+    internal fun find(points: List<RoutePoint>, mapZoom: Int?, area: Boolean, read: (Int, Int, Int, (HeldTile) -> Unit) -> ByteArray?): Found {
+        val zoom = if (area || mapZoom == null) MAX_ZOOM else minOf(MAX_ZOOM, mapZoom)
+        val copies = LinkedHashSet<String>()
+        val r = WaterAlong.find(points, WaterTiles { z, x, y -> read(z, x, y) { copies += it.copy } }, zoom)
+        return if (mapZoom == null && copies.isEmpty()) Found(null, null, emptyList()) else Found(r, zoom, copies.toList())
+    }
+
+    /** The vector tiles' deepest zoom. */
+    private const val MAX_ZOOM = 14
+
+    private fun compute(points: List<RoutePoint>, tiles: TileService): Result {
+        val packs = tiles.packs
         LineState.hold()
         val t0 = SystemClock.elapsedRealtime()
         val lengthM = (1 until points.size).sumOf { TrackStats.distanceM(points[it - 1].lat, points[it - 1].lon, points[it].lat, points[it].lon) }
         val lat0 = points.minOf { it.lat }; val lat1 = points.maxOf { it.lat }
         val lon0 = points.minOf { it.lon }; val lon1 = points.maxOf { it.lon }
         val near = packs.osmPacks.filter { a -> a.header.let { h -> h.maxLon >= lon0 && h.minLon <= lon1 && h.maxLat >= lat0 && h.minLat <= lat1 } }
-        if (near.isEmpty()) return Result(emptyList(), lengthM, null, SystemClock.elapsedRealtime() - t0, emptyList(), null).also { computed++ }
-        val zoom = minOf(14, near.maxOf { it.header.maxZoom })
-        val tiles = WaterTiles { z, x, y -> packs.osmCandidates(z, x, y).firstNotNullOfOrNull { it.tile(z, x, y) } }
+        val names = near.mapNotNull { packs.packOf(it) }
         return try {
-            val r = WaterAlong.find(points, tiles, zoom)
+            val area = AreaReaders.under(points.map { it.lat to it.lon }, BlockLayer.MAP).any { k -> tiles.picks.block(k).parts.any { !it.copy.id.startsWith(HeldTiles.MAP_COPY) } }
+            // The overview (z5) lies under every route and has no water to list: it is no map here.
+            val found = find(points, near.filter { it !== packs.world }.maxOfOrNull { it.header.maxZoom }, area) { z, x, y, used -> AreaReaders.vector(tiles, used)(z, x, y) }
+            val r = found.water
             val ms = SystemClock.elapsedRealtime() - t0
-            Log.i(TAG, "${r.items.size} items along ${lengthM.toInt()} m in $ms ms (z$zoom, ${r.stats.tiles} tiles, drainage ${r.stats.drainageLayer})")
-            Result(r.items, lengthM, r.stats, ms, near.mapNotNull { packs.packOf(it) }, zoom)
+            Log.i(TAG, "${r?.items?.size ?: 0} items along ${lengthM.toInt()} m in $ms ms (z${found.zoom}, ${r?.stats?.tiles} tiles, drainage ${r?.stats?.drainageLayer})")
+            Result(r?.items.orEmpty(), lengthM, r?.stats, ms, names, found.zoom, copies = found.copies)
         } catch (e: Exception) {
             Log.w(TAG, "water along the route failed", e)
-            Result(emptyList(), lengthM, null, SystemClock.elapsedRealtime() - t0, near.mapNotNull { packs.packOf(it) }, zoom, "${e.javaClass.simpleName}: ${e.message}")
+            Result(emptyList(), lengthM, null, SystemClock.elapsedRealtime() - t0, names, null, "${e.javaClass.simpleName}: ${e.message}")
         } finally {
             computed++
         }
@@ -146,7 +165,7 @@ object RouteWater {
             "hint" to WaterText.HINT,
             "lengthM" to r1(r.lengthM), "count" to r.items.size, "sources" to r.items.count { it.isSource },
             "longestGapM" to r1(gapTo - gapFrom), "longestGap" to linkedMapOf("fromM" to r1(gapFrom), "toM" to r1(gapTo)),
-            "zoom" to r.zoom, "packs" to r.packs, "ms" to r.ms, "error" to r.error, "stats" to r.stats?.json(),
+            "zoom" to r.zoom, "packs" to r.packs, "copies" to r.copies, "ms" to r.ms, "error" to r.error, "stats" to r.stats?.json(),
             "items" to r.items.mapIndexed { i, it ->
                 linkedMapOf<String, Any?>("n" to i + 1) + it.json() +
                     linkedMapOf("source" to it.isSource, "gapToNextM" to r1(WaterText.gapToNext(r.items, i, r.lengthM)), "row" to WaterText.row(r.items, i, r.lengthM, units))

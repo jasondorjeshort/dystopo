@@ -190,7 +190,7 @@ def parse_steps(text):
 class Ctx:
     def __init__(self, dev, server, out_dir, circle_runs, open_runs):
         self.dev, self.server, self.out_dir, self.circle_runs, self.open_runs = dev, server, out_dir, circle_runs, open_runs
-        self.orphans = []
+        self.orphans, self.maps_off = [], []
 
     def ask(self, path, method="GET", timeout=60):
         """The route's JSON; an error is raised, never read as an empty answer."""
@@ -288,6 +288,14 @@ class Ctx:
         lat, lon = CIRCLES["A"]
         self.ask(f"/camera?lat={lat}&lon={lon}&zoom={zoom}", "POST")
 
+    def key(self):
+        """The name the pinned server's copies start with."""
+        return next(s["key"] for s in (self.ask("/online").get("fetcher") or {}).get("sources") or [] if s.get("url") == self.server) + "/"
+
+    def maps_here(self):
+        """The offline maps setup switched off: those over circle A, whose box holds Paradise too where they are Rainier's."""
+        return list(self.maps_off)
+
     def query(self, name):
         lat, lon = CIRCLES[name]
         return f"around={lat},{lon}&radiusM={RADIUS_M}&detail={DETAIL}&name={urllib.parse.quote('T571 ' + name)}"
@@ -359,6 +367,7 @@ def setup(ctx, found):
         if r.get("pack") and r.get("off") is False and isinstance(b, list) and len(b) == 4 and b[0] <= lon <= b[2] and b[1] <= lat <= b[3]:
             ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(r['pack'])}&off=1", "POST")
             found["maps"].append(r["pack"])
+            ctx.maps_off.append(r["pack"])
     found["areas"] = [r.get("name") for r in ctx.tile_areas()]
     ctx.clear()
     ctx.wipe()  # every step from a process that began with these settings, over a store made new
@@ -530,11 +539,158 @@ def step_clear_restart(ctx):
 # end T593
 
 
+# T567
+READERS = (46.795, -121.732)  # the ground of the public Skyline loop at Paradise, 6 km south of circle A's centre
+ALTA_VISTA = (46.7946, -121.7341)
+READERS_TRACK = os.path.join(os.path.dirname(HERE), "shared", "src", "commonTest", "resources", "gpx", "skyline-loop.gpx")  # synthetic, public
+
+
+def reader_problems(r, copy):
+    """What the readers of one state ([copy]: how the names of the copies they should read start) did not find."""
+    out = []
+    w = r["water"]
+    if w.get("state") != "ready" or not w.get("count"):
+        out.append(f"water along the route: {w.get('state')}, {w.get('count')} places")
+    if not w.get("copies") or not all(c.startswith(copy) for c in w["copies"]):
+        out.append(f"water was read from {w.get('copies')}")
+    if not all(r["ends"].get(k) for k in ("from", "to")):
+        out.append(f"the route's end names: {r['ends']}")
+    if not (r["press"] or {}).get("eleM"):
+        out.append("no known height on the long press")
+    if (r["scaleBar"] or {}).get("name") != (r["press"] or {}).get("name"):
+        out.append(f"the scale bar's known height is {r['scaleBar']}, the long press's {r['press']}")
+    if r["track"].get("status") != "matched" or not r["track"].get("summits"):
+        out.append(f"been there: {r['track']}")
+    return out
+
+
+def credit_problems(cases):
+    """The credit line of each view that draws OpenStreetMap's data must name it."""
+    return [f"{k}: the credit line reads {v['line']!r}" for k, v in cases.items() if v["drawsOsm"] and "OpenStreetMap" not in (v["line"] or "")]
+
+
+def step_area_readers(ctx):
+    """One area at Paradise and no map, offline: water and both end names on a route, the known height of a long press and of the
+    scale bar, the summits of the public Skyline loop, each by its debug route; then the same with the phone's own map and no
+    area. The credit line, with a frame each, over the area while its download is cut short, offline, with no source set, over
+    browsed tiles, the map and the overview."""
+    dev, bad, credits, readings = ctx.dev, [], {}, {}
+    here = f"around={READERS[0]},{READERS[1]}&radiusM=4000&detail={DETAIL}&name=T567"
+    track = None
+
+    def look(where, zoom):
+        ctx.ask(f"/camera?lat={where[0]}&lon={where[1]}&zoom={zoom}", "POST")
+        ctx.still()
+        time.sleep(2)
+
+    def credit(case, draws_osm=True):
+        a = ctx.ask("/attribution")
+        credits[case] = {"line": a.get("lineShown"), "drawsOsm": draws_osm, "viewCopies": a.get("viewCopies"), "png": ctx.png("credit-" + case)}
+
+    def read(case, copy):
+        # The pass first: the track's closest summit is where the route ends and the finger goes down.
+        run = ctx.ask("/beenthere/run?force=1", "POST", 600)
+        t = next((x for x in run.get("tracks") or [] if x.get("id") == track), {})
+        reaches = t.get("reaches") or []
+        top = (reaches[0]["lat"], reaches[0]["lon"]) if reaches else READERS
+        dev.adb("emu", "geo", "fix", str(top[1]), str(top[0]), timeout=30)
+        planned = ctx.ask(f"/route?from={ALTA_VISTA[0]},{ALTA_VISTA[1]}&to={top[0]},{top[1]}&mode=crow", "POST", 300)
+        water = ctx.ask("/route/water", timeout=60)
+        water = water.get("water") or water
+        ends = ctx.ask("/route").get("ends") or {}
+        name = lambda k: ((ends.get(k) or {}).get("named") or {}).get("name")
+
+        def pressed():
+            k = ctx.ask(f"/map/longpress?lat={top[0]}&lon={top[1]}&wait=0", "POST").get("knownHeight") or {}
+            for _ in range(20):
+                if k.get("state") == "done":
+                    break
+                time.sleep(0.5)
+                k = ctx.ask("/map/longpress").get("knownHeight") or {}
+            return k if k.get("why") not in ("noFix", None) or k.get("offered") else None
+        press = ctx.until("the long press's known height", pressed, 90, 2)
+        shot = ctx.png("readers-" + case)
+        _, bar, _ = dev.call("/readout/calibrate?nearest=1", "POST")
+        ctx.ask("/readout/reset", "POST")  # the height just set
+        ctx.ask("/map/longpress/cancel", "POST")
+        ctx.ask("/route/clear", "POST")
+        r = {"water": {k: water.get(k) for k in ("state", "count", "zoom", "copies", "card", "error")}, "items": water.get("items"),
+             "ends": {"from": name("from"), "to": name("to")}, "press": press.get("candidate"), "pressWhy": press.get("why"),
+             "scaleBar": (bar or {}).get("candidate"), "exposure": (planned.get("exposure") or {}).get("state"),
+             "track": {"status": t.get("status"), "summits": [[x.get("name"), x.get("eleM"), x.get("distanceM"), x.get("demM")] for x in reaches]}, "png": shot}
+        readings[case] = r
+        bad.extend(f"{case}: {p}" for p in reader_problems(r, copy))
+
+    ctx.clear()
+    maps = ctx.maps_here()
+    try:
+        with open(READERS_TRACK, "rb") as fh:
+            st, j, err = dev.call("/tracks/import?name=T567", "POST", 120, fh.read())
+        if err or not (j or {}).get("imported"):
+            raise RuntimeError(f"importing the public track: {st} {err}")
+        track = j["imported"][0]["id"]
+        # A download cut short: its tiles are drawn, so they are credited. The camera goes there with the network off.
+        area = ctx.ask("/areas/download?parts=before&state=partial&" + here, "POST", 120)["id"]
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+        ctx.until("the first tiles", lambda: (ctx.ask("/areas/download").get("fetched") or 0) > 60, 120, 0.2)
+        ctx.ask("/areas/download", "DELETE")
+        ctx.until("the download's stop", lambda: ctx.ask("/areas/download").get("state") in ENDED, 60)
+        fx.network(dev, False)
+        look(READERS, 11)
+        credit("part-download")
+        fx.network(dev, True)
+        ctx.ready()
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+        ctx.until("the area", lambda: (lambda d: d.get("id") == area and d.get("state") == "done")(ctx.ask("/areas/download")), 900, 1)
+        ctx.ask("/online/cache/clear", "POST", 300)  # only what the area holds
+        fx.network(dev, False)
+        dev.restart()  # no tile fetched in this process: the credit has nothing but the copies to go by
+        look(READERS, 14)
+        credit("area-offline")
+        read("area", ctx.key())
+        look((0.0, -150.0), 4)
+        credit("overview", draws_osm=False)
+        ctx.ask("/settings?server=", "POST")  # the direct sources are off: no source at all
+        look(READERS, 14)
+        credit("area-no-source")
+        fx.network(dev, True)
+        pin_server(ctx, ctx.server)
+        ctx.clear()
+        look(READERS, 13)
+        fx.network(dev, False)
+        dev.restart()
+        look(READERS, 13)
+        credit("browsed-offline")
+        for m in maps:
+            ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(m)}&off=0", "POST")
+        if maps:
+            ctx.ask("/settings?server=", "POST")
+            look(READERS, 14)
+            credit("map")
+            read("map", "map:")
+    finally:
+        if not fx.network(dev, True)["ok"]:
+            bad.append("the network did not come back")
+        for what, f in {"the source": lambda: pin_server(ctx, ctx.server), "the track": lambda: track and ctx.ask(f"/tracks/{track}", "DELETE"),
+                        "the summits": lambda: ctx.ask("/beenthere/run?force=1", "POST", 600),
+                        "the maps": lambda: [ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(m)}&off=1", "POST") for m in maps]}.items():
+            try:
+                f()
+            except Exception as e:
+                bad.append(f"{what} not put back: {type(e).__name__}: {e}"[:200])
+    bad += credit_problems(credits)
+    if not maps:
+        bad.append("no offline map holds the ground: the second half was not run")
+    return {"readings": readings, "credits": credits, "error": "; ".join(bad) or None, "ok": not bad}
+# end T567
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
     "held-view": step_held_view,  # T571
     "clear-restart": step_clear_restart,  # T593
+    "area-readers": step_area_readers,  # T567
 }
 
 
