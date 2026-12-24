@@ -279,6 +279,7 @@ class PackManager private constructor(private val app: DystopoApp) {
     /** The import running or last finished (`GET /packs/import`, the first-run card and the pack list show it). */
     @Volatile var importState: Map<String, Any?> = linkedMapOf("state" to "idle")
         private set
+    private val importParts = ImportParts(packsDir).also { p -> Thread({ p.clearLeft() }, "import-leftovers").apply { isDaemon = true }.start() } // T593
     private val importing = java.util.concurrent.atomic.AtomicBoolean(false)
     val importRunning: Boolean get() = importing.get()
 
@@ -320,7 +321,7 @@ class PackManager private constructor(private val app: DystopoApp) {
             var graphPart: File? = null
             var graphName: String? = null
             val picked = sources.mapIndexedNotNull { i, src ->
-                val part = File(packsDir, ".import-$i-${System.nanoTime()}.part")
+                val part = importParts.next(i)
                 parts += part
                 src.open().use { input ->
                     java.io.FileOutputStream(part).use { out ->

@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.Choreographer
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -229,7 +230,7 @@ object MainWatchdog {
             dir.mkdirs()
             val tmp = File(dir, o.file.name + ".tmp")
             tmp.writeText(Dump.format(header, sections))
-            if (!tmp.renameTo(o.file)) { o.file.delete(); tmp.renameTo(o.file) }
+            ReplaceFile.atomicRename(tmp, o.file) // not synced: written while the app is frozen
             if (first) list(dir).drop(keep).forEach { it.delete() }
             if (f.ended) open = null
             return o.file

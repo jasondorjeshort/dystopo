@@ -1087,6 +1087,20 @@ internal object TileJournal {
         val tornBytes: Int get() = fileBytes - goodEnd
     }
 
+    /**
+     * T593: the last record of each key of [journals] (oldest first), in the order they were written: what became of the key.
+     * A key removed and put again is a put, and nothing hears that it was gone in between.
+     */
+    fun last(journals: List<Records>): Records {
+        val at = HashMap<String, Int>()
+        var n = 0
+        for (j in journals) for (k in j.keys) at[k] = n++
+        val out = Records()
+        n = 0
+        for (j in journals) for (i in 0 until j.count) if (at[j.keys[i]] == n++) out.add(j.ops[i].toInt(), j.keys[i], j.sizes[i], j.minutes[i])
+        return out
+    }
+
     /** Reads a journal's [bytes]; a header it cannot read is [TileIndexSnapshot.Corrupt]. */
     fun scan(bytes: ByteArray): Scan {
         var at = 0

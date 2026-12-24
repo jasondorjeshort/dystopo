@@ -66,4 +66,5 @@ emulator; on another the same wait ran out with no reason read). The part starts
 ## Next
 
 - The same command at the block alpha's sweep, read against ADR 0089's predictions.
-- The forgotten entries: T593, with a test of `replay` for a remove and then a put of one key.
+- The forgotten entries: mended in T593 (the last record of a key counts, and a removal beside a put records nothing); the part's step
+  `clear-restart` runs the sequence.

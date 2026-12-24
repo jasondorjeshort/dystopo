@@ -45,7 +45,7 @@
 #                emulator's private bytes and the app's PSS after each collector.
 #   areas        (T571, debug build, after two-maps, the last debug part) tools/areas-part.py: the offline areas kept as tiles,
 #                over Rainier from the sweep's own server: a 5 km circle at Full, one of two overlapping circles removed, the
-#                held z14 view opened cold with the network off. Report areas.json (one entry per step), pictures in areas\.
+#                held z14 view opened cold with the network off, a circle cleared, downloaded again and read after a kill (T593). Report areas.json (one entry per step), pictures in areas\.
 #                Skipped with -DeviceServer other than live: the part never reads the public map host.
 #   bothunits    (T139, T129's follow-up; T147: in every device sweep, -NoBothUnits leaves it out) android-ui.py bothunits: the scale bar's Both units choice set on
 #                the sweep's emulator (debug build) reaches a second one through a sync peer and back. The second emulator

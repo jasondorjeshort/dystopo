@@ -1,6 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.identity
 
 import io.github.jasondorjeshort.dystopo.app.firstrun.CleartextPolicy
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.identity.AttestationFormatException
 import io.github.jasondorjeshort.dystopo.identity.Der
 import io.github.jasondorjeshort.dystopo.identity.RevocationList
@@ -51,17 +52,15 @@ class RevocationCache(private val dir: File, private val clock: () -> Long = Sys
         return try {
             val text = download()
             val list = RevocationList.parse(text, now)
-            dir.mkdirs()
-            val tmp = File(dir, "revocation.json.tmp")
-            tmp.writeText(text)
-            if (!tmp.renameTo(file)) {
-                file.delete()
-                if (!tmp.renameTo(file)) throw IOException("could not replace ${file.name}")
-            }
-            stamp.writeText(now.toString())
+            // T593: a copy that cannot be saved is used all the same; the older one stays on disk with its own time.
+            val saveError = runCatching {
+                dir.mkdirs()
+                ReplaceFile.write(file, text)
+                stamp.writeText(now.toString())
+            }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
             loaded = list
             loadedOnce = true
-            lastFetch = linkedMapOf("at" to Der.iso(now), "ok" to true, "bytes" to text.length, "entries" to list.entries, "ms" to (System.nanoTime() - t0) / 1_000_000)
+            lastFetch = linkedMapOf("at" to Der.iso(now), "ok" to true, "bytes" to text.length, "entries" to list.entries, "ms" to (System.nanoTime() - t0) / 1_000_000, "saveError" to saveError)
             "fetched"
         } catch (e: Exception) {
             val why = if (e is AttestationFormatException) "unreadable list: ${e.message}" else e.message ?: e.javaClass.simpleName

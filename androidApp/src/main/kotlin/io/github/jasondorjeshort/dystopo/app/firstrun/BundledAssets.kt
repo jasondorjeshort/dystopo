@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.PackSet
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import java.io.File
 import java.io.InputStream
 
@@ -51,10 +52,7 @@ object BundledAssets {
                         target.parentFile?.mkdirs()
                         val tmp = File(target.parentFile, target.name + ".tmp")
                         context.assets.open(path).use { input -> tmp.outputStream().use { bytes += input.copyTo(it) } }
-                        if (!tmp.renameTo(target)) {
-                            target.delete()
-                            tmp.renameTo(target)
-                        }
+                        ReplaceFile.atomicRename(tmp, target) // T593: refused, no marker is written, so the next start copies again
                         files++
                     } else {
                         for (c in children) copy("$path/$c")
@@ -136,10 +134,7 @@ object WorldOverview {
         return try {
             filesDir.mkdirs()
             val bytes = open().use { input -> tmp.outputStream().use { input.copyTo(it) } }
-            if (!tmp.renameTo(target)) {
-                target.delete()
-                check(tmp.renameTo(target)) { "could not rename ${tmp.name}" }
-            }
+            ReplaceFile.replace(tmp, target)
             marker.writeText(version)
             linkedMapOf(
                 "state" to "installed", "version" to version, "thread" to thread, "bytes" to bytes,
