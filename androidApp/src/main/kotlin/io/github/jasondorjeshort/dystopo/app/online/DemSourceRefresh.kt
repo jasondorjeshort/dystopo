@@ -229,7 +229,7 @@ enum class Landing {
 
     companion object {
         /** [bytes] came, from the phone ([held]) or the network; [drawn] is what the map has there (null: not compared, or none). */
-        fun of(bytes: ByteArray, held: Boolean, drawn: ByteArray?): Landing = if (held) HELD else NEW
+        fun of(bytes: ByteArray, held: Boolean, drawn: ByteArray?): Landing = if (drawn != null && bytes.contentEquals(drawn)) SAME else if (held) HELD else NEW
     }
 }
 

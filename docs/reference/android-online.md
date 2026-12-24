@@ -160,10 +160,14 @@ version, so an update still running is a copy beside the old one and takes a blo
   camera to rest; the elevation is swapped behind hidden copies of its layers (T368).
 - **A browsed tile that lands is drawn once** (T602). The fetches behind a drawn tile, a failed tile's retry and the sharpening each
   make the source again themselves; `ServedTiles` leaves a tile that only a browsed one changed to that refresh, and looks again
-  after it (at the latest after 30 s, `WAIT_MS`), so a tile that no refresh drew is still found. An area that came or went never waits.
-  A source made again drops the notes from before it: MapLibre asks for each tile it draws again. The fetch behind a map's tile
-  is not started for a tile the phone holds whole, and one that finds its tile on the phone is no landing (`behind.dem.fromPhone`):
-  before, every launch at a map's edge drew the elevation, the lines and the shade again for tiles it had.
+  after it (at the latest after 30 s, `WAIT_MS`), so a tile that no refresh drew is still found; one that left the view while it
+  waited is looked for when the view moves. An area that came or went never waits. A source made again drops the notes from
+  before it: MapLibre asks for each tile it draws again. The fetch behind a map's elevation tile asks the phone first
+  (`HeldTiles.heldBehind`, which reads the tile: one whose file is gone is fetched, and an area's counts whatever source it came
+  from). Only a tile that draws something else makes a refresh (`Landing`): one found on the phone makes none, and neither does one
+  whose bytes are the map's own, as a map's edge tiles stored whole are (both `behind.dem.nothingNew`). Before, every launch at a
+  map's edge drew the elevation, the lines and the shade again for tiles it had. Lines and shade that fetch their own elevation are
+  not made again as it lands, but lines made without waiting for it (`DirectSources.staleContour`, `TileResult.partial`) are.
 - **The vector source is swapped under the map's last frame** (`CoveredOsmRefresh`), so nothing goes blank: its tiles are loaded
   ahead by a second source nobody sees, then the frame is laid over the map and the source replaced. The shown position is in that
   frame, so where it moves the frame goes as a newer fix comes, at the latest about a second after the position it shows, and while

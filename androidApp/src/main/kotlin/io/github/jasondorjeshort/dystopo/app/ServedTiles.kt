@@ -102,7 +102,7 @@ class ServedTiles(private val keep: Int = 400) {
         var later = false
         for ((t, a) in asked) {
             if (!inView(t)) {
-                // red
+                if (a.waitsSince != 0L) later = true // its refresh may have been skipped: found once it is in view again
                 continue
             }
             val n = now(t)

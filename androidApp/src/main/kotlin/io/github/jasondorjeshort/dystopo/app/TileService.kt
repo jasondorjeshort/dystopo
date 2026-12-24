@@ -236,7 +236,7 @@ class HeldTiles(
      * bring nothing new. Read, not only looked up: a tile the index names whose file is gone is fetched. (The network renews
      * no tile in place: another version has another name, and the map is loaded again for it.)
      */
-    fun heldBehind(z: Int, x: Int, y: Int): HeldTile? = find(Holdings.Role.DEM, z, x, y)?.takeUnless { it.ofMap || it.clipped || it.how == HeldTile.How.OVERVIEW }
+    fun heldBehind(z: Int, x: Int, y: Int): HeldTile? = read(Holdings.Role.DEM, z, x, y, HERE)?.takeUnless { it.ofMap || it.clipped || it.how == HeldTile.How.OVERVIEW }
 
     /** T602: a map's own elevation tile z/x/y as stored, the one its box cuts too; null when no map stores one. */
     fun mapElevation(z: Int, x: Int, y: Int): HeldTile? = at(Holdings.Role.DEM, z, x, y).firstOrNull { it.ofMap && it.how != HeldTile.How.OVERVIEW && it.bytes != null }
