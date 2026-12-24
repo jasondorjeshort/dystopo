@@ -45,6 +45,21 @@ class MapLabelsTest {
         assertTrue(p.collides(first.corners()))
     }
 
+    /** T601: a lake whose point a village name covers keeps its name, an edge of it on the point. */
+    @Test
+    fun aWaterNameMovesBesideItsPointWhenTheCentreIsTaken() {
+        val water = style.byId["water-names"] as StyleLayer.Symbol
+        val free = placer().placeAll(listOf(LabelRequest(water, listOf("Test Lake"), 300.0, 300.0))).single()
+        assertEquals(300.0 to 300.0, free.x to free.y)
+        val village = LabelRequest(places, listOf("Village"), 370.0, 300.0)
+        val placed = placer().placeAll(listOf(village, LabelRequest(water, listOf("Test Lake"), 300.0, 300.0)))
+        val lake = placed.single { it.style.id == "water-names" }
+        assertEquals(300.0, lake.x + lake.width / 2, 1e-9)
+        assertEquals(300.0, lake.y, 1e-9)
+        // Other names without a marker are still dropped.
+        assertEquals(1, placer().placeAll(listOf(village, LabelRequest(places, listOf("Test Town"), 300.0, 300.0))).size)
+    }
+
     @Test
     fun labelsStayInsideTheImage() {
         val p = placer(200, 100)

@@ -1,10 +1,14 @@
 package io.github.jasondorjeshort.dystopo.devtool
 
+import io.github.jasondorjeshort.dystopo.geo.TileId
 import io.github.jasondorjeshort.dystopo.maplibre.MapLibreSources
 import io.github.jasondorjeshort.dystopo.maplibre.MapLibreStyle
 import io.github.jasondorjeshort.dystopo.mvt.Feature
 import io.github.jasondorjeshort.dystopo.mvt.Geometry
 import io.github.jasondorjeshort.dystopo.mvt.GeometryType
+import io.github.jasondorjeshort.dystopo.mvt.Layer
+import io.github.jasondorjeshort.dystopo.mvt.LineLabels
+import io.github.jasondorjeshort.dystopo.mvt.TilePoint
 import io.github.jasondorjeshort.dystopo.mvt.Value
 import io.github.jasondorjeshort.dystopo.mvt.VectorTile
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
@@ -13,7 +17,10 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.server.FileRangeSource
 import io.github.jasondorjeshort.dystopo.server.Gzip
 import io.github.jasondorjeshort.dystopo.style.DefaultOsmStyle
+import io.github.jasondorjeshort.dystopo.style.OsmScene
 import io.github.jasondorjeshort.dystopo.style.Placement
+import io.github.jasondorjeshort.dystopo.style.SceneWindow
+import io.github.jasondorjeshort.dystopo.style.SourceTile
 import io.github.jasondorjeshort.dystopo.style.Sprites
 import io.github.jasondorjeshort.dystopo.style.StyleColor
 import io.github.jasondorjeshort.dystopo.style.StyleLayer
@@ -141,6 +148,28 @@ class StyleParityTest {
         val firstOsmSymbol = phoneLayers.indexOfFirst { it["type"] == "symbol" && it["source"] == "osm" }
         if (contourLabels > firstOsmSymbol) diffs += Diff("label-priority", "contour-labels", "contour labels are not placed last on the phone")
         return diffs
+    }
+
+    /**
+     * T601: a lake named by a line (public tiles) that crosses a tile edge: the renderer places one level label from the raw
+     * tiles, MapLibre one from the tiles as the phone serves them ([LineLabels.asPoints]), at the same place.
+     */
+    @Test
+    fun aLakeNamedByALineIsLabelledOnceAtTheSamePlace() {
+        val props = mapOf("class" to Value.StringValue("lake"), "name" to Value.StringValue("Line Lake"))
+        fun tile(shift: Int) = VectorTile(listOf(Layer(LineLabels.LAYER, listOf(Feature(1, props, Geometry.Lines(listOf(listOf(TilePoint(2000 - shift, 900), TilePoint(5000 - shift, 1700)))))))))
+        val raw = listOf(100 to tile(0), 101 to tile(4096))
+        val scene = OsmScene.build(DefaultOsmStyle.style, raw.map { (x, t) -> SourceTile(TileId(14, x, 200), t) }, SceneWindow(15, 100 * 512, 200 * 512, 1024, 512))
+        val drawn = scene.labels.single { it.layer.id == "water-names" }
+        @Suppress("UNCHECKED_CAST")
+        val layer = (MiniJson.parseObject(phoneStyle())["layers"] as List<*>).map { it as Map<String, Any?> }.single { it["id"] == "water-names" }
+        assertTrue((layer["layout"] as Map<*, *>)["symbol-placement"] == null, "a point label: level, not along the line")
+        val phone = raw.flatMap { (x, t) ->
+            VectorTile.decode(LineLabels.asPoints(t.encode())).layer(LineLabels.LAYER)?.features.orEmpty()
+                .filter { Expr(it, phoneZoom).truthy(layer["filter"]) && phoneShows(layer, it) }
+                .flatMap { (it.geometry as Geometry.Points).points }.map { p -> ((x - 100) * 4096 + p.x) / 8.0 to p.y / 8.0 }
+        }
+        assertEquals(listOf(drawn.x to drawn.y), phone)
     }
 
     @Test

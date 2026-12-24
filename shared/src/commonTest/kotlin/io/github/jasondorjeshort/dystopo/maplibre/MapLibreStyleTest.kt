@@ -302,6 +302,17 @@ class MapLibreStyleTest {
         assertFalse("""["to-string",["coalesce",["get","name"],""]]""" in json)
     }
 
+    /** T601: level, on a point (the served tile makes it from a lake's line), and beside the point where the centre is taken. */
+    @Test
+    fun waterNamesArePointLabelsThatMayMoveBesideTheirPoint() {
+        val byId = layers(MapLibreStyle(sources).json()).associateBy { it["id"] as String }
+        val water = byId.getValue("water-names")
+        assertEquals("""["==",["geometry-type"],"Point"]""", JsonWriter.write(water["filter"]))
+        assertNull(layout(water)["symbol-placement"])
+        assertEquals(listOf("center", "top", "bottom", "left", "right"), layout(water)["text-variable-anchor"])
+        assertNull(layout(byId.getValue("places"))["text-variable-anchor"])
+    }
+
     @Test
     fun peakElevationsFollowTheUnitSetting() {
         fun peakField(units: io.github.jasondorjeshort.dystopo.render.ContourUnits) =

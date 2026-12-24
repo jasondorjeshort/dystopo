@@ -31,7 +31,8 @@ object MvtOverzoom {
         val n = 1 shl dz
         require(dx in 0 until n && dy in 0 until n) { "child offset $dx,$dy outside 0 until $n" }
         if (dz == 0) return tile
-        return VectorTile(tile.layers.map { cutLayer(it, dz, dx, dy, buffer ?: (DEFAULT_BUFFER_4096.toLong() * it.extent / 4096).toInt()) })
+        // T601: a lake's name line becomes its label point first; cut, each child would label its own piece.
+        return VectorTile(LineLabels.asPoints(tile).layers.map { cutLayer(it, dz, dx, dy, buffer ?: (DEFAULT_BUFFER_4096.toLong() * it.extent / 4096).toInt()) })
     }
 
     private fun cutLayer(layer: Layer, dz: Int, dx: Int, dy: Int, buffer: Int): Layer {

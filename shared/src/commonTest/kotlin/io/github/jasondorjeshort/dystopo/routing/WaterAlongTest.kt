@@ -140,6 +140,17 @@ class WaterAlongTest {
         assertTrue(r.items.none { it.label.contains("reliable", true) || it.label.contains("safe", true) })
     }
 
+    /** T601: public tiles name a lake by a line; the lake takes the name at its middle. */
+    @Test
+    fun aLakeNamedByALineKeepsItsName() {
+        val line = Layer(
+            "water_name",
+            listOf(Feature(null, mapOf("class" to s("lake"), "name" to s("Line Lake")), Geometry.Lines(listOf(listOf(TilePoint(1950, 2048 - 200), TilePoint(2050, 2048 - 550)))))),
+        )
+        val r = WaterAlong.find(route(), source(tiles(lake, line)), z)
+        assertEquals("Line Lake", r.items.single { it.kind == WaterKind.LAKE }.name)
+    }
+
     @Test
     fun withoutTheDrainageLayerOnlyMappedWaterIsListed() {
         val r = WaterAlong.find(route(), source(tiles(waterway, poi)), z)
