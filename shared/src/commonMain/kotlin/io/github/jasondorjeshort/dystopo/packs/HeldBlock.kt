@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.packs
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
 import io.github.jasondorjeshort.dystopo.areas.BlockPick
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.PickStep
@@ -26,12 +27,13 @@ class HeldBlock(val key: BlockKey, val parts: List<HeldPart>, val step: PickStep
 
     /**
      * Names what is held here: the copies in their order and each one's tiles. Whatever is made from this block's tiles can be
-     * kept under it, also over a restart: it changes when another copy is picked and when a tile comes or goes.
+     * kept under it, also over a restart: it changes when another copy is picked and when a tile comes or goes. A copy whose name
+     * has no version may be fetched again under it, so the date it was fetched is named too.
      */
     val id: String by lazy {
         parts.joinToString(";") { p ->
             val t = p.tiles
-            (listOf(t.upper, t.deep) + t.fifth).joinToString(",", prefix = p.copy.id + "=") { it.toULong().toString(16) }
+            (listOf(t.upper, t.deep) + t.fifth).joinToString(",", prefix = p.copy.id + (if (p.copy.origin != BlockOrigin.PACK && p.copy.version.name == null) "~${p.copy.fetchedAtMs}" else "") + "=") { it.toULong().toString(16) }
         }
     }
 

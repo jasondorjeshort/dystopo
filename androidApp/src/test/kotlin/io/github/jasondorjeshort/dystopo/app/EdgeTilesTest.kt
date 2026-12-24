@@ -49,8 +49,9 @@ class EdgeTilesTest {
     fun theHeldAndOnlinePathsAnswerBeforeAnEdgeTileIsComposed() {
         val tiles = File(main, "TileService.kt").readText()
         val dem = body(tiles, "demTile")
-        assertBefore(dem, "held.tile(Holdings.Role.DEM, z, x, y)", "edgeDem(z, x, y)")
+        assertBefore(dem, "held.read(Holdings.Role.DEM, z, x, y, HeldTiles.HERE)", "edgeDem(z, x, y)")
         assertBefore(dem, "packCoversDem(z, x, y)", "edgeDem(z, x, y)")
+        assertBefore(dem, "if (!covered) return online!!.demTile(z, x, y)", "edgeDem(z, x, y)")
         val contour = body(tiles, "contourTile")
         assertBefore(contour, "packCoversContour(z, x, y)", "edgeFor(z, x, y)")
         assertBefore(contour, "held.makesOver(z, x, y)", "edgeFor(z, x, y)")

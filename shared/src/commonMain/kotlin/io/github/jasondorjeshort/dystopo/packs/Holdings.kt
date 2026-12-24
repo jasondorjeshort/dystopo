@@ -213,6 +213,8 @@ object Holdings {
         STORES("stores"),
         /** A map's elevation past its stored maximum: made from its deepest tile above (as deep as it is, no deeper). */
         SYNTHESISES("synthesises"),
+        /** T565b: a map's box and zooms cover the tile, its archive has none there and another holding does: it can only make one from its ancestor. */
+        LACKS("lacks"),
         /** A map's box covers part of the tile only: it answers when nothing ahead of it holds all of it. */
         EDGE("edge"),
     }
@@ -278,22 +280,25 @@ object Holdings {
     /**
      * T565b: the members of tile z/x/y among [holdings], best first: those holding all of it in the order of the pick ([blockOf],
      * asked only where two do), then the browsed tile; then what is past its own depth here (a map making the tile from its
-     * ancestor, or a browsed tile deeper than its source stores), the deepest first; then a tile clipped at an archive's edge;
-     * the world overview last. [zooms] is the zoom rule the maps answer by.
+     * ancestor, or a browsed tile deeper than its source stores) and a map whose archive has no such tile ([How.LACKS]), the
+     * deepest first; then a tile clipped at an archive's edge; the world overview last. [zooms] is the zoom rule the maps answer by.
      */
     fun ranked(role: Role, z: Int, x: Int, y: Int, holdings: List<Holding>, zooms: PackRoleZooms = role.zooms, blockOf: (BlockKey) -> HeldBlock = { block(it, holdings) }): Pair<List<Member>, HeldBlock?> {
-        val members = holdings.filter { !it.off }.mapNotNull { member(it, role, z, x, y, zooms) }
-        if (members.size < 2) return members to null
+        val asked = holdings.filter { !it.off }.mapNotNull { member(it, role, z, x, y, zooms) }
+        if (asked.size < 2) return asked to null
         fun group(m: Member) = when {
             m.holding.kind == Kind.OVERVIEW -> 4
             m.how == How.EDGE -> 3
-            m.how == How.SYNTHESISES || m.holding.kind == Kind.CACHE && z > m.depth -> 2
+            m.how == How.SYNTHESISES || m.how == How.LACKS || m.holding.kind == Kind.CACHE && z > m.depth -> 2
             m.holding.kind == Kind.CACHE -> 1
             else -> 0
         }
+        // A map's box says only that it may store the tile: the block knows what its archive lists.
+        val b = if (asked.any { group(it) == 0 && it.holding.kind == Kind.MAP } || asked.groupingBy(::group).eachCount().any { (g, n) -> n > 1 && g != 1 }) blockOf(HeldBlock.keyOver(role.layer, z, x, y)) else null
+        val here = b?.let { if (z <= it.key.holds) it.holders(z, x, y) else null }
+        val members = if (here == null) asked else asked.map { m -> if (group(m) == 0 && m.holding.kind == Kind.MAP && here.none { m.holding.id in it.holders }) Member(m.holding, role, m.depth, How.LACKS) else m }
         val groups = members.associateWith(::group)
-        val b = if (groups.values.groupingBy { it }.eachCount().any { (g, n) -> n > 1 && g != 1 }) blockOf(HeldBlock.keyOver(role.layer, z, x, y)) else null
-        fun place(m: Member) = b?.parts?.indexOfFirst { m.holding.id in it.holders }?.takeIf { it >= 0 } ?: Int.MAX_VALUE
+        fun place(m: Member) = (if (groups.getValue(m) == 0 && here != null) here else b?.parts)?.indexOfFirst { m.holding.id in it.holders }?.takeIf { it >= 0 } ?: Int.MAX_VALUE
         val order = compareBy<Member>({ groups.getValue(it) }, { if (groups.getValue(it) == 2) -it.depth else 0 }, { place(it) }).then(ANCESTORS)
         return members.sortedWith(order) to b
     }

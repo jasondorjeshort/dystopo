@@ -5,6 +5,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockPick
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.BlockVersion
 import io.github.jasondorjeshort.dystopo.areas.PickStep
 import io.github.jasondorjeshort.dystopo.packs.Holdings.Holding
 import io.github.jasondorjeshort.dystopo.packs.Holdings.How
@@ -252,6 +253,39 @@ class HoldingsTest {
         val after = Holdings.tile(Role.VECTOR, t.first, t.second, t.third, listOf(m, whole), null)
         assertEquals("a", after.serving?.holding?.name)
         assertEquals(PickStep.DEEPER, after.block?.step)
+    }
+
+    @Test
+    fun aMapWhoseArchiveLacksTheTileComesAfterWhoHasIt() {
+        val t = tileOf(summit, 13)
+        // Newer and outdoors, so it is the block's pick; its directory has no such tile (a hole in the archive).
+        val holed = Holding(
+            "holed", Kind.MAP, Stored(0, 14, wideBox), Stored(8, 14, wideBox), VectorProfile.OUTDOORS, dateMs = 9,
+            parts = { k ->
+                var tiles = BlockTiles()
+                BlockTiles.forEach(k, 14) { z, x, y -> if (Triple(z, x, y) != t) tiles = tiles.plus(BlockTiles.index(k, z, x, y)) }
+                listOf(HeldPart(BlockCopy("map:holed", "holed", 14, BlockPick.RANK_OUTDOORS), tiles, setOf("map:holed")))
+            },
+        )
+        val a = areaOf("a", block, "s/osm" to { z, _, _ -> z < 14 })
+        val here = Holdings.tile(Role.VECTOR, t.first, t.second, t.third, listOf(holed, a), null)
+        assertEquals("map:holed", here.block?.pick?.copy?.id)
+        assertEquals(listOf("a" to How.STORES, "holed" to How.LACKS), here.members.map { it.holding.name to it.how })
+        assertEquals("a", here.serving?.holding?.name)
+        // The tile beside it is the pick's.
+        val beside = Holdings.tile(Role.VECTOR, t.first, t.second xor 1, t.third, listOf(holed, a), null)
+        assertEquals("holed", beside.serving?.holding?.name)
+        // A browsed tile answers before it too; alone it is all there is.
+        val browsed = Holding("cache", Kind.CACHE, Stored(0, 14), null, cells = { _, z, x, y -> Triple(z, x, y) == t })
+        assertEquals("cache", Holdings.tile(Role.VECTOR, t.first, t.second, t.third, listOf(holed, browsed), null).serving?.holding?.name)
+        assertEquals("holed", Holdings.tile(Role.VECTOR, t.first, t.second, t.third, listOf(holed), null).serving?.holding?.name)
+    }
+
+    @Test
+    fun theBlocksNameTellsACopyFetchedAgainUnderItsNameFromTheOneBefore() {
+        fun at(ms: Long, version: BlockVersion) = HeldBlock.of(block, listOf(HeldPart(BlockCopy("s/osm", "s", 11, 1, version, ms), BlockTiles().plus(BlockTiles.index(block, 11, block.x, block.y)), setOf("a")))).id
+        assertTrue(at(1, BlockVersion()) != at(2, BlockVersion()))
+        assertEquals(at(1, BlockVersion("v1")), at(2, BlockVersion("v1")), "a version's tiles do not change")
     }
 
     @Test

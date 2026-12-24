@@ -77,10 +77,12 @@ class OnlineTiles(
     fun packCoversDem(z: Int, x: Int, y: Int): Boolean = packs.demFor(z, x, y) != null // T41: any pack
 
     /**
-     * T88: the encoded DEM tile z/x/y from the pack that answers it, or null (direct contour tiles across a pack's edge).
-     * T356 (ADR 0066 decision 1): an area's cell or a cached tile deeper than that pack first ([held]); never the network.
+     * T88: the encoded DEM tile z/x/y the phone holds, or null (direct contour tiles across a pack's edge). T565b: through the
+     * door ([held]), so an area's or a browsed tile where it is the better; never the network.
      */
-    fun packDem(z: Int, x: Int, y: Int): ByteArray? = held?.tile(Holdings.Role.DEM, z, x, y) ?: packs.demFor(z, x, y)?.tile(z, x, y)
+    fun packDem(z: Int, x: Int, y: Int): ByteArray? = here(Holdings.Role.DEM, z, x, y)?.bytes
+
+    private fun here(role: Holdings.Role, z: Int, x: Int, y: Int) = held?.read(role, z, x, y, 0..0)
 
     // ---- T356: what the phone holds, ranked by depth ----
 
@@ -353,13 +355,7 @@ class OnlineTiles(
      * T254: vector tiles cut from the nearest ancestor in the online cache (or a pack, where the ancestor lies in one), for
      * [osmTile]. Cache reads only ([OnlineFetcher.cachedOnly]): nothing is fetched, cached or remembered as missing.
      */
-    val widerOsm = WiderZoom { az, ax, ay ->
-        // T565b: in the pick's order, so an area's tile comes before a map's that only the overview or a clipped edge answers.
-        (held?.tile(Holdings.Role.VECTOR, az, ax, ay)?.let(OnlineFetcher::gunzipIfNeeded))
-            ?: packs.osmCandidates(az, ax, ay).filter { it !== packs.world }.firstNotNullOfOrNull { it.tile(az, ax, ay) }?.let(OnlineFetcher::gunzipIfNeeded)
-            ?: fetcher.cachedOnly("osm", "$az/$ax/$ay.pbf")?.takeUnless { io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.covers(az, ax, ay) } // T434: a roads row's tile is routing data, never cut for the map
-            ?: packs.world?.tile(az, ax, ay)?.let(OnlineFetcher::gunzipIfNeeded)
-    }
+    val widerOsm = WiderZoom(version = { service.picks.generation }) { az, ax, ay -> here(Holdings.Role.VECTOR, az, ax, ay)?.bytes } // T565b: through the door (T434: which gives no tile of a roads row)
 
     /**
      * T254: DEM tile z/x/y the phone lacks, from the nearest ancestor within [WiderZoom.MAX_DEPTH] levels that the online
@@ -375,8 +371,7 @@ class OnlineTiles(
             if (az < demMinZoom) break
             val ax = x shr d
             val ay = y shr d
-            val has = if (packCoversDem(az, ax, ay)) packs.demFor(az, ax, ay)?.tile(az, ax, ay) != null else fetcher.hasCached("dem", "$az/$ax/$ay.png")
-            if (has) {
+            if (here(Holdings.Role.DEM, az, ax, ay) != null) { // T565b: through the door
                 found = Triple(az, ax, ay)
                 break
             }
@@ -385,9 +380,7 @@ class OnlineTiles(
         // A pyramid of its own over the ancestor's level, read from the phone only: the shared one ([pyramid]) would remember
         // the missing deeper tiles, and a contour or shade tile made from it later would overzoom the ancestor without
         // knowing a tile was missing, and be kept in the cache.
-        val grid = widerDemGrid(z, x, y, from.first, decoder) { tz, tx, ty ->
-            if (packCoversDem(tz, tx, ty)) packs.demFor(tz, tx, ty)?.tile(tz, tx, ty) else fetcher.cachedOnly("dem", "$tz/$tx/$ty.png")
-        } ?: return null
+        val grid = widerDemGrid(z, x, y, from.first, decoder) { tz, tx, ty -> here(Holdings.Role.DEM, tz, tx, ty)?.bytes } ?: return null
         val png = io.github.jasondorjeshort.dystopo.app.TileService.terrariumPng(grid)
         service.recordWider(z, x, y, from)
         service.widerServed("dem", from.first)
@@ -600,7 +593,7 @@ class OnlineTiles(
             // T368: inside a map, a cached tile past the map's own depth answers ahead of it (fetched behind it, or kept): only
             // then is the view's elevation the network's. A cached tile at a zoom the map stores is not finer than the map's.
             val mapDepth = packs.demFor(z0, x0, y0)?.header?.maxZoom ?: DEM_MAX_ZOOM
-            if (z0 > mapDepth && held?.deeper(Holdings.Role.DEM, z0, x0, y0)?.holding?.kind == Holdings.Kind.CACHE) return (service.demSource(z0, x0, y0) ?: OnlineService.CACHED) to Triple(z0, x0, y0)
+            if (z0 > mapDepth && held?.ahead(Holdings.Role.DEM, z0, x0, y0)?.how == io.github.jasondorjeshort.dystopo.app.HeldTile.How.BROWSED) return (service.demSource(z0, x0, y0) ?: OnlineService.CACHED) to Triple(z0, x0, y0)
             return PACK to null
         }
         for (z in listOf(zt, zt - 1, zt + 1, zt - 2).filter { it in 0..DEM_MAX_ZOOM }) {
@@ -814,16 +807,18 @@ object OnlineDetail {
  * the tile itself is fetched as soon as the network allows, as before.
  *
  * Up to [maxDepth] levels up ([MAX_DEPTH], five: a view cached at z9 still has its roads at z14, the vector sources'
- * deepest zoom; past that the geometry is too coarse to draw). The last few ancestors are kept decoded ([KEEP_DECODED]):
- * the children of one ancestor come in a burst. Thread-safe. [json] reports the cuts and their times.
+ * deepest zoom; past that the geometry is too coarse to draw). The last few ancestors are kept decoded ([KEEP_DECODED]) while
+ * [version] stays what it was (T565b: another copy may answer): the children of one ancestor come in a burst. Thread-safe. [json] reports the cuts and their times.
  */
-class WiderZoom(private val maxDepth: Int = MAX_DEPTH, private val ancestor: (z: Int, x: Int, y: Int) -> ByteArray?) {
+class WiderZoom(private val maxDepth: Int = MAX_DEPTH, private val version: () -> Long = { 0L }, private val ancestor: (z: Int, x: Int, y: Int) -> ByteArray?) {
     /** A cut tile: its bytes, the ancestor's zoom, and the ms the answer took (with the ancestor's decode when it was not kept). */
     class Cut(val bytes: ByteArray, val fromZoom: Int, val ms: Double, val decoded: Boolean)
 
     private val decoded = object : LinkedHashMap<Long, VectorTile>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, VectorTile>?) = size > KEEP_DECODED
     }
+
+    private var keptAt = 0L // [version]'s, of what [decoded] holds
 
     val cuts = java.util.concurrent.atomic.AtomicLong()
     val decodes = java.util.concurrent.atomic.AtomicLong()
@@ -844,6 +839,8 @@ class WiderZoom(private val maxDepth: Int = MAX_DEPTH, private val ancestor: (z:
     /** Tile z/x/y cut from the nearest ancestor [ancestor] has within [maxDepth] levels; null when none. */
     fun vector(z: Int, x: Int, y: Int): Cut? {
         val started = System.nanoTime()
+        val v = version()
+        synchronized(decoded) { if (keptAt != v) decoded.clear().also { keptAt = v } }
         for (d in 1..maxDepth) {
             val az = z - d
             if (az < 0) break
@@ -873,7 +870,7 @@ class WiderZoom(private val maxDepth: Int = MAX_DEPTH, private val ancestor: (z:
                             null
                         }
                     }
-                    if (t != null) synchronized(decoded) { decoded[k] = t }
+                    if (t != null) synchronized(decoded) { if (keptAt == v) decoded[k] = t }
                     mine.complete(t)
                     t
                 } catch (e: Throwable) {

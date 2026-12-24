@@ -4,7 +4,9 @@ import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.packs.HeldPart
 import io.github.jasondorjeshort.dystopo.packs.PackCoverage
 import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
@@ -59,7 +61,96 @@ class HeldTilesTest {
     private val bytes = byteArrayOf(1, 2, 3)
 
     private fun held(maps: List<Holdings.Holding>, areas: List<Holdings.Holding>, sourceSet: Boolean, cache: Holdings.Holding? = null, read: (String, String) -> ByteArray? = { _, _ -> bytes }) =
-        HeldTiles(maps, { areas }, { cache }, read, sourceSet)
+        HeldTiles(maps, { areas }, { cache }, read, sourceSet, readMap = { _, _, _, _, _ -> mapBytes }, schemaOf = { _, _, _, _ -> MapSchema.MIXED })
+
+    private val mapBytes = byteArrayOf(7)
+
+    /** Who answers ahead of the maps. */
+    private fun HeldTiles.name(role: Holdings.Role, z: Int, x: Int, y: Int): String? = ahead(role, z, x, y)?.let(::nameOf)
+
+    /** A map 14 deep but for the [holes] in its archive. */
+    private fun holedMap(name: String, dateMs: Long, holes: (Int, Int, Int) -> Boolean, b: PackBounds = box) = Holdings.Holding(
+        name, Holdings.Kind.MAP, Holdings.Stored(0, 14, b), Holdings.Stored(8, 14, b), VectorProfile.OUTDOORS, dateMs = dateMs,
+        parts = { key ->
+            var t = BlockTiles()
+            BlockTiles.forEach(key, 14) { z, x, y -> if (!holes(z, x, y) && PackPrecedence.contains(PackCoverage(name, 0, 14, b), z, x, y, Holdings.Role.of(key.layer).zooms)) t = t.plus(BlockTiles.index(key, z, x, y)) }
+            listOf(HeldPart(BlockCopy("map:$name", name, t.depth(key), if (key.layer == BlockLayer.MAP) 2 else 14, fetchedAtMs = dateMs), t, setOf("map:$name")))
+        },
+    )
+
+    // ---- the door ----
+
+    private fun HeldTiles.order(role: Holdings.Role, z: Int, x: Int, y: Int) = at(role, z, x, y).map { "${it.how.word} ${it.copy}" }.toList()
+
+    @Test
+    fun theDoorGivesThePickThenTheOtherHoldersThenTheBrowsedThenAnAncestor() {
+        val (z, x, y) = tile(14)
+        val browsed = cache(14, setOf(Triple(z, x, y)))
+        // Two maps with an area ranked between them: newer, area, older, all as deep and of one schema for elevation.
+        val newer = holedMap("newer", 3, { _, _, _ -> false })
+        val older = holedMap("older", 1, { _, _, _ -> false })
+        val h = held(listOf(newer, older), listOf(area(demMax = 14, dateMs = 2)), sourceSet = true, cache = browsed)
+        assertEquals(listOf("pick map:newer", "holder src/dem", "holder map:older", "browsed cache"), h.order(Holdings.Role.DEM, z, x, y))
+        assertContentEquals(mapBytes, h.read(Holdings.Role.DEM, z, x, y)?.bytes)
+        // The newer map lacks the tile: the area ranked between the two maps answers, not the older map nor the newer one's ancestor.
+        val lacks = held(listOf(holedMap("newer", 3, { tz, _, _ -> tz == 14 }), older), listOf(area(demMax = 14, dateMs = 2)), sourceSet = true, cache = browsed)
+        assertEquals(0, lacks.find(Holdings.Role.DEM, z, x, y)?.up)
+        assertEquals("src/dem" to 0, lacks.read(Holdings.Role.DEM, z, x, y)?.let { it.copy to it.up })
+        // Only the browsed tile here, then only the pick's ancestor.
+        val holed = holedMap("newer", 3, { tz, tx, ty -> Triple(tz, tx, ty) == Triple(z, x, y) })
+        val b = held(listOf(holed), emptyList(), sourceSet = true, cache = browsed).read(Holdings.Role.VECTOR, z, x, y)
+        assertEquals(HeldTile.How.BROWSED to 0, b?.let { it.how to it.up })
+        val a = held(listOf(holed), emptyList(), sourceSet = true).read(Holdings.Role.VECTOR, z, x, y)!!
+        assertEquals(listOf(HeldTile.How.PICK, 1, z - 1, x shr 1, y shr 1), listOf(a.how, a.up, a.z, a.x, a.y))
+        assertNull(held(listOf(holed), emptyList(), sourceSet = true).read(Holdings.Role.VECTOR, z, x, y, HeldTiles.HERE), "the caller goes online before it cuts")
+    }
+
+    @Test
+    fun aCopyThatGivesNoBytesIsPassedOver() {
+        val (z, x, y) = tile(14)
+        val h = held(listOf(holedMap("older", 1, { _, _, _ -> false })), listOf(area(demMax = 14, dateMs = 2)), sourceSet = false) { _, _ -> null }
+        assertEquals("src/dem", h.find(Holdings.Role.DEM, z, x, y)?.copy)
+        assertEquals("map:older", h.read(Holdings.Role.DEM, z, x, y)?.copy)
+    }
+
+    @Test
+    fun aClippedTileSaysSoWithItsSchemaAndNamesTheNextWholeOne() {
+        val edge = PackBounds(lon - 0.0001, 46.6, -121.5, 47.0)
+        val (z, x, y) = tile(12)
+        val clipped = holedMap("edge", 9, { _, _, _ -> false }, edge)
+        val alone = held(listOf(clipped), emptyList(), sourceSet = true).read(Holdings.Role.VECTOR, z, x, y)!!
+        assertEquals(listOf(HeldTile.How.CLIPPED, true, MapSchema.OUTDOORS, 0), listOf(alone.how, alone.clipped, alone.schema, alone.up))
+        assertNull(alone.nextWhole)
+        // Under an area and a browsed tile: the whole ones first, the clipped one still there for who draws it over them.
+        val h = held(listOf(clipped), listOf(area()), sourceSet = true, cache = cache(14, setOf(Triple(z, x, y))))
+        val all = h.at(Holdings.Role.VECTOR, z, x, y).toList()
+        assertEquals(listOf(HeldTile.How.PICK, HeldTile.How.BROWSED, HeldTile.How.CLIPPED), all.map { it.how })
+        assertEquals(listOf(false, false, true), all.map { it.clipped })
+        assertEquals(listOf<MapSchema?>(MapSchema.MIXED, MapSchema.MIXED, MapSchema.OUTDOORS), all.map { it.schema })
+        assertEquals("cache", all[0].nextWhole?.copy)
+        assertNull(all[1].nextWhole)
+        assertNull(h.find(Holdings.Role.DEM, z, x, y)?.schema, "elevation has no schema")
+    }
+
+    @Test
+    fun theOverviewComesLastAtItsZoomAndIsNoWholeCopy() {
+        val world = Holdings.Holding("world", Holdings.Kind.OVERVIEW, Holdings.Stored(0, 5, PackBounds(-180.0, -85.0, 180.0, 85.0), true), null)
+        val (z, x, y) = tile(5)
+        val h = held(listOf(world), emptyList(), sourceSet = true, cache = cache(14, setOf(Triple(z, x, y))))
+        assertEquals(listOf("browsed cache", "overview overview:world"), h.order(Holdings.Role.VECTOR, z, x, y))
+        assertNull(h.find(Holdings.Role.VECTOR, z, x, y)?.nextWhole)
+        val (z7, x7, y7) = tile(7)
+        assertEquals(HeldTile.How.OVERVIEW to 2, held(listOf(world), emptyList(), sourceSet = true).read(Holdings.Role.VECTOR, z7, x7, y7)?.let { it.how to it.up })
+    }
+
+    @Test
+    fun theKeyNamesTheBytes() {
+        val (z, x, y) = tile(14)
+        fun key(b: Byte) = held(emptyList(), listOf(area()), sourceSet = false) { _, _ -> byteArrayOf(b) }.read(Holdings.Role.VECTOR, z, x, y)!!.key
+        assertTrue(key(1).startsWith("src/osm/$z/$x/$y~"), key(1))
+        assertTrue(key(1) != key(2), "fetched again under a name with no version")
+        assertEquals("map:fine/$z/$x/$y", held(listOf(map("fine", 14)), emptyList(), sourceSet = false).read(Holdings.Role.VECTOR, z, x, y)!!.key)
+    }
 
     // ---- the downloads' skip ----
 
@@ -102,8 +193,8 @@ class HeldTilesTest {
         val reads = ArrayList<String>()
         val h = held(listOf(map("coarse", 11)), listOf(area()), sourceSet = false) { route, path -> reads += "$route/$path"; bytes }
         val (z, x, y) = tile(15)
-        assertEquals("area", h.deeper(Holdings.Role.DEM, z, x, y)?.holding?.name, "the area stores z15, deeper than the map's z11")
-        assertContentEquals(bytes, h.tile(Holdings.Role.DEM, z, x, y))
+        assertEquals("area", h.name(Holdings.Role.DEM, z, x, y), "the area stores z15, deeper than the map's z11")
+        assertContentEquals(bytes, h.read(Holdings.Role.DEM, z, x, y)?.bytes)
         assertEquals(listOf("dem/$z/$x/$y.png"), reads)
     }
 
@@ -111,20 +202,20 @@ class HeldTilesTest {
     fun anAreaOnlyPhoneDrawsItsCellsWithNoSourceSet() {
         val h = held(emptyList(), listOf(area()), sourceSet = false)
         val (z, x, y) = tile(14)
-        assertEquals("area", h.deeper(Holdings.Role.VECTOR, z, x, y)?.holding?.name)
-        assertEquals("area", h.deeper(Holdings.Role.DEM, z, x, y)?.holding?.name)
-        assertNotNull(h.tile(Holdings.Role.VECTOR, z, x, y))
+        assertEquals("area", h.name(Holdings.Role.VECTOR, z, x, y))
+        assertEquals("area", h.name(Holdings.Role.DEM, z, x, y))
+        assertNotNull(h.read(Holdings.Role.VECTOR, z, x, y))
     }
 
     @Test
     fun ofAMapAndAnAreaAsDeepTheNewerAnswersBothWaysRound() {
         val (z, x, y) = tile(15)
         val newerMap = held(listOf(map("fine", 15, dateMs = 2)), listOf(area(dateMs = 1)), sourceSet = false)
-        assertNull(newerMap.deeper(Holdings.Role.DEM, z, x, y))
-        assertNull(newerMap.tile(Holdings.Role.DEM, z, x, y))
+        assertNull(newerMap.ahead(Holdings.Role.DEM, z, x, y))
+        assertEquals("map:fine", newerMap.read(Holdings.Role.DEM, z, x, y)?.copy)
         val newerArea = held(listOf(map("fine", 15, dateMs = 1)), listOf(area(dateMs = 2)), sourceSet = true)
-        assertEquals("area", newerArea.deeper(Holdings.Role.DEM, z, x, y)?.holding?.name)
-        assertEquals("src/dem", newerArea.found(Holdings.Role.DEM, z, x, y)?.first)
+        assertEquals("area", newerArea.name(Holdings.Role.DEM, z, x, y))
+        assertEquals("src/dem", newerArea.read(Holdings.Role.DEM, z, x, y)?.copy)
     }
 
     @Test
@@ -157,7 +248,7 @@ class HeldTilesTest {
         val edge = PackBounds(lon - 0.0001, 46.6, -121.5, 47.0)
         val (z, x, y) = tile(12)
         val h = held(listOf(map("edge", 14, edge)), listOf(area(dateMs = 0)), sourceSet = true)
-        for (role in Holdings.Role.entries) assertEquals("area", h.deeper(role, z, x, y)?.holding?.name, "$role")
+        for (role in Holdings.Role.entries) assertEquals("area", h.name(role, z, x, y), "$role")
         assertFalse(h.mapStores(Holdings.Role.VECTOR, z, x, y), "a clipped tile is fetched, map or elevation")
     }
 
@@ -165,24 +256,24 @@ class HeldTilesTest {
     fun outsideTheMapsAnotherCopyThanTheOnlinePathReadsAnswersItself() {
         val (z, x, y) = tile(14)
         fun h(reads: String?) = HeldTiles(emptyList(), { listOf(area()) }, { null }, { _, _ -> bytes }, true, onlineReads = { _, _ -> reads })
-        assertNull(h("src/osm").deeper(Holdings.Role.VECTOR, z, x, y), "the same copy: the online path reads and counts it")
-        assertEquals("area", h("other/osm").deeper(Holdings.Role.VECTOR, z, x, y)?.holding?.name)
-        assertEquals("area", h(null).deeper(Holdings.Role.VECTOR, z, x, y)?.holding?.name)
+        assertNull(h("src/osm").ahead(Holdings.Role.VECTOR, z, x, y), "the same copy: the online path reads and counts it")
+        assertEquals("area", h("other/osm").name(Holdings.Role.VECTOR, z, x, y))
+        assertEquals("area", h(null).name(Holdings.Role.VECTOR, z, x, y))
     }
 
     @Test
     fun theMapAnswersAboveTheAreasZooms() {
         val h = held(listOf(map("coarse", 11)), listOf(area()), sourceSet = false)
         val (z, x, y) = tile(9)
-        assertNull(h.deeper(Holdings.Role.DEM, z, x, y), "the area holds z10 and deeper only")
+        assertNull(h.ahead(Holdings.Role.DEM, z, x, y), "the area holds z10 and deeper only")
     }
 
     @Test
     fun aCachedTileRanksByItsSourcesStoredDepth() {
         val (z, x, y) = tile(12)
         val c = cache(12, setOf(Triple(z, x, y)))
-        assertEquals("cache", held(listOf(map("coarse", 11)), emptyList(), sourceSet = true, cache = c).deeper(Holdings.Role.DEM, z, x, y)?.holding?.name)
-        assertNull(held(listOf(map("fine", 14)), emptyList(), sourceSet = true, cache = c).deeper(Holdings.Role.DEM, z, x, y))
+        assertEquals("cache", held(listOf(map("coarse", 11)), emptyList(), sourceSet = true, cache = c).name(Holdings.Role.DEM, z, x, y))
+        assertNull(held(listOf(map("fine", 14)), emptyList(), sourceSet = true, cache = c).ahead(Holdings.Role.DEM, z, x, y))
     }
 
     @Test
@@ -198,7 +289,7 @@ class HeldTilesTest {
     fun aMissingHeldCellFallsBackToTheMap() {
         val h = held(listOf(map("coarse", 11)), listOf(area()), sourceSet = false) { _, _ -> null }
         val (z, x, y) = tile(15)
-        assertNull(h.tile(Holdings.Role.DEM, z, x, y))
+        assertEquals("map:coarse" to 4, h.read(Holdings.Role.DEM, z, x, y)?.let { it.copy to it.up })
     }
 
     // ---- the callers ----

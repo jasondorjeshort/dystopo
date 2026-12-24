@@ -415,8 +415,8 @@ lookup for what the phone holds at a point or a tile (`tile` / `point`: the maps
 cache, the overview, a map that is off listed as holding nothing, and the deeper zoom the network would add); `GET /holdings`
 reports it and `GET /why` reads its maps and its vector answer from it. The sky views' terrain read (`MergedTerrain`) orders
 whole maps, deepest first, then the newer (T569 moves it onto the pick).
-T356 (ADR 0066 decision 1): **the tile paths read everything the phone holds.** `HeldTiles` (`app/TileService.kt`) says which
-area or browsed tile answers in place of the maps, for the DEM tile and the contour and shade tiles made over it (through the
+T356 (ADR 0066 decision 1): **the tile paths read everything the phone holds**, through one door (T565b: `HeldTiles.read`,
+`app/TileService.kt`; `android-online.md`, One pick for the map and elevation). An area or a browsed tile may answer in place of the maps, for the DEM tile and the contour and shade tiles made over it (through the
 online pyramid, `OnlineTiles.packDem`, or with no source set a pyramid of what the phone holds). They are read from the phone
 only, each at the copy the pick names, so an area answers in airplane mode and with no source set at all (no server, direct
 reading off). Outside the maps with a source set the online path reads the phone first, and the network only where the phone

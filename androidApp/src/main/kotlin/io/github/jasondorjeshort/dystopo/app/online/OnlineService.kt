@@ -71,11 +71,15 @@ class OnlineService private constructor(private val app: DystopoApp) {
 
     /** T565b: which copy of a map or elevation block the phone uses, for every reader ([io.github.jasondorjeshort.dystopo.app.HeldPicks]). */
     val picks: io.github.jasondorjeshort.dystopo.app.HeldPicks by lazy {
-        io.github.jasondorjeshort.dystopo.app.HeldPicks(io.github.jasondorjeshort.dystopo.app.areas.Areas::areaHoldings) { io.github.jasondorjeshort.dystopo.app.areas.Areas.isPinned(it) }.also { p ->
+        io.github.jasondorjeshort.dystopo.app.HeldPicks(io.github.jasondorjeshort.dystopo.app.areas.Areas::areaHoldings, loading = { !cache.ready }) { io.github.jasondorjeshort.dystopo.app.areas.Areas.isPinned(it) }.also { p ->
             cache.onIndex += p::indexChanged
+            cache.onPut = p::stored
             cells.onRecord = p::recordChanged
         }
     }
+
+    /** T565b: which copy answered each tile drawn; one for the app: after a reload MapLibre draws what it stored without asking again. */
+    internal val servedTiles = io.github.jasondorjeshort.dystopo.app.ServedTiles()
 
     /** T565a: the one door to the tiles held, for every reader of them. */
     internal val heldReader: HeldReader = LooseTiles(cache) { cells }
@@ -378,6 +382,9 @@ class OnlineService private constructor(private val app: DystopoApp) {
     val stalledOsm = StalledOsmTiles()
 
     /** Times the map's vector source was replaced to draw recovered tiles ([OsmSourceRefresh]; in the style's tile URL version). */
+    /** T565b: the records of the last [CoveredOsmRefresh]es (`GET /online` `stalledOsm.covered`). */
+    private val coveredRefreshes = ArrayDeque<Map<String, Any?>>()
+
     val osmSourceRefreshes = AtomicLong()
     @Volatile private var lastOsmRefresh: Map<String, Any?>? = null
     /** T144: recoveries coalesced into one source refresh per settle window; a refresh skipped mid-style-load stays wanted. */
@@ -420,9 +427,10 @@ class OnlineService private constructor(private val app: DystopoApp) {
             val (dem, osm) = app.tiles.changedInView()
             if (osm) osmCopiesChanged = true
             // At rest and one refresh at a time, as the elevation's batch; tiles panned to meanwhile are asked for with their new copy.
-            if (osmCopiesChanged && !app.map.animating && app.map.fullyLoaded && !SeamlessDemRefresh.running && !CoveredOsmRefresh.running) {
+            if (osmCopiesChanged && VectorRedraw.due(now, osmCopiesAt, app.map.movingInView(), app.tiles.downloadingInView()) && !app.map.animating && app.map.fullyLoaded && !SeamlessDemRefresh.running && !CoveredOsmRefresh.running) {
                 osmCopiesChanged = false
-                CoveredOsmRefresh.start(app, app.tiles.style()) { lastOsmRefresh = it + ("at" to System.currentTimeMillis()) }
+                osmCopiesAt = now
+                CoveredOsmRefresh.start(app, app.tiles.style()) { if (it["skipped"] in CoveredOsmRefresh.AGAIN) osmCopiesChanged = true; lastOsmRefresh = it + ("at" to System.currentTimeMillis()); synchronized(coveredRefreshes) { coveredRefreshes.addLast(it); if (coveredRefreshes.size > 40) coveredRefreshes.removeFirst() } }
             }
             if (dem) BehindRefresh.copiesChanged(now)
             if (osmRefresh.claim(now)) refreshOsmSource()
@@ -453,7 +461,8 @@ class OnlineService private constructor(private val app: DystopoApp) {
     }
 
     /** T144: the style JSON is made here; the swap is posted to the UI thread, not awaited. A swap skipped mid-style-load is wanted again. */
-    private var osmCopiesChanged = false // T565b: only [retryStalled]'s thread
+    @Volatile private var osmCopiesChanged = false // T565b: [retryStalled]'s, set again where its refresh met a style load
+    private var osmCopiesAt = System.currentTimeMillis()
 
     private fun refreshOsmSource() {
         osmSourceRefreshes.incrementAndGet() // first: the new style URL carries it, so MapLibre takes it as a new tile set
@@ -797,7 +806,7 @@ class OnlineService private constructor(private val app: DystopoApp) {
         "unavailableServed" to unavailableServed.get(), "probesSkipped" to probesSkipped.get(), // T387
         "wider" to widerJson(), // T254: tiles cut from a wider zoom the phone holds
         "behind" to BehindRefresh.json(), // T368: the fetches behind what the phone holds and their batched refreshes
-        "stalledOsm" to stalledOsm.json() + osmRefresh.json() + linkedMapOf("sourceRefreshes" to osmSourceRefreshes.get(), "lastSourceRefresh" to lastOsmRefresh), // T138; T144: settleMs, refreshes
+        "stalledOsm" to stalledOsm.json() + osmRefresh.json() + linkedMapOf("sourceRefreshes" to osmSourceRefreshes.get(), "lastSourceRefresh" to lastOsmRefresh, "covered" to synchronized(coveredRefreshes) { coveredRefreshes.toList() }), // T565b; T138; T144: settleMs, refreshes
         "stalledDem" to stalledDem.json() + demRefresh.json() + linkedMapOf( // T155
             "sourceRefreshes" to demSourceRefreshes.get(), "lastSourceRefresh" to lastDemRefresh, "retrying" to demRetrying.get(),
             "canaries" to demCanaries.get(), "canaryGapMs" to canaryGapMs, "sourcesAnswered" to demSourcesAnswered.get(),

@@ -17,12 +17,20 @@ import java.util.concurrent.atomic.AtomicLong
  * read) and kept until a tile of the block comes or goes ([indexChanged]) or the maps or areas themselves change. Nothing is
  * worked out where a tile lands, so a running download costs the map only the blocks it draws.
  *
- * [generation] grows with every change of what an area or a map holds; [generationOf] is the value at which one block's answer
- * last changed, the key for whatever is made from that block: a download elsewhere does not turn it over. [HeldBlock.id] is
- * the same as a name that holds over a restart.
+ * Two numbers tell a reader when to look again. [generation] grows with every change of what the areas and maps hold: "look at
+ * the blocks you drew". [generationOf] is one block's: a number given once and never again, new whenever the block's answer
+ * changes (another order, a tile that came or went, one stored again under its copy's name), so what is made from the block is
+ * kept in memory under (block, number); a download elsewhere does not turn it over. Outside both: browsed tiles, which are in no
+ * block. A block asked for after [KEEP] others gets a new number though nothing changed, and numbers start again with the app, so
+ * what is kept for long is kept under [HeldBlock.id].
+ *
+ * While the tile cache's index loads ([loading]) every key of every area is told in turn: [generation] then moves, and a pick is
+ * worked out again, at most once in [LOAD_MS] (what the index lacks a pick looks for on the disk, so it is right before).
  */
 class HeldPicks(
     private val areas: () -> List<Holdings.Holding>,
+    private val loading: () -> Boolean = { false },
+    private val clock: () -> Long = System::currentTimeMillis,
     /** Whether the tile cache's entry belongs to a downloaded area (a browsed tile changes no pick). */
     private val counts: (String) -> Boolean,
 ) {
@@ -33,20 +41,37 @@ class HeldPicks(
 
     @Volatile private var now = Now(emptyList(), emptyList(), emptyList())
 
-    /** [touched] counts what may have changed the block; [seen] is the count [block] was worked out at, from [of]. */
+    /** [touched] counts what may have changed the block, [stored] the tiles put under an area's name; [kept] was worked out at those counts. */
     private class Entry {
         val touched = AtomicLong()
+        val stored = AtomicLong()
         @Volatile var kept: Kept? = null
     }
 
-    private class Kept(val seen: Long, val of: Now, val block: HeldBlock, val generation: Long)
+    private class Kept(val seen: Long, val stored: Long, val of: Now, val at: Long, val block: HeldBlock, val generation: Long)
 
     private val entries = object : LinkedHashMap<BlockKey, Entry>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<BlockKey, Entry>?) = size > KEEP
     }
 
     private val changes = AtomicLong()
-    val generation: Long get() = changes.get()
+    private val numbers = AtomicLong()
+
+    /** Keys the index's load told of since [changes] last moved for them, at [movedAt]. */
+    @Volatile private var pending = false
+    @Volatile private var movedAt = 0L
+
+    val generation: Long get() {
+        if (pending) synchronized(changes) {
+            val now = clock()
+            if (pending && (!loading() || now - movedAt !in 0 until LOAD_MS)) {
+                pending = false
+                movedAt = now
+                changes.incrementAndGet()
+            }
+        }
+        return changes.get()
+    }
 
     /** Picks worked out and picks answered from what was kept, and the time the first took (`GET /holdings` `picks`). */
     val made = Timing(keepRecent = 12)
@@ -67,17 +92,18 @@ class HeldPicks(
     private fun kept(key: BlockKey): Kept {
         val n = now()
         val e = synchronized(entries) { entries.getOrPut(key) { Entry() } }
-        fun good(): Kept? = e.kept?.takeIf { it.seen == e.touched.get() && it.of === n }
+        val at = generation
+        fun good(): Kept? = e.kept?.takeIf { it.of === n && (it.seen == e.touched.get() || it.at == at && it.stored == e.stored.get() && loading()) }
         good()?.let { reused.incrementAndGet(); return it }
         return synchronized(e) {
             good() ?: run {
                 val seen = e.touched.get() // before the tiles are read: a change meanwhile makes the next ask work it out again
-                val at = generation
+                val stored = e.stored.get()
                 val started = System.nanoTime()
                 val b = Holdings.block(key, n.all)
                 made.add((System.nanoTime() - started) / 1e6, mapOf("block" to key.toString()))
                 val old = e.kept
-                Kept(seen, n, b, if (old != null && old.block.id == b.id) old.generation else at).also { e.kept = it }
+                Kept(seen, stored, n, at, b, if (old != null && old.stored == stored && old.block.id == b.id) old.generation else numbers.incrementAndGet()).also { e.kept = it }
             }
         }
     }
@@ -85,20 +111,32 @@ class HeldPicks(
     /** What the phone holds of [key], the pick first. Any thread but the UI's. */
     fun block(key: BlockKey): HeldBlock = kept(key).block
 
-    /** [generation] when the answer for [key] last changed (or, for one not asked for in a while, now). */
+    /** The number of [key]'s answer now: another whenever the answer is another (see the class), never [generation]'s. */
     fun generationOf(key: BlockKey): Long = kept(key).generation
 
     /** The tile cache's hook (`TileCache.onIndex`): under its lock, so nothing is worked out here. */
     fun indexChanged(key: String, @Suppress("UNUSED_PARAMETER") present: Boolean) {
+        val b = blockOf(key) ?: return
+        synchronized(entries) { entries[b] }?.touched?.incrementAndGet() // before [generation] moves, for whoever looks again because it did
+        if (loading()) pending = true else if (counts(key)) changes.incrementAndGet()
+    }
+
+    /** The tile cache's other hook (`TileCache.onPut`): a tile was stored, perhaps again under the name of one held before. */
+    fun stored(key: String) {
+        val b = blockOf(key) ?: return
+        if (!counts(key)) return
+        synchronized(entries) { entries[b] }?.let { it.stored.incrementAndGet(); it.touched.incrementAndGet() }
+        changes.incrementAndGet()
+    }
+
+    private fun blockOf(key: String): BlockKey? {
         val layer = when (key.substringAfter('/').substringBefore('/').substringBefore('@')) {
             BlockLayer.MAP.route -> BlockLayer.MAP
             BlockLayer.ELEVATION.route -> BlockLayer.ELEVATION
-            else -> return
+            else -> return null
         }
-        val (z, x, y) = AreaPins.tileOf(key) ?: return
-        val b = BlockKey.of(layer, z, x, y) ?: return
-        if (counts(key)) changes.incrementAndGet()
-        synchronized(entries) { entries[b] }?.touched?.incrementAndGet()
+        val (z, x, y) = AreaPins.tileOf(key) ?: return null
+        return BlockKey.of(layer, z, x, y)
     }
 
     /**
@@ -109,15 +147,16 @@ class HeldPicks(
         val layer = BlockLayer.entries.firstOrNull { it.route == cell.route } ?: return
         val step = if (cell.z in layer.root..layer.holds) 1 shl (cell.z - layer.root) else 1 // tiles a side of one block here
         for (y in 0 until cell.side step step) for (x in 0 until cell.side step step) {
-            val b = BlockKey.of(layer, cell.z, (cell.cx shl cell.shift) + x, (cell.cy shl cell.shift) + y) ?: return
+            val b = BlockKey.of(layer, cell.z, (cell.cx shl cell.shift) + x, (cell.cy shl cell.shift) + y) ?: continue
             synchronized(entries) { entries[b] }?.touched?.incrementAndGet()
         }
+        changes.incrementAndGet()
     }
 
     /** Works every pick out again: what the copies are judged by became known (the cells' records, read after the tiles' index). */
     fun reconsider() {
-        changes.incrementAndGet()
         synchronized(entries) { entries.values.forEach { it.touched.incrementAndGet() } }
+        changes.incrementAndGet()
     }
 
     fun json(): Map<String, Any?> = linkedMapOf(
@@ -125,6 +164,9 @@ class HeldPicks(
     )
 
     private companion object {
+        /** While the index loads, the least time between two moves of [generation]. */
+        const val LOAD_MS = 1_000L
+
         /** Blocks kept: a screen draws some twenty of each layer. */
         const val KEEP = 2048
     }

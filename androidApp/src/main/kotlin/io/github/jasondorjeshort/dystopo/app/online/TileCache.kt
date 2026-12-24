@@ -834,6 +834,9 @@ class TileCache(
      */
     val onIndex: MutableList<(String, Boolean) -> Unit> = java.util.concurrent.CopyOnWriteArrayList()
 
+    /** T565b: told of each key [put] stored, a new one or one held before (which [onIndex] does not hear of): quick, under the lock. */
+    @Volatile var onPut: ((String) -> Unit)? = null
+
     /** T443b: tells every [onIndex] hook (under the lock). */
     private fun tellIndex(key: String, present: Boolean) {
         for (h in onIndex) h(key, present)
@@ -1737,6 +1740,7 @@ class TileCache(
                     } else {
                         addEntry(key, stored.size, minute, pinned)
                     }
+                    onPut?.invoke(key) // T565b
                     putEnds(key) // T593: with the add: a removal from here on finds the entry, and records its going
                     added = true
                 }

@@ -28,7 +28,7 @@ The style asks the map for tiles to the deepest zoom anything on the phone holds
 cut a missing tile only from an offline map's ancestor (`packWider`), never from an area's: every deeper tile over the
 shallower area answered 404, and the map drew nothing in its place. Contours went the same way.
 
-T565b takes the ancestor from any copy the pick knows (`HeldTiles.whole`) and makes contours and shade over the area's wider
+T565b takes the ancestor from any copy the pick knows (`HeldTiles.read`) and makes contours and shade over the area's wider
 elevation (`HeldTiles.makesOver`). The same four views then draw the lake, its name, the trails and the contours.
 
 This is the one state found that gives the owner's symptom. Whether the phone was in it on that flight is not known; were it

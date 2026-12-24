@@ -123,8 +123,8 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
 
         /** T565b: when its data was made, else when its file came to the phone (step 4 of the pick). */
         val dateMs: Long by lazy { osm?.let { PackPrecedence.dataMs(it.metadata) } ?: (osm ?: dem)?.file?.lastModified() ?: 0L }
-        private val demId: String by lazy { "map:$name@" + (dem?.let { packIdentity(it.file) } ?: "none") }
-        private val osmId: String by lazy { "map:$name@" + (osm?.let { packIdentity(it.file) } ?: "none") }
+        internal val demId: String by lazy { "map:$name@" + (dem?.let { packIdentity(it.file) } ?: "none") }
+        internal val osmId: String by lazy { "map:$name@" + (osm?.let { packIdentity(it.file) } ?: "none") }
 
         /** T565b: the map as the lookup's holding, its parts of a block by the tiles its archives hold. */
         val holding: Holdings.Holding by lazy {
@@ -180,6 +180,16 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
         return Holdings.ranked(role, z, x, y, from, zooms, blockOf).first.sortedBy { it.how == Holdings.How.EDGE } // T41: the first holding all of it, before one clipped there
             .map { m -> if (m.holding === worldHolding) world!! else regions.first { it.holding === m.holding }.let { r -> if (role == Holdings.Role.DEM) r.dem!! else r.osm!! } }
     }
+
+    private val worldId: String by lazy { "map:$WORLD_NAME@" + (world?.let { packIdentity(it.file) } ?: "none") }
+
+    /** T565b: the name of [h]'s archive of [role] as a copy, `map:<name>@<identity>` ([HeldBlock]); the overview's too, which is in no block. */
+    fun copyOf(h: Holdings.Holding, role: Holdings.Role): String =
+        regions.firstOrNull { it.holding === h }?.let { if (role == Holdings.Role.DEM) it.demId else it.osmId } ?: worldId
+
+    /** T565b: tile z/x/y of the archive [copyOf] names [copy]; null when it lacks it or is not open. */
+    fun read(copy: String, role: Holdings.Role, z: Int, x: Int, y: Int): ByteArray? =
+        (if (role == Holdings.Role.DEM) regions.firstOrNull { it.demId == copy }?.dem else regions.firstOrNull { it.osmId == copy }?.osm ?: world?.takeIf { copy == worldId })?.tile(z, x, y)
 
     /** The pack name an archive belongs to (T264: [WORLD_NAME] for the world overview). */
     fun packOf(p: Pack): String? = if (p === world) WORLD_NAME else regions.firstOrNull { it.dem === p || it.osm === p }?.name
