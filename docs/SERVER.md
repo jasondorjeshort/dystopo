@@ -65,10 +65,11 @@ docker run -d --name dystopo -p 8080:8080 \
   unmodified and separate, and they are never on the server's classpath.
 - CI builds and starts the image on every push and (T66) builds an outdoors offline map inside it: the cache
   volume is a host directory whose `planetiler/` aux files are kept in an Actions cache between runs
-  (key `planetiler-aux-v1`), the config lists Geofabrik's Liechtenstein under `extractDownloads`, a box
-  no extract covers must be a 422 (T597: the answers are printed, and a 503 for an unread outline is asked again, T598: for 3
-  minutes, as is a build whose extract could not be downloaded; the region's outline is kept between runs, fetched fresh each
-  month, the extract never), and a small box inside it at z8 to z10 must come back `done` with
+  (key `planetiler-aux-<hash of their addresses>-<month>`), the config lists Geofabrik's Liechtenstein under `extractDownloads`, a box
+  no extract covers must be a 422 (the answers are printed). T603: the URL the config names is a static server on the CI
+  runner, so the server's own download and checksum are tested without the public host; the runner keeps the extract and its
+  outline between runs and asks the public host only when they are not kept (a kept file that is
+  wrong makes every run red until its entry is deleted: `gh cache list`, `gh cache delete extract-<name>-<sha256>`). A small box inside the extract at z8 to z10 must come back `done` with
   `osmSource: extract`, `osmProfile: outdoors` and appear in `/catalog`. The `image` job also checks
   `/healthz`, the token, `/catalog` and that tilebuild is available.
 
