@@ -12,6 +12,7 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.SaveFile
 import io.github.jasondorjeshort.dystopo.app.safeFileStem
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.app.tracking.Tracking
 import io.github.jasondorjeshort.dystopo.model.RouteGpx
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
@@ -507,10 +508,7 @@ object KeptFolder {
     }
 
     private fun save() {
-        val f = file()
-        val tmp = File(f.parentFile, "$FILE.tmp")
-        tmp.writeText(MiniJson.encode(state.json()))
-        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        runCatching { ReplaceFile.write(file(), MiniJson.encode(state.json())) }.onFailure { Log.w(TAG, "the ledger could not be saved", it) } // T593: the older one stays
     }
 
     // ---- the store, as the passes read it ----

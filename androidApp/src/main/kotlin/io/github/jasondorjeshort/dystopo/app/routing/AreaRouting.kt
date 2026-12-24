@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.online.HeapGuard
 import io.github.jasondorjeshort.dystopo.app.search.AreaTiles
 import io.github.jasondorjeshort.dystopo.app.search.PlaceSearch
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
 import io.github.jasondorjeshort.dystopo.routing.EndDiscs
 import io.github.jasondorjeshort.dystopo.routing.GraphBuildSize
@@ -1114,7 +1115,7 @@ object AreaRouting {
                         s.file.parentFile?.mkdirs()
                         val tmp = File(s.file.path + ".tmp")
                         tmp.writeBytes(bytes)
-                        if (!tmp.renameTo(s.file)) { s.file.delete(); tmp.renameTo(s.file) }
+                        runCatching { ReplaceFile.replace(tmp, s.file) }.onFailure { Log.w(RoutePlanner.TAG, "the roads graph could not be saved", it) } // T593: this process routes on it all the same
                         s.archive = GraphTileFile.open(bytes)
                         s.buildMs = SystemClock.elapsedRealtime() - t0
                         s.timings = builder.stats?.timingsMs

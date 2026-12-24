@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.app.packs
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.PackFiles
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.packs.CatalogPack
 import io.github.jasondorjeshort.dystopo.packs.CatalogStatus
 import io.github.jasondorjeshort.dystopo.packs.DerivedFile
@@ -117,10 +118,8 @@ class PackCatalogClient(private val manager: PackManager, packsDir: File) {
 
     @Synchronized
     private fun writeRecord(name: String, m: Map<String, Any?>) {
-        val f = recordFile(name)
-        val tmp = File(storeDir, "$name.json.tmp")
-        tmp.writeText(MiniJson.encode(m))
-        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        // T593: the record before it stays; a file it does not describe is hashed again in the background.
+        runCatching { ReplaceFile.write(recordFile(name), MiniJson.encode(m)) }.onFailure { Log.w(PackManager.TAG, "the record of $name could not be saved", it) }
     }
 
     private fun fileFacts(f: File, sha: String) = linkedMapOf("path" to f.absolutePath, "bytes" to f.length(), "mtime" to f.lastModified(), "sha256" to sha)

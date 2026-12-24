@@ -12,6 +12,7 @@ import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.search.MapCoverage
 import io.github.jasondorjeshort.dystopo.app.search.PlaceSearch
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.app.tracking.Tracking
 import io.github.jasondorjeshort.dystopo.model.Route
 import io.github.jasondorjeshort.dystopo.model.RoutePath
@@ -246,9 +247,8 @@ object RouteSession {
         runCatching {
             val f = sessionFile()
             if (p == null || s == null || e == null) { f.delete(); return@runCatching }
-            val tmp = File(f.path + ".tmp")
-            tmp.writeText(SessionRoute.encode(p, s.lat to s.lon, e.lat to e.lon, System.currentTimeMillis(), s, e, kind?.kind, kind?.reason, fuelNow), Charsets.UTF_8)
-            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+            val text = SessionRoute.encode(p, s.lat to s.lon, e.lat to e.lon, System.currentTimeMillis(), s, e, kind?.kind, kind?.reason, fuelNow)
+            ReplaceFile.write(f, text)
         }.onFailure { Log.w(RoutePlanner.TAG, "could not save the unsaved route", it) }
     }
 

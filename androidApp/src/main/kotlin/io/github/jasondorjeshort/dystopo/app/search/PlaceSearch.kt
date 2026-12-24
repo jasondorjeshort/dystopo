@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.app.FileRangeSource
 import io.github.jasondorjeshort.dystopo.app.gunzip
 import io.github.jasondorjeshort.dystopo.app.online.OnlineTiles
 import io.github.jasondorjeshort.dystopo.app.online.OnlineView
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.pmtiles.Compression
@@ -582,7 +583,7 @@ object PlaceSearch {
                 s.file.parentFile?.mkdirs()
                 val tmp = File(s.file.path + ".tmp")
                 tmp.writeBytes(bytes)
-                if (!tmp.renameTo(s.file)) { s.file.delete(); tmp.renameTo(s.file) }
+                runCatching { ReplaceFile.replace(tmp, s.file) }.onFailure { Log.w(TAG, "the index ${s.file.name} could not be saved", it) } // T593: this process searches it all the same
                 s.buildMs = SystemClock.elapsedRealtime() - t0
                 s.index = idx
                 s.stale = false

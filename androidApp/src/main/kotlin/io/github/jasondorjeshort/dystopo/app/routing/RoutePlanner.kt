@@ -11,6 +11,7 @@ import io.github.jasondorjeshort.dystopo.app.TileService
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.gunzip
 import io.github.jasondorjeshort.dystopo.app.online.HeapGuard
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.gpx.Gpx
 import io.github.jasondorjeshort.dystopo.gpx.GpxDocument
 import io.github.jasondorjeshort.dystopo.model.Route
@@ -343,7 +344,7 @@ object RoutePlanner {
             if (!s.cancelled) s.stopped = true
             throw Cancelled()
         }
-        if (!tmp.renameTo(s.file)) { s.file.delete(); tmp.renameTo(s.file) }
+        ReplaceFile.replace(tmp, s.file)
     }
 
     /** T559, pure (`GraphBuildsTest`): whether a finished build's file is kept. */
