@@ -281,14 +281,14 @@ object Holdings {
      * T565b: the members of tile z/x/y among [holdings], best first: those holding all of it in the order of the pick ([blockOf],
      * asked only where two do), then the browsed tile; then what is past its own depth here (a map making the tile from its
      * ancestor, or a browsed tile deeper than its source stores) and a map whose archive has no such tile ([How.LACKS]), the
-     * deepest first; then a tile clipped at an archive's edge; the world overview last. [zooms] is the zoom rule the maps answer by.
+     * deepest first; then the world overview; a tile clipped at an archive's edge last (at z0 to z5 a map's part is a speck on the world). [zooms] is the zoom rule the maps answer by.
      */
     fun ranked(role: Role, z: Int, x: Int, y: Int, holdings: List<Holding>, zooms: PackRoleZooms = role.zooms, blockOf: (BlockKey) -> HeldBlock = { block(it, holdings) }): Pair<List<Member>, HeldBlock?> {
         val asked = holdings.filter { !it.off }.mapNotNull { member(it, role, z, x, y, zooms) }
         if (asked.size < 2) return asked to null
         fun group(m: Member) = when {
-            m.holding.kind == Kind.OVERVIEW -> 4
-            m.how == How.EDGE -> 3
+            m.holding.kind == Kind.OVERVIEW -> 3
+            m.how == How.EDGE -> 4
             m.how == How.SYNTHESISES || m.how == How.LACKS || m.holding.kind == Kind.CACHE && z > m.depth -> 2
             m.holding.kind == Kind.CACHE -> 1
             else -> 0

@@ -104,9 +104,6 @@ object OsmSourceRefresh {
 object CoveredOsmRefresh {
     const val AHEAD = "osm~next"
     private const val STYLE_CHANGED = "style changed"
-
-    /** The `skipped` reasons after which it is asked for again: a style loaded meanwhile, at the same address, draws what was stored. */
-    val AGAIN: Set<Any?> = setOf(OsmSourceRefresh.STYLE_LOADING, STYLE_CHANGED)
     private const val WAIT_MS = 10_000L
     private const val SNAPSHOT_MS = 2_000L
     private const val LOOK_MS = 50L
@@ -194,9 +191,13 @@ object CoveredOsmRefresh {
             fun end(why: String) {
                 if (ended) return
                 ended = true
-                map.removeOnCameraMoveListener(moved)
-                cover?.let { view.removeView(it) }
                 record += mapOf("covered" to (cover != null), "ended" to why, "ms" to now() - t0, "positionHeldMs" to if (newer > 0 && cover != null) now() - shownAt else 0L)
+                // On the main thread, from the map's own listener too: nothing is thrown on, and a frame that could not be taken off is not seen.
+                eachOf(
+                    { cover?.let { view.removeView(it) } },
+                    { cover?.takeIf { it.parent != null }?.let { it.visibility = android.view.View.GONE; it.setImageDrawable(null) } },
+                    { map.removeOnCameraMoveListener(moved) },
+                )?.let { record["skipped"] = "error: ${it.message}" }
             }
             moved = org.maplibre.android.maps.MapLibreMap.OnCameraMoveListener { end("camera moved") }
             map.addOnCameraMoveListener(moved)
@@ -220,6 +221,43 @@ object CoveredOsmRefresh {
         }
         app.map.shownFrame(::go)
         main.postDelayed({ go(null) }, SNAPSHOT_MS)
+    }
+}
+
+/** Runs every one of [steps], whatever those before it threw; the first failure, or null. */
+internal fun eachOf(vararg steps: () -> Unit): Throwable? {
+    var first: Throwable? = null
+    for (s in steps) runCatching(s).onFailure { if (first == null) first = it }
+    return first
+}
+
+/**
+ * T565b: when a redraw that was skipped or failed is asked for again. [ServedTiles.stale] tells of a changed tile once, so none may
+ * be lost: after every skip, whatever its reason, [FIRST_MS] later, twice as long after each further one, at most [MOST_MS].
+ * Thread-safe, tested.
+ */
+class RedrawRetry {
+    private var skips = 0
+    private var at = Long.MIN_VALUE
+
+    @Synchronized
+    fun due(now: Long): Boolean = now >= at
+
+    /** A redraw ended at [now], [skipped] (its reason) or null; true where it is wanted again. */
+    @Synchronized
+    fun ended(skipped: Any?, now: Long): Boolean {
+        if (skipped == null) {
+            skips = 0
+            at = Long.MIN_VALUE
+            return false
+        }
+        at = now + minOf(MOST_MS, FIRST_MS shl minOf(skips++, 5))
+        return true
+    }
+
+    companion object {
+        const val FIRST_MS = 2_000L
+        const val MOST_MS = 60_000L
     }
 }
 

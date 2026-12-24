@@ -177,7 +177,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
     /** Every archive of [role] answering tile z/x/y by [zooms], best first ([Holdings.ranked]). */
     private fun candidates(role: Holdings.Role, z: Int, x: Int, y: Int, zooms: PackRoleZooms): List<Pack> {
         val from = if (role == Holdings.Role.DEM) demHoldings else osmHoldings + listOfNotNull(worldHolding)
-        return Holdings.ranked(role, z, x, y, from, zooms, blockOf).first.sortedBy { it.how == Holdings.How.EDGE } // T41: the first holding all of it, before one clipped there
+        return Holdings.ranked(role, z, x, y, from, zooms, blockOf).first // T41: one holding all of it (the overview too) before one clipped there
             .map { m -> if (m.holding === worldHolding) world!! else regions.first { it.holding === m.holding }.let { r -> if (role == Holdings.Role.DEM) r.dem!! else r.osm!! } }
     }
 

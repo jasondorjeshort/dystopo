@@ -54,6 +54,14 @@ class OnlineService private constructor(private val app: DystopoApp) {
     )
     init { io.github.jasondorjeshort.dystopo.app.StartupTrace.mark("OnlineService: after TileCache") } // T228
 
+    /** T565b: which copy of a map or elevation block the phone uses, for every reader ([io.github.jasondorjeshort.dystopo.app.HeldPicks]). Before [cells], whose load asks it. */
+    val picks: io.github.jasondorjeshort.dystopo.app.HeldPicks by lazy {
+        io.github.jasondorjeshort.dystopo.app.HeldPicks(io.github.jasondorjeshort.dystopo.app.areas.Areas::areaHoldings, loading = { !cache.ready }) { io.github.jasondorjeshort.dystopo.app.areas.Areas.isPinned(it) }.also { p ->
+            cache.onIndex += p::indexChanged
+            cache.onPut = p::stored
+        }
+    }
+
     /**
      * T443b (ADR 0060 as amended 2026-12-03): the cell ledger beside the index, `no_backup/tiles.cells` ([CellLedger]): its header
      * follows the index's snapshot writes, Clear empties it, a tile removed takes its cell's record off; read once the index is whole.
@@ -66,16 +74,8 @@ class OnlineService private constructor(private val app: DystopoApp) {
         cache.snapshotHooks += l
         cache.clearHooks += { l.cleared(cache.generation) }
         cache.onIndex += l::indexChanged
+        l.onRecord = { picks.recordChanged(it) } // T565b: here, not by [picks]: the load below may make those before `cells` is set
         cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { between, tile, other -> cache.forEachTile(between, tile, other) }; picks.reconsider() }, "cell-ledger-load").apply { isDaemon = true }.start() } // T565b: its marks and dates rank the copies
-    }
-
-    /** T565b: which copy of a map or elevation block the phone uses, for every reader ([io.github.jasondorjeshort.dystopo.app.HeldPicks]). */
-    val picks: io.github.jasondorjeshort.dystopo.app.HeldPicks by lazy {
-        io.github.jasondorjeshort.dystopo.app.HeldPicks(io.github.jasondorjeshort.dystopo.app.areas.Areas::areaHoldings, loading = { !cache.ready }) { io.github.jasondorjeshort.dystopo.app.areas.Areas.isPinned(it) }.also { p ->
-            cache.onIndex += p::indexChanged
-            cache.onPut = p::stored
-            cells.onRecord = p::recordChanged
-        }
     }
 
     /** T565b: which copy answered each tile drawn; one for the app: after a reload MapLibre draws what it stored without asking again. */
@@ -147,6 +147,14 @@ class OnlineService private constructor(private val app: DystopoApp) {
 
     /** T249: the thread that writes the tile index's snapshot. */
     private val snapshotThread = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "tile-index-snapshot").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+
+    /** T565b: the records of the last [CoveredOsmRefresh]es (`GET /online` `stalledOsm.covered`). */
+    private val coveredRefreshes = ArrayDeque<Map<String, Any?>>()
+
+    // T565b: [retryStalled]'s, which the init below schedules: the vector source is to be made again, since when it was last, and when after a skip.
+    @Volatile private var osmCopiesChanged = false
+    private var osmCopiesAt = System.currentTimeMillis()
+    private val osmCopiesRetry = RedrawRetry()
 
     init {
         configure(AppSettings.server)
@@ -381,9 +389,6 @@ class OnlineService private constructor(private val app: DystopoApp) {
     /** Vector tiles answered empty because their fetch failed, fetched again later ([retryStalledOsm]). */
     val stalledOsm = StalledOsmTiles()
 
-    /** T565b: the records of the last [CoveredOsmRefresh]es (`GET /online` `stalledOsm.covered`). */
-    private val coveredRefreshes = ArrayDeque<Map<String, Any?>>()
-
     /** Times the map's vector source was replaced to draw recovered tiles ([OsmSourceRefresh]; in the style's tile URL version). */
     val osmSourceRefreshes = AtomicLong()
     @Volatile private var lastOsmRefresh: Map<String, Any?>? = null
@@ -427,10 +432,16 @@ class OnlineService private constructor(private val app: DystopoApp) {
             val (dem, osm) = app.tiles.changedInView()
             if (osm) osmCopiesChanged = true
             // At rest and one refresh at a time, as the elevation's batch; tiles panned to meanwhile are asked for with their new copy.
-            if (osmCopiesChanged && VectorRedraw.due(now, osmCopiesAt, app.map.movingInView(), app.tiles.downloadingInView()) && !app.map.animating && app.map.fullyLoaded && !SeamlessDemRefresh.running && !CoveredOsmRefresh.running) {
+            if (osmCopiesChanged && osmCopiesRetry.due(now) && VectorRedraw.due(now, osmCopiesAt, app.map.movingInView(), app.tiles.downloadingInView()) && !app.map.animating && app.map.fullyLoaded && !SeamlessDemRefresh.running && !CoveredOsmRefresh.running) {
+                val style = app.tiles.style()
                 osmCopiesChanged = false
                 osmCopiesAt = now
-                CoveredOsmRefresh.start(app, app.tiles.style()) { if (it["skipped"] in CoveredOsmRefresh.AGAIN) osmCopiesChanged = true; lastOsmRefresh = it + ("at" to System.currentTimeMillis()); synchronized(coveredRefreshes) { coveredRefreshes.addLast(it); if (coveredRefreshes.size > 40) coveredRefreshes.removeFirst() } }
+                CoveredOsmRefresh.start(app, style) {
+                    val at = System.currentTimeMillis()
+                    if (osmCopiesRetry.ended(it["skipped"], at)) osmCopiesChanged = true
+                    lastOsmRefresh = it + ("at" to at)
+                    synchronized(coveredRefreshes) { coveredRefreshes.addLast(it); if (coveredRefreshes.size > 40) coveredRefreshes.removeFirst() }
+                }
             }
             if (dem) BehindRefresh.copiesChanged(now)
             if (osmRefresh.claim(now)) refreshOsmSource()
@@ -459,9 +470,6 @@ class OnlineService private constructor(private val app: DystopoApp) {
             Log.w(TAG, "retrying stalled vector tiles failed", e)
         }
     }
-
-    @Volatile private var osmCopiesChanged = false // T565b: [retryStalled]'s, set again where its refresh met a style load
-    private var osmCopiesAt = System.currentTimeMillis()
 
     /** T144: the style JSON is made here; the swap is posted to the UI thread, not awaited. A swap skipped mid-style-load is wanted again. */
     private fun refreshOsmSource() {

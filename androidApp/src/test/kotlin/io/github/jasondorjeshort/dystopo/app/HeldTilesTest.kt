@@ -146,12 +146,17 @@ class HeldTilesTest {
     }
 
     @Test
-    fun theOverviewComesLastAtItsZoomAndIsNoWholeCopy() {
+    fun theOverviewComesAfterEveryWholeTileAndBeforeAMapsClippedOne() {
         val world = Holdings.Holding("world", Holdings.Kind.OVERVIEW, Holdings.Stored(0, 5, PackBounds(-180.0, -85.0, 180.0, 85.0), true), null)
         val (z, x, y) = tile(5)
         val h = held(listOf(world), emptyList(), sourceSet = true, cache = cache(14, setOf(Triple(z, x, y))))
         assertEquals(listOf("browsed cache", "overview overview:world"), h.order(Holdings.Role.VECTOR, z, x, y))
         assertNull(h.find(Holdings.Role.VECTOR, z, x, y)?.nextWhole)
+        // At z3 a map holds the part inside its box: the world is drawn; a map that holds the tile whole is ahead of it.
+        val (z3, x3, y3) = tile(3)
+        assertEquals(listOf("overview overview:world", "clipped map:part"), held(listOf(map("part", 14), world), emptyList(), sourceSet = false).order(Holdings.Role.VECTOR, z3, x3, y3))
+        val whole = holedMap("whole", 1, { _, _, _ -> false }, PackBounds(-180.0, -85.06, 180.0, 85.06))
+        assertEquals(listOf("pick map:whole", "overview overview:world"), held(listOf(whole, world), emptyList(), sourceSet = false).order(Holdings.Role.VECTOR, z3, x3, y3))
         val (z7, x7, y7) = tile(7)
         assertEquals(HeldTile.How.OVERVIEW to 2, held(listOf(world), emptyList(), sourceSet = true).read(Holdings.Role.VECTOR, z7, x7, y7)?.let { it.how to it.up })
     }

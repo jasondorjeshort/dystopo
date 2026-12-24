@@ -183,6 +183,19 @@ class HoldingsTest {
         assertEquals("world", serves(Role.VECTOR, summit, 5, h))
     }
 
+    /** T565b: a map starts at z0 with the part of the tile inside its box: the overview draws the world, unless the map holds the tile whole. */
+    @Test
+    fun theOverviewComesBeforeATileClippedAtAMapsBox() {
+        val world = Holding("world", Kind.OVERVIEW, Stored(0, 5, PackBounds(-180.0, -85.0, 180.0, 85.0)), null, VectorProfile.OUTDOORS)
+        fun fromZ0(whole: Boolean) = Holding("map", Kind.MAP, Stored(0, 14, fineBox, whole), null, VectorProfile.OUTDOORS)
+        for (z in 0..5) {
+            val (_, x, y) = tileOf(summit, z)
+            fun names(whole: Boolean) = Holdings.ranked(Role.VECTOR, z, x, y, listOf(fromZ0(whole), world)).first.map { it.holding.name }
+            assertEquals(listOf("world", "map"), names(whole = false), "z$z")
+            assertEquals(listOf("map", "world"), names(whole = true), "z$z")
+        }
+    }
+
     @Test
     fun theNetworkAddsWhereItStoresDeeper() {
         val h = pair(chosenWide = true)

@@ -106,9 +106,9 @@ phone, whatever its download's state, so nothing by its outline nor what it skip
 version, so an update still running is a copy beside the old one and takes a block over when it is complete there.
 - **What a reader asks for a tile: the one door,** `TileService.held` (`HeldTiles`), which the map's own tile paths use too, so a
   reader and the map cannot differ. `read(role, z, x, y)` gives the `HeldTile` it should have, or null: the pick's; the next copy
-  that holds it whole; the browsed tile; a map's clipped at its box; the world overview's; else the same one zoom up, to five. A
+  that holds it whole; the browsed tile; the world overview's; a map's clipped at its box; else the same one zoom up, to five. A
   reader that may go online asks `read(..., HeldTiles.HERE)`, then the network, then `read(..., 1..HeldTiles.MAX_UP)`. The answer
-  says `how` (`PICK`, `HOLDER`, `BROWSED`, `CLIPPED`, `OVERVIEW`), `up` (0: that tile; else an ancestor to cut from, its own `z`,
+  says `how` (`PICK`, `HOLDER`, `BROWSED`, `OVERVIEW`, `CLIPPED`), `up` (0: that tile; else an ancestor to cut from, its own `z`,
   `x`, `y`), `copy`, `holders`, `bytes` (a map tile's gunzipped), `schema` (null for elevation), `clipped`, `nextWhole` (the next
   copy that holds the same tile whole) and `key`, the name for what is made from this tile alone, also on disk. `at` gives every
   copy of the tile in that order and `find` the first, nothing read. Not on the UI thread.
@@ -127,7 +127,7 @@ version, so an update still running is a copy beside the old one and takes a blo
 - **What stays outside them:** browsed tiles are in no block, so nothing moves when one lands (its `HeldTile.key` tells it). A block
   asked for after 2,048 others gets a new number though nothing changed, and the numbers start again with the app: what is kept for
   long is kept under `HeldBlock.id`, which names the copies in order, their tiles and, for a copy with no version in its name,
-  when it was fetched.
+  when it was fetched. That date is the one of the block's last held tile alone, so a rewrite of z11 to z13 only leaves the `id`.
 - **What it costs:** a pick is made on the first ask and kept until a tile of its block, its cell's record, the areas or the maps
   change; where a tile lands nothing is worked out. Beside an area of 46,000 tiles (API 35 emulator, debug build) a map block
   takes about 14 ms, an elevation block 2 ms. While the index loads at a start the slowest took 0.34 s (median of nine starts, the
@@ -139,7 +139,9 @@ version, so an update still running is a copy beside the old one and takes a blo
 - **A running download redraws only what it changes** (`ServedTiles.kt`): the app keeps which copy answered each tile drawn
   lately, over a reload too (MapLibre then draws what it stored and asks for nothing). Where another answers one in view, its source is made again at the same address, at most every 8 s while a download
   runs over the view: the map draws what it stored at once and asks with the `ETag` it got (given while an area is
-  being downloaded, naming the copy), and a tile the same copy still answers gets 304 and is not drawn again. It waits for the
+  being downloaded, naming the copy), and a tile the same copy still answers gets 304 and is not drawn again. The `ETag` names the copy, not what is
+  done to its bytes after it: a change to `LineLabels` or the cliff ticks needs a new mark in the tile URL. A redraw that was skipped
+  or failed is asked for again, 2 s later and ever more slowly, to a minute (`RedrawRetry`). It waits for the
   camera to rest; the elevation is swapped behind hidden copies of its layers (T368).
 - **The vector source is swapped under the map's last frame** (`CoveredOsmRefresh`), so nothing goes blank: its tiles are loaded
   ahead by a second source nobody sees, then the frame is laid over the map and the source replaced. The shown position is in that

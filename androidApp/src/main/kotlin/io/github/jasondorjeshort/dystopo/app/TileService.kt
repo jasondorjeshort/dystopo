@@ -110,10 +110,10 @@ class HeldTile internal constructor(
         HOLDER("holder"),
         /** A tile kept from looking at the map online: in no block, not in [HeldPicks.generation]. */
         BROWSED("browsed"),
-        /** A map's, cut at its box: a part of the tile is missing from it. */
-        CLIPPED("clipped"),
         /** The built-in world overview's. */
         OVERVIEW("overview"),
+        /** A map's, cut at its box: a part of the tile is missing from it. */
+        CLIPPED("clipped"),
     }
 
     /** The bytes, a map tile's gunzipped; null when the copy did not give them after all. Read once, on the first ask; any thread but the UI's. */
@@ -189,7 +189,7 @@ class HeldTiles(
 
     /**
      * Every copy that has something of tile z/x/y of [role] at this very zoom, best first, nothing read: those that hold it whole
-     * in the order of the pick, the browsed tile, a map's clipped at its box, the world overview. [up] is only told on.
+     * in the order of the pick, the browsed tile, the world overview's, a map's clipped at its box ([Holdings.ranked]). [up] is only told on.
      */
     fun at(role: Holdings.Role, z: Int, x: Int, y: Int, up: Int = 0): Sequence<HeldTile> = sequence {
         fun tile(how: HeldTile.How, copy: String, holders: Set<String>, schema: () -> MapSchema?, load: () -> ByteArray?) = HeldTile(role, how, up, copy, z, x, y, holders, { if (role == Holdings.Role.VECTOR) schema() else null }, load) {

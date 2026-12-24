@@ -876,6 +876,16 @@ class TileCache(
     /** T279: [put] syncs the temporary file before renaming it (false only while `POST /debug/cache/fill?sync=0` times its cost). */
     @Volatile var syncWrites: Boolean = true
 
+    // T390: the walk's resume and checkpoints (the index's thread writes them; read by the JSON); before the init below, which starts that thread.
+    @Volatile private var resumeCursor: String? = null
+    @Volatile private var mergeOld = false
+    @Volatile private var resumedFrom: String? = null
+    @Volatile private var entriesAtResume: Int? = null
+    @Volatile var walkedThisLaunch = 0L
+        private set
+    private val checkpoints = AtomicLong()
+    @Volatile private var lastCheckpoint: Map<String, Any?>? = null
+
     init {
         if (moving && move!!.from.exists()) moveRoot = move.from
         if (!moving) dir.mkdirs() // T267: a pending move renames the old tree into place, so nothing is made there first
@@ -966,16 +976,6 @@ class TileCache(
             // T390 (tests): the process died here
         }
     }
-
-    // T390: the walk's resume and checkpoints (the index's thread writes them; read by the JSON).
-    @Volatile private var resumeCursor: String? = null
-    @Volatile private var mergeOld = false
-    @Volatile private var resumedFrom: String? = null
-    @Volatile private var entriesAtResume: Int? = null
-    @Volatile var walkedThisLaunch = 0L
-        private set
-    private val checkpoints = AtomicLong()
-    @Volatile private var lastCheckpoint: Map<String, Any?>? = null
 
     /** T249: the snapshot read when it may be, else the walk (then the snapshot written). */
     private fun indexOrRead() {
