@@ -60,6 +60,7 @@ class BlockHashes(
     dir: File,
     private val waitMs: Long = WAIT_MS,
     private val retryMs: Long = RETRY_BROKEN_MS,
+    private val busyWaitMs: Long = BUSY_WAIT_MS,
     workers: Int = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4),
 ) {
     /** One block to one depth, in a Long: the zoom, the depth and the tile, which is under 2^13 each way. */
@@ -183,11 +184,15 @@ class BlockHashes(
     /** Requests waiting for a place in [working]. */
     internal val inLine = Semaphore(MAX_IN_LINE)
 
+    /**
+     * A place in [working], waited for in line. `/blocks` holds 14 request threads at most: [MAX_WORKING] at work, [MAX_IN_LINE] in
+     * line, and [MAX_WAITING] listings that have left their place and wait [waitMs] for the workers.
+     */
     private fun place(): Boolean {
         // The timed form keeps to the line; the plain one would pass it.
         if (working.tryAcquire(0, TimeUnit.MILLISECONDS)) return true
         if (!inLine.tryAcquire()) return false
-        try { return working.tryAcquire(BUSY_WAIT_MS, TimeUnit.MILLISECONDS) } finally { inLine.release() }
+        try { return working.tryAcquire(busyWaitMs, TimeUnit.MILLISECONDS) } finally { inLine.release() }
     }
 
     private inline fun <T> working(f: () -> T): T {
@@ -535,7 +540,7 @@ class BlockHashes(
         private const val MAX_WAITING = 4
         const val MAX_WORKING = 4
 
-        /** With those at work a third of the 32 threads a server has by default. */
+        /** See [place]: with the others 14 of the 32 threads a server has by default. */
         const val MAX_IN_LINE = 6
         const val BUSY_WAIT_MS = 500L
         const val BUSY_RETRY_S = 2

@@ -161,7 +161,7 @@ jobs:
         id: auxkey
         run: |
           echo "key=planetiler-aux-$(grep -E '_URL = ' tilebuild/src/main/kotlin/io/github/jasondorjeshort/dystopo/tilebuild/Profiles.kt | sha256sum | cut -c1-12)-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
-          echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+          echo "outline=extract-outline-$(grep -E '"urls": \[' .github/workflows/ci.yml | sha256sum | cut -c1-12)-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
 
       - name: Restore Planetiler's aux data
         uses: actions/cache@v4
@@ -172,12 +172,13 @@ jobs:
           key: ${{ steps.auxkey.outputs.key }}
 
       # T598: the region's outline (.poly, a few KB), kept as the aux data is and fetched fresh each month, so the extract host
-      # is asked for it once a month and not on every run. Never the extract: the test is that the server downloads it.
+      # is asked for it once a month and not on every run; the key has a hash of the config line below that names the region.
+      # Never the extract: the test is that the server downloads it.
       - name: Restore the extract's outline
         uses: actions/cache@v4
         with:
           path: ci-cache/extracts/*.poly
-          key: extract-outline-liechtenstein-${{ steps.auxkey.outputs.month }}
+          key: ${{ steps.auxkey.outputs.outline }}
 
       - name: Run it; check /healthz, the token, /catalog and tilebuild
         run: |

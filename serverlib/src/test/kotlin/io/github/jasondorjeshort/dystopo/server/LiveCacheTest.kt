@@ -316,7 +316,7 @@ class LiveCacheTest {
         repeat(6) { n ->
             host.build = if (n % 2 == 0) b1 else b2
             host.later(25.0)
-            val hashes = BlockHashes(lt, File(dir, "hashes-$n")) // knows nothing yet
+            val hashes = BlockHashes(lt, File(dir, "hashes-$n"), waitMs = 60_000) // knows nothing yet; never answers "pending"
             val askers = List(3) {
                 kotlin.concurrent.thread {
                     do {

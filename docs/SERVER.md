@@ -767,7 +767,7 @@ reads that at the first request that needs a public tile or `/version`, keeps it
 background, on a request for a public tile, `/version`, `/blocks` or an OpenFreeMap build; that request is answered from
 the build in use, those after it from the new one, with no restart. So the host gets at most one such request a day, none from an idle server
 or one that never used the public map, and a restart within the day asks nothing. After a failed, cut or unreadable answer the build in use stays and the next
-request is an hour away, restarts included (`openfreemap/planet.tried` holds the time); with no build held at all, 10 seconds, doubled each time up to an hour. The first
+request is an hour away, restarts included (`openfreemap/planet.tried` holds the time; two servers running over one cache folder each keep their own hour); with no build held at all, 10 seconds, doubled each time up to an hour, and a restart asks at once. The first
 request after a start waits for the answer when the kept copy is over a day old, as before. A tile, its folder, its version header, a block's hash and a `/build`
 archive are each of one build, whatever changes meanwhile. The old build's tiles are not read again: they stay under
 `openfreemap/<build>/`, inside the store's cap, and go first when it needs room; their hashes likewise. `/stats` `openfreemap` has `build` and `tileJson`: `requests`,

@@ -377,24 +377,23 @@ class BlockHashesTest {
             lt.blockHashes.working.release(BlockHashes.MAX_WORKING)
         }
         assertEquals(200, send("GET", "/blocks/osm/11/327/715").first)
+    }
 
-        // T598: one more than there are places waits for one; past those in line the answer comes at once.
-        lt.blockHashes.working.acquire(BlockHashes.MAX_WORKING)
-        val fifth = client.sendAsync(raw("/blocks/osm/11/327/715"), HttpResponse.BodyHandlers.ofString())
-        val until = System.nanoTime() + 10_000_000_000
-        while (lt.blockHashes.working.queueLength == 0) { assertTrue(System.nanoTime() < until && !fifth.isDone, "the fifth did not wait"); Thread.sleep(1) }
-        lt.blockHashes.working.release(BlockHashes.MAX_WORKING)
-        assertEquals(200, fifth.join().statusCode())
-        lt.blockHashes.working.acquire(BlockHashes.MAX_WORKING)
-        lt.blockHashes.inLine.acquire(BlockHashes.MAX_IN_LINE)
-        try {
-            val t = System.nanoTime()
-            assertEquals(429, send("GET", "/blocks/osm/11/327/715").first)
-            assertTrue(System.nanoTime() - t < BlockHashes.BUSY_WAIT_MS * 1_000_000, "a full line does not wait")
-        } finally {
-            lt.blockHashes.inLine.release(BlockHashes.MAX_IN_LINE)
-            lt.blockHashes.working.release(BlockHashes.MAX_WORKING)
-        }
+    /** T598, with a wait of an hour, so that no slow machine decides it: whoever is in line gets the place, whoever is not has an answer. */
+    @Test
+    fun aFifthAskWaitsForAPlaceAndAFullLineIsToldAtOnce() {
+        val hashes = BlockHashes(live(osm = listOf(pack("a", listOf(a)) { tile(it.hashCode()) })), File(dir, "line"), busyWaitMs = 3_600_000)
+        fun ask() = java.util.concurrent.CompletableFuture.supplyAsync { runCatching { hashes.block(a, 14)["hash"] } }
+        hashes.working.acquire(BlockHashes.MAX_WORKING)
+        val fifth = ask()
+        val until = System.nanoTime() + 60_000_000_000
+        while (hashes.working.queueLength == 0) { assertTrue(System.nanoTime() < until && !fifth.isDone, "the fifth did not wait"); Thread.sleep(1) }
+        hashes.inLine.acquire(BlockHashes.MAX_IN_LINE - 1)
+        val over = ask().get(60, java.util.concurrent.TimeUnit.SECONDS) // every place and the whole line are still taken
+        assertTrue("busy" in over.exceptionOrNull()!!.message!!)
+        assertTrue(!fifth.isDone)
+        hashes.working.release(BlockHashes.MAX_WORKING)
+        assertNotNull(fifth.get(60, java.util.concurrent.TimeUnit.SECONDS).getOrThrow())
     }
 
     private companion object {

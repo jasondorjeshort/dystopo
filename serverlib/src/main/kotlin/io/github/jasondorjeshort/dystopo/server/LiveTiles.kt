@@ -745,11 +745,14 @@ class LiveTiles(
         planetFailures = 0
         planetProblem = null
         planetNow = read
+        val part = Http.partFile(planetFile)
         try {
             // Not Http.publish, which keeps a file that is there.
-            val part = Http.partFile(planetFile).also { it.writeText(read.text); it.setLastModified(now) }
+            part.writeText(read.text)
+            part.setLastModified(now)
             Files.move(part.toPath(), planetFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
         } catch (_: java.io.IOException) {
+            part.delete()
             errors.incrementAndGet() // a full disk: in use all the same, and asked for again after a restart
         }
         return read
