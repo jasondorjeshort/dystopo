@@ -209,7 +209,7 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 
 ### T583a. Ready pieces from the server
 **Goal:** a download asks the server for each block's piece first and builds only what it does not get, so a box drawn with a server set routes about as soon as a pack did.
-**From T582's review:** any status or `state` the app does not know, and any 5xx, means: build the piece on the phone and ask this server for no more for an hour. 202 and 429: build it on the phone unless `Retry-After` is under 10 s; at most 2 asks in flight per server. A 200 is stored only when its fingerprint is the asked key and its checksums hold. A 404 without `state` (an older server): no more asks until `/version` changes.
+**From T582's review:** any status or `state` the app does not know, and any 5xx, means: build the piece on the phone and ask this server for no more for an hour. 202 and 429: build it on the phone unless `Retry-After` is under 10 s; one or two asks in flight per server (more at once only meet "not compared yet" on a server without a finished pass). A 200 is stored only when its fingerprint is the asked key and its checksums hold. A 404 without `state` (an older server): no more asks until `/version` changes.
 **Owns:** `app/routing/RoutePieces.kt` (the ask), `app/online/OnlineFetcher.kt` (the call); `RoutePiecesTest`; `tools/areas-part.py` (step `server-pieces`). After T573c, T582; before the block alpha.
 **Interacts with:** T582, T578a, T573a.
 **Done when:** a new area over a server pack routes with no piece built on the phone, its time from the tap in the report beside a pack's; an older server works as before; `check` green.
