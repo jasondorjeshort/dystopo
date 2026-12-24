@@ -542,7 +542,7 @@ def step_clear_restart(ctx):
 
 # T567
 READERS = (46.795, -121.732)  # the ground of the public Skyline loop at Paradise, 6 km south of circle A's centre
-ALTA_VISTA = (46.7946, -121.7341)
+ALTA_VISTA = (46.792369, -121.736546)  # the summit, so that the start of the route has a name too
 READERS_TRACK = os.path.join(os.path.dirname(HERE), "shared", "src", "commonTest", "resources", "gpx", "skyline-loop.gpx")  # synthetic, public
 
 
