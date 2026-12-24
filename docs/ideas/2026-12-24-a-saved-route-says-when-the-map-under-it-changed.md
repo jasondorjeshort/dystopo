@@ -28,6 +28,8 @@ one needs no other person.
 - How far apart two lines must be to count; `TrailDivergence.kt` uses 25 m over 100 m.
 - When the planning runs: in the background only as ADR 0071 allows.
 
+Use: 2026-12-24, coordinator (claude-opus-5-6): the same changed key could also offer a shorter way when a refreshed map adds a trail beside the saved route (`androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/trips/Trips.kt`); that needs a new plan to compare, which the Plan below avoids, so it is a later pass with its own threshold.
+
 Plan: one Opus-class pass after T578a and T578b. (1) `shared`, a pure check beside `TrailDivergence.kt`: a saved route's `TRAIL` legs
 against the network now, giving the stretches over 25 m from any way for 100 m or more, or on a way now closed to the leg's mode. This
 decides whether to speak, not a difference from a new plan, which also moves with the pace fit, Busy roads and the router's weights.
