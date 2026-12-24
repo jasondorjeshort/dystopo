@@ -515,12 +515,15 @@ object RouteSession {
                 s.status == "error" -> "the trail network could not be built: ${s.error}"
                 else -> "the trail network is still being built (${s.json()["progress"] ?: s.status}); try again in a moment"
             }
-            return Answer(null, why, listOfNotNull(s?.takeIf { it.busy }?.let { it.buildId to it.buildName }), e)
+            return Answer(null, e.ask?.let { stillPreparingLine(it.done, it.total) } ?: why, e.ask?.let { listOf(it.buildId to it.buildName) } ?: listOfNotNull(s?.takeIf { it.busy }?.let { it.buildId to it.buildName }), e)
         }
         // T559 (2): the builds still going on past the wait where an end lies: the route is planned again once one is ready.
-        val waits = listOfNotNull(planned.packBuilding?.let { it to planned.packName.orEmpty() }, planned.areaBuilding?.let { it.id to it.name })
+        // T578b: the route's own pieces come first, so where they are being built the route waits for them alone.
+        val waits = planned.ask?.let { listOf(it.buildId to it.buildName) } ?: listOfNotNull(planned.packBuilding?.let { it to planned.packName.orEmpty() }, planned.areaBuilding?.let { it.id to it.name })
         val r = planned.result
         if (r !is RouteResult.Failed) return Answer(r, when {
+            planned.changed -> MAP_UPDATED
+            planned.ask != null && planned.areaBuilding == null -> WAY_PREPARING
             planned.packBuilding != null -> packBuildingLine(planned.packName.orEmpty())
             else -> planned.areaBuilding?.name?.let { stillBuildingLine(it) } // T473: found on the roads near the ends
         }, waits)
@@ -530,6 +533,9 @@ object RouteSession {
         if (fromAs?.isFix == true) result = OffNetwork.atFix(result, start = true, AppSettings.units, drive)
         if (toAs?.isFix == true) result = OffNetwork.atFix(result, start = false, AppSettings.units, drive)
         // T448 (ADR 0073): the ends are on different maps and the phone holds no major roads to join them.
+        // T578b: not while what is missing between them is being built: the route waits for that.
+        val asked = planned.ask?.takeIf { result.reason in listOf(RouteFailure.ROADS_MISSING, RouteFailure.NOT_CONNECTED, RouteFailure.EMPTY_GRAPH) || planned.areaBuilding != null || planned.packBuilding != null }
+        if (asked != null) return no(result.copy(message = stillPreparingLine(asked.done, asked.total), details = result.details + ("reason" to "area-building")), waits)
         if (result.reason == RouteFailure.ROADS_MISSING) return no(result.copy(message = LongRoutes.ROADS_MISSING_SENTENCE, details = result.details + ("reason" to result.reason.code)), waits)
         // T432 (the verifier's FIX): no path between ends on end discs that do not join is the phone's limit, not the roads'.
         // T448: a drive between such discs is joined across B (LongRoutes), so its failure is the join's own; walks, hikes
@@ -629,7 +635,7 @@ object RouteSession {
             ReplanStep.RUN ->
                 if (how == GraphBuilds.End.READY || how == GraphBuilds.End.GONE) replan(w, how)
                 else {
-                    say(w, buildEndedLine(w.name, how, found = w.planId != null))
+                    if (w.line != MAP_UPDATED) say(w, if (w.id == RouteAsk.ID) askEndedLine(how, found = w.planId != null) else buildEndedLine(w.name, how, found = w.planId != null)) // T578b: what has changed still has
                     did(w, how, "said")
                 }
         }
@@ -667,7 +673,7 @@ object RouteSession {
             val f = a.result as? RouteResult.Failed
             // The route shown stays, and its line too while another build it waits for goes on.
             if (w.planId != null) { if (a.waits.isEmpty()) say(w, null) }
-            else change(w) { if (f != null) failure = f; message = a.line ?: buildEndedLine(w.name, GraphBuilds.End.FAILED, found = false) }
+            else change(w) { if (f != null) failure = f; message = a.line ?: if (w.id == RouteAsk.ID) askEndedLine(GraphBuilds.End.FAILED, found = false) else buildEndedLine(w.name, GraphBuilds.End.FAILED, found = false) }
             did(w, how, if (w.planId != null) "kept" else "failed")
             waitForBuilds(a, w.planId, w.travel, w.routeName, if (w.planId != null) w.line else a.line)
             return
@@ -961,7 +967,7 @@ object RouteSession {
     fun canTryCrow(): Boolean = phase == "failed" && failure != null && mode != TravelMode.CROW
 
     fun json(): Map<String, Any?> = linkedMapOf(
-        "phase" to phase, "message" to message, "mode" to mode.label,
+        "phase" to phase, "message" to message, "waiting" to waitingLine(), "mode" to mode.label,
         // T276: the kind beside the mode (`everyday`, `backcountry`; null on foot while planning), why (`mode`, `share`,
         // `tap`, `unknown`), the share in town it was guessed from, the chip lit and the chips drawn, a held tap.
         "tripKind" to tripKind?.key, "tripKindReason" to kindReason?.key, "townShare" to townShare?.let { Math.round(it * 1000) / 1000.0 },
@@ -1166,8 +1172,8 @@ internal class ReplanWait(val id: String, val name: String, val from: RouteOrigi
     }
 }
 
-/** T473: the card's line while it plans: [buildingRoutesLine] while the plan waits for an area's graph ([AreaRouting.waiting]), else null. */
-fun waitingLine(): String? = AreaRouting.waiting?.let { buildingRoutesLine(it.record.name, it.done, it.total) }
+/** T473: the card's line while it plans: [buildingRoutesLine] while the plan waits for an area's graph ([AreaRouting.waiting]), else null. T578b: [preparingLine] while it waits for its own pieces. */
+fun waitingLine(): String? = RouteAsk.now?.takeIf { it.busy }?.let { preparingLine(it.done, it.total) } ?: AreaRouting.waiting?.let { buildingRoutesLine(it.record.name, it.done, it.total) }
 
 /** T448: a failure's reason while B is still being built past the plan's wait. */
 const val ROADS_BUILDING_REASON = "roads-building"

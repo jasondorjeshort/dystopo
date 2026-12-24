@@ -10,6 +10,7 @@ import io.github.jasondorjeshort.dystopo.app.online.HeapGuard
 import io.github.jasondorjeshort.dystopo.app.search.AreaTiles
 import io.github.jasondorjeshort.dystopo.app.search.PlaceSearch
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
+import io.github.jasondorjeshort.dystopo.packs.HeldPart
 import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
 import io.github.jasondorjeshort.dystopo.routing.EndDiscs
 import io.github.jasondorjeshort.dystopo.routing.GraphBuildSize
@@ -203,8 +204,19 @@ object AreaRouting {
         return z to out.toList()
     }
 
+    private val blockSets = ConcurrentHashMap<String, Pair<String, Set<Square>>>()
+
+    /** T578b: the blocks of area [id], kept while it is the same; none for one read above z11 or gone. */
+    fun blocksOf(id: String): Set<Square> {
+        val r = Areas.get(id) ?: return emptySet()
+        val stamp = stampOf(r)
+        blockSets[id]?.takeIf { it.first == stamp }?.let { return it.second }
+        val (z, squares) = runCatching { squaresOf(r) }.getOrNull() ?: return emptySet()
+        return (if (z >= PartitionedGraphBuild.ZOOM) squares.toSet() else emptySet()).also { blockSets[id] = stamp to it }
+    }
+
     /** T578a: the blocks of every area read at z11 or deeper. */
-    fun blocks(): Set<Square> = AreaTiles.areas().mapNotNull { r -> runCatching { squaresOf(r) }.getOrNull()?.takeIf { it.first >= PartitionedGraphBuild.ZOOM }?.second }.flatten().toSet()
+    fun blocks(): Set<Square> = AreaTiles.areas().flatMapTo(HashSet()) { blocksOf(it.id) }
 
     /** The area's tile item at its deepest zoom (capped at 14): the zoom and the tile ids its shape holds. */
     private fun deepest(r: Areas.Record): Pair<Int, List<Long>>? {
@@ -366,6 +378,11 @@ object AreaRouting {
         }
     }
 
+    /** T578b: the areas' graphs from before there were pieces, each with what tells the area's own copy in a block. */
+    fun olds(app: DystopoApp): List<Pair<OldGraph, (HeldPart) -> Boolean>> = Areas.all().filter { fileFor(app, it.id).isFile }.mapNotNull { r ->
+        runCatching { squaresOf(r)?.takeIf { it.first >= PartitionedGraphBuild.ZOOM }?.let { (z, _) -> oldGraph(app, r, z) } }.getOrNull()?.let { g -> g to { p: HeldPart -> "area:${r.id}" in p.holders } }
+    }
+
     /** T578a: those of the areas over block [s]. */
     fun oldGraphs(app: DystopoApp, s: Square): List<OldGraph> = Areas.all().filter { fileFor(app, it.id).isFile }.mapNotNull { r ->
         runCatching { squaresOf(r)?.takeIf { (z, squares) -> z >= PartitionedGraphBuild.ZOOM && s in squares }?.let { (z, _) -> oldGraph(app, r, z) } }.getOrNull()
@@ -373,8 +390,8 @@ object AreaRouting {
 
     private fun wasBuilt(app: DystopoApp, s: AreaState): Boolean = readMark(app, s.record.id).let { it != null && it.word == BuildMark.BUILT && it.stamp == s.stamp && it.format == GRAPH_FORMAT }
 
-    private fun look(app: DystopoApp, s: AreaState, squares: List<Square>, old: OldGraph?, standing: Boolean): PieceNet =
-        RoutePieces.net(app, squares, old, standing) { "area:${s.record.id}" in it.holders }
+    private fun look(app: DystopoApp, s: AreaState, squares: List<Square>, old: OldGraph?): PieceNet =
+        RoutePieces.net(app, squares, old) { "area:${s.record.id}" in it.holders }
 
     /** T578a: what there is of the area's pieces, on [RoutePieces.looker]: routes have it at once, whoever builds meanwhile. Null: an area above z11, built whole. */
     private fun lookUp(app: DystopoApp, s: AreaState, rebuild: Boolean): RoutePieces.Looked? {
@@ -385,8 +402,7 @@ object AreaRouting {
         s.total = squares.size
         val old = if (rebuild) null else oldGraph(app, s.record, zoom)
         val lacking = if (rebuild) squares else RoutePieces.lacking(app, squares)
-        val standing = !rebuild && wasBuilt(app, s)
-        if (!rebuild && (old != null || standing || lacking.isEmpty())) look(app, s, squares, old, standing).takeIf { it.files.isNotEmpty() }?.let { s.net = it; s.answers.countDown() }
+        if (!rebuild) look(app, s, squares, old).takeIf { it.files.isNotEmpty() }?.let { s.net = it; s.answers.countDown() }
         return RoutePieces.Looked(zoom, squares, old, lacking, SystemClock.elapsedRealtime() - t0).also { s.lookMs = it.ms }
     }
 
@@ -406,10 +422,10 @@ object AreaRouting {
         val old = looked.old
         if (old == null && s.file.isFile) s.file.delete() // of other tiles, or older than version 8: nothing to take over
         AreaGraphFiles.discardStagings(s.file, null)
-        fun look(): PieceNet = look(app, s, squares, old, built)
+        fun look(): PieceNet = look(app, s, squares, old)
         val work = object : PieceRun.Work {
             override fun checkpoint() { pauseFor(s); if (s.cancelled) throw Cancelled() }
-            override fun begin(q: Square) { checkpoint(); if (holdMs > 0) Thread.sleep(holdMs); checkpoint() } // T473: the test's hold (`POST /areas/fixture/graph-stale?holdMs=`)
+            override fun begin(q: Square) { RouteAsk.yieldTo { if (s.cancelled) throw Cancelled() }; checkpoint(); if (holdMs > 0) Thread.sleep(holdMs); checkpoint() } // T473: the test's hold (`POST /areas/fixture/graph-stale?holdMs=`)
             override fun admit(q: Square, size: Sizes) {
                 s.sizes = s.sizes?.plus(size) ?: size
                 s.size = s.sizes?.whole
@@ -815,8 +831,8 @@ object AreaRouting {
     class End(
         val lat: Double, val lon: Double, val layer: String, val area: Areas.Record? = null, val disc: Disc? = null, val areaState: AreaState? = null,
         val why: String? = null,
-        /** T578a: what an `area` end routes on, as it was when the route asked: the state may be looked up anew meanwhile. */
-        val net: PieceNet? = null, val archive: GraphTileArchive? = null,
+        /** The one graph an area read above z11 routes on, as it was when the route asked; T578b: null for one that routes on pieces ([PieceFinder]). */
+        val archive: GraphTileArchive? = null,
     ) {
         fun json(): Map<String, Any?> = linkedMapOf(
             "lat" to lat, "lon" to lon, "layer" to layer, "area" to area?.id, "areaName" to area?.name, "discBecause" to why,
@@ -831,7 +847,7 @@ object AreaRouting {
      * The layer per end and the graphs to add to the route's network. T465: [ms], where the selection's time went: `areas` (each
      * end's area graph loaded, built, or measured and refused, waits included), `discs` (the discs planned and built), `total`.
      */
-    class Selection(val ends: List<End>, val archives: List<GraphTileArchive>, val ms: Map<String, Long> = emptyMap(), val nets: List<PieceNet> = emptyList()) {
+    class Selection(val ends: List<End>, val archives: List<GraphTileArchive>, val ms: Map<String, Long> = emptyMap()) {
         val boxes: List<DoubleArray> get() = ends.mapNotNull { e -> e.area?.area?.bounds?.let { b -> doubleArrayOf(b.minLon, b.minLat, b.maxLon, b.maxLat) } }
         /** An end routed on a disc, and the two ends not on one disc: no path between them can be on this network. */
         val discsApart: Boolean get() = discsApart(ends.map { it.layer to it.disc?.key })
@@ -839,7 +855,7 @@ object AreaRouting {
         val building: Boolean get() = ends.any { it.layer == "disc" && it.why == "building" }
         /** The route's outcome where this layer explains it (`discs-apart`), for `GET /route/status`; null otherwise. */
         @Volatile var outcome: String? = null
-        fun json(): Map<String, Any?> = linkedMapOf("ends" to ends.map { it.json() }, "graphs" to archives.size + nets.size, "discsApart" to discsApart, "building" to building, "outcome" to outcome, "ms" to ms)
+        fun json(): Map<String, Any?> = linkedMapOf("ends" to ends.map { it.json() }, "graphs" to archives.size, "discsApart" to discsApart, "building" to building, "outcome" to outcome, "ms" to ms)
     }
 
     /**
@@ -882,8 +898,10 @@ object AreaRouting {
      * T432, the precedence at each of [ends]: inside a pack's box ([inPack]) the pack's graph; else in an area kept as tiles
      * its A (waiting up to [waitMs] for it to load or build), or, where A is refused, a disc. Off the routing worker; blocks.
      * T472: an end whose A is still building past the wait takes a disc too ([endLayer]), instead of failing the route.
+     * T578b: an area read at z11 or deeper answers at an end where the end's block has a piece ([has]), whose ever it is; the rest of
+     * the area is brought up to date meanwhile and not waited for.
      */
-    fun select(app: DystopoApp, ends: List<Pair<Double, Double>>, waitMs: Long, asks: Boolean = true, inPack: (Double, Double) -> Boolean): Selection {
+    fun select(app: DystopoApp, ends: List<Pair<Double, Double>>, waitMs: Long, asks: Boolean = true, has: (Double, Double) -> Boolean, inPack: (Double, Double) -> Boolean): Selection {
         val t0 = SystemClock.elapsedRealtime()
         val deadline = t0 + waitMs
         val out = ArrayList<End>()
@@ -897,7 +915,10 @@ object AreaRouting {
             records[r.id] = r
             // T473: a route asks the build under the notification (its cancel mark goes): the build-only work watches it
             // T559: a re-plan the app makes itself ([asks] false) leaves a build the user cancelled alone
+            val pieces = blocksOf(r.id).isNotEmpty()
+            val here = pieces && has(la, lo)
             if (!asks && readMark(app, r.id)?.let { it.word == BuildMark.CANCELLED && it.holds(r) } == true) {
+                if (here) { out += End(la, lo, "area", r, areaState = stateOf(r)); continue }
                 out += End(la, lo, "disc", r, why = "cancelled"); needDisc.getOrPut(r.id) { ArrayList() } += i
                 continue
             }
@@ -905,14 +926,13 @@ object AreaRouting {
             val s = ensure(app, r)
             if (s.busy) runCatching { io.github.jasondorjeshort.dystopo.app.areas.DownloadWorker.askBuild("route") }
             val left = deadline - SystemClock.elapsedRealtime()
-            if (s.busy && !s.routable && left > 0) {
+            if (!pieces && s.busy && !s.routable && left > 0) {
                 waiting = s // T473: the card's "Building routes for <area>: N of M"
                 try { s.await(left) } finally { if (waiting === s) waiting = null }
             }
-            val net = s.net
             val file = s.archive
-            val (layer, why) = endLayer(net != null || file != null, s.status)
-            if (layer == "area") out += End(la, lo, "area", r, areaState = s, net = net, archive = file)
+            val (layer, why) = endLayer(if (pieces) here else file != null, s.status)
+            if (layer == "area") out += End(la, lo, "area", r, areaState = s, archive = file)
             else { out += End(la, lo, "disc", r, areaState = s, why = why); needDisc.getOrPut(r.id) { ArrayList() } += i }
         }
         val t1 = SystemClock.elapsedRealtime()
@@ -928,8 +948,7 @@ object AreaRouting {
             for (d in ds) if (d.archive !in built) built += d.archive
         }
         val t2 = SystemClock.elapsedRealtime()
-        val nets = out.mapNotNull { it.net }.distinct()
-        return Selection(out, built, linkedMapOf("areas" to t1 - t0, "discs" to t2 - t1, "total" to t2 - t0), nets).also { last = it }
+        return Selection(out, built, linkedMapOf("areas" to t1 - t0, "discs" to t2 - t1, "total" to t2 - t0)).also { last = it }
     }
 
     /**
@@ -1311,7 +1330,8 @@ object AreaRouting {
 
     /**
      * The detailed map an area or disc end routes on, for the join ([LongRoutes.EndMap]): the area's A (its tiles at the
-     * deepest zoom, as the tour holds an area) or the end's disc (its tiles); null for a pack's end or none.
+     * deepest zoom, as the tour holds an area) or the end's disc (its tiles); null for a pack's end or none, and T578b: for an
+     * area that routes on pieces ([LongRoutes.pieceMap]).
      */
     fun endMap(e: End): LongRoutes.EndMap? {
         val r = e.area ?: return null
@@ -1319,10 +1339,8 @@ object AreaRouting {
         val box = doubleArrayOf(b.minLon, b.minLat, b.maxLon, b.maxLat)
         return when (e.layer) {
             "area" -> {
-                val net = e.net
-                val a = e.archive
-                if (net == null && a == null) return null
-                LongRoutes.EndMap("area:${r.id}", box) { deepest(r)?.let { (z, ids) -> if (net != null) LongRoutes.detail(r.name, net, z, ids) else LongRoutes.detail(r.name, a!!, z, ids) } }
+                val a = e.archive ?: return null
+                LongRoutes.EndMap("area:${r.id}", box) { deepest(r)?.let { (z, ids) -> LongRoutes.detail(r.name, a, z, ids) } }
             }
             "disc" -> {
                 val d = e.disc ?: return null

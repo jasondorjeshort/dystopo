@@ -236,7 +236,7 @@ object LongPressMenu {
             val pinnable = b?.pinnable == true
             val found = fix?.let { f ->
                 runCatching {
-                    KnownHeights.read(io.github.jasondorjeshort.dystopo.app.online.AreaReaders.vector(app.tiles), f.lat, f.lon, io.github.jasondorjeshort.dystopo.routing.ElevationSampler { la, lo -> LiveReadout.demAt(la, lo) })
+                    app.leaseTiles().use { KnownHeights.read(io.github.jasondorjeshort.dystopo.app.online.AreaReaders.vector(app.tiles), f.lat, f.lon, io.github.jasondorjeshort.dystopo.routing.ElevationSampler { la, lo -> LiveReadout.demAt(la, lo) }) } // T578b: a map switched meanwhile closes no file under it
                 }.getOrNull()
             }
             val pick = found?.let { KnownHeights.pick(it.candidates, lat, lon, radius) }

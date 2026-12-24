@@ -129,6 +129,24 @@ class GraphBuildsTest {
     }
 
     @Test
+    fun aRoutesOwnPiecesHaveTheirLines() {
+        assertEquals("Preparing routes: 3 of 12 pieces", preparingLine(3, 12))
+        assertEquals("Preparing routes: 12 of 12 pieces", preparingLine(13, 12))
+        assertEquals("Preparing routes: 0 of 2 pieces; this route is planned once they are ready", stillPreparingLine(0, 2))
+        val end = GraphBuilds.End.entries.filter { it != GraphBuilds.End.READY && it != GraphBuilds.End.GONE }
+        assertEquals(1, end.map { askEndedLine(it, found = true) }.toSet().size)
+        assertEquals(end.size, end.map { askEndedLine(it, found = false) }.toSet().size, "each end its own line")
+        assertEquals("Map updated since this was built", MAP_UPDATED)
+    }
+
+    @Test
+    fun onlyAMapsFirstBuildIsItsFirstUse() {
+        assertEquals("Building the trail network 25% (first use of this map)", trailNetworkLine(1, 4, first = true))
+        assertEquals("Building the trail network 25%", trailNetworkLine(1, 4, first = false))
+        assertEquals("Building the trail network", trailNetworkLine(0, 0, first = false))
+    }
+
+    @Test
     fun aBuildsEndReplacesOnlyTheLineThatNamedIt() {
         assertTrue(shown.ownsLine("line"))
         assertFalse(shown.ownsLine("Saved to routes"), "the card says something else now")

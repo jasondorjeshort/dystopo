@@ -175,6 +175,24 @@ class RoutePieces(unittest.TestCase):
             self.assertIn(says, got[0])
 
 
+class PiecesOnUse(unittest.TestCase):  # T578b
+    def test_on_use_problems(self):
+        up = part.MAP_UPDATED
+        good = {"blocks": 5, "first": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 3 pieces", "Preparing routes: 1 of 3 pieces"], "built": 3},
+                "hole": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 1 pieces"], "built": 1},
+                "changed": {"distanceM": 14000.0, "message": up, "builtAfter": 3, "messageAfter": None},
+                "refreshed": {"distanceM": 14000.0, "message": up, "builtAfter": 0, "messageAfter": up},
+                "due": {"builtAfter": 3}, "removed": {"distanceM": None, "error": "not_connected"}}
+        self.assertEqual(part.on_use_problems(good), [])
+        for key, more, says in (("first", {"distanceM": None}, "no route while"), ("first", {"lines": ["Building routes for T571 W: 1 of 4"]}, "never said"), ("first", {"built": 5}, "not for its own alone"),
+                                ("hole", {"distanceM": None}, "a hole on the way: the route is None"), ("hole", {"built": 0}, "not its one"),
+                                ("changed", {"message": None}, "a changed map: the card says None"), ("changed", {"builtAfter": 0}, "were not built after"), ("changed", {"messageAfter": up}, "did not take"),
+                                ("refreshed", {"builtAfter": 1}, "less than a day"), ("due", {"builtAfter": 0}, "built nothing"), ("removed", {"distanceM": 14000.0}, "was removed")):
+            got = part.on_use_problems({**good, key: {**good[key], **more}})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(says, got[0])
+
+
 class FakeCtx:
     """The steps' own calls, with no device behind them."""
     server = "http://10.0.2.2:1"

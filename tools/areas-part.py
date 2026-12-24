@@ -801,7 +801,8 @@ def pieces_problems(r):
     if up["oldFileLeft"]:
         out.append("the last release's graph file is still there")
     k = r["kill"]
-    if k["stoppedAt"] is None or k["resumedFrom"] is None or k["resumedFrom"] < k["stoppedAt"] or k["built"] != k["of"] - k["resumedFrom"]:
+    # T578b: built by whoever, the route's own ask too, which may be done before the area's look
+    if k["stoppedAt"] is None or k["resumedFrom"] is None or k["resumedFrom"] < k["stoppedAt"] or not k["of"] - k["resumedFrom"] <= k["built"] <= k["of"] - k["stoppedAt"]:
         out.append(f"a stop during the build lost more than the piece in work: {k}")
     if r["holes"]:
         out.append(f"holes: {r['holes']}")
@@ -857,13 +858,153 @@ def step_route_pieces(ctx):
     ctx.ask("/areas/fixture/graph-stale?ask=1&holdMs=0", "POST")
     hike()
     part = settled("W").get("partitions") or {}
-    r["kill"] = {"stoppedAt": stopped, "resumedFrom": part.get("resumedFrom"), "built": part.get("built"), "of": part.get("count")}
+    r["kill"] = {"stoppedAt": stopped, "resumedFrom": part.get("resumedFrom"), "built": status()["pieces"]["built"], "of": part.get("count")}
     r["holes"] = status()["pieces"]["holes"]
     r["png"] = ctx.png("route-pieces")
     ctx.ask("/route/clear", "POST")
     bad = pieces_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T578a
+
+
+# T578b
+# On foot from the Kautz Creek trailhead (W alone, block 330/722) to the Muir trail above Paradise (E alone, 331/721): the road and
+# the trail run through block 331/722, which is the hole on the way. Both ends lie farther from it than an end snaps (300 m).
+USE_HIKE = ((46.7365, -121.8563), (46.8105, -121.7270))
+USE_WAY = "331/722"
+USE_HOLD_MS = 3000
+PREPARING = re.compile(r"^Preparing routes: ([\d,]+) of ([\d,]+) pieces$")  # RoutesOnUse.kt preparingLine
+MAP_UPDATED = "Map updated since this was built"  # RoutesOnUse.kt MAP_UPDATED
+
+
+def on_use_problems(r):
+    """What routing pieces built on use got wrong (tools/test_areas_part.py)."""
+    out = []
+    first, hole, changed, refreshed, due, removed = (r[k] for k in ("first", "hole", "changed", "refreshed", "due", "removed"))
+    length = first["distanceM"]
+    if not length:
+        return [f"no route while nothing was built: {first}"]
+    for what, x in (("the first use", first), ("a hole on the way", hole)):
+        if not any(PREPARING.match(t) for t in x["lines"]):
+            out.append(f"{what}: the card never said what it waits for: {x['lines']}")
+    if not first["built"] < r["blocks"]:
+        out.append(f"the first route waited for {first['built']} pieces of {r['blocks']}, not for its own alone")
+    for what, x in (("a hole on the way", hole), ("a changed map", changed), ("an automatic refresh", refreshed)):
+        if not x["distanceM"] or abs(x["distanceM"] - length) > 0.01 * length:
+            out.append(f"{what}: the route is {x['distanceM']} m, not {length} m")
+    if hole["built"] != 1:
+        out.append(f"a hole on the way: {hole['built']} pieces built, not its one")
+    for what, x in (("a changed map", changed), ("an automatic refresh", refreshed)):
+        if x["message"] != MAP_UPDATED:
+            out.append(f"{what}: the card says {x['message']!r}, not {MAP_UPDATED!r}")
+    if not changed["builtAfter"] or changed["messageAfter"] == MAP_UPDATED:
+        out.append(f"a changed map: its pieces were not built after the route, or the card did not take the new one: {changed}")
+    if refreshed["builtAfter"]:
+        out.append(f"an automatic refresh built {refreshed['builtAfter']} pieces less than a day after the last ones")
+    if not due["builtAfter"]:
+        out.append("an Update by the user built nothing")
+    if removed["distanceM"] or not removed["error"]:
+        out.append(f"a route over the pieces of an area that was removed: {removed}")
+    return out
+
+
+def step_pieces_on_use(ctx):
+    """Routing pieces on use: the first route builds its own pieces alone, with their line; a hole on the way is built and
+    crossed; a changed map's old piece answers, says so, and is built after; an automatic refresh's waits a day; the pieces of an
+    area that was removed answer nothing."""
+    import threading
+    ids = ctx.only("W", "E")
+    a, b = USE_HIKE
+
+    def pieces():
+        return ctx.ask("/route/status")["pieces"]
+
+    def card():
+        return (ctx.ask("/route?wait=0") or {}).get("ui") or {}
+
+    def hold(ms):
+        ctx.ask(f"/areas/fixture/graph-stale?holdMs={ms}", "POST")
+
+    def idle(what):
+        """No build at work or owed, of a route or an area."""
+        def read():
+            s = ctx.ask("/route/status")
+            areas = (s.get("areaRouting") or {}).get("areas") or []
+            return (s["pieces"].get("ask") or {}).get("status") not in ("queued", "waiting", "building", "paused") and \
+                all(x.get("status") in (None, "ready", "refused", "error", "cancelled") for x in areas if x.get("area") in ids.values())
+        ctx.until(what, read, 600, 1.0)
+
+    def hike(shot=None):
+        """The hike asked, the lines the card showed while it waited, and the pieces built until it was there."""
+        built, got, lines = pieces()["built"], {}, []
+
+        def go():
+            st, j, err = ctx.dev.call(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait=300000", "POST", 330)
+            got.update(status=st, answer=j or {}, err=err)
+        t = threading.Thread(target=go)
+        t.start()
+        png = None
+        while t.is_alive():
+            line = card().get("waiting")
+            if line and (not lines or lines[-1] != line):
+                lines.append(line)
+                png = png or (ctx.png(shot) if shot else None)
+            t.join(0.3)
+        j = got["answer"]
+        return {"distanceM": (j.get("route") or {}).get("distanceM"), "error": j.get("error") or got["err"], "message": (j.get("ui") or {}).get("message"),
+                "failure": j.get("message"), "stop": {k: v for k, v in j.items() if k.startswith("stop")}, "lines": lines, "built": pieces()["built"] - built, "png": png}
+
+    def after(x, quiet_s=8):
+        """What was built once the route was shown, and the card's message then."""
+        was = pieces()["built"]
+        time.sleep(quiet_s)
+        idle("the pieces the route asked for")
+        time.sleep(3)  # the card takes the route planned again
+        return {**x, "builtAfter": pieces()["built"] - was, "messageAfter": card().get("message")}
+
+    def fixture(act, what):
+        return ctx.ask(f"/areas/fixture/pieces?do={act}&{what}", "POST")["blocks"]
+
+    r = {}
+    try:
+        ctx.ask("/route/areas/reset?files=1", "POST", 60)
+        hold(USE_HOLD_MS)
+        r["first"] = hike("pieces-on-use-preparing")
+        hold(0)
+        idle("both circles' routes")
+        r["blocks"] = pieces()["blocks"]
+        ctx.ask("/route/clear", "POST")
+
+        fixture("hole", f"blocks={USE_WAY}")
+        hold(USE_HOLD_MS)
+        r["hole"] = hike()
+        hold(0)
+        idle("the hole's piece")
+
+        ways = "&".join(["blocks=330/722,331/722,331/721"])
+        r["changedBlocks"] = fixture("changed", ways)
+        hold(USE_HOLD_MS)  # so the card is read, and seen, before the new pieces are there
+        x = hike()
+        x["png"] = ctx.png("pieces-on-use-updated")
+        hold(0)
+        r["changed"] = after(x)
+
+        fixture("refreshed", ways)
+        r["refreshed"] = after(hike())
+        fixture("due", ways)
+        r["due"] = after(hike())
+
+        ctx.ask("/route/clear", "POST")
+        ctx.ask(f"/areas/{ids['W']}", "DELETE", 300)
+        r["removed"] = hike()
+        r["removed"]["png"] = ctx.png("pieces-on-use-removed")
+        r["holes"] = pieces()["holes"]
+    finally:
+        hold(0)
+        ctx.ask("/route/clear", "POST")
+    bad = on_use_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T578b
 
 
 STEPS = {
@@ -873,6 +1014,7 @@ STEPS = {
     "clear-restart": step_clear_restart,  # T593
     "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a
+    "pieces-on-use": step_pieces_on_use,  # T578b
 }
 
 

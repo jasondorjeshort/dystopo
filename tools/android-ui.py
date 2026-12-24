@@ -9252,8 +9252,8 @@ RB_RING = "46.78,-121.86;46.78,-121.66;46.93,-121.66;46.93,-121.86"  # areas.jso
 RB_NAME = "Rainier routes"
 RB_HOLD_MS = 2500
 RB_LINE = re.compile(r"^Building routes: (\d[\d,]*) of (\d[\d,]*) pieces$")  # DownloadWorker.buildText
-RB_CARD = r"^Building routes for Rainier routes(: \d+ of \d+)?$"  # RouteSession.buildingRoutesLine
-RB_STILL = r"still being built"  # RouteSession.stillBuildingLine, AREA_BUILDING
+RB_CARD = r"^(Building routes for Rainier routes(: \d+ of \d+)?|Preparing routes: \d+ of \d+ pieces)$"  # RouteSession.buildingRoutesLine; T578b: a route's own pieces come first (preparingLine)
+RB_STILL = r"still being built|^Preparing routes: .*this route is planned once"  # RouteSession.stillBuildingLine, AREA_BUILDING; T578b: stillPreparingLine
 RB_FROM, RB_TO = (46.7864, -121.7366), (46.8007, -121.7302)  # Paradise to Panorama Point, inside the box
 
 
@@ -9490,7 +9490,7 @@ def route_build_notified_step(dev, args):
         def route(_b):
             import threading
             res = {}
-            th = threading.Thread(target=lambda: res.update(r=srv.call("POST", f"/route?from={RB_FROM[0]},{RB_FROM[1]}&to={RB_TO[0]},{RB_TO[1]}&mode=hike&wait=12000", timeout=120)))
+            th = threading.Thread(target=lambda: res.update(r=srv.call("POST", f"/route?from={RB_FROM[0]},{RB_FROM[1]}&to={RB_TO[0]},{RB_TO[1]}&mode=hike&wait=5000", timeout=120)))  # T578b: shorter than its own pieces take, held as each is
             th.start()
             n, _nodes = dev.wait_for(RB_CARD, 10)
             card["line"] = n and n["text"]
@@ -9792,7 +9792,7 @@ def t559_nav_faults(before, after, replan, area):
             out.append(f"(T559 b) the camera moved while navigating ({k}): {b} -> {a}")
             break
     card, last = (replan or {}).get("card") or {}, (replan or {}).get("last") or {}
-    if last.get("area") != area or last.get("end") != "ready" or card.get("did") != "held" or card.get("routeBefore") != before.get("routeId"):
+    if last.get("area") not in (area, "route") or last.get("end") != "ready" or card.get("did") != "held" or card.get("routeBefore") != before.get("routeId"):  # T578b: "route" (RouteAsk.ID): its own pieces
         out.append(f"(T559 b) the re-plan was not held for the navigation: {replan}")
     return out
 
@@ -9956,7 +9956,7 @@ def t559_scenarios(dev, srv, area, packs, launch, launch_now, out, errors):
         r["replannedFrame"] = dev.screencap("t559-replanned")[0]
         if not asked.get("layers") or all(x == "area" for x in asked["layers"]):
             errors.append(f"(T559 b) the route asked mid-build was not answered on discs past its wait (the scenario did not happen): {asked}")
-        elif not rep["layers"] or any(x != "area" for x in rep["layers"]) or ((rep.get("replan") or {}).get("last") or {}).get("area") != area:
+        elif not rep["layers"] or any(x != "area" for x in rep["layers"]) or ((rep.get("replan") or {}).get("last") or {}).get("area") not in (area, "route"):
             errors.append(f"(T559 b) the route was not planned again on the area's graph once ready: {r['route']}")
         errors += t559_taken_faults((nav.get("before") or {}).get("routeId"), rep)
         srv.call("POST", "/route/clear")
@@ -10863,7 +10863,7 @@ RS_WALK_MB = ("walk", (45.9230, 6.8690), (45.9080, 6.8620), "hike")  # Chamonix 
 RS_WALK_RAINIER = ("walk", PARADISE, PANORAMA, "hike")
 RS_AREA = "Route screen tiles"
 RS_RING = "46.775,-121.755;46.775,-121.715;46.810,-121.715;46.810,-121.755"  # around Paradise and Panorama Point
-RS_BUILDING = r"^Building routes for Route screen tiles"  # RouteSession.buildingRoutesLine
+RS_BUILDING = r"^(Building routes for Route screen tiles|Preparing routes: )"  # RouteSession.buildingRoutesLine; T578b: preparingLine
 RS_MORE, RS_LESS = "^More$", "^Less$"  # RouteCardLayout.MORE, LESS
 
 

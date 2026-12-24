@@ -1,0 +1,406 @@
+package io.github.jasondorjeshort.dystopo.app.routing
+
+import android.os.Process
+import android.util.Log
+import io.github.jasondorjeshort.dystopo.app.DystopoApp
+import io.github.jasondorjeshort.dystopo.app.Foreground
+import io.github.jasondorjeshort.dystopo.app.online.HeapGuard
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import io.github.jasondorjeshort.dystopo.render.ContourUnits
+import io.github.jasondorjeshort.dystopo.render.UnitFormat
+import io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild
+import io.github.jasondorjeshort.dystopo.routing.PieceFile
+import io.github.jasondorjeshort.dystopo.routing.RouteFailure
+import io.github.jasondorjeshort.dystopo.routing.RouteResult
+import io.github.jasondorjeshort.dystopo.routing.TiledGraph
+import java.util.PriorityQueue
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.max
+
+/**
+ * T578b (ADR 0089 item 11): the routing pieces as a route uses them.
+ *
+ * - [PieceFinder] gives a route the piece of each block its search comes to: the current one, else the one the block had before its
+ *   tiles changed, else the graph from before there were pieces. Nothing is listed or opened beforehand.
+ * - [RouteAsk] builds what one route lacks before anything else is built: the blocks at its ends, then those missing on the way
+ *   ([RouteBlocks.chain]), under the notification of every other build.
+ * - [RouteStop] says where a route that finds no way stops, and why.
+ */
+object RouteBlocks {
+    /** The map block a point lies in. */
+    fun at(lat: Double, lon: Double): Square = Square(WebMercator.lonToX(lon, PartitionedGraphBuild.ZOOM).toInt(), WebMercator.latToY(lat, PartitionedGraphBuild.ZOOM).toInt())
+
+    /** The blocks within about [m] metres of a point, its own first. */
+    fun near(lat: Double, lon: Double, m: Double): List<Square> {
+        val (w, s, e, n) = TiledGraph.around(lat, lon, m)
+        return listOf(at(lat, lon), at(n, w), at(n, e), at(s, w), at(s, e)).distinct()
+    }
+
+    /** The blocks the line [points] (lat, lon) runs through, in its order. */
+    fun along(points: List<Pair<Double, Double>>): Set<Square> {
+        val out = LinkedHashSet<Square>()
+        var ax = 0.0
+        var ay = 0.0
+        for ((i, p) in points.withIndex()) {
+            val bx = WebMercator.lonToX(p.second, PartitionedGraphBuild.ZOOM)
+            val by = WebMercator.latToY(p.first, PartitionedGraphBuild.ZOOM)
+            val steps = if (i == 0) 1 else max(1, ceil(max(abs(bx - ax), abs(by - ay)) * 50).toInt())
+            for (k in 1..steps) out += if (i == 0) Square(bx.toInt(), by.toInt()) else Square((ax + (bx - ax) * k / steps).toInt(), (ay + (by - ay) * k / steps).toInt())
+            ax = bx
+            ay = by
+        }
+        return out
+    }
+
+    /** The answer of [chain]: the [blocks] in order, empty when there is no way; [gaveUp]: it looked at as many blocks as it may, and does not know. */
+    class Chain(val blocks: List<Square>, val gaveUp: Boolean) {
+        val found: Boolean get() = blocks.isNotEmpty()
+    }
+
+    /** Blocks looked at, at most, for one chain: some 300 km by 300 km at 47 degrees north. */
+    const val MOST = 4_000
+
+    /**
+     * Pure (`RoutesOnUseTest`): the way from one of [from] to one of [to] over blocks that are [held], each sharing a side with the
+     * next: the shortest, a block that has no piece ([has]) counted half as long again, so a short gap is filled and not gone round.
+     */
+    fun chain(from: List<Square>, to: List<Square>, held: (Square) -> Boolean, has: (Square) -> Boolean = { true }, most: Int = MOST): Chain {
+        val goals = to.filter(held).toSet()
+        if (goals.isEmpty()) return Chain(emptyList(), false)
+        fun left(s: Square) = goals.minOf { abs(it.x - s.x) + abs(it.y - s.y) }.toDouble()
+        val cost = HashMap<Square, Double>()
+        val before = HashMap<Square, Square?>()
+        val done = HashSet<Square>()
+        val open = PriorityQueue<Pair<Double, Square>>(compareBy { it.first })
+        val known = HashMap<Square, Boolean>()
+        fun step(s: Square, by: Square?, c: Double) {
+            if (s in done || c >= (cost[s] ?: Double.POSITIVE_INFINITY) || !known.getOrPut(s) { held(s) }) return
+            cost[s] = c
+            before[s] = by
+            open += c + left(s) to s
+        }
+        for (s in from) step(s, null, 0.0)
+        while (true) {
+            val s = open.poll()?.second ?: return Chain(emptyList(), false)
+            if (!done.add(s)) continue
+            if (s in goals) return Chain(generateSequence(s) { before[it] }.toList().reversed(), false)
+            if (done.size >= most) return Chain(emptyList(), true)
+            for (q in sides(s)) step(q, s, cost.getValue(s) + if (has(q)) 1.0 else 1.5)
+        }
+    }
+
+    /** The blocks with a piece ([has]) that hang together with [from] by their sides, nearest first, at most [most]. */
+    fun group(from: List<Square>, most: Int = 1_500, has: (Square) -> Boolean): Set<Square> {
+        val out = LinkedHashSet(from.filter(has))
+        val open = ArrayDeque(out)
+        while (open.isNotEmpty() && out.size < most) for (q in sides(open.removeFirst())) if (out.size < most && q !in out && has(q)) { out += q; open += q }
+        return out
+    }
+
+    private fun sides(s: Square): List<Square> {
+        val n = 1 shl PartitionedGraphBuild.ZOOM
+        return listOf(Square((s.x + 1) % n, s.y), Square((s.x + n - 1) % n, s.y), Square(s.x, s.y + 1), Square(s.x, s.y - 1)).filter { it.y in 0 until n }
+    }
+}
+
+/**
+ * T578b: one route's pieces. Asked for a block, it gives the piece that answers there, the same one for as long as the route runs:
+ *
+ * - none, or the [wide] graph of a map that ends above the blocks' zoom, where no map or area holds a road tile of the block (any
+ *   more): a piece outlives the map it was built from, and answers only while the ground is held;
+ * - the current piece, where the block's [PickedTiles.stamp] is known: worked out now for the blocks of [checked], for the others
+ *   only when it is [known] from before (a stamp costs 23 picks, too much for each block of a long route);
+ * - else the piece used there last: of the tiles as they were, or as they still are ([check] tells);
+ * - else the piece of a graph from before there were pieces ([olds]).
+ */
+class PieceFinder(
+    private val store: PieceStore, private val picked: PickedTiles, private val checked: Set<Square>, private val known: (Square) -> String? = { null },
+    private val waits: (Square, String) -> Boolean = { _, _ -> false }, private val olds: (Square) -> PieceFile? = { null }, private val wide: (Square) -> PieceFile? = { null },
+) : (Int, Int) -> PieceFile? {
+    /**
+     * What answers in a block: its [file] (null: none), the [key] of a stored piece, whether the ground is [held] and has a [road].
+     * [current]: true for a piece of the tiles held now, false for one of the tiles before, null where nobody looked.
+     */
+    class At(val held: Boolean, val file: PieceFile?, val key: String? = null, val current: Boolean? = null, val road: Boolean = true) {
+        /** Held ground with roads and no piece: to be built. */
+        val missing: Boolean get() = held && road && file == null
+    }
+
+    private val looked = ConcurrentHashMap<Square, At>()
+
+    override fun invoke(x: Int, y: Int): PieceFile? = at(Square(x, y)).file
+
+    fun at(s: Square): At = looked[s] ?: look(s).let { looked.putIfAbsent(s, it) ?: it }
+
+    fun has(s: Square): Boolean = at(s).file != null
+    fun has(lat: Double, lon: Double): Boolean = has(RouteBlocks.at(lat, lon))
+
+    /** The z14 tiles of the ground held in [s] ([PickedTiles.ground]). */
+    fun ground(s: Square): List<Long> = picked.ground(s)
+
+    private fun look(s: Square): At {
+        if (!picked.holds(s)) return At(false, wide(s))
+        val stamp = if (s in checked) picked.stamp(s) else known(s)
+        if (stamp != null) {
+            if (store.keyAt(s, stamp) == PieceRun.NONE) return At(true, null, current = true, road = false)
+            store.current(s, stamp)?.let { return At(true, it.graph, it.key, true) }
+        }
+        val current = if (stamp == null) null else false
+        store.last(s)?.let { return At(true, it.graph, it.key, current) }
+        val old = olds(s)
+        // Ground with no road in it is no hole: known once a build has read it.
+        if (old == null && stamp == null && store.empty(s) && picked.stamp(s)?.let { store.keyAt(s, it) } == PieceRun.NONE) return At(true, null, current = true, road = false)
+        return At(true, old, null, current)
+    }
+
+    /**
+     * What a route that ran through [blocks] should know: [newer]: some block has a current piece that did not answer, so it is
+     * planned again with these blocks checked; [changed]: blocks whose tiles changed since their piece was built; [due]: those of
+     * them to be built now, and not left for the next day.
+     */
+    class Check(val newer: Boolean, val changed: List<Square>, val due: List<Square>)
+
+    fun check(blocks: Collection<Square>): Check {
+        var newer = false
+        val changed = ArrayList<Square>()
+        val due = ArrayList<Square>()
+        for (s in blocks) {
+            val a = at(s)
+            if (a.key == null || a.current == true) continue // no stored piece answered there: a hole, or a graph being taken over
+            val stamp = picked.stamp(s) ?: continue
+            val now = store.current(s, stamp)
+            if (now != null) { if (now.key != a.key) newer = true; continue }
+            if (store.keyAt(s, stamp) == PieceRun.NONE) { newer = true; continue }
+            changed += s
+            if (!waits(s, stamp)) due += s
+        }
+        return Check(newer, changed, due)
+    }
+}
+
+/**
+ * T578b: the pieces one route needs, built before those of any area or map ([yieldTo]), by one worker of its own. One ask at a
+ * time: a later route's replaces it, what is built stays. A Cancel stops it, and its blocks are not asked for again until the user
+ * plans a route there ([ask]).
+ */
+object RouteAsk {
+    /** Its id among the builds ([GraphBuilds]). */
+    const val ID = "route"
+
+    class State(val blocks: List<Square>) : GraphBuild {
+        override val buildId: String get() = ID
+        override val buildName: String get() = ROUTE_ASK_NAME
+        @Volatile override var status = "queued" // queued, waiting, building, paused, ready, refused, cancelled, error
+        @Volatile override var done = 0
+        override val total: Int get() = blocks.size
+        override val busy: Boolean get() = status in BUSY
+        @Volatile var cancelled = false
+        /** A later route's ask took its place. */
+        @Volatile var replaced = false
+        val built = AtomicInteger()
+        val finished = CountDownLatch(1)
+
+        fun json(): Map<String, Any?> = linkedMapOf("status" to status, "done" to done, "of" to total, "built" to built.get(), "blocks" to blocks.map { "$it" }, "replaced" to replaced)
+    }
+
+    private val BUSY = listOf("queued", "waiting", "building", "paused")
+
+    /** The ask at work, else the last one. */
+    @Volatile var now: State? = null
+        private set
+
+    private val declined: MutableSet<Square> = ConcurrentHashMap.newKeySet()
+
+    private val worker = Executors.newSingleThreadExecutor { r ->
+        Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "dystopo-route-ask").apply { isDaemon = true }
+    }
+
+    private class Stopped : Exception("the ask was cancelled or replaced")
+
+    /**
+     * Starts building [blocks] in their order, or goes on with the ask that has them; null when none is to be built: each failed a
+     * while ago, or was cancelled and no user asks ([user] false: a re-plan of the app's own).
+     */
+    fun ask(app: DystopoApp, blocks: Collection<Square>, user: Boolean): State? {
+        if (user) declined -= blocks.toSet()
+        val out = RoutePieces.leftOut(app, blocks)
+        val want = blocks.filter { it !in out && it !in declined }.distinct()
+        if (want.isEmpty()) return null
+        val s = synchronized(this) {
+            val was = now?.takeIf { it.busy }
+            if (was != null && !was.cancelled && was.blocks.containsAll(want)) return was
+            was?.replaced = true
+            State(want).also { now = it }
+        }
+        worker.execute { run(app, s) }
+        GraphBuilds.askUnlessWatched(ID, "a route")
+        return s
+    }
+
+    /** The user's Cancel; true when one was at work. */
+    @Synchronized
+    fun cancel(): Boolean {
+        val s = now?.takeIf { it.busy } ?: return false
+        declined += s.blocks
+        s.cancelled = true
+        return true
+    }
+
+    /** Another build's stop before each of its pieces: a route's go first. [check] throws when that build is to end. */
+    fun yieldTo(check: () -> Unit) {
+        while (now?.busy == true) { check(); Thread.sleep(200) }
+    }
+
+    private fun stopPoint(s: State) {
+        if (s.cancelled || s.replaced) throw Stopped()
+        if (Foreground.workAllowed) return
+        val was = s.status
+        s.status = "paused"
+        Foreground.blockForWork()
+        s.status = was
+        if (s.cancelled || s.replaced) throw Stopped()
+    }
+
+    private fun run(app: DystopoApp, s: State) {
+        val t0 = System.nanoTime()
+        try {
+            val run = RoutePieces.run(app, object : PieceRun.Work {
+                override fun checkpoint() = stopPoint(s)
+                override fun begin(s0: Square) { stopPoint(s); if (AreaRouting.holdMs > 0) Thread.sleep(AreaRouting.holdMs); stopPoint(s) } // T473's test hold
+                override fun admit(s0: Square, size: Sizes) { RoutePieces.admit(ROUTE_ASK_NAME, s0, size, false) }
+                override fun turn(block: () -> Unit) = HeapGuard.buildTurn(block)
+                override fun built(s0: Square, piece: PartitionedGraphBuild.Piece?, ms: Long) { s.built.incrementAndGet(); RoutePieces.noteBuilt(s0, ms) }
+                override fun adopted(s0: Square, ms: Long) = RoutePieces.noteAdopted(ms)
+                override fun again(s0: Square, why: java.io.IOException) = RoutePieces.noteAgain(ROUTE_ASK_NAME, s0, why)
+            })
+            val lacking = s.blocks.filter(run::lacks)
+            s.done = s.total - lacking.size
+            s.status = "building"
+            val faults = run.all(null, lacking) { s.done++ }
+            s.status = if (faults.isNotEmpty() && faults.size == lacking.size) "error" else "ready"
+            Log.i(RoutePlanner.TAG, "routes for a route: ${s.done} of ${s.total} pieces, ${s.built} built, in ${(System.nanoTime() - t0) / 1_000_000} ms" + if (faults.isEmpty()) "" else "; ${faults.keys} left out")
+        } catch (_: Stopped) {
+            s.status = "cancelled"
+            Log.i(RoutePlanner.TAG, "routes for a route: ${if (s.replaced) "another route's come first" else "cancelled"} at ${s.done} of ${s.total} pieces; those built are kept")
+        } catch (e: RoutePieces.Refused) {
+            s.status = "refused"
+            Log.i(RoutePlanner.TAG, "routes for a route: ${e.message}")
+        } catch (e: Exception) {
+            s.status = "error"
+            Log.w(RoutePlanner.TAG, "routes for a route failed", e)
+        } finally {
+            s.finished.countDown()
+            if (now === s) GraphBuilds.ended(ID, GraphBuilds.endOf(s.status) ?: GraphBuilds.End.FAILED)
+        }
+    }
+
+    /** Waits up to [ms] for [s] to end. */
+    fun await(s: State, ms: Long) { if (ms > 0) s.finished.await(ms, TimeUnit.MILLISECONDS) }
+
+    /** `GET /route/status` `ask`. */
+    fun json(): Map<String, Any?>? = now?.json()
+}
+
+/** T578b: where a route that finds no way stops ([io.github.jasondorjeshort.dystopo.routing.StopPlace]'s details) and why. */
+object RouteStop {
+    enum class Why(val code: String) {
+        /** Held ground goes on there whose routes are not built yet. */
+        PREPARING("preparing"),
+
+        /** The same, and its tiles could not be read. */
+        UNREAD("unread"),
+
+        /** No map or area holds the ground beyond. */
+        EDGE("edge"),
+
+        /** The ground beyond is there: no road or trail goes on. */
+        ENDS("ends"),
+    }
+
+    /** How near to a block's border a road that stops is taken to stop for what lies beyond it: one drawn at z11 may end that short of its map's edge. */
+    const val BORDER_M = 1_000.0
+
+    private fun beyond(lat: Double, lon: Double): List<Square> = RouteBlocks.near(lat, lon, BORDER_M).drop(1)
+
+    /** Pure (`RoutesOnUseTest`): the blocks without a piece just beyond where [f]'s way stops: with them built it may go on. */
+    fun gap(f: RouteResult.Failed, at: (Square) -> PieceFinder.At): List<Square> {
+        if (f.reason != RouteFailure.NOT_CONNECTED) return emptyList()
+        return beyond(f.details["stopLat"] as? Double ?: return emptyList(), f.details["stopLon"] as? Double ?: return emptyList()).filter { at(it).missing }
+    }
+
+    /** Pure (`RoutesOnUseTest`): why the way stops at the point, by what [at] says of the blocks around it; [leftOut]: those that failed. */
+    fun why(lat: Double, lon: Double, at: (Square) -> PieceFinder.At, leftOut: (Square) -> Boolean): Why {
+        val beyond = beyond(lat, lon).map { it to at(it) }
+        val missing = beyond.filter { it.second.missing }
+        return when {
+            missing.isNotEmpty() -> if (missing.all { leftOut(it.first) }) Why.UNREAD else Why.PREPARING
+            beyond.any { !it.second.held } -> Why.EDGE
+            else -> Why.ENDS
+        }
+    }
+
+    /**
+     * Pure (`RoutesOnUseTest`; new strings, ADR 0031): "No way through: the trails and roads from the start stop near Paradise, 3.2 km
+     * from the end. The downloaded map ends there." [place]: the nearest name, or the road's; null: none.
+     */
+    fun sentence(fromStart: Boolean, place: String?, m: Double, why: Why, units: ContourUnits, drive: Boolean): String {
+        val ways = if (drive) "roads open to cars" else "trails and roads"
+        val where = (place?.let { "near $it, " } ?: "") + UnitFormat.distance(m, units)
+        val head = if (fromStart) "No way through: the $ways from the start stop $where from the end." else "No way through: the $ways to the end begin $where from the start."
+        return head + when (why) {
+            Why.PREPARING -> " Routes beyond are still being prepared."
+            Why.UNREAD -> " The map beyond could not be read."
+            Why.EDGE -> " The downloaded map ends there."
+            Why.ENDS -> ""
+        }
+    }
+
+    /** [f] with [sentence] for its line, where it says where the way stops; any other as it is. [name]: the nearest named place to a point. */
+    fun named(f: RouteResult.Failed, at: (Square) -> PieceFinder.At, leftOut: (Square) -> Boolean, name: (Double, Double) -> String?, units: ContourUnits, drive: Boolean): RouteResult.Failed {
+        val lat = f.details["stopLat"] as? Double ?: return f
+        val lon = f.details["stopLon"] as? Double ?: return f
+        val m = f.details["stopM"] as? Double ?: return f
+        if (f.reason != RouteFailure.NOT_CONNECTED) return f
+        val why = why(lat, lon, at, leftOut)
+        val place = name(lat, lon) ?: f.details["stopRoad"] as? String
+        return f.copy(message = sentence(f.details["stopSide"] == "start", place, m, why, units, drive), details = f.details + linkedMapOf("stopPlace" to place, "stopWhy" to why.code, "search" to f.message))
+    }
+}
+
+// ---- The lines (ADR 0031, listed for the owner) ----
+
+/** The notification's title while a route's own pieces are built. */
+const val ROUTE_ASK_NAME = "Your route"
+
+/** The card's line while a route waits for its pieces. Pure, tested. */
+fun preparingLine(done: Int, total: Int): String = String.format(java.util.Locale.US, "Preparing routes: %,d of %,d pieces", done.coerceIn(0, total), total)
+
+/** Under a route that ran on a piece of the tiles from before a change. */
+const val MAP_UPDATED = "Map updated since this was built"
+
+/** Under a drive that crosses on the major roads what is being built meanwhile. */
+const val WAY_PREPARING = "Part of the map on the way is still being prepared; this route is planned again once it is"
+
+/** Pure, tested: the line of a route that waited past its wait for its pieces and has none. */
+fun stillPreparingLine(done: Int, total: Int): String = preparingLine(done, total) + "; this route is planned once they are ready"
+
+/** Pure, tested: the card's line once the building of a route's pieces has ended without them ([buildEndedLine]'s, for no one map). */
+fun askEndedLine(how: GraphBuilds.End, found: Boolean): String = when {
+    found -> "Part of the map on the way was not prepared; this route does without it"
+    how == GraphBuilds.End.CANCELLED -> "Preparing routes was cancelled; plan the route again to go on"
+    how == GraphBuilds.End.REFUSED -> "Preparing routes needs more memory than this phone has free"
+    else -> "Routes here could not be prepared"
+}
+
+/**
+ * Pure, tested: the card's line while a map's routes are built. [first]: they were never whole, which alone is the map's first use: a
+ * later build is of a changed map.
+ */
+fun trailNetworkLine(done: Int, total: Int, first: Boolean): String =
+    "Building the trail network" + (if (total > 0) " ${done * 100 / total}%" else "") + " (first use of this map)"
