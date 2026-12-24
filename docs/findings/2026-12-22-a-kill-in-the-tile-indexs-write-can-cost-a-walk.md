@@ -1,6 +1,6 @@
 ---
 date: 2026-12-22
-status: open
+status: resolved
 area: android / tile index (app/online)
 ---
 
@@ -53,13 +53,11 @@ the next start.
 
 Both contradict the KDoc of `fold`: "A kill at any point leaves a snapshot and journals that a load can follow."
 
-## Next
+## Mended (T593, 2026-12-23)
 
-T593 (wave 61, `docs/TASKS.md`), in `app/online/TileCache.kt` (T557 did not touch it):
-
-- Keep `.old`'s records until the merge's snapshot is in place (for example: while `.old` still extends the snapshot in place,
-  append the current journal's records to it instead of replacing it), and never let the journal's name hold an empty file
-  (write the header to a temporary name, then rename), or read an empty journal beside an `.old` that extends the snapshot
-  as one with no records. Then make the KDoc's sentence true, or narrow it.
-- Unit tests in `TileIndexSnapshotTest`, red before: the two kills as above, the third start `fromSnapshot` with the disk's
-  keys; and the hand-made files, a journal renamed to `.old` with an empty journal beside it, `fromSnapshot` too.
+Both orders, in `TileCache.fold`: a `.old` that still extends the snapshot in place is kept and the current journal's records
+are added to it in one file renamed over it; a new journal gets its name with its header in it; a start that finds `.old` and
+no journal, or an empty one, makes one before its first change (without it such a start's changes were recorded nowhere until
+its own write). `TileIndexSnapshotTest` has the two kills in a row, the kill between the new journal and its header, the
+hand-made files and three failed writes in a row. The same task mended a loss this finding did not see: the replay dropped
+a tile that was removed and put again (`TileCache.replay`).

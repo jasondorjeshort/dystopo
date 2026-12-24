@@ -1,6 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.routing
 
 import io.github.jasondorjeshort.dystopo.app.FileRangeSource
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.pmtiles.ByteSink
 import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
 import io.github.jasondorjeshort.dystopo.routing.GraphBuildSize
@@ -182,7 +183,7 @@ object AreaGraphFiles {
             }
         }
         if (result.complete) {
-            if (!tmp.renameTo(graphFile)) { graphFile.delete(); check(tmp.renameTo(graphFile)) { "could not rename ${tmp.name}" } }
+            ReplaceFile.replace(tmp, graphFile)
             stagingFile.delete()
         } else tmp.delete()
         return result
@@ -203,6 +204,6 @@ object AreaGraphFiles {
     fun write(graphFile: File, bytes: ByteArray) {
         val tmp = File(graphFile.path + ".tmp")
         tmp.writeBytes(bytes)
-        if (!tmp.renameTo(graphFile)) { graphFile.delete(); check(tmp.renameTo(graphFile)) { "could not rename ${tmp.name}" } }
+        ReplaceFile.replace(tmp, graphFile)
     }
 }

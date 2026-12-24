@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
@@ -155,10 +156,7 @@ object CountrySizes {
         coversDirty = false
         val t0 = System.currentTimeMillis()
         runCatching {
-            val f = coverFile()
-            val tmp = java.io.File(f.path + ".tmp")
-            tmp.writeText(c.text())
-            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+            ReplaceFile.write(coverFile(), c.text())
         }.onFailure { Log.w(TAG, "writing ${CoverCounts.FILE_NAME} failed", it) }
         coverStats = coverStats + mapOf("countriesSaved" to c.size, "saveMs" to System.currentTimeMillis() - t0, "saves" to ((coverStats["saves"] as? Int ?: 0) + 1))
     }

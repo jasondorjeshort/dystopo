@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-23
 
+- T593: The other saves that delete first, and the tile index's fold (T592's follow-up; wave 60's finding)
 - T584: The unpacker (ADR 0089 items 4 and 8; step 13)
 - T571: Room to work: a pure move, the sweep part and the figures before
 - T597: A server that could not read a region's outline once asks again [the coordinator, 2026-12-23]

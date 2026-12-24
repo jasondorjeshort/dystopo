@@ -9,6 +9,7 @@ import android.security.keystore.StrongBoxUnavailableException
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.BuildConfig
 import io.github.jasondorjeshort.dystopo.app.areas.DownloadWorker
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.app.update.Signing
 import io.github.jasondorjeshort.dystopo.identity.AttestationPolicy
 import io.github.jasondorjeshort.dystopo.identity.Audience
@@ -206,16 +207,18 @@ class InstallIdentity private constructor(private val context: Context) {
     }
 
     /** A 30-day signing key certified by the identity key; the previous one is dropped. */
-    private fun newSigningKey(now: Long) {
-        val identity = alias ?: return
+    private fun newSigningKey(now: Long): Boolean {
+        val identity = alias ?: return false
         val n = ((signing()?.get("n") as? Number)?.toInt() ?: 0) + 1
         val signingAlias = "$identity.signing.$n"
         val to = now + IdentityRules.SIGNING_VALIDITY
         generate(signingAlias, challenge = null, strongBox = false, validTo = to)
         val record = CertificationRecord.create(signer(identity), keyStore.getCertificate(signingAlias).publicKey.encoded, now, to)
-        (signing()?.get("alias") as? String)?.let { old -> runCatching { keyStore.deleteEntry(old) } }
+        val old = signing()?.get("alias") as? String
         state["signing"] = linkedMapOf("alias" to signingAlias, "n" to n, "validFrom" to now, "validTo" to to, "record" to Base64.getEncoder().encodeToString(record.encode()))
-        save()
+        val saved = save()
+        if (saved && old != null) runCatching { keyStore.deleteEntry(old) } // T593: a file that still names it needs it
+        return saved
     }
 
     /**
@@ -243,9 +246,10 @@ class InstallIdentity private constructor(private val context: Context) {
         state["lastRotationAt"] = now
         state.remove("signing")
         save()
-        newSigningKey(now)
-        runCatching { keyStore.deleteEntry(oldAlias) }
-        oldSigning?.let { runCatching { keyStore.deleteEntry(it) } }
+        if (newSigningKey(now)) { // T593: not saved, the file still names the old keys and the next start goes on with them
+            runCatching { keyStore.deleteEntry(oldAlias) }
+            oldSigning?.let { runCatching { keyStore.deleteEntry(it) } }
+        }
         phase = IdentityRules.Phase.READY
         selfCheck(now)
         return linkedMapOf(
@@ -310,15 +314,11 @@ class InstallIdentity private constructor(private val context: Context) {
         if (stateFile.isFile) LinkedHashMap(MiniJson.parseObject(stateFile.readText())) else LinkedHashMap()
     }.getOrElse { LinkedHashMap() }
 
-    private fun save() {
+    /** Whether the state is on disk; a failure is logged, and the state in memory goes on (T593). */
+    private fun save(): Boolean = runCatching {
         dir.mkdirs()
-        val tmp = File(dir, "identity.json.tmp")
-        tmp.writeText(JsonWriter.write(state))
-        if (!tmp.renameTo(stateFile)) {
-            stateFile.delete()
-            tmp.renameTo(stateFile)
-        }
-    }
+        ReplaceFile.write(stateFile, JsonWriter.write(state))
+    }.onFailure { Log.w(TAG, "the identity's state could not be saved", it) }.isSuccess
 
     companion object {
         private const val TAG = "DystopoIdentity"

@@ -6,6 +6,7 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.PackSet
 import io.github.jasondorjeshort.dystopo.app.Glyphs
 import io.github.jasondorjeshort.dystopo.app.SpriteFiles
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.attribution.PackMetadata
 import io.github.jasondorjeshort.dystopo.maplibre.MapLibreStyle
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
@@ -882,9 +883,12 @@ class OnlineService private constructor(private val app: DystopoApp) {
                     target.parentFile?.mkdirs()
                     val tmp = File(target.parentFile, target.name + ".tmp")
                     tmp.writeBytes(reply.body)
-                    if (!tmp.renameTo(target)) {
-                        target.delete()
-                        if (!tmp.renameTo(target)) { tmp.delete(); failed += "${e.path}: rename"; continue }
+                    try {
+                        ReplaceFile.atomicRename(tmp, target)
+                    } catch (_: java.io.IOException) { // T593: the file before it stays
+                        tmp.delete()
+                        failed += "${e.path}: rename"
+                        continue
                     }
                     installed++
                     if (had) replaced += e.path

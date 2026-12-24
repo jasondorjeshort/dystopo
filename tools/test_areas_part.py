@@ -87,6 +87,40 @@ class HeldView(unittest.TestCase):
         self.assertEqual(len(part.held_problems(part.tiles_of([], 0), "host_1", 0)), 2)
 
 
+class ClearRestart(unittest.TestCase):
+    def test_what_a_start_after_a_clear_gets_wrong(self):
+        good = {"fromSnapshot": True, "planned": 1414, "filesAfter": 1420, "indexEntries": 1420, "pinnedAfter": {"tiles": 1420}, "leftByClear": 0}
+        self.assertEqual(part.clear_restart_problems(good), [])
+        self.assertEqual(part.clear_restart_problems({**good, "leftByClear": part.MAP_OWN}), [], "the map on screen asks for its own")
+        for more, says in (({"fromSnapshot": False}, "walked the store"), ({"indexEntries": 1}, "the index lists 1 of 1420 files"),
+                           ({"pinnedAfter": {"tiles": 3}}, "3 of the area's 1414 tiles pinned"), ({"pinnedAfter": {"tiles": None}}, "None of the area's"),
+                           ({"leftByClear": 1417}, "1417 files left by a clear")):
+            got = part.clear_restart_problems({**good, **more})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(says, got[0])
+
+    def test_the_index_written_in_between_is_tried_again_and_then_red(self):
+        def ctx(replayed):
+            asked = [""]
+
+            def ask(path, method="GET", timeout=60):
+                asked.append(path)
+                return {"online": {"entries": 10, "fromSnapshot": True, "snapshot": {"journal": {"load": {"records": replayed.pop(0), "journals": 1}}}}}
+            c = FakeCtx()
+            c.only = lambda *a: None
+            c.clear = c.save_index = c.look = c.ready = c.still = c.dev.restart = lambda *a: None
+            c.download = lambda name: ("id", {"planned": 10})
+            c.pinned = lambda: {"tiles": 10}
+            c.store = lambda: {} if asked[-1].startswith("/online/cache/clear") else dict.fromkeys(range(10))
+            c.ask = lambda path, *a: asked.append(path) or {} if path != "/debug/cache" else ask(path)
+            return c
+        r = part.step_clear_restart(ctx([None, 20]))
+        self.assertEqual((r["ok"], len(r["runs"]), r["error"]), (True, 2, None))
+        r = part.step_clear_restart(ctx([0, 5, 19]))
+        self.assertEqual((r["ok"], len(r["runs"])), (False, 3))
+        self.assertIn("each time", r["error"])
+
+
 class FakeCtx:
     """The steps' own calls, with no device behind them."""
     server = "http://10.0.2.2:1"
