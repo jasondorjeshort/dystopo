@@ -66,8 +66,9 @@ docker run -d --name dystopo -p 8080:8080 \
 - CI builds and starts the image on every push and (T66) builds an outdoors offline map inside it: the cache
   volume is a host directory whose `planetiler/` aux files are kept in an Actions cache between runs
   (key `planetiler-aux-v1`), the config lists Geofabrik's Liechtenstein under `extractDownloads`, a box
-  no extract covers must be a 422 (T597: the answers are printed, and a 503 for an unread outline is asked again, three
-  tries in all), and a small box inside it at z8 to z10 must come back `done` with
+  no extract covers must be a 422 (T597: the answers are printed, and a 503 for an unread outline is asked again, T598: for 3
+  minutes, as is a build whose extract could not be downloaded; the region's outline is kept between runs, fetched fresh each
+  month, the extract never), and a small box inside it at z8 to z10 must come back `done` with
   `osmSource: extract`, `osmProfile: outdoors` and appear in `/catalog`. The `image` job also checks
   `/healthz`, the token, `/catalog` and that tilebuild is available.
 
@@ -199,8 +200,9 @@ The same as `devtool serve --live` (`LiveTiles.kt` documents each), plus three:
   block); never an empty 200. Contour and shade tiles are kept in `derived/` (below, Tile caches).
 - `GET /version` (T74): the content version per route a phone keys its cached tiles on: `dem` (the live
   rendering version and the terrain archives, `best-v2.<hash>`; a `/build` offline map changes it), `osm` (the OpenFreeMap
-  planet build and the vector archives) and `assets` (the asset manifest's version). `/dem` and `/osm` tiles
-  carry theirs in an `X-Dystopo-Version` header, and `/live/info` lists `versions` too. T564: `server` is this
+  planet build and the vector archives; it follows a new planet build by itself, below, The planet build) and `assets` (the asset
+  manifest's version). `/dem` and `/osm` tiles carry theirs in an `X-Dystopo-Version` header (T598: a public tile the version of
+  the build it is of), and `/live/info` lists `versions` too. T564: `server` is this
   server's own id, 32 random hex digits that name no place, person or machine, so a phone that reaches one server
   at two addresses knows it. It is made at the first `GET /version` and kept in `<outDir>/server-id.txt`; it is
   absent when that file cannot be written (a phone then knows the server by its address, as an older server).
@@ -628,7 +630,8 @@ there until the user unpins it.
 ## What changed (T581)
 
 `/blocks` says what the server's tiles are by content, so that a phone fetches only the tiles that differ (ADR 0089 item 10).
-**Answering fetches and renders nothing**: it speaks only of tiles held here, and calls the rest unknown. Open like the
+**Answering fetches and renders nothing**: it speaks only of tiles held here, and calls the rest unknown (T598: an ask may
+start the day's one read of the planet build's name, for the asks after it; below, The planet build). Open like the
 tiles it describes (no token, no quota beyond the limits below). Code: `serverlib/.../BlockHashes.kt`.
 
 A **block** is what `shared/.../areas/Blocks.kt` says: of `osm` a z11 tile with its z12 to z14 (85 tiles), of `dem` a z13 tile
@@ -706,7 +709,8 @@ changed in between: use this answer. A tile fetched next can be of a still later
 `GET /blocks` answers `layers` (`osm` and `dem`: `root`, `deepest`, and `dataMs`, the latest date of the whole layer, for showing and not
 for judging a block), `maxBlocks` and `hashVersion`. Errors are JSON, `{"error", "status"}`: 400 for a body, layer, depth or name it
 cannot read; 413 over 4,096 blocks or 128 KiB; 405 for another method; 429 with `Retry-After` (2 seconds) when four such asks are
-being looked up or read at that moment, the server's bound so that tiles are always served; 500 for a fault of its own. **An older server answers 404** to all of it, with
+being looked up or read and none ended within half a second (T598: six wait that long, in the order they came; one more is a 429 at once),
+the server's bound so that tiles are always served; 500 for a fault of its own. **An older server answers 404** to all of it, with
 plain text: take every block as unknown with the version of `/version` and no date, as before.
 
 What a client does with what it cannot use: after a **429** it waits `Retry-After` and asks again (one ask at a time does not meet
@@ -746,7 +750,7 @@ inflated to 1 GiB in memory behind a valid token (the T82 probe's gzip bomb).
 
 Three stores under `cache.tileDir` (default `cacheDir`; T581's small `hashes/` beside them is in What changed), each with a byte cap and least-recently-used
 eviction: `live/` (live DEM tiles and their `.src` provenance sidecars, which go together), `openfreemap/`
-(OpenFreeMap tiles of every planet build; the TileJSON is kept) and `derived/` (contour tiles keyed
+(OpenFreeMap tiles of every planet build; the TileJSON, `planet.json`, is kept) and `derived/` (contour tiles keyed
 `contours-v2-<unit>-<options hash>-<dem version>/z/x/y.pbf`, shade tiles `shade1-<options>-<dem version>/`,
 the same inputs the phone keys its own on). At start each store indexes what is on disk in the background
 (oldest modification time first) and evicts down to its cap once that is done; a hit sets the file's mtime
@@ -757,6 +761,17 @@ as a miss and renders or fetches again. `/stats` `caches` has per store `bytes`,
 are not a tile store: T92 puts a byte budget on them instead (`sources.maxRequestMb` per download,
 `sources.maxHourMb` per hour; `/stats` `sourceDownloads`: `requests`, `bytes`, `lastHourBytes`,
 `largestRequestBytes`, `refused.requestCap`, `refused.hourCap`).
+
+**The planet build** (T598). The public host replaces its map about once a week under a new name, which its TileJSON gives. The server
+reads that at the first request that needs a public tile or `/version`, keeps it as `openfreemap/planet.json`, and once the copy is a day old reads it again in the
+background, on a request for a public tile, `/version`, `/blocks` or an OpenFreeMap build; that request is answered from
+the build in use, those after it from the new one, with no restart. So the host gets at most one such request a day, none from an idle server
+or one that never used the public map, and a restart within the day asks nothing. After a failed, cut or unreadable answer the build in use stays and the next
+request is an hour away, restarts included (`openfreemap/planet.tried` holds the time); with no build held at all, 10 seconds, doubled each time up to an hour. The first
+request after a start waits for the answer when the kept copy is over a day old, as before. A tile, its folder, its version header, a block's hash and a `/build`
+archive are each of one build, whatever changes meanwhile. The old build's tiles are not read again: they stay under
+`openfreemap/<build>/`, inside the store's cap, and go first when it needs room; their hashes likewise. `/stats` `openfreemap` has `build` and `tileJson`: `requests`,
+`readAtMs`, `problem` (why the last request failed, else null).
 
 **Norway tiles from before T66** (T92). T66 changed how a Kartverket block's zero cells are read without
 bumping the live cache version (a bump wipes every server's whole `live/` store). Once per cache, at start, the
