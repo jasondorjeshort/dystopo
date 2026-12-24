@@ -323,8 +323,11 @@ class BlockHashes(
         }
     }
 
-    /** Reads and hashes [k]; the tiles by index, or null when they are not all known (with [stopEarly]) or changed meanwhile. */
-    private fun work(s: State, g: Ground, k: BlockKey, depth: Int, stopEarly: Boolean): List<ByteArray?>? {
+    /**
+     * Reads and hashes [k]; the tiles by index, or null when they are not all known (with [stopEarly]) or changed meanwhile. [job] is
+     * the caller's own entry in [running], when it has one.
+     */
+    private fun work(s: State, g: Ground, k: BlockKey, depth: Int, stopEarly: Boolean, job: CompletableFuture<Hashed?>? = null): List<ByteArray?>? {
         val unit = unit(k, depth)
         val mark = Any()
         if (g.rendered) synchronized(drawn) { reading[unit] = mark }
@@ -338,8 +341,8 @@ class BlockHashes(
             if (!reading.remove(unit, mark)) return if (stopEarly) null else tiles
             if (whole) {
                 drawn[unit] = g.version!! to hashOf(tiles!!)
-                // T599: what is known answers from here; a job still in the map would hand this hash to an ask after the next [rendered].
-                running.remove(s to unit)
+                // T599: what is known answers from here; the job, still in the map, would hand this hash to an ask after the next [rendered].
+                if (job != null) running.remove(s to unit, job)
             }
         } else if (whole && !g.never) keep(s.layer, g, unit, hashOf(tiles!!))
         if (whole) worked.incrementAndGet()
@@ -358,7 +361,7 @@ class BlockHashes(
         pool.execute {
             val r = try {
                 s.missing.remove(id.second)
-                val tiles = work(s, g, k, depth, stopEarly = true)
+                val tiles = work(s, g, k, depth, stopEarly = true, job = mine)
                 when {
                     tiles != null -> Hashed(hashOf(tiles))
                     s.missing[id.second] != null -> Hashed(null)
