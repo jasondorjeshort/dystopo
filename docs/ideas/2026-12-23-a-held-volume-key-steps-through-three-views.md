@@ -20,9 +20,10 @@ down speaks (`2026-12-23-one-press-speaks-where-you-are.md`), short presses zoom
 double presses: each zoom would wait for a second press. The owner added: "Holding a key could flip key movement", read
 by the coordinator as a hold that switches the keys from zooming to moving the map.
 
+Tried by the owner in the mitts, 2026-12-23: "The volume keys work. Mitts won't fit in my pocket at all but I can get the
+phone out." So these controls are for the phone in the hand.
+
 ## Open
-- Whether the owner can work the volume keys in mitts at all ("I'm not even positive I can", 2026-12-23): test first;
-  if not, a Bluetooth button or voice carries these controls.
 - The switch to moving the map: which hold it takes, how two keys cover four directions, how the mode shows and ends.
 - How long "the next stretch" is: a distance, a time, or to the next junction.
 - Without a route: the position, the recorded track, the area around.

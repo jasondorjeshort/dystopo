@@ -16,6 +16,11 @@ and the position.
 Anchor: `androidApp/src/main/AndroidManifest.xml` and MainActivity; nothing in `androidApp/src/main` asks to show when
 locked today (`setShowWhenLocked`).
 
+The owner, 2026-12-23, after trying the mitts: "The volume keys work. Mitts won't fit in my pocket at all but I can get the
+phone out." So the phone in the hand is the way it is used in mitts, and this idea goes first of the winter controls
+(the coordinator's recommendation).
+The power button can be pressed in the mitts too (the owner, 2026-12-23), so the wake this idea needs works.
+
 ## Open
 - What stays behind the lock: saved tracks, sharing, settings, removal.
 - Off by default, or offered when a recording starts.

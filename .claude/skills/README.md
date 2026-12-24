@@ -2,8 +2,8 @@
 
 A skill is loaded with the Skill tool when its description fits the moment; only the descriptions are
 always in context. Procedures live here, not in `CLAUDE.md` or `docs/` (ADR 0020). Ported from the
-Hatchery base: `brief`, `handoff`, `adr`, `proposal`, `finding`, `triage`, `update-from-hatchery`.
-This project's own: `wave`, `release`, `sweep`.
+Hatchery base: `brief`, `handoff`, `adr`, `proposal`, `finding`, `triage`, `brainstorm`, `carry-back`,
+`update-from-hatchery`. This project's own: `wave`, `release`, `sweep`.
 
 | Skill | Use it to |
 |---|---|
@@ -15,8 +15,11 @@ This project's own: `wave`, `release`, `sweep`.
 | `proposal` | Proposal, critic and revision for a major choice (with `brief-critic.md`) |
 | `adr` | Write, promote or supersede an ADR in `docs/design/decisions/` |
 | `finding` | Record, resolve or supersede a finding in `docs/findings/` |
-| `triage` | Read the untriaged files in `docs/ideas/` and write one block each (`Plan:`, `Question:`, `Waits:`); the base's skill verbatim (ADR 0036) |
+| `triage` | Read the untriaged files in `docs/ideas/` and write one block each (`Plan:`, `Question:`, `Waits:`); the base's skill (ADR 0036) with this project's changes (its row in ADR 0038) |
+| `brainstorm` | Offer the owner new ideas after a triage, a wave close, a release or a base update, or when asked; write what the answer calls for; run the rest review |
 | `update-from-hatchery` | Patch the base-owned set in from the `Hatchery base:` line of ADR 0038 by the ownership map and bump it (ADR 0038 holds the departure table) |
+| `carry-back` | Send a built change to a base-owned path back to Hatchery as a `carry-back/<slug>` branch |
 
-`workshop` arrives with every base update (Hatchery ADR 0031, item 6) and is never run here: it
-runs only in the base's workshop, with a Hatchery clone at `hatchery/` under the session root.
+`workshop`, `pull-from-downstream` and `push-to-downstream` arrive with every base update (Hatchery
+ADR 0031, item 6, and ADR 0037) and are never run here: they run only in the base's workshop, with a
+Hatchery clone at `hatchery/` under the session root.
