@@ -24,3 +24,14 @@ Anchor: `androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/nav/Na
   no key is pressed in the pocket: with the phone put away only a button outside it, a slap from outside, or speech at a
   set time or height can serve.
 - A headset button also controls music: who gets the press.
+
+Plan: one Opus-class pass, third of the mitts controls: after the three views (which split short from held presses) and
+wave 62's elevation call-outs (which let the voice run without navigation). (1) The press: a held volume down with the map in
+front, nothing else; a press begun while the app speaks stays the system's volume. (2) `shared`, `readout/`: a pure rule for
+the words, in the user's units: the readout's elevation; the distance left to the end (navigating) or back (a recording's way
+back); `TurnClock.spoken` where that clock runs. Without a current fix it says so and since when, never an old figure as now.
+(3) `NavSpeech.kt`: a line asked for, so spoken with Spoken directions off or muted too; a turn direction due goes first; no
+voice installed: a notice on the map. (4) Verify: unit tests (navigating, recording, neither, no fix, no clock, both units);
+a debug route that asks and returns the line, listed in `GET /nav/speech`; an emulator long press with the silent engine, the
+volume unchanged; strings in the report. Out of scope: a press with the phone put away, the headset's button (the voice idea
+has it), speech at a set time (the call-outs speak without a press).
