@@ -596,14 +596,14 @@ class BuildRoutes(
         job.phase = "osm"
         val zooms = job.osmZooms ?: return
         val started = System.nanoTime()
-        val (build, tileJson) = live.openFreeMapTileJson()
+        val planet = live.planet() // T598: one build for the whole archive, though the server may change to another meanwhile
         val staging = FileTileStaging(File(outDir, out.name.removeSuffix(".building") + ".staging"))
         staging.use {
             val writer = OsmPackWriter(Gzip.compress, staging)
             for (z in zooms) {
                 pump(job, WebMercator.tilesCovering(job.box, z), osmWindow, { t ->
                     // Checked again on the pool thread: a tile queued before a cancel must not reach OpenFreeMap.
-                    CompletableFuture.supplyAsync({ if (job.cancelled) throw CancelledBuild() else live.openFreeMap(t.z, t.x, t.y) }, osmPool)
+                    CompletableFuture.supplyAsync({ if (job.cancelled) throw CancelledBuild() else live.openFreeMap(t.z, t.x, t.y, planet) }, osmPool)
                 }) { t, tile ->
                     job.osm.done.incrementAndGet()
                     if (tile.cached) job.osm.cached.incrementAndGet()
@@ -620,9 +620,9 @@ class BuildRoutes(
                 name = "${job.name}-outdoors",
                 bounds = TileSets.geoJsonBounds(job.box),
                 minZoom = zooms.first, maxZoom = zooms.last,
-                vectorLayers = OsmPackWriter.vectorLayers(tileJson),
+                vectorLayers = OsmPackWriter.vectorLayers(planet.tileJson),
                 attribution = registry.attribution(ids), attributionHtml = registry.attributionHtml(ids),
-                provenance = ids, license = registry.getValue("osm").license, sourceBuild = build,
+                provenance = ids, license = registry.getValue("osm").license, sourceBuild = planet.build,
             )
             BufferedOutputStream(out.outputStream(), 1 shl 16).use { os -> writer.finish(ByteSink { os.write(it) }, meta) }
             job.timings["osmWriteMs"] = (System.nanoTime() - writeStarted) / 1_000_000

@@ -40,6 +40,8 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ConcurrentHashMap
@@ -47,6 +49,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
 import javax.imageio.ImageIO
@@ -95,7 +98,7 @@ class LiveTiles(
     private val generateDem: (TileId) -> LiveDem = ::generateBest,
     /** GETs one OpenFreeMap tile URL: bytes (maybe gzipped), or null when the server has no such tile. */
     private val fetchOfm: (String) -> ByteArray? = ::httpGet,
-    /** The OpenFreeMap TileJSON text (names the current planet build); read lazily, cached on disk for a day. */
+    /** The OpenFreeMap TileJSON text (names the current planet build); asked when needed, at most once a day ([planet]). */
     private val ofmTileJson: () -> String = { httpGet(OFM_TILEJSON)?.let { gunzipIfNeeded(it).decodeToString() } ?: error("no TileJSON at $OFM_TILEJSON") },
     /** Makes the `/build` routes; the standalone server passes its configured limits and Overpass endpoint (T52). */
     private val makeBuilds: (LiveTiles) -> BuildRoutes = {
@@ -111,6 +114,8 @@ class LiveTiles(
     tileCacheRoot: File = cacheRoot,
     /** T74: the byte caps of those three stores (`devtool serve` reads [CacheCaps.fromEnv]: `DYSTOPO_CACHE_CAPS=live=4096,openfreemap=2048,derived=1024`). */
     caps: CacheCaps = CacheCaps(),
+    /** T598: wall clock (ms), on which the TileJSON's age is counted; tests move it. */
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /** T74: byte caps in MB of the live DEM tiles, the OpenFreeMap tiles and the derived (contour, shade) tiles. */
     data class CacheCaps(val liveMb: Long = 4096, val openfreemapMb: Long = 2048, val derivedMb: Long = 1024) {
@@ -158,8 +163,12 @@ class LiveTiles(
      * of the data in it ([provenance], what the view's attribution credits).
      * T564: [schema] is a map tile's (null for any other tile): a whole tile of a pack has the pack's ([Pack.schema]), the public
      * tile is public, a pack's edge merged with it mixed; a tile cut at a pack's edge with nothing under it is unknown.
+     * T598: [build] is the planet build of the public tile in it, which may have been replaced by the time the tile is answered.
      */
-    class Tile(val bytes: ByteArray, val source: String, val cached: Boolean, val provenance: List<String> = emptyList(), val schema: MapSchema? = null)
+    class Tile(
+        val bytes: ByteArray, val source: String, val cached: Boolean, val provenance: List<String> = emptyList(), val schema: MapSchema? = null,
+        val build: String? = null,
+    )
 
     /** A PMTiles pack; tile lookups skip the archive when the tile is outside its header zooms and bounds. */
     class Pack(val file: File, private val fallbackIds: List<String> = emptyList()) {
@@ -277,9 +286,11 @@ class LiveTiles(
 
     /** What a vector tile depends on: the OpenFreeMap planet build (once known) and the vector packs; null before the build is known. */
     fun osmVersion(resolve: Boolean = false): String? {
-        val build = ofmBuild ?: if (resolve) runCatching { ofm.second }.getOrNull() else null
-        return build?.let { "$it.$osmPacksHash" }
+        val p = if (resolve) runCatching { planet() }.getOrNull() else planetNow
+        return p?.let { osmVersionOf(it.build) }
     }
+
+    private fun osmVersionOf(build: String) = "$build.$osmPacksHash"
 
     /** `GET /version`: the content version per route a phone keys its cache on (T74); a route left out is unknown for now. */
     fun versions(glyphDir: File?): Map<String, Any?> = linkedMapOf<String, Any?>("dem" to demVersion).also { m ->
@@ -292,9 +303,10 @@ class LiveTiles(
 
     /**
      * T581: the planet build `/osm` serves: the one in use, else the one the TileJSON kept on disk names, whatever its age. Null
-     * when neither is there; asking never goes out.
+     * when neither is there: asking never waits for the public host, and a server that never used it does not begin to. T598: one
+     * that did reads an old TileJSON again in the background ([planet]), for the asks after this one.
      */
-    internal fun heldBuild(): String? = ofmBuild ?: runCatching { parseOfmTileJson(File(tileRoot, "openfreemap/planet.json").readText()).second }.getOrNull()
+    internal fun heldBuild(): String? = (planetNow ?: keptPlanet())?.also(::rereadWhenDue)?.build
 
     /**
      * T581: the latest data date (ms) of what [layer]'s tiles come from: its packs' ([Pack.dataMs]) and, for the map, the planet
@@ -439,7 +451,8 @@ class LiveTiles(
     private val pool: ExecutorService = Executors.newFixedThreadPool(threads) { r -> Thread(r, "live-dem").apply { isDaemon = true } }
     private val ofmPool: ExecutorService = Executors.newCachedThreadPool { r -> Thread(r, "live-ofm").apply { isDaemon = true } }
     private val demInflight = ConcurrentHashMap<TileId, CompletableFuture<Tile>>()
-    private val osmInflight = ConcurrentHashMap<TileId, CompletableFuture<Tile>>()
+    /** By the file it goes to, so an ask never joins the fetch of another build's tile. */
+    private val osmInflight = ConcurrentHashMap<File, CompletableFuture<Tile>>()
     /** Politeness: at most this many OpenFreeMap requests at once. */
     private val ofmPermits = Semaphore(4)
     private val options = ContourTileOptions()
@@ -658,23 +671,91 @@ class LiveTiles(
 
     // ---- OSM ----
 
-    @Volatile private var ofmBuild: String? = null
-    private val ofm: Pair<String, String> by lazy { resolveOfm().also { ofmBuild = it.second } }
+    /**
+     * T598: one planet build of the public host as its TileJSON named it at [readAt] (wall clock, ms): the tile URL [template], the
+     * [build] id and the [text] itself. It is replaced as one value, so whoever holds one asks, keeps and answers tiles of one build.
+     */
+    class Planet internal constructor(val template: String, val build: String, internal val text: String, internal val readAt: Long) {
+        /** `vector_layers` and the rest. */
+        val tileJson: Map<String, Any?> by lazy { MiniJson.parseObject(text) }
+    }
 
-    /** The OpenFreeMap tile URL template and its build id, from the TileJSON (cached a day on disk; a stale copy is used offline). */
-    private fun resolveOfm(): Pair<String, String> {
-        val file = File(tileRoot, "openfreemap/planet.json")
-        val fresh = file.isFile && System.currentTimeMillis() - file.lastModified() < 24 * 3600_000L
-        val text = if (fresh) file.readText() else try {
-            ofmTileJson().also { t ->
-                file.parentFile.mkdirs()
-                file.delete() // a stale copy; publish keeps an existing file
-                Http.partFile(file).also { it.writeText(t) }.let { Http.publish(it, file) }
-            }
-        } catch (e: Exception) {
-            if (file.isFile) file.readText() else throw e
+    /** The build in use; null until something needed one. Written under [planetLock]. */
+    @Volatile private var planetNow: Planet? = null
+    private val planetLock = Any()
+    private val planetFile = File(tileRoot, "openfreemap/planet.json")
+
+    /** Its time is the last request for the TileJSON, so that restarts in a row do not repeat a failed one. */
+    private val planetTried = File(tileRoot, "openfreemap/planet.tried")
+    @Volatile private var triedAt: Long = planetTried.lastModified()
+    private val rereading = AtomicBoolean()
+    private val planetRequests = AtomicLong()
+
+    /** Failed requests in a row, and the last one's reason. */
+    @Volatile private var planetFailures = 0
+    @Volatile private var planetProblem: String? = null
+
+    private fun planetOf(text: String, readAt: Long): Planet = parseOfmTileJson(text).let { (template, build) -> Planet(template, build, text, readAt) }
+
+    /** The TileJSON kept on disk, whatever its age; null when there is none or it is damaged. */
+    private fun keptPlanet(): Planet? = runCatching { planetOf(planetFile.readText(), planetFile.lastModified()) }.getOrNull()
+
+    /** A time ahead of the clock (it was set back) does not count, so it cannot put the next request off for good. */
+    private fun within(since: Long, ms: Long): Boolean = clock() - since in 0 until ms
+
+    private fun due(p: Planet) = !within(p.readAt, PLANET_REREAD_MS) && !within(triedAt, PLANET_RETRY_MS)
+
+    /**
+     * T598: the planet build to answer a request from: the one in use, at once. When its TileJSON is over a day old it is read
+     * again in the background, and the requests after that get the new build; an idle server asks nothing.
+     */
+    fun planet(): Planet = planetInUse().also(::rereadWhenDue)
+
+    /** As [planet], without reading it again: a devtool command's tiles are all of the build it began with. */
+    private fun planetInUse(): Planet = planetNow ?: synchronized(planetLock) { planetNow ?: readPlanet() }
+
+    private fun rereadWhenDue(held: Planet) {
+        if (!due(held) || !rereading.compareAndSet(false, true)) return
+        ofmPool.execute {
+            try { synchronized(planetLock) { readPlanet() } } catch (_: Exception) { /* told in /stats */ } finally { rereading.set(false) }
         }
-        return parseOfmTileJson(text)
+    }
+
+    /**
+     * The planet build from the copy on disk when that is recent (another program on the same cache may have read it), else one
+     * request to the public host, at most once in [PLANET_REREAD_MS]. A failed, cut or unreadable answer leaves what is held in
+     * use, and on disk, for [PLANET_RETRY_MS] more. With nothing held it is thrown, and thrown again without a request for a wait
+     * that starts at [PLANET_FIRST_WAIT_MS] and doubles. Call it under [planetLock].
+     */
+    private fun readPlanet(): Planet {
+        val held = listOfNotNull(planetNow, keptPlanet()).maxByOrNull { it.readAt }
+        if (held != null && !due(held)) return held.also { planetNow = it }
+        if (held == null && planetFailures > 0 && within(triedAt, minOf(PLANET_RETRY_MS, PLANET_FIRST_WAIT_MS shl minOf(planetFailures - 1, 10)))) {
+            throw java.io.IOException("the public map's build is not known: $planetProblem")
+        }
+        val now = clock()
+        triedAt = now
+        runCatching { planetTried.parentFile.mkdirs(); planetTried.writeBytes(ByteArray(0)); planetTried.setLastModified(now) }
+        planetRequests.incrementAndGet()
+        val read = try { planetOf(ofmTileJson(), now) } catch (e: Exception) {
+            planetFailures++
+            planetProblem = e.toString()
+            return held?.also { planetNow = it } ?: throw e
+        }
+        planetFailures = 0
+        planetProblem = null
+        planetNow = read
+        val part = Http.partFile(planetFile)
+        try {
+            // Not Http.publish, which keeps a file that is there.
+            part.writeText(read.text)
+            part.setLastModified(now)
+            Files.move(part.toPath(), planetFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: java.io.IOException) {
+            part.delete()
+            errors.incrementAndGet() // a full disk: in use all the same, and asked for again after a restart
+        }
+        return read
     }
 
     /**
@@ -690,48 +771,44 @@ class LiveTiles(
         for (p in osms) if (p.complete(z, x, y)) p.tile(z, x, y)?.let { return Tile(it, "pack", false, p.registryIds, p.schema) }
         val partial = osms.mapNotNull { p -> p.tile(z, x, y)?.let { it to p.registryIds } }
         if (z > OSM_MAX_ZOOM) return partial.firstOrNull()?.let { (bytes, ids) -> Tile(bytes, "pack", false, ids, MapSchema.UNKNOWN) }
-        val base = openFreeMap(z, x, y).let { t ->
+        val base = openFreeMap(z, x, y, planet()).let { t ->
             if (z >= GLACIER_MIN_ZOOM) t else withoutGlaciers(t.bytes).let { (bytes, dropped) ->
                 if (dropped > 0) glaciersDropped.addAndGet(dropped.toLong())
-                Tile(bytes, t.source, t.cached, t.provenance, t.schema)
+                Tile(bytes, t.source, t.cached, t.provenance, t.schema, t.build)
             }
         }
         if (partial.isEmpty()) return base
         val merged = partial.fold(base.bytes) { acc, (bytes, _) -> mergeMvtLayers(acc, bytes) }
         val ids = SourceRegistry.builtIn.ordered(base.provenance + partial.flatMap { it.second })
-        return Tile(merged, "pack+openfreemap", base.cached, ids, MapSchema.MIXED)
+        return Tile(merged, "pack+openfreemap", base.cached, ids, MapSchema.MIXED, base.build)
     }
 
     /** Where tile [id] of the planet build [build] is kept; an empty file says the host has none. */
     internal fun ofmFile(build: String, id: TileId): File = File(tileRoot, "openfreemap/$build/${id.z}/${id.x}/${id.y}.pbf")
 
     /** The OpenFreeMap build id and its TileJSON (`vector_layers` etc.), as cached for the live route. */
-    fun openFreeMapTileJson(): Pair<String, Map<String, Any?>> {
-        val build = ofm.second
-        return build to MiniJson.parseObject(File(tileRoot, "openfreemap/planet.json").readText())
-    }
+    fun openFreeMapTileJson(): Pair<String, Map<String, Any?>> = planetInUse().let { it.build to it.tileJson }
 
     /**
      * OpenFreeMap tile z/x/y (no pack lookup): from the disk cache, else fetched once (concurrent
      * requests share one fetch) with at most 4 requests in flight. Empty bytes: no tile there.
-     * Shared by `/osm` and pack builds ([BuildRoutes]).
+     * Shared by `/osm` and pack builds ([BuildRoutes]). T598: the tile is [from]'s; a caller that needs many of one build passes
+     * the one it began with.
      */
-    fun openFreeMap(z: Int, x: Int, y: Int): Tile {
+    fun openFreeMap(z: Int, x: Int, y: Int, from: Planet = planetInUse()): Tile {
         require(valid(z, x, y) && z <= OSM_MAX_ZOOM) { "no OpenFreeMap tile $z/$x/$y" }
-        val (template, build) = ofm
-        val id = TileId(z, x, y)
-        val file = ofmFile(build, id)
+        val file = ofmFile(from.build, TileId(z, x, y))
         if (file.isFile) {
             // T74: evicted between the check and the read: fetched again below.
             val bytes = try { file.readBytes() } catch (_: java.io.IOException) { null }
             if (bytes != null) {
                 ofmCache.touch(file)
-                return Tile(bytes, "openfreemap", true, OSM_REGISTRY_IDS, MapSchema.PUBLIC)
+                return Tile(bytes, "openfreemap", true, OSM_REGISTRY_IDS, MapSchema.PUBLIC, from.build)
             }
         }
-        val f = osmInflight.computeIfAbsent(id) { key ->
+        val f = osmInflight.computeIfAbsent(file) { key ->
             CompletableFuture.supplyAsync({
-                val url = template.replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y")
+                val url = from.template.replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y")
                 ofmPermits.acquire()
                 val raw = try { fetchOfm(url) } finally { ofmPermits.release() }
                 ofmFetches.incrementAndGet()
@@ -741,7 +818,7 @@ class LiveTiles(
                 file.parentFile.mkdirs()
                 Http.partFile(file).also { it.writeBytes(bytes) }.let { Http.publish(it, file) }
                 ofmCache.added(file)
-                Tile(bytes, "openfreemap", false, OSM_REGISTRY_IDS, MapSchema.PUBLIC)
+                Tile(bytes, "openfreemap", false, OSM_REGISTRY_IDS, MapSchema.PUBLIC, from.build)
             }, ofmPool).also { fut -> fut.whenComplete { _, _ -> osmInflight.remove(key) } }
         }
         return join(f)
@@ -780,7 +857,7 @@ class LiveTiles(
         val osm = count("osm", oz) { t ->
             val whole = osms.firstOrNull { it.complete(t.z, t.x, t.y) && it.has(t.z, t.x, t.y) }
             val part = osms.filter { it.has(t.z, t.x, t.y) }
-            val ofmCached = ofmBuild?.let { File(tileRoot, "openfreemap/$it/${t.z}/${t.x}/${t.y}.pbf").isFile } == true
+            val ofmCached = planetNow?.let { ofmFile(it.build, t).isFile } == true
             when {
                 whole != null -> "pack" to whole.registryIds
                 ofmCached && part.isNotEmpty() -> "pack+openfreemap" to OSM_REGISTRY_IDS + part.flatMap { it.registryIds }
@@ -932,7 +1009,7 @@ class LiveTiles(
             // T74: the content version the phone keys this route's cache on (it re-checks `/version` when it changes).
             when (kind) {
                 "dem" -> demVersion
-                "osm" -> osmVersion()
+                "osm" -> tile?.build?.let(::osmVersionOf) ?: osmVersion() // T598: the build the tile is of
                 else -> null
             }?.let { ex.responseHeaders.add(VERSION_HEADER, it) }
             tile?.schema?.let { ex.responseHeaders.add(SCHEMA_HEADER, it.key) } // T564
@@ -1024,7 +1101,9 @@ class LiveTiles(
             "liveDemRenderMsAvg" to liveGenerated.get().takeIf { it > 0 }?.let { round1(liveGenerateMs.get().toDouble() / it) },
             "openfreemap" to mapOf(
                 "fetches" to ofmFetches.get(), "missing" to ofmMissing.get(),
-                "build" to ofmBuild,
+                "build" to planetNow?.build,
+                // T598: requests for the TileJSON, when the one in use was read, and why the last request failed.
+                "tileJson" to linkedMapOf("requests" to planetRequests.get(), "readAtMs" to planetNow?.readAt, "problem" to planetProblem),
                 "glacierFeaturesDropped" to glaciersDropped.get(),
             ),
             "errors" to errors.get(),
@@ -1152,6 +1231,14 @@ class LiveTiles(
 
         private val STALE_CACHE_NAME = Regex("best-v[0-9]+")
         const val OFM_TILEJSON = "https://tiles.openfreemap.org/planet"
+
+        /** T598: fair use of the public host: its TileJSON is read at most once a day, and after a failure again in an hour. */
+        const val PLANET_REREAD_MS = 24 * 3600_000L
+        const val PLANET_RETRY_MS = 3600_000L
+
+        /** With no build held there is no public map at all: tried again after this, doubled after each failure up to [PLANET_RETRY_MS]. */
+        const val PLANET_FIRST_WAIT_MS = 10_000L
+
         /** Registry ids credited for OpenFreeMap tiles: the host, the schema and the data. */
         val OSM_REGISTRY_IDS = listOf("osm", "openmaptiles", "openfreemap")
         /** Credited for an OSM pack whose metadata names no provenance (our `tilebuild` packs: OSM data, OpenMapTiles-based schema). */

@@ -1,6 +1,9 @@
 package io.github.jasondorjeshort.dystopo.server
 
 import com.sun.net.httpserver.HttpServer
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.dem.Terrarium
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.style.AssetManifest
@@ -19,6 +22,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPOutputStream
 import javax.imageio.ImageIO
@@ -28,6 +32,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** T74: the live server's content versions, asset manifest, strict glyph and units answers, derived cache and caps. */
@@ -164,6 +169,206 @@ class LiveCacheTest {
         assertEquals(cap, c.getValue("live")["maxBytes"])
         assertEquals(1024L * 1024, c.getValue("derived")["maxBytes"])
         assertNotNull(c.getValue("derived")["hits"])
+    }
+
+    // ---- T598: the public map's build changes under a running server ----
+
+    /** A stand-in for the public host, and the clock of the servers that ask it. */
+    private inner class PublicHost(@Volatile var build: String) {
+        @Volatile var now = System.currentTimeMillis()
+
+        /** Requests for the TileJSON; and what is asked before each answer, to break it. */
+        val asks = AtomicInteger()
+        @Volatile var answer: () -> String = { json(build) }
+
+        /** Runs before a tile is answered. */
+        @Volatile var beforeTile: (String) -> Unit = {}
+
+        fun json(b: String) = """{"tiles":["https://tiles.example/planet/$b/{z}/{x}/{y}.pbf"]}"""
+        fun content(b: String) = "tile of $b".toByteArray()
+
+        fun server() = LiveTiles(
+            emptyList(), emptyList(), cacheRoot = File(dir, "cache"), outDir = File(dir, "out"), threads = 2,
+            generateDem = { error("no elevation here") },
+            fetchOfm = { url -> beforeTile(url); content(url.substringAfter("/planet/").substringBefore('/')) },
+            ofmTileJson = { asks.incrementAndGet(); answer() }, clock = { now },
+        )
+
+        fun later(hours: Double) { now += (hours * 3600_000).toLong() }
+    }
+
+    private fun until(what: String, f: () -> Boolean) {
+        val end = System.nanoTime() + 20_000_000_000
+        while (!f()) { assertTrue(System.nanoTime() < end, what); Thread.sleep(5) }
+    }
+
+    /** The build of `/version`, of a tile's header and what the tile holds. */
+    private fun version(base: String) = (MiniJson.parseObject(get("$base/version").body().decodeToString())["osm"] as String).substringBefore('.')
+    private fun tile(base: String, path: String) = get("$base/osm/$path.pbf").let { r -> r.headers().firstValue(LiveTiles.VERSION_HEADER).get().substringBefore('.') to r.body().decodeToString() }
+    @Suppress("UNCHECKED_CAST")
+    private fun group(lt: LiveTiles, k: BlockKey): Map<String, Any?> {
+        repeat(200) { lt.blockHashes.listing(k.layer, k.layer.deepest, listOf(k)).let { if ("retryAfterS" !in it) return (it["groups"] as List<Map<String, Any?>>).single() } }
+        error("still pending")
+    }
+    @Suppress("UNCHECKED_CAST")
+    private fun problem(lt: LiveTiles) = ((lt.stats()["openfreemap"] as Map<String, Any?>)["tileJson"] as Map<String, Any?>)["problem"]
+
+    private val b1 = "20260101_080001_pt"
+    private val b2 = "20260108_080001_pt"
+    private val b3 = "20260115_080001_pt"
+
+    @Test
+    fun aRunningServerFollowsANewBuildAndAFailedReadChangesNothing() {
+        val host = PublicHost(b1)
+        val lt = host.server()
+        val base = serve(lt, glyphDir())
+        val trunk = BlockKey(BlockLayer.MAP, 8, 40, 89)
+        val fresh = { b: String -> b to host.content(b).decodeToString() }
+        assertEquals(b1, version(base))
+        assertEquals(fresh(b1), tile(base, "8/40/89"))
+        val before = group(lt, trunk)
+        assertEquals(b1, before["version"])
+        // Another build the same day: nobody asks.
+        host.build = b2
+        host.later(23.0)
+        repeat(20) { version(base); tile(base, "8/40/89"); group(lt, trunk) }
+        assertEquals(1, host.asks.get())
+        // A day old: the ask that finds it so is answered from what is held; those after it get the new build.
+        host.later(2.0)
+        assertEquals(fresh(b1), tile(base, "8/40/89"))
+        until("the new build was never read") { lt.osmVersion()!!.startsWith(b2) }
+        assertEquals(b2, version(base))
+        val unknown = group(lt, trunk)
+        assertEquals(b2 to listOf("8/40/89"), unknown["version"] to unknown["unknown"], "the new build's tile is not here yet")
+        assertEquals(fresh(b2), tile(base, "8/40/89"))
+        assertEquals(fresh(b2), tile(base, "14/2616/5720"))
+        val after = group(lt, trunk)
+        assertNotEquals((before["hashes"] as Map<*, *>)["8/40/89"], assertNotNull((after["hashes"] as Map<*, *>)["8/40/89"]))
+        assertTrue(File(dir, "cache/openfreemap/$b1/8/40/89.pbf").isFile, "the old build's tiles stay until the cap needs their room")
+        repeat(50) { version(base); tile(base, "8/40/89"); group(lt, trunk) }
+        repeat(3) { assertEquals(b2, version(serve(host.server(), glyphDir()))) }
+        assertEquals(2, host.asks.get(), "one request a day, whatever is asked or started again")
+
+        // Failed, cut and unusable answers: what is held stays, in memory and on disk, and the next request is an hour away.
+        val kept = File(dir, "cache/openfreemap/planet.json").readText()
+        host.build = b3
+        host.later(25.0)
+        val answers = listOf<() -> String>({ throw java.io.IOException("connection reset") }, { host.json(b3).dropLast(30) }, { "{}" }, { "" })
+        for ((i, bad) in answers.withIndex()) {
+            host.answer = bad
+            assertEquals(b2, version(base))
+            until("no request ${i + 3}") { version(base); host.asks.get() == i + 3 && problem(lt) != null }
+            repeat(20) { assertEquals(b2, version(base)); assertEquals(fresh(b2), tile(base, "8/40/89")); assertEquals(b2, group(lt, trunk)["version"]) }
+            assertEquals(b2, version(serve(host.server(), glyphDir())), "nor does a restart ask")
+            assertEquals(i + 3, host.asks.get())
+            assertEquals(kept, File(dir, "cache/openfreemap/planet.json").readText())
+            host.later(1.1)
+        }
+        host.answer = { host.json(host.build) }
+        until("the good answer was not taken") { lt.osmVersion(resolve = true)!!.startsWith(b3) }
+        assertEquals(fresh(b3), tile(base, "8/40/89"))
+        assertNull(problem(lt))
+        assertEquals(7, host.asks.get())
+    }
+
+    @Test
+    fun aTileOnItsWayIsAnsweredAndKeptAsTheBuildItWasAskedOf() {
+        val host = PublicHost(b1)
+        val lt = host.server()
+        version(serve(lt, glyphDir()))
+        val asked = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        host.beforeTile = { url -> if (b1 in url) { asked.countDown(); go.await() } }
+        val old = java.util.concurrent.CompletableFuture.supplyAsync { lt.osm(12, 655, 1430)!! }
+        asked.await()
+        host.build = b2
+        host.later(25.0)
+        until("the new build was never read") { lt.heldBuild() == b2 }
+        val new = java.util.concurrent.CompletableFuture.supplyAsync { lt.osm(12, 655, 1430)!! }.get(20, java.util.concurrent.TimeUnit.SECONDS) // does not wait for the old one
+        assertFalse(old.isDone)
+        go.countDown()
+        for ((b, t) in listOf(b1 to old.join(), b2 to new)) {
+            assertEquals(b, t.build)
+            assertEquals(host.content(b).decodeToString(), t.bytes.decodeToString())
+            assertEquals(host.content(b).decodeToString(), File(dir, "cache/openfreemap/$b/12/655/1430.pbf").readText())
+        }
+        // Many tiles of one build, for an archive: they stay of it.
+        val from = lt.planet()
+        host.build = b3
+        host.later(25.0)
+        until("the third build was never read") { lt.heldBuild() == b3 }
+        assertEquals(b2, lt.openFreeMap(12, 656, 1430, from).build)
+        assertEquals(b3, lt.osm(12, 656, 1430)!!.build)
+    }
+
+    @Test
+    fun hashesAskedWhileTheBuildChangesAreEachOfOneBuild() {
+        val host = PublicHost(b1)
+        val lt = host.server()
+        val k = BlockKey(BlockLayer.MAP, 11, 327, 715)
+        val from = lt.planet()
+        host.build = b2
+        host.later(25.0)
+        lt.planet()
+        until("the new build was never read") { lt.osmVersion()!!.startsWith(b2) }
+        BlockTiles.forEach(k) { z, x, y -> lt.openFreeMap(z, x, y, from); lt.osm(z, x, y) }
+        val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<Pair<Any?, Any?>>()
+        repeat(6) { n ->
+            host.build = if (n % 2 == 0) b1 else b2
+            host.later(25.0)
+            val hashes = BlockHashes(lt, File(dir, "hashes-$n"), waitMs = 60_000) // knows nothing yet; never answers "pending"
+            val askers = List(3) {
+                kotlin.concurrent.thread {
+                    do {
+                        val built = lt.osmVersion()!!.startsWith(host.build)
+                        @Suppress("UNCHECKED_CAST")
+                        for (g in hashes.listing(BlockLayer.MAP, 14, listOf(k))["groups"] as List<Map<String, Any?>>) (g["hashes"] as Map<*, *>).values.forEach { seen += g["version"] to it }
+                    } while (!built)
+                }
+            }
+            askers.forEach { it.join() }
+        }
+        assertEquals(setOf<Any?>(b1, b2), seen.map { it.first }.toSet())
+        assertEquals(2, seen.size, "one hash for each build")
+    }
+
+    @Test
+    fun theHashesListingNeverBeginsToUseThePublicHostAndFollowsItOnce() {
+        val host = PublicHost(b1)
+        val trunk = BlockKey(BlockLayer.MAP, 8, 40, 89)
+        val lt = host.server()
+        repeat(3) { assertNull(group(lt, trunk)["version"]); lt.blockHashes.help(); lt.info(); lt.stats(); host.later(30.0) }
+        assertEquals(0, host.asks.get(), "a server that never used the public map")
+        lt.osmVersion(resolve = true)
+        host.build = b2
+        host.later(24.0 * 30)
+        repeat(20) { lt.info(); lt.stats(); lt.osmVersion() }
+        assertEquals(1, host.asks.get(), "an idle server")
+        // Started again a month later and asked for hashes only: the kept build at once, then the new one.
+        val again = host.server()
+        assertEquals(b1, group(again, trunk)["version"])
+        until("the new build was never read") { again.osmVersion()?.startsWith(b2) == true }
+        assertEquals(b2, group(again, trunk)["version"])
+        assertEquals(2, host.asks.get())
+    }
+
+    @Test
+    fun withNoBuildHeldAFailureIsTriedAgainSoonButNotAtEveryAsk() {
+        val host = PublicHost(b1)
+        host.answer = { throw java.io.IOException("no route to host") }
+        val base = serve(host.server(), glyphDir())
+        fun osm() = MiniJson.parseObject(get("$base/version").body().decodeToString())["osm"]
+        for (n in 1..3) {
+            repeat(10) { assertNull(osm()); assertEquals(500, get("$base/osm/12/655/1430.pbf").statusCode()) }
+            assertEquals(n, host.asks.get())
+            host.now += (LiveTiles.PLANET_FIRST_WAIT_MS shl (n - 1)) + 1
+        }
+        host.answer = { host.json(b1) }
+        assertTrue((osm() as String).startsWith(b1))
+        // A copy cut by a crash is not a build held: it is read again, not believed for a day.
+        File(dir, "cache/openfreemap/planet.json").writeText(host.json(b1).take(20))
+        assertEquals(b1, version(serve(host.server(), glyphDir())))
+        assertEquals(5, host.asks.get())
     }
 
     @Test
