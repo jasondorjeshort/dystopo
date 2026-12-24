@@ -56,7 +56,10 @@ STORE = "no_backup/tiles"  # the tile cache under the app's data folder (OnlineS
 RADIUS_M = 5000
 DETAIL = "full"
 # Two circles in the public area `rainier` (areas.json), their centres 3.8 km apart, so they overlap.
-CIRCLES = {"A": (46.853, -121.76), "B": (46.853, -121.71)}
+CIRCLES = {"A": (46.853, -121.76), "B": (46.853, -121.71),
+           "W": (46.755, -121.815), "E": (46.770, -121.715)}  # T578a: Longmire, Reflection Lakes; one trail joins them
+PIECES_HIKE = ((46.7500, -121.8120), (46.7690, -121.7270))  # T578a: Longmire, in W alone, to Reflection Lakes, in E alone
+PIECES_HIKE_M = 9346  # its length on the Rainier map, by the Wonderland Trail
 MAP_OWN = 100  # more tiles than the map on screen puts in the store by itself (50 the most seen)
 TILE_ROUTES = ("dem", "osm", "contours", "shade")
 ENDED = ("done", "partial", "failed", "refused", "cancelled")  # a partial would go on by itself minutes later: here it is a failure
@@ -778,12 +781,98 @@ def step_area_readers(ctx):
 # end T567
 
 
+# T578a
+# A hike from circle A's middle to circle B's: the trail crosses the overlap, and the two circles are downloads of their own.
+PIECES_HOLD_MS = 1500
+
+
+def pieces_problems(r):
+    """What the shared routing pieces got wrong (tools/test_areas_part.py)."""
+    out = []
+    if r["layers"] != ["area", "area"] or not r["distanceM"]:
+        out.append(f"no route across the two areas: ends on {r['layers']}, {r['distanceM']} m")
+    elif abs(r["distanceM"] - PIECES_HIKE_M) > 0.01 * PIECES_HIKE_M:
+        out.append(f"the hike across the two areas is {r['distanceM']} m, not the trail's {PIECES_HIKE_M} m")
+    if not max(r["blocksOfEach"]) <= r["buildsAfterBoth"] < sum(r["blocksOfEach"]):  # the circles share a block: its piece is built once
+        out.append(f"{r['buildsAfterBoth']} pieces built for areas of {r['blocksOfEach']} blocks that share some")
+    up = r["upgrade"]
+    if up["built"] or not up["adopted"] or up["distanceM"] is None or abs(up["distanceM"] - r["distanceM"]) > 0.01 * r["distanceM"]:
+        out.append(f"the last release's graph was not taken over as it was: {up}")
+    if up["oldFileLeft"]:
+        out.append("the last release's graph file is still there")
+    k = r["kill"]
+    if k["stoppedAt"] is None or k["resumedFrom"] is None or k["resumedFrom"] < k["stoppedAt"] or k["built"] != k["of"] - k["resumedFrom"]:
+        out.append(f"a stop during the build lost more than the piece in work: {k}")
+    if r["holes"]:
+        out.append(f"holes: {r['holes']}")
+    return out
+
+
+def step_route_pieces(ctx):
+    """One routing piece a map block, shared: a hike from one downloaded area into another; the last release's graph taken over
+    with no piece built; a stop in the middle of a build, which loses at most the piece in work."""
+    ids = ctx.only("W", "E")
+    a, b = PIECES_HIKE
+
+    def status():
+        return ctx.ask("/route/status")
+
+    def area(name):
+        return next((x for x in (status().get("areaRouting") or {}).get("areas") or [] if x.get("area") == ids[name]), {})
+
+    def settled(name, timeout=600):
+        return ctx.until(f"the routes of circle {name}", lambda: (lambda x: x if x.get("status") in ("ready", "refused", "error", "cancelled") else None)(area(name)), timeout, 1.0)
+
+    def hike():
+        j = ctx.ask(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait=300000", "POST", 330)
+        ends = ((status().get("areaRouting") or {}).get("last") or {}).get("ends") or []
+        return (j.get("route") or {}).get("distanceM"), [e.get("layer") for e in ends]
+
+    ctx.ask("/route/areas/reset?files=1", "POST", 60)
+    before = status()["pieces"]["built"]
+    distance, layers = hike()
+    each = [(settled(n).get("partitions") or {}).get("count") or 0 for n in ids]
+    p = status()["pieces"]
+    r = {"distanceM": distance, "layers": layers, "blocksOfEach": each, "buildsAfterBoth": p["built"] - before, "bytes": p["bytes"], "builtMs": p["builtMs"]}
+
+    # the last release's graph of circle W, and a new process: it routes at once, and nothing is built
+    ctx.ask(f"/areas/fixture/old-graph?id={ids['W']}", "POST", 300)
+    ctx.dev.restart()
+    ctx.ready()
+    ctx.ask("/areas/fixture/graph-stale?ask=1&holdMs=0", "POST")
+    first = hike()[0]
+    got = settled("W")
+    part = got.get("partitions") or {}
+    code, left = ctx.dev.runas("ls files/areas", timeout=30)
+    r["upgrade"] = {"built": part.get("built"), "adopted": part.get("adopted"), "distanceM": first, "reason": got.get("rebuildReason"),
+                    "oldFileLeft": f"{ids['W']}-graph.idx" in left.split()}
+
+    # a build held before each piece and the process stopped after the first
+    ctx.ask(f"/areas/fixture/graph-stale?id={ids['W']}&holdMs={PIECES_HOLD_MS}&ask=1", "POST")
+    at = ctx.until("a piece built", lambda: (lambda x: x if x.get("status") == "building" and ((x.get("partitions") or {}).get("built") or 0) >= 1 else None)(area("W")), 120, 0.2)
+    stopped = (at.get("partitions") or {}).get("current")
+    ctx.dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)
+    ctx.dev.restart()
+    ctx.ready()
+    ctx.ask("/areas/fixture/graph-stale?ask=1&holdMs=0", "POST")
+    hike()
+    part = settled("W").get("partitions") or {}
+    r["kill"] = {"stoppedAt": stopped, "resumedFrom": part.get("resumedFrom"), "built": part.get("built"), "of": part.get("count")}
+    r["holes"] = status()["pieces"]["holes"]
+    r["png"] = ctx.png("route-pieces")
+    ctx.ask("/route/clear", "POST")
+    bad = pieces_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T578a
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
     "held-view": step_held_view,  # T571
     "clear-restart": step_clear_restart,  # T593
     "area-readers": step_area_readers,  # T567
+    "route-pieces": step_route_pieces,  # T578a
 }
 
 

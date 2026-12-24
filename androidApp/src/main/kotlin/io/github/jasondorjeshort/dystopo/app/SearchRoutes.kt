@@ -81,7 +81,7 @@ object SearchRoutes {
                     "query" to q, "center" to listOf(lat, lon), "queryMs" to queryMs,
                     "count" to hits.size, "hits" to hits.map { h -> h.json() + ("source" to sources[h.pack]) + ("aroundHeld" to aroundHeld(h, holdings)) }, // T439: map, area or cache; T475
                     "reason" to cov?.let { MapCoverage.searchReason(it, hits.size, indexing) }, "coverage" to cov?.code,
-                    "routeCoverage" to route?.let { MapCoverage.forRoute(it, area != null) }?.code, "searchFrom" to when { route == MapCoverage.VECTOR -> "map"; area != null -> "area"; else -> null },
+                    "routeCoverage" to (if (lat != null && lon != null) PlaceSearch.routeCoverage(app, lat, lon, zoom).code else null), "searchFrom" to when { route == MapCoverage.VECTOR -> "map"; area != null -> "area"; else -> null },
                     "area" to area?.let { mapOf("name" to it.pack, "id" to it.area?.id, "status" to it.status) },
                     "sentence" to cov?.let { if (indexing && hits.isEmpty()) io.github.jasondorjeshort.dystopo.app.search.areaIndexingLine(area!!.pack, area.done, area.total) else MapCoverage.searchSentence(it, hits.size) },
                 ))

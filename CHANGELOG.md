@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-24
 
+- T578a: Routes over pieces on the phone (closes finding 2026-12-21; with T578b in T457's place)
 - T603: CI's image job does not depend on the extract host [a bug, 2026-12-24: three red runs in a day]
 - T600: A map cut to a box keeps its trails to its edge [the coordinator, 2026-12-24: T565b's report and review]
 - T565b: One pick for the map and elevation (ADR 0089 item 5)

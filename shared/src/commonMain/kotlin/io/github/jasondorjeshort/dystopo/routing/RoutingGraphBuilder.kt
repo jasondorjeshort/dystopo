@@ -241,11 +241,11 @@ class RoutingGraphBuilder(
      */
     internal fun buildPiece(
         frameZoom: Int, ids: List<Long>, midLat: Double, source: GraphSource, openMapTiles: Boolean, present: Set<Long>,
-        seed: Seed, squares: ((io.github.jasondorjeshort.dystopo.geo.TileId) -> List<IntArray>)? = null,
+        seed: Seed, squares: ((io.github.jasondorjeshort.dystopo.geo.TileId) -> List<IntArray>)? = null, outdoors: Set<Long> = emptySet(),
         read: (Int, Int, Int) -> ByteArray?,
     ): RoutingGraph {
         val acc = Accumulator(frameZoom, midLat)
-        val (errors, features) = timed("readTiles") { readTiles(ids, openMapTiles, acc, squares, read) }
+        val (errors, features) = timed("readTiles") { readTiles(ids, openMapTiles, acc, squares, outdoors, read) }
         return assemble(acc, source, ids.size, errors, features, present, seed)
     }
 
@@ -253,10 +253,11 @@ class RoutingGraphBuilder(
      * Decodes tiles [ids] into [acc] (each line clipped to its tile's square), calling [progress]; returns (errors, features).
      * T456: with [squares], a tile of a zoom at or above the frame's ([Accumulator.z]) is scaled into the frame and its lines are
      * clipped to each square [squares] gives it instead (frame tiles as x, y; rule (iii)'s z13 piece cut to z14 squares).
+     * T578a: the tiles [outdoors] are read under the outdoors schema whatever [openMapTiles] says of the others.
      */
     private fun readTiles(
         ids: List<Long>, openMapTiles: Boolean, acc: Accumulator,
-        squares: ((io.github.jasondorjeshort.dystopo.geo.TileId) -> List<IntArray>)? = null,
+        squares: ((io.github.jasondorjeshort.dystopo.geo.TileId) -> List<IntArray>)? = null, outdoors: Set<Long> = emptySet(),
         read: (Int, Int, Int) -> ByteArray?,
     ): Pair<Int, Int> {
         var errors = 0
@@ -272,7 +273,7 @@ class RoutingGraphBuilder(
                         val scale = UNITS.toDouble() / layer.extent
                         for (f in layer.features) {
                             val g = f.geometry as? Geometry.Lines ?: continue
-                            val attrs = readAttrs(f.properties, openMapTiles, coarse) ?: continue
+                            val attrs = readAttrs(f.properties, openMapTiles && id !in outdoors, coarse) ?: continue
                             features++
                             for (line in g.lines) {
                                 if (squares != null) {

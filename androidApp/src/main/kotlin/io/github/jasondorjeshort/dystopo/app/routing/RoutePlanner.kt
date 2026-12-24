@@ -24,6 +24,9 @@ import io.github.jasondorjeshort.dystopo.routing.DrivePreference
 import io.github.jasondorjeshort.dystopo.routing.FallbackRouter
 import io.github.jasondorjeshort.dystopo.routing.RemoteRouter
 import io.github.jasondorjeshort.dystopo.routing.GraphTileArchive
+import io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild
+import io.github.jasondorjeshort.dystopo.routing.PieceFile
+import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
 import io.github.jasondorjeshort.dystopo.routing.GraphTileCache
 import io.github.jasondorjeshort.dystopo.routing.GraphBuildSize
 import io.github.jasondorjeshort.dystopo.routing.GraphTileFile
@@ -83,7 +86,12 @@ import java.util.concurrent.TimeUnit
  * ("Building routes: N of M pieces"), as an area's is; a use that finds one to build asks the same stage. The build reads its
  * tiles only on screen or under a notified job ([checkpoint]), and the notification's Cancel stops it: a mark beside the graph
  * ([markFile]) keeps it from the openings after, until a route asks there ([releaseCancel]) or the pack changes. A pack never
- * routed on is still built on its first use only. The build is one pass: a kill or a Cancel begins it again.
+ * routed on is still built on its first use only.
+ *
+ * T578a (ADR 0089 item 11): a pack routes on the pieces of its map blocks ([RoutePieces]), shared with every area and pack over the
+ * same ground, so where two packs lie over one block one network answers, built from the copy the phone picked. Its graph file,
+ * from before there were pieces or shipped with the pack (T189), answers at once, is taken over and then deleted. Each block is
+ * built by itself and kept, so a kill or a Cancel loses at most the piece in work.
  *
  * Saved routes are GPX files in `files/routes/`, one route each, named after the route and its id.
  */
@@ -95,7 +103,7 @@ object RoutePlanner {
         @Volatile var cancelled = false
         /** T559: the pack left the phone, was switched off or changed: the build stops the same way, writes nothing and leaves no state. */
         @Volatile var stopped = false
-        @Volatile override var status = "queued" // queued, loading, downloading (T189: a shipped graph), waiting (T149: for the heap guard), building, paused (T559), ready, refused (T149), cancelled (T559), error
+        @Volatile override var status = "queued" // queued, loading, downloading (T189: a shipped graph), waiting (T149: for the heap guard), building, paused (T559), ready, refused (T149), cancelled (T559), error, shallow ([SHALLOW])
         /** T189: the shipped graph's download while the state is `downloading` (bytes, status, time waited). */
         @Volatile var download: Map<String, Any?>? = null
         /** T149: the build's size and estimate ([RoutingGraphBuilder.measure]), its admission, and the heap through it. */
@@ -112,12 +120,32 @@ object RoutePlanner {
         @Volatile var loadMs: Long? = null
         @Volatile var error: String? = null
         @Volatile var rebuildReason: String? = null
-        @Volatile var archive: GraphTileArchive? = null
-        @Volatile var source: FileRangeSource? = null
-        @Volatile var demTilesDecoded: Long? = null
-        @Volatile var demDecodeMs: Double? = null
-        @Volatile var demDecoder: String? = null
+        /** T578a: the pieces the pack routes on, also while others are taken over or built; null: none answer yet. */
+        @Volatile var net: PieceNet? = null
+        /** T578a: counted down when the pack can be routed on, or its build ended. */
+        val answers = CountDownLatch(1)
+        /** T578a: what the pack routed on before a tile changed, for a route that comes while it is looked up again. */
+        @Volatile var before: PieceNet? = null
+
+        /** T578a: waits up to [ms] for a network to route on; one from [before] after [RoutePieces.LOOK_MS]. */
+        fun await(ms: Long) {
+            if (net != null || ms <= 0) return
+            answers.await(if (before != null) minOf(ms, RoutePieces.LOOK_MS) else ms, TimeUnit.MILLISECONDS)
+            if (net == null) before?.let { net = it }
+        }
+        /** T578a: what [net] was looked up under. */
+        @Volatile var seen: RoutePieces.Seen? = null
+
+        /** T578a: the builds in a row that failed, this one's among them ([RoutePieces.again]). */
+        @Volatile var failure: RoutePieces.Failure? = null
+        @Volatile var sizes: Sizes? = null
+        /** T578a: how long the look for what there is took ([lookUp]). */
+        @Volatile var lookMs: Long? = null
+        val piecesBuilt = java.util.concurrent.atomic.AtomicInteger()
+        val piecesAdopted = java.util.concurrent.atomic.AtomicInteger()
         @Volatile var nodes: Int? = null
+        @Volatile var edges: Int? = null
+
         val finished = CountDownLatch(1)
 
         fun matches(name: String?, f: File?) = name == pack && f != null && f.path == vector.path && f.length() == vectorBytes && f.lastModified() == vectorMtime
@@ -133,19 +161,59 @@ object RoutePlanner {
         }
 
         fun json(): Map<String, Any?> = linkedMapOf(
-            "pack" to pack, "status" to status, "file" to file.path, "bytes" to file.takeIf { it.isFile }?.length(),
-            "progress" to if (total > 0) linkedMapOf("tiles" to done, "of" to total, "percent" to done * 100 / total) else null,
-            "buildMs" to buildMs, "loadMs" to loadMs, "demTilesDecoded" to demTilesDecoded, "demDecodeMs" to demDecodeMs, "demDecoder" to demDecoder, "decoder" to TileService.decoderName, "rebuildReason" to rebuildReason, "error" to error, // T57: decoder
-            "nodes" to (archive?.nodeCount ?: nodes), "edges" to archive?.edgeCount,
-            "graphTiles" to archive?.entries?.size, "tileZoom" to archive?.tileZoom, // T76
+            "pack" to pack, "status" to status, "file" to file.path, "bytes" to (net?.bytes ?: file.takeIf { it.isFile }?.length()),
+            "progress" to if (total > 0) linkedMapOf("pieces" to done, "of" to total, "percent" to done * 100 / total) else null,
+            "buildMs" to buildMs, "loadMs" to loadMs, "lookMs" to lookMs, "decoder" to TileService.decoderName, "rebuildReason" to rebuildReason, "error" to error, // T57: decoder
+            "nodes" to nodes, "edges" to edges,
+            "graphTiles" to net?.files?.size, "tileZoom" to PartitionedGraphBuild.ZOOM.takeIf { net != null }, // T76
+            "pieces" to linkedMapOf("built" to piecesBuilt.get(), "adopted" to piecesAdopted.get(), "peakPieceBytes" to sizes?.densestEstimateBytes), // T578a
             "heapStartBytes" to heapStartBytes, "peakHeapBytes" to peakHeapBytes, // T149: the build's heap
             "guard" to (guard?.json().orEmpty() + mapOf("size" to size?.json())).takeIf { size != null || guard != null },
-            "message" to when (status) { "refused" -> GRAPH_TOO_LARGE; "downloading" -> GRAPH_DOWNLOADING; else -> null },
+            "message" to when (status) { "refused" -> GRAPH_TOO_LARGE; "downloading" -> GRAPH_DOWNLOADING; SHALLOW -> ROUTE_TILES_ONLY.takeIf { net == null }; else -> null },
             "download" to download, // T189
         ) + sourceJson(pack, file)
 
         override val busy: Boolean get() = status in BUSY
     }
+
+    /**
+     * T578a: the status of a map whose vector tiles end above z11 (one made by hand; none the app downloads does): it has no map block
+     * to build a piece for, so it takes no part in routing, and a place only it covers has map tiles only ([ROUTE_TILES_ONLY]). The graph
+     * an earlier release built of its few roads is kept and answers in the blocks no map or area read at z11 or deeper lies over ([open]).
+     */
+    const val SHALLOW = "shallow"
+
+    /** T578a: a pack that can be routed on, with the network it had when a route began: its state may be looked up anew meanwhile. */
+    class Open(val state: State, val net: PieceNet) {
+        /** Whether [net] has a piece at the point. */
+        fun holds(lat: Double, lon: Double): Boolean = state.bounds.let { b -> lon in b[0]..b[2] && lat in b[1]..b[3] } && net.has(lat, lon)
+    }
+
+    /**
+     * T578a: those of [states] with a network, the [SHALLOW] ones last and without the blocks [others] names: under a map or an area
+     * with roads of its own, also while those are still being built, a few coarse roads would pass for the network.
+     */
+    fun open(states: Collection<State>, others: () -> (Square) -> Boolean = ::detailed): List<Open> =
+        states.mapNotNull { s -> s.net?.let { n -> Open(s, if (n.wide) n.outside(others()) else n) } }.filter { it.net.files.isNotEmpty() }.sortedBy { it.net.wide }
+
+    /** T578a: the blocks a map in use or an area read at z11 or deeper lies over. */
+    private fun detailed(): (Square) -> Boolean {
+        val app = DystopoApp.instance
+        val maps = regions(app).filter { zoomOf(it) >= PartitionedGraphBuild.ZOOM }.map { r -> r.osm!!.header.let { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) } }
+        val areas = AreaRouting.blocks()
+        return { s -> s in areas || RoutePieces.orphans(setOf(s), maps).isEmpty() }
+    }
+
+    /** T578a: whether a pack of [ready] answers at the point: a [SHALLOW] one only where no area does. */
+    private fun holds(ready: List<Open>, lat: Double, lon: Double): Boolean =
+        ready.any { it.holds(lat, lon) && (!it.net.wide || AreaRouting.areaAt(DystopoApp.instance, lat, lon) == null) }
+
+    /** T578a: whether some pack in use has, or can build, a road network at the point ([SHALLOW]). */
+    fun routesAt(app: DystopoApp, lat: Double, lon: Double): Boolean =
+        regions(app).any { r -> zoomOf(r) >= PartitionedGraphBuild.ZOOM && r.osm!!.header.let { h -> lon in h.minLon..h.maxLon && lat in h.minLat..h.maxLat } } || netAt(lat, lon) != null
+
+    /** T578a: the zoom a pack's roads are read at. */
+    private fun zoomOf(r: PackSet.Region): Int = minOf(r.osm!!.header.maxZoom, RoutingGraphBuilder.MAX_ZOOM)
 
     /** States still on their way to ready, refused, cancelled or error. */
     private val BUSY = listOf("queued", "loading", "downloading", "waiting", "building", "paused") // T559: paused
@@ -203,9 +271,8 @@ object RoutePlanner {
         }
     }
 
-    /** T203: the ready graph of the pack whose box holds ([lat], [lon]), or null (none there, or still loading or building). */
-    fun archiveAt(lat: Double, lon: Double): GraphTileArchive? =
-        states.values.firstOrNull { s -> s.archive != null && lon in s.bounds[0]..s.bounds[2] && lat in s.bounds[1]..s.bounds[3] }?.archive
+    /** T203: the pieces of the pack that has one at ([lat], [lon]), or null (none there, or still loading or building). */
+    fun netAt(lat: Double, lon: Double): PieceNet? = open(states.values).firstOrNull { it.holds(lat, lon) }?.net
 
     /** The state the worker is loading or building now, else the last one it handled (the progress line). */
     @Volatile var current: State? = null
@@ -236,7 +303,10 @@ object RoutePlanner {
         val cur = states[vector.path]
         // T149: a refused build is asked again by a use after REFUSED_RETRY_MS (the heap may have room by then).
         val retry = cur?.status == "refused" && SystemClock.elapsedRealtime() - cur.refusedAt >= REFUSED_RETRY_MS
-        if (cur != null && cur.matches(region.name, vector) && !retry && (!rebuild || cur.busy)) return cur
+        // T578a: looked up again when a tile somewhere changed or a piece was found damaged; one that is current costs no build
+        val moved = RoutePieces.again(cur?.status, cur?.seen, RoutePieces.seen(DystopoApp.instance), cur?.failure)
+        if (cur != null && !cur.stopped && cur.matches(region.name, vector) && !retry && !moved && (!rebuild || cur.busy)) return cur // T578a: one told to stop (switched off, now on again) is not waited for
+        val before = cur?.net
         cur?.let { stop(it); close(it) } // T559: a build of the archive that was here before stops
         val dir = vector.absoluteFile.parentFile
         val h = region.osm.header
@@ -244,8 +314,12 @@ object RoutePlanner {
             region.name, vector, region.dem?.file, File(dir, RoutingGraph.fileNameFor(vector.name)), vector.length(), vector.lastModified(),
             doubleArrayOf(h.minLon, h.minLat, h.maxLon, h.maxLat), stampOf(region), titleOf(region.name),
         )
+        if (moved && !rebuild && cur?.seen?.damaged == RoutePieces.seen(DystopoApp.instance).damaged) state.before = before
+        if (moved && cur?.status == "error") state.failure = cur.failure
+        if (zoomOf(region) < PartitionedGraphBuild.ZOOM) state.status = SHALLOW // from the start: no route waits for its build, nor says that it failed
         states[vector.path] = state
-        worker.execute { run(state, rebuild, force) }
+        val looked = RoutePieces.looker.submit(java.util.concurrent.Callable { lookUp(DystopoApp.instance, state, rebuild) })
+        worker.execute { run(state, looked, rebuild, force) }
         return state
     }
 
@@ -265,7 +339,7 @@ object RoutePlanner {
 
     private fun graphFile(vector: File): File = File(vector.absoluteFile.parentFile, RoutingGraph.fileNameFor(vector.name))
 
-    /** The mark beside a pack's graph ([AreaRouting.BuildMark]): only a Cancel or a refusal no retry can lift; a built graph's own header says it is current. */
+    /** The mark beside a pack's graph ([AreaRouting.BuildMark]): only a Cancel or a refusal no retry can lift; T578a: and [AreaRouting.BuildMark.BUILT], its pieces current for the pack's own tiles. */
     private fun markFile(graph: File): File = File(graph.path.removeSuffix(".idx") + ".mark")
 
     private fun readMark(graph: File): AreaRouting.BuildMark? = runCatching { markFile(graph).takeIf { it.isFile }?.readText()?.let { AreaRouting.BuildMark.parse(it) } }.getOrNull()
@@ -277,30 +351,39 @@ object RoutePlanner {
     /** What [fileState] read of a graph file, kept while the file and the archives are the same (the status is polled). */
     private val fileStates = ConcurrentHashMap<String, Pair<String, String?>>()
 
-    /** What is on storage for [r]'s graph: `missing`, `format` (another version), `stale` (unreadable, or of other archives), null when current. Reads the header. */
+    /**
+     * What is on storage for [r]'s graph: `missing`; `format` (T578a: a graph file to take over, or pieces of another version);
+     * `stale` (a file unreadable, too old or of other archives, or pieces made for them); null when its pieces are current for the
+     * pack's own tiles, as its mark says. Reads the file's header.
+     */
     private fun fileState(r: PackSet.Region): String? {
         val f = graphFile(r.osm!!.file)
-        if (!f.isFile) return "missing"
+        if (!f.isFile) {
+            val m = readMark(f)?.takeIf { it.word == AreaRouting.BuildMark.BUILT } ?: return "missing"
+            return if (m.stamp != stampOf(r)) "stale" else if (m.format != AreaRouting.GRAPH_FORMAT) "format" else null
+        }
         val key = "${f.length()}:${f.lastModified()}:${stampOf(r)}"
         fileStates[f.path]?.let { (k, v) -> if (k == key) return v }
-        val v = runCatching {
-            FileRangeSource(f).use { src ->
-                val head = src.read(0, 5)
-                if (head.size == 5 && String(head, 0, 4, Charsets.US_ASCII) == "DYSG" && head[4].toInt() != GraphTileFile.VERSION) return@use "format"
-                val a = GraphTileFile.open { o, n -> src.read(o, n) }
-                val dem = r.dem?.header?.let { RoutingGraphBuilder.fingerprint(it) }.orEmpty()
-                if (a.source.fingerprint == RoutingGraphBuilder.fingerprint(r.osm.header) && a.source.demFingerprint == dem && a.tileZoom == GraphTiler.ZOOM) null else "stale"
-            }
-        }.getOrDefault("stale")
+        val v = if (OldGraph.open(f, NO_TILES) { current(it, r) } != null) "format" else "stale"
         fileStates[f.path] = key to v
         return v
     }
 
+    /** Whether graph file [a] was built from [r]'s archives. */
+    private fun current(a: GraphTileArchive, r: PackSet.Region): Boolean = a.source.fingerprint == RoutingGraphBuilder.fingerprint(r.osm!!.header) &&
+        a.source.demFingerprint == r.dem?.header?.let { RoutingGraphBuilder.fingerprint(it) }.orEmpty() && a.tileZoom == GraphTiler.ZOOM
+
+    private val NO_TILES = object : SquareTiles.Source {
+        override fun tiles(s: Square): SquareTiles? = null
+        override fun mapTile(z: Int, x: Int, y: Int): ByteArray? = null
+        override fun height(z: Int, x: Int, y: Int): ByteArray? = null
+    }
+
     /** T559: the packs in use whose graph is owed now ([GraphBuilds.packOwes]), the primary first. */
-    fun owed(app: DystopoApp): List<GraphBuilds.Owing> = runCatching { regions(app) }.getOrDefault(emptyList()).mapNotNull { r ->
+    fun owed(app: DystopoApp): List<GraphBuilds.Owing> = runCatching { regions(app) }.getOrDefault(emptyList()).filter { zoomOf(it) >= PartitionedGraphBuild.ZOOM }.mapNotNull { r ->
         val now = { states[r.osm!!.file.path]?.takeIf { it.matches(r.name, r.osm.file) } }
         val s = now()
-        val held = readMark(graphFile(r.osm!!.file))?.stamp == stampOf(r)
+        val held = readMark(graphFile(r.osm!!.file))?.let { it.stamp == stampOf(r) && it.word != AreaRouting.BuildMark.BUILT } == true
         GraphBuilds.packOwes(fileState(r), s?.status, s?.busy == true, s?.rebuildReason != null, held)
             ?.let { why -> GraphBuilds.Owing(GraphBuilds.packId(r.name), s?.buildName ?: titleOf(r.name), why, now, { ensurePack(r) }) }
     }
@@ -337,17 +420,7 @@ object RoutePlanner {
         if (s.cancelled) throw Cancelled()
     }
 
-    /** T559: moves the built [tmp] in as [s]'s graph, unless the build was cancelled or its pack left meanwhile: then no file is left. */
-    private fun commit(s: State, tmp: File) = synchronized(s) {
-        if (!keepsBuild(s.cancelled, inUse(s), s.vector.isFile)) {
-            tmp.delete()
-            if (!s.cancelled) s.stopped = true
-            throw Cancelled()
-        }
-        ReplaceFile.replace(tmp, s.file)
-    }
-
-    /** T559, pure (`GraphBuildsTest`): whether a finished build's file is kept. */
+    /** T559, pure (`GraphBuildsTest`): whether a finished build counts: its pack is still there and in use (T578a: the pieces built stay either way, [RoutePieces.sweep]). */
     internal fun keepsBuild(cancelled: Boolean, inUse: Boolean, archiveThere: Boolean): Boolean = !cancelled && inUse && archiveThere
 
     /** T559: a route between [ends] asks again for the packs there whose build the user cancelled. */
@@ -362,8 +435,10 @@ object RoutePlanner {
         }
     }
 
-    /** T559: pack [name]'s build state now, null without one ([GraphBuilds.endNow]). */
-    fun statusOf(name: String): String? = states.values.firstOrNull { it.pack == name }?.status
+    /** T559: pack [name]'s build state now, null without one ([GraphBuilds.endNow]) or with none to build ([SHALLOW]). */
+    fun statusOf(name: String): String? = states.values.firstOrNull { it.pack == name }?.let(::buildStatus)
+
+    private fun buildStatus(s: State): String? = GraphBuilds.ending(s.status, s.failure, s.net).takeIf { it != SHALLOW }
 
     /** T559: `GET /route/status` `build.marks`: the packs' marks. */
     fun marksJson(app: DystopoApp): List<LinkedHashMap<String, Any?>> = runCatching {
@@ -380,163 +455,193 @@ object RoutePlanner {
         if (fg.workAllowed) return
         val was = s.status
         s.status = "paused"
-        Log.i(TAG, "routes for ${s.pack}: paused at ${s.done} of ${s.total} tiles (${fg.workWhy()})")
+        Log.i(TAG, "routes for ${s.pack}: paused at ${s.done} of ${s.total} pieces (${fg.workWhy()})")
         fg.blockForWork()
         s.status = was
         Log.i(TAG, "routes for ${s.pack}: going on (${fg.workWhy()})")
         stopPoint(s)
     }
 
-    private fun ready(s: State) {
-        s.status = "ready"
-        markFile(s.file).delete()
-    }
     // end T559
 
     private fun close(s: State) {
-        s.archive?.let { tileCache.forget(it) }
-        s.archive = null
-        runCatching { s.source?.close() }
-        s.source = null
+        s.net = null
     }
 
-    /** Opens [file] for ranged reads: only the header now, tiles as routes reach them. */
-    private fun open(s: State): GraphTileArchive {
-        val src = FileRangeSource(s.file)
-        return try {
-            GraphTileFile.open { offset, length -> synchronized(src) { src.read(offset, length) } }.also { s.source = src }
-        } catch (e: IllegalArgumentException) {
-            src.close()
-            throw e
-        }
-    }
-
-    private fun run(s: State, rebuild: Boolean, force: Boolean) {
+    private fun run(s: State, looked: java.util.concurrent.Future<RoutePieces.Looked>, rebuild: Boolean, force: Boolean) {
         current = s
+        val app = DystopoApp.instance
         try {
             if (s.cancelled) throw Cancelled()
-            FileRangeSource(s.vector).use { src ->
-                // T559: past the check of the file on disk, each read waits for the screen or a notified job
-                var gated = false
-                val reader = PmtilesReader.open({ offset, length -> if (gated) checkpoint(s); src.read(offset, length) }, mapOf(Compression.GZIP to gunzip))
-                val demSrc = s.dem?.let { FileRangeSource(it) }
-                try {
-                    val demReader = demSrc?.let { PmtilesReader.open(it, mapOf(Compression.GZIP to gunzip)) }
-                    val fingerprint = RoutingGraphBuilder.fingerprint(reader.header)
-                    val demFingerprint = demReader?.let { RoutingGraphBuilder.fingerprint(it.header) }.orEmpty()
-                    if (!rebuild && s.file.isFile) {
-                        s.status = "loading"
-                        val t0 = SystemClock.elapsedRealtime()
-                        val loaded = runCatching { open(s) }
-                        val a = loaded.getOrNull()
-                        if (a != null && a.source.fingerprint == fingerprint && a.source.demFingerprint == demFingerprint && a.tileZoom == GraphTiler.ZOOM) {
-                            s.loadMs = SystemClock.elapsedRealtime() - t0
-                            s.archive = a
-                            ready(s)
-                            return
-                        }
-                        if (a != null) close(s)
-                        s.rebuildReason = loaded.exceptionOrNull()?.message ?: "stale (pack changed)"
-                    } else {
-                        s.rebuildReason = if (rebuild) "requested" else "missing"
-                    }
-                    // T559: a build the user cancelled waits for a route there ([releaseCancel]); any other is asked of the notified stage
-                    if (!rebuild && readMark(s.file)?.let { it.word == AreaRouting.BuildMark.CANCELLED && it.stamp == s.stamp } == true) throw Cancelled()
-                    gated = true
-                    GraphBuilds.last = s
-                    GraphBuilds.askUnlessWatched(s.buildId, "graph of ${s.buildName} not current at its load")
-                    checkpoint(s)
-                    // T189: a graph shipped with the pack (downloading with it, or offered by the server for these archives) is
-                    // waited for and opened instead of a build; none, a mismatch or a stall falls back to building (ADR 0049).
-                    if (!rebuild && RouteSession.shippedGraphs.awaitShipped(s.pack, s.vector, s.dem) { p -> stopPoint(s); s.status = "downloading"; s.download = p }) {
-                        val a = runCatching { open(s) }.getOrNull()
-                        if (a != null && a.source.fingerprint == fingerprint && a.source.demFingerprint == demFingerprint && a.tileZoom == GraphTiler.ZOOM) {
-                            s.archive = a
-                            ready(s)
-                            return
-                        }
-                        if (a != null) close(s)
-                        s.rebuildReason = "the shipped graph did not match the archives"
-                    }
-                    // T149: the heap guard. The build's peak is estimated from the archive, and the build starts only when
-                    // that fits the heap free now (after a trim and a bounded wait), one build at a time; never an OOM.
-                    s.status = "waiting"
-                    val size = RoutingGraphBuilder.measure(reader, s.vector.length())
-                    s.size = size
-                    HeapGuard.buildTurn {
-                        val admission = HeapGuard.admitBuild("graph ${s.pack}", size.estimateBytes, force, guardMaxBytes)
-                        s.guard = admission
-                        stopPoint(s) // T559: stopped while it waited: no refusal, no mark
-                        if (admission.refused) {
-                            s.refusedAt = SystemClock.elapsedRealtime()
-                            s.status = "refused"
-                            // T559: one that can never fit this heap is not asked again by each opening
-                            if (guardMaxBytes == null && AreaRouting.cannotFit(size.estimateBytes, Runtime.getRuntime().maxMemory())) writeMark(s.file, s.stamp, AreaRouting.BuildMark.REFUSED)
-                            Log.w(TAG, "graph for ${s.pack} refused: estimate ${size.estimateBytes shr 20} MB over ${admission.limitBytes shr 20} MB free")
-                        } else {
-                            s.status = "building"
-                            s.decided.countDown()
-                            val w = HeapGuard.watch("graph")
-                            s.heapStartBytes = w.startBytes
-                            try {
-                                build(s, reader, demReader, demFingerprint)
-                            } finally {
-                                w.close()
-                                s.peakHeapBytes = w.peakBytes
-                            }
-                        }
-                    }
-                } finally {
-                    demSrc?.close()
-                }
-            }
+            RoutePieces.of(looked).takeIf { it.zoom >= PartitionedGraphBuild.ZOOM }?.let { pieces(app, s, it, rebuild, force) } // else SHALLOW
         } catch (e: Cancelled) {
             s.status = "cancelled" // T559: the pack is marked by the Cancel
             if (s.stopped) states.remove(s.vector.path, s) // switched on again, it is asked anew
             if (!s.vector.isFile) graphFiles(s.vector).forEach { it.delete() }
-            Log.i(TAG, "routing graph for ${s.pack}: cancelled at ${s.done} of ${s.total} tiles")
+            Log.i(TAG, "routes for ${s.pack}: cancelled at ${s.done} of ${s.total} pieces; those built are kept")
+        } catch (e: RoutePieces.Refused) {
+            s.guard = e.admission
+            s.refusedAt = SystemClock.elapsedRealtime()
+            s.status = "refused"
+            // T559: one that can never fit this heap is not asked again by each opening
+            if (e.never) writeMark(s.file, s.stamp, AreaRouting.BuildMark.REFUSED)
+            Log.w(TAG, "routes for ${s.pack}: ${e.message}: estimate ${e.estimateBytes shr 20} MB over ${e.admission.limitBytes shr 20} MB free; the pieces built are kept")
         } catch (e: Exception) {
-            s.error = "${e.javaClass.simpleName}: ${e.message}"
+            val f = RoutePieces.failed(s.failure, e, s.seen, RoutePieces.seen(app))
+            s.failure = f
+            s.error = f.words
             s.status = "error"
-            Log.w(TAG, "routing graph for ${s.pack} failed", e)
+            Log.w(TAG, "routes for ${s.pack} failed", e)
         } finally {
             s.decided.countDown()
+            s.answers.countDown()
             s.finished.countDown()
             // T559 (2): a route waits for the end, however it came; not when a newer state builds the pack now
             val now = states[s.vector.path]
-            if (now == null || now === s) GraphBuilds.ended(s.buildId, GraphBuilds.endOf(now?.status) ?: GraphBuilds.End.FAILED)
+            if (now == null || now === s) GraphBuilds.ended(s.buildId, GraphBuilds.endOf(now?.let(::buildStatus)) ?: GraphBuilds.End.FAILED)
         }
     }
 
-    /** Builds [s]'s graph from [reader] (elevation from [demReader]) and opens it; on the routing worker, admitted. */
-    private fun build(s: State, reader: PmtilesReader, demReader: PmtilesReader?, demFingerprint: String) {
+    /** T578a: [r]'s graph file from before there were pieces or shipped with it (T189), when it was built from its archives; else null. */
+    private fun oldGraph(app: DystopoApp, r: PackSet.Region): OldGraph? = graphFile(r.osm!!.file).let { f ->
+        RoutePieces.old(f, stampOf(r)) { OldGraph.open(f, RoutePieces.own(app, zoomOf(r)) { it.copy == r.osmId }) { current(it, r) } }
+    }
+
+    /** T578a: those of the packs in use over block [s]. */
+    fun oldGraphs(app: DystopoApp, s: Square): List<OldGraph> = regions(app).filter { zoomOf(it) >= PartitionedGraphBuild.ZOOM && graphFile(it.osm!!.file).isFile }.mapNotNull { oldGraph(app, it) }.filter { it.has(s) }
+
+    private fun regionOf(app: DystopoApp, s: State): PackSet.Region = app.tiles.packs.regions.firstOrNull { it.osm?.file?.path == s.vector.path } ?: run { stop(s); throw Cancelled() }
+
+    /** T578a: whether the pack's pieces were all there for its own tiles once ([AreaRouting.BuildMark.BUILT]). */
+    private fun wasBuilt(s: State): Boolean = readMark(s.file).let { it != null && it.word == AreaRouting.BuildMark.BUILT && it.stamp == s.stamp && it.format == AreaRouting.GRAPH_FORMAT }
+
+    private fun look(app: DystopoApp, s: State, squares: List<Square>, old: OldGraph?, standing: Boolean): PieceNet {
+        val copy = regionOf(app, s).osmId
+        return RoutePieces.net(app, squares, old, standing) { it.copy.id == copy }
+    }
+
+    /** T578a: what there is of the pack's pieces, on [RoutePieces.looker]: routes have it at once, whoever builds meanwhile. */
+    private fun lookUp(app: DystopoApp, s: State, rebuild: Boolean): RoutePieces.Looked {
         val t0 = SystemClock.elapsedRealtime()
-        // Its own small DEM cache: the builder samples in tile order, so each tile is decoded about once.
-        val pyramid = demReader?.let { r ->
-            val lock = Any()
-            // T49: the app's DEM decoder (the shared pure-Kotlin one by default), not BitmapFactory.
-            DemPyramid(r.header.minZoom, r.header.maxZoom, TileService.demDecoder(), cacheTiles = 32) { z, x, y -> synchronized(lock) { r.tile(z, x, y) } }
+        val region = regionOf(app, s)
+        val z = zoomOf(region)
+        s.seen = RoutePieces.seen(app) // before anything is read
+        if (z < PartitionedGraphBuild.ZOOM) {
+            val old = oldGraph(app, region) // one that does not open, or is of other archives, is left there: nothing can build it again
+            s.net = old?.let { PieceNet.wide(it) }
+            s.status = SHALLOW
+            s.answers.countDown()
+            s.decided.countDown()
+            Log.i(TAG, "routes for ${s.pack}: its tiles end at z$z, no block to route on" + if (old != null) "; the graph from before the pieces answers" else "")
+            return RoutePieces.Looked(z, emptyList(), old, emptyList(), SystemClock.elapsedRealtime() - t0).also { s.lookMs = it.ms }
         }
-        val builder = RoutingGraphBuilder(pyramid?.let { DemElevation(it) }, demFingerprint) { d, n ->
-            // T473's test hold (`POST /areas/fixture/graph-stale?holdMs=`), here at each tenth of the tiles
-            if (AreaRouting.holdMs > 0 && AreaRouting.stepOf(d, n) / 2 > AreaRouting.stepOf(d - 1, n) / 2) Thread.sleep(AreaRouting.holdMs)
-            s.done = d; s.total = n
-            checkpoint(s) // T559
+        val squares = FileRangeSource(s.vector).use { src ->
+            val ids = TileIds.zoomStart(z) until TileIds.zoomStart(z + 1)
+            RoutePieces.squares(z, PmtilesReader.open(src, mapOf(Compression.GZIP to gunzip)).tileEntries().flatMap { e -> (maxOf(e.tileId, ids.first)..minOf(e.tileId + e.runLength - 1, ids.last)).asSequence() })
         }
-            .withClock { SystemClock.elapsedRealtime() }
-        val g = builder.build(reader, s.vector.name, System.currentTimeMillis())
-        val bytes = GraphTileFile.encode(g)
-        val tmp = File(s.file.path + ".tmp")
-        tmp.writeBytes(bytes)
-        commit(s, tmp) // T559
-        s.archive = open(s)
-        s.nodes = g.nodeCount
-        s.buildMs = SystemClock.elapsedRealtime() - t0
-        s.demTilesDecoded = pyramid?.tilesDecoded
-        s.demDecodeMs = pyramid?.decodeMs?.let { Math.round(it * 10) / 10.0 }
-        s.demDecoder = TileService.decoderName
-        ready(s)
-        Log.i(TAG, "built ${s.file.name}: ${g.nodeCount} nodes, ${g.edgeCount} edges, ${s.archive?.entries?.size} tiles, ${bytes.size} bytes in ${s.buildMs} ms (${builder.stats?.timingsMs})")
+        s.total = squares.size
+        val old = if (rebuild) null else oldGraph(app, region)
+        val lacking = if (rebuild) squares else RoutePieces.lacking(app, squares)
+        val standing = !rebuild && wasBuilt(s)
+        if (!rebuild && (old != null || standing || lacking.isEmpty())) look(app, s, squares, old, standing).takeIf { it.files.isNotEmpty() }?.let { s.net = it; s.answers.countDown() }
+        return RoutePieces.Looked(z, squares, old, lacking, SystemClock.elapsedRealtime() - t0).also { s.lookMs = it.ms }
+    }
+
+    /**
+     * T578a: brings the pieces of the pack's blocks up to date ([RoutePieces]), as [AreaRouting] does an area's: current ones were
+     * looked up ([lookUp]); its graph file, from before there were pieces or shipped with it (T189), answers since then and is taken
+     * over; the rest are built, each admitted by the heap guard (T149) and in a build turn of its own.
+     */
+    private fun pieces(app: DystopoApp, s: State, looked: RoutePieces.Looked, rebuild: Boolean, force: Boolean) {
+        val t0 = SystemClock.elapsedRealtime()
+        s.status = "loading"
+        val squares = looked.squares
+        if (rebuild) squares.forEach { RoutePieces.store.remove(it) }
+        val mark = readMark(s.file)
+        val built = !rebuild && wasBuilt(s)
+        var old = looked.old
+        if (old == null && s.file.isFile) s.file.delete() // of other archives, or older than version 8: nothing to take over
+        fun look() = look(app, s, squares, old, built)
+        val run = RoutePieces.run(app, object : PieceRun.Work {
+            override fun checkpoint() = checkpoint(s)
+            override fun begin(q: Square) { checkpoint(s); if (AreaRouting.holdMs > 0) Thread.sleep(AreaRouting.holdMs); checkpoint(s) } // T473's test hold
+            override fun admit(q: Square, size: Sizes) {
+                s.sizes = s.sizes?.plus(size) ?: size
+                s.size = s.sizes?.whole
+                RoutePieces.admit(s.buildName, q, size, force)?.let { s.guard = it }
+                s.decided.countDown()
+            }
+            override fun turn(block: () -> Unit) = HeapGuard.buildTurn(block)
+            override fun built(q: Square, piece: PartitionedGraphBuild.Piece?, ms: Long) { s.piecesBuilt.incrementAndGet(); RoutePieces.noteBuilt(q, ms) }
+            override fun adopted(q: Square, ms: Long) { s.piecesAdopted.incrementAndGet(); RoutePieces.noteAdopted(ms) }
+            override fun again(q: Square, why: java.io.IOException) = RoutePieces.noteAgain(s.buildName, q, why)
+        })
+        val lacking = squares.filter(run::lacks)
+        val skip = if (rebuild) emptyMap() else RoutePieces.leftOut(app, s.pack, s.failure)
+        var faults = emptyMap<Square, PieceRun.Fault>()
+        s.done = squares.size - lacking.size
+        if (old != null && skip.isEmpty() || lacking.any { it !in skip }) {
+            s.rebuildReason = when { rebuild -> "requested"; old != null -> "a graph from before the pieces"; built || s.done > 0 -> "stale (the map's tiles changed)"; else -> "missing" }
+            // T559: a build the user cancelled waits for a route there ([releaseCancel]); any other is asked of the notified stage
+            if (!rebuild && mark?.let { it.word == AreaRouting.BuildMark.CANCELLED && it.stamp == s.stamp } == true) throw Cancelled()
+            GraphBuilds.last = s
+            GraphBuilds.askUnlessWatched(s.buildId, "routes of ${s.buildName} not current at their load")
+            // What there is answers while the rest is brought up to date.
+            fun answer() { look().takeIf { it.files.isNotEmpty() && old != null }?.let { s.net = it; s.answers.countDown() } }
+            checkpoint(s)
+            // T189: a graph shipped with the pack (downloading with it, or offered by the server for these archives) is waited for
+            // and taken over instead of a build; none, a mismatch or a stall falls back to building (ADR 0049).
+            if (!rebuild && old == null && !built && RouteSession.shippedGraphs.awaitShipped(s.pack, s.vector, s.dem) { p -> stopPoint(s); s.status = "downloading"; s.download = p }) {
+                old = oldGraph(app, regionOf(app, s))
+                if (old == null) s.rebuildReason = "the shipped graph did not match the archives"
+                answer()
+            }
+            s.status = "building"
+            HeapGuard.watch("graph").use { w ->
+                s.heapStartBytes = w.startBytes
+                try {
+                    faults = run.all(old, squares, skip.keys) { s.done++ }
+                } finally {
+                    s.peakHeapBytes = w.peakBytes
+                }
+            }
+            s.buildMs = SystemClock.elapsedRealtime() - t0
+        } else {
+            s.loadMs = SystemClock.elapsedRealtime() - t0
+        }
+        val net = look()
+        val out = skip.filterKeys(run::lacks) + faults
+        if (out.isNotEmpty()) {
+            stopPoint(s)
+            if (net.files.isNotEmpty()) s.net = net
+            throw RoutePieces.Broken(out, faults.keys, squares.size)
+        }
+        synchronized(s) {
+            if (!keepsBuild(s.cancelled, inUse(s), s.vector.isFile)) { if (!s.cancelled) s.stopped = true; throw Cancelled() }
+            writeMark(s.file, s.stamp, AreaRouting.BuildMark.BUILT)
+        }
+        s.done = squares.size
+        s.nodes = net.nodes
+        s.edges = net.edges
+        s.net = net
+        s.status = "ready"
+        Log.i(TAG, "routes for ${s.pack}: ${net.files.size} pieces, ${s.nodes} nodes; built ${s.piecesBuilt}, taken over ${s.piecesAdopted}, in ${SystemClock.elapsedRealtime() - t0} ms (heap peak ${(s.peakHeapBytes ?: 0) shr 20} MB)")
+    }
+
+    /** T578a (debug, `POST /areas/fixture/old-graph?pack=`): pack [name]'s graph as the last release left it: one file of version 8, no mark, no piece. */
+    @Synchronized
+    fun oldGraph(app: DystopoApp, name: String): Long? {
+        val r = regions(app).firstOrNull { it.name == name } ?: return null
+        val f = graphFile(r.osm!!.file)
+        val g = FileRangeSource(r.osm.file).use { src ->
+            val dem = r.dem?.let { d -> DemPyramid(d.header.minZoom, d.header.maxZoom, TileService.demDecoder(), cacheTiles = 32) { z, x, y -> d.tile(z, x, y) } }
+            RoutingGraphBuilder(dem?.let { DemElevation(it) }, r.dem?.header?.let { RoutingGraphBuilder.fingerprint(it) }.orEmpty())
+                .build(PmtilesReader.open(src, mapOf(Compression.GZIP to gunzip)), r.osm.file.name, System.currentTimeMillis())
+        }
+        states.remove(r.osm.file.path)?.let { s -> stop(s); s.net?.files?.keys?.forEach { RoutePieces.store.remove(it) }; close(s) }
+        markFile(f).delete()
+        AreaGraphFiles.write(f, RoutePieces.oldFile(g))
+        return f.length()
     }
 
     /** Thrown when no graph near the route is ready within the wait. */
@@ -583,24 +688,25 @@ object RoutePlanner {
         val deadline = SystemClock.elapsedRealtime() + waitMs
         for (s in wanted) {
             val left = deadline - SystemClock.elapsedRealtime()
-            if (s.archive == null && left > 0) s.finished.await(left, TimeUnit.MILLISECONDS)
+            s.await(left)
         }
-        val ready = wanted.filter { it.archive != null }
-        val building = wanted.firstOrNull { s -> s.archive == null && s.busy && points.any { (la, lo) -> lo in s.bounds[0]..s.bounds[2] && la in s.bounds[1]..s.bounds[3] } } // T559
+        val ready = open(wanted) // T578a: once: each part of the route has the same networks, whatever is looked up anew meanwhile
+        val building = wanted.firstOrNull { s -> ready.none { it.state === s } && s.busy && points.any { (la, lo) -> lo in s.bounds[0]..s.bounds[2] && la in s.bounds[1]..s.bounds[3] } } // T559
         // T432 (ADR 0073, layer A): an end in no ready pack's box but in an area kept as tiles routes on the area's graph, or
         // on an end disc where that graph is too large (AreaRouting's precedence: a pack, then the area's A, then a disc).
         val ends = if (points.size >= 2) listOf(points.first(), points.last()) else points
         val area = if (ends.isEmpty()) null else AreaRouting.select(DystopoApp.instance, ends, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0), asks) { la, lo ->
-            ready.any { s -> lo in s.bounds[0]..s.bounds[2] && la in s.bounds[1]..s.bounds[3] }
+            holds(ready, la, lo)
         }
         // T559: the ends the pack still building holds and no whole network does (a disc near an end is not one)
         val uncovered = if (building == null) emptySet() else ends.indices.filter { i ->
             val (la, lo) = ends[i]
             lo in building.bounds[0]..building.bounds[2] && la in building.bounds[1]..building.bounds[3] && area?.ends?.getOrNull(i)?.layer.let { it != "pack" && it != "area" }
         }.toSet()
-        val archives = ready.mapNotNull { it.archive } + area?.archives.orEmpty()
+        val archives = area?.archives.orEmpty()
+        val files = PieceNet.merge(ready.map { it.net } + area?.nets.orEmpty()) // T578a: one piece a block, whoever holds it
         val server = remote()
-        if (archives.isEmpty()) {
+        if (archives.isEmpty() && files.isEmpty()) {
             // T77: no pack here (or none on the device): the server plans it when one is set.
             if (server != null) return Network(Measured(FallbackRouter(null, server) { _, _ -> false }), area, building, uncovered)
             throw NotReady(wanted.firstOrNull { it.status != "error" } ?: wanted.firstOrNull() ?: primary)
@@ -608,11 +714,11 @@ object RoutePlanner {
         // T472 (item 5): a search with an end on an area's graph settles up to the area's limit, held under the heap guard.
         val settles = settleLimit(area)
         // T448 (ADR 0073): ends on different maps, or an end on none, route across the major roads ([LongRoutes]).
-        val local = if (ends.size != 2) localRouter(archives, AppSettings.drivePreference, settles) else LongRoutes.of(
-            localRouter(archives, AppSettings.drivePreference, settles), ends,
+        val local = if (ends.size != 2) localRouter(archives, files, AppSettings.drivePreference, settles) else LongRoutes.of(
+            localRouter(archives, files, AppSettings.drivePreference, settles), ends,
             ends.mapIndexed { i, (la, lo) ->
                 val e = area?.ends?.getOrNull(i)
-                if (e == null || e.layer == "pack") ready.firstOrNull { s -> lo in s.bounds[0]..s.bounds[2] && la in s.bounds[1]..s.bounds[3] }?.let { s -> s.archive?.let { LongRoutes.packMap(s.pack, it, s.bounds) } }
+                if (e == null || e.layer == "pack") ready.firstOrNull { it.holds(la, lo) }?.let { LongRoutes.packMap(it.state.pack, it.net, it.state.bounds) }
                 else AreaRouting.endMap(e)
             },
             deadline,
@@ -626,9 +732,9 @@ object RoutePlanner {
      * The packs' own router. T102: descriptions and messages in the units preference. T282: Plan drives for (least time on
      * the drive search; quicker planning on the node search). T285: least fuel on the drive search with the fuel metric.
      */
-    private fun localRouter(archives: List<GraphTileArchive>, preference: DrivePreference, maxSettled: Int = MAX_SETTLED): TileRouter =
+    private fun localRouter(archives: List<GraphTileArchive>, files: List<PieceFile>, preference: DrivePreference, maxSettled: Int = MAX_SETTLED): TileRouter =
         TileRouter(
-            TiledGraph(archives, tileCache), driveOverlay, maxSettled = maxSettled, units = AppSettings.units,
+            TiledGraph(archives, tileCache, files), driveOverlay, maxSettled = maxSettled, units = AppSettings.units,
             minDistanceM = overlayMinM, driveTurns = preference.turns, metric = preference.metric,
             keepTrace = io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG, // T290: `GET /route?breakdown=1`; a release build keeps none
             roadNames = ::roadNames, // T476
@@ -692,18 +798,19 @@ object RoutePlanner {
         val deadline = SystemClock.elapsedRealtime() + waitMs
         for (s in wanted) {
             val left = deadline - SystemClock.elapsedRealtime()
-            if (s.archive == null && left > 0) s.finished.await(left, TimeUnit.MILLISECONDS)
+            s.await(left)
         }
-        val ready = wanted.filter { it.archive != null }
+        val ready = open(wanted)
         // T432: the same ends' area graphs or discs (kept from the first plan, so nothing is built again).
         val area = runCatching {
             AreaRouting.select(DystopoApp.instance, ends, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0)) { la, lo ->
-                ready.any { s -> lo in s.bounds[0]..s.bounds[2] && la in s.bounds[1]..s.bounds[3] }
+                holds(ready, la, lo)
             }
         }.getOrNull()
-        val archives = ready.mapNotNull { it.archive } + area?.archives.orEmpty()
-        if (archives.isEmpty()) throw NotReady(wanted.firstOrNull())
-        return localRouter(archives, DrivePreference.TIME, settleLimit(area)).route(fromLat, fromLon, toLat, toLon, TravelMode.DRIVE, maxSnapM = snapM, name = "Least time")
+        val archives = area?.archives.orEmpty()
+        val files = PieceNet.merge(ready.map { it.net } + area?.nets.orEmpty()) // T578a: one piece a block, whoever holds it
+        if (archives.isEmpty() && files.isEmpty()) throw NotReady(wanted.firstOrNull())
+        return localRouter(archives, files, DrivePreference.TIME, settleLimit(area)).route(fromLat, fromLon, toLat, toLon, TravelMode.DRIVE, maxSnapM = snapM, name = "Least time")
     }
 
     /**
@@ -716,17 +823,18 @@ object RoutePlanner {
         fun skipped(why: String) = io.github.jasondorjeshort.dystopo.routing.Avoided.Check("skipped-$why", null, null, 0, p.expanded, SystemClock.elapsedRealtime() - t0)
         io.github.jasondorjeshort.dystopo.routing.Avoided.skip(p)?.let { return skipped(it) }
         val ends = listOf(fromLat to fromLon, toLat to toLon)
-        val ready = states.values.filter { it.near(ends, NEAR_M) && it.archive != null }
+        val ready = open(states.values.filter { it.near(ends, NEAR_M) })
         val area = runCatching {
-            AreaRouting.select(DystopoApp.instance, ends, waitMs) { la, lo -> ready.any { s -> lo in s.bounds[0]..s.bounds[2] && la in s.bounds[1]..s.bounds[3] } }
+            AreaRouting.select(DystopoApp.instance, ends, waitMs) { la, lo -> holds(ready, la, lo) }
         }.getOrNull()
         if (area?.ends?.any { it.layer == "disc" } == true) return skipped("disc") // a fallback route
-        val archives = ready.mapNotNull { it.archive } + area?.archives.orEmpty()
-        if (archives.isEmpty()) return skipped("no-graph")
+        val archives = area?.archives.orEmpty()
+        val files = PieceNet.merge(ready.map { it.net } + area?.nets.orEmpty()) // T578a: one piece a block, whoever holds it
+        if (archives.isEmpty() && files.isEmpty()) return skipped("no-graph")
         val keep = lastRoadNames // the shown plan's counters stay in `GET /route/status`
         val names = roadNames()
         lastRoadNames = keep
-        return io.github.jasondorjeshort.dystopo.routing.Avoided.find(localRouter(archives, AppSettings.drivePreference), p, names, clock = { SystemClock.elapsedRealtime() })
+        return io.github.jasondorjeshort.dystopo.routing.Avoided.find(localRouter(archives, files, AppSettings.drivePreference), p, names, clock = { SystemClock.elapsedRealtime() })
     }
 
     /**
@@ -875,6 +983,7 @@ object RoutePlanner {
             close(s)
             if (gone) synchronized(s) { graphFiles(s.vector).forEach { it.delete() } }
         }
+        worker.execute { RoutePieces.sweep(DystopoApp.instance) } // T578a
         if (current?.pack == name) current = null
     }
 

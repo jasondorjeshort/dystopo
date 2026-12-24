@@ -88,7 +88,7 @@ object TerrainSource : LocationSource {
     private var debugHeading: Double? = null
     private var stateBefore = TerrainState.IDLE
     private val log = ArrayDeque<Map<String, Any?>>()
-    private var graphKey: Pair<GraphTileArchive, Set<Long>>? = null
+    private var graphKey: Pair<Any, Set<Long>>? = null
     private var graph: RoutingGraph? = null
     private var graphLoadMs: Long? = null
     private var graphAsked = 0L
@@ -338,15 +338,17 @@ object TerrainSource : LocationSource {
 
     /** The trails within [radiusM] of ([lat], [lon]) from the ready graph of the pack there, or null (the source asks again). */
     private fun graphAt(lat: Double, lon: Double, radiusM: Double): RoutingGraph? {
-        val archive = io.github.jasondorjeshort.dystopo.app.routing.RoutePlanner.archiveAt(lat, lon) ?: run { prepareGraph(); return null }
+        val net = io.github.jasondorjeshort.dystopo.app.routing.RoutePlanner.netAt(lat, lon) ?: run { prepareGraph(); return null }
         val box = io.github.jasondorjeshort.dystopo.routing.TiledGraph.around(lat, lon, radiusM)
-        val z = archive.tileZoom
-        val keys = archive.entries.filter { e -> tileMeets(e.x, e.y, z, box) }.map { GraphTileArchive.key(it.x, it.y) }.toSet()
+        // T578a: from the routing pieces near, joined as a route joins them
+        val near = net.files.filterKeys { tileMeets(it.x, it.y, io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild.ZOOM, box) }
+        val keys = near.keys.map { GraphTileArchive.key(it.x, it.y) }.toSet()
         if (keys.isEmpty()) return null
-        val key = archive to keys
+        val key = net to keys
         graph?.takeIf { graphKey == key }?.let { return it }
         val t0 = SystemClock.elapsedRealtime()
-        val g = archive.whole { e -> GraphTileArchive.key(e.x, e.y) in keys }
+        val pieces = io.github.jasondorjeshort.dystopo.routing.TiledGraph(emptyList(), io.github.jasondorjeshort.dystopo.app.routing.RoutePlanner.tileCache, near.values.map { it.file })
+        val g = io.github.jasondorjeshort.dystopo.routing.PieceCut.whole(pieces, near.keys.map { it.x to it.y }) ?: return null
         graphLoadMs = SystemClock.elapsedRealtime() - t0
         graphKey = key
         graph = g

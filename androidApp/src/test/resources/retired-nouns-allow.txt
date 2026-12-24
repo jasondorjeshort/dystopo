@@ -11,7 +11,6 @@ app/packs/PackCatalogClient.kt | the server has no pack | developer-only: a JSON
 app/packs/PackCatalogClient.kt | the server ships no graph with this pack | developer-only: a JSON reason in GET /packs/catalog's graph offer
 app/packs/ShippedGraphs.kt | a download of this pack without the graph is running | developer-only: a JSON reason in GET /route/status's graph source
 app/packs/ShippedGraphs.kt | no graph came with this pack | developer-only: a JSON reason in GET /route/status's graph source
-app/routing/RoutePlanner.kt | stale (pack changed) | developer-only: a graph state's reason in GET /route/status, the same words as the server's
 app/search/PlaceSearch.kt | stale (pack changed) | developer-only: a search index state's reason in GET /search/status
 app/share/PeerServe.kt | not a pack file | developer-only: the JSON error another phone's download reads (404), not shown
 app/share/PeerServe.kt | no such pack file | developer-only: the JSON error another phone's download reads (404), not shown
