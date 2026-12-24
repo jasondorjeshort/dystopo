@@ -795,9 +795,11 @@ def t341_assertions(table):
 # the Panorama with `?wait=`. Asserted per row: every read answered; `/why`'s `answersVector` and `answersDem` name the
 # lookup's `tilePathServes`, which (no cache, no area here) is its `serves`; the lookup's elevation members agree with the
 # order the Horizon view's and the Panorama's terrain read took its maps in (the maps both name, in the same order); where
-# a map's box holds the place, the lookup's `readZoom` is the Horizon's zoom; inside both maps the fine map serves both
-# tiles; the activated map is the one marked `chosen`. Across the two primaries: at each place the same map serves (the
-# fixture's maps differ in depth everywhere, so the map chosen last never decides). The stored primary is put back at the
+# a map's box holds the place, the lookup's `readZoom` is the Horizon's zoom; T565b (ADR 0089 item 5): inside both maps the
+# pick of the elevation's block (a z13 tile, inside the fine map's box) is the fine map, which is complete to z14 there, and
+# that of the map's block (a z11 tile, wider than the fine map, so only the wide one holds all of it) the wide map; the copy
+# picked is the one that serves, with the step that chose it named; the activated map is the one marked `chosen`. Across the
+# two primaries: at each place the same map serves (the map chosen last decides nothing). The stored primary is put back at the
 # end. Nothing here reads the clock but the waits; it depends on no earlier part's state (it switches the network off,
 # empties the caches and restarts itself), only on the fixture this part installed.
 def t354_collect(dev, wait_ms, raw_dir):
@@ -844,7 +846,8 @@ def t354_collect(dev, wait_ms, raw_dir):
                             "members": [x.get("name") for x in get(h, r, "members") or [] if isinstance(x, dict)],
                             "holds": [x.get("holds") for x in get(h, r, "members") or [] if isinstance(x, dict)],
                             "chosen": [x.get("name") for x in get(h, r, "members") or [] if isinstance(x, dict) and x.get("chosen")],
-                            "off": get(h, r, "off"), "networkAdds": get(h, r, "network", "adds")}
+                            "off": get(h, r, "off"), "networkAdds": get(h, r, "network", "adds"),
+                            "pick": {"copy": get(h, r, "pick", "copy"), "step": get(h, r, "pick", "step")}}  # T565b
                 row.update(
                     vector=role("vector"), dem=role("dem"), readZoom=get(h, "readZoom"),
                     whyVector=[x.get("name") for x in get(w, "maps") or [] if isinstance(x, dict) and x.get("answersVector")],
@@ -874,7 +877,7 @@ def t354_assertions(table):
     rows = t.get("rows") or []
     if len(rows) != len(fx.MAPS) * len(fx.PLACES):
         out.append({"what": "T354:rows", "rows": len(rows)})
-    fine = fx.MAPS[1]["name"]
+    wide, fine = fx.MAPS[0]["name"], fx.MAPS[1]["name"]
     for r in rows:
         row = f"t354/{r.get('chosen')}/{r.get('place')}"
         if r.get("errors") or not r.get("activate"):
@@ -895,8 +898,13 @@ def t354_assertions(table):
                 out.append({"what": f"T354:{view}-order", "row": row, view: maps, "holdings": members})
         if r.get("inside") and r.get("readZoom") != r.get("horizonZoom"):
             out.append({"what": "T354:read-zoom", "row": row, "holdings": r.get("readZoom"), "horizon": r.get("horizonZoom")})
-        if r.get("place") == "inside-both" and (v.get("serves") != fine or d.get("serves") != fine):
+        if r.get("place") == "inside-both" and (v.get("serves") != wide or d.get("serves") != fine):  # T565b: was the fine map for both
             out.append({"what": "T354:fine-inside", "row": row, "vector": v.get("serves"), "dem": d.get("serves")})
+        if r.get("place") == "inside-both":  # T565b
+            for name, x in (("vector", v), ("dem", d)):
+                p = x.get("pick") or {}
+                if not str(p.get("copy")).startswith(f"map:{x.get('serves')}@") or not p.get("step"):
+                    out.append({"what": f"T354:{name}-pick", "row": row, "serves": x.get("serves"), "pick": p})
         for name, x in (("vector", v), ("dem", d)):
             if any(c != r.get("chosen") for c in x.get("chosen") or []):
                 out.append({"what": f"T354:{name}-chosen", "row": row, "chosen": x.get("chosen")})

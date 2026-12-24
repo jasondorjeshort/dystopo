@@ -107,8 +107,8 @@ the height, T408). The Panorama and the List follow the same way (`PanoramaData.
 `GET /panorama` report it as `pacing`. While the view stays open the last skyline stands in within 5 km of the fix (50 km in the air or while Flying) while it was used in the last 2 minutes. At Paradise it took 0.6 s on a settled
 emulator and 123 s on one just booted (T307 saw 129 s once). T340: the terrain comes from **the merged read** the
 Panorama and the viewshed share (`app/terrain/TerrainRead.kt` over the pure rule `shared/.../dem/MergedTerrain.kt`), cell
-by cell: the open maps whose box holds the cell, the deepest first (then the smaller box; the map chosen last plays no
-part, unlike `PackPrecedence`, which the read leaves alone); then the online elevation source (the map's online DEM
+by cell: the open maps whose box holds the cell, the deepest first (then the newer data; the map chosen last plays no
+part; T569 moves the read onto the pick); then the online elevation source (the map's online DEM
 through the same fetcher, so the same Mobile data and session limit rules); then what a map's whole tiles hold past its
 box. Each source is asked only for the rectangle still missing, so a ring inside a fine map never reaches the network. The
 zoom is the deepest map's whose box holds the point (capped at z14), else the online source's. The terrain line names what
@@ -126,8 +126,7 @@ open maps and, T378, the downloaded areas kept as tiles (search's rule, `AreaTil
 or holding its old detail while a raise runs; each area's cached vector tiles through T377's read
 `AreaTiles.vectorTile`, its manifest's vector rows as the tiles it holds; no index). `Viewshed.readPeaks` reads them over
 T352's tile read `HorizonData.PeakTiles`: per tile the sources that hold it in ADR 0066's lookup order
-(`HorizonData.inLookupOrder`, `Holdings.tile`'s candidates: the one that holds the whole tile first, then the outdoors
-profile ahead, the deeper stored maximum, the map chosen last as the tie, a map before an area, the smaller box, the name;
+(`HorizonData.inLookupOrder`, `Holdings.tile`'s candidates: those that hold the whole tile in the order of the pick of its block, then a clipped one, the overview last;
 T378 replaced T352's `PEAK_ORDER`, a depth order of its own with no tie); a source whose tile holds no named peak is
 stepped past to the next, so a fine map without them never hides a coarser map's; a peak in two sources' tiles is read
 once, from the first that holds it; read under the tile service's lease, so a map activated meanwhile closes nothing under

@@ -406,40 +406,32 @@ the overview answers as before. The rule is `shared/.../packs/Holdings.kt` (`vec
 the chip reads "from public sources" (or "viewed earlier") once the map was given the online tile, and at z6 and z7, where
 the network draws the vector map below the phone's own elevation (z8), it names that tile's source instead of "no data
 here". `GET /why` explains a view (`android-debug-routes.md`).
-T354 (ADR 0066 decisions 1 and 5): **which map serves, depth first.** Where two maps hold a tile, the one storing deeper
-serves it, whichever was chosen last; the map chosen last (`POST /packs/activate`, the list's "Start here") is the tie
-between two of equal depth, and still sets where the app opens, the units seeding, the contour warm-up and the routing
-graphs' build order; for vector tiles the outdoors profile stays ahead whatever the depth, the world overview last. Before,
-the chosen map went ahead of a deeper one (T49), so a coarse map chosen last drew over a fine one inside it. One rule,
-`shared/.../packs/Holdings.kt` (`depthFirst`), orders `PackPrecedence` (the tile paths, and every reader of
-`PackSet.demPacks` / `osmPacks` in order: the pressure card's and the route exposure's first map holding the point, the
-credits' order) and `MergedTerrain` (the sky views' terrain read, whose online source stays last until T368). The same
-file is the lookup for what the phone holds at a point or a tile (`Holdings.tile` / `point`: the maps, the downloaded
-areas' held cells, the tile cache, the overview, a map that is off listed as holding nothing, and the deeper zoom the
-network would add); `GET /holdings` reports it and `GET /why` reads its maps and its vector answer from it.
-T356 (ADR 0066 decision 1, build task 2's first half): **the tile paths read everything the phone holds, by depth.**
-`HeldTiles` (`app/TileService.kt`) ranks the maps, the downloaded areas' held cells and the tile cache as the lookup does:
-where an area's cell or a cached tile is deeper than every map that answers the tile (an area to z15 inside a map whose
-elevation stops at z11), it answers the DEM tile and the contour and shade tiles made over it (through the online pyramid,
-`OnlineTiles.packDem`, or with no source set a pyramid of what the phone holds), ahead of the map's overzoom; a map as deep
-keeps the tile. The held tiles are read from the cache only, never the network, at the fetcher's keys and at each area's
-own source key, so an area answers in airplane mode and with no source set at all (no server, direct reading off), and an
-area-only phone draws its cells (before, an area's tiles were read only through a source's fetcher). Outside the maps with
-a source set the online path reads the cache first as before, and the network only where the phone holds nothing (the
-network where it is finer is T368's). The style's top zooms come from the maps' and the finished areas' stored ranges
-(before, the deepest map's zoom capped the elevation everywhere with a map installed), and the vector source is in the
-style when only an area holds vector tiles. **Downloads skip only what a map stores:** an area or corridor download
-(`AreaDownload.fetchTile`) and the prefetch ahead (`AheadPrefetch`) skip an elevation tile only where a map stores it at its
-own depth and whole (`HeldTiles.mapStores`); a map answers deeper elevation by overzoom, so before a z15 area inside a z11
-map skipped its z12 to z15 elevation. Vector tiles are skipped as before. The request log names the holding that answered
-in the maps' place (`area:<name>`, `cache`).
+T354, T565b (ADR 0066, ADR 0089 item 5): **which map serves: one pick a block.** Of the maps and downloaded areas that hold a
+tile, the one picked for the tile's block and layer answers it; the rule, what follows it where it lacks a tile, and how the
+app keeps it are in `android-online.md` › One pick for the map and elevation. The map chosen last (`POST /packs/activate`,
+the list's "Start here") decides no tile (before T354 it went ahead of a deeper one, then it was the tie); it sets where the
+app opens, the units seeding, the contour warm-up and the routing graphs' build order. `shared/.../packs/Holdings.kt` is the
+lookup for what the phone holds at a point or a tile (`tile` / `point`: the maps, the areas by the tiles they hold, the tile
+cache, the overview, a map that is off listed as holding nothing, and the deeper zoom the network would add); `GET /holdings`
+reports it and `GET /why` reads its maps and its vector answer from it. The sky views' terrain read (`MergedTerrain`) orders
+whole maps, deepest first, then the newer (T569 moves it onto the pick).
+T356 (ADR 0066 decision 1): **the tile paths read everything the phone holds.** `HeldTiles` (`app/TileService.kt`) says which
+area or browsed tile answers in place of the maps, for the DEM tile and the contour and shade tiles made over it (through the
+online pyramid, `OnlineTiles.packDem`, or with no source set a pyramid of what the phone holds). They are read from the phone
+only, each at the copy the pick names, so an area answers in airplane mode and with no source set at all (no server, direct
+reading off). Outside the maps with a source set the online path reads the phone first, and the network only where the phone
+holds nothing. The style's top zooms come from the maps' and the areas' ranges (T565b: an unfinished area's too).
+**Downloads skip only what a map stores:** an area or corridor download (`AreaDownload.fetchTile`) and the prefetch ahead
+(`AheadPrefetch`) skip a tile only where a map stores it at its own depth and whole (`HeldTiles.mapStores`): not by overzoom,
+and since T565b not a map tile clipped at the map's edge either. The request log names the holding that answered in the maps'
+place (`area:<name>`, `cache`).
 T368 (ADR 0066 decision 2, build task 2's second half): **the network where it is finer, behind what the phone holds.**
 With More detail from online on and a source set, where the source's stored elevation maximum (a server's `demMaxZoom`,
 or the direct reader's `maxZoom`, z12 by default) is deeper than the map answering an elevation tile and the tile is past
 that map's depth, the map's tile (stored or synthesised) answers at once and the source's tile is fetched behind it
 (`OnlineTiles.fetchBehind` with the elevation role; for a contour tile, the four elevation tiles under it): a map view, in
 the views' lane (T355), under Mobile data and the session limit. The landed tiles sit in the cache, which `HeldTiles` ranks
-by the source's stored depth, so they answer from then on, offline too. They are announced by one refresh of the elevation
+ahead of a map that only makes the tile from an ancestor, by the source's stored depth, so they answer from then on, offline too. They are announced by one refresh of the elevation
 source per settled batch (`online/DemSourceRefresh.kt` `BehindBatch`: none landed for 0.4 s and none in flight, or 8 s
 after the first), held until the camera rests and the view is loaded (proposal 0066's fallback, taken: a refresh asks
 again for every visible tile; during a launch the tiles are only noted and fetched once its first view is loaded), and made without a blank frame (`SeamlessDemRefresh`: the new sources load under copies of the hillshade and
