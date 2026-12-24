@@ -21,8 +21,9 @@ class ServedTiles(private val keep: Int = 400) {
     /**
      * The copy ([HeldTile.copy], null: none) behind a tile, or behind one of the elevation tiles a contour or shade tile is made from.
      * T568: [beside] the tile's own ground, where some cells of each neighbour are read: only an area's coming or going counts there.
+     * [ticks]: the elevation tile only turns a vector tile's cliff ticks, and waits for the end of a download ([stale]).
      */
-    data class Copy(val id: String?, val of: Of, val beside: Boolean = false)
+    data class Copy(val id: String?, val of: Of, val beside: Boolean = false, val ticks: Boolean = false)
 
     /** Browsed elevation tiles whose bytes are the map's own at that place ([sameAsMap]), by copy and tile: the map's copy. */
     private val sameBytes = object : LinkedHashMap<String, String>(64, 0.75f, true) {
@@ -97,8 +98,11 @@ class ServedTiles(private val keep: Int = 400) {
      * landed is left alone while [coming] says a refresh of its kind's source is on its way: that one draws it, and what it
      * did not ask for again is found by the look after it ([waiting]). A refresh that is skipped, fails or never gets its turn (the
      * camera moves on and on) ends the wait after [WAIT_MS]. So one landing is drawn once, and none is left undrawn.
+     *
+     * T568: while [downloading] says an area is being fetched over the view, a vector tile whose ticks alone changed waits for its end:
+     * each elevation tile that lands would lay a frame over the map ([io.github.jasondorjeshort.dystopo.app.online.CoveredOsmRefresh]) for a few ticks.
      */
-    fun stale(inView: (Tile) -> Boolean, coming: (kind: String) -> Boolean = { false }, at: Long = System.currentTimeMillis(), now: (Tile) -> List<Copy>): List<Tile> {
+    fun stale(inView: (Tile) -> Boolean, coming: (kind: String) -> Boolean = { false }, downloading: Boolean = false, at: Long = System.currentTimeMillis(), now: (Tile) -> List<Copy>): List<Tile> {
         val asked = synchronized(this) { answers.map { it.key to it.value } }
         val found = ArrayList<Change>()
         var left = false
@@ -115,7 +119,10 @@ class ServedTiles(private val keep: Int = 400) {
                 a.waitsSince = 0L // drawn as it is held: it waits for nothing
                 continue
             }
-            if (changed.all { i -> n[i].of == Of.BROWSED && a.copies.getOrNull(i)?.of != Of.AREA } && coming(t.kind) && a.waits(at)) left = true else found += Change(t, a.copies, n)
+            if (downloading && at < 0 && changed.all { i -> n[i].ticks || a.copies.getOrNull(i)?.ticks == true }) {
+                left = true
+                if (a.waitsSince == 0L) a.waitsSince = at // looked for again if it leaves the view meanwhile
+            } else if (changed.all { i -> n[i].of == Of.BROWSED && a.copies.getOrNull(i)?.of != Of.AREA } && coming(t.kind) && a.waits(at)) left = true else found += Change(t, a.copies, n)
         }
         synchronized(this) {
             waiting = left

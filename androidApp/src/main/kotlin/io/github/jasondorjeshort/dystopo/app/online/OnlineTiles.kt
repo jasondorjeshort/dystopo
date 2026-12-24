@@ -564,7 +564,8 @@ class OnlineTiles(
      * A tile that landed since the pick was looked at is read from the phone, so its cells are decoded once.
      */
     internal fun surface(pick: PickedTile, fetch: (Int, Int, Int) -> ByteArray? = ::demBytes): DepthBlend = pick.surface(fetched = { z, x, y -> !packCoversDem(z, x, y) }) { z, x, y ->
-        held?.find(Holdings.Role.DEM, z, x, y)?.takeIf { !it.ofMap }?.let { pick.read(it, pick.stored(it)) } ?: fetch(z, x, y)?.let(pick::decode)
+        held?.find(Holdings.Role.DEM, z, x, y)?.takeIf { !it.ofMap }?.let { h -> pick.stored(h).let { n -> pick.read(h, n)?.let { PickedTile.Read(n, it) } } }
+            ?: fetch(z, x, y)?.let { b -> PickedTile.Read("${held?.online(Holdings.Role.DEM, z, x, y) ?: "cache"}~${b.size}", pick.decode(b)) } // as the look after names it once it is stored
     }
 
     /** Keeps [bytes] as [pick] says; false when they are the online source's alone after all and belong under its name. */

@@ -19,12 +19,12 @@ class CumulativeCountersTest {
         val counters = TileCounters()
         // First tile service: one cliff tile scanned (an empty tile has no cliffs, so it is passed through).
         val first = CliffTiles(counters.cliffs) { null }
-        first.orient(13, 1, 1, ByteArray(0)) { null }
-        first.orient(10, 1, 1, ByteArray(0)) { null } // below MIN_ZOOM: not scanned
+        first.orient("m", 13, 1, 1, ByteArray(0)) { CliffTiles.Ground.none(0) }
+        first.orient("m", 10, 1, 1, ByteArray(0)) { CliffTiles.Ground.none(0) } // below MIN_ZOOM: not scanned
         assertEquals(1L, first.json()["tilesScanned"])
         // A reopen builds new services on the same counters: the totals carry on.
         val second = CliffTiles(counters.cliffs) { null }
-        second.orient(14, 2, 2, ByteArray(0)) { null }
+        second.orient("m", 14, 2, 2, ByteArray(0)) { CliffTiles.Ground.none(0) }
         assertEquals(2L, second.json()["tilesScanned"])
         assertEquals(2L, counters.cliffs.tilesScanned.get())
 

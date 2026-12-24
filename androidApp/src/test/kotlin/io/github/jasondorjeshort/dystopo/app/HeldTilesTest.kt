@@ -152,6 +152,16 @@ class HeldTilesTest {
         assertNull(h.find(Holdings.Role.DEM, z, x, y)?.schema, "elevation has no schema")
     }
 
+    /** T568: where a map's clipped tile is cut, for the elevation read from it. */
+    @Test
+    fun aClippedTilesBoxIsItsMapsAndAWholeOneHasNone() {
+        val edge = PackBounds(lon - 0.0001, 46.6, -121.5, 47.0)
+        val (z, x, y) = tile(12)
+        val h = held(listOf(map("other", 14, PackBounds(6.0, 45.0, 7.0, 46.0)), holedMap("edge", 9, { _, _, _ -> false }, edge)), emptyList(), sourceSet = true)
+        assertEquals(edge, h.boxOf(h.find(Holdings.Role.DEM, z, x, y)!!))
+        assertNull(h.boxOf(h.find(Holdings.Role.DEM, z, x + 1, y)!!))
+    }
+
     @Test
     fun theOverviewComesAfterEveryWholeTileAndBeforeAMapsClippedOne() {
         val world = Holdings.Holding("world", Holdings.Kind.OVERVIEW, Holdings.Stored(0, 5, PackBounds(-180.0, -85.0, 180.0, 85.0), true), null)

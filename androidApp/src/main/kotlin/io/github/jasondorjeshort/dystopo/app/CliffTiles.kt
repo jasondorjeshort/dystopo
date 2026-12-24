@@ -36,13 +36,20 @@ class CliffCounters {
 class CliffTiles(
     /** T65: the `/stats` counters, owned by the app ([TileCounters]) so they stay cumulative across tile service reopens. */
     val counters: CliffCounters = CliffCounters(),
+    /** T568: moves whenever what the areas and maps hold changes ([HeldPicks.generation]): while it stands a turned tile is good without a look at its elevation. */
+    private val generation: () -> Long = { 0L },
     private val disk: () -> TileCache? = { null },
 ) {
     /**
      * T568: the elevation the sides of one tile are decided from: [name] names it and the vector tile, [diskKey] the file it is
-     * kept in (null: none), [keep] stores it there, [pyramid] reads it.
+     * kept in, [pyramid] reads it (null: there is none, the tile is served as stored). [keep] stores the tile in the cache, if there is one,
+     * and says whether it is good: false where the elevation changed or could not be read, and then it is kept nowhere. [generation]: when it was looked at.
      */
-    class Ground(val name: String, val diskKey: String?, val pyramid: () -> DemPyramid, val keep: (TileCache, ByteArray) -> Unit = { c, b -> c.put(diskKey!!, b) })
+    class Ground(val name: String, val generation: Long, val diskKey: String, val pyramid: (() -> DemPyramid)?, val keep: (TileCache?, ByteArray) -> Boolean) {
+        companion object {
+            fun none(generation: Long) = Ground("none", generation, "", null) { _, _ -> true }
+        }
+    }
 
     /** T568: the tiles with cliffs turned lately: only these change with the elevation. */
     private val withCliffs = object : LinkedHashMap<Triple<Int, Int, Int>, Unit>(64, 0.75f, true) {
@@ -63,48 +70,47 @@ class CliffTiles(
     val diskWrites = counters.diskWrites
     val timing = counters.timing
 
-    private val memo = object : LinkedHashMap<String, ByteArray>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?) = size > 64
+    /** A turned tile, by the elevation [name]d, good while the generation is [at] or the name is found to be the same. */
+    private class Kept(val name: String, val at: Long, val bytes: ByteArray)
+
+    private val memo = object : LinkedHashMap<String, Kept>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Kept>?) = size > 64
     }
 
     /**
-     * [bytes] (an uncompressed vector tile z/x/y) with its cliff lines turned downhill-right by [ground], asked only for a tile
-     * that may have some; null: no elevation there, the tile is served as stored.
+     * [bytes] (an uncompressed vector tile z/x/y of [copy]) with its cliff lines turned downhill-right by [ground], asked only for a tile
+     * that may have some, and not for one turned already since the areas and maps last changed.
      */
-    fun orient(z: Int, x: Int, y: Int, bytes: ByteArray, ground: () -> Ground?): ByteArray {
+    fun orient(copy: String, z: Int, x: Int, y: Int, bytes: ByteArray, ground: () -> Ground): ByteArray {
         if (z < MIN_ZOOM) return bytes
         tilesScanned.incrementAndGet()
         if (!CliffSides.mayHaveCliffs(bytes)) return bytes
         synchronized(withCliffs) { withCliffs[Triple(z, x, y)] = Unit }
-        val g = ground() ?: return bytes.also { noDem.incrementAndGet() }
-        val key = "$z/$x/$y/${bytes.size}/${g.name}"
-        synchronized(memo) { memo[key] }?.let { return it }
-        val diskKey = g.diskKey
-        val cache = if (diskKey != null) disk() else null
-        if (cache != null) {
-            cache.get(diskKey!!)?.let { stored ->
-                diskHits.incrementAndGet()
-                val out = if (stored.isEmpty()) bytes else stored
-                synchronized(memo) { memo[key] = out }
-                return out
-            }
+        val key = "$copy/$z/$x/$y/${bytes.size}"
+        val g = ground()
+        val kept = synchronized(memo) { memo[key] }
+        if (kept != null && kept.at == generation()) return kept.bytes
+        fun keep(out: ByteArray) = out.also { synchronized(memo) { memo[key] = Kept(g.name, g.generation, it) } }
+        if (kept != null && kept.name == g.name) return keep(kept.bytes)
+        val pyramid = g.pyramid ?: return keep(bytes).also { noDem.incrementAndGet() }
+        val cache = disk()
+        cache?.get(g.diskKey)?.let { stored ->
+            diskHits.incrementAndGet()
+            return keep(if (stored.isEmpty()) bytes else stored)
         }
         val started = System.nanoTime()
         var failed = false
         val out = try {
-            rewrite(z, x, y, bytes, g.pyramid)
+            rewrite(z, x, y, bytes, pyramid)
         } catch (e: Exception) {
             failed = true
             runCatching { android.util.Log.w(LocalServer.TAG, "cliff sides for $z/$x/$y failed", e) }
             bytes
         }
         timing.add((System.nanoTime() - started) / 1e6, mapOf("tile" to "$z/$x/$y", "changed" to (out !== bytes)))
-        synchronized(memo) { memo[key] = out }
-        if (cache != null && !failed) {
-            g.keep(cache, if (out === bytes) ByteArray(0) else out)
-            diskWrites.incrementAndGet()
-        }
-        return out
+        if (!failed) g.keep(cache, if (out === bytes) ByteArray(0) else out)
+        if (cache != null) diskWrites.incrementAndGet()
+        return keep(out)
     }
 
     private fun rewrite(z: Int, x: Int, y: Int, bytes: ByteArray, pyramid: () -> DemPyramid): ByteArray {
@@ -139,7 +145,7 @@ class CliffTiles(
     }
 
     /** T127: drops the memo of rewritten tiles (they are on disk too); the bytes dropped. */
-    fun trimMemory(): Long = synchronized(memo) { memo.values.sumOf { it.size.toLong() }.also { memo.clear() } }
+    fun trimMemory(): Long = synchronized(memo) { memo.values.sumOf { it.bytes.size.toLong() }.also { memo.clear() } }
 
     fun json(): Map<String, Any?> = mapOf(
         "tilesScanned" to tilesScanned.get(), "tilesWithCliffs" to tilesWithCliffs.get(), "tilesChanged" to tilesChanged.get(),

@@ -185,11 +185,16 @@ name, and the old tile is found again if the old elevation comes back before it 
   a map's (they were not kept at all before). They lie in `v2-<unit>-512-pick/`, `shade1-<options>-pick/` and `cliffs1-pick-pick/` of
   the contour cache as `<y>.pick-<name>.<ext>`, one for each tile. `n` after the name: the network was asked for elevation nobody on
   the phone holds. Tiles from the maps alone and from the online source alone are kept as before, so no warm-up is lost.
-- **Not kept:** a tile made while its elevation changed, or from a tile whose file was gone or that will be sharpened.
+- **Not kept:** a tile made while its elevation changed (each tile really read, a fetched one too, must be the one the look after the making names),
+  or from a tile whose file was gone or that will be sharpened.
 - **At an area's border** the elevation fades over 300 m into the next zoom held, as at a map's edge, by where the place is and which
   tiles are held alone, so the tiles on both sides agree. A shade tile there is drawn once for each depth and mixed. The elevation
   tiles themselves (`/dem`) are answered as they are stored. Between two sources of the same depth there is no fade.
-- **Cliff ticks:** over an area's elevation, and for an area's own vector tiles, the downhill side is read from the pick.
+- **At a map's box:** a map's tile reaching past the box counts as held to the box, with the same fade, and past it the next zoom held is
+  drawn; where nobody holds one the map's own cells stand. While the network may be asked the tile counts whole: the ground past it comes as deep.
+- **Cliff ticks:** over an area's elevation, and for an area's own vector tiles, the downhill side is read from the pick. A tile asked for
+  again costs no look at the elevation until something an area or a map holds changes, and none at all with no area on the phone.
+  While an area downloads over the view, a vector tile whose ticks alone changed waits for the end of the download.
 - **Redraws:** `ServedTiles` has each elevation tile of the list; one beside the tile's own ground counts only when an area's comes or goes. What the looks cost: `GET /holdings` `picks.looks`.
 - **Shade has no tile made from stale neighbours** as lines have (`staleContour`): one that misses elevation is not kept, and is drawn
   again by `demFailed` or the sharpening.

@@ -5,6 +5,7 @@ import io.github.jasondorjeshort.dystopo.dem.DepthBlend
 import io.github.jasondorjeshort.dystopo.dem.EdgeBlend
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.Holdings
+import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.tiles.ArgbImage
 import io.github.jasondorjeshort.dystopo.tiles.ContourTileOptions
 import io.github.jasondorjeshort.dystopo.tiles.ContourTiles
@@ -42,18 +43,23 @@ class PickedElevationTest {
         var gone = false
         var reads = 0
 
+        /** The map's box ends here: its tiles that reach past it are clipped. */
+        var box: PackBounds? = null
+        private fun cutAt(h: HeldTile): PackBounds? = box
+        private fun past(z: Int, x: Int): Boolean = box?.let { WebMercator.xToLon(x + 1.0, z) > it.maxLon } == true
+
         private fun tile(how: HeldTile.How, copy: String, z: Int, x: Int, y: Int) =
             HeldTile(Holdings.Role.DEM, how, 0, copy, z, x, y, setOf("h"), { MapSchema.UNKNOWN }, { reads++; if (gone) null else encode(z, x, y) }, { null })
 
         fun find(z: Int, x: Int, y: Int): HeldTile? = when {
             area(z, x, y) -> tile(HeldTile.How.PICK, "src/dem@2", z, x, y)
-            map != null && z in 8..13 -> tile(HeldTile.How.PICK, map!!, z, x, y)
+            map != null && z in 8..13 && WebMercator.xToLon(x.toDouble(), z) < (box?.maxLon ?: 180.0) -> tile(if (past(z, x)) HeldTile.How.CLIPPED else HeldTile.How.PICK, map!!, z, x, y)
             browsed(z, x, y) -> tile(HeldTile.How.BROWSED, "src/dem@2", z, x, y)
             else -> null
         }
 
         fun stored(h: HeldTile) = if (h.ofMap) h.copy.substringAfterLast('@') else "${h.copy}~${size(h.z, h.x, h.y)}"
-        fun look(w: PickedElevation.Window) = PickedElevation.of(listOf(w), 8, ::stored, ::find)
+        fun look(w: PickedElevation.Window) = PickedElevation.of(listOf(w), 8, ::stored, ::cutAt, find = ::find)
         fun look(tz: Int, tx: Int, ty: Int) = ContourTiles.plan(tz, tx, ty, options).readWindow.let { look(PickedElevation.Window(it.sampleZoom, it.windowX, it.windowY, it.windowSize, halo = it.halo)) }
         val decoded = DecodedTiles(decoder)
         fun tileOf(w: () -> PickedElevation, asks: Boolean = false, lacks: (PickedElevation) -> Boolean = { false }, settled: (HeldTile, ByteArray) -> Boolean = { _, _ -> true }) =
@@ -170,11 +176,32 @@ class PickedElevationTest {
         val t = phone.tileOf(look, asks = true, lacks = lacks)
         assertEquals(look().name + "n", t.name)
         val asked = ArrayList<Triple<Int, Int, Int>>()
-        t.surface({ _, _, _ -> true }) { a, b, c -> asked += Triple(a, b, c); decoder.elevations(encode(a, b, c), 256, 256) }.pyramid.window(14, x * 256, y * 256, 512, 512)
+        t.surface({ _, _, _ -> true }) { a, b, c -> asked += Triple(a, b, c); PickedTile.Read("src/dem@2~100", decoder.elevations(encode(a, b, c), 256, 256)) }.pyramid.window(14, x * 256, y * 256, 512, 512)
         assertEquals(setOf(Triple(14, x + 1, y), Triple(14, x, y + 1), Triple(14, x + 1, y + 1)), asked.toSet(), "only what the phone lacks")
         phone.browsed = { a, _, _ -> a == 14 } // they landed, the ring too
         assertEquals(look().name, t.keepAs(), "nothing is lacking now: found by the same name offline")
         assertFalse(t.alone)
+    }
+
+    /** A tile that was missing is fetched, or nobody has it; before the look after the making an area lands another there. */
+    @Test
+    fun aTileFetchedAndThenHeldFromElsewhereIsKeptUnderNoName() {
+        fun made(got: PickedTile.Read?, lands: (Phone) -> Unit): Pair<PickedTile, Phone> {
+            val phone = Phone(area = { a, b, c -> inArea(a, b, c, 1) })
+            val t = phone.tileOf({ phone.look(z - 1, x / 2, y / 2) }, asks = true, lacks = { e -> e.lacking.isNotEmpty() })
+            t.surface({ _, _, _ -> true }) { _, _, _ -> got }.pyramid.window(14, x * 256, y * 256, 512, 512)
+            lands(phone)
+            return t to phone
+        }
+        val fetched = PickedTile.Read("src/dem@2~100", FloatArray(256 * 256) { 900f })
+        val same = made(fetched) { it.browsed = { a, _, _ -> a == 14 } }
+        assertEquals(same.second.look(z - 1, x / 2, y / 2).name, same.first.keepAs(), "what was fetched is what is held")
+        assertNull(made(fetched) { it.browsed = { a, _, _ -> a == 14 }; it.size = { _, b, _ -> if (b == x + 1) 77L else 100L } }.first.keepAs(), "other bytes lie there now")
+        assertNull(made(null) { it.browsed = { a, b, c -> a == 14 && b == x + 1 && c == y } }.first.keepAs(), "read as missing, held now")
+        assertNotNull(made(null) { }.first.keepAs(), "nobody has it, before and after")
+        assertNull(made(fetched) { }.first.keepAs(), "fetched and not stored: the name would say it is missing")
+        // One of the ring, never read: taken for held, and held now.
+        assertNotNull(made(null) { it.browsed = { a, b, _ -> a == 14 && b == x - 1 } }.first.keepAs())
     }
 
     // ---- the border at z13 and z14 ----
@@ -228,6 +255,26 @@ class PickedElevationTest {
             within += abs(alpha(outside[j * n + n - 1]) - alpha(outside[j * n + n - 2]))
         }
         assertTrue(across / n < within / n + 2.5, "mean step across ${across / n}, within the tile ${within / n}")
+    }
+
+    /** A map to z13 whose box ends inside its tiles, and an area to z12 beside and under it: past the box the area's ground is what is held. */
+    @Test
+    fun aMapsTileFadesAtTheMapsBoxIntoTheAreaBesideIt() {
+        val at = x / 2 + 0.5 // the middle of z13 tile x/2
+        val phone = Phone(area = { a, _, _ -> a in 8..12 })
+        phone.box = PackBounds(-123.0, 46.0, WebMercator.xToLon(at, 13), 48.0)
+        val e = phone.look(PickedElevation.Window(13, x / 2 * 256, y / 2 * 256, 256))
+        assertTrue(e.areas && e.maps)
+        assertNotNull(e.cut(13, x / 2, y / 2))
+        assertNull(e.cut(13, x / 2 - 1, y / 2), "whole")
+        val row = phone.tileOf({ e }).surface().tile(13, x / 2, y / 2)!!.copyOfRange(128 * 256, 129 * 256)
+        fun of(zoom: Int, i: Int) = ground((x / 2 + (i + 0.5) / 256) / 8192, (y / 2 + 128.5 / 256) / 8192, zoom)
+        assertEquals(of(13, 20), row[20], 0.01f, "well inside the box the map's own")
+        for (i in listOf(128, 160, 255)) assertTrue(abs(row[i] - of(12, i)) < 4f, "cell $i past the box: ${row[i]}, the area has ${of(12, i)}, the map ${of(13, i)}")
+        // The key tells it from the same tile read whole.
+        val whole = PickedElevation.of(listOf(PickedElevation.Window(13, x / 2 * 256, y / 2 * 256, 256)), 8, phone::stored, find = phone::find)
+        assertNull(whole.cut(13, x / 2, y / 2))
+        assertNotEquals(whole.name, e.name)
     }
 
     // ---- the decoded tiles ----

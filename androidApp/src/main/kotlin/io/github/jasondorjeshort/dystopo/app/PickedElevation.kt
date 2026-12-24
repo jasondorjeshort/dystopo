@@ -5,6 +5,7 @@ import io.github.jasondorjeshort.dystopo.dem.EdgeBlend
 import io.github.jasondorjeshort.dystopo.dem.Terrarium
 import io.github.jasondorjeshort.dystopo.geo.TileId
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.tiles.ElevationImageDecoder
 import io.github.jasondorjeshort.dystopo.tiles.ImageDecoder
 import java.security.MessageDigest
@@ -22,9 +23,10 @@ import kotlin.math.floor
  * [name] is what the made tile is stored under: each elevation tile with its copy and stored size, `-` where the phone has none. It
  * moves when one of them comes, goes, changes its copy or its bytes, and at nothing else: no date, no count of changes and no
  * block's id is in it (`HeldBlock.id` moves with a fetch that brought nothing new, and not with every rewrite). So it is the same
- * after a restart, and where the same tiles lie in another store under the same copy's name.
+ * after a restart, and where the same tiles lie in another store under the same copy's name. What a tile's copy and bytes are
+ * named by, and what that relies on: [ElevationLooks.storedName].
  */
-class PickedElevation private constructor(private val tiles: LinkedHashMap<TileId, HeldTile?>, private val top: Set<TileId>, private val core: Set<TileId>, private val named: Map<TileId, String>) {
+class PickedElevation private constructor(private val tiles: LinkedHashMap<TileId, HeldTile?>, private val top: Set<TileId>, private val core: Set<TileId>, private val named: Map<TileId, String>, private val cuts: Map<TileId, PackBounds>, /** [HeldPicks.generation] as it was looked at. */ val generation: Long) {
     /** A square or box of cells of [zoom] from ([x], [y]) on (global pixels); [halo] of them on each side are the neighbours' ground. */
     class Window(val zoom: Int, val x: Int, val y: Int, val width: Int, val height: Int = width, val halo: Int = 0)
 
@@ -51,14 +53,23 @@ class PickedElevation private constructor(private val tiles: LinkedHashMap<TileI
     /** Tile z/x/y is held, or too far from what is read to matter. */
     fun has(z: Int, x: Int, y: Int): Boolean = TileId(z, x, y).let { it !in tiles || tiles[it] != null }
 
+    /** The box past which map tile z/x/y does not count as held; null: none cuts it. */
+    fun cut(z: Int, x: Int, y: Int): PackBounds? = cuts[TileId(z, x, y)]
+    val hasCuts: Boolean get() = cuts.isNotEmpty()
+
     /** What the phone holds at z/x/y, among the tiles looked for. */
     fun at(z: Int, x: Int, y: Int): HeldTile? = tiles[TileId(z, x, y)]
 
     /** The stored name of what [at] gives. */
     fun nameAt(z: Int, x: Int, y: Int): String? = named[TileId(z, x, y)]
 
-    /** Every tile [was] had is the same one here: only tiles that were missing have come. */
-    fun stillHas(was: PickedElevation): Boolean = was.named.all { (t, n) -> t !in tiles || named[t] == n }
+    /**
+     * What was made from [was] is made from the tiles named here: each tile it had is the same one, and one it lacked is as [read] says it
+     * was read (`-`: nobody gave it). One it never read must be missing still, unless it was taken for held then ([asked]).
+     */
+    fun names(was: PickedElevation, read: Map<TileId, String>, asked: (TileId) -> Boolean): Boolean =
+        was.named.all { (t, n) -> t !in tiles || named[t] == n } &&
+            tiles.keys.all { t -> t in was.named || t in read || (named[t] == null || t !in was.tiles || asked(t)) }
 
     /**
      * The copies for [ServedTiles], which looks for a tile drawn from others than are held now. Under the made tile each copy counts;
@@ -77,9 +88,9 @@ class PickedElevation private constructor(private val tiles: LinkedHashMap<TileI
         /**
          * What [find] gives for [windows], of which the first is the made tile's own; [low] is the shallowest zoom anything is held at,
          * [stored] names a held tile by its copy and its bytes. A window more than [WIDE] zooms above [low] is of a tile no view asks
-         * for: it would read a great many tiles, and nothing is looked up.
+         * for: it would read a great many tiles, and nothing is looked up. [box] is where a map's tile is cut (null: it counts whole).
          */
-        fun of(windows: List<Window>, low: Int, stored: (HeldTile) -> String, find: (z: Int, x: Int, y: Int) -> HeldTile?): PickedElevation {
+        fun of(windows: List<Window>, low: Int, stored: (HeldTile) -> String, box: (HeldTile) -> PackBounds? = { null }, generation: Long = 0L, find: (z: Int, x: Int, y: Int) -> HeldTile?): PickedElevation {
             val tiles = LinkedHashMap<TileId, HeldTile?>()
             val top = HashSet<TileId>()
             val core = HashSet<TileId>()
@@ -98,9 +109,16 @@ class PickedElevation private constructor(private val tiles: LinkedHashMap<TileI
                 }
             }
             val named = HashMap<TileId, String>()
-            for ((t, h) in tiles) if (h != null) named[t] = (if (h.clipped) "part:" else "") + stored(h)
-            return PickedElevation(tiles, top, core, named)
+            val cuts = HashMap<TileId, PackBounds>()
+            for ((t, h) in tiles) if (h != null) {
+                if (h.clipped) box(h)?.let { cuts[t] = it }
+                named[t] = (if (t in cuts) "cut:" else if (h.clipped) "part:" else "") + stored(h)
+            }
+            return PickedElevation(tiles, top, core, named, cuts, generation)
         }
+
+        /** Nothing looked at. */
+        fun none(generation: Long) = PickedElevation(LinkedHashMap(), emptySet(), emptySet(), emptyMap(), emptyMap(), generation)
 
         /** The tiles of zoom [z] under [w]: with [own] under its ground alone, else with its halo and the band. */
         private fun forTiles(w: Window, z: Int, own: Boolean, f: (TileId) -> Unit) {
@@ -199,13 +217,25 @@ class PickedTile(
 
     /**
      * What the tile is made from, faded where the depth changes ([DepthBlend]). [fetch] gives the cells of a tile nobody holds, where
-     * [fetched] says it is asked for ([asks]); such a one is no border.
+     * [fetched] says it is asked for ([asks]); such a one is no border. What it gave is remembered for [keepAs].
      */
-    fun surface(fetched: (z: Int, x: Int, y: Int) -> Boolean = { _, _, _ -> false }, fetch: (z: Int, x: Int, y: Int) -> FloatArray? = { _, _, _ -> null }): DepthBlend =
-        DepthBlend(low, HeldTiles.MAX_DEM, has = { z, x, y -> from.has(z, x, y) || fetched(z, x, y) }) { z, x, y ->
+    fun surface(fetched: (z: Int, x: Int, y: Int) -> Boolean = { _, _, _ -> false }, fetch: (z: Int, x: Int, y: Int) -> Read? = { _, _, _ -> null }): DepthBlend {
+        asked = fetched
+        read.clear()
+        return DepthBlend(low, HeldTiles.MAX_DEM, has = { z, x, y -> from.has(z, x, y) || fetched(z, x, y) }, cut = if (from.hasCuts) from::cut else null) { z, x, y ->
             val h = from.at(z, x, y)
-            if (h != null) read(h, from.nameAt(z, x, y)!!) else if (fetched(z, x, y)) fetch(z, x, y) else null
+            if (h != null) read(h, from.nameAt(z, x, y)!!)
+            else if (fetched(z, x, y)) TileId(z, x, y).let { t -> if (t !in read) read[t] = fetch(z, x, y); read[t]?.cells } // once: every zoom of the surface sees the same
+            else null
         }
+    }
+
+    /** The cells of a tile nobody held as the making began, and the name it is stored under now ([PickedElevation.nameAt]). */
+    class Read(val name: String, val cells: FloatArray)
+
+    /** What was fetched for the last [surface]; null where nobody gave the tile. */
+    private val read = HashMap<TileId, Read?>()
+    private var asked: (Int, Int, Int) -> Boolean = { _, _, _ -> false }
 
     /** The cells of held tile [h], stored under [stored]; null when it gives none after all. */
     fun read(h: HeldTile, stored: String): FloatArray? {
@@ -223,7 +253,7 @@ class PickedTile(
     /** The name to keep the made tile under, or null: something it was made from has gone or changed meanwhile. */
     fun keepAs(): String? {
         val e = now().also { after = it }
-        if (unsure || !e.stillHas(from)) return null
+        if (unsure || !e.names(from, read.mapValues { it.value?.name ?: "-" }) { asked(it.z, it.x, it.y) }) return null
         if (!asks) return name.takeIf { it == nameOf(e, false) }
         return nameOf(e, lacks(e))
     }

@@ -95,6 +95,29 @@ class ServedTilesTest {
         }
     }
 
+    /** T568: a download's elevation tiles land one by one under a tile with cliffs: its ticks are drawn once, at the end. */
+    @Test
+    fun ticksAloneWaitForTheDownloadsEnd() {
+        fun over(tiles: Int, vector: String = "map:x") = copy(vector, ServedTiles.Of.MAP) + List(4) { ServedTiles.Copy(if (it < tiles) "s/dem" else null, if (it < tiles) ServedTiles.Of.AREA else ServedTiles.Of.NOTHING, ticks = true) }
+        val s = ServedTiles()
+        s.note(a, over(0))
+        for (n in 1..4) {
+            assertEquals(emptyList(), s.stale({ true }, downloading = true) { over(n) }, "$n landed")
+            assertTrue(s.waiting, "looked at again though nothing more changes")
+        }
+        assertEquals(listOf(a), s.stale({ true }) { over(4) }, "the download ended")
+        assertFalse(s.waiting)
+        s.note(a, over(4))
+        assertEquals(emptyList(), s.stale({ true }) { over(4) })
+        assertEquals(listOf(a), s.stale({ true }, downloading = true) { over(4, "s/osm") }, "its own copy changed: at once")
+        s.note(a, over(4))
+        assertEquals(listOf(a), s.stale({ true }) { over(0) }, "the area removed: at once")
+        s.note(a, over(0))
+        s.stale({ true }, downloading = true) { over(1) }
+        s.stale({ false }, downloading = true) { over(1) }
+        assertTrue(s.leftView, "looked for when the view comes back")
+    }
+
     // ---- T602: a browsed tile that lands is drawn once ----
 
     /** The refresh that comes for a landed tile draws it; nothing is asked for a second time, and nothing is left undrawn if it did not. */
