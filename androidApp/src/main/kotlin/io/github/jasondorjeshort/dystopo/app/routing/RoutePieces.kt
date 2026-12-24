@@ -434,9 +434,11 @@ class OldGraph(val file: File, val archive: GraphTileArchive, val own: SquareTil
  * The old graph's file stays, and answers, until every block is current ([retire]). A block another holder's old graph has with the
  * very tiles picked is cut from that one ([olds]), whichever of the two is brought up to date first.
  * [work] is told and may throw at any piece.
+ * [now] is asked anew for each block: switching, installing or removing any map opens them all again and closes the files read so far.
+ * A block whose tiles went that way ([moved] says so) is read again from the maps as they are then.
  */
 class PieceRun(
-    private val store: PieceStore, private val picked: PickedTiles, private val decoder: () -> ImageDecoder, private val work: Work,
+    private val store: PieceStore, private val now: () -> PickedTiles, private val decoder: () -> ImageDecoder, private val work: Work,
     private val moved: (Square) -> Any? = { null }, private val olds: (Square) -> List<OldGraph> = { emptyList() },
 ) {
     interface Work {
@@ -453,13 +455,25 @@ class PieceRun(
         fun turn(block: () -> Unit) = block()
         fun built(s: Square, piece: PartitionedGraphBuild.Piece?, ms: Long) {}
         fun adopted(s: Square, ms: Long) {}
+
+        /** [s]'s tiles are read once more: [why] they could not be, the maps having been opened anew meanwhile. */
+        fun again(s: Square, why: IOException) {}
+    }
+
+    /** [read] again when it failed and [s]'s maps were opened anew meanwhile; any other failure is thrown. */
+    private fun <T> steady(s: Square, read: () -> T): T {
+        repeat(TRIES) {
+            val was = moved(s)
+            try { return read() } catch (e: IOException) { if (moved(s) == was) throw e; work.again(s, e) }
+        }
+        return read()
     }
 
     /** The piece of [s] that is current by its stamp, or null: then its tiles are to be read ([lacks]). */
-    fun current(s: Square): PieceStore.Piece? = picked.stamp(s)?.let { store.current(s, it) }
+    fun current(s: Square): PieceStore.Piece? = now().stamp(s)?.let { store.current(s, it) }
 
     /** Whether [s] is to be brought up to date: no current piece, and not known to have no map tile. */
-    fun lacks(s: Square): Boolean = lacks(store, picked, s)
+    fun lacks(s: Square): Boolean = lacks(store, now(), s)
 
     /** The blocks [old] has a piece for. */
     private fun blocks(old: OldGraph) = old.archive.entries.map { Square(it.x, it.y) }
@@ -474,7 +488,7 @@ class PieceRun(
             if (was != null && store.get(s, was) != null) continue
             work.begin(s)
             val t0 = System.nanoTime()
-            val key = was ?: old.own.tiles(s)?.takeIf { old.standsFor(s, it) }?.key ?: continue // no tile there any more, or to be built ([bring])
+            val key = was ?: steady(s) { old.own.tiles(s) }?.takeIf { old.standsFor(s, it) }?.key ?: continue // no tile there any more, or to be built ([bring])
             if (store.get(s, key) == null) {
                 store.put(s, key, old.cut(s, key))
                 work.adopted(s, (System.nanoTime() - t0) / 1_000_000)
@@ -485,44 +499,52 @@ class PieceRun(
 
     /** Deletes [old]'s file when each of its blocks was taken over and read back whole, or built since, and none of [squares] waits for a build. */
     fun retire(old: OldGraph, squares: List<Square>): Boolean {
-        if (squares.any(::lacks) || blocks(old).any { store.keyAt(it, old.stamp) == null && current(it) == null && old.own.tiles(it) != null }) return false
+        if (squares.any(::lacks) || blocks(old).any { store.keyAt(it, old.stamp) == null && current(it) == null && steady(it) { old.own.tiles(it) } != null }) return false
         return old.file.delete()
     }
 
     /** [s]'s current piece, built when there is none; null when no map tile is held there. */
     fun bring(s: Square): PieceStore.Piece? {
         repeat(TRIES) {
-            val stamp = picked.stamp(s) ?: return null
-            store.current(s, stamp)?.let { return it }
-            if (store.keyAt(s, stamp) == NONE) return null
-            work.begin(s)
-            val was = moved(s)
-            val t = picked.tiles(s) ?: run { if (moved(s) == was) store.know(s, stamp, NONE); return null }
-            var piece = store.get(s, t.key) ?: olds(s).firstOrNull { o -> o.standsFor(s, t) && o.own.tiles(s)?.key == t.key }?.let { o ->
-                val t0 = System.nanoTime()
-                runCatching { store.put(s, t.key, o.cut(s, t.key)) }.getOrNull()?.also { work.adopted(s, (System.nanoTime() - t0) / 1_000_000) } // its file may go meanwhile: then built
-            }
-            if (piece == null) {
-                work.admit(s, AreaGraphFiles.measure(t.z, t.ids.sorted(), openMapTiles = t.openMapTiles) { z, x, y -> picked.mapTile(z, x, y) })
-                work.turn {
-                    piece = store.get(s, t.key) // another build may have made it meanwhile
-                    if (piece == null) {
-                        val t0 = System.nanoTime()
-                        val gated = object : SquareTiles.Source by picked {
-                            override fun mapTile(z: Int, x: Int, y: Int): ByteArray? { work.checkpoint(); return picked.mapTile(z, x, y) }
-                        }
-                        val p = SquareTiles.build(t, gated, decoder())
-                        // Built from the very tiles the key names, or not kept: one may have been stored anew meanwhile.
-                        if (moved(s) == was && picked.stamp(s) == stamp) {
-                            piece = store.put(s, t.key, p.file)
-                            work.built(s, p, (System.nanoTime() - t0) / 1_000_000)
-                        }
+            val before = moved(s)
+            try { bringOnce(s, now())?.let { return it.piece } } catch (e: IOException) { if (moved(s) == before) throw e; work.again(s, e) }
+        }
+        throw IOException("the tiles of $s keep changing")
+    }
+
+    private class Brought(val piece: PieceStore.Piece?)
+
+    /** [bring] from the tiles [picked] has; null when they changed meanwhile. */
+    private fun bringOnce(s: Square, picked: PickedTiles): Brought? {
+        val stamp = picked.stamp(s) ?: return Brought(null)
+        store.current(s, stamp)?.let { return Brought(it) }
+        if (store.keyAt(s, stamp) == NONE) return Brought(null)
+        work.begin(s)
+        val was = moved(s)
+        val t = picked.tiles(s) ?: run { if (moved(s) != was) return null; store.know(s, stamp, NONE); return Brought(null) }
+        var piece = store.get(s, t.key) ?: olds(s).firstOrNull { o -> o.standsFor(s, t) && o.own.tiles(s)?.key == t.key }?.let { o ->
+            val t0 = System.nanoTime()
+            runCatching { store.put(s, t.key, o.cut(s, t.key)) }.getOrNull()?.also { work.adopted(s, (System.nanoTime() - t0) / 1_000_000) } // its file may go meanwhile: then built
+        }
+        if (piece == null) {
+            work.admit(s, AreaGraphFiles.measure(t.z, t.ids.sorted(), openMapTiles = t.openMapTiles) { z, x, y -> picked.mapTile(z, x, y) })
+            work.turn {
+                piece = store.get(s, t.key) // another build may have made it meanwhile
+                if (piece == null) {
+                    val t0 = System.nanoTime()
+                    val gated = object : SquareTiles.Source by picked {
+                        override fun mapTile(z: Int, x: Int, y: Int): ByteArray? { work.checkpoint(); return picked.mapTile(z, x, y) }
+                    }
+                    val p = SquareTiles.build(t, gated, decoder())
+                    // Built from the very tiles the key names, or not kept: one may have been stored anew meanwhile.
+                    if (moved(s) == was && picked.stamp(s) == stamp) {
+                        piece = store.put(s, t.key, p.file)
+                        work.built(s, p, (System.nanoTime() - t0) / 1_000_000)
                     }
                 }
             }
-            piece?.let { store.know(s, stamp, t.key); store.get(s, t.key); store.trim(s); return it }
         }
-        throw IOException("the tiles of $s keep changing")
+        return piece?.let { store.know(s, stamp, t.key); store.get(s, t.key); store.trim(s); Brought(it) }
     }
 
     companion object {
@@ -649,9 +671,32 @@ object RoutePieces {
             PieceKey.tiles(s.x, s.y, PieceKey.MAX_HEIGHT_ZOOM).map { (x, y) -> t.picks.generationOf(BlockKey(BlockLayer.ELEVATION, PieceKey.MAX_HEIGHT_ZOOM, x, y)) }
     }
 
+    /** The tiles of one copy alone ([only]) at [zoom], from the maps as they are open at each call: an old graph outlives a reopening of them. */
+    fun own(app: DystopoApp, zoom: Int, only: (HeldTile) -> Boolean): SquareTiles.Source = Now { picked(app).of(zoom, only) }
+
+    class Now(private val source: () -> SquareTiles.Source) : SquareTiles.Source {
+        override fun tiles(s: Square) = source().tiles(s)
+        override fun mapTile(z: Int, x: Int, y: Int) = source().mapTile(z, x, y)
+        override fun height(z: Int, x: Int, y: Int) = source().height(z, x, y)
+    }
+
+    /** How often a holder whose build failed is built again by itself, one time for each change of what the phone holds. */
+    const val RETRIES = 3
+
+    /**
+     * Whether a holder whose look was under [seen] is looked at again: what the phone holds changed since, and it is open, or its
+     * build failed no more than [RETRIES] times in a row ([failures]): a map with a damaged file is not built at every change.
+     */
+    fun again(status: String?, seen: Seen?, now: Seen, failures: Int): Boolean =
+        (status == "ready" || status == "error" && seen != null && failures <= RETRIES) && seen != now
+
+    fun noteAgain(title: String, s: Square, why: IOException) {
+        Log.i(RoutePlanner.TAG, "routes for $title: block $s read again, the maps were opened anew (${why.javaClass.simpleName})")
+    }
+
     fun run(app: DystopoApp, work: PieceRun.Work): PieceRun {
         recheck()
-        return PieceRun(store, picked(app), { TileService.demDecoder() }, work, { moved(app, it) }) { AreaRouting.oldGraphs(app, it) + RoutePlanner.oldGraphs(app, it) }
+        return PieceRun(store, { picked(app) }, { TileService.demDecoder() }, work, { moved(app, it) }) { AreaRouting.oldGraphs(app, it) + RoutePlanner.oldGraphs(app, it) }
     }
 
     /**

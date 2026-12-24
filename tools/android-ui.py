@@ -3708,9 +3708,9 @@ def part_horizonflights(args):
 # FEATURES_ROUTES goes to map).
 FEATURE_STEPS = ("install-map", "search", "route-to", "route", "routes-list", "route-name", "waypoint", "track", "two-tracks", "track-pick", "gpx", "share-gpx",
                  "sync", "sync-sheet", "share", "settings", "search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "kept-folder", "cells-resume", "volume-zoom", "settings-from-views", "settings-search", "refresh-limit", "around-held", "open-with", "drive", "horizon", "horizon-down", "panorama", "panorama-list", "flights",
-                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "sky-first-second", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
+                 "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "route-map-switch", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "sky-first-second", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T519: nav-reroute; T518: nav-landscape; T502: route-grade; T516: nav-drive-time; T510: view-marker; T505: open-with (after around-held); T503: settings-search; T500: panorama-1x; T497: panorama-camera; T480: route-avoided; T485: route-fit; T478: background-work; T479: route-screen; T470: settings-from-views; T476: drive-names; T475: around-held; T473: route-build-notified; T430: sky-agree; T377: search-tiles; T380: kept-folder; T422: track-pick; T378: peaks-tiles; T396: viewshed; T403: peaks-online; T408: horizon-down; T425: peaks-viewed; T429: position-agree; T431: settings-mirrors; T432: area-routes; T439: search-cache; T434: roads-row; T448: long-route; T443b: cells-resume; T471: volume-zoom; T443d: refresh-limit
 FEATURES_SKY = ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "sky-first-second", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T497; T500; T510; T515; T514; T547; T535; T531
-FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476; T479; T478; T485; T480; T502; T516; T518; T519; T507
+FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "route-map-switch", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476; T479; T478; T485; T480; T502; T516; T518; T519; T507
 # T492: the steps that start the app's process themselves (a cold start, or tile_area_fixture's, before anything that leans
 # on a process an earlier step left): before each, the sweep's emulator is rebooted when it is past the reboot line
 # (Run.step). A step that only taps on what is on screen is never one. A new step that cold-starts a build at its start
@@ -3718,7 +3718,7 @@ FEATURES_ROUTES = ("route-build-notified", "drive-names", "route-screen", "backg
 REBOOT_BEFORE_STEPS = ("search-tiles", "area-routes", "search-cache", "roads-row", "long-route", "cells-resume", "volume-zoom",
                        "settings-from-views", "around-held", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed",
                        "position-agree", "settings-mirrors", "sky-agree", "route-build-notified", "drive-names", "route-screen",
-                       "background-work", "route-fit", "route-avoided", "route-grade", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "peak-names-level", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "sky-first-second", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
+                       "background-work", "route-fit", "route-avoided", "route-grade", "route-map-switch", "panorama-camera", "panorama-1x", "settings-search", "view-marker", "peak-names-level", "sky-names", "open-with", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log", "sky-first-second", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T531: view-location; T535: gnss; T547: sky-water; T515: peak-names-level; T514: sky-names; T507: summit-log; T502: route-grade; T497: panorama-camera; T500: panorama-1x; T503 (its place in FEATURE_STEPS: after settings-from-views); T510; T505; T516; T518; T519
 
 
 def feature_half(half):
@@ -4044,6 +4044,7 @@ def part_features(args):
                      ("route-fit", lambda: route_fit_step(dev, args)),  # T485: the routes half
                      ("route-avoided", lambda: route_avoided_step(dev, args)),  # T480: the routes half
                      ("route-grade", lambda: route_grade_step(dev, args)),  # T502: the routes half
+                     ("route-map-switch", lambda: route_map_switch_step(dev, args)),  # T578a: the routes half
                      ("panorama-camera", lambda: panorama_camera_step(dev, args)),  # T497: the sky half
                      ("panorama-1x", lambda: panorama_1x_step(dev, args)),  # T500: the sky half
                      ("view-marker", lambda: view_marker_step(dev, args)),  # T510: the sky half
@@ -11606,6 +11607,214 @@ def route_avoided_step(dev, args):
     png = out["frames"].get("line")
     return {"ok": not errors, **out, **({"png": png} if png else {}), "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
 # end T480
+
+
+# T578a
+# --- features: a map switched off, on again and deleted while routes are built ------------------------------------------------
+# On the debug build. Any switch opens every map anew and closes the files read so far, so a build under way must go on from the
+# new ones. A copy of the Paradise map (MS_NAME, the primary) beside it; every other map off; each piece held MS_HOLD_MS. Round
+# `build`: no piece there, the copy's build under way: the copy off (its own build ends, the first map's goes on), on again, and
+# deleted. Round `takeover`: both maps with the last release's one graph file (`POST /areas/fixture/old-graph?pack=`), the copy
+# deleted while its file is taken over, routes asked one after the other all the while. After each change a route on the map left
+# is the one it had before; at the end that map is ready, every piece finished before a change is still there, no more were made
+# than its blocks and one in work a change, nothing is built or read again afterwards, and `DystopoRouting` logged no failed build
+# and no ClosedChannelException. Other tags' ClosedChannelException lines are listed in `closedElsewhere`, not judged.
+MS_NAME = "switch-copy"
+MS_HOLD_MS = 700
+MS_WAIT_S = 240
+MS_DIR = "files/routing/pieces"
+MS_CLOSED = "java.nio.channels.ClosedChannelException"
+
+
+def map_switch_errors(what, r):
+    """T578a, pure (test_android_ui.py): what is wrong with one round [r]: `log` (DystopoRouting's lines), `routes` (asked after or
+    during a change: code, distanceM), `wantM`, `status` of the map left, `before` (the pieces there at each change), `after`,
+    `made` (pieces built and taken over), `changes`, and `later` (the lines logged once all was ready)."""
+    out = []
+    log = r["log"].splitlines()
+    bad = [x for x in log if MS_CLOSED in x or re.search(r"routes for .* failed|area graph for .* failed", x)]
+    if bad:
+        out.append(f"{what}: a build failed: {bad[:2]}")
+    wrong = [x for x in r["routes"] if x.get("code") != 200 or not isinstance(x.get("distanceM"), (int, float)) or abs(x["distanceM"] - r["wantM"]) > 0.01 * r["wantM"]]
+    if wrong or len(r["routes"]) < r["changes"]:
+        out.append(f"{what}: routes not {r['wantM']} m: {wrong[:3]} of {len(r['routes'])}")
+    if r["status"] != "ready":
+        out.append(f"{what}: the map left is {r['status']}")
+    lost = sorted(set().union(*map(set, r["before"])) - set(r["after"])) if r["before"] else []
+    if lost or not all(r["before"]):
+        out.append(f"{what}: pieces lost {lost[:3]}, there at each change {[len(b) for b in r['before']]}")
+    if r["made"] > len(r["after"]) + r["changes"]:
+        out.append(f"{what}: {r['made']} pieces made for {len(r['after'])} and {r['changes']} changes")
+    if [x for x in r["later"].splitlines() if re.search(r"built again|read again|build started|pieces, .* nodes; built [1-9]", x)]:
+        out.append(f"{what}: still at work after the end: {r['later'][:300]}")
+    return out
+
+
+def route_map_switch_step(dev, args):
+    """T578a: maps switched off, on and deleted under a running build (see the block's comment)."""
+    import threading
+    t0 = time.time()
+    pkg = debug.DEBUG_PACKAGE
+    if pkg not in dev.shell("pm", "list", "packages", pkg, check_ok=False):
+        return fail(f"the debug build ({pkg}) is not installed on {args.serial}: the step reads the build through debug routes")
+    was_running = debug.app_pid(debug.adb_path(), args.serial, pkg) is not None
+    port = args.port or _free_port()
+    a, b = AV_FROM, AV_TO
+
+    def launch():
+        dev.shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", f"'dystopo://map?lat={a[0]}&lon={a[1]}&z=12'", "-n", debug.activity(pkg), timeout=60)
+        return DebugServer(port, args.serial)
+
+    def sh(*c):
+        return dev.shell("run-as", pkg, *c, check_ok=False, timeout=120) or ""
+
+    def pieces():
+        return sorted(x for x in sh("ls", MS_DIR).split() if x.endswith(".idx"))
+
+    def log(tag="DystopoRouting"):
+        return dev.shell("logcat", "-d", "-s", f"{tag}:*", check_ok=False) or ""
+
+    dev.shell("am", "force-stop", pkg, check_ok=False)
+    srv = launch()
+    errors, out, others, keep = [], {"from": a, "to": b}, [], None
+
+    def route(wait=MS_WAIT_S):
+        t = time.time()
+        code, r = srv.call("POST", f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=bike&wait={wait * 1000}", timeout=wait + 30)
+        return {"code": code, "distanceM": ((r or {}).get("route") or {}).get("distanceM"), "error": (r or {}).get("error"), "s": round(time.time() - t, 1)}
+
+    def states():
+        _, st = srv.call("GET", "/route/status")
+        return {p.get("pack"): p for p in (st or {}).get("packs") or []}, (st or {}).get("pieces") or {}
+
+    def made(p):
+        return (p.get("built") or 0) + (p.get("adopted") or 0)
+
+    def under_way(n, name):
+        """Waits until [name]'s build is at work and [n] pieces more than none are there."""
+        end = time.time() + 90
+        while time.time() < end:
+            st, _ = states()
+            if (st.get(name) or {}).get("status") == "building" and len(pieces()) >= n:
+                return True
+            time.sleep(0.3)
+        errors.append(f"no build of {name} with {n} pieces under way: {[(k, v.get('status'), v.get('progress')) for k, v in st.items()]}, {len(pieces())} pieces")
+        return False
+
+    def copy_in():
+        _, l = srv.call("GET", "/packs")
+        files = next((p.get("files") or [] for p in (l or {}).get("packs") or [] if p.get("name") == keep), [])
+        for f in files:
+            role = "dem" if f.endswith("-dem.pmtiles") or f.endswith("/dem.pmtiles") else "outdoors"
+            sh("cp", f, f"files/packs/{MS_NAME}-{role}.pmtiles")
+        srv.call("POST", "/reload")
+        srv.call("POST", f"/packs/activate?name={MS_NAME}")
+        return files
+
+    def finish(name, r, want, made0):
+        end = time.time() + MS_WAIT_S
+        while time.time() < end:
+            st, p = states()
+            if (st.get(keep) or {}).get("status") in ("ready", "error", "refused") and all(v.get("status") in ("ready", "error", "refused", "cancelled") for v in st.values()):
+                break
+            time.sleep(1)
+        r["routes"].append(route())
+        st, p = states()
+        r.update(log=log(), wantM=want, status=(st.get(keep) or {}).get("status"), after=pieces(), made=made(p) - made0, packs=sorted(st))
+        r["readAgain"] = len(re.findall(r"read again", r["log"]))
+        r["closedElsewhere"] = sorted({x.split("(")[0].split(" ")[-1] for x in (dev.shell("logcat", "-d", check_ok=False) or "").splitlines() if MS_CLOSED in x and "DystopoRouting" not in x})
+        dev.shell("logcat", "-c", check_ok=False)
+        srv.call("GET", "/route/status")
+        time.sleep(6)
+        r["later"] = log()
+        errors.extend(map_switch_errors(name, r))
+        out[name] = {**{k: v for k, v in r.items() if k not in ("log", "later", "before", "after")}, "before": [len(x) for x in r["before"]], "after": len(r["after"]), "log": [x[-170:] for x in r["log"].splitlines() if re.search(r"again|cancelled|failed|pieces,", x)][-12:]}
+
+    try:
+        srv.call("POST", f"/packs/delete?name={MS_NAME}")  # left by a run stopped before its cleanup
+        on = list(dict.fromkeys(_packs_over(srv, *a) + _packs_over(srv, *PARADISE)))
+        keep = "rainier" if "rainier" in on else (on or [None])[0]
+        others = [p for p in on if p != keep]
+        _switch_packs(srv, others, off=True)
+        first = route()
+        want = first["distanceM"]
+        out["pack"], out["packsOff"], out["alone"] = keep, others, first
+        if first["code"] != 200 or not want:
+            return fail(f"the bike route on {keep} alone: {first}")
+
+        # Round 1: no piece there, the copy (the primary) is built first
+        out["copied"] = copy_in()
+        dev.shell("am", "force-stop", pkg, check_ok=False)
+        sh("rm", "-rf", MS_DIR)
+        srv = launch()
+        srv.call("POST", f"/areas/fixture/graph-stale?holdMs={MS_HOLD_MS}")
+        dev.shell("logcat", "-c", check_ok=False)
+        made0 = made(states()[1])
+        r = {"routes": [], "before": [], "changes": 3}
+        if under_way(2, MS_NAME):
+            r["before"].append(pieces())
+            _switch_packs(srv, [MS_NAME], off=True)  # no request holds the maps now: their files close under the build
+            asked = threading.Thread(target=lambda: r["routes"].append(route()))  # asked at the moment of the switch
+            asked.start()
+            if under_way(len(r["before"][-1]) + 2, keep):
+                r["before"].append(pieces())
+                _switch_packs(srv, [MS_NAME], off=False)
+                time.sleep(3 * MS_HOLD_MS / 1000)
+                r["before"].append(pieces())
+                srv.call("POST", f"/packs/delete?name={MS_NAME}")
+            asked.join(MS_WAIT_S + 40)
+            r["routes"].append(route())
+            finish("build", r, want, made0)
+
+        # Round 2: both maps with the last release's graph, the copy deleted while its own is taken over, routes asked all the while
+        copy_in()
+        for n in (keep, MS_NAME):
+            code, g = srv.call("POST", f"/areas/fixture/old-graph?pack={urllib.parse.quote(n)}", timeout=180)
+            if code != 200:
+                errors.append(f"old-graph of {n}: {code} {g}")
+        dev.shell("logcat", "-c", check_ok=False)
+        made0 = made(states()[1])
+        r = {"routes": [], "before": [], "changes": 1}
+        stop = threading.Event()
+
+        def ask():
+            while not stop.is_set():
+                r["routes"].append(route())
+                time.sleep(0.5)
+
+        had = len(pieces())
+        if under_way(had + 2, MS_NAME):
+            asker = threading.Thread(target=ask)
+            asker.start()
+            time.sleep(1.5)
+            r["before"].append(pieces())
+            srv.call("POST", f"/packs/delete?name={MS_NAME}")
+            time.sleep(6)
+            stop.set()
+            asker.join(MS_WAIT_S + 40)
+            finish("takeover", r, want, made0)
+        srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
+        out["png"] = dev.screencap("route-map-switch")[0]
+    except Exception as e:  # reported like Run.step does, after the cleanup
+        errors.append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
+            srv.call("POST", f"/packs/delete?name={MS_NAME}")
+            if keep:
+                srv.call("POST", f"/packs/activate?name={urllib.parse.quote(keep)}")
+            _switch_packs(srv, others, off=False)
+            srv.call("POST", "/route/clear")
+        except Exception as e:
+            print(f"[ui] route-map-switch cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+        if not was_running:
+            dev.shell("am", "force-stop", pkg, check_ok=False)
+        if not args.port:
+            dev.adb("forward", "--remove", f"tcp:{port}", check_ok=False)
+        if f"package:{PACKAGE}" in dev.shell("pm", "list", "packages", PACKAGE, check_ok=False).split():
+            open_map(dev, *PARADISE, 13)
+    return {"ok": not errors, **out, "seconds": round(time.time() - t0, 1), **({"error": "; ".join(errors)} if errors else {})}
+# end T578a
 
 
 # T489

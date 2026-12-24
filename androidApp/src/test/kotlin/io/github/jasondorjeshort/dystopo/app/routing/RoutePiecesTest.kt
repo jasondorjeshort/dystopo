@@ -148,10 +148,12 @@ class RoutePiecesTest {
         override fun admit(s: Square, size: Sizes) { assertTrue(size.densestEstimateBytes > 0) }
         override fun built(s: Square, piece: PartitionedGraphBuild.Piece?, ms: Long) { built += s }
         override fun adopted(s: Square, ms: Long) { adopted += s }
+        val again = ArrayList<Square>()
+        override fun again(s: Square, why: java.io.IOException) { again += s }
     }
 
     private val pieces get() = File(dir, "pieces")
-    private fun run(store: PieceStore, phone: Phone, work: Work) = PieceRun(store, phone.picked, { TileService.kotlinDecoder }, work)
+    private fun run(store: PieceStore, phone: Phone, work: Work) = PieceRun(store, { phone.picked }, { TileService.kotlinDecoder }, work)
     private fun files() = pieces.list().orEmpty().filter { it.endsWith(".idx") }.sorted()
 
     /** The route along the row's road, from the west block into the east one. */
@@ -287,6 +289,58 @@ class RoutePiecesTest {
         assertIs<RouteResult.Found>(crosses(next, phone))
     }
 
+    /** Tiles whose files are closed from the [left]th map tile read on, as a map switched on or off leaves them; [reopen] is told. */
+    private fun closing(p: Phone, left: Int, reopen: () -> Unit): PickedTiles {
+        var n = left
+        return PickedTiles(p.held, p::block, hash = { _, t -> if (--n == 0) reopen(); if (n <= 0) throw java.nio.channels.ClosedChannelException(); t.hash() })
+    }
+
+    @Test
+    fun aMapSwitchedMidBuildClosesTheFilesAndTheBuildGoesOn() {
+        val store = PieceStore(pieces)
+        val phone = Phone(Copy("t", map = true).fill(west, east))
+        var opened = 0
+        val work = Work()
+        val closed = closing(phone, 5) { opened++ }
+        val run = PieceRun(store, { if (opened == 0) closed else phone.picked }, { TileService.kotlinDecoder }, work, moved = { opened })
+        both.forEach { assertNotNull(run.bring(it)) }
+        assertEquals(both, work.built)
+        assertEquals(listOf(west), work.again, "told once")
+        assertIs<RouteResult.Found>(crosses(store, phone))
+        // The same failure with nothing opened anew is a fault of the file, and is told at once.
+        val broken = closing(phone, 5) {}
+        val fault = PieceRun(PieceStore(File(dir, "other")), { broken }, { TileService.kotlinDecoder }, Work())
+        kotlin.test.assertFailsWith<java.nio.channels.ClosedChannelException> { fault.bring(west) }
+    }
+
+    @Test
+    fun aMapSwitchedMidTakeoverIsNoFailure() {
+        val area = Copy("src", map = false).fill(west, east)
+        val phone = Phone(area)
+        var opened = 0
+        val closed = closing(phone, 5) { opened++ }.of(14) { "area:src" in it.holders }
+        val old = OldGraph(oldGraph(area).file, oldGraph(area).archive, RoutePieces.Now { if (opened == 0) closed else phone.picked.of(14) { "area:src" in it.holders } })
+        val work = Work()
+        val run = PieceRun(PieceStore(pieces), { phone.picked }, { TileService.kotlinDecoder }, work, moved = { opened })
+        run.adopt(old)
+        assertEquals(1, opened)
+        assertEquals(both.toSet(), work.adopted.toSet())
+        both.forEach { assertNotNull(run.bring(it)) }
+        assertEquals(emptyList(), work.built)
+        assertTrue(run.retire(old, both))
+    }
+
+    @Test
+    fun aFailedBuildIsAskedAgainOnceSomethingChanged() {
+        val a = RoutePieces.Seen("maps", 1, 0)
+        val b = RoutePieces.Seen("maps opened again", 1, 0)
+        assertTrue(RoutePieces.again("error", a, b, 1) && RoutePieces.again("ready", a, b, 0))
+        assertFalse(RoutePieces.again("error", a, a, 1), "the same fault is not built at each use")
+        assertTrue(RoutePieces.again("error", a, b, RoutePieces.RETRIES))
+        assertFalse(RoutePieces.again("error", a, b, RoutePieces.RETRIES + 1), "a damaged map is not built at every change")
+        assertFalse(RoutePieces.again("error", null, a, 1) || RoutePieces.again("building", a, b, 0) || RoutePieces.again(null, null, a, 0))
+    }
+
     @Test
     fun aPieceDeletedReplacedOrDamagedIsAHoleThenBuiltAgain() {
         val phone = Phone(Copy("src", map = false).fill(west))
@@ -388,7 +442,7 @@ class RoutePiecesTest {
         val old = oldGraph(area)
         val store = PieceStore(pieces)
         val work = Work()
-        fun map(o: OldGraph) = PieceRun(store, phone.picked, { TileService.kotlinDecoder }, work, olds = { s -> listOf(o).filter { it.has(s) } }) // the map's own run, before the area's
+        fun map(o: OldGraph) = PieceRun(store, { phone.picked }, { TileService.kotlinDecoder }, work, olds = { s -> listOf(o).filter { it.has(s) } }) // the map's own run, before the area's
         assertNotNull(map(old).bring(west))
         assertEquals(listOf(west), work.adopted)
         old.file.delete() // gone before the next is cut: built then
@@ -398,7 +452,7 @@ class RoutePiecesTest {
         // of other tiles: never taken for these
         val changed = Phone(Copy("src", map = false, version = "2").fill(west, east).apply { roads[roads.keys.first { it.first == 14 && it.second / 8 == west.x }] = road(0, 0, "Another") })
         val again = Work()
-        assertNotNull(PieceRun(store, changed.picked, { TileService.kotlinDecoder }, again, olds = { listOf(oldGraph(area)) }).bring(west))
+        assertNotNull(PieceRun(store, { changed.picked }, { TileService.kotlinDecoder }, again, olds = { listOf(oldGraph(area)) }).bring(west))
         assertEquals(listOf(west), again.built)
     }
 

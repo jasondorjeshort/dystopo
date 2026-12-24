@@ -120,6 +120,9 @@ object AreaRouting {
         }
         /** T578a: what [net] was looked up under. */
         @Volatile var seen: RoutePieces.Seen? = null
+
+        /** T578a: how many builds in a row failed, this one's among them ([RoutePieces.again]). */
+        @Volatile var failures = 0
         val piecesBuilt = java.util.concurrent.atomic.AtomicInteger()
         val piecesAdopted = java.util.concurrent.atomic.AtomicInteger()
         val routable: Boolean get() = net != null || archive != null
@@ -167,12 +170,16 @@ object AreaRouting {
             val retry = cur?.status == "refused" && !cur.neverFits && SystemClock.elapsedRealtime() - cur.refusedAt >= RoutePlanner.REFUSED_RETRY_MS // T465
             val again = cur?.status == "cancelled" // T473: a cancelled build goes on from its staging when asked again
             // T578a: looked up again when a tile somewhere changed or a piece was found damaged; one that is current costs no build
-            val moved = cur?.status == "ready" && cur.net != null && cur.seen != RoutePieces.seen(app)
+            val moved = (cur?.net != null || cur?.status == "error") && RoutePieces.again(cur?.status, cur?.seen, RoutePieces.seen(app), cur?.failures ?: 0)
             if (cur != null && cur.stamp == stampOf(r) && !retry && !again && !moved && (!rebuild || cur.busy)) return cur
             val before = cur?.net?.takeIf { moved && !rebuild && cur.stamp == stampOf(r) && cur.seen?.damaged == RoutePieces.seen(app).damaged }
             cur?.let { close(it) }
             val s = AreaState(r, fileFor(app, r.id))
             s.before = before
+            if (moved && cur?.status == "error" && cur.stamp == s.stamp) {
+                s.failures = cur.failures
+                Log.i(RoutePlanner.TAG, "routes for ${r.name}: built again (${cur.failures} of ${RoutePieces.RETRIES}), what the phone holds changed since it failed: ${cur.error}")
+            }
             states[r.id] = s
             val looked = RoutePieces.looker.submit(java.util.concurrent.Callable { lookUp(app, s, rebuild) })
             worker.execute { sweepOrphans(app); run(s, looked, rebuild, force) }
@@ -317,6 +324,7 @@ object AreaRouting {
             }
         } catch (e: Exception) {
             s.error = "${e.javaClass.simpleName}: ${e.message}"
+            s.failures++
             s.status = "error"
             Log.w(RoutePlanner.TAG, "area graph for ${r.name} failed", e)
         } finally {
@@ -351,7 +359,7 @@ object AreaRouting {
     private fun oldGraph(app: DystopoApp, r: Areas.Record, zoom: Int): OldGraph? = fileFor(app, r.id).let { f ->
         RoutePieces.old(f, stampOf(r)) {
             val scan = AreaTiles.source(r) ?: error("the area has no vector tiles")
-            OldGraph.open(f, RoutePieces.picked(app).of(zoom) { "area:${r.id}" in it.holders }) { a ->
+            OldGraph.open(f, RoutePieces.own(app, zoom) { "area:${r.id}" in it.holders }) { a ->
                 a.source.fingerprint == scan.source.fingerprint && a.source.demFingerprint == demKey(r) && a.tileZoom == GraphTiler.ZOOM
             }
         }
@@ -409,6 +417,7 @@ object AreaRouting {
             override fun turn(block: () -> Unit) = HeapGuard.buildTurn(block)
             override fun built(q: Square, piece: PartitionedGraphBuild.Piece?, ms: Long) { s.piecesBuilt.incrementAndGet(); RoutePieces.noteBuilt(q, ms) }
             override fun adopted(q: Square, ms: Long) { s.piecesAdopted.incrementAndGet(); RoutePieces.noteAdopted(ms) }
+            override fun again(q: Square, why: java.io.IOException) = RoutePieces.noteAgain(r.name, q, why)
         }
         val run = RoutePieces.run(app, work)
         val lacking = squares.filter(run::lacks)

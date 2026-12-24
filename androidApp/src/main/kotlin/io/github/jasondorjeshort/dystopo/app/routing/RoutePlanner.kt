@@ -135,6 +135,9 @@ object RoutePlanner {
         }
         /** T578a: what [net] was looked up under. */
         @Volatile var seen: RoutePieces.Seen? = null
+
+        /** T578a: how many builds in a row failed, this one's among them ([RoutePieces.again]). */
+        @Volatile var failures = 0
         @Volatile var sizes: Sizes? = null
         /** T578a: how long the look for what there is took ([lookUp]). */
         @Volatile var lookMs: Long? = null
@@ -264,8 +267,8 @@ object RoutePlanner {
         // T149: a refused build is asked again by a use after REFUSED_RETRY_MS (the heap may have room by then).
         val retry = cur?.status == "refused" && SystemClock.elapsedRealtime() - cur.refusedAt >= REFUSED_RETRY_MS
         // T578a: looked up again when a tile somewhere changed or a piece was found damaged; one that is current costs no build
-        val moved = cur?.status == "ready" && cur.seen != RoutePieces.seen(DystopoApp.instance)
-        if (cur != null && cur.matches(region.name, vector) && !retry && !moved && (!rebuild || cur.busy)) return cur
+        val moved = RoutePieces.again(cur?.status, cur?.seen, RoutePieces.seen(DystopoApp.instance), cur?.failures ?: 0)
+        if (cur != null && !cur.stopped && cur.matches(region.name, vector) && !retry && !moved && (!rebuild || cur.busy)) return cur // T578a: one told to stop (switched off, now on again) is not waited for
         val before = cur?.net
         cur?.let { stop(it); close(it) } // T559: a build of the archive that was here before stops
         val dir = vector.absoluteFile.parentFile
@@ -275,6 +278,10 @@ object RoutePlanner {
             doubleArrayOf(h.minLon, h.minLat, h.maxLon, h.maxLat), stampOf(region), titleOf(region.name),
         )
         if (moved && !rebuild && cur?.seen?.damaged == RoutePieces.seen(DystopoApp.instance).damaged) state.before = before
+        if (moved && cur?.status == "error") {
+            state.failures = cur.failures
+            Log.i(TAG, "routes for ${state.pack}: built again (${cur.failures} of ${RoutePieces.RETRIES}), what the phone holds changed since it failed: ${cur.error}")
+        }
         states[vector.path] = state
         val looked = RoutePieces.looker.submit(java.util.concurrent.Callable { lookUp(DystopoApp.instance, state, rebuild) })
         worker.execute { run(state, looked, rebuild, force) }
@@ -444,6 +451,7 @@ object RoutePlanner {
             Log.w(TAG, "routes for ${s.pack}: ${e.message}: estimate ${e.estimateBytes shr 20} MB over ${e.admission.limitBytes shr 20} MB free; the pieces built are kept")
         } catch (e: Exception) {
             s.error = "${e.javaClass.simpleName}: ${e.message}"
+            s.failures++
             s.status = "error"
             Log.w(TAG, "routes for ${s.pack} failed", e)
         } finally {
@@ -458,7 +466,7 @@ object RoutePlanner {
 
     /** T578a: [r]'s graph file from before there were pieces or shipped with it (T189), when it was built from its archives; else null. */
     private fun oldGraph(app: DystopoApp, r: PackSet.Region): OldGraph? = graphFile(r.osm!!.file).let { f ->
-        RoutePieces.old(f, stampOf(r)) { OldGraph.open(f, RoutePieces.picked(app).of(minOf(r.osm.header.maxZoom, RoutingGraphBuilder.MAX_ZOOM)) { it.copy == r.osmId }) { current(it, r) } }
+        RoutePieces.old(f, stampOf(r)) { OldGraph.open(f, RoutePieces.own(app, minOf(r.osm.header.maxZoom, RoutingGraphBuilder.MAX_ZOOM)) { it.copy == r.osmId }) { current(it, r) } }
     }
 
     /** T578a: those of the packs in use over block [s]. */
@@ -519,6 +527,7 @@ object RoutePlanner {
             override fun turn(block: () -> Unit) = HeapGuard.buildTurn(block)
             override fun built(q: Square, piece: PartitionedGraphBuild.Piece?, ms: Long) { s.piecesBuilt.incrementAndGet(); RoutePieces.noteBuilt(q, ms) }
             override fun adopted(q: Square, ms: Long) { s.piecesAdopted.incrementAndGet(); RoutePieces.noteAdopted(ms) }
+            override fun again(q: Square, why: java.io.IOException) = RoutePieces.noteAgain(s.buildName, q, why)
         })
         var lacking = squares.filter(run::lacks)
         s.done = squares.size - lacking.size
