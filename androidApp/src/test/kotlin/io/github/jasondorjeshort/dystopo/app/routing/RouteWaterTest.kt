@@ -1,7 +1,9 @@
 package io.github.jasondorjeshort.dystopo.app.routing
 
+import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.SettingsRoutes
 import io.github.jasondorjeshort.dystopo.app.sync.SettingsSync
+import io.github.jasondorjeshort.dystopo.model.RoutePoint
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
 import io.github.jasondorjeshort.dystopo.routing.WaterBasis
@@ -9,6 +11,10 @@ import io.github.jasondorjeshort.dystopo.routing.WaterClass
 import io.github.jasondorjeshort.dystopo.routing.WaterItem
 import io.github.jasondorjeshort.dystopo.routing.WaterKind
 import io.github.jasondorjeshort.dystopo.store.InMemoryTrackStore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -38,6 +44,57 @@ class RouteWaterTest {
         item(9_500.0, WaterKind.LAKE),
     )
     private val lengthM = 14_000.0
+
+    /** T567: a download under the route asks again and again: the markers go from one answer to the next, never through none, and an equal one draws nothing. */
+    @Test
+    fun theMarkersGoFromOneAnswerToTheNext() {
+        val markers = WaterMarkers("test")
+        val a = listOf(RoutePoint(46.79, -121.74), RoutePoint(46.80, -121.73)); val b = listOf(RoutePoint(46.70, -121.74), RoutePoint(46.71, -121.73))
+        var shown: List<RoutePoint>? = a
+        var applies = true
+        val drawn = ArrayList<Int>()
+        val asked = ArrayDeque<(List<WaterItem>) -> Unit>()
+        fun refresh() = markers.refresh(shown, { shown }, { drawn += markers.count }, { applies }, { _, then -> asked += then })
+        refresh(); asked.removeFirst()(emptyList())
+        assertEquals(emptyList(), drawn, "nothing was drawn and nothing is")
+        refresh(); asked.removeFirst()(walk.take(2))
+        refresh(); assertEquals(2, markers.count, "the old ones stand while the answer is made")
+        asked.removeFirst()(walk.take(2).toList())
+        assertEquals(listOf(2), drawn, "an equal answer draws nothing")
+        refresh(); asked.removeFirst()(walk)
+        assertEquals(listOf(2, 5), drawn)
+        // Another line clears them at once, and the answer for the old one comes too late.
+        refresh(); shown = b; refresh()
+        assertEquals(listOf(2, 5, 0), drawn)
+        asked.removeFirst()(walk); assertEquals(0, markers.count)
+        asked.removeFirst()(walk.take(1)); assertEquals(listOf(2, 5, 0, 1), drawn)
+        // The setting off, or a route made everyday: gone, and nothing asked.
+        applies = false; refresh()
+        assertEquals(listOf(2, 5, 0, 1, 0), drawn)
+        assertTrue(asked.isEmpty())
+    }
+
+    /** T567: the card's loops read nothing in the background (a recording with the screen off) and at once on coming back. */
+    @Test
+    fun aCardsLineIsNotAskedForInTheBackground() = runBlocking {
+        Foreground.reset()
+        try {
+            var reads = 0; var shown = 0
+            val loop = launch { renewed({ synchronized(walk) { ++reads } }, everyMs = 20) { shown = it } }
+            delay(300)
+            assertEquals(0, synchronized(walk) { reads })
+            Foreground.activityStarted()
+            withTimeout(5_000) { while (shown < 3) delay(5) }
+            Foreground.activityStopped()
+            delay(100) // the pass under way
+            val atStop = synchronized(walk) { reads }
+            delay(300)
+            assertEquals(atStop, synchronized(walk) { reads })
+            loop.cancel()
+        } finally {
+            Foreground.reset()
+        }
+    }
 
     /** T217: every form the card line can take reads as a sentence: "the next is ..." with several, no "next" with one. */
     @Test
@@ -136,5 +193,38 @@ class RouteWaterTest {
         assertEquals(true, parsed[io.github.jasondorjeshort.dystopo.app.AppSettings.WATER_SPOKEN])
         assertIs<SettingsRoutes.Parsed.Error>(SettingsRoutes.parse(mapOf("waterSpoken" to "loud")))
         assertNull(assertIs<SettingsRoutes.Parsed.Ok>(SettingsRoutes.parse(mapOf("units" to "m")))[io.github.jasondorjeshort.dystopo.app.AppSettings.WATER_ALONG_ROUTE])
+    }
+
+    /** T567: "none found" is said only of ground somebody read. */
+    @Test
+    fun aRouteOnNoDetailedMapIsNotCalledDry() {
+        val unread = listOf(4_000.0 to 6_400.0)
+        assertEquals("Water: no detailed map along the route", WaterText.cardLine(emptyList(), m, lengthM, lengthM))
+        assertEquals("Water: none found, no detailed map for 2.40 km", WaterText.cardLine(emptyList(), m, lengthM, 2_400.0))
+        assertEquals("Water: 5 places, the next is likely flowing in 1.20 km; no detailed map for 2.40 km", WaterText.cardLine(walk, m, lengthM, 2_400.0))
+        assertEquals("Water: none found along the route", WaterText.cardLine(emptyList(), m, lengthM, 20.0), "a few metres are not told")
+        assertEquals("Longest mapped stretch without water: 4.50 km", WaterText.longestLine(walk, lengthM, m, unread), "not from the spring at 3 km to the lake at 9.5 km")
+        assertEquals("Longest stretch without water: 6.50 km", WaterText.longestLine(walk, lengthM, m, listOf(4_000.0 to 4_020.0)))
+        assertNull(WaterText.longestLine(walk, lengthM, m, listOf(0.0 to lengthM)))
+        assertEquals("In 350 m, water: mapped spring. Then none known for 6.50 km.", WaterText.spoken(walk[3], 350.0, 6_500.0, toEnd = false, units = m, unknown = true))
+        assertEquals("Water here: lake or pond. Then none known to the end, 6.00 km.", WaterText.spoken(walk[4], 0.0, 6_000.0, toEnd = true, units = m, unknown = true))
+        val r = RouteWater.Result(walk, lengthM, null, 0, emptyList(), 14, unread = unread)
+        assertEquals(listOf(true, false, false), listOf(r.unreadIn(3_000.0, 6_500.0), r.unreadIn(9_500.0, 4_500.0), r.unreadIn(3_000.0, 1_020.0)))
+        assertEquals("Water not mapped", TripDetailsText.water(emptyList(), lengthM, lengthM))
+        assertEquals("No water found where mapped", TripDetailsText.water(emptyList(), lengthM, 2_400.0))
+    }
+
+    @Test
+    fun aRowSaysHowMuchOfTheWayToTheNextIsUnmapped() {
+        val unread = listOf(4_000.0 to 6_400.0)
+        assertEquals("4. 3.00 km  Mapped spring (mapped) · 60 m off the route · next 6.50 km, 2.40 km unmapped", WaterText.row(walk, 3, lengthM, m, unread))
+        assertEquals("5. 9.50 km  Lake or pond (mapped) · end 4.50 km, 1.00 km unmapped", WaterText.row(walk, 4, lengthM, m, listOf(13_000.0 to lengthM)))
+        assertEquals("5. 9.50 km  Lake or pond (mapped) · end 4.50 km", WaterText.row(walk, 4, lengthM, m, unread), "behind it")
+    }
+
+    @Test
+    fun tripDetailsSaysWhenAPartOfTheRouteIsUnmapped() {
+        assertEquals("5 water places, part unmapped", TripDetailsText.water(walk, lengthM, 2_400.0))
+        assertEquals("5 water places", TripDetailsText.water(walk, lengthM, 20.0))
     }
 }

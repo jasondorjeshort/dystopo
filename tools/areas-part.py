@@ -32,6 +32,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -193,7 +194,7 @@ def parse_steps(text):
 class Ctx:
     def __init__(self, dev, server, out_dir, circle_runs, open_runs):
         self.dev, self.server, self.out_dir, self.circle_runs, self.open_runs = dev, server, out_dir, circle_runs, open_runs
-        self.orphans = []
+        self.orphans, self.maps_off = [], []
 
     def ask(self, path, method="GET", timeout=60):
         """The route's JSON; an error is raised, never read as an empty answer."""
@@ -291,6 +292,14 @@ class Ctx:
         lat, lon = CIRCLES["A"]
         self.ask(f"/camera?lat={lat}&lon={lon}&zoom={zoom}", "POST")
 
+    def key(self):
+        """The name the pinned server's copies start with."""
+        return next(s["key"] for s in (self.ask("/online").get("fetcher") or {}).get("sources") or [] if s.get("url") == self.server) + "/"
+
+    def maps_here(self):
+        """The offline maps setup switched off: those over circle A, whose box holds Paradise too where they are Rainier's."""
+        return list(self.maps_off)
+
     def query(self, name):
         lat, lon = CIRCLES[name]
         return f"around={lat},{lon}&radiusM={RADIUS_M}&detail={DETAIL}&name={urllib.parse.quote('T571 ' + name)}"
@@ -362,6 +371,7 @@ def setup(ctx, found):
         if r.get("pack") and r.get("off") is False and isinstance(b, list) and len(b) == 4 and b[0] <= lon <= b[2] and b[1] <= lat <= b[3]:
             ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(r['pack'])}&off=1", "POST")
             found["maps"].append(r["pack"])
+            ctx.maps_off.append(r["pack"])
     found["areas"] = [r.get("name") for r in ctx.tile_areas()]
     ctx.clear()
     ctx.wipe()  # every step from a process that began with these settings, over a store made new
@@ -533,6 +543,244 @@ def step_clear_restart(ctx):
 # end T593
 
 
+# T567
+READERS = (46.795, -121.732)  # the ground of the public Skyline loop at Paradise, 6 km south of circle A's centre
+ALTA_VISTA = (46.792369, -121.736546)  # the summit, so that the start of the route has a name too
+PANORAMA = (46.803563, -121.729707)  # Panorama Point: a stream crosses the straight line between the two
+NOT_MAPPED = "Water not mapped"  # the folded Trip details row of a route on no detailed map
+READERS_TRACK = os.path.join(os.path.dirname(HERE), "shared", "src", "commonTest", "resources", "gpx", "skyline-loop.gpx")  # synthetic, public
+
+
+def reader_problems(r, copy):
+    """What the readers of one state ([copy]: how the names of the copies they should read start) did not find."""
+    out = []
+    w = r["water"]
+    if w.get("state") != "ready" or not w.get("count"):
+        out.append(f"water along the route: {w.get('state')}, {w.get('count')} places")
+    if not w.get("copies") or not all(c.startswith(copy) for c in w["copies"]):
+        out.append(f"water was read from {w.get('copies')}")
+    if not all(r["ends"].get(k) for k in ("from", "to")):
+        out.append(f"the route's end names: {r['ends']}")
+    if not (r["press"] or {}).get("eleM"):
+        out.append("no known height on the long press")
+    if (r["scaleBar"] or {}).get("name") != (r["press"] or {}).get("name"):
+        out.append(f"the scale bar's known height is {r['scaleBar']}, the long press's {r['press']}")
+    if r["track"].get("status") != "matched" or not r["track"].get("summits"):
+        out.append(f"been there: {r['track']}")
+    return out
+
+
+def card_problems(card):
+    """A route's card after tiles came under it where there were none: the folded Trip details row as drawn, and the water markers on
+    the map, are the answer of now, which has the water."""
+    if card.get("summary") == NOT_MAPPED or not card.get("count"):
+        return ["the card: the first tiles of the download brought no water answer"]
+    out = []
+    if card.get("drawnSummary") != card["summary"]:
+        out.append(f"the card's row still reads {card.get('drawnSummary')!r}, the answer is {card['summary']!r}")
+    if card.get("waterMarkers") != card["count"]:
+        out.append(f"the map has {card.get('waterMarkers')} water markers, the answer {card['count']}")
+    return out
+
+
+def credit_problems(cases):
+    """The credit line of each case that draws OpenStreetMap's data must name it. A case that says whose copies its view is drawn
+    from (`of`: the start of their names, "" for any that is no map's) must have such ones: with none the line would go by what the
+    session fetched, and the case would show nothing."""
+    bad = [f"{k}: the credit line reads {v['line']!r}" for k, v in cases.items() if v["drawsOsm"] and "OpenStreetMap" not in (v["line"] or "")]
+    for k, v in cases.items():
+        if v.get("of") is None:
+            continue
+        osm = (v.get("viewCopies") or {}).get("osm") or []
+        if not any(c.startswith(v["of"]) and (v["of"] or not c.startswith("map:")) for c in osm):
+            bad.append(f"{k}: the view's map tiles are from {osm}, not {v['of'] or 'the browsed tiles'!r}")
+    return bad
+
+
+def step_area_readers(ctx):
+    """A route's card kept on the screen while tiles come under it. One area at Paradise and no map, offline: water and both end
+    names on a route, the known height of a long press and of the scale bar, the summits of the public Skyline loop, each by its debug route; then the same with the phone's own map and no
+    area. The credit line, with a frame each, over the area while its download is cut short, offline, with no source set, over
+    browsed tiles, the map and the overview; while the camera goes from the map onto the area; of the About page after an offline
+    restart; and of a printed sheet of the area while the map's own ground is on the screen."""
+    dev, bad, credits, readings, card = ctx.dev, [], {}, {}, {}
+    here = f"around={READERS[0]},{READERS[1]}&radiusM=4000&detail={DETAIL}&name=T567"
+    track = row_open = None
+
+    def look(where, zoom):
+        ctx.ask(f"/camera?lat={where[0]}&lon={where[1]}&zoom={zoom}", "POST")
+        time.sleep(2)  # before the new view asks for its tiles, still() is true of the old one
+        ctx.still()
+        time.sleep(3)  # the line narrows 1.5 s after the camera's rest
+
+    def window(name):
+        """The whole window: /screenshot is the map alone, without the credit line."""
+        path = os.path.join(ctx.out_dir, name + ".png")
+        with open(path, "wb") as fh:
+            subprocess.run([dev.exe, "-s", dev.serial, "exec-out", "screencap", "-p"], stdout=fh, timeout=60, check=True)
+        return path.replace("\\", "/")
+
+    def credit(case, draws_osm=True, of=None):
+        a = ctx.ask("/attribution")
+        credits[case] = {"line": a.get("lineShown"), "drawsOsm": draws_osm, "of": of, "viewCopies": a.get("viewCopies"), "png": window("credit-" + case)}
+
+    def about(case):
+        credits["about-" + case] = {"line": ctx.ask("/attribution").get("compact"), "drawsOsm": True}
+
+    def read(case, copy):
+        # The pass first: the track's closest summit is where the route ends and the finger goes down.
+        run = ctx.ask("/beenthere/run?force=1", "POST", 600)
+        t = next((x for x in run.get("tracks") or [] if x.get("id") == track), {})
+        reaches = t.get("reaches") or []
+        top = (reaches[0]["lat"], reaches[0]["lon"]) if reaches else READERS
+        dev.adb("emu", "geo", "fix", str(top[1]), str(top[0]), timeout=30)
+        planned = ctx.ask(f"/route?from={ALTA_VISTA[0]},{ALTA_VISTA[1]}&to={top[0]},{top[1]}&mode=crow", "POST", 300)
+        water = ctx.ask("/route/water", timeout=60)
+        water = water.get("water") or water
+        ends = (ctx.ask("/route").get("ui") or {}).get("ends") or {}
+        name = lambda k: ((ends.get(k) or {}).get("named") or {}).get("name")
+
+        def pressed():
+            k = ctx.ask(f"/map/longpress?lat={top[0]}&lon={top[1]}&wait=0", "POST").get("knownHeight") or {}
+            for _ in range(20):
+                if k.get("state") == "done":
+                    break
+                time.sleep(0.5)
+                k = ctx.ask("/map/longpress").get("knownHeight") or {}
+            return k if k.get("why") not in ("noFix", None) or k.get("offered") else None
+        press = ctx.until("the long press's known height", pressed, 90, 2)
+        shot = ctx.png("readers-" + case)
+        _, bar, _ = dev.call("/readout/calibrate?nearest=1", "POST")
+        ctx.ask("/readout/reset", "POST")  # the height just set
+        ctx.ask("/map/longpress/cancel", "POST")
+        ctx.ask("/route/clear", "POST")
+        r = {"water": {k: water.get(k) for k in ("state", "count", "zoom", "copies", "card", "error")}, "items": water.get("items"),
+             "ends": {"from": name("from"), "to": name("to")}, "press": press.get("candidate"), "pressWhy": press.get("why"),
+             "scaleBar": (bar or {}).get("candidate"), "exposure": (planned.get("exposure") or {}).get("state"),
+             "track": {"status": t.get("status"), "summits": [[x.get("name"), x.get("eleM"), x.get("distanceM"), x.get("demM")] for x in reaches]}, "png": shot}
+        readings[case] = r
+        bad.extend(f"{case}: {p}" for p in reader_problems(r, copy))
+
+    def map_to_area(name):
+        """An area just past the map's east edge: the line must name its source from the first moment the camera leaves the map."""
+        held = ctx.ask("/holdings").get("holdings") or []
+        edge = next((h["vector"]["bounds"] for h in held if h.get("name") == name and h.get("kind") == "map" and (h.get("vector") or {}).get("bounds")), None)
+        if not edge:
+            bad.append(f"map-to-area: no bounds of {name} in /holdings")
+            return
+        west, south, east, north = edge
+        on_map, beyond = ((south + north) / 2, east - 0.06), ((south + north) / 2, east + 0.06)
+        pin_server(ctx, ctx.server)
+        fx.network(dev, True)
+        ctx.ready()
+        area = ctx.ask(f"/areas/download?parts=before&state=partial&around={beyond[0]},{beyond[1]}&radiusM=4000&detail={DETAIL}&name=T567-edge", "POST", 120)["id"]
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)  # as Ctx.download: without the country's roads row
+        ctx.until("the area past the edge", lambda: (lambda d: d.get("id") == area and d.get("state") == "done")(ctx.ask("/areas/download")), 900, 1)
+        fx.network(dev, False)
+        ctx.ask("/settings?server=", "POST")
+        dev.restart()
+        look(on_map, 14)
+        credit("map-before-the-move", draws_osm=False, of="map:")
+        ctx.ask(f"/camera?lat={beyond[0]}&lon={beyond[1]}&zoom=14", "POST")
+        for i in range(3):  # at once, before the look at the new view (a finger's pan is done by hand)
+            a = ctx.ask("/attribution")
+            credits[f"map-to-area-{i}"] = {"line": a.get("lineShown"), "drawsOsm": True, "viewCopies": a.get("viewCopies"), "png": window(f"credit-map-to-area-{i}")}
+        ctx.still()
+        time.sleep(3)
+        credit("map-to-area", of=key)
+        look(on_map, 14)
+        sheet = ctx.ask(f"/print?format=json&scale=25000&lat={beyond[0]}&lon={beyond[1]}", "POST", 300)
+        credits["sheet"] = {"line": sheet.get("attribution"), "drawsOsm": True}
+
+    ctx.clear()
+    key = ctx.key()  # before a case unsets the source
+    maps = ctx.maps_here()
+    try:
+        with open(READERS_TRACK, "rb") as fh:
+            st, j, err = dev.call("/tracks/import?name=T567", "POST", 120, fh.read())
+        if err or not (j or {}).get("imported"):
+            raise RuntimeError(f"importing the public track: {st} {err}")
+        track = j["imported"][0]["id"]
+        # A route's card left on the screen over ground with no map: its folded row must follow the first tiles of the download.
+        fx.network(dev, False)
+        ctx.ask("/online/cache/clear?pinned=1", "POST", 300)
+        ctx.ask(f"/route?from={ALTA_VISTA[0]},{ALTA_VISTA[1]}&to={PANORAMA[0]},{PANORAMA[1]}&mode=crow", "POST", 300)
+        ctx.ask("/route/card?expanded=1", "POST")
+        row_open = (ctx.ask("/route").get("tripDetails") or {}).get("open")
+        ctx.ask("/route/details?open=0", "POST")  # the phone keeps it; an open row draws no summary
+        details = lambda: ctx.ask("/route").get("tripDetails") or {}
+        water_count = lambda: (lambda w: (w.get("water") or w).get("count"))(ctx.ask("/route/water", timeout=60))
+        ctx.until("the card over ground with no map", lambda: details().get("drawnSummary") == NOT_MAPPED, 30)
+        fx.network(dev, True)
+        ctx.ready()
+        # A download cut short: its tiles are drawn, so they are credited. The camera goes there with the network off.
+        area = ctx.ask("/areas/download?parts=before&state=partial&" + here, "POST", 120)["id"]
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+        ctx.until("the first tiles, with water on the route", lambda: (ctx.ask("/areas/download").get("fetched") or 0) > 60 and water_count(), 120, 0.2)
+        ctx.ask("/areas/download", "DELETE")
+        ctx.until("the download's stop", lambda: ctx.ask("/areas/download").get("state") in ENDED, 60)
+        time.sleep(6)  # the row asks every 2 s, and the answer under it is made again at most every 2 s
+        card = {k: details().get(k) for k in ("summary", "drawnSummary", "waterMarkers")}
+        card["count"] = water_count()
+        card["png"] = window("card-during-download")
+        bad.extend(card_problems(card))
+        ctx.ask("/route/clear", "POST")
+        fx.network(dev, False)
+        look(READERS, 11)
+        credit("part-download", of=key)
+        fx.network(dev, True)
+        ctx.ready()
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+        ctx.until("the area", lambda: (lambda d: d.get("id") == area and d.get("state") == "done")(ctx.ask("/areas/download")), 900, 1)
+        ctx.ask("/online/cache/clear", "POST", 300)  # only what the area holds
+        fx.network(dev, False)
+        dev.restart()  # no tile fetched in this process: the credit has nothing but the copies to go by
+        look(READERS, 14)
+        credit("area-offline", of=key)
+        about("area-offline")
+        read("area", key)
+        look((0.0, -150.0), 4)
+        credit("overview", draws_osm=False)
+        ctx.ask("/settings?server=", "POST")  # the direct sources are off: no source at all
+        look(READERS, 14)
+        credit("area-no-source", of=key)
+        fx.network(dev, True)
+        pin_server(ctx, ctx.server)
+        ctx.clear()
+        look(READERS, 13)
+        fx.network(dev, False)
+        dev.restart()
+        look(READERS, 13)
+        credit("browsed-offline", of="")
+        about("browsed-offline")
+        for m in maps:
+            ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(m)}&off=0", "POST")
+        if maps:
+            ctx.ask("/settings?server=", "POST")
+            look(READERS, 14)
+            credit("map", of="map:")
+            read("map", "map:")
+            map_to_area(maps[0])
+    except Exception as e:  # what was read before it stays in the report
+        bad.append(f"stopped: {type(e).__name__}: {e}"[:300])
+    finally:
+        if not fx.network(dev, True)["ok"]:
+            bad.append("the network did not come back")
+        for what, f in {"the source": lambda: pin_server(ctx, ctx.server), "the route": lambda: ctx.ask("/route/clear", "POST"), "the open Trip details row": lambda: row_open and ctx.ask("/route/details?open=1", "POST"),
+                        "the track": lambda: track and ctx.ask(f"/tracks/{track}", "DELETE"),
+                        "the summits": lambda: ctx.ask("/beenthere/run?force=1", "POST", 600),
+                        "the maps": lambda: [ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(m)}&off=1", "POST") for m in maps]}.items():
+            try:
+                f()
+            except Exception as e:
+                bad.append(f"{what} not put back: {type(e).__name__}: {e}"[:200])
+    bad += credit_problems(credits)
+    if not maps:
+        bad.append("no offline map holds the ground: the second half was not run")
+    return {"readings": readings, "credits": credits, "card": card, "error": "; ".join(bad) or None, "ok": not bad}
+# end T567
+
+
 # T578a
 # A hike from circle A's middle to circle B's: the trail crosses the overlap, and the two circles are downloads of their own.
 PIECES_HOLD_MS = 1500
@@ -623,6 +871,7 @@ STEPS = {
     "overlap-remove": step_overlap_remove,  # T571
     "held-view": step_held_view,  # T571
     "clear-restart": step_clear_restart,  # T593
+    "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a
 }
 

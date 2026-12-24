@@ -235,6 +235,7 @@ class MapController {
             m.setMaxZoomPreference(18.0)
             m.addOnCameraMoveStartedListener { reason ->
                 animating = true
+                MapViewport.moves(true) // T567: the credit names what may come into view
                 lastCameraAt = SystemClock.elapsedRealtime()
                 openEvent("move:$reason") // T382: what moved the camera in the window
                 if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) endOpenWindow("gesture") // T162
@@ -244,6 +245,7 @@ class MapController {
                 lastCameraAt = SystemClock.elapsedRealtime()
                 runCatching { onCameraIdle() } // T41: online mode retries negative-cached tiles, refreshes its credits
                 runCatching { MapViewport.update(m) } // T49: the credit line covers the packs in view
+                MapViewport.moves(false) // T567
                 runCatching { atRest(m) } // T162: the saved view; a move elsewhere ends the open window
                 runCatching { MapOrientation.onCameraIdle(m) } // T100: a move that was not ours ends following
                 runCatching { MapLayout.cameraMoved(m.cameraPosition.bearing, atRest = true) } // T239: the compass and the off-centre button

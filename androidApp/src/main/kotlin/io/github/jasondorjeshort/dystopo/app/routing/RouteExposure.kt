@@ -4,7 +4,10 @@ import android.os.SystemClock
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
-import io.github.jasondorjeshort.dystopo.app.PackSet
+import io.github.jasondorjeshort.dystopo.app.online.AreaReaders
+import io.github.jasondorjeshort.dystopo.app.online.GroundMemo
+import io.github.jasondorjeshort.dystopo.app.terrain.PointRead
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.model.RoutePoint
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.routing.CostModel
@@ -16,7 +19,6 @@ import io.github.jasondorjeshort.dystopo.routing.ExposureResult
 import io.github.jasondorjeshort.dystopo.routing.ExposureText
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
 import io.github.jasondorjeshort.dystopo.tiles.DemPyramid
-import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -25,8 +27,9 @@ import java.util.concurrent.TimeUnit
  * T195: a planned route's terrain on the phone, over `shared`'s [ExposureAlong]: computed from the DEM pack that covers
  * the route (the first in precedence order whose box holds the route's, else the primary pack's) at z14, when a route is
  * planned (the route card, `GET /route`, the printed sheet's margin); never stored (no format change). One worker
- * thread; the last [CACHE] results are kept by the route's points, its mode and the pack set, so the card, the sheet
- * and the debug route share one computation. Not for drive routes (the ground beside a road says little). The words
+ * thread; the last [CACHE] results are kept by the route's points, its mode and what the phone holds under it, so the card, the
+ * sheet and the debug route share one computation. T567: that is the opened maps and the number of each elevation block under
+ * the route (`HeldPicks.generationOf`, [GroundMemo]): a new number where an area's tiles came, none for a download elsewhere. Not for drive routes (the ground beside a road says little). The words
  * are [ExposureText]'s (pure, `ExposureAlongTest`). No setting (the survey: one practice, ADR 0044). T358: the DEM is the
  * one point read's composed pyramid ([demFor]), no longer one pack's.
  */
@@ -38,8 +41,12 @@ object RouteExposure {
     private const val TAG = "DystopoExposure"
 
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-exposure").apply { isDaemon = true } }
-    private val cache = object : LinkedHashMap<Triple<List<RoutePoint>, TravelMode, Int>, Future<Result>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Triple<List<RoutePoint>, TravelMode, Int>, Future<Result>>?) = size > CACHE
+    private val memo = GroundMemo<Pair<List<RoutePoint>, TravelMode>, Result>(
+        CACHE, worker, { AreaReaders.state(DystopoApp.instance.tiles) },
+        { (points, _) -> AreaReaders.ground(DystopoApp.instance.tiles, BlockLayer.ELEVATION, points.map { it.lat to it.lon }) },
+    ) { (points, mode) ->
+        PointRead.forget() // it keeps what it read, and which tiles were missing, for up to half a minute: older than the numbers just taken
+        compute(points, mode)
     }
 
     /** One sampler per composed pyramid (T358), read under a lock on the worker. */
@@ -48,23 +55,14 @@ object RouteExposure {
     @Volatile var computed = 0
         private set
 
-    private fun packs(): PackSet? = runCatching { DystopoApp.instance.tiles.packs }.getOrNull()
-
     /** Whether [mode] gets the line: hike, bike and crow; not drive. */
     fun applies(mode: TravelMode): Boolean = mode != TravelMode.DRIVE
 
-    /** The computation for [points] in [mode] (started now when new); null for drive, fewer than two points or no packs. */
+    /** The computation for [points] in [mode] (started now when new); null for drive, fewer than two points or before the tiles are up. */
     fun start(points: List<RoutePoint>, mode: TravelMode): Future<Result>? {
         if (!applies(mode) || points.size < 2) return null
         if (RouteSession.isEveryday(points)) return null // T276: nothing is computed for an everyday route
-        val p = packs() ?: return null
-        val key = Triple(points, mode, System.identityHashCode(p))
-        synchronized(cache) {
-            cache[key]?.let { return it }
-            val f = worker.submit(Callable { compute(points, mode, p) })
-            cache[key] = f
-            return f
-        }
+        return runCatching { memo.shown(points to mode) }.getOrNull()
     }
 
     /** The result when it is ready now, else null (and the computation runs). */
@@ -86,7 +84,7 @@ object RouteExposure {
                 ?.let { it to io.github.jasondorjeshort.dystopo.app.terrain.PointRead.sourceAt(p.lat, p.lon) }
         }
 
-    private fun compute(points: List<RoutePoint>, mode: TravelMode, packs: PackSet): Result {
+    private fun compute(points: List<RoutePoint>, mode: TravelMode): Result {
         LineState.hold()
         val t0 = SystemClock.elapsedRealtime()
         val (pyramid, source) = runCatching { demFor(points) }.getOrNull() ?: return Result(null, SystemClock.elapsedRealtime() - t0, null).also { computed++ }
