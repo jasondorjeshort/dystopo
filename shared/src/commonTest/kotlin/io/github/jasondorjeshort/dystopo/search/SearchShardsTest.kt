@@ -1,16 +1,8 @@
 package io.github.jasondorjeshort.dystopo.search
 
-import io.github.jasondorjeshort.dystopo.areas.AreaManifest
-import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
-import io.github.jasondorjeshort.dystopo.areas.AreaPoint
-import io.github.jasondorjeshort.dystopo.areas.AreaShape
-import io.github.jasondorjeshort.dystopo.areas.Ask
-import io.github.jasondorjeshort.dystopo.areas.CellKey
-import io.github.jasondorjeshort.dystopo.areas.CellSet
-import io.github.jasondorjeshort.dystopo.areas.Want
-import io.github.jasondorjeshort.dystopo.areas.WantFlags
-import io.github.jasondorjeshort.dystopo.areas.WantUnion
-import io.github.jasondorjeshort.dystopo.areas.ZoomTriple
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.mvt.Feature
 import io.github.jasondorjeshort.dystopo.mvt.Geometry
 import io.github.jasondorjeshort.dystopo.mvt.Layer
@@ -19,13 +11,13 @@ import io.github.jasondorjeshort.dystopo.mvt.Value
 import io.github.jasondorjeshort.dystopo.mvt.VectorTile
 import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.tan
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -33,45 +25,87 @@ import kotlin.test.assertTrue
 import kotlin.time.TimeSource
 
 /**
- * T460 (proposal 0081's search part, as adopted; ADR 0079 item 6 as amended 2026-12-05): the search shard planner and the
- * two-pass merge. Public places only: Rainier, Mont Blanc, Bonneville (Wendover), and synthetic shards for the timing.
+ * T460, T580 (proposal 0081's search part, as adopted; ADR 0089 items 5 and 11): the search shard planner over the map blocks, and
+ * the two-pass merge. Public places only: Rainier, Mont Blanc, Bonneville (Wendover), and synthetic shards for the timing.
  */
 class SearchShardsTest {
-    private val src = "10.0.2.2_8765"
-    private val u = WantUnion(src, demMinZoom = 6)
+    private val rainier = xy(11, -121.75, 46.84)
+    private val montBlanc = xy(11, 7.05, 45.84)
 
-    private fun ring(s: Double, w: Double, n: Double, e: Double) = listOf(AreaPoint(s, w), AreaPoint(s, e), AreaPoint(n, e), AreaPoint(n, w))
-    private fun area(name: String, s: Double, w: Double, n: Double, e: Double, minZoom: Int = 8, maxZoom: Int = 14) =
-        AreaOfInterest(AreaShape.Polygon(listOf(ring(s, w, n, e))), minZoom, maxZoom, name)
-    private fun want(id: String, a: AreaOfInterest, flags: WantFlags = WantFlags()) = Want(id, a.name ?: id, 0L, listOf(Ask.USER), a.shape, ZoomTriple.of(a), flags = flags)
+    private fun key(x: Int, y: Int) = BlockKey(BlockLayer.MAP, 11, x, y)
+    private fun whole(at: IntArray, depth: Int = 14) = BlockTiles.whole(key(at[0], at[1]), depth)
 
-    private val rainier = want("w0000000000000001", area("Rainier", 46.80, -121.80, 46.88, -121.70))
-    private val montBlanc = want("w0000000000000002", area("Mont Blanc", 45.80, 6.82, 45.88, 6.92))
-    private val rainierLess = want("w0000000000000003", area("Rainier south", 46.70, -121.80, 46.76, -121.70, maxZoom = 13))
-    private val bonnevilleRoads = want("w0000000000000004", area("Bonneville roads", 40.70, -114.10, 40.90, -113.80, minZoom = 7, maxZoom = 7))
+    /** Stored bytes of a tile by its zoom. */
+    private fun perTile(z: Int): Long = if (z >= 14) 20_000 else if (z == 13) 30_000 else 40_000
 
-    /** Bytes of a held cell: its tiles (whole cells: the cell's side squared) at a per-tile figure by zoom, times [scale]. */
-    private fun bytes(scale: Double = 1.0): (CellKey) -> Long = { k -> (k.side * k.side * perTile(k.z) * scale).toLong() }
-    private fun perTile(z: Int): Double = when {
-        z >= 14 -> 20_000.0
-        z == 13 -> 30_000.0
-        else -> 40_000.0
+    /** [side] x [side] blocks from [at] as the planner takes them, held whole to [depth], and the tiles above them that are read. */
+    private fun held(at: IntArray, side: Int = 2, depth: Int = 14, scale: Double = 1.0): Pair<List<SearchBlock>, Set<SearchTile>> {
+        val trunk = LinkedHashSet<SearchTile>()
+        val blocks = (0 until side * side).map { i ->
+            val k = key(at[0] + i % side, at[1] + i / side)
+            val s = SearchShards.scan(k, listOf(BlockTiles.whole(k, depth)))
+            for (z in s.above) trunk += SearchTile(z, k.x shr (11 - z), k.y shr (11 - z), (perTile(z) * scale).toLong())
+            var bytes = 0L
+            BlockTiles.forEach(k, 14) { z, x, y -> if (s.tiles.has(BlockTiles.index(k, z, x, y))) bytes += perTile(z) }
+            SearchBlock(k.x, k.y, s.tiles, s.leaves, (bytes * scale).toLong())
+        }
+        return blocks to trunk
     }
 
-    private fun plan(vararg wants: Want, budget: Long = SearchShards.DEFAULT_BUDGET, scale: Double = 1.0, previous: Collection<ShardKey> = emptyList()): SearchShardPlan {
-        val all = wants.toList()
-        return SearchShards.plan(SearchShards.searchCells(u, all, u.wanted(all)), bytes(scale), previous, budget)
+    private fun plan(vararg held: Pair<List<SearchBlock>, Set<SearchTile>>, budget: Long = SearchShards.DEFAULT_BUDGET, previous: Collection<ShardKey> = emptyList()) =
+        SearchShards.plan(held.flatMap { it.first }, held.flatMap { it.second }.distinct(), previous, budget)
+
+    private fun zooms(k: BlockKey, t: BlockTiles) = ArrayList<Int>().also { out -> BlockTiles.forEach(k, 14) { z, x, y -> if (t.has(BlockTiles.index(k, z, x, y))) out += z } }.groupingBy { it }.eachCount()
+
+    // ---- what of a block is read ----
+
+    @Test
+    fun aBlockIsReadAtItsDepthAndTheZoomsAboveIt() {
+        val k = key(rainier[0], rainier[1])
+        val full = SearchShards.scan(k, listOf(BlockTiles.whole(k, 14)))
+        assertEquals(mapOf(12 to 4, 14 to 64), zooms(k, full.tiles))
+        assertEquals(mapOf(14 to 64), zooms(k, full.leaves))
+        assertEquals(setOf(10), full.above)
+        val less = SearchShards.scan(k, listOf(BlockTiles.whole(k, 13)))
+        assertEquals(mapOf(11 to 1, 13 to 16), zooms(k, less.tiles))
+        assertEquals(setOf(9), less.above)
+        // A block's file may hold z15: search reads to z14.
+        assertEquals(full.tiles, SearchShards.scan(k, listOf(BlockTiles.whole(k, 15))).tiles)
+        assertEquals(0, SearchShards.scan(k, emptyList()).tiles.count)
     }
 
     @Test
-    fun twoSeparateWantsHaveTheirOwnShards() {
-        val a = plan(rainier)
-        val b = plan(montBlanc)
+    fun theDeeperCopyIsReadAndNoGroundIsLost() {
+        val k = key(rainier[0], rainier[1])
+        val less = BlockTiles.whole(k, 13)
+        // The deep copy holds the west half: the z13 tiles there are not read, those of the east half are.
+        var west = BlockTiles()
+        BlockTiles.forEach(k, 14) { z, x, y -> if (z > 11 && x shr (z - 12) == 2 * k.x) west = west.plus(BlockTiles.index(k, z, x, y)) }
+        val both = SearchShards.scan(k, listOf(west, less))
+        assertEquals(mapOf(13 to 8, 14 to 32), zooms(k, both.leaves))
+        BlockTiles.forEach(k, 13) { z, x, y -> if (z == 13) assertEquals(x shr 1 != 2 * k.x, both.leaves.has(BlockTiles.index(k, z, x, y))) }
+        assertEquals(setOf(9, 10), both.above)
+        // One deep tile takes away none of the z13 tiles but those it and its neighbours cover whole.
+        var one = BlockTiles()
+        BlockTiles.forEach(k, 14) { z, x, y -> if (z == 14 && x == 8 * k.x && y == 8 * k.y) one = one.plus(BlockTiles.index(k, z, x, y)) }
+        assertEquals(mapOf(13 to 16, 14 to 1), zooms(k, SearchShards.scan(k, listOf(one, less)).leaves))
+        // A tile its source has nothing under is no leaf where the same copy goes deeper beside it.
+        var hole = BlockTiles()
+        BlockTiles.forEach(k, 14) { z, x, y -> if (z < 14 || x shr 1 != 4 * k.x) hole = hole.plus(BlockTiles.index(k, z, x, y)) }
+        assertEquals(setOf(14), zooms(k, SearchShards.scan(k, listOf(hole)).leaves).keys)
+    }
+
+    // ---- the shards ----
+
+    @Test
+    fun twoSeparatePlacesHaveTheirOwnShards() {
+        val a = plan(held(rainier))
+        val b = plan(held(montBlanc))
         assertEquals(1, a.shards.size, "Rainier fits one z8 shard: ${a.shards}")
         assertEquals(1, b.shards.size, "Mont Blanc too: ${b.shards}")
-        val both = plan(rainier, montBlanc)
+        val both = plan(held(rainier), held(montBlanc))
         assertEquals(a.keys + b.keys, both.keys)
-        assertNull(both.overview, "no want holds z6 or z7")
+        assertNull(both.overview, "nothing is held at z6 or z7 alone")
         val s = both[a.keys.single()]!!
         assertEquals(8, s.key.z)
         assertEquals(listOf(10, 12, 14), s.zooms)
@@ -79,61 +113,30 @@ class SearchShardsTest {
         assertEquals("8/${s.key.x}/${s.key.y}", s.key.toString())
         assertEquals(s.key, ShardKey.parse(s.key.fileName))
         assertTrue(s.key.fileName.endsWith("-search.idx"))
-        // Its tiles: the want's z14 cells whole, and the z12 and z10 tiles that hold them (not the whole z10 to z12 cells).
         val tiles = both.tiles(s.key)
         assertEquals(setOf(10, 12, 14), tiles.keys)
-        val z14 = u.cellsOf(rainier).tiles(src, AreaManifest.ROUTE_OSM, 14)
-        assertEquals(z14.size, tiles.getValue(14).size)
-        assertTrue(tiles.getValue(12).size < u.cellsOf(rainier).tiles(src, AreaManifest.ROUTE_OSM, 12).size)
-        assertTrue(tiles.getValue(10).size < u.cellsOf(rainier).tiles(src, AreaManifest.ROUTE_OSM, 10).size)
+        assertEquals(4 * 64, tiles.getValue(14).size)
+        assertEquals(4 * 4, tiles.getValue(12).size)
         assertEquals(s.tiles, tiles.values.sumOf { it.size })
-        assertEquals(s.bytes, (tiles.getValue(14).size * 20_000.0 + (tiles.getValue(12).size + tiles.getValue(10).size) * 40_000.0).toLong())
-        // A want without search asks no shard; nor does `keep` false.
-        val off = want("w0000000000000005", area("Mont Blanc", 45.80, 6.82, 45.88, 6.92), WantFlags(search = false))
-        assertEquals(a.keys, plan(rainier, off).keys)
-        assertEquals(a.keys, plan(rainier, montBlanc.copy(flags = WantFlags(keep = false))).keys)
+        assertEquals(s.bytes, tiles.entries.sumOf { (z, ids) -> ids.size * perTile(z) })
+        assertTrue(tiles.values.all { ids -> ids == ids.sorted() && ids.toSet().size == ids.size })
+        assertEquals(4, both.blocks(s.key).size)
     }
 
     @Test
-    fun aDeeperWantWinsAndALessPartScansItsOwnZooms() {
-        val p = plan(rainier, rainierLess)
-        val zooms = p.shards.flatMap { it.zooms }.toSet()
-        assertEquals(setOf(9, 10, 11, 12, 13, 14), zooms)
-        // Where both hold, the z13 tile of the Less want is not scanned: no scanned z13 tile has a z14 tile inside it.
-        val all = p.shards.flatMap { s -> p.tiles(s.key).flatMap { (z, ids) -> ids.map { TileIds.toZxy(it) }.filter { it.z == z } } }
-        val z14 = all.filter { it.z == 14 }.map { (it.x shr 1) to (it.y shr 1) }.toSet()
-        assertTrue(all.filter { it.z == 13 }.none { (it.x to it.y) in z14 })
-        assertTrue(all.any { it.z == 13 })
+    fun aBlockLiesInOneShardAndATileAboveTheShardsInEachUnderIt() {
+        val less = held(rainier, side = 4, depth = 13) // z13, z11 and z9 are read
+        val p = plan(less, budget = 500_000L)
+        assertTrue(p.shards.size > 1 && p.shards.all { it.key.z == SearchShards.FLOOR_ZOOM }, "${p.shards}")
+        for (b in less.first) assertEquals(1, p.shards.count { s -> p.blocks(s.key).any { it.x == b.x && it.y == b.y } })
+        for (s in p.shards) assertEquals(listOf(9), p.trunk(s.key).map { it.z })
+        assertEquals(listOf(9, 11, 13), p.shards.first().zooms)
     }
 
     @Test
-    fun oneChangedCellDirtiesOneShard() {
-        for (budget in listOf(SearchShards.DEFAULT_BUDGET, 2_000_000L)) {
-            val p = plan(rainier, montBlanc, budget = budget)
-            val cell = u.cellsOf(rainier).walk().first { it.key.route == AreaManifest.ROUTE_OSM && it.key.z == 14 }
-            val changed = CellSet.Builder().add(cell).build()
-            val d = p.dirtied(changed)
-            assertEquals(1, d.size, "budget $budget: $d of ${p.keys}")
-            var x = 0
-            var y = 0
-            cell.forEachTile { tx, ty -> x = tx; y = ty }
-            assertTrue(d.single().contains(14, x, y))
-            // An elevation cell, or a z13 cell of the Full want's (not scanned there), dirties nothing.
-            val dem = u.cellsOf(rainier).walk().first { it.key.route == AreaManifest.ROUTE_DEM }
-            assertTrue(p.dirtied(CellSet.Builder().add(dem).build()).isEmpty())
-            val z13 = u.cellsOf(rainier).walk().first { it.key.route == AreaManifest.ROUTE_OSM && it.key.z == 13 }
-            assertTrue(p.dirtied(CellSet.Builder().add(z13).build()).isEmpty())
-        }
-        // Split to z10, a changed z10 tile every z10 shard of it reads dirties that one shard (z10 is the floor).
-        val split = plan(rainier, budget = 2_000_000L)
-        assertTrue(split.shards.all { it.key.z == SearchShards.FLOOR_ZOOM }, "${split.shards}")
-        val z10 = u.cellsOf(rainier).walk().first { c -> c.key.route == AreaManifest.ROUTE_OSM && c.key.z == 10 && split.dirtied(CellSet.Builder().add(c).build()).isNotEmpty() }
-        assertTrue(split.dirtied(CellSet.Builder().add(z10).build()).isNotEmpty())
-    }
-
-    @Test
-    fun theOverviewShardHoldsTheRowsZ7Names() {
-        val p = plan(rainier, bonnevilleRoads)
+    fun theOverviewShardHoldsWhatIsHeldAtZ7Alone() {
+        val wendover = xy(7, -114.0372, 40.7369)
+        val p = plan(held(rainier), emptyList<SearchBlock>() to setOf(SearchTile(7, wendover[0], wendover[1], 50_000, leaf = true)))
         val ov = assertNotNull(p.overview)
         assertEquals(ShardKey.OVERVIEW, ov.key)
         assertEquals("overview-search.idx", ov.key.fileName)
@@ -142,64 +145,133 @@ class SearchShardsTest {
         assertEquals(listOf(7), ov.zooms)
         assertEquals(2, p.shards.size, "Rainier's shard and the overview: ${p.shards}")
         val present = p.tiles(ov.key)
-        assertEquals(setOf(7), present.keys)
+        assertEquals(mapOf(7 to listOf(TileIds.fromZxy(7, wendover[0], wendover[1]))), present)
         // A z7 tile holding a town's name, read through the overview's tiles: the name is found.
-        val wendover = xy(7, -114.0372, 40.7369)
         val tile = VectorTile(
             listOf(Layer("place", listOf(Feature(null, mapOf("class" to Value.StringValue("town"), "name" to Value.StringValue("Wendover")), Geometry.Points(listOf(TilePoint(wendover[2], wendover[3]))))), EXTENT)),
         ).encode()
-        assertTrue(TileIds.fromZxy(7, wendover[0], wendover[1]) in present.getValue(7))
         val source = TileListSource("overview", ov.zooms.min(), ov.zooms.max(), ov.midLat, present, ov.zooms) { z, x, y ->
             if (z == 7 && x == wendover[0] && y == wendover[1]) tile else null
         }
         val idx = SearchIndexBuilder(source, ov.key.fileName).build()
         assertEquals(listOf("Wendover"), idx.search("wendover").map { it.entry.name })
-        // A changed z7 tile dirties the overview alone.
-        val z7 = u.cellsOf(bonnevilleRoads).walk().first { it.key.route == AreaManifest.ROUTE_OSM }
-        assertEquals(setOf(ShardKey.OVERVIEW), p.dirtied(CellSet.Builder().add(z7).build()))
     }
 
     @Test
     fun aDenseShardSplits() {
-        val whole = plan(rainier).shards.single()
-        // Over the budget: the z8 shard splits towards z10, each child kept only where it holds tiles; the bytes are kept.
-        val p = plan(rainier, budget = whole.bytes / 2)
+        val at = held(rainier, side = 5)
+        val whole = plan(at).shards.single()
+        // Over the budget: the z8 shard splits towards z10, each child kept only where it reads tiles; the bytes are kept.
+        val p = plan(at, budget = whole.bytes / 2)
         assertTrue(p.shards.size > 1)
-        assertTrue(p.shards.all { it.key.z > 8 && whole.key.contains(it.key.z, it.key.x, it.key.y) }, "${p.shards}")
-        assertTrue(abs(whole.bytes - p.shards.sumOf { it.bytes }) <= 4)
+        assertTrue(p.shards.all { it.key.z > 8 && whole.key.contains(it.key.z, it.key.x, it.key.y) && it.key.meets(whole.key) && whole.key.meets(it.key) }, "${p.shards}")
+        assertEquals(whole.bytes, p.shards.sumOf { it.bytes })
         assertEquals(whole.tiles, p.shards.sumOf { it.tiles })
         assertTrue(p.shards.none { it.bytes > whole.bytes / 2 && it.key.z < SearchShards.FLOOR_ZOOM })
         assertEquals(p.shards.sumOf { it.bytes }, p.json()["bytes"])
+        val (a, b) = p.shards.map { it.key }
+        assertFalse(a.meets(b) || a.meets(ShardKey.OVERVIEW))
     }
 
     @Test
     fun aRefreshedShardDoesNotFlap() {
-        val whole = plan(rainier).shards.single()
+        val whole = plan(held(rainier)).shards.single()
         val budget = (whole.bytes / 1.1).toLong() // the shard is 10% over: it splits
-        val split = plan(rainier, budget = budget)
+        val split = plan(held(rainier), budget = budget)
         assertTrue(split.shards.all { it.key.z > 8 })
         // Refreshed to 80% of the budget: under it, but over half, so it stays split, with the same keys.
-        val refreshed = plan(rainier, budget = budget, scale = 0.8 / 1.1, previous = split.keys)
+        val refreshed = plan(held(rainier, scale = 0.8 / 1.1), budget = budget, previous = split.keys)
         assertEquals(split.keys, refreshed.keys)
         // Under half the budget: the children merge back into the z8 shard.
-        val small = plan(rainier, budget = budget, scale = 0.45 / 1.1, previous = split.keys)
+        val small = plan(held(rainier, scale = 0.45 / 1.1), budget = budget, previous = split.keys)
         assertEquals(setOf(whole.key), small.keys)
         // And the other way: a shard never split stays whole up to the budget, whatever the previous plan.
-        assertEquals(setOf(whole.key), plan(rainier, budget = budget, scale = 0.99 / 1.1, previous = small.keys).keys)
-        assertEquals(setOf(whole.key), plan(rainier, budget = budget, scale = 0.99 / 1.1).keys)
+        assertEquals(setOf(whole.key), plan(held(rainier, scale = 0.99 / 1.1), budget = budget, previous = small.keys).keys)
+        assertEquals(setOf(whole.key), plan(held(rainier, scale = 0.99 / 1.1), budget = budget).keys)
     }
 
     @Test
     fun aFloorShardOverTheBudgetIsMarkedFewerZooms() {
-        val p = plan(rainier, budget = 1_000_000L)
+        val p = plan(held(rainier, side = 3), budget = 2_000_000L)
         assertTrue(p.shards.all { it.key.z == SearchShards.FLOOR_ZOOM })
-        val over = p.shards.filter { it.bytes > 1_000_000L }
-        assertTrue(over.isNotEmpty())
+        val over = p.shards.filter { it.bytes > 2_000_000L }
+        assertTrue(over.isNotEmpty() && over.size < p.shards.size, "${p.shards}")
         assertTrue(over.all { it.fewerZooms })
-        assertTrue(p.shards.filter { it.bytes <= 1_000_000L }.none { it.fewerZooms })
+        assertTrue(p.shards.filter { it.bytes <= 2_000_000L }.none { it.fewerZooms })
         assertEquals(over.size, p.json()["fewerZooms"])
         // Its file name reads back as its key.
         assertEquals(over.first().key, ShardKey.parse(over.first().key.fileName))
+    }
+
+    /** T580: a lake known at Less detail only is not taken for the far one of its name that Full detail beside it has. */
+    @Test
+    fun aNameInTwoPartsOfTwoDepthsIsTwoPlaces() {
+        fun lake(p: IntArray) = VectorTile(listOf(Layer("water_name", listOf(Feature(null, mapOf("class" to Value.StringValue("lake"), "name" to Value.StringValue("Lost Lake")), Geometry.Points(listOf(TilePoint(p[2], p[3]))))), EXTENT))).encode()
+        val deep = xy(14, -121.75, 46.84)
+        val less = xy(13, -121.50, 46.84) // 19 km east
+        val tiles = mapOf(Triple(14, deep[0], deep[1]) to lake(deep), Triple(13, less[0], less[1]) to lake(less))
+        val source = object : TileSetSource {
+            override val minZoom = 13
+            override val maxZoom = 14
+            override val midLat = 46.84
+            override val fingerprint = "f"
+            override val scanZooms = listOf(13, 14)
+            override fun tileIds(z: Int) = tiles.keys.filter { it.first == z }.map { (tz, x, y) -> TileIds.fromZxy(tz, x, y) }
+            override fun tile(z: Int, x: Int, y: Int) = tiles[Triple(z, x, y)]
+            override fun leaf(z: Int, x: Int, y: Int) = true
+        }
+        assertEquals(2, SearchIndexBuilder(source, "t").build().entries.size)
+    }
+
+    // ---- the merge ----
+
+    @Test
+    fun onlyWhatMayAnswerIsReadNearestFirstAndTheMapViewedEarlierComesLast() {
+        fun place(name: String, rank: Int, kind: PlaceKind = PlaceKind.TOWN) = SearchEntry(name, null, kind, 6.87, 45.92, rank, 10, null)
+        val read = ArrayList<String>()
+        fun source(name: String, vararg e: SearchEntry): MultiPackSearch.Source {
+            val idx = index(*e)
+            val sum = ShardSummary.of(idx, 0, "")
+            return MultiPackSearch.Source(name, sum::may, { false }) { read += name; idx }
+        }
+        val near = source("near", place("Chamonix", 60))
+        val other = source("other", place("Wendover", 60))
+        val browsed = source("browsed", place("Chamonix Sud", 255), place("Chamonix", 60), place("Vallorcine", 40))
+        val found = MultiPackSearch.search(listOf(near, other), "chamonix", null, null, 5, last = listOf(browsed))
+        assertEquals(listOf("Chamonix" to "near", "Chamonix Sud" to "browsed"), found.hits.map { it.hit.entry.name to it.pack }, "whatever its score, and a place once")
+        assertEquals(listOf("near", "browsed"), read)
+        assertFalse(found.cutShort)
+        // A place only browsed, typed right, is found before a near miss elsewhere is tried.
+        assertEquals(listOf("Vallorcine"), MultiPackSearch.search(listOf(source("x", place("Vallorcin", 60))), "vallorcine", null, null, 5, last = listOf(browsed)).hits.map { it.hit.entry.name })
+        // Out of time: what was read is listed, and the list says it may lack some.
+        read.clear()
+        var left = 1
+        val cut = MultiPackSearch.search(listOf(near, source("far", place("Chamonix Nord", 60))), "chamonix", null, null, 5, stop = { left-- <= 0 })
+        assertEquals(listOf("Chamonix"), cut.hits.map { it.hit.entry.name })
+        assertTrue(cut.cutShort)
+        assertEquals(listOf("near"), read)
+    }
+
+    @Test
+    fun aSummaryNeverMissesAPlaceAndKeepsMostShardsOut() {
+        val rnd = Random(580)
+        fun word() = (0 until 3 + rnd.nextInt(6)).map { 'a' + rnd.nextInt(26) }.joinToString("")
+        val idx = index(*(0 until 2_000).map { SearchEntry("${word()} ${word()}", null, PlaceKind.LAKE, 6.9, 45.9, 50, 12, null) }.toTypedArray(), SearchEntry("Aiguille d'\u00c9tala", null, PlaceKind.PEAK, 6.9, 45.9, 60, 12, 3000))
+        val made = ShardSummary.of(idx, 1234, "now", fewerZooms = true)
+        val sum = ShardSummary.decode(made.encode())
+        for (q in idx.entries.flatMap { e -> listOf(e.name, e.name.take(1), e.name.take(3), e.name.dropLast(1)) } + listOf("etala", "aig")) {
+            if (idx.search(q, fuzzy = false).isNotEmpty()) assertTrue(sum.may(TextFold.tokens(q)), q)
+        }
+        val absent = (0 until 5_000).map { "${'a' + rnd.nextInt(26)}${rnd.nextInt(10)}${word()}" }
+        assertTrue(absent.count { sum.may(listOf(it)) } < 250, "of 5,000 words not there ${absent.count { sum.may(listOf(it)) }} pass")
+        assertTrue(sum.may(listOf("q9xyz"), fuzzy = true) && !sum.may(listOf("q9x"), fuzzy = true), "a near miss is looked for from four letters")
+        assertEquals(listOf<Any>("f", "now", 1234L, idx.entries.size, idx.heapBytes, listOf(10, 12, 14), true), listOf(sum.key, sum.stamp, sum.fileBytes, sum.entries, sum.weight, sum.zooms, sum.fewerZooms))
+        assertEquals("then" to "f", sum.stamped("then").let { it.stamp to it.key })
+        assertTrue(sum.filterBytes < 12_000, "${sum.filterBytes} bytes for ${idx.tokenCount} words")
+        assertFalse(ShardSummary.of(index(), 0, "").may(listOf("a")))
+        val bytes = made.encode()
+        for (n in listOf(0, 8, bytes.size - 1)) assertFailsWith<IllegalArgumentException> { ShardSummary.decode(bytes.copyOf(n)) }
+        assertFailsWith<IllegalArgumentException> { ShardSummary.decode(bytes.copyOf().also { it[20] = (it[20] + 1).toByte() }) }
     }
 
     @Test

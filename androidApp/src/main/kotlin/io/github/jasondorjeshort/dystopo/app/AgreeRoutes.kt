@@ -241,7 +241,7 @@ object AgreeRoutes {
                 // asks the online DEM to z15) reads as that zoom with the stored depth's values; its elevation is compared.
                 "readoutZoom" to readout?.zoom, "readoutHeldZoom" to readout?.heldZoom,
                 // T439: the indexes search holds now, by source (`map`, `area`, `cache`) and state: what its members gave
-                "searchIndexes" to io.github.jasondorjeshort.dystopo.app.search.PlaceSearch.states.map { linkedMapOf("name" to it.pack, "source" to it.source, "status" to it.status, "entries" to it.index?.entries?.size) },
+                "searchIndexes" to io.github.jasondorjeshort.dystopo.app.search.PlaceSearch.states.map { linkedMapOf("name" to it.pack, "source" to it.source, "status" to it.status, "entries" to it.entries) },
                 "headingDeg" to linkedMapOf(
                     "horizon" to GnssUi.headingDeg()?.let(::round1),
                     "panorama" to (if (PanoramaFollow.following) panoramaAim?.bearingDeg?.let(::round1) else null),

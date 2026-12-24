@@ -65,11 +65,4 @@ class SearchCoverageTest {
         assertEquals("Indexing places in Paradise 40%", areaIndexingLine("Paradise", 40, 100))
         assertEquals("Indexing places in Paradise...", areaIndexingLine("Paradise", 0, 0))
     }
-
-    @Test
-    fun anAreasIndexIsWeighedByItsTilesBytes() {
-        // T405: by the bytes of the tiles it reads, as a pack's by its archive's (no longer 192 KB for every tile).
-        assertEquals(PlaceSearch.estimateBytes(0), PlaceSearch.estimateAreaBytes(0))
-        assertEquals(PlaceSearch.estimateBytes(5_000_000), PlaceSearch.estimateAreaBytes(5_000_000))
-    }
 }

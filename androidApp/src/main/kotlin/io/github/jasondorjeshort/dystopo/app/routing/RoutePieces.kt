@@ -820,15 +820,20 @@ object RoutePieces {
      */
     fun sweep(app: DystopoApp) {
         runCatching {
-            if (!sweeps(app.getExternalFilesDir(null)) { Environment.getExternalStorageState(it) in MOUNTED }) return
-            val areas = Areas.all()
-            val manifests = File(app.filesDir, Areas.DIR).list() ?: if (areas.isEmpty()) emptyArray() else return
-            if (missing(manifests.toList(), areas.map { it.id }.toSet())) return
-            val maps = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).list()
-            if (maps.any { it.errors.isNotEmpty() || it.info.bounds == null }) return
-            val boxes = (areas.map { it.area.bounds } + maps.map { it.info.bounds!! }).map { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) }
+            val boxes = boxes(app) ?: return
             for (s in orphans(store.squares(), boxes)) store.remove(s)
         }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: the sweep", it) }
+    }
+
+    /** The boxes (west, south, east, north) of every area and offline map on the phone, in use or not; null on any doubt that these are all ([sweep]). */
+    fun boxes(app: DystopoApp): List<DoubleArray>? {
+        if (!sweeps(app.getExternalFilesDir(null)) { Environment.getExternalStorageState(it) in MOUNTED }) return null
+        val areas = Areas.all()
+        val manifests = File(app.filesDir, Areas.DIR).list() ?: if (areas.isEmpty()) emptyArray() else return null
+        if (missing(manifests.toList(), areas.map { it.id }.toSet())) return null
+        val maps = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).list()
+        if (maps.any { it.errors.isNotEmpty() || it.info.bounds == null }) return null
+        return (areas.map { it.area.bounds } + maps.map { it.info.bounds!! }).map { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) }
     }
 
     /** Pure: whether [files], the areas' folder, has the manifest (`<id>.json`) of an area that is not one of [records]. */

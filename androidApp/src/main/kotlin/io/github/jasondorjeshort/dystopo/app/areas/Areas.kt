@@ -433,7 +433,7 @@ object Areas : VersionPins {
     }
 
     /** T565b: the copies (`<source>/<route>[@<version>]`) [r]'s tiles of [route] may lie under: its own source at the versions it records and without one, then the fetcher's. */
-    private fun copiesOf(r: Record, route: String): List<String> {
+    internal fun copiesOf(r: Record, route: String): List<String> {
         val name = OnlineFetcher.VERSION_OF[route]
         val own = r.source?.let { s ->
             val key = OnlineFetcher.keyFor(s)

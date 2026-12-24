@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.search
 
 import io.github.jasondorjeshort.dystopo.mvt.Feature
 import io.github.jasondorjeshort.dystopo.mvt.Geometry
+import io.github.jasondorjeshort.dystopo.mvt.LineLabels
 import io.github.jasondorjeshort.dystopo.mvt.MvtDecoder
 import io.github.jasondorjeshort.dystopo.mvt.TilePoint
 import io.github.jasondorjeshort.dystopo.mvt.Value
@@ -38,7 +39,8 @@ data class SearchBuildStats(
  * clustering: points within [POINT_MERGE_KM], line and polygon pieces within 2.5 max-zoom tile widths
  * of each other; a cluster only the lower zooms have joins the nearest max-zoom one ([LOW_ZOOM_ATTACH_KM]). Each cluster becomes one entry placed at its max-zoom occurrence nearest the cluster's centre.
  * Lines are placed at their middle vertex, polygons (OpenMapTiles parks) at the centre of the exterior's
- * bounding box.
+ * bounding box. T580: a lake's name line of the public tiles ([LineLabels.LAYER]) is a point: the one place every tile
+ * that carries a piece of it agrees on ([LineLabels.point]), taken from the tile that holds it.
  *
  * Rivers and streams with one name merge as one family (the stronger kind wins), and a point mapped
  * twice as different kinds within [SAME_PLACE_KM] (a summit that is also a viewpoint) keeps the
@@ -64,6 +66,8 @@ class SearchIndexBuilder(
         val lon: Double, val lat: Double, val zoom: Int, val ele: Int?,
         /** From a line or polygon: one feature cut into a piece per tile, merged over tile distances. */
         val spread: Boolean,
+        /** From a tile that says what is there ([TileSetSource.leaf]). */
+        val leaf: Boolean,
     )
 
     var stats: SearchBuildStats? = null
@@ -81,12 +85,13 @@ class SearchIndexBuilder(
             try {
                 val bytes = source.tile(t.z, t.x, t.y)
                 if (bytes != null) {
+                    val leaf = source.leaf(t.z, t.x, t.y)
                     val tile = MvtDecoder.decode(LayerFilter.filter(bytes, PlaceClassifier.LAYERS))
                     for (layer in tile.layers) {
                         if (layer.name !in PlaceClassifier.LAYERS) continue
                         for (f in layer.features) {
                             features++
-                            occurrences += occurrencesOf(layer.name, f, t.z, t.x, t.y, layer.extent)
+                            occurrences += occurrencesOf(layer.name, f, t.z, t.x, t.y, layer.extent, leaf)
                         }
                     }
                 }
@@ -102,7 +107,7 @@ class SearchIndexBuilder(
         return index
     }
 
-    private fun occurrencesOf(layer: String, f: Feature, z: Int, x: Int, y: Int, extent: Int): List<Occurrence> {
+    private fun occurrencesOf(layer: String, f: Feature, z: Int, x: Int, y: Int, extent: Int, leaf: Boolean): List<Occurrence> {
         val props = f.properties
         val names = (PlaceClassifier.nameKeys(layer) ?: NAME_KEYS).mapNotNull { (props[it] as? Value.StringValue)?.value?.trim()?.takeIf { s -> s.isNotEmpty() } }.distinct()
         // Outdoors packs: the hiking routes a trail piece belongs to ("Wonderland Trail;...") are places of their own.
@@ -113,18 +118,19 @@ class SearchIndexBuilder(
         val cls = (props["class"] as? Value.StringValue)?.value
         val sub = (props["subclass"] as? Value.StringValue)?.value
         val kind = PlaceClassifier.classify(layer, cls, sub) ?: return emptyList()
-        val p = anchor(f.geometry) ?: return emptyList()
+        val label = (f.geometry as? Geometry.Lines)?.takeIf { layer == LineLabels.LAYER } // T580: every tile agrees on its point
+        val point = label != null || f.geometry is Geometry.Points
+        val p = (if (label != null) LineLabels.point(label, extent) else anchor(f.geometry)) ?: return emptyList()
         // Points in the tile buffer belong to the neighbouring tile, which has them too.
-        if (f.geometry is Geometry.Points && (p.x < 0 || p.y < 0 || p.x >= extent || p.y >= extent)) return emptyList()
+        if (point && !LineLabels.inTile(p, extent)) return emptyList()
         val n = (1 shl z).toDouble()
         val lon = (x + p.x.toDouble() / extent) / n * 360.0 - 180.0
         val my = (y + p.y.toDouble() / extent) / n
         val lat = atan(sinh(PI * (1 - 2 * my))) * 180.0 / PI
         val ele = props["ele"]?.asDouble()?.roundToInt()
-        val spread = f.geometry !is Geometry.Points
         val out = ArrayList<Occurrence>(1 + routes.size)
-        if (names.isNotEmpty()) out += Occurrence(names[0].take(MAX_NAME), names.getOrNull(1)?.take(MAX_NAME), kind, lon, lat, z, ele, spread)
-        for (r in routes) if (r !in names) out += Occurrence(r.take(MAX_NAME), null, PlaceKind.ROUTE, lon, lat, z, null, spread)
+        if (names.isNotEmpty()) out += Occurrence(names[0].take(MAX_NAME), names.getOrNull(1)?.take(MAX_NAME), kind, lon, lat, z, ele, !point, leaf)
+        for (r in routes) if (r !in names) out += Occurrence(r.take(MAX_NAME), null, PlaceKind.ROUTE, lon, lat, z, null, !point, leaf)
         return out
     }
 
@@ -133,8 +139,10 @@ class SearchIndexBuilder(
         val groups = occurrences.groupBy { TextFold.normalized(it.name) + "\u0000" + SearchIndex.family(it.kind) }
         val merged = ArrayList<SearchEntry>()
         for ((_, group) in groups) {
-            val limit = if (group.any { it.spread }) spreadLinkKm(maxZ, midLat) else POINT_MERGE_KM
-            for (cluster in attachLowZoom(clusters(group, limit), maxZ)) merged += entry(cluster, maxZ)
+            // T580: over the tiles of the shallowest part that has the name: a z13 part's pieces are twice a z14 one's
+            val deep = group.filter { it.leaf }.minOfOrNull { it.zoom } ?: maxZ
+            val limit = if (group.any { it.spread }) spreadLinkKm(deep, midLat) else POINT_MERGE_KM
+            for (cluster in attachLowZoom(clusters(group, limit))) merged += entry(cluster, maxZ)
         }
         // One place mapped twice as different point kinds (a summit that is also a viewpoint) keeps the stronger kind.
         merged.sortByDescending { it.rank }
@@ -158,9 +166,9 @@ class SearchIndexBuilder(
      * place drawn generalised (a polygon piece's centre moves with the tiling): it only contributes its
      * zoom. Far from any max-zoom cluster it stays a place of its own (packs whose top zoom misses an area).
      */
-    private fun attachLowZoom(clusters: List<List<Occurrence>>, maxZ: Int): List<List<Occurrence>> {
+    private fun attachLowZoom(clusters: List<List<Occurrence>>): List<List<Occurrence>> {
         if (clusters.size == 1) return clusters
-        val (top, low) = clusters.partition { c -> c.any { it.zoom == maxZ } }
+        val (top, low) = clusters.partition { c -> c.any { it.leaf } }
         if (top.isEmpty() || low.isEmpty()) return clusters
         val out = top.map { it.toMutableList() }
         val alone = ArrayList<List<Occurrence>>()
@@ -201,7 +209,8 @@ class SearchIndexBuilder(
     }
 
     private fun entry(cluster: List<Occurrence>, maxZ: Int): SearchEntry {
-        val top = cluster.filter { it.zoom == maxZ }.ifEmpty { cluster }
+        val top = cluster.filter { it.leaf }.ifEmpty { cluster }
+        val deep = if (top[0].leaf) top.maxOf { it.zoom } else maxZ
         val cLat = top.sumOf { it.lat } / top.size
         val cLon = top.sumOf { it.lon } / top.size
         val rep = top.minBy { SearchIndex.distanceKm(cLat, cLon, it.lat, it.lon) }
@@ -211,7 +220,7 @@ class SearchIndexBuilder(
         val ele = cluster.mapNotNull { it.ele }.maxOrNull()
         val alt = cluster.firstNotNullOfOrNull { it.alt }?.takeIf { TextFold.normalized(it) != TextFold.normalized(rep.name) }
         // Lines (rivers, roads) show at low zooms because of their length, not their importance.
-        val zoomBonus = if (kind.line) 0 else min(20, 5 * (maxZ - minZoom))
+        val zoomBonus = if (kind.line) 0 else min(20, 5 * (deep - minZoom))
         val eleBonus = if ((kind == PlaceKind.PEAK || kind == PlaceKind.VOLCANO) && ele != null) (ele / 250).coerceIn(0, 20) else 0
         val rank = (kind.weight + zoomBonus + eleBonus).coerceIn(0, 255)
         // T460: a line's or a polygon's pieces keep their box, so a search across shards lists a line two shards cut once.

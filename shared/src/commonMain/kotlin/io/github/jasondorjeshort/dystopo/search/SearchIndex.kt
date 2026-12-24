@@ -104,6 +104,19 @@ class SearchIndex private constructor(
     val tokenCount: Int get() = tokens.size
     val postingCount: Int get() = postings.sumOf { it.size }
 
+    /** T580: the tokens, sorted. */
+    internal val tokenList: List<String> get() = tokens.asList()
+
+    /**
+     * T580: about what the index takes of the heap, for a limit on how many are held: an entry's object with its name and box, a
+     * token with its postings, each with its object headers, a letter as one byte where they are all Latin and else as two.
+     */
+    val heapBytes: Long get() {
+        fun text(s: String): Long = 40L + s.length * (if (s.all { it.code < 256 }) 1 else 2)
+        return entries.sumOf { e -> 72L + text(e.name) + (e.alt?.let(::text) ?: 0L) + (if (e.ele != null) 16 else 0) + (if (e.box != null) 48 else 0) } +
+            tokens.indices.sumOf { 24L + text(tokens[it]) + 4L * postings[it].size }
+    }
+
     /**
      * Places whose names match [query]: every query token must be a prefix of a token of the name (or
      * the alternate name). When a token matches nothing, tokens one edit away (4+ letters) are tried, unless [fuzzy] is false
@@ -383,7 +396,7 @@ class SearchIndex private constructor(
         private fun zigzag(v: Int): Long = ((v shl 1) xor (v shr 31)).toLong() and 0xFFFFFFFFL
         private fun unzigzag(v: Long): Int = ((v ushr 1) xor -(v and 1)).toInt()
 
-        private fun fnv1a(b: ByteArray, n: Int): Int {
+        internal fun fnv1a(b: ByteArray, n: Int): Int {
             var h = 0x811C9DC5.toInt()
             for (i in 0 until n) {
                 h = h xor (b[i].toInt() and 0xFF)

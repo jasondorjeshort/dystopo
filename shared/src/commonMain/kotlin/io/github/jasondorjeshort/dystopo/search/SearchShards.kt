@@ -1,18 +1,14 @@
 package io.github.jasondorjeshort.dystopo.search
 
-import io.github.jasondorjeshort.dystopo.areas.AreaManifest
-import io.github.jasondorjeshort.dystopo.areas.CellKey
-import io.github.jasondorjeshort.dystopo.areas.CellSet
-import io.github.jasondorjeshort.dystopo.areas.Cells
-import io.github.jasondorjeshort.dystopo.areas.Want
-import io.github.jasondorjeshort.dystopo.areas.WantUnion
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
-import kotlin.math.roundToLong
 
 /**
  * T460: one search shard's key: a z8 tile, a z9 or z10 tile it split into ([SearchShards]), or the [OVERVIEW] shard of the
- * z6 and z7 tiles. A shard is keyed by its tile whatever depth the cells in it hold (proposal 0081; ADR 0079 item 6 as
+ * z6 and z7 tiles. A shard is keyed by its tile whatever depth the blocks in it hold (proposal 0081; ADR 0079 item 6 as
  * amended 2026-12-05).
  */
 data class ShardKey(val z: Int, val x: Int, val y: Int) {
@@ -23,6 +19,9 @@ data class ShardKey(val z: Int, val x: Int, val y: Int) {
 
     /** The latitude in the middle of the shard's tile (the overview's is its tiles', [SearchShard.midLat]). */
     val midLat: Double get() = WebMercator.yToLat(y + 0.5, z)
+
+    /** This shard and [o] have ground in common (the overview only with itself). */
+    fun meets(o: ShardKey): Boolean = this == o || !overview && !o.overview && (contains(o.z, o.x, o.y) || o.contains(z, x, y))
 
     /** True when tile [tz]/[tx]/[ty] (at [tz] at or past [z]) lies inside this shard's tile. */
     fun contains(tz: Int, tx: Int, ty: Int): Boolean = !overview && tz >= z && tx shr (tz - z) == x && ty shr (tz - z) == y
@@ -54,7 +53,7 @@ data class ShardKey(val z: Int, val x: Int, val y: Int) {
 /**
  * T460: one shard of a plan: its [key], the [bytes] of the tiles its build reads ([SearchShards.plan]'s input, summed), the
  * tile count, the [zooms] it scans (the builder's `scanZooms`), and [fewerZooms]: a floor shard (z10) still over the budget,
- * which keeps T405's fewer-zooms path (it finds the larger places there; nothing is refused outright).
+ * read at fewer zooms where the memory does not take it whole (it finds the larger places there).
  */
 class SearchShard(val key: ShardKey, val bytes: Long, val tiles: Int, val zooms: List<Int>, val fewerZooms: Boolean, val midLat: Double) {
     fun json(): Map<String, Any?> = linkedMapOf(
@@ -65,37 +64,31 @@ class SearchShard(val key: ShardKey, val bytes: Long, val tiles: Int, val zooms:
 }
 
 /**
- * T460: what search reads of a holding ([SearchShards.searchCells]): [held], the held cells of every want with search, and
- * [depths], each such want's cells at its depth (the deepest map zoom it asks: z14 for Full and Medium, z13 for Less, z7 for
- * the roads form), within [held]. A shard's leaves are depth tiles; its other zooms are held ancestors of them.
+ * T580: what search reads of one map block (a z11 tile with its z12 to z14, `BlockLayer.MAP`): [scan] the tiles, a bit each, so
+ * that a country costs its blocks and not its tiles, [leaves] those that say what is there ([SearchShards.scan]), and [bytes] the
+ * stored bytes of [scan].
  */
-class SearchCells(val held: CellSet, val depths: CellSet)
+class SearchBlock(val x: Int, val y: Int, val scan: BlockTiles, val leaves: BlockTiles, val bytes: Long) {
+    val key: BlockKey get() = BlockKey(BlockLayer.MAP, BlockLayer.MAP.root, x, y)
 
-/**
- * T460: the shard set of a holding ([SearchShards.plan]): the shards in key order (z, then rows, then columns; the overview
- * first), the tiles each one reads ([tiles]), and the shards a changed cell dirties ([dirtied]).
- */
+    /** Calls [f] with every tile read, level by level. */
+    fun forEach(f: (z: Int, x: Int, y: Int) -> Unit) = key.let { k ->
+        BlockTiles.forEach(k, SearchShards.DEEPEST) { z, tx, ty -> if (scan.has(BlockTiles.index(k, z, tx, ty))) f(z, tx, ty) }
+    }
+}
+
+/** T580: a tile above the blocks (z6 to z10) that search reads, with its stored [bytes]; [leaf]: the deepest of its holder's, no prominence tile. */
+data class SearchTile(val z: Int, val x: Int, val y: Int, val bytes: Long, val leaf: Boolean = false)
+
+/** T460: the shards of a [SearchShards.plan] in key order (the overview first, then z, rows, columns), and what each one reads. */
 class SearchShardPlan internal constructor(
     val shards: List<SearchShard>,
     val budget: Long,
-    /** Scanned tiles per zoom: packed x/y to bytes. */
-    private val scan: Map<Int, Map<Long, Double>>,
+    blocks: Collection<SearchBlock>,
+    private val trunk: Map<Int, Map<Long, SearchTile>>,
 ) {
     private val byKey: Map<ShardKey, SearchShard> = shards.associateBy { it.key }
-
-    /** The shards under each z8 tile (itself, or the z9 and z10 shards it split into). */
-    private val byZ8: Map<ShardKey, List<SearchShard>> = shards.filter { !it.key.overview }
-        .groupBy { s -> ShardKey(SearchShards.SHARD_ZOOM, s.key.x shr (s.key.z - SearchShards.SHARD_ZOOM), s.key.y shr (s.key.z - SearchShards.SHARD_ZOOM)) }
-
-    /** The scanned tiles at z8 and deeper, grouped by their z8 tile (made on the first [tiles] call). */
-    private val tilesByZ8: Map<Long, List<Pair<Int, Long>>> by lazy {
-        val m = HashMap<Long, MutableList<Pair<Int, Long>>>()
-        for ((z, tiles) in scan) {
-            if (z < SearchShards.SHARD_ZOOM) continue
-            for (k in tiles.keys) m.getOrPut(SearchShards.parent(k, z - SearchShards.SHARD_ZOOM)) { ArrayList() } += z to k
-        }
-        m
-    }
+    private val blocksByZ8: Map<Long, List<SearchBlock>> = blocks.groupBy { SearchShards.parent(SearchShards.pack(it.x, it.y), BlockLayer.MAP.root - SearchShards.SHARD_ZOOM) }
 
     val overview: SearchShard? get() = byKey[ShardKey.OVERVIEW]
 
@@ -103,55 +96,31 @@ class SearchShardPlan internal constructor(
 
     val keys: Set<ShardKey> get() = byKey.keys
 
-    /**
-     * The tiles shard [key]'s build reads, per zoom, as tile ids ([TileIds], ascending; what `TileListSource` takes): the
-     * scanned tiles inside it, and a scanned tile coarser than the shard that holds it (a z9 tile a Less part's z10 shard
-     * reads for prominence; every shard under it reads it). Empty for a key not in the plan.
-     */
-    fun tiles(key: ShardKey): Map<Int, List<Long>> {
-        if (key !in byKey) return emptyMap()
-        val out = HashMap<Int, MutableList<Long>>()
-        if (key.overview) {
-            for (z in SearchShards.OVERVIEW_ZOOMS) scan[z]?.keys?.forEach { k -> out.getOrPut(z) { ArrayList() } += id(z, k) }
-        } else {
-            val z8 = SearchShards.parent(SearchShards.pack(key.x, key.y), key.z - SearchShards.SHARD_ZOOM)
-            for ((z, k) in tilesByZ8[z8].orEmpty()) if (key.contains(z, SearchShards.xOf(k), SearchShards.yOf(k))) out.getOrPut(z) { ArrayList() } += id(z, k)
-            for (az in SearchShards.SHARD_ZOOM until key.z) {
-                val ak = SearchShards.parent(SearchShards.pack(key.x, key.y), key.z - az)
-                if (scan[az]?.containsKey(ak) == true) out.getOrPut(az) { ArrayList() } += id(az, ak)
-            }
-        }
-        return out.toSortedMap().mapValues { (_, ids) -> ids.sorted() }
+    /** The blocks shard [key] reads, by rows. */
+    fun blocks(key: ShardKey): List<SearchBlock> = if (key !in byKey || key.overview) emptyList() else {
+        blocksByZ8[SearchShards.parent(SearchShards.pack(key.x, key.y), key.z - SearchShards.SHARD_ZOOM)].orEmpty()
+            .filter { key.contains(BlockLayer.MAP.root, it.x, it.y) }.sortedWith(compareBy({ it.y }, { it.x }))
     }
 
     /**
-     * The shards [changed] dirties (the cells whose content version moved: a refresh, an update): each shard that reads a tile
-     * of a changed cell's mask ([tiles]). A z14 cell is one z11 tile, so it dirties one shard; a z13 cell where a z14 cell is
-     * held under it dirties none (that shard does not scan z13); a z6 or z7 tile dirties the overview. Cells of other routes
-     * than the plan's are ignored. A cell added or released changes the plan itself: plan again.
+     * The tiles above the blocks that shard [key] reads: those inside it, and one coarser than the shard that holds it (every shard
+     * under such a tile reads it).
      */
-    fun dirtied(changed: CellSet, route: String = AreaManifest.ROUTE_OSM): Set<ShardKey> {
-        val out = LinkedHashSet<ShardKey>()
-        changed.forEach { c ->
-            if (c.key.route != route) return@forEach
-            val z = c.key.z
-            val tiles = scan[z] ?: return@forEach
-            c.forEachTile { x, y ->
-                if (!tiles.containsKey(SearchShards.pack(x, y))) return@forEachTile
-                if (z < SearchShards.SHARD_ZOOM) {
-                    out += ShardKey.OVERVIEW
-                    return@forEachTile
-                }
-                for (sz in SearchShards.SHARD_ZOOM..minOf(z, SearchShards.FLOOR_ZOOM)) byKey[ShardKey(sz, x shr (z - sz), y shr (z - sz))]?.let { out += it.key }
-                if (z < SearchShards.FLOOR_ZOOM) {
-                    // A tile coarser than the shards it holds: every shard under it reads it.
-                    byZ8[ShardKey(SearchShards.SHARD_ZOOM, x shr (z - SearchShards.SHARD_ZOOM), y shr (z - SearchShards.SHARD_ZOOM))]?.forEach { s ->
-                        if (s.key.z > z && s.key.x shr (s.key.z - z) == x && s.key.y shr (s.key.z - z) == y) out += s.key
-                    }
-                }
-            }
+    fun trunk(key: ShardKey): List<SearchTile> = when {
+        key !in byKey -> emptyList()
+        key.overview -> SearchShards.OVERVIEW_ZOOMS.flatMap { trunk[it]?.values.orEmpty() }
+        else -> (SearchShards.SHARD_ZOOM until BlockLayer.MAP.root).flatMap { z ->
+            if (z < key.z) listOfNotNull(trunk[z]?.get(SearchShards.parent(SearchShards.pack(key.x, key.y), key.z - z)))
+            else trunk[z]?.values.orEmpty().filter { key.contains(z, it.x, it.y) }
         }
-        return out
+    }.sortedWith(compareBy({ it.z }, { it.y }, { it.x }))
+
+    /** The tiles shard [key]'s build reads, per zoom, as tile ids ([TileIds], ascending; what `TileListSource` takes). */
+    fun tiles(key: ShardKey): Map<Int, List<Long>> {
+        val out = HashMap<Int, MutableList<Long>>()
+        for (t in trunk(key)) out.getOrPut(t.z) { ArrayList() } += TileIds.fromZxy(t.z, t.x, t.y)
+        for (b in blocks(key)) b.forEach { z, x, y -> out.getOrPut(z) { ArrayList() } += TileIds.fromZxy(z, x, y) }
+        return out.entries.sortedBy { it.key }.associate { (z, ids) -> z to ids.sorted() }
     }
 
     fun json(): Map<String, Any?> = linkedMapOf(
@@ -164,147 +133,96 @@ class SearchShardPlan internal constructor(
         "budget" to budget,
         "list" to shards.map { it.json() },
     )
-
-    private fun id(z: Int, k: Long) = TileIds.fromZxy(z, SearchShards.xOf(k), SearchShards.yOf(k))
 }
 
 /**
- * T460 (ADR 0079 item 6 as amended 2026-12-05; proposal `0081-the-partition-is-the-cell.md`, its search part as adopted):
- * the search shard planner, pure. T458 builds and reads the shards on the phone.
+ * T460 (ADR 0079 item 6 as amended 2026-12-05; proposal `0081-the-partition-is-the-cell.md`, its search part as adopted), T580
+ * (ADR 0089 items 5 and 11): the search shard planner, pure. The phone's side is `app/search/PickedPlaces.kt` and `ShardRun.kt`.
  *
- * **What a shard reads.** The held vector cells of every want with search, and each want's cells at its depth
- * ([searchCells], [SearchCells]). A depth tile at z8 or deeper is a *leaf* unless a deeper depth tile lies inside it (the
- * deeper wins: a z13 tile of a Less want where a Full want holds z14 is not scanned; whole cells, T466, make a z11 tile all
- * one or the other); a shard scans each leaf at its depth d and the held tiles two and four zooms up that hold it
- * ([SearchIndexBuilder.zoomsFor] for each depth held in it: z10, z12, z14; z9, z11, z13 where only a Less want holds). A
- * held tile that is neither (the shallower zooms' whole cells beyond a want's depth cells, T466) is not scanned. The held
- * z6 and z7 tiles ([OVERVIEW_ZOOMS]) go to the one overview shard ([ShardKey.OVERVIEW]), which carries the roads rows' z7
- * names.
+ * **What a shard reads.** The map blocks the phone holds, whoever holds them, each tile once ([scan]): in a block the *leaves*, the
+ * tiles at the depth a copy ends at there, but for one whose ground deeper tiles hold whole; and the held tiles two and four zooms
+ * above a leaf, which say how prominent a place is ([SearchIndexBuilder.zoomsFor] of each depth: z10, z12, z14; z9, z11, z13).
+ * A held tile that is neither is not read. Of a map or an area that ends above the blocks its deepest zoom is read: z8 to z10 in
+ * the shards, z6 and z7 in the one overview shard ([ShardKey.OVERVIEW]).
  *
- * **The split rule, with hysteresis.** A shard is a z8 tile ([SHARD_ZOOM]) holding a scanned tile. Its bytes are the sum of
- * its tiles' bytes: an input ([plan]'s `bytes`, the store's tile file sizes per cell; the ledger holds none and
- * [WantUnion.bytes] is an estimate), spread evenly over the held tiles of a cell (exact for z14 and z13 cells, one z11 or z10
- * tile each; z10 to z12 cells span more than one floor shard and are only prominence zooms). A shard over the [budget]
- * splits into its four z9 children, those into z10 ([FLOOR_ZOOM]), each child kept only where it holds a scanned tile. A
- * shard the previous plan had split (the `previous` keys, read back from the shard files' names, [ShardKey.parse]) merges its
- * children back only when its bytes fall under half the budget, so one refreshed tile does not flap a shard. A z10 shard
- * still over the budget is marked [SearchShard.fewerZooms].
- *
- * **What a change dirties.** [SearchShardPlan.dirtied]: the shards that read a tile of a changed cell.
+ * **The split rule, with hysteresis.** A shard is a z8 tile ([SHARD_ZOOM]) holding a tile that is read. Its bytes are its tiles'
+ * stored bytes. A shard over the [plan]'s budget splits into its four z9 children, those into z10 ([FLOOR_ZOOM]), each child kept
+ * only where it reads a tile. A shard the previous plan had split (the `previous` keys, read back from the shard files' names,
+ * [ShardKey.parse]) merges its children back only when its bytes fall under half the budget, so one changed tile does not flap a
+ * shard. A z10 shard still over the budget is marked [SearchShard.fewerZooms].
  */
 object SearchShards {
     /** The zoom of a shard before any split. */
     const val SHARD_ZOOM = 8
 
-    /** The deepest a shard splits to. */
+    /** The deepest a shard splits to; above the blocks' root, so a block lies in one shard. */
     const val FLOOR_ZOOM = 10
 
     /** The zooms the overview shard holds. */
     val OVERVIEW_ZOOMS: IntRange = 6..7
 
-    /** The split budget's starting figure: 64 MB of tiles (proposal 0081; T458 sets it after re-measuring the estimate's weight). */
+    /** The deepest zoom read: z14 holds every named feature (a block's file may hold z15 too). */
+    const val DEEPEST = 14
+
+    /** The split budget's starting figure: 64 MB of tiles (proposal 0081). */
     const val DEFAULT_BUDGET: Long = 64L * 1024 * 1024
 
+    /** What [scan] found of a block: the [tiles] read in it, the [leaves] among them, and the zooms above it whose tile over the block is wanted ([above]). */
+    class Scan(val tiles: BlockTiles, val leaves: BlockTiles, val above: Set<Int>)
+
     /**
-     * What search reads of [held]: the cells of every want with search among [wants] ([WantUnion.cellsOf]: a pack's want asks
-     * none, its own index answers there; `keep` false asks none), of [route] only, and each want's cells at its deepest zoom
-     * of that route (its depth), both within [held].
+     * Which tiles of [block] (at the blocks' root) search reads, of those the [copies] on the phone have, a [BlockTiles] each (a
+     * map's tiles cut at its box count here: where no other copy has the ground they are all there is).
+     *
+     * A copy's leaves are its tiles at the deepest zoom it reaches in the block, so one deep tile beside a wide shallower copy does
+     * not take the rest of the block's names away, and a tile its source has nothing under is none.
      */
-    fun searchCells(union: WantUnion, wants: List<Want>, held: CellSet, route: String = AreaManifest.ROUTE_OSM): SearchCells {
-        val asked = ArrayList<CellSet>()
-        val depths = ArrayList<CellSet>()
-        for (w in wants) {
-            if (!w.flags.search) continue
-            val b = CellSet.Builder()
-            union.cellsOf(w).forEach { c -> if (c.key.route == route) b.add(c) }
-            val cells = b.build()
-            if (cells.isEmpty) continue
-            asked += cells
-            val d = cells.routes.maxOf { (s, r) -> cells.zooms(s, r).max() }
-            val db = CellSet.Builder()
-            cells.forEach { c -> if (c.key.z == d) db.add(c) }
-            depths += db.build()
+    fun scan(block: BlockKey, copies: List<BlockTiles>): Scan {
+        require(!block.isTrunk) { "$block is no block" }
+        val held = HashSet<Int>()
+        val ends = copies.map { c ->
+            var end = -1
+            BlockTiles.forEach(block, DEEPEST) { z, x, y -> BlockTiles.index(block, z, x, y).let { if (c.has(it)) { held += it; end = z } } }
+            end
         }
-        return SearchCells(WantUnion.intersect(held, Cells.union(asked)), WantUnion.intersect(held, Cells.union(depths)))
+        var tiles = BlockTiles()
+        var leaves = BlockTiles()
+        val above = LinkedHashSet<Int>()
+        BlockTiles.forEach(block, DEEPEST) { z, x, y ->
+            val i = BlockTiles.index(block, z, x, y)
+            if (i !in held || copies.indices.none { ends[it] == z && copies[it].has(i) }) return@forEach
+            if (z < DEEPEST && (0..3).all { BlockTiles.index(block, z + 1, 2 * x + it % 2, 2 * y + it / 2) in held }) return@forEach
+            tiles = tiles.plus(i)
+            leaves = leaves.plus(i)
+            for (d in PROMINENCE) {
+                if (z - d < block.z) { if (z - d >= SHARD_ZOOM) above += z - d; continue }
+                BlockTiles.index(block, z - d, x shr d, y shr d).let { if (it in held) tiles = tiles.plus(it) }
+            }
+        }
+        return Scan(tiles, leaves, above)
     }
 
     /**
-     * The shard set of [search] ([searchCells]; cells of other routes than [route] are ignored). [bytes] gives the bytes of a
-     * cell's held tiles (its mask's), [previous] the shard keys of the last plan (for the hysteresis), [budget] the split
-     * budget in the same unit as [bytes].
+     * The shards over [blocks] (each once) and [trunk], the tiles above them that are read. [previous] are the shard keys there are
+     * now (for the hysteresis), [budget] the split budget in stored bytes.
      */
-    fun plan(
-        search: SearchCells,
-        bytes: (CellKey) -> Long,
-        previous: Collection<ShardKey> = emptyList(),
-        budget: Long = DEFAULT_BUDGET,
-        route: String = AreaManifest.ROUTE_OSM,
-    ): SearchShardPlan {
+    fun plan(blocks: Collection<SearchBlock>, trunk: Collection<SearchTile>, previous: Collection<ShardKey> = emptyList(), budget: Long = DEFAULT_BUDGET): SearchShardPlan {
         require(budget > 0) { "budget $budget" }
-        // Held tiles per zoom, each with its share of its cell's bytes.
-        val held = HashMap<Int, HashMap<Long, Double>>()
-        search.held.forEach { c ->
-            if (c.key.route != route || c.tiles == 0) return@forEach
-            val per = bytes(c.key).toDouble() / c.tiles
-            val m = held.getOrPut(c.key.z) { HashMap() }
-            c.forEachTile { x, y ->
-                val k = pack(x, y)
-                m[k] = (m[k] ?: 0.0) + per
-            }
+        class Sum(var bytes: Long = 0, var tiles: Int = 0, var zooms: Int = 0) {
+            fun add(b: Long, n: Int, z: Int) { bytes += b; tiles += n; zooms = zooms or z }
         }
-        // Depth tiles at z8 or deeper, and at each depth zoom the tiles a deeper depth tile lies in (the deeper wins).
-        val depth = HashMap<Int, HashSet<Long>>()
-        search.depths.forEach { c ->
-            if (c.key.route != route || c.key.z < SHARD_ZOOM) return@forEach
-            val set = depth.getOrPut(c.key.z) { HashSet() }
-            c.forEachTile { x, y -> set += pack(x, y) }
-        }
-        val deeper = HashMap<Int, HashSet<Long>>()
-        for ((dz, set) in depth) for (z in depth.keys) if (z < dz) {
-            val into = deeper.getOrPut(z) { HashSet() }
-            for (k in set) into += parent(k, dz - z)
-        }
-        // The scanned tiles: each leaf and its held ancestors two and four zooms up; the overview's zooms whole.
-        val scan = HashMap<Int, HashMap<Long, Double>>()
-        for ((z, set) in depth) {
-            val m = held[z] ?: continue
-            val covered = deeper[z]
-            for (k in set) {
-                if (covered != null && k in covered) continue
-                val b = m[k] ?: continue
-                scan.getOrPut(z) { HashMap() }[k] = b
-                for (d in intArrayOf(2, 4)) {
-                    val az = z - d
-                    if (az < SHARD_ZOOM) break
-                    val ak = parent(k, d)
-                    held[az]?.get(ak)?.let { scan.getOrPut(az) { HashMap() }[ak] = it }
-                }
-            }
-        }
-        for (z in OVERVIEW_ZOOMS) held[z]?.let { scan[z] = HashMap(it) }
+        val over = HashMap<Int, HashMap<Long, SearchTile>>()
+        for (t in trunk) if (t.z in OVERVIEW_ZOOMS.first until BlockLayer.MAP.root) over.getOrPut(t.z) { HashMap() }[pack(t.x, t.y)] = t
 
-        // Bytes, tile counts and zooms inside each z8, z9 and z10 tile.
-        val inBytes = Array(FLOOR_ZOOM + 1) { HashMap<Long, Double>() }
-        val inTiles = Array(FLOOR_ZOOM + 1) { HashMap<Long, Int>() }
-        val inZooms = Array(FLOOR_ZOOM + 1) { HashMap<Long, Int>() }
-        for ((z, m) in scan) {
-            if (z < SHARD_ZOOM) continue
-            for ((k, b) in m) for (sz in SHARD_ZOOM..minOf(z, FLOOR_ZOOM)) {
-                val a = parent(k, z - sz)
-                inBytes[sz][a] = (inBytes[sz][a] ?: 0.0) + b
-                inTiles[sz][a] = (inTiles[sz][a] ?: 0) + 1
-                inZooms[sz][a] = (inZooms[sz][a] ?: 0) or (1 shl z)
-            }
+        // What lies inside each z8, z9 and z10 tile.
+        val inside = Array(FLOOR_ZOOM + 1) { HashMap<Long, Sum>() }
+        fun add(z: Int, k: Long, bytes: Long, tiles: Int, zooms: Int) {
+            for (sz in SHARD_ZOOM..minOf(z, FLOOR_ZOOM)) inside[sz].getOrPut(parent(k, z - sz)) { Sum() }.add(bytes, tiles, zooms)
         }
-        // What a shard reads: its tiles and the scanned tiles coarser than it that hold it.
-        class Reads(val bytes: Double, val tiles: Int, val zooms: Int)
-        fun reads(sz: Int, k: Long): Reads {
-            var b = inBytes[sz][k] ?: 0.0
-            var t = inTiles[sz][k] ?: 0
-            var zs = inZooms[sz][k] ?: 0
-            for (az in SHARD_ZOOM until sz) scan[az]?.get(parent(k, sz - az))?.let { b += it; t++; zs = zs or (1 shl az) }
-            return Reads(b, t, zs)
-        }
+        val read = blocks.filter { it.scan.count > 0 }
+        for (b in read) add(BlockLayer.MAP.root, pack(b.x, b.y), b.bytes, b.scan.count, zoomsOf(b.scan))
+        for ((z, m) in over) if (z >= SHARD_ZOOM) for ((k, t) in m) add(z, k, t.bytes, 1, 1 shl z)
+
         // A tile the previous plan split: a previous shard lies strictly inside it.
         val wasSplit = HashSet<Pair<Int, Long>>()
         for (p in previous) {
@@ -314,42 +232,36 @@ object SearchShards {
 
         val out = ArrayList<SearchShard>()
         fun place(sz: Int, k: Long) {
-            val r = reads(sz, k)
+            val r = Sum().apply { inside[sz].getValue(k).let { add(it.bytes, it.tiles, it.zooms) } }
+            for (az in SHARD_ZOOM until sz) over[az]?.get(parent(k, sz - az))?.let { r.add(it.bytes, 1, 1 shl az) }
             val key = ShardKey(sz, xOf(k), yOf(k))
-            val over = r.bytes > budget
-            if (sz == FLOOR_ZOOM) {
-                out += SearchShard(key, r.bytes.roundToLong(), r.tiles, zoomList(r.zooms), over, key.midLat)
-                return
-            }
-            val split = if ((sz to k) in wasSplit) r.bytes >= budget / 2.0 else over
+            val split = sz < FLOOR_ZOOM && if ((sz to k) in wasSplit) r.bytes >= budget / 2.0 else r.bytes > budget
             if (!split) {
-                out += SearchShard(key, r.bytes.roundToLong(), r.tiles, zoomList(r.zooms), false, key.midLat)
+                out += SearchShard(key, r.bytes, r.tiles, zoomList(r.zooms), r.bytes > budget && sz == FLOOR_ZOOM, key.midLat)
                 return
             }
-            val x = xOf(k)
-            val y = yOf(k)
-            for (dy in 0..1) for (dx in 0..1) {
-                val c = pack(2 * x + dx, 2 * y + dy)
-                if ((inTiles[sz + 1][c] ?: 0) > 0) place(sz + 1, c)
-            }
+            for (dy in 0..1) for (dx in 0..1) pack(2 * key.x + dx, 2 * key.y + dy).let { if (it in inside[sz + 1]) place(sz + 1, it) }
         }
-        for (k in inTiles[SHARD_ZOOM].keys) place(SHARD_ZOOM, k)
+        for (k in inside[SHARD_ZOOM].keys) place(SHARD_ZOOM, k)
 
-        val ov = OVERVIEW_ZOOMS.mapNotNull { z -> scan[z]?.let { z to it } }.filter { it.second.isNotEmpty() }
-        if (ov.isNotEmpty()) {
-            var minLat = 90.0
-            var maxLat = -90.0
-            for ((z, m) in ov) for (k in m.keys) {
-                minLat = minOf(minLat, WebMercator.yToLat(yOf(k) + 1.0, z))
-                maxLat = maxOf(maxLat, WebMercator.yToLat(yOf(k).toDouble(), z))
-            }
-            out += SearchShard(
-                ShardKey.OVERVIEW, ov.sumOf { (_, m) -> m.values.sum() }.roundToLong(), ov.sumOf { it.second.size },
-                ov.map { it.first }, false, (minLat + maxLat) / 2,
-            )
+        val wide = OVERVIEW_ZOOMS.flatMap { over[it]?.values.orEmpty() }
+        if (wide.isNotEmpty()) {
+            val south = wide.minOf { WebMercator.yToLat(it.y + 1.0, it.z) }
+            val north = wide.maxOf { WebMercator.yToLat(it.y.toDouble(), it.z) }
+            out += SearchShard(ShardKey.OVERVIEW, wide.sumOf { it.bytes }, wide.size, wide.map { it.z }.distinct().sorted(), false, (south + north) / 2)
         }
         out.sortWith(compareBy<SearchShard>({ !it.key.overview }, { it.key.z }, { it.key.y }, { it.key.x }))
-        return SearchShardPlan(out, budget, scan)
+        return SearchShardPlan(out, budget, read, over)
+    }
+
+    /** How far above a leaf a held tile is read, for how prominent a place is. */
+    private val PROMINENCE = intArrayOf(2, 4)
+
+    private fun zoomsOf(t: BlockTiles): Int {
+        val block = BlockKey(BlockLayer.MAP, BlockLayer.MAP.root, 0, 0)
+        var m = 0
+        BlockTiles.forEach(block, DEEPEST) { z, x, y -> if (t.has(BlockTiles.index(block, z, x, y))) m = m or (1 shl z) }
+        return m
     }
 
     internal fun pack(x: Int, y: Int): Long = (x.toLong() shl 32) or (y.toLong() and 0xFFFFFFFFL)

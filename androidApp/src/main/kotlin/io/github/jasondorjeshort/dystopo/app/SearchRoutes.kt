@@ -8,34 +8,33 @@ import io.github.jasondorjeshort.dystopo.search.PlaceKind
 
 /**
  * Debug routes for place search (T39; registered with one line in [Routes]):
- * - `GET /search?q=&lat=&lon=[&limit=][&kind=peak,hut]`: hits from every pack's index (T41; each hit names its `pack`), ranked
- *   around lat/lon (default: the camera centre). 503 while the index is still loading or building. T255: `reason`, why the
- *   hits are what they are at lat/lon: `found` and `no-match` where an offline map with a vector archive covers it,
- *   `tiles-only` where only map tiles draw there (viewed earlier, a map-only download, cut from a wider zoom, a terrain-only
- *   map: no index there; hits of other maps still listed), `no-map` where nothing on the phone does; `coverage` (`vector`,
- *   `tiles-only`, `no-map`) and `sentence`, the search box's line for it (null when the hits speak for themselves).
- * - `GET /search/status`: index state per pack on the map (status, build progress, timings, entries). T149: it only reads
- *   (as `GET /packs` `search` does): a pack whose index nobody asked for yet is `idle`, and nothing is loaded or built
- *   until a use (`GET /search`, `POST /search/select`, `POST /search/build`, or the search box open or holding text,
- *   `ui.wanted`); per pack `guard` (the heap guard's admission of the build), `heapStartBytes`, `peakHeapBytes`; states
- *   `waiting` (for the guard) and `refused`. T255: `ui.coverage`, the camera centre's as the box last read it while wanted
- *   (`vector`, `tiles-only`, `no-map`, null), and `ui.offerOfflineMaps`, the box shows the Offline maps link under its line.
- *   T377: the hits come from the areas kept as tiles too (a downloaded area with no pack: each hit's `pack` is then the
- *   area's name), and `coverage` is search's own: `vector` also where such an area covers lat/lon, while `routeCoverage` is
- *   what a route there reads (T432: `vector` inside such an area too, which routes on its tiles); `searchFrom` `map`, `area` or
- *   null says which; `reason` `indexing` (and the box's line as `sentence`) while that area's first index is being built.
- *   `GET /search/status` `index.areas`: one entry per area kept as tiles, as a pack's (`status`, `progress`, `buildMs`,
- *   `loadMs`, `entries`, `bytes` of the index file, `guard`, `peakHeapBytes`, `rebuildReason`) with `kind` `area`, `areaId`,
- *   `versions`, `zooms` scanned and `deepestZoom` (13 for an area at Less detail, `lessDetail` true: it has no z14 and
- *   finds fewer places), `tilesPlanned`, `tilesPresent` and `tilesMissing` at those zooms (`plannedByZoom`, `missingByZoom`;
- *   a download skips a tile an open map answers), `scanMs`, `fingerprint`, `checks` and `checkedAgoMs` (a use counts the
- *   tiles again after a minute; a change rebuilds the index); `index.orphansSwept`, index files deleted because their area
- *   was gone. An area's index is built on use only, its file beside the area's manifest (`files/areas/<id>-search.idx`).
- * - `POST /search/build`: rebuild every pack index (progress in `/search/status` and `/packs`); T377: and every area's.
- *   T405: an area's index is weighed by the stored bytes of its tiles (`tilesBytes`); one too large for the heap is built at
- *   fewer zooms (`indexedZooms`, `fewerZooms` true; the box says so), and an index made from other tiles (`stale` true) stays
- *   searchable until a rebuild is admitted. `POST /search/guard?maxBytes=N|off` fixes the guard's limit for the index builds
- *   (no wait; `off` reads the heap again), so a refusal and the fewer-zoom build can be tried on an emulator.
+ * - `GET /search?q=&lat=&lon=[&limit=][&kind=peak,hut]`: hits from everything the phone holds, ranked around lat/lon (default: the
+ *   camera centre). Each hit's `pack` names the smallest area kept as tiles there, else the offline map there, and `source` says which it
+ *   is: `map`, `area` or `cache` (the map viewed earlier, listed after every other). 503 while there is no index yet and one is
+ *   coming; `cutShort`: the time ([PlaceSearch.QUERY_MS]) or the memory did not do for every index that may hold the name. T255:
+ *   `reason`, why the hits are what they are at lat/lon: `found` and `no-match` where an offline map with a vector archive or an
+ *   area kept as tiles covers it, `tiles-only` where only map tiles draw there (viewed earlier, cut from a wider zoom, terrain only;
+ *   hits from elsewhere still listed), `no-map` where nothing on the phone does, `indexing` while that area's first index is built;
+ *   `coverage` (`vector`, `tiles-only`, `no-map`), `routeCoverage` (what a route there reads), `searchFrom` `map`, `area` or null,
+ *   and `sentence`, the search box's line for it (null when the hits speak for themselves).
+ * - `GET /search/status`: only reads (as `GET /packs` `search` does); nothing is loaded or built until a use (`GET /search`, `POST
+ *   /search/select`, `POST /search/build`, or the search box open or holding text, `ui.wanted`), and is `idle` until then. T580:
+ *   `index.shards`: the shards what is held is cut into (`planned`, `current`, `files`, `bytes`, `entries`, `split`, `fewerZooms`,
+ *   `list` with each one's `content`), the work (`phase`, `building`, `runs`, `lookMs`, `rebuilt` the shards built since the start,
+ *   `compared` those whose tiles were only read and found the same, `recent` builds with their time, heap and `guard`), and the memory
+ *   (`summaryBytes`, `inMemory` `indexes`, `bytes`, `limitBytes`, `reads`). `index.old`: index files from before the shards that still
+ *   answer. `index.packs` and `index.areas`: how each map and area stands, over the shards on its ground (one may count for several):
+ *   `status` (`queued`, `loading`, `waiting` for the heap guard, `building`, `ready`, `refused`, `error`), `progress`, `entries`,
+ *   `answers`, `shards`, `shardsCurrent`; an area also `areaId`, `zooms`, `deepestZoom`, `lessDetail` (no z14: fewer places),
+ *   `tilesPlanned`, `tilesPresent`, `tilesMissing` (its own; a download skips a tile an open map has), `fewerZooms`.
+ *   `index.cache` (T439): the index of the map viewed earlier: `status`, `tilesPresent`, `presentByZoom`, `skippedForAreas`,
+ *   `fingerprint`, `indexFingerprint`, `stale`, `checks`, build figures. T255: `ui.coverage`, the camera centre's as the box last read it
+ *   while wanted, and `ui.offerOfflineMaps`, the box shows the Offline maps link under its line.
+ * - `POST /search/build`: builds every index anew. `POST /search/recheck`: what is held is looked at again now, not after a minute.
+ *   `POST /search/guard?maxBytes=N|off` fixes the heap guard's limit for the index builds (no wait; `off` reads the heap again), so a
+ *   refusal and a build at fewer zooms can be tried on an emulator.
+ * - T580: `POST /search/fixture/old-index?pack=<name>|area=<id>`: the phone as v0.1.60 left it: that index file beside the map or
+ *   area, and no shard. `GET /search/bench?shards=1000`: the time and memory of a query over that many made-up shards.
  * - `POST /search/ui?q=`: type [q] into the search box (opens the result list), as a user would. T149: `?focus=1|0`
  *   gives the text field the focus or takes it away, as a tap in the box or Back does (`ui.focused`).
  * - `POST /search/select?q=[&i=0]`: choose result i for q, as a tap does: camera move and marker.
@@ -47,13 +46,9 @@ import io.github.jasondorjeshort.dystopo.search.PlaceKind
  *   offer would open covers, at the detail it would fetch (`packs/HeldAround.kt`; asked once as the result is chosen);
  *   `ui.aroundHeld` (true, false, null with no result chosen) and `ui.around` (`held`, `detail`, `zoom`, `cells`, `heldCells`).
  *   `GET /search` gives each hit's `aroundHeld`, asked now of the same rule.
- * - T439 (ADR 0077): search also reads the map viewed earlier (the tile cache's vector tiles, `search/CacheTiles.kt`): each hit
- *   of `GET /search` has `source` (`map`, `area`, `cache`; a cache hit's `pack` is "map viewed earlier"), and `coverage` is
- *   unchanged by a cache hit. `GET /search/status` `index.members` (the resolver's `SEARCH` members) and `index.cache` (the
- *   cache's index: `status`, `tilesPresent`, `presentByZoom`, `skippedForAreas`, `fingerprint`, `indexFingerprint`, `stale`,
- *   `checks`, build figures). `POST /search/recheck`: the areas' and the cache's tiles counted again now. `POST
- *   /search/fixture/viewed?pack=&bbox=minLon,minLat,maxLon,maxLat[&zooms=]`: the pack's vector tiles of the box put in the cache
- *   as the map keeps what it showed (nothing fetched); `DELETE /search/fixture/viewed` removes them, as an eviction.
+ * - T439 (ADR 0077): `POST /search/fixture/viewed?pack=&bbox=minLon,minLat,maxLon,maxLat[&zooms=]`: the pack's vector tiles of the
+ *   box put in the cache as the map keeps what it showed (nothing fetched); `DELETE /search/fixture/viewed` removes them, as an
+ *   eviction.
  */
 object SearchRoutes {
     fun handle(app: DystopoApp, r: Request): Response? {
@@ -65,8 +60,9 @@ object SearchRoutes {
                 val limit = r.query["limit"]?.toIntOrNull()?.coerceIn(1, 200) ?: 20
                 val (lat, lon) = center(app, r) ?: return bad("lat and lon must be numbers")
                 val t0 = System.nanoTime()
-                val hits = PlaceSearch.search(q, lat, lon, limit, kinds)
+                val found = PlaceSearch.find(q, lat, lon, limit, kinds)
                     ?: return Response.json(mapOf("error" to "search index not ready", "index" to PlaceSearch.json(app)), 503)
+                val hits = found.hits
                 val queryMs = (System.nanoTime() - t0) / 10_000 / 100.0
                 val holdings = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.holdings() }.getOrNull() // T475: read once for every hit
                 val sources = PlaceSearch.states.associate { it.pack to it.source } // T439
@@ -76,9 +72,9 @@ object SearchRoutes {
                 // T377: search's own coverage: an area kept as tiles covering the centre is searchable; T432: and routable.
                 val area = if (lat != null && lon != null) PlaceSearch.areaAt(app, lat, lon) else null
                 val cov = route?.let { MapCoverage.forSearch(it, area != null) }
-                val indexing = area != null && route != MapCoverage.VECTOR && area.index == null
+                val indexing = area != null && route != MapCoverage.VECTOR && !area.answers
                 Response.json(linkedMapOf(
-                    "query" to q, "center" to listOf(lat, lon), "queryMs" to queryMs,
+                    "query" to q, "center" to listOf(lat, lon), "queryMs" to queryMs, "cutShort" to found.cutShort,
                     "count" to hits.size, "hits" to hits.map { h -> h.json() + ("source" to sources[h.pack]) + ("aroundHeld" to aroundHeld(h, holdings)) }, // T439: map, area or cache; T475
                     "reason" to cov?.let { MapCoverage.searchReason(it, hits.size, indexing) }, "coverage" to cov?.code,
                     "routeCoverage" to (if (lat != null && lon != null) PlaceSearch.routeCoverage(app, lat, lon, zoom).code else null), "searchFrom" to when { route == MapCoverage.VECTOR -> "map"; area != null -> "area"; else -> null },
@@ -97,6 +93,8 @@ object SearchRoutes {
                 PlaceSearch.ensure(app)
                 Response.json(mapOf("index" to PlaceSearch.json(app)))
             }
+            "POST" to "/search/fixture/old-index" -> Response.json(io.github.jasondorjeshort.dystopo.app.search.SearchFixtures.oldIndex(app, r.query["pack"], r.query["area"])) // T580
+            "GET" to "/search/bench" -> Response.json(io.github.jasondorjeshort.dystopo.app.search.SearchFixtures.bench(r.query["shards"]?.toIntOrNull()?.coerceIn(1, 5000) ?: 1000)) // T580
             "POST" to "/search/fixture/viewed" -> Response.json(seedViewed(app, r.query)) // T439
             "DELETE" to "/search/fixture/viewed" -> Response.json(evictViewed(app)) // T439
             "POST" to "/search/build" -> Response.json(PlaceSearch.ensure(app, rebuild = true).takeIf { it.isNotEmpty() }?.let { l -> mapOf("packs" to l.map { it.json() }) } ?: mapOf("error" to "no pack on the map has a vector archive, and no area is kept as tiles"))
@@ -107,6 +105,7 @@ object SearchRoutes {
                     if (focus == null || r.query.containsKey("q")) r.query["q"].orEmpty().let { q -> SearchUi.query = q; SearchUi.open = q.isNotBlank() }
                     SearchUi.refresh()
                 }
+                PlaceSearch.settle(5_000) // T580: the box is answered off the UI's thread
                 Response.json(status(app))
             }
             "POST" to "/search/select" -> {

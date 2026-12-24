@@ -63,6 +63,10 @@ object SearchUi {
     var selected by objectStateOf<PackHit?>(null)
     /** T149: the text field has the focus (the box is open for typing). */
     var focused by objectStateOf(false)
+    /** T580: the text [hits] answer (they come a moment after it was typed), and whether more may match in indexes there was no time to read. */
+    var answered by objectStateOf<String?>(null)
+    private var cutShort = false
+
     /** T255: what the offline maps hold at the camera's centre, read while the box is [wanted] (null otherwise). */
     var coverage by objectStateOf<MapCoverage?>(null)
 
@@ -101,9 +105,9 @@ object SearchUi {
     val wanted: Boolean get() = focused || open || query.isNotBlank()
 
     /**
-     * Runs the query against every pack's index (T41), centred on the camera. Main thread. T149: loads or builds the
-     * indexes only while they are [wanted] (else it reads their states and starts nothing), so no index is built at
-     * launch or after a download until the search box is used.
+     * Asks for the places the text names ([PlaceSearch.ask]), nearest the camera's centre first; they are shown when they come. Main
+     * thread, no file read. T149: loads or builds the indexes only while they are [wanted] (else it reads their states and starts
+     * nothing), so no index is built at launch or after a download until the search box is used.
      */
     fun refresh() {
         viewBox = runCatching { DystopoApp.instance.map.map?.projection?.visibleRegion?.latLngBounds }.getOrNull()
@@ -123,19 +127,28 @@ object SearchUi {
             cov != null && cov != MapCoverage.VECTOR -> MapCoverage.searchSentence(cov, 0)
             states.isEmpty() -> SEARCH_NO_MAP
             // T377: the area in view is being indexed (its first index; a rebuild keeps the old one searchable)
-            here != null && here.index == null && here.busy -> areaIndexingLine(here.pack, here.done, here.total)
+            here != null && !here.answers && here.busy -> areaIndexingLine(here.pack, here.done, here.total)
             // T405: the area in view has an index of fewer zooms (the heap could not take them all): it finds fewer places
-            here != null && here.index != null && here.fewerZooms -> areaFewerZoomsLine(here.pack)
+            here != null && here.fewerZooms -> areaFewerZoomsLine(here.pack)
             building.isNotEmpty() -> "Indexing places" + building.sumOf { it.total }.let { t -> if (t > 0) " ${building.sumOf { it.done } * 100 / t}%" else "..." } +
                 if (building.size > 1) " (${building.size} maps)" else ""
             states.all { it.status == "error" } -> "Search index failed: ${states.first().error}"
-            states.none { it.index != null } && states.any { it.status == "refused" } -> SEARCH_NO_MEMORY // T149
-            states.none { it.index != null } -> "Loading search index..."
+            states.none { it.answers } && states.any { it.status == "refused" } -> SEARCH_NO_MEMORY // T149
+            states.none { it.answers } -> "Loading search index..."
+            cutShort && q.isNotEmpty() -> SEARCH_CUT_SHORT
             else -> null
         }
-        if (q.isEmpty()) { hits = emptyList(); return }
+        if (q.isEmpty()) { hits = emptyList(); answered = null; cutShort = false; return }
         val target = DystopoApp.instance.map.map?.cameraPosition?.target
-        hits = PlaceSearch.search(q, target?.latitude, target?.longitude, limit = 8).orEmpty()
+        PlaceSearch.ask(q, target?.latitude, target?.longitude, limit = 8) { found ->
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (query.trim() != q) return@post
+                hits = found?.hits.orEmpty()
+                answered = q
+                cutShort = found?.cutShort == true
+                if (cutShort) { if (status == null) status = SEARCH_CUT_SHORT } else if (status == SEARCH_CUT_SHORT) status = null
+            }
+        }
     }
 
     /**
@@ -174,6 +187,7 @@ object SearchUi {
     fun clear() {
         query = ""
         hits = emptyList()
+        answered = null
         open = false
         selected = null
         around = null // T475
@@ -275,6 +289,9 @@ internal fun areaIndexingLine(name: String, done: Int, total: Int): String =
  */
 internal fun areaFewerZoomsLine(name: String): String = "Larger places only in $name: too big to index them all"
 
+/** T580 (ADR 0031: listed for the owner): the box's line when the time was up before every index that may hold the name was read. */
+internal const val SEARCH_CUT_SHORT = "More places may match farther away"
+
 /** The box's line where nothing on the phone covers the view ([MapCoverage.NO_MAP]). */
 const val SEARCH_NO_MAP = "No map data here to search"
 
@@ -320,7 +337,7 @@ fun SearchOverlay() {
         // Follows the indexes of the packs on the map; T149: starts them only while the box is open or holds text.
         while (true) {
             ui.refresh()
-            io.github.jasondorjeshort.dystopo.app.Foreground.delay(if (PlaceSearch.states.any { it.busy }) 500 else 2000) // T150: paused in the background
+            io.github.jasondorjeshort.dystopo.app.Foreground.delay(if (PlaceSearch.busy) 500 else 2000) // T150: paused in the background
         }
     }
     LaunchedEffect(ui.focused) { ui.refresh() } // T149: opening the box starts the indexes at once
@@ -352,7 +369,10 @@ fun SearchOverlay() {
                         textStyle = TextStyle(color = Ink, fontSize = 15.sp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = {
-                            ui.hits.firstOrNull()?.let { h -> thread(name = "dystopo-search-select") { ui.select(h) } }
+                            thread(name = "dystopo-search-select") { // T580: what was typed last may not be answered yet
+                                PlaceSearch.settle(PlaceSearch.QUERY_MS)
+                                DystopoApp.instance.map.onMain { ui.hits.firstOrNull().takeIf { ui.answered == ui.query.trim() } }?.let { ui.select(it) }
+                            }
                             focus.clearFocus()
                         }),
                         modifier = Modifier.fillMaxWidth().onFocusChanged { ui.focused = it.isFocused },
@@ -416,7 +436,7 @@ fun SearchOverlay() {
             }
             if (ui.open && ui.query.isNotBlank()) {
                 Column(Modifier.fillMaxWidth().background(Paper, RoundedCornerShape(10.dp)).border(1.dp, Line, RoundedCornerShape(10.dp))) {
-                    if (ui.hits.isEmpty() && ui.status == null) {
+                    if (ui.hits.isEmpty() && ui.status == null && ui.answered == ui.query.trim()) {
                         BasicText(SEARCH_NO_MATCH, Modifier.padding(12.dp), style = TextStyle(color = Muted, fontSize = 14.sp))
                     }
                     LazyColumn(Modifier.heightIn(max = 340.dp)) {
@@ -447,7 +467,7 @@ private fun ResultRow(p: PackHit, first: Boolean, onClick: () -> Unit) {
             e.ele?.let { UnitFormat.elevation(it.toDouble(), AppSettings.units) },
             h.distanceKm?.let { UnitFormat.distance(it * 1000, AppSettings.units) },
             // T41: which pack, when there are several; T439: the map viewed earlier's hits read "map viewed earlier" (an empty index is none)
-            p.pack.takeIf { PlaceSearch.states.count { it.index?.entries?.isEmpty() != true } > 1 },
+            p.pack.takeIf { PlaceSearch.states.count { it.entries != 0 } > 1 },
         )
         BasicText(parts.joinToString("  ·  "), style = TextStyle(color = Muted, fontSize = 12.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
