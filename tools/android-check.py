@@ -114,6 +114,7 @@ Writes <out stem>-<i>.png per view, <out stem>-sheet.png (a contact sheet, red/g
 decoding when it is installed (faster), else a built-in decoder.
 """
 import argparse
+import datetime
 import json
 import math
 import os
@@ -817,6 +818,25 @@ def online_over_pack(lines, source, pack_tiles):
 def tile_of_path(path):
     """"/contours/10/165/360.pbf" -> "10/165/360"."""
     return str(path or "").rsplit(".", 1)[0].strip("/").split("/", 1)[-1]
+
+
+def whole_seconds(view_lines):
+    """T602: (seconds, tile): from the camera's move until the last of the view's tiles had its first answer: from then on the picture has no
+    hole, whatever is made again after it. From the view's lines (`ts` is when a request came, `ms` how long its answer took); an
+    answer 5xx is none. (None, None) without the move or a tile. MapLibre's own time to draw the last tile is not in it."""
+    def at(ln):
+        return datetime.datetime.fromisoformat(str(ln["ts"]).replace("Z", "+00:00")).timestamp()
+    lines = [ln for ln in view_lines or [] if ln.get("ts")]
+    moved = [at(ln) for ln in lines if str(ln.get("path")).split("?", 1)[0] == "/camera" and ln.get("method") == "POST"]
+    first = {}
+    for ln in lines:
+        if any(ln.get("route") in g for g in DRAWS_GROUPS.values()) and (ln.get("status") or 500) < 500:
+            t, end = f"{ln['route']}/{tile_of_path(str(ln.get('path')).split('?', 1)[0])}", at(ln) + (ln.get("ms") or 0) / 1000
+            first[t] = min(first.get(t, end), end)
+    if not moved or not first:
+        return None, None
+    last = max(first, key=first.get)
+    return round(first[last] - moved[0], 1), last
 
 
 DRAWS_GROUPS = {"elevation": ("dem", "contours", "shade"), "vector": ("osm",)}  # T602: made again together
@@ -2604,6 +2624,7 @@ def tour(state):
                                      else "no request log (an app without GET /stats/requests)"))
         else:  # each tile drawn once, or again for a tile that changed
             rep["draws"], problems = draws_check(view_lines)
+            rep["wholeSeconds"], rep["wholeLast"] = whole_seconds(view_lines)
             c["draws"] = not problems
             if problems:
                 rep["drawnTooOften"] = problems

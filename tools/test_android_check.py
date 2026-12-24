@@ -180,6 +180,12 @@ try:
 finally:
     ac.time.sleep = real_sleep
 assert ac.behind_wait(Quiet([True]), max_s=0)[1] is True
+asked = [dict(line("/camera?lat=1&lon=2"), method="POST", ts="2026-10-27T00:00:01.000Z", ms=9, route="/camera"),
+         dict(line("/dem/11/330/1.png"), ts="2026-10-27T00:00:01.500Z", ms=100), dict(line("/contours/10/1/2.pbf"), ts="2026-10-27T00:00:02.000Z", ms=1500),
+         dict(line("/osm/10/1/2.pbf", status=503), ts="2026-10-27T00:00:01.100Z", ms=5), dict(line("/osm/10/1/2.pbf"), ts="2026-10-27T00:00:02.100Z", ms=5)]
+again = [dict(ln, ts=str(ln["ts"]).replace("00:00:0", "00:00:1")) for ln in asked[1:]]
+assert ac.whole_seconds(asked) == (2.5, "contours/10/1/2") == ac.whole_seconds(asked + again), ac.whole_seconds(asked + again)  # a refresh after it adds nothing
+assert ac.whole_seconds(asked[1:]) == (None, None) == ac.whole_seconds(asked[:1]) == ac.whole_seconds(None)
 assert ac.refreshes_made({}) == ac.refreshes_made(None)
 o = {"behind": {"dem": {"refreshes": 1}}, "stalledOsm": {"sourceRefreshes": 2, "lastSourceRefresh": {"at": 5}}}
 assert ac.refreshes_made(o) == ac.refreshes_made(json.loads(json.dumps(o)))
