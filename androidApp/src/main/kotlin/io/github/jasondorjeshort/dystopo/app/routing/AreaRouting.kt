@@ -74,6 +74,8 @@ object AreaRouting {
         @Volatile var buildMs: Long? = null
         @Volatile var loadMs: Long? = null
         @Volatile var scanMs: Long? = null
+        /** T578a: how long the look for what there is took ([lookUp]). */
+        @Volatile var lookMs: Long? = null
         /** T473: the user's Cancel (the notification's, the row's): the build stops before its next partition, its staging kept, the area marked. */
         @Volatile var userCancelled = false
         /** T473: the build's last progress line in the log ([BuildLog]). */
@@ -108,6 +110,14 @@ object AreaRouting {
         @Volatile var net: PieceNet? = null
         /** T578a: counted down when the area can be routed on, or its build ended. */
         val answers = CountDownLatch(1)
+        /** T578a: what the area routed on before a tile changed, for a route that comes while it is looked up again. */
+        @Volatile var before: PieceNet? = null
+
+        /** T578a: waits up to [ms] for a network to route on; one from [before] after [RoutePieces.LOOK_MS]. */
+        fun await(ms: Long) {
+            answers.await(if (before != null) minOf(ms, RoutePieces.LOOK_MS) else ms, TimeUnit.MILLISECONDS)
+            if (net == null) before?.let { net = it }
+        }
         /** T578a: what [net] was looked up under. */
         @Volatile var seen: RoutePieces.Seen? = null
         val piecesBuilt = java.util.concurrent.atomic.AtomicInteger()
@@ -118,7 +128,7 @@ object AreaRouting {
             "area" to record.id, "name" to record.name, "status" to status, "file" to file.path, "bytes" to (net?.bytes ?: file.takeIf { it.isFile }?.length()),
             "progress" to if (total > 0) linkedMapOf("partitions" to done, "of" to total) else null,
             "tiles" to (tiles ?: size?.tiles), "nodes" to (archive?.nodeCount ?: nodes), "edges" to (archive?.edgeCount ?: edges),
-            "buildMs" to buildMs, "loadMs" to loadMs, "scanMs" to scanMs, "heapStartBytes" to heapStartBytes, "peakHeapBytes" to peakHeapBytes,
+            "buildMs" to buildMs, "loadMs" to loadMs, "lookMs" to lookMs, "scanMs" to scanMs, "heapStartBytes" to heapStartBytes, "peakHeapBytes" to peakHeapBytes,
             "rebuildReason" to rebuildReason, "error" to error,
             "guard" to (guard?.json().orEmpty() + mapOf("size" to size?.json())).takeIf { size != null || guard != null },
             "routes" to if (status == "refused") "discs" else "area", "neverFits" to neverFits, // T465
@@ -159,10 +169,13 @@ object AreaRouting {
             // T578a: looked up again when a tile somewhere changed or a piece was found damaged; one that is current costs no build
             val moved = cur?.status == "ready" && cur.net != null && cur.seen != RoutePieces.seen(app)
             if (cur != null && cur.stamp == stampOf(r) && !retry && !again && !moved && (!rebuild || cur.busy)) return cur
+            val before = cur?.net?.takeIf { moved && !rebuild && cur.stamp == stampOf(r) && cur.seen?.damaged == RoutePieces.seen(app).damaged }
             cur?.let { close(it) }
             val s = AreaState(r, fileFor(app, r.id))
+            s.before = before
             states[r.id] = s
-            worker.execute { sweepOrphans(app); run(s, rebuild, force) }
+            val looked = RoutePieces.looker.submit(java.util.concurrent.Callable { lookUp(app, s, rebuild) })
+            worker.execute { sweepOrphans(app); run(s, looked, rebuild, force) }
             return s
         }
     }
@@ -202,11 +215,10 @@ object AreaRouting {
     /** T472: the state was replaced or dropped mid-build. */
     private class Cancelled : Exception("the area changed or its graph was dropped")
 
-    private fun run(s: AreaState, rebuild: Boolean, force: Boolean) {
+    private fun run(s: AreaState, looked: java.util.concurrent.Future<RoutePieces.Looked?>, rebuild: Boolean, force: Boolean) {
         val r = s.record
         try {
-            val (zoom, squares) = squaresOf(r) ?: error("the area has no vector tiles")
-            if (zoom >= PartitionedGraphBuild.ZOOM) { pieces(s, zoom, squares, rebuild, force); return }
+            RoutePieces.of(looked)?.let { pieces(s, it, rebuild, force); return }
             if (!rebuild && s.file.isFile) {
                 s.status = "loading"
                 val t0 = SystemClock.elapsedRealtime()
@@ -335,33 +347,57 @@ object AreaRouting {
         s.status = "refused"
     }
 
-    /**
-     * T578a: brings the pieces of [squares], the area's blocks ([RoutePieces]), up to date: current ones are looked up; the graph
-     * file from before there were pieces, when it stands for the tiles held (of zoom [zoom]), answers now and is taken over; the
-     * rest are built, under the screen or the notification.
-     */
-    private fun pieces(s: AreaState, zoom: Int, squares: List<Square>, rebuild: Boolean, force: Boolean) {
-        val app = DystopoApp.instance
-        val r = s.record
-        val holder = "area:${r.id}"
-        s.status = "loading"
-        s.build = "partitioned"
-        s.total = squares.size
-        val t0 = SystemClock.elapsedRealtime()
-        if (rebuild) squares.forEach { RoutePieces.store.remove(it) }
-        s.seen = RoutePieces.seen(app)
-        val mark = readMark(app, r.id)?.takeIf { it.word == BuildMark.BUILT && it.stamp == s.stamp && it.format == GRAPH_FORMAT }
-        val old = if (rebuild || !s.file.isFile) null else {
+    /** T578a: [r]'s graph file from before there were pieces, when it stands for the tiles held (of zoom [zoom]); else null. */
+    private fun oldGraph(app: DystopoApp, r: Areas.Record, zoom: Int): OldGraph? = fileFor(app, r.id).let { f ->
+        RoutePieces.old(f, stampOf(r)) {
             val scan = AreaTiles.source(r) ?: error("the area has no vector tiles")
-            s.scanMs = scan.ms
-            s.tiles = scan.source.tileIds(zoom).size
-            OldGraph.open(s.file, RoutePieces.picked(app).of(zoom) { holder in it.holders }) { a ->
+            OldGraph.open(f, RoutePieces.picked(app).of(zoom) { "area:${r.id}" in it.holders }) { a ->
                 a.source.fingerprint == scan.source.fingerprint && a.source.demFingerprint == demKey(r) && a.tileZoom == GraphTiler.ZOOM
             }
         }
+    }
+
+    /** T578a: those of the areas over block [s]. */
+    fun oldGraphs(app: DystopoApp, s: Square): List<OldGraph> = Areas.all().filter { fileFor(app, it.id).isFile }.mapNotNull { r ->
+        runCatching { squaresOf(r)?.takeIf { (z, squares) -> z >= PartitionedGraphBuild.ZOOM && s in squares }?.let { (z, _) -> oldGraph(app, r, z) } }.getOrNull()
+    }.filter { it.has(s) }
+
+    private fun wasBuilt(app: DystopoApp, s: AreaState): Boolean = readMark(app, s.record.id).let { it != null && it.word == BuildMark.BUILT && it.stamp == s.stamp && it.format == GRAPH_FORMAT }
+
+    private fun look(app: DystopoApp, s: AreaState, squares: List<Square>, old: OldGraph?, standing: Boolean): PieceNet =
+        RoutePieces.net(app, squares, old, standing) { b -> b.pick != null && b.parts.firstOrNull()?.holders?.contains("area:${s.record.id}") == true }
+
+    /** T578a: what there is of the area's pieces, on [RoutePieces.looker]: routes have it at once, whoever builds meanwhile. Null: an area above z11, built whole. */
+    private fun lookUp(app: DystopoApp, s: AreaState, rebuild: Boolean): RoutePieces.Looked? {
+        val t0 = SystemClock.elapsedRealtime()
+        val (zoom, squares) = squaresOf(s.record) ?: error("the area has no vector tiles")
+        if (zoom < PartitionedGraphBuild.ZOOM) return null
+        s.total = squares.size
+        s.seen = RoutePieces.seen(app)
+        val old = if (rebuild) null else oldGraph(app, s.record, zoom)
+        val lacking = if (rebuild) squares else RoutePieces.lacking(app, squares)
+        val standing = !rebuild && wasBuilt(app, s)
+        if (!rebuild && (old != null || standing || lacking.isEmpty())) look(app, s, squares, old, standing).takeIf { it.files.isNotEmpty() }?.let { s.net = it; s.answers.countDown() }
+        return RoutePieces.Looked(zoom, squares, old, lacking, SystemClock.elapsedRealtime() - t0).also { s.lookMs = it.ms }
+    }
+
+    /**
+     * T578a: brings the pieces of the area's blocks ([RoutePieces]) up to date: current ones were looked up ([lookUp]); the graph file
+     * from before there were pieces answers since then and is taken over; the rest are built, under the screen or the notification.
+     */
+    private fun pieces(s: AreaState, looked: RoutePieces.Looked, rebuild: Boolean, force: Boolean) {
+        val app = DystopoApp.instance
+        val r = s.record
+        s.status = "loading"
+        s.build = "partitioned"
+        val squares = looked.squares
+        val t0 = SystemClock.elapsedRealtime()
+        if (rebuild) squares.forEach { RoutePieces.store.remove(it) }
+        val built = !rebuild && wasBuilt(app, s)
+        val old = looked.old
         if (old == null && s.file.isFile) s.file.delete() // of other tiles, or older than version 8: nothing to take over
         AreaGraphFiles.discardStagings(s.file, null)
-        fun look(): PieceNet = RoutePieces.net(app, squares, old, mark != null && !rebuild) { b -> b.pick != null && b.parts.firstOrNull()?.holders?.contains(holder) == true }
+        fun look(): PieceNet = look(app, s, squares, old, built)
         val work = object : PieceRun.Work {
             override fun checkpoint() { pauseFor(s); if (s.cancelled) throw Cancelled() }
             override fun begin(q: Square) { checkpoint(); if (holdMs > 0) Thread.sleep(holdMs); checkpoint() } // T473: the test's hold (`POST /areas/fixture/graph-stale?holdMs=`)
@@ -379,10 +415,8 @@ object AreaRouting {
         s.done = squares.size - lacking.size
         s.resumedFrom = s.done
         if (old != null || lacking.isNotEmpty()) {
-            s.rebuildReason = when { rebuild -> "requested"; old != null -> "a graph from before the pieces"; mark != null || s.done > 0 -> "stale (the area's tiles changed)"; else -> "missing" }
+            s.rebuildReason = when { rebuild -> "requested"; old != null -> "a graph from before the pieces"; built || s.done > 0 -> "stale (the area's tiles changed)"; else -> "missing" }
             GraphBuilds.askUnlessWatched(r.id, "routes of ${r.name} not current at their load") // T559: built under its notification
-            // What there is answers while the rest is brought up to date.
-            look().takeIf { it.files.isNotEmpty() && (old != null || mark != null) }?.let { s.net = it; s.answers.countDown() }
             // T473 (ADR 0071 rules 1 and 3): the build runs on screen or under a notified job, never without either.
             pauseFor(s)
             s.log.start(s)
@@ -856,7 +890,7 @@ object AreaRouting {
             val left = deadline - SystemClock.elapsedRealtime()
             if (s.busy && !s.routable && left > 0) {
                 waiting = s // T473: the card's "Building routes for <area>: N of M"
-                try { s.answers.await(left, TimeUnit.MILLISECONDS) } finally { if (waiting === s) waiting = null }
+                try { s.await(left) } finally { if (waiting === s) waiting = null }
             }
             val (layer, why) = endLayer(s.routable, s.status)
             if (layer == "area") out += End(la, lo, "area", r, areaState = s)

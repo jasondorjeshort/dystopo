@@ -35,6 +35,11 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.lang.ref.SoftReference
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicLong
 
 /** One map block's square at z11 ([PartitionedGraphBuild.ZOOM]). */
@@ -298,16 +303,18 @@ class SquareTiles(
  * and an empty tile is as none, so no wider tile stands in for it.
  *
  * [mapsOver] names the open maps over a block and [drives] says whether a map's archive knows the roads for cars.
+ * [kept] may answer a block's [stamp] from before while nothing the phone holds changed.
  * With [only] and [zoom], the map tiles of one copy alone at one zoom: what a graph built before there were pieces was built from.
  */
 class PickedTiles(
     private val held: HeldTiles, private val pick: (BlockKey) -> HeldBlock, private val mapsOver: (Square) -> List<String> = { emptyList() },
     private val drives: (copy: String) -> Boolean = { true }, private val only: (HeldTile) -> Boolean = { true }, private val zoom: Int? = null,
+    private val kept: (Square, () -> String?) -> String? = { _, work -> work() },
 ) : SquareTiles.Source {
     private fun tile(role: Holdings.Role, z: Int, x: Int, y: Int): HeldTile? = held.filled(role, z, x, y, NOT_KEPT) { role == Holdings.Role.DEM || only(it) }
 
     /** The same door, the map tiles of the copies [only] takes, at [zoom]. */
-    fun of(zoom: Int, only: (HeldTile) -> Boolean) = PickedTiles(held, pick, mapsOver, drives, only, zoom)
+    fun of(zoom: Int, only: (HeldTile) -> Boolean) = PickedTiles(held, pick, mapsOver, drives, only, zoom, kept)
     override fun mapTile(z: Int, x: Int, y: Int): ByteArray? = tile(Holdings.Role.VECTOR, z, x, y)?.bytes
     override fun height(z: Int, x: Int, y: Int): ByteArray? = tile(Holdings.Role.DEM, z, x, y)?.bytes
 
@@ -328,7 +335,9 @@ class PickedTiles(
      * What decides the block's key, told without reading a tile: the copies held here and the tiles each has ([HeldBlock.id]), the
      * maps over it, and the versions the key and the build have. Equal stamps, equal tiles; null when nothing is held here.
      */
-    fun stamp(s: Square): String? {
+    fun stamp(s: Square): String? = kept(s) { stampNow(s) }
+
+    private fun stampNow(s: Square): String? {
         val b = pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))
         val maps = mapsOver(s)
         if (b.pick == null && maps.isEmpty()) return null
@@ -384,6 +393,10 @@ class OldGraph(val file: File, val archive: GraphTileArchive, val own: SquareTil
     /** Names this file, as the stamp its pieces' keys are remembered under. */
     val stamp: String = AreaGraphFiles.hash("old|${archive.source.fingerprint}|${archive.source.demFingerprint}|${file.length()}")
 
+    private val blocks = archive.entries.map { Square(it.x, it.y) }.toSet()
+
+    fun has(s: Square): Boolean = s in blocks
+
     fun cut(s: Square, key: String): ByteArray = PieceCut.cut(archive, s.x, s.y, key)
 
     /** [s]'s piece answering routes from the old file until it is adopted; what is cut is kept only while memory allows. */
@@ -408,12 +421,13 @@ class OldGraph(val file: File, val archive: GraphTileArchive, val own: SquareTil
  * T578a: brings the pieces of one area's or map's blocks up to date: those current by their stamp cost nothing; the graph its
  * holder has from before is cut into pieces ([adopt]); then each block's tiles are read and hashed, and only a block no piece has
  * the key of is built. Each piece is on the disk before the next is begun, so a stop at any moment loses at most the one in work.
- * The old graph's file stays, and answers, until every block is current ([retire]).
+ * The old graph's file stays, and answers, until every block is current ([retire]). A block another holder's old graph has with the
+ * very tiles picked is cut from that one ([olds]), whichever of the two is brought up to date first.
  * [work] is told and may throw at any piece.
  */
 class PieceRun(
     private val store: PieceStore, private val picked: PickedTiles, private val decoder: () -> ImageDecoder, private val work: Work,
-    private val moved: (Square) -> Any? = { null },
+    private val moved: (Square) -> Any? = { null }, private val olds: (Square) -> List<OldGraph> = { emptyList() },
 ) {
     interface Work {
         /** At each tile read of a build: waits for the screen or a notified job, throws when the build is cancelled. */
@@ -435,7 +449,7 @@ class PieceRun(
     fun current(s: Square): PieceStore.Piece? = picked.stamp(s)?.let { store.current(s, it) }
 
     /** Whether [s] is to be brought up to date: no current piece, and not known to have no map tile. */
-    fun lacks(s: Square): Boolean = picked.stamp(s).let { it != null && store.keyAt(s, it) != NONE && store.current(s, it) == null }
+    fun lacks(s: Square): Boolean = lacks(store, picked, s)
 
     /** The blocks [old] has a piece for. */
     private fun blocks(old: OldGraph) = old.archive.entries.map { Square(it.x, it.y) }
@@ -474,7 +488,10 @@ class PieceRun(
             work.begin(s)
             val was = moved(s)
             val t = picked.tiles(s) ?: run { if (moved(s) == was) store.know(s, stamp, NONE); return null }
-            var piece = store.get(s, t.key)
+            var piece = store.get(s, t.key) ?: olds(s).firstOrNull { o -> o.has(s) && o.own.tiles(s)?.key == t.key }?.let { o ->
+                val t0 = System.nanoTime()
+                runCatching { store.put(s, t.key, o.cut(s, t.key)) }.getOrNull()?.also { work.adopted(s, (System.nanoTime() - t0) / 1_000_000) } // its file may go meanwhile: then built
+            }
             if (piece == null) {
                 work.admit(s, AreaGraphFiles.measure(t.z, t.ids.sorted(), openMapTiles = t.openMapTiles) { z, x, y -> picked.mapTile(z, x, y) })
                 work.turn {
@@ -503,6 +520,8 @@ class PieceRun(
 
         /** Kept as the key of a block whose copies have no map tile with something in it. */
         const val NONE = "none"
+
+        fun lacks(store: PieceStore, picked: PickedTiles, s: Square): Boolean = picked.stamp(s).let { it != null && store.keyAt(s, it) != NONE && store.current(s, it) == null }
     }
 }
 
@@ -524,8 +543,16 @@ object RoutePieces {
 
     fun picked(app: DystopoApp): PickedTiles {
         val t = app.tiles
-        return PickedTiles(t.held, t.picks::block, { s -> mapsOver(t.packs, s) }, drives = { copy -> t.packs.regions.firstOrNull { it.osmId == copy }?.osm?.let { RoutingGraphBuilder.driveCapable(it.metadata) } ?: true })
+        return PickedTiles(t.held, t.picks::block, { s -> mapsOver(t.packs, s) }, drives = { copy -> t.packs.regions.firstOrNull { it.osmId == copy }?.osm?.let { RoutingGraphBuilder.driveCapable(it.metadata) } ?: true }) { s, work ->
+            val now = t.picks.generation // before the picks are asked: a change meanwhile makes the next ask work it out again
+            stamps[s]?.takeIf { it.tiles === t && it.generation == now }?.let { it.stamp } ?: work().also { stamps[s] = Stamped(t, now, it) }
+        }
     }
+
+    private class Stamped(val tiles: Any, val generation: Long, val stamp: String?)
+
+    /** Each block's stamp while nothing held changed: one takes 23 picks, more than the picks' own memory holds for a large area. */
+    private val stamps = ConcurrentHashMap<Square, Stamped>()
 
     private fun mapsOver(packs: PackSet, s: Square): List<String> {
         val t = PackPrecedence.tileBounds(PartitionedGraphBuild.ZOOM, s.x, s.y)
@@ -588,7 +615,35 @@ object RoutePieces {
 
     fun run(app: DystopoApp, work: PieceRun.Work): PieceRun {
         recheck()
-        return PieceRun(store, picked(app), { TileService.demDecoder() }, work) { moved(app, it) }
+        return PieceRun(store, picked(app), { TileService.demDecoder() }, work, { moved(app, it) }) { AreaRouting.oldGraphs(app, it) + RoutePlanner.oldGraphs(app, it) }
+    }
+
+    /**
+     * Looks a new state's pieces up, apart from the two workers that take over and build: what an area or a map has answers at once,
+     * also while another's build goes on for an hour.
+     */
+    val looker: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-route-pieces").apply { isDaemon = true } }
+
+    /** How long a route waits for the look at a holder whose tiles changed before it goes on with what the look before found. */
+    const val LOOK_MS = 1_500L
+
+    /** What [looker] found of a holder: its blocks, its graph from before there were pieces, those no piece is current for, and [ms]. */
+    class Looked(val zoom: Int, val squares: List<Square>, val old: OldGraph?, val lacking: List<Square>, val ms: Long)
+
+    fun lacking(app: DystopoApp, squares: List<Square>): List<Square> = picked(app).let { p -> squares.filter { PieceRun.lacks(store, p, it) } }
+
+    /** [f]'s result, its failure thrown as it was. */
+    fun <T> of(f: Future<T>): T = try { f.get() } catch (e: ExecutionException) { throw e.cause ?: e }
+
+    /** The graph files from before there were pieces, opened, by path, under what they were opened as. */
+    private val olds = ConcurrentHashMap<String, Pair<String, OldGraph?>>()
+
+    /** [file] as an [OldGraph] through [open], once while the file and its holder's [stamp] are the same; null when it is none, or gone. */
+    fun old(file: File, stamp: String, open: () -> OldGraph?): OldGraph? {
+        if (!file.isFile) { olds.remove(file.path); return null }
+        val now = "$stamp ${file.length()} ${file.lastModified()}"
+        olds[file.path]?.let { (was, g) -> if (was == now) return g }
+        return open().also { olds[file.path] = now to it }
     }
 
     /** The pieces a route found damaged are read again and go when they are, so their blocks are owed. */

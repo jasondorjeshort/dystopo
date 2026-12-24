@@ -347,6 +347,27 @@ class RoutePiecesTest {
     }
 
     @Test
+    fun aBlockAnotherHoldersOldGraphHasIsCutFromItNotBuilt() {
+        val area = Copy("src", map = false).fill(west, east)
+        val phone = Phone(area)
+        val old = oldGraph(area)
+        val store = PieceStore(pieces)
+        val work = Work()
+        fun map(o: OldGraph) = PieceRun(store, phone.picked, { TileService.kotlinDecoder }, work, olds = { s -> listOf(o).filter { it.has(s) } }) // the map's own run, before the area's
+        assertNotNull(map(old).bring(west))
+        assertEquals(listOf(west), work.adopted)
+        old.file.delete() // gone before the next is cut: built then
+        assertNotNull(map(old).bring(east))
+        assertEquals(listOf(east), work.built)
+        assertEquals(2, files().size)
+        // of other tiles: never taken for these
+        val changed = Phone(Copy("src", map = false, version = "2").fill(west, east).apply { roads[roads.keys.first { it.first == 14 && it.second / 8 == west.x }] = road(0, 0, "Another") })
+        val again = Work()
+        assertNotNull(PieceRun(store, changed.picked, { TileService.kotlinDecoder }, again, olds = { listOf(oldGraph(area)) }).bring(west))
+        assertEquals(listOf(west), again.built)
+    }
+
+    @Test
     fun aKillMidAdoptionKeepsTheOldFileAndGoesOnAfterTheLastPiece() {
         val area = Copy("src", map = false).fill(west, east)
         val old = oldGraph(area)
