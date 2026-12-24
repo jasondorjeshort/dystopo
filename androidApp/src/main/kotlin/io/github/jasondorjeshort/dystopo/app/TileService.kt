@@ -10,6 +10,7 @@ import io.github.jasondorjeshort.dystopo.app.online.DirectTrace
 import io.github.jasondorjeshort.dystopo.app.options.ShadeService
 import io.github.jasondorjeshort.dystopo.app.online.OnlineTiles
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockPick
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.dem.MergedTile
 import io.github.jasondorjeshort.dystopo.dem.Terrarium
@@ -19,8 +20,10 @@ import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.maplibre.MapLibreSources
 import io.github.jasondorjeshort.dystopo.maplibre.MapLibreStyle
 import io.github.jasondorjeshort.dystopo.maplibre.MapOptions
+import io.github.jasondorjeshort.dystopo.mvt.EdgeTile
 import io.github.jasondorjeshort.dystopo.packs.HeldBlock
 import io.github.jasondorjeshort.dystopo.packs.Holdings
+import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
 import io.github.jasondorjeshort.dystopo.packs.PackRoleZooms
 import io.github.jasondorjeshort.dystopo.png.Inflate
 import io.github.jasondorjeshort.dystopo.png.TerrariumPngDecoder
@@ -123,7 +126,7 @@ class HeldTile internal constructor(
     /** The copy's box cuts the tile. */
     val clipped: Boolean get() = how == How.CLIPPED
 
-    /** The next copy that holds the same tile whole (a browsed one too, the overview not), or null. */
+    /** The next copy that holds the same tile whole (a browsed one too, the overview not), or null; of a [clipped] one the first that does (T600). */
     val nextWhole: HeldTile? by lazy(next)
 
     /** An offline map's (or the overview's) tile, not an area's or a browsed one. */
@@ -193,7 +196,7 @@ class HeldTiles(
      */
     fun at(role: Holdings.Role, z: Int, x: Int, y: Int, up: Int = 0): Sequence<HeldTile> = sequence {
         fun tile(how: HeldTile.How, copy: String, holders: Set<String>, schema: () -> MapSchema?, load: () -> ByteArray?) = HeldTile(role, how, up, copy, z, x, y, holders, { if (role == Holdings.Role.VECTOR) schema() else null }, load) {
-            at(role, z, x, y, up).dropWhile { it.copy != copy || it.how != how }.drop(1).firstOrNull { !it.clipped && it.how != HeldTile.How.OVERVIEW }
+            at(role, z, x, y, up).let { all -> if (how == HeldTile.How.CLIPPED) all else all.dropWhile { it.copy != copy || it.how != how }.drop(1) }.firstOrNull { !it.clipped && it.how != HeldTile.How.OVERVIEW }
         }
         fun ofMap(how: HeldTile.How, copy: String, h: Holdings.Holding?) = tile(how, copy, setOfNotNull(h?.id), { h?.let { MAP_SCHEMAS[it.profile] } ?: MapSchema.UNKNOWN }) { readMap(copy, role, z, x, y) }
         val b = picks(HeldBlock.keyOver(role.layer, z, x, y))
@@ -231,6 +234,57 @@ class HeldTiles(
     /** [read] at this zoom without reading: the copy that should answer. */
     fun find(role: Holdings.Role, z: Int, x: Int, y: Int): HeldTile? = at(role, z, x, y).firstOrNull()
 
+    /**
+     * T600: what the map view draws at a vector tile: [tile], and over it (null: nothing) the [over] whose box cuts it, from which
+     * comes what [tile] lacks ([EdgeTile]). Such a tile is made here: it is under no copy's name ([copy] names both) and no
+     * reader but the map gets it.
+     */
+    class Drawn internal constructor(val tile: HeldTile, val over: HeldTile? = null) {
+        val copy: String get() = if (over == null) tile.copy else "edge:${over.copy}+${tile.copy}"
+    }
+
+    /**
+     * T600 (ADR 0089 item 5, amended 2026-12-24): the vector tile the map view draws at z/x/y, for that view alone: every other
+     * reader, search, routing, the water, the downloads and the deletes, has [read]'s, whole tiles in the order of the block's pick. The two
+     * differ where a map's box cuts the block, at [EDGE_ZOOMS]: there that map ranks as if it held the block to its own depth.
+     * So a tile it holds whole is drawn from it where it is the better by depth, schema and date (a map smaller than a z11 tile
+     * is seen), and at a tile its box cuts, the next copy's whole tile is drawn with what it lacks added from the map; with no
+     * other copy the map's part alone. [bytes]: only tiles that give their bytes, as [read]; else nothing is read, as [find].
+     */
+    fun drawn(z: Int, x: Int, y: Int, bytes: Boolean = false): Drawn? {
+        val role = Holdings.Role.VECTOR
+        val key = HeldBlock.keyOver(role.layer, z, x, y)
+        val cut = if (z !in EDGE_ZOOMS) emptyList() else onlyMaps.filter { m ->
+            val c = m.coverage(role)
+            !m.off && c != null && PackPrecedence.overlaps(c, z, x, y, role.zooms) && !PackPrecedence.contains(c, key.z, key.x, key.y, role.zooms)
+        }
+        if (cut.isEmpty()) return at(role, z, x, y).firstOrNull { !bytes || it.bytes != null }?.let(::Drawn)
+        val all = at(role, z, x, y).toList()
+        val block = picks(key)
+        val ranked = all.mapNotNull { t ->
+            val m = cut.firstOrNull { it.id in t.holders }
+            when {
+                m != null -> m.partsOf(key).firstOrNull { it.copy.id == t.copy }?.copy?.copy(depth = minOf(m.vector!!.maxZoom, key.holds))
+                t.how == HeldTile.How.PICK || t.how == HeldTile.How.HOLDER -> block.parts.firstOrNull { it.copy.id == t.copy }?.copy
+                else -> null // browsed, the overview: after every copy
+            }?.let { it to t }
+        }
+        val order = BlockPick.pick(ranked.map { it.first }, null)?.let { p -> (listOf(p.copy) + p.others).map { c -> ranked.first { it.first === c }.second } }.orEmpty()
+        val usable = (order + all.filter { it !in order }).asSequence().filter { !bytes || it.bytes != null }
+        val first = usable.firstOrNull() ?: return null
+        val next = if (first.clipped) usable.firstOrNull { !it.clipped && it.how != HeldTile.How.OVERVIEW } else null
+        return if (next == null) Drawn(first) else Drawn(next, first)
+    }
+
+    /** T600: the bytes of [d] at tile z/x/y; [read] gives a copy's (the tile service turns a map's cliffs first). */
+    fun bytesOf(d: Drawn, z: Int, x: Int, y: Int, read: (HeldTile) -> ByteArray? = HeldTile::bytes): ByteArray? {
+        val whole = read(d.tile) ?: return d.over?.let(read)
+        val over = d.over?.let(read) ?: return whole
+        return EdgeTile.make(whole, over, z) { dx, dy -> // the neighbours the map draws by itself name their lakes themselves
+            y + dy in 0 until (1 shl z) && drawn(z, Math.floorMod(x + dx, 1 shl z), y + dy)?.let { it.over == null && !it.tile.clipped && it.tile.copy == d.over.copy } == true
+        }
+    }
+
     /** The copy the online path would read tile z/x/y from, or null: where that is what [read] found, the online path answers and counts it. */
     fun online(role: Holdings.Role, z: Int, x: Int, y: Int): String? = onlineReads(route(role), path(role, z, x, y))
 
@@ -240,6 +294,9 @@ class HeldTiles(
         val theirs = sourceSet && (t.how == HeldTile.How.BROWSED || t.copy == online(role, z, x, y))
         return t.takeUnless { theirs && Holdings.ranked(role, z, x, y, onlyMaps, blockOf = picks).first.isEmpty() }
     }
+
+    /** T600: [ahead] for the map view's vector tile: null too where [drawn] has a map's own. */
+    fun aheadDrawn(z: Int, x: Int, y: Int): HeldTile? = ahead(Holdings.Role.VECTOR, z, x, y)?.takeUnless { drawn(z, x, y)?.tile?.ofMap == true }
 
     /** The holding's name of a tile [ahead] gave: an area's, or `cache`. Of several areas sharing the copy, the one [Holdings.ranked] has first. */
     fun nameOf(t: HeldTile): String = if (t.how == HeldTile.How.BROWSED) "cache" else {
@@ -275,8 +332,14 @@ class HeldTiles(
     /**
      * `area:<name>` or `cache` for the request log: the holding whose tile answered ahead of the maps (its bytes found), for
      * tile z/x/y of [kind] (`dem`, `shade`, `contours` read the elevation under them, `osm` the vector tile); null otherwise.
+     * T600: `edge:<map>+area:<name>` (or `+cache`, `+<map>`) for a vector tile joined at a map's edge.
      */
     fun logName(kind: String, z: Int, x: Int, y: Int): String? {
+        if (kind == "osm") drawn(z, x, y, bytes = true)?.let { d ->
+            fun map(t: HeldTile) = t.copy.removePrefix(MAP_COPY).substringBeforeLast('@')
+            if (d.over != null) return "edge:${map(d.over)}+" + if (d.tile.how == HeldTile.How.BROWSED) "cache" else if (d.tile.ofMap) map(d.tile) else "area:${nameOf(d.tile)}"
+            if (d.tile.ofMap) return null
+        }
         val role = if (kind == "osm") Holdings.Role.VECTOR else Holdings.Role.DEM
         val tiles = if (kind == "contours" || kind == "shade") overTiles(z, x, y) else listOf(Triple(z, x, y))
         val t = tiles.firstNotNullOfOrNull { (tz, tx, ty) -> ahead(role, tz, tx, ty)?.takeIf { it.bytes != null } } ?: return null
@@ -286,6 +349,9 @@ class HeldTiles(
     companion object {
         /** How a map's copy is named in a [HeldBlock]; any other is a copy of the held reader's. */
         const val MAP_COPY = "map:"
+
+        /** T600: the zooms a map's edge tile is joined at ([drawn]); above them its part of a tile is a speck. */
+        val EDGE_ZOOMS = 8..14
 
         /** The deepest elevation zoom any holding stores (`OnlineTiles.DEM_MAX_ZOOM`). */
         const val MAX_DEM = 15
@@ -616,7 +682,7 @@ class TileService(
     /** What answers the map's tile [t] now: [copyNow], for a contour or shade tile that of each elevation tile it is made from. */
     private fun copyNow(t: ServedTiles.Tile): String? = when (t.kind) {
         "dem" -> copyNow(Holdings.Role.DEM, t.z, t.x, t.y)
-        "osm" -> copyNow(Holdings.Role.VECTOR, t.z, t.x, t.y)
+        "osm" -> held.drawn(t.z, t.x, t.y)?.copy // T600: both copies of a tile joined at a map's edge
         else -> held.overTiles(t.z, t.x, t.y).map { (z, x, y) -> copyNow(Holdings.Role.DEM, z, x, y) }.takeIf { l -> l.any { it != null } }?.joinToString(",")
     }
 
@@ -636,7 +702,7 @@ class TileService(
      */
     fun answer(kind: String, z: Int, x: Int, y: Int, asked: String?, make: () -> TileResult): TileResult {
         val t = ServedTiles.Tile(kind, z, x, y)
-        fun tag() = (copyNow(t) ?: madeFrom(t))?.let { "\"%08x\"".format(CRC32().apply { update("$it ${bytesHeld(t)}".toByteArray()) }.value) }
+        fun tag() = (copyNow(t) ?: madeFrom(t))?.let { ServedTiles.tag(it, bytesHeld(t)) }
         if (asked != null && asked == tag()) {
             servedTiles.note(t, copyNow(t))
             servedTiles.same()
@@ -649,12 +715,16 @@ class TileService(
         return TileResult(r.status, r.contentType, r.body, r.widerZoom, mapOf("ETag" to etag))
     }
 
-    /** The stored size of a copy's tile, which tells a tile fetched again under the same name from the one before it (0: a map's, which does not change). */
-    private fun bytesHeld(t: ServedTiles.Tile): Long {
-        val role = if (t.kind == "osm") Holdings.Role.VECTOR else Holdings.Role.DEM
-        val ext = if (t.kind == "osm") "pbf" else "png"
-        val tiles = if (t.kind == "osm" || t.kind == "dem") listOf(Triple(t.z, t.x, t.y)) else held.overTiles(t.z, t.x, t.y)
-        return tiles.sumOf { (z, x, y) -> copyNow(role, z, x, y)?.takeIf { !it.startsWith(HeldTiles.MAP_COPY) }?.let { OnlineService.get().heldReader.size(it, z, x, y, ext) } ?: 0L }
+    /**
+     * The stored sizes of the tiles the copies of [t] gave, which tell a tile fetched again under the same name from the one before
+     * it (0: a map's elevation, whose name has the archive's identity). T600: at a map's edge the whole tile's and the map's.
+     */
+    private fun bytesHeld(t: ServedTiles.Tile): List<Long> {
+        if (t.kind == "osm") return held.drawn(t.z, t.x, t.y)?.let { d -> listOfNotNull(d.tile, d.over) }.orEmpty().map { h ->
+            (if (h.ofMap) packs.sizeOf(h.copy, t.z, t.x, t.y) else OnlineService.get().heldReader.size(h.copy, t.z, t.x, t.y, "pbf")) ?: 0L
+        }
+        val tiles = if (t.kind == "dem") listOf(Triple(t.z, t.x, t.y)) else held.overTiles(t.z, t.x, t.y)
+        return tiles.map { (z, x, y) -> copyNow(Holdings.Role.DEM, z, x, y)?.takeIf { !it.startsWith(HeldTiles.MAP_COPY) }?.let { OnlineService.get().heldReader.size(it, z, x, y, "png") } ?: 0L }
     }
 
     /** An area is being downloaded over the view. */
@@ -680,7 +750,10 @@ class TileService(
     }
 
     /** `GET /holdings` `picks`: the picks' figures and the tiles drawn again. */
-    fun picksJson(): Map<String, Any?> = picks.json() + ("served" to servedTiles.json())
+    fun picksJson(): Map<String, Any?> = picks.json() + ("served" to servedTiles.json()) + ("edges" to edgeTiming.json())
+
+    /** T600: each vector tile joined at a map's edge ([HeldTiles.drawn]), the two copies' reads apart. */
+    private val edgeTiming = Timing(keepRecent = 40)
     // end T565b
 
     /** T356: the request log's name of the holding that answered tile z/x/y of [kind] in place of the maps, or null. */
@@ -1082,7 +1155,9 @@ class TileService(
         // the phone answers in its place, or the overview answers at once and the network's tile is fetched behind it, under the
         // setting "More detail from online" (Holdings.vectorTile).
         // T565b: the door says which copy, a map's too.
-        val first = held.find(Holdings.Role.VECTOR, z, x, y)
+        // T600: at a map's edge its whole tiles, or another copy's tile with what it lacks from the map (HeldTiles.drawn).
+        val now = held.drawn(z, x, y)
+        val first = now?.tile
         val o = online
         val a by lazy { o?.vectorAnswer(z, x, y) }
         fun online(): TileResult? = when (a?.serves) {
@@ -1091,22 +1166,31 @@ class TileService(
             else -> null
         }
         // What the online path would read itself, or nothing here: it answers, and counts it (nothing is read twice).
-        if (first == null || first.copy == held.online(Holdings.Role.VECTOR, z, x, y)) online()?.let { return it }
-        val t = first?.let { held.read(Holdings.Role.VECTOR, z, x, y, HeldTiles.HERE) }
+        if (first == null || now.over == null && first.copy == held.online(Holdings.Role.VECTOR, z, x, y)) online()?.let { return it }
+        val d = first?.let { held.drawn(z, x, y, bytes = true) }
+        val t = d?.tile
         if (first != null && t == null) online()?.let { return it }
         if (o != null && (t == null || t.clipped || t.how == HeldTile.How.OVERVIEW)) {
             if (a!!.fetchBehind) o.fetchBehind(z, x, y)
             // T565b: a tile clipped at the map's edge is drawn now, the whole one fetched behind it under the same setting.
             else if (io.github.jasondorjeshort.dystopo.app.online.OnlineDetail.on && z <= OnlineTiles.OSM_MAX_ZOOM && clipped(Holdings.Role.VECTOR, z, x, y) && o.onlineMember().let { it.allowed && z <= it.storedMaxZoom }) o.fetchBehind(z, x, y)
         }
-        if (t != null) return ok(osm, "application/x-protobuf", if (t.ofMap) atGenerationPriority { cliffs.orient(z, x, y, t.bytes!!, cliffDir(t.copy, z, x, y)) } else t.bytes!!)
+        fun drawn(c: HeldTile): ByteArray = if (c.ofMap) atGenerationPriority { cliffs.orient(z, x, y, c.bytes!!, cliffDir(c.copy, z, x, y)) } else c.bytes!!
+        if (d?.over != null) {
+            val parts = listOf(d.tile, d.over).associateWith(::drawn)
+            val started = System.nanoTime()
+            val made = held.bytesOf(d, z, x, y, parts::getValue)!!
+            edgeTiming.add((System.nanoTime() - started) / 1e6, mapOf("tile" to "$z/$x/$y", "bytes" to made.size, "copies" to d.copy))
+            return ok(osm, "application/x-protobuf", made)
+        }
+        if (t != null) return ok(osm, "application/x-protobuf", drawn(t))
         // T254: no pack stores it (no server set, or a pack's level missing the tile): cut from the nearest ancestor a pack holds.
         packWider.vector(z, x, y)?.let { c -> return TileResult(200, "application/x-protobuf", c.bytes, widerZoom = c.fromZoom).also { osm.served.incrementAndGet(); osm.bytes.addAndGet(c.bytes.size.toLong()) } }
         return TileResult.notFound().also { osm.notFound.incrementAndGet() }
     }
 
     /** T254: vector tiles cut from the nearest ancestor on the phone, for a tile nothing holds ([osmTile]); T565b: an area's too, as the pick has them. */
-    val packWider = io.github.jasondorjeshort.dystopo.app.online.WiderZoom(version = { picks.generation }) { az, ax, ay -> held.read(Holdings.Role.VECTOR, az, ax, ay, HeldTiles.HERE)?.bytes }
+    val packWider = io.github.jasondorjeshort.dystopo.app.online.WiderZoom(version = { picks.generation }) { az, ax, ay -> held.drawn(az, ax, ay, bytes = true)?.let { held.bytesOf(it, az, ax, ay) } }
 
     /**
      * T63: runs [block] at the generation pool's niceness ([GEN_NICE]) and restores the thread's own after: cliff

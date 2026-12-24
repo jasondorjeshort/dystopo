@@ -61,6 +61,9 @@ class Pack(val name: String, val file: File) : AutoCloseable {
     /** Tile bytes with the archive's tile compression undone, or null when absent. */
     fun tile(z: Int, x: Int, y: Int): ByteArray? = synchronized(lock) { reader.tile(z, x, y) }
 
+    /** T600: the tile's stored bytes, without reading it. */
+    fun sizeOf(z: Int, x: Int, y: Int): Long? = synchronized(lock) { reader.findEntry(z, x, y)?.length?.toLong() }
+
     /**
      * T565b: the tiles of block [key] the archive holds whole: those its directory lists, inside its box ([coverage]). Reads the
      * directory (at most 85 lookups, kept leaves after the first), no tile.
@@ -198,6 +201,9 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
     /** T565b: tile z/x/y of the archive [copyOf] names [copy]; null when it lacks it or is not open. */
     fun read(copy: String, role: Holdings.Role, z: Int, x: Int, y: Int): ByteArray? =
         (if (role == Holdings.Role.DEM) regions.firstOrNull { it.demId == copy }?.dem else regions.firstOrNull { it.osmId == copy }?.osm ?: world?.takeIf { copy == worldId })?.tile(z, x, y)
+
+    /** T600: the stored size of vector tile z/x/y of the archive [copyOf] names [copy], from its directory; null when it lacks it. */
+    fun sizeOf(copy: String, z: Int, x: Int, y: Int): Long? = (regions.firstOrNull { it.osmId == copy }?.osm ?: world?.takeIf { copy == worldId })?.sizeOf(z, x, y)
 
     /** The pack name an archive belongs to (T264: [WORLD_NAME] for the world overview). */
     fun packOf(p: Pack): String? = if (p === world) WORLD_NAME else regions.firstOrNull { it.dem === p || it.osm === p }?.name
