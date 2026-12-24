@@ -659,7 +659,7 @@ means anything.
 - **`hashes`**: every tile of the block is known. The hash is `TileHash.block` over its tiles' `TileHash`
   (`shared/.../areas/TileHash.kt`), so a phone with a hash per tile works out the same one. Equal: nothing to fetch, whatever
   `version` and `dataMs` say. Different: ask for the block's tiles, below. The first byte is `TileHash.VERSION`; another first
-  byte is another definition, and says neither "equal" nor "changed" (`TileHash.same`): take the block as `unknown`. `TileHash.block`
+  byte is another definition, and says neither "equal" nor "changed" (`TileHash.same`): go on as with an older server (below). `TileHash.block`
   throws on a tile's hash with another first byte, so look at the kept ones before calling it.
 - **`unknown`**: at least one tile is not held here (nobody asked for it yet, or the cache dropped it), or is one the server
   makes when it is asked: the public tile merged with an offline map's cut edge. A tile that is there and cannot be read (tried
@@ -674,7 +674,7 @@ means anything.
 (`20261220_080001_pt`) where the public tile is served, `best-v2` where elevation is rendered, joined with a dot when it is
 several. It is a name, to be compared for equality only. `version` and `dataMs` are the block's own: an offline map added elsewhere does
 not move them, unlike the route-wide versions of `/version` and `X-Dystopo-Version`, so never compare them with those. `null`: the server has not learnt its planet build yet
-(asking `/version` or any `/osm` tile makes it), or serves nothing there (elevation at z0 to z5); treat it as no version.
+(asking `/version` or any `/osm` tile makes it), or serves nothing there (elevation at z0 to z5); keep the block, and ask again at the next refresh.
 
 **`dataMs`** is the date of the data, milliseconds since 1970, the latest among what the block's tiles come from, or `null` when no
 date is known. "Newer" (ADR 0089 item 6) is a later one from the same server. By layer:
