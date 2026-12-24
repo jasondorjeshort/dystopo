@@ -560,6 +560,9 @@ class PieceRun(
         fun holds(stamp: String?, now: Long): Boolean = stamp != null && !over(now) && (why is Changing || stamp == this.stamp)
     }
 
+    /** The blocks that failed in this run: taking one over and then building it is one failure, not two ([Fault.times]). */
+    private val counted = HashSet<Square>()
+
     /** Runs [work] for block [s]; a failure that is its tiles' goes to [faults], any other (a full disk, a Cancel, no memory) is thrown. */
     private fun tried(s: Square, faults: MutableMap<Square, Fault>, work: () -> Unit) {
         at = null
@@ -568,7 +571,8 @@ class PieceRun(
             val stamp = if (e is Changing) "" else at?.takeIf { it.first == s && (e is IOException || e is RuntimeException) }?.second ?: throw e
             val reopened = e is IOException && e !is Changing && moved(s) != was
             val before = had[s]?.takeIf { it.stamp == stamp }?.times ?: 0
-            faults[s] = Fault(stamp, e, clock(), if (reopened) before else before + 1, reopened).also { had[s] = it }
+            val times = if (reopened) before else if (counted.add(s)) before + 1 else maxOf(1, before)
+            faults[s] = Fault(stamp, e, clock(), times, reopened).also { had[s] = it }
         } finally { at = null }
     }
 
@@ -612,9 +616,10 @@ class PieceRun(
     fun all(old: OldGraph?, squares: List<Square>, skip: Set<Square> = emptySet(), passed: (Square) -> Unit): Map<Square, Fault> {
         val left = LinkedHashSet(squares.filter { it !in skip && lacks(it) })
         val faults = LinkedHashMap<Square, Fault>()
+        counted.clear()
         for (s in old?.blocks.orEmpty()) if (s !in skip) tried(s, faults) {
             adopt(old!!, s)
-            if (s in left && steady(s) { bringOnce(s, now(), build = false) } != null) { left -= s; at = null; passed(s) } // else another copy's tiles are picked there
+            if (s in left && steady(s) { bringOnce(s, now(), build = false) } != null) { left -= s; at = null; had -= s; passed(s) } // else another copy's tiles are picked there
         }
         for (s in left) { faults -= s; tried(s, faults) { bring(s); had -= s; passed(s) } }
         for (s in faults.filterValues { it.reopened }.keys) { faults -= s; tried(s, faults) { bring(s); had -= s; passed(s) } } // T578b: at once, from the maps as they are now

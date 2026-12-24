@@ -573,13 +573,15 @@ class RoutePiecesTest {
 
     @Test
     fun aBlockThatAlwaysFailsIsTriedLessAndLessOften() {
-        val phone = Phone(Copy("src", map = false).fill(west, east))
+        val area = Copy("src", map = false).fill(west, east)
+        val phone = Phone(area)
+        val old = oldGraph(area) // so each run fails twice there, taking the block over and building it: once for the pause
         var now = 0L
         var bad = true
         val picked = failing(phone) { bad }
         val had = HashMap<Square, PieceRun.Fault>()
         val store = PieceStore(pieces)
-        fun all() = PieceRun(store, { picked }, { TileService.kotlinDecoder }, Work(), clock = { now }, had = had).all(null, both) {}
+        fun all() = PieceRun(store, { picked }, { TileService.kotlinDecoder }, Work(), clock = { now }, had = had).all(old, both) {}
         val pauses = (1..12).map { all().getValue(west).pauseMs.also { now += it } }
         assertEquals(listOf(1L, 2L, 4L, 8L).map { it * RoutePieces.FAILED_MS }, pauses.take(4))
         assertEquals(PieceStore.WAIT_MS, pauses.last(), "at most a day")
