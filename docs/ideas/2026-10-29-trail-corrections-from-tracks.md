@@ -43,6 +43,14 @@ finds the few hundred metres worth looking at. Anchors: the track store and GPX
   `app/divergence/`, the setting "Show trail disagreements"; `docs/PLANNING.md` › Your tracks against the mapped
   trails). Left: the opt-in send of a stretch to OpenStreetMap, after ADR 0042's build.
 
-New: 2026-12-24, coordinator (claude-opus-5-6): a track on snow is not proof that the trail is wrong. Leaving the trail is normal on snow, yet one traversal with every fix at 10 m or better confirms a stretch by itself (`GOOD_ACCURACY_M` in `shared/.../routing/TrailDivergence.kt`), and so do two winter days (`MIN_DAYS`); nothing in the code knows snow or season. Decide how a stretch walked on snow is told apart (the date and height, snow data, or asking the user), keep it as the winter line instead of marking the trail, and settle this before the send below is built.
-
-Plan: the detection and its marker are built (the trail divergence marker, `app/divergence/DivergenceStore.kt`). What is left is the send, the owner's "yes, with connecting to OpenStreetMap opt-in" (2026-10-29): one Opus-class pass that offers a divergent stretch for upload through ADR 0042's confirmation and trimming, behind an opt-in to connect to OpenStreetMap, off until the user turns it on. Check first that ADR 0042's upload has shipped; the strings in the report.
+Plan: snow first, then the send; one Opus-class pass now for snow. The detection and its marker are built, but a track on snow is no proof
+that the trail is wrong, and today one precise traversal (`GOOD_ACCURACY_M`) or two winter days (`MIN_DAYS`) confirm a stretch.
+(1) `shared/.../routing/TrailDivergence.kt`: a pure "snow possible" rule from the date, the height (the track's, else the terrain's) and the
+latitude, both hemispheres, set wide, its table and source chosen by a short survey (ADR 0044) and replaced by real snow data if
+`2026-12-07-snow-cover-from-satellite.md` lands. Traversals under it never confirm a stretch; a stretch with only those is kept as a
+winter line, no trail disagreement. (2) `app/divergence/`: a winter line gets its own mark and words, says snow is a guess from date and
+height, and keeps Dismiss; `GET /divergence` and `devtool divergence` (a date for its synthetic tracks) report which rule spoke. Verify:
+`TrailDivergenceTest` (two winter days, one precise winter track, winter plus summer, low ground, the southern half, no time or height);
+devtool and a phone frame near `rainier`. Out of scope: asking the user, routing on winter lines, the send.
+On landing, keep the file with the send as its Plan: the owner's "yes, with connecting to OpenStreetMap opt-in" (2026-10-29), a stretch
+offered through ADR 0042's confirmation and trimming, off until turned on, never a winter line, once ADR 0042 is accepted and built.
