@@ -5,7 +5,6 @@ import android.content.Context
 import android.os.Build
 import android.os.Debug
 import android.os.SystemClock
-import io.github.jasondorjeshort.dystopo.mvt.LineLabels
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.io.File
 
@@ -148,8 +147,7 @@ class Routes(private val app: DystopoApp) {
                     else -> t.contourTile(z, x, y)
                 }
             }
-            val body = if (kind == "osm" && res.status == 200) LineLabels.asPoints(res.body) else res.body // T601: lake names on lines
-            return Response(res.status, res.contentType, body, res.headers) // T254: the wider-zoom header
+            return Response(res.status, res.contentType, ServedTiles.body(kind, res.status, res.body), res.headers) // T254: the wider-zoom header
         }
         glyph.matchEntire(r.path)?.let { m ->
             val res = app.tiles.glyph(m.groupValues[1], m.groupValues[2])
