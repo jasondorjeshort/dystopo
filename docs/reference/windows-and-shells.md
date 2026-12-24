@@ -21,6 +21,8 @@ What holds on the development machine for every agent. The rules these facts sup
 - A heredoc or quoted text with backticks in the same Bash call as a git command is refused by the
   guard as an unexpanded argument (it reads the backticks as substitutions). Put the git command in a
   call of its own, after the call that writes the text.
+- An unquoted variable in a git command (`git commit -F $M/msg`) is refused the same way, and nothing in
+  that Bash call runs. Write the value out, or quote it (`"$M/msg"`).
 - If `java` is not on PATH in a shell, set `JAVA_HOME` (path in `machines.md`); the git hooks need it.
 
 ## Working directory and git
