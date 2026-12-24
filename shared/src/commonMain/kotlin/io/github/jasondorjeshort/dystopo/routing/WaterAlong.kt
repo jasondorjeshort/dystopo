@@ -5,6 +5,7 @@ import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import io.github.jasondorjeshort.dystopo.model.RoutePoint
 import io.github.jasondorjeshort.dystopo.mvt.Feature
 import io.github.jasondorjeshort.dystopo.mvt.Geometry
+import io.github.jasondorjeshort.dystopo.mvt.LineLabels
 import io.github.jasondorjeshort.dystopo.mvt.MvtDecoder
 import io.github.jasondorjeshort.dystopo.mvt.TilePoint
 import io.github.jasondorjeshort.dystopo.mvt.Value
@@ -369,7 +370,11 @@ object WaterAlong {
             layers["water"]?.let { l ->
                 val sc = UNITS.toDouble() / l.extent
                 val labels = layers["water_name"]?.features?.mapNotNull { f ->
-                    val pt = (f.geometry as? Geometry.Points)?.points?.firstOrNull() ?: return@mapNotNull null
+                    val pt = when (val g = f.geometry) {
+                        is Geometry.Points -> g.points.firstOrNull()
+                        is Geometry.Lines -> LineLabels.point(g, layers.getValue(LineLabels.LAYER).extent) // T601: public tiles name most lakes by a line
+                        else -> null
+                    } ?: return@mapNotNull null
                     Triple(ox + pt.x * sc, oy + pt.y * sc, text(f, "name"))
                 } ?: emptyList()
                 for (f in l.features) {

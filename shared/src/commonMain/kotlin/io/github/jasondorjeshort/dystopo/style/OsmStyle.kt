@@ -123,6 +123,7 @@ class OsmStyle(val name: String, val layers: List<StyleLayer>) {
                     sortKey = o["sort"] as? String,
                     italic = o["italic"] as? Boolean ?: false,
                     textOptional = o["text-optional"] as? Boolean ?: false,
+                    beside = o["beside"] as? Boolean ?: false,
                 )
                 else -> throw IllegalArgumentException("unknown type '$type' (fill, line, symbol, contours)")
             }
@@ -209,6 +210,8 @@ sealed class StyleLayer {
         val sortKey: String?,
         val italic: Boolean,
         val textOptional: Boolean = false,
+        /** T601: a label without a marker whose place is taken may sit below, above, right or left of its point instead. */
+        val beside: Boolean = false,
     ) : StyleLayer()
 
     /** Where the contour lines draw relative to the other layers. */

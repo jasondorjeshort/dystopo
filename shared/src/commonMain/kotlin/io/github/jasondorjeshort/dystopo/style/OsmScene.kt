@@ -4,6 +4,7 @@ import io.github.jasondorjeshort.dystopo.geo.TileId
 import io.github.jasondorjeshort.dystopo.mvt.Feature
 import io.github.jasondorjeshort.dystopo.mvt.Geometry
 import io.github.jasondorjeshort.dystopo.mvt.GeometryType
+import io.github.jasondorjeshort.dystopo.mvt.LineLabels
 import io.github.jasondorjeshort.dystopo.mvt.VectorTile
 import kotlin.math.hypot
 import kotlin.math.roundToLong
@@ -210,21 +211,23 @@ class OsmScene(
                                 points += LabelRequest(layer, lines, x, y, sort = sort)
                             }
                         }
-                        is Geometry.Lines -> {
+                        is Geometry.Lines -> if (layer.placement == Placement.POINT) {
+                            // T601: a level label on a line, at the one point every tile agrees on (from the uncut line).
+                            val p = LineLabels.point(g, tl.extent) ?: continue
+                            val x = place.x(p)
+                            val y = place.y(p)
+                            if (!LineLabels.inTile(p, tl.extent) || !image.containsHalfOpen(x, y)) continue
+                            count.features++
+                            count.vertices++
+                            points += LabelRequest(layer, lines, x, y, sort = sort)
+                        } else {
                             val clipped = g.lines.flatMap { Clip.polyline(place.transform(it), clip) }
                             if (clipped.isEmpty()) continue
                             count.features++
                             count.vertices += clipped.sumOf { it.size / 2 }
-                            if (layer.placement == Placement.LINE) {
-                                val entry = linePieces.getOrPut(lines) { sort to ArrayList() }
-                                entry.second += clipped
-                                if (sort < entry.first) linePieces[lines] = sort to entry.second
-                            } else {
-                                // A point label on a line goes at the middle of its longest piece.
-                                val longest = clipped.maxBy { length(it) }
-                                val (mx, my) = midpoint(longest)
-                                if (place.rect.containsHalfOpen(mx, my)) points += LabelRequest(layer, lines, mx, my, sort = sort)
-                            }
+                            val entry = linePieces.getOrPut(lines) { sort to ArrayList() }
+                            entry.second += clipped
+                            if (sort < entry.first) linePieces[lines] = sort to entry.second
                         }
                         is Geometry.Polygons -> if (layer.placement == Placement.POINT) {
                             // Rough anchor: the centroid of the exterior's vertices, if this tile owns it.
@@ -261,20 +264,6 @@ class OsmScene(
             var s = 0.0
             for (i in 1 until pts.size / 2) s += hypot(pts[2 * i] - pts[2 * i - 2], pts[2 * i + 1] - pts[2 * i - 1])
             return s
-        }
-
-        private fun midpoint(pts: DoubleArray): Pair<Double, Double> {
-            val half = length(pts) / 2
-            var s = 0.0
-            for (i in 1 until pts.size / 2) {
-                val d = hypot(pts[2 * i] - pts[2 * i - 2], pts[2 * i + 1] - pts[2 * i - 1])
-                if (s + d >= half && d > 0) {
-                    val t = (half - s) / d
-                    return (pts[2 * i - 2] + (pts[2 * i] - pts[2 * i - 2]) * t) to (pts[2 * i - 1] + (pts[2 * i + 1] - pts[2 * i - 1]) * t)
-                }
-                s += d
-            }
-            return pts[0] to pts[1]
         }
     }
 }

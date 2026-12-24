@@ -70,6 +70,9 @@ data class MapLibreSources(
  *   place it fits (`text-variable-anchor`), and a layer with `text-optional` keeps the icon when its
  *   text fits nowhere. Without a sprite, markers are discs (a `circle` layer, no collisions) with the
  *   label below and a marker `text` glyph drawn on the disc.
+ * - A point label on a line (`water_name` in public tiles, T601) needs the point in the tile: MapLibre's `line-center`
+ *   takes the middle of each tile's cut piece, so a long lake was named in several tiles. Whoever serves the tiles makes
+ *   the points ([io.github.jasondorjeshort.dystopo.mvt.LineLabels.asPoints]); the filter here takes points only.
  * - Label priority: the devtool places symbol layers in list order (first wins); MapLibre places the
  *   topmost layer first, so symbol layers are emitted in reverse. Contour labels are the lowest.
  * - Sizes: text sizes, halos and marker sizes are multiplied by [BASE_TEXT_SCALE] (readable labels by
@@ -479,6 +482,8 @@ class MapLibreStyle(
                 layout["symbol-placement"] = "line"
                 layout["symbol-spacing"] = round1(l.spacing * textScale.coerceAtLeast(1.0))
                 layout["text-max-angle"] = 40
+            } else if (l.beside && marker == null) {
+                layout["text-variable-anchor"] = listOf("center", "top", "bottom", "left", "right") // T601: the devtool's order (LabelPlacer)
             } else if (marker != null) {
                 layout["text-anchor"] = "top"
                 layout["text-offset"] = listOf(0.0, marker.size * scale / 2 / (l.size.at(14.0) * scale) + 0.3)
