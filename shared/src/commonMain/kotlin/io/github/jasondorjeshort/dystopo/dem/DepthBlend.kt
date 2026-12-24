@@ -32,7 +32,7 @@ class DepthBlend(
     private val load: (z: Int, x: Int, y: Int) -> FloatArray?,
 ) {
     /** The same tiles with nothing cut: what is read where no zoom holds a place. */
-    private val past: DepthBlend? = if (cut == null || minZoom >= 0) null else DepthBlend(minZoom, maxZoom, bandM, has, null, load)
+    private val past: DepthBlend? = if (cut == null) null else DepthBlend(minZoom, maxZoom, bandM, has, null, load)
     private val made = HashMap<String, FloatArray>()
     private val upTo = HashMap<String, DemPyramid>()
 
@@ -118,7 +118,7 @@ class DepthBlend(
     private fun gaps(z: Int, x: Int, y: Int): List<Gap> {
         val n = 1 shl z
         val out = ArrayList<Gap>()
-        for (dy in 0..0) for (dx in -1..1) {
+        for (dy in -1..1) for (dx in -1..1) {
             if (x + dx !in 0 until n || y + dy !in 0 until n) continue
             val x0 = dx.toDouble()
             val y0 = dy.toDouble()
@@ -126,7 +126,7 @@ class DepthBlend(
                 out += Gap(x0, y0, x0 + 1, y0 + 1)
                 continue
             }
-            val b = cut?.invoke(z, x + dx, y + dy)?.takeIf { cut!!.invoke(z - 1, (x + dx) shr 1, (y + dy) shr 1) != null } ?: continue
+            val b = cut?.invoke(z, x + dx, y + dy) ?: continue
             val west = (WebMercator.lonToX(b.minLon, z) - x).coerceIn(x0, x0 + 1)
             val east = (WebMercator.lonToX(b.maxLon, z) - x).coerceIn(x0, x0 + 1)
             val north = (WebMercator.latToY(b.maxLat, z) - y).coerceIn(y0, y0 + 1)

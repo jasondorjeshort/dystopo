@@ -685,12 +685,17 @@ class TileService(
         for (a in areasNow()) a.dem?.let { low = minOf(low, it.minZoom) }
         return low.coerceIn(0, HeldTiles.MAX_DEM)
     }
+    /** [HeldPicks.generation], moved first where the maps or areas are others than when a block was last asked for. */
+    private fun holdsNow(): Long {
+        picks.holdings
+        return picks.generation
+    }
     private val packsLow = packs.demPacks.minOfOrNull { it.header.minZoom } ?: HeldTiles.MAX_DEM
 
     /** The looks at what the phone holds under the tiles made here. A map's tile cut at its box counts to the box; while the network may be asked, which has the ground past it as deep, as it is stored. */
     val looks = ElevationLooks(
         ::lowZoom, { z, x, y -> held.find(Holdings.Role.DEM, z, x, y) }, { h -> OnlineService.get().heldReader.size(h.copy, h.z, h.x, h.y, "png") },
-        { h -> if (online?.onlineMember()?.allowed == true) null else held.boxOf(h) }, { picks.generation }, { areasNow().isNotEmpty() },
+        { h -> if (online?.onlineMember()?.allowed == true) null else held.boxOf(h) }, ::holdsNow, { areasNow().isNotEmpty() },
     ) { z, x, y -> DirectSources.contourOptions(contourOptions, online, z, x, y) }
 
     /** The maps answer the ground of the tile made from [e] by themselves; [inside]: their paths take the tile. */
@@ -762,7 +767,7 @@ class TileService(
      */
     fun answer(kind: String, z: Int, x: Int, y: Int, asked: String?, make: () -> TileResult): TileResult = answers.answer(kind, z, x, y, asked, make)
 
-    private val answers = TileAnswers(servedTiles, { picks.generation }, { running().isNotEmpty() }, ::elevationOf, ::copiesNow, ::tagOf, ::lookAgain)
+    private val answers = TileAnswers(servedTiles, ::holdsNow, { running().isNotEmpty() }, ::elevationOf, ::copiesNow, ::tagOf, ::lookAgain)
 
     /**
      * The stored sizes of the tiles the copies of [t] gave, which tell a tile fetched again under the same name from the one before
@@ -806,7 +811,7 @@ class TileService(
             val v = MapViewport.current
             val b = io.github.jasondorjeshort.dystopo.packs.PackPrecedence.tileBounds(t.z, t.x, t.y)
             v == null || b.maxLon > v.minLon && b.minLon < v.maxLon && b.maxLat > v.minLat && b.minLat < v.maxLat
-        }, ::refreshComing, downloadingInView()) { t -> copiesNow(t, elevationOf(t)) }
+        }, ::refreshComing, downloading = downloadingInView()) { t -> copiesNow(t, elevationOf(t)) }
         if (servedTiles.waiting) again = true
         if (found.isNotEmpty()) redrawnAt = now
         return found.any { it.kind != "osm" } to found.any { it.kind == "osm" }
@@ -1291,7 +1296,7 @@ class TileService(
     }
 
     /** T41: cliff ticks on the downhill side, from the DEM pack under the tile; T49: cached on disk with the contours. */
-    val cliffs = CliffTiles(counters.cliffs, { picks.generation }) { contourCache } // T65: cumulative counters
+    val cliffs = CliffTiles(counters.cliffs, ::holdsNow) { contourCache } // T65: cumulative counters
 
     /** T568: [bytes], vector tile z/x/y of [c], with its cliffs' ticks downhill. */
     private fun turned(c: HeldTile, z: Int, x: Int, y: Int, bytes: ByteArray): ByteArray = atGenerationPriority {

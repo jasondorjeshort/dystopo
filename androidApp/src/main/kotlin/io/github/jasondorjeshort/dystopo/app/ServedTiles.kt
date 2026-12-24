@@ -102,7 +102,7 @@ class ServedTiles(private val keep: Int = 400) {
      * T568: while [downloading] says an area is being fetched over the view, a vector tile whose ticks alone changed waits for its end:
      * each elevation tile that lands would lay a frame over the map ([io.github.jasondorjeshort.dystopo.app.online.CoveredOsmRefresh]) for a few ticks.
      */
-    fun stale(inView: (Tile) -> Boolean, coming: (kind: String) -> Boolean = { false }, downloading: Boolean = false, at: Long = System.currentTimeMillis(), now: (Tile) -> List<Copy>): List<Tile> {
+    fun stale(inView: (Tile) -> Boolean, coming: (kind: String) -> Boolean = { false }, at: Long = System.currentTimeMillis(), downloading: Boolean = false, now: (Tile) -> List<Copy>): List<Tile> {
         val asked = synchronized(this) { answers.map { it.key to it.value } }
         val found = ArrayList<Change>()
         var left = false

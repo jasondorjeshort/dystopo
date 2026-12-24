@@ -222,7 +222,7 @@ class PickedTile(
     fun surface(fetched: (z: Int, x: Int, y: Int) -> Boolean = { _, _, _ -> false }, fetch: (z: Int, x: Int, y: Int) -> Read? = { _, _, _ -> null }): DepthBlend {
         asked = fetched
         read.clear()
-        return DepthBlend(low, HeldTiles.MAX_DEM, has = { z, x, y -> from.has(z, x, y) || fetched(z, x, y) }, cut = if (from.hasCuts) from::cut else null) { z, x, y ->
+        return DepthBlend(low, HeldTiles.MAX_DEM, has = { z, x, y -> from.has(z, x, y) || fetched(z, x, y) }, cut = null) { z, x, y ->
             val h = from.at(z, x, y)
             if (h != null) read(h, from.nameAt(z, x, y)!!)
             else if (fetched(z, x, y)) TileId(z, x, y).let { t -> if (t !in read) read[t] = fetch(z, x, y); read[t]?.cells } // once: every zoom of the surface sees the same
