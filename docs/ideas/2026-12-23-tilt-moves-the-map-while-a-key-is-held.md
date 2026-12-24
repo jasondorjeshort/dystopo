@@ -15,5 +15,7 @@ if they leave a need to move the map by hand.
 Anchor: `androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/map/VolumeKeyZoom.kt` (the held key, which
 the three views also want: only one can have it).
 
+Last in line: both holds were given to other uses on 2026-12-23, so tilt has no key now.
+
 ## Open
 - Speed against angle, and the still zone in the middle: only a real phone in real mitts can tune it.
