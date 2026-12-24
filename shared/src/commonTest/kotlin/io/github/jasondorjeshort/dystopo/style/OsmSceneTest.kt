@@ -236,6 +236,37 @@ class OsmSceneTest {
         assertTrue(glyphs.zipWithNext().all { (a, b) -> b.x > a.x }, "left to right")
     }
 
+    /** T601: a lake whose name is a line (public tiles), across the seam and cut in neither tile. */
+    @Test
+    fun aLakeNamedByALineGetsOneLevelLabelAcrossASeam() {
+        val lake = mapOf("class" to s("lake"), "name" to s("Test Lake"))
+        val tiles = listOf(
+            tile(14, 100, 200, "water_name" to listOf(line(lake, 3096, 1000, 4096, 2000, 6096, 2000))),
+            tile(14, 101, 200, "water_name" to listOf(line(lake, -1000, 1000, 0, 2000, 2000, 2000))),
+        )
+        val scene = OsmScene.build(DefaultOsmStyle.style, tiles, seamWindow)
+        val req = scene.labels.single { it.layer.id == "water-names" }
+        assertEquals(null, req.path, "level, not along the line")
+        // 1414 + 2000 units long: its middle is 293 units past the bend, in the right-hand tile.
+        assertEquals((4096 + 293) / 16.0, req.x, 1e-9)
+        assertEquals(2000 / 16.0, req.y, 1e-9)
+    }
+
+    /** T601: a lake longer than any tile sees: each tile holds a cut piece, one names it. */
+    @Test
+    fun aLongLakeCutInEveryTileIsNamedOnce() {
+        val lake = mapOf("class" to s("lake"), "name" to s("Long Lake"))
+        // From 500 to 500 + 4 tiles, as tiles 100 to 104 carry it with a buffer of one tile.
+        val tiles = (0..4).map { i ->
+            val from = maxOf(500 - i * 4096, -4096)
+            val to = minOf(500 + 4 * 4096 - i * 4096, 2 * 4096)
+            tile(14, 100 + i, 200, "water_name" to listOf(line(lake, from, 2048, to, 2048)))
+        }
+        val scene = OsmScene.build(DefaultOsmStyle.style, tiles, SceneWindow(14, 100 * 256, 200 * 256, 5 * 256, 256))
+        val req = scene.labels.single { it.layer.id == "water-names" }
+        assertEquals((500 + 4096) / 16.0, req.x, 1e-9)
+    }
+
     private fun signedArea(r: DoubleArray): Double {
         var sum = 0.0
         val n = r.size / 2

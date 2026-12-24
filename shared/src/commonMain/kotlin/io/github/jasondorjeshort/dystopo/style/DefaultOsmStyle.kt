@@ -77,7 +77,8 @@ package io.github.jasondorjeshort.dystopo.style
  * road names, ridge names, and last parking and unnamed features. Contour labels give way to all of
  * them. Ridge names come from `natural_line` (outdoors) or from `mountain_peak` lines (OpenMapTiles);
  * the outdoors `mountain_peak` ridge/arete/cliff label points are not drawn (the line labels say
- * the same along the ridge).
+ * the same along the ridge). A `water_name` line (most lakes in public tiles) gets one level label at the point
+ * [io.github.jasondorjeshort.dystopo.mvt.LineLabels] gives, the middle of a line up to two tiles long.
  */
 object DefaultOsmStyle {
     val JSON: String = """
@@ -197,7 +198,7 @@ object DefaultOsmStyle {
     {"id": "saddles", "type": "symbol", "source-layer": "mountain_peak", "geometry": "point", "filter": {"class": ["saddle", "pass"]},
      "minzoom": 13, "text": "{name}", "size": 10.5, "color": "#3b2a1a", "halo-color": "#f6f1e4dd", "halo-width": 1.3,
      "marker": {"shape": "circle", "size": 5, "color": "#3b2a1a"}, "sort": "rank"},
-    {"id": "water-names", "type": "symbol", "source-layer": "water_name", "geometry": "point",
+    {"id": "water-names", "type": "symbol", "source-layer": "water_name",
      "text": "{name}", "size": 11, "italic": true, "color": "#1f5f99", "halo-color": "#f6f1e4cc", "halo-width": 1.3, "spacing": 300},
     {"id": "park-names", "type": "symbol", "source-layer": "park", "geometry": "point", "filter": {"name": true},
      "minzoom": 9, "text": "{name}", "size": 10.5, "italic": true, "color": "#2d6a2a", "halo-color": "#f6f1e4cc", "halo-width": 1.3, "spacing": 800},

@@ -9,7 +9,12 @@ object LayerFilter { // public since T352: the Horizon view's peak read tests a 
      * The tile's bytes with only the layers named in [keep] (itself a valid MVT); [tile] itself when
      * nothing is dropped. Throws IllegalArgumentException on malformed input.
      */
-    fun filter(tile: ByteArray, keep: Set<String>): ByteArray {
+    fun filter(tile: ByteArray, keep: Set<String>): ByteArray = select(tile) { it in keep }
+
+    /** T601: the tile's bytes without the layers named in [drop]; otherwise as [filter]. */
+    fun without(tile: ByteArray, drop: Set<String>): ByteArray = select(tile) { it !in drop }
+
+    private inline fun select(tile: ByteArray, keep: (String) -> Boolean): ByteArray {
         val r = Scanner(tile)
         val kept = ArrayList<IntRange>()
         var dropped = false
@@ -21,7 +26,7 @@ object LayerFilter { // public since T352: the Horizon view's peak read tests a 
                 val body = r.pos
                 r.pos += n
                 val name = layerName(tile, body, body + n)
-                if (name != null && name in keep) kept += start until r.pos else dropped = true
+                if (name != null && keep(name)) kept += start until r.pos else dropped = true
             } else {
                 r.skip(key and 7)
                 kept += start until r.pos
