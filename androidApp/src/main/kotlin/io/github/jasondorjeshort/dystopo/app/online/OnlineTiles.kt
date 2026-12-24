@@ -200,50 +200,47 @@ class OnlineTiles(
             behindStarted.incrementAndGet()
             behindFlying.incrementAndGet()
         }
-        val work: () -> Fetch = {
-            val there = if (dem) runCatching { held?.heldBehind(z, x, y) }.getOrNull() else null // T602: through the door, so an area's of any source
-            val f = try {
-                if (there != null) Fetch.Hit(there.bytes!!, cached = true, source = fetcher.serverKey) else if (dem) fetcher.get("dem", path) else fetcher.get("osm", path, OnlineFetcher::gunzipIfNeeded)
-            } catch (e: Throwable) {
-                Fetch.Unavailable("${e.javaClass.simpleName}: ${e.message}")
-            }
-            if (there == null) service.served(if (dem) "dem" else "osm", f)
-            when (f) {
-                is Fetch.Hit -> {
-                    if (dem) service.recordDem(z, x, y, if (f.cached) OnlineService.CACHED else OnlineService.ONLINE) else {
-                        fetchedBehind.add(path)
-                        behindLanded.incrementAndGet()
-                        behindBytes.addAndGet(f.bytes.size.toLong())
-                    }
-                    // T341's vector tiles: one refresh of the vector source, coalesced with the stall recovery's; T368's elevation: its own.
-                    // T602: a refresh only for a tile that draws something else: not for one the phone had, nor for the map's own bytes come again.
-                    val map = if (dem && !f.cached) runCatching { held?.mapElevation(z, x, y) }.getOrNull() else null
-                    val how = Landing.of(f.bytes, f.cached, map?.bytes)
-                    if (how == Landing.SAME) held?.find(Holdings.Role.DEM, z, x, y)?.takeIf { it.how == io.github.jasondorjeshort.dystopo.app.HeldTile.How.BROWSED }?.let { service.servedTiles.sameAsMap(it.copy, z, x, y, map!!.copy) }
-                    how.tell(BehindRefresh.dem.takeIf { dem }, service.osmRefresh, System.currentTimeMillis(), f.bytes.size, service::lookAgain)
-                }
-                is Fetch.Unavailable -> {
-                    if (dem) BehindRefresh.dem.failed() else behindFailed.incrementAndGet()
-                    behind.remove(path)
-                }
-                Fetch.Missing -> {
-                    if (dem) BehindRefresh.dem.failed() else behindFailed.incrementAndGet()
-                }
-            }
-            if (dem) BehindRefresh.poke() else behindFlying.decrementAndGet() // after the refresh is asked for, so [vectorsComing] has no gap
-            f
+        fun failed(missing: Boolean) {
+            if (dem) BehindRefresh.dem.failed() else behindFailed.incrementAndGet()
+            if (!missing) behind.remove(path)
         }
+        fun done() {
+            if (dem) BehindRefresh.poke() else behindFlying.decrementAndGet() // after the refresh is asked for, so [vectorsComing] has no gap
+        }
+        fun land(f: Fetch.Hit): Landing {
+            if (dem) service.recordDem(z, x, y, if (f.cached) OnlineService.CACHED else OnlineService.ONLINE) else {
+                fetchedBehind.add(path)
+                behindLanded.incrementAndGet()
+                behindBytes.addAndGet(f.bytes.size.toLong())
+            }
+            // T602: a refresh only for a tile that draws something else: not for one the phone had, nor for the map's own bytes come again.
+            val map = if (dem && !f.cached) held?.mapElevation(z, x, y) else null
+            val how = Landing.of(f.bytes, f.cached, map?.bytes)
+            if (how == Landing.SAME) held?.find(Holdings.Role.DEM, z, x, y)?.takeIf { it.how == io.github.jasondorjeshort.dystopo.app.HeldTile.How.BROWSED }?.let { service.servedTiles.sameAsMap(it.copy, z, x, y, map!!.copy) }
+            return how
+        }
+        // T341's vector tiles: one refresh of the vector source, coalesced with the stall recovery's; T368's elevation: its own.
+        fun toEnd(get: () -> Fetch): Fetch = behindToItsEnd(get, ::land, { how, size -> how.tell(BehindRefresh.dem.takeIf { dem }, service.osmRefresh, System.currentTimeMillis(), size, service::lookAgain) }, ::failed, ::done)
+        val fetch = { (if (dem) fetcher.get("dem", path) else fetcher.get("osm", path, OnlineFetcher::gunzipIfNeeded)).also { service.served(if (dem) "dem" else "osm", it) } }
         try {
-            // T527: queued on the direct request pool; dropped there when the view has moved on (then given back here).
-            if (dem && fetcher.server == DirectSources.SERVER) service.direct.request(service.direct.viewWants(z, x, y), rank = DirectSources.BEHIND_RANK, block = work).whenComplete { _, e ->
-                if (e is DirectSources.RequestDropped) {
-                    BehindRefresh.dem.failed()
-                    behind.remove(path)
+            service.prefetch {
+                // T602: the phone first, through the door, so an area's of any source; read here, not in the views' own lane.
+                val there = if (dem) runCatching { held?.heldBehind(z, x, y)?.bytes }.getOrNull() else null
+                if (there != null) toEnd { Fetch.Hit(there, cached = true, source = fetcher.serverKey) }
+                else if (!dem || fetcher.server != DirectSources.SERVER) toEnd(fetch)
+                else try {
+                    // T527: queued on the direct request pool; dropped there when the view has moved on (then given back here).
+                    service.direct.request(service.direct.viewWants(z, x, y), rank = DirectSources.BEHIND_RANK, block = { toEnd(fetch) }).whenComplete { _, e -> if (e is DirectSources.RequestDropped) failed(false) }
+                    Fetch.Unavailable("queued")
+                } catch (e: Throwable) {
+                    failed(false)
+                    done()
+                    Fetch.Unavailable("${e.javaClass.simpleName}: ${e.message}")
                 }
-            } else service.prefetch(work)
+            }
         } catch (e: java.util.concurrent.RejectedExecutionException) {
-            if (dem) BehindRefresh.dem.failed() else behindFlying.decrementAndGet()
-            behind.remove(path)
+            failed(false)
+            done()
         }
     }
 

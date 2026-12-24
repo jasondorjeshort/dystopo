@@ -234,6 +234,21 @@ enum class Landing {
 }
 
 /**
+ * T602: a fetch behind a drawn tile run to its end, whatever throws: [get] it, [land] it, then either [tell] its refresh or say it
+ * [failed] (true: the source has none), exactly one of them, and [done] last. One that lands but cannot be judged is a new tile:
+ * drawn once too often rather than not at all. A fetch left counted would hold every later refresh back.
+ */
+internal fun behindToItsEnd(get: () -> Fetch, land: (Fetch.Hit) -> Landing, tell: (Landing, Int) -> Unit, failed: (Boolean) -> Unit, done: () -> Unit): Fetch {
+    try {
+        val f = try { get() } catch (e: Throwable) { Fetch.Unavailable("${e.javaClass.simpleName}: ${e.message}") }
+        if (f is Fetch.Hit) tell(try { land(f) } catch (_: Throwable) { Landing.NEW }, f.bytes.size) else failed(f is Fetch.Missing)
+        return f
+    } finally {
+        done()
+    }
+}
+
+/**
  * T368: the elevation batch ([dem]) and its refresh. While anything is pending a ticker looks every [TICK_MS] (only then: it
  * stops when nothing is in flight or waiting); when the batch is due the elevation source is refreshed by
  * [SeamlessDemRefresh] (the swap above, behind copies that keep the view drawn). Before it the online pyramid's memory of

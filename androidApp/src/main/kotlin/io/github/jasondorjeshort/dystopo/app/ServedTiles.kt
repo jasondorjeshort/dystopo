@@ -108,7 +108,10 @@ class ServedTiles(private val keep: Int = 400) {
             val n = now(t)
             if (n.all { it.id == null }) continue // no longer held: it stays drawn
             val changed = n.indices.filter { i -> val was = a.copies.getOrNull(i); was?.id != n[i].id && !(a.fetched && was?.id == null && n[i].of == Of.BROWSED) }
-            if (changed.isEmpty()) continue
+            if (changed.isEmpty()) {
+                a.waitsSince = 0L // drawn as it is held: it waits for nothing
+                continue
+            }
             if (changed.all { i -> n[i].of == Of.BROWSED && a.copies.getOrNull(i)?.of != Of.AREA } && coming(t.kind) && a.waits(at)) left = true else found += Change(t, a.copies, n)
         }
         synchronized(this) {

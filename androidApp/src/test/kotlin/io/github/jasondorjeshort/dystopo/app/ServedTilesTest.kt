@@ -124,6 +124,11 @@ class ServedTilesTest {
         assertTrue(s.leftView, "still to be looked for")
         assertEquals(listOf(a), s.stale({ true }) { browsed })
         assertFalse(s.leftView)
+        s.note(a, map, at = 15)
+        s.stale({ true }, { true }) { browsed }
+        s.stale({ true }) { map }
+        s.stale({ false }) { browsed }
+        assertFalse(s.leftView, "seen again as it was drawn: it waits no more")
         s.note(b, map, at = 20)
         s.stale({ false }) { browsed }
         assertFalse(s.leftView, "one that never waited is asked for with its new copy")

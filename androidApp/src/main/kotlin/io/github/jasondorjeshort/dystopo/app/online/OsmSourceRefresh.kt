@@ -120,45 +120,45 @@ object CoveredOsmRefresh {
     private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
     private fun now() = android.os.SystemClock.elapsedRealtime()
 
-    /** Looks every [LOOK_MS] until [step] says it is done. */
-    private fun look(step: () -> Boolean) {
+    /** Looks every [LOOK_MS] until [step] says it is done, or throws ([Steps]). */
+    private fun look(steps: Steps, step: () -> Boolean) {
         main.postDelayed(object : Runnable {
-            override fun run() { if (!step()) main.postDelayed(this, LOOK_MS) }
+            override fun run() { if (!steps.step(step)) main.postDelayed(this, LOOK_MS) }
         }, LOOK_MS)
     }
 
     /** Replaces the vector source with the one [styleJson] defines, behind the last frame; [done] gets the record. */
     fun start(app: io.github.jasondorjeshort.dystopo.app.DystopoApp, styleJson: String, done: (Map<String, Any?>) -> Unit) {
         running = true
-        main.post {
-            val map = app.map.map
-            val view = app.map.mapView
-            val style = map?.style
-            fun skip(why: String) {
-                running = false
-                done(mapOf("skipped" to why))
+        val steps = Steps { running = false; done(it) }
+        main.post { steps.step { begin(app, styleJson, steps); true } }
+    }
+
+    private fun begin(app: io.github.jasondorjeshort.dystopo.app.DystopoApp, styleJson: String, steps: Steps) {
+        val map = app.map.map
+        val view = app.map.mapView
+        val style = map?.style
+        fun skip(why: String) = steps.end(mapOf("skipped" to why))
+        if (map == null || view == null || style == null) return skip("no map")
+        if (!style.isFullyLoaded) return skip(OsmSourceRefresh.STYLE_LOADING)
+        val from = now()
+        val ahead = runCatching { loadAhead(style, styleJson) }.getOrDefault(false)
+        fun changed() = app.map.map?.style !== style || !style.isFullyLoaded
+        look(steps) {
+            val waited = now() - from
+            if (!changed() && ahead && waited < WAIT_MS && (waited < SETTLE_MS || !app.map.mapLibreIdle)) return@look false
+            if (ahead) runCatching { style.removeLayer(AHEAD); style.removeSource(AHEAD) }
+            if (changed()) { skip(STYLE_CHANGED); return@look true }
+            val loaded = now() - from
+            // The position moves: just after a fix, so the next one is the longest away.
+            val moved = app.map.puckMovedAt
+            val asked = now()
+            look(steps) {
+                val go = !app.map.movingInView() || app.map.puckMovedAt != moved || now() - asked >= FIX_WAIT_MS
+                if (go) cover(app, map, view, style, styleJson, mapOf("aheadMs" to loaded), steps)
+                go
             }
-            if (map == null || view == null || style == null) return@post skip("no map")
-            if (!style.isFullyLoaded) return@post skip(OsmSourceRefresh.STYLE_LOADING)
-            val from = now()
-            val ahead = runCatching { loadAhead(style, styleJson) }.getOrDefault(false)
-            fun changed() = app.map.map?.style !== style || !style.isFullyLoaded
-            look {
-                val waited = now() - from
-                if (!changed() && ahead && waited < WAIT_MS && (waited < SETTLE_MS || !app.map.mapLibreIdle)) return@look false
-                if (ahead) runCatching { style.removeLayer(AHEAD); style.removeSource(AHEAD) }
-                if (changed()) { skip(STYLE_CHANGED); return@look true }
-                val loaded = now() - from
-                // The position moves: just after a fix, so the next one is the longest away.
-                val moved = app.map.puckMovedAt
-                val asked = now()
-                look {
-                    val go = !app.map.movingInView() || app.map.puckMovedAt != moved || now() - asked >= FIX_WAIT_MS
-                    if (go) cover(app, map, view, style, styleJson, mapOf("aheadMs" to loaded), done)
-                    go
-                }
-                true
-            }
+            true
         }
     }
 
@@ -176,7 +176,7 @@ object CoveredOsmRefresh {
         return true
     }
 
-    private fun cover(app: io.github.jasondorjeshort.dystopo.app.DystopoApp, map: org.maplibre.android.maps.MapLibreMap, view: org.maplibre.android.maps.MapView, style: Style, styleJson: String, before: Map<String, Any?>, done: (Map<String, Any?>) -> Unit) {
+    private fun cover(app: io.github.jasondorjeshort.dystopo.app.DystopoApp, map: org.maplibre.android.maps.MapLibreMap, view: org.maplibre.android.maps.MapView, style: Style, styleJson: String, before: Map<String, Any?>, steps: Steps) {
         var begun = false
         val shownAt = app.map.puckMovedAt // since when the frame's position is shown
         val asked = now()
@@ -202,8 +202,8 @@ object CoveredOsmRefresh {
                 )?.let { record["skipped"] = "error: ${it.message}" }
             }
             moved = org.maplibre.android.maps.MapLibreMap.OnCameraMoveListener { end("camera moved") }
-            map.addOnCameraMoveListener(moved)
-            look {
+            try { map.addOnCameraMoveListener(moved) } catch (e: Throwable) { end("error"); throw e }
+            look(steps) {
                 val waited = now() - t0
                 if (newer == 0L && app.map.puckMovedAt > shownAt) newer = now()
                 val idle = waited >= SETTLE_MS && app.map.mapLibreIdle
@@ -215,14 +215,33 @@ object CoveredOsmRefresh {
                 }
                 val over = idle || waited >= WAIT_MS || app.map.map?.style !== style
                 if (over) { // the map is whole: `blankMs` of it were seen without the frame
-                    running = false
-                    done(record + ("idleMs" to waited) + ("blankMs" to waited - (record["ms"] as Long)))
+                    steps.end(record + ("idleMs" to waited) + ("blankMs" to waited - (record["ms"] as Long)))
                 }
                 over
             }
         }
-        app.map.shownFrame(::go)
-        main.postDelayed({ go(null) }, SNAPSHOT_MS)
+        app.map.shownFrame { frame -> steps.step { go(frame); true } }
+        main.postDelayed({ steps.step { go(null); true } }, SNAPSHOT_MS)
+    }
+}
+
+/**
+ * T602: a refresh done step by step on the main thread. [done] gets its record once, the first [end]'s; a [step] that throws
+ * ends it too, so that nothing waits for a refresh that is no longer under way ([CoveredOsmRefresh.running]).
+ */
+internal class Steps(private val done: (Map<String, Any?>) -> Unit) {
+    private var ended = false
+
+    fun end(record: Map<String, Any?>) {
+        if (ended) return
+        ended = true
+        done(record)
+    }
+
+    /** What [step] says: true, no more of it is to come; true as well when it threw. */
+    fun step(step: () -> Boolean): Boolean = try { step() } catch (e: Throwable) {
+        end(mapOf("skipped" to "error: ${e.javaClass.simpleName}: ${e.message}"))
+        true
     }
 }
 

@@ -163,7 +163,7 @@ version, so an update still running is a copy beside the old one and takes a blo
   after it (at the latest after 30 s, `WAIT_MS`), so a tile that no refresh drew is still found; one that left the view while it
   waited is looked for when the view moves. An area that came or went never waits. A source made again drops the notes from
   before it: MapLibre asks for each tile it draws again. The fetch behind a map's elevation tile asks the phone first
-  (`HeldTiles.heldBehind`, which reads the tile: one whose file is gone is fetched, and an area's counts whatever source it came
+  (`HeldTiles.heldBehind`, which reads the tile, on the prefetch pool: one whose file is gone is fetched, and an area's counts whatever source it came
   from). Only a tile that draws something else makes a refresh (`Landing`): one found on the phone makes none, and neither does one
   whose bytes are the map's own, as a map's edge tiles stored whole are (both `behind.dem.nothingNew`). Before, every launch at a
   map's edge drew the elevation, the lines and the shade again for tiles it had. Lines and shade that fetch their own elevation are

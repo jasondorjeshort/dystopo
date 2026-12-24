@@ -153,6 +153,34 @@ assert ac.refresh_pending({"behind": {"dem": {"inFlight": 0, "waiting": 0}, "ref
 assert ac.refresh_pending({"behind": {"dem": {"waiting": 2}}}, None) == ["waiting"] and ac.refresh_pending({}, {}) == []  # an older app
 assert ac.refresh_pending({"coming": {"elevation": False, "vector": True}}, {"picks": {"served": {"waiting": True}}}) == ["coming:vector", "served.waiting"]
 
+
+class Quiet:
+    """Answers /online from a list of `coming` (its last one from then on), and notes what was asked."""
+    def __init__(self, coming, waiting=()):
+        self.coming, self.waiting, self.asked = list(coming), list(waiting), []
+
+    def json(self, path, timeout=0):
+        self.asked.append(path)
+        if path == "/holdings":
+            return {"picks": {"served": {"waiting": self.waiting.pop(0) if self.waiting else False}}}
+        return {"coming": {"vector": self.coming.pop(0) if len(self.coming) > 1 else self.coming[0]}}
+
+
+slept, real_sleep = [], ac.time.sleep
+ac.time.sleep = slept.append
+try:
+    q = Quiet([False])
+    assert ac.behind_wait(q) == (0, False) and q.asked == ["/online"] and slept == []  # inside a timed view: one light question
+    q = Quiet([False])
+    assert ac.behind_wait(q, look_s=2.5) == (0, False) and q.asked == ["/online", "/online", "/holdings"] and slept == [2.5]
+    q, slept[:] = Quiet([False, True, False]), []
+    assert ac.behind_wait(q, look_s=2.5)[1] is False and slept == [2.5, 0.5, 2.5], slept  # a refresh the look found is this view's
+    q, slept[:] = Quiet([False], [True]), []
+    assert ac.behind_wait(q, look_s=2.5)[1] is False and slept == [2.5, 0.5, 2.5], slept
+finally:
+    ac.time.sleep = real_sleep
+assert ac.behind_wait(Quiet([True]), max_s=0)[1] is True
+
 # T185: the HTTP retries, against a local server whose /cut answers announce 100 bytes and send 10 the first `cuts` times.
 class Handler(http.server.BaseHTTPRequestHandler):
     seen = []

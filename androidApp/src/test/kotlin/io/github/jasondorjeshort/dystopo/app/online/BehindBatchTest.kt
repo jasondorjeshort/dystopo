@@ -85,6 +85,40 @@ class BehindBatchTest {
         }
     }
 
+    /** T602: one that throws, as it is fetched or as it is compared with the map's (a reader that throws), ends all the same. */
+    @Test
+    fun aFetchBehindEndsWhateverThrows() {
+        val hit = Fetch.Hit(byteArrayOf(1), cached = false)
+        for ((name, get, land) in listOf<Triple<String, () -> Fetch, (Fetch.Hit) -> Landing>>(
+            Triple("the fetch", { error("read") }, { Landing.NEW }),
+            Triple("the reader", { hit }, { error("read") }),
+            Triple("neither", { hit }, { Landing.HELD }),
+            Triple("missing", { Fetch.Missing }, { Landing.NEW }),
+        )) {
+            val b = BehindBatch(quietMs = 400, holdMs = 8_000)
+            val ends = ArrayList<String>()
+            b.started()
+            behindToItsEnd(get, land, { how, size -> ends += "$how"; how.tell(b, OsmRefreshCoalescer(), 0, size) {} }, { ends += "failed $it"; b.failed() }, { ends += "done" })
+            assertEquals(listOf(mapOf("the fetch" to "failed false", "the reader" to "NEW", "neither" to "HELD", "missing" to "failed true").getValue(name), "done"), ends, name)
+            assertEquals(if (name == "the reader") 1 else 0, b.take(1_000, false), "$name: drawn once too often rather than not at all")
+            assertFalse(b.pending, "$name: nothing is left counted")
+        }
+    }
+
+    /** T602: the vector source's refresh behind the last frame: a step that throws ends it, once. */
+    @Test
+    fun aRefreshWhoseStepThrowsHasEnded() {
+        val records = ArrayList<Map<String, Any?>>()
+        val s = Steps { records += it }
+        assertFalse(s.step { false })
+        assertEquals(emptyList(), records)
+        assertTrue(s.step { error("no style") }, "no more looks")
+        assertEquals("error: IllegalStateException: no style", records.single()["skipped"])
+        s.end(mapOf("ended" to "idle"))
+        assertTrue(s.step { error("later") })
+        assertEquals(1, records.size)
+    }
+
     @Test
     fun aSkippedRefreshIsAnnouncedAgain() {
         val b = BehindBatch(quietMs = 400, holdMs = 8_000)

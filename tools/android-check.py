@@ -1344,17 +1344,27 @@ def refresh_pending(online, holdings):
     return out
 
 
-def behind_wait(server, max_s=40.0):
+def behind_wait(server, max_s=40.0, look_s=0.0):
     """(seconds waited for the fetches behind the view and the refreshes to finish ([refresh_pending]), 0 when none
-    ran; True when they were still going after max_s: the view is then not counted settled)."""
+    ran; True when they were still going after max_s: the view is then not counted settled). look_s: once nothing is pending,
+    the app is given that long to look for changed copies, and is asked again; `GET /holdings` is asked only then."""
     t0 = time.time()
+    quiet = waited = 0
     while True:
-        if not refresh_pending(server.json("/online"), server.json("/holdings")):
-            waited = time.time() - t0
+        busy = refresh_pending(server.json("/online"), server.json("/holdings") if quiet else None)
+        if not busy and (quiet or not look_s):
             return (round(waited, 1) if waited >= 0.5 else 0), False
         if time.time() - t0 >= max_s:
             return round(time.time() - t0, 1), True
-        time.sleep(0.5)
+        if busy:
+            quiet = 0
+            time.sleep(0.5)
+            waited = time.time() - t0
+        else:
+            quiet = 1
+            time.sleep(look_s)
+
+
 # end T368
 
 
@@ -2541,11 +2551,9 @@ def tour(state):
         if empty > 0:  # T98 diagnostic: an empty contour tile where a DEM pack has elevations
             rep["contours"]["noDemOverPack"] = empty
             rep["warnings"].append(f"{empty} contour tile(s) with no elevation over a DEM pack ({', '.join(empty_tiles[-empty:])})")
-        # T602: a refresh that is still coming is this view's, the last one's too: waited for before its lines are read.
+        # T602: a refresh that is still coming is this view's, not the next one's: waited for before its lines are read. 2.5 s a view.
         try:
-            if i == len(views) - 1:
-                time.sleep(LOOK_S)  # nothing follows it, so a look for changed copies must have come by
-            late, timed_out = behind_wait(server)
+            late, timed_out = behind_wait(server, look_s=LOOK_S)
             if late:
                 rep["lateRefreshWaitS"] = late
             rep["behindTimedOut"] = rep.get("behindTimedOut") or timed_out
