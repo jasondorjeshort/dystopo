@@ -1,7 +1,8 @@
 ---
 date: 2026-12-21
-status: open
+status: resolved
 area: android / routing
+promoted_to: docs/reference/android-app.md
 ---
 
 # A map pack answers a route before a downloaded area that covers the same place
@@ -33,5 +34,13 @@ a fresh one. Is that only test noise, or can a phone that holds packs and areas 
 ## Next
 
 - The silent pack rebuild: fixed in T559 (6b7bf386).
-- Open, a task of its own: one search should not mix two overlapping copies of a road network, and whether a newer or more
-  detailed area should answer before a pack.
+- Two overlapping networks in one search: fixed in T578a (ADR 0089 item 11). Every map and area routes on one piece a map
+  block, built from the copy picked for that block, so there is one network whichever holder answers. Measured on the
+  emulator with the default map, the wide map and an area on: the bike route is 7465.4 m with the wide map on and off
+  (v0.1.60 on the same data: 11344.2 m with it on), also in every one of 18 rounds asked while the old graphs were taken over.
+- Whether a newer or more detailed area answers before a map is the pick's (T565b), the same for the drawn map and for routes.
+- The wide map alone holds no way between the two ends ("not connected"): while old graphs still answer, the copy the phone
+  would pick first answers in every block, or that refusal comes through.
+- Seen on the way, not of routing: the pick counts an elevation tile the view left behind as the area's when it lies in the
+  area's cells, and ranks it over the map's. Two such z13 tiles were about ten times smoother than the map's (one end of the
+  bike route 783 m, by the map's tile 763 m), and the route's climb went from 334 m to 410 m with the same length.
