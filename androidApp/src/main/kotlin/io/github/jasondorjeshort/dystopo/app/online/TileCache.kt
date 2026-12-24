@@ -187,6 +187,8 @@ class TileCache(
     private var removed: HashSet<String>? = HashSet()
     /** T593: keys the app put, or a [get] filed, while indexing: newer than any record of the journal (under [lock]; null once ready). */
     private var filedLive: HashSet<String>? = HashSet()
+    /** T593: the keys of the puts under way, from before a put's record to its add to the index, with how many each has (under [lock]). */
+    private val putting = HashMap<String, Int>()
 
     // T242: the totals, written under the lock, read without it.
     @Volatile private var total = 0L
@@ -323,6 +325,10 @@ class TileCache(
     private val journalErrors = AtomicLong()
     @Volatile private var journalError: String? = null
     @Volatile private var foldPending = false
+
+    /** T593 (tests): the last thread [scheduleFold] started, so a test can wait for its end. */
+    @Volatile internal var foldThread: Thread? = null
+        private set
     /** T390: what this launch did with the journal (replayed, its figures; or why it was set aside). */
     @Volatile var journalLoad: Map<String, Any?>? = null
         private set
@@ -455,9 +461,38 @@ class TileCache(
         }
     }
 
+    /*
+     * T593: a key's records stand in the order its changes had in the index. [journalLock] is the ordering point: a record that
+     * says what the index says ([journalHeld], [journalRemoves]) asks the index and is appended under one hold of it, so no
+     * other record comes between. A put's record is written before its file and its add to the index; from before that record
+     * to the add its key is in [putting], and no removal is recorded for it. Neither [journalLock] nor [lock] is held over a
+     * tile's write, rename or delete: what the hold of [journalLock] covers is the look into the index ([lock] inside it, never
+     * the other way round) and the append of a few bytes a key.
+     */
+
     /** T390: a put of [key] (written before its file's rename, so a file the index lacks never outlives a kill). */
     private fun journalPut(key: String, bytes: Int, minute: Int) {
         if (journalFile != null) appendJournal(TileJournal.put(key, bytes, minute), 1)
+    }
+
+    /** T593: a put of [key] as the index has it now; nothing when a removal took it meanwhile (its record says so). Whether it is held. */
+    private fun journalHeld(key: String): Boolean {
+        if (journalFile == null) return true
+        synchronized(journalLock) {
+            val record = synchronized(lock) {
+                val s = index.find(key)
+                if (s == TileIndex.NONE) return false
+                TileJournal.put(key, index.size(s), index.minute(s))
+            }
+            appendJournal(record, 1)
+        }
+        return true
+    }
+
+    /** T593: under [lock]: one put of [key] is over. */
+    private fun putEnds(key: String) {
+        val n = (putting[key] ?: return) - 1
+        if (n > 0) putting[key] = n else putting.remove(key)
     }
 
     /**
@@ -471,25 +506,32 @@ class TileCache(
     /** T390 (tests): called by [put] between its file's rename and its add to the index. */
     @Volatile internal var putHook: ((String) -> Unit)? = null
 
+    /** T593 (tests): called as a removal's files are deleted and its records are not yet written; holds no lock. */
+    @Volatile internal var removeHook: (() -> Unit)? = null
+
     /** T390 (tests): called by [fold] as it makes the new journal, its header written and not yet named (a test throws to make the turnover fail, or kills). */
     @Volatile internal var turnoverHook: (() -> Unit)? = null
 
     /**
      * T390: removes, written after the files were deleted (a kill between leaves an entry with no file, which a [get] or the
-     * next eviction drops, never a file with no entry); a key the index holds again (a put meanwhile) is left out.
+     * next eviction drops, never a file with no entry); a key the index holds again (a put meanwhile) is left out, and T593 one
+     * whose put is under way ([putting]): its own record stands, or [put] records what is there when it fails.
      */
     private fun journalRemoves(keys: Collection<String>) {
         if (journalFile == null || keys.isEmpty() || killed) return
-        val gone = synchronized(lock) { keys.filter { index.find(it) == TileIndex.NONE } }
-        if (gone.isEmpty()) return
-        val parts = gone.map { TileJournal.remove(it) }
-        val all = ByteArray(parts.sumOf { it.size })
-        var o = 0
-        for (r in parts) {
-            System.arraycopy(r, 0, all, o, r.size)
-            o += r.size
+        removeHook?.invoke()
+        synchronized(journalLock) { // T593: the look and the append are one step
+            val gone = synchronized(lock) { keys.filter { index.find(it) == TileIndex.NONE && it !in putting } }
+            if (gone.isEmpty()) return
+            val parts = gone.map { TileJournal.remove(it) }
+            val all = ByteArray(parts.sumOf { it.size })
+            var o = 0
+            for (r in parts) {
+                System.arraycopy(r, 0, all, o, r.size)
+                o += r.size
+            }
+            appendJournal(all, parts.size)
         }
-        appendJournal(all, parts.size)
     }
 
     /** T390: under [journalLock]: a write failed (no space): no more records, and the snapshot goes, so the next start walks. */
@@ -505,15 +547,16 @@ class TileCache(
     /** T390: under [journalLock]: the journal reached [foldRecords]: a new snapshot on a thread of its own, when the gate allows. */
     private fun scheduleFold() {
         foldPending = true
-        Thread({
+        foldThread = Thread({
             try {
                 while (!gate.open) gate.awaitOpen() // ADR 0071: no write without a screen or a notified job
                 saveSnapshot("journal")
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                lastSave = linkedMapOf("reason" to "journal", "error" to "${t.javaClass.simpleName}: ${t.message}", "at" to clock())
             } finally {
                 foldPending = false
             }
-        }, "tile-index-fold-${dir.name}").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+        }, "tile-index-fold-${dir.name}").apply { isDaemon = true; priority = Thread.MIN_PRIORITY; start() }
     }
 
     /** T390: the snapshot and both journals deleted (a walk builds the index); nothing is appended until the next write. */
@@ -1567,7 +1610,7 @@ class TileCache(
                 filed = true
             }
         }
-        if (filed) journalPut(key, data.size, minute) // T390: a file the index did not name, now in it
+        if (filed) journalHeld(key) // T390: a file the index did not name, now in it
         if (touchFile) file.setLastModified(now)
         return if (data.size == 1 && data[0] == EMPTY_MARK[0]) ByteArray(0) else data
     }
@@ -1646,33 +1689,45 @@ class TileCache(
         val now = clock()
         val minute = minuteOf(now)
         val turned = turnovers
-        journalPut(key, stored.size, minute) // T390: before the rename, so no file outlives a kill unrecorded
-        if (!placeWrite(key, tmp, file)) {
-            // T593: the record above names a value that is not there: what the file is now goes after it.
-            if (file.isFile) journalPut(key, file.length().toInt(), minuteOf(file.lastModified())) else journalRemoves(listOf(key))
-            return
-        }
-        file.setLastModified(now)
-        putHook?.invoke(key)
-        val pinned = keep(key)
-        synchronized(lock) {
-            removed?.remove(key)
-            filedLive?.add(key)
-            val s = index.find(key)
-            if (s != TileIndex.NONE) {
-                val old = index.size(s)
-                total += stored.size - old
-                if (index.isPinned(s)) pinnedTotal += stored.size - old
-                index.setSize(s, stored.size)
-                if (old != stored.size) changed()
-                setPinned(s, pinned)
-                index.touch(s, minute)
-                touched = true
-            } else {
-                addEntry(key, stored.size, minute, pinned)
+        synchronized(lock) { putting[key] = (putting[key] ?: 0) + 1 } // T593: no removal is recorded until it ends
+        var added = false
+        try {
+            journalPut(key, stored.size, minute) // T390: before the rename, so no file outlives a kill unrecorded
+            if (placeWrite(key, tmp, file)) {
+                file.setLastModified(now)
+                putHook?.invoke(key)
+                val pinned = keep(key)
+                synchronized(lock) {
+                    removed?.remove(key)
+                    filedLive?.add(key)
+                    val s = index.find(key)
+                    if (s != TileIndex.NONE) {
+                        val old = index.size(s)
+                        total += stored.size - old
+                        if (index.isPinned(s)) pinnedTotal += stored.size - old
+                        index.setSize(s, stored.size)
+                        if (old != stored.size) changed()
+                        setPinned(s, pinned)
+                        index.touch(s, minute)
+                        touched = true
+                    } else {
+                        addEntry(key, stored.size, minute, pinned)
+                    }
+                    putEnds(key) // T593: with the add: a removal from here on finds the entry, and records its going
+                    added = true
+                }
+            }
+        } finally {
+            if (!added) {
+                // T593: the record above names a value that is not there: what is there now goes after it.
+                synchronized(lock) { putEnds(key) }
+                if (!journalHeld(key)) {
+                    if (file.isFile) journalPut(key, file.length().toInt(), minuteOf(file.lastModified())) else journalRemoves(listOf(key))
+                }
             }
         }
-        if (turnovers != turned) journalPut(key, stored.size, minute) // T390: a write turned the journal over meanwhile
+        if (!added) return
+        if (turnovers != turned) journalHeld(key) // T390: a write turned the journal over meanwhile
         writes.incrementAndGet()
         trimIfOver()
         onWrite?.invoke() // T112: outside the lock; the budget only reads totals here

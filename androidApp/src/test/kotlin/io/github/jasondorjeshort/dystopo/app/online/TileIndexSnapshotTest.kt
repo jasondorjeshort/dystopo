@@ -265,8 +265,13 @@ class TileIndexSnapshotTest {
         val gen = a.generation
         a.foldRecords = 10
         for (i in 0 until 25) a.put("s_1/dem@v1/13/1300/${3000 + i}.png", ByteArray(10 + i))
-        assertTrue(waitFor { a.lastSave?.get("reason") == "journal" }, "${a.lastSave}")
-        assertTrue(waitFor { a.generation > gen })
+        // T593: the write itself, not a time it may take: its thread has the lowest priority, so a busy PC starves it.
+        val fold = assertNotNull(a.foldThread, "the tenth record starts a write: ${a.snapshotJson()}")
+        fold.join(120_000)
+        assertFalse(fold.isAlive, "the write has not ended after 120 s: ${fold.state} at ${fold.stackTrace.take(8)}, ${a.lastSave}")
+        assertEquals("journal", a.lastSave?.get("reason"), "${a.lastSave}")
+        assertNull(a.lastSave?.get("error"), "${a.lastSave}")
+        assertTrue(a.generation > gen, "${a.lastSave}")
         @Suppress("UNCHECKED_CAST")
         val j = a.snapshotJson()!!["journal"] as Map<String, Any?>
         assertTrue((j["records"] as Int) < 25, "$j")
@@ -326,6 +331,90 @@ class TileIndexSnapshotTest {
         assertEquals(1, b.journalLoad?.get("records"), "the put journalled again after the turnover: ${b.journalLoad}")
         assertEquals(diskKeys(), keys(b), "the file is in the index, not only on disk")
         assertEquals(diskKeys().values.sum(), b.bytes)
+    }
+
+    /**
+     * T593: [removal] takes [k] out of the index and deletes its file; before its record, a put of [k] renames its new file into
+     * place; the removal ends; the put ends. The tile is on disk and in the index, so a kill must not lose it.
+     */
+    private fun removalInsideAPut(name: String, max: Long = 100_000_000, k: String = "s_1/dem@v1/12/650/1400.png", removal: (TileCache) -> Unit) {
+        val home = File(root, name) // its own store: one case that fails leaves nothing to the next
+        val at = File(home, "online/tiles")
+        fun open() = TileCache(at, max, snapshot = true, walker = ListWalker(ListWalker::jvmStat), bootId = { boot }, clock = { now }).also { it.awaitReady() }
+        val a = open()
+        for (y in 0 until 10) { // [k] the oldest
+            a.put("s_1/dem@v1/12/650/${1400 + y}.png", ByteArray(100))
+            now += 60_000
+        }
+        assertEquals("written", a.saveSnapshot("test", force = true), name)
+        val renamed = java.util.concurrent.CountDownLatch(1)
+        val goOn = java.util.concurrent.CountDownLatch(1)
+        a.putHook = { if (it == k) { renamed.countDown(); goOn.await(60, java.util.concurrent.TimeUnit.SECONDS) } }
+        val putter = Thread { a.put(k, ByteArray(90)) }
+        a.removeHook = {
+            a.removeHook = null
+            assertFalse(File(at, k).exists(), "$name: the removal deleted the file")
+            putter.start()
+            assertTrue(renamed.await(60, java.util.concurrent.TimeUnit.SECONDS), "$name: the put's file is in place")
+        }
+        removal(a)
+        assertNull(a.removeHook, "$name: the removal came to its records")
+        goOn.countDown()
+        putter.join(60_000)
+        assertFalse(putter.isAlive, "$name: the put ends")
+        val want = keys(a)
+        assertEquals(90L, want[k], "$name: the running app holds the tile")
+        kill(a)
+        val b = open()
+        val held = keys(b)
+        kill(b)
+        assertTrue(b.fromSnapshot, "$name: ${b.snapshotLoad}")
+        assertEquals(want, held, "$name: held after a kill: ${b.journalLoad}")
+    }
+
+    @Test
+    fun aRemovalWhoseRecordFallsInsideAPutDoesNotLoseTheTile() {
+        val k = "s_1/dem@v1/12/650/1400.png"
+        val failed = ArrayList<String>()
+        fun run(name: String, max: Long = 100_000_000, removal: (TileCache) -> Unit) {
+            try {
+                removalInsideAPut(name, max, k, removal)
+            } catch (e: AssertionError) {
+                failed += "${e.message}"
+            }
+        }
+        run("remove") { it.remove(k) }
+        run("clear") { it.clear() }
+        run("clearWhere") { c -> c.clearWhere { it == k } }
+        run("evictOldest") { it.evictOldest(1) }
+        run("trim", max = 1000) { it.put("s_1/dem@v1/12/651/1400.png", ByteArray(10)) }
+        assertEquals(emptyList<String>(), failed)
+    }
+
+    /** T593: puts and removals at once: at the end each key's last record says what the index says. */
+    @Test
+    fun theLastRecordOfEachKeySaysWhatTheIndexSays() {
+        val a = cache()
+        a.put("s_1/dem@v1/12/600/1.png", ByteArray(9))
+        a.saveSnapshot("test")
+        val ks = (0 until 3).map { "s_1/dem@v1/12/650/${1400 + it}.png" }
+        val threads = (0 until 4).map { t ->
+            Thread {
+                for (i in 0 until 400) {
+                    val k = ks[(i + t) % 3]
+                    if (t < 2) a.put(k, ByteArray(10 + i % 7)) else if (t == 2) a.remove(k) else a.clearWhere { it == k }
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join(120_000) }
+        assertTrue(threads.none { it.isAlive }, "the threads end: ${threads.map { it.stackTrace.take(5) }}")
+        val held = ArrayList<String>().also { l -> a.forEachKey { l += it } }.toSet()
+        kill(a)
+        val r = TileJournal.scan(journal.readBytes()).records
+        val last = HashMap<String, Int>()
+        for (i in 0 until r.count) last[r.keys[i]] = r.ops[i].toInt()
+        for (k in ks) assertEquals(k in held, last[k] == TileJournal.PUT, "$k: in the index ${k in held}, last record ${last[k]}")
     }
 
     @Test
