@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-23
 
+- T571: Room to work: a pure move, the sweep part and the figures before
 - T597: A server that could not read a region's outline once asks again [the coordinator, 2026-12-23]
 - T596: The graph build joins a way at a z11 border it leaves cut today [the coordinator, 2026-12-23]
 - T570: The block file and its store (ADR 0089 item 4)

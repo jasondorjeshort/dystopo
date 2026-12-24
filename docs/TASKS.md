@@ -99,6 +99,7 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** every task that adds a step to the part.
 **Done when:** `git diff --color-moved` shows moves and changed call lines only in the Kotlin; the part runs alone and inside `-Mapped`; the finding holds, on an emulator against the sweep's server, never the public host: bytes and tiles of a 5 km circle at Full at Rainier, bytes freed by removing one of two overlapping areas, the time from opening to a held z14 view's last tile; `check` green.
 **Checks:** `{"checks":[{"name":"part-tool","run":["python","-I","tools/test_areas_part.py"],"exit":0}]}`
+**Status:** merged 2026-12-23. The move, the sweep part `areas` and the figures before blocks. Follow-ups: `Areas.remove` walks the saved plan, not the whole cells downloaded (T573a's ground); on a new phone with its only map switched off the map stays "not fully loaded" with no tile pending; `StartupTrace.readStartInfo` logs an UnsupportedOperationException at each start on API 35.
 
 ### T572a. Downloads commit blocks (build step 7, first half)
 **Goal:** the block store and its staging join `HeldReader`; every download commits blocks; the ledger is kept by block, the schema marks read from the old ledger before it is replaced; Storage, the size lines, peers and the debug routes count and serve blocks. **T572a to T573c are one merge**, each cut from the one before and verified on its own.
