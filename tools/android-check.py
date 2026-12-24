@@ -2430,6 +2430,10 @@ def tour(state):
 
     reports, rasters = [], []
     state.update(reports=reports, server=server, planned=views)  # T557
+    try:  # T602: what the launch's own view fetched behind it is drawn before the first view, which is not charged with it
+        summary["launchBehindWaitS"], _ = behind_wait(server)
+    except (urllib.error.URLError, OSError, ValueError, RuntimeError):
+        pass  # an app without the route, or gone: the first view says so
     for i, v in enumerate(views):
         rep = {"index": i, "label": v["label"], "view": v["view"], "checks": {}, "failed": []}
         wait_ms = args.first_wait_ms if i == 0 else args.wait_ms  # T110: the cold first view
