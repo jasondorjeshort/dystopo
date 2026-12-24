@@ -418,6 +418,29 @@ class ExtractsTest {
         assertFailsWith<IllegalArgumentException> { ExtractDownloads(listOf(url), ex, sha256 = mapOf("test-state" to "abc")) }
     }
 
+    @Test
+    fun aFailureWithoutATextIsNamedInPlainWords() {
+        assertEquals("could not connect to the host", failureText(java.net.ConnectException()))
+        assertEquals("timed out", failureText(java.net.SocketTimeoutException()))
+        assertEquals("the connection was closed", failureText(java.nio.channels.ClosedChannelException()))
+        assertEquals("no route to host", failureText(java.net.NoRouteToHostException()))
+        assertEquals("input or output error", failureText(java.io.IOException(" ")))
+        assertEquals("the data ended early", failureText(java.io.EOFException()))
+        assertEquals("HTTP 503", failureText(java.io.IOException("HTTP 503")))
+
+        // The job says it: the outline is read, then the connection for the extract is refused.
+        val fake = FakeGeofabrik { ByteArray(0) }
+        val builds = buildsWith(
+            ExtractDownloads(
+                listOf("https://geofabrik.invalid/north-america/us/test-state"), File(dir, "cache/extracts"),
+                open = { url -> if (url.endsWith(".osm.pbf")) throw java.net.ConnectException() else fake.open(url) },
+            ),
+        )
+        val job = await(builds, builds.submit(park()).id)
+        assertEquals(BuildRoutes.Status.FAILED, job.status)
+        assertEquals("downloading the test-state extract failed: could not connect to the host", job.json()["error"])
+    }
+
     // ---- T597: an outline that could not be read is asked again ----
 
     /** [FakeGeofabrik] behind a network that refuses connections until [up] is set, and a clock the test moves. */
