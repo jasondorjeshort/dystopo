@@ -108,3 +108,5 @@ here. `DemPyramid.window` now allocates its array after `covers()`, which may wa
     peak.
   - Read it from the owner's phone after the same pattern. If the heap still runs out with the threads bounded, take a
     dump on the phone at that peak.
+- 2026-12-23, the owner on v0.1.60-alpha, after panning far from any downloaded area: "No freeze. Will keep watching." No
+  diagnostics file was sent, so the threads and the heap peak on the phone are not measured yet; issues #36 to #38 stay open.

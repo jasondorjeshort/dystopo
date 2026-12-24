@@ -36,8 +36,10 @@ import kotlin.math.roundToInt
  *   built, so a refused or interrupted build resumes after the last whole record; when every partition is staged the
  *   file is written body by body (each relabelled) after its header. On the inputs measured the file is byte for byte
  *   the one pass's ([Result.json] says so when the caller compares); what can differ is listed in [PartReport]: a
- *   junction the one pass makes between a line within a snap of the border and the neighbour's line (`interiorJoins`), and
- *   an edge lying exactly on the partition's east or south edge, which the tiler files in the neighbour (`spilledEdges`).
+ *   junction the one pass makes between a line within a snap of the border and the neighbour's line (`interiorJoins`),
+ *   an edge lying exactly on the partition's east or south edge, which the tiler files in the neighbour (`spilledEdges`), and
+ *   T596: an edge whose end lies on the neighbour's vertex a little across the border, which the one pass cuts at the border and
+ *   a partition keeps whole ([own]); the same way, one node fewer.
  * - **One partition from its own tiles alone** ([partition]; proposal 0081's B, the phone's partition store in T457): no
  *   seed, its own middle latitude, its own tiles as the open flag's set, so its bytes depend on its tiles, the elevation and
  *   the build time only, and two partitions built apart, in either order, give the same files. Each file is its own
@@ -78,7 +80,7 @@ class PartitionedGraphBuild(
         val joins: Int,
         /** Seeded vertices this partition made a node of where the neighbour has no node (the one pass would split there). */
         val interiorJoins: Int,
-        /** Edges the tiler filed in another z11 tile (on the partition's east or south edge); left to that tile's own copy. */
+        /** Edges running along the partition's edge that belong to the neighbour's tile; left to that tile's own copy ([own]). */
         val spilledEdges: Int,
         val extra: Map<String, Any?> = emptyMap(),
     ) {
@@ -364,16 +366,65 @@ class PartitionedGraphBuild(
         private fun buildKey(input: Input, parts: Int): ByteArray {
             val s = input.source
             // The build time is not part of the key: it is written only into the header, at the end. T524: DYSP2, the staged
-            // record carries the border join's band (a half-staged build of the record before it starts over).
-            return "DYSP2|${s.file}|${s.fingerprint}|${s.demFingerprint}|${s.zoom}|${s.drive}|${input.z}|${input.ids.size}|$parts|${input.midLat}|${input.openMapTiles}".encodeToByteArray()
+            // record carries the border join's band (a half-staged build of the record before it starts over). T596: DYSP3, the
+            // same record whose body keeps its edges whole across the partition's edge ([own]).
+            return "DYSP3|${s.file}|${s.fingerprint}|${s.demFingerprint}|${s.zoom}|${s.drive}|${input.z}|${input.ids.size}|$parts|${input.midLat}|${input.openMapTiles}".encodeToByteArray()
         }
 
-        /** [graph] cut at [ZOOM]: the tile ([px], [py]) and the edges the tiler filed anywhere else. */
+        /**
+         * T596: the graph tile of partition ([px], [py]) from [graph], built from its tiles alone, and how many edges are left out.
+         * Every edge stays whole and here, also where its end lies a little across the partition's edge: the snap puts a cut end
+         * on the neighbour's vertex up to [RoutingGraphBuilder.SNAP_M] inside the neighbour, and the rounding to microdegrees
+         * moves one a few centimetres. That node is the neighbour's own to the microdegree, so the router steps over there.
+         * [GraphTiler.split] would cut such an edge at the border and file the stub under the neighbour's tile, which this build
+         * does not write: the road ended at the border (finding 2026-12-23). Left out are the edges running along the partition's
+         * edge that the tiler files in the neighbour: its tiles hold the same line.
+         */
         private fun own(graph: RoutingGraph, px: Int, py: Int): Pair<GraphTile?, Int> {
-            if (graph.edgeCount == 0) return null to 0
-            val tiles = GraphTiler.split(graph, ZOOM)
-            val mine = tiles.firstOrNull { it.x == px && it.y == py }
-            return mine to tiles.filter { it !== mine }.sumOf { it.graph.edgeCount }
+            val keep = (0 until graph.edgeCount).filter { !alongNeighbour(graph, it, px, py) }
+            val left = graph.edgeCount - keep.size
+            if (keep.isEmpty()) return null to left
+            return GraphTile(ZOOM, px, py, if (left == 0) graph else only(graph, keep)) to left
+        }
+
+        /** Whether edge [e] runs along the edge of partition ([px], [py]) and every part of it is the neighbour's by the tiler's rule. */
+        private fun alongNeighbour(g: RoutingGraph, e: Int, px: Int, py: Int): Boolean {
+            var lastX = 0.0; var lastY = 0.0
+            for (k in 0 until g.pointCount(e)) {
+                val lat = g.pointLatE6(e, k) / E6
+                val x = WebMercator.lonToX(g.pointLonE6(e, k) / E6, ZOOM) - px
+                val y = WebMercator.latToY(lat, ZOOM) - py
+                val tileM = WebMercator.EARTH_CIRCUMFERENCE_M * kotlin.math.cos(lat * kotlin.math.PI / 180) / (1L shl ZOOM)
+                if (abs(min(min(x, 1 - x), min(y, 1 - y))) * tileM > ALONG_M) return false
+                if (k > 0 && floor((x + lastX) / 2) == 0.0 && floor((y + lastY) / 2) == 0.0) return false
+                lastX = x; lastY = y
+            }
+            return true
+        }
+
+        /** [g] with the edges [keep] alone, its nodes and names in the order they are first used, as [GraphTiler.split] orders a tile's. */
+        private fun only(g: RoutingGraph, keep: List<Int>): RoutingGraph {
+            val nodes = IntList(); val nodeOf = IntArray(g.nodeCount) { -1 }
+            fun node(n: Int): Int { if (nodeOf[n] < 0) { nodeOf[n] = nodes.size; nodes.add(n) }; return nodeOf[n] }
+            val names = ArrayList<String>(); val nameIds = HashMap<String, Int>()
+            val m = keep.size
+            val from = IntArray(m); val to = IntArray(m); val name = IntArray(m)
+            val starts = IntArray(m + 1); val points = IntList()
+            keep.forEachIndexed { i, e ->
+                from[i] = node(g.edgeFrom[e]); to[i] = node(g.edgeTo[e])
+                name[i] = g.name(e)?.let { nm -> nameIds.getOrPut(nm) { names += nm; names.size } } ?: 0
+                for (p in g.geomStart[e] until g.geomStart[e + 1]) points.add(p)
+                starts[i + 1] = points.size
+            }
+            val n = nodes.size; val np = points.size
+            return RoutingGraph(
+                g.source, IntArray(n) { g.nodeLon[nodes[it]] }, IntArray(n) { g.nodeLat[nodes[it]] }, FloatArray(n) { g.nodeEle[nodes[it]] }, from, to,
+                FloatArray(m) { g.edgeLength[keep[it]] }, FloatArray(m) { g.edgeAscent[keep[it]] }, FloatArray(m) { g.edgeDescent[keep[it]] },
+                ByteArray(m) { g.edgeClass[keep[it]] }, ByteArray(m) { g.edgeAttrs[keep[it]] }, ByteArray(m) { g.edgeFlags[keep[it]] },
+                starts, IntArray(np) { g.geomLon[points[it]] }, IntArray(np) { g.geomLat[points[it]] }, FloatArray(np) { g.geomEle[points[it]] },
+                name, names, ByteArray(m) { g.edgeSpeed[keep[it]] }, ByteArray(n) { g.nodeLevel[nodes[it]] },
+                g.footComponent?.let { c -> IntArray(n) { c[nodes[it]] } }, g.driveComponent?.let { c -> IntArray(n) { c[nodes[it]] } },
+            )
         }
 
         /** [g] with its component labels renumbered in the order of their first node (the order the builder gives a whole graph). */
@@ -476,6 +527,8 @@ class PartitionedGraphBuild(
         private const val E6 = 1e6
         /** A node this close to a square's edge (metres) lies on it: a clipped end, moved only by the microdegree rounding. */
         private const val BORDER_M = 0.5
+        /** T596: an edge no farther than this (metres) from the partition's edge runs along it; what the rounding to microdegrees leaves, and a hair more. */
+        private const val ALONG_M = 0.1
         private const val CELL_E6 = 100.0 // 0.0001 degree cells, as GraphPiece's tolerant match
         /** T577: places kept in [TwinStats.lostAt]. */
         private const val LOST_SAMPLES = 20

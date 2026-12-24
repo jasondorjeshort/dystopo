@@ -157,6 +157,141 @@ class PartitionedGraphBuildTest {
         assertTrue(across.plan.distanceM < 1.02 * f.straightM())
     }
 
+    /** One missed link of T596 as OpenStreetMap has it: each z14 tile's own copy of its last points at a z11 border, and a place on each side. */
+    private class CutRoad(
+        val why: String, val tiles: Map<Pair<Int, Int>, List<Pair<Map<String, Value>, List<Pair<Int, Int>>>>>,
+        val from: Pair<Pair<Int, Int>, Pair<Int, Int>>, val to: Pair<Pair<Int, Int>, Pair<Int, Int>>,
+    ) {
+        val bytes = tiles.entries.associate { (t, lines) ->
+            TileIds.fromZxy(14, t.first, t.second) to VectorTile(listOf(Layer("transportation", lines.map { (p, pts) -> Feature(null, p, Geometry.Lines(listOf(pts.map { (x, y) -> TilePoint(x, y) }))) }, 4096))).encode()
+        }
+        private val midLat = WebMercator.yToLat(tiles.keys.maxOf { it.second }.toDouble(), 14)
+
+        fun read(z: Int, x: Int, y: Int) = bytes[TileIds.fromZxy(z, x, y)]
+        fun onePass(): RoutingGraph = RoutingGraphBuilder().build(14, bytes.keys, midLat, "cut", "fixture", 0L, read = ::read)
+
+        fun partitioned(): Pair<PartitionedGraphBuild.Result, TiledGraph> {
+            val out = ArrayList<ByteArray>()
+            val r = PartitionedGraphBuild().build(PartitionedGraphBuild.Input(14, bytes.keys.sorted(), midLat, GraphSource("cut", "fixture", "", 14, 0L, drive = true), read = ::read), MemoryGraphStaging(), ByteSink { out += it })
+            return r to TiledGraph(listOf(GraphTileFile.open(out.fold(ByteArray(0)) { a, b -> a + b })))
+        }
+
+        fun route(g: TiledGraph, mode: TravelMode = TravelMode.HIKE): RouteResult {
+            fun at(p: Pair<Pair<Int, Int>, Pair<Int, Int>>) = WebMercator.yToLat(p.first.second + p.second.second / 4096.0, 14) to WebMercator.xToLon(p.first.first + p.second.first / 4096.0, 14)
+            val a = at(from); val b = at(to)
+            return TileRouter(g).route(a.first, a.second, b.first, b.second, mode, 5.0)
+        }
+    }
+
+    private val roads = BorderJoinFixture()
+
+    /** The road near Rainier (46.8001, -121.3201): the northern tile's copy has a point 0.84 m short of the border, inside the snap of its cut end. */
+    private val rainierRoad = CutRoad(
+        "Rainier, a minor road with a point 0.84 m short of the border",
+        mapOf(
+            (2670 to 5775) to listOf(roads.props("minor") to listOf(2474 to 3746, 2461 to 3921, 2446 to 3999, 2404 to 4094, 2361 to 4160)),
+            (2670 to 5776) to listOf(roads.props("minor") to listOf(2431 to -64, 2404 to -2, 2339 to 98, 2275 to 217, 2179 to 576)),
+        ),
+        (2670 to 5775) to (2461 to 3921), (2670 to 5776) to (2275 to 217),
+    )
+
+    private val cutRoads = listOf(
+        rainierRoad,
+        CutRoad(
+            "Portland, steps from a footway's end 0.8 m short of the border",
+            mapOf(
+                (2607 to 5861) to listOf(roads.props("path") to listOf(3600 to 3916, 4094 to 3913), roads.props("path") to listOf(4094 to 3913, 4109 to 3910)),
+                (2608 to 5861) to listOf(roads.props("path") to listOf(-2 to 3913, 400 to 3910)),
+            ),
+            (2607 to 5861) to (3700 to 3915), (2608 to 5861) to (300 to 3911),
+        ),
+        CutRoad(
+            "Portland, an aisle almost along the border: only the rounding to microdegrees lies across it",
+            mapOf(
+                (2607 to 5862) to listOf(roads.props("service") to listOf(4107 to 3340, 4097 to 3298, 4093 to 3115, 4090 to 3110, 4041 to 3110)),
+                (2608 to 5862) to listOf(roads.props("service") to listOf(11 to 3340, 1 to 3298, -3 to 3115, -6 to 3110, -55 to 3110)),
+            ),
+            (2607 to 5862) to (4060 to 3110), (2608 to 5862) to (9 to 3331),
+        ),
+        CutRoad(
+            "Spokane, a junction 0.8 m short of the border",
+            mapOf(
+                (2847 to 5719) to listOf(roads.props("minor") to listOf(347 to 3996, 516 to 4009, 516 to 4062, 529 to 4092, 604 to 4094), roads.props("tertiary") to listOf(619 to 3190, 604 to 4160)),
+                (2847 to 5720) to listOf(roads.props("tertiary") to listOf(606 to -64, 596 to 551, 158 to 543)),
+            ),
+            (2847 to 5719) to (420 to 4002), (2847 to 5720) to (600 to 305),
+        ),
+        CutRoad(
+            "London, a road from a cycleway's end 0.7 m short of the border",
+            mapOf(
+                (8187 to 5455) to listOf(roads.props("path") to listOf(1120 to 4061, 1134 to 4059, 1141 to 4066, 1154 to 4086, 1153 to 4094), roads.props("minor") to listOf(1193 to 4160, 1153 to 4094), roads.props("minor") to listOf(1153 to 4094, 1141 to 4073, 1000 to 3990)),
+                (8187 to 5456) to listOf(roads.props("minor") to listOf(1387 to 397, 1353 to 322, 1337 to 292, 1259 to 175, 1153 to -2)),
+            ),
+            (8187 to 5455) to (1060 to 4025), (8187 to 5456) to (1353 to 322),
+        ),
+    )
+
+    @Test
+    fun aRoadWithAPointWithinTheSnapOfItsCutEndJoinsAcrossAPartitionEdge() {
+        // T596 (finding 2026-12-23): one pass over both tiles joins each of these; so must the build by partitions.
+        val apart = ArrayList<String>()
+        for (c in cutRoads) {
+            assertEquals(2, PartitionedGraphBuild.partitions(14, c.bytes.keys).size, "${c.why}: the border is a partition edge")
+            val whole = found(c.route(TiledGraph(listOf(GraphTileFile.open(GraphTileFile.encode(c.onePass()))))))
+            val (built, g) = c.partitioned()
+            val r = c.route(g)
+            println("T596 ${c.why}: one pass ${whole.distanceM} m, by partitions ${(r as? RouteResult.Found)?.plan?.distanceM ?: r}; ${built.json()}")
+            if (r !is RouteResult.Found || abs(r.plan.distanceM - whole.distanceM) > 0.5) apart += "${c.why}: one pass ${whole.distanceM} m, by partitions $r"
+        }
+        assertEquals(emptyList(), apart)
+    }
+
+    @Test
+    fun keepingTheRoadWholeAcrossAPartitionEdgeJoinsNothingElse() {
+        val f = roads
+        val bridge = linkedMapOf<String, Value>("class" to Value.StringValue("minor"), "brunnel" to Value.StringValue("bridge"))
+        val north = 2670 to 5775; val south = 2670 to 5776
+        val road = rainierRoad.tiles
+        val cases = listOf(
+            // The road near Rainier as a bridge in the south only: the northern road at ground level never meets it.
+            CutRoad("another level", mapOf(north to road.getValue(north), south to listOf(bridge to road.getValue(south)[0].second)), rainierRoad.from, rainierRoad.to),
+            // The northern road ends at its point 0.84 m short of the border and the southern one starts 2 m beside it: no way crosses.
+            CutRoad(
+                "a dead end short of the border", mapOf(north to listOf(f.props("minor") to listOf(2474 to 3746, 2461 to 3921, 2446 to 3999, 2404 to 4094)), south to listOf(f.props("path") to listOf(2409 to 0, 2409 to 576))),
+                rainierRoad.from, south to (2409 to 300),
+            ),
+        )
+        for (c in cases) for (mode in listOf(TravelMode.HIKE, TravelMode.DRIVE)) {
+            assertIs<RouteResult.Failed>(c.route(TiledGraph(listOf(GraphTileFile.open(GraphTileFile.encode(c.onePass())))), mode), "${c.why}, $mode, one pass")
+            assertIs<RouteResult.Failed>(c.route(c.partitioned().second, mode), "${c.why}, $mode, by partitions")
+        }
+        // T577's false pair in London: a dead end 0.4 m short of the border, 1.8 m from another block's cut road.
+        val tiles = f.pair(f.props("tertiary"), f.props("tertiary"), rightY = 3000, extraRight = listOf(f.props("minor") to listOf(1 to 2101, 2900 to 2201)))
+        val out = ArrayList<ByteArray>()
+        PartitionedGraphBuild().build(PartitionedGraphBuild.Input(14, tiles.keys.sorted(), midLat, GraphSource("cut", "fixture", "", 14, 0L, drive = true)) { z, x, y -> tiles[TileIds.fromZxy(z, x, y)] }, MemoryGraphStaging(), ByteSink { out += it })
+        assertIs<RouteResult.Failed>(f.across(TiledGraph(listOf(GraphTileFile.open(out.fold(ByteArray(0)) { x, y -> x + y }))), TravelMode.HIKE, 2101 + 100.0 * 1999 / 2899), "London's false pair")
+    }
+
+    @Test
+    fun aRoadAlongAPartitionEdgeIsWrittenOnce() {
+        // T596: both tiles hold the road on their common border; one partition leaves its copy out and keeps its other road.
+        val west = roads.x0 to roads.y0; val east = roads.x0 + 1 to roads.y0
+        val c = CutRoad(
+            "a road along the border",
+            mapOf(
+                west to listOf(roads.props("minor") to listOf(4096 to 1000, 4096 to 2000), roads.props("minor") to listOf(1000 to 3000, 2000 to 3000)),
+                east to listOf(roads.props("minor") to listOf(0 to 1000, 0 to 2000), roads.props("minor") to listOf(1000 to 3000, 2000 to 3000)),
+            ),
+            east to (0 to 1100), east to (0 to 1900),
+        )
+        assertEquals(2, PartitionedGraphBuild.partitions(14, c.bytes.keys).size)
+        val (built, g) = c.partitioned()
+        assertEquals(1, built.reports.sumOf { it.spilledEdges }, "one copy left out: ${built.json()}")
+        assertEquals(3, g.archives.single().entries.sumOf { it.edges }, "the road along the border once, and one road on each side")
+        val whole = found(c.route(TiledGraph(listOf(GraphTileFile.open(GraphTileFile.encode(c.onePass()))))))
+        assertEquals(whole.distanceM, found(c.route(g)).distanceM, 0.5)
+    }
+
     @Test
     fun anInterruptedBuildResumesAfterItsLastPartition() {
         val tiles = tilesOf(rainier.lines(), 14, 1)
