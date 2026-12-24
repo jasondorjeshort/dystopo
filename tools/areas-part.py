@@ -20,9 +20,9 @@ be is put back at the end):
 - the clock: an opening may refresh offline maps by itself, by the day's count (`keepMapsUpToDate`), which would fetch or load the
   phone during a figure: set to `tap`. Nothing else in the steps reads the date.
 - text size, display size and rotation are what tools/sweep.ps1 sets; the day palette is set here (`cmd uimode night no`).
-- the tile store's own state: a clear followed by the same tiles again and a kill makes the next start forget them (their files
-  stay; the finding named in docs/reference/release-realism.md), so files a clear leaves are deleted with the app stopped
-  (`orphans` counts them), and the held view starts from a store made new.
+- the tile store's own state: files a clear leaves (tiles the index does not list) are deleted with the app stopped (`orphans`
+  counts them), and the held view starts from a store made new. Before T593 a clear, the same tiles again and a kill left such
+  files; `clear-restart` is that sequence.
 - the held view: airplane mode and the process stopped before each opening. The first opening (`first`) also walks the new store
   and makes the view's contours, which the store then keeps, so it stands apart from `runs`. Times are the device's own
   clock and depend on the PC's load: only their presence is asserted.
@@ -163,6 +163,20 @@ def held_problems(t, source, fetches):
     return bad
 
 
+def clear_restart_problems(r):
+    """T593: what a start after a clear, the same tiles again and a stop got wrong."""
+    out = []
+    if not r["fromSnapshot"]:
+        out.append("the start walked the store: it proves nothing about the journal")
+    if r["indexEntries"] < r["filesAfter"]:
+        out.append(f"the index lists {r['indexEntries']} of {r['filesAfter']} files")
+    if (r["pinnedAfter"]["tiles"] or 0) < r["planned"]:
+        out.append(f"{r['pinnedAfter']['tiles']} of the area's {r['planned']} tiles pinned after the start")
+    if r["leftByClear"] > MAP_OWN:
+        out.append(f"{r['leftByClear']} files left by a clear")
+    return out
+
+
 def parse_steps(text):
     names = [s for s in (text or "").split(",") if s] or list(STEPS)
     bad = [s for s in names if s not in STEPS]
@@ -256,6 +270,14 @@ class Ctx:
             m = self.ask("/health").get("map") or {}
             return m.get("styleLoaded") and m.get("pendingTiles") == 0 and (m.get("msSinceTile") is None or m["msSinceTile"] >= 3000)
         self.until("the map's last tile", quiet, 60)
+
+    def save_index(self):
+        """The tile store's index written now, and its journal begun anew."""
+        def generation():
+            return self.ask("/debug/cache")["online"]["snapshot"].get("generation") or 0
+        was = generation()
+        self.ask("/debug/cache/snapshot?save=1&force=1", "POST")
+        self.until("the index's write", lambda: generation() > was, 60)
 
     def held(self):
         """The store with only what an area holds: a tile the map asked for beside the areas is unpinned, and goes first."""
@@ -396,6 +418,7 @@ def step_circle_full(ctx):
         if not r["planned"] or r["store"]["tiles"] < r["planned"] or (r["pinned"]["tiles"] or 0) < r["planned"]:
             bad.append(f"run {i + 1}: {r['planned']} tiles planned, {r['store']['tiles']} on disk, {r['pinned']['tiles']} pinned")
     ctx.look(12)
+    ctx.still()  # T593: else the picture may show the wider zoom's contours in some tiles
     return {"runs": runs, "png": ctx.png("circle-full"), "error": "; ".join(bad) or None, "ok": not bad}
 
 
@@ -475,10 +498,43 @@ def step_held_view(ctx):
 # end T571
 
 
+# T593
+def step_clear_restart(ctx):
+    """A circle, every tile cleared, the same circle again, the process stopped before the index is written, and a start: the
+    index lists every file of the store, nothing walked, and a clear then leaves none. Tried again when the app's own write of
+    the index (every 5 minutes) fell in between, since the start then reads no clear and proves nothing."""
+    runs, bad = [], ["the index was written between the clear and the stop each time"]
+    for _ in range(3):
+        ctx.only("A")
+        ctx.save_index()  # the journal starts here: on a new store there is none yet
+        ctx.clear()
+        planned = ctx.download("A")[1]["planned"]
+        ctx.look(14)
+        ctx.still()
+        files, pinned = ctx.store(), ctx.pinned()
+        ctx.dev.restart()
+        ctx.ready()
+        ctx.still()
+        after, cache = ctx.store(), ctx.ask("/debug/cache")["online"]
+        load = cache["snapshot"].get("journal", {}).get("load") or {}
+        r = {"planned": planned, "files": len(files), "filesAfter": len(after), "indexEntries": cache["entries"], "replayed": load.get("records"),
+             "journals": load.get("journals"), "fromSnapshot": cache.get("fromSnapshot"), "pinnedBefore": pinned, "pinnedAfter": ctx.pinned()}
+        runs.append(r)
+        if (r["replayed"] or 0) < 2 * planned:  # a removal and a put for each tile of the circle
+            continue
+        ctx.ask("/online/cache/clear?pinned=1", "POST", 300)
+        r["leftByClear"] = len(ctx.store())
+        bad = clear_restart_problems(r)
+        break
+    return {"runs": runs, "error": "; ".join(bad) or None, "ok": not bad}
+# end T593
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
     "held-view": step_held_view,  # T571
+    "clear-restart": step_clear_restart,  # T593
 }
 
 
