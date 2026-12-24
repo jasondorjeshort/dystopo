@@ -132,7 +132,7 @@ key with its default.
 | `publicUrl` | `null` | Base URL for the absolute URLs in `/style.json`, e.g. `"https://maps.example.org"`. Null: from each request's `X-Forwarded-*` / `Host` headers. |
 | `cacheDir` | `"cache"` | Downloads and generated tiles (`live/`, `openfreemap/`, `derived/`, `copernicus30/`, `3dep13/`, `3dep1m/`, `overpass/`, `glyphs/`, ...). The tile stores are capped (`cache.*`); the source downloads have a byte budget (`sources.*`). |
 | `outDir` | `"out"` | The offline maps the server holds: served under `/out/`, listed by `/catalog`, written by `/build`. Also holds the server's id, `server-id.txt` (T564; Backups, below). |
-| `buildGraphs` | `true` | T202: at startup and on `POST /catalog/refresh`, build the routing graph of every offline map in `outDir` that lacks a current one (The offline map's routing graph, below). `false` for a server too small for its offline maps. |
+| `buildGraphs` | `true` | T202: at startup and on `POST /catalog/refresh`, build the routing graph of every offline map in `outDir` that lacks a current one (The offline map's routing graph, below), then its routing pieces (T582; Ready routing pieces). `false` for a server too small for its offline maps. |
 | `glyphsDir` | `null` | Glyph PBFs (`<font>/<range>.pbf`); null: `<cacheDir>/glyphs`. |
 | `fetchGlyphs` | `true` | At startup, download the glyph ranges the style uses (Noto Sans, SIL OFL) when missing. |
 | `glyphsUrl` | protomaps basemaps-assets | Where those glyphs come from. |
@@ -431,7 +431,7 @@ apart by status and, for JSON, by `state`:
 | 401 | JSON, `error` | The server has users: a known token is needed, as for `/route` (The token, below). |
 
 Every JSON answer with a `state` repeats `x`, `y` and `key`. There is no limit on asks beyond the queue's; ask one or a few at a time (the first ask in a square
-reads and hashes its 80 tiles, later ones do not).
+reads and hashes its 80 tiles, 0.1 to 0.3 s on a PC; later ones take a few milliseconds).
 
 **When the keys are equal.** The server makes a key from one offline map's own tiles, and a phone gets the same when it has the same
 content and calls `PieceKey.of` with the same arguments:

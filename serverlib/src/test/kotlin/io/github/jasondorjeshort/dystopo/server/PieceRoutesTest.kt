@@ -148,6 +148,30 @@ class PieceRoutesTest {
         }
     }
 
+    /** A map built here from the public tiles (T66's profile): the job ends without waiting, and its whole square gets a piece under the public schema's key. */
+    @Test
+    fun aBuildIsFollowedByItsPieces() {
+        val road = VectorTile(listOf(Layer("transportation", listOf(Feature(null, mapOf("class" to Value.StringValue("minor")), Geometry.Lines(listOf(listOf(TilePoint(0, 2048), TilePoint(4096, 2048))))))))).encode()
+        val png = ByteArrayOutputStream().also { out ->
+            ImageIO.write(BufferedImage(256, 256, BufferedImage.TYPE_INT_RGB).apply { for (j in 0 until 256) for (i in 0 until 256) setRGB(i, j, Terrarium.encode(1600f)) }, "png", out)
+        }.toByteArray()
+        val live = LiveTiles(emptyList(), emptyList(), cacheRoot = File(dir, "cache"), outDir = dir, threads = 2,
+            generateDem = { LiveTiles.LiveDem(png, listOf("copernicus")) }, fetchOfm = { road }, ofmTileJson = { """{"tiles":["https://tiles.example/planet/build1/{z}/{x}/{y}.pbf"]}""" })
+        val e = 1e-6
+        val box = listOf(WebMercator.xToLon(px.toDouble(), 11) + e, WebMercator.yToLat(py + 1.0, 11) + e, WebMercator.xToLon(px + 1.0, 11) - e, WebMercator.yToLat(py.toDouble(), 11) - e)
+        val job = live.builds.submit(mapOf("name" to "b", "bbox" to box.joinToString(","), "minZoom" to "11", "maxZoom" to "14"))
+        val end = System.nanoTime() + 60_000_000_000
+        while (job.active) { check(System.nanoTime() < end) { "still building: ${job.json()}" }; Thread.sleep(20) }
+        assertEquals("done", job.json()["status"], job.json().toString())
+        val store = PieceRoutes.pieces(live).settle()
+        val key = assertIs<PieceStore.Answer.None>(store.ask(px, py, "p1-" + "0".repeat(32))).have.single()
+        val archive = GraphTileFile.open(assertIs<PieceStore.Answer.Ready>(store.ask(px, py, key)).bytes)
+        assertTrue(archive.source.drive && archive.edgeCount > 0)
+        assertEquals(1, store.status()["built"])
+        val (hash, height) = TileHash.map(road) to TileHash.elevation(png)
+        assertEquals(PieceKey.of(px, py, 14, { _, _ -> hash }, 13, { _, _ -> height }), key)
+    }
+
     @Test
     fun asksNeverWaitAreJoinedAndHaveALimit() {
         pack()
