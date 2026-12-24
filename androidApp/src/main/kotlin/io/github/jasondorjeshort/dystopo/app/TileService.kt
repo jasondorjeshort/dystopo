@@ -1300,11 +1300,7 @@ class TileService(
 
     /** T568: [bytes], vector tile z/x/y of [c], with its cliffs' ticks downhill. */
     private fun turned(c: HeldTile, z: Int, x: Int, y: Int, bytes: ByteArray): ByteArray = atGenerationPriority {
-        cliffs.orient(c.copy, z, x, y, bytes) {
-            val a = answers.asked("osm", z, x, y)
-            val e = a?.cliffs ?: looks.cliffNow(z, x, y).also { a?.cliffs = it }
-            cliffGrounds.of(c, z, x, y, e)
-        }
+        cliffs.orient(c.copy, z, x, y, bytes) { turning -> cliffGrounds.of(c, z, x, y, answers.asked("osm", z, x, y), turning) }
     }
 
     private val cliffGrounds = CliffGrounds(looks, decoded, ::lowZoom, { c -> OnlineService.get().heldReader.size(c.copy, c.z, c.x, c.y, "pbf") }) { copy, z, x, y ->

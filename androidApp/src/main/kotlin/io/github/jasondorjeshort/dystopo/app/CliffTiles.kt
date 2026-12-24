@@ -79,9 +79,10 @@ class CliffTiles(
 
     /**
      * [bytes] (an uncompressed vector tile z/x/y of [copy]) with its cliff lines turned downhill-right by [ground], asked only for a tile
-     * that may have some, and not for one turned already since the areas and maps last changed.
+     * that may have some, and not for one turned already since the areas and maps last changed. Asked first to compare its name with the
+     * kept tile's, and with `turning` where the tile is found or made by it: then it is to be what is held now.
      */
-    fun orient(copy: String, z: Int, x: Int, y: Int, bytes: ByteArray, ground: () -> Ground): ByteArray {
+    fun orient(copy: String, z: Int, x: Int, y: Int, bytes: ByteArray, ground: (turning: Boolean) -> Ground): ByteArray {
         if (z < MIN_ZOOM) return bytes
         tilesScanned.incrementAndGet()
         if (!CliffSides.mayHaveCliffs(bytes)) return bytes
@@ -89,14 +90,14 @@ class CliffTiles(
         val key = "$copy/$z/$x/$y/${bytes.size}"
         val kept = synchronized(memo) { memo[key] }
         if (kept != null && kept.at == generation()) return kept.bytes
-        val g = ground()
-        fun keep(out: ByteArray) = out.also { synchronized(memo) { memo[key] = Kept(g.name, g.generation, it) } }
-        if (kept != null && kept.name == g.name) return keep(kept.bytes)
-        val pyramid = g.pyramid ?: return keep(bytes).also { noDem.incrementAndGet() }
+        fun keep(g: Ground, out: ByteArray) = out.also { synchronized(memo) { memo[key] = Kept(g.name, g.generation, it) } }
+        if (kept != null) ground(false).let { g -> if (kept.name == g.name) return keep(g, kept.bytes) }
+        val g = ground(true)
+        val pyramid = g.pyramid ?: return keep(g, bytes).also { noDem.incrementAndGet() }
         val cache = disk()
         cache?.get(g.diskKey)?.let { stored ->
             diskHits.incrementAndGet()
-            return keep(if (stored.isEmpty()) bytes else stored)
+            return keep(g, if (stored.isEmpty()) bytes else stored)
         }
         val started = System.nanoTime()
         var failed = false
@@ -110,7 +111,7 @@ class CliffTiles(
         timing.add((System.nanoTime() - started) / 1e6, mapOf("tile" to "$z/$x/$y", "changed" to (out !== bytes)))
         if (failed || !g.keep(cache, if (out === bytes) ByteArray(0) else out)) return out // made again on the next ask
         if (cache != null) diskWrites.incrementAndGet()
-        return keep(out)
+        return keep(g, out)
     }
 
     private fun rewrite(z: Int, x: Int, y: Int, bytes: ByteArray, pyramid: () -> DemPyramid): ByteArray {

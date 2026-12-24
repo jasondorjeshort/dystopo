@@ -118,6 +118,24 @@ class ServedTilesTest {
         assertTrue(s.leftView, "looked for when the view comes back")
     }
 
+    /** T568: a download that lands nothing more (no network, or it fetches elsewhere) holds no ticks back for good; then all are drawn at once. */
+    @Test
+    fun ticksWaitOnlyWhileElevationLands() {
+        fun over(tiles: Int) = map + List(4) { ServedTiles.Copy(if (it < tiles) "s/dem" else null, if (it < tiles) ServedTiles.Of.AREA else ServedTiles.Of.NOTHING, ticks = true) }
+        val s = ServedTiles()
+        s.note(a, over(0), at = 10)
+        s.note(b, over(0), at = 10)
+        fun look(at: Long, onA: Int, onB: Int, view: (ServedTiles.Tile) -> Boolean = { true }) = s.stale(view, at = at, downloading = true) { t -> over(if (t == a) onA else onB) }
+        val wait = ServedTiles.WAIT_MS
+        assertEquals(emptyList(), look(1_000, 1, 0))
+        assertEquals(emptyList(), look(wait, 1, 1), "one landed under the other tile")
+        assertEquals(emptyList(), look(wait + 5_000, 1, 1))
+        assertEquals(emptyList(), look(2 * wait - 1, 1, 1) { it == a }, "one out of view and back is no landing")
+        assertTrue(s.waiting)
+        assertEquals(setOf(a, b), look(2 * wait, 1, 1).toSet())
+        assertFalse(s.waiting)
+    }
+
     // ---- T602: a browsed tile that lands is drawn once ----
 
     /** The refresh that comes for a landed tile draws it; nothing is asked for a second time, and nothing is left undrawn if it did not. */

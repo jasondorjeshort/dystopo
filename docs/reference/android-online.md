@@ -194,7 +194,8 @@ name, and the old tile is found again if the old elevation comes back before it 
   drawn; where nobody holds one the map's own cells stand. While the network may be asked the tile counts whole: the ground past it comes as deep.
 - **Cliff ticks:** over an area's elevation, and for an area's own vector tiles, the downhill side is read from the pick. A tile asked for
   again costs no look at the elevation until something an area or a map holds changes, and none at all with no area on the phone.
-  While an area downloads over the view, a vector tile whose ticks alone changed waits for the end of the download.
+  While an area downloads over the view, a vector tile whose ticks alone changed waits for the end of the download, or until no
+  elevation has landed under such tiles for 30 s; then all are drawn at once.
 - **Redraws:** `ServedTiles` has each elevation tile of the list; one beside the tile's own ground counts only when an area's comes or goes. What the looks cost: `GET /holdings` `picks.looks`.
 - **Shade has no tile made from stale neighbours** as lines have (`staleContour`): one that misses elevation is not kept, and is drawn
   again by `demFailed` or the sharpening.

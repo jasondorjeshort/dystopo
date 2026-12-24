@@ -46,13 +46,16 @@ class ElevationLooksTest {
     private var areas = true
     private var moves = 0L
     private var size = 100L
+    private var browsed = { _: Int, _: Int, _: Int -> false }
+    private var onDecode = {}
 
-    private fun held(role: Holdings.Role, copy: String, z: Int, x: Int, y: Int, north: Int = 0) =
-        HeldTile(role, HeldTile.How.PICK, 0, copy, z, x, y, setOf("h"), { MapSchema.UNKNOWN }, { ByteBuffer.allocate(12).putInt(z).putInt(y).putInt(north).array() }, { null })
+    private fun held(role: Holdings.Role, copy: String, z: Int, x: Int, y: Int, north: Int = 0, how: HeldTile.How = HeldTile.How.PICK) =
+        HeldTile(role, how, 0, copy, z, x, y, setOf("h"), { MapSchema.UNKNOWN }, { ByteBuffer.allocate(12).putInt(z).putInt(y).putInt(north).array() }, { null })
 
     private fun find(z: Int, x: Int, y: Int): HeldTile? = when {
         area(z, x, y) -> held(Holdings.Role.DEM, "src/dem@2", z, x, y, north = 1)
         map && z in 8..13 -> held(Holdings.Role.DEM, "map:Rainier@dem22222", z, x, y)
+        browsed(z, x, y) -> held(Holdings.Role.DEM, "src/dem@2", z, x, y, how = HeldTile.How.BROWSED)
         else -> null
     }
 
@@ -61,6 +64,7 @@ class ElevationLooksTest {
     private val decoder = object : ElevationImageDecoder {
         override fun decode(bytes: ByteArray): ArgbImage = error("elevations only")
         override fun elevations(bytes: ByteArray, width: Int, height: Int): FloatArray {
+            onDecode()
             val b = ByteBuffer.wrap(bytes)
             val (z, y, north) = Triple(b.int, b.int, b.int)
             return FloatArray(width * height) { i -> (((y + (i / width + 0.5) / height) / (1 shl z) - 0.35) * (if (north == 1) 1 else -1) * 3_000_000 + 5000).toFloat() }
@@ -98,10 +102,7 @@ class ElevationLooksTest {
         )
 
         fun ask(): ByteArray = answers.answer("osm", 13, x, y, null) {
-            TileResult(200, "application/x-protobuf", cliffs.orient(mapVector.copy, 13, x, y, cliff) {
-                val a = answers.asked("osm", 13, x, y)!!
-                grounds.of(mapVector, 13, x, y, a.cliffs ?: looks.cliffNow(13, x, y).also { a.cliffs = it })
-            })
+            TileResult(200, "application/x-protobuf", cliffs.orient(mapVector.copy, 13, x, y, cliff) { turning -> grounds.of(mapVector, 13, x, y, answers.asked("osm", 13, x, y), turning) })
         }.body
     }
 
@@ -122,6 +123,36 @@ class ElevationLooksTest {
         assertEquals(2L, looks.count, "no area on the phone: none at all")
         assertContentEquals(turned, Service().ask())
         assertEquals(2L, looks.count, "nor for a new one")
+    }
+
+    /** Beside an area with a source set: browsed elevation lands and moves no generation. The tile is turned by it once, not on every ask. */
+    @Test
+    fun aBrowsedTileThatLandsTurnsATileOnceAndNotOnEveryAsk() {
+        area = { z, tx, ty -> z == 14 && tx == 2 * x && ty == 2 * y }
+        val s = Service()
+        fun turned() = s.cliffs.tilesWithCliffs.get()
+        repeat(3) { s.ask() }
+        assertEquals(1L, turned())
+        browsed = { z, _, _ -> z == 14 }
+        s.ask()
+        assertEquals(1L, turned(), "in memory as it was turned: a browsed tile turns no ticks")
+        s.cliffs.trimMemory()
+        s.ask()
+        assertEquals(2L, turned())
+        val n = looks.count
+        repeat(3) { s.ask() }
+        assertEquals(2L, turned(), "kept")
+        assertEquals(n, looks.count)
+    }
+
+    @Test
+    fun aBrowsedTileThatLandsWhileATileIsTurnedTurnsItOnceMore() {
+        area = { z, tx, ty -> z == 14 && tx == 2 * x && ty == 2 * y }
+        val s = Service()
+        onDecode = { browsed = { z, _, _ -> z == 14 } }
+        s.ask()
+        repeat(3) { s.ask() }
+        assertEquals(2L, s.cliffs.tilesWithCliffs.get(), "the first is not kept, the second is")
     }
 
     @Test

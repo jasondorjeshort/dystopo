@@ -38,8 +38,6 @@ class ElevationLooks(
      */
     fun storedName(h: HeldTile): String = if (h.ofMap) h.copy.substringAfterLast('@') else storedName(h.copy, size(h) ?: 0L)
 
-    fun storedName(copy: String, size: Long) = "$copy~$size"
-
     fun of(windows: List<PickedElevation.Window>): PickedElevation {
         val started = System.nanoTime()
         val gen = generation() // before the look: what comes during it asks for another
@@ -78,8 +76,13 @@ class ElevationLooks(
         return of(listOf(PickedElevation.Window(z + 1, x * size - m, y * size - m, size + 2 * m, halo = m)))
     }
 
-    private val cliffs = object : LinkedHashMap<Triple<Int, Int, Int>, PickedElevation>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Triple<Int, Int, Int>, PickedElevation>?) = size > KEEP
+    /** A kept look; [reused]: an earlier ask had it, so a browsed tile may have landed since. */
+    private class Kept(val e: PickedElevation) {
+        @Volatile var reused = false
+    }
+
+    private val cliffs = object : LinkedHashMap<Triple<Int, Int, Int>, Kept>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Triple<Int, Int, Int>, Kept>?) = size > KEEP
     }
 
     /**
@@ -89,12 +92,27 @@ class ElevationLooks(
     fun cliffNow(z: Int, x: Int, y: Int): PickedElevation {
         val gen = generation()
         if (!areas()) return PickedElevation.none(gen)
-        val t = Triple(z, x, y)
-        synchronized(cliffs) { cliffs[t] }?.takeIf { it.generation == gen }?.let { return it }
-        return cliff(z, x, y).also { synchronized(cliffs) { cliffs[t] = it } }
+        keptCliff(z, x, y, gen)?.let { return it.e.also { _ -> it.reused = true } }
+        return lookAtCliff(z, x, y)
     }
 
+    /**
+     * [cliffNow] for a tile about to be turned: the kept look only if it was made for this very ask. An older one may lack a browsed
+     * tile that landed since: what is turned by it is kept nowhere ([PickedTile.keepAs]), and would be turned again on every ask.
+     */
+    fun cliffToTurn(z: Int, x: Int, y: Int): PickedElevation {
+        val gen = generation()
+        if (!areas()) return PickedElevation.none(gen)
+        return keptCliff(z, x, y, gen)?.e ?: lookAtCliff(z, x, y)
+    }
+
+    private fun keptCliff(z: Int, x: Int, y: Int, gen: Long): Kept? = synchronized(cliffs) { cliffs[Triple(z, x, y)] }?.takeIf { it.e.generation == gen }
+    private fun lookAtCliff(z: Int, x: Int, y: Int): PickedElevation = cliff(z, x, y).also { synchronized(cliffs) { cliffs[Triple(z, x, y)] = Kept(it) } }
+
     companion object {
+        /** A tile's name by its copy's and its stored size ([storedName]). */
+        fun storedName(copy: String, size: Long) = "$copy~$size"
+
         /** The depths whose windows toward the sun are looked at: the tile's own and the two next to it. */
         const val SUN_DEPTHS = 3
 
@@ -111,6 +129,13 @@ class CliffGrounds(
     private val looks: ElevationLooks, private val decoded: DecodedTiles, private val low: () -> Int,
     private val size: (HeldTile) -> Long?, private val maps: (copy: String, z: Int, x: Int, y: Int) -> Pair<String, () -> DemPyramid>?,
 ) {
+    /** For vector tile z/x/y of [c], being answered as [asked] (null: outside [TileAnswers]), which is told the look; [turning] as [CliffTiles.orient] asks. */
+    fun of(c: HeldTile, z: Int, x: Int, y: Int, asked: TileAnswers.Asked?, turning: Boolean): CliffTiles.Ground {
+        val e = if (turning) looks.cliffToTurn(z, x, y) else asked?.cliffs ?: looks.cliffNow(z, x, y)
+        asked?.cliffs = e
+        return of(c, z, x, y, e)
+    }
+
     /** For vector tile z/x/y of [c] over [e], as it was looked at for this tile. */
     fun of(c: HeldTile, z: Int, x: Int, y: Int, e: PickedElevation): CliffTiles.Ground {
         if (!e.areas && c.ofMap) {
@@ -120,7 +145,7 @@ class CliffGrounds(
         }
         if (!e.any) return CliffTiles.Ground.none(e.generation)
         val p = PickedTile(e, false, low(), decoded, looks::storedName, { looks.cliff(z, x, y) }, { false }, { true })
-        val from = if (c.ofMap) c.copy.substringAfterLast('@') else looks.storedName(c.copy, size(c) ?: 0L)
+        val from = if (c.ofMap) c.copy.substringAfterLast('@') else ElevationLooks.storedName(c.copy, size(c) ?: 0L)
         val name = "%08x".format(CRC32().apply { update(from.toByteArray()) }.value) + p.name
         val key = ContourCache.key(ContourCache.cliffDir(ContourCache.PICK, ContourCache.PICK), z, x, y)
         return CliffTiles.Ground(name, e.generation, ContourCache.pickedKey(key, name), { p.surface().pyramid }) { cache, b ->

@@ -5,6 +5,7 @@ import io.github.jasondorjeshort.dystopo.dem.EdgeBlend
 import io.github.jasondorjeshort.dystopo.dem.Terrarium
 import io.github.jasondorjeshort.dystopo.geo.TileId
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.tiles.ElevationImageDecoder
 import io.github.jasondorjeshort.dystopo.tiles.ImageDecoder
@@ -230,6 +231,16 @@ class PickedTile(
         }
     }
 
+    /**
+     * [surface] with the network asked for the tiles nobody holds, but where the maps have the ground ([inMaps]). [fetch] gives a tile's
+     * bytes and stores it. One that landed since [from] was looked at is read from the phone, so its cells are decoded once.
+     */
+    fun surfaceOnline(held: HeldTiles?, inMaps: (z: Int, x: Int, y: Int) -> Boolean, fetch: (z: Int, x: Int, y: Int) -> ByteArray?): DepthBlend = surface({ z, x, y -> !inMaps(z, x, y) }) { z, x, y ->
+        held?.find(Holdings.Role.DEM, z, x, y)?.takeIf { !it.ofMap }?.let { h -> nameHeld(h).let { n -> read(h, n)?.let { Read(n, it) } } }
+            // Named as the look after the making names it, now that it is stored: the first answer of a source tells its version.
+            ?: (held?.online(Holdings.Role.DEM, z, x, y) ?: "cache").let { copy -> fetch(z, x, y)?.let { b -> Read(ElevationLooks.storedName(copy, b.size.toLong()), decoded.decode(b)) } }
+    }
+
     /** The cells of a tile nobody held as the making began, and the name it is stored under now ([PickedElevation.nameAt]). */
     class Read(val name: String, val cells: FloatArray)
 
@@ -245,10 +256,6 @@ class PickedTile(
         if (cells == null) unsure = true
         return cells
     }
-
-    /** [h]'s name by its copy and bytes; [decode]d cells of an encoded tile. */
-    fun stored(h: HeldTile): String = nameHeld(h)
-    fun decode(bytes: ByteArray): FloatArray = decoded.decode(bytes)
 
     /** The name to keep the made tile under, or null: something it was made from has gone or changed meanwhile. */
     fun keepAs(): String? {

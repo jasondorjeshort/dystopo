@@ -49,6 +49,9 @@ class ServedTiles(private val keep: Int = 400) {
         /** Since when it waits for a refresh said to be coming; 0: it does not. */
         @Volatile var waitsSince = 0L
 
+        /** The elevation its ticks were last seen to wait for ([ticksMovedAt]). */
+        @Volatile var ticks: List<String?>? = null
+
         fun waits(now: Long): Boolean {
             if (waitsSince == 0L) waitsSince = now
             return now - waitsSince in 0 until WAIT_MS
@@ -68,6 +71,9 @@ class ServedTiles(private val keep: Int = 400) {
     /** The last [stale] left a tile in view to the refresh that is coming for it. */
     var waiting = false
         private set
+
+    /** When [stale] last saw elevation land under a tile whose ticks wait. */
+    @Volatile private var ticksMovedAt = 0L
 
     /** A tile that waited has left the view: [stale] is to be asked again once the view moves, though nothing else changed. */
     var leftView = false
@@ -99,14 +105,15 @@ class ServedTiles(private val keep: Int = 400) {
      * did not ask for again is found by the look after it ([waiting]). A refresh that is skipped, fails or never gets its turn (the
      * camera moves on and on) ends the wait after [WAIT_MS]. So one landing is drawn once, and none is left undrawn.
      *
-     * T568: while [downloading] says an area is being fetched over the view, a vector tile whose ticks alone changed waits for its end:
-     * each elevation tile that lands would lay a frame over the map ([io.github.jasondorjeshort.dystopo.app.online.CoveredOsmRefresh]) for a few ticks.
+     * T568: while [downloading] says an area is being fetched over the view, a vector tile whose ticks alone changed waits for its end,
+     * or until none has landed under such tiles for [WAIT_MS] (a download without network, or busy elsewhere), then all at once: each elevation tile that lands would lay a frame over the map ([io.github.jasondorjeshort.dystopo.app.online.CoveredOsmRefresh]) for a few ticks.
      */
     fun stale(inView: (Tile) -> Boolean, coming: (kind: String) -> Boolean = { false }, at: Long = System.currentTimeMillis(), downloading: Boolean = false, now: (Tile) -> List<Copy>): List<Tile> {
         val asked = synchronized(this) { answers.map { it.key to it.value } }
         val found = ArrayList<Change>()
         var left = false
         var later = false
+        val ticked = ArrayList<Change>()
         for ((t, a) in asked) {
             if (!inView(t)) {
                 if (a.waitsSince != 0L) later = true // its refresh may have been skipped: found once it is in view again
@@ -117,13 +124,20 @@ class ServedTiles(private val keep: Int = 400) {
             val changed = n.indices.filter { i -> val was = a.copies.getOrNull(i); was?.id != n[i].id && !(n[i].beside && n[i].of != Of.AREA && was?.of != Of.AREA) && !(a.fetched && was?.id == null && n[i].of == Of.BROWSED) }
             if (changed.isEmpty()) {
                 a.waitsSince = 0L // drawn as it is held: it waits for nothing
+                a.ticks = null
                 continue
             }
             if (downloading && changed.all { i -> n[i].ticks || a.copies.getOrNull(i)?.ticks == true }) {
-                left = true
+                val ticks = n.filter { it.ticks }.map { it.id }
+                if (a.ticks != ticks) {
+                    a.ticks = ticks
+                    ticksMovedAt = at
+                }
+                ticked += Change(t, a.copies, n)
                 if (a.waitsSince == 0L) a.waitsSince = at // looked for again if it leaves the view meanwhile
             } else if (changed.all { i -> n[i].of == Of.BROWSED && a.copies.getOrNull(i)?.of != Of.AREA } && coming(t.kind) && a.waits(at)) left = true else found += Change(t, a.copies, n)
         }
+        if (ticked.isNotEmpty() && at - ticksMovedAt >= 0) left = true else found += ticked
         synchronized(this) {
             waiting = left
             leftView = later
