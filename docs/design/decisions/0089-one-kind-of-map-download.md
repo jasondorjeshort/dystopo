@@ -52,6 +52,9 @@ the wanted depth, by tiles held, never by an outline; (2) the deeper; (3) the ou
 held marked so), then public or mixed, then unknown (for elevation, ADR 0079 item 9's rank); (4) the newer data; (5) the dataset's key. What the pick lacks at a
 zoom is drawn from another held copy's tile of that zoom (staging included), a browsed one, online, the pick's ancestor, the overview, so "More detail from online"
 keeps working. Search reads browsed tiles last (the owner, 2026-12-02, T439); routing never does.
+Amended 2026-12-24 (T600), for the map view alone: in a block the box of a clipped copy cuts, the tiles it holds whole are drawn by steps 2 to 4
+as if the block were complete; its edge tile is the next copy's whole tile plus what that one lacks (layers, classes of path and stream).
+Routing, search, Met and deletes keep the block's pick. A cut and join at the box line was weighed and left: only old maps and imported files are clipped.
 
 **6. The reconciler** compares wanted with held and repeats; no job keeps a list of tiles.
 - *Met:* the picked block is complete to the wanted depth and, by steps 2 and 3, at least as good as the source would give.

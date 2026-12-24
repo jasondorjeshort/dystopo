@@ -42,16 +42,9 @@ Open (for the critic):
 - A major choice? It touches the flight data flow, so a proposal and critic per the decisions rule, ADR 0078 (one show
   switch for flights) and ADR 0077 (every view reads the same inputs) being the ones to check it against.
 
-Question: this is a data-flow change (the flight poll's centre, ADR 0078 and ADR 0077) wanted by the owner, so it earns a
-proposal and a critic before a build, and the first of its three parts is cheap. How should it go? Recommendation: a
-first pass for part 1 alone, since the owner's use (a screenshot of the aircraft at a friend's place) needs only that.
-Options:
-1. Part 1 now as one pass, flights poll the viewed point in place of the fix while it is chosen (one centre at a time,
-   same interval and caching, "Back to here" restores), with the muted satellites button saying why on a tap; parts 2
-   and 3 wait for a proposal. (recommended)
-2. The whole file as one proposal and critic first, then passes: slower, and decides height, in-the-air and following a
-   flight together.
-3. Part 1 now, plus a place line that says what the view is from and the age of the aircraft positions (part 3's core),
-   parts 2 waits.
-4. Not wanted now: leave the layer refused at a chosen point with its reason.
-Answer: 2 (the owner, 2026-12-18: "Proposal first, whole idea"): the whole file goes through one proposal and a critic (`proposal` skill) before any pass is built.
+Built since: the owner's answer of 2026-12-18 to this file's Question ("Proposal first, whole idea") became proposal 0086
+and ADR 0085's Amendment, and wave 60 built all but following: flights at a chosen point and the place line (T530, T531),
+the view location's height with "In the air" (T532, T533). Left: following a given flight, passes P3a and P3b of
+`docs/design/decisions/0085-following-and-the-place-line.md`, on the board's Later.
+
+Waits: the owner, 2026-12-23: "Following an aircraft really isn't a priority I guess". Trigger: the owner raises it again; then P3a and P3b as ADR 0085's sibling file has them.

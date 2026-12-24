@@ -38,19 +38,15 @@ Use: 2026-12-10, the owner (claude-opus-5-5): a long bike route given at twice t
 
 Came up again: 2026-12-23, the owner (claude-opus-5-6): a walk in winter sent over a pass with 5,000 ft of climb where a road leads round to the next valley (`2026-10-30-season-aware-routing.md`). On foot the other route would be the least climb, or the one that keeps to roads; the Plan below leaves walks out.
 
-New: 2026-12-23, the owner (claude-opus-5-6), on the same walk: "I am better at vertical. But it's 'faster' yet takes more energy and is fatiguing." On foot the search weighs time alone (`Router.kt` `slopePenalty`: Naismith, or the walker's own fit, `PaceFit`), so a strong climber's fit makes climbs cheaper and sends them over more passes. Wanted: effort as a cost of its own beside time, for choosing the route and not for its time estimate; the card's two rows on foot would be Fastest and Least effort. Open (ADR 0044's research): the effort model (energy per metre climbed against per metre walked) and whether it is a row, a setting or both. The owner, the same day: "Maybe I'm wrong on this. We can ignore it for now...but the option may still be a good idea": no hurry, and today's route choice stands.
-
-Plan: one implementer, phone only, after the speed-profile pass has settled what the fuel percentages are (a card
-that offers "47 % less fuel" must be right first). The survey of 2026-11-15 found this shape in the mainstream
-app that plans for fuel: both routes shown when they differ, the saving and the time difference on each, a global
-preference that sets which one opens selected. Build: the second plan is kept, not dropped
-(`RouteSession.compareLater`, `RoutePlanner.planLeastTime` generalised to "the other preference", so a Least time
-drive plans least fuel in the background on the same worker); `RouteOverlay.kt` gets a second source and line
-pair drawn faint under the first; the drive card shows two rows, Least time and Least fuel, each with its time and
-"about N % less fuel" or "M min longer" against the other, the chosen one marked; a tap on a row or on the faint
-line swaps them for this trip only. One row, as today, when the two differ by under 3 percent and under a minute,
-when the plan came from a server (the line of today stays), or under Quicker planning. A "working" row while the
-second plan runs; its milliseconds and bytes reported on the public drives, cold and warm (T285's follow-up:
-slower than the first when cold, no figure recorded). Debug: `GET /route` carries both, `POST /route/choose`.
-Done when: unit tests of the rows and the swap, the sweep's `drive` step captures both lines and the swap. New
-strings in the report (ADR 0031). Out of scope: the server returning two routes, hike and bike, a third route.
+Plan: drives first, one implementer, phone only, after ADR 0063's amendment has settled the fuel percentages (T291, `docs/tasks/later-to-t299.md`).
+Build: the second plan is kept, not dropped (`RouteSession.compareLater`; `RoutePlanner.planLeastTime` becomes "the other preference", so a
+Least time drive plans least fuel in the background). `RouteOverlay.kt` draws it faint under the first. The card shows two rows, Least time
+and Least fuel, each with its time and "about N % less fuel" or "M min longer", the chosen one marked; a tap on a row or the faint line
+swaps them for this trip. The rows take any pair of measures, so walks and bikes reuse them. One row, as today, when the two differ by under
+3 percent and a minute, for a server's plan, or under Quicker planning; a "working" row meanwhile. Debug: `GET /route` carries both,
+`POST /route/choose`. Done when: unit tests of the rows and the swap; the sweep's `drive` step captures both lines; the second plan's ms and bytes on
+the public drives, cold and warm; strings in the report. Out of scope: a server returning two routes, a third route, hike and bike.
+On landing, keep the file with walks as its next Plan: Fastest beside Least effort, effort a cost for choosing the route only, never its time.
+The owner, 2026-12-23: "it's 'faster' yet takes more energy and is fatiguing", then "We can ignore it for now...but the option may still be a
+good idea": no hurry, and today's choice on foot stands. An ADR 0044 survey picks the model (energy per metre climbed against walked, where
+`CostModel.slopePenalty` weighs time alone, by Naismith or the walker's `PaceFit`), and whether it is a row, a setting or both; then bikes.

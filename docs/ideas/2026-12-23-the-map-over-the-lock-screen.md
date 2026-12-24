@@ -24,3 +24,20 @@ The power button can be pressed in the mitts too (the owner, 2026-12-23), so the
 ## Open
 - What stays behind the lock: saved tracks, sharing, settings, removal.
 - Off by default, or offered when a recording starts.
+
+Plan: one Opus-class pass, first of the mitts controls after wave 62's key pass (the owner, 2026-12-24, of three choices: "Map
+screen only"). (1) A setting, off by default, with one line offering it when a recording starts. While it is on and a recording
+or a navigation runs, MainActivity shows over the lock screen (`setShowWhenLocked`, Android 8.1 on; on 8.0, the oldest phone the
+app takes, the setting says it cannot); it ends when both have ended. (2) One pure rule in `shared` says what is open while locked:
+the map with the position, the route or the track being recorded, the navigation card, the readout, zoom, recentre and the
+volume keys. All else asks for the unlock first (`requestDismissKeyguard`) and goes on after it: search, Tracks and routes, Share,
+Settings, finishing or deleting a recording, and any link into the app. Saved tracks are not drawn while locked, and a screen
+that was open when the phone locked gives way to the map. Which of these the app has is listed from the code, each with its
+case; a control not listed asks for the unlock. The recording notification's own Finish button (`TrackNotification.kt`), which
+saves and ends the recording on the lock screen today, asks for the unlock too, whatever the setting (the owner, 2026-12-24,
+recorded from an offer; `setAuthenticationRequired`, Android 12 on, and below it the button opens the app, which asks); its
+Pause and Resume stay as they are. (3) `GET /debug/lock` reads locked, shown and why; nothing it returns is new.
+(4) Verify: unit tests of the rule; an emulator with a PIN: recording and not, the setting on and off, a wake by the power key,
+the volume keys over the lock (unconfirmed, check first), each gated control, the notification's Finish, frames of all; strings in the
+report. Phone test for the owner: the power button in mitts. Out of scope: waking the screen by itself, the app's own Pause and
+Resume without the unlock.

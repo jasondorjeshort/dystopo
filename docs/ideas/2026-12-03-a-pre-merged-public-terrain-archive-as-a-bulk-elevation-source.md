@@ -18,3 +18,5 @@ What stands in the way, as read on 2026-12-03 and not sanity-checked against the
   terms have not been read.
 - Its seams are blurred in output pixels, ours feathered in metres of the coarser source; which looks better at a
   forested edge is unmeasured.
+
+Waits: the owner, 2026-12-24, of three choices: "Not before the host's yes". Trigger: the map tiles' host agrees to bulk reads of its planet file (the letter: `docs/operator/2026-12-22-send-the-letter-to-the-map-host.md`); then a desktop comparison of `rainier` and one forested public area with our own render (height offset, seams, bytes, requests, the unread licences), and a proposal and a critic, or a no.

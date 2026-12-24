@@ -19,3 +19,5 @@ Last in line: both holds were given to other uses on 2026-12-23, so tilt has no 
 
 ## Open
 - Speed against angle, and the still zone in the middle: only a real phone in real mitts can tune it.
+
+Waits: the owner, 2026-12-24, of three choices: "Wait for a winter hike". Trigger: the owner has used the three views (`2026-12-23-a-held-volume-key-steps-through-three-views.md`) on a winter hike and says whether the map still needs moving by hand; then tilt on the held volume up, or the keys switched to moving along the route.

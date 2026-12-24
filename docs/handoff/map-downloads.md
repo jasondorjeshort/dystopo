@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-23, by main session (first checkout)
+Updated: 2026-12-24, by main session (first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089 and its proposal (steps 1 to 14), the `wave` skill, the board's section "Map-data rework, carried from wave 55"
 
@@ -18,10 +18,10 @@ Resume: ADR 0089 and its proposal (steps 1 to 14), the `wave` skill, the board's
 ## Next
 
 1. The owner, 2026-12-22: one long wave instead of two ("If it's more work to split it up I don't like that"). The second half (T577 to T592) is on the board, both critics' objections taken in.
-   Merged: T563, T592 (both in v0.1.60-alpha), T577 (7f6eac08), T595 (e0ad883b, T595b 356b3567), T564 (aabf035d), T570 (7c6cf07e), T596 (317b99be), T597 (fa0fddbc), T571 (47ac1e63), T584 (c2890e6b), T593 (af6fed7f), T582 (78f33d0f), T565a (d5f5ba65), T581 (9e3b6f94), T598 (21bc0058). In work: T565b (`dystopo-wt/T565b`, cut from T565a's branch; everything else waits for it). Next, all on T565b: T567, T568, T569, T578a, T580. A branch's `check` is GitHub's run of its head (`docs/reference/verifying-a-task.md`, first section); the PC keeps the device steps. CI on `main` is green (51509674648, with T581).
+   Merged: T563, T592 (both in v0.1.60-alpha), T577 (7f6eac08), T595 (e0ad883b, T595b 356b3567), T564 (aabf035d), T570 (7c6cf07e), T596 (317b99be), T597 (fa0fddbc), T571 (47ac1e63), T584 (c2890e6b), T593 (af6fed7f), T582 (78f33d0f), T565a (d5f5ba65), T581 (9e3b6f94), T598 (21bc0058), T599 (064ac2e8). In work: T565b (its fix round after the review), T601 (lake names, a bug). Next, all on T565b: T600 (a clipped map keeps its trails to its edge), then T568; beside them T567, T569, T578a, T580. A branch's `check` is GitHub's run of its head (`docs/reference/verifying-a-task.md`, first section); the PC keeps the device steps. CI on `main` is green (51542862321, with T598).
 2. Issue #39 (the crash of 0.1.59 out of memory) stays open until a long route build has run on the owner's phone: T559's phone test passed on v0.1.60-alpha with no long build in it, and what held the memory is inferred, not measured.
 3. Every other queued feature waits until the map wave is done; wave 62 is a short one for its bugs, on the board (the owner, 2026-12-23), and following an aircraft is lowered.
-4. Carried from wave 60's close: triage (the scan): three ADR predictions dated 2026-12-01 have no Outcome, ADR 0064's last one is due an outcome and a pointer to 0083, four untriaged ideas of 9ec13bcf.
+4. Triage ran 2026-12-24 (its scan too): the ADR predictions due an Outcome, wave 60's among them, are the bullets of `docs/ideas/2026-12-11-adr-predictions-due-checklist.md`, whose Plan is the coordinator's to run.
 
 ## Standing
 

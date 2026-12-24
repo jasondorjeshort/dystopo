@@ -1,7 +1,7 @@
 ---
 date: 2026-11-22
 kind: feature
-related: [2026-11-08-two-channels-at-beta-alpha-untested-beta-swept.md]
+related: [2026-11-08-two-channels-at-beta-alpha-untested-beta-swept.md, 2026-12-24-a-strangers-first-try-every-release.md]
 ---
 
 # Ideas from users, after beta (moonshot)
