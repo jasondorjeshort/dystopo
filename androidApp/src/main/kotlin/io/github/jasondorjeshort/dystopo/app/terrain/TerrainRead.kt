@@ -552,6 +552,11 @@ object PointRead {
         return synchronized(this) { current(gen, tiles, landed, now) ?: Gen(tiles, tiles.packs, landed, now).also { gen = it; gens++ } }
     }
 
+    /** T567: the next read looks again at what the phone holds: for a reader told that it changed, whose answer is kept ([HERE_MS] is for the others). */
+    fun forget() {
+        gen = null
+    }
+
     /**
      * The held cells at zoom [depth] alone: a window at a shallower zoom is the mean of the [depth] cells under it (a reader
      * sweeping at z13 or z14 reads the z15 cells the readout reads, where they are held; the maps fill the rest), a deeper one

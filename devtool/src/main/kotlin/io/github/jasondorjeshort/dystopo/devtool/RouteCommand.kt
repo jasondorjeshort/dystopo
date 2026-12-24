@@ -1210,7 +1210,7 @@ internal object PartitionedRoute {
         val build = PartitionedGraphBuild(sampler, demFp, { System.nanoTime() / 1_000_000 })
         val tb = System.nanoTime()
         val pieces = parts.map { p ->
-            build.partition(src.z, p.x, p.y, p.ids, "part-${p.x}-${p.y}", "${src.source.fingerprint}:${p.x}/${p.y}", builtAt, src.openMapTiles, src.source.drive, src.read)
+            build.partition(src.z, p.x, p.y, p.ids, "part-${p.x}-${p.y}", "${src.source.fingerprint}:${p.x}/${p.y}", builtAt, src.openMapTiles, src.source.drive, read = src.read)
                 .also { File(partsDir, "${it.x}-${it.y}-graph.idx").writeBytes(it.file) }
         }
         val alone = pieces.mapNotNull { pc -> pc.tile?.let { pc to it.graph } }
@@ -1238,7 +1238,7 @@ internal object PartitionedRoute {
             val held = p.ids.filter { io.github.jasondorjeshort.dystopo.pmtiles.TileIds.toZxy(it).x < mid }
             val z13 = by13[(p.x.toLong() shl 32) or p.y.toLong()].orEmpty()
             if (held.isEmpty() || z13.isEmpty() || src.z != 14) continue
-            val full = build.partition(14, p.x, p.y, held, "seam-z14-${p.x}-${p.y}", "${src.source.fingerprint}:z14", builtAt, src.openMapTiles, src.source.drive, src.read)
+            val full = build.partition(14, p.x, p.y, held, "seam-z14-${p.x}-${p.y}", "${src.source.fingerprint}:z14", builtAt, src.openMapTiles, src.source.drive, read = src.read)
             val less = build.cutPiece(p.x, p.y, z13, held.toSet(), "seam-z13-${p.x}-${p.y}", "${src.source.fingerprint}:z13cut", builtAt, src.openMapTiles, src.source.drive, src.read)
             val fg = full.tile?.graph ?: continue
             val lg = less.tile?.graph ?: continue
@@ -1382,7 +1382,7 @@ internal object RoutePiecesReport {
             if (keys.size < 4) keys += linkedMapOf("x" to p.x, "y" to p.y, "key" to key)
             val t = System.nanoTime()
             val sampler = if (heights.isEmpty()) null else PartitionedGraphBuild.ownHeights(p.x, p.y, heightZoom, demDecoder) { _, x, y -> heights[x to y] }
-            PartitionedGraphBuild(sampler).partition(src.z, p.x, p.y, p.ids, "piece-${p.x}-${p.y}", key, 0L, src.openMapTiles, src.source.drive, src.read)
+            PartitionedGraphBuild(sampler).partition(src.z, p.x, p.y, p.ids, "piece-${p.x}-${p.y}", key, 0L, src.openMapTiles, src.source.drive, read = src.read)
                 .also { pc -> buildNanos += System.nanoTime() - t; File(piecesDir, "${p.x}-${p.y}.idx").writeBytes(pc.file) }
         }
         out["heightHashes"] = hashJson(heightTiles) + ("zoom" to heightZoom)

@@ -200,7 +200,7 @@ object BackgroundWorkState {
             mark?.word == AreaRouting.BuildMark.CANCELLED && mark.holds(r) -> BackgroundWork.CANCELLED
             s?.status == "refused" || s?.status == "error" -> BackgroundWork.NOT_BUILT
             mark?.word == AreaRouting.BuildMark.REFUSED && mark.holds(r) -> BackgroundWork.NOT_BUILT
-            AreaRouting.fileFor(app, r.id).isFile && (mark == null || (mark.word == AreaRouting.BuildMark.BUILT && mark.stamp == AreaRouting.stampOf(r))) -> BackgroundWork.READY
+            AreaRouting.current(app, r) -> BackgroundWork.READY // T578a
             else -> BackgroundWork.NOT_BUILT
         }
         val busy = state == BackgroundWork.BUILDING || state == BackgroundWork.PAUSED

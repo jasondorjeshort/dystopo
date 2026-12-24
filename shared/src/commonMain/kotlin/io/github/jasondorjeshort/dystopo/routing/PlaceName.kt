@@ -9,9 +9,19 @@ import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import kotlin.math.floor
 
 /**
+ * T567: the points of public tiles' `poi` layer that the outdoors maps have as `outdoor_poi`, read as those. Of springs, drinking
+ * water and trailheads they carry drinking water alone, at z14: 495 in the 1,151 cached public z14 tiles over nine of the places in
+ * `areas.json` (2026-12-24), and no spring and no trailhead among their 135,181 points.
+ */
+internal object PublicPoi {
+    const val LAYER = "poi"
+    val CLASSES = setOf("drinking_water")
+}
+
+/**
  * T192: the name the route card gives a placed end ("To: Paradise"), from the pack's own layers: the named peaks
  * ([Viewshed.readPeaks], its classes), and the named points of the `outdoor_poi` and `place` layers
- * (`tilebuild/PROFILE.md`), the nearest within [RADIUS_M]; else the card says [NO_NAME]. Read at [ZOOM], the pack's
+ * (`tilebuild/PROFILE.md`; T567: in public tiles, [PublicPoi]'s), the nearest within [RADIUS_M]; else the card says [NO_NAME]. Read at [ZOOM], the pack's
  * deepest, where neither layer is thinned. Pure (a vector pack's `tile(z, x, y)` comes in), unit-tested.
  */
 object PlaceName {
@@ -37,7 +47,7 @@ object PlaceName {
     const val NO_NAME = "a point on the map"
 
     /** The point layers read besides the peaks. */
-    val POINT_LAYERS = setOf("outdoor_poi", "place")
+    val POINT_LAYERS = setOf("outdoor_poi", "place", PublicPoi.LAYER)
 
     /** The nearest named feature within [radiusM] of ([lat], [lon]), or null. An exact tie goes to the peak. */
     fun nearest(tiles: (Int, Int, Int) -> ByteArray?, lat: Double, lon: Double, radiusM: Double = RADIUS_M, zoom: Int = ZOOM): Found? {
@@ -66,6 +76,7 @@ object PlaceName {
                     for (f in layer.features) {
                         val name = f.properties["name"]?.asText()?.takeIf { it.isNotBlank() } ?: continue
                         val kind = f.properties["class"]?.asText() ?: ""
+                        if (layerName == PublicPoi.LAYER && kind !in PublicPoi.CLASSES) continue
                         val pts = (f.geometry as? Geometry.Points)?.points ?: continue
                         for (p in pts) {
                             // A point counts in its own tile only (tiles carry a buffer).

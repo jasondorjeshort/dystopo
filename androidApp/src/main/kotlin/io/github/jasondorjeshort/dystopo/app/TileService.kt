@@ -369,6 +369,23 @@ class HeldTiles(
 }
 // end T356
 
+// T578a
+/**
+ * The content hash of the tile ([io.github.jasondorjeshort.dystopo.areas.TileHash]): equal for equal tiles, whatever copy they came
+ * in and however packed. Null where the copy gives no bytes, or an empty tile: its source has nothing there. Reads and decodes the
+ * tile; any thread but the UI's.
+ */
+fun HeldTile.hash(): ByteArray? = bytes?.takeIf { it.isNotEmpty() }?.let { io.github.jasondorjeshort.dystopo.areas.TileHash.of(role.layer, it) }
+
+/**
+ * For who builds from the tiles the phone keeps: the first copy of tile z/x/y of [role] that has something in it, at this very zoom
+ * (an empty tile is as none, and no ancestor stands in), none held as one of [but] ([HeldTile.How.BROWSED] for routing), and of the
+ * copies [only] takes. Null: none.
+ */
+fun HeldTiles.filled(role: Holdings.Role, z: Int, x: Int, y: Int, but: Set<HeldTile.How>, only: (HeldTile) -> Boolean = { true }): HeldTile? =
+    at(role, z, x, y).firstOrNull { it.how !in but && only(it) && it.bytes?.isNotEmpty() == true }
+// end T578a
+
 /**
  * T368 (ADR 0066 decision 2, B2): whether the network goes ahead of what the phone holds at a tile of zoom [z]: the setting
  * `onlineDetail` ([detail]) is on, a fetch may run now ([allowed]: not offline, not paused by Mobile data or the session

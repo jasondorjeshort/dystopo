@@ -110,17 +110,7 @@ class RouteOverlay {
     }
 
     /** T187: the markers for the route shown, from [RouteWater] (none with the setting off); any thread. */
-    fun refreshWater() {
-        val pts = shownPoints
-        water.set(null)
-        main.post { apply() }
-        if (pts == null) return
-        RouteWater.async(pts) { r ->
-            if (shownPoints !== pts || !io.github.jasondorjeshort.dystopo.app.AppSettings.waterAlongRoute) return@async
-            water.set(r.items)
-            main.post { apply() }
-        }
-    }
+    fun refreshWater() = water.refresh(shownPoints, { shownPoints }, { main.post { apply() } })
 
     private fun marker(p: LatLng, kind: String) =
         Feature.fromGeometry(Point.fromLngLat(p.longitude, p.latitude)).apply { addStringProperty("kind", kind) }
