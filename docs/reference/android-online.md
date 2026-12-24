@@ -122,8 +122,19 @@ version, so an update still running is a copy beside the old one and takes a blo
   reader that may go online asks `read(..., HeldTiles.HERE)`, then the network, then `read(..., 1..HeldTiles.MAX_UP)`. The answer
   says `how` (`PICK`, `HOLDER`, `BROWSED`, `OVERVIEW`, `CLIPPED`), `up` (0: that tile; else an ancestor to cut from, its own `z`,
   `x`, `y`), `copy`, `holders`, `bytes` (a map tile's gunzipped), `schema` (null for elevation), `clipped`, `nextWhole` (the next
-  copy that holds the same tile whole) and `key`, the name for what is made from this tile alone, also on disk. `at` gives every
+  copy that holds the same tile whole; of a clipped tile the best one that does) and `key`, the name for what is made from this tile alone, also on disk. `at` gives every
   copy of the tile in that order and `find` the first, nothing read. Not on the UI thread.
+- **What the map view alone draws at a map's edge, z8 to z14** (T600, ADR 0089 item 5 as amended 2026-12-24; `HeldTiles.drawn`,
+  shared `mvt/EdgeTile.kt`). In a block a map's box cuts, the map is ranked as if it held the block to its own depth, so a tile it
+  holds whole is drawn from it where it is better by schema or, among equals, newer: a map smaller than a z11 tile keeps its
+  ground under an area. At a tile the box cuts, the whole tile of the next copy is drawn (another map, an area, a browsed tile)
+  and what it lacks is added from the map: layers of a name it has not; in `transportation` and `waterway` the features of a class
+  it has none of; at z12 and z13 the stretches of `path` and `track` that none of its own runs beside (within 6 of a tile's 4096
+  units, 48 or longer), with their names where it has none. With no whole copy the map's part is drawn as it is. Nothing is added
+  from a map that ranks below the whole copy, nor from a second map. A lake across the edge keeps one name: the whole tile's here,
+  the map's where its own tile next door names it. The made tile is no copy's: only `osmTile` gets it, its `ETag` is of both
+  copies' names and stored sizes, and `read`, `find` and `at` never give it. Roads and parks are the whole tile's alone, so what
+  only the map's schema says of them (a wilderness's dotted line) ends with the edge tile.
 - **What a reader asks for a block:** `OnlineService.get().picks` (`TileService.picks`): `block(key)` gives the `HeldBlock`: `pick`,
   `parts` (every copy, best first, with its tiles), `holders(z, x, y)`, `id`. `HeldBlock.keyOver` is a tile's block. A copy named
   `map:<name>@<identity>` is an offline map's archive, any other is asked of the held reader. `PackSet.osmFor` and `demFor`

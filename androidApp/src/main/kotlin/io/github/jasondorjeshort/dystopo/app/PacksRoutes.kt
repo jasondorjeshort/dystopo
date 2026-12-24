@@ -156,7 +156,7 @@ object PacksRoutes {
         return HoldingsHere(
             zoom, lat, lon, all, member, vector, dem, vectorNow,
             Holdings.point(Holdings.Role.DEM, lat, lon, dz, now, member), rule, Holdings.readZoom(all, member, lat, lon, ShadeTiles.POINT_ZOOM, onlineByDepth = io.github.jasondorjeshort.dystopo.app.online.OnlineTiles.aheadByDepth(member)), // T368: TerrainRead's rule
-            vector.let { h -> app.tiles.held.ahead(Holdings.Role.VECTOR, h.z, h.x, h.y)?.takeIf { it.bytes != null }?.let(app.tiles.held::nameOf) ?: "cache".takeIf { rule.serves == Holdings.Source.CACHE } }, // T356: and T341's kept tile at the overview's zooms
+            vector.let { h -> app.tiles.held.aheadDrawn(h.z, h.x, h.y)?.takeIf { it.bytes != null }?.let(app.tiles.held::nameOf) ?: "cache".takeIf { rule.serves == Holdings.Source.CACHE } }, // T356: and T341's kept tile at the overview's zooms
             dem.let { h -> app.tiles.held.ahead(Holdings.Role.DEM, h.z, h.x, h.y)?.takeIf { it.bytes != null }?.let(app.tiles.held::nameOf) }, // T356
             mapReadZoom = Holdings.readZoom(all, member, lat, lon, ShadeTiles.POINT_ZOOM), // T368: the maps' own
             vectorPick = pickJson(app, vector), demPick = pickJson(app, dem), picks = app.tiles.picksJson(),

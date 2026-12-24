@@ -1,5 +1,8 @@
 package io.github.jasondorjeshort.dystopo.app
 
+import io.github.jasondorjeshort.dystopo.mvt.LineLabels
+import java.util.zip.CRC32
+
 /**
  * T565b: which copy answered each tile the map drew lately, so that a copy that comes to the phone (a download running, an
  * update) redraws the tiles it changes and no others.
@@ -52,5 +55,11 @@ class ServedTiles(private val keep: Int = 400) {
     companion object {
         /** The least time between two redraws while a download runs over the view. */
         const val REDRAW_MS = 8_000L
+
+        /** The `ETag` of a tile answered from [copy] whose stored tiles have [sizes]; T600: at a map's edge both copies' names and sizes, each apart. */
+        fun tag(copy: String, sizes: List<Long>): String = "\"%08x\"".format(CRC32().apply { update("$copy ${sizes.joinToString(" ")}".toByteArray()) }.value)
+
+        /** T600: a tile's answer as MapLibre is given it: a vector tile's lake names on lines as points (T601), any other as it is. */
+        fun body(kind: String, status: Int, bytes: ByteArray): ByteArray = if (kind == "osm" && status == 200) LineLabels.asPoints(bytes) else bytes
     }
 }

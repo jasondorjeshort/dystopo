@@ -36,24 +36,26 @@ object MvtEncoder {
     }
 
     private fun encodeFeature(f: Feature, keys: MutableMap<String, Int>, values: MutableMap<Value, Int>): ProtoWriter {
-        val w = ProtoWriter(64)
-        f.id?.let { w.varintField(1, it) }
-        if (f.properties.isNotEmpty()) {
-            val tags = IntArray(f.properties.size * 2)
-            var i = 0
-            for ((k, v) in f.properties) {
-                tags[i++] = keys.getOrPut(k) { keys.size }
-                tags[i++] = values.getOrPut(v) { values.size }
-            }
-            w.packedUint32Field(2, tags)
+        val tags = IntArray(f.properties.size * 2)
+        var i = 0
+        for ((k, v) in f.properties) {
+            tags[i++] = keys.getOrPut(k) { keys.size }
+            tags[i++] = values.getOrPut(v) { values.size }
         }
-        w.varintField(3, f.geometry.type.code.toLong())
-        val cmds = encodeGeometry(f.geometry)
-        w.packedUint32Field(4, cmds.data, cmds.size)
+        return encodeFeature(f.id, tags, f.geometry.type, encodeGeometry(f.geometry))
+    }
+
+    /** A feature whose [tags] (key, value indices in turn) and [geometry] are encoded already. */
+    internal fun encodeFeature(id: Long?, tags: IntArray, type: GeometryType, geometry: IntVec): ProtoWriter {
+        val w = ProtoWriter(64)
+        id?.let { w.varintField(1, it) }
+        w.packedUint32Field(2, tags)
+        w.varintField(3, type.code.toLong())
+        w.packedUint32Field(4, geometry.data, geometry.size)
         return w
     }
 
-    private fun encodeValue(v: Value): ProtoWriter {
+    internal fun encodeValue(v: Value): ProtoWriter {
         val w = ProtoWriter(16)
         when (v) {
             is Value.StringValue -> w.stringField(1, v.value)
