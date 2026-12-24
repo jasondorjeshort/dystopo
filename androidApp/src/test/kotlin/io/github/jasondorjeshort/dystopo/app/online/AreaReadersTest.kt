@@ -285,6 +285,21 @@ class AreaReadersTest {
         assertTrue(beside.osmBesideMaps, "$beside")
     }
 
+    /** T600 draws a tile a map's edge cuts from two copies, and ranks the map higher there: what it draws beside maps is in the credit. */
+    @Test
+    fun atAMapsEdgeTheCreditHasEveryCopyDrawn() {
+        var joined = 0
+        for (date in listOf(0L, 2L)) for (zoom in 8..14) {
+            val d = door(maps = listOf(holding("small", Holdings.Kind.MAP, "map:small", 14, date, PackBounds(-122.0, 46.6, lon + 0.003, 47.0))), areas = listOf(area()))
+            val v = look(d, zoom.toDouble())
+            val drawn = ViewCopies.tilesIn(v.box, zoom).mapNotNull { (x, y) -> d.drawn(zoom, x, y) }
+            joined += drawn.count { it.over != null }
+            val beside = drawn.flatMap { listOfNotNull(it.tile, it.over) }.filter { !it.ofMap }.map { it.copy }.toSet()
+            assertTrue(v.osm.containsAll(beside), "z$zoom, map of $date: $beside, credited ${v.osm}")
+        }
+        assertTrue(joined > 0, "no tile was joined at the edge")
+    }
+
     @Test
     fun aTileOnlyTheNetworkGivesCountsOnceTheSessionDrewAny() {
         val nothing = look(door())

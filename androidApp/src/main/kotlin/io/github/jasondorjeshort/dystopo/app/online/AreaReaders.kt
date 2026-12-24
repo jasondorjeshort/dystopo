@@ -251,7 +251,7 @@ data class ViewCopies(val box: PackBounds, val osm: Set<String>, val dem: Set<St
             return null
         }
 
-        private fun tilesIn(box: PackBounds, z: Int): List<Pair<Int, Int>> {
+        internal fun tilesIn(box: PackBounds, z: Int): List<Pair<Int, Int>> {
             val n = 1 shl z
             val x0 = floor(WebMercator.lonToX(box.minLon, z)).toInt()
             val x1 = floor(WebMercator.lonToX(box.maxLon, z)).toInt().coerceAtMost(x0 + n - 1) // a view over the date line runs past 180
