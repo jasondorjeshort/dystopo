@@ -337,19 +337,20 @@ class HeldTiles(
     }
 
     /**
-     * `area:<name>` or `cache` for the request log: the holding whose tile answered ahead of the maps (its bytes found), for
-     * tile z/x/y of [kind] (`dem`, `shade`, `contours` read the elevation under them, `osm` the vector tile); null otherwise.
+     * `area:<name>` or `cache` for the request log: the holding whose tile answers ahead of the maps, for tile z/x/y of [kind]
+     * (`dem`, `shade`, `contours` read the elevation under them, `osm` the vector tile); null otherwise. T602: no tile is read
+     * for it (each was read and unpacked again, which bent every timing), so a tile stored empty names its copy too.
      * T600: `edge:<map>+area:<name>` (or `+cache`, `+<map>`) for a vector tile joined at a map's edge.
      */
     fun logName(kind: String, z: Int, x: Int, y: Int): String? {
-        if (kind == "osm") drawn(z, x, y, bytes = true)?.let { d ->
+        if (kind == "osm") drawn(z, x, y)?.let { d ->
             fun map(t: HeldTile) = t.copy.removePrefix(MAP_COPY).substringBeforeLast('@')
             if (d.over != null) return "edge:${map(d.over)}+" + if (d.tile.how == HeldTile.How.BROWSED) "cache" else if (d.tile.ofMap) map(d.tile) else "area:${nameOf(d.tile)}"
             if (d.tile.ofMap) return null
         }
         val role = if (kind == "osm") Holdings.Role.VECTOR else Holdings.Role.DEM
         val tiles = if (kind == "contours" || kind == "shade") overTiles(z, x, y) else listOf(Triple(z, x, y))
-        val t = tiles.firstNotNullOfOrNull { (tz, tx, ty) -> ahead(role, tz, tx, ty)?.takeIf { it.bytes != null } } ?: return null
+        val t = tiles.firstNotNullOfOrNull { (tz, tx, ty) -> ahead(role, tz, tx, ty) } ?: return null
         return if (t.how == HeldTile.How.BROWSED) "cache" else "area:${nameOf(t)}"
     }
 

@@ -228,6 +228,21 @@ class HeldTilesTest {
         assertTrue(held(listOf(whole), emptyList(), true, cache(14, setOf(Triple(dz, dx, dy)))).holdsBehind(dz, dx, dy))
     }
 
+    /** T602: the debug build's log line read and unpacked every vector tile again. */
+    @Test
+    fun theLogsNameReadsNoTile() {
+        val none: (String, String) -> ByteArray? = { route, path -> error("$route/$path was read") }
+        for (areas in listOf(emptyList(), listOf(area(b = box)))) for (z in 10..14) {
+            val (_, x, y) = tile(z)
+            val h = HeldTiles(
+                listOf(holedMap("edge", 1, { _, _, _ -> false }, edgeBox)), { areas }, { cache(14, setOf(Triple(z, x, y))) }, none, true,
+                readCopy = { c, _, _, _, _ -> error("$c was read") }, readMap = { c, _, _, _, _ -> error("$c was read") }, schemaOf = { _, _, _, _ -> MapSchema.PUBLIC },
+            )
+            assertEquals(if (areas.isEmpty()) "edge:edge+cache" else "edge:edge+area:area", h.logName("osm", z, x, y))
+            h.logName("contours", z, x, y)
+        }
+    }
+
     @Test
     fun aMapSmallerThanABlockDrawsItsOwnTilesUnderAnArea() {
         // A box around one z13 tile: every z11 block is cut by it, so the block's pick is the area everywhere.
