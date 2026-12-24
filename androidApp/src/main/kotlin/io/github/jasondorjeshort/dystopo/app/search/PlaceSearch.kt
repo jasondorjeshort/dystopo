@@ -138,8 +138,8 @@ object PlaceSearch {
     @Volatile private var near: Pair<Double, Double>? = null
     private val queued = AtomicBoolean()
     private val current: MutableSet<ShardKey> = ConcurrentHashMap.newKeySet()
-    private val refused = ConcurrentHashMap<ShardKey, HeapGuard.Admission>()
-    private val failed = ConcurrentHashMap<ShardKey, String>()
+    private val refused: MutableMap<ShardKey, HeapGuard.Admission> = ConcurrentHashMap<ShardKey, HeapGuard.Admission>()
+    private val failed: MutableMap<ShardKey, String> = ConcurrentHashMap<ShardKey, String>()
     private val builds = AtomicLong()
     private val compared = AtomicLong()
     private val runs = AtomicLong()
@@ -236,7 +236,7 @@ object PlaceSearch {
         private var admission: HeapGuard.Admission? = null
         private var watch: HeapGuard.Watch? = null
 
-        override fun checkpoint() = Foreground.block() // ADR 0071: off the screen the work waits
+        override fun checkpoint() { Foreground.block() } // ADR 0071: off the screen the work waits
 
         override fun looked(look: PickedPlaces.Look) {
             val there = store.all()

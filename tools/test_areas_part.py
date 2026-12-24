@@ -122,6 +122,26 @@ class ClearRestart(unittest.TestCase):
 
 
 class RoutePieces(unittest.TestCase):
+    def test_what_search_over_the_shards_gets_wrong(self):
+        names = {"W": "Longmire", "E": "Paradise"}
+        good = {"old": {"top": names, "files": 2, "rebuilt": 0}, "built": {"top": names, "files": 0, "rebuilt": 1, "twice": []}, "restart": {"top": names, "rebuilt": 0},
+                "during": {"asked": 4, "missed": 0}, "removed": {"found": [], "kept": True}, "box": "Longmire", "memory": {"bytes": 1, "limitBytes": 2},
+                "bench": {"shards": 1000, "one": {"medianMs": 9, "hits": 1}, "every": {"medianMs": 60, "hits": 20}, "none": {"medianMs": 80, "hits": 0}}}
+        self.assertEqual(part.shards_problems(good), [])
+        for more, says in (({"old": {**good["old"], "rebuilt": 1}}, "did not answer by themselves"), ({"old": {**good["old"], "top": {**names, "E": None}}}, "old: Paradise is not"),
+                           ({"built": {**good["built"], "files": 1}}, "did not take the place"), ({"built": {**good["built"], "twice": ["Longmire"]}}, "listed twice"),
+                           ({"restart": {"top": names, "rebuilt": 2}}, "2 shards built again"), ({"during": {"asked": 4, "missed": 1}}, "1 of 4 queries"),
+                           ({"during": {"asked": 0, "missed": 0}}, "0 of 0 queries"), ({"removed": {"found": ["Paradise"], "kept": True}}, "one area was removed"),
+                           ({"box": None}, "the search box"), ({"memory": {"bytes": 3, "limitBytes": 2}}, "more indexes in memory"),
+                           ({"bench": {**good["bench"], "none": {"medianMs": 100, "hits": 0}}}, "1000 shards: {'none': 100}")):
+            got = part.shards_problems({**good, **more})
+            self.assertTrue(len(got) == 1 and says in got[0], f"{says}: {got}")
+
+    def test_a_place_listed_twice(self):
+        a = {"name": "Longmire", "kind": "village", "lat": 46.75, "lon": -121.81}
+        self.assertEqual(part.listed_twice([a, {**a, "lat": 46.751}]), ["Longmire"])
+        self.assertEqual(part.listed_twice([a, {**a, "lat": 46.9}, {**a, "kind": "peak"}, {**a, "name": "Paradise"}]), [])
+
     def test_what_the_shared_pieces_get_wrong(self):
         good = {"distanceM": 9346.2, "layers": ["area", "area"], "blocksOfEach": [4, 4], "buildsAfterBoth": 6, "holes": [],
                 "upgrade": {"built": 0, "adopted": 3, "distanceM": 9346.2, "oldFileLeft": False},

@@ -618,12 +618,136 @@ def step_route_pieces(ctx):
 # end T578a
 
 
+# T580
+SHARDS_NAMES = {"W": "Longmire", "E": "Paradise"}  # each in one circle alone
+SHARDS_BENCH = 1000
+SHARDS_MERGE_MS = 100
+
+
+def shards_problems(r):
+    """What search over the shards got wrong (tools/test_areas_part.py)."""
+    out = []
+    for when in ("old", "built", "restart"):
+        for n, h in r[when]["top"].items():
+            if h != SHARDS_NAMES[n]:
+                out.append(f"{when}: {SHARDS_NAMES[n]} is not the first hit of its name but {h}")
+    if r["old"]["files"] != 2 or r["old"]["rebuilt"]:
+        out.append(f"the last release's two index files did not answer by themselves: {r['old']}")
+    if r["built"]["files"] or not r["built"]["rebuilt"]:
+        out.append(f"the shards did not take the place of the old files: {r['built']}")
+    if r["built"]["twice"]:
+        out.append(f"places listed twice: {r['built']['twice']}")
+    if r["restart"]["rebuilt"]:
+        out.append(f"{r['restart']['rebuilt']} shards built again after a start with the same tiles")
+    d = r["during"]
+    if not d["asked"] or d["missed"]:
+        out.append(f"while the shards were built anew {d['missed']} of {d['asked']} queries were not answered")
+    if r["removed"]["found"] or not r["removed"]["kept"]:
+        out.append(f"after one area was removed: {r['removed']}")
+    if r["box"] != SHARDS_NAMES["W"]:
+        out.append(f"the search box shows {r['box']}")
+    b = r["bench"]
+    slow = {k: b[k]["medianMs"] for k in ("one", "every", "none") if b[k]["medianMs"] >= SHARDS_MERGE_MS}
+    if slow or not b["one"]["hits"] or b["every"]["hits"] != 20:
+        out.append(f"{b['shards']} shards: {slow or b}")
+    if r["memory"]["bytes"] > r["memory"]["limitBytes"]:
+        out.append(f"more indexes in memory than allowed: {r['memory']}")
+    return out
+
+
+def listed_twice(hits):
+    """The names two hits of one kind have within about a kilometre."""
+    return sorted({a["name"] for i, a in enumerate(hits) for b in hits[i + 1:]
+                   if a["name"] == b["name"] and a.get("kind") == b.get("kind") and abs(a["lat"] - b["lat"]) < 0.009 and abs(a["lon"] - b["lon"]) < 0.013})
+
+
+def step_search_shards(ctx):
+    """Search over the shards of two downloaded areas: the last release's index files answer while no shard may be built, then the
+    shards take their place; a start builds nothing; queries are answered while every shard is built anew; an area removed is no
+    longer found. And what a query over a thousand made-up shards takes."""
+    ids = ctx.only("W", "E")
+
+    def index():
+        return ctx.ask("/search/status")["index"]
+
+    def hits(name):
+        lat, lon = CIRCLES["W"]
+        st, j, err = ctx.dev.call(f"/search?q={urllib.parse.quote(name)}&lat={lat}&lon={lon}&limit=20", "GET", 60)
+        return (j or {}).get("hits") or [] if st == 200 and not err else None
+
+    def top():
+        return {n: ((hits(SHARDS_NAMES[n]) or [{}])[0]).get("name") for n in ids}
+
+    def settled():
+        def ready():
+            hits(SHARDS_NAMES["W"])  # a use: what is due is begun
+            x = index()
+            s = x["shards"]
+            mine = [a for a in x["areas"] if a["areaId"] in ids.values()]
+            return x if not s["phase"] and len(mine) == len(ids) and all(a["status"] == "ready" for a in mine) else None
+        return ctx.until("the search shards", ready, 600, 1.0)
+
+    r = {}
+    try:
+        ctx.ask("/search/guard?maxBytes=1", "POST")
+        for a in ids.values():
+            ctx.ask(f"/search/fixture/old-index?area={a}", "POST", 300)
+        got = top()
+        x = index()
+        r["old"] = {"top": got, "files": len(x["old"] or []), "rebuilt": x["shards"]["rebuilt"]}
+        before = x["shards"]["rebuilt"]
+        ctx.until("the refused run's end", lambda: not index()["shards"]["phase"], 120)
+    finally:
+        ctx.ask("/search/guard?maxBytes=off", "POST")
+    ctx.ask("/search/recheck", "POST")
+    x = settled()
+    s = x["shards"]
+    r["built"] = {"top": top(), "files": len(x["old"] or []), "rebuilt": s["rebuilt"] - before, "twice": listed_twice([h for n in ids for h in hits(SHARDS_NAMES[n]) or []]),
+                  "shards": s["planned"], "bytes": s["bytes"], "entries": s["entries"], "lookMs": s["lookMs"], "recent": s["recent"], "summaryBytes": s["summaryBytes"]}
+
+    asked = missed = 0
+    ctx.ask("/search/build", "POST")
+    t0 = time.time()
+    while time.time() - t0 < 300:
+        now = index()["shards"]
+        if now["rebuilt"] > s["rebuilt"] and not now["phase"]:
+            break
+        asked += 1
+        if not hits(SHARDS_NAMES["W"]):
+            missed += 1
+    else:
+        raise RuntimeError("the shards built anew: not within 300 s")
+    r["during"] = {"asked": asked, "missed": missed}
+
+    ctx.dev.restart()
+    ctx.ready()
+    got = top()
+    x = settled()
+    r["restart"] = {"top": got, "rebuilt": x["shards"]["rebuilt"], "compared": x["shards"]["compared"]}
+    r["memory"] = x["shards"]["inMemory"]
+    ctx.look(12)
+    ctx.ask(f"/search/ui?focus=1&q={SHARDS_NAMES['W']}", "POST")
+    r["box"] = (ctx.until("the search box's hits", lambda: ctx.ask("/search/status")["ui"]["hits"], 30) or [None])[0]
+    r["png"] = ctx.png("search-shards")
+    ctx.ask("/search/clear", "POST")
+    ctx.ask("/search/ui?focus=0", "POST")
+
+    ctx.ask(f"/areas/{ids.pop('E')}", "DELETE", 300)
+    settled()
+    r["removed"] = {"found": [h["name"] for h in hits(SHARDS_NAMES["E"]) or [] if h["name"] == SHARDS_NAMES["E"] and h.get("source") != "cache"], "kept": bool(hits(SHARDS_NAMES["W"]))}
+    r["bench"] = ctx.ask(f"/search/bench?shards={SHARDS_BENCH}", "GET", 300)
+    bad = shards_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T580
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
     "held-view": step_held_view,  # T571
     "clear-restart": step_clear_restart,  # T593
     "route-pieces": step_route_pieces,  # T578a
+    "search-shards": step_search_shards,  # T580
 }
 
 
