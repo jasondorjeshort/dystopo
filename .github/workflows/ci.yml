@@ -133,9 +133,16 @@ jobs:
     # tilebuild). Built and started here because the development machine has no Docker. T66: an outdoors
     # pack is built inside the container from a Geofabrik extract the server downloads on demand
     # (extractDownloads), with Planetiler's aux data (about 1.45 GB) in an Actions cache between runs.
+    # T603: the server downloads that extract from a static server on the runner, not from its public host, which refuses
+    # GitHub's machines at times. The runner keeps the file between runs and asks the public host only when it is not kept.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    env:
+      # T603: the pinned extract the runner keeps (the cache key, and the check before a fetched file is kept). The server's
+      # own config below states the checksum again: that one is what the server is tested against.
+      EXTRACT_FILE: liechtenstein-260101.osm.pbf
+      EXTRACT_SHA256: 38c281920dcf599754a1e58f399b88c35d18b40dff932bd4dd926aa1a79cda76
     steps:
       - uses: actions/checkout@v5
 
@@ -161,7 +168,6 @@ jobs:
         id: auxkey
         run: |
           echo "key=planetiler-aux-$(grep -E '_URL = ' tilebuild/src/main/kotlin/io/github/jasondorjeshort/dystopo/tilebuild/Profiles.kt | sha256sum | cut -c1-12)-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
-          echo "outline=extract-outline-$(grep -E '"urls": \[' .github/workflows/ci.yml | sha256sum | cut -c1-12)-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
 
       - name: Restore Planetiler's aux data
         uses: actions/cache@v4
@@ -171,14 +177,61 @@ jobs:
             ci-cache/planetiler/*.index
           key: ${{ steps.auxkey.outputs.key }}
 
-      # T598: the region's outline (.poly, a few KB), kept as the aux data is and fetched fresh each month, so the extract host
-      # is asked for it once a month and not on every run; the key has a hash of the config line below that names the region.
-      # Never the extract: the test is that the server downloads it.
-      - name: Restore the extract's outline
-        uses: actions/cache@v4
+      # T603: the extract and the region's outline (.poly), laid out as the public host has them (europe/...), in a directory
+      # the container does not mount, so the server still has to download both. The pinned extract never changes, so the key
+      # is its name and checksum. A cache saved on a branch is read by that branch only and one saved on main by every
+      # branch, so the first run on main after a change here asks the public host once more (as does a run after Actions
+      # has evicted an entry unused for a week). Restore and save are apart, so a fetched file is kept when a later step fails.
+      - name: Restore the kept extract
+        id: extract
+        uses: actions/cache/restore@v4
         with:
-          path: ci-cache/extracts/*.poly
-          key: ${{ steps.auxkey.outputs.outline }}
+          path: ci-host
+          key: extract-${{ env.EXTRACT_FILE }}-${{ env.EXTRACT_SHA256 }}
+
+      - name: Fetch the extract from its public host (only when it is not kept)
+        if: steps.extract.outputs.cache-hit != 'true'
+        run: |
+          HOST=download.geofabrik.de
+          POLY="${EXTRACT_FILE%-*}.poly"
+          mkdir -p /tmp/fetch
+          # Four tries at most, spaced out: the host refuses connections for a while at times.
+          fetch() {
+            local pause
+            for pause in 15 45 90 0; do
+              if curl -fsSL --max-time 120 -A 'dystopo-ci/0.1' -o "/tmp/fetch/$1" "https://$HOST/europe/$1"; then echo "fetched europe/$1 from $HOST"; return 0; fi
+              if [ $pause = 0 ]; then break; fi
+              echo "asking $HOST again in $pause s"; sleep $pause
+            done
+            echo "::error::the extract host $HOST did not give europe/$1 in 4 tries (it refused or failed; this commit is not the cause): run the job again later"
+            return 1
+          }
+          fetch "$EXTRACT_FILE"
+          if ! echo "$EXTRACT_SHA256  /tmp/fetch/$EXTRACT_FILE" | sha256sum -c -; then
+            echo "::error::$HOST gave a europe/$EXTRACT_FILE without the pinned sha256: not kept"; exit 1
+          fi
+          fetch "$POLY"
+          # A whole outline ends with its last section's END and its own.
+          if [ "$(tr -d ' \t\r' < "/tmp/fetch/$POLY" | grep -v '^$' | tail -n 2 | tr '\n' ' ')" != "END END " ]; then
+            echo "::error::$HOST gave a europe/$POLY that is no whole outline: not kept"; exit 1
+          fi
+          mkdir -p ci-host/europe
+          mv "/tmp/fetch/$EXTRACT_FILE" "/tmp/fetch/$POLY" ci-host/europe/
+
+      - name: Keep the extract
+        if: steps.extract.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ci-host
+          key: ${{ steps.extract.outputs.cache-primary-key }}
+
+      # Plain files over HTTP on the runner; the container reaches it as host.docker.internal.
+      - name: Serve the extract on the runner
+        run: |
+          ls -l ci-host/europe
+          python3 -I -m http.server 8000 --bind 0.0.0.0 --directory ci-host > /tmp/extract-host.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsSI "localhost:8000/europe/$EXTRACT_FILE" > /dev/null 2>&1 && break; sleep 1; done
+          curl -fsSI "localhost:8000/europe/$EXTRACT_FILE"
 
       - name: Run it; check /healthz, the token, /catalog and tilebuild
         run: |
@@ -186,11 +239,11 @@ jobs:
           chmod -R a+rwX ci-cache ci-out
           if ls ci-cache/extracts/*.osm.pbf 2> /dev/null; then echo "::error::the extract is there already, so its download would not be tested"; exit 1; fi
           cat > /tmp/server.json <<'JSON'
-          {"extractDownloads": {"urls": ["https://download.geofabrik.de/europe/liechtenstein-260101.osm.pbf"], "maxMb": 64,
+          {"extractDownloads": {"urls": ["http://host.docker.internal:8000/europe/liechtenstein-260101.osm.pbf"], "maxMb": 64,
            "sha256": {"liechtenstein": "38c281920dcf599754a1e58f399b88c35d18b40dff932bd4dd926aa1a79cda76"}}}
           JSON
           chmod a+r /tmp/server.json
-          docker run -d --name dystopo -p 8080:8080 -e DYSTOPO_SERVER_TOKEN=ci-token \
+          docker run -d --name dystopo -p 8080:8080 --add-host=host.docker.internal:host-gateway -e DYSTOPO_SERVER_TOKEN=ci-token \
             -v "$PWD/ci-cache:/data/cache" -v "$PWD/ci-out:/data/out" \
             -v /tmp/server.json:/opt/dystopo/config/server.json:ro dystopo-server
           for i in $(seq 1 60); do curl -fsS localhost:8080/healthz > /dev/null 2>&1 && break; sleep 1; done
@@ -221,44 +274,25 @@ jobs:
         run: |
           AUTH='Authorization: Bearer ci-token'
           # T597: POST /build with query $1, expecting status $2: the answer is printed whatever it is (kept in /tmp/job.json).
-          # A 503 with retryAfterS (the region's outline could not be read) is asked again after that wait, which the server
-          # doubles each time (10 s, 20 s, ...); T598: for 3 minutes, as the extract host refuses connections for a while at times.
           ask_build() {
-            local UNTIL=$((SECONDS + 180))
-            while true; do
-              CODE=$(curl -sS -o /tmp/job.json -w '%{http_code}' -H "$AUTH" -X POST "localhost:8080/build?$1")
-              echo "POST /build?$1: HTTP $CODE"; cat /tmp/job.json; echo
-              if [ "$CODE" = "$2" ]; then return 0; fi
-              WAIT=$(python3 -c 'import json; print(json.load(open("/tmp/job.json")).get("retryAfterS") or "")' || true)
-              if [ "$CODE" != 503 ] || [ -z "$WAIT" ] || [ $((SECONDS + WAIT)) -ge $UNTIL ]; then break; fi
-              echo "asking again in $((WAIT + 1)) s"; sleep $((WAIT + 1))
-            done
+            CODE=$(curl -sS -o /tmp/job.json -w '%{http_code}' -H "$AUTH" -X POST "localhost:8080/build?$1")
+            echo "POST /build?$1: HTTP $CODE"; cat /tmp/job.json; echo
+            if [ "$CODE" = "$2" ]; then return 0; fi
             echo "::error::POST /build answered $CODE, not $2: $(head -c 600 /tmp/job.json)"
             return 1
           }
           # A box over the Overpass cap that no extract covers is refused with 422 (T66).
           ask_build 'name=far&bbox=6.6,45.6,7.2,46.0&minZoom=8&maxZoom=9&profile=outdoors' 422
-          build_small() {
-            ask_build 'name=ci-small&bbox=9.54,47.11,9.60,47.16&minZoom=8&maxZoom=10&profile=outdoors&source=extract' 202
-            ID=$(python3 -c 'import json; print(json.load(open("/tmp/job.json"))["id"])')
-            for i in $(seq 1 280); do
-              curl -fsS -H "$AUTH" "localhost:8080/build/$ID" > /tmp/job.json
-              STATUS=$(python3 -c 'import json; d = json.load(open("/tmp/job.json")); print(d["status"])')
-              [ "$STATUS" = done ] || [ "$STATUS" = failed ] || [ "$STATUS" = cancelled ] && break
-              [ $((i % 12)) = 0 ] && python3 -c 'import json; d = json.load(open("/tmp/job.json")); print(d["phase"], d["download"], d["detail"])'
-              sleep 5
-            done
-            cat /tmp/job.json; echo
-          }
-          # T598: with the outline kept, the same outage meets the extract's download first, which fails the job: built again
-          # for 3 minutes too, at the same pace. Any other failure, a wrong checksum included, stands at once.
-          UNTIL=$((SECONDS + 180)); PAUSE=10
-          while true; do
-            build_small
-            if ! python3 -c 'import json, sys; e = json.load(open("/tmp/job.json"))["error"] or ""; sys.exit(not (e.startswith("downloading the ") and "sha256" not in e))'; then break; fi
-            if [ $((SECONDS + PAUSE)) -ge $UNTIL ]; then break; fi
-            echo "the download failed; building again in $PAUSE s"; sleep $PAUSE; PAUSE=$((PAUSE * 2))
+          ask_build 'name=ci-small&bbox=9.54,47.11,9.60,47.16&minZoom=8&maxZoom=10&profile=outdoors&source=extract' 202
+          ID=$(python3 -c 'import json; print(json.load(open("/tmp/job.json"))["id"])')
+          for i in $(seq 1 280); do
+            curl -fsS -H "$AUTH" "localhost:8080/build/$ID" > /tmp/job.json
+            STATUS=$(python3 -c 'import json; d = json.load(open("/tmp/job.json")); print(d["status"])')
+            [ "$STATUS" = done ] || [ "$STATUS" = failed ] || [ "$STATUS" = cancelled ] && break
+            [ $((i % 12)) = 0 ] && python3 -c 'import json; d = json.load(open("/tmp/job.json")); print(d["phase"], d["download"], d["detail"])'
+            sleep 5
           done
+          cat /tmp/job.json; echo
           curl -fsS localhost:8080/catalog > /tmp/catalog.json
           python3 - <<'PY'
           import json
@@ -279,5 +313,6 @@ jobs:
         run: |
           docker stop -t 15 dystopo || true
           docker logs dystopo 2>&1 | tail -5
+          echo "asked of the runner's extract server:"; cat /tmp/extract-host.log || true
           # The cache step saves ci-cache/planetiler after the job; the files are world-readable.
           sudo chmod -R a+rX ci-cache || true
