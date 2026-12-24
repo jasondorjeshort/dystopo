@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicLong
  * 4. Everything obtained is kept as an area kept as tiles ([Areas.Record], state `done`, pinned): its outline the disc of the
  *    range ([areaFor]: zooms from the coarsest band to z12, elevation capped at z0, so it claims no elevation tiles), its
  *    manifest the vector tiles it holds. It is listed in Offline maps and removed as any area is; the next press there finds its
- *    tiles through [HorizonData.sourcesOf] and reads nothing, also offline. A second read at the same place and range adds its
+ *    tiles through [HorizonData.inDoorOrder] and reads nothing, also offline. A second read at the same place and range adds its
  *    tiles to the same record (the area's id is its outline's).
  *
  * Only a press starts a read (the viewshed's, the Horizon view's while it shows); nothing here runs in the background or on a
@@ -317,6 +317,16 @@ object OnlinePeaks {
         // 4. Kept as an area kept as tiles: pinned, listed, removable; the next press reads it.
         val name = old?.name ?: nameFor(view, label ?: featureNear(fetcher, lat, lon), rangeText(rangeM), lat, lon) // T421: by the view
         val sets = setsOf(kept, old?.let { r -> Areas.manifest(r.id)?.tiles(ROUTE)?.tiles }.orEmpty())
+        // T569: the row now names the source in use: its tiles read under another server come along, else no view would find them.
+        if (old != null && old.source != fetcher.server) {
+            val from = Areas.copiesOf(old, ROUTE)
+            for ((z, s) in sets) s.forEachRow { y, x0, x1 ->
+                for (x in x0..x1) {
+                    val key = "${keyPrefix(fetcher)}/$z/$x/$y.pbf"
+                    if (!cache.contains(key)) from.firstNotNullOfOrNull { service.heldReader.read(it, z, x, y, "pbf") }?.let { cache.put(key, it) }
+                }
+            }
+        }
         val total = sets.values.sumOf { it.size }
         val allBytes = (old?.bytes ?: 0L) + keptBytes
         val item = TilesItem(

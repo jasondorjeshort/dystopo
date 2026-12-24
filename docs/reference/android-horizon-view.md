@@ -107,27 +107,30 @@ the height, T408). The Panorama and the List follow the same way (`PanoramaData.
 `GET /panorama` report it as `pacing`. While the view stays open the last skyline stands in within 5 km of the fix (50 km in the air or while Flying) while it was used in the last 2 minutes. At Paradise it took 0.6 s on a settled
 emulator and 123 s on one just booted (T307 saw 129 s once). T340: the terrain comes from **the merged read** the
 Panorama and the viewshed share (`app/terrain/TerrainRead.kt` over the pure rule `shared/.../dem/MergedTerrain.kt`), cell
-by cell: the open maps whose box holds the cell, the deepest first (then the newer data; the map chosen last plays no
-part; T569 moves the read onto the pick); then the online elevation source (the map's online DEM
+by cell: what the phone holds whose box holds the cell, the deepest first (then the newer data; the map chosen last plays no
+part), T569: but in each elevation tile first the copy the map draws it from (`HeldFirst` over the door,
+`android-online.md` › One pick for the map and elevation): a downloaded area's tile whole, with no fade at its box; a map's, or all
+the maps meeting at a finer map's edge, blended as the map's tiles are; a browsed one deeper than the map; where nothing holds the
+tile itself, whoever has the nearest wider one, the online source before it only by depth; then the online elevation source (the map's online DEM
 through the same fetcher, so the same Mobile data and session limit rules); then what a map's whole tiles hold past its
 box. Each source is asked only for the rectangle still missing, so a ring inside a fine map never reaches the network. The
 zoom is the deepest map's whose box holds the point (capped at z14), else the online source's. The terrain line names what
 answered: "Terrain: highest 31° toward NE, 3.2 km away; from the 2 offline maps and the online source." ("offline map",
 "2 offline maps", "online source", or a map and the online source; T396: a downloaded area's cells read "downloaded
 area", "offline map and the downloaded area", "downloaded area and the online source" (`TerrainText.from`); before T340 it
-read one map, the primary first, and said "from the online."). A horizon kept from before a map opened or closed is swept again, and so is one lacking cells
+read one map, the primary first, and said "from the online."). A horizon kept from before a map opened or closed is swept again, T569: one from before a downloaded area was finished, changed or removed too (wherever it lies; not while its download runs), and so is one lacking cells
 (or none at all) once the network comes back (`TerrainRead.Epoch`). `GET /horizon` `horizon.terrain`: `text`, `maps`,
-`online`, `complete`, `cells` (by source), `missing`, `tiles`, `bytes`. From a summit the highest angle is negative: at
+`online`, `complete`, `cells` (by source), `missing`, `tiles`, `bytes`, `asked` (T569: the tiles the pick was asked about). From a summit the highest angle is negative: at
 Mount Rainier's summit it reads -1° from the maps and from the online source alike, which is the ground falling away
 around the top, not a fault (T340's check).
 
 **Peaks** (`HorizonData.peaksFor`): the named peaks of the `mountain_peak` layer within the profile's range, from the
-open maps and, T378, the downloaded areas kept as tiles (search's rule, `AreaTiles.areas`: finished, no pack, readable,
-or holding its old detail while a raise runs; each area's cached vector tiles through T377's read
-`AreaTiles.vectorTile`, its manifest's vector rows as the tiles it holds; no index). `Viewshed.readPeaks` reads them over
-T352's tile read `HorizonData.PeakTiles`: per tile the sources that hold it in ADR 0066's lookup order
-(`HorizonData.inLookupOrder`, `Holdings.tile`'s candidates: those that hold the whole tile in the order of the pick of its block, then a clipped one, the overview last;
-T378 replaced T352's `PEAK_ORDER`, a depth order of its own with no tie); a source whose tile holds no named peak is
+open maps and, T378, the downloaded areas (no index). `Viewshed.readPeaks` reads them over
+T352's tile read `HorizonData.PeakTiles`: per tile the sources that hold it in the order of the door the map draws from
+(T569: `HorizonData.inDoorOrder` over `HeldTiles.at`: the pick of its block, the other copies that hold it whole, then the kept
+online reads, a clipped one, the overview last), so a peak has the name and height the map shows there, and an area names its
+peaks from the copies its tiles lie under, whatever server is set now (before, one from another server named none) and however far
+its download is; a source whose tile holds no named peak is
 stepped past to the next, so a fine map without them never hides a coarser map's; a peak in two sources' tiles is read
 once, from the first that holds it; read under the tile service's lease, so a map activated meanwhile closes nothing under
 it. The zooms read are z12 down to z9 (the layer is thinned below z13), so an area at Less (z8 to z13) gives the same
@@ -208,7 +211,7 @@ named by the view that kept it, "Seen from the Horizon view, 30 km around Libert
 Liberty Cap" (T421, ADR 0075; "Peak names, ..." before, shown as "Seen from the sky views, ..."; the point's name, the
 feature in the kept z12 tile, or its coordinates). It is listed in Offline maps under "Downloaded by the app" (T421: its line
 names what it holds, Show on map and Remove) and removed as any area is (`Areas.peakNames`: a row of its own kind, which is no map: the
-holdings, the lookup and tile serving, the chip's "on this phone", search and the no-map message leave it out), and the next press there reads it through `sourcesOf` (kind
+holdings, the lookup and tile serving, the chip's "on this phone", search and the no-map message leave it out), and the next press there reads it through `keptPeaks` (kind
 `online`) with no request, also offline; a second read at the same place and range adds to the same record. The line then
 ends "Names from the online map, kept on this phone." (after the others: "... the offline map wide and the online map,
 kept on this phone."); refused, it reads "No peak names: " and the reason ("the online data limit for this session (300

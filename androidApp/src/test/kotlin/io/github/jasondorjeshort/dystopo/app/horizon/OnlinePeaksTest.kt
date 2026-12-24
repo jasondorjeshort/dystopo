@@ -23,6 +23,9 @@ class OnlinePeaksTest {
     private val lat = 46.86302 // Liberty Cap (a public summit)
     private val lon = -121.77489
 
+    private fun door(maps: List<Holdings.Holding>, tile: () -> ByteArray?) =
+        io.github.jasondorjeshort.dystopo.app.HeldTiles(maps, { emptyList() }, { null }, { _, _ -> null }, sourceSet = false, readMap = { _, _, _, _, _ -> tile() })
+
     @Test
     fun withNoSourceEveryTileOfTheBandsIsUnansweredAndWithinTheTerms() {
         for ((rangeM, most) in listOf(30_000.0 to 200, 100_000.0 to 400)) {
@@ -40,10 +43,8 @@ class OnlinePeaksTest {
     @Test
     fun aMapThatAnswersLeavesNothingToReadOnline() {
         val empty = io.github.jasondorjeshort.dystopo.mvt.VectorTile(listOf(io.github.jasondorjeshort.dystopo.mvt.Layer("mountain_peak", emptyList(), 4096))).encode()
-        val map = HorizonData.PeakSource(
-            Holdings.Holding("wide", Holdings.Kind.MAP, Holdings.Stored(8, 14, PackBounds(lon - 3, lat - 3, lon + 3, lat + 3)), null, VectorProfile.OUTDOORS),
-        ) { _, _, _ -> empty }
-        val r = HorizonData.readPeaks(HorizonData.inLookupOrder(listOf(map)), lat, lon, 30_000.0, null)
+        val map = Holdings.Holding("wide", Holdings.Kind.MAP, Holdings.Stored(8, 14, PackBounds(lon - 3, lat - 3, lon + 3, lat + 3)), null, VectorProfile.OUTDOORS)
+        val r = HorizonData.readPeaks(HorizonData.inDoorOrder(door(listOf(map)) { empty }, listOf(map)), lat, lon, 30_000.0, null)
         assertTrue(r.tiles > 0)
         assertTrue(r.unanswered.isEmpty(), "every tile answered (no names in them): nothing to fetch")
     }
@@ -161,10 +162,9 @@ class OnlinePeaksTest {
                 ),
             ),
         ).encode()
-        val area = OnlinePeaks.areaFor(lat, lon, 30_000.0, 11)
         val rows = OnlinePeaks.setsOf(HorizonData.readPeaks({ _, _, _ -> emptyList() }, lat, lon, 30_000.0, null).unanswered)
-        val kept = HorizonData.PeakSource(HorizonData.areaHolding("Peak names, 30 km around Liberty Cap", area, rows), online = true) { z, x, y -> if (rows[z]?.contains(x, y) == true) bytes else null }
-        val r = HorizonData.readPeaks(HorizonData.inLookupOrder(listOf(kept)), lat, lon, 30_000.0, null)
+        val kept = HorizonData.KeptPeaks("Peak names, 30 km around Liberty Cap", { z, x, y -> rows[z]?.contains(x, y) == true }) { _, _, _ -> bytes }
+        val r = HorizonData.readPeaks(HorizonData.inDoorOrder(door(emptyList()) { null }, emptyList(), listOf(kept)), lat, lon, 30_000.0, null)
         assertTrue(r.unanswered.isEmpty(), "the kept tiles answer every tile asked: a second press reads nothing")
         assertEquals(listOf(OnlinePeaks.KIND), r.kinds)
         assertEquals(HorizonText.NAMES_ONLINE, HorizonData.namesFrom(r.maps, r.kinds))

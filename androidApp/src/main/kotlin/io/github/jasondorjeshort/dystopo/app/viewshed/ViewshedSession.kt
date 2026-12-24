@@ -32,7 +32,7 @@ import io.github.jasondorjeshort.dystopo.app.objectStateOf
  * each map through its own small pyramid made for the sweep and dropped after it. The read is the Panorama's: the
  * [Viewshed.plan]'s three windows for the range, nothing more. Where nothing answered the overlay hatches the ground (no data,
  * nothing known beyond). T396: the peaks are [HorizonData.readPeaksAt]'s, the Horizon view's (the open maps and the areas
- * kept as tiles, ADR 0066's lookup order), at [Viewshed.peakZoom]. The range is [AppSettings.viewRangeKm].
+ * kept as tiles, T569: in the order the map draws them), at [Viewshed.peakZoom]. The range is [AppSettings.viewRangeKm].
  *
  * T396 (T397's rule): a press (`longpress`, `route`) on a named feature within [pressRadiusM] stands on it, as the Horizon
  * view's "Sky from here" does ([HorizonData.pointFor]), and the sweep runs under the summit rule
