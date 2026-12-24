@@ -53,7 +53,7 @@ class EdgeTilesTest {
         assertBefore(dem, "packCoversDem(z, x, y)", "edgeDem(z, x, y)")
         val contour = body(tiles, "contourTile")
         assertBefore(contour, "packCoversContour(z, x, y)", "edgeFor(z, x, y)")
-        assertBefore(contour, "held.deeperOver(z, x, y) != null", "edgeFor(z, x, y)")
+        assertBefore(contour, "held.makesOver(z, x, y)", "edgeFor(z, x, y)")
         assertTrue("shadeFromMaps(z, x, y)" in body(tiles, "shadeTile"), "shade tiles over deeper held cells skip the maps' branch")
         val shade = File(main, "options/ShadeService.kt").readText()
         for (name in listOf("tile", "sunTile")) {
