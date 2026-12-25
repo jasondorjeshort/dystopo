@@ -754,4 +754,96 @@ class OfflineMapListTest {
         assertEquals("Updating over about 1 day", RefreshCount.daysLine(1))
     }
     // end T443d
+
+    // T573a: tables.md's states, by the area's blocks
+
+    private val inBlocks = Areas.Record("a0001", "Rainier map", box, 3, state = "done", source = "sources", blocksOnly = true)
+
+    /** 100 blocks of ten tiles, [newer] of them newer at the source and [lacking] not there. */
+    private fun stands(newer: Int = 0, lacking: Int = 0, known: Boolean = true, speaks: Boolean = true) = AreaStanding(
+        100, lacking, lacking, newer, 0, 1000, 1000L - 10 * lacking, 1000L - 10 * (lacking + newer), if (!known) null else if (newer > 0) setOf(io.github.jasondorjeshort.dystopo.areas.BlockLayer.MAP) else emptySet(), speaks,
+    )
+
+    private fun rowOf(r: Areas.Record, s: AreaStanding?, i: L.Inputs = L.Inputs()) = L.rows(i.copy(records = listOf(r), standings = listOfNotNull(s?.let { r.id to it }).toMap())).single()
+
+    /** S-7: 3 of 100 blocks are newer, so its Update begins at 97%. */
+    @Test
+    fun anUpdateBeginsWhereItsBlocksAre() {
+        val old = mapOf("a0001" to false)
+        val before = rowOf(inBlocks, stands(newer = 3), L.Inputs(older = old))
+        assertEquals(L.UPDATE_AVAILABLE, before.state)
+        assertTrue(L.UPDATE in before.actions && OLDER_NOTE in before.detail && "97 of 100 places current" in before.detail, "$before")
+        fun job(isNew: Boolean = false, wasDone: Boolean = true) = L.Inputs(older = old, areaJob = L.AreaJob("a0001", true, 0.0, isNew = isNew, wasDone = wasDone))
+        val runs = inBlocks.copy(state = "downloading")
+        val row = rowOf(runs, stands(newer = 3, speaks = false), job())
+        assertEquals("Updating 97%", row.state)
+        assertTrue("97 of 100 places current" in row.detail, row.detail.toString())
+        assertEquals("Updating 95%", rowOf(runs, stands(newer = 3, lacking = 2, speaks = false), job()).state)
+        // The download's own percent: a first download, one that goes on unfinished, and one of which nobody knows what is newer.
+        assertEquals("Downloading 0%", rowOf(runs, stands(lacking = 3, speaks = false), job(isNew = true, wasDone = false)).state)
+        assertEquals("Updating 0%", rowOf(runs, stands(lacking = 3, speaks = false), job(wasDone = false)).state)
+        assertEquals("Updating 0%", rowOf(runs, stands(newer = 3, known = false, speaks = false), job()).state)
+        assertEquals("Updating 0%", rowOf(runs, null, job()).state)
+    }
+
+    /** S-3: what an upgrade, a damaged block or a removed map left out does not make it unfinished. */
+    @Test
+    fun aFinishedAreaWithoutItsEdgesReadsSaved() {
+        val row = rowOf(inBlocks, stands(lacking = 3))
+        assertEquals(L.SAVED, row.state)
+        assertTrue(L.SOME_MISSING in row.detail && row.detail.any { it.endsWith("97% on this phone") }, row.detail.toString())
+        assertTrue(L.UPDATE in row.actions && L.DOWNLOAD_AGAIN !in row.actions && L.RETRY !in row.actions, row.actions.toString())
+        assertTrue(row.detail.none { it.endsWith("places current") || it == OLDER_NOTE }, row.detail.toString())
+        // Never 100% of what lacks a tile.
+        assertTrue(rowOf(inBlocks, AreaStanding(1000, 1, 1, 0, 0, 10_000, 9_999, 9_999, emptySet(), true)).detail.any { it.endsWith("99% on this phone") })
+        // Where nobody can say what is newer, what is missing is known all the same; the record says the rest.
+        assertTrue(L.SOME_MISSING in rowOf(inBlocks, stands(lacking = 3, known = false)).detail)
+        assertEquals(L.UPDATE_AVAILABLE, rowOf(inBlocks, stands(lacking = 3, known = false), L.Inputs(older = mapOf("a0001" to false))).state)
+        // Not while its Update waits or runs.
+        assertTrue(L.SOME_MISSING !in rowOf(inBlocks, stands(lacking = 3), L.Inputs(areaQueued = setOf("a0001"))).detail)
+        // S-1: all of it.
+        val whole = rowOf(inBlocks, stands())
+        assertEquals(L.SAVED, whole.state)
+        assertTrue(L.SOME_MISSING !in whole.detail && L.DOWNLOAD_AGAIN in whole.actions && whole.detail.any { it.endsWith("100% on this phone") }, "$whole")
+    }
+
+    /** S-9: the record was never touched; the row says what the blocks say. */
+    @Test
+    fun anAutomaticRefreshCutShortReadsSaved() {
+        val days = mapOf("a0001" to 3)
+        val some = rowOf(inBlocks, stands(newer = 40), L.Inputs(older = mapOf("a0001" to false), refreshDays = days))
+        assertEquals(L.UPDATE_AVAILABLE, some.state)
+        assertTrue("60 of 100 places current" in some.detail && RefreshCount.daysLine(3) in some.detail && L.UPDATE_NOW in some.actions, "$some")
+        // Its blocks all came, whatever the record's versions still say; or some lack.
+        for (s in listOf(stands(), stands(lacking = 1))) {
+            val row = rowOf(inBlocks, s, L.Inputs(older = mapOf("a0001" to false), refreshDays = days, current = mapOf("a0001" to io.github.jasondorjeshort.dystopo.areas.CurrentCells(12, 40))))
+            assertEquals(L.SAVED, row.state)
+            assertTrue(row.detail.none { it == OLDER_NOTE || it == RefreshCount.daysLine(3) || it.endsWith("places current") }, row.detail.toString())
+        }
+    }
+
+    /** S-4 and S-20: without its blocks' word, or unpinned, a row is what it was. */
+    @Test
+    fun anAreaNotYetMovedReadsItsRecord() {
+        for (old in listOf(emptyMap(), mapOf("a0001" to false), mapOf("a0001" to true))) for (r in listOf(inBlocks.copy(blocksOnly = false), inBlocks.copy(pinned = false), inBlocks.copy(state = "partial"))) {
+            val i = L.Inputs(older = old, coverage = mapOf("a0001" to 0.5))
+            assertEquals(rowOf(r, null, i), rowOf(r, stands(newer = 3, lacking = 3, speaks = false), i), "$old $r")
+        }
+    }
+
+    /** Every record beside every standing gives one row of the table's words, and S 1 only where the row offers Update. */
+    @Test
+    fun everyRecordAndStandingHasOneRow() {
+        for (st in recordStates) for (err in listOf(null, "the connection dropped")) for (pin in listOf(false, true)) for (old in listOf(null, false, true)) for (queued in listOf(false, true))
+            for (job in listOf(null, L.AreaJob("a0001", true, 40.0, isNew = false, wasDone = st == "done"))) for (s in listOf(null, stands(), stands(newer = 3), stands(lacking = 3), stands(3, 3), stands(0, 3, known = false))) {
+                val r = inBlocks.copy(state = st, error = err, pinned = pin)
+                val t = s?.let { AreaStanding(it.blocks, it.missing, it.lacking, it.newer, 0, it.tiles, it.tilesHeld, it.tilesDone, it.newerIn, r.goesByBlocks) }
+                val row = rowOf(r, t, L.Inputs(older = old?.let { mapOf("a0001" to it) }.orEmpty(), areaQueued = if (queued) setOf("a0001") else emptySet(), areaJob = job))
+                val what = "$r $old $queued $job ${t?.json()}: $row"
+                assertTrue(L.AREA_WORDS.any { row.state.startsWith(it) }, what)
+                if (L.SOME_MISSING in row.detail) assertTrue(row.state == L.SAVED && L.UPDATE in row.actions && t!!.speaks, what)
+                if (t?.speaks == true && job == null && !queued && err == null) assertEquals(if (if (t.newerIn == null) old != null else t.newer > 0) L.UPDATE_AVAILABLE else L.SAVED, row.state, what)
+            }
+    }
+    // end T573a
 }

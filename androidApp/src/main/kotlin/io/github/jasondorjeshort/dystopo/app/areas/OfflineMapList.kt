@@ -112,8 +112,8 @@ object OfflineMapList {
         }
     }
 
-    /** The tile area download now ([AreaDownload.job]): [id] is its record's. [isNew] false when it downloads a record again. */
-    data class AreaJob(val id: String, val running: Boolean, val percent: Double? = null, val isNew: Boolean = true)
+    /** The tile area download now ([AreaDownload.job]): [id] is its record's. [isNew] false when it downloads a record again; [wasDone]: one that was finished. */
+    data class AreaJob(val id: String, val running: Boolean, val percent: Double? = null, val isNew: Boolean = true, val wasDone: Boolean = false)
 
     /**
      * What [rows] joins. [coverage] is the share on the phone per record id (records with no pack only); [queued] the trips whose
@@ -186,7 +186,16 @@ object OfflineMapList {
         val routeBuilds: Map<String, RouteBuild> = emptyMap(),
         /** T508: an unfinished download goes on with the app closed ([continuesByItself]): its row says "Continues by itself", else [RESUME_WHILE_OPEN]. */
         val byItself: Boolean = true,
+        /**
+         * T573a: per record id, how it stands by its blocks ([Areas.standing]): what of it is on the phone and whether the source has newer. It
+         * decides the row where it [AreaStanding.speaks], and a finished area's Update begins at the percent it has; one that is absent goes by
+         * its record.
+         */
+        val standings: Map<String, AreaStanding> = emptyMap(),
     )
+
+    /** T573a (ADR 0031, listed for the owner): a finished area of which some was never fetched, or is gone: its row stays [SAVED] and offers [UPDATE]. */
+    const val SOME_MISSING = "Some of it is not on this phone yet. Update fetches the rest."
 
     // T473
     /** T473: an area's route network build for its row: [state] `running`, `paused` or `cancelled` (T478: or `ready`, `not built`); [done] of [total] pieces (0: not counted yet). */
@@ -546,7 +555,11 @@ object OfflineMapList {
         i.roads[r.id]?.let { return roadsRow(r, i, it) } // T434
         val job = i.areaJob?.takeIf { it.id == r.id && it.running }
         val queued = job == null && r.id in i.areaQueued // T406
-        val olderFrom = i.older[r.id]
+        // T573a: the blocks say what is newer at the source, where they can, and what is not here
+        val stands = i.standings[r.id]?.takeIf { false } // RED
+        val blocks = stands?.takeIf { it.speaks }
+        val olderFrom = if (blocks?.newerIn == null) i.older[r.id] else if (blocks.newer > 0) i.older[r.id] ?: false else null
+        val someMissing = blocks != null && blocks.lacking > 0 && olderFrom == null && job == null && !queued && r.error == null
         val lowering = i.lowerings.firstOrNull { it.id == r.id } // T386
         val raise = r.raise?.takeIf { r.opaque == null } // T386
         val parts = r.parts?.takeIf { r.opaque == null && raise == null } // T417
@@ -563,7 +576,7 @@ object OfflineMapList {
             job != null && parts != null -> partRunning(parts.updating, parts.saved + 1, parts.count, job.percent) to Tone.BUSY
             parts != null && !queued && partWaits(r) -> (if (parts.updating) partsUpdated(parts.saved, parts.count) else partsSaved(parts.saved, parts.count)) to Tone.PLAIN
             parts != null && !queued && job == null && capWaits(r) -> partCapped(parts.saved + 1, parts.count) to Tone.PLAIN // T464: its tap continues it
-            job != null -> percentWord(if (job.isNew) DOWNLOADING else UPDATING, job.percent) to Tone.BUSY
+            job != null -> percentWord(if (job.isNew) DOWNLOADING else UPDATING, updatePercent(job, stands)) to Tone.BUSY
             queued -> (if (r.state == "done" || behind) UPDATE_QUEUED else WAITING) to Tone.BUSY // T406: an update waits; a Retry waits; T413
             behind -> UPDATE_AVAILABLE to Tone.PLAIN // T413: not "Download stopped" over a refusal its Update no longer meets
             r.state == "pending" || r.state == "downloading" || (r.tripId != null && r.tripId in i.queued) -> WAITING to Tone.BUSY
@@ -596,12 +609,13 @@ object OfflineMapList {
             raise?.let { detail += raiseLine(r, job != null, i.raiseBytes[r.id]) }
             if (r.tripId != null) detail += TRIP_DETAIL_LINE
             parts?.let { detail += partsLine(it.count) } // T417
-            val share = i.coverage[r.id]
+            val share = blocks?.let { b -> b.share?.let { if (b.lacking > 0) minOf(floor(it * 100) / 100, 0.99) else it } } ?: i.coverage[r.id] // T573a: never 100% of what lacks
             detail += "${sizeText(r.bytes)} downloaded (about ${sizeText(r.estimateBytes)} planned)" +
                 (share?.let { String.format(Locale.US, " · %.0f%% on this phone", it * 100) } ?: if (i.indexing) " · $INDEXING_LINE" else "") // T242
             r.source?.let { detail += "From $it" }
             olderFrom?.takeIf { job == null && !queued }?.let { detail += if (it) OTHER_SOURCE_NOTE else OLDER_NOTE } // T406: not while it updates
-            refreshingLine(i.current[r.id], job)?.let { detail += it } // T443c
+            if (someMissing) detail += SOME_MISSING // T573a
+            refreshingLine(placesOf(i.current[r.id], stands, job), job)?.let { detail += it } // T443c
             val days = refreshDaysOf(r, i, olderFrom, job, queued) // T443d
             days?.let { detail += RefreshCount.daysLine(it) }
             // T406, T413: a start that waits says why only if it is refused at its turn; for an area behind only in its elevation, the
@@ -618,7 +632,7 @@ object OfflineMapList {
                 if (raise != null) { if (state != WAITING) actions += START } // a raise just started reads Waiting until its job shows
                 else if (parts != null && partWaits(r)) actions += if (parts.updating) updatePart(parts.saved + 1) else downloadPart(parts.saved + 1) // T417: one part per tap
                 else if (capWaits(r) && !behind) actions += continueAction(r) // T464 (ADR 0074's amendment): the tap continues it from its cursor
-                else actions += if (failed) RETRY else if (days != null) UPDATE_NOW else if (olderFrom != null) UPDATE else DOWNLOAD_AGAIN // T443d: Update now
+                else actions += if (failed) RETRY else if (days != null) UPDATE_NOW else if (olderFrom != null || someMissing) UPDATE else DOWNLOAD_AGAIN // T443d: Update now
                 if (failed && raise == null && parts == null) actions += DISMISS // T417: an area in parts keeps its parts' state
                 if (detailOffered(r)) actions += DETAIL // T386
                 if (build?.state == "cancelled") actions += BUILD_ROUTES // T473
@@ -627,6 +641,19 @@ object OfflineMapList {
             actions += REMOVE
         }
         return Row(AREA + r.id, r.name, r.bytes, state, tone, detail, actions, r.area.bounds.toList(), null, r.id, r.createdAt, level = recordLevel(r).takeUnless { io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.heldArea) }) // T449: no map level, as a roads row
+    }
+
+    /**
+     * T573a: the percent of [job]'s Update of a finished area by its blocks: what it does not have to fetch is done from the beginning, so 3
+     * of 100 blocks newer begins at 97%. The download's own for any other, and where nobody can say what the source has. Pure.
+     */
+    fun updatePercent(job: AreaJob, s: AreaStanding?): Double? = if (job.wasDone && s?.newerIn != null) s.percentDone ?: job.percent else job.percent
+
+    /** T573a: the places [refreshingLine] counts: the blocks, where they decide the row or a finished area's Update runs; else [summary]. Pure. */
+    fun placesOf(summary: io.github.jasondorjeshort.dystopo.areas.CurrentCells?, s: AreaStanding?, job: AreaJob?): io.github.jasondorjeshort.dystopo.areas.CurrentCells? = when {
+        s?.newerIn == null || !(s.speaks || job?.wasDone == true) -> summary
+        s.newer == 0 && job == null -> null
+        else -> io.github.jasondorjeshort.dystopo.areas.CurrentCells(s.blocks - s.newer - s.missing, s.blocks)
     }
 
     // T443c

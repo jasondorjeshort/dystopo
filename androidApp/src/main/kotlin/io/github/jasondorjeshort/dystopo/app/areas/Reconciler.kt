@@ -206,12 +206,6 @@ internal class Reconciler(
         val looked: Boolean get() = reason == Reason.DONE && left != null
     }
 
-    /**
-     * How an area stands by its blocks: how many are [missing], have something [newer] at the source, or are [heldBack] (of the other two). [tiles] are
-     * asked for, [tilesHeld] of them held, [tilesDone] of them need nothing of a pass. [speaks]: the row goes by this; else by the record.
-     */
-    class Standing(val blocks: Int, val missing: Int, val newer: Int, val heldBack: Int, val tiles: Long, val tilesHeld: Long, val tilesDone: Long, val speaks: Boolean)
-
     // ---- What the areas want ----
 
     /** The two sets of [BlockPlan], made from one state of the list; [same]: one that differs in nothing they are made from. */
@@ -316,38 +310,14 @@ internal class Reconciler(
     val at: String? get() = pass?.area?.id
 
     /** How [id] stands; null where the list cannot be read or there is no such area. */
-    fun standing(id: String): Standing? {
+    fun standing(id: String): AreaStanding? {
         val s = sets() ?: return null
         val a = s.areas[id] ?: return null
         val offers = source()?.let(::offersOf).orEmpty()
         val at = pass?.takeIf { it.area.id == id }
         val plan = at?.planNow(s) ?: plan(s, { offers[it.layer] })
-        var blocks = 0
-        var missing = 0
-        var newer = 0
-        var back = 0
-        var tiles = 0L
-        var has = 0L
-        var done = 0L
-        for ((key, own) in s.ownAsked(id).walk()) {
-            val offer = plan.offer(key)
-            val need = plan.need(key) ?: BlockNeed(key, own, plan.state(key, own))
-            val n = BlockTiles.whole(key, need.depth).count.toLong()
-            blocks++
-            tiles += n
-            if (need.state != BlockState.MET && isHeldBack(key, offer)) back++
-            when (need.state) {
-                BlockState.MET -> { has += n; done += n }
-                BlockState.STALE, BlockState.BETTER -> { newer++; has += n }
-                BlockState.MISSING -> {
-                    missing++
-                    val there = offer?.let { o -> n - lacking(o.dataset + o.version.name?.let { "@$it" }.orEmpty(), key, need.depth).size } ?: 0L
-                    has += there
-                    done += there
-                }
-            }
-        }
-        return Standing(blocks, missing, newer, back, tiles, has, done, a.done && a.pinned && !a.gated && a.settled)
+        fun there(n: BlockNeed): Int = plan.offer(n.key)?.let { o -> BlockTiles.whole(n.key, n.depth).count - lacking(o.dataset + o.version.name?.let { "@$it" }.orEmpty(), n.key, n.depth).size } ?: 0
+        return AreaStanding.of(s.ownAsked(id), plan, ::there, { isHeldBack(it, plan.offer(it)) }, known = { offers.isNotEmpty() }, speaks = a.done && a.pinned && !a.gated && a.settled)
     }
 
     // ---- The loop ----

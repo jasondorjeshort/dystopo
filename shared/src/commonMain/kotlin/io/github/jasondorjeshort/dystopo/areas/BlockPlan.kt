@@ -150,6 +150,9 @@ class BlockPlan(
         return maxOf(depth, minOf(had, wanted?.depth(key) ?: depth))
     }
 
+    /** What [key] needs for somebody who asks for it to [depth], whatever others ask; a source that gave it deeper is asked that deep. */
+    fun needTo(key: BlockKey, depth: Int): BlockNeed = judged(key, depth)
+
     /** Where [key], asked to [depth], stands. */
     fun state(key: BlockKey, depth: Int): BlockState = judged(key, depth).state
 

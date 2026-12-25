@@ -14,6 +14,7 @@ import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
@@ -123,6 +124,11 @@ object Areas : VersionPins {
          * save drops it, and the next look at the area sets it again. More areas may have it than need it.
          */
         val moved: Boolean = false,
+        /**
+         * T573a: its row goes by its blocks ([AreaStanding]) although it may have loose tiles, since a map that lay over it was removed
+         * ([leftByMap]). Written only when set; an older app's save drops it, and the row then reads the record alone, as before.
+         */
+        val byBlocks: Boolean = false,
     ) {
         val kind: String get() = if (pack != null) "pack" else "tiles"
 
@@ -153,6 +159,7 @@ object Areas : VersionPins {
             parts?.let { m["parts"] = it.json() } // T417: the same
             if (blocksOnly) m["blocksOnly"] = true // T572a: the same
             if (moved) m["moved"] = true // T572b: the same
+            if (false && byBlocks) m["byBlocks"] = true // T573a: the same
         }
 
         /** T140: an unreadable record's raw JSON and the sentence that refused it. */
@@ -271,6 +278,7 @@ object Areas : VersionPins {
                 parts = (m["parts"] as? Map<*, *>)?.let { Parts.parse(it) }, // T417: absent reads one part
                 blocksOnly = m["blocksOnly"] == true, // T572a: absent reads loose tiles too
                 moved = m["moved"] == true, // T572b
+                byBlocks = m["byBlocks"] == true, // T573a
             )
         }
     }
@@ -1217,6 +1225,36 @@ object Areas : VersionPins {
     /** T572a: what the areas want in blocks ([WantedBlocks]). */
     internal val wantedBlocks = WantedBlocks { awaitLoaded(); listState().known }
 
+    /** T573a: how the areas stand by their blocks, for their rows. */
+    private val standings by lazy {
+        val service = OnlineService.get(app)
+        AreaStandings(
+            service.blocks, service.heldReader, wantedBlocks,
+            offered = {
+                runCatching { service.fetcher }.getOrNull()?.let { f -> f.sourceList.firstOrNull { it.key == f.serverKey } }?.let { s ->
+                    BlockLayer.entries.filter { !s.versions[OnlineFetcher.VERSION_OF.getValue(it.route)].isNullOrEmpty() }.associateWith { s.prefix(it.route) }
+                }.orEmpty()
+            },
+            maps = { ground -> runCatching { app.tiles }.getOrNull()?.takeIf { it.packs.regions.isNotEmpty() }?.let { MountedMaps(it, ground) } },
+            copiesOf = { r, layer -> copiesOf(r, layer.route) }, pending = { io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration.pending(it) },
+        )
+    }
+
+    /** T573a: how [r] stands by its blocks; null where its record alone says it. Reads files and may count for long: not on the UI thread. */
+    internal fun standing(r: Record): AreaStanding? = runCatching { standings.of(r) }.onFailure { Log.w(TAG, "the blocks of ${r.id} could not be looked at", it) }.getOrNull()
+
+    /** T573a: [older] for who shows it: by the blocks where they say it ([AreaStanding.newerIn]). What an Update fetches still goes by [older]. */
+    internal fun outdated(r: Record, standing: AreaStanding? = standing(r)): List<String>? = outdatedBy(standing) ?: older(r)
+
+    /** T573a: a map over [ground] is about to go: the finished areas beside it go by their blocks from now on ([leftByMap]). */
+    @Synchronized
+    internal fun mapGoes(ground: io.github.jasondorjeshort.dystopo.packs.PackBounds) {
+        load()
+        val ids = leftByMap(records.values.toList(), ground)
+        for (id in ids) records[id]?.let { records[id] = it.copy(byBlocks = true) }
+        if (ids.isNotEmpty()) changed()
+    }
+
     private fun listState() = ListState(list, ready, partlyRead, unreadable.size)
 
     /** T572a: what a release is judged by: nothing goes while a record on the list could not be read at all. */
@@ -1402,7 +1440,8 @@ object Areas : VersionPins {
         val current = runCatching { service.fetcher?.sourceList?.map { it.key } }.getOrNull().orEmpty()
         return linkedMapOf(
             "areas" to all.map { r ->
-                r.json() + mapOf("olderThanSource" to older(r), "fromOtherSource" to fromOtherSource(r)) + shapeJson(r) +
+                val standing = standing(r)
+                r.json() + mapOf("olderThanSource" to outdated(r, standing), "fromOtherSource" to fromOtherSource(r), "standing" to standing?.json()) + shapeJson(r) +
                     mapOf("detailOpen" to (r.id in detailOpen), "detailLines" to areaDetailLines(r.area)) + // T221: behind a tap on the row
                     if (withCoverage) mapOf("coverage" to coverage(r)) else emptyMap()
             } + removals.map { removalJson(it) }, // T221: until its tiles are gone

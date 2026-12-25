@@ -36,8 +36,11 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   over it (not resumed by itself while no server is set; `autoResume.stopped` `cap`).
  *   `GET /areas` and `GET /areas/{id}` give each area's `versions` (per source, what its tiles were fetched at),
  *   `olderThanSource` (the content names whose version the source has moved on from; empty when current, null when
- *   unknown) and `coverage.atOlderVersion` (tiles found only at the area's own older version). Downloading an area
+ *   unknown; T573a: by the area's blocks where they say it) and `coverage.atOlderVersion` (tiles found only at the area's own older version). Downloading an area
  *   again is its Update.
+ * - T573a: they also give `standing` ([AreaStanding]): how a finished area lies in its blocks, what its row goes by where `speaks` is true:
+ *   `blocks`, of them `missing` (`lacking`: a tile of it is nowhere on the phone) and `newer` at the source (`newerIn` its layers; null: not
+ *   known), `heldBack`, and of its `tiles` `tilesHeld` and `tilesDone` (what an update does not have to fetch). Null: the record alone says it.
  * - `POST /areas/{id}/pin?on=0|1`: pin or unpin (T91: 409 for a pack-backed area, which is never evicted); `DELETE /areas/{id}`: remove (a box's pack is deleted, a corridor's
  *   tiles leave the cache).
  * - T106: `POST /areas/{id}/retry` is the card's Retry (the corridor downloaded again, as Download again; 409 for a
@@ -394,7 +397,7 @@ object AreaRoutes {
         if (r.method == "GET" && m.groupValues[2].isEmpty()) Areas.removals.firstOrNull { it.record.id == id }?.let { return Response.json(removalJson(it)) } // T221
         val rec = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
         return when (r.method to m.groupValues[2]) {
-            "GET" to "" -> Response.json(rec.json() + mapOf("olderThanSource" to Areas.older(rec), "coverage" to Areas.coverage(rec), "manifest" to Areas.manifest(rec.id)?.summary(), "partsDetail" to Areas.partsJson(rec))) // T417
+            "GET" to "" -> Response.json(rec.json() + mapOf("olderThanSource" to Areas.outdated(rec), "standing" to Areas.standing(rec)?.json(), "coverage" to Areas.coverage(rec), "manifest" to Areas.manifest(rec.id)?.summary(), "partsDetail" to Areas.partsJson(rec))) // T417
             "GET" to "/manifest" -> Response.json(Areas.manifest(rec.id)?.json() ?: throw NoSuchElementException("area $id has no manifest (a pack-backed area: see its pack)"))
             "POST" to "/pin" -> Response.json(TripCorridors.userPin(rec.id, r.query["on"] != "0").json()) // T130: on a trip's corridor, also Keep offline or Stop keeping
             "POST" to "/retry" -> Response.json(retry(rec), 202) // T106: the card's Retry (a download again)
@@ -977,7 +980,7 @@ private fun staleJson(id: String, tile: String?): Map<String, Any?> {
     return linkedMapOf(
         "stale" to statuses.count { it.state == io.github.jasondorjeshort.dystopo.areas.CellState.STALE },
         "current" to current?.let { c -> c.json() + ("line" to OfflineMapList.refreshingLine(c, null)) },
-        "summary" to Areas.cellSummary(rec)?.json(), "lastFetchedAt" to Areas.lastDownloadAt(rec), "olderThanSource" to Areas.older(rec),
+        "summary" to Areas.cellSummary(rec)?.json(), "lastFetchedAt" to Areas.lastDownloadAt(rec), "olderThanSource" to Areas.outdated(rec),
         "servedAt" to servedAt,
     )
 }

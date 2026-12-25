@@ -662,6 +662,7 @@ object AreaDownload {
                 off = old?.off ?: false, raise = old?.raise?.copy(deferred = false), // T386: started, so no longer deferred
                 blocksOnly = old?.blocksOnly == true, // T572a: a new area, or one an older app wrote, may have loose tiles
                 moved = old?.moved == true, // T572b
+                byBlocks = old?.byBlocks == true, // T573a
             ),
         )
         Thread({ run(j, fetcher) }, "area-download").apply { isDaemon = true }.start()

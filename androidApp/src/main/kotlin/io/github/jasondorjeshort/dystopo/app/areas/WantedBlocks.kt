@@ -68,6 +68,10 @@ internal class WantedBlocks(
     @Synchronized
     fun of(r: Areas.Record): BlockSet = if (r.pack != null || Areas.peakNames(r)) BlockSet.EMPTY else CellBlocks.wanted(listOf(askOf(r).most))
 
+    /** T573a: what a download of [r] alone takes, as [Now.commits] counts it. */
+    @Synchronized
+    fun asks(r: Areas.Record): BlockSet = if (r.pack != null || Areas.peakNames(r)) BlockSet.EMPTY else CellBlocks.wanted(listOf(askOf(r).ask))
+
     /**
      * T572b: the tiles of [layer] that a download of [r] takes: the cells it reaches whole, or near the public source's cap only those it
      * planned. Fewer than [Areas.pinCover], which rounds the elevation to the map's larger cells.

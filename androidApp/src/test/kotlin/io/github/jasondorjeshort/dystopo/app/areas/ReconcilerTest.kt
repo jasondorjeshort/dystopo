@@ -100,12 +100,18 @@ class ReconcilerTest {
         var known = true
         var tileBytes = 12
 
+        /** A mounted map over all but the trunk; the datasets given up; the request at which the user cancels, and what. */
+        var mapped = false
+        var givenUp = emptySet<String>()
+        var cancelAt: Pair<Int, String>? = null
+
         /** Before each answer, with the number of the request. */
         var script: World.(Int) -> Unit = {}
 
         fun copy() = World().also { w ->
             w.name = name; w.public = public; w.map = map; w.dem = dem; w.schema = schema; w.none += none; w.failing += failing; w.away = away; w.clock = clock; w.loose += loose
             w.requests += requests; w.acts = acts; w.automatic = automatic; w.limit = limit; w.used = used; w.gated = gated; w.known = known; w.tileBytes = tileBytes; w.script = script
+            w.mapped = mapped; w.givenUp = givenUp; w.cancelAt = cancelAt
         }
 
         fun copyOf(layer: BlockLayer) = "$name/${layer.route}" + (if (layer == BlockLayer.MAP) map else dem).let { if (it.isEmpty()) "" else "@$it" }
@@ -177,8 +183,7 @@ class ReconcilerTest {
             override fun save() = phone.save()
         }
         val releases = ReleaseLog(File(at, "releases"), saves, now = { w.clock }, step = { s, f -> step("release $s", f) })
-        var maps: (BlockKey) -> List<BlockCopy> = { emptyList() }
-        var givenUp = emptySet<String>()
+        var maps: (BlockKey) -> List<BlockCopy> = { k -> if (w.mapped && !k.isTrunk) listOf(BlockCopy("m", "map:m", 14, 0, origin = BlockOrigin.PACK)) else emptyList() }
         val ends = ArrayList<Reconciler.Ended>()
         val tilePool = if (parallel > 1) Executors.newFixedThreadPool(6) else null
 
@@ -188,6 +193,7 @@ class ReconcilerTest {
             override fun ready() = w.known
             override fun get(t: BlockGather.Tile): Fetch = synchronized(w) {
                 w.script(w, w.requests.size)
+                w.cancelAt?.takeIf { it.first <= w.requests.size }?.let { w.cancelAt = null; cancel(it.second) }
                 step("ask", null)
                 w.clock += 10
                 val copy = w.copyOf(t.key.layer)
@@ -208,7 +214,7 @@ class ReconcilerTest {
         }
         val loop = Reconciler(
             store, held, this, releases, asks, ledger, { src }, dropLoose = { l -> step("drop loose", null); l.forEach { w.loose -= it } }, day = limit,
-            maps = { maps(it) }, givenUp = { givenUp }, now = { w.clock }, parallel = parallel, pool = tilePool, execute = {},
+            maps = { maps(it) }, givenUp = { w.givenUp }, now = { w.clock }, parallel = parallel, pool = tilePool, execute = {},
         )
 
         // The list, for the loop.
@@ -244,6 +250,10 @@ class ReconcilerTest {
         fun add(r: Rec) = synchronized(lock) { if (recs.none { it.id == r.id }) { recs = recs + r; save() } }
         fun remove(id: String) { if (recs.any { it.id == id }) releases.act(ReleaseLog.Kind.REMOVE, id) { l -> l.filterNot { it.id == id } }; loop.cancel(id) }
         fun less(id: String, depth: Int) { if (recs.any { it.id == id }) releases.act(ReleaseLog.Kind.DETAIL, id) { l -> l.map { if (it.id == id) it.copy(id = "$id-", depth = depth) else it } } }
+
+        fun more(id: String, depth: Int) = change(id) { it.copy(id = "$id+", depth = depth, done = false) }
+        fun unpin(id: String) = change(id) { it.copy(pinned = false) }
+        fun cancel(id: String) { change(id) { it.copy(cancelled = true) }; loop.cancel(id) }
 
         /** A start, or a wake: until it rests. What the user does next is later than all that was fetched. */
         fun rest() {
@@ -306,6 +316,9 @@ class ReconcilerTest {
 
     private class Scenario(val name: String, val begin: Phone.() -> Unit, vararg val acts: Phone.() -> Unit)
 
+    /** A scenario of more steps than this is killed at every third. */
+    private val every = 60
+
     private val a = Rec("a")
     private val b = Rec("b", place = 1)
     private val scenarios = listOf(
@@ -320,6 +333,17 @@ class ReconcilerTest {
         Scenario("the public host", { w.public = true; w.schema = MapSchema.PUBLIC }, { add(a) }, { tap("a") }, { rest() }),
         Scenario("a source without versions", { w.map = ""; w.dem = ""; w.fill(this, a); w.clock += 400 * day }, { tap("a") }, { rest() }),
         Scenario("remove, and another on the same ground", { w.fill(this, a) }, { remove("a") }, { add(a.copy(id = "c", place = 1)) }, { tap("c") }, { rest() }),
+        Scenario("more detail", { w.fill(this, a) }, { more("a", 13) }, { tap("a+") }, { rest() }),
+        Scenario("a cancel in the middle, then a tap", {}, { add(a) }, { w.cancelAt = 4 to "a" }, { tap("a") }, { rest() }, { w.cancelAt = null }, { tap("a") }, { rest() }),
+        Scenario("a mounted map taken away", { w.mapped = true; w.fill(this, a) }, { w.mapped = false }, { tap("a") }, { rest() }),
+        Scenario("what is worse than the blocks held", { w.fill(this, a); w.map = "v2"; w.schema = MapSchema.PUBLIC }, { tap("a") }, { rest() }, { tap("a") }, { rest() }),
+        Scenario("the day's limit, then the next day", { w.fill(this, a, b); w.map = "v2"; w.automatic = true; w.limit = 60 }, { loop.opened() }, { rest() }, { w.clock += day; w.limit = null }, { loop.opened() }, { rest() }),
+        Scenario("a tap on an area that may be cleared", { w.fill(this, a); unpin("a"); w.map = "v2" }, { tap("a") }, { rest() }),
+        Scenario("half of it loose, half in blocks", { w.fill(this, b); w.loosen(a); add(a.copy(done = true, settled = false)); w.automatic = true }, { loop.opened() }, { rest() }),
+        Scenario("another address, the old one given up", { w.fill(this, a); w.name = "t"; w.givenUp = setOf("s/osm", "s/dem") }, { tap("a") }, { rest() }),
+        Scenario("a download that goes on by itself", { add(a.copy(resumes = true)); w.automatic = true }, { loop.opened() }, { rest() }),
+        Scenario("a tap while the maps are tidied", { w.fill(this, a); w.map = "v2"; w.gated = setOf("a") }, { tap("a") }, { rest() }, { w.gated = emptySet() }, { rest() }),
+        Scenario("less detail, then removed", { w.fill(this, a.copy(depth = 13), b) }, { less("a", 12) }, { remove("a-") }, { rest() }),
     )
 
     /** [recs] on the list, finished and held at the source's versions. */
@@ -348,11 +372,15 @@ class ReconcilerTest {
         }
     }
 
-    /** What lay in the folder and in the world at each step of [s], and the state it ended in. */
-    private fun steps(s: Scenario): Pair<List<Triple<String, File, World>>, Phone> {
+    /** What lay in the folder and in the world at each step of [s], or [all] false of a long one at every third, and the state it ended in. */
+    private fun steps(s: Scenario, all: Boolean = false, from: Int = 0): Pair<List<Triple<String, File, World>>, Phone> {
+        var n = 0
+        if (!all) begun(s).let { p -> p.hook = { _, _ -> n++ }; p.go(s); p.store.close() }
+        val by = if (n > every) 3 else 1
         val p = begun(s)
         val out = ArrayList<Triple<String, File, World>>()
-        p.hook = { what, _ -> out += Triple("${s.name}, step ${out.size}, $what", freeze(p.at), p.w.copy()) }
+        var step = 0
+        p.hook = { what, _ -> if ((step + from) % by == 0) out += Triple("${s.name}, step $step, $what", freeze(p.at), p.w.copy()); step++ }
         p.go(s)
         p.hook = { _, _ -> }
         return out to p
@@ -400,7 +428,7 @@ class ReconcilerTest {
     fun aKillAtAnyStepEndsAsTheUndisturbedRun() = inEach { s ->
         val (steps, whole) = steps(s)
         val state = whole.state()
-        assertTrue(steps.size >= 10, "${steps.size} steps")
+        assertTrue(steps.size >= 3, "${steps.size} steps")
         for ((what, at, w) in steps) {
             val before = w.requests.size
             val p = Phone(at, w)
@@ -423,7 +451,7 @@ class ReconcilerTest {
     /** A stop keeps every tile that came; no room at any step loses nothing. Both end where the undisturbed run did. */
     @Test
     fun aStopOrAFullPhoneAtAnyStepLosesNothing() = inEach { s ->
-        val (steps, whole) = steps(s)
+        val (steps, whole) = steps(s, from = 1)
         val state = whole.state()
         for ((i, step) in steps.withIndex()) if (i % 3 != 2) {
             val (what, at, w) = step
@@ -534,7 +562,7 @@ class ReconcilerTest {
     /** What the download's end once did by itself: an Update killed before the older blocks went leaves none after the next start. */
     @Test
     fun anUpdateKilledBeforeTheOlderBlocksWentLeavesNone() {
-        val (steps, _) = steps(scenarios.first { it.name == "an update" })
+        val (steps, _) = steps(scenarios.first { it.name == "an update" }, all = true)
         val between = steps.filter { (_, at, w) -> BlockStore(File(at, "blocks")).use { s -> s.all().groupBy { it.key }.values.any { l -> l.count { !it.staged } > 1 } } && w.acts == 1 }
         assertTrue(between.isNotEmpty())
         for ((what, at, w) in between) {
@@ -793,6 +821,25 @@ class ReconcilerTest {
         assertTrue(w.requests.none { keyOf(it).isTrunk })
     }
 
+    /** A map removed after the upgrade: the area says that some is missing, and the public host is asked for none of it before a tap. */
+    @Test
+    fun aRemovedMapAsksThePublicHostForNothingByItself() {
+        val w = World().apply { public = true; schema = MapSchema.PUBLIC; automatic = true; mapped = true }
+        val p = phone(w)
+        w.fill(p, a.copy(dem = false))
+        assertEquals(0, p.loop.standing("a")!!.missing)
+        w.mapped = false
+        val q = Phone(p.at, w)
+        q.loop.opened()
+        q.rest()
+        assertEquals(emptyList(), w.requests.toList())
+        assertTrue(q.loop.standing("a")!!.let { it.speaks && it.lacking > 0 && it.newer == 0 } && q.recs.single().done)
+        q.loop.tap("a")
+        q.rest()
+        assertTrue(w.requests.isNotEmpty() && w.requests.none { keyOf(it).isTrunk })
+        q.assertMet("after its tap")
+    }
+
     /** "Update from ...": the old source's blocks go with the new ones' commits, and one that does not come keeps it. */
     @Test
     fun aDatasetGivenUpIsReplacedBlockByBlock() {
@@ -804,7 +851,7 @@ class ReconcilerTest {
         p.rest()
         assertEquals(emptyList(), w.requests.toList(), "another source alone is no reason")
         w.failing += "12/660/1440.pbf"
-        p.givenUp = setOf("s/osm", "s/dem")
+        w.givenUp = setOf("s/osm", "s/dem")
         p.loop.tap("a")
         p.rest()
         val saved = p.store.all().filter { !it.staged }

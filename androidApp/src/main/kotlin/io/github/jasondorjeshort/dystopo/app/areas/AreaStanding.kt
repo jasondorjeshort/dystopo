@@ -1,0 +1,211 @@
+package io.github.jasondorjeshort.dystopo.app.areas
+
+import io.github.jasondorjeshort.dystopo.app.TileService
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.app.blocks.ext
+import io.github.jasondorjeshort.dystopo.app.online.BothStores
+import io.github.jasondorjeshort.dystopo.app.online.DirectSources
+import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
+import io.github.jasondorjeshort.dystopo.areas.BlockClock
+import io.github.jasondorjeshort.dystopo.areas.BlockCopy
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockNeed
+import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
+import io.github.jasondorjeshort.dystopo.areas.BlockPick
+import io.github.jasondorjeshort.dystopo.areas.BlockPlan
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
+import io.github.jasondorjeshort.dystopo.areas.BlockState
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.SourceOffer
+import io.github.jasondorjeshort.dystopo.packs.Holdings
+import io.github.jasondorjeshort.dystopo.packs.PackBounds
+import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
+import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
+
+/**
+ * T573a: how an area stands by its blocks. Of its [blocks], [missing] are not there whole, and of those [lacking] have a tile that is
+ * nowhere on the phone; [newer] have something newer or better at the source, in the layers [newerIn] (null: nobody can say what the
+ * source has); [heldBack] of these failed three times. Of the [tiles] asked for [tilesHeld] are on the phone, and [tilesDone] need
+ * nothing of an update. [speaks]: the area's row goes by this; else by its record.
+ */
+internal class AreaStanding(
+    val blocks: Int, val missing: Int, val lacking: Int, val newer: Int, val heldBack: Int, val tiles: Long, val tilesHeld: Long, val tilesDone: Long,
+    val newerIn: Set<BlockLayer>?, val speaks: Boolean,
+) {
+    /** The part of the area that is on the phone; null when it asks for nothing. */
+    val share: Double? get() = if (tiles == 0L) null else tilesHeld.toDouble() / tiles
+
+    /** How much of an update is done, 0 to 100: what it does not have to fetch counts from the beginning. */
+    val percentDone: Double? get() = if (tiles == 0L) null else tilesDone * 100.0 / tiles
+
+    fun json(): Map<String, Any?> = linkedMapOf(
+        "blocks" to blocks, "missing" to missing, "lacking" to lacking, "newer" to newer, "newerIn" to newerIn?.map { it.route }?.sorted(), "heldBack" to heldBack,
+        "tiles" to tiles, "tilesHeld" to tilesHeld, "tilesDone" to tilesDone, "speaks" to speaks,
+    )
+
+    companion object {
+        /** Of the blocks [own] by [plan]; [there]: how many tiles of a missing block are on the phone already; [known]: whether they show what is newer, asked last. */
+        fun of(own: BlockSet, plan: BlockPlan, there: (BlockNeed) -> Int, heldBack: (BlockKey) -> Boolean, known: () -> Boolean, speaks: Boolean): AreaStanding {
+            var blocks = 0
+            var missing = 0
+            var lacking = 0
+            var newer = 0
+            var back = 0
+            var tiles = 0L
+            var has = 0L
+            var done = 0L
+            val newerIn = HashSet<BlockLayer>()
+            for ((key, depth) in own.walk()) {
+                val need = plan.needTo(key, depth)
+                val n = BlockTiles.whole(key, need.depth).count
+                blocks++
+                tiles += n
+                if (need.state != BlockState.MET && heldBack(key)) back++
+                when (need.state) {
+                    BlockState.MET -> { has += n; done += n }
+                    BlockState.STALE, BlockState.BETTER -> { newer++; newerIn += key.layer; has += n }
+                    BlockState.MISSING -> {
+                        val some = there(need)
+                        missing++
+                        if (some < n) lacking++
+                        has += some
+                        done += some
+                    }
+                }
+            }
+            return AreaStanding(blocks, missing, lacking, newer, back, tiles, has, done, newerIn.takeIf { known() }, speaks)
+        }
+    }
+}
+
+/**
+ * T573a: the [AreaStanding] of each area for its row. Until commit 6b the download of before still fetches: so an area is asked for what that
+ * download takes ([WantedBlocks.Now.commits]), a tile of a mounted map counts as that download counts it, by itself, and nothing is newer
+ * by its age alone, since that download would not renew it.
+ */
+internal class AreaStandings(
+    private val store: BlockStore,
+    private val held: BothStores,
+    private val wanted: WantedBlocks,
+    /** The copies the source gives now, of the layers whose version it names. */
+    private val offered: () -> Map<BlockLayer, String>,
+    /** The mounted maps over a ground; null without one. */
+    private val maps: (PackBounds) -> Maps?,
+    /** The copies whose loose tiles an area may have. */
+    private val copiesOf: (Areas.Record, BlockLayer) -> List<String>,
+    /** The mover still has the area to pass ([io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration.pending]). */
+    private val pending: (String) -> Boolean,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    interface Maps {
+        /** Another one after any change of the maps. */
+        val id: Any
+
+        /** Whether a map answers the tile whole, or all of it that lies in [ground]. */
+        fun stores(layer: BlockLayer, z: Int, x: Int, y: Int, ground: PackBounds): Boolean
+    }
+
+    private class Kept(val from: List<Any?>, val changes: Long, val at: Long, val took: Long, val standing: AreaStanding)
+
+    private val kept = HashMap<String, Kept>()
+
+    /**
+     * How [r] stands; null where its record alone says it. Kept until something it is made from differs. Blocks change all the time while
+     * something is fetched: then it is made anew only so often that it takes a twentieth of the time.
+     */
+    fun of(r: Areas.Record): AreaStanding? {
+        if (RED || !r.inBlocks || Areas.peakNames(r) || pending(r.id) || !store.listed) return null
+        val want = wanted.now()
+        val commits = want.commits ?: return null
+        val offers = offered()
+        val mounted = maps(r.area.bounds)?.takeUnless { RoadsLayer.roadsOnly(r.area) }
+        val at = now()
+        val from = listOf(r.area, r.source, r.versions, r.pinned, r.state, r.raise, r.parts, r.blocksOnly, r.byBlocks, want.generation, offers, mounted?.id, at / HOUR_MS)
+        val changes = store.changes
+        synchronized(kept) { kept[r.id] }?.takeIf { it.from == from && (it.changes == changes || at - it.at in 0 until REST * it.took) }?.let { return it.standing }
+        val t0 = System.nanoTime()
+        val standing = made(r, commits, want.generation, offers, mounted, at)
+        val took = (System.nanoTime() - t0) / 1_000_000
+        synchronized(kept) {
+            if (kept.size > MOST) kept.clear()
+            kept[r.id] = Kept(from, changes, at, took, standing)
+        }
+        return standing
+    }
+
+    private fun made(r: Areas.Record, commits: BlockSet, generation: Long, offered: Map<BlockLayer, String>, mounted: Maps?, at: Long): AreaStanding {
+        val offers = offered.mapValues { (l, copy) ->
+            BlockGather.metaOf(copy).let { SourceOffer(it.dataset, it.version, if (l == BlockLayer.MAP && it.dataset == PUBLIC_MAP) BlockPick.RANK_PUBLIC else null) }
+        }
+        val ground = r.area.bounds
+        fun ofMaps(key: BlockKey): List<BlockCopy> {
+            var depth: Int? = null
+            for (z in key.z..(commits.depth(key) ?: return emptyList())) {
+                val n = z - key.z
+                if (!(0 until (1 shl 2 * n)).all { i -> mounted!!.stores(key.layer, z, (key.x shl n) + (i and ((1 shl n) - 1)), (key.y shl n) + (i shr n), ground) }) break
+                depth = z
+            }
+            return listOfNotNull(depth?.let { BlockCopy("map", "map", it, 0, origin = BlockOrigin.PACK) })
+        }
+        fun there(need: BlockNeed): Int {
+            val key = need.key
+            val all = BlockTiles.whole(key, need.depth)
+            var ofMap = BlockTiles()
+            if (mounted != null) BlockTiles.forEach(key, need.depth) { z, x, y -> if (mounted.stores(key.layer, z, x, y, ground)) ofMap = ofMap.plus(BlockTiles.index(key, z, x, y)) }
+            var most = (all - (all - ofMap)).count
+            for (copy in (store.files(key).map { it.copyName } + listOfNotNull(offered[key.layer]) + copiesOf(r, key.layer)).distinct()) {
+                val left = all - held.inBlocks(copy, key) - ofMap
+                if (left.count == 0) return all.count
+                val rest = ArrayList<Triple<Int, Int, Int>>()
+                BlockTiles.forEach(key, need.depth) { z, x, y -> if (left.has(BlockTiles.index(key, z, x, y))) rest += Triple(z, x, y) }
+                most = maxOf(most, all.count - held.loose.hasEach(copy, rest, key.layer.ext).count { !it })
+            }
+            return most
+        }
+        // A block that this source gave before it named versions: only the record knows whether that is older (T398).
+        var unnamed = false
+        fun ofStore(key: BlockKey): List<BlockCopy> = store.copies(key).map { it.copy }.onEach { if (it.version.name == null && it.origin == BlockOrigin.SOURCE && it.dataset == offers[key.layer]?.dataset) unnamed = true }
+        val plan = BlockPlan(commits, generation, at, copies = { k -> ofStore(k) + if (mounted == null) emptyList() else ofMaps(k) }, offer = { offers[it.layer] }, builtMs = BlockClock.WRITTEN_MS)
+        return AreaStanding.of(wanted.asks(r), plan, ::there, heldBack = { false }, known = { r.blocksOnly && !unnamed && BlockLayer.entries.all { it in offers } }, speaks = r.goesByBlocks)
+    }
+
+    private companion object {
+        val PUBLIC_MAP = "${OnlineFetcher.keyFor(DirectSources.SERVER)}/${BlockLayer.MAP.route}"
+        const val HOUR_MS = 3_600_000L
+        const val REST = 20
+        const val MOST = 500
+    }
+}
+
+private const val RED = true
+
+/** T573a: whether blocks can say how this area stands: it lies in them, or a map under it went ([Areas.Record.byBlocks]). */
+internal val Areas.Record.inBlocks: Boolean get() = pack == null && opaque == null && (blocksOnly || byBlocks)
+
+/** T573a: whether they say it for its row: one that is finished and kept. Any other's record knows more: why it stopped, what waits. */
+internal val Areas.Record.goesByBlocks: Boolean get() = inBlocks && pinned && state == "done" && raise == null && parts?.let { it.saved < it.count || it.updating } != true
+
+/**
+ * T573a: the areas among [all] whose rows go by their blocks from now on, since a map that lay over [ground] is gone. A finished area that
+ * an older app fetched beside that map has holes where the map answered, and its record does not know of them.
+ */
+internal fun leftByMap(all: List<Areas.Record>, ground: PackBounds): List<String> = all.filter { r ->
+    !RED && r.pack == null && r.opaque == null && r.state == "done" && !r.inBlocks && !Areas.peakNames(r) && r.area.bounds.touches(ground)
+}.map { it.id }
+
+internal fun PackBounds.touches(o: PackBounds): Boolean = minLon < o.maxLon && o.minLon < maxLon && minLat < o.maxLat && o.minLat < maxLat
+
+/** T573a: what [Areas.older] says, by the blocks; null where they do not say it: the row goes by the record, or the source names no versions. Pure. */
+internal fun outdatedBy(s: AreaStanding?): List<String>? = s?.takeIf { it.speaks }?.newerIn?.mapNotNull { OnlineFetcher.VERSION_OF[it.route] }?.sorted()
+
+/** T573a: the maps [tiles] has open, those over [ground], as the downloads ask them for a tile they skip. */
+internal class MountedMaps(tiles: TileService, ground: PackBounds) : AreaStandings.Maps {
+    private val held = tiles.held
+    override val id: Any = System.identityHashCode(tiles) // not the maps themselves, which close
+    private val over = tiles.packs.regions.flatMap { r -> listOfNotNull(r.osmCoverage?.let { BlockLayer.MAP to it.bounds }, r.demCoverage?.let { BlockLayer.ELEVATION to it.bounds }) }.filter { it.second.touches(ground) }
+
+    override fun stores(layer: BlockLayer, z: Int, x: Int, y: Int, ground: PackBounds): Boolean =
+        PackPrecedence.tileBounds(z, x, y).let { t -> over.any { (l, b) -> l == layer && b.touches(t) } } && held.mapStores(Holdings.Role.of(layer), z, x, y, listOf(ground))
+}

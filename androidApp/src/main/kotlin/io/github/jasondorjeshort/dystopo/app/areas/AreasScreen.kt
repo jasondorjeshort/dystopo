@@ -463,19 +463,20 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
     val service = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app)
     val counted = records.filter { it.pack == null && it.opaque == null }.associate { it.id to Areas.coverage(it) }
     val older = records.associate { it.id to Areas.older(it) }
+    val standings = records.mapNotNull { r -> Areas.standing(r)?.let { r.id to it } }.toMap() // T573a
     // T413: an area behind only in its elevation, with no elevation update under way (counted from the coverage just read)
     // T416: and, while the index is built, one an earlier whole-area run stopped (its vector tiles counted when its Update starts)
     val indexing = !service.cache.ready
     val behind = records.filter { r ->
         !AreaDownload.updatingElevation(r.id) &&
-            (AreaDownload.elevationOnly(r, counted[r.id], older = older[r.id]) || behindWhileCounting(r, older[r.id], indexing))
+            ((outdatedBy(standings[r.id]) ?: older[r.id]).let { AreaDownload.elevationOnly(r, counted[r.id], older = it) || behindWhileCounting(r, it, indexing) })
     }.map { it.id }.toSet()
     return OfflineMapList.Inputs(
         packs = packs, records = records, removals = Areas.removals,
         coverage = counted.mapValues { (_, c) -> (c["share"] as? Number)?.toDouble() },
         jobs = manager.downloads.snapshot().mapNotNull { OfflineMapList.Job.of(it) },
         regionJob = runCatching { OfflineMapList.RegionJob.of(service.region.json(), now) }.getOrNull(),
-        areaJob = AreaDownload.job?.let { j -> OfflineMapList.AreaJob(j.id, j.running, (j.json()["percent"] as? Number)?.toDouble(), j.isNew) },
+        areaJob = AreaDownload.job?.let { j -> OfflineMapList.AreaJob(j.id, j.running, (j.json()["percent"] as? Number)?.toDouble(), j.isNew, wasDone = j.stateBefore == "done") },
         queued = TripCorridors.queued,
         catalog = runCatching { manager.catalogClient.rows() }.getOrDefault(emptyList()).associate { it.pack.name to it.status },
         older = records.mapNotNull { r -> if (older[r.id].isNullOrEmpty()) null else r.id to Areas.fromOtherSource(r) }.toMap(),
@@ -497,6 +498,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         refreshDays = AutoRefresh.waiting(), // T443d: "Updating over about N days" with Update now
         routeBuilds = io.github.jasondorjeshort.dystopo.app.settings.BackgroundWorkState.rowRoutes(app, records), // T473; T478: every held area's routes state
         byItself = continuesByItself(android.os.Build.VERSION.SDK_INT, DownloadJobService.heldBy(app) != null), // T508
+        standings = standings, // T573a
     )
 }
 

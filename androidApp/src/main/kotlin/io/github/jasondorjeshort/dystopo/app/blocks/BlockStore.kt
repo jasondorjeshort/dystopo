@@ -224,7 +224,10 @@ class BlockStore internal constructor(
     /** T573a: the blocks written since the listing: none of [clearDoubles]'s. */
     private val written = HashSet<Long>()
     private val warming = Any()
-    private var warmed = false
+    @Volatile private var warmed = false
+
+    /** The files are listed and looked into ([warm]): a question of them waits for no disk. */
+    val listed: Boolean get() = warmed
 
     /** The names being written: no two writes take one. */
     private val inFlight = HashSet<String>()
