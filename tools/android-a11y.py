@@ -1283,8 +1283,8 @@ def end_recording_stale(c):
 # T343
 def scr_download_card(c):
     """T343: the Download card ("Download this area", the polygon editor on the view: `POST /areas/draw?map=1`) over the view at Mount Rainier's summit at z13: the
-    card opens with what the phone holds there (its first line, `GET /areas/picker` `heldLine`) and, where the phone holds every
-    tile at the detail shown, the line in place of Download (`nothingNew`); closed by end_download_card. The readout strip
+    card opens with what the phone holds there (its first line, `GET /areas/picker` `heldLine`), over the
+    live line and Download; closed by end_download_card. The readout strip
     under the card is one overlap line of the baseline: its climb is pinned to no reading (`POST /readout/reset`, then a fresh
     fix at Paradise), since a climb left by an earlier screen's fixes ("climb ↓1.2k ft/h") keyed apart; the pressure keys alike
     with a reading or without ("pressure – mbar", key_label)."""

@@ -644,15 +644,15 @@ def t342_assertions(table):
 
 
 # T343
-# The status chip, the map's "Download this area" button and the Download card follow one rule (HeldHere over the view's box at
+# The status chip, the map's "Download this area" button and the Download card follow one rule (HeldHere over the box of the polygon the card opens with at
 # the detail the card opens at). In every one of the eight rows, from its `GET /online` answer: a button that reads "Already on
 # this phone" goes with the chip's "on this phone", and a chip that says the view is not on the phone goes with a button that
 # offers the download. Then, with the network on and a cold start (whatever the phases and T342's rows left), the card is opened
 # as the button opens it (T574: the polygon editor on the view, `POST /areas/draw?map=1`) at three views and its lines read (`GET /areas/picker`): the wide map only at z12 (held coarser: the
-# card says what is held and offers Download), the summit at z13 inside the fine map (nothing new: no Download, the line names
-# the fine map) and outside both (nothing held: no line, Download). Depends on nothing an earlier part leaves: it switches the
+# card says what is held and offers Download), the summit at z13 inside the fine map (held whole: the button says "Already on this
+# phone"; the card, opened all the same, says so and offers Download, since an area keeps what it names whatever becomes of the map) and outside both (nothing held: no line, Download). Depends on nothing an earlier part leaves: it switches the
 # network on and restarts the app itself, and the maps T342 switched off are back on by then.
-T343_VIEWS = [("wide-only", 12, "coarser"), ("inside-both", 13, "nothing-new"), ("outside", 12, "nothing")]
+T343_VIEWS = [("wide-only", 12, "coarser"), ("inside-both", 13, "held"), ("outside", 12, "nothing")]
 
 
 def t343_collect(dev, raw_dir):
@@ -718,9 +718,9 @@ def t343_assertions(table):
             out.append({"what": "T343:unread", "case": case, "errors": c["errors"]})
         if case == "coarser" and not (c.get("heldLine") and c.get("canDownload") and c.get("button", {}).get("enabled")):
             out.append({"what": "T343:coarser", "card": c})
-        if case == "nothing-new" and not (c.get("nothingNew") and "rainier-fine" in c["nothingNew"] and c.get("canDownload") is False
-                                         and c.get("source") == "on this phone" and (c.get("button") or {}).get("enabled") is False):
-            out.append({"what": "T343:nothing-new", "card": c})
+        if case == "held" and not (str(c.get("heldLine") or "").startswith("On this phone at full detail") and c.get("canDownload") and not c.get("nothingNew")
+                                  and c.get("source") == "on this phone" and (c.get("button") or {}).get("enabled") is False):
+            out.append({"what": "T343:held", "card": c})
         if case == "nothing" and (c.get("heldLine") or c.get("nothingNew") or not c.get("canDownload")):
             out.append({"what": "T343:nothing", "card": c})
     return out

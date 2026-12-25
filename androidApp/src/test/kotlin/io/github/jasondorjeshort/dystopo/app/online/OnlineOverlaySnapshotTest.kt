@@ -216,7 +216,6 @@ class OnlineOverlaySnapshotTest {
         assertEquals("Download this area", coarse.downloadText)
         assertEquals("Online · on this phone", coarse.text)
         assertEquals("On this phone at medium detail", io.github.jasondorjeshort.dystopo.app.areas.heldLine(coarse.held))
-        assertNull(io.github.jasondorjeshort.dystopo.app.areas.nothingNewLine(coarse.held))
         // A full-detail map: nothing new. The button names it and is disabled; the chip says on this phone.
         val fine = ui(OnlineTiles.PACK, held(map("rainier-fine", 14, 14)))
         assertTrue(fine.offerDownload)
@@ -225,7 +224,6 @@ class OnlineOverlaySnapshotTest {
         assertEquals(listOf("rainier-fine"), fine.alreadyIn)
         assertEquals("Online · on this phone", fine.text)
         assertEquals(OnlineUi.SAVED_OFFLINE_MAP, fine.sourceSentence)
-        assertEquals("Already on this phone in rainier-fine: nothing new at this detail", io.github.jasondorjeshort.dystopo.app.areas.nothingNewLine(fine.held))
         // T359: the chip names what serves by the lookup: a tile the cache serves (fetched behind the map) is not the map's, so
         // the button's "nothing new" (the phone holds the view at the detail) no longer makes the chip say on this phone.
         assertEquals("Online · viewed earlier", ui(OnlineService.CACHED, held(map("rainier-fine", 14, 14))).text)

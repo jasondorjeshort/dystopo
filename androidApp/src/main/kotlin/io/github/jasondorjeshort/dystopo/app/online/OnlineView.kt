@@ -17,14 +17,17 @@ class OnlineView(
     val served: Served? = null, val offAhead: Boolean = false,
     /** T360: the lookup's answer [resolve] read the source from, which the coverage panel turns into words (not in [json]). */
     val here: PacksRoutes.HoldingsHere? = null,
+    /** T574: the box of the polygon "Download this area" would open with on this view ([io.github.jasondorjeshort.dystopo.app.areas.AreaDraw.fromView]): what the button judges, as its card does. */
+    val start: PackBounds? = null,
 ) {
     fun json(): Map<String, Any?> = linkedMapOf(
         "lat" to lat, "lon" to lon, "zoom" to zoom, "source" to source, "kept" to kept,
         "bbox" to bounds?.let { listOf(it.minLon, it.minLat, it.maxLon, it.maxLat) },
         "served" to served?.json(), "offAhead" to offAhead, // T359
+        "start" to start?.let { listOf(it.minLon, it.minLat, it.maxLon, it.maxLat) }, // T574
     )
 
-    fun withSource(s: String, kept: Boolean = false) = OnlineView(lat, lon, zoom, bounds, s, kept, served, offAhead, here)
+    fun withSource(s: String, kept: Boolean = false) = OnlineView(lat, lon, zoom, bounds, s, kept, served, offAhead, here, start)
 
     /**
      * T359: what serves the view's tiles now, by ADR 0066's lookup (`GET /holdings`' `tilePathServes`, the tile paths' own
@@ -64,7 +67,8 @@ class OnlineView(
             val target = c.target ?: return null
             val b = runCatching { m.projection.visibleRegion.latLngBounds }.getOrNull()
             val box = b?.let { PackBounds(it.longitudeWest, it.latitudeSouth, it.longitudeEast, it.latitudeNorth) }
-            return OnlineView(target.latitude, target.longitude, c.zoom, box, lastSource ?: OnlineTiles.NONE, lastKept)
+            val start = runCatching { io.github.jasondorjeshort.dystopo.app.areas.AreaDraw.fromView()?.let { io.github.jasondorjeshort.dystopo.app.areas.AreaDraw.area(it).bounds } }.getOrNull() // T574
+            return OnlineView(target.latitude, target.longitude, c.zoom, box, lastSource ?: OnlineTiles.NONE, lastKept, start = start)
         }
 
         /** T359: the word [sourceOf] gives a downloaded area's tiles (kept on the phone as tiles: the chip's "on this phone"). */
@@ -117,7 +121,7 @@ class OnlineView(
                 lastSource = word
                 lastKept = kept
             }
-            return OnlineView(view.lat, view.lon, view.zoom, view.bounds, word, kept, served, offAhead, here) // T360: here, the panel's
+            return OnlineView(view.lat, view.lon, view.zoom, view.bounds, word, kept, served, offAhead, here, view.start) // T360: here, the panel's
         }
 
         /**

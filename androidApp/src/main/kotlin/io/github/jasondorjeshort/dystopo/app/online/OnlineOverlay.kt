@@ -307,7 +307,7 @@ class OnlineUi(
         /** The snapshot for camera [cam] (read on the UI thread, source unknown): everything else is read here, on a worker. */
         fun make(service: OnlineService, app: DystopoApp, cam: OnlineView?): OnlineUi {
             val view = cam?.let { OnlineView.resolve(app, it) }
-            val held = view?.bounds?.let { box -> runCatching { heldFor(box, view.zoom) }.getOrNull() } // T343
+            val held = (view?.start ?: view?.bounds)?.let { box -> runCatching { heldFor(box, view!!.zoom) }.getOrNull() } // T343; T574: over the shape the card opens with
             val server = AppSettings.server
             val c = service.cache // T242: the getters never wait and are partial while the index is built
             return OnlineUi(
@@ -319,7 +319,7 @@ class OnlineUi(
         }
 
         /**
-         * T343: [HeldHere] over [box] for "Download this area" from a view at [zoom]: the detail the card opens at
+         * T343: [HeldHere] over [box] (T574: the polygon the editor opens with, [OnlineView.start]) for "Download this area" from a view at [zoom]: the detail the card opens at
          * ([io.github.jasondorjeshort.dystopo.app.areas.regionDetail]) and everything on the phone ([Areas.holdings]). The chip asks
          * it once a second, so its cells stop at [CHIP_CELLS]. Not on the UI thread.
          */

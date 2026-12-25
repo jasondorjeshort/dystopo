@@ -26,16 +26,16 @@ class RegionPickerTest {
         assertEquals(DETAIL_LESS, regionDetail(6.0), "a state view opens at less detail")
     }
 
-    /** What the button opens with on a 411 by 891 dp phone at Mount Rainier: the polygon of a z10, a z11 and a z12 view. */
+    /** What the button opens with on a 411 by 891 dp phone at Mount Rainier (`viewBand`, 150 dp of controls at the top): a z10, a z11 and a z12 view. */
     @Test
     fun aViewOfRainierOpensAtADownloadOfTensOfMegabytes() {
         fun line(zoom: Double, box: PackBounds): String {
             val a = regionArea(box, AreaDetail.byKey(regionDetail(zoom))!!, null)
             return fetchLine(areaFetch(AreaManifest.tileItems(a, a.demZooms(6, 15), a.osmZooms(14)), "s", direct = false, held = null))
         }
-        assertEquals("Downloads about 80 MB (1,382 tiles)", line(10.0, PackBounds(-121.8447, 46.8111, -121.6753, 46.9617)), "at Full 2,054 tiles, 183 MB")
-        assertEquals("Downloads about 56 MB (886 tiles)", line(11.0, PackBounds(-121.8023, 46.8321, -121.7177, 46.9074)), "at Full 1,222 tiles, 107 MB")
-        assertEquals("Downloads about 67 MB (726 tiles)", line(12.0, PackBounds(-121.7812, 46.8425, -121.7388, 46.8802)))
+        assertEquals("Downloads about 79 MB (1,366 tiles)", line(10.0, PackBounds(-121.8736, 46.8522, -121.6464, 46.9841)), "at Full 2,294 tiles, 221 MB")
+        assertEquals("Downloads about 56 MB (886 tiles)", line(11.0, PackBounds(-121.8168, 46.8526, -121.7032, 46.9186)), "at Full 1,286 tiles, 117 MB")
+        assertEquals("Downloads about 75 MB (774 tiles)", line(12.0, PackBounds(-121.7884, 46.8528, -121.7316, 46.8858)))
     }
 
     @Test

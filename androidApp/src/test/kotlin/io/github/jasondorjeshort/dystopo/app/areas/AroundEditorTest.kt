@@ -149,6 +149,59 @@ class AroundEditorTest {
     }
 
     @Test
+    fun onlyThisVeryAreaSavedAndDoneIsAlreadyKept() {
+        val whole = AreaFetch(0, 0, 40, 40, true)
+        assertTrue(alreadyKept(whole, "done"))
+        assertFalse(alreadyKept(whole, null), "every tile only viewed, or another area's: Download keeps them")
+        for (state in listOf("partial", "cancelled", "pending", "failed")) assertFalse(alreadyKept(whole, state), state)
+        assertFalse(alreadyKept(AreaFetch(3, 1, 40, 37, true), "done"), "some of it is gone or old: Download brings it")
+        assertFalse(alreadyKept(AreaFetch(0, 0, 40, 40, false), "done"), "not looked up")
+        assertFalse(alreadyKept(null, "done"))
+    }
+
+    @Test
+    fun aMapsOwnTilesAreCountedApart() {
+        val items = itemsOf(shapes[0].second.at(AreaDetail.LESS))
+        val wanted = walkCellsOf(items, "s", false).first
+        val first = wanted.walk().first { it.tiles > 1 }
+        val packs = HashMap<io.github.jasondorjeshort.dystopo.areas.CellKey, Long>()
+        val held = heldWithPacks(cached = { if (it == first.key) 0L else it.wholeMask }, inPack = { k, _, _ -> k == first.key }, anyPack = true, packs = packs)
+        val f = areaFetch(items, "s", false, held, packs)
+        assertEquals(0L, f.tiles)
+        assertEquals(first.tiles.toLong(), f.mapTiles)
+        assertEquals(f.areaBytes, areaFetch(items, "s", false, null).bytes)
+        // They go with the map, so the line does not promise them.
+        assertTrue(fetchLine(f).endsWith("tiles are on this phone already"), fetchLine(f))
+    }
+
+    @Test
+    fun theStartingPolygonIsAsMuchOfTheViewAsLeavesItsCornersInReach() {
+        val d = 2.625f
+        val (l, t, r, b) = viewBand(411 * d, 891 * d, 150 * d, d)
+        assertEquals(listOf(40f, 166f, 371f, 447.3f), listOf(l, t, r, b).map { Math.round(it / d * 10) / 10f })
+        // Nothing measured at the top yet, and a tall card open there.
+        assertTrue(viewBand(411 * d, 891 * d, 0f, d)[1] > 70 * d)
+        assertTrue(viewBand(411 * d, 891 * d, 500 * d, d)[1] < 260 * d)
+        // On its side the corners stay apart.
+        val side = viewBand(891 * d, 411 * d, 150 * d, d)
+        assertTrue(side[3] - side[1] >= 95 * d && side[1] >= 0f, side.toList().toString())
+    }
+
+    @Test
+    fun aServicesValueNeverMovesTheRadiusTheOtherWay() {
+        val most = snapRadius(35_000.0, mi)
+        val last = (radiusSteps(mi).size - 1).toFloat()
+        assertEquals(most, radiusAsked(most, last, mi), "clamped to where it stands")
+        assertEquals("12 mi", radiusText(radiusAsked(most, last - 1, mi), mi))
+        assertEquals(20_000.0, radiusAsked(20_000.0, 20f, km))
+        assertEquals(20_000.0, radiusAsked(19_000.0, 20f, km))
+        assertEquals(6_000.0, radiusAsked(5_200.0, 6.2f, km), "a step from between two")
+        assertEquals(5_000.0, radiusAsked(5_200.0, 4.2f, km))
+        assertEquals(15_000.0, radiusAsked(5_000.0, 15f, km), "set outright")
+        assertEquals(500.0, radiusAsked(500.0, 0f, km))
+    }
+
+    @Test
     fun theLineIsNeverTheFormerShapes() {
         val f = AreaFetch(1_414, 128 * mb, 1_414, 0, true)
         assertEquals("Downloads about 128 MB (1,414 tiles)", AreaPicker.fetchLineOf(summary(plan(60 * mb), f)))

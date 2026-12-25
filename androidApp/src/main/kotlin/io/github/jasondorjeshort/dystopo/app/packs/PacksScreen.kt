@@ -337,7 +337,7 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
             item(key = "pickers") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     PickerButton(CHOOSE_COUNTRY) { AreaPicker.openCountries() }
-                    PickerButton(DRAW_AREA) { AreaPicker.startDraw(null) }
+                    PickerButton(DRAW_AREA) { message = if (AreaPicker.startDraw(null)) null else io.github.jasondorjeshort.dystopo.app.online.OnlineUi.VIEW_CROSSES } // T574: at the 180th meridian it says why
                 }
             }
             item(key = "yours-heading") { SectionHeading(OfflineMapList.YOUR_AREAS) } // T421

@@ -202,7 +202,7 @@ assert [f["what"] for f in part.t342_assertions(t418_both_off(False, "Offline ma
 assert [f["what"] for f in part.t342_assertions(t418_both_off(True, None))] == ["T342:both-off-message"]
 # end T342
 
-# T343's block: the three cards (held coarser, nothing new, nothing held) and the chip and the button agreeing in every row.
+# T343's block: the three cards (held coarser, held whole, nothing held) and the chip and the button agreeing in every row.
 def t343_card(case, held=None, nothing_new=None, can=True, source="on this phone", enabled=True):
     return {"case": case, "errors": [], "heldLine": held, "nothingNew": nothing_new, "canDownload": can, "source": source,
             "button": {"shown": True, "enabled": enabled}}

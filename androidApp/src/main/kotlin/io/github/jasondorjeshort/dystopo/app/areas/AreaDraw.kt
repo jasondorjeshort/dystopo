@@ -142,18 +142,18 @@ object AreaDraw {
         AreaOfInterest(AreaShape.Polygon(listOf(counterClockwise(ring))), AreaPicker.MIN_ZOOM, AreaPicker.FULL_MAX_ZOOM, name)
 
     /**
-     * The starting polygon: the corners of the band of the view above the picker card, inset (a fifth of the width each
-     * side, from 24% to 60% of the height: below the top chips, which would take a vertex's touch, and above the card);
-     * null when the map is not laid out or the view crosses the 180th meridian ([viewRing]). Main thread.
+     * The starting polygon: as much of the view as leaves its four corners in reach ([viewBand]: under what floats at the top, above
+     * the card, clear of the side edges); null when the map is not laid out or the view crosses the 180th meridian ([viewRing]). The
+     * map's button asks what the phone holds over the same shape ([io.github.jasondorjeshort.dystopo.app.online.OnlineView.start]). Main thread.
      */
     fun fromView(): List<AreaPoint>? {
         val v = DystopoApp.instance.map.mapView ?: return null
         val m = DystopoApp.instance.map.map ?: return null
         if (v.width <= 0 || v.height <= 0) return null
-        val w = v.width.toFloat()
-        val h = v.height.toFloat()
-        return listOf(0.2f to 0.24f, 0.2f to 0.6f, 0.8f to 0.6f, 0.8f to 0.24f).map { (fx, fy) ->
-            m.projection.fromScreenLocation(PointF(w * fx, h * fy)).let { AreaPoint(it.latitude, it.longitude) }
+        val d = v.resources.displayMetrics.density
+        val (l, t, r, b) = viewBand(v.width.toFloat(), v.height.toFloat(), io.github.jasondorjeshort.dystopo.app.MapInsets.topChromeBottomPx(d).toFloat(), d)
+        return listOf(l to t, l to b, r to b, r to t).map { (x, y) ->
+            m.projection.fromScreenLocation(PointF(x, y)).let { AreaPoint(it.latitude, it.longitude) }
         }.let { viewRing(it) }
     }
 
@@ -167,7 +167,9 @@ object AreaDraw {
     }
 
     private var grab: Grab? = null
-    private var dragging = false
+    /** A handle is being dragged (Compose state: the card keeps the last figure meanwhile, [AreaPicker.fetchLineOf]). */
+    var dragging by objectStateOf(false)
+        private set
     private var held = false
     private var downX = 0f
     private var downY = 0f
@@ -392,12 +394,34 @@ object AreaDraw {
 
 /**
  * T574: the view's corners [ring] as a polygon that can be downloaded: moved back to the world's own copy when the map was panned
- * around it, cut at the latitudes web tiles reach; null when it still crosses the 180th meridian. Pure, tested.
+ * around it, cut at the latitudes web tiles reach; null when it still crosses the 180th meridian. [ring] runs counter-clockwise (the
+ * screen's left top, left bottom, right bottom, right top): where the projection gave the longitudes past the meridian wrapped
+ * (179, -179), the ring would go round the rest of the world, and runs the other way. Pure, tested.
  */
 internal fun viewRing(ring: List<AreaPoint>): List<AreaPoint>? {
     val shift = kotlin.math.floor((ring.sumOf { it.lon } / ring.size + 180) / 360) * 360
-    return ring.map { AreaPoint(it.lat.coerceIn(-AreaOfInterest.MAX_LAT, AreaOfInterest.MAX_LAT), it.lon - shift) }.takeIf { r -> r.all { it.lon >= -180 && it.lon <= 180 } }
+    return ring.map { AreaPoint(it.lat.coerceIn(-AreaOfInterest.MAX_LAT, AreaOfInterest.MAX_LAT), it.lon - shift) }
+        .takeIf { r -> r.all { it.lon >= -180 && it.lon <= 180 } && r.indices.sumOf { i -> r[i].lon * r[(i + 1) % r.size].lat - r[(i + 1) % r.size].lon * r[i].lat } > 0 }
 }
+
+/**
+ * T574: where the starting polygon's corners stand on a map of [w] by [h] px, as left, top, right, bottom: [SIDE_DP] from the side edges
+ * (inside them a drag is the system's back gesture), [HANDLE_DP] under what floats at the top ([chromePx], counted to [TOP_MAX] of the
+ * height: an open card there gives way) and as far above the picker card at its tallest ([AreaPicker.CARD_SHARE]); at least
+ * [BAND_MIN_DP] high, for a window on its side. Pure, tested.
+ */
+internal fun viewBand(w: Float, h: Float, chromePx: Float, density: Float): FloatArray {
+    val side = minOf(SIDE_DP * density, w / 4)
+    val bottom = h * (1 - AreaPicker.CARD_SHARE).toFloat() - HANDLE_DP * density
+    val top = minOf(chromePx.coerceIn(h * TOP_MIN, h * TOP_MAX) + HANDLE_DP * density, bottom - BAND_MIN_DP * density)
+    return floatArrayOf(side, top.coerceAtLeast(0f), w - side, bottom)
+}
+
+private const val SIDE_DP = 40f
+private const val HANDLE_DP = 16f
+private const val BAND_MIN_DP = 96f
+private const val TOP_MIN = 0.08f
+private const val TOP_MAX = 0.26f
 
 /** T574: the circle's handle on the sphere [PolygonRings.circle] draws it on: where it is for a radius and a bearing, and back. Pure, tested. */
 internal object CircleEdge {
