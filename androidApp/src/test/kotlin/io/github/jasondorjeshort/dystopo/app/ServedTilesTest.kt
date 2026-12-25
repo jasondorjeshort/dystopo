@@ -361,6 +361,21 @@ class ServedTilesTest {
         assertTrue("servedTiles.aheadOver(OsmSourceRefresh.SOURCE_ID)" in steps, steps)
     }
 
+    /** With the last area gone nothing is looked up for the ticks any more: a vector tile noted with an area's elevation is then noted with less, not with other. */
+    @Test
+    fun ticksOfTheLastAreaAreTurnedBack() {
+        val dem = ServedTiles.Copy("s/dem", ServedTiles.Of.AREA, ticks = true)
+        val without = ServedTiles.Copy(null, ServedTiles.Of.NOTHING, ticks = true)
+        val s = ServedTiles()
+        s.note(a, map + dem)
+        s.note(b, map + without)
+        assertEquals(listOf(a), s.stale({ true }, { true }) { map }, "whatever refresh is coming; the tile whose ticks no area turned stays")
+        assertFalse(s.waiting)
+        s.note(a, map + dem)
+        assertEquals(emptyList(), s.stale({ true }, downloading = true) { map }, "during a download the ticks wait")
+        assertTrue(s.waiting)
+    }
+
     /** Lines loaded ahead over half a download are drawn again once the rest of it landed; a source replaced with nothing loaded ahead forgets them. */
     @Test
     fun linesLoadedAheadAreDrawnAgainOverWhatLandsLater() {
