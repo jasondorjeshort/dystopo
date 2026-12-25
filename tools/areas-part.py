@@ -28,8 +28,10 @@ be is put back at the end):
   clock and depend on the PC's load: only their presence is asserted.
 """
 import argparse
+import base64
 import importlib.util
 import json
+import math
 import os
 import re
 import subprocess
@@ -192,8 +194,9 @@ def parse_steps(text):
 # ---------- the device ----------
 
 class Ctx:
-    def __init__(self, dev, server, out_dir, circle_runs, open_runs):
+    def __init__(self, dev, server, out_dir, circle_runs, open_runs, other=""):
         self.dev, self.server, self.out_dir, self.circle_runs, self.open_runs = dev, server, out_dir, circle_runs, open_runs
+        self.other = other  # T580: a second server, for `search-other-server`
         self.orphans, self.maps_off = [], []
 
     def ask(self, path, method="GET", timeout=60):
@@ -300,14 +303,14 @@ class Ctx:
         """The offline maps setup switched off: those over circle A, whose box holds Paradise too where they are Rainier's."""
         return list(self.maps_off)
 
-    def query(self, name):
+    def query(self, name, detail=DETAIL):
         lat, lon = CIRCLES[name]
-        return f"around={lat},{lon}&radiusM={RADIUS_M}&detail={DETAIL}&name={urllib.parse.quote('T571 ' + name)}"
+        return f"around={lat},{lon}&radiusM={RADIUS_M}&detail={detail}&name={urllib.parse.quote('T571 ' + name)}"
 
-    def download(self, name, timeout=900):
+    def download(self, name, timeout=900, detail=DETAIL):
         """Circle [name] downloaded whole; its area id and the job's report. Recorded first and then started as its Retry: a new
         area's own tap also brings its country's z7 roads row (RoadsRows), which is no part of the circle and hundreds of tiles."""
-        area = self.ask("/areas/download?parts=before&state=partial&" + self.query(name), "POST", 120)["id"]
+        area = self.ask("/areas/download?parts=before&state=partial&" + self.query(name, detail), "POST", 120)["id"]
         self.ask(f"/areas/{area}/retry", "POST", 120)
 
         def ended():
@@ -332,6 +335,16 @@ class Ctx:
             raise RuntimeError(f"the screenshot {name} is no PNG")
         with open(path, "wb") as fh:
             fh.write(data)
+        return path.replace("\\", "/")
+
+    def window(self, name):
+        """The whole window: /screenshot is the map alone, without the credit line and the search box."""
+        path = os.path.join(self.out_dir, name + ".png")
+        with open(path, "wb") as fh:
+            subprocess.run([self.dev.exe, "-s", self.dev.serial, "exec-out", "screencap", "-p"], stdout=fh, timeout=60, check=True)
+        with open(path, "rb") as fh:
+            if fh.read(4) != b"\x89PNG":
+                raise RuntimeError(f"the frame {name} is no PNG")
         return path.replace("\\", "/")
 
 
@@ -613,16 +626,9 @@ def step_area_readers(ctx):
         ctx.still()
         time.sleep(3)  # the line narrows 1.5 s after the camera's rest
 
-    def window(name):
-        """The whole window: /screenshot is the map alone, without the credit line."""
-        path = os.path.join(ctx.out_dir, name + ".png")
-        with open(path, "wb") as fh:
-            subprocess.run([dev.exe, "-s", dev.serial, "exec-out", "screencap", "-p"], stdout=fh, timeout=60, check=True)
-        return path.replace("\\", "/")
-
     def credit(case, draws_osm=True, of=None):
         a = ctx.ask("/attribution")
-        credits[case] = {"line": a.get("lineShown"), "drawsOsm": draws_osm, "of": of, "viewCopies": a.get("viewCopies"), "png": window("credit-" + case)}
+        credits[case] = {"line": a.get("lineShown"), "drawsOsm": draws_osm, "of": of, "viewCopies": a.get("viewCopies"), "png": ctx.window("credit-" + case)}
 
     def about(case):
         credits["about-" + case] = {"line": ctx.ask("/attribution").get("compact"), "drawsOsm": True}
@@ -684,7 +690,7 @@ def step_area_readers(ctx):
         ctx.ask(f"/camera?lat={beyond[0]}&lon={beyond[1]}&zoom=14", "POST")
         for i in range(3):  # at once, before the look at the new view (a finger's pan is done by hand)
             a = ctx.ask("/attribution")
-            credits[f"map-to-area-{i}"] = {"line": a.get("lineShown"), "drawsOsm": True, "viewCopies": a.get("viewCopies"), "png": window(f"credit-map-to-area-{i}")}
+            credits[f"map-to-area-{i}"] = {"line": a.get("lineShown"), "drawsOsm": True, "viewCopies": a.get("viewCopies"), "png": ctx.window(f"credit-map-to-area-{i}")}
         ctx.still()
         time.sleep(3)
         credit("map-to-area", of=key)
@@ -722,7 +728,7 @@ def step_area_readers(ctx):
         time.sleep(6)  # the row asks every 2 s, and the answer under it is made again at most every 2 s
         card = {k: details().get(k) for k in ("summary", "drawnSummary", "waterMarkers")}
         card["count"] = water_count()
-        card["png"] = window("card-during-download")
+        card["png"] = ctx.window("card-during-download")
         bad.extend(card_problems(card))
         ctx.ask("/route/clear", "POST")
         fx.network(dev, False)
@@ -866,6 +872,543 @@ def step_route_pieces(ctx):
 # end T578a
 
 
+# T580
+SHARDS_NAMES = {"W": "Longmire", "E": "Paradise"}  # each in one circle alone
+SHARDS_GONE = "Cougar Falls"  # east of circle E, in no tile of W, whose wide tiles at its edge have all names of circle E itself
+SHARDS_ROAD = "Longmire-to-Paradise Road"  # each circle has its own end of it
+SHARDS_EDGE = "Tongue Mountain"  # 37 km south of circle W: of all its tiles only a z10 one at the edge has the name
+SHARDS_BENCH = 1000
+SHARDS_MERGE_MS = 100
+
+
+def shards_problems(r):
+    """What search over the shards got wrong (tools/test_areas_part.py)."""
+    out = []
+    for when in ("old", "built", "restart"):
+        for n, h in r[when]["top"].items():
+            if h != SHARDS_NAMES[n]:
+                out.append(f"{when}: {SHARDS_NAMES[n]} is not the first hit of its name but {h}")
+    for when in ("old", "built"):
+        if r[when]["road"] != 1:
+            out.append(f"{when}: {SHARDS_ROAD} is listed {r[when]['road']} times")
+    if not r["built"]["edge"]:
+        out.append(f"the wide tiles at the edge are not read: no {SHARDS_EDGE}")
+    if r["old"]["files"] != 2 or r["old"]["rebuilt"]:
+        out.append(f"the last release's two index files did not answer by themselves: {r['old']}")
+    if r["built"]["files"] or not r["built"]["rebuilt"]:
+        out.append(f"the shards did not take the place of the old files: {r['built']}")
+    if r["built"]["twice"]:
+        out.append(f"places listed twice: {r['built']['twice']}")
+    if r["restart"]["rebuilt"]:
+        out.append(f"{r['restart']['rebuilt']} shards built again after a start with the same tiles")
+    d = r["during"]
+    if not d["asked"] or d["missed"]:
+        out.append(f"while the shards were built anew {d['missed']} of {d['asked']} queries were not answered")
+    if not r["removed"]["before"] or r["removed"]["found"] or not r["removed"]["kept"]:
+        out.append(f"after one area was removed: {r['removed']}")
+    if r["box"] != SHARDS_NAMES["W"]:
+        out.append(f"the search box shows {r['box']}")
+    b = r["bench"]
+    slow = {k: b[k]["medianMs"] for k in ("one", "every", "none") if b[k]["medianMs"] >= SHARDS_MERGE_MS}
+    if slow or not b["one"]["hits"] or b["every"]["hits"] != 20:
+        out.append(f"{b['shards']} shards: {slow or b}")
+    if r["memory"]["bytes"] > r["memory"]["limitBytes"]:
+        out.append(f"more indexes in memory than allowed: {r['memory']}")
+    return out
+
+
+def listed_twice(hits):
+    """The names two hits of one kind have within the app's kilometre (MultiPackSearch.DUPLICATE_KM, SearchIndex.distanceKm)."""
+    def km(a, b):
+        dlon = (b["lon"] - a["lon"]) * math.cos(math.radians((a["lat"] + b["lat"]) / 2))
+        return 6371 * math.radians(math.hypot(dlon, b["lat"] - a["lat"]))
+
+    return sorted({a["name"] for i, a in enumerate(hits) for b in hits[i + 1:]
+                   if a["name"] == b["name"] and a.get("kind") == b.get("kind") and km(a, b) <= 1.0})
+
+
+def shard_has(data, name, kind):
+    """Whether the index file [data] has an entry of exactly this name and kind code (SearchIndex: length and name, length and other
+    name, kind). A hit does not tell: it is the one place that the shards' entries were joined to."""
+    key, at = bytes([len(name.encode())]) + name.encode(), -1
+    while (at := data.find(key, at + 1)) >= 0:
+        alt = at + len(key)
+        if alt < len(data) and data[alt] < 128 and data[alt + 1 + data[alt]:][:1] == bytes([kind]):
+            return True
+    return False
+
+
+def shard_times(x):
+    """What the last look and the builds of this process (the last 20) took."""
+    s = x["shards"]
+    return {"lookMs": s["lookMs"], "blocks": s["blocks"], "blocksCounted": s["blocksCounted"],
+            "builds": [{k: b.get(k) for k in ("shard", "ms", "tiles", "entries")} for b in s["recent"]]}
+
+
+class Search:
+    """Search asked over the routes (T580's steps)."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+
+    def index(self):
+        return self.ctx.ask("/search/status")["index"]
+
+    def query(self, name):
+        """The whole answer to [name], or None when there is none (no index yet)."""
+        lat, lon = CIRCLES["W"]
+        st, j, err = self.ctx.dev.call(f"/search?q={urllib.parse.quote(name)}&lat={lat}&lon={lon}&limit=20", "GET", 60)
+        return j if st == 200 and not err else None
+
+    def hits(self, name):
+        j = self.query(name)
+        return None if j is None else j.get("hits") or []
+
+    def listed(self, name, kind=None):
+        """The hits of exactly this name that are not of the map viewed earlier."""
+        return [h for h in self.hits(name) or [] if h["name"] == name and h.get("source") != "cache" and kind in (None, h.get("kind"))]
+
+    def holders(self, x, name, kind):
+        """The shards of the index [x] whose files have an entry of this name and kind code."""
+        out = []
+        for shard in [p["shard"] for p in x["shards"]["list"] if p["shard"][0].isdigit()]:
+            code, text = self.ctx.dev.runas(f"base64 files/search/shards/{shard.replace('/', '-')}-search.idx", timeout=60)
+            if code:
+                raise RuntimeError(f"reading the shard {shard}: exit {code} {text.strip()[:200]}")
+            if shard_has(base64.b64decode("".join(text.split()), validate=True), name, kind):
+                out.append(shard)
+        return out
+
+    def top(self, names):
+        return {n: ((self.hits(SHARDS_NAMES[n]) or [{}])[0]).get("name") for n in names}
+
+    def twice(self, names):
+        """The names that the answer to one query lists twice; two queries may well have a place in common."""
+        return sorted({t for n in names for t in listed_twice(self.hits(SHARDS_NAMES[n]) or [])})
+
+    def settled(self, areas=0, maps=0):
+        """The index once no run goes on and so many areas and maps are ready."""
+        def ready():
+            self.hits(SHARDS_NAMES["W"])  # a use: what is due is begun
+            x = self.index()
+            return x if not x["shards"]["phase"] and [len(x["areas"]), len(x["packs"])] == [areas, maps] and all(a["status"] == "ready" for a in x["areas"] + x["packs"]) else None
+        return self.ctx.until("the search shards", ready, 600, 1.0)
+
+    def ran(self, what):
+        """The index at the end of the next run, looked for now."""
+        was = self.index()["shards"]["runs"]
+        self.ctx.ask("/search/recheck", "POST")
+        return self.ctx.until(what, lambda: (lambda x: x if x["shards"]["runs"] > was and not x["shards"]["phase"] else None)(self.index()), 600)
+
+    def parts(self):
+        """The parts of index files that a write left behind."""
+        code, out = self.ctx.dev.runas('find files/search files/areas -name "*.tmp"', timeout=60)
+        if code and "No such file" not in out:
+            raise RuntimeError(f"listing the index files: exit {code} {out.strip()[:200]}")
+        return [n for n in out.split("\n") if n.strip().endswith(".tmp")]
+
+    def area(self, centre, radius):
+        """A circle's map tiles down to z14 downloaded whole, with elevation at z8 alone (a name needs none); its id."""
+        ctx = self.ctx
+        a = ctx.ask(f"/areas/download?parts=before&state=partial&around={centre[0]},{centre[1]}&radiusM={radius}&minZoom=8&maxZoom=14&demMaxZoom=8&name=T580", "POST", 120)["id"]
+        ctx.ask(f"/areas/{a}/retry", "POST", 120)  # as Ctx.download: without the country's roads row
+        d = ctx.until("the circle's download", lambda: (lambda d: d if d.get("id") == a and d.get("state") in ENDED else None)(ctx.ask("/areas/download")), 900, 1)
+        if d["state"] != "done" or d.get("failed"):
+            raise RuntimeError(f"the circle: {d['state']}, failed {d.get('failed')}: {d.get('error')}")
+        return a
+
+    def as_before(self, *queries):
+        """The phone as the last release left it: that index file for each of [queries] (`area=<id>`, `pack=<name>`), no shard."""
+        for q in queries:
+            self.ctx.ask(f"/search/fixture/old-index?{q}", "POST", 300)
+
+
+def step_search_shards(ctx):
+    """Search over the shards of two downloaded areas: the last release's index files answer while no shard may be built, then the
+    shards take their place; a start builds nothing; queries are answered while every shard is built anew; an area removed is no
+    longer found. And what a query over a thousand made-up shards takes."""
+    ids = ctx.only("W", "E")
+    find = Search(ctx)
+    index, hits = find.index, find.hits
+
+    def top():
+        return find.top(ids)
+
+    def settled():
+        return find.settled(len(ids))
+
+    r = {}
+    try:
+        ctx.ask("/search/guard?maxBytes=1", "POST")
+        for a in ids.values():
+            ctx.ask(f"/search/fixture/old-index?area={a}", "POST", 300)
+        got = top()
+        x = index()
+        r["old"] = {"top": got, "files": len(x["old"] or []), "rebuilt": x["shards"]["rebuilt"], "road": len(find.listed(SHARDS_ROAD))}
+        before = x["shards"]["rebuilt"]
+        ctx.until("the refused run's end", lambda: not index()["shards"]["phase"], 120)
+    finally:
+        ctx.ask("/search/guard?maxBytes=off", "POST")
+    ctx.ask("/search/recheck", "POST")
+    x = settled()
+    s = x["shards"]
+    r["built"] = {"top": top(), "files": len(x["old"] or []), "rebuilt": s["rebuilt"] - before, "twice": find.twice(ids),
+                  "shards": s["planned"], "bytes": s["bytes"], "entries": s["entries"], "recent": s["recent"], "summaryBytes": s["summaryBytes"],
+                  "road": len(find.listed(SHARDS_ROAD)), "edge": len(find.listed(SHARDS_EDGE)), "times": shard_times(x)}
+
+    asked = missed = 0
+    ctx.ask("/search/build", "POST")
+    t0 = time.time()
+    while time.time() - t0 < 300:
+        now = index()["shards"]
+        if now["rebuilt"] > s["rebuilt"] and not now["phase"]:
+            break
+        asked += 1
+        if not hits(SHARDS_NAMES["W"]):
+            missed += 1
+    else:
+        raise RuntimeError("the shards built anew: not within 300 s")
+    r["during"] = {"asked": asked, "missed": missed}
+
+    ctx.dev.restart()
+    ctx.ready()
+    got = top()
+    x = settled()
+    r["restart"] = {"top": got, "rebuilt": x["shards"]["rebuilt"], "compared": x["shards"]["compared"], "times": shard_times(x)}
+    r["memory"] = x["shards"]["inMemory"]
+    ctx.look(12)
+    ctx.ask(f"/search/ui?focus=1&q={SHARDS_NAMES['W']}", "POST")
+    r["box"] = (ctx.until("the search box's hits", lambda: ctx.ask("/search/status")["ui"]["hits"], 30) or [None])[0]
+    time.sleep(1)  # the hits are there before they are drawn
+    r["png"] = ctx.window("search-shards")  # the box with its hits, whole
+    ctx.ask("/search/clear", "POST")
+    ctx.ask("/search/ui?focus=0", "POST")
+
+    def gone():
+        return [h["name"] for h in find.listed(SHARDS_GONE)]
+    before = gone()
+    ctx.ask(f"/areas/{ids.pop('E')}", "DELETE", 300)
+    find.ran("the run after an area was removed")  # settled() alone may ask before it has begun
+    settled()
+    r["removed"] = {"before": before, "found": gone(), "kept": bool(hits(SHARDS_NAMES["W"]))}
+    r["bench"] = ctx.ask(f"/search/bench?shards={SHARDS_BENCH}", "GET", 300)
+    bad = shards_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+
+
+def detail_problems(r):
+    """What search got wrong over an area at Less detail (z13) with one at Full (z14) inside its blocks."""
+    out = []
+    if r["zooms"] != {"W": 13, "E": 14}:
+        out.append(f"the areas' deepest zooms are {r['zooms']}")
+    if r["files"]:
+        out.append(f"{r['files']} old index files are still there")
+    for when in ("old", "built"):
+        for n, h in r[when].items():
+            if h != SHARDS_NAMES[n]:
+                out.append(f"{when}: {SHARDS_NAMES[n]} is not the first hit of its name but {h}")
+    if r["twice"]:
+        out.append(f"places listed twice: {r['twice']}")
+    return out
+
+
+def step_search_detail(ctx):
+    """Two areas of one server in one map block, one at Less detail, one at Full: a name that only the first has is still found when
+    the shards have taken the place of the old index files."""
+    ctx.clear()
+    ids = {"W": ctx.download("W", detail="less")[0], "E": ctx.download("E")[0]}
+    find = Search(ctx)
+    find.as_before(*(f"area={a}" for a in ids.values()))
+    old = find.top(ids)
+    x = find.settled(len(ids))
+    r = {"old": old, "built": find.top(ids), "files": len(x["old"] or []), "zooms": {n: next(a["deepestZoom"] for a in x["areas"] if a["areaId"] == i) for n, i in ids.items()},
+         "twice": find.twice(ids), "shards": x["shards"]["planned"]}
+    bad = detail_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+
+
+SHARDS_REST_S = 10
+
+
+def box_problems(r):
+    """What the search box and the shards' builds got wrong when something was short."""
+    out = []
+    if r["rest"]["hits"] != SHARDS_NAMES["E"]:
+        out.append(f"the box shows {r['rest']['hits']}")
+    if r["rest"]["reads"]:
+        out.append(f"{r['rest']['reads']} indexes read in {SHARDS_REST_S} s with the text left in the box")
+    if r["during"]["hits"] != SHARDS_NAMES["W"]:
+        out.append(f"the box shows no hit while the shards are built: {r['during']}")
+    f = r["full"]
+    if not f["failed"] or f["files"] != 2 or f["shards"] or f["top"] != SHARDS_NAMES["W"]:
+        out.append(f"with a full storage the old files did not stay and answer: {f}")
+    if f["tmp"]:
+        out.append(f"parts of files left by the full storage: {f['tmp']}")
+    if f["after"]["files"] or f["after"]["failed"]:
+        out.append(f"with room again the shards were not built: {f['after']}")
+    m = r["memory"]
+    if not m["fewer"] or m["files"] != 2:
+        out.append(f"with little memory: {m['fewer']} shards of fewer zooms, {m['files']} old files (2 wanted)")
+    if m["after"]["fewer"] or m["after"]["files"]:
+        out.append(f"with memory again: {m['after']}")
+    d = r["damaged"]
+    if d["rebuilt"] != 1 or d["top"] != SHARDS_NAMES["W"]:
+        out.append(f"a damaged shard was not built again: {d}")
+    s = r["restart"]
+    if s["rebuilt"] or s["blocksCounted"] or s["cutShort"] or s["top"] != SHARDS_NAMES["W"]:
+        out.append(f"after a start: {s}")
+    return out
+
+
+def step_search_box(ctx):
+    """The search box with its text left in it, and during a build; then builds with a full storage, with little memory and after a
+    damaged file; then the first query after a start."""
+    ids = ctx.only("W", "E")
+    find = Search(ctx)
+    old = [f"area={a}" for a in ids.values()]
+    x = find.settled(len(ids))
+    r = {}
+
+    def box():
+        return (ctx.ask("/search/status")["ui"]["hits"] or [None])[0]
+
+    ctx.look(12)
+    try:
+        ctx.ask(f"/search/ui?focus=1&q={SHARDS_NAMES['E']}", "POST")
+        shows = ctx.until("the search box's hits", box, 30)
+        time.sleep(3)
+        was = find.index()["shards"]["inMemory"]["reads"]
+        time.sleep(SHARDS_REST_S)
+        r["rest"] = {"hits": shows, "reads": find.index()["shards"]["inMemory"]["reads"] - was}
+        ctx.ask("/search/ui?focus=1&q=", "POST")
+
+        ctx.ask("/search/build", "POST")
+        ctx.ask(f"/search/ui?focus=1&q={SHARDS_NAMES['W']}", "POST")
+        r["during"] = {"hits": None}
+        t0 = time.time()
+        while time.time() - t0 < 120:
+            s = ctx.ask("/search/status")
+            if not s["index"]["shards"]["phase"]:
+                break
+            if s["ui"]["hits"]:
+                r["during"] = {"hits": s["ui"]["hits"][0], "phase": s["index"]["shards"]["phase"], "ms": round((time.time() - t0) * 1000)}
+                break
+        r["png"] = ctx.window("search-box-building")
+    finally:
+        ctx.ask("/search/clear", "POST")
+        ctx.ask("/search/ui?focus=0", "POST")
+    find.settled(len(ids))
+    weight = max((b.get("guard") or {}).get("estimateBytes") or 0 for b in find.index()["shards"]["recent"])
+    r["peakHeapBytes"] = max(b.get("peakHeapBytes") or 0 for b in find.index()["shards"]["recent"])
+
+    ctx.ask("/search/fixture/full?on=1", "POST")
+    try:
+        find.as_before(*old)
+        x = find.ran("the run with a full storage")
+        r["full"] = {"failed": len(x["shards"]["failed"]), "files": len(x["old"] or []), "shards": x["shards"]["files"], "top": find.top("W")["W"], "tmp": find.parts()}
+    finally:
+        ctx.ask("/search/fixture/full?on=0", "POST")
+    find.ran("the run with room")
+    x = find.settled(len(ids))
+    r["full"]["after"] = {"failed": len(x["shards"]["failed"]), "files": len(x["old"] or [])}
+
+    ctx.ask(f"/search/guard?maxBytes={weight - 1}", "POST")
+    try:
+        find.as_before(*old)
+        x = find.ran("the run with little memory")
+        r["memory"] = {"weightBytes": weight, "fewer": x["shards"]["fewerZooms"], "files": len(x["old"] or [])}
+    finally:
+        ctx.ask("/search/guard?maxBytes=off", "POST")
+    find.ran("the run with memory")
+    x = find.settled(len(ids))
+    r["memory"]["after"] = {"fewer": x["shards"]["fewerZooms"], "files": len(x["old"] or [])}
+
+    was = x["shards"]["rebuilt"]
+    ctx.ask(f"/search/fixture/damage?shard={urllib.parse.quote(max(x['shards']['list'], key=lambda p: p['entries'] or 0)['shard'])}", "POST")
+    find.hits(SHARDS_NAMES["W"])  # the use that finds it
+    x = find.settled(len(ids))
+    r["damaged"] = {"rebuilt": x["shards"]["rebuilt"] - was, "top": find.top("W")["W"]}
+
+    ctx.dev.restart()
+    ctx.ready()
+    first = find.query(SHARDS_NAMES["W"]) or {}
+    s = find.settled(len(ids))["shards"]
+    r["restart"] = {"top": ((first.get("hits") or [{}])[0]).get("name"), "cutShort": first.get("cutShort"), "queryMs": first.get("queryMs"), "rebuilt": s["rebuilt"],
+                    "blocksCounted": s["blocksCounted"], "blocks": s["blocks"], "lookMs": s["lookMs"]}
+    bad = box_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+
+
+def typed(ctx, find, old):
+    """The place's name typed letter by letter while only the old file of [old] is there and the heap has room for no index: each
+    query's time, and that of the box when the letters come faster than it answers."""
+    name, r = SHARDS_NAMES["E"].lower(), {"letters": [], "boxMs": None}
+    ctx.ask("/search/guard?maxBytes=1", "POST")
+    try:
+        find.as_before(old)
+        ctx.ask("/search/fixture/no-room?on=1", "POST")
+        find.ran("the refused run")
+        for n in range(1, len(name) + 1):
+            j = find.query(name[:n]) or {}
+            r["letters"].append({"q": name[:n], "ms": j.get("queryMs"), "cutShort": j.get("cutShort", True), "top": ((j.get("hits") or [{}])[0]).get("name")})
+        ctx.look(12)
+        for n in range(1, len(name) + 1):
+            ctx.ask(f"/search/ui?focus=1&wait=0&q={name[:n]}", "POST")
+        t0 = time.time()
+        ctx.until("the box's hits", lambda: (ctx.ask("/search/status")["ui"]["hits"] or [None])[0] == SHARDS_NAMES["E"], 30, 0.1)
+        r["boxMs"] = round((time.time() - t0) * 1000)
+    finally:
+        ctx.ask("/search/fixture/no-room?on=0", "POST")
+        ctx.ask("/search/guard?maxBytes=off", "POST")
+        ctx.ask("/search/clear", "POST")
+        ctx.ask("/search/ui?focus=0", "POST")
+    return r
+
+
+def map_problems(r):
+    """What search got wrong over an offline map: after the update, and switched off and on under a build."""
+    out = []
+    f = r["first"]
+    if f["cutShort"] or f["top"] != SHARDS_NAMES["E"]:
+        out.append(f"the first query after the update: {f}")
+    if r["files"]:
+        out.append("the map's old index file is still there")
+    t = r["typed"]
+    slow = [q for q in t["letters"] if q["ms"] is None or q["ms"] > SHARDS_QUERY_MS + SHARDS_SLACK_MS]
+    if slow:
+        out.append(f"queries that went on past their time: {slow}")
+    if t["letters"][-1]["cutShort"] or t["letters"][-1]["top"] != SHARDS_NAMES["E"]:
+        out.append(f"the old file read through in {SHARDS_QUERY_MS} ms does not give the place: {t['letters'][-1]}")
+    if t["boxMs"] is None or t["boxMs"] > 2 * SHARDS_QUERY_MS:
+        out.append(f"the box typed into letter by letter answered after {t['boxMs']} ms")
+    a = r["again"]
+    if a["blocksCounted"] or not r["blocksCounted"] or a["lookMs"] >= r["lookMs"] or a["rebuilt"]:
+        out.append(f"the second start looked at {r['blocksCounted']} blocks in {r['lookMs']} ms again: {a}")
+    s = r["switched"]
+    if not s["under"] or s["failed"] or s["error"] or s["top"] != SHARDS_NAMES["E"]:
+        out.append(f"the map switched off and on under a build: {s}")
+    return out
+
+
+SHARDS_QUERY_MS = 1500  # PlaceSearch.QUERY_MS
+SHARDS_SLACK_MS = 500  # the summaries read, and a chunk begun before the time was up
+
+
+def step_search_map(ctx):
+    """The largest offline map here with the index file the last release kept of it: the first query after a start is whole; the file
+    read through, as with no memory for it, answers in time at each letter typed; the shards take the file's place; the next start
+    counts no block again; and the map switched off and on under a build is searched at its end."""
+    ctx.clear()
+    lat, lon = CIRCLES["A"]
+    rows = [r for r in ctx.ask("/areas/rows").get("rows") or [] if r.get("pack") and isinstance(r.get("bounds"), list) and r["bounds"][0] <= lon <= r["bounds"][2] and r["bounds"][1] <= lat <= r["bounds"][3]]
+    if not rows:
+        raise RuntimeError("no offline map over Rainier on this phone")
+    row = max(rows, key=lambda r: r.get("bytes") or 0)
+    pack = urllib.parse.quote(row["pack"])
+
+    def switch(off):
+        ctx.ask(f"/areas/rows/off?id=pack:{pack}&off={off}", "POST")
+    find = Search(ctx)
+    switch(0)
+    try:
+        find.as_before(f"pack={pack}")
+        size = sum(o["bytes"] for o in find.index()["old"] or [])
+        ctx.dev.restart()
+        ctx.ready()
+        first = find.query(SHARDS_NAMES["E"]) or {}
+        r = {"map": row["pack"], "mapBytes": row.get("bytes"), "oldIndexBytes": size,
+             "first": {"top": ((first.get("hits") or [{}])[0]).get("name"), "cutShort": first.get("cutShort", True), "queryMs": first.get("queryMs"), "rebuilt": find.index()["shards"]["rebuilt"]}}
+        x = find.settled(maps=1)
+        s = x["shards"]
+        r.update({"files": len(x["old"] or []), "shards": s["planned"], "blocks": s["blocks"], "blocksCounted": s["blocksCounted"], "lookMs": s["lookMs"],
+                  "peakHeapBytes": max(b.get("peakHeapBytes") or 0 for b in s["recent"])})
+        ctx.dev.restart()
+        ctx.ready()
+        s = find.settled(maps=1)["shards"]
+        r["again"] = {k: s[k] for k in ("blocksCounted", "lookMs", "rebuilt")}
+        r["typed"] = typed(ctx, find, f"pack={pack}")
+        find.ran("the run with memory")
+        r["files"] += len(find.settled(maps=1)["old"] or [])
+        ctx.ask("/search/build", "POST")
+        under = ctx.until("a build", lambda: find.index()["shards"]["building"], 120, 0.1)
+        switch(1)
+        switch(0)
+        x = find.settled(maps=1)
+        r["switched"] = {"under": under, "failed": x["shards"]["failed"], "error": x["shards"]["error"], "top": find.top("E")["E"]}
+    finally:
+        switch(1)
+    bad = map_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+
+
+# Lake McDonald in the public area `glacier-park` (areas.json), 15 km long: the side of a z8 tile, 113.906 W, cuts its upper end.
+SHARDS_LAKE = "Lake McDonald"
+LAKE_CODE = 20  # PlaceKind.LAKE
+SHARDS_LAKES = {"border": ((48.580, -113.925), 9000), "edge": ((48.535, -113.985), 3000)}  # the whole lake, and its lower end alone
+
+
+def lakes_problems(r):
+    """What search got wrong about a lake that two shards have, or that the area's edge cuts."""
+    out = [f"{case}: {SHARDS_LAKE} is listed {r[case]['listed']} times" for case in SHARDS_LAKES if r[case]["listed"] != 1]
+    if len(r["border"]["holders"]) < 2:
+        out.append(f"only {r['border']['holders']} of the shards {r['border']['shards']} has the lake: the step shows nothing")
+    return out
+
+
+def step_search_lakes(ctx):
+    """A lake cut by the border of two shards, and one cut by the edge of its area: each is listed once."""
+    find, r = Search(ctx), {}
+    for case, (centre, radius) in SHARDS_LAKES.items():
+        ctx.clear()
+        find.area(centre, radius)
+        x = find.settled(1)
+        hits = find.listed(SHARDS_LAKE, "lake")
+        r[case] = {"listed": len(hits), "at": [[h["lat"], h["lon"]] for h in hits], "shards": [p["shard"] for p in x["shards"]["list"]],
+                   "holders": find.holders(x, SHARDS_LAKE, LAKE_CODE), "times": shard_times(x)}
+    bad = lakes_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+
+
+SHARDS_WALK = ((46.7500, -121.8120), (46.7560, -121.8080))  # inside circle W, by the trail at Longmire
+
+
+def other_problems(r):
+    """What an area lost when another server was set."""
+    a, b = r["own"], r["other"]
+    out = [f"with its own server: no {k}" for k in ("place", "walkM", "peaks") if not a[k]]
+    return out + [f"with another server set {k} is {b[k]}, not {a[k]}" for k in a if a[k] and a[k] != b[k]]
+
+
+def step_search_other_server(ctx):
+    """An area fetched from one server, and another one set (--other-server): the same place, walk and peak names. Without the
+    option it is passed over."""
+    if not ctx.other:
+        return {"skipped": "no --other-server", "error": None, "ok": True}
+    ctx.only("W")
+    find = Search(ctx)
+    lat, lon = CIRCLES["W"]
+    a, b = SHARDS_WALK
+
+    def seen():
+        find.settled(1)
+        walk = ctx.ask(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait=300000", "POST", 330)
+        names = ((ctx.ask(f"/agree?lat={lat}&lon={lon}", "GET", 120).get("names") or {}).get("horizon") or {})
+        ctx.ask("/route/clear", "POST")
+        return {"place": find.top("W")["W"], "walkM": (walk.get("route") or {}).get("distanceM"), "peaks": names.get("first")}
+    r = {"own": seen()}
+    try:
+        pin_server(ctx, ctx.other)
+        ctx.until("the other server", lambda: (ctx.ask("/online").get("fetcher") or {}).get("server") == ctx.other, 60)
+        ctx.dev.restart()
+        r["other"] = seen()
+    finally:
+        pin_server(ctx, ctx.server)
+        ctx.ready()
+    bad = other_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T580
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
@@ -873,6 +1416,12 @@ STEPS = {
     "clear-restart": step_clear_restart,  # T593
     "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a
+    "search-shards": step_search_shards,  # T580
+    "search-detail": step_search_detail,  # T580
+    "search-box": step_search_box,  # T580
+    "search-map": step_search_map,  # T580
+    "search-lakes": step_search_lakes,  # T580
+    "search-other-server": step_search_other_server,  # T580
 }
 
 
@@ -907,6 +1456,7 @@ def main(argv=None):
     ap.add_argument("--serial", required=True)
     ap.add_argument("--port", type=int, default=8696)
     ap.add_argument("--server", required=True, help="the server the phone downloads from, as the phone names it (http://10.0.2.2:<port>)")
+    ap.add_argument("--other-server", default="", help="a second server with other tiles, for search-other-server")
     ap.add_argument("--steps", default="", help="comma-separated; default all: " + ", ".join(STEPS))
     ap.add_argument("--circle-runs", type=int, default=1, help="times each download or removal is measured")
     ap.add_argument("--open-runs", type=int, default=3, help="cold openings of the held view")
@@ -918,6 +1468,8 @@ def main(argv=None):
             raise ValueError("emulators only: the part removes the areas it finds")
         if not re.fullmatch(r"http://10\.0\.2\.2:\d+", a.server):
             raise ValueError(f"--server must be the PC's own, http://10.0.2.2:<port>, not {a.server!r}")
+        if a.other_server and (not re.fullmatch(r"http://10\.0\.2\.2:\d+", a.other_server) or a.other_server == a.server):
+            raise ValueError(f"--other-server must be another of the PC's own, not {a.other_server!r}")
     except ValueError as e:
         ap.error(str(e))
     out_dir = os.path.dirname(os.path.abspath(a.out))
@@ -925,7 +1477,7 @@ def main(argv=None):
     try:
         dev = fx.Device(a.serial, a.port)
         attach(dev)
-        rep = run(Ctx(dev, a.server, out_dir, a.circle_runs, a.open_runs), names)
+        rep = run(Ctx(dev, a.server, out_dir, a.circle_runs, a.open_runs, a.other_server), names)
     except Exception as e:
         rep = {"schema": 1, "part": "areas", "steps": [], "error": f"{type(e).__name__}: {e}"[:500]}
     rep["ok"] = not rep.get("error") and not rep.get("restoreProblems") and all(s["ok"] for s in rep["steps"])

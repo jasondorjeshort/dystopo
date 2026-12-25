@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicLong
  * 4. Everything obtained is kept as an area kept as tiles ([Areas.Record], state `done`, pinned): its outline the disc of the
  *    range ([areaFor]: zooms from the coarsest band to z12, elevation capped at z0, so it claims no elevation tiles), its
  *    manifest the vector tiles it holds. It is listed in Offline maps and removed as any area is; the next press there finds its
- *    tiles through [HorizonData.sourcesOf] and reads nothing, also offline. A second read at the same place and range adds its
+ *    tiles through [HorizonData.inDoorOrder] and reads nothing, also offline. A second read at the same place and range adds its
  *    tiles to the same record (the area's id is its outline's).
  *
  * Only a press starts a read (the viewshed's, the Horizon view's while it shows); nothing here runs in the background or on a
@@ -189,6 +189,28 @@ object OnlinePeaks {
         return out
     }
 
+    /**
+     * T569, pure: [sets]' tiles kept under the copies [from] stored under [to] too, where it lacks them; the answer: each tile of
+     * [from] that [to] now has, by copy (what may go: [unread]).
+     */
+    internal fun bringAlong(sets: Map<Int, TileSet>, from: List<String>, to: String, read: (String, Tile) -> ByteArray?, has: (String) -> Boolean, put: (String, ByteArray) -> Unit): List<Pair<String, Tile>> {
+        val old = from.filter { it != to }
+        val left = ArrayList<Pair<String, Tile>>()
+        if (old.isNotEmpty()) for ((z, s) in sets) s.forEachRow { y, x0, x1 ->
+            for (x in x0..x1) {
+                val t = Tile(z, x, y)
+                val key = "$to/${t.path}"
+                if (!has(key)) old.firstNotNullOfOrNull { read(it, t) }?.let { put(key, it) }
+                if (has(key)) for (c in old) if (has("$c/${t.path}")) left += c to t
+            }
+        }
+        return left
+    }
+
+    /** T569, pure: the keys of [left] that none of [others] (the other kept reads: their copies and their tiles) reads; none unless the row was [saved]: after a restart the old one would read them. */
+    internal fun unread(left: List<Pair<String, Tile>>, others: List<Pair<Set<String>, Map<Int, TileSet>>>, saved: Boolean = true): List<String> =
+        if (!saved) emptyList() else left.filter { (copy, t) -> others.none { (copies, tiles) -> copy in copies && tiles[t.z]?.contains(t.x, t.y) == true } }.map { (copy, t) -> "$copy/${t.path}" }
+
     private val app: DystopoApp get() = DystopoApp.instance
 
     /** The cache key prefix the kept tiles are written under: the fetcher's first source's, for [ROUTE]. */
@@ -317,6 +339,9 @@ object OnlinePeaks {
         // 4. Kept as an area kept as tiles: pinned, listed, removable; the next press reads it.
         val name = old?.name ?: nameFor(view, label ?: featureNear(fetcher, lat, lon), rangeText(rangeM), lat, lon) // T421: by the view
         val sets = setsOf(kept, old?.let { r -> Areas.manifest(r.id)?.tiles(ROUTE)?.tiles }.orEmpty())
+        // T569: the row now names the source in use: its tiles read under another server come along, else no view would find them.
+        val was = old?.let { o -> o.source?.takeIf { it != fetcher.server }?.let { s -> Areas.copiesOf(o, ROUTE).filter { it.startsWith("${OnlineFetcher.keyFor(s)}/") } } }.orEmpty()
+        val left = bringAlong(sets, was, keyPrefix(fetcher), { copy, t -> service.heldReader.read(copy, t.z, t.x, t.y, "pbf") }, cache::contains, cache::put)
         val total = sets.values.sumOf { it.size }
         val allBytes = (old?.bytes ?: 0L) + keptBytes
         val item = TilesItem(
@@ -330,13 +355,19 @@ object OnlinePeaks {
                 generatedAt = java.time.Instant.now().toString(),
             ),
         )
-        Areas.put(
-            Areas.Record(
+        val saved = synchronized(Areas) {
+            Areas.put(Areas.Record(
                 id = area.id, name = name, area = named, createdAt = old?.createdAt ?: System.currentTimeMillis(), pinned = true, state = "done",
                 source = fetcher.server, bytes = allBytes, estimateBytes = allBytes, tiles = total, downloadMs = (old?.downloadMs ?: 0L) + ms,
                 versions = old?.versions?.takeIf { it.isNotEmpty() } ?: fetcher.currentVersions(),
-            ),
-        )
+            ))
+            Areas.saved
+        }
+        // T569: only now that the row reads the new ones; one another kept read still reads there stays.
+        if (left.isNotEmpty()) {
+            val others = Areas.list.filter { it.id != area.id && isPeakRecord(it) }.map { r -> Areas.copiesOf(r, ROUTE).toSet() to Areas.manifest(r.id)?.tiles(ROUTE)?.tiles.orEmpty() }
+            for (key in unread(left, others, saved)) cache.remove(key)
+        }
         return done(Result(wanted.size, fromCache, fetched.size, missing.get(), failed.get(), bytes.get(), maxInFlight.get(), ms, null, limitMb, area.id, name, total, ua, direct, capStopped.get(), lastError.get()))
     }
 }

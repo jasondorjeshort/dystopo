@@ -137,9 +137,10 @@ object Holdings {
 
     /**
      * What a holding stores for one role: zooms [minZoom] to [maxZoom] (the stored maximum, its depth), inside [bounds] (null:
-     * wherever its cells say, the cache); [wholeTiles] it keeps whole upstream tiles at its edges (an OpenFreeMap build).
+     * wherever its cells say, the cache); [wholeTiles] it keeps whole upstream tiles at its edges (an OpenFreeMap build);
+     * T569: [peaks] its map tiles have the peak layer ([PackPrecedence.hasPeaks]; an area's and the cache's are taken to).
      */
-    class Stored(val minZoom: Int, val maxZoom: Int, val bounds: PackBounds? = null, val wholeTiles: Boolean = false) {
+    class Stored(val minZoom: Int, val maxZoom: Int, val bounds: PackBounds? = null, val wholeTiles: Boolean = false, val peaks: Boolean = true) {
         fun json(): Map<String, Any?> = linkedMapOf("zooms" to listOf(minZoom, maxZoom), "bounds" to bounds?.let { listOf(it.minLon, it.minLat, it.maxLon, it.maxLat) })
     }
 
@@ -150,7 +151,8 @@ object Holdings {
      * whether it holds tile z/x/y of a role exactly (an area's held tiles, the cache's entries; null: by [Stored.bounds]).
      *
      * T565b: [parts] gives its copies' parts of a block, by the tiles they hold (null: one copy, by [cells] or [Stored.bounds]);
-     * [dateMs] is when its data was made or fetched; [id] tells it from another of the same name.
+     * [dateMs] is when its data was made or fetched, [demDateMs] its elevation's where that is another (T569: a map's); [id]
+     * tells it from another of the same name.
      */
     class Holding(
         val name: String,
@@ -164,7 +166,11 @@ object Holdings {
         val dateMs: Long = 0L,
         val id: String = "${kind.word}:$name",
         private val parts: ((BlockKey) -> List<HeldPart>)? = null,
+        val demDateMs: Long = dateMs,
     ) {
+        /** T569: the date of what it stores for [role]. */
+        fun dateMs(role: Role): Long = if (role == Role.DEM) demDateMs else dateMs
+
         /** T565b: its copies' parts of [key]; none for the cache (browsed tiles are asked after every copy) and the overview. */
         fun partsOf(key: BlockKey): List<HeldPart> {
             if (off || kind == Kind.CACHE || kind == Kind.OVERVIEW) return emptyList()
@@ -173,7 +179,7 @@ object Holdings {
             val s = stored(role) ?: return emptyList()
             var t = BlockTiles()
             BlockTiles.forEach(key, minOf(key.holds, s.maxZoom)) { z, x, y -> if (member(this, role, z, x, y)?.how == How.STORES) t = t.plus(BlockTiles.index(key, z, x, y)) }
-            return listOf(HeldPart(BlockCopy(id, name, t.depth(key), rank(role), fetchedAtMs = dateMs), t, setOf(id)))
+            return listOf(HeldPart(BlockCopy(id, name, t.depth(key), rank(role), fetchedAtMs = dateMs(role)), t, setOf(id)))
         }
 
         /**
@@ -269,7 +275,7 @@ object Holdings {
     }
 
     /** The deepest ancestor first, the world overview after every map; then the kind, the newer data, the name. */
-    private val ANCESTORS: Comparator<Member> = compareBy({ if (it.holding.kind == Kind.OVERVIEW) 1 else 0 }, { -it.depth }, { it.holding.kind.rank }, { -it.holding.dateMs }, { it.holding.name })
+    private val ANCESTORS: Comparator<Member> = compareBy({ if (it.holding.kind == Kind.OVERVIEW) 1 else 0 }, { -it.depth }, { it.holding.kind.rank }, { -it.holding.dateMs(it.role) }, { it.holding.name })
 
     /**
      * T565b: what [holdings] hold of [key], the pick first ([HeldBlock.of]). The one answer to "which copy"; the app keeps it a

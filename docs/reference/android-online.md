@@ -115,7 +115,9 @@ under it; elevation: a z13 tile) and layer, from the tiles each copy holds whole
 schema (elevation: the deepest zoom the copy stores), then the newer data, then the key. A map's tiles are those its directory
 lists inside its box (one clipped at the edge is drawn, never counted); an area's are the tiles of its cells that are on the
 phone, whatever its download's state, so nothing by its outline nor what it skipped for a map. A copy is one source, layer and
-version, so an update still running is a copy beside the old one and takes a block over when it is complete there.
+version, so an update still running is a copy beside the old one and takes a block over when it is complete there. T569: a map's
+elevation has one date, its DEM file's time (`PackSet.Region.dateMs`: the archive names no date of its data, and a copy without one
+goes by when it was fetched), for the pick, the terrain reads and the blend at its edge; its map data keeps its own (`osmDateMs`).
 - **What a reader asks for a tile: the one door,** `TileService.held` (`HeldTiles`), which the map's own tile paths use too, so a
   reader and the map cannot differ. `read(role, z, x, y)` gives the `HeldTile` it should have, or null: the pick's; the next copy
   that holds it whole; the browsed tile; the world overview's; a map's clipped at its box; else the same one zoom up, to five. A

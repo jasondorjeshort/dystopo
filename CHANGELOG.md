@@ -6,6 +6,8 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-25
 
+- T580: Search by shards over the pick (takes the places of T458 and T565c)
+- T569: The sky views on the pick
 - T602: A view is drawn once, not three times [a bug, T600's tours, 2026-12-24]
 
 ### 2026-12-24

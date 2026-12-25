@@ -46,6 +46,7 @@ object TextFold {
         val sb = StringBuilder(lower.length)
         for (c in lower) {
             when {
+                c.code < 0x80 -> sb.append(if (c == '`') APOS else c) // most of every name: no table is asked
                 c.code in 0x300..0x36F -> Unit // combining diacritical marks
                 c in APOSTROPHES -> sb.append(APOS)
                 else -> {

@@ -37,8 +37,11 @@ data class SearchEntry(
     )
 }
 
-/** T460: a box in degrees (west, south, east, north), the extent of an entry's merged pieces. */
-data class EntryBox(val minLon: Double, val minLat: Double, val maxLon: Double, val maxLat: Double) {
+/**
+ * T460: a box in degrees (west, south, east, north), the extent of an entry's merged pieces. T580: [zoom] is that of the widest tile
+ * a piece in it is from, which says how far they reach ([SearchIndexBuilder.spreadLinkKm]); 0 when a file does not say.
+ */
+data class EntryBox(val minLon: Double, val minLat: Double, val maxLon: Double, val maxLat: Double, val zoom: Int = 0) {
     /** The shortest distance between this box and [o] in km (0 when they touch or overlap; equirectangular, as [SearchIndex.distanceKm]). */
     fun gapKm(o: EntryBox): Double {
         val dLon = maxOf(0.0, maxOf(minLon, o.minLon) - minOf(maxLon, o.maxLon))
@@ -83,8 +86,9 @@ data class SearchHit(
  * str sourceFile, str fingerprint, u8 zoomCount, u8 zooms..., u64 builtAtMs
  * varint entryCount, entries: str name, str alt ("" = none), u8 kind code, i32 lonE7, i32 latE7,
  *                             u8 rank, u8 minZoom, varint ele (0 = none, else zigzag(ele) + 1),
- *                             u8 hasBox, and when 1: varint west, south, east, north (the box's distance from the
- *                             entry's point in 1e-5 degrees, rounded outwards)
+ *                             u8 box (0 = none; T580: else its zoom, [EntryBox.zoom], or 1 when that is not known), and when
+ *                             not 0: varint west, south, east, north (the box's distance from the entry's point in 1e-5
+ *                             degrees, rounded outwards)
  * varint tokenCount, tokens in sorted order, front-coded: varint shared prefix length, str suffix,
  *                    varint postings count, varint entry-id deltas (ascending)
  * u32 FNV-1a of every byte before it
@@ -104,6 +108,19 @@ class SearchIndex private constructor(
     val tokenCount: Int get() = tokens.size
     val postingCount: Int get() = postings.sumOf { it.size }
 
+    /** T580: the tokens, sorted. */
+    internal val tokenList: List<String> get() = tokens.asList()
+
+    /**
+     * T580: about what the index takes of the heap, for a limit on how many are held: an entry's object with its name and box, a
+     * token with its postings, each with its object headers, a letter as one byte where they are all Latin and else as two.
+     */
+    val heapBytes: Long get() {
+        fun text(s: String): Long = 40L + s.length * (if (s.all { it.code < 256 }) 1 else 2)
+        return entries.sumOf { e -> 72L + text(e.name) + (e.alt?.let(::text) ?: 0L) + (if (e.ele != null) 16 else 0) + (if (e.box != null) 48 else 0) } +
+            tokens.indices.sumOf { 24L + text(tokens[it]) + 4L * postings[it].size }
+    }
+
     /**
      * Places whose names match [query]: every query token must be a prefix of a token of the name (or
      * the alternate name). When a token matches nothing, tokens one edit away (4+ letters) are tried, unless [fuzzy] is false
@@ -117,21 +134,29 @@ class SearchIndex private constructor(
         limit: Int = 20,
         kinds: Set<PlaceKind>? = null,
         fuzzy: Boolean = true,
-    ): List<SearchHit> {
-        val qTokens = TextFold.tokens(query).distinct()
+    ): List<SearchHit> = search(Words(query), lat, lon, limit, kinds, fuzzy)
+
+    /** T580: a query's words, folded once for all the indexes that are asked. */
+    internal class Words(query: String) {
+        val tokens: List<String> = TextFold.tokens(query).distinct()
+        val norm: String = TextFold.normalized(query)
+    }
+
+    internal fun search(words: Words, lat: Double?, lon: Double?, limit: Int, kinds: Set<PlaceKind>?, fuzzy: Boolean): List<SearchHit> {
+        val qTokens = words.tokens
         if (qTokens.isEmpty() || limit <= 0) return emptyList()
         var usedFuzzy = false
         var candidates: IntArray? = null
         for (t in qTokens) {
             var ids = prefixPostings(t)
-            if (ids.isEmpty() && fuzzy && t.length >= 4) {
+            if (ids.isEmpty() && fuzzy && t.length >= FUZZY_LENGTH) {
                 ids = fuzzyPostings(t)
                 if (ids.isNotEmpty()) usedFuzzy = true
             }
             candidates = if (candidates == null) ids else intersect(candidates, ids)
             if (candidates.isEmpty()) return emptyList()
         }
-        val qNorm = TextFold.normalized(query)
+        val qNorm = words.norm
         val hits = ArrayList<SearchHit>()
         for (id in candidates!!) {
             val e = entries[id]
@@ -184,8 +209,7 @@ class SearchIndex private constructor(
         val lists = ArrayList<IntArray>()
         for (i in tokens.indices) {
             val tok = tokens[i]
-            if (tok.isEmpty() || tok[0] != t[0] && (tok.length < 2 || t.length < 2 || tok[1] != t[1])) continue
-            if (withinOneEdit(t, tok)) lists += postings[i]
+            if (oneOff(t, tok)) lists += postings[i]
         }
         return union(lists)
     }
@@ -226,7 +250,7 @@ class SearchIndex private constructor(
             if (version >= 2) {
                 val b = e.box
                 if (b == null) w.u8(0) else {
-                    w.u8(1)
+                    w.u8(b.zoom.coerceIn(1, 255)) // T580: was always 1; the readers before take any but 0 for a box
                     w.varint(boxDelta(e.lon - b.minLon))
                     w.varint(boxDelta(e.lat - b.minLat))
                     w.varint(boxDelta(b.maxLon - e.lon))
@@ -308,21 +332,7 @@ class SearchIndex private constructor(
                 val builtAt = r.u64()
                 val n = r.count()
                 val entries = ArrayList<SearchEntry>(n)
-                repeat(n) {
-                    val name = r.str()
-                    val alt = r.str().ifEmpty { null }
-                    val code = r.u8()
-                    val kind = PlaceKind.ofCode(code) ?: PlaceKind.POI // a kind from a newer build: still findable
-                    val lon = r.i32() / 1e7
-                    val lat = r.i32() / 1e7
-                    val rank = r.u8()
-                    val minZoom = r.u8()
-                    val ele = r.varint().let { if (it == 0L) null else unzigzag(it - 1) }
-                    val box = if (version >= 2 && r.u8() != 0) {
-                        EntryBox(lon - r.varint() / BOX_SCALE, lat - r.varint() / BOX_SCALE, lon + r.varint() / BOX_SCALE, lat + r.varint() / BOX_SCALE)
-                    } else null
-                    entries += SearchEntry(name, alt, kind, lon, lat, rank, minZoom, ele, box)
-                }
+                repeat(n) { entries += readEntry(version, { r.str() }, r::u8, r::i32, r::varint) }
                 val tn = r.count()
                 val tokens = arrayOfNulls<String>(tn)
                 val postings = arrayOfNulls<IntArray>(tn)
@@ -348,6 +358,30 @@ class SearchIndex private constructor(
             }
         }
 
+        /** T580: one entry of a file of [version], by whoever reads it ([decode], [SearchIndexScan]). */
+        internal inline fun readEntry(version: Int, str: () -> String, u8: () -> Int, i32: () -> Int, varint: () -> Long): SearchEntry {
+            val name = str()
+            val alt = str().ifEmpty { null }
+            val kind = PlaceKind.ofCode(u8()) ?: PlaceKind.POI // a kind from a newer build: still findable
+            val lon = i32() / 1e7
+            val lat = i32() / 1e7
+            val rank = u8()
+            val minZoom = u8()
+            val ele = varint().let { if (it == 0L) null else unzigzag(it - 1) }
+            val boxed = if (version >= 2) u8() else 0
+            val box = if (boxed != 0) {
+                EntryBox(lon - varint() / BOX_SCALE, lat - varint() / BOX_SCALE, lon + varint() / BOX_SCALE, lat + varint() / BOX_SCALE, if (boxed == 1) 0 else boxed)
+            } else null
+            return SearchEntry(name, alt, kind, lon, lat, rank, minZoom, ele, box)
+        }
+
+        /** From this length a word is also looked for one letter off. */
+        internal const val FUZZY_LENGTH = 4
+
+        /** [token] begins like the query's word [t] but for one letter; its first two are not both others. */
+        internal fun oneOff(t: String, token: String): Boolean =
+            t.length >= FUZZY_LENGTH && token.isNotEmpty() && (token[0] == t[0] || token.length >= 2 && token[1] == t[1]) && withinOneEdit(t, token)
+
         private fun ByteWriter.str(s: String) {
             val b = s.encodeToByteArray()
             varint(b.size.toLong())
@@ -366,7 +400,7 @@ class SearchIndex private constructor(
         }
 
         /** A box side is stored as its distance from the entry's point in 1e-5 degrees (about a metre). */
-        private const val BOX_SCALE = 1e5
+        internal const val BOX_SCALE = 1e5
 
         private fun boxDelta(d: Double): Long = ceil(maxOf(0.0, d) * BOX_SCALE + 1e-6).toLong()
 
@@ -381,9 +415,9 @@ class SearchIndex private constructor(
         }
 
         private fun zigzag(v: Int): Long = ((v shl 1) xor (v shr 31)).toLong() and 0xFFFFFFFFL
-        private fun unzigzag(v: Long): Int = ((v ushr 1) xor -(v and 1)).toInt()
+        internal fun unzigzag(v: Long): Int = ((v ushr 1) xor -(v and 1)).toInt()
 
-        private fun fnv1a(b: ByteArray, n: Int): Int {
+        internal fun fnv1a(b: ByteArray, n: Int): Int {
             var h = 0x811C9DC5.toInt()
             for (i in 0 until n) {
                 h = h xor (b[i].toInt() and 0xFF)

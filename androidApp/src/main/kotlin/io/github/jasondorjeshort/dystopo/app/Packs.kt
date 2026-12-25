@@ -127,17 +127,24 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
         val demCoverage: PackCoverage? = dem?.let { coverage(name, it, vector = false) }
         val osmCoverage: PackCoverage? = osm?.let { coverage(name, it, vector = true) }
 
-        /** T565b: when its data was made, else when its file came to the phone (step 4 of the pick). */
-        val dateMs: Long by lazy { osm?.let { PackPrecedence.dataMs(it.metadata) } ?: (osm ?: dem)?.file?.lastModified() ?: 0L }
+        /**
+         * T569: the one date of its elevation, for the pick (step 4), the terrain reads and the blend at its edge: when the file
+         * came to the phone. An elevation archive names no date of its data, the map data beside it says nothing of the ground, and
+         * a downloaded area's elevation is dated the same way (when it was fetched).
+         */
+        val dateMs: Long by lazy { dem?.file?.lastModified() ?: 0L }
+
+        /** T565b: when its map data was made, else when its file came to the phone. */
+        val osmDateMs: Long by lazy { osm?.let { PackPrecedence.dataMs(it.metadata) ?: it.file.lastModified() } ?: 0L }
         internal val demId: String by lazy { "map:$name@" + (dem?.let { packIdentity(it.file) } ?: "none") }
         internal val osmId: String by lazy { "map:$name@" + (osm?.let { packIdentity(it.file) } ?: "none") }
 
         /** T565b: the map as the lookup's holding, its parts of a block by the tiles its archives hold. */
         val holding: Holdings.Holding by lazy {
-            fun stored(c: PackCoverage?) = c?.let { Holdings.Stored(it.minZoom, it.maxZoom, it.bounds, it.wholeTiles) }
+            fun stored(c: PackCoverage?) = c?.let { Holdings.Stored(it.minZoom, it.maxZoom, it.bounds, it.wholeTiles, it.peaks) }
             lateinit var h: Holdings.Holding
             h = Holdings.Holding(
-                name, Holdings.Kind.MAP, stored(osmCoverage), stored(demCoverage), osmCoverage?.profile ?: VectorProfile.UNKNOWN, chosen = primary, dateMs = dateMs,
+                name, Holdings.Kind.MAP, stored(osmCoverage), stored(demCoverage), osmCoverage?.profile ?: VectorProfile.UNKNOWN, chosen = primary, dateMs = if (osm != null) osmDateMs else dateMs,
                 parts = { key ->
                     val role = Holdings.Role.of(key.layer)
                     val vector = role == Holdings.Role.VECTOR
@@ -145,9 +152,10 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
                     if (pack == null) emptyList() else {
                         val tiles = pack.blockTiles(key, if (vector) osmCoverage!! else demCoverage!!, role.zooms)
                         val data = if (vector) PackPrecedence.dataMs(pack.metadata) else null
-                        listOf(HeldPart(BlockCopy(if (vector) osmId else demId, "map:$name", tiles.depth(key), h.rank(role), BlockVersion(dataMs = data), pack.file.lastModified(), BlockOrigin.PACK), tiles, setOf(h.id)))
+                        listOf(HeldPart(BlockCopy(if (vector) osmId else demId, "map:$name", tiles.depth(key), h.rank(role), BlockVersion(dataMs = data), if (vector) pack.file.lastModified() else dateMs, BlockOrigin.PACK), tiles, setOf(h.id)))
                     }
                 },
+                demDateMs = dateMs,
             )
             h
         }
@@ -161,7 +169,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
     val osm: Pack? get() = primary?.osm
 
     private val demRegions = regions.filter { it.dem != null }.sortedWith(compareBy({ -it.demCoverage!!.maxZoom }, { -it.dateMs }, { it.name }))
-    private val osmRegions = regions.filter { it.osm != null }.sortedWith(compareBy({ -it.osmCoverage!!.maxZoom }, { -it.dateMs }, { it.name }))
+    private val osmRegions = regions.filter { it.osm != null }.sortedWith(compareBy({ -it.osmCoverage!!.maxZoom }, { -it.osmDateMs }, { it.name }))
     private val demHoldings = demRegions.map { it.holding }
     private val osmHoldings = osmRegions.map { it.holding }
     private val demCoverage = demRegions.map { it.demCoverage!! }
@@ -277,6 +285,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
                 bounds = PackBounds(h.minLon, h.minLat, h.maxLon, h.maxLat),
                 profile = if (vector) PackPrecedence.vectorProfile(p.metadata) else VectorProfile.UNKNOWN,
                 wholeTiles = vector && PackPrecedence.wholeTiles(p.metadata),
+                peaks = vector && PackPrecedence.hasPeaks(p.metadata),
             )
         }
 

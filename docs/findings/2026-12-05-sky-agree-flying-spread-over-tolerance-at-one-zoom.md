@@ -45,9 +45,32 @@ A read-only reading of both runs' `features-sky.json` against `AgreeRoutes.kt` (
   overzoomed (not confirmed). The earlier claim that the place is outside both packs holds for their bounds, not for
   what the point read takes from them. At rainier (Camp Muir) the readout read `default` at z14 too and agreed; at
   mont-blanc it read `cache` z13 (held z13) against the Horizon view's z12, within tolerance. No tolerance change.
+- **T569's counted runs (2026-12-24;** API 35 emulator, direct sources, the maps `rainier` and `montblanc` on a clean
+  install, Horizon at Camp Muir first and then the Flying place): v0.1.60 and T569's branch at 5c8367ed give the same red, two
+  reads each, with the same three values. Without the Rainier map on the debug build the step is green. So the fault is
+  older than T569.
+- **The cause of the readout's 249.1 m.** `GET /holdings` shows the Rainier map at the Flying place in the elevation tile
+  9/82/180 alone, as an edge tile (the box ends at -121.95); from 10/164/360 down it holds nothing there. The readout is
+  on that z9 tile, the sky views on the deeper tiles of the online source (246 m).
+  1. `Holdings.pointZoom` (`shared/.../packs/Holdings.kt`, about line 372) takes a map's own maximum, 14, for a point its
+     box does not hold but its coarsest tiles reach (`inReach`, `MergedTerrain.wholeTileReach`).
+  2. `PointRead.here` (`TerrainRead.kt`, about lines 576 and 580) looks for held tiles only from z15 down to that number,
+     so a held z13 tile is never looked at, and the map's z9 cells answer, enlarged.
+  3. The answer names the zoom it was read at (about line 658), so the z9 cells are called "zoom 14".
+  It breaks the read's own rule, "everything the phone holds is ranked by stored depth at the point" (ADR 0066 decision 3).
+- What the point has is kept for 30 s (`HERE_MS`), so a z14 tile the sky views fetch there is seen only by a later read.
+- **A second case where the readout can differ (read from the code at T569's 90b5a506, not seen on a phone):** a tile that a map's
+  box cuts and that was also viewed online, with an online source that stores deeper than the map (its stored maximum above
+  the map's, under "More detail from online"). The sky views then leave the map out and take the online tile whole
+  (`HeldFirst.of`, `onlineByDepth`). The readout and the composed point read never do: `PointRead`'s `HeldFirst` is made with
+  `onlineByDepth = false`, and `ComposedCells` puts the maps `cut` names first whatever the online source stores. So over the same tile the views
+  stand on the online cells and the readout on the map's. With the phone's own sources as they are set (views to z12) and a map to z14 it does not arise.
 
 ## Next
 
 Add those four fields to `_agree_brief` and the Flying error text, run `-Only features-sky` once, then either
 extend the record (a held zoom set, or different sources) or fix the read if source and zoom are the same. The
 tolerance is not widened without that evidence.
+
+T454b did the first half. The mend is the depth itself: a map past its box counts at the zoom of the tile that reaches the
+point, not at its maximum. T572a has it, as part of one depth rule for every reader, and the second case with it.

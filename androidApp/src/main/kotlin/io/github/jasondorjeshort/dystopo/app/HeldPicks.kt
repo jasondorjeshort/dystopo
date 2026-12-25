@@ -114,9 +114,22 @@ class HeldPicks(
     /** The number of [key]'s answer now: another whenever the answer is another (see the class), never [generation]'s. */
     fun generationOf(key: BlockKey): Long = kept(key).generation
 
+    private val rewrittenCount = AtomicLong()
+
+    /**
+     * T569: how often a tile an area held was stored again under its copy's name, or went: what no area's versions or state tell,
+     * and unlike [generation] not moved by a tile that is new, the index's load or an area's new name.
+     */
+    val rewritten: Long get() = rewrittenCount.get()
+
+    /** The key last told as new: [stored] hears of it next, under the same lock. */
+    private var landed: String? = null
+
     /** The tile cache's hook (`TileCache.onIndex`): under its lock, so nothing is worked out here. */
-    fun indexChanged(key: String, @Suppress("UNUSED_PARAMETER") present: Boolean) {
+    fun indexChanged(key: String, present: Boolean) {
         val b = blockOf(key) ?: return
+        landed = key.takeIf { present }
+        if (!present && !loading() && counts(key)) rewrittenCount.incrementAndGet()
         synchronized(entries) { entries[b] }?.touched?.incrementAndGet() // before [generation] moves, for whoever looks again because it did
         if (loading()) pending = true else if (counts(key)) changes.incrementAndGet()
     }
@@ -124,7 +137,10 @@ class HeldPicks(
     /** The tile cache's other hook (`TileCache.onPut`): a tile was stored, perhaps again under the name of one held before. */
     fun stored(key: String) {
         val b = blockOf(key) ?: return
+        val new = landed == key
+        landed = null
         if (!counts(key)) return
+        if (!new) rewrittenCount.incrementAndGet()
         synchronized(entries) { entries[b] }?.let { it.stored.incrementAndGet(); it.touched.incrementAndGet() }
         changes.incrementAndGet()
     }

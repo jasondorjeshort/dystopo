@@ -19,6 +19,12 @@ class ElevationSource(
     val reach: PackBounds? = bounds,
     /** T565b: when its data was made or fetched: the newer first between two of equal depth, as the pick has it (ADR 0089 item 5). */
     val dateMs: Long = 0L,
+    /**
+     * T569: its tiles are drawn whole, as the map draws a downloaded area's: never faded at its box, and where it is asked
+     * first for a tile ([MergedTerrain.read]'s `first`) the whole tile is its, past the box too. While a read has one, held
+     * cells with no box included, `first` is asked in every tile.
+     */
+    val whole: Boolean = false,
     val read: (MercatorWindow) -> ElevationGrid?,
 ) {
     val online: Boolean get() = bounds == null
@@ -29,8 +35,9 @@ class ElevationSource(
  * owner's rule of 2026-11-22: "look at the highest resolution available at the point and expect to step down to a coarser
  * pack once it leaves the finer one"). For each cell of a window:
  *
- * 1. the offline maps whose box holds the cell, the deepest first ([ORDER]; T565b: then the newer data, then the name, the pick's
- *    steps over whole maps; T569 reads the pick itself, block by block);
+ * 1. what the phone holds whose box holds the cell, the deepest first ([ORDER]; T565b: then the newer data, then the name, the
+ *    pick's steps over whole maps). T569: where more than one could answer a tile, the caller's `first` says which the map draws
+ *    it from (the pick of the tile's block, ADR 0089 item 5), and that goes before the rest in the whole tile;
  * 2. then the online source, where it is in the list (the caller leaves it out offline, or where the data rules forbid it);
  *    T354: last whatever its depth while `onlineByDepth` is false (every caller today); true ranks it among the maps by its
  *    stored maximum, ahead of a map only where it stores deeper (ADR 0066 decision 2, T368 turns it on);
@@ -61,6 +68,21 @@ object MergedTerrain {
     val ORDER: Comparator<ElevationSource> = order(onlineByDepth = false)
 
     fun order(sources: List<ElevationSource>, onlineByDepth: Boolean = false): List<ElevationSource> = sources.sortedWith(order(onlineByDepth))
+
+    /**
+     * T569: [ordered] with [first] moved ahead, in its own order. With [onlineByDepth] an online source keeps its place by depth:
+     * before the first of them that stores less; not where [first] has one: the caller placed it.
+     */
+    fun putFirst(ordered: List<ElevationSource>, first: List<ElevationSource>, onlineByDepth: Boolean): List<ElevationSource> {
+        if (first.isEmpty()) return ordered
+        val out = ArrayList(first)
+        if (onlineByDepth && first.none { it.online }) for (o in ordered) if (o.online && o !in first) {
+            val at = out.indexOfFirst { !it.online && it.maxZoom < o.maxZoom }
+            if (at >= 0) out.add(at, o)
+        }
+        for (s in ordered) if (s !in out) out += s
+        return out
+    }
 
     /** The box a map's tiles cover: [bounds] widened to the whole tiles of its first zoom [minZoom]. */
     fun wholeTileReach(bounds: PackBounds, minZoom: Int): PackBounds {
@@ -119,26 +141,95 @@ object MergedTerrain {
      * only the band reads both. Where a later source has no value the earlier ones' answer stands. [bandM] 0 is the read
      * before T357 (the first source holding the cell gives all of it). A cell counts in [tally] for the source that gave it
      * the largest share.
+     *
+     * T569: [first] names, for a tile of the window's zoom, the sources asked before the others in that tile ([putFirst]); empty
+     * for the order as it is. It is asked once a tile, and only where the answer can matter: any tile once [sources] have a
+     * [ElevationSource.whole] one (an area holds whole cells, kilometres past its box), else a tile two held sources overlap, one
+     * a map's box cuts (a browsed tile fills it past the box), or one deeper than the map over it stores.
      */
-    fun read(w: MercatorWindow, sources: List<ElevationSource>, tally: Tally? = null, onlineByDepth: Boolean = false, bandM: Double = EdgeBlend.BAND_M): ElevationGrid {
+    fun read(
+        w: MercatorWindow, sources: List<ElevationSource>, tally: Tally? = null, onlineByDepth: Boolean = false, bandM: Double = EdgeBlend.BAND_M,
+        first: ((z: Int, x: Int, y: Int) -> List<ElevationSource>)? = null,
+    ): ElevationGrid {
         val ordered = order(sources, onlineByDepth)
-        val n = w.width * w.height
-        val lons = DoubleArray(w.width) { w.lonAt(it) }
-        val lats = DoubleArray(w.height) { w.latAt(it) }
-        // A window no box's band reaches (no cell centre on a box's edge or within bandM inside it) reads every cell whole:
-        // the same answer, with no weight to work out and no state beyond the values.
-        val band = if (bandM > 0 && ordered.any { s -> s.bounds?.let { reachesBand(it, lons, lats, bandM) } == true }) bandM else 0.0
-        val st = Blend(n, band > 0, tally != null, ordered.size)
-        for ((si, s) in ordered.withIndex()) blend(w, st, lons, lats, s, si, band, tally)
-        val values = st.finish()
-        tally?.let { t -> for ((si, s) in ordered.withIndex()) t.add(if (s.online) ONLINE else s.name, st.counts!![si]) }
-        val maps = ordered.filter { !it.online }
-        for (s in maps) if (s.reach != null && s.reach != s.bounds) fill(w, values, lons, lats, s, s.reach, tally)
+        val parts = if (first == null) emptyList() else split(w, ordered, first)
+        val values = if (parts.size < 2) {
+            val lead = parts.firstOrNull()?.first.orEmpty()
+            readPart(w, putFirst(ordered, lead, onlineByDepth), lead, tally, bandM)
+        } else {
+            val out = FloatArray(w.width * w.height)
+            for (p in parts) {
+                val pw = MercatorWindow(w.zoom, w.x0 + p.c0, w.y0 + p.r0, p.c1 - p.c0 + 1, p.r1 - p.r0 + 1, w.tileSize)
+                val v = readPart(pw, putFirst(ordered, p.first, onlineByDepth), p.first, tally, bandM)
+                for (j in 0 until pw.height) v.copyInto(out, (p.r0 + j) * w.width + p.c0, j * pw.width, (j + 1) * pw.width)
+            }
+            out
+        }
         tally?.let { t ->
             t.windows++
             t.missing += values.count { it.isNaN() }
         }
         return ElevationGrid(w.width, w.height, w.cellSizeMeters, values)
+    }
+
+    /** T569: the window's columns [c0]..[c1] and rows [r0]..[r1], whole tiles of its zoom but for its edges, that ask [first] before the rest. */
+    private class Part(val first: List<ElevationSource>, val c0: Int, val c1: Int, val r0: Int, val r1: Int)
+
+    /** T569: the window cut into rectangles of tiles with the same sources first; one when all have. */
+    private fun split(w: MercatorWindow, ordered: List<ElevationSource>, first: (Int, Int, Int) -> List<ElevationSource>): List<Part> {
+        val held = ordered.filter { !it.online }
+        if (held.isEmpty()) return emptyList()
+        val areas = ordered.any { it.whole }
+        val n = 1 shl w.zoom
+        val tx0 = w.x0.floorDiv(w.tileSize)
+        val tx1 = (w.x0 + w.width - 1).floorDiv(w.tileSize)
+        val ty0 = w.y0.floorDiv(w.tileSize)
+        val ty1 = (w.y0 + w.height - 1).floorDiv(w.tileSize)
+        fun of(tx: Int, ty: Int): List<ElevationSource> {
+            if (ty !in 0 until n) return emptyList()
+            val x = tx.mod(n)
+            val t = MergedTile.extent(w.zoom, x, ty, margin = 0.0)
+            val over = held.filter { EdgeBlend.overlaps(it.bounds!!, t) }
+            val asks = areas || over.size > 1 || over.any { w.zoom > it.maxZoom || !EdgeBlend.within(t, it.bounds!!) }
+            return if (asks) first(w.zoom, x, ty) else emptyList()
+        }
+        val rows = (ty0..ty1).map { ty -> (tx0..tx1).map { tx -> of(tx, ty) } }
+        val out = ArrayList<Part>()
+        var j = 0
+        while (j < rows.size) {
+            var j1 = j
+            while (j1 + 1 < rows.size && rows[j1 + 1] == rows[j]) j1++
+            var i = 0
+            while (i < rows[j].size) {
+                var i1 = i
+                while (i1 + 1 < rows[j].size && rows[j][i1 + 1] == rows[j][i]) i1++
+                out += Part(
+                    rows[j][i],
+                    maxOf(0, (tx0 + i) * w.tileSize - w.x0), minOf(w.width, (tx0 + i1 + 1) * w.tileSize - w.x0) - 1,
+                    maxOf(0, (ty0 + j) * w.tileSize - w.y0), minOf(w.height, (ty0 + j1 + 1) * w.tileSize - w.y0) - 1,
+                )
+                i = i1 + 1
+            }
+            j = j1 + 1
+        }
+        return out
+    }
+
+    /** [read]'s cells for a window over which the sources are asked in one order, [ordered], those of [first] whose tiles are [ElevationSource.whole] for every cell. */
+    private fun readPart(w: MercatorWindow, ordered: List<ElevationSource>, first: List<ElevationSource>, tally: Tally?, bandM: Double): FloatArray {
+        val n = w.width * w.height
+        val lons = DoubleArray(w.width) { w.lonAt(it) }
+        val lats = DoubleArray(w.height) { w.latAt(it) }
+        // A window no box's band reaches (no cell centre on a box's edge or within bandM inside it) reads every cell whole:
+        // the same answer, with no weight to work out and no state beyond the values.
+        val band = if (bandM > 0 && ordered.any { s -> !s.whole && s.bounds?.let { reachesBand(it, lons, lats, bandM) } == true }) bandM else 0.0
+        val st = Blend(n, band > 0, tally != null, ordered.size)
+        for ((si, s) in ordered.withIndex()) blend(w, st, lons, lats, s, si, band, tally, if (s.whole && s in first) null else s.bounds)
+        val values = st.finish()
+        tally?.let { t -> for ((si, s) in ordered.withIndex()) t.add(if (s.online) ONLINE else s.name, st.counts!![si]) }
+        val maps = ordered.filter { !it.online }
+        for (s in maps) if (s.reach != null && s.reach != s.bounds) fill(w, values, lons, lats, s, s.reach, tally)
+        return values
     }
 
     /**
@@ -241,11 +332,10 @@ object MergedTerrain {
      * its [EdgeBlend.weight] of the weight still to give; only the rectangle of those cells is read. The box is a run of the
      * window's columns and rows; in each row the cells past the band (weight 1) are one run, and the weight is worked out
      * only for the band's cells, from the row's and the column's distances to the sides ([EdgeBlend.weightOfM], the same
-     * number [EdgeBlend.weight] gives).
+     * number [EdgeBlend.weight] gives). T569: [box] is [s]'s, or null where every cell of the window is its to give.
      */
-    private fun blend(w: MercatorWindow, st: Blend, lons: DoubleArray, lats: DoubleArray, s: ElevationSource, si: Int, bandM: Double, tally: Tally?) {
-        val box = s.bounds
-        val whole = box == null || bandM <= 0 // the online source, or no band in the window: every cell it holds at weight 1
+    private fun blend(w: MercatorWindow, st: Blend, lons: DoubleArray, lats: DoubleArray, s: ElevationSource, si: Int, bandM: Double, tally: Tally?, box: PackBounds?) {
+        val whole = box == null || s.whole || bandM <= 0 // the online source, or no band in the window: every cell it holds at weight 1
         val width = w.width
         // The box's columns and rows (its edge included when whole; a cell on the edge has weight 0 otherwise).
         var ci0 = 0
