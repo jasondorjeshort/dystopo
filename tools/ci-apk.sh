@@ -4,9 +4,10 @@
 # Usage: bash tools/ci-apk.sh <commit> <out.apk>      (from any checkout; a short hash or a branch name will do)
 # Takes a running or finished run of that commit (its artifact is kept 3 days), else starts one; waits, a line a minute;
 # checks the download's sha256 and commit; signs; writes <out.apk> and <out.apk>.sha256. An <out.apk> already there is
-# deleted at the start: after a failure there is none.
+# deleted at the start, so after a failure there is none; only a usage error (not two arguments, or an output not named
+# *.apk) touches nothing.
 # Exit 0 done; 1 something is missing on this PC, or GitHub cannot be asked; 2 bad arguments, or a commit that is not on
-# the remote; 3 the run is red, was cancelled or took too long; 4 the artifact is missing or not what it should be;
+# the remote; 3 the run is red, was cancelled or took too long; 4 the run or its artifact is not what it should be;
 # 5 signing failed.
 # Environment: CI_APK_WAIT_MIN (60) the longest wait; CI_APK_POLL_S (20) the pause between two looks; CI_APK_SIGNER a
 # program in place of the SDK's apksigner (the test's stand-in).
@@ -58,17 +59,31 @@ sha=$(git rev-parse --verify -q "$1^{commit}") || die 2 "'$1' names no commit he
 [ -n "$(git for-each-ref --count=1 --contains "$sha" refs/remotes/origin)" ] || die 2 "$sha is on no branch of origin: push it first"
 name="debug-apk-$sha"
 
-# Every run is named by its commit (run-name in the workflow), so another call's run is never taken for this one's.
-# Prints "<id> <status> <conclusion>" for each run of this commit, newest first.
+# Every run is named by its commit (run-name in the workflow), so another call's run is never taken for this one's. The
+# name alone proves nothing: a pull request from a fork runs its own copy of the workflow file, under any name and with
+# any artifact. So a run counts only when this repository's own push or start made it, as GitHub's record of it says.
+fields='"\(.id) \(.status) \(.conclusion // "-") \(.event) \(.head_sha) \(.head_branch // "-") \(.head_repository.full_name // "-") \(.display_title)"'
+ours() {  # <event> <head sha> <head branch> <head repository> <title>
+  [ "${4,,}" = "${repo,,}" ] && [ "$5" = "debug APK $sha" ] || return 1
+  case "$1" in
+    push) [ "$2" = "$sha" ] ;;
+    workflow_dispatch) [ "$3" = main ] ;;
+    *) return 1 ;;
+  esac
+}
+# Prints "<id> <status> <conclusion>" for each such run of this commit, newest first.
 runs() {
-  gh run list -R "$repo" --workflow "$WORKFLOW" --limit 100 --json databaseId,displayTitle,status,conclusion \
-    --jq ".[] | select(.displayTitle == \"debug APK $sha\") | \"\(.databaseId) \(.status) \(.conclusion)\"" | tr -d '\r'
+  local rows r status conclusion event head branch from title
+  rows=$(gh api "repos/$repo/actions/workflows/$WORKFLOW/runs?per_page=100" --jq ".workflow_runs[] | $fields" < /dev/null | tr -d '\r') || return 1
+  while read -r r status conclusion event head branch from title; do
+    if ours "$event" "$head" "$branch" "$from" "$title"; then echo "$r $status $conclusion"; fi
+  done <<< "$rows"
 }
 has_artifact() {
   [ -n "$(gh api "repos/$repo/actions/runs/$1/artifacts" --jq ".artifacts[] | select(.name == \"$name\" and .expired == false) | .id" < /dev/null)" ]
 }
 
-known=$(runs) || die 1 "gh run list failed"
+known=$(runs) || die 1 "GitHub did not list the runs"
 id=""
 while read -r r status conclusion; do
   [ -n "$r" ] || continue
@@ -80,11 +95,11 @@ if [ -n "$id" ]; then
 else
   gh workflow run "$WORKFLOW" -R "$repo" --ref main -f "commit=$sha" >/dev/null || die 1 "the workflow could not be started"
   while [ -z "$id" ]; do
-    [ $((SECONDS - start)) -lt 180 ] || die 3 "the run started for $sha did not appear within 3 minutes"
     sleep $((poll_s < 5 ? poll_s : 5))
     while read -r r _; do
       if [ -n "$r" ] && ! grep -q "^$r " <<< "$known"; then id=$r; break; fi
     done <<< "$(runs)"
+    [ -n "$id" ] || [ $((SECONDS - start)) -lt $((wait_min < 3 ? wait_min * 60 : 180)) ] || die 3 "the run started for $sha did not appear in time"
   done
   echo "ci-apk: started run $id for $sha"
 fi
@@ -94,15 +109,19 @@ echo "ci-apk: $url"
 said=$SECONDS
 missed=0
 while true; do
-  if state=$(gh run view "$id" -R "$repo" --json status,conclusion --jq '"\(.status) \(.conclusion)"' | tr -d '\r') && [ -n "$state" ]; then
+  # The run's own record, by its id; the last look, just before the download, is checked like the first.
+  if record=$(gh api "repos/$repo/actions/runs/$id" --jq "$fields" < /dev/null | tr -d '\r') && [ -n "$record" ]; then
     missed=0
+    read -r _ status conclusion event head branch from title <<< "$record"
+    ours "$event" "$head" "$branch" "$from" "$title" || die 4 "run $id is not this repository's own run of $sha (event $event, from $from, branch $branch, head $head)"
+    state="$status $conclusion"
   else
     missed=$((missed + 1)); state="not read"
     [ $missed -lt 10 ] || die 1 "GitHub did not answer 10 times in a row about run $id"
   fi
   [ "${state%% *}" = completed ] && break
   [ $((SECONDS - start)) -lt $((wait_min * 60)) ] || die 3 "run $id is not done after $wait_min minutes ($url)"
-  if [ $((SECONDS - said)) -ge 60 ]; then said=$SECONDS; echo "ci-apk: $(date +%H:%M) ${state% }, $(((SECONDS - start) / 60)) min"; fi
+  if [ $((SECONDS - said)) -ge 60 ]; then said=$SECONDS; echo "ci-apk: $(date +%H:%M) ${state% -}, $(((SECONDS - start) / 60)) min"; fi
   sleep "$poll_s"
 done
 if [ "${state#* }" != success ]; then

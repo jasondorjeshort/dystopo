@@ -2,7 +2,8 @@
 origin named on github.com, a stand-in for gh (a folder of files says which runs there are, how they end and what their
 artifact holds) and one for apksigner. Good: a finished run is taken, a missing one is started with the full hash, a run
 of another commit is not taken. Bad, each with its exit code and no APK, an older one deleted: a wrong commit, one that is
-not pushed, a red run, a missing artifact, a wrong sha256, an artifact of another commit, a failed signature. Needs Git
+not pushed, a red or cancelled run, one that takes too long, a pull request's or a fork's run and a push run of another
+commit under this one's name, a missing artifact, a wrong sha256, an artifact of another commit, a failed signature. Needs Git
 Bash on Windows (found beside git) or bash elsewhere; skipped without one.
 
     python -I tools/test_ci_apk.py
@@ -20,26 +21,27 @@ here = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(here, "ci-apk.sh").replace("\\", "/")
 WORKFLOW = os.path.join(here, "..", ".github", "workflows", "debug-apk.yml")
 
-# The state folder: runs ("<id> <commit> <status> <conclusion>" a line, newest first), artifact/ (what a download gives;
-# none: no artifact), next (the line a start adds), asked (every call).
+# The state folder: runs (a line each, newest first, as the script's --jq prints them; see run()), record (what a run's own
+# record says instead of its line in runs), artifact/ (what a download gives; none: no artifact), next (the line a start
+# adds), asked (every call).
 GH = r'''#!/usr/bin/env bash
 d=$(dirname "$0")/state
 echo "$*" >> "$d/asked"
 case "$1 $2" in
-  "run list")
-    want=$(printf '%s' "$*" | sed -nE 's/.*debug APK ([0-9a-f]{40}).*/\1/p')
-    while read -r id commit status conclusion; do [ "$commit" = "$want" ] && echo "$id $status $conclusion"; done < "$d/runs"; exit 0 ;;
   "workflow run") cat "$d/runs" >> "$d/next"; mv "$d/next" "$d/runs" ;;
-  "run view") case "$*" in *--log-failed*) echo "build	step	it broke" ;; *) grep "^$3 " "$d/runs" | cut -d' ' -f3- ;; esac ;;
+  "run view") echo "build	step	it broke" ;;
   "run download") [ -d "$d/artifact" ] || exit 1
     while [ "$1" != -D ]; do shift; done; cp "$d/artifact/"* "$2/" ;;
-  "api "*) if [ -d "$d/artifact" ]; then echo 1; fi ;;
+  "api repos/example/repo/actions/workflows/debug-apk.yml/runs"*) cat "$d/runs" ;;
+  "api "*/artifacts) if [ -d "$d/artifact" ]; then echo 1; fi ;;
+  "api repos/example/repo/actions/runs/"*) if [ -e "$d/record" ]; then cat "$d/record"; else grep "^${2##*/} " "$d/runs"; fi ;;
   *) exit 9 ;;
 esac
 '''
 SIGNER = r'''#!/usr/bin/env bash
 d=$(dirname "$0")/state
 if [ "$1" = verify ]; then [ ! -e "$d/badsign" ] || exit 1; echo "Signer #1 certificate SHA-256 digest: 00"; exit 0; fi
+[ ! -e "$d/nosign" ] || exit 1
 while [ "$1" != --out ]; do shift; done
 { cat "$3"; echo signed; } > "$2"
 '''
@@ -123,7 +125,13 @@ class CiApk(unittest.TestCase):
 
     def runs(self, *lines, start=None):
         self.write(os.path.join(self.state, "runs"), "".join(l + "\n" for l in lines))
-        self.write(os.path.join(self.state, "next"), (start or f"99 {self.sha} completed success") + "\n")
+        self.write(os.path.join(self.state, "next"), (start or self.run_line(99)) + "\n")
+
+    def run_line(self, id, commit=None, state="completed success", event="workflow_dispatch", head=None, branch="main",
+                 repo="example/repo"):
+        """A run named by `commit` (self.sha); a start's head is main's, a push's the commit pushed."""
+        commit = commit or self.sha
+        return f"{id} {state} {event} {head or (commit if event == 'push' else self.other)} {branch} {repo} debug APK {commit}"
 
     def artifact(self, commit, sha256=None):
         d = os.path.join(self.state, "artifact")
@@ -163,12 +171,43 @@ class CiApk(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(os.path.join(self.tmp, "out"))), ["a.apk", "a.apk.sha256"])
 
     def test_a_finished_run_of_the_commit_is_taken(self):
-        self.runs(f"8 {self.other} completed success", f"7 {self.sha} completed success")
+        self.runs(self.run_line(8, self.other), self.run_line(7))
         self.succeeds(7)
         self.assertNotIn("workflow run", self.asked())
 
+    def test_a_push_run_of_the_commit_is_taken(self):
+        self.runs(self.run_line(7, event="push", branch="task/T1"))
+        self.succeeds(7)
+        self.assertIn("run download 7 ", self.asked())
+
+    def foreign(self):
+        """Runs that bear the commit's name and have an artifact but are not this repository's own run of it."""
+        return {"a pull request": self.run_line(7, event="pull_request", head=self.sha),
+                "a fork's push": self.run_line(7, event="push", repo="someone/repo"),
+                "a deleted fork": self.run_line(7, event="push", repo="-"),
+                "a push of another commit": self.run_line(7, event="push", head=self.other),
+                "a start on another branch": self.run_line(7, branch="task/T1")}
+
+    def test_a_foreign_run_is_not_taken_from_the_list(self):
+        self.env["CI_APK_WAIT_MIN"] = "0"
+        for what, line in self.foreign().items():
+            with self.subTest(what):
+                self.write(self.out, "an older APK")
+                self.runs(line, start=line.replace("7 ", "99 ", 1))  # nor when it appears after a start
+                self.fails(3, "did not appear")
+                self.assertNotIn("run download", self.asked())
+
+    def test_a_run_whose_own_record_is_foreign_is_refused(self):
+        self.runs(self.run_line(7))
+        for what, line in self.foreign().items():
+            with self.subTest(what):
+                self.write(self.out, "an older APK")
+                self.write(os.path.join(self.state, "record"), line + "\n")
+                self.fails(4, "not this repository's own run")
+                self.assertNotIn("run download", self.asked())
+
     def test_a_run_is_started_when_there_is_none_but_a_red_one_or_another_commits(self):
-        self.runs(f"8 {self.other} in_progress ", f"7 {self.sha} completed failure")
+        self.runs(self.run_line(8, self.other, "in_progress -"), self.run_line(7, state="completed failure"))
         self.succeeds(99, "main", self.out)  # a branch name is resolved to its full hash
         self.assertIn(f"workflow run debug-apk.yml -R example/repo --ref main -f commit={self.sha}", self.asked())
 
@@ -185,8 +224,17 @@ class CiApk(unittest.TestCase):
         self.assertTrue(os.path.isfile(self.out))
 
     def test_a_red_run(self):
-        self.runs(start=f"99 {self.sha} completed failure")
+        self.runs(start=self.run_line(99, state="completed failure"))
         self.fails(3, "it broke")
+
+    def test_a_cancelled_run(self):
+        self.runs(start=self.run_line(99, state="completed cancelled"))
+        self.fails(3, "ended 'cancelled'")
+
+    def test_a_run_that_takes_too_long(self):
+        self.env["CI_APK_WAIT_MIN"] = "0"
+        self.runs(self.run_line(7, state="in_progress -"))
+        self.fails(3, "not done after 0 minutes")
 
     def test_a_missing_artifact(self):
         shutil.rmtree(os.path.join(self.state, "artifact"))
@@ -203,6 +251,10 @@ class CiApk(unittest.TestCase):
     def test_an_artifact_of_another_commit(self):
         self.artifact(self.other)
         self.fails(4, f"of commit '{self.other}'")
+
+    def test_a_failing_sign(self):
+        self.write(os.path.join(self.state, "nosign"), "")
+        self.fails(5, "could not sign")
 
     def test_a_signature_that_does_not_verify(self):
         self.write(os.path.join(self.state, "badsign"), "")
