@@ -34,5 +34,5 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 
 - `docs/findings/2026-12-05-sky-agree-flying-spread-over-tolerance-at-one-zoom.md`: cause read, T572d mends it.
 - `docs/findings/2026-12-22-the-app-gone-in-the-tours-quiet-wait.md`: the next tour that loses the app names the reason.
-- `docs/findings/2026-12-25-the-app-did-not-answer-once-in-a-search-step.md`: save the evidence before any reboot.
+- `docs/findings/2026-12-25-the-app-did-not-answer-once-in-a-search-step.md`: a second hang was the emulator's graphics after a boot; the sweep's boot wants a real screenshot before the block alpha.
 - `docs/findings/2026-12-24-maplibre-stops-drawing-before-the-picture-is-whole.md`: cause unknown; not seen again in forty first starts.
