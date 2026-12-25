@@ -215,7 +215,7 @@ class OnlineOverlaySnapshotTest {
         assertTrue(coarse.downloadEnabled)
         assertEquals("Download this area", coarse.downloadText)
         assertEquals("Online · on this phone", coarse.text)
-        assertEquals("On this phone at medium detail, with routing and place search", io.github.jasondorjeshort.dystopo.app.areas.heldLine(coarse.held))
+        assertEquals("On this phone at medium detail", io.github.jasondorjeshort.dystopo.app.areas.heldLine(coarse.held))
         assertNull(io.github.jasondorjeshort.dystopo.app.areas.nothingNewLine(coarse.held))
         // A full-detail map: nothing new. The button names it and is disabled; the chip says on this phone.
         val fine = ui(OnlineTiles.PACK, held(map("rainier-fine", 14, 14)))

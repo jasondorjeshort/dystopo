@@ -206,7 +206,7 @@ assert [f["what"] for f in part.t342_assertions(t418_both_off(True, None))] == [
 def t343_card(case, held=None, nothing_new=None, can=True, source="on this phone", enabled=True):
     return {"case": case, "errors": [], "heldLine": held, "nothingNew": nothing_new, "canDownload": can, "source": source,
             "button": {"shown": True, "enabled": enabled}}
-t343_good = {"cards": [t343_card("coarser", held="On this phone at low detail, with routing and place search"),
+t343_good = {"cards": [t343_card("coarser", held="On this phone at low detail"),
                        t343_card("nothing-new", held="On this phone at full detail", nothing_new=f"Already on this phone in {F}: nothing new at this detail",
                                  can=False, enabled=False),
                        t343_card("nothing", source="no data here")]}
