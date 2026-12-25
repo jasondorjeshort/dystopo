@@ -106,7 +106,7 @@ internal class BlockGather(
 
     /** A block in memory. */
     private class Open(val key: BlockKey, val copy: String) {
-        val tiles = ConcurrentHashMap<Int, BlockTile>()
+        val tiles: MutableMap<Int, BlockTile> = ConcurrentHashMap()
 
         /** When each part of it was fetched. */
         val dates = ArrayList<Long>()
