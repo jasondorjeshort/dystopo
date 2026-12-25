@@ -210,7 +210,7 @@ name, and the old tile is found again if the old elevation comes back before it 
   though cells past the map, beside its ground, are not on the phone yet: `h` after its name, and no fade toward them. Any other tile
   that misses elevation outside the maps asks for it and waits, as before T568. A map's edge tile looked at online too is still the map's
   while its bytes are the same: known from T602's comparison (`ServedTiles.knownMapsOwn`), never read for an ask. After a start of the
-  app a copy counts as another's until the look every 2 s has compared it.
+  app, and after a copy was written again with another size (sharpened), it counts as another's until the look every 2 s has compared it.
 - **Not kept:** a tile made while its elevation changed (each tile really read, a fetched one too, must be the one the look after the making names),
   or from a tile whose file was gone or that will be sharpened.
 - **At an area's border** the elevation fades over 300 m into the next zoom held, as at a map's edge, by where the place is and which
@@ -222,7 +222,7 @@ name, and the old tile is found again if the old elevation comes back before it 
 - **Cliff ticks:** over an area's elevation, and for an area's own vector tiles, the downhill side is read from the pick. A tile asked for
   again costs no look at the elevation until something an area or a map holds changes, and none at all with no area on the phone.
   While an area downloads over the view, a vector tile whose ticks alone changed waits for the end of the download, or until no
-  elevation has landed under such tiles for 30 s; then all are drawn at once.
+  elevation has landed under such tiles for 30 s; then all are drawn at once, in a view that is never loaded too (this wait counts for T602's).
 - **Redraws:** `ServedTiles` has each elevation tile of the list; one beside the tile's own ground counts only when an area's comes or goes. What the looks cost: `GET /holdings` `picks.looks`.
 - **Shade has no tile made from stale neighbours** as lines have (`staleContour`): one that misses elevation is not kept, and is drawn
   again by `demFailed` or the sharpening.

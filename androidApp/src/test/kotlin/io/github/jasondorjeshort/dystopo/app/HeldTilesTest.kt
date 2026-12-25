@@ -547,4 +547,30 @@ class HeldTilesTest {
         assertFalse(o.knownMapsOwn(other.find(Holdings.Role.DEM, z, x, y)!!), "other bytes")
         assertFalse(s.knownMapsOwn(held(listOf(cut), emptyList(), true).find(Holdings.Role.DEM, z, x, y)!!), "a map's is not a browsed one")
     }
+
+    /** T568: a view's tile sharpened behind is written again under its copy's name: what was known of the one before is not said of it. */
+    @Test
+    fun aBrowsedTileWrittenAgainIsComparedAgain() {
+        val (z, x, y) = tile(12)
+        var stored = byteArrayOf(1, 2, 3)
+        val phone = held(listOf(map("cut", 12, small)), emptyList(), true, cache(14, setOf(Triple(z, x, y)))) { _, _ -> stored }
+        val s = ServedTiles(sizeOf = { _, _, _, _ -> stored.size.toLong() })
+        fun known() = s.knownMapsOwn(phone.find(Holdings.Role.DEM, z, x, y)!!)
+        fun mapsOwn() = s.mapsOwn(s.copyOf(phone.find(Holdings.Role.DEM, z, x, y)), phone)
+        known()
+        s.compareAsked(phone)
+        assertFalse(known(), "other bytes")
+        assertFalse(mapsOwn())
+        stored = mapBytes
+        assertFalse(known(), "not compared yet")
+        s.compareAsked(phone)
+        assertTrue(known())
+        assertTrue(mapsOwn())
+        stored = byteArrayOf(1, 2, 3)
+        assertFalse(known(), "and back")
+        // The fetch behind tells it of the bytes as they are stored now.
+        stored = byteArrayOf(4, 5)
+        s.sameAsMap(phone.find(Holdings.Role.DEM, z, x, y)!!.copy, z, x, y, "map:cut")
+        assertTrue(known())
+    }
 }

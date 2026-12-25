@@ -149,6 +149,30 @@ class ServedTilesTest {
         assertEquals(listOf(a), s.stale({ true }, { true }, at = 42_000) { over(4) }, "the download ended")
     }
 
+    /** T602's end of the wait, joined: a view that never gets whole (offline) draws the ticks at the very look that lets them go, and once. */
+    @Test
+    fun ticksLetGoAreDrawnAtOnceInAViewThatGetsNoFurther() {
+        fun over(tiles: Int) = map + List(4) { ServedTiles.Copy(if (it < tiles) "s/dem" else null, if (it < tiles) ServedTiles.Of.AREA else ServedTiles.Of.NOTHING, ticks = true) }
+        val s = ServedTiles()
+        val stuck = io.github.jasondorjeshort.dystopo.app.online.BehindHold.View(whole = false, idle = false, moving = false, onScreen = true, pending = 0, lastTileAt = 900, lastCameraAt = 500)
+        s.note(a, over(0), at = 10)
+        s.note(b, map, at = 10)
+        assertEquals(emptyList(), s.stale({ true }, at = 1_000, downloading = true) { t -> if (t == a) over(4) else map })
+        assertEquals(0L, s.vectorsWaited)
+        val at = 1_000 + ServedTiles.WAIT_MS
+        // Another copy answers the tile beside it just then: one redraw for both, and no second wait.
+        assertEquals(setOf(a, b), s.stale({ true }, at = at, downloading = true) { t -> if (t == a) over(4) else area }.toSet())
+        assertEquals(ServedTiles.WAIT_MS, s.vectorsWaited)
+        assertTrue(stuck.refreshDue(at, loaded = false, waited = s.vectorsWaited))
+        assertFalse(stuck.refreshDue(at, loaded = false, waited = 0L), "counted from this look they would wait once more")
+        s.note(a, over(4), at = at)
+        s.note(b, area, at = at)
+        assertEquals(emptyList(), s.stale({ true }, at = at + 2_000, downloading = true) { t -> if (t == a) over(4) else area }, "once")
+        // One that did not wait here waits for its view as any other.
+        assertEquals(listOf(b), s.stale({ true }, at = at + 4_000) { t -> if (t == a) over(4) else map })
+        assertEquals(0L, s.vectorsWaited)
+    }
+
     /** The bytes are compared for the tile's own ground alone: a neighbour's change redraws nothing, so nothing is read for it. */
     @Test
     fun aNeighboursBrowsedCopyIsNotCompared() {
