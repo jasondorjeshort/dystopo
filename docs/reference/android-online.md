@@ -206,6 +206,9 @@ name, and the old tile is found again if the old elevation comes back before it 
   a map's (they were not kept at all before). They lie in `v2-<unit>-512-pick/`, `shade1-<options>-pick/` and `cliffs1-pick-pick/` of
   the contour cache as `<y>.pick-<name>.<ext>`, one for each tile. `n` after the name: the network was asked for elevation nobody on
   the phone holds. Tiles from the maps alone and from the online source alone are kept as before, so no warm-up is lost.
+- **What waits for the network** (`PickRule`): the looks never do. A tile whose own ground the maps have is made at once from what is held,
+  though cells past the map, beside its ground, are not on the phone yet: `h` after its name, and no fade toward them. Any other tile
+  that misses elevation outside the maps asks for it and waits, as before T568.
 - **Not kept:** a tile made while its elevation changed (each tile really read, a fetched one too, must be the one the look after the making names),
   or from a tile whose file was gone or that will be sharpened.
 - **At an area's border** the elevation fades over 300 m into the next zoom held, as at a map's edge, by where the place is and which
@@ -213,6 +216,7 @@ name, and the old tile is found again if the old elevation comes back before it 
   tiles themselves (`/dem`) are answered as they are stored. Between two sources of the same depth there is no fade.
 - **At a map's box:** a map's tile reaching past the box fades from 300 m inside the box into what others hold there, and past it theirs is
   drawn; where nobody holds one the map's own cells stand. While the network may be asked the tile counts whole: the ground past it comes as deep.
+  A map whose file says that its edge tiles are whole (`PackPrecedence.wholeElevation`, T602) has no box here, online or offline.
 - **Cliff ticks:** over an area's elevation, and for an area's own vector tiles, the downhill side is read from the pick. A tile asked for
   again costs no look at the elevation until something an area or a map holds changes, and none at all with no area on the phone.
   While an area downloads over the view, a vector tile whose ticks alone changed waits for the end of the download, or until no

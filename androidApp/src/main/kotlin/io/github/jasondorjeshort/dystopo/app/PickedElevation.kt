@@ -27,7 +27,7 @@ import kotlin.math.floor
  * after a restart, and where the same tiles lie in another store under the same copy's name. What a tile's copy and bytes are
  * named by, and what that relies on: [ElevationLooks.storedName].
  */
-class PickedElevation private constructor(private val tiles: LinkedHashMap<TileId, HeldTile?>, private val top: Set<TileId>, private val core: Set<TileId>, private val named: Map<TileId, String>, private val cuts: Map<TileId, PackBounds>, /** [HeldPicks.generation] as it was looked at. */ val generation: Long) {
+class PickedElevation private constructor(private val tiles: LinkedHashMap<TileId, HeldTile?>, private val top: Set<TileId>, private val core: Set<TileId>, private val named: Map<TileId, String>, private val cuts: Map<TileId, PackBounds>, private val full: Set<TileId>, /** [HeldPicks.generation] as it was looked at. */ val generation: Long) {
     /** A square or box of cells of [zoom] from ([x], [y]) on (global pixels); [halo] of them on each side are the neighbours' ground. */
     class Window(val zoom: Int, val x: Int, val y: Int, val width: Int, val height: Int = width, val halo: Int = 0)
 
@@ -49,7 +49,7 @@ class PickedElevation private constructor(private val tiles: LinkedHashMap<TileI
     fun core(ok: (TileId, HeldTile?) -> Boolean): Boolean = core.all { it !in top || ok(it, tiles[it]) }
 
     /** The tiles at the zoom read that no copy holds whole. */
-    val lacking: List<TileId> by lazy { top.filter { !whole(tiles[it]) } }
+    val lacking: List<TileId> by lazy { top.filter { it !in full } }
 
     /** Tile z/x/y is held, or too far from what is read to matter. */
     fun has(z: Int, x: Int, y: Int): Boolean = TileId(z, x, y).let { it !in tiles || tiles[it] != null }
@@ -84,25 +84,30 @@ class PickedElevation private constructor(private val tiles: LinkedHashMap<TileI
         private const val WIDE = 2
 
         fun isArea(h: HeldTile?): Boolean = h != null && !h.ofMap && (h.how == HeldTile.How.PICK || h.how == HeldTile.How.HOLDER)
-        private fun whole(h: HeldTile?): Boolean = h != null && !h.clipped
 
         /**
          * What [find] gives for [windows], of which the first is the made tile's own; [low] is the shallowest zoom anything is held at,
          * [stored] names a held tile by its copy and its bytes. A window more than [WIDE] zooms above [low] is of a tile no view asks
-         * for: it would read a great many tiles, and nothing is looked up. [box] is where a map's tile is cut (null: it counts whole).
+         * for: it would read a great many tiles, and nothing is looked up. [box] is where a map's tile is cut (null: it counts whole); [whole]
+         * says of a clipped tile that its map holds it whole all the same: no box cuts it, and it is lacking nowhere.
          */
         fun of(windows: List<Window>, low: Int, stored: (HeldTile) -> String, box: (HeldTile) -> PackBounds? = { null }, generation: Long = 0L, whole: (HeldTile) -> Boolean = { false }, find: (z: Int, x: Int, y: Int) -> HeldTile?): PickedElevation {
             val tiles = LinkedHashMap<TileId, HeldTile?>()
             val top = HashSet<TileId>()
             val core = HashSet<TileId>()
+            val full = HashSet<TileId>()
             for ((i, w) in windows.withIndex()) {
                 if (low - w.zoom > WIDE) continue
                 val first = w.zoom.coerceIn(low, maxOf(low, HeldTiles.MAX_DEM))
                 for (z in first downTo low) {
                     var all = true
                     forTiles(w, z, own = false) { t ->
-                        val h = tiles.getOrPut(t) { find(t.z, t.x, t.y)?.takeUnless { it.how == HeldTile.How.OVERVIEW } }
-                        if (!whole(h)) all = false
+                        if (t !in tiles) {
+                            val h = find(t.z, t.x, t.y)?.takeUnless { it.how == HeldTile.How.OVERVIEW }
+                            tiles[t] = h
+                            if (h != null && (!h.clipped || whole(h))) full += t
+                        }
+                        if (t !in full) all = false
                         if (z == first) top += t
                     }
                     if (i == 0) forTiles(w, z, own = true) { core += it }
@@ -112,14 +117,14 @@ class PickedElevation private constructor(private val tiles: LinkedHashMap<TileI
             val named = HashMap<TileId, String>()
             val cuts = HashMap<TileId, PackBounds>()
             for ((t, h) in tiles) if (h != null) {
-                if (h.clipped) box(h)?.let { cuts[t] = it }
-                named[t] = (if (t in cuts) "cut:" else if (h.clipped) "part:" else "") + stored(h)
+                if (t !in full) box(h)?.let { cuts[t] = it }
+                named[t] = (if (t in cuts) "cut:" else if (t !in full) "part:" else "") + stored(h)
             }
-            return PickedElevation(tiles, top, core, named, cuts, generation)
+            return PickedElevation(tiles, top, core, named, cuts, full, generation)
         }
 
         /** Nothing looked at. */
-        fun none(generation: Long) = PickedElevation(LinkedHashMap(), emptySet(), emptySet(), emptyMap(), emptyMap(), generation)
+        fun none(generation: Long) = PickedElevation(LinkedHashMap(), emptySet(), emptySet(), emptyMap(), emptyMap(), emptySet(), generation)
 
         /** The tiles of zoom [z] under [w]: with [own] under its ground alone, else with its halo and the band. */
         private fun forTiles(w: Window, z: Int, own: Boolean, f: (TileId) -> Unit) {
@@ -199,11 +204,18 @@ class PickRule(private val source: Boolean, private val allowed: () -> Boolean, 
      */
     fun ours(e: PickedElevation, inside: Boolean, near: Boolean): Boolean = e.areas || source && (near || e.maps) && !onlyMaps(e, inside)
 
-    /** The network is asked for what nobody holds outside the maps, and the tile waits for it. */
-    fun asks(e: PickedElevation, inside: Boolean): Boolean = lacks(e)
+    /**
+     * The network is asked for what nobody holds outside the maps, and the tile waits for it. Not where the maps have its own ground and only
+     * some cells past them are missing: it is made at once from what is held, as a map alone makes it (T602: the picture first).
+     */
+    fun asks(e: PickedElevation, inside: Boolean): Boolean = lacks(e) && !onlyMaps(e, inside)
 
-    /** Of a tile that does not ask, the elevation tiles nobody holds that are no border; null: each is one. */
-    fun open(e: PickedElevation, inside: Boolean): ((z: Int, x: Int, y: Int) -> Boolean)? = null
+    /**
+     * Of a tile that does not ask, the elevation tiles nobody holds that are no border; null: each is one. The ground past the maps is as
+     * deep as theirs while the network may be asked, and the tile there, which asks, does not fade at this one: nor does this one.
+     */
+    fun open(e: PickedElevation, inside: Boolean): ((z: Int, x: Int, y: Int) -> Boolean)? =
+        if (lacks(e) && onlyMaps(e, inside)) ({ z, x, y -> !inMaps(z, x, y) }) else null
 
     private fun lacks(e: PickedElevation) = source && e.lacking.any { !inMaps(it.z, it.x, it.y) } && allowed()
 }
@@ -219,7 +231,7 @@ class PickRule(private val source: Boolean, private val allowed: () -> Boolean, 
  *
  * [settled] tells of a tile's bytes that they stay as they are: false for one that is sharpened behind (T404).
  *
- * [open] ([PickRule.open]): what nobody holds there is no border though it is not asked for.
+ * [open] ([PickRule.open]): what nobody holds there is no border though it is not asked for, and the name says so.
  */
 class PickedTile(
     val from: PickedElevation, val asks: Boolean, private val low: Int, private val decoded: DecodedTiles, private val nameHeld: (HeldTile) -> String,
@@ -241,7 +253,7 @@ class PickedTile(
     /** After the making: everything it was made from is the online source's. */
     val alone: Boolean get() = after?.let { !ours(it) } == true
 
-    private fun nameOf(e: PickedElevation, asks: Boolean) = e.name + if (asks) "n" else ""
+    private fun nameOf(e: PickedElevation, asks: Boolean) = e.name + if (asks) "n" else if (open != null) "h" else ""
 
     /**
      * What the tile is made from, faded where the depth changes ([DepthBlend]). [fetch] gives the cells of a tile nobody holds, where
@@ -250,7 +262,7 @@ class PickedTile(
     fun surface(fetched: (z: Int, x: Int, y: Int) -> Boolean = { _, _, _ -> false }, fetch: (z: Int, x: Int, y: Int) -> Read? = { _, _, _ -> null }): DepthBlend {
         asked = fetched
         read.clear()
-        return DepthBlend(low, HeldTiles.MAX_DEM, has = { z, x, y -> from.has(z, x, y) || fetched(z, x, y) }, cut = if (from.hasCuts) from::cut else null) { z, x, y ->
+        return DepthBlend(low, HeldTiles.MAX_DEM, has = { z, x, y -> from.has(z, x, y) || fetched(z, x, y) || open?.invoke(z, x, y) == true }, cut = if (from.hasCuts) from::cut else null) { z, x, y ->
             val h = from.at(z, x, y)
             if (h != null) read(h, from.nameAt(z, x, y)!!)
             else if (fetched(z, x, y)) TileId(z, x, y).let { t -> if (t !in read) read[t] = fetch(z, x, y); read[t]?.cells } // once: every zoom of the surface sees the same
