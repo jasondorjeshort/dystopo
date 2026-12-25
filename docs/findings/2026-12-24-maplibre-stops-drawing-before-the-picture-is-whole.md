@@ -48,7 +48,18 @@ So the reason is not known. Not looked at: the file source and the HTTP client b
 **The guard** (T602, `RepaintWatch.kt`): a map with a partial picture, nothing pending and no frame for 2 s asks for one by itself, then after 4, 8, 16 and 32 s, at
 most five in a row; a tile that came or a camera move starts the count again. `GET /health` `map.repaintKicksOwn` counts them: a rising figure in the field is this finding.
 
+**The guard does not mend every such view.** Once, in airplane mode, a view stayed partial for all of the 135 s it was watched, though the app asked for
+five frames of its own. The network had been cut just before the camera moved to that view (z11 beside the Rainier map, nothing browsed kept, no area). No elevation fetch
+was in flight, ten had landed, and none waited to be started; the app asks for a frame only with no tile pending at its server, so none was. Which tiles MapLibre
+still missed is not known: the request log and the tiles' answers were not saved. Three more offline views (one of them this view with an area under it) were whole within 3 to 4 s.
+What waited on that view, an elevation refresh for a tile that had landed, no longer does (`BehindHold.View.refreshDue`: 3 s with nothing coming, 20 s at most).
+
+**Seen beside it, and left.** Tiles that landed for one view and were not yet drawn when the camera moved on are drawn once the next view is whole. They join that view's
+own refresh where it fetches elevation behind itself; where it does not, its elevation and contours are made once more with nothing changed, as in v0.1.60.
+Leaving that out means comparing every drawn tile's copy before a refresh and remembering the tiles out of view, at the risk of one left undrawn.
+
 ## Next
 
+- The next time: the request log, each tile's last answer, the server's open requests and the phone's log, saved before anything asks for a frame.
 - With T602's build, ten first starts after a dropped file cache beside ten of v0.1.60: how many hang, and whether the guard's one frame makes the picture whole.
 - If it matters more: MapLibre's own log of tile operations (`onTileAction`) in a hung start says whether the last tiles were laid out (`EndParse`) before the last frame or never told.

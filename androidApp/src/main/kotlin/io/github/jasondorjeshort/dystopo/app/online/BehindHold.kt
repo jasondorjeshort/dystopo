@@ -12,7 +12,22 @@ package io.github.jasondorjeshort.dystopo.app.online
  */
 class BehindHold<T>(private val quietMs: Long = QUIET_MS, private val mostMs: Long = MOST_MS, private val keep: Int = KEEP, private val endMs: Long = END_MS) {
     /** What the map says of itself at a look; times in elapsed ms, 0 for never. */
-    class View(val whole: Boolean, val idle: Boolean, val moving: Boolean, val onScreen: Boolean, val pending: Int, val lastTileAt: Long, val lastCameraAt: Long)
+    class View(val whole: Boolean, val idle: Boolean, val moving: Boolean, val onScreen: Boolean, val pending: Int, val lastTileAt: Long, val lastCameraAt: Long) {
+        /**
+         * The picture gets no further since [since] or the last camera move, the later one: nothing asked for and no tile for [quietMs],
+         * or [mostMs] gone by. A tile that fails, no network: such a view is never whole.
+         */
+        fun stuck(now: Long, since: Long, quietMs: Long = QUIET_MS, mostMs: Long = MOST_MS): Boolean {
+            val from = maxOf(since, lastCameraAt)
+            return !moving && (now - from >= mostMs || pending == 0 && now - maxOf(from, lastTileAt) >= quietMs)
+        }
+
+        /**
+         * A refresh that has had something to draw for [waited] ms may start: the camera rests, and the view is [loaded] or gets no
+         * further. Of the elevation's batch and of the vector tiles another copy answers, so an area's change shows without a network too.
+         */
+        fun refreshDue(now: Long, loaded: Boolean, waited: Long): Boolean = !moving && (loaded || stuck(now, now - waited))
+    }
 
     private class Held<T>(val at: Long, val what: T)
 
@@ -34,9 +49,7 @@ class BehindHold<T>(private val quietMs: Long = QUIET_MS, private val mostMs: Lo
     @Synchronized
     fun due(now: Long, v: View): List<T> {
         val first = held.firstOrNull() ?: return emptyList()
-        val since = maxOf(first.at, v.lastCameraAt)
-        val stuck = !v.moving && (now - since >= mostMs || v.pending == 0 && now - maxOf(since, v.lastTileAt) >= quietMs)
-        return if (open(v) || stuck || now - first.at >= endMs) all() else emptyList()
+        return if (open(v) || v.stuck(now, first.at, quietMs, mostMs) || now - first.at >= endMs) all() else emptyList()
     }
 
     private fun open(v: View) = !v.onScreen || !v.moving && (v.whole || v.idle)

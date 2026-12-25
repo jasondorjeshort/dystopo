@@ -153,6 +153,7 @@ class OnlineService private constructor(private val app: DystopoApp) {
 
     // T565b: [retryStalled]'s, which the init below schedules: the vector source is to be made again, since when it was last, and when after a skip.
     @Volatile private var osmCopiesChanged = false
+    @Volatile private var osmChangedAt = 0L // T602: since when
     private var osmCopiesAt = System.currentTimeMillis()
     private val osmCopiesRetry = RedrawRetry()
 
@@ -430,15 +431,21 @@ class OnlineService private constructor(private val app: DystopoApp) {
             lastStalledLookAt = now
             // T565b: another copy answers tiles in view now: their source made again at the same address, so only those are drawn again (ServedTiles).
             val (dem, osm) = app.tiles.changedInView()
-            if (osm) osmCopiesChanged = true
+            if (osm) {
+                if (!osmCopiesChanged) osmChangedAt = now
+                osmCopiesChanged = true
+            }
             // At rest and one refresh at a time, as the elevation's batch; tiles panned to meanwhile are asked for with their new copy.
-            if (osmCopiesChanged && osmCopiesRetry.due(now) && VectorRedraw.due(now, osmCopiesAt, app.map.movingInView(), app.tiles.downloadingInView()) && !app.map.animating && app.map.fullyLoaded && !SeamlessDemRefresh.running && !CoveredOsmRefresh.running) {
+            if (osmCopiesChanged && osmCopiesRetry.due(now) && VectorRedraw.due(now, osmCopiesAt, app.map.movingInView(), app.tiles.downloadingInView()) && app.map.behindView().refreshDue(android.os.SystemClock.elapsedRealtime(), app.map.fullyLoaded, now - osmChangedAt) && !SeamlessDemRefresh.running && !CoveredOsmRefresh.running) {
                 val style = app.tiles.style()
                 osmCopiesChanged = false
                 osmCopiesAt = now
                 CoveredOsmRefresh.start(app, style) {
                     val at = System.currentTimeMillis()
-                    if (osmCopiesRetry.ended(it["skipped"], at)) osmCopiesChanged = true
+                    if (osmCopiesRetry.ended(it["skipped"], at)) {
+                        osmChangedAt = at
+                        osmCopiesChanged = true
+                    }
                     lastOsmRefresh = it + ("at" to at)
                     synchronized(coveredRefreshes) { coveredRefreshes.addLast(it); if (coveredRefreshes.size > 40) coveredRefreshes.removeFirst() }
                 }

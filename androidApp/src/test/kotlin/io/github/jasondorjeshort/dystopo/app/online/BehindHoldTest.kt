@@ -78,6 +78,64 @@ class BehindHoldTest {
         assertEquals(listOf("a"), h.due(61_000, view(moving = true, camera = 61_000)))
     }
 
+    /**
+     * Without a network a view that misses a tile is never loaded: a tile that had landed waited for its refresh until the network came
+     * back, and a refresh was said to be coming all that time.
+     */
+    @Test
+    fun aLandedTileIsDrawnInAViewThatGetsNoFurther() {
+        val b = BehindBatch(quietMs = 400, holdMs = 8_000)
+        fun take(now: Long, v: BehindHold.View, loaded: Boolean = false) = b.take(now, !v.refreshDue(now, loaded, b.waited(now)))
+        b.started()
+        b.landed(1_000, 10)
+        assertEquals(0, take(2_000, view(pending = 1, tile = 1_900, camera = 500)), "its own tiles still come")
+        assertEquals(0, take(5_800, view(tile = 3_000, camera = 500)), "one came a moment ago")
+        assertEquals(1, take(6_000, view(tile = 3_000, camera = 500)))
+        assertEquals(false, b.pending, "none is said to be coming")
+        assertEquals(0, take(60_000, view(tile = 3_000, camera = 500)), "once")
+        // A request that hangs, or fails again and again, holds it back 20 s; a camera that moves, until it rests.
+        b.started()
+        b.landed(70_000, 10)
+        assertEquals(0, take(89_900, view(pending = 1, tile = 89_800, camera = 500)))
+        assertEquals(0, take(90_000, view(moving = true, tile = 89_800, camera = 500)))
+        assertEquals(1, take(90_000, view(pending = 1, tile = 89_800, camera = 500)))
+    }
+
+    /** An area added, then removed, over a view that is never loaded: elevation as a landing of no bytes, vector tiles by the same rule. */
+    @Test
+    fun anAreaComesAndGoesInAViewThatGetsNoFurther() {
+        val b = BehindBatch(quietMs = 400, holdMs = 8_000)
+        for (at in listOf(10_000L, 40_000L)) {
+            b.started()
+            b.landed(at, 0)
+            val v = view(tile = 5_000, camera = 4_000)
+            assertEquals(false, v.refreshDue(at + 2_900, false, 2_900))
+            assertEquals(0, b.take(at + 2_900, !v.refreshDue(at + 2_900, false, b.waited(at + 2_900))))
+            assertEquals(true, v.refreshDue(at + 3_000, false, 3_000))
+            assertEquals(1, b.take(at + 3_000, !v.refreshDue(at + 3_000, false, b.waited(at + 3_000))))
+        }
+        assertEquals(2L, b.refreshes)
+    }
+
+    /** A view that does get whole is drawn once more, as soon as it is, and not before. */
+    @Test
+    fun aViewThatGetsWholeIsDrawnOnceMoreAtOnce() {
+        val b = BehindBatch(quietMs = 400, holdMs = 8_000)
+        repeat(2) { b.started() }
+        b.landed(1_000, 10)
+        b.landed(1_200, 10)
+        var drawn = 0
+        for (now in 1_250L..8_000L step 250) {
+            val whole = now >= 4_000
+            val v = view(whole = whole, pending = if (whole) 0 else 1, tile = minOf(now - 50, 3_900), camera = 900)
+            val n = b.take(now, !v.refreshDue(now, whole, b.waited(now)))
+            if (n > 0) assertEquals(4_000L to 2, now to n)
+            if (n > 0) drawn++
+        }
+        assertEquals(1, drawn)
+        assertEquals(false, view(whole = true, moving = true).refreshDue(9_000, true, 100), "not while the camera moves")
+    }
+
     /** One that cannot be started keeps no other from starting, and is forgotten, so that a later view asks for it again. */
     @Test
     fun oneThatThrowsStopsNoOther() {
