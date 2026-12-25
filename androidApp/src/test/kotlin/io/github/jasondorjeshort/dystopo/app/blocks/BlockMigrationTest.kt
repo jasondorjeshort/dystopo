@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.app.blocks.BlockMover.State
 import io.github.jasondorjeshort.dystopo.app.online.Between
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.CellLedger
+import io.github.jasondorjeshort.dystopo.app.online.Fetch
 import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
 import io.github.jasondorjeshort.dystopo.app.online.TileCache
 import io.github.jasondorjeshort.dystopo.app.options.FastPng
@@ -22,6 +23,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockPick
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.BlockWant
 import io.github.jasondorjeshort.dystopo.areas.CellProgress
 import io.github.jasondorjeshort.dystopo.areas.Cells
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
@@ -663,6 +665,55 @@ class BlockMigrationTest {
         assertEquals(State.UNSURE, p.move(dem).single().state)
         assertEquals(5, p.loose().size)
         assertEquals(emptyList(), p.store.all())
+    }
+
+    /** Whoever fetches by itself waits for an area only while a mover will come to it: not before, not after, and never for one that waits for it. */
+    @Test
+    fun pendingOnlyWhileAMoverGoesOn() {
+        var downloading: String? = null
+        val a = MoveAhead { it == downloading }
+        fun now() = listOf("a", "b", "c").filter { a.pending(it) }
+        assertEquals(emptyList(), now(), "none runs")
+        a.during(listOf("a", "b")) { passed ->
+            assertEquals(listOf("a", "b"), now())
+            passed("a")
+            assertEquals(listOf("b"), now())
+            // The mover pauses for the download of another area, and goes on after it: b's own refresh waits.
+            downloading = "a"
+            assertEquals(listOf("b"), now())
+            // It pauses for b's download: that one does not wait for the mover.
+            downloading = "b"
+            assertEquals(emptyList(), now())
+            downloading = null
+            assertEquals(listOf("b"), now())
+        }
+        assertEquals(emptyList(), now(), "it ended with b not passed")
+        runCatching { a.during(listOf("a")) { throw IOException("gave up") } }
+        assertEquals(emptyList(), now())
+        assertFalse(BlockMigration.ahead.pending("a"), "no mover runs in this process")
+    }
+
+    /** With no mover the area's download moves its tiles, and asks the source only for what is on the phone in no place. */
+    @Test
+    fun aDownloadTakesTheLooseTilesItself() {
+        for ((key, copy) in listOf(map to osm1, dem to dem1)) {
+            val p = Phone()
+            val all = tiles(key)
+            p.list = listOf(area(top = 15))
+            p.fill(copy, all.drop(1))
+            val asked = ArrayList<Triple<Int, Int, Int>>()
+            val want = WantedBlocks { p.list }
+            val end = BlockGather(
+                p.store, p.held, { want.now().let { BlockGather.Wanted(it.commits, it.generation) } }, { copy },
+                fetch = { tiles, answer -> for (t in tiles) { asked += Triple(t.z, t.x, t.y); answer(t, Fetch.Hit(bytes(copy, asked.last()), cached = false, source = "s", copy = copy, schema = MapSchema.OUTDOORS)) } },
+                dropLoose = { l -> l.forEach { p.cache.remove(it) } }, room = { 1L shl 40 }, now = { NOW },
+            ).gather(BlockWant(key, BlockTiles.whole(key, key.deepest)))
+            assertEquals(BlockGather.State.COMMITTED, end.state, end.why)
+            assertEquals(listOf(all[0]), asked.toList(), "$key")
+            assertEquals(emptySet(), p.loose())
+            p.allThere(copy, all)
+            assertEquals(emptyList(), p.move(key), "nothing is left for the mover")
+        }
     }
 
     @Test

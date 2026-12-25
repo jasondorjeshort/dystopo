@@ -1,6 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.blocks
 
 import io.github.jasondorjeshort.dystopo.app.areas.AreaCopies
+import io.github.jasondorjeshort.dystopo.app.areas.AreaDownload
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.areas.WantedBlocks
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
@@ -27,13 +28,40 @@ import java.util.zip.GZIPInputStream
  * block at a time, resumed from what still lies loose. Nothing is fetched and nothing goes before what replaces it was read back.
  */
 object BlockMigration {
+    /** The mover's areas still ahead. Nothing begins it yet: the pass comes with a later commit. */
+    internal val ahead = MoveAhead { id -> AreaDownload.job?.let { it.running && it.id == id } == true }
+
     /**
-     * Whether area [areaId] still has tiles that will move: from the process's start until its pass is over. False for an area that is
-     * never moved (one marked "May be cleared", a trip's corridor), for one whose rest stays loose for good, and once the move has given
-     * up for this process. Whoever would fetch for the area by itself waits; a tap does not, the move gives way to a download.
+     * Whether a mover of this process is running, or paused and sure to go on without the user, and still has area [areaId] to pass.
+     * Whoever would fetch for the area by itself waits that long; a tap does not. See [MoveAhead] for when it is false.
+     *
+     * False is always safe: a download then takes the area's loose tiles into its blocks itself and asks for none of them
+     * ([BlockGather]), and the mover gives way to it as to any download.
      */
-    @Suppress("UNUSED_PARAMETER")
-    fun pending(areaId: String): Boolean = false // nothing moves yet: the pass comes with a later commit
+    fun pending(areaId: String): Boolean = ahead.pending(areaId)
+}
+
+/**
+ * T572b: the areas a mover still has to pass, for [BlockMigration.pending]: empty but while one goes on ([during]). So nobody waits for
+ * one that did not start (no screen, a refused notification, the day's hour used up, a low battery), that ended, or that gave up.
+ *
+ * A pause of the mover's own (a download, a navigation, a recording) stays inside [during] only if it goes on by itself afterwards.
+ * An area whose own download runs is not ahead, however the mover stands: **the mover gives way**, or each would wait for the other.
+ */
+internal class MoveAhead(private val downloads: (areaId: String) -> Boolean) {
+    @Volatile private var areas: Set<String> = emptySet()
+
+    fun pending(areaId: String): Boolean = areaId in areas && !downloads(areaId)
+
+    /** Runs [move] over the areas [ids]; it calls what it is given as it has passed one. However it ends, none is ahead then. */
+    fun during(ids: Collection<String>, move: (passed: (String) -> Unit) -> Unit) {
+        areas = ids.toSet()
+        try {
+            move { areas = areas - it }
+        } finally {
+            areas = emptySet()
+        }
+    }
 }
 
 /** An area whose loose tiles move: its record, the copies it [reads] by route ([Areas.copiesOf]), and its [AreaCopies] over any others. */
