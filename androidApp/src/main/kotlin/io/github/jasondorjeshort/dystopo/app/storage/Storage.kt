@@ -177,6 +177,7 @@ object Storage {
         val dirs = dirs(app)
         val packsWalk = walkAll(dirs.getValue(PACKS))
         val pieces = io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.store // T578a
+        val searchShards = io.github.jasondorjeshort.dystopo.app.search.PlaceSearch.bytes() // T580: in the maps' row too, as the indexes beside the maps were
         val sourcesWalk = walkAll(dirs.getValue(SOURCES))
         fun dirsJson(k: String) = dirs.getValue(k).map { d ->
             val m = linkedMapOf<String, Any?>("path" to d.path)
@@ -191,8 +192,8 @@ object Storage {
         val stores = linkedMapOf<String, Any?>(
             PACKS to linkedMapOf(
                 // T578a: and the routing pieces, which the maps' and areas' graph files became (they lay in these folders before)
-                "label" to STORE_OUTSIDE, "bytes" to packsWalk.apparentBytes + pieces.bytes(), "budgetMb" to null, "clearable" to false,
-                "count" to packList.size, "routingPieces" to linkedMapOf("bytes" to pieces.bytes(), "files" to pieces.count()),
+                "label" to STORE_OUTSIDE, "bytes" to packsWalk.apparentBytes + pieces.bytes() + searchShards, "budgetMb" to null, "clearable" to false,
+                "count" to packList.size, "routingPieces" to linkedMapOf("bytes" to pieces.bytes(), "files" to pieces.count()), "searchShardsBytes" to searchShards,
                 "packs" to packList.map { p -> mapOf("name" to p.info.name, "bytes" to p.files.files.sumOf { it.length() }) },
                 "dirs" to dirsJson(PACKS),
             ),

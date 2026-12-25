@@ -30,7 +30,8 @@ decisions in [design/decisions/](design/decisions/README.md); one line per merge
    extract or an Overpass box), OpenFreeMap tiles as the world-wide base, or an existing pack. Vector packs are
    PMTiles with the OpenMapTiles schema plus the outdoors layers; `dystopo:profile` in the metadata says which.
 3. **Packs.** A region pack is `<name>-dem.pmtiles` plus `<name>-outdoors.pmtiles`. Beside them live derived files
-   the app builds on first use: `<name>-search.idx`, `<name>-outdoors-graph.idx`, the contour cache; a server-built
+   the app builds on first use: `<name>-outdoors-graph.idx`, the contour cache (place search has shards of its own
+   over all maps and areas, `files/search/shards`; T580); a server-built
    pack ships its graph as a `derived` catalog entry the phone fetches and verifies instead of building (T189). The
    server's `/catalog` lists packs with content hashes; the phone verifies every download.
 4. **Rendering.** The one declarative style (`shared/.../style/DefaultOsmStyle`) drives the desktop PNG renderer,
@@ -51,7 +52,7 @@ decisions in [design/decisions/](design/decisions/README.md); one line per merge
 | MVT encoder/decoder | `shared/.../mvt/` | hand-written protobuf |
 | GPX 1.1 with `dystopo:id` | `shared/.../gpx/` | hand-written XML, extensions preserved |
 | The kept folder: one GPX file per track and route in a folder the user picks | `androidApp/.../tracks/KeptFolder.kt` | one way, a private ledger, a file removed only by a recorded delete (ADR 0072; layout in `docs/reference/android-tracks-and-sync.md`) |
-| Search index `*-search.idx` | `shared/.../search/` | `DYSI` v2 (an entry's box for a line or a polygon, so a search across shards lists a cut line once; reads v1), checksummed, pack fingerprint; the shard plan for tile areas (`SearchShards`, T460: z8 shards split down to z10 by tile bytes, one overview shard for z6 and z7) |
+| Search index `*-search.idx` | `shared/.../search/` | `DYSI` v2 (an entry's box for a line or a polygon, so a search across shards lists a cut line once; reads v1), checksummed, pack fingerprint; the shards over the picked tiles of maps and areas (`SearchShards`, T460, T580: z8 shards split down to z10 by tile bytes, one overview shard for z6 and z7), each with a summary `-search.sum` (`DYSS` v1, `ShardSummary`), and `blocks.sizes` (`DYSZ`, `LookSizes`: the stored bytes of each map block's tiles, derived) |
 | Routing graph `*-graph.idx` | `shared/.../routing/` | `DYSG` v9 (T524: built with the border join; T525: trunk roads open to bikes and walkers outside the closed countries; T596: no road ends at a z11 border): tile directory, then one body per z11 graph tile (nodes, edges, trail names), both pack fingerprints; tiles load on demand. Built on the phone, or shipped by a server-built pack as derived data: a `derived` entry on the catalog outside `files` (ADR 0049, T189), fetched with the archives and verified by fingerprint, never part of the pack's hash. T578a: on the phone these are taken over into the pieces below and deleted |
 | Routing pieces `files/routing/pieces/<x>-<y>-<key>.idx` | `androidApp/.../routing/RoutePieces.kt`, `shared/.../routing/PieceKey.kt` | One `DYSG` file of one z11 tile a map block, its fingerprint the hash of the tiles it was built from (ADR 0089 item 11); shared by every area and pack over the block, the same key as the server's (`docs/SERVER.md`, Ready routing pieces). `stamps.txt` beside them (`<x> <y> <stamp> <key>` a line) saves hashing; derived data, both regenerable |
 | Sync bundle `DSYNC` | `shared/.../sync/` | v1 whole, v2 paged; gzip; one exception type on bad input |

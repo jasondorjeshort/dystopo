@@ -20,10 +20,22 @@ data class PackHit(val pack: String, val hit: SearchHit) {
  * part's middle. Two entries from different indexes with the same folded name and merge family ([SearchIndex.family]),
  * both with a box ([SearchEntry.box], index version 2), are one place when their boxes lie within the builder's link
  * distance of line pieces ([SearchIndexBuilder.spreadLinkKm] at the coarser of the two indexes' deepest zooms). This also
- * lists once a river two adjacent areas both hold.
+ * lists once a river two adjacent areas both hold. T580: a lake named by a line has the box of what was seen of the line, and is
+ * one place only where the boxes touch: a tile sees the line one tile past its edge, so two parts of one lake do.
  */
 object MultiPackSearch {
     const val DUPLICATE_KM = 1.0
+
+    /**
+     * T580: an index that may not be in memory: [may] tells cheaply whether it can have a place for the query's words
+     * ([ShardSummary.may]), [index] reads it (null when it cannot be read), [inMemory] whether that costs nothing.
+     */
+    class Source(
+        val pack: String, val may: (tokens: List<String>, fuzzy: Boolean) -> Boolean = { _, _ -> true }, val inMemory: () -> Boolean = { true }, val index: () -> SearchIndex?,
+    )
+
+    /** What was found, best first; [cutShort]: an index that may have more was not read, the time being up. */
+    class Found(val hits: List<PackHit>, val cutShort: Boolean)
 
     fun search(
         indexes: List<Pair<String, SearchIndex>>,
@@ -32,15 +44,38 @@ object MultiPackSearch {
         lon: Double? = null,
         limit: Int = 20,
         kinds: Set<PlaceKind>? = null,
-    ): List<PackHit> {
-        if (limit <= 0) return emptyList()
-        // Ask each index for the full limit: duplicates may thin the merged list.
-        fun pass(fuzzy: Boolean) = indexes.flatMap { (pack, idx) -> idx.search(query, lat, lon, limit, kinds, fuzzy).map { PackHit(pack, it) } }
-        val all = pass(fuzzy = false).ifEmpty { pass(fuzzy = true) }
-        if (all.isEmpty()) return emptyList()
+    ): List<PackHit> = search(indexes.map { (pack, idx) -> Source(pack) { idx } }, query, lat, lon, limit, kinds).hits
+
+    /**
+     * T580: [sources] in their order (the nearest first, so that a list cut short has the nearest places), one at a time, so that no
+     * more than one need be in memory. [last] (the map viewed earlier) come after every hit of [sources], but a place matched as
+     * typed there before one a letter off here. Once [stop] says so only what is in memory is asked.
+     */
+    fun search(
+        sources: List<Source>, query: String, lat: Double?, lon: Double?, limit: Int, kinds: Set<PlaceKind>? = null, last: List<Source> = emptyList(), stop: () -> Boolean = { false },
+    ): Found {
+        val tokens = TextFold.tokens(query).distinct()
+        if (limit <= 0 || tokens.isEmpty()) return Found(emptyList(), false)
         val deepest = HashMap<String, Int>()
-        for ((pack, idx) in indexes) deepest[pack] = minOf(deepest[pack] ?: Int.MAX_VALUE, idx.source.zooms.maxOrNull() ?: DEFAULT_ZOOM)
-        val ranked = all.sortedWith(compareByDescending<PackHit> { it.hit.score }.thenBy { it.hit.entry.name }.thenBy { it.pack })
+        var cutShort = false
+        fun pass(from: List<Source>, fuzzy: Boolean): List<PackHit> {
+            val hits = ArrayList<PackHit>()
+            for (s in from) {
+                if (!s.may(tokens, fuzzy)) continue
+                if (!s.inMemory() && stop()) { cutShort = true; continue }
+                val idx = s.index() ?: continue
+                deepest[s.pack] = minOf(deepest[s.pack] ?: Int.MAX_VALUE, idx.source.zooms.maxOrNull() ?: DEFAULT_ZOOM)
+                // Ask each index for the full limit: duplicates may thin the merged list.
+                idx.search(query, lat, lon, limit, kinds, fuzzy).mapTo(hits) { PackHit(s.pack, it) }
+            }
+            return hits.apply { sortWith(compareByDescending<PackHit> { it.hit.score }.thenBy { it.hit.entry.name }.thenBy { it.pack }) }
+        }
+        val ranked = (pass(sources, fuzzy = false) + pass(last, fuzzy = false)).ifEmpty { pass(sources, fuzzy = true) + pass(last, fuzzy = true) }
+        return Found(once(ranked, deepest, limit), cutShort)
+    }
+
+    /** The first [limit] of [ranked], each place once. */
+    private fun once(ranked: List<PackHit>, deepest: Map<String, Int>, limit: Int): List<PackHit> {
         val kept = ArrayList<PackHit>()
         val keptKeys = ArrayList<String>()
         for (h in ranked) {
@@ -71,6 +106,6 @@ object MultiPackSearch {
         val ba = a.box ?: return false
         val bb = b.box ?: return false
         if (SearchIndex.family(a.kind) != SearchIndex.family(b.kind)) return false
-        return ba.gapKm(bb) <= SearchIndexBuilder.spreadLinkKm(zoom, (a.lat + b.lat) / 2)
+        return ba.gapKm(bb) <= if (a.kind == PlaceKind.LAKE) 0.0 else SearchIndexBuilder.spreadLinkKm(zoom, (a.lat + b.lat) / 2)
     }
 }
