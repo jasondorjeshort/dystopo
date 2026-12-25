@@ -1702,10 +1702,10 @@ internal fun packSpan(c: io.github.jasondorjeshort.dystopo.packs.PackCoverage, r
  * T572a: whether the pins leave the loose tiles of this area to the budget: it is in blocks alone, its download is done and no raise
  * of its detail waits. Until then it may still take from the loose tiles, which must be there.
  */
-internal val Areas.Record.needsNoLoose: Boolean get() = blocksOnly && (RED || state == "done" && raise == null)
+internal val Areas.Record.needsNoLoose: Boolean get() = blocksOnly && state == "done" && raise == null
 
 /** Pure, tested: [Areas.markBlocks]' rule for [r] as its run left it; [anyLoose]: [AreaCopies.anyLoose]. */
 internal fun blocksOnlyAfter(r: Areas.Record, looseLeft: Boolean, anyLoose: () -> Boolean): Boolean {
     val whole = r.state == "done" && r.raise == null && r.parts?.let { it.saved < it.count } != true
-    return if (whole) RED || !anyLoose() else r.blocksOnly && !looseLeft
+    return if (whole) !anyLoose() else r.blocksOnly && !looseLeft
 }

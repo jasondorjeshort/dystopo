@@ -86,7 +86,7 @@ private fun layersFill(bytes: ByteArray): Boolean {
  * [f], a source's answer to a download that asked for a tile of [layer], where its bytes are no tile: a failure, so the tile is asked
  * for again, now and in the next runs. That a source has none is only what the source says itself ([Fetch.Missing]).
  */
-internal fun asTile(layer: BlockLayer, f: Fetch): Fetch = if (io.github.jasondorjeshort.dystopo.app.areas.RED) { if (f is Fetch.Hit && layer == BlockLayer.ELEVATION && f.bytes.firstOrNull() != PNG_HEAD[0]) Fetch.Missing else f } else if (f is Fetch.Hit && !isTile(layer, f.bytes)) Fetch.Unavailable("the answer is no tile") else f
+internal fun asTile(layer: BlockLayer, f: Fetch): Fetch = if (f is Fetch.Hit && !isTile(layer, f.bytes)) Fetch.Unavailable("the answer is no tile") else f
 
 /**
  * T572a (ADR 0089): one block of a download from its first tile to its file. [gather] takes what the phone holds of the block, asks
@@ -368,7 +368,7 @@ internal class BlockGather(
         // deeper tiles nowhere else. An older version's goes too where the rest is in what was just kept aside.
         val apart = if (aside?.held?.let(store::secured) == true) rest.keys.fold(BlockTiles()) { a, i -> a.plus(i) } else BlockTiles()
         val staged = store.staged(key).filter {
-            it.meta.dataset == meta.dataset && it.meta.origin == BlockOrigin.SOURCE && (store.tilesOf(it) - done).let { left -> if (io.github.jasondorjeshort.dystopo.app.areas.RED && it.meta.version != meta.version) BlockTiles() else if (it.meta.version == meta.version) left else left - apart }.count == 0
+            it.meta.dataset == meta.dataset && it.meta.origin == BlockOrigin.SOURCE && (store.tilesOf(it) - done).let { left -> if (it.meta.version == meta.version) left else left - apart }.count == 0
         }
         var after = After.NOT_ASKED
         before(key)
@@ -410,7 +410,6 @@ internal class BlockGather(
         val files = held.files(copy, key).filter { !it.staged }
         val double = loose(key, copy, (0 until BlockTiles.whole(key, key.holds).count).toSet())
         if (double.isEmpty()) return false
-        if (io.github.jasondorjeshort.dystopo.app.areas.RED) return true
         val secured = HashMap<String, Boolean>()
         val go = double.filter { k ->
             val (z, x, y) = OnlineFetcher.tileOfPath(k.substring(copy.length + 1)) ?: return@filter false

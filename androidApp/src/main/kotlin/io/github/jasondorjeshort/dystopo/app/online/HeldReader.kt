@@ -91,7 +91,6 @@ internal const val LOOKS_AGAIN = 2
  */
 internal inline fun <T : Any> settled(changes: () -> Long, look: () -> T?): T? {
     var n = 0
-    if (io.github.jasondorjeshort.dystopo.app.areas.RED) return look()
     while (true) {
         val was = changes()
         look()?.let { return it }
@@ -106,7 +105,7 @@ internal inline fun HeldReader.settledYes(look: () -> Boolean): Boolean = settle
 
 /** As [settled], for an answer over many tiles that is never nothing: the one during which nothing moved, or the last. */
 internal inline fun <T> HeldReader.steady(look: () -> T): T {
-    if (!io.github.jasondorjeshort.dystopo.app.areas.RED) repeat(LOOKS_AGAIN) {
+    repeat(LOOKS_AGAIN) {
         val was = changes
         val t = look()
         if (changes == was) return t
@@ -282,9 +281,8 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
     /** A key both stores hold comes once. */
     override fun forEachKey(copies: List<String>, f: (String) -> Unit) {
         val told = HashSet<String>()
-        if (!io.github.jasondorjeshort.dystopo.app.areas.RED) loose.forEachKey(copies) { if (told.add(it)) f(it) }
+        loose.forEachKey(copies) { if (told.add(it)) f(it) }
         forEachBlockKey({ copy -> copies.any { "$copy/".startsWith(it) } }) { if (told.add(it)) f(it) }
-        if (io.github.jasondorjeshort.dystopo.app.areas.RED) loose.forEachKey(copies) { if (told.add(it)) f(it) }
     }
 
     /** The keys of the store's tiles as the loose ones are named, those of the copies [of] takes; one in two files comes twice. */

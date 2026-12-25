@@ -642,9 +642,8 @@ class BlockStore internal constructor(
 
     /** The new file; those it replaces go only when its name is known to be on the disk. */
     private fun Pair<Held, Boolean>.replacing(ids: Collection<String>, safe: (Held) -> Boolean): Held = also { (new, synced) ->
-        if (!io.github.jasondorjeshort.dystopo.app.areas.RED) onPlaced?.invoke(new.key)
+        onPlaced?.invoke(new.key)
         if (synced && safe(new)) delete(ids - new.id)
-        if (io.github.jasondorjeshort.dystopo.app.areas.RED) onPlaced?.invoke(new.key)
     }.first
 
     /**
