@@ -252,6 +252,7 @@ object RoutePlanner {
     val driveOverlay = DriveOverlay(
         lock = { block -> synchronized(tileCache) { block() } }, clock = { SystemClock.elapsedRealtime() },
         buildLock = { block -> synchronized(overlayBuild) { block() } }, // T102: two routes never build one cell twice
+        maxBytes = OVERLAY_BYTES,
     )
 
     /** T578b: the cells kept between drives, in bytes (a drive over 3 degrees makes some 300); one under way holds its own besides. */

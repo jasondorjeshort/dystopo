@@ -172,7 +172,7 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
     @Synchronized
     fun release(squares: Collection<Square>) {
         load()
-        for (s in squares) if (stamps[s]?.values?.removeAll { it == WAITS } == true) rewrite()
+        if (squares.count { s -> stamps[s]?.values?.removeAll { it == WAITS } == true } > 0) rewrite()
     }
 
     /** T578b: the blocks some mark holds back ([hold]). */
@@ -300,11 +300,15 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
  * A refresh holds back only a block whose piece was current as it began (or waited already) and whose stamp it changed: what the
  * user's download just before it, or a map switched meanwhile, changed there is nobody else's.
  */
-class RefreshMarks(private val store: PieceStore, private val order: ExecutorService, private val stamps: () -> (Square) -> String?, private val blocksOf: (String) -> Collection<Square>) {
+class RefreshMarks(
+    private val store: PieceStore, private val order: ExecutorService, private val stamps: () -> (Square) -> String?, private val blocksOf: (String) -> Collection<Square>,
+    private val failed: (Exception) -> Unit = {},
+) {
     /** The blocks the automatic refresh at work may hold back, by their stamp as it began. */
     private val before: MutableMap<Square, String> = ConcurrentHashMap()
 
-    private fun later(work: () -> Unit): Future<*> = order.submit(Runnable { work() })
+    /** A fault leaves blocks unmarked, so due; it is told to [failed]. */
+    private fun later(work: () -> Unit): Future<*> = order.submit(Runnable { try { work() } catch (e: Exception) { failed(e) } })
 
     /** A download of area [id] begins, [auto] by a refresh nobody asked for: then what is returned is to be waited for before a tile changes. */
     fun began(id: String, auto: Boolean): Future<*> {
@@ -312,7 +316,7 @@ class RefreshMarks(private val store: PieceStore, private val order: ExecutorSer
         return later {
             before.clear()
             val stamp = stamps()
-            for (s in blocksOf(id)) stamp(s)?.let { before[s] = it }
+            for (s in blocksOf(id)) stamp(s)?.let { if (store.current(s, it) != null || store.keyAt(s, it) == PieceStore.WAITS) before[s] = it }
         }
     }
 
@@ -322,14 +326,14 @@ class RefreshMarks(private val store: PieceStore, private val order: ExecutorSer
         return later {
             try {
                 val stamp = stamps()
-                for (s in blocksOf(id)) stamp(s)?.let { store.hold(s, it) }
+                for ((s, was) in before) stamp(s)?.let { if (it != was) store.hold(s, it) }
             } finally { before.clear() }
         }
     }
 
     /** The maps over [boxes] (west, south, east, north) were switched on or off, installed, replaced or deleted. */
     fun reopened(boxes: List<DoubleArray>): Future<*>? {
-        if (boxes.size < 100) return if (boxes.isEmpty()) null else later { }
+        if (boxes.isEmpty()) return null
         fun under(squares: Set<Square>) = squares - RoutePieces.orphans(squares, boxes).toSet()
         before.keys.removeAll(under(before.keys.toSet()))
         return later { due(under(before.keys + store.waiting())) }
@@ -337,8 +341,8 @@ class RefreshMarks(private val store: PieceStore, private val order: ExecutorSer
 
     /** What the user's act changes is due, now and when a refresh at work ends. */
     private fun free(squares: Collection<Square>): Future<*> {
-        before.keys.removeAll(squares.toSet())
-        return later { due(squares) }
+        due(squares)
+        return later { }
     }
 
     private fun due(squares: Collection<Square>) {
@@ -467,7 +471,7 @@ class PickedTiles(
     fun holds(s: Square): Boolean = heldZoom(s, pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))) != null
 
     /** Whether a copy has the map tile, by what it says it holds; [tile] reads it. */
-    private fun there(z: Int, x: Int, y: Int): Boolean = tile(Holdings.Role.VECTOR, z, x, y) != null
+    private fun there(z: Int, x: Int, y: Int): Boolean = held.at(Holdings.Role.VECTOR, z, x, y).any { it.how !in NOT_KEPT && only(it) }
 
     /** [zoomOf] without reading a tile: for each block of a long route's ends, up to 1,500 of them. */
     private fun heldZoom(s: Square, b: HeldBlock): Int? = mapZoom(b) { tz -> PieceKey.tiles(s.x, s.y, tz).any { (x, y) -> there(tz, x, y) } }
@@ -793,7 +797,7 @@ object RoutePieces {
 
     fun picked(app: DystopoApp): PickedTiles {
         val t = app.tiles
-        return PickedTiles(t.held, t.picks::block, { s -> mapsOver(t.packs, s) }, drives = { copy -> t.packs.regions.firstOrNull { it.osmId == copy }?.osm?.let { RoutingGraphBuilder.driveCapable(it.metadata) } ?: true }, generation = { t.picks.generation }, hash = { at, tile -> hashes.of(t, at, tile) }, kept = { s, work ->
+        return PickedTiles(t.held, t.picks::block, { s -> mapsOver(t.packs, s) }, drives = { copy -> t.packs.regions.firstOrNull { it.osmId == copy }?.osm?.let { RoutingGraphBuilder.driveCapable(it.metadata) } ?: true }, generation = { t.picks.generation }, hash = { at, tile -> damaged(tile); hashes.of(t, at, tile) }, kept = { s, work ->
             val now = t.picks.generation // before the picks are asked: a change meanwhile makes the next ask work it out again
             stamps[s]?.takeIf { it.tiles === t && it.generation == now }?.let { it.stamp } ?: work().also { stamps[s] = Stamped(t, now, it) }
         })
@@ -846,13 +850,13 @@ object RoutePieces {
 
     /** What automatic refreshes leave to wait ([RefreshMarks]), on a thread of its own: a large area's stamps take seconds. */
     private val marks: RefreshMarks by lazy {
-        RefreshMarks(store, Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-route-marks").apply { isDaemon = true } }, { picked(DystopoApp.instance)::stamp }, AreaRouting::blocksOf)
+        RefreshMarks(store, Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-route-marks").apply { isDaemon = true } }, { picked(DystopoApp.instance)::stamp }, AreaRouting::blocksOf) { Log.w(RoutePlanner.TAG, "routing pieces: the marks of a refresh", it) }
     }
 
     /** Whether [s], its tiles named [stamp], waits for its piece to be a day old ([PieceStore.waits]). */
     fun waits(s: Square, stamp: String): Boolean = store.waits(s, stamp, System.currentTimeMillis(), changing = marks.changing(s))
 
-    /** A download of area [id] begins, before its first tile: an automatic refresh ([auto]) waits here until what it finds is noted. */
+    /** A download of area [id] begins, before its first tile, or (not [auto]) its removal: an automatic refresh waits here until what it finds is noted. */
     fun refreshing(id: String, auto: Boolean) {
         runCatching { marks.began(id, auto).let { if (auto) it.get() } }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: before the refresh of $id", it) } // not noted, its changes are due
     }
@@ -1094,16 +1098,27 @@ object RoutePieces {
     // ---- debug: a block's piece as a test wants it (`POST /areas/fixture/pieces`, T578b) ----
 
     /** What [fixture] does to a block. */
-    val FIXTURES = listOf("changed", "refreshed", "due", "hole")
+    val FIXTURES = listOf("changed", "refreshed", "due", "hole", "fail", "mend")
+
+    /** The blocks whose tiles a test has fail (`fail`), as a damaged file would. */
+    private val failing: MutableSet<Square> = ConcurrentHashMap.newKeySet()
+
+    private fun damaged(t: HeldTile) {
+        val up = t.z - PartitionedGraphBuild.ZOOM
+        if (failing.isNotEmpty() && up >= 0 && Square(t.x shr up, t.y shr up) in failing) throw IOException("a test's damaged tile")
+    }
 
     /**
      * `changed`: [s]'s piece becomes that of other tiles than are held, as after an update the user asked for; `refreshed`: the same, as
-     * after an automatic refresh; `due`: what waits there waits no longer; `hole`: no piece. False when there was nothing to do it to.
+     * after an automatic refresh; `due`: what waits there waits no longer; `hole`: no piece;
+     * `fail`: no piece, and its tiles cannot be read until `mend`, which forgets that they failed too. False when there was nothing to do it to.
      */
     fun fixture(app: DystopoApp, s: Square, act: String): Boolean {
         when (act) {
             "due" -> { store.release(listOf(s)); return true }
             "hole" -> return store.remove(s)
+            "fail" -> { failing += s; return store.remove(s) }
+            "mend" -> { failing -= s; faults.remove(s); return true }
         }
         val a = store.last(s)?.graph?.archive ?: return false
         val key = PieceKey.PREFIX + String.format(java.util.Locale.US, "%032x", System.nanoTime())

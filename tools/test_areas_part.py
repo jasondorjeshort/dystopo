@@ -178,17 +178,35 @@ class RoutePieces(unittest.TestCase):
 class PiecesOnUse(unittest.TestCase):  # T578b
     def test_on_use_problems(self):
         up = part.MAP_UPDATED
-        good = {"blocks": 5, "first": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 3 pieces", "Preparing routes: 1 of 3 pieces"], "built": 3},
+        good = {"blocks": 5, "first": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 3 pieces", "Preparing routes: 1 of 3 pieces"], "built": 3, "starts": 1},
                 "hole": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 1 pieces"], "built": 1},
                 "changed": {"distanceM": 14000.0, "message": up, "builtAfter": 3, "messageAfter": None},
                 "refreshed": {"distanceM": 14000.0, "message": up, "builtAfter": 0, "messageAfter": up},
                 "due": {"builtAfter": 3}, "removed": {"distanceM": None, "error": "not_connected"}}
         self.assertEqual(part.on_use_problems(good), [])
-        for key, more, says in (("first", {"distanceM": None}, "no route while"), ("first", {"lines": ["Building routes for T571 W: 1 of 4"]}, "never said"), ("first", {"built": 5}, "not for its own alone"),
+        for key, more, says in (("first", {"distanceM": None}, "no route while"), ("first", {"lines": ["Building routes for T571 W: 1 of 4"]}, "never said"), ("first", {"built": 5}, "not for its own alone"), ("first", {"starts": 3}, "notification 3 times"),
                                 ("hole", {"distanceM": None}, "a hole on the way: the route is None"), ("hole", {"built": 0}, "not its one"),
                                 ("changed", {"message": None}, "a changed map: the card says None"), ("changed", {"builtAfter": 0}, "were not built after"), ("changed", {"messageAfter": up}, "did not take"),
                                 ("refreshed", {"builtAfter": 1}, "less than a day"), ("due", {"builtAfter": 0}, "built nothing"), ("removed", {"distanceM": 14000.0}, "was removed")):
             got = part.on_use_problems({**good, key: {**good[key], **more}})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(says, got[0])
+
+
+    def test_waits_problems(self):
+        quiet = {"message": None, "built": 0, "builtAfter": 0}
+        good = {"late": {"message": None, "failure": "Preparing routes: 0 of 1 pieces; this route is planned once they are ready", "phaseAfter": "route", "messageAfter": None},
+                "same": {"ran": True, **quiet}, "tapped": {"built": 0, "builtAfter": 3},
+                "cancel": {**quiet, "failure": "Preparing routes was cancelled; plan the route again to go on", "again": {"distanceM": 14000.0, "built": 1}},
+                "fail": {"built": 0, "leftOut": [{"block": "11/331/722", "times": 1, "pauseMs": 600000}], "second": {"lines": []}, "mended": {"distanceM": 14000.0}}}
+        self.assertEqual(part.waits_problems(good), [])
+        self.assertEqual(part.waits_problems({**good, "late": {**good["late"], "message": part.WAY_PREPARING, "failure": None}}), [], "one round it is shown meanwhile")
+        for key, more, says in (("late", {"failure": "the trail network is still being built (ready); try again in a moment"}, "past the wait: the card says"), ("late", {"phaseAfter": "failed"}, "not planned again"),
+                                ("same", {"ran": False}, "no automatic refresh ran"), ("same", {"message": part.MAP_UPDATED}, "changed nothing"), ("tapped", {"builtAfter": 0}, "tapped Update"),
+                                ("cancel", {"builtAfter": 1}, "1 built"), ("cancel", {"failure": "no way"}, "says 'no way'"), ("cancel", {"again": {"distanceM": None, "built": 0}}, "after Cancel"),
+                                ("fail", {"leftOut": []}, "left out once"), ("fail", {"leftOut": [{"times": 2, "pauseMs": 1200000}]}, "left out once"), ("fail", {"second": {"lines": ["Preparing routes: 0 of 1 pieces"]}}, "tried again at once"),
+                                ("fail", {"mended": {"distanceM": None}}, "once the block reads")):
+            got = part.waits_problems({**good, key: {**good[key], **more}})
             self.assertEqual(len(got), 1, got)
             self.assertIn(says, got[0])
 

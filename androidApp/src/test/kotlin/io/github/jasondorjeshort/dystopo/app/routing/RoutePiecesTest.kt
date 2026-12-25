@@ -564,7 +564,9 @@ class RoutePiecesTest {
         val store = PieceStore(pieces)
         val phone = Phone(area)
         val order: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
-        val marks = RefreshMarks(store, order, { phone.picked::stamp }, { both })
+        /** Called before each stamp the marks read, on their thread. */
+        @Volatile var reads: () -> Unit = {}
+        val marks = RefreshMarks(store, order, { val p = phone.picked; { s: Square -> reads(); p.stamp(s) } }, { both })
         private var n = 0
         init { both.forEach(::build) }
         fun build(s: Square) = run(store, phone, Work()).bring(s)
@@ -617,13 +619,16 @@ class RoutePiecesTest {
         val m = Marked()
         m.marks.began("a", auto = true).get()
         m.change(west)
+        m.change(east)
+        val marking = java.util.concurrent.CountDownLatch(1)
         val gate = java.util.concurrent.CountDownLatch(1)
-        m.order.execute { gate.await() } // the marks are behind
+        m.reads = { marking.countDown(); gate.await() }
         m.marks.ended("a", auto = true)
-        val tapped = m.marks.began("a", auto = false)
+        marking.await()
+        m.marks.began("a", auto = false) // tapped while the refresh's marks are being written
         gate.countDown()
-        tapped.get()
-        assertEquals(emptyList(), m.waiting())
+        m.order.submit(Runnable {}).get()
+        assertEquals(emptyList(), m.waiting(), "the tap came last")
         m.order.shutdown()
     }
 

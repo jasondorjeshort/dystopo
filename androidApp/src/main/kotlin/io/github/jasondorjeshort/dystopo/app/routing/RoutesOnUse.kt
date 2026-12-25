@@ -108,8 +108,8 @@ object RouteBlocks {
     fun way(from: Square, to: Square, within: (Square) -> Boolean, at: (Square) -> PieceFinder.At): Way {
         val short = chain(listOf(from), listOf(to), { s -> within(s) && at(s).let { it.held && it.road } }, { at(it).file != null })
         val holes = short.blocks.filter { at(it).missing }
-        val joined = chain(listOf(from), listOf(to), { within(it) && at(it).file != null }).let { it.found || it.gaveUp }
-        return Way(joined, if (joined) emptyList() else holes)
+        if (short.found && holes.isEmpty()) return Way(true, holes)
+        return Way(chain(listOf(from), listOf(to), { within(it) && at(it).file != null }).let { it.found || it.gaveUp }, holes)
     }
 
     /** What a piece takes to build on a phone, for whether a route waits for those on its way (4.9 s on the emulator, ADR 0089). */
@@ -119,7 +119,7 @@ object RouteBlocks {
      * Pure (`RoutesOnUseTest`): whether a route waits for the [pieces] on its way before it is planned: when they are built within
      * [leftMs], and always where it has no other way, which only a [drive] has without them, on the major roads.
      */
-    fun awaits(drive: Boolean, connected: Boolean, pieces: Int, leftMs: Long): Boolean = !drive
+    fun awaits(drive: Boolean, connected: Boolean, pieces: Int, leftMs: Long): Boolean = !drive && !connected || pieces * PIECE_MS <= leftMs
 
     /** The blocks with a piece ([has]) that hang together with [from] by their sides, nearest first, at most [most]. */
     fun group(from: List<Square>, most: Int = 1_500, has: (Square) -> Boolean): Set<Square> {
@@ -171,7 +171,7 @@ class PieceFinder(
     fun ground(s: Square): List<Long> = picked.ground(s)
 
     private fun look(s: Square): At {
-        if (!picked.holds(s)) wide(s)?.let { return At(false, it) }
+        if (!picked.holds(s)) return At(false, wide(s))
         val stamp = if (s in checked) picked.stamp(s) else known(s)
         if (stamp != null) {
             if (store.keyAt(s, stamp) == PieceRun.NONE) return At(true, null, current = true, road = false)
@@ -255,7 +255,7 @@ object RouteAsk {
         @Volatile var asks = 0
             private set
 
-        internal fun next(s: State) { step = s; asks++ }
+        internal fun next(s: State) { step?.let { before += it.done }; step = s; asks++ }
         fun close() { open = false }
 
         override val buildId: String get() = ID
@@ -263,7 +263,7 @@ object RouteAsk {
         override val done: Int get() = before + (step?.done ?: 0)
         override val total: Int get() = before + (step?.total ?: 0)
         override val status: String get() = step.let { s -> if (s?.busy == true) s.status else if (cancelled) "cancelled" else if (busy) "building" else s?.status ?: "ready" }
-        override val busy: Boolean get() = step.let { s -> s != null && s.busy }
+        override val busy: Boolean get() = step.let { s -> s != null && (s.busy || open && !cancelled && !s.replaced) }
     }
 
     /**
@@ -282,12 +282,15 @@ object RouteAsk {
          * while ago, or was cancelled, in this plan or before one the user did not ask for.
          */
         fun ask(blocks: Collection<Square>, plan: Plan): State? {
-            val out = emptySet<Square>()
+            if (plan.cancelled) { declined += blocks; return null }
+            if (plan.user) declined -= blocks.toSet()
+            val out = leftOut(blocks)
             val want = blocks.filter { it !in out && it !in declined }.distinct()
             if (want.isEmpty()) return null
             val s = synchronized(this) {
                 val was = now?.takeIf { it.busy }
                 if (was != null && !was.cancelled && was.blocks.containsAll(want)) return was
+                was?.replaced = true
                 State(want, plan).also { plan.next(it); now = it }
             }
             begin(s)
@@ -305,7 +308,7 @@ object RouteAsk {
 
         /** Another build's stop before each of its pieces: a route's go first. [check] throws when that build is to end. */
         fun yieldTo(pauseMs: Long = 200, check: () -> Unit) {
-            if (now?.busy == true) { check(); Thread.sleep(pauseMs) }
+            while (now?.busy == true) { check(); Thread.sleep(pauseMs) }
         }
     }
 
@@ -420,7 +423,7 @@ object RouteStop {
         val beyond = beyond(lat, lon).map { it to at(it) }
         val missing = beyond.filter { it.second.missing }
         return when {
-            missing.isNotEmpty() -> if (missing.all { leftOut(it.first) }) Why.UNREAD else Why.PREPARING
+            missing.isNotEmpty() -> if (missing.any { building(it.first) }) Why.PREPARING else if (missing.all { leftOut(it.first) }) Why.UNREAD else Why.UNBUILT
             beyond.any { !it.second.held } -> Why.EDGE
             else -> Why.ENDS
         }
@@ -518,33 +521,33 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean) {
     private fun build(blocks: Collection<Square>): Boolean {
         val s = on.ask(blocks) ?: return false
         on.await(s)
-        if (s.busy) ask = s
+        if (s.busy && s.total < 0) ask = s
         return !s.busy
     }
 
     fun run(): Outcome<N> {
         plan()
-        for (i in 1..0) came?.let { again(it.blocks) } // its ends' pieces, then its way's
+        for (i in 1..2) came?.let { again(it.blocks) } // its ends' pieces, then its way's
         val gaps = HashSet<Square>()
         while (ask == null && gaps.size < MOST_GAPS) {
             val holes = (r as? RouteResult.Failed)?.let { on.gaps(net, it) }.orEmpty().filter { it !in gaps }
             if (holes.isEmpty() || !build(holes)) break
             gaps += holes
-            again(holes)
+            again(emptyList())
         }
         var seen = on.check(net, r)
-        if (seen?.newer == true && checked.size > 99) { again(seen.blocks); seen = on.check(net, r) }
-        if (r is RouteResult.Failed && ask == null) (if (user) null else seen?.changed)?.takeIf { it.isNotEmpty() }?.let { if (build(it)) { again(it); seen = on.check(net, r) } }
-        val due = if (r is RouteResult.Found && ask == null) seen?.due?.takeIf { it.isNotEmpty() }?.let(on::ask) else null
+        if (seen?.newer == true) { again(seen.blocks); seen = on.check(net, r) }
+        if (r is RouteResult.Failed && ask == null) (if (user) seen?.changed else seen?.due)?.takeIf { it.isNotEmpty() }?.let { if (build(it)) { again(it); seen = on.check(net, r) } }
+        val due = if (r is RouteResult.Found && ask == null) seen?.changed?.takeIf { it.isNotEmpty() }?.let(on::ask) else null
         return Outcome(net, r, ask ?: due, seen?.changed?.isNotEmpty() == true)
     }
 
     companion object {
         /** How many blocks one plan builds where its way stops, at most. */
-        const val MOST_GAPS = 240
+        const val MOST_GAPS = 24
 
         /** How often a route is planned when the pieces under it are replaced as it runs ([GraphGone]). */
-        const val MOST_GONE = 2
+        const val MOST_GONE = 3
 
         /** Pure: [route], again after [renew] when a piece it ran on was built anew under it; the last failure is thrown. */
         fun <T> overGone(renew: () -> Unit = {}, route: () -> T): T {
@@ -587,9 +590,10 @@ const val NO_WAYS_HERE = "The map has no roads or trails here"
  */
 fun foundLine(changed: Boolean, preparing: Boolean, pack: String?, area: String?, unbuilt: Boolean): String? = when {
     changed -> MAP_UPDATED
-    preparing -> WAY_PREPARING
+    preparing && area == null -> WAY_PREPARING
     pack != null -> packBuildingLine(pack)
     area != null -> stillBuildingLine(area)
+    unbuilt -> WAY_UNBUILT
     else -> null
 }
 
@@ -598,7 +602,7 @@ fun foundLine(changed: Boolean, preparing: Boolean, pack: String?, area: String?
  * their building has [ended] without them; null: an end's map says it.
  */
 fun noPiecesLine(asked: Pair<Int, Int>?, ended: GraphBuilds.End?): String? =
-    asked?.let { (done, total) -> stillPreparingLine(done, total) }
+    asked?.let { (done, total) -> stillPreparingLine(done, total) } ?: ended?.let { askEndedLine(it, found = false) }
 
 /** Pure, tested: the line of a route that waited past its wait for its pieces and has none. */
 fun stillPreparingLine(done: Int, total: Int): String = preparingLine(done, total) + "; this route is planned once they are ready"

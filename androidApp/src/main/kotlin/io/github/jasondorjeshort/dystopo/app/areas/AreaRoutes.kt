@@ -291,9 +291,10 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  * - T578a: `POST /areas/fixture/old-graph?id=<area>` or `?pack=<map in use>` (debug builds) puts its route network back as the last
  *   release before the routing pieces left it: one graph file of version 8 (an area's with its mark), its pieces deleted, so the
  *   next opening or route takes it over. Answers `bytes` and `owed`.
- * - T578b: `POST /areas/fixture/pieces?do=<changed|refreshed|due|hole>&id=<area>` or `&blocks=<x>/<y>,...` (z11 map blocks; debug
+ * - T578b: `POST /areas/fixture/pieces?do=<changed|refreshed|due|hole|fail|mend>&id=<area>` or `&blocks=<x>/<y>,...` (z11 map blocks; debug
  *   builds) makes the routing pieces of those blocks ones of other tiles than are held, as after an update the user asked for or
- *   (`refreshed`) an automatic one, ends the wait of the latter (`due`), or deletes them (`hole`). Answers `blocks` done.
+ *   (`refreshed`) an automatic one, ends the wait of the latter (`due`), deletes them (`hole`), or deletes them and has their tiles fail as a damaged
+ *   file would (`fail`) until `mend`. Answers `blocks` done. `do=cancel` is the notification's Cancel of "Your route" (`cancelled`).
  * - T508 (the user-initiated job, [DownloadJobService]): `GET /areas/download` adds `runner` (`job`, `worker` or null), `jobId`,
  *   `jobPending` and `job` ([DownloadJobService.json]; also `GET /areas/download/job`). `POST /areas/download/job` (debug builds):
  *   `fail=1|0` forces `RESULT_FAILURE` on every schedule (the fallback to the chain) or not, `probe=N` a job that only holds its
@@ -1081,7 +1082,8 @@ private fun piecesRoute(app: DystopoApp, r: Request): Response? {
     if (r.method != "POST" || r.path != "/areas/fixture/pieces") return null
     if (!io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG) return Response.json(mapOf("error" to "debug builds only"), 403)
     val pieces = io.github.jasondorjeshort.dystopo.app.routing.RoutePieces
-    val act = r.query["do"]?.takeIf { it in pieces.FIXTURES } ?: throw IllegalArgumentException("do=${pieces.FIXTURES.joinToString("|")}")
+    if (r.query["do"] == "cancel") return Response.json(mapOf("cancelled" to io.github.jasondorjeshort.dystopo.app.routing.RouteAsk.cancel()))
+    val act = r.query["do"]?.takeIf { it in pieces.FIXTURES } ?: throw IllegalArgumentException("do=${pieces.FIXTURES.joinToString("|")}|cancel")
     val blocks = r.query["blocks"]?.split(',')?.map { b ->
         b.split('/').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 }?.let { (x, y) -> io.github.jasondorjeshort.dystopo.app.routing.Square(x, y) } ?: throw IllegalArgumentException("blocks=<x>/<y>,... at z11")
     } ?: r.query["id"]?.let { id -> io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.blocksOf((Areas.get(id) ?: throw NoSuchElementException("no area '$id'")).id).toList() } ?: throw IllegalArgumentException("id=<area> or blocks=<x>/<y>,...")
