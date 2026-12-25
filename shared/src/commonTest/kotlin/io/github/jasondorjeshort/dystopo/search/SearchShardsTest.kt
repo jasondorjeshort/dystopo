@@ -331,6 +331,20 @@ class SearchShardsTest {
         assertEquals(2, MultiPackSearch.search(listOf(one, "b" to lake(-121.67, -121.68, -121.66)), "lost lake").size, "800 m of land between them")
     }
 
+    /** T580: two parts of one line that do not touch are one place where a third part, wherever it ranks, touches both. */
+    @Test
+    fun partsThatAThirdOneJoinsAreListedOnce() {
+        fun road(rank: Int, lon: Double, w: Double, e: Double) = SearchEntry("Longmire-to-Paradise Road", null, PlaceKind.ROAD, lon, 46.77, rank, 12, null, EntryBox(w, 46.769, e, 46.771))
+        val west = road(60, -121.81, -121.82, -121.80)
+        val east = road(50, -121.70, -121.71, -121.69)
+        for (rank in listOf(70, 55, 40)) {
+            val whole = road(rank, -121.75, -121.81, -121.70)
+            assertEquals(1, MultiPackSearch.search(listOf("a" to index(west), "b" to index(east), "c" to index(whole)), "longmire-to-paradise road").size, "ranked $rank")
+            assertEquals(1, MultiPackSearch.search(listOf("a" to index(west, east), "c" to index(whole)), "longmire-to-paradise road").size, "two in one index, ranked $rank")
+        }
+        assertEquals(2, MultiPackSearch.search(listOf("a" to index(west), "b" to index(east)), "longmire-to-paradise road").size)
+    }
+
     // ---- an index read through, not held ----
 
     @Test

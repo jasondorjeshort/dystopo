@@ -335,6 +335,13 @@ class Ctx:
             fh.write(data)
         return path.replace("\\", "/")
 
+    def window(self, name):
+        """The whole window: /screenshot is the map alone, without the credit line and the search box."""
+        path = os.path.join(self.out_dir, name + ".png")
+        with open(path, "wb") as fh:
+            subprocess.run([self.dev.exe, "-s", self.dev.serial, "exec-out", "screencap", "-p"], stdout=fh, timeout=60, check=True)
+        return path.replace("\\", "/")
+
 
 def attach(dev):
     """The running app's token; the app started again when its line has left the log."""
@@ -614,16 +621,9 @@ def step_area_readers(ctx):
         ctx.still()
         time.sleep(3)  # the line narrows 1.5 s after the camera's rest
 
-    def window(name):
-        """The whole window: /screenshot is the map alone, without the credit line."""
-        path = os.path.join(ctx.out_dir, name + ".png")
-        with open(path, "wb") as fh:
-            subprocess.run([dev.exe, "-s", dev.serial, "exec-out", "screencap", "-p"], stdout=fh, timeout=60, check=True)
-        return path.replace("\\", "/")
-
     def credit(case, draws_osm=True, of=None):
         a = ctx.ask("/attribution")
-        credits[case] = {"line": a.get("lineShown"), "drawsOsm": draws_osm, "of": of, "viewCopies": a.get("viewCopies"), "png": window("credit-" + case)}
+        credits[case] = {"line": a.get("lineShown"), "drawsOsm": draws_osm, "of": of, "viewCopies": a.get("viewCopies"), "png": ctx.window("credit-" + case)}
 
     def about(case):
         credits["about-" + case] = {"line": ctx.ask("/attribution").get("compact"), "drawsOsm": True}
@@ -685,7 +685,7 @@ def step_area_readers(ctx):
         ctx.ask(f"/camera?lat={beyond[0]}&lon={beyond[1]}&zoom=14", "POST")
         for i in range(3):  # at once, before the look at the new view (a finger's pan is done by hand)
             a = ctx.ask("/attribution")
-            credits[f"map-to-area-{i}"] = {"line": a.get("lineShown"), "drawsOsm": True, "viewCopies": a.get("viewCopies"), "png": window(f"credit-map-to-area-{i}")}
+            credits[f"map-to-area-{i}"] = {"line": a.get("lineShown"), "drawsOsm": True, "viewCopies": a.get("viewCopies"), "png": ctx.window(f"credit-map-to-area-{i}")}
         ctx.still()
         time.sleep(3)
         credit("map-to-area", of=key)
@@ -723,7 +723,7 @@ def step_area_readers(ctx):
         time.sleep(6)  # the row asks every 2 s, and the answer under it is made again at most every 2 s
         card = {k: details().get(k) for k in ("summary", "drawnSummary", "waterMarkers")}
         card["count"] = water_count()
-        card["png"] = window("card-during-download")
+        card["png"] = ctx.window("card-during-download")
         bad.extend(card_problems(card))
         ctx.ask("/route/clear", "POST")
         fx.network(dev, False)
@@ -1224,6 +1224,7 @@ def step_pieces_plan(ctx):
 
 # T580
 SHARDS_NAMES = {"W": "Longmire", "E": "Paradise"}  # each in one circle alone
+SHARDS_GONE = "Martha Falls"  # in no tile of circle W, which has the wide tile that names Paradise
 SHARDS_BENCH = 1000
 SHARDS_MERGE_MS = 100
 
@@ -1246,7 +1247,7 @@ def shards_problems(r):
     d = r["during"]
     if not d["asked"] or d["missed"]:
         out.append(f"while the shards were built anew {d['missed']} of {d['asked']} queries were not answered")
-    if r["removed"]["found"] or not r["removed"]["kept"]:
+    if not r["removed"]["before"] or r["removed"]["found"] or not r["removed"]["kept"]:
         out.append(f"after one area was removed: {r['removed']}")
     if r["box"] != SHARDS_NAMES["W"]:
         out.append(f"the search box shows {r['box']}")
@@ -1309,9 +1310,9 @@ class Search:
         return [n for n in out.split("\n") if n.strip().endswith(".tmp")]
 
     def area(self, centre, radius):
-        """A circle at Full detail downloaded whole; its id."""
+        """A circle's map tiles down to z14 downloaded whole, with elevation at z8 alone (a name needs none); its id."""
         ctx = self.ctx
-        a = ctx.ask(f"/areas/download?parts=before&state=partial&around={centre[0]},{centre[1]}&radiusM={radius}&detail=full&name=T580", "POST", 120)["id"]
+        a = ctx.ask(f"/areas/download?parts=before&state=partial&around={centre[0]},{centre[1]}&radiusM={radius}&minZoom=8&maxZoom=14&demMaxZoom=8&name=T580", "POST", 120)["id"]
         ctx.ask(f"/areas/{a}/retry", "POST", 120)  # as Ctx.download: without the country's roads row
         d = ctx.until("the circle's download", lambda: (lambda d: d if d.get("id") == a and d.get("state") in ENDED else None)(ctx.ask("/areas/download")), 900, 1)
         if d["state"] != "done" or d.get("failed"):
@@ -1379,13 +1380,16 @@ def step_search_shards(ctx):
     ctx.look(12)
     ctx.ask(f"/search/ui?focus=1&q={SHARDS_NAMES['W']}", "POST")
     r["box"] = (ctx.until("the search box's hits", lambda: ctx.ask("/search/status")["ui"]["hits"], 30) or [None])[0]
-    r["png"] = ctx.png("search-shards")
+    r["png"] = ctx.window("search-shards")
     ctx.ask("/search/clear", "POST")
     ctx.ask("/search/ui?focus=0", "POST")
 
+    def gone():
+        return [h["name"] for h in hits(SHARDS_GONE) or [] if h["name"] == SHARDS_GONE and h.get("source") != "cache"]
+    before = gone()
     ctx.ask(f"/areas/{ids.pop('E')}", "DELETE", 300)
     settled()
-    r["removed"] = {"found": [h["name"] for h in hits(SHARDS_NAMES["E"]) or [] if h["name"] == SHARDS_NAMES["E"] and h.get("source") != "cache"], "kept": bool(hits(SHARDS_NAMES["W"]))}
+    r["removed"] = {"before": before, "found": gone(), "kept": bool(hits(SHARDS_NAMES["W"]))}
     r["bench"] = ctx.ask(f"/search/bench?shards={SHARDS_BENCH}", "GET", 300)
     bad = shards_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
@@ -1488,7 +1492,7 @@ def step_search_box(ctx):
             if s["ui"]["hits"]:
                 r["during"] = {"hits": s["ui"]["hits"][0], "phase": s["index"]["shards"]["phase"], "ms": round((time.time() - t0) * 1000)}
                 break
-        r["png"] = ctx.png("search-box-building")
+        r["png"] = ctx.window("search-box-building")
     finally:
         ctx.ask("/search/clear", "POST")
         ctx.ask("/search/ui?focus=0", "POST")

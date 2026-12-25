@@ -130,8 +130,16 @@ class SearchIndex private constructor(
         limit: Int = 20,
         kinds: Set<PlaceKind>? = null,
         fuzzy: Boolean = true,
-    ): List<SearchHit> {
-        val qTokens = TextFold.tokens(query).distinct()
+    ): List<SearchHit> = search(Words(query), lat, lon, limit, kinds, fuzzy)
+
+    /** T580: a query's words, folded once for all the indexes that are asked. */
+    internal class Words(query: String) {
+        val tokens: List<String> = TextFold.tokens(query).distinct()
+        val norm: String = TextFold.normalized(query)
+    }
+
+    internal fun search(words: Words, lat: Double?, lon: Double?, limit: Int, kinds: Set<PlaceKind>?, fuzzy: Boolean): List<SearchHit> {
+        val qTokens = words.tokens
         if (qTokens.isEmpty() || limit <= 0) return emptyList()
         var usedFuzzy = false
         var candidates: IntArray? = null
@@ -144,7 +152,7 @@ class SearchIndex private constructor(
             candidates = if (candidates == null) ids else intersect(candidates, ids)
             if (candidates.isEmpty()) return emptyList()
         }
-        val qNorm = TextFold.normalized(query)
+        val qNorm = words.norm
         val hits = ArrayList<SearchHit>()
         for (id in candidates!!) {
             val e = entries[id]

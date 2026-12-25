@@ -194,8 +194,8 @@ class SearchIndexBuilderTest {
         assertTrue(idx.entries.all { it.kind == PlaceKind.LAKE })
     }
 
-    private fun Tiles.lakeLine(x: Int, y: Int, name: String, vararg at: Pair<Int, Int>) =
-        add(14, x, y, "water_name", Feature(null, props("class" to "lake", "name" to name), Geometry.Lines(listOf(at.map { TilePoint(it.first, it.second) }))))
+    private fun Tiles.lakeLine(x: Int, y: Int, name: String, vararg at: Pair<Int, Int>, z: Int = 14) =
+        add(z, x, y, "water_name", Feature(null, props("class" to "lake", "name" to name), Geometry.Lines(listOf(at.map { TilePoint(it.first, it.second) }))))
 
     /** T580: at the edge of what is held the tile that holds a lake's label may not be there; the ones beside it show the name. */
     @Test
@@ -219,6 +219,22 @@ class SearchIndexBuilderTest {
         assertEquals("Long Lake", e.name)
         val x = (e.lon + 180) / 360 * (1 shl 14) - a.x
         assertTrue(x > 3 && x < 7, "in a tile that is held: $x")
+    }
+
+    /** T580 (Lake McDonald, on the device): a wide tile at the edge of an area sees the lake's far end, which no deep tile there sees. */
+    @Test
+    fun aLakesFarEndSeenByAWideTileAloneIsNoLakeOfItsOwn() {
+        val t = Tiles()
+        val (c, d) = pos(12, -121.70, 46.77).let { it.x to it.y }
+        t.lakeLine(4 * c + 1, 4 * d, "Long Lake", -2458 to 2000, 2 * extent to 2000) // from 0.4 tiles into the wide tile on; the label is here
+        t.lakeLine(c, d, "Long Lake", 410 to 500, 4506 to 500, z = 12) // all of it
+        t.lakeLine(c + 2, d, "Long Lake", -extent to 500, -3686 to 500, z = 12) // the last bit alone
+        val tiles = PmtilesTileSource(archive(t))
+        val source = object : TileSetSource by tiles {
+            override fun leaf(z: Int, x: Int, y: Int) = z == 14 || x == c + 2 // nothing deeper is held there
+        }
+        val e = SearchIndexBuilder(source, "t").build().entries.single()
+        assertEquals(4 * c + 1, pos(14, e.lon, e.lat).x, "where the label is")
     }
 
     @Test

@@ -54,7 +54,8 @@ object MultiPackSearch {
     fun search(
         sources: List<Source>, query: String, lat: Double?, lon: Double?, limit: Int, kinds: Set<PlaceKind>? = null, last: List<Source> = emptyList(), stop: () -> Boolean = { false },
     ): Found {
-        val tokens = TextFold.tokens(query).distinct()
+        val words = SearchIndex.Words(query)
+        val tokens = words.tokens
         if (limit <= 0 || tokens.isEmpty()) return Found(emptyList(), false)
         val deepest = HashMap<String, Int>()
         var cutShort = false
@@ -66,7 +67,7 @@ object MultiPackSearch {
                 val idx = s.index() ?: continue
                 deepest[s.pack] = minOf(deepest[s.pack] ?: Int.MAX_VALUE, idx.source.zooms.maxOrNull() ?: DEFAULT_ZOOM)
                 // Ask each index for the full limit: duplicates may thin the merged list.
-                idx.search(query, lat, lon, limit, kinds, fuzzy).mapTo(hits) { PackHit(s.pack, it) }
+                idx.search(words, lat, lon, limit, kinds, fuzzy).mapTo(hits) { PackHit(s.pack, it) }
             }
             return hits.apply { sortWith(compareByDescending<PackHit> { it.hit.score }.thenBy { it.hit.entry.name }.thenBy { it.pack }) }
         }
@@ -74,28 +75,31 @@ object MultiPackSearch {
         return Found(once(ranked, deepest, limit), cutShort)
     }
 
-    /** The first [limit] of [ranked], each place once. */
+    /**
+     * The first [limit] of [ranked], each place once. T580: a hit that is left out for its box still joins others to its place: the
+     * two ends of a line may touch only its middle, which another index has and which may rank below either.
+     */
     private fun once(ranked: List<PackHit>, deepest: Map<String, Int>, limit: Int): List<PackHit> {
-        val kept = ArrayList<PackHit>()
-        val keptKeys = ArrayList<String>()
+        class Kept(val key: String, val parts: MutableList<PackHit>) { val first get() = parts[0] }
+        val kept = ArrayList<Kept>()
         for (h in ranked) {
             val e = h.hit.entry
             val key = TextFold.normalized(e.name)
-            val dup = kept.indices.any { i ->
-                val k = kept[i]
-                val o = k.hit.entry
-                keptKeys[i] == key && (
-                    // T377: two maps of two schemas (a pack's outdoors tiles, an area's OpenMapTiles tiles) may class one place
-                    // differently: across maps, the same name this close is one place when both are points or both lines.
-                    (o.kind == e.kind || k.pack != h.pack && o.kind.line == e.kind.line) &&
-                        SearchIndex.distanceKm(o.lat, o.lon, e.lat, e.lon) <= DUPLICATE_KM ||
-                        k.pack != h.pack && sameSpread(o, e, minOf(deepest[k.pack] ?: DEFAULT_ZOOM, deepest[h.pack] ?: DEFAULT_ZOOM))
-                    )
+            fun near(k: PackHit) = k.hit.entry.let { o ->
+                // T377: two maps of two schemas (a pack's outdoors tiles, an area's OpenMapTiles tiles) may class one place
+                // differently: across maps, the same name this close is one place when both are points or both lines.
+                (o.kind == e.kind || k.pack != h.pack && o.kind.line == e.kind.line) && SearchIndex.distanceKm(o.lat, o.lon, e.lat, e.lon) <= DUPLICATE_KM
             }
-            if (!dup) { kept += h; keptKeys += key }
+            fun joins(k: PackHit) = k.pack != h.pack && sameSpread(k.hit.entry, e, minOf(deepest[k.pack] ?: DEFAULT_ZOOM, deepest[h.pack] ?: DEFAULT_ZOOM))
+            val same = kept.filter { k -> k.key == key && (near(k.first) || k.parts.any(::joins)) }
+            if (same.isEmpty()) kept += Kept(key, arrayListOf(h)) else {
+                same[0].parts += h
+                val joined = same.drop(1).filter { k -> k.parts.any(::joins) && same[0].parts.any { it !== h && joins(it) } }
+                for (k in joined) { same[0].parts += k.parts; kept.remove(k) }
+            }
             if (kept.size >= limit) break
         }
-        return kept
+        return kept.map { it.first }
     }
 
     /** The deepest zoom assumed for an index that names none (the builder's cap). */
