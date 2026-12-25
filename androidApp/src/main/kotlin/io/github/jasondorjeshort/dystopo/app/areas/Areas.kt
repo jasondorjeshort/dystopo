@@ -143,6 +143,7 @@ object Areas : VersionPins {
             if (off) m["off"] = true // T342: the same
             raise?.let { m["raise"] = it.json() } // T386: the same
             parts?.let { m["parts"] = it.json() } // T417: the same
+            if (blocksOnly) m["blocksOnly"] = true // T572a: the same
         }
 
         /** T140: an unreadable record's raw JSON and the sentence that refused it. */
@@ -414,7 +415,7 @@ object Areas : VersionPins {
                 cells = { z, x, y -> sets.getOrPut(z) { io.github.jasondorjeshort.dystopo.areas.TileCover.of(a, z) }.contains(x, y) && parts?.invoke(z, x, y) != false }, // T417
             )
         }.also { heldAreas = all to it }
-        return maps + areas
+        return maps + areas + areasByTiles(all)
     }
 
     /**

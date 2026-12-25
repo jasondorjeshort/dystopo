@@ -372,7 +372,7 @@ object HorizonData {
         for (t in held.at(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.VECTOR, z, x, y)) {
             if (t.how == io.github.jasondorjeshort.dystopo.app.HeldTile.How.BROWSED) continue
             val map = maps.firstOrNull { it.id in t.holders }
-            val m = PeakMap(map?.name ?: held.nameOf(t), map?.kind ?: io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA, box = map?.vector?.bounds?.takeIf { t.clipped }, held = true, peaks = if (map != null) map.vector?.peaks != false else true) { _, _, _ -> t.bytes }
+            val m = PeakMap(map?.name ?: held.nameOf(t), map?.kind ?: io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA, box = map?.vector?.bounds?.takeIf { t.clipped }, held = true, peaks = if (map != null) map.vector?.peaks != false else namesPeaks(t)) { _, _, _ -> t.bytes }
             if (t.clipped || t.how == io.github.jasondorjeshort.dystopo.app.HeldTile.How.OVERVIEW) rest += m else whole += m
         }
         whole + kept.filter { it.holds(z, x, y) }.map { PeakMap(it.name, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA, online = true, tile = it.tile) } + rest

@@ -310,8 +310,11 @@ internal class WantBook(private val random: Random = Random.Default) {
             return shown.filter { (w, r) -> w.pack == null || newestPack[r.id] === w }
         }
 
-        /** The app's record of [ar] (through the JSON both write, so every field the app reads comes back as it reads it). */
-        fun recordOf(ar: AreaRecord): Areas.Record = Areas.Record.parse(MiniJson.parseObject(MiniJson.encode(ar.json())))
+        /**
+         * The app's record of [ar] (through the JSON both write, so every field the app reads comes back as it reads it); T572a: with
+         * the keys the shared record has no name for (`blocksOnly`), which the want's `progress` carries.
+         */
+        fun recordOf(ar: AreaRecord): Areas.Record = Areas.Record.parse(MiniJson.parseObject(MiniJson.encode(ar.extra + ar.json())))
 
         /** The pure record of the app's [r], the same way. */
         fun areaRecordOf(r: Areas.Record): AreaRecord = AreaRecord.parse(MiniJson.parseObject(MiniJson.encode(r.json())))

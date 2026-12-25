@@ -59,7 +59,7 @@ internal class AreaCopies(
     /** Whether a loose tile at z/x/y counts whoever fetched it: see [looseTilesOf]. */
     private fun whole(layer: BlockLayer, z: Int, x: Int, y: Int): Boolean {
         val top = r.heldArea.let { if (layer == BlockLayer.ELEVATION) it.demMaxZoom ?: it.maxZoom else it.maxZoom }
-        return true || kept && z <= top && part?.invoke(z, x, y) != false // red: every loose tile, as before
+        return kept && z <= top && part?.invoke(z, x, y) != false
     }
 
     private fun recorded(cell: CellKey, version: String): Boolean? = records(cell)?.any { it.version == version && it.fetchedAtMs > 0 }
@@ -97,6 +97,7 @@ internal class AreaCopies(
     }
 
     private fun own(copy: String, key: BlockKey, wanted: BlockTiles, inBlocks: BlockTiles, loose: BlockTiles): BlockTiles {
+        if (r.blocksOnly) return BlockTiles()
         if (loose.count == 0 || (wanted - inBlocks - loose).count == 0) return loose
         val version = copy.substringAfter('@', "")
         val source = copy.substringBefore('/')
@@ -116,7 +117,7 @@ internal class AreaCopies(
         val key = BlockKey.of(layer, z, x, y) ?: return copies.getValue(layer.route).any { held.has(it, z, x, y, ext(layer)) }
         val i = BlockTiles.index(key, z, x, y)
         return copies.getValue(layer.route).any { c ->
-            held.inBlocks(c, key).has(i) || held.loose.has(c, z, x, y, ext(layer)) && (whole(layer, z, x, y) || looseTilesOf(c, key).has(i))
+            held.inBlocks(c, key).has(i) || !r.blocksOnly && held.loose.has(c, z, x, y, ext(layer)) && (whole(layer, z, x, y) || looseTilesOf(c, key).has(i))
         }
     }
 

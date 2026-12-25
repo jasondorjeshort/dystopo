@@ -85,7 +85,7 @@ class AreaPins(
         val (z, x, y) = tileOf(key) ?: return false
         val route = parts[1].substringBefore('@') // T170: the elevation cap of a capped cover
         val inBlocks = route == AreaManifest.ROUTE_DEM || route == AreaManifest.ROUTE_OSM
-        return covers.any { it.holdsRoute(route, z, x, y) }
+        return covers.any { !(inBlocks && it.inBlocks) && it.holdsRoute(route, z, x, y) }
     }
 
     /**
