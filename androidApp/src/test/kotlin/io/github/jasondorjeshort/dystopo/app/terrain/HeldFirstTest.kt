@@ -229,16 +229,37 @@ class HeldFirstTest {
     }
 
     @Test
-    fun whereAMapsBoxCutsTheTileTheBrowsedOneIsReadAsItIsDrawn() {
+    fun whereAMapsBoxCutsTheTileItsOwnCellsCountAndTheBrowsedOneFillsTheRest() {
+        for (z in listOf(11, 14)) { // a far ring's zoom, and the map's deepest
+            val (_, x, y) = tile(z)
+            val edge = WebMercator.xToLon(x + 0.75, z)
+            val map = listOf(OneMap("map", 1f, 14, PackBounds(-122.5, 46.0, edge, 47.5)))
+            fun row(p: Phone) = listOf(32, 128, 250).map { i -> p.read(MercatorWindow(z, x * 256 + i, y * 256 + 128, 1, 1)).values[0] }
+            val p = Phone(map, emptyList(), browsed = setOf(tile(z)), online = net)
+            assertEquals(HeldTile.How.BROWSED, p.held.find(Holdings.Role.DEM, z, x, y)?.how, "z$z")
+            assertEquals(listOf(1f, 1f, 9f), row(p), "z$z: the map's inside its box, the browsed tile's past it")
+            // The network no member of the read: the tile viewed earlier fills it all the same.
+            assertEquals(listOf(1f, 1f, 9f), row(Phone(map, emptyList(), browsed = setOf(tile(z)), online = null, viewed = net)), "z$z offline")
+            assertEquals(listOf(1f, 1f, 9f), row(Phone(map, emptyList(), online = net)), "z$z, none browsed")
+            // An online source that stores deeper than the map ranks above it.
+            val deeper = flat(MergedTerrain.ONLINE, 9f, 15, null)
+            assertEquals(listOf(9f, 9f, 9f), row(Phone(map, emptyList(), browsed = setOf(tile(z)), online = deeper, byDepth = true)), "z$z, online deeper")
+        }
+    }
+
+    @Test
+    fun thePointAndTheComposedReadTakeAMapsCellsInATileItsBoxCuts() {
         val (z, x, y) = tile(14)
-        val edge = WebMercator.xToLon(x + 0.75, z) // past the middle of the tile, where the height is read
-        val map = listOf(OneMap("map", 1f, 14, PackBounds(-122.0, 46.6, edge, 47.0)))
-        val p = Phone(map, emptyList(), browsed = setOf(tile(14)), online = net)
-        assertEquals(HeldTile.How.BROWSED, p.held.find(Holdings.Role.DEM, z, x, y)?.how)
-        assertEquals(listOf<Float?>(9f, 9f), listOf(p.drawn(14), p.height(14)))
-        // The network no member of the read: the tile viewed earlier is drawn all the same.
-        assertEquals(9f, Phone(map, emptyList(), browsed = setOf(tile(14)), online = null, viewed = net).height(14))
-        assertEquals(1f, Phone(map, emptyList(), online = net).height(14), "none browsed: the map's, inside its box")
+        val map = OneMap("map", 1f, 14, PackBounds(-122.5, 46.0, WebMercator.xToLon(x + 0.75, z), 47.5))
+        val p = Phone(listOf(map), emptyList(), browsed = setOf(tile(14)), online = net)
+        fun nine(w: MercatorWindow) = ElevationGrid(w.width, w.height, w.cellSizeMeters, FloatArray(w.width * w.height) { 9f })
+        val byMap = HeldFirst(p.held, listOf(map.held), emptyMap(), heldCells(PointRule.MAX_ZOOM, 0, ::nine), onlineByDepth = false)
+        val composed = ComposedCells(listOf(map.held.source), 14..15, FoundTiles(p.held), byMap) { d, w -> if (d == 14) nine(w) else null }
+        for ((i, whose) in listOf(128 to 1f, 250 to 9f)) {
+            val w = MercatorWindow(z, x * 256 + i, y * 256 + 128, 2, 2)
+            assertEquals(whose, composed.read(w).values[0], "composed, column $i")
+            assertEquals(whose, MergedTerrain.read(w, listOf(map.held.source) + heldCells(14, 14, ::nine), onlineByDepth = true, first = byMap).values[0], "point, column $i")
+        }
     }
 
     /** A slope of 0.2 with 60 m waves of 1.3 km, stored to [maxZoom] as a tile's cells sample it. */
