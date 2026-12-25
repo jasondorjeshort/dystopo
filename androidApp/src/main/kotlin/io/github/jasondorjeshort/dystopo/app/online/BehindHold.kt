@@ -12,7 +12,10 @@ package io.github.jasondorjeshort.dystopo.app.online
  */
 class BehindHold<T>(private val quietMs: Long = QUIET_MS, private val mostMs: Long = MOST_MS, private val keep: Int = KEEP, private val endMs: Long = END_MS) {
     /** What the map says of itself at a look; times in elapsed ms, 0 for never. */
-    class View(val whole: Boolean, val idle: Boolean, val moving: Boolean, val onScreen: Boolean, val pending: Int, val lastTileAt: Long, val lastCameraAt: Long)
+    class View(val whole: Boolean, val idle: Boolean, val moving: Boolean, val onScreen: Boolean, val pending: Int, val lastTileAt: Long, val lastCameraAt: Long) {
+        /** A refresh that has had something to draw for [waited] ms may start: the camera rests and the view is [loaded]. */
+        fun refreshDue(now: Long, loaded: Boolean, waited: Long): Boolean = !moving && loaded
+    }
 
     private class Held<T>(val at: Long, val what: T)
 

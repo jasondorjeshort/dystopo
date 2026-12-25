@@ -164,6 +164,10 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
     /** True while a fetch is in flight or landed tiles wait for their refresh (the ticker keeps looking). */
     val pending: Boolean @Synchronized get() = inFlight > 0 || landed > 0
 
+    /** How long the oldest landed tile has waited for its refresh; 0: none waits. */
+    @Synchronized
+    fun waited(now: Long): Long = if (landed == 0) 0L else now - firstLandedAt
+
     /** The tiles to announce now (the batch is then empty) when the batch has settled and the camera rests ([moving] false); else 0. */
     @Synchronized
     fun take(now: Long, moving: Boolean): Int {
@@ -325,7 +329,7 @@ object BehindRefresh {
             waits.look(android.os.SystemClock.elapsedRealtime()) { app.map.behindView() }
             // At rest: the camera still and the view it shows loaded (a refresh started while the first view loads held the
             // launch's fully-loaded figure back by about 2.6 s on the emulator).
-            val n = if (SeamlessDemRefresh.running || CoveredOsmRefresh.running) 0 else dem.take(now, app.map.animating || !app.map.fullyLoaded)
+            val n = if (SeamlessDemRefresh.running || CoveredOsmRefresh.running) 0 else dem.take(now, !app.map.behindView().refreshDue(android.os.SystemClock.elapsedRealtime(), app.map.fullyLoaded, dem.waited(now)))
             // T391: a refresh taken is always noted (which ends its `announcing`), a failure before the map's turn included.
             if (n > 0) try { swap(app, n) } catch (e: Throwable) { note(now, n, mapOf("skipped" to "error: ${e.javaClass.simpleName}: ${e.message}")); throw e }
         } catch (e: Throwable) {
