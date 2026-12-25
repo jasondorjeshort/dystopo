@@ -7,6 +7,7 @@ import io.github.jasondorjeshort.dystopo.geo.TileId
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
+import io.github.jasondorjeshort.dystopo.tiles.ContourTileOptions
 import io.github.jasondorjeshort.dystopo.tiles.ElevationImageDecoder
 import io.github.jasondorjeshort.dystopo.tiles.ImageDecoder
 import java.security.MessageDigest
@@ -27,7 +28,7 @@ import kotlin.math.floor
  * after a restart, and where the same tiles lie in another store under the same copy's name. What a tile's copy and bytes are
  * named by, and what that relies on: [ElevationLooks.storedName].
  */
-class PickedElevation private constructor(private val tiles: LinkedHashMap<TileId, HeldTile?>, private val top: Set<TileId>, private val core: Set<TileId>, private val named: Map<TileId, String>, private val cuts: Map<TileId, PackBounds>, private val full: Set<TileId>, /** [HeldPicks.generation] as it was looked at. */ val generation: Long) {
+class PickedElevation private constructor(private val tiles: LinkedHashMap<TileId, HeldTile?>, private val top: Set<TileId>, private val core: Set<TileId>, private val named: Map<TileId, String>, private val cuts: Map<TileId, PackBounds>, private val full: Set<TileId>, /** [HeldPicks.generation] as it was looked at. */ val generation: Long, /** What a contour tile over these is sampled with: the options its windows were planned by; null for any other look. */ val options: ContourTileOptions? = null) {
     /** A square or box of cells of [zoom] from ([x], [y]) on (global pixels); [halo] of them on each side are the neighbours' ground. */
     class Window(val zoom: Int, val x: Int, val y: Int, val width: Int, val height: Int = width, val halo: Int = 0)
 

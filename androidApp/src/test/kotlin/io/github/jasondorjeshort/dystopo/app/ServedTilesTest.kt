@@ -320,13 +320,13 @@ class ServedTilesTest {
         s.loadingAhead("osm", 100)
         s.note(a, area, at = 110)
         s.madeAgain(listOf("osm"), 200)
-        assertEquals(emptyList(), s.stale({ it != lines }) { area }, "drawn as it is held; the tile not loaded ahead is forgotten")
+        assertEquals(listOf(b), s.stale({ it != lines }) { area }, "drawn as it is held; the tile that was not asked for again is not")
         assertEquals(listOf(a), s.stale({ it != lines }) { map }, "the area is removed: the tile is asked for again")
         s.aheadOver("osm")
         s.note(a, map, at = 210)
         s.madeAgain(listOf("osm"), 300)
-        assertEquals(emptyList(), s.stale({ it != lines }) { area }, "a source made again with nothing loaded ahead asks for all its tiles")
-        assertEquals(listOf(lines), s.stale({ true }) { area }, "another source's are not touched")
+        assertEquals(emptyList(), s.stale({ it != lines }) { browsed }, "a source made again with nothing loaded ahead: a viewed tile there has its own refresh")
+        assertEquals(setOf(lines, a), s.stale({ true }) { area }.toSet(), "an area's counts, and another source's are not touched")
     }
 
     @Test
@@ -348,6 +348,32 @@ class ServedTilesTest {
         s.note(b, map, at = 110)
         s.aheadOver("osm") // skipped: the source was not replaced
         assertEquals(setOf(a, b), s.stale({ true }) { area }.toSet())
+        s.note(b, map, at = 120)
+        s.madeAgain(listOf("osm"), 300)
+        assertEquals(emptyList(), s.stale({ true }) { browsed }, "and the loading ahead that was given up counts for no later change")
+    }
+
+    /**
+     * Whether MapLibre asks for a tile again as its source is replaced is its own affair: one it was given shortly before may come from its
+     * store. So the note of a tile that was not asked for again stays, for what an area brings or takes away. A viewed tile that lands
+     * does not count there: it has its own refresh, and the tile may not be drawn any more (T602).
+     */
+    @Test
+    fun aTileNotAskedForAgainIsStillFoundWhenAnAreaComesOrGoes() {
+        for (ahead in listOf(true, false)) {
+            val s = ServedTiles()
+            s.note(a, area, at = 90) // a pan, or the refresh before
+            s.note(b, map, at = 90)
+            if (ahead) s.loadingAhead("osm", 100)
+            s.madeAgain(listOf("osm"), 200)
+            s.aheadOver("osm")
+            assertEquals(emptyList(), s.stale({ true }) { if (it == a) area else browsed })
+            assertEquals(listOf(a), s.stale({ true }) { map }, "ahead $ahead: the area is removed")
+            assertEquals(emptyList(), s.stale({ true }) { map }, "told once")
+            assertEquals(listOf(b), s.stale({ true }) { area }, "ahead $ahead: an area comes")
+            s.note(b, map, at = 210)
+            assertEquals(listOf(b), s.stale({ true }) { browsed }, "asked for again: noted as any other")
+        }
     }
 
     /** The two calls stand where [CoveredOsmRefresh] loads ahead and ends, however it ends (MapLibre's own classes: no unit test reaches them). */
@@ -403,7 +429,8 @@ class ServedTilesTest {
         assertEquals(listOf(lines), s.stale({ true }) { area + area })
         s.note(lines, half, at = 310)
         s.madeAgain(kinds, 400)
-        assertEquals(emptyList(), s.stale({ true }) { area + area }, "replaced directly: the map asks for its tiles anew")
+        assertEquals(emptyList(), s.stale({ true }) { area + browsed }, "replaced directly: a viewed tile has its own refresh")
+        assertEquals(listOf(lines), s.stale({ true }) { area + area }, "and an area's counts all the same")
     }
 
     /**

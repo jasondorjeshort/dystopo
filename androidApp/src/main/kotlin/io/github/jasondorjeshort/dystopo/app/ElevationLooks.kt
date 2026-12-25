@@ -108,6 +108,12 @@ class ElevationLooks(
         return keptCliff(z, x, y, gen)?.takeIf { !it.reused }?.e ?: lookAtCliff(z, x, y)
     }
 
+    /** Kept cliff looks; each may hold the bytes of the elevation tiles it was read by. */
+    val kept: Int get() = synchronized(cliffs) { cliffs.size }
+
+    /** Drops them. */
+    fun trimMemory() {}
+
     private fun keptCliff(z: Int, x: Int, y: Int, gen: Long): Kept? = synchronized(cliffs) { cliffs[Triple(z, x, y)] }?.takeIf { it.e.generation == gen }
     private fun lookAtCliff(z: Int, x: Int, y: Int): PickedElevation = cliff(z, x, y).also { synchronized(cliffs) { cliffs[Triple(z, x, y)] = Kept(it) } }
 

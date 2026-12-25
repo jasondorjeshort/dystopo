@@ -22,8 +22,12 @@ class TileAnswersTest {
     private var looks = 0
     private var again = 0
 
+    /** What the phone holds. */
+    private var holds = { _: Int, _: Int, _: Int -> true }
+    private var how = HeldTile.How.PICK
+
     private fun look(): PickedElevation = PickedElevation.of(listOf(PickedElevation.Window(z, x * 256, y * 256, 256)), 13, { "${it.copy}~$size" }) { tz, tx, ty ->
-        HeldTile(Holdings.Role.DEM, HeldTile.How.PICK, 0, "src/dem@$size", tz, tx, ty, setOf("h"), { MapSchema.UNKNOWN }, { byteArrayOf(1) }, { null })
+        if (!holds(tz, tx, ty)) null else HeldTile(Holdings.Role.DEM, how, 0, "src/dem@$size", tz, tx, ty, setOf("h"), { MapSchema.UNKNOWN }, { byteArrayOf(1) }, { null })
     }
 
     private val served = ServedTiles()
@@ -31,7 +35,7 @@ class TileAnswersTest {
         served, { moves }, { downloading }, { looks++; look() }, { _, e -> e!!.copies(served::copyOf) }, { _, e -> ServedTiles.tag(e!!.name, emptyList()) }, { again++ },
     )
     private val tile = ServedTiles.Tile("contours", z, x, y)
-    private fun ask(has: String? = null, make: () -> Unit = {}) = answers.answer("contours", z, x, y, has) { make(); TileResult(200, "application/x-protobuf", byteArrayOf(1)) }
+    private fun ask(has: String? = null, kind: String = "contours", make: () -> Unit = {}) = answers.answer(kind, z, x, y, has) { make(); TileResult(200, "application/x-protobuf", byteArrayOf(1)) }
     private fun stale() = served.stale({ true }) { look().copies(served::copyOf) }
 
     /** The area's tiles are stored anew under another version. */
@@ -64,6 +68,55 @@ class TileAnswersTest {
         assertEquals(2, looks, "the look after the making is the tile's own")
         assertEquals(emptyList(), stale())
         assertNull(answers.asked("contours", z, x, y), "no tile is being answered")
+    }
+
+    /** Tile z/x/y at the zoom read comes, where none was. */
+    private fun came() {
+        holds = { _, _, _ -> true }
+        moves++
+    }
+
+    private fun lacking() {
+        holds = { tz, tx, ty -> !(tz == z && tx == x && ty == y) }
+        again = 0
+    }
+
+    /** Elevation lands under a tile that is being made: the tile was made without it and is drawn again. By the pick, and by the maps alone. */
+    @Test
+    fun whatLandsWhereNothingWasWhileATileIsMadeIsNotInIt() {
+        for (kind in listOf("contours", "shade")) for (picked in listOf(true, false)) {
+            lacking()
+            ask(kind = kind) {
+                val p = pick()
+                came()
+                if (picked) answers.asked(kind, z, x, y)!!.pick = p.also { assertNull(it.keepAs()) }
+            }
+            assertEquals(1, again, "$kind $picked: looked at again")
+            assertEquals(listOf(ServedTiles.Tile(kind, z, x, y)), stale(), "$kind $picked")
+            ask(kind = kind) { if (picked) answers.asked(kind, z, x, y)!!.pick = pick().also { it.keepAs() } }
+            assertEquals(emptyList(), stale(), "$kind $picked: made with it, and told no more")
+        }
+    }
+
+    /** A tile that asks the network for what it lacks has what it fetched: that landed by its own doing. */
+    @Test
+    fun whatATileFetchedForItselfIsInIt() {
+        how = HeldTile.How.BROWSED
+        lacking()
+        ask { answers.asked("contours", z, x, y)!!.online = true; came() }
+        assertEquals(emptyList(), stale())
+    }
+
+    /** A vector tile is noted with the elevation its ticks were turned by, and looked at again where something came meanwhile. */
+    @Test
+    fun aVectorTileIsNotedWithWhatItsTicksWereTurnedBy() {
+        lacking()
+        ask(kind = "osm") { came() }
+        assertEquals(1, again)
+        assertEquals(listOf(ServedTiles.Tile("osm", z, x, y)), stale(), "turned by the look before")
+        lacking()
+        ask(kind = "osm") { came(); answers.asked("osm", z, x, y)!!.cliffs = look() }
+        assertEquals(emptyList(), stale(), "turned by the look after")
     }
 
     @Test
