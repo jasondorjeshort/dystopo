@@ -11,7 +11,9 @@ import io.github.jasondorjeshort.dystopo.areas.BlockRelease
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.CellBlocks
+import io.github.jasondorjeshort.dystopo.areas.Cells
 import io.github.jasondorjeshort.dystopo.areas.ReleaseAct
+import io.github.jasondorjeshort.dystopo.areas.TileSet
 
 /**
  * T572a: the area list as it was read: [records], once it is [ready]; [partlyRead]: a file of it could not be read, so areas may be
@@ -65,6 +67,18 @@ internal class WantedBlocks(
     /** What [r] alone wants at most. */
     @Synchronized
     fun of(r: Areas.Record): BlockSet = if (r.pack != null || Areas.peakNames(r)) BlockSet.EMPTY else CellBlocks.wanted(listOf(askOf(r).most))
+
+    /**
+     * T572b: the tiles of [layer] that a download of [r] takes: the cells it reaches whole, or near the public source's cap only those it
+     * planned. Fewer than [Areas.pinCover], which rounds the elevation to the map's larger cells.
+     */
+    @Synchronized
+    fun takes(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> {
+        val ask = askOf(r).ask
+        val top = if (layer == BlockLayer.MAP) layer.deepest else minOf(ask.demTop ?: -1, layer.deepest)
+        val tiles = ask.tiles.filterKeys { it <= top }
+        return if (ask.whole) wholeCellCover(tiles, if (layer == BlockLayer.MAP) Cells.VECTOR_SHIFT else Cells.DEM_SHIFT) else tiles
+    }
 
     private fun keyOf(r: Areas.Record) = listOf(r.id, r.area, r.opaque != null, r.source == DirectSources.SERVER)
 

@@ -123,7 +123,7 @@ internal class BlockMovePass(
     /** Takes over what the user, or a download the walk waited for, changed of the areas; false when the list cannot be read. */
     private fun follow(walked: MutableMap<String, Walked>, passed: (String) -> Unit): Boolean {
         val now = records() ?: return false
-        if (now !== lastList) return true
+        if (now === lastList) return true
         lastList = now
         val byId = now.associateBy { it.id }
         for ((id, w) in walked.entries.toList()) {

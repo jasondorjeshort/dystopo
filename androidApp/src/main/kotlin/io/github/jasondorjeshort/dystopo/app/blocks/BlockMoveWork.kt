@@ -218,7 +218,7 @@ internal class BlockMoveDriver(private val app: DystopoApp, private val ahead: M
             { r ->
                 MovingArea(
                     r, BlockLayer.entries.associate { it.route to Areas.copiesOf(r, it.route) }, { service.cells.records(it) },
-                    { covers.getOrPut(r.area) { Areas.pinCover(r.area) } }, { copies, cover -> Areas.areaCopies(r, copies, cover) },
+                    { covers.getOrPut(r.area) { Areas.pinCover(r.area) } }, { Areas.wantedBlocks.takes(r, it) }, { copies, cover -> Areas.areaCopies(r, copies, cover) },
                 )
             },
             service.heldReader, service.blocks, names, mover, notes, ahead,

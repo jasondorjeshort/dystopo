@@ -118,12 +118,16 @@ class BlockMigrationTest {
         fun coverOf(r: Areas.Record) = if (wholeCells) Areas.pinCover(r.area) else AreaPins.cover(r.area)
 
         private fun names() = HashSet<String>().also { s -> cache.forEachKey { k -> s += k.split('/').let { "${it[0]}/${it[1]}" } } }.sorted()
-        fun moving(r: Areas.Record) = MovingArea(r, mapOf("osm" to osm, "dem" to demCopies), { ledger.records(it) }, { coverOf(r) }) { c, cover -> copies(r, c, cover) }
+        /** The tiles of [layer] a download takes: with [wholeCells] fewer of the elevation than the area pins. */
+        fun takes(r: Areas.Record, layer: BlockLayer) = if (wholeCells) wants.takes(r, layer) else coverOf(r)
+        fun moving(r: Areas.Record): MovingArea = moving(r) { takes(r, it) }
+        fun moving(r: Areas.Record, takes: (BlockLayer) -> Map<Int, TileSet>): MovingArea =
+            MovingArea(r, mapOf("osm" to osm, "dem" to demCopies), { ledger.records(it) }, { coverOf(r) }, takes) { c, cover -> copies(r, c, cover) }
         private fun mover() = BlockMover(
             store, held, { wants.now() }, ::names, { cache.remove(it); onStep("REMOVED", File(it)) }, { sure }, { download }, { c, z, b -> coarse(c, z, b) }, { room },
         )
 
-        fun move(key: BlockKey): List<BlockMover.End> = mover().move(key, list.orEmpty().map(::moving))
+        fun move(key: BlockKey): List<BlockMover.End> = mover().move(key, list.orEmpty().map { moving(it) })
 
         // One walk over all areas, as at an opening.
         val ahead = MoveAhead { false }
@@ -135,7 +139,7 @@ class BlockMigrationTest {
         fun pass(): BlockMovePass.Stop {
             looked = 0
             return BlockMovePass(
-                { list }, ::moving, held, store, names(), mover(), MoveNotes(File(dir, "no_backup/blocks-move.json")), ahead,
+                { list }, { moving(it) }, held, store, names(), mover(), MoveNotes(File(dir, "no_backup/blocks-move.json")), ahead,
                 begin = { ids -> if (saves) ids.forEach { id -> change(id) { it.copy(moved = true) } }; onStep("SAVED", dir); saves },
                 mark = { id -> change(id) { r -> r.copy(blocksOnly = blocksOnlyAfter(r, looseLeft = false) { copies(r).anyLoose() }) } },
                 next = { done, of -> next(done, of).also { if (it) looked++ } },
@@ -760,12 +764,13 @@ class BlockMigrationTest {
 
     // ---- One walk over all areas ----
 
+    private fun all(z: Int, set: TileSet) = ArrayList<Triple<Int, Int, Int>>().also { l -> set.forEachRow { y, x0, x1 -> for (x in x0..x1) l += Triple(z, x, y) } }.toSet()
+
     /** Every tile a download of [r] takes, as an app before the blocks left them. */
     private fun Phone.downloaded(r: Areas.Record, without: Set<Triple<Int, Int, Int>> = emptySet(), mapTop: Int = 14) {
-        for ((z, set) in coverOf(r)) if (z >= r.area.minZoom) {
-            val t = ArrayList<Triple<Int, Int, Int>>().also { l -> set.forEachRow { y, x0, x1 -> for (x in x0..x1) l += Triple(z, x, y) } } - without
-            if (z <= mapTop) fill(osm1, t)
-            if (z <= (r.area.demMaxZoom ?: r.area.maxZoom)) fill(dem1, t)
+        for (layer in BlockLayer.entries) for ((z, set) in takes(r, layer)) if (z >= r.area.minZoom) {
+            val t = (all(z, set) - without).toList()
+            if (z <= if (layer == BlockLayer.MAP) mapTop else r.area.demTop) fill(if (layer == BlockLayer.MAP) osm1 else dem1, t)
         }
     }
 
@@ -785,11 +790,14 @@ class BlockMigrationTest {
         was.forEach { k -> assertNotNull(k.split('/').let { (s, c, z, x, y) -> p.held.read("$s/$c", z.toInt(), x.toInt(), y.substringBefore('.').toInt(), y.substringAfter('.')) }, k) }
         assertTrue(p.looked < p.store.all().size + 1, "a block of two areas is looked at once: ${p.looked}")
         p.list!!.forEach { assertTrue(it.moved && it.blocksOnly, "$it") }
-        // The chip says of the marked area by its tiles what it said by its outline.
+        // The area pins more elevation than its download takes; asked for all of that, no area would ever get its mark.
+        assertTrue(p.moving(r).inBlocksWhole(p.store))
+        assertFalse(p.moving(r) { p.coverOf(r) }.inBlocksWhole(p.store))
+        // The chip says of the marked area by its tiles what it said by its outline, at the zooms it asks at.
         val m = p.list!![0]
         assertFalse(Areas.byOutline(m))
         val held = AreaCopies.byTiles(p.copies(m).holding(), m.area.maxZoom, m.area.maxZoom)
-        for (z in 11..15) io.github.jasondorjeshort.dystopo.areas.TileCover.of(m.area, z).forEachRow { y, x0, x1 -> for (x in x0..x1) assertTrue(held(z, x, y), "$z/$x/$y") }
+        for (z in 13..15) io.github.jasondorjeshort.dystopo.areas.TileCover.of(m.area, z).forEachRow { y, x0, x1 -> for (x in x0..x1) assertTrue(held(z, x, y), "$z/$x/$y") }
         assertEquals(BlockMovePass.Stop.NOTHING, p.pass())
     }
 
@@ -802,7 +810,7 @@ class BlockMigrationTest {
             val r = small()
             p.list = listOf(r)
             p.downloaded(r)
-            val hole = p.coverOf(r).getValue(14).let { s -> var t: Triple<Int, Int, Int>? = null; s.forEachRow { y, x0, _ -> t = Triple(14, x0, y) }; t!! }
+            val hole = p.takes(r, layer).getValue(14).let { s -> var t: Triple<Int, Int, Int>? = null; s.forEachRow { y, x0, _ -> t = Triple(14, x0, y) }; t!! }
             p.cache.remove(name(if (layer == BlockLayer.MAP) osm1 else dem1, hole))
             fun row() = OfflineMapList.rows(OfflineMapList.Inputs(records = p.list!!, coverage = mapOf(r.id to 1.0))).single()
             val before = row()
@@ -816,6 +824,22 @@ class BlockMigrationTest {
             assertFalse(p.held.has(if (layer == BlockLayer.MAP) osm1 else dem1, hole.first, hole.second, hole.third, layer.ext))
             assertEquals(BlockMovePass.Stop.NOTHING, p.pass(), "nothing is looked at again")
         }
+    }
+
+    /** Elevation that was only viewed, in the ring the area pins and its download does not take: it stays, the area as it was, and no start looks at it again. */
+    @Test
+    fun elevationViewedBesideTheAreaStays() {
+        val p = Phone()
+        p.wholeCells = true
+        val r = small()
+        p.list = listOf(r)
+        p.downloaded(r)
+        val beside = (all(14, p.coverOf(r).getValue(14)) - all(14, p.takes(r, BlockLayer.ELEVATION).getValue(14))).first()
+        p.put(dem1, beside)
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertEquals(setOf(name(dem1, beside)), p.loose())
+        assertEquals(listOf(r.copy(moved = true)), p.list, "no mark, so the tile is still pinned")
+        assertEquals(BlockMovePass.Stop.NOTHING, p.pass())
     }
 
     /** A walk that ends between an area's last block and its mark leaves a finished area with nothing loose and no mark. */

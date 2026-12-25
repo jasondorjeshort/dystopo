@@ -87,6 +87,8 @@ internal class MovingArea(
     private val records: (CellKey) -> List<CellRecord>,
     /** The tiles it asks for ([Areas.pinCover]); made once, it is many. */
     cover: () -> Map<Int, TileSet>,
+    /** The tiles of a layer that its download takes ([WantedBlocks.takes]): fewer. */
+    private val takes: (BlockLayer) -> Map<Int, TileSet>,
     private val over: (Map<String, List<String>>, () -> Map<Int, TileSet>) -> AreaCopies,
 ) {
     private val cover by lazy(cover)
@@ -120,7 +122,7 @@ internal class MovingArea(
 
     /** The deepest zoom the area asks of [layer]; -1 for none, as a roads row has no elevation. */
     private fun top(layer: BlockLayer): Int = r.area.let { a ->
-        if (layer == BlockLayer.MAP) a.maxZoom else  a.demMaxZoom ?: a.maxZoom
+        if (layer == BlockLayer.MAP) a.maxZoom else if (a.demTop < a.minZoom || RoadsLayer.roadsOnly(a)) -1 else a.demMaxZoom ?: a.maxZoom
     }
 
     /** [Rest] among the loose tiles of [names], whoever fetched them. It reads the index's rows alone. */
@@ -149,11 +151,11 @@ internal class MovingArea(
 
     /**
      * Whether blocks hold every tile a download of the area takes from the zooms a square counts from ([AreaCopies.byTiles]), under any
-     * copy: only then does the chip say the same by its tiles as by its outline. A trunk tile that is missing is asked for all the same.
+     * copy: only then does the chip, which asks at z13 or z14, say the same by its tiles as by its outline. A trunk tile that is missing is asked for all the same.
      */
     fun inBlocksWhole(store: BlockStore): Boolean {
         val want = HashMap<BlockKey, BlockTiles>()
-        for (layer in BlockLayer.entries) for ((z, tiles) in cover) if (z in maxOf(r.area.minZoom, BlockLayer.MAP.root)..minOf(top(layer), layer.deepest)) tiles.forEachRow { y, x0, x1 ->
+        for (layer in BlockLayer.entries) for ((z, tiles) in takes(layer)) if (z in maxOf(r.area.minZoom, BlockLayer.MAP.root)..minOf(top(layer), layer.deepest)) tiles.forEachRow { y, x0, x1 ->
             for (x in x0..x1) BlockKey.of(layer, z, x, y)?.let { k -> want[k] = (want[k] ?: BlockTiles()).plus(BlockTiles.index(k, z, x, y)) }
         }
         return want.all { (k, t) -> (store.files(k).fold(t) { left, h -> if (h.isTrunkFile) left else left - store.tilesOf(h) }).count == 0 }

@@ -370,11 +370,11 @@ internal fun removalJson(x: Areas.Removal, now: Long = System.currentTimeMillis(
 
 /**
  * T443b (T466's follow-up): [cover] with every z10-and-deeper tile set rounded out to whole 8 by 8 blocks of tiles (a vector cell; it holds
- * the DEM's 4 by 4 cells too), the shallower zooms as they are (a tile there is its own cell). Pure, tested.
+ * the DEM's 4 by 4 cells too), the shallower zooms as they are (a tile there is its own cell). Pure, tested. T572b: [s], the cells'
+ * shift, for a route's own ([WantedBlocks.takes]).
  */
-internal fun wholeCellCover(cover: Map<Int, TileSet>): Map<Int, TileSet> = cover.mapValues { (z, t) ->
+internal fun wholeCellCover(cover: Map<Int, TileSet>, s: Int = io.github.jasondorjeshort.dystopo.areas.Cells.VECTOR_SHIFT): Map<Int, TileSet> = cover.mapValues { (z, t) ->
     if (z < io.github.jasondorjeshort.dystopo.areas.Cells.MIN_CELL_ZOOM) t else TileSet(z).also { out ->
-        val s = io.github.jasondorjeshort.dystopo.areas.Cells.VECTOR_SHIFT
         t.forEachRow { y, x0, x1 ->
             val by = (y shr s) shl s
             for (yy in by until by + (1 shl s)) out.addRow(yy, (x0 shr s) shl s, (((x1 shr s) + 1) shl s) - 1)
