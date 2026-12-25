@@ -14,6 +14,21 @@ import io.github.jasondorjeshort.dystopo.areas.CellBlocks
 import io.github.jasondorjeshort.dystopo.areas.ReleaseAct
 
 /**
+ * T572a: the area list as it was read: [records], once it is [ready]; [partlyRead]: a file of it could not be read, so areas may be
+ * missing; [unreadable]: how many entries say no more than that they are there.
+ */
+internal class ListState(private val records: List<Areas.Record>, private val ready: Boolean, private val partlyRead: Boolean, private val unreadable: Int) {
+    /** The areas, to say what is wanted; null while some may be missing. */
+    val known: List<Areas.Record>? get() = records.takeIf { ready && !partlyRead }
+
+    /** Whether what no known area wants may go: not while an area is there of which nobody can say what it wants. */
+    val mayRelease: Boolean get() = ready && !partlyRead && unreadable == 0
+
+    /** What a release is judged by, [now] being wanted. */
+    fun releasePlan(now: WantedBlocks.Now): BlockPlan = BlockPlan(now.most.takeIf { mayRelease }, now.generation, System.currentTimeMillis(), copies = { emptyList() }, offer = { null })
+}
+
+/**
  * T572a (ADR 0089 item 7): what the areas on the list want, in the blocks and trunk tiles their downloads write: what a commit is
  * asked against and what a Remove leaves. Made anew only when an area comes, goes or changes its shape or detail; a download's
  * progress does not count. Takes only its own lock.

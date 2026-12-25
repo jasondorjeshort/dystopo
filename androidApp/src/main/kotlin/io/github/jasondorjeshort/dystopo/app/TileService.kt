@@ -165,6 +165,8 @@ class HeldTiles(
     private val mapCopy: (Holdings.Holding, Holdings.Role) -> String = { h, _ -> h.id },
     private val schemaOf: (copy: String, z: Int, x: Int, y: Int) -> MapSchema? = { _, _, _, _ -> null },
     private val onlineReads: (route: String, path: String) -> String? = { _, _ -> null },
+    /** T572a: moves with the tiles that move between places or versions ([io.github.jasondorjeshort.dystopo.app.online.settled]). */
+    private val moves: () -> Long = { 0L },
 ) {
     private val onlyMaps = maps.filter { it.kind == Holdings.Kind.MAP }
 
@@ -227,7 +229,7 @@ class HeldTiles(
      * online asks for `0..0`, then the network, then `1..MAX_UP`. Null when the phone holds nothing. Any thread but the UI's.
      */
     fun read(role: Holdings.Role, z: Int, x: Int, y: Int, ups: IntRange = 0..MAX_UP): HeldTile? {
-        for (d in ups) if (z - d >= 0) at(role, z - d, x shr d, y shr d, d).firstOrNull { it.bytes != null }?.let { return it }
+        for (d in ups) if (z - d >= 0) io.github.jasondorjeshort.dystopo.app.online.settled(moves) { at(role, z - d, x shr d, y shr d, d).firstOrNull { it.bytes != null } }?.let { return it }
         return null
     }
 
@@ -264,7 +266,9 @@ class HeldTiles(
      * is seen), and at a tile its box cuts, the next copy's whole tile is drawn with what it lacks added from the map; with no
      * other copy the map's part alone. [bytes]: only tiles that give their bytes, as [read]; else nothing is read, as [find].
      */
-    fun drawn(z: Int, x: Int, y: Int, bytes: Boolean = false): Drawn? {
+    fun drawn(z: Int, x: Int, y: Int, bytes: Boolean = false): Drawn? = io.github.jasondorjeshort.dystopo.app.online.settled(moves) { drawnNow(z, x, y, bytes) }
+
+    private fun drawnNow(z: Int, x: Int, y: Int, bytes: Boolean): Drawn? {
         val role = Holdings.Role.VECTOR
         val key = HeldBlock.keyOver(role.layer, z, x, y)
         val cut = if (z !in EDGE_ZOOMS) emptyList() else onlyMaps.filter { m ->
@@ -671,6 +675,7 @@ class TileService(
         readCopy = { copy, z, x, y, ext -> OnlineService.get().heldReader.read(copy, z, x, y, ext) },
         readMap = packs::read, mapCopy = packs::copyOf, schemaOf = { copy, z, x, y -> OnlineService.get().heldReader.schema(copy, z, x, y, "pbf") },
         onlineReads = { route, path -> online?.fetcher?.servedAt(route, path)?.get("key")?.toString()?.removeSuffix("/$path") },
+        moves = { OnlineService.get().heldReader.changes },
     ).also { h -> online?.held = h }
 
     /**

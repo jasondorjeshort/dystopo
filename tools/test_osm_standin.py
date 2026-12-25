@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """T572a: offline tests of tools/osm-standin.py over a made-up archive; loopback only."""
 import gzip
+import http.server
 import importlib.util
 import json
 import os
@@ -96,6 +97,60 @@ class StandIn(unittest.TestCase):
         self.assertEqual((log["planet"], log["tiles"], log["status"], log["most"]), (1, 2, {"200": 2, "404": 1}, 1))
         self.get("/_log/clear", "POST")
         self.assertEqual(json.loads(self.get("/_log")[1])["tiles"], 0)
+
+    def test_the_source_moves_on_to_another_version(self):
+        self.assertEqual(self.get("/_build?name=b8", "POST")[0], 200)
+        self.assertIn("/planet/b8/", json.loads(self.get("/planet")[1])["tiles"][0])
+        self.assertEqual([self.get(f"/planet/{b}/0/0/0.pbf")[0] for b in ("b7", "b8")], [404, 200])
+        self.assertEqual(self.get("/_nothing", "POST")[0], 404)
+
+    def test_in_front_of_a_tile_server_it_passes_on_and_spoils_what_it_is_told_to(self):
+        tile = b"\x89PNG" + bytes(200)
+
+        class Behind(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                body = tile if self.path.startswith("/dem/") else b"{}"
+                self.send_response(200 if self.path != "/dem/9/9/9.png" else 404)
+                self.send_header("X-Kept", "yes")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))[::-1]
+                self.send_response(201)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        behind = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Behind)
+        threading.Thread(target=behind.serve_forever, daemon=True).start()
+        s = standin.server(self.archive, "b7", 0, front=f"http://127.0.0.1:{behind.server_address[1]}")
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{s.server_address[1]}"
+        try:
+            status, body, headers = self.get("/dem/13/1/2.png?v=1")
+            self.assertEqual((status, body, headers["X-Kept"]), (200, tile, "yes"))
+            self.assertEqual(self.get("/dem/9/9/9.png")[0], 404)
+            self.assertEqual(self.get("/planet/b7/0/0/0.pbf")[0], 200, "the vector source beside it")
+            with urllib.request.urlopen(urllib.request.Request(self.url + "/area", data=b"abc", method="POST"), timeout=10) as r:
+                self.assertEqual((r.status, r.read()), (201, b"cba"))
+            self.get("/_fault?route=dem&what=page&every=2", "POST")
+            self.assertEqual([self.get(f"/dem/13/{x}/2.png")[1] for x in range(4)], [tile, standin.PAGE, tile, standin.PAGE])
+            self.assertEqual(self.get("/version")[1], b"{}", "no tile of that route")
+            self.get("/_fault?what=cut", "POST")
+            self.assertEqual(self.get("/dem/13/1/2.png")[1], tile[:-20])
+            log = json.loads(self.get("/_log")[1])
+            self.assertEqual((log["faults"], log["paths"]["/dem/13/1/2.png"]), (3, 3))
+            self.get("/_fault?what=none", "POST")
+            self.assertEqual(self.get("/dem/13/1/2.png")[1], tile)
+        finally:
+            for x in (s, behind):
+                x.shutdown()
+                x.server_close()
 
 
 if __name__ == "__main__":

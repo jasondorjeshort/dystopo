@@ -27,6 +27,9 @@ import io.github.jasondorjeshort.dystopo.areas.TileHash
  * [DirectSources] looks up of the elevation tiles it rendered.
  */
 internal interface HeldReader {
+    /** T572a: moves with each tile that moves from one place to another, once the new place has it and before the old one lets go ([settled]). */
+    val changes: Long get() = 0L
+
     /** The tile as stored (gzipped or not): empty where the source's tile is empty, null when the copy does not hold it. */
     fun read(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray?
 
@@ -76,6 +79,40 @@ internal interface HeldReader {
     private fun extOf(path: String) = path.substringAfterLast('.')
 }
 
+/** How often a reader looks again. */
+internal const val LOOKS_AGAIN = 2
+
+/**
+ * T572a: what [look] finds. A tile moves by being written in its new place and then deleted in the old one, so a reader that asks
+ * the new place first and the old one second can miss it in both; so it can under two names, when an update writes the new
+ * version's block and frees the older one's. Where [look] finds nothing and [changes] has moved since it began, it looks again, at
+ * most twice; then nothing is there. A miss with nothing moving costs one read of a counter. Around the whole walk where several
+ * names are asked, not around each.
+ */
+internal inline fun <T : Any> settled(changes: () -> Long, look: () -> T?): T? {
+    var n = 0
+    while (true) {
+        val was = changes()
+        look()?.let { return it }
+        if (n++ == LOOKS_AGAIN || changes() == was) return null
+    }
+}
+
+internal inline fun <T : Any> HeldReader.settled(look: () -> T?): T? = settled({ changes }, look)
+
+/** [settled] for a yes or no: no only where nothing moved. */
+internal inline fun HeldReader.settledYes(look: () -> Boolean): Boolean = settled { if (look()) true else null } == true
+
+/** As [settled], for an answer over many tiles that is never nothing: the one during which nothing moved, or the last. */
+internal inline fun <T> HeldReader.steady(look: () -> T): T {
+    repeat(LOOKS_AGAIN) {
+        val was = changes
+        val t = look()
+        if (changes == was) return t
+    }
+    return look()
+}
+
 /** T572a: by the whole key, `<source>/<route>[@<version>]/<path>`, for who made it as one text ([DirectSources]). */
 internal fun HeldReader.readKey(key: String): ByteArray? = split(key).let { (copy, path) -> read(copy, path) }
 internal fun HeldReader.hasKey(key: String): Boolean = split(key).let { (copy, path) -> has(copy, path) }
@@ -119,8 +156,13 @@ internal class LooseTiles(
  *
  * A tile the source has none of is held ([has], [mask]) and has no bytes ([read], [size]): nothing asks the network for it to
  * complete an area, and a view online may ask again. What is no map or elevation tile's path is the loose store's alone.
+ *
+ * A tile that moves while it is looked for is found ([settled]). [mask], [spans] and [forEachKey] ask the loose tiles first and then
+ * one listing of the files, the way a tile moves, and need no second look within one copy.
  */
 internal class BothStores(private val blocks: BlockStore, val loose: HeldReader) : HeldReader {
+    override val changes: Long get() = blocks.changes
+
     /**
      * What a download has in memory of a block it is filling ([io.github.jasondorjeshort.dystopo.app.blocks.BlockGather]): read first,
      * so a view of the same ground asks nothing twice. Only [read]: such a tile is not held, a restart does not find it.
@@ -157,35 +199,42 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
     /** The tile as a block holds it, from either store; one the source has none of too. */
     fun tile(copy: String, z: Int, x: Int, y: Int, ext: String): BlockTile? {
         val layer = layerOf(copy, ext) ?: return null
-        files(copy, z, x, y, ext).firstNotNullOfOrNull { (blocks.tile(it, z, x, y) as? TileAnswer.Here)?.tile }?.let { return it }
-        return loose.read(copy, z, x, y, ext)?.let { sourceTile(layer, it, loose.schema(copy, z, x, y, ext) ?: MapSchema.UNKNOWN) }
+        return settled {
+            files(copy, z, x, y, ext).firstNotNullOfOrNull { (blocks.tile(it, z, x, y) as? TileAnswer.Here)?.tile }
+                ?: loose.read(copy, z, x, y, ext)?.let { sourceTile(layer, it, loose.schema(copy, z, x, y, ext) ?: MapSchema.UNKNOWN) }
+        }
     }
 
     override fun read(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? =
-        inMemory(copy, z, x, y, ext) ?: files(copy, z, x, y, ext).firstNotNullOfOrNull { (blocks.tile(it, z, x, y) as? TileAnswer.Here)?.tile?.bytes } ?: loose.read(copy, z, x, y, ext)
+        settled { inMemory(copy, z, x, y, ext) ?: files(copy, z, x, y, ext).firstNotNullOfOrNull { (blocks.tile(it, z, x, y) as? TileAnswer.Here)?.tile?.bytes } ?: loose.read(copy, z, x, y, ext) }
 
-    override fun has(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = files(copy, z, x, y, ext).isNotEmpty() || loose.has(copy, z, x, y, ext)
+    override fun has(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = settledYes { files(copy, z, x, y, ext).isNotEmpty() || loose.has(copy, z, x, y, ext) }
 
     override fun hasEach(copy: String, tiles: List<Triple<Int, Int, Int>>, ext: String): BooleanArray {
-        val layer = if (blocks.isEmpty) null else layerOf(copy, ext)
-        if (layer == null) return loose.hasEach(copy, tiles, ext)
-        val seen = HashMap<BlockKey, BlockTiles>()
-        val out = BooleanArray(tiles.size) { i ->
-            val (z, x, y) = tiles[i]
-            BlockKey.of(layer, z, x, y)?.let { k -> seen.getOrPut(k) { inBlocks(copy, k) }.has(BlockTiles.index(k, z, x, y)) } == true
+        val layer = layerOf(copy, ext) ?: return loose.hasEach(copy, tiles, ext)
+        val out = BooleanArray(tiles.size)
+        settledYes {
+            if (!blocks.isEmpty) {
+                val seen = HashMap<BlockKey, BlockTiles>()
+                for (i in tiles.indices) if (!out[i]) {
+                    val (z, x, y) = tiles[i]
+                    out[i] = BlockKey.of(layer, z, x, y)?.let { k -> seen.getOrPut(k) { inBlocks(copy, k) }.has(BlockTiles.index(k, z, x, y)) } == true
+                }
+            }
+            val rest = tiles.indices.filter { !out[it] }
+            if (rest.isNotEmpty()) loose.hasEach(copy, rest.map { tiles[it] }, ext).forEachIndexed { n, has -> if (has) out[rest[n]] = true }
+            out.all { it }
         }
-        val rest = tiles.indices.filter { !out[it] }
-        if (rest.isNotEmpty()) loose.hasEach(copy, rest.map { tiles[it] }, ext).forEachIndexed { n, has -> if (has) out[rest[n]] = true }
         return out
     }
 
     override fun size(copy: String, z: Int, x: Int, y: Int, ext: String): Long? =
-        files(copy, z, x, y, ext).firstNotNullOfOrNull { blocks.info(it, z, x, y)?.bytes } ?: loose.size(copy, z, x, y, ext)
+        settled { files(copy, z, x, y, ext).firstNotNullOfOrNull { blocks.info(it, z, x, y)?.bytes } ?: loose.size(copy, z, x, y, ext) }
 
     override fun stamp(copy: String, z: Int, x: Int, y: Int, ext: String): String? =
-        files(copy, z, x, y, ext).firstNotNullOfOrNull { f -> blocks.info(f, z, x, y)?.takeIf { it.bytes != null }?.let { "c%08x".format(it.crc) } } ?: loose.stamp(copy, z, x, y, ext)
+        settled { files(copy, z, x, y, ext).firstNotNullOfOrNull { f -> blocks.info(f, z, x, y)?.takeIf { it.bytes != null }?.let { "c%08x".format(it.crc) } } ?: loose.stamp(copy, z, x, y, ext) }
 
-    override fun onDisk(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = files(copy, z, x, y, ext).isNotEmpty() || loose.onDisk(copy, z, x, y, ext)
+    override fun onDisk(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = settledYes { files(copy, z, x, y, ext).isNotEmpty() || loose.onDisk(copy, z, x, y, ext) }
 
     /** [mask] of the tiles that are there ([onDisk]): the ones a download need not ask for. */
     fun maskOnDisk(copy: String, ext: String, key: CellKey): Long {
@@ -195,16 +244,18 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
     }
 
     override fun schema(copy: String, z: Int, x: Int, y: Int, ext: String): MapSchema? {
-        if (layerOf(copy, ext) == BlockLayer.MAP) files(copy, z, x, y, ext).firstNotNullOfOrNull { blocks.info(it, z, x, y)?.takeIf { t -> t.bytes != null } }?.let { return it.schema }
+        if (layerOf(copy, ext) == BlockLayer.MAP) settled { // a loose tile without a mark is told like none
+            files(copy, z, x, y, ext).firstNotNullOfOrNull { blocks.info(it, z, x, y)?.takeIf { t -> t.bytes != null } }?.schema ?: loose.schema(copy, z, x, y, ext)?.takeIf { it != MapSchema.UNKNOWN }
+        }?.let { return it }
         return loose.schema(copy, z, x, y, ext)
     }
 
     override fun hash(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? {
-        for (f in files(copy, z, x, y, ext)) {
-            blocks.info(f, z, x, y)?.hash?.let { return it }
-            (blocks.tile(f, z, x, y) as? TileAnswer.Here)?.tile?.bytes?.let { return TileHash.of(f.layer, it) }
+        return settled {
+            files(copy, z, x, y, ext).firstNotNullOfOrNull { f ->
+                blocks.info(f, z, x, y)?.hash ?: (blocks.tile(f, z, x, y) as? TileAnswer.Here)?.tile?.bytes?.let { TileHash.of(f.layer, it) }
+            } ?: loose.hash(copy, z, x, y, ext)
         }
-        return loose.hash(copy, z, x, y, ext)
     }
 
     override fun mask(copy: String, ext: String, key: CellKey): Long {
@@ -230,8 +281,8 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
     /** A key both stores hold comes once. */
     override fun forEachKey(copies: List<String>, f: (String) -> Unit) {
         val told = HashSet<String>()
+        loose.forEachKey(copies) { if (told.add(it)) f(it) }
         forEachBlockKey({ copy -> copies.any { "$copy/".startsWith(it) } }) { if (told.add(it)) f(it) }
-        loose.forEachKey(copies) { if (told.isEmpty() || it !in told) f(it) }
     }
 
     /** The keys of the store's tiles as the loose ones are named, those of the copies [of] takes; one in two files comes twice. */
@@ -243,9 +294,21 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
         if (tiles.count > 0) BlockTiles.forEach(key, key.holds) { z, x, y -> if (tiles.has(BlockTiles.index(key, z, x, y))) f("$copy/$z/$x/$y.${key.layer.ext}") }
     }
 
-    override fun read(copy: String, path: String): ByteArray? = tileOf(copy, path)?.let { (z, x, y) -> read(copy, z, x, y, path.substringAfterLast('.')) } ?: loose.read(copy, path)
-    override fun has(copy: String, path: String): Boolean = tileOf(copy, path)?.let { (z, x, y) -> files(copy, z, x, y, path.substringAfterLast('.')).isNotEmpty() } == true || loose.has(copy, path)
-    override fun schema(copy: String, path: String): MapSchema? = tileOf(copy, path)?.let { (z, x, y) -> schema(copy, z, x, y, path.substringAfterLast('.')) } ?: loose.schema(copy, path)
+    // Where the store was empty the loose tiles are asked as text; the first block may come meanwhile, so on a miss it is asked again.
+    override fun read(copy: String, path: String): ByteArray? {
+        tileOf(copy, path)?.let { (z, x, y) -> return read(copy, z, x, y, path.substringAfterLast('.')) }
+        return loose.read(copy, path) ?: tileOf(copy, path)?.let { (z, x, y) -> read(copy, z, x, y, path.substringAfterLast('.')) }
+    }
+
+    override fun has(copy: String, path: String): Boolean {
+        tileOf(copy, path)?.let { (z, x, y) -> return has(copy, z, x, y, path.substringAfterLast('.')) }
+        return loose.has(copy, path) || tileOf(copy, path)?.let { (z, x, y) -> has(copy, z, x, y, path.substringAfterLast('.')) } == true
+    }
+
+    override fun schema(copy: String, path: String): MapSchema? {
+        fun numbers() = tileOf(copy, path)?.let { (z, x, y) -> schema(copy, z, x, y, path.substringAfterLast('.')) }
+        return numbers() ?: loose.schema(copy, path)?.takeIf { it != MapSchema.UNKNOWN } ?: numbers() ?: loose.schema(copy, path)
+    }
 
     /** The tile a [path] names, where a block may hold it. */
     private fun tileOf(copy: String, path: String): Triple<Int, Int, Int>? =

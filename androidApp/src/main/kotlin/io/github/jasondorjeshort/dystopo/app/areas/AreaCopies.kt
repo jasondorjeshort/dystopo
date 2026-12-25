@@ -1,6 +1,8 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
+import io.github.jasondorjeshort.dystopo.app.online.settledYes
+import io.github.jasondorjeshort.dystopo.app.online.steady
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
@@ -92,8 +94,10 @@ internal class AreaCopies(
      */
     fun looseTilesOf(copy: String, key: BlockKey): BlockTiles {
         val wanted = wanted(key)
-        val inBlocks = wanted - (wanted - held.inBlocks(copy, key))
-        return own(copy, key, wanted, inBlocks, loose(copy, key, wanted, inBlocks))
+        return held.steady {
+            val inBlocks = wanted - (wanted - held.inBlocks(copy, key))
+            own(copy, key, wanted, inBlocks, loose(copy, key, wanted, inBlocks))
+        }
     }
 
     /** Whether any tile this area asks for lies loose under a copy its tiles may be of, whoever fetched it: until then it is not in blocks alone. */
@@ -127,8 +131,10 @@ internal class AreaCopies(
         if (!asks(layer, z, x, y)) return false
         val key = BlockKey.of(layer, z, x, y) ?: return copies.getValue(layer.route).any { held.has(it, z, x, y, ext(layer)) }
         val i = BlockTiles.index(key, z, x, y)
-        return copies.getValue(layer.route).any { c ->
-            held.inBlocks(c, key).has(i) || !r.blocksOnly && held.loose.has(c, z, x, y, ext(layer)) && (whole(layer, z, x, y) || looseTilesOf(c, key).has(i))
+        return held.settledYes {
+            copies.getValue(layer.route).any { c ->
+                held.inBlocks(c, key).has(i) || !r.blocksOnly && held.loose.has(c, z, x, y, ext(layer)) && (whole(layer, z, x, y) || looseTilesOf(c, key).has(i))
+            }
         }
     }
 
@@ -136,6 +142,10 @@ internal class AreaCopies(
     fun partsOf(key: BlockKey): List<HeldPart> {
         val wanted = wanted(key)
         if (wanted.count == 0) return emptyList()
+        return held.steady { partsOf(key, wanted) } // a part is all of it: with a tile between two places a pick would go to another copy
+    }
+
+    private fun partsOf(key: BlockKey, wanted: BlockTiles): List<HeldPart> {
         return copies.getValue(key.layer.route).mapNotNull { copy ->
             val files = held.files(copy, key)
             val inBlocks = if (files.isEmpty()) BlockTiles() else wanted - (wanted - held.inBlocks(copy, key))

@@ -5,6 +5,7 @@ import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather.State
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
 import io.github.jasondorjeshort.dystopo.app.blocks.ext
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
+import io.github.jasondorjeshort.dystopo.app.online.steady
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.BlockWant
@@ -98,7 +99,9 @@ internal class BlockWalk(
     }
 
     /** What of [tiles] the phone has of [copy], in either store. */
-    private fun there(copy: String, key: BlockKey, tiles: BlockTiles, loose: Boolean): BlockTiles {
+    private fun there(copy: String, key: BlockKey, tiles: BlockTiles, loose: Boolean): BlockTiles = held.steady { thereNow(copy, key, tiles, loose) }
+
+    private fun thereNow(copy: String, key: BlockKey, tiles: BlockTiles, loose: Boolean): BlockTiles {
         val inBlocks = tiles - (tiles - held.inBlocks(copy, key))
         val rest = tiles - inBlocks
         if (!loose || rest.count == 0) return inBlocks

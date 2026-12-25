@@ -475,6 +475,20 @@ class BlockStoreTest {
         assertEquals(emptyList<String>(), told)
     }
 
+    /** Who picks a copy hears of the new file while those it replaces are still there: a pick made before is asked anew. */
+    @Test
+    fun aPlacedFileIsToldOfBeforeWhatItReplacesGoes() {
+        val s = store()
+        val old = s.commit(block(map, v1, 1))
+        val there = ArrayList<List<String>>()
+        s.onPlaced = { k -> there += s.files(k).mapNotNull { it.meta.version.name }.sorted() }
+        val was = s.changes
+        s.commit(block(map, v2, 2), listOf(old.id))
+        assertEquals(listOf(listOf("v1", "v2")), there.toList())
+        assertTrue(s.changes > was)
+        assertEquals(1, s.files(map).size)
+    }
+
     @Test
     fun aDamagedFileAndADamagedTileAreToldOfOnce() {
         val held = store().commit(block(map, v1, 1))

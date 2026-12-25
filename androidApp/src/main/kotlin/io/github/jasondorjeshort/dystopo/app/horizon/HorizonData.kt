@@ -10,6 +10,7 @@ import io.github.jasondorjeshort.dystopo.horizon.SkyFlight
 import io.github.jasondorjeshort.dystopo.horizon.SkyRange
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.gnss.Gnss
+import io.github.jasondorjeshort.dystopo.app.online.settled
 import io.github.jasondorjeshort.dystopo.dem.PeakView
 import io.github.jasondorjeshort.dystopo.dem.Viewshed
 import io.github.jasondorjeshort.dystopo.horizon.HorizonSun
@@ -466,7 +467,7 @@ object HorizonData {
                 val item = runCatching { areas.manifest(r.id)?.tiles(OnlinePeaks.ROUTE) }.getOrNull()?.takeIf { it.tiles.isNotEmpty() } ?: return@mapNotNull null
                 val copies = areas.copiesOf(r, OnlinePeaks.ROUTE)
                 KeptPeaks(r.name, { z, x, y -> item.tiles[z]?.contains(x, y) == true }) { z, x, y ->
-                    copies.firstNotNullOfOrNull { c -> reader.read(c, z, x, y, item.ext)?.takeIf { it.isNotEmpty() } }?.let(io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher::gunzipIfNeeded)
+                    reader.settled { copies.firstNotNullOfOrNull { c -> reader.read(c, z, x, y, item.ext)?.takeIf { it.isNotEmpty() } } }?.let(io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher::gunzipIfNeeded)
                 }
             }
     }

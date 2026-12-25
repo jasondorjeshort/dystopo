@@ -24,6 +24,8 @@ import io.github.jasondorjeshort.dystopo.areas.BlockWant
 import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import io.github.jasondorjeshort.dystopo.mvt.Layer
+import io.github.jasondorjeshort.dystopo.mvt.VectorTile
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -93,10 +95,15 @@ class BlockGatherTest {
         var room = 1L shl 40
 
         var takes: (BlockGather.Tile, BlockTile) -> Boolean = { _, _ -> true }
+
+        /** The source's bytes for a tile, taken as a download takes them ([asTile]). */
+        var body: ((BlockGather.Tile) -> ByteArray)? = null
         var before: (BlockKey) -> Unit = {}
 
+        fun copyOf(layer: BlockLayer) = "s/${layer.route}" + if (version.isEmpty()) "" else "@$version"
+
         fun gather() = BlockGather(
-            store, held, { BlockGather.Wanted(wanted) }, { "s/${it.route}@$version" },
+            store, held, { BlockGather.Wanted(wanted) }, { copyOf(it) },
             fetch = { tiles, answer -> for (t in tiles) if (!answer(t, answerTo(t))) break },
             dropLoose = { dropLoose(it) }, room = { room }, now = { 5_000 }, takes = { t, b -> takes(t, b) }, before = { before(it) },
         )
@@ -104,8 +111,9 @@ class BlockGatherTest {
         private fun answerTo(t: BlockGather.Tile): Fetch {
             asked += t
             onAsk(t)
+            body?.let { return asTile(t.key.layer, Fetch.Hit(it(t), cached = false, source = "s", copy = copyOf(t.key.layer), schema = schema.takeIf { t.key.layer == BlockLayer.MAP })) }
             val at = Triple(t.z, t.x, t.y)
-            val copy = "s/${t.key.layer.route}@$version"
+            val copy = copyOf(t.key.layer)
             return when (at) {
                 in failing -> Fetch.Unavailable("no answer")
                 in none -> Fetch.Missing
@@ -296,7 +304,28 @@ class BlockGatherTest {
         assertEquals(5, w.cache.size)
         w.whole(dem, "s/dem@v1")
         w.asked.clear()
-        assertEquals(State.HELD, w.gather().gather(want(dem)).state)
+        // The next run finds the block and both copies: the loose ones go, once the block's name is known to be on the disk.
+        w.dropLoose = { l -> l.forEach { w.cache.remove(it) } }
+        w.onStep = { step, _ -> if (step == "FOLDER_SYNC") throw IOException("no sync") }
+        w.gather().gather(want(dem)).let { assertEquals(listOf<Any>(State.HELD, true, 5), listOf(it.state, it.looseLeft, w.cache.size)) }
+        w.onStep = { _, _ -> }
+        w.gather().gather(want(dem)).let { assertEquals(listOf<Any>(State.HELD, false, 0), listOf(it.state, it.looseLeft, w.cache.size)) }
+        assertEquals(emptyList(), w.asked.toList())
+        w.whole(dem, "s/dem@v1")
+    }
+
+    /** Beside a saved block only the loose copies with the same bytes go, with a version or without. */
+    @Test
+    fun aLooseCopyThatDiffersFromTheBlocksStays() = listOf("" to "s/dem", "v1" to "s/dem@v1").forEach { (v, copy) ->
+        val w = world { version = v }
+        val c = content(dem, BlockGather.metaOf(copy), tiles(dem))
+        w.store.commit(c)
+        for ((z, x, y) in tiles(dem).take(5)) w.cache.put(name(copy, z, x, y), c.tiles.getValue(BlockTiles.index(dem, z, x, y)).bytes!!)
+        val newer = tiles(dem)[2].let { (z, x, y) -> name(copy, z, x, y) }
+        w.cache.put(newer, byteArrayOf(1, 2, 3))
+        val end = w.gather().gather(want(dem))
+        assertEquals(listOf<Any>(State.HELD, true), listOf(end.state, end.looseLeft))
+        assertEquals(listOf(newer), ArrayList<String>().also { l -> w.cache.forEachKey { l += it } }.toList())
         assertEquals(emptyList(), w.asked.toList())
     }
 
@@ -474,6 +503,63 @@ class BlockGatherTest {
         assertEquals(State.COMMITTED, w.gather().gather(want(dem)).state)
         assertEquals(21, w.asked.size)
         assertEquals(listOf("t/dem@v0"), w.store.staged(dem).map { it.copyName }, "another source's are not its to free")
+    }
+
+    /** An area cut inside this block has its deeper tiles kept aside and nowhere else: another version's commit is no reason to take them. */
+    @Test
+    fun aCommitAtAnotherVersionKeepsTilesItDoesNotHold() {
+        val lost = ArrayList<String>()
+        for (key in listOf(dem, map)) for (version in listOf("v0", "v2")) {
+            val copy = "s/${key.layer.route}@$version"
+            val top = key.deepest - 1
+            val deep = tiles(key).filter { it.first == key.deepest }.take(6)
+            val w = world { wanted = list(mapDepth = 13, demDepth = 14) }
+            w.store.stage(content(key, BlockGather.metaOf(copy), deep + tiles(key, top).take(2)))
+            assertEquals(State.COMMITTED, w.gather().gather(want(key, top)).state)
+            val there = w.restart()
+            deep.filter { (z, x, y) -> there[name(copy, z, x, y)] == null }.mapTo(lost) { "$copy $it" }
+            // Once each of its tiles is in the new block or kept aside at the new version, it goes.
+            val x = world { wanted = list(mapDepth = 13, demDepth = 14) }
+            x.store.stage(content(key, BlockGather.metaOf(copy), deep + tiles(key, top).take(2)))
+            val all = BlockWant(key, deep.fold(BlockTiles.whole(key, top)) { t, (z, tx, ty) -> t.plus(BlockTiles.index(key, z, tx, ty)) })
+            assertEquals(State.COMMITTED, x.gather().gather(all).state)
+            assertEquals(listOf("s/${key.layer.route}@v1"), x.store.staged(key).map { it.copyName })
+            assertEquals(6, x.store.staged(key).single().let { x.store.tilesOf(it).count })
+        }
+        assertEquals(emptyList(), lost.toList())
+    }
+
+    private val png = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae.toByte(), 0x42, 0x60, 0x82.toByte())
+    private val mvt = VectorTile(listOf(Layer("water", emptyList()), Layer("transportation", emptyList()))).encode()
+    private val page = "<!DOCTYPE html><html><head><title>Sign in</title></head><body>Sign in to this network</body></html>".toByteArray()
+
+    /** A page in place of a tile, or a tile cut short, says nothing of what the source has. */
+    @Test
+    fun anAnswerThatIsNoTileIsAFailure() {
+        val taken = ArrayList<String>()
+        for (key in listOf(dem, map)) for ((what, bad) in listOf("a page" to page, "a part" to (if (key == dem) png else mvt).let { it.copyOf(it.size - 3) })) {
+            val good = if (key == dem) png else mvt
+            val at = tiles(key)[7]
+            val w = world { body = { t -> if (Triple(t.z, t.x, t.y) == at) bad else good } }
+            val end = w.gather().gather(want(key))
+            val copy = "s/${key.layer.route}@v1"
+            if (listOf<Any>(end.state, end.failed) != listOf<Any>(State.STAGED, 1) || w.held.has(copy, at.first, at.second, at.third, key.layer.ext)) taken += "$copy, $what: ${end.state}, ${end.failed} failed"
+            w.asked.clear()
+            w.body = { good }
+            w.gather().gather(want(key))
+            if (w.asked.map { Triple(it.z, it.x, it.y) } != listOf(at)) taken += "$copy, $what: not asked for again"
+        }
+        assertEquals(emptyList(), taken.toList())
+    }
+
+    @Test
+    fun aTileIsToldFromItsFirstByteToItsLast() {
+        assertTrue(isTile(BlockLayer.ELEVATION, png))
+        for (bad in listOf(page, mvt, ByteArray(0), png.copyOf(8), png.copyOf(png.size - 1), png + 0)) assertFalse(isTile(BlockLayer.ELEVATION, bad), "${bad.size}")
+        assertTrue(isTile(BlockLayer.MAP, mvt))
+        assertTrue(isTile(BlockLayer.MAP, ByteArray(0)), "open sea")
+        assertTrue(isTile(BlockLayer.MAP, byteArrayOf(0x1f, 0x8b.toByte(), 8, 0)), "packed")
+        for (bad in listOf(page, png, "{\"error\": \"busy\"}".toByteArray(), "Not found".toByteArray(), mvt.copyOf(mvt.size - 1), byteArrayOf(0x1a), byteArrayOf(0x1a, 5, 1))) assertFalse(isTile(BlockLayer.MAP, bad), "${bad.size}")
     }
 
     @Test
