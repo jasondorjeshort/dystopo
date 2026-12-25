@@ -138,7 +138,7 @@ class BlockStore internal constructor(
         val id: String get() = if (tile == null) path else "$path#${tile.z}/${tile.x}/${tile.y}"
 
         /** As `BlockPick` and `BlockPlan` see it. */
-        val copy: BlockCopy get() = BlockCopy(id, meta.dataset, depth, name.rank, meta.version, name.fetchedAtMs, meta.origin, meta.owner) // RED
+        val copy: BlockCopy get() = clock().of(BlockCopy(id, meta.dataset, depth, name.rank, meta.version, name.fetchedAtMs, meta.origin, meta.owner))
 
         private val depth: Int? get() {
             val d = (if (tile == null) name.depth else tile.z.takeIf { counts }) ?: return null
@@ -334,7 +334,7 @@ class BlockStore internal constructor(
         if (warmed) return
         val staged = synchronized(lock) { scan(); staging.values.flatten() }
         staged.forEach { tilesOf(it) }
-        // RED: clearDoubles()
+        clearDoubles()
         warmed = true
     }
 
@@ -581,7 +581,7 @@ class BlockStore internal constructor(
             } catch (e: IOException) {
                 if (s.file.exists()) {
                     readErrors++
-                    // RED: s.tried = true
+                    s.tried = true
                     suspects += s
                 }
             }
@@ -713,7 +713,7 @@ class BlockStore internal constructor(
         val same = if (name.trunkFile) trunks else (if (folder.staged) staging else blocks)[code(BlockKey(folder.layer, name.z, name.x, name.y))].orEmpty()
         val clock = clock()
         if (!name.trunkFile) written += code(BlockKey(folder.layer, name.z, name.x, name.y))
-        val last = if (newest) same.filter { it.layer == folder.layer && it.meta == folder.meta /* RED */ }.maxOfOrNull { it.fetchedAtMs } else null
+        val last = if (newest) same.filter { it.layer == folder.layer && it.meta == folder.meta && !clock.isAhead(it.fetchedAtMs) }.maxOfOrNull { it.fetchedAtMs } else null
         var n = if (last != null && last >= name.fetchedAtMs) name.copy(fetchedAtMs = last + 1) else name
         while ("${folder.path}/$n" in inFlight || File(root, "${folder.path}/$n").exists()) n = n.copy(fetchedAtMs = n.fetchedAtMs + 1)
         inFlight += "${folder.path}/$n"
