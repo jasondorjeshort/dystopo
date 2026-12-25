@@ -453,7 +453,9 @@ and the copies go once the originals are loaded; the plain swap left the hillsha
 T602: nothing is fetched behind a view, elevation or vector, before its picture is whole (`online/BehindHold.kt`): the fetches took the
 threads the view's own lines wait for. They also go when the map says it is at rest, when the app leaves the screen, and when the picture
 gets no further (no tile for 3 s with none asked for, or 20 s); a camera move keeps them for behind the new picture, and 60 s after the
-oldest was asked for they go whatever the camera does (the map follows a moving position). And a map's elevation tile
+oldest was asked for they go whatever the camera does (the map follows a moving position). By the same limits a refresh with something to
+draw, of landed elevation or of tiles that a new or removed area changed, no longer waits for a view that is never loaded (offline, a tile
+that fails). And a map's elevation tile
 at its edge counts as held, with nothing fetched behind it, where the file holds it whole (`PackPrecedence.wholeElevation`: its metadata's
 `wholeTiles`, or for our older files `noDataMeters` with the source `best` or `best (built on the phone)`; the tile itself cannot say, as Terrarium
 writes a cell without data as 0 m).

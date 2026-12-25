@@ -145,7 +145,7 @@ version, so an update still running is a copy beside the old one and takes a blo
   follow the pick among the maps.
 - **Where the pick lacks a tile:** as the door has it, a map whose archive has no such tile inside its box after every copy that
   has one. Online comes before a cut from a wider zoom; a clipped tile is drawn and the whole one fetched behind it (More detail
-  from online). The same with no source set: past the zoom an area holds, its wider tile is cut for the map (contours and shade
+  from online; T602: not an elevation tile whose map holds it whole to the tile's edge, `android-app.md`). The same with no source set: past the zoom an area holds, its wider tile is cut for the map (contours and shade
   are made from its elevation), where the map was blank before.
 - **The generations, for what is kept in memory:** `generation` moves with every change of what the areas and maps hold: look
   again at the blocks drawn. `generationOf(key)` is one block's number, given once and never again: new when the order of its

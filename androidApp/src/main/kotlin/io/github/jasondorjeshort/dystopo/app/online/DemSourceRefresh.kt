@@ -328,7 +328,7 @@ object BehindRefresh {
             if (app.map.fullyLoaded) launchLoaded = true
             waits.look(android.os.SystemClock.elapsedRealtime()) { app.map.behindView() }
             // At rest: the camera still and the view it shows loaded (a refresh started while the first view loads held the
-            // launch's fully-loaded figure back by about 2.6 s on the emulator).
+            // launch's fully-loaded figure back by about 2.6 s on the emulator), or getting no further (T602: offline it never loads).
             val n = if (SeamlessDemRefresh.running || CoveredOsmRefresh.running) 0 else dem.take(now, !app.map.behindView().refreshDue(android.os.SystemClock.elapsedRealtime(), app.map.fullyLoaded, dem.waited(now)))
             // T391: a refresh taken is always noted (which ends its `announcing`), a failure before the map's turn included.
             if (n > 0) try { swap(app, n) } catch (e: Throwable) { note(now, n, mapOf("skipped" to "error: ${e.javaClass.simpleName}: ${e.message}")); throw e }
