@@ -46,6 +46,12 @@ class PackPrecedenceTest {
         assertEquals(true, PackPrecedence.contains(PackCoverage("large", 0, 14, rainier), z, x, y, PackRoleZooms.VECTOR))
         // An archive of a source's own tiles holds them whole past its box.
         assertEquals(true, PackPrecedence.contains(PackCoverage("copied", 0, 14, paradise, wholeTiles = true), z, x, y, PackRoleZooms.VECTOR))
+        // T572d: an elevation map whose edge tiles are whole holds them so too; the lines made over them end at its box all the same.
+        val ours = PackCoverage("ours", 0, 14, paradise, wholeTiles = true)
+        assertEquals(true, PackPrecedence.contains(ours, z, x, y, PackRoleZooms.DEM))
+        assertEquals(false, PackPrecedence.contains(ours, z, x, y, PackRoleZooms.CONTOUR))
+        assertEquals(false, PackPrecedence.contains(small, z, x, y, PackRoleZooms.DEM))
+        assertEquals(false, PackPrecedence.contains(ours, z, x, y - 1, PackRoleZooms.DEM), "the next tile is none of its")
     }
 
     @Test

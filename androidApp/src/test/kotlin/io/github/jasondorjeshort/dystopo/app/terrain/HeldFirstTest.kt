@@ -51,7 +51,7 @@ class HeldFirstTest {
         ElevationSource(name, maxZoom, b, b?.let { MergedTerrain.wholeTileReach(it, 8) }, dateMs, whole) { w -> ElevationGrid(w.width, w.height, w.cellSizeMeters, FloatArray(w.width * w.height) { value }) }
 
     private inner class OneMap(val name: String, val value: Float, maxZoom: Int, b: PackBounds = box, dateMs: Long = 0, wholeTiles: Boolean = false) {
-        val holding = Holdings.Holding(name, Holdings.Kind.MAP, Holdings.Stored(8, 14, b), Holdings.Stored(8, maxZoom, b), VectorProfile.OPENMAPTILES, dateMs = dateMs)
+        val holding = Holdings.Holding(name, Holdings.Kind.MAP, Holdings.Stored(8, 14, b), Holdings.Stored(8, maxZoom, b, wholeTiles), VectorProfile.OPENMAPTILES, dateMs = dateMs)
         val held = HeldMap(holding.id, 8, DemPyramid(8, maxZoom, { error("not read") }) { _, _, _ -> null }, flat(name, value, maxZoom, b, dateMs = dateMs), wholeTiles)
     }
 
@@ -241,9 +241,9 @@ class HeldFirstTest {
             // The network no member of the read: the tile viewed earlier fills it all the same.
             assertEquals(listOf(1f, 1f, 9f), row(Phone(map, emptyList(), browsed = setOf(tile(z)), online = null, viewed = net)), "z$z offline")
             assertEquals(listOf(1f, 1f, 9f), row(Phone(map, emptyList(), online = net)), "z$z, none browsed")
-            // An online source that stores deeper than the map ranks above it.
+            // T572d: an online source that stores deeper than the map has no more in a tile of a zoom the map stores: the map's cells still count.
             val deeper = flat(MergedTerrain.ONLINE, 9f, 15, null)
-            assertEquals(listOf(9f, 9f, 9f), row(Phone(map, emptyList(), browsed = setOf(tile(z)), online = deeper, byDepth = true)), "z$z, online deeper")
+            assertEquals(listOf(1f, 1f, 9f), row(Phone(map, emptyList(), browsed = setOf(tile(z)), online = deeper, byDepth = true)), "z$z, online deeper")
         }
     }
 
@@ -260,7 +260,7 @@ class HeldFirstTest {
             assertEquals(9f, Phone(map(), emptyList(), online = net).read(MercatorWindow(z, x * 256 + 300, y * 256 + 128, 1, 1)).values[0], "z$z, the next tile")
             // One that may be cut fades into the other over the last 300 m of its box.
             assertTrue(row(Phone(map(whole = false), emptyList(), browsed = setOf(tile(z)), online = net)).any { it > 1f && it < 9f }, "z$z, cut")
-            assertEquals(setOf(9f), row(Phone(map(), emptyList(), browsed = setOf(tile(z)), online = flat(MergedTerrain.ONLINE, 9f, 15, null), byDepth = true)), "z$z, online deeper")
+            assertEquals(setOf(1f), row(Phone(map(), emptyList(), browsed = setOf(tile(z)), online = flat(MergedTerrain.ONLINE, 9f, 15, null), byDepth = true)), "z$z, online deeper")
         }
         // Past the zoom the map stores the browsed tile is the deeper.
         val p = Phone(listOf(OneMap("map", 1f, 12, PackBounds(-122.5, 46.0, WebMercator.xToLon(tile(14).second + 0.75, 14), 47.5), wholeTiles = true)), emptyList(), browsed = setOf(tile(14)), online = net)
@@ -268,12 +268,11 @@ class HeldFirstTest {
     }
 
     /**
-     * What it does now, not a rule: two maps whose boxes both cut one tile. A viewed tile there takes nothing from maps that may be
-     * cut: they fade into each other and into it. Of maps whose edge tiles are whole the deeper answers alone in the whole tile,
-     * where without the viewed tile the two are joined.
+     * Two maps whose boxes both cut one tile fade into each other and into what lies past them, whether their edge tiles are whole
+     * or not and whether the tile was viewed online or not (T572d: of whole ones the deeper answered alone once it was).
      */
     @Test
-    fun twoMapsCuttingOneTileAreJoinedButWholeOnesNotOnceItWasViewed() {
+    fun twoMapsCuttingOneTileAreJoinedOnceItWasViewedToo() {
         val (z, x, y) = tile(13)
         fun box(part: Double) = PackBounds(-122.5, 46.0, WebMercator.xToLon(x + part, z), 47.5)
         fun row(whole: Boolean, viewed: Boolean): List<Float> {
@@ -288,7 +287,37 @@ class HeldFirstTest {
         joined(row(whole = false, viewed = true), "cut, viewed")
         joined(row(whole = false, viewed = false), "cut, not viewed")
         joined(row(whole = true, viewed = false), "whole, not viewed")
-        assertEquals(setOf(1f), row(whole = true, viewed = true).toSet(), "whole, viewed")
+        joined(row(whole = true, viewed = true), "whole, viewed")
+    }
+
+    /** What a map of whole edge tiles east of its box: its z9 tile reaches the point, its z10 one does not (`sky-agree`'s place in flight). */
+    private fun pastTheBox(maxZoom: Int = 14, wholeTiles: Boolean = true) =
+        OneMap("map", 1f, maxZoom, PackBounds(-122.5, 46.0, WebMercator.xToLon(tile(9).second + 0.3, 9), 47.5), wholeTiles = wholeTiles)
+
+    private fun point(p: Phone): HeldPoint = heldPoint(FoundTiles(p.held), p.first, p.maps.map { it.held }, lat, lon)
+
+    @Test
+    fun pastAMapsBoxThePointIsReadAtTheZoomOfTheTileThatReachesIt() {
+        assertTrue(lon > pastTheBox().held.source.bounds!!.maxLon)
+        val flown = Phone(listOf(pastTheBox()), emptyList(), browsed = setOf(tile(13)), online = net)
+        assertEquals(13, point(flown).zoom, "a tile viewed there is the deeper")
+        assertEquals(13, point(flown).held)
+        assertEquals(9, point(Phone(listOf(pastTheBox()), emptyList())).zoom, "none viewed: the map's own, by its zoom")
+        // Cut at the box, the tile may hold nothing there: any other comes first.
+        assertEquals(8, point(Phone(listOf(pastTheBox(wholeTiles = false)), emptyList(), browsed = setOf(tile(8)), online = net)).zoom)
+        assertEquals(9, point(Phone(listOf(pastTheBox(wholeTiles = false)), emptyList())).zoom)
+        assertEquals(null, point(Phone(emptyList(), emptyList())).zoom)
+    }
+
+    @Test
+    fun insideACoarseMapTheViewsReadTheDeeperTilesViewedThereAsThePointDoes() {
+        val p = Phone(listOf(OneMap("map", 1f, 11)), emptyList(), browsed = setOf(tile(13)), viewed = net)
+        assertEquals(13, point(p).zoom)
+        assertEquals(13, p.first.viewZoom(p.sources, lat, lon, 14))
+        assertEquals(9f, p.height(13))
+        assertEquals(11, p.first.viewZoom(p.sources, lat, -121.6, 14), "none viewed there")
+        // While tiles may be fetched, one deeper than the source stores is not a depth to read 30 km round it at.
+        assertEquals(12, Phone(listOf(OneMap("map", 1f, 11)), emptyList(), browsed = setOf(tile(12), tile(13)), online = net).let { it.first.viewZoom(it.sources, lat, lon, 14, viewedTo = 12) })
     }
 
     @Test

@@ -136,7 +136,7 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
 
     /** The zoom to read ([lat], [lon]) at, at most [cap]; null when nothing answers there. */
     fun pointZoom(lat: Double, lon: Double, cap: Int): Int? =
-        MergedTerrain.pointZoom(sources, lat, lon, cap, onlineByDepth).let { z -> first.areaZoom(lat, lon, z ?: -1, cap) ?: z } // T368; T569: an area's cells past its box
+        first.viewZoom(sources, lat, lon, cap, viewedTo = online?.onlineMember()?.takeIf { it.allowed }?.demMaxZoom ?: PointRule.MAX_ZOOM) // T368, T569, T572d
 
     /** What answered so far, in the views' words and as JSON. */
     fun answered(): Answered {
@@ -337,6 +337,10 @@ class HeldFirst(
         return l
     }
 
+    /** T572d: the zoom a view reads its windows round ([lat], [lon]) at, at most [cap]; [viewedTo] the deepest zoom a tile viewed earlier counts at. */
+    fun viewZoom(sources: List<ElevationSource>, lat: Double, lon: Double, cap: Int, @Suppress("UNUSED_PARAMETER") viewedTo: Int = PointRule.MAX_ZOOM): Int? =
+        MergedTerrain.pointZoom(sources, lat, lon, cap, onlineByDepth).let { z -> areaZoom(lat, lon, z ?: -1, cap) ?: z }
+
     /** The deepest zoom past [above], at most [cap], of which an area's tile is the one drawn at ([lat], [lon]); null: none. */
     fun areaZoom(lat: Double, lon: Double, above: Int, cap: Int): Int? = if (areas.isEmpty()) null else (cap downTo above + 1).firstOrNull { z ->
         val t = held.find(Holdings.Role.DEM, z, WebMercator.lonToX(lon, z).toInt(), WebMercator.latToY(lat, z).toInt())
@@ -431,6 +435,31 @@ internal class FoundTiles(private val held: HeldTiles) {
     private companion object {
         const val KEEP = 512
     }
+}
+
+/**
+ * T572d: what of the phone's own answers at one point: [zoom] the zoom read (null: nothing), [held] the same where an area's or a viewed
+ * tile answers, [map] the map whose tile does, [cut] whether a map's box cuts the held tile and its cells count at the point.
+ */
+internal class HeldPoint(val zoom: Int?, val held: Int?, val map: HeldMap?, val cut: Boolean)
+
+/** T572d: [HeldPoint] at ([lat], [lon]) of [maps] and the tiles [found], [byMap] what the map draws a tile from. */
+internal fun heldPoint(found: FoundTiles, byMap: HeldFirst, maps: List<HeldMap>, lat: Double, lon: Double): HeldPoint {
+    val mapsZoom = MergedTerrain.pointZoom(maps.map { it.source }, lat, lon, PointRule.MAX_ZOOM)
+    for (hz in PointRule.MAX_ZOOM downTo (mapsZoom ?: 0)) {
+        val x = WebMercator.lonToX(lon, hz).toInt()
+        val y = WebMercator.latToY(lat, hz).toInt()
+        // T569: at the maps' own depth too: the pick says whether an area's tile or a map's is the one drawn.
+        val t = found[hz, x, y] ?: continue
+        val its = if (t.ofMap) maps.firstOrNull { it.id in t.holders } else null
+        if (t.clipped && (its == null || !its.wholeTiles || hz > its.source.maxZoom)) continue
+        if (t.ofMap) return HeldPoint(mapsZoom, null, its, false)
+        if (t.readable) {
+            val cut = t.browsed && byMap.cut(hz, x, y).any { it.whole || it.bounds!!.let { b -> lon in b.minLon..b.maxLon && lat in b.minLat..b.maxLat } }
+            return HeldPoint(maxOf(hz, mapsZoom ?: 0), hz, null, cut)
+        }
+    }
+    return HeldPoint(mapsZoom, null, null, false)
 }
 
 /** T340: the words of the merged read (ADR 0031: built in alpha, the owner adjusts them). */
@@ -593,34 +622,17 @@ object PointRead {
         val tz = PointRule.MAX_ZOOM
         val key = (WebMercator.lonToX(lon, tz).toLong() shl 32) or (WebMercator.latToY(lat, tz).toLong() and 0xffffffffL)
         synchronized(g.here) { g.here[key] }?.let { return it }
+        val p = heldPoint(g.found, g.first, g.heldMaps, lat, lon)
+        val held = p.held
+        val map = p.map
+        val cut = p.cut
         val mapsZoom = MergedTerrain.pointZoom(g.maps, lat, lon, PointRule.MAX_ZOOM)
-        var held: Int? = null
-        var label: String? = null
-        var map: HeldMap? = null
-        var cut = false // a map's box cuts the held tile and its cells count at the point
-        for (hz in PointRule.MAX_ZOOM downTo (mapsZoom ?: 0)) {
-            val x = WebMercator.lonToX(lon, hz).toInt()
-            val y = WebMercator.latToY(lat, hz).toInt()
-            // T569: at the maps' own depth too: the pick says whether an area's tile or a map's is the one drawn.
-            val t = g.found[hz, x, y] ?: continue
-            val its = if (t.ofMap) g.heldMaps.firstOrNull { it.id in t.holders } else null
-            if (t.clipped && (its == null || !its.wholeTiles || hz > its.source.maxZoom)) continue
-            if (t.ofMap) {
-                map = its
-                break
-            }
-            if (t.readable) {
-                held = hz
-                cut = t.browsed && g.first.cut(hz, x, y).any { it.whole || it.bounds!!.let { b -> lon in b.minLon..b.maxLon && lat in b.minLat..b.maxLat } }
-                label = if (g.tiles.online?.fetcher?.hasCached("dem", "$hz/$x/$y.png") == true) "cache" else "area"
-                break
-            }
-        }
+        val label = held?.let { hz -> if (g.tiles.online?.fetcher?.hasCached("dem", "$hz/${WebMercator.lonToX(lon, hz).toInt()}/${WebMercator.latToY(lat, hz).toInt()}.png") == true) "cache" else "area" }
         val depth = held
         val floor = if (depth != null && depth == mapsZoom) depth else PointRule.floor(mapsZoom)
         val cells = depth?.let { heldCells(it, floor) { w -> heldPyramid(g, it).window(w.zoom, w.x0, w.y0, w.width, w.height) } }
         val sources = g.maps + listOfNotNull(cells)
-        val zoom = MergedTerrain.pointZoom(sources, lat, lon, PointRule.MAX_ZOOM, onlineByDepth = true)
+        val zoom = p.zoom
         val first = g.first
         val h = when {
             depth != null && zoom == depth && !cut -> Here(sources, first, zoom, depth, floor, label, heldPyramid(g, depth), label, null)
