@@ -117,6 +117,23 @@ class BehindHoldTest {
         assertEquals(2L, b.refreshes)
     }
 
+    /** Without a network the map follows a position, a move a second: neither of a resting view's limits is ever reached. */
+    @Test
+    fun anAreaChangedAsTheMapMovesOnAndOnIsDrawnInTheEnd() {
+        val b = BehindBatch(quietMs = 400, holdMs = 8_000)
+        b.started()
+        b.landed(1_000, 0)
+        fun follow(now: Long) = view(moving = now % 1_000 < 400, tile = 500, camera = now - now % 1_000)
+        for (now in 1_250L until 61_000L step 250) {
+            assertEquals(false, follow(now).refreshDue(now, false, now - 1_000), "at $now")
+            assertEquals(0, b.take(now, !follow(now).refreshDue(now, false, b.waited(now))), "at $now")
+        }
+        assertEquals(true, follow(61_000).refreshDue(61_000, false, 60_000), "though the camera moves")
+        assertEquals(1, b.take(61_000, !follow(61_000).refreshDue(61_000, false, b.waited(61_000))))
+        assertEquals(false, b.pending)
+        assertEquals(false, follow(61_000).refreshDue(61_000, true, 1_000), "a change of a moment ago waits for the camera")
+    }
+
     /** A view that does get whole is drawn once more, as soon as it is, and not before. */
     @Test
     fun aViewThatGetsWholeIsDrawnOnceMoreAtOnce() {
