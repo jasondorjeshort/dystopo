@@ -1128,14 +1128,15 @@ object RoutePieces {
 
     /**
      * Deletes the pieces of blocks nothing on the phone lies over any more: no area, whatever its state, and no offline map, in use,
-     * switched off or not opened, by their boxes. Pieces took hours to build, so any doubt keeps them all: an area whose manifest is
+     * switched off or not opened, by their boxes, and that hold no map tile: an area's tiles reach past its box, and a block with only
+     * those is built and routed on as any other. Pieces took hours to build, so any doubt keeps them all: an area whose manifest is
      * there and whose record is not ([missing]: the records were not read whole), a map with an archive that does not read, a storage
      * that is away ([sweeps]).
      */
     fun sweep(app: DystopoApp) {
         runCatching {
             val boxes = boxes(app) ?: return
-            for (s in orphans(store.squares(), boxes)) store.remove(s)
+            for (s in orphans(store.squares(), boxes, picked(app)::holds)) store.remove(s)
         }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: the sweep", it) }
     }
 
@@ -1157,10 +1158,10 @@ object RoutePieces {
 
     private val MANIFEST = Regex("^(a[0-9a-f]{4,16})\\.json$")
 
-    /** Pure: those of [squares] no box of [boxes] (west, south, east, north) touches. */
-    fun orphans(squares: Set<Square>, boxes: List<DoubleArray>): List<Square> = squares.filter { s ->
+    /** Pure: those of [squares] no box of [boxes] (west, south, east, north) touches and nothing in use [holds] ground in. */
+    fun orphans(squares: Set<Square>, boxes: List<DoubleArray>, holds: (Square) -> Boolean = { false }): List<Square> = squares.filter { s ->
         val t = PackPrecedence.tileBounds(PartitionedGraphBuild.ZOOM, s.x, s.y)
-        boxes.none { it[0] <= t.maxLon && t.minLon <= it[2] && it[1] <= t.maxLat && t.minLat <= it[3] }
+        boxes.none { it[0] <= t.maxLon && t.minLon <= it[2] && it[1] <= t.maxLat && t.minLat <= it[3] } && !holds(s)
     }
 
     // ---- debug: a block's piece as a test wants it (`POST /areas/fixture/pieces`, T578b) ----
