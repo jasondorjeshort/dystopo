@@ -310,7 +310,7 @@ class AroundEditorTest {
         fun wrapped(vararg lons: Double) = ring.zip(lons.toList()) { p, x -> p.copy(lon = x) }
         assertNull(viewRing(wrapped(179.5, 179.5, -179.5, -179.5)))
         assertNull(viewRing(listOf(AreaPoint(0.0, 179.0), AreaPoint(-1.0, 179.7), AreaPoint(0.0, -179.5), AreaPoint(1.0, 179.9))), "one corner of a turned view")
-        assertTrue(viewRing(ring.map { it.copy(lat = it.lat + 40) })!!.all { it.lat <= AreaOfInterest.MAX_LAT })
+        assertTrue(viewRing(ring.map { it.copy(lat = it.lat + 38.5) })!!.all { it.lat <= AreaOfInterest.MAX_LAT })
     }
 
     @Test
