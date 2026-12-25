@@ -1,7 +1,8 @@
 ---
 date: 2026-12-25
-status: open
+status: resolved
 area: server / home hosting
+promoted_to: docs/reference/home-site.md
 ---
 
 # The public name forwards to the live viewer, which listens on loopback only
@@ -48,9 +49,21 @@ this PC. `tools/site/install.ps1` binds the server to `127.0.0.1` (port 8801 by 
 Caddy on 443 in front, and expects the router to forward 443 to this PC, where it now goes to the
 proxy. It also refuses port 8765, which belongs to the coordinator.
 
+**Resolved the same day** by T606 (`tools/site/install.ps1 -ExternalProxy`), the owner's administrator run
+and the change on the proxy. Measured with the site up on port 8801:
+
+- From the proxy's machine `/healthz` answers 200 in 10 ms, so the firewall rule admits it; `status.ps1`
+  passes on the PC.
+- Through the public name: the page, `/catalog` (0 packs) and one map, one terrain and one contour tile
+  answer 200 (2 to 10 s for a tile nobody had asked for); the site's own links in `/style.json` are HTTPS
+  there and plain HTTP on the LAN address; `/metrics` is 403; `/catalog/refresh` without the token is 401.
+- Port 80 redirects to HTTPS with path and query kept. The live viewer still listens on `127.0.0.1` only.
+- Not tested: from a network outside the house (the public name was asked from inside, through the
+  router), and from a LAN computer other than the proxy's.
+
 ## Next
 
-The owner takes this up inside the app. What a fix has to cover:
+What the fix had to cover, as written before it:
 
 1. Run the standalone server (`server/`, which has a `bind` key) as the separate instance of ADR 0052,
    with its own `cache/` and `out/`, on a port other than 8765.
@@ -64,5 +77,4 @@ The owner takes this up inside the app. What a fix has to cover:
 2026-12-25: T606 built items 2, 3 and 5 as `tools/site/install.ps1 -ExternalProxy`
 (`docs/reference/home-site.md`, Behind a proxy on another machine). The firewall rule admits the local
 subnet, not the proxy's address alone, because the owner wants other computers on the LAN to see the site.
-Item 1 is the owner's run of it on the PC, and item 4 is the proxy's; the finding stays open until the site
-answers through the public name.
+Item 1 was the owner's run of it on the PC, and item 4 was done on the proxy.
