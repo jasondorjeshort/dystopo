@@ -807,7 +807,8 @@ def pieces_problems(r):
     if up["oldFileLeft"]:
         out.append("the last release's graph file is still there")
     k = r["kill"]
-    if k["stoppedAt"] is None or k["resumedFrom"] is None or k["resumedFrom"] < k["stoppedAt"] or k["built"] != k["of"] - k["resumedFrom"]:
+    # T578b: built by whoever, the route's own ask too, which may be done before the area's look
+    if k["stoppedAt"] is None or k["resumedFrom"] is None or k["resumedFrom"] < k["stoppedAt"] or not k["of"] - k["resumedFrom"] <= k["built"] <= k["of"] - k["stoppedAt"]:
         out.append(f"a stop during the build lost more than the piece in work: {k}")
     if r["holes"]:
         out.append(f"holes: {r['holes']}")
@@ -863,13 +864,416 @@ def step_route_pieces(ctx):
     ctx.ask("/areas/fixture/graph-stale?ask=1&holdMs=0", "POST")
     hike()
     part = settled("W").get("partitions") or {}
-    r["kill"] = {"stoppedAt": stopped, "resumedFrom": part.get("resumedFrom"), "built": part.get("built"), "of": part.get("count")}
+    r["kill"] = {"stoppedAt": stopped, "resumedFrom": part.get("resumedFrom"), "built": status()["pieces"]["built"], "of": part.get("count")}
     r["holes"] = status()["pieces"]["holes"]
     r["png"] = ctx.png("route-pieces")
     ctx.ask("/route/clear", "POST")
     bad = pieces_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T578a
+
+
+# T578b
+# On foot from the Kautz Creek trailhead (W alone, block 330/722) to the Muir trail above Paradise (E alone, 331/721): the road and
+# the trail run through block 331/722, which is the hole on the way. Both ends lie farther from it than an end snaps (300 m).
+USE_HIKE = ((46.7365, -121.8563), (46.8105, -121.7270))
+USE_IN_W = ((46.7365, -121.8563), (46.7500, -121.8120))  # Kautz Creek to Longmire, over 330/722 and 331/722, both in W
+USE_WAY = "331/722"
+USE_BLOCKS = "330/722,331/722,331/721"
+USE_HOLD_MS = 3000
+PREPARING = re.compile(r"^Preparing routes: ([\d,]+) of ([\d,]+) pieces$")  # RoutesOnUse.kt preparingLine
+MAP_UPDATED = "Map updated since this was built"  # RoutesOnUse.kt MAP_UPDATED
+
+
+def by_server(r):
+    """The hikes of a step that the server planned: the phone asks it where its own pieces give no route, and the length is the same."""
+    return [f"{what}: the server planned the route, not the phone" for what, x in r.items() if isinstance(x, dict) and x.get("server")] + \
+        [f"{what}: {t}" for what, x in r.items() if isinstance(x, dict) for t in by_server({k: v for k, v in x.items() if isinstance(v, dict)})]
+
+
+def on_use_problems(r):
+    """What routing pieces built on use got wrong (tools/test_areas_part.py)."""
+    out = by_server(r)
+    first, hole, changed, refreshed, due, removed = (r[k] for k in ("first", "hole", "changed", "refreshed", "due", "removed"))
+    length = first["distanceM"]
+    if not length:
+        return [f"no route while nothing was built: {first}"]
+    for what, x in (("the first use", first), ("a hole on the way", hole)):
+        if not any(PREPARING.match(t) for t in x["lines"]):
+            out.append(f"{what}: the card never said what it waits for: {x['lines']}")
+    if first["starts"] > 2:
+        out.append(f"the first route started its notification {first['starts']} times")
+    if not first["built"] < r["blocks"]:
+        out.append(f"the first route waited for {first['built']} pieces of {r['blocks']}, not for its own alone")
+    for what, x in (("a hole on the way", hole), ("a changed map", changed), ("an automatic refresh", refreshed)):
+        if not x["distanceM"] or abs(x["distanceM"] - length) > 0.01 * length:
+            out.append(f"{what}: the route is {x['distanceM']} m, not {length} m")
+    if hole["built"] != 1:
+        out.append(f"a hole on the way: {hole['built']} pieces built, not its one")
+    for what, x in (("a changed map", changed), ("an automatic refresh", refreshed)):
+        if x["message"] != MAP_UPDATED:
+            out.append(f"{what}: the card says {x['message']!r}, not {MAP_UPDATED!r}")
+    if not changed["builtAfter"] or changed["messageAfter"] == MAP_UPDATED:
+        out.append(f"a changed map: its pieces were not built after the route, or the card did not take the new one: {changed}")
+    if refreshed["builtAfter"]:
+        out.append(f"an automatic refresh built {refreshed['builtAfter']} pieces less than a day after the last ones")
+    if not due["builtAfter"]:
+        out.append("an Update by the user built nothing")
+    if removed["distanceM"] or not removed["error"]:
+        out.append(f"a route over the pieces of an area that was removed: {removed}")
+    return out
+
+
+class OnUse:
+    """The hike of USE_HIKE over the circles W and E, and what the app shows and builds meanwhile."""
+
+    def __init__(self, ctx):
+        self.ctx, self.ids = ctx, ctx.only("W", "E")
+
+    def pieces(self):
+        return self.ctx.ask("/route/status")["pieces"]
+
+    def card(self):
+        return (self.ctx.ask("/route?wait=0") or {}).get("ui") or {}
+
+    def starts(self):
+        """How often a build's own notification was started since the app was, by its log. Not `chain.build.runs`: a run that finds a
+        download's run at work ends at once and shows nothing, the notification there being the download's."""
+        code, out = self.ctx.dev.adb("logcat", "-d", "-s", "DystopoResume:I", timeout=60)
+        if code:
+            raise RuntimeError(f"reading the log: exit {code} {out.strip()[-200:]}")
+        return out.count("build worker in the foreground (the routes of ")
+
+    def replans(self):
+        """How often the app planned a route again by itself since it was started, or looked whether to, by its log."""
+        code, out = self.ctx.dev.adb("logcat", "-d", "-s", "DystopoRouting:I", timeout=60)
+        if code:
+            raise RuntimeError(f"reading the log: exit {code} {out.strip()[-200:]}")
+        return len(re.findall(r"route waiting for .*: (?!held)\w+", out))
+
+    def hold(self, ms):
+        self.ctx.ask(f"/areas/fixture/graph-stale?holdMs={ms}", "POST")
+
+    def fixture(self, act, blocks=""):
+        return self.ctx.ask(f"/areas/fixture/pieces?do={act}&blocks={blocks}", "POST")
+
+    def idle(self, what):
+        """No build at work or owed, of a route or an area."""
+        def read():
+            s = self.ctx.ask("/route/status")
+            areas = (s.get("areaRouting") or {}).get("areas") or []
+            return (s["pieces"].get("ask") or {}).get("status") not in ("queued", "waiting", "building", "paused") and \
+                all(x.get("status") in (None, "ready", "refused", "error", "cancelled") for x in areas if x.get("area") in self.ids.values())
+        self.ctx.until(what, read, 600, 1.0)
+
+    def hike(self, shot=None, wait=300000, on_line=None, ends=USE_HIKE):
+        """The hike asked, the lines the card showed while it waited, and the pieces built until it was there. on_line: called at the first line."""
+        import threading
+        (a, b), built, starts, got, lines = ends, self.pieces()["built"], self.starts(), {}, []
+
+        def go():
+            st, j, err = self.ctx.dev.call(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait={wait}", "POST", wait / 1000 + 30)
+            got.update(status=st, answer=j or {}, err=err)
+        t = threading.Thread(target=go)
+        t.start()
+        png = None
+        while t.is_alive():
+            line = self.card().get("waiting")
+            if line and (not lines or lines[-1] != line):
+                lines.append(line)
+                if len(lines) == 1:
+                    png = self.ctx.window(shot) if shot else None
+                    if on_line:
+                        on_line()
+            t.join(0.3)
+        j = got["answer"]
+        return {"distanceM": (j.get("route") or {}).get("distanceM"), "server": bool(((j.get("route") or {}).get("memory") or {}).get("remote")), "error": j.get("error") or got["err"], "message": self.card().get("message"),
+                "failure": j.get("message"), "stop": {k: v for k, v in j.items() if k.startswith("stop")}, "lines": lines, "built": self.pieces()["built"] - built,
+                "starts": self.starts() - starts, "png": png}
+
+    def after(self, x, quiet_s=8):
+        """What was built once the route was shown, and the card's message then."""
+        was = self.pieces()["built"]
+        time.sleep(quiet_s)
+        self.idle("the pieces the route asked for")
+        time.sleep(3)  # the card takes the route planned again
+        c = self.card()
+        return {**x, "builtAfter": self.pieces()["built"] - was, "messageAfter": c.get("message"), "phaseAfter": c.get("phase")}
+
+
+def step_pieces_on_use(ctx):
+    """Routing pieces on use: the first route builds its own pieces alone, with their line; a hole on the way is built and
+    crossed; a changed map's old piece answers, says so, and is built after; an automatic refresh's waits a day; the pieces of an
+    area that was removed answer nothing (asked with no server set, which would plan it)."""
+    u = OnUse(ctx)
+    ids, pieces, hold, idle, hike, after = u.ids, u.pieces, u.hold, u.idle, u.hike, u.after
+
+    def fixture(act, blocks):
+        return u.fixture(act, blocks)["blocks"]
+
+    r = {}
+    try:
+        ctx.ask("/route/areas/reset?files=1", "POST", 60)
+        hold(USE_HOLD_MS)
+        r["first"] = hike("pieces-on-use-preparing")
+        hold(0)
+        idle("both circles' routes")
+        r["blocks"] = pieces()["blocks"]
+        ctx.ask("/route/clear", "POST")
+
+        fixture("hole", USE_WAY)
+        hold(USE_HOLD_MS)
+        r["hole"] = hike()
+        hold(0)
+        idle("the hole's piece")
+
+        r["changedBlocks"] = fixture("changed", USE_BLOCKS)
+        hold(USE_HOLD_MS)  # so the card is read, and seen, before the new pieces are there
+        x = hike()
+        x["png"] = ctx.window("pieces-on-use-updated")
+        hold(0)
+        r["changed"] = after(x)
+
+        fixture("refreshed", USE_BLOCKS)
+        r["refreshed"] = after(hike())
+        fixture("due", USE_BLOCKS)
+        r["due"] = after(hike())
+
+        ctx.ask("/route/clear", "POST")
+        ctx.ask(f"/areas/{ids['W']}", "DELETE", 300)
+        ctx.ask("/settings?server=", "POST")
+        r["removed"] = hike()
+        r["removed"]["png"] = ctx.window("pieces-on-use-removed")
+        r["holes"] = pieces()["holes"]
+    finally:
+        hold(0)
+        pin_server(ctx, ctx.server)
+        ctx.ask("/route/clear", "POST")
+    bad = on_use_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+
+
+UNFINISHED = re.compile(r"^Preparing routes: [\d,]+ of [\d,]+ pieces; this route is planned once they are ready$")  # RoutesOnUse.kt stillPreparingLine
+WAY_PREPARING = "Part of the map is still being prepared; this route is planned again once it is"  # RoutesOnUse.kt
+WAY_UNBUILT = "Part of the map was not prepared; this route does without it"  # RoutesOnUse.kt WAY_UNBUILT
+
+
+def waits_problems(r):
+    """What went wrong with the pieces a route waits for, and with those that wait (tools/test_areas_part.py)."""
+    out = by_server(r)
+    late, same, tapped, cancel, fail = (r[k] for k in ("late", "same", "tapped", "cancel", "fail"))
+    said = late["message"] or late["failure"] or ""
+    if not UNFINISHED.match(said) and said != WAY_PREPARING:
+        out.append(f"a hole past the wait: the card says {said!r}")
+    if late["phaseAfter"] != "route" or late["messageAfter"]:
+        out.append(f"a hole past the wait: the route was not planned again: {late['phaseAfter']}, {late['messageAfter']!r}")
+    if not same["ran"]:
+        out.append("no automatic refresh ran: its marks are not shown")
+    if same["message"] or same["built"] or same["builtAfter"]:
+        out.append(f"an automatic refresh that changed nothing: {same['message']!r}, {same['built'] + same['builtAfter']} pieces built")
+    if not tapped["built"] + tapped["builtAfter"]:
+        out.append("a tapped Update left the pieces of an automatic refresh to wait")
+    if cancel["built"] or cancel["builtAfter"] or "cancelled" not in (cancel["failure"] or cancel["message"] or "") and "not prepared" not in (cancel["failure"] or cancel["message"] or ""):
+        out.append(f"Cancel on the route's pieces: {cancel['built'] + cancel['builtAfter']} built, the card says {cancel['failure'] or cancel['message']!r}")
+    if not cancel["again"]["distanceM"] or cancel["again"]["built"] != 1:
+        out.append(f"the route planned again after Cancel: {cancel['again']}")
+    if [x.get("times") for x in fail["leftOut"]] != [1] or fail["leftOut"][0].get("pauseMs") != 600000:
+        out.append(f"a block that fails is not left out once for 10 minutes: {fail['leftOut']}")
+    if fail["built"] or fail["second"]["lines"]:
+        out.append(f"a block that failed was built or tried again at once: {fail['built']}, {fail['second']['lines']}")
+    if not fail["mended"]["distanceM"]:
+        out.append(f"no route once the block reads: {fail['mended']}")
+    for what in ("message", "failure", "messageAfter"):
+        if re.search("is planned again|still being prepared", fail.get(what) or ""):
+            out.append(f"a block that fails: the card waits for nothing: {fail[what]!r}")
+    for what, x in r["ends"].items():
+        if x["replans"] > 1:
+            out.append(f"no pieces at the ends ({what}): the route was planned again {x['replans']} times with nothing changed")
+        if x["messageAfter"] != WAY_UNBUILT:
+            out.append(f"no pieces at the ends ({what}): the card says {x['messageAfter']!r}")
+    return out
+
+
+def step_pieces_waits(ctx):
+    """Routing pieces that take longer than the route waits, an automatic refresh that changes nothing, a tapped Update after one,
+    Cancel on "Your route", a block whose tiles cannot be read, and ends whose pieces were cancelled, cannot be read or are refused."""
+    u = OnUse(ctx)
+    r = {}
+    try:
+        ctx.ask("/route/areas/reset?files=1", "POST", 60)
+        u.hike()
+        u.idle("both circles' routes")
+        ctx.ask("/route/clear", "POST")
+
+        # two ends with pieces and an unbuilt block between, past the wait
+        u.fixture("hole", USE_WAY)
+        u.hold(USE_HOLD_MS)
+        x = u.hike(wait=1000)
+        x["png"] = ctx.window("pieces-waits-late")
+        r["late"] = u.after(x)
+        u.hold(0)
+
+        # an automatic refresh of both circles, their cells marked older, that finds every tile as it is
+        ctx.ask("/route/clear", "POST")
+        ctx.ask("/settings?keepMapsUpToDate=auto", "POST")  # setup's is tap, under which none runs
+        for i in u.ids.values():
+            ctx.ask(f"/areas/fixture/older?id={i}&cells=1000", "POST", 120)
+        check = ctx.ask("/areas/refresh?now=1", "POST", 300)
+        ctx.until("the refresh's end", lambda: ctx.ask("/areas/download").get("state") in (None, "idle", *ENDED), 600, 1.0)
+        job = ctx.ask("/areas/download")
+        ctx.ask("/settings?keepMapsUpToDate=tap", "POST")
+        r["same"] = {"ran": bool(job.get("refresh")), "job": {k: job.get(k) for k in ("name", "state", "fetched", "alreadyCached", "missing", "refresh")}, "check": check.get("check"), **u.after(u.hike())}
+
+        u.fixture("refreshed", USE_BLOCKS)
+        for i in u.ids.values():
+            ctx.ask(f"/areas/{i}/retry", "POST", 120)
+            ctx.until("the Update", lambda: (lambda d: d.get("id") == i and d.get("state") in ENDED)(ctx.ask("/areas/download")), 600, 1.0)
+        r["tapped"] = u.after(u.hike())
+
+        ctx.ask("/route/clear", "POST")
+        u.fixture("hole", USE_WAY)
+        u.hold(USE_HOLD_MS)
+        x = u.hike(on_line=lambda: u.fixture("cancel"))
+        u.hold(0)
+        x["png"] = ctx.window("pieces-waits-cancelled")
+        r["cancel"] = u.after(x)
+        r["cancel"]["again"] = u.hike()
+
+        ctx.ask("/route/clear", "POST")
+        u.fixture("fail", USE_WAY)
+        r["fail"] = u.hike()
+        r["fail"]["leftOut"] = [x for x in u.pieces()["leftOut"] if x["block"].endswith(USE_WAY)]
+        r["fail"]["second"] = u.hike()
+        r["fail"]["png"] = ctx.window("pieces-waits-unread")
+        u.fixture("mend", USE_WAY)
+        r["fail"]["mended"] = u.hike()
+        r["fail"]["messageAfter"] = u.after(u.hike())["messageAfter"]
+
+        # no piece at either end and none to come, though the areas are ready: planned once, on the roads near each end
+        r["ends"] = {}
+        for what in ("cancelled", "unread", "refused"):
+            ctx.ask("/route/clear", "POST")
+            u.idle("rest before the ends' pieces go")
+            u.fixture("fail" if what == "unread" else "hole", USE_BLOCKS)
+            if what == "cancelled":
+                u.hold(USE_HOLD_MS)
+            if what == "refused":
+                ctx.ask("/route/guard?maxBytes=1", "POST")
+            was = u.replans()
+            x = u.after(u.hike(on_line=(lambda: u.fixture("cancel")) if what == "cancelled" else None))
+            r["ends"][what] = {**x, "replans": u.replans() - was, "png": ctx.window(f"pieces-waits-ends-{what}")}
+            u.hold(0)
+            ctx.ask("/route/guard?clear=1", "POST")
+            u.fixture("mend", USE_BLOCKS)
+            ctx.ask("/route/clear", "POST")
+            u.hike()
+            u.idle("the pieces again")
+    finally:
+        u.hold(0)
+        ctx.ask("/route/guard?clear=1", "POST")
+        u.fixture("mend", USE_BLOCKS)
+        ctx.ask("/settings?keepMapsUpToDate=tap", "POST")
+        ctx.ask("/route/clear", "POST")
+    bad = waits_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+
+
+def counts_of(lines):
+    """[(done, total)] of the card's preparing lines."""
+    return [tuple(int(g.replace(",", "")) for g in m.groups()) for m in map(PREPARING.match, lines) if m]
+
+
+def plan_problems(r):
+    """What went wrong with a plan of several steps, a Cancel in it, and a route under a download (tools/test_areas_part.py)."""
+    out = by_server(r)
+    steps, cancel, during = r["steps"], r["cancel"], r["during"]
+    counts = counts_of(steps["lines"])
+    if not steps["distanceM"] or steps["asks"] < 2:
+        out.append(f"no route in several steps: {steps['distanceM']} m in {steps['asks']}")
+    if steps["starts"] != 1:
+        out.append(f"a plan of several steps started its notification {steps['starts']} times")
+    if not counts or counts != sorted(counts) or counts[-1][1] < 3:
+        out.append(f"the count does not go on from step to step: {counts}")
+    if not cancel["cancelled"]:
+        out.append("nothing to cancel between two steps")
+    if cancel["builtSince"]:
+        out.append(f"{cancel['builtSince']} pieces built after a Cancel between two steps")
+    if not during["ran"]:
+        out.append("the route was not planned while the download ran")
+    if during["builtWhile"]:
+        out.append(f"{during['builtWhile']} pieces built for the route while a download went on over them")
+    if len(during["routes"]) > 2:
+        out.append(f"the route was planned {len(during['routes'])} times under one download")
+    if during["messageAfter"]:
+        out.append(f"the download is over, the card says {during['messageAfter']!r}")
+    return out
+
+
+def step_pieces_plan(ctx):
+    """One plan of several steps (its ends' pieces, then its way's) is one notification whose count goes on; a Cancel between two
+    steps holds, for the areas' own builds too; a route planned while a download the user started goes on over its ground keeps its
+    old pieces and is planned once more when that has ended."""
+    u = OnUse(ctx)
+    r = {}
+    try:
+        ctx.ask("/route/areas/reset?files=1", "POST", 60)
+        u.hike()
+        u.idle("both circles' routes")
+
+        ctx.ask("/route/clear", "POST")
+        u.fixture("hole", USE_BLOCKS)
+        u.hold(USE_HOLD_MS)
+        r["steps"] = u.hike(shot="pieces-plan-steps")
+        r["steps"]["asks"] = ((u.pieces().get("ask") or {}).get("plan") or {}).get("asks") or 0
+
+        ctx.ask("/route/clear", "POST")
+        u.idle("the pieces of both circles")
+        u.fixture("hole", USE_BLOCKS)
+        got = {}
+
+        def between():
+            """The Cancel once the ends' two pieces are there, before the way's."""
+            ctx.until("the ends' pieces", lambda: (((u.pieces().get("ask") or {}).get("plan") or {}).get("done") or 0) >= 2, 120, 0.1)
+            got["cancelled"] = u.fixture("cancel").get("cancelled")
+            got["built"] = u.pieces()["built"]
+        x = u.hike(on_line=between)
+        time.sleep(30)
+        r["cancel"] = {**x, "cancelled": got.get("cancelled"), "builtSince": u.pieces()["built"] - got.get("built", 0)}
+        u.hold(0)
+
+        ctx.ask("/route/clear", "POST")
+        u.hike()
+        u.hike(ends=USE_IN_W)
+        u.idle("the pieces again")
+        ctx.wipe()  # the tiles go, the pieces stay: each tile the Update brings back changes its block, until the last has it as it was
+        area = u.ids["W"]
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+        running = lambda: (lambda d: d.get("id") == area and d.get("state") not in ENDED)(ctx.ask("/areas/download"))
+        ctx.until("half of circle W", lambda: (lambda d: d.get("id") == area and (d.get("done") or 0) * 2 > (d.get("planned") or 1e9))(ctx.ask("/areas/download")), 300, 0.1)
+        ran, was, routes = running(), u.pieces()["built"], []
+        first = u.hike(ends=USE_IN_W)
+        built = u.pieces()["built"]
+
+        def route():
+            i = ((ctx.ask("/route?wait=0") or {}).get("route") or {}).get("id")
+            if i and i not in routes:
+                routes.append(i)
+        while running():
+            route()
+            built = u.pieces()["built"]
+            time.sleep(0.2)
+        end = time.time() + 60
+        while time.time() < end:
+            route()
+            time.sleep(0.5)
+        r["during"] = {"ran": ran, "first": first, "builtWhile": built - was, "routes": routes, "builtAfter": u.pieces()["built"] - built, "messageAfter": u.card().get("message") if routes else "no route",
+                       "png": ctx.window("pieces-plan-download")}
+    finally:
+        u.hold(0)
+        ctx.ask("/route/clear", "POST")
+    bad = plan_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T578b
 
 
 # T580
@@ -1416,6 +1820,9 @@ STEPS = {
     "clear-restart": step_clear_restart,  # T593
     "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a
+    "pieces-on-use": step_pieces_on_use,  # T578b
+    "pieces-waits": step_pieces_waits,  # T578b
+    "pieces-plan": step_pieces_plan,  # T578b
     "search-shards": step_search_shards,  # T580
     "search-detail": step_search_detail,  # T580
     "search-box": step_search_box,  # T580

@@ -206,8 +206,8 @@ internal class DriveSearch(
     private val memPieces = ArrayList<GraphPiece>()
     private var memNodes = IntArray(8)
 
-    /** Fills [memPieces] and [memNodes] with node [n] of [p] and every twin reachable from it through twins. */
-    private fun junction(p: GraphPiece, n: Int) {
+    /** Fills [memPieces] and [memNodes] with node [n] of [p] and every twin reachable from it through twins. [d], [c]: as [neighbourPieces]. */
+    private fun junction(p: GraphPiece, n: Int, d: Int = -1, c: Double = 0.0) {
         memPieces.clear()
         memPieces += p
         memNodes[0] = n
@@ -220,7 +220,7 @@ internal class DriveSearch(
             val g = q.graph
             val lon = g.nodeLon[m]
             val lat = g.nodeLat[m]
-            for (r in neighbourPieces(lon, lat)) {
+            for (r in neighbourPieces(lon, lat, d, c)) {
                 if (r === q || !r.graph.source.drive) continue
                 val lr = r.twinOf(q, m) // T89: same level only
                 if (lr < 0) continue
@@ -237,10 +237,11 @@ internal class DriveSearch(
     /** The junction just filled, for the turn function (a copy: the next expansion refills the buffers). */
     private fun junctionView(): Junction = Junction(ArrayList(memPieces), memNodes.copyOf(memPieces.size))
 
-    /** Pieces of every tile within [GraphPieces.JOIN_M] of the point. */
-    private fun neighbourPieces(lonE6: Int, latE6: Int): List<GraphPiece> {
+    /** Pieces of every tile within [GraphPieces.JOIN_M] of the point. T578b: reached in direction [d] (-1: by no search) at cost [c], it meets those that lack theirs ([MetGaps]). */
+    private fun neighbourPieces(lonE6: Int, latE6: Int, d: Int = -1, c: Double = 0.0): List<GraphPiece> {
         val box = TiledGraph.around(latE6 / E6, lonE6 / E6, GraphPieces.JOIN_M * 2)
         val tl = router.tiles.tilesIn(box[0], box[1], box[2], box[3])
+        if (d >= 0) router.noteGaps(tl, d, c, hw, lonE6, latE6, if (d == 0) t.snap else s.snap)
         return if (tl.size == 1) view.pieces(tl[0].first, tl[0].second) else tl.flatMap { (x, y) -> view.pieces(x, y) }
     }
 
@@ -283,7 +284,7 @@ internal class DriveSearch(
                 }
             } else {
                 // An out label: across the border, into whatever has this node on the other side; no turn priced.
-                junction(p, n)
+                junction(p, n, 0, du)
                 leaveAcross(p, du, u)
             }
             return
@@ -291,7 +292,7 @@ internal class DriveSearch(
         val g = p.graph
         val e = local shr 1
         val fwd = local and 1 == 0
-        junction(p, if (fwd) g.edgeTo[e] else g.edgeFrom[e])
+        junction(p, if (fwd) g.edgeTo[e] else g.edgeFrom[e], 0, du)
         val j = if (turns.free) null else junctionView()
         for (k in memPieces.indices) {
             val q = memPieces[k]
@@ -361,7 +362,7 @@ internal class DriveSearch(
                     }
                 } else {
                     // An in label: entered across the border from every other piece there, priced as straight on.
-                    junction(q, n)
+                    junction(q, n, 1, dv)
                     arriveAcross(q, dv, v)
                 }
                 return
@@ -373,7 +374,7 @@ internal class DriveSearch(
             if (add == Double.POSITIVE_INFINITY) return
         }
         val go = outPiece.graph
-        junction(outPiece, if (outFwd) go.edgeFrom[outEdge] else go.edgeTo[outEdge])
+        junction(outPiece, if (outFwd) go.edgeFrom[outEdge] else go.edgeTo[outEdge], 1, dv + add)
         val j = if (turns.free) null else junctionView()
         for (k in memPieces.indices) {
             val p = memPieces[k]
@@ -465,18 +466,25 @@ internal class DriveSearch(
             if (d == 0) expandForward(u) else expandBackward(u)
         }
         if (mu == Double.POSITIVE_INFINITY) {
+            router.met?.apart(exhausted)
+            // T578b: every state is read at its head node
+            val stop = StopPlace(exhausted == 0, if (exhausted == 0) t.snap else s.snap)
+            for ((i, p) in pieces.withIndex()) for (k in 0 until 2 * (if (p.overlay != null) p.graph.nodeCount else p.graph.edgeCount)) {
+                if (closed[exhausted][stateBase[i] + k]) stop.offer(p.graph, if (p.overlay != null) k shr 1 else if (k and 1 == 0) p.graph.edgeTo[k shr 1] else p.graph.edgeFrom[k shr 1])
+            }
             val (sAt, eAt) = if (exhausted == 0) router.distanceText(networkM[0]) to "at least ${router.distanceText(networkM[1])}"
                 else "at least ${router.distanceText(networkM[0])}" to router.distanceText(networkM[1])
             return RouteResult.Failed(
                 RouteFailure.NOT_CONNECTED,
                 "no road open to cars connects start and end (one-way streets and roads closed to cars count; " +
                     "drive mode only knows the roads in the maps): $sAt of road reachable from the start, $eAt to the end",
-                linkedMapOf(
+                linkedMapOf<String, Any?>(
                     "startNetworkKm" to Router.km(networkM[0]), "endNetworkKm" to Router.km(networkM[1]),
                     "exhausted" to if (exhausted == 0) "start" else "end", "expanded" to expanded,
-                ),
+                ) + stop.details(),
             )
         }
+        router.met?.found(mu) // T578b
         val steps = ArrayList<TileRouter.Step>()
         val chain = ArrayList<Int>() // T282: the route's states in travel order, the goal root last
         if (direct) {

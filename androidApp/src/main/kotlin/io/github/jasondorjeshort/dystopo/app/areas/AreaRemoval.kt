@@ -66,6 +66,7 @@ fun Areas.dropUnheld(): Int = runCatching { OnlineService.get(app).fetcher?.drop
 fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
     val r = get(id) ?: throw NoSuchElementException("no area '$id'")
     AreaDownload.cancel(r.id)
+    io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.refreshing(r.id, auto = false) // T578b: what goes with it is the user's change
     val t0 = System.currentTimeMillis()
     synchronized(this) {
         removals = removals + Removal(r, t0) // before the record leaves [list], so the row never blinks

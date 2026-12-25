@@ -236,7 +236,7 @@ object BeenThereStore {
                 if (holdMs > 0) Thread.sleep(holdMs)
                 !screen || Foreground.started
             }, { n, of -> done = n; total = of }) { s ->
-                t.call { t.store.track(s.id) }?.let { matchOne(it, s, tiles, dem, high, unfinished, maps, areas) }
+                t.call { t.store.track(s.id) }?.let { app.leaseTiles().use { _ -> matchOne(it, s, app.tiles, dem, high, unfinished, maps, areas) } } // T578b: each track on the maps open then, held while it is read
             }
             val stopped = p.stopped
             pending = if (stopped) why else null

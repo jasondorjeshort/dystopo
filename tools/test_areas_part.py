@@ -282,6 +282,64 @@ class RoutePieces(unittest.TestCase):
             self.assertIn(says, got[0])
 
 
+class PiecesOnUse(unittest.TestCase):  # T578b
+    def test_on_use_problems(self):
+        up = part.MAP_UPDATED
+        good = {"blocks": 5, "first": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 3 pieces", "Preparing routes: 1 of 3 pieces"], "built": 3, "starts": 1},
+                "hole": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 1 pieces"], "built": 1},
+                "changed": {"distanceM": 14000.0, "message": up, "builtAfter": 3, "messageAfter": None},
+                "refreshed": {"distanceM": 14000.0, "message": up, "builtAfter": 0, "messageAfter": up},
+                "due": {"builtAfter": 3}, "removed": {"distanceM": None, "error": "not_connected"}}
+        self.assertEqual(part.on_use_problems(good), [])
+        for key, more, says in (("first", {"distanceM": None}, "no route while"), ("first", {"lines": ["Building routes for T571 W: 1 of 4"]}, "never said"), ("first", {"built": 5}, "not for its own alone"), ("first", {"starts": 3}, "notification 3 times"),
+                                ("hole", {"distanceM": None}, "a hole on the way: the route is None"), ("hole", {"built": 0}, "not its one"),
+                                ("changed", {"message": None}, "a changed map: the card says None"), ("changed", {"builtAfter": 0}, "were not built after"), ("changed", {"messageAfter": up}, "did not take"),
+                                ("refreshed", {"builtAfter": 1}, "less than a day"), ("due", {"builtAfter": 0}, "built nothing"), ("removed", {"distanceM": 14000.0}, "was removed"), ("hole", {"server": True}, "hole: the server planned")):
+            got = part.on_use_problems({**good, key: {**good[key], **more}})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(says, got[0])
+
+    def test_a_run_that_shows_no_notification_is_no_start(self):
+        log = ("I DystopoResume: build worker run 1: a download's run is active: it builds after its downloads (0 ms, watched [], builds [], foreground null)\n"
+               "I DystopoResume: build worker in the foreground (the routes of Your route)\nI DystopoResume: build worker run 2: builds done (4104 ms, foreground true)\n")
+        u = part.OnUse.__new__(part.OnUse)
+        u.ctx = type("C", (), {"dev": type("D", (), {"adb": lambda self, *a, **k: (0, log)})()})()
+        self.assertEqual(u.starts(), 1)
+
+    def test_waits_problems(self):
+        quiet = {"message": None, "built": 0, "builtAfter": 0}
+        good = {"late": {"message": None, "failure": "Preparing routes: 0 of 1 pieces; this route is planned once they are ready", "phaseAfter": "route", "messageAfter": None},
+                "same": {"ran": True, **quiet}, "tapped": {"built": 0, "builtAfter": 3},
+                "cancel": {**quiet, "failure": "Preparing routes was cancelled; plan the route again to go on", "again": {"distanceM": 14000.0, "built": 1}},
+                "fail": {"built": 0, "leftOut": [{"block": "11/331/722", "times": 1, "pauseMs": 600000}], "second": {"lines": []}, "mended": {"distanceM": 14000.0}},
+                "ends": {k: {"replans": 0, "messageAfter": part.WAY_UNBUILT} for k in ("cancelled", "unread", "refused")}}
+        self.assertEqual(part.waits_problems(good), [])
+        self.assertEqual(part.waits_problems({**good, "late": {**good["late"], "message": part.WAY_PREPARING, "failure": None}}), [], "one round it is shown meanwhile")
+        for key, more, says in (("late", {"failure": "the trail network is still being built (ready); try again in a moment"}, "past the wait: the card says"), ("late", {"phaseAfter": "failed"}, "not planned again"),
+                                ("same", {"ran": False}, "no automatic refresh ran"), ("same", {"message": part.MAP_UPDATED}, "changed nothing"), ("tapped", {"builtAfter": 0}, "tapped Update"),
+                                ("cancel", {"builtAfter": 1}, "1 built"), ("cancel", {"failure": "no way"}, "says 'no way'"), ("cancel", {"again": {"distanceM": None, "built": 0}}, "after Cancel"), ("cancel", {"again": {"distanceM": 14000.0, "built": 1, "server": True}}, "cancel: again: the server planned"),
+                                ("fail", {"leftOut": []}, "left out once"), ("fail", {"leftOut": [{"times": 2, "pauseMs": 1200000}]}, "left out once"), ("fail", {"second": {"lines": ["Preparing routes: 0 of 1 pieces"]}}, "tried again at once"),
+                                ("fail", {"mended": {"distanceM": None}}, "once the block reads"),
+                                ("fail", {"messageAfter": part.WAY_PREPARING}, "waits for nothing"),
+                                ("ends", {"refused": {"replans": 30, "messageAfter": part.WAY_UNBUILT}}, "again 30 times"),
+                                ("ends", {"unread": {"replans": 0, "messageAfter": "Routes in T571 W are still being built; this route uses the roads near each end"}}, "still being built")):
+            got = part.waits_problems({**good, key: {**good[key], **more}})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(says, got[0])
+
+
+    def test_plan_problems(self):
+        good = {"steps": {"distanceM": 14000.0, "asks": 2, "starts": 1, "lines": ["Preparing routes: 0 of 2 pieces", "Preparing routes: 1 of 2 pieces", "Preparing routes: 2 of 3 pieces"]},
+                "cancel": {"cancelled": True, "builtSince": 0}, "during": {"ran": True, "builtWhile": 0, "routes": ["r1", "r2"], "messageAfter": None}}
+        self.assertEqual(part.plan_problems(good), [])
+        for key, more, says in (("steps", {"asks": 1}, "several steps"), ("steps", {"starts": 2}, "2 times"), ("steps", {"server": True}, "the server planned"), ("steps", {"lines": good["steps"]["lines"][:2] + ["Preparing routes: 0 of 1 pieces"]}, "does not go on"),
+                                ("cancel", {"cancelled": False}, "nothing to cancel"), ("cancel", {"builtSince": 1}, "after a Cancel"), ("during", {"ran": False}, "while the download ran"),
+                                ("during", {"builtWhile": 4}, "4 pieces"), ("during", {"routes": ["r1", "r2", "r3"]}, "3 times"), ("during", {"messageAfter": part.MAP_UPDATED}, "is over")):
+            got = part.plan_problems({**good, key: {**good[key], **more}})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(says, got[0])
+
+
 class FakeCtx:
     """The steps' own calls, with no device behind them."""
     server = "http://10.0.2.2:1"

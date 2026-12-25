@@ -74,6 +74,20 @@ class GraphBuildsTest {
     }
 
     @Test
+    fun aRouteWaitsForTheDownloadUnderIt() {
+        val id = GraphBuilds.downloadId("a0001")
+        assertTrue(GraphBuilds.isDownload(id))
+        assertFalse(GraphBuilds.isDownload("a0001") || GraphBuilds.isDownload(RouteAsk.ID))
+        assertNull(GraphBuilds.downloadEnd(id, running = "a0001"))
+        assertEquals(GraphBuilds.End.READY, GraphBuilds.downloadEnd(id, running = null), "it ended before the wait was set")
+        assertEquals(GraphBuilds.End.READY, GraphBuilds.downloadEnd(id, running = "a0002"), "another's turn")
+        val then = ReplanWait(id, "Your route", a1, b1, TravelMode.HIKE, "Route", "r1", "line", blocks = setOf(Square(1, 2))).on(RouteAsk.ID, "Your route")
+        assertEquals(RouteAsk.ID to "r1", then.id to then.planId)
+        assertEquals(ReplanStep.RUN, then.step(card()))
+        assertTrue(then.ownsLine("line"))
+    }
+
+    @Test
     fun aBuildsEndIsReadFromItsStatus() {
         for (s in listOf("queued", "loading", "measuring", "downloading", "waiting", "building", "paused")) assertNull(GraphBuilds.endOf(s), s)
         assertEquals(
@@ -117,6 +131,18 @@ class GraphBuildsTest {
         assertEquals(ReplanStep.DROP, failedCard.step(card()), "a route is shown now")
     }
 
+    /** T578b: a better route comes while its blocks are built: not under a user who has changed the ends or the mode since, nor one who follows it. */
+    @Test
+    fun aBetterRouteIsNotPutUnderTheUser() {
+        val w = ReplanWait(RouteAsk.ID, ROUTE_ASK_NAME, a1, b1, TravelMode.DRIVE, "Route", "r1", WAY_PREPARING, standing = 1, rounds = 3)
+        assertTrue(w.plansAgain(GraphBuilds.End.READY, 2))
+        assertEquals(ReplanStep.RUN, w.step(card(mode = TravelMode.DRIVE)))
+        for (c in listOf(card(to = b1.copy(), mode = TravelMode.DRIVE), card(from = null, mode = TravelMode.DRIVE), card(plan = "r2"))) assertEquals(ReplanStep.DROP, w.step(c))
+        assertEquals(ReplanStep.HOLD, w.step(card(mode = TravelMode.DRIVE, busy = true)), "the one followed stays, and is planned again once that is over")
+        assertEquals(3, w.on("a0001", "Rainier").rounds, "the rounds are the route's, whatever it waits for")
+        assertEquals(WAY_UNBUILT, foundLine(changed = false, preparing = false, pack = null, area = null, unbuilt = true), "after the last round")
+    }
+
     @Test
     fun theCardsLinesSayWhatBecameOfABuild() {
         val end = GraphBuilds.End.entries.filter { it != GraphBuilds.End.READY && it != GraphBuilds.End.GONE }
@@ -126,6 +152,24 @@ class GraphBuildsTest {
         }
         assertEquals(end.size, end.map { buildEndedLine("Rainier", it, found = false) }.toSet().size, "each end its own line")
         assertEquals("Routes in Rainier are still being built; this route is planned again once they are", packBuildingLine("Rainier"))
+    }
+
+    @Test
+    fun aRoutesOwnPiecesHaveTheirLines() {
+        assertEquals("Preparing routes: 3 of 12 pieces", preparingLine(3, 12))
+        assertEquals("Preparing routes: 12 of 12 pieces", preparingLine(13, 12))
+        assertEquals("Preparing routes: 0 of 2 pieces; this route is planned once they are ready", stillPreparingLine(0, 2))
+        val end = GraphBuilds.End.entries.filter { it != GraphBuilds.End.READY && it != GraphBuilds.End.GONE }
+        assertEquals(1, end.map { askEndedLine(it, found = true) }.toSet().size)
+        assertEquals(end.size, end.map { askEndedLine(it, found = false) }.toSet().size, "each end its own line")
+        assertEquals("Map updated since this was built", MAP_UPDATED)
+    }
+
+    @Test
+    fun onlyAMapsFirstBuildIsItsFirstUse() {
+        assertEquals("Building the trail network 25% (first use of this map)", trailNetworkLine(1, 4, first = true))
+        assertEquals("Building the trail network 25%", trailNetworkLine(1, 4, first = false))
+        assertEquals("Building the trail network", trailNetworkLine(0, 0, first = false))
     }
 
     @Test
@@ -173,6 +217,64 @@ class GraphBuildsTest {
         assertNull(plan.packBuilding)
         val pack = RoutePlanner.State("default", File("a.pmtiles"), null, File("a-graph.idx"), 0L, 0L, doubleArrayOf(0.0, 0.0, 1.0, 1.0))
         assertEquals("pack:default", RoutePlanner.Planned(failed, null, pack).packBuilding)
+    }
+
+    /** An end in an area whose build is over ("ready"), its block without a piece: the user cancelled it, its tiles cannot be read, or the heap guard refused it. */
+    private fun onDiscs(result: RouteResult = failed): RoutePlanner.Planned {
+        val (layer, why) = AreaRouting.endLayer(ready = false, status = "ready")
+        return RoutePlanner.Planned(result, AreaRouting.Selection(listOf(end(layer, why), end(layer, why)), emptyList()))
+    }
+
+    @Test
+    fun anEndWithoutAPieceInAReadyAreaWaitsForNoBuild() {
+        val p = onDiscs()
+        assertEquals("disc", p.selection!!.ends[0].layer, "it still routes near the end")
+        assertNull(p.areaBuilding, "nothing is being built there")
+        assertFalse(p.selection!!.building)
+        val line = foundLine(p.changed, p.ask != null, p.packName, p.areaBuilding?.name, p.unbuilt)
+        assertEquals(WAY_UNBUILT, line, "not that its routes are still being built")
+    }
+
+    @Test
+    fun aRouteWithoutAPieceAtItsEndIsPlannedOnce() {
+        var plans = 0
+        fun plan() { // as RouteSession: the plan, then the wait for the build its answer names, over already
+            plans++
+            onDiscs().areaBuilding?.let { a -> GraphBuilds.whenEnded(a.id, { GraphBuilds.End.READY }) { if (plans < 50) plan() } }
+        }
+        plan()
+        assertEquals(1, plans, "planned again and again while nothing changed")
+    }
+
+    @Test
+    fun aBuildThatBroughtNothingPlansNoRouteAgain() {
+        fun wait(standing: Any?) = ReplanWait("a0001", "Rainier", a1, b1, TravelMode.HIKE, "Route", "r1", "line", standing = standing)
+        val had = listOf("tiles 7", 3L, mapOf(Square(1, 2) to "unread"))
+        for (how in listOf(GraphBuilds.End.READY, GraphBuilds.End.GONE)) {
+            assertFalse(wait(had).plansAgain(how, had.toList()), "$how: the same tiles, pieces and faults")
+            assertTrue(wait(had).plansAgain(how, listOf("tiles 7", 4L, had[2])), "$how: a piece came")
+            assertTrue(wait(had).plansAgain(how, listOf("tiles 8", 3L, had[2])), "$how: a tile changed, or a map went")
+            assertTrue(wait(had + "metres").plansAgain(how, had + "miles"), "$how: a setting changed")
+            assertTrue(wait(null).plansAgain(how, had), "$how: not known what it was planned on")
+        }
+        for (how in listOf(GraphBuilds.End.CANCELLED, GraphBuilds.End.REFUSED, GraphBuilds.End.FAILED)) assertFalse(wait(null).plansAgain(how, had), "$how: said, not planned")
+        assertEquals(had, wait(had).on(RouteAsk.ID, "Your route").standing, "the pieces a download changed are measured against the route's own plan")
+    }
+
+    @Test
+    fun whatARouteWasPlannedOnIsReadBeforeThePlan() { // a piece that comes while the plan runs is then a change, and the route is planned again
+        val src = listOf("src/main/kotlin", "androidApp/src/main/kotlin").map { File(it, "io/github/jasondorjeshort/dystopo/app/routing/RouteSession.kt") }.first { it.isFile }.readText()
+        val read = src.indexOf("val standing = runCatching { RoutePlanner.standing() }")
+        assertTrue(read in 0 until src.indexOf("val a = worded("), "read at $read")
+    }
+
+    @Test
+    fun aMissingPieceAtAnEndSaysWhy() {
+        assertEquals(GraphBuilds.End.CANCELLED, RoutePlanner.endedWithout(cancelled = true, status = "cancelled", refused = false))
+        assertEquals(GraphBuilds.End.CANCELLED, RoutePlanner.endedWithout(cancelled = true, status = null, refused = false), "looked at again in the same plan, which asks for nothing more")
+        assertEquals(GraphBuilds.End.REFUSED, RoutePlanner.endedWithout(cancelled = false, status = null, refused = true))
+        assertEquals(GraphBuilds.End.FAILED, RoutePlanner.endedWithout(cancelled = false, status = "ready", refused = false), "ready but for a block that cannot be read")
+        assertEquals(GraphBuilds.End.FAILED, RoutePlanner.endedWithout(cancelled = false, status = null, refused = false), "left out: it failed a while ago")
     }
 
     @Test
