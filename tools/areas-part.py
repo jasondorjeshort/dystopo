@@ -960,7 +960,7 @@ class OnUse:
             if line and (not lines or lines[-1] != line):
                 lines.append(line)
                 if len(lines) == 1:
-                    png = self.ctx.png(shot) if shot else None
+                    png = self.ctx.window(shot) if shot else None
                     if on_line:
                         on_line()
             t.join(0.3)
@@ -1008,7 +1008,7 @@ def step_pieces_on_use(ctx):
         r["changedBlocks"] = fixture("changed", USE_BLOCKS)
         hold(USE_HOLD_MS)  # so the card is read, and seen, before the new pieces are there
         x = hike()
-        x["png"] = ctx.png("pieces-on-use-updated")
+        x["png"] = ctx.window("pieces-on-use-updated")
         hold(0)
         r["changed"] = after(x)
 
@@ -1020,7 +1020,7 @@ def step_pieces_on_use(ctx):
         ctx.ask("/route/clear", "POST")
         ctx.ask(f"/areas/{ids['W']}", "DELETE", 300)
         r["removed"] = hike()
-        r["removed"]["png"] = ctx.png("pieces-on-use-removed")
+        r["removed"]["png"] = ctx.window("pieces-on-use-removed")
         r["holes"] = pieces()["holes"]
     finally:
         hold(0)
@@ -1079,7 +1079,7 @@ def step_pieces_waits(ctx):
         u.fixture("hole", USE_WAY)
         u.hold(USE_HOLD_MS)
         x = u.hike(wait=1000)
-        x["png"] = ctx.png("pieces-waits-late")
+        x["png"] = ctx.window("pieces-waits-late")
         r["late"] = u.after(x)
         u.hold(0)
 
@@ -1102,7 +1102,7 @@ def step_pieces_waits(ctx):
         u.hold(USE_HOLD_MS)
         x = u.hike(on_line=lambda: u.fixture("cancel"))
         u.hold(0)
-        x["png"] = ctx.png("pieces-waits-cancelled")
+        x["png"] = ctx.window("pieces-waits-cancelled")
         r["cancel"] = u.after(x)
         r["cancel"]["again"] = u.hike()
 
@@ -1111,7 +1111,7 @@ def step_pieces_waits(ctx):
         r["fail"] = u.hike()
         r["fail"]["leftOut"] = [x for x in u.pieces()["leftOut"] if x["block"].endswith(USE_WAY)]
         r["fail"]["second"] = u.hike()
-        r["fail"]["png"] = ctx.png("pieces-waits-unread")
+        r["fail"]["png"] = ctx.window("pieces-waits-unread")
         u.fixture("mend", USE_WAY)
         r["fail"]["mended"] = u.hike()
         r["fail"]["messageAfter"] = u.after(u.hike())["messageAfter"]
@@ -1213,7 +1213,7 @@ def step_pieces_plan(ctx):
             route()
             time.sleep(0.5)
         r["during"] = {"ran": ran, "first": first, "builtWhile": built - was, "routes": routes, "builtAfter": u.pieces()["built"] - built, "messageAfter": u.card().get("message") if routes else "no route",
-                       "png": ctx.png("pieces-plan-download")}
+                       "png": ctx.window("pieces-plan-download")}
     finally:
         u.hold(0)
         ctx.ask("/route/clear", "POST")
