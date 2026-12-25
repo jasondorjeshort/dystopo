@@ -156,6 +156,8 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   `GET /areas/download` `resume`: `trigger`, `from` (the cursor it resumed from), `skippedTiles`, `failedAgain`, `stalled`,
  *   `stalledByNetwork`, `cursorSaves`, `cursor`. `DELETE /areas/{id}` answers `ms`; each area's `coverage` adds `rows` and `ms`
  *   (counted row by row).
+ * - T572a: the fixtures of T377 and T434 write their tiles as a download does, in blocks (`blocks`: how many ended how); `loose=1`
+ *   leaves them loose, as an area from before T572a has them.
  * - T377, the fixture for "an area kept as tiles" (wave 49; T378 and T386 reuse it): `POST /areas/fixture/tiles?pack=<name>`
  *   records a drawn area as a finished tile area from tiles already on the phone, with no request to the network: the area
  *   (a polygon `ring=lat,lon;...`, by default a ring around Paradise on Mount Rainier; `detail=full|medium|less`, medium by
@@ -682,8 +684,9 @@ object AreaRoutes {
             downloadMs = System.currentTimeMillis() - t0,
             error = capLine, cursor = cursor, autoResume = capLine?.let { AutoResume(stopped = AutoResume.STOP_CAP) }, // T413
         ))
+        val blocks = if (q["loose"] == "1") null else fixtureBlocks(area.id, prefix, held, demItem) // T572a: as a download leaves them
         val recorded = fixtureCellRecords(fetcher, prefix, item.ext, held, demItem) // T443c: the ledger's records of the tiles copied
-        return linkedMapOf<String, Any?>("cellRecords" to recorded) + linkedMapOf(
+        return linkedMapOf<String, Any?>("cellRecords" to recorded, "blocks" to blocks) + linkedMapOf(
             "id" to area.id, "name" to name, "pack" to packName, "detail" to detail.key, "zooms" to held.keys.sorted(), "skipOpen" to skipOpen,
             "copied" to copied.mapKeys { it.key.toString() }, "skippedOpenMap" to skipped.mapKeys { it.key.toString() },
             "outsidePack" to outside.mapKeys { it.key.toString() }, "demCopied" to demCopied.mapKeys { it.key.toString() }, "demBytes" to demBytes,
@@ -732,8 +735,10 @@ object AreaRoutes {
             id = area.id, name = country.name, area = area, createdAt = System.currentTimeMillis(), pinned = true, state = "done",
             source = fetcher.server, bytes = bytes, estimateBytes = bytes, tiles = copied, versions = fetcher.currentVersions(), downloadMs = System.currentTimeMillis() - t0,
         ))
+        val blocks = if (q["loose"] == "1") null else fixtureBlocks(area.id, prefix, held, null) // T572a
         io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) // as a download that saved z7 tiles does
         return linkedMapOf(
+            "blocks" to blocks,
             "id" to area.id, "country" to country.code, "name" to country.name, "pack" to packName, "copied" to copied, "tilesOfRow" to item.count,
             "bytes" to bytes, "ms" to System.currentTimeMillis() - t0, "keyPrefix" to prefix, "network" to false, "area" to Areas.get(area.id)?.json(),
         )
@@ -983,6 +988,28 @@ private fun olderOsmPrefix(q: Map<String, String>, fetcher: io.github.jasondorje
     val s = fetcher.sourceList.firstOrNull { it.key == fetcher.serverKey } ?: return null
     if (s.versions["osm"].isNullOrEmpty()) return null // the record keeps a source with no vector version as it is
     return s.prefixAt(io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM, "0")
+}
+
+/**
+ * T572a: the loose tiles a fixture copied for area [id] written as a download leaves them, in blocks and kept aside: how many blocks ended
+ * how. With `loose=1` a fixture leaves them loose, as an area from before T572a has them.
+ */
+private fun fixtureBlocks(id: String, osmPrefix: String, held: Map<Int, io.github.jasondorjeshort.dystopo.areas.TileSet>, demItem: io.github.jasondorjeshort.dystopo.areas.TilesItem?): Map<String, Any?> {
+    val service = OnlineService.get()
+    val fetcher = service.fetcher ?: throw IllegalStateException("no online source in use")
+    val gather = io.github.jasondorjeshort.dystopo.app.blocks.BlockGather(
+        service.blocks, service.heldReader, { Areas.wantedBlocks.now().let { io.github.jasondorjeshort.dystopo.app.blocks.BlockGather.Wanted(it.commits, it.generation) } },
+        copyOf = { layer -> if (layer == io.github.jasondorjeshort.dystopo.areas.BlockLayer.MAP) osmPrefix else Areas.keyPrefixes(layer.route, fetcher.server, held = false).first() },
+        fetch = { _, _ -> }, dropLoose = { keys -> keys.forEach { service.cache.remove(it) } },
+    )
+    val ends = sortedMapOf<String, Int>()
+    for ((route, tiles) in listOf(io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM to held, io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_DEM to demItem?.tiles.orEmpty())) {
+        for (want in io.github.jasondorjeshort.dystopo.areas.CellBlocks.of(io.github.jasondorjeshort.dystopo.areas.Cells.of(fetcher.serverKey, route, tiles))) {
+            ends.merge(gather.gather(want).state.name.lowercase(), 1) { a, b -> a + b }
+        }
+    }
+    Areas.markBlocks(id, looseLeft = false)
+    return ends + mapOf("blocksOnly" to (Areas.get(id)?.blocksOnly == true))
 }
 
 /**

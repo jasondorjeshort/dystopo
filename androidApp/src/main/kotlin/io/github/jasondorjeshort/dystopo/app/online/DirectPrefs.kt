@@ -54,7 +54,10 @@ object DirectPrefs {
      * ([DirectSources.osmBase]), for stall tests against a dead host. `POST /firstrun/direct/osm-base?url=|default`.
      */
     fun osmBase(c: Context): String? =
-        if (!io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG_ENDPOINTS) null else prefs(c).getString("osmBase", null)?.ifBlank { null }
+        osmBaseIn(io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG_ENDPOINTS) { prefs(c).getString("osmBase", null) }
+
+    /** Pure, tested: only a build with the debug routes reads another host than the public one, whatever was stored. */
+    internal fun osmBaseIn(debug: Boolean, stored: () -> String?): String? = if (debug) stored()?.ifBlank { null } else null
 
     fun setOsmBase(c: Context, base: String?) {
         prefs(c).edit().apply { if (base.isNullOrBlank()) remove("osmBase") else putString("osmBase", base) }.apply()

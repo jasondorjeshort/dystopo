@@ -35,6 +35,7 @@ import io.github.jasondorjeshort.dystopo.app.packs.PackManager
  *   `cache/sources/` to its cap now.
  *   T123: `GET /firstrun/direct` has `osmStalls` (OpenFreeMap requests that got no connection or no byte within the
  *   stall guard), `osmGuardMs` (the guard's limit) and `osmBase`; the timeline's `oERR` line names the exception.
+ *   T572a: `url=http://10.0.2.2:<port>/planet` is a stand-in for the whole source (`tools/osm-standin.py`), its TileJSON too.
  *   `POST /firstrun/direct/osm-base?url=http://10.0.2.2:8753|default`: fetch OpenFreeMap tiles from that scheme and
  *   host instead (the TileJSON still from OpenFreeMap), kept across restarts, honoured only in debug builds; for a
  *   stall test against a host that accepts and never answers (`android-debug-routes.md`). 400 for a URL the cleartext

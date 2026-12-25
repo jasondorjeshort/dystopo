@@ -2,7 +2,7 @@
 <!-- T267 (ADR 0060 W2): kept maps stay off a migration to a new phone (tens of GB the user did not choose to carry; they
      download again). The packs in files/packs/ and in the external files dir's packs/ are left out of a device-to-device
      transfer and of a cloud backup (allowBackup="false" turns that off already). The online tile store is in no_backup/,
-     which neither ever takes; the world overview's file (T264) is left as it was. -->
+     which neither ever takes, and so are the downloads' blocks (T572a, no_backup/blocks/); the world overview's file (T264) is left as it was. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="packs/" />

@@ -128,11 +128,11 @@ class HeldView(unittest.TestCase):
 
 class ClearRestart(unittest.TestCase):
     def test_what_a_start_after_a_clear_gets_wrong(self):
-        good = {"fromSnapshot": True, "planned": 1414, "filesAfter": 1420, "indexEntries": 1420, "pinnedAfter": {"tiles": 1420}, "leftByClear": 0}
+        good = {"fromSnapshot": True, "planned": 1414, "filesAfter": 1420, "indexEntries": 1420, "leftByClear": 0}
         self.assertEqual(part.clear_restart_problems(good), [])
         self.assertEqual(part.clear_restart_problems({**good, "leftByClear": part.MAP_OWN}), [], "the map on screen asks for its own")
         for more, says in (({"fromSnapshot": False}, "walked the store"), ({"indexEntries": 1}, "the index lists 1 of 1420 files"),
-                           ({"pinnedAfter": {"tiles": 3}}, "3 of the area's 1414 tiles pinned"), ({"pinnedAfter": {"tiles": None}}, "None of the area's"),
+                           ({"filesAfter": 3}, "3 of the 1414 tiles written"),
                            ({"leftByClear": 1417}, "1417 files left by a clear")):
             got = part.clear_restart_problems({**good, **more})
             self.assertEqual(len(got), 1, got)
@@ -146,18 +146,44 @@ class ClearRestart(unittest.TestCase):
                 asked.append(path)
                 return {"online": {"entries": 10, "fromSnapshot": True, "snapshot": {"journal": {"load": {"records": replayed.pop(0), "journals": 1}}}}}
             c = FakeCtx()
-            c.only = lambda *a: None
-            c.clear = c.save_index = c.look = c.ready = c.still = c.dev.restart = lambda *a: None
-            c.download = lambda name: ("id", {"planned": 10})
-            c.pinned = lambda: {"tiles": 10}
+            c.clear = c.fill = c.save_index = c.look = c.ready = c.still = c.dev.restart = lambda *a: None
             c.store = lambda: {} if asked[-1].startswith("/online/cache/clear") else dict.fromkeys(range(10))
             c.ask = lambda path, *a: asked.append(path) or {} if path != "/debug/cache" else ask(path)
             return c
+        self.addCleanup(setattr, part, "FILL", part.FILL)
+        part.FILL = 10
         r = part.step_clear_restart(ctx([None, 20]))
         self.assertEqual((r["ok"], len(r["runs"]), r["error"]), (True, 2, None))
         r = part.step_clear_restart(ctx([0, 5, 19]))
         self.assertEqual((r["ok"], len(r["runs"])), (False, 3))
         self.assertIn("each time", r["error"])
+
+
+class Blocks(unittest.TestCase):
+    """T572a."""
+    ROUTE = {"blocks": 9, "trunkTiles": 3, "whole": 12, "staged": 0, "none": 0, "loose": 0, "tiles": 700, "inBlocks": 700, "versions": {"s/osm@v1": 700}}
+    GOOD = {"stop": {"fetched": 170, "there": 170}, "kill": {"fetched": 160, "lost": 0}, "fetchedInAll": 1500, "tiles": 1400,
+            "area": {"osm": ROUTE, "dem": ROUTE, "blocksOnly": True}, "again": {"fetched": 0}, "offline": {"routeM": part.PIECES_HIKE_M + 20, "found": ["Longmire"]},
+            "viewed": {"before": 1, "after": 1}, "lessDetail": {"tilesDeleted": 300, "osm": ROUTE, "dem": ROUTE}, "disk": {"files": 5, "listed": 5}}
+
+    def test_what_a_download_into_blocks_gets_wrong(self):
+        self.assertEqual(part.blocks_problems(self.GOOD), [])
+        area = lambda **k: {"area": {"osm": {**self.ROUTE, **k}, "dem": self.ROUTE, "blocksOnly": True}}
+        for more, says in (({"stop": {"fetched": 170, "there": 169}}, "a stop kept 169 of 170"), ({"kill": {"fetched": 1, "lost": 2}}, "a kill lost 2"),
+                           ({"fetchedInAll": 1656}, "came twice"), (area(whole=11, staged=1), "11 of 12 blocks whole"), (area(loose=4), "4 tiles of the area are loose"),
+                           (area(versions={"a": 1, "b": 1}), "held in the copies"), ({"area": {"osm": self.ROUTE, "dem": self.ROUTE}}, "no mark"),
+                           ({"again": {"fetched": 1}}, "fetched 1 tiles"), ({"offline": {"routeM": None, "found": ["x"]}}, "the hike is None"),
+                           ({"offline": {"routeM": part.PIECES_HIKE_M, "found": []}}, "finds nothing"), ({"viewed": {"before": 1, "after": 2}}, "viewing"),
+                           ({"lessDetail": {**self.GOOD["lessDetail"], "tilesDeleted": 0}}, "less detail"), ({"disk": {"files": 6, "listed": 5}}, "on disk")):
+            got = part.blocks_problems({**self.GOOD, **more})
+            self.assertEqual(len(got), 1, (says, got))
+            self.assertIn(says, got[0])
+
+    def test_a_tile_loose_and_in_a_block_is_one(self):
+        c = part.Ctx(None, "", "", 1, 1)
+        c.store = lambda: {part.STORE + "/s/osm@v1/11/1/2.pbf": (5, 4096), part.STORE + "/x": (1, 512)}
+        c.ask = lambda path, *a, **k: {"tiles": {"s/osm@v1/11/1/2.pbf": 5, "s/osm@v1/12/2/4.pbf": 7}}
+        self.assertEqual(part.total(c.everything()), {"tiles": 3, "bytes": 13, "diskBytes": 512})
 
 
 class RoutePieces(unittest.TestCase):

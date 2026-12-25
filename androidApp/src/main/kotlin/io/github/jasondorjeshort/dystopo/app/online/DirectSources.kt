@@ -1165,10 +1165,12 @@ class DirectSources(private val context: android.content.Context, private val ca
     /** The OpenFreeMap tile URL template and build id from its TileJSON (cached a day on disk; a stale copy offline). */
     fun openFreeMap(): Pair<String, String> {
         ofm?.let { return it }
-        val file = File(cacheRoot, "sources/openfreemap/planet.json")
-        val fresh = file.isFile && System.currentTimeMillis() - file.lastModified() < 24 * 3600_000L
+        val index = tilejsonUrl(osmBase)
+        val standIn = index != OFM_TILEJSON
+        val file = File(cacheRoot, "sources/openfreemap/${if (standIn) "stand-in" else "planet"}.json")
+        val fresh = !standIn && file.isFile && System.currentTimeMillis() - file.lastModified() < 24 * 3600_000L
         val text = if (fresh) file.readText() else try {
-            val reply = ofmGet(OFM_TILEJSON) // T123: the stall guard, as the tiles
+            val reply = ofmGet(index) // T123: the stall guard, as the tiles
             if (reply.status != 200) throw IOException("OpenFreeMap TileJSON: HTTP ${reply.status}")
             gunzip(reply.body).decodeToString().also { t ->
                 file.parentFile?.mkdirs()
@@ -1194,9 +1196,13 @@ class DirectSources(private val context: android.content.Context, private val ca
     /**
      * T123, debug builds only: the scheme and host OpenFreeMap tiles are fetched from instead of the TileJSON's
      * (`POST /firstrun/direct/osm-base?url=`, [DirectPrefs.osmBase]); the TileJSON itself is still read from
-     * OpenFreeMap. A test points it at a host that accepts and never answers to see [ofmGet]'s stall guard.
+     * OpenFreeMap, unless the address ends in `/planet` (T572a, [tilejsonUrl]): then nothing is asked of the public host. A test points it at a host that accepts and never answers to see [ofmGet]'s stall guard.
      */
     @Volatile var osmBase: String? = null
+        set(v) {
+            field = v
+            ofm = null // the template and the build are the host's
+        }
 
     /**
      * T123: an OpenFreeMap request (a tile or the TileJSON) with a stall guard: no connection within
@@ -1696,6 +1702,9 @@ class DirectSources(private val context: android.content.Context, private val ca
         const val REFERENCE_LAT = 45.0
 
         const val OFM_TILEJSON = "https://tiles.openfreemap.org/planet"
+
+        /** T572a: where the vector source's TileJSON is read: the public host, or a stand-in for all of it (a [base] ending in `/planet`). */
+        fun tilejsonUrl(base: String?): String = base?.trim()?.takeIf { it.endsWith("/planet") } ?: OFM_TILEJSON
         val OSM_IDS = listOf("osm", "openmaptiles", "openfreemap")
 
         fun gunzip(bytes: ByteArray): ByteArray = OnlineFetcher.gunzipIfNeeded(bytes)

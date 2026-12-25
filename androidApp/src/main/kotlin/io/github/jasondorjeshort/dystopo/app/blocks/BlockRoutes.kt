@@ -36,6 +36,11 @@ import kotlin.random.Random
  *   (single tiles that cannot be read, of files that stay), `newer` (files of a newer format, left alone),
  *   `foreign` (other files in the folders), `readErrors`, `folderSyncErrors`;
  * - `key=`: `copies` and `staged` of that block or trunk tile: `id`, `dataset`, `depth`, `rank`, `fetchedAtMs`, `origin`, `bytes`.
+ * - `staged` has `files` and `bytes` by layer too;
+ * - T572a, `area=<id>`: what the area wants of blocks and what is there of it, by layer (`osm`, `dem`): `blocks` and `trunkTiles`, of
+ *   them `whole` (saved with all of it, at one version), `staged` (short of it, with tiles kept aside), `none`; `tiles` wanted, `inBlocks` and `aside` of them;
+ *   `loose` (tiles of it that lie loose), `versions` (tiles in blocks by copy); and `blocksOnly`, the record's mark;
+ * - T572a, `tiles=1`: every tile in a block or staged, as `<copy>/<z>/<x>/<y>.<ext>` with its bytes (0: the source has none).
  *
  * `GET /blocks?store=fixture&reads=N[&seed=S]`: every file closed and the listing made again, then one tile of the
  * deepest level read from each of N different blocks: `scanMs`, `reads`, `p50Ms`, `p95Ms`, `maxMs`, `wrong` (tiles that are
@@ -77,7 +82,11 @@ object BlockRoutes {
                 val reads = r.query["reads"]?.let { it.toIntOrNull()?.takeIf { n -> n in 1..5000 } ?: return bad("reads must be 1 to 5000") }
                 if (reads != null) return if (r.query["store"] != "fixture") bad("reads needs store=fixture") else Response.json(read(s, reads, r.query["seed"]?.toIntOrNull() ?: 1))
                 val key = r.query["key"]?.let { key(it) ?: return bad("key must be osm/z/x/y or dem/z/x/y") }
-                Response.json(status(s) + if (key == null) emptyMap() else mapOf("copies" to s.copies(key).map(::row), "staged" to s.staged(key).map(::row)))
+                val area = r.query["area"]?.let { io.github.jasondorjeshort.dystopo.app.areas.Areas.get(it) ?: return Response.json(mapOf("error" to "no area '$it'"), 404) }
+                val more = LinkedHashMap<String, Any?>()
+                if (area != null) more["area"] = ofArea(app, area, s)
+                if (r.query["tiles"] == "1") more["tiles"] = tiles(s)
+                Response.json(status(s) + more + if (key == null) emptyMap() else mapOf("copies" to s.copies(key).map(::row), "staged" to s.staged(key).map(::row)))
             }
         }
         "POST" to "/blocks/fixture" -> synchronized(busy) {
@@ -167,7 +176,8 @@ object BlockRoutes {
                 "byDepth" to blocks.groupingBy { it.copy.depth?.toString() ?: "none" }.eachCount().toSortedMap(),
             )
         }
-        out["staged"] = mapOf("files" to staged.size, "bytes" to staged.sumOf { it.bytes })
+        out["staged"] = mapOf("files" to staged.size, "bytes" to staged.sumOf { it.bytes }) +
+            BlockLayer.entries.associate { l -> l.route to staged.filter { it.layer == l }.let { f -> mapOf("files" to f.size, "bytes" to f.sumOf { it.bytes }) } }
         out["sets"] = all.groupBy { Triple(it.layer, it.staged, it.meta) }.map { (k, files) ->
             val (layer, isStaged, m) = k
             linkedMapOf(
@@ -177,6 +187,53 @@ object BlockRoutes {
         }
         val t = s.trouble()
         return out + mapOf("aside" to t.aside, "suspect" to t.suspect, "damagedTiles" to t.damagedTiles, "newer" to t.newer, "foreign" to t.foreign, "readErrors" to t.readErrors, "folderSyncErrors" to t.folderSyncErrors)
+    }
+
+    /** Every tile a block or staged file holds, by the key it would have loose. */
+    private fun tiles(s: BlockStore): Map<String, Int> {
+        val out = LinkedHashMap<String, Int>()
+        for (h in s.all()) if (!h.isTrunkFile) {
+            val has = s.tilesOf(h)
+            BlockTiles.forEach(h.key, h.key.holds) { z, x, y ->
+                if (has.has(BlockTiles.index(h.key, z, x, y))) out["${h.copyName}/$z/$x/$y.${h.layer.ext}"] = s.info(h, z, x, y)?.bytes?.toInt() ?: 0
+            }
+        }
+        return out
+    }
+
+    private fun ofArea(app: DystopoApp, r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record, s: BlockStore): Map<String, Any?> {
+        val out = linkedMapOf<String, Any?>("id" to r.id, "blocksOnly" to r.blocksOnly)
+        val loose = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).heldReader.loose
+        val wanted = io.github.jasondorjeshort.dystopo.app.areas.Areas.wantedBlocks.of(r)
+        for (layer in BlockLayer.entries) {
+            var whole = 0
+            var aside = 0
+            var none = 0
+            var inBlocks = 0L
+            var kept = 0L
+            var looseTiles = 0L
+            val versions = sortedMapOf<String, Int>()
+            val copies = io.github.jasondorjeshort.dystopo.app.areas.Areas.copiesOf(r, layer.route)
+            for ((key, depth) in wanted.walk()) if (key.layer == layer) {
+                val want = BlockTiles.whole(key, depth)
+                val by = s.files(key).filter { !it.isTrunkFile }.groupBy { it.staged }.mapValues { (_, f) -> f.associateWith { s.tilesOf(it) } }
+                val saved = by[false].orEmpty()
+                val staged = by[true].orEmpty()
+                for ((h, t) in saved) versions.merge(h.copyName, t.count) { a, b -> a + b }
+                fun of(files: Collection<BlockTiles>) = want - (want - files.fold(BlockTiles()) { a, t -> a + t })
+                inBlocks += of(saved.values).count
+                kept += of(staged.values).count
+                if (saved.values.any { (want - it).count == 0 }) whole++ else if (staged.isNotEmpty()) aside++ else if (saved.isEmpty()) none++
+                val at = ArrayList<Triple<Int, Int, Int>>()
+                BlockTiles.forEach(key, depth) { z, x, y -> at += Triple(z, x, y) }
+                for (copy in copies) looseTiles += loose.hasEach(copy, at, layer.ext).count { it }
+            }
+            out[layer.route] = linkedMapOf(
+                "blocks" to wanted.blocks(layer), "trunkTiles" to wanted.trunkTiles(layer), "whole" to whole, "staged" to aside, "none" to none,
+                "tiles" to wanted.tiles(layer), "inBlocks" to inBlocks, "aside" to kept, "loose" to looseTiles, "versions" to versions,
+            )
+        }
+        return out
     }
 
     /** The bytes of a made-up tile: its place and size give them, so a read can be checked. */
