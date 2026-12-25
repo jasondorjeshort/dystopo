@@ -190,7 +190,7 @@ object Storage {
         }
         val packList = runCatching { io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).list() }.getOrDefault(emptyList())
         val areas = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.all() }.getOrDefault(emptyList())
-        val stores = linkedMapOf<String, Any?>(
+        val stores = linkedMapOf<String, Map<String, Any?>>(
             PACKS to linkedMapOf(
                 // T578a: and the routing pieces, which the maps' and areas' graph files became (they lay in these folders before)
                 "label" to STORE_OUTSIDE, "bytes" to packsWalk.apparentBytes + pieces.bytes() + searchShards, "budgetMb" to null, "clearable" to false,

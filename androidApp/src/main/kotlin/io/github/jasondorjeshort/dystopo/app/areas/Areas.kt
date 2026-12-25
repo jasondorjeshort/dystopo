@@ -1210,6 +1210,31 @@ object Areas : VersionPins {
     internal fun releasePlan(): io.github.jasondorjeshort.dystopo.areas.BlockPlan = wantedBlocks.now().let { w ->
         io.github.jasondorjeshort.dystopo.areas.BlockPlan(w.most.takeIf { unreadable.isEmpty() }, w.generation, System.currentTimeMillis(), copies = { emptyList() }, offer = { null })
     }
+    /**
+     * T572a: after a run of [id]'s download: an area held whole of whose tiles none is loose is in blocks alone ([Record.blocksOnly]).
+     * It is asked for each finished run, whatever that fetched. A run that ended otherwise never sets the mark, and takes it off
+     * where a loose tile could not be replaced ([looseLeft]): it may be the only copy, and must stay the area's.
+     */
+    internal fun markBlocks(id: String, looseLeft: Boolean) {
+        val r = get(id) ?: return
+        if (r.pack != null || r.opaque != null) return
+        val only = blocksOnlyAfter(r, looseLeft) { areaCopies(r).anyLoose() }
+        if (only != r.blocksOnly) update(id) { it.copy(blocksOnly = only) }
+    }
+
+    /** T572a: after [id] was refreshed whole: its blocks of the versions before, and of the sources [gone], that nobody needs ([dropOlder]). */
+    internal fun dropOlderBlocks(id: String, gone: Set<String>, fetcher: OnlineFetcher): Int {
+        val service = OnlineService.get(app)
+        val now = fetcher.sourceList.associateBy { it.key }
+        return synchronized(this) {
+            val r = get(id) ?: return 0
+            if (!ready || partlyRead || unreadable.isNotEmpty()) return 0
+            val others = list.filter { it.id != id }
+            dropOlder(service.blocks, service.heldReader, wantedBlocks.of(r), { source, layer -> now[source]?.prefix(layer.route) }, gone) { source ->
+                WantedBlocks { if (source in gone) others.filter { source in it.versions.keys } else others }.now().most
+            }
+        }
+    }
     // end T572a
 
     /**
@@ -1668,4 +1693,10 @@ internal fun packSpan(c: io.github.jasondorjeshort.dystopo.packs.PackCoverage, r
     n = 0
     while (hi >= lo && !ov(hi) && n++ < 3) hi--
     return if (lo <= hi && ov(lo) && ov(hi)) lo..hi else null
+}
+
+/** Pure, tested: [Areas.markBlocks]' rule for [r] as its run left it; [anyLoose]: [AreaCopies.anyLoose]. */
+internal fun blocksOnlyAfter(r: Areas.Record, looseLeft: Boolean, anyLoose: () -> Boolean): Boolean {
+    val whole = r.state == "done" && r.raise == null && r.parts?.let { it.saved < it.count } != true
+    return if (whole) RED || !anyLoose() else r.blocksOnly && !looseLeft
 }

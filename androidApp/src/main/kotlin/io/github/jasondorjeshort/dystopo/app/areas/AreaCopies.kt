@@ -96,6 +96,17 @@ internal class AreaCopies(
         return own(copy, key, wanted, inBlocks, loose(copy, key, wanted, inBlocks))
     }
 
+    /** Whether any tile this area asks for lies loose under a copy its tiles may be of, whoever fetched it: until then it is not in blocks alone. */
+    fun anyLoose(): Boolean {
+        val spans = SpanList()
+        for (layer in BlockLayer.entries) for (copy in copies[layer.route].orEmpty()) for ((z, tiles) in cover) {
+            if (layer == BlockLayer.ELEVATION && (dem == null || z > dem.maxZoom)) continue
+            tiles.forEachRow { y, x0, x1 -> held.loose.spans(copy, ext(layer), z, y, x0, x1, spans) }
+            if (spans.unionLength() > 0) return true
+        }
+        return false
+    }
+
     private fun own(copy: String, key: BlockKey, wanted: BlockTiles, inBlocks: BlockTiles, loose: BlockTiles): BlockTiles {
         if (r.blocksOnly) return BlockTiles()
         if (loose.count == 0 || (wanted - inBlocks - loose).count == 0) return loose

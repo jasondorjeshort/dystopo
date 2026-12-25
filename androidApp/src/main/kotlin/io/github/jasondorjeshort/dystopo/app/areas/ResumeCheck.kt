@@ -326,6 +326,12 @@ internal const val RESUME_INTERRUPTED = "The download stopped when the app close
 /** T151: the card's line when the network stopped answering during a download. */
 internal const val RESUME_STALLED = "The download paused: the network stopped answering."
 
+/** T572a: a run the disk had no room for; tried again as after a lost network. */
+internal const val PHONE_FULL = "The phone is full. The download goes on when there is room."
+
+/** Pure, tested: why a run stopped before its end by itself. */
+internal fun stalledLine(full: Boolean): String = if (full) PHONE_FULL else RESUME_STALLED
+
 /** T151: the card's line once the resumes stopped after repeated failures. */
 internal const val RESUME_STOPPED = "The download kept failing, so it stopped trying; press Retry to try again."
 

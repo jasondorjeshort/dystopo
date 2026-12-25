@@ -675,7 +675,7 @@ object OfflineMapList {
         return r.autoResume?.stopped == AutoResume.STOP_CAP || e in RUN_STOP_LINES || e.startsWith(CAP_STOP_PREFIX) || FAILED_TILES.matches(e) // T464: every 50 MB line
     }
 
-    private val RUN_STOP_LINES get() = setOf(RESUME_INTERRUPTED, RESUME_STALLED, RESUME_PAUSED, RESUME_STOPPED, CAP_STOPPED, capStoppedLine(lessHelps = false))
+    private val RUN_STOP_LINES get() = setOf(RESUME_INTERRUPTED, RESUME_STALLED, PHONE_FULL, RESUME_PAUSED, RESUME_STOPPED, CAP_STOPPED, capStoppedLine(lessHelps = false))
     private val FAILED_TILES = Regex("""^\d+ tiles? could not be fetched\.$""")
 
     /**

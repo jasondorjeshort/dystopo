@@ -362,7 +362,7 @@ class OnlineFetcher(
             s.cacheHits.incrementAndGet()
             return Fetch.Hit(it, cached = true, source = s.key, copy = copy, schema = held.schema(copy, path))
         }
-        return getFrom(s, route, path, { it }, store = false)
+        return getFrom(s, route, path, { b -> if (route == "osm") gunzipIfNeeded(b) else b }, store = false)
     }
 
     /** [store] false: the bytes are only given back. A view that shares the flight of such a request stores nothing either. */

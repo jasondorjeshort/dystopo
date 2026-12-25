@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.blocks
 
+import io.github.jasondorjeshort.dystopo.app.areas.RED
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.Fetch
 import io.github.jasondorjeshort.dystopo.areas.BlockContent
@@ -65,7 +66,16 @@ internal class BlockGather(
     private val dateOf: (Tile) -> Long? = { null },
     private val room: () -> Long = { store.root.absoluteFile.let { f -> generateSequence(f) { it.parentFile }.first { it.exists() }.usableSpace } },
     private val now: () -> Long = System::currentTimeMillis,
+    /** Whether a loose tile of the phone is good enough for a download: one made for a view from a coarser zoom is not. */
+    private val takes: (Tile, BlockTile) -> Boolean = { _, _ -> true },
+    /** Called before a file with tiles of the block is written: what is made from the ones there now is noted first (T578b). */
+    private val before: (BlockKey) -> Unit = {},
 ) {
+    /** Who the tiles of a block are asked from, when it is not the download's own source ([copyOf], [fetch]). */
+    class From(val copyOf: (BlockLayer) -> String, val fetch: (List<Tile>, (Tile, Fetch) -> Boolean) -> Unit)
+
+    private val own = From(copyOf, fetch)
+
     /** The area list as blocks, null when it cannot be read; [generation] is the list's. */
     class Wanted(val blocks: BlockSet?, val generation: Long = 0)
 
@@ -99,10 +109,10 @@ internal class BlockGather(
     }
 
     /**
-     * What became of a block. [fetched] tiles came over the network and [failed] did not come; [looseLeft]: loose copies of its
-     * tiles are still there, so the area is not in blocks alone.
+     * What became of a block. [fetched] tiles came over the network and [failed] did not come, [lacks] which; [looseLeft]: loose copies
+     * of its tiles are still there, so the area is not in blocks alone.
      */
-    class End(val state: State, val held: BlockStore.Held? = null, val fetched: Int = 0, val failed: Int = 0, val looseLeft: Boolean = false, val why: String? = null)
+    class End(val state: State, val held: BlockStore.Held? = null, val fetched: Int = 0, val failed: Int = 0, val looseLeft: Boolean = false, val why: String? = null, val lacks: BlockTiles = BlockTiles())
 
     /** A block in memory. */
     private class Open(val key: BlockKey, val copy: String) {
@@ -112,7 +122,14 @@ internal class BlockGather(
         val dates = ArrayList<Long>()
         var fetched = 0
         var failed = 0
+        var lacks = BlockTiles()
         var why: String? = null
+
+        fun failed(index: Int, why: String) {
+            failed++
+            lacks = lacks.plus(index)
+            this.why = why
+        }
     }
 
     private val slots = Semaphore(MAX_OPEN)
@@ -149,19 +166,19 @@ internal class BlockGather(
     /** Room for every open block and one more. */
     private fun need(): Long = maxOf(MIN_ROOM, (opens.size + 2) * maxOf(MIN_ROOM / (MAX_OPEN + 1), 2 * largest))
 
-    /** Gathers one block; waits while [MAX_OPEN] are open. Two calls at once must not be of one block. */
-    fun gather(want: BlockWant): End {
+    /** Gathers one block [from] whom it is asked; waits while [MAX_OPEN] are open. Two calls at once must not be of one block. */
+    fun gather(want: BlockWant, from: From = own): End {
         slots.acquireUninterruptibly()
         try {
-            return gathered(want)
+            return gathered(want, from)
         } finally {
             slots.release()
         }
     }
 
-    private fun gathered(want: BlockWant): End {
+    private fun gathered(want: BlockWant, from: From): End {
         val key = want.key
-        var copy = copyOf(key.layer)
+        var copy = from.copyOf(key.layer)
         var carried: Open? = null // what came of the next version already
         var fetched = 0
         var round = 0
@@ -186,7 +203,7 @@ internal class BlockGather(
                 BlockTiles.forEach(key, key.holds) { z, x, y -> Tile(key, copy, z, x, y).let { if (want.tiles.has(it.index) && it.index !in block.tiles) missing += it } }
                 val asked = HashSet<Int>()
                 if (missing.isNotEmpty() && !stopped) try {
-                    fetch(missing) { t, f ->
+                    from.fetch(missing) { t, f ->
                         synchronized(block) {
                             asked += t.index
                             when (f) {
@@ -194,7 +211,7 @@ internal class BlockGather(
                                     val tile = sourceTile(key.layer, f.bytes, f.schema ?: MapSchema.UNKNOWN)
                                     val of = if (f.copy == null || f.copy == copy) block else next ?: Open(key, f.copy).also { next = it }
                                     // A third version within one block: that tile is of neither, and is asked again.
-                                    if (f.copy != null && f.copy != of.copy) { block.failed++; block.why = "the source changed" } else {
+                                    if (f.copy != null && f.copy != of.copy) block.failed(t.index, "the source changed") else {
                                         of.tiles[t.index] = tile
                                         of.dates += now()
                                         if (!f.cached) { of.fetched++; fetched++ }
@@ -202,13 +219,13 @@ internal class BlockGather(
                                 }
                                 // Said of the version the source has now.
                                 Fetch.Missing -> {
-                                    val c = copyOf(key.layer)
+                                    val c = from.copyOf(key.layer)
                                     if (c != copy) next = next ?: Open(key, c) else {
                                         block.tiles[t.index] = BlockTile.NONE
                                         block.dates += now()
                                     }
                                 }
-                                is Fetch.Unavailable -> { block.failed++; block.why = f.reason }
+                                is Fetch.Unavailable -> block.failed(t.index, f.reason)
                             }
                             !stopped && next == null
                         }
@@ -221,13 +238,13 @@ internal class BlockGather(
                 val moved = next
                 if (moved == null) {
                     val end = if (block.failed == 0 && missing.all { it.index in asked }) close(block) else stage(block)
-                    return End(end.state, end.held, fetched, block.failed, end.looseLeft, end.why ?: block.why)
+                    return End(end.state, end.held, fetched, block.failed, end.looseLeft, end.why ?: block.why, block.lacks)
                 }
                 // The source moved on: this is kept as it is under the old version, and the block starts again under the new one.
                 val old = stage(block)
                 if (round == RESTARTS || stopped) {
                     val end = if (moved.tiles.isEmpty()) old else stage(moved)
-                    return End(end.state, end.held, fetched, block.failed, old.looseLeft || end.looseLeft, end.why ?: "the source changed")
+                    return End(end.state, end.held, fetched, block.failed, old.looseLeft || end.looseLeft, end.why ?: "the source changed", if (stopped) block.lacks else want.tiles - moved.tiles.keys.fold(BlockTiles()) { a, i -> a.plus(i) })
                 }
                 carried = moved
                 copy = moved.copy
@@ -250,6 +267,7 @@ internal class BlockGather(
             val t = Tile(block.key, block.copy, z, x, y)
             if (!ask.has(t.index) || t.index in block.tiles) return@forEach
             val tile = held.tile(block.copy, z, x, y, block.key.layer.ext) ?: return@forEach
+            if (!RED && !inFiles.has(t.index) && !takes(t, tile)) return@forEach
             block.tiles[t.index] = tile
             val at = if (inFiles.has(t.index)) files.firstOrNull { store.tilesOf(it).has(t.index) }?.fetchedAtMs else dateOf(t)
             if (at != null) synchronized(block) { block.dates += at }
@@ -295,6 +313,7 @@ internal class BlockGather(
         if ((done - saved(key, block.copy)).count == 0) return End(State.HELD, looseLeft = anyLoose(block, block.tiles.keys))
         val staged = store.staged(key).filter { it.meta.dataset == meta.dataset && it.meta.origin == BlockOrigin.SOURCE && (it.meta.version != meta.version || (store.tilesOf(it) - done).count == 0) }
         var after = After.NOT_ASKED
+        if (!RED) before(key)
         val new = try {
             store.commit(content(block, main), older + staged.map { it.id }) { h -> checked(h, main).also { after = it } == After.GOOD }
         } catch (e: IOException) {
@@ -337,6 +356,7 @@ internal class BlockGather(
         val missing = keep.keys.fold(BlockTiles()) { a, i -> a.plus(i) } - there.fold(BlockTiles()) { a, h -> a + store.tilesOf(h) }
         if (missing.count == 0) return End(State.STAGED, there.firstOrNull(), looseLeft = left(), why = why)
         var failed = why
+        if (!RED) before(key)
         repeat(2) {
             var after = After.NOT_ASKED
             val new = try {

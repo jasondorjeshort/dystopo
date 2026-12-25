@@ -108,6 +108,29 @@ internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> Bl
 /** The rule before T572a, for the red run of its tests. */
 internal val RED = System.getProperty("dystopo.red") != "off"
 
+
+/**
+ * T572a: deletes from [store] the blocks of [area] at a version that is not [now]'s for their source, and those of the sources [gone], after
+ * the area was refreshed; how many tiles went. A block another area wants ([others], by source; null: not known, nothing goes) stays
+ * unless what is held at the version now has all of it.
+ */
+internal fun dropOlder(
+    store: BlockStore, held: io.github.jasondorjeshort.dystopo.app.online.BothStores, area: BlockSet, now: (source: String, BlockLayer) -> String?, gone: Set<String>, others: (source: String) -> BlockSet?,
+): Int {
+    val wanted = HashMap<String, BlockSet?>()
+    val old = store.all().filter { h ->
+        if (h.isTrunkFile || h.meta.origin != BlockOrigin.SOURCE || area.shallowest(h.key) == null) return@filter false
+        val source = h.copyName.substringBefore('/')
+        val copy = now(source, h.layer)
+        if (source !in gone && (copy == null || copy == h.copyName)) return@filter false
+        val by = wanted.getOrPut(source) { others(source) } ?: return@filter false
+        by.shallowest(h.key) == null || source !in gone && copy != null && (store.tilesOf(h) - held.inBlocks(copy, h.key)).count == 0
+    }
+    if (RED) return 0
+    val tiles = old.associate { it.id to store.tilesOf(it).count }
+    return store.delete(tiles.keys).sumOf { tiles.getValue(it) }
+}
+
 /** The files asked and deleted while the area list is held: the longest that holds it is one folder's sync a few files. */
 private const val FREE_FILES = 8
 

@@ -273,4 +273,46 @@ class LooseTilesOfAreaTest {
     }
 
     private fun TileCache.keyCount(copy: String): Int { var n = 0; forEachKey { if (it.startsWith("$copy/")) n++ }; return n }
+
+    /** The mark says that no loose tile is the area's: a run sets it only where none lies in the area at all. */
+    @Test
+    fun noMarkWhileALooseTileIsWanted() {
+        val done = record(state = "done", demTop = 14)
+        fun mark(r: Areas.Record, looseLeft: Boolean = false) = blocksOnlyAfter(r, looseLeft) { copies(r).anyLoose() }
+        assertTrue(mark(done), "nothing is loose")
+        put(osm, 14, 2640, 5760)
+        assertFalse(mark(done), "an old area's tile, or one that was viewed")
+        cache.remove("$osm/14/2640/5760.pbf")
+        put(dem, 13, 1320, 2880)
+        assertFalse(mark(done), "its elevation too")
+        cache.remove("$dem/13/1320/2880.png")
+        put(dem, 15, 5280, 11520)
+        put("s/osm@v0", 14, 2640, 5760)
+        put(osm, 14, 100, 100)
+        assertTrue(mark(done), "what it does not ask for, and a copy it does not read")
+        // A run that did not end whole sets none, and keeps the one there is while it lost nothing.
+        assertFalse(mark(done.copy(state = "partial")))
+        assertTrue(mark(done.copy(state = "partial", blocksOnly = true)))
+        assertFalse(mark(done.copy(state = "partial", blocksOnly = true), looseLeft = true), "a loose tile may be the only copy")
+        assertFalse(mark(done.copy(parts = Areas.Record.Parts(3, 1, started = false))), "parts of it are to come")
+    }
+
+    /**
+     * An area in blocks alone, then an older app put over this one, which sees no block and downloads the area again; then this one. The
+     * older app writes the record without the mark, so every tile it brought stays the area's and is not evicted.
+     */
+    @Test
+    fun afterAnOlderAppFilledIt() {
+        val marked = record(state = "done", blocksOnly = true)
+        store.commit(BlockContent(block, BlockMeta.of("s/osm", BlockVersion("v1")), 7, mapOf(0 to BlockTile(byteArrayOf(1), MapSchema.OUTDOORS))))
+        val older = Areas.Record.parse(MiniJson.parseObject(MiniJson.encode(V055.Record.parse(MiniJson.parseObject(MiniJson.encode(marked.json()))).json())))
+        fill("s/osm@v2", block)
+        val c = copies(older, osm = listOf("s/osm@v2", osm))
+        assertEquals(BlockTiles.whole(block, 14), c.looseTilesOf("s/osm@v2", block))
+        assertFalse(blocksOnlyAfter(older, looseLeft = false) { c.anyLoose() })
+        val pins = AreaPins(listOf(AreaPins.cover(older.area)), inBlocks = listOf(older.blocksOnly))
+        cache.keep = { pins.isPinned(it) }
+        cache.resize(0)
+        assertEquals(85, cache.keyCount("s/osm@v2"), "with no room at all every one is there")
+    }
 }

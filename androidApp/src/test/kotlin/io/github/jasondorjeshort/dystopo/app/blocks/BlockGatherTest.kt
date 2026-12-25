@@ -92,10 +92,13 @@ class BlockGatherTest {
         var dropLoose: (List<String>) -> Unit = { l -> l.forEach { cache.remove(it) } }
         var room = 1L shl 40
 
+        var takes: (BlockGather.Tile, BlockTile) -> Boolean = { _, _ -> true }
+        var before: (BlockKey) -> Unit = {}
+
         fun gather() = BlockGather(
             store, held, { BlockGather.Wanted(wanted) }, { "s/${it.route}@$version" },
             fetch = { tiles, answer -> for (t in tiles) if (!answer(t, answerTo(t))) break },
-            dropLoose = { dropLoose(it) }, room = { room }, now = { 5_000 },
+            dropLoose = { dropLoose(it) }, room = { room }, now = { 5_000 }, takes = { t, b -> takes(t, b) }, before = { before(it) },
         )
 
         private fun answerTo(t: BlockGather.Tile): Fetch {
@@ -491,5 +494,30 @@ class BlockGatherTest {
         assertNotEquals(0, left.fetched)
         assertEquals(left.fetched, x.restart().size)
         assertNull(x.store.copies(dem).firstOrNull())
+    }
+
+    /** T578b: a route's piece is of the tiles there are now: that is noted before a file with others is written, saved or aside. */
+    @Test
+    fun whatTheTilesGaveIsNotedBeforeTheyChange() {
+        val order = ArrayList<String>()
+        val w = world { before = { order += "noted $it" }; store.onChange = { order += "changed ${it.key}" } }
+        w.gather().gather(want(dem))
+        w.failing += Triple(14, 2640, 5760)
+        w.gather().gather(want(map))
+        assertEquals(listOf("noted $dem", "changed $dem", "noted $map", "changed $map"), order.distinct())
+    }
+
+    /** T398: a view's tile made from a coarser zoom is not good enough for a download. */
+    @Test
+    fun aViewsCoarseCopyIsAskedForAnew() {
+        val coarse = Triple(15, 5280, 11520)
+        val w = world {
+            putLoose("s/dem@v1", tiles(dem))
+            takes = { t, _ -> Triple(t.z, t.x, t.y) != coarse }
+        }
+        val e = w.gather().gather(want(dem))
+        assertEquals(State.COMMITTED, e.state)
+        assertEquals(listOf(coarse), w.asked.map { Triple(it.z, it.x, it.y) })
+        w.whole(dem, "s/dem@v1")
     }
 }
