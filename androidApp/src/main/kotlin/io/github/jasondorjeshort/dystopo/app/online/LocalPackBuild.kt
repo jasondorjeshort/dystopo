@@ -1,11 +1,14 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
+import io.github.jasondorjeshort.dystopo.app.TileService
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
+import io.github.jasondorjeshort.dystopo.dem.TileWindows
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.OsmPackMetadata
 import io.github.jasondorjeshort.dystopo.packs.OsmPackWriter
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.packs.PackNames
+import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
 import io.github.jasondorjeshort.dystopo.packs.PackRole
 import io.github.jasondorjeshort.dystopo.pmtiles.ByteSink
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
@@ -146,8 +149,10 @@ class LocalPackBuild(
             val provenance = LinkedHashSet<String>()
             val written = java.util.TreeSet<Int>()
             var n = 0
+            var whole = true // T602: no edge tile has a cell that may be without data
             fetchAll(demPool, dem, "dem", ".png", demDone, progress) { (z, x, y), bytes ->
                 demWriter.addTile(z, x, y, bytes)
+                if (whole && PackPrecedence.atEdge(box, z, x, y)) whole = !TileWindows.mayLackData(TileService.kotlinDecoder.elevations(bytes, 256, 256))
                 direct.provenanceOf(z, x, y)?.let { provenance += it }
                 written += z
                 n++
@@ -156,7 +161,7 @@ class LocalPackBuild(
                 val ids = SourceRegistry.builtIn.ordered(provenance.toList().ifEmpty { listOf("copernicus") })
                 writeArchive(demFile) { sink ->
                     demWriter.finish(
-                        sink, demMetadata(ids, written.first(), written.last()), box.minLon, box.minLat, box.maxLon, box.maxLat,
+                        sink, demMetadata(ids, written.first(), written.last(), whole), box.minLon, box.minLat, box.maxLon, box.maxLat,
                         centerZoom = (written.first() + written.last() + 1) / 2, minZoom = written.first(), maxZoom = written.last(),
                     )
                 }
@@ -297,14 +302,14 @@ class LocalPackBuild(
     }
 
     /** The DEM archive's metadata, with the keys server-built packs carry (`TileSetMetadata`). */
-    private fun demMetadata(ids: List<String>, minZoom: Int, maxZoom: Int): String {
+    private fun demMetadata(ids: List<String>, minZoom: Int, maxZoom: Int, whole: Boolean): String {
         val registry = SourceRegistry.builtIn
         val licences = ids.mapNotNull { registry[it]?.license }.distinct()
         return MiniJson.encode(
             linkedMapOf(
                 "name" to "$name-dem", "format" to "png", "encoding" to "terrarium", "scheme" to "xyz", "tileSize" to 256,
                 "bounds" to listOf(box.minLon, box.minLat, box.maxLon, box.maxLat), "minzoom" to minZoom, "maxzoom" to maxZoom,
-                "verticalDatum" to "EGM2008", "noDataMeters" to 0.0, "source" to "best (built on the phone)",
+                "verticalDatum" to "EGM2008", "noDataMeters" to 0.0, "source" to PackPrecedence.PHONE_SOURCE, "wholeTiles" to whole,
                 "attribution" to registry.attribution(ids), "attributionHtml" to registry.attributionHtml(ids),
                 "provenance" to ids, "license" to licences.joinToString(" AND ").ifEmpty { null },
             ),

@@ -190,4 +190,83 @@ class MergedTerrainTest {
         val wf = window(46.85, -121.76, size = 16)
         assertTrue(MergedTerrain.read(wf, maps + net, onlineByDepth = true).values.all { it == 2f })
     }
+
+    // ---- T569: the pick's order, a tile at a time ----
+
+    private fun tileAt(lat: Double, lon: Double) = WebMercator.lonToX(lon, z).toInt() to WebMercator.latToY(lat, z).toInt()
+
+    @Test
+    fun theSourceThePickHasFirstGivesItsWholeTileAndNoOther() {
+        val (x, y) = tileAt(46.85, -121.76)
+        val map = source("map", 14, wideBox, 1f)
+        // An area by its outline (a corner of the tile), deeper by its zooms, whose tile is drawn whole.
+        val box = PackBounds(-121.765, 46.845, -121.755, 46.855)
+        val area = ElevationSource("area:a", 15, box, whole = true) { w -> ElevationGrid(w.width, w.height, w.cellSizeMeters, FloatArray(w.width * w.height) { 2f }) }
+        val w = MercatorWindow(z, x * 256 - 40, y * 256 - 40, 336, 336)
+        fun at(g: ElevationGrid, i: Int, j: Int) = g.values[(y * 256 + j - w.y0) * w.width + (x * 256 + i - w.x0)]
+        val t = MergedTerrain.Tally()
+        val areaFirst = MergedTerrain.read(w, listOf(map, area), t) { _, tx, ty -> if (tx == x && ty == y) listOf(area) else listOf(map) }
+        for ((i, j) in listOf(0 to 0, 255 to 0, 128 to 128, 255 to 255)) assertEquals(2f, at(areaFirst, i, j), "$i,$j")
+        for ((i, j) in listOf(-1 to 0, 256 to 0, 128 to -1, 128 to 256)) assertEquals(1f, at(areaFirst, i, j), "$i,$j")
+        assertEquals(1, t.windows)
+        assertEquals(256L * 256, t.cells["area:a"])
+        // The other way round: the map, though the area says it stores deeper.
+        assertTrue(MergedTerrain.read(w, listOf(map, area)) { _, _, _ -> listOf(map) }.values.all { it == 1f })
+    }
+
+    @Test
+    fun onlyTilesWhoseAnswerCanMatterAreAskedAbout() {
+        val asked = ArrayList<Pair<Int, Int>>()
+        val ask = { _: Int, x: Int, y: Int -> asked += x to y; emptyList<ElevationSource>() }
+        val w = window(46.83, -121.75, size = 256)
+        // One map as deep as the window, with the network after it: nothing to choose.
+        MergedTerrain.read(w, listOf(source("map", 14, wideBox, 1f), source("net", 14, null, 3f)), first = ask)
+        assertTrue(asked.isEmpty(), "$asked")
+        // A second map over it: each tile once.
+        MergedTerrain.read(w, listOf(source("map", 14, wideBox, 1f), source("two", 14, wideBox, 2f)), first = ask)
+        assertEquals(asked.toSet().size, asked.size)
+        assertTrue(asked.size in 1..4, "$asked")
+    }
+
+    @Test
+    fun theOnlineSourceKeepsItsPlaceByDepthBesideThePick() {
+        val map = source("map", 11, wideBox, 1f)
+        val fine = source("fine", 14, wideBox, 2f)
+        val net = source("net", 12, null, 3f)
+        val ordered = MergedTerrain.order(listOf(map, fine, net), onlineByDepth = true)
+        assertEquals(listOf("net", "map", "fine"), MergedTerrain.putFirst(ordered, listOf(map), onlineByDepth = true).map { it.name })
+        assertEquals(listOf("fine", "net", "map"), MergedTerrain.putFirst(ordered, listOf(fine, map), onlineByDepth = true).map { it.name })
+        assertEquals(listOf("map", "fine", "net"), MergedTerrain.putFirst(MergedTerrain.order(listOf(map, fine, net)), listOf(map), onlineByDepth = false).map { it.name })
+        assertEquals(ordered, MergedTerrain.putFirst(ordered, emptyList(), onlineByDepth = true))
+    }
+
+    @Test
+    fun aWindowCutByTheOrderReadsAsItDoesWhole() {
+        // The same order in every tile, said with lists that differ: the values and the 300 m fade are the same.
+        val (x, y) = tileAt(46.86, -121.80)
+        val w = MercatorWindow(z, x * 256 - 30, y * 256 - 30, 600, 500)
+        val fine = ElevationSource("fine", 14, fineBox) { v -> ElevationGrid(v.width, v.height, v.cellSizeMeters, FloatArray(v.width * v.height) { k -> (v.x0 + k % v.width).toFloat() }) }
+        val wide = ElevationSource("wide", 14, wideBox, dateMs = -1) { v -> ElevationGrid(v.width, v.height, v.cellSizeMeters, FloatArray(v.width * v.height) { k -> (v.y0 + k / v.width).toFloat() }) }
+        val whole = MergedTerrain.read(w, listOf(fine, wide))
+        val cut = MergedTerrain.read(w, listOf(fine, wide)) { _, tx, ty -> if ((tx + ty) % 2 == 0) listOf(fine, wide) else listOf(fine) }
+        assertTrue(whole.values.contentEquals(cut.values))
+    }
+
+    @Test
+    fun onceThereIsAnAreaEveryTileIsAskedAboutPastItsBoxToo() {
+        // The area's box lies far from the window; its cells may reach it all the same.
+        val area = ElevationSource("area:a", 14, PackBounds(-120.9, 46.2, -120.8, 46.3), whole = true) { w -> ElevationGrid(w.width, w.height, w.cellSizeMeters, FloatArray(w.width * w.height) { 2f }) }
+        val g = MergedTerrain.read(window(46.83, -121.75, size = 64), listOf(source("map", 14, wideBox, 1f), area)) { _, _, _ -> listOf(area) }
+        assertTrue(g.values.all { it == 2f })
+    }
+
+    @Test
+    fun aTileTheMapsBoxCutsIsAskedAbout() {
+        val (x, y) = tileAt(46.85, -121.76)
+        val edge = WebMercator.xToLon(x + 0.5, z) // the box ends in the middle of the tile
+        val map = source("map", 14, PackBounds(-122.5, 46.0, edge, 47.5), 1f)
+        val net = source("net", 14, null, 3f)
+        val g = MergedTerrain.read(MercatorWindow(z, x * 256, y * 256, 256, 256), listOf(map, net)) { _, _, _ -> listOf(net) }
+        assertTrue(g.values.all { it == 3f })
+    }
 }

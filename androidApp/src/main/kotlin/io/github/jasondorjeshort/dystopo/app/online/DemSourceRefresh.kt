@@ -77,9 +77,11 @@ object DemSourceRefresh {
         if (made.size != defs.size) return mapOf("skipped" to "a source without a tile URL or of an unknown type")
         val users = style.layers.withIndex().filter { OsmSourceRefresh.sourceOf(it.value) in made.keys }
         for ((_, layer) in users) style.removeLayer(layer)
+        val at = System.currentTimeMillis()
         for (id in made.keys) style.removeSource(id)
         for (source in made.values) style.addSource(source)
         for ((index, layer) in users) style.addLayerAt(layer, index)
+        OnlineService.get().servedTiles.madeAgain(SOURCE_IDS, at) // T602
         return mapOf("sources" to made.keys.toList(), "layers" to users.size, "url" to defs[DEM]?.let(::urlOf))
     }
 }
@@ -91,7 +93,8 @@ object DemSourceRefresh {
  * at once (`OnlineTiles.fetchBehind`: the elevation where the network stores deeper than the map, the vector tile past a
  * map's or the overview's zooms). Landed tiles are announced by one source refresh per settled batch, never one per tile:
  * [take] gives the tiles landed since the last refresh once none has landed for [quietMs] and none is in flight (or the
- * first has waited [holdMs]: a slow render does not hold the rest back for ever), **and the camera is at rest** (the
+ * first, or a batch that a camera move held back since its first rest, has waited [holdMs]: a slow render does not hold the rest back
+ * for ever), **and the camera is at rest** (the
  * proposal's fallback, taken: a refresh swaps the elevation source and changes the contour and shade addresses, so every
  * visible tile is asked again; during a pan that would be one reload of the screen per batch, and nothing else keeps it to
  * one per rest), each made without a blank frame ([SeamlessDemRefresh]). Thread-safe; pure, tested (`BehindBatchTest`).
@@ -102,6 +105,7 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
     private var firstLandedAt = 0L
     private var lastLandedAt = 0L
     private var heldNoted = false
+    private var restAt = 0L // T602: the first look at rest at a batch that had waited for the camera; 0: none yet
 
     /** Fetches started, landed, failed; bytes landed; refreshes asked; batches that waited for the camera to rest. */
     var started = 0L
@@ -115,6 +119,8 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
     var refreshes = 0L
         private set
     var heldForRest = 0L
+        private set
+    var nothingNew = 0L // T602
         private set
 
     /**
@@ -149,14 +155,28 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
         failed++
     }
 
+    /** T602: a fetch found its tile on the phone, or brought the bytes the map has: nothing landed that a refresh should draw. In [landedTotal], which tells the terrain reads to look again. */
+    @Synchronized
+    fun held() {
+        inFlight = (inFlight - 1).coerceAtLeast(0)
+        landedTotal++
+        nothingNew++
+    }
+
     /** True while a fetch is in flight or landed tiles wait for their refresh (the ticker keeps looking). */
     val pending: Boolean @Synchronized get() = inFlight > 0 || landed > 0
+
+    /** How long the oldest landed tile has waited for its refresh; 0: none waits. */
+    @Synchronized
+    fun waited(now: Long): Long = if (landed == 0) 0L else now - firstLandedAt
 
     /** The tiles to announce now (the batch is then empty) when the batch has settled and the camera rests ([moving] false); else 0. */
     @Synchronized
     fun take(now: Long, moving: Boolean): Int {
         if (landed == 0 || now - lastLandedAt < quietMs) return 0
-        if (inFlight > 0 && now - firstLandedAt < holdMs) return 0
+        // T602: tiles landed for the view before wait for the fetches the new one starts once it is whole: one refresh for both.
+        if (heldNoted && !moving && restAt == 0L) restAt = now
+        if (inFlight > 0 && now - maxOf(firstLandedAt, restAt) < holdMs) return 0
         if (moving) {
             if (!heldNoted) heldForRest++
             heldNoted = true
@@ -165,6 +185,7 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
         val n = landed
         landed = 0
         heldNoted = false
+        restAt = 0L
         refreshes++
         announcing++ // T391
         return n
@@ -187,7 +208,7 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
 
     @Synchronized
     fun json(): Map<String, Any?> = linkedMapOf(
-        "started" to started, "inFlight" to inFlight, "landed" to landedTotal, "failed" to failed, "bytesLanded" to bytes,
+        "started" to started, "inFlight" to inFlight, "landed" to landedTotal, "failed" to failed, "nothingNew" to nothingNew, "bytesLanded" to bytes,
         "waiting" to landed, "refreshes" to refreshes, "heldForRest" to heldForRest, "quietMs" to quietMs, "holdMs" to holdMs,
         "announcing" to announcing, // T391
     )
@@ -198,6 +219,41 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
 
         /** A batch waits at most this long after its first landing for the fetches still in flight. */
         const val HOLD_MS = 8_000L
+    }
+}
+
+/** T602: what a tile that came behind a drawn one asks for: NEW a refresh, HELD (on the phone already) a look for tiles drawn without it, SAME nothing. */
+enum class Landing {
+    NEW, HELD, SAME;
+
+    /** Tells the refresh of its source: the elevation's batch [dem], or for a vector tile (null) [osm]; [look] asks for the look. */
+    fun tell(dem: BehindBatch?, osm: OsmRefreshCoalescer, now: Long, size: Int, look: () -> Unit) {
+        when {
+            this != NEW -> dem?.held()
+            dem != null -> dem.landed(now, size)
+            else -> osm.recovered(now, 1)
+        }
+        if (this == HELD) look()
+    }
+
+    companion object {
+        /** [bytes] came, from the phone ([held]) or the network; [drawn] is what the map has there (null: not compared, or none). */
+        fun of(bytes: ByteArray, held: Boolean, drawn: ByteArray?): Landing = if (drawn != null && bytes.contentEquals(drawn)) SAME else if (held) HELD else NEW
+    }
+}
+
+/**
+ * T602: a fetch behind a drawn tile run to its end, whatever throws: [get] it, [land] it, then either [tell] its refresh or say it
+ * [failed] (true: the source has none), exactly one of them, and [done] last. One that lands but cannot be judged is a new tile:
+ * drawn once too often rather than not at all. A fetch left counted would hold every later refresh back.
+ */
+internal fun behindToItsEnd(get: () -> Fetch, land: (Fetch.Hit) -> Landing, tell: (Landing, Int) -> Unit, failed: (Boolean) -> Unit, done: () -> Unit): Fetch {
+    try {
+        val f = try { get() } catch (e: Throwable) { Fetch.Unavailable("${e.javaClass.simpleName}: ${e.message}") }
+        if (f is Fetch.Hit) tell(try { land(f) } catch (_: Throwable) { Landing.NEW }, f.bytes.size) else failed(f is Fetch.Missing)
+        return f
+    } finally {
+        done()
     }
 }
 
@@ -219,19 +275,41 @@ object BehindRefresh {
     }
     private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
 
-    /**
-     * Whether the map has been fully loaded once since the app started. Until then the elevation tiles to fetch behind are
-     * only noted ([defer]) and started once it is ([TileService.startDeferredBehind]): fetched during the launch they held its
-     * fully-loaded figure back by about 1.5 to 2.5 s on the emulator (a saved view at z14 inside a map a server stores deeper).
-     */
+    /** Whether the launch's first view was loaded, or let go of ([BehindHold]): a point read asks for nothing before it. */
     @Volatile var launchLoaded = false
-    private val deferred = java.util.concurrent.ConcurrentLinkedQueue<Triple<Int, Int, Int>>()
 
-    /** Elevation tile z/x/y to fetch behind once the launch's first view is loaded. */
-    fun defer(z: Int, x: Int, y: Int) {
-        if (deferred.size < MAX_DEFERRED) deferred.add(Triple(z, x, y))
-        poke()
+    /** T602: a tile to fetch behind the view, asked of [tiles]. */
+    class Behind(val tiles: OnlineTiles, val role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role, val z: Int, val x: Int, val y: Int)
+
+    /**
+     * T602: what waits for the view's whole picture, elevation and vector tiles. During the launch the fetches held its fully-loaded
+     * figure back by about 1.5 to 2.5 s on the emulator (T368, which held the elevation there); in every view they took the
+     * threads its own lines wait for.
+     */
+    private val waits = BehindStarts<Behind>(
+        BehindHold(),
+        start = { b ->
+            launchLoaded = true
+            // A tile asked of a source since replaced is dropped: the new one's style asks again.
+            if (b.tiles === io.github.jasondorjeshort.dystopo.app.DystopoApp.instance.tiles.online) b.tiles.startBehind(b.z, b.x, b.y, b.role)
+        },
+        dropped = { b, e ->
+            android.util.Log.w("BehindRefresh", "a fetch behind did not start", e)
+            b.tiles.notStarted(b.z, b.x, b.y, b.role)
+        },
+    )
+
+    /** T602: [b] is fetched behind the view, now or once its picture is whole. */
+    fun ask(b: Behind) {
+        waits.ask(android.os.SystemClock.elapsedRealtime(), b) { io.github.jasondorjeshort.dystopo.app.DystopoApp.instance.map.behindView() }
+        if (waits.size > 0) poke()
     }
+
+    /** T602: tiles of [role] wait to be fetched, or are being started. */
+    fun holds(role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role): Boolean = waits.any { it.role == role }
+
+    /** T602: a refresh of the elevation is on its way or under way: it draws what lands meanwhile. */
+    val coming: Boolean get() = holds(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM) || dem.pending || dem.announcing > 0 || SeamlessDemRefresh.running
 
     private val copies = java.util.concurrent.atomic.AtomicInteger()
 
@@ -252,21 +330,18 @@ object BehindRefresh {
         try {
             val app = io.github.jasondorjeshort.dystopo.app.DystopoApp.instance
             val now = System.currentTimeMillis()
-            if (!deferred.isEmpty() && app.map.fullyLoaded) {
-                launchLoaded = true
-                val tiles = generateSequence { deferred.poll() }.toList()
-                app.tiles.startDeferredBehind(tiles)
-            }
+            if (app.map.fullyLoaded) launchLoaded = true
+            waits.look(android.os.SystemClock.elapsedRealtime()) { app.map.behindView() }
             // At rest: the camera still and the view it shows loaded (a refresh started while the first view loads held the
-            // launch's fully-loaded figure back by about 2.6 s on the emulator).
-            val n = if (SeamlessDemRefresh.running || CoveredOsmRefresh.running) 0 else dem.take(now, app.map.animating || !app.map.fullyLoaded)
+            // launch's fully-loaded figure back by about 2.6 s on the emulator), or getting no further (T602: offline it never loads).
+            val n = if (SeamlessDemRefresh.running || CoveredOsmRefresh.running) 0 else dem.take(now, !app.map.behindView().refreshDue(android.os.SystemClock.elapsedRealtime(), app.map.fullyLoaded, dem.waited(now)))
             // T391: a refresh taken is always noted (which ends its `announcing`), a failure before the map's turn included.
             if (n > 0) try { swap(app, n) } catch (e: Throwable) { note(now, n, mapOf("skipped" to "error: ${e.javaClass.simpleName}: ${e.message}")); throw e }
         } catch (e: Throwable) {
             android.util.Log.w("BehindRefresh", "refresh after fetches behind failed", e)
         } finally {
             ticking.set(false)
-            if (dem.pending || SeamlessDemRefresh.running || !deferred.isEmpty()) poke()
+            if (dem.pending || SeamlessDemRefresh.running || waits.size > 0) poke()
         }
     }
 
@@ -297,11 +372,10 @@ object BehindRefresh {
     }
 
     /** T391: `refreshing` is also true from the batch's take until its record (the swap built and posted, not yet run). */
-    fun json(): Map<String, Any?> = linkedMapOf("dem" to dem.json(), "refreshing" to (SeamlessDemRefresh.running || dem.announcing > 0), "launchLoaded" to launchLoaded, "deferred" to deferred.size, "recent" to synchronized(recent) { recent.toList() })
+    fun json(): Map<String, Any?> = linkedMapOf("dem" to dem.json(), "refreshing" to (SeamlessDemRefresh.running || dem.announcing > 0), "launchLoaded" to launchLoaded, "deferred" to waits.size, "recent" to synchronized(recent) { recent.toList() })
 
     const val TICK_MS = 250L
     private const val KEEP = 12
-    private const val MAX_DEFERRED = 512
 }
 
 /**

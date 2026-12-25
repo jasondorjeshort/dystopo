@@ -32,11 +32,11 @@ kotlinx-serialization, SQLDelight, sqlite-jdbc; all Apache-2.0), `web/index.html
 
 ## Docker
 
-The image builds from the repository root in two stages (T58): a JDK stage runs
+The image builds from the repository root (T58): a JDK stage fetches the libraries and runs
 `./gradlew :server:installDist :tilebuild:installDist`, and the runtime stage copies the server to
 `/opt/dystopo` and tilebuild to `/opt/tilebuild` (`DYSTOPO_TILEBUILD_HOME`), so `profile=outdoors` builds
 work in the container. `server/Dockerfile.dockerignore` keeps `cache/`, `out/` and build outputs out of the
-context (BuildKit, the default builder, reads it).
+context (BuildKit, the default builder, reads it, and the Dockerfile needs it).
 
 ```
 docker build -f server/Dockerfile -t dystopo-server .
@@ -45,6 +45,17 @@ docker run -d --name dystopo -p 8080:8080 \
   -e DYSTOPO_SERVER_TOKEN=change-me \
   dystopo-server
 ```
+
+A build without a cache needs the network (Docker Hub, Gradle's distribution and plugin hosts, Maven Central,
+Google's repository, and for tilebuild JitPack and OSGeo). T605: the libraries have a layer of their own, keyed
+only by the files that decide them (every `*.gradle.kts` and `*.gradle`, `gradle.properties`, the version
+catalogue, `buildSrc` and the wrapper; a stage picks them out by name, so a new module's build script is taken
+too). A source change keeps that layer and compiles with `--offline`; a change to one of those files fetches all
+of them again. A refused fetch (Maven Central answers "429 Too Many Requests" at times) is tried four times,
+30, 60 and 90 s apart. The fetch names its modules (`shared`, `serverlib`, `server`, `tilebuild`): when the
+server or tilebuild comes to depend on another module, or a plugin asks for a library only while it runs, the
+compile step fails with "No cached version ... available for offline mode", and the fetch step needs the module
+or the library added.
 
 - Base `eclipse-temurin:21-jre` (the JRE is GPL-2.0 with the classpath exception, which does not reach our
   code) plus `fonts-dejavu-core` so headless AWT can draw the sprite sheet's marker letters. Runs as an
@@ -339,6 +350,9 @@ without `.pmtiles`, `"single": true`, and its one file's role comes from the til
   they have the `outdoor_poi` layer. Null for a DEM-only offline map.
 - `builtAt`: the newest file's modification time (when the offline map was published in `out/`).
 - `provenance`, `attribution`, `license`: from the archives' metadata through the source registry.
+- In an elevation archive's own metadata (not in the catalog), `wholeTiles` (T602, new): `true` where no tile at the box's edge has a cell that
+  may be without data; a phone then fetches nothing behind those tiles. Terrarium has no value for "no data" (such a cell is written as 0 m, as the
+  sea is), so `false` may also mean a coast. Without the key a phone goes by the source (`PackPrecedence.wholeElevation`).
 - `sha256` per file: SHA-256 of the whole file, computed once and cached next to it as
   `<file>.sha256` in `sha256sum` format (so `sha256sum -c rainier-dem.pmtiles.sha256` checks a download).
   The sidecar carries its file's modification time; one whose time differs from the file's is stale and
