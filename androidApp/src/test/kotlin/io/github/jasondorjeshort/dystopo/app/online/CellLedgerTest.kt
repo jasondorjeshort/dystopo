@@ -467,6 +467,33 @@ class CellLedgerTest {
         check(loaded(d, 1), "after a compaction")
     }
 
+    /** T572a: the ledger behind the two stores ([BothStores.follow]). */
+    @Test
+    fun aBlockThatWentTakesItsRecord() {
+        val d = dir()
+        val l = loaded(d, 0)
+        io.github.jasondorjeshort.dystopo.app.blocks.BlockStore(File(d, "blocks")).use { store ->
+            val both = BothStores(store, LooseTiles(TileCache(File(d, "tiles"), 1 shl 20), { io.github.jasondorjeshort.dystopo.app.areas.CachedRows() }) { l })
+            both.follow(l::indexChanged) { _, _ -> }
+            // The four elevation blocks of one z14 cell.
+            val cell = CellKey(src, "dem", 14, 660, 1443)
+            val keys = io.github.jasondorjeshort.dystopo.areas.CellBlocks.blocksOf(cell)
+            fun commit(k: io.github.jasondorjeshort.dystopo.areas.BlockKey, version: String) = store.commit(
+                io.github.jasondorjeshort.dystopo.areas.BlockContent(
+                    k, io.github.jasondorjeshort.dystopo.areas.BlockMeta.of("$src/dem", io.github.jasondorjeshort.dystopo.areas.BlockVersion(version)), 5,
+                    (0 until 5).associateWith { io.github.jasondorjeshort.dystopo.areas.BlockTile(byteArrayOf(it.toByte())) }, rank = 14,
+                ),
+            )
+            val old = keys.map { commit(it, "v1") }
+            keys.forEach { commit(it, "v2") }
+            for (v in listOf("v1", "v2")) l.append(CellProgress.completed(cell, v, 500))
+            assertEquals(4, keys.size)
+            assertEquals(2, l.records(cell).size)
+            store.delete(old[1].id)
+            assertEquals(listOf("v2"), l.records(cell).map { it.version }, "one of the four went, and the cell is not whole any more")
+        }
+    }
+
     @Test
     fun marksReachTheFileOnceACellNotOnceATile() {
         val d = dir()

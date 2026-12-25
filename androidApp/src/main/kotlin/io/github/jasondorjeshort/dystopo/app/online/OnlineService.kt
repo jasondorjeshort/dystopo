@@ -54,10 +54,18 @@ class OnlineService private constructor(private val app: DystopoApp) {
     )
     init { io.github.jasondorjeshort.dystopo.app.StartupTrace.mark("OnlineService: after TileCache") } // T228
 
+    /** T570, T572a: the saved maps as files, one a block; its folder is listed on a thread of its own at the start. */
+    internal val blocks = io.github.jasondorjeshort.dystopo.app.blocks.BlockStore.of(File(app.noBackupFilesDir, io.github.jasondorjeshort.dystopo.app.blocks.BlockStore.DIR))
+        .also { s -> Thread({ runCatching { s.warm() } }, "blocks-start").apply { isDaemon = true }.start() }
+
+    /** T565a: the one door to the tiles held, for every reader of them; T572a: in blocks or loose. */
+    internal val heldReader: BothStores = BothStores(blocks, LooseTiles(cache) { marks() })
+    private fun marks(): SchemaMarks = cells
+
     /** T565b: which copy of a map or elevation block the phone uses, for every reader ([io.github.jasondorjeshort.dystopo.app.HeldPicks]). Before [cells], whose load asks it. */
     val picks: io.github.jasondorjeshort.dystopo.app.HeldPicks by lazy {
         io.github.jasondorjeshort.dystopo.app.HeldPicks(io.github.jasondorjeshort.dystopo.app.areas.Areas::areaHoldings, loading = { !cache.ready }) { io.github.jasondorjeshort.dystopo.app.areas.Areas.run { isPinned(it) || isRecorded(it) } }.also { p -> // T569: an unpinned area's tiles too
-            cache.onIndex += p::indexChanged
+            cache.onIndex += heldReader.unlessMoved(p::indexChanged)
             cache.onPut = p::stored
         }
     }
@@ -73,16 +81,14 @@ class OnlineService private constructor(private val app: DystopoApp) {
     ).also { l ->
         cache.snapshotHooks += l
         cache.clearHooks += { l.cleared(cache.generation) }
-        cache.onIndex += l::indexChanged
+        cache.onIndex += heldReader.unlessMoved(l::indexChanged)
+        heldReader.follow(l::indexChanged) { key, again -> picks.blockChanged(key, again) }
         l.onRecord = { picks.recordChanged(it) } // T565b: here, not by [picks]: the load below may make those before `cells` is set
-        cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { between, tile, other -> cache.forEachTile(between, tile, other) }; picks.reconsider() }, "cell-ledger-load").apply { isDaemon = true }.start() } // T565b: its marks and dates rank the copies
+        cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { between, tile, other -> cache.forEachTile(between, tile, other); between(); heldReader.forEachBlockKey(f = other) }; picks.reconsider() }, "cell-ledger-load").apply { isDaemon = true }.start() } // T565b: its marks and dates rank the copies
     }
 
     /** T565b: which copy answered each tile drawn; one for the app: after a reload MapLibre draws what it stored without asking again. */
     internal val servedTiles = io.github.jasondorjeshort.dystopo.app.ServedTiles()
-
-    /** T565a: the one door to the tiles held, for every reader of them. */
-    internal val heldReader: HeldReader = LooseTiles(cache) { cells }
 
     @Volatile var fetcher: OnlineFetcher? = null
         private set

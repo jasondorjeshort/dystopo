@@ -2,6 +2,14 @@ package io.github.jasondorjeshort.dystopo.app.online
 
 import io.github.jasondorjeshort.dystopo.app.areas.CachedRows
 import io.github.jasondorjeshort.dystopo.app.areas.SpanList
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.areas.BlockContent
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockMeta
+import io.github.jasondorjeshort.dystopo.areas.BlockTile
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.BlockVersion
 import io.github.jasondorjeshort.dystopo.areas.CellKey
 import io.github.jasondorjeshort.dystopo.areas.Cells
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
@@ -24,6 +32,7 @@ class HeldReaderTest {
     @AfterTest
     fun cleanup() {
         dir.deleteRecursively()
+        root.deleteRecursively()
     }
 
     private val cache = TileCache(dir, 1 shl 20)
@@ -92,6 +101,106 @@ class HeldReaderTest {
         loose.forEachKey(listOf("s/osm@v1", "t/osm")) { keys += it }
         assertEquals(setOf("s/osm@v1/14/8/9.pbf", "s/osm@v1/14/9/9.pbf", "s/osm@v1/14/12/9.pbf", "t/osm/14/8/9.pbf"), keys.toSet())
         assertEquals(4, keys.size)
+    }
+
+    // ---- T572a: blocks and loose tiles behind the one door ----
+
+    private val root: File = Files.createTempDirectory("held-blocks").toFile()
+    private val block = BlockKey(BlockLayer.MAP, 11, 330, 720)
+    private val v1 = BlockMeta.of("s/osm", BlockVersion("v1"))
+    private fun at(z: Int, x: Int, y: Int, key: BlockKey = block) = BlockTiles.index(key, z, x, y)
+
+    /** Loose z11 and one z14 of [block]; the z12s and one tile the source has none of in a block; two z13s staged, one of them also loose. */
+    private fun both(store: BlockStore = BlockStore(root)): BothStores {
+        cache.put("s/osm@v1/11/330/720.pbf", byteArrayOf(11))
+        cache.put("s/osm@v1/14/2640/5760.pbf", byteArrayOf(14))
+        cache.put("s/osm@v1/13/1320/2880.pbf", byteArrayOf(13))
+        cache.put("s/glyphs/Noto Sans/0-255.pbf", byteArrayOf(6))
+        store.commit(
+            BlockContent(
+                block, v1, 5,
+                mapOf(
+                    at(11, 330, 720) to BlockTile(byteArrayOf(1), MapSchema.OUTDOORS), at(12, 660, 1440) to BlockTile(byteArrayOf(12, 0), MapSchema.OUTDOORS),
+                    at(12, 661, 1440) to BlockTile(ByteArray(0)), at(12, 660, 1441) to BlockTile.NONE, at(12, 661, 1441) to BlockTile(byteArrayOf(12, 3), MapSchema.PUBLIC),
+                ),
+            ),
+        )
+        store.stage(BlockContent(block, v1, 6, mapOf(at(13, 1320, 2880) to BlockTile(byteArrayOf(3)), at(13, 1321, 2880) to BlockTile(byteArrayOf(4)))))
+        return BothStores(store, loose)
+    }
+
+    @Test
+    fun aCopyHalfInEachStoreIsReadAsOne() = BlockStore(root).use { store ->
+        val b = both(store)
+        fun read(z: Int, x: Int, y: Int) = b.read("s/osm@v1", z, x, y, "pbf")?.toList().also { assertEquals(it, b.read("s/osm@v1", "$z/$x/$y.pbf")?.toList()) }
+        assertEquals(listOf<Byte>(1), read(11, 330, 720), "the block before the loose tile")
+        assertEquals(listOf<Byte>(12, 0), read(12, 660, 1440))
+        assertEquals(emptyList<Byte>(), read(12, 661, 1440), "held, and empty")
+        assertEquals(null, read(12, 660, 1441), "the source has none")
+        assertEquals(listOf<Byte>(3), read(13, 1320, 2880), "staged before loose")
+        assertEquals(listOf<Byte>(4), read(13, 1321, 2880))
+        assertEquals(listOf<Byte>(14), read(14, 2640, 5760))
+        assertEquals(null, read(14, 2641, 5760))
+        assertNull(b.read("s/osm@v2", 12, 660, 1440, "pbf"), "another version is another copy")
+        assertNull(b.read("s/osm", 12, 660, 1440, "pbf"))
+        assertNull(b.read("s/osm@v1", 12, 660, 1440, "png"))
+        // What is no tile's path is the loose store's.
+        assertContentEquals(byteArrayOf(6), b.read("s/glyphs", "Noto Sans/0-255.pbf"))
+        assertTrue(b.has("s/glyphs", "Noto Sans/0-255.pbf"))
+
+        val tiles = ArrayList<Triple<Int, Int, Int>>().also { l -> BlockTiles.forEach(block) { z, x, y -> l += Triple(z, x, y) } } + Triple(10, 165, 360)
+        val held = tiles.filter { (z, x, y) -> b.has("s/osm@v1", z, x, y, "pbf") }
+        assertEquals(8, held.size, "the one the source has none of is held")
+        assertEquals(held, tiles.filter { (z, x, y) -> b.has("s/osm@v1", "$z/$x/$y.pbf") })
+        assertEquals(held, tiles.zip(b.hasEach("s/osm@v1", tiles, "pbf").toList()).filter { it.second }.map { it.first })
+        assertEquals(listOf(2L, 0L, null, 1L, 1L), listOf(Triple(12, 660, 1440), Triple(12, 661, 1440), Triple(12, 660, 1441), Triple(13, 1321, 2880), Triple(14, 2640, 5760)).map { (z, x, y) -> b.size("s/osm@v1", z, x, y, "pbf") })
+        assertEquals(listOf<Any?>(MapSchema.OUTDOORS, MapSchema.PUBLIC, MapSchema.UNKNOWN), listOf(b.schema("s/osm@v1", 12, 660, 1440, "pbf"), b.schema("s/osm@v1", "12/661/1441.pbf"), b.schema("s/osm@v1", 14, 2640, 5760, "pbf")))
+        assertContentEquals(TileHash.map(byteArrayOf(12, 0)), b.hash("s/osm@v1", 12, 660, 1440, "pbf"))
+        assertContentEquals(TileHash.map(byteArrayOf(14)), b.hash("s/osm@v1", 14, 2640, 5760, "pbf"))
+    }
+
+    @Test
+    fun squaresRowsAndKeysAreOfBothStores() = BlockStore(root).use { store ->
+        val b = both(store)
+        fun of(z: Int, x: Int, y: Int) = Cells.keyOf("s", "osm", z, x, y).let { c -> ArrayList<Pair<Int, Int>>().also { out -> Cells.forEachTile(c, b.mask("s/osm@v1", "pbf", c)) { tx, ty -> out += tx to ty } }.toSet() }
+        assertEquals(setOf(660 to 1440, 661 to 1440, 660 to 1441, 661 to 1441), of(12, 660, 1440))
+        assertEquals(setOf(1320 to 2880, 1321 to 2880), of(13, 1320, 2880))
+        assertEquals(setOf(2640 to 5760), of(14, 2640, 5760))
+        val row = SpanList()
+        b.spans("s/osm@v1", "pbf", 13, 2880, 1000, 2000, row)
+        assertEquals(2L, row.unionLength(), "one in both counts once")
+        row.clear()
+        b.spans("s/osm@v1", "pbf", 12, 1440, 661, 700, row)
+        assertEquals(1L, row.unionLength(), "clipped to the box")
+        val keys = ArrayList<String>()
+        b.forEachKey(listOf("s/osm@v1")) { keys += it }
+        assertEquals(8, keys.size)
+        assertEquals(8, keys.toSet().size)
+        assertTrue("s/osm@v1/13/1321/2880.pbf" in keys && "s/osm@v1/14/2640/5760.pbf" in keys)
+    }
+
+    @Test
+    fun aTileThatMovedIntoABlockIsNotLostAndOneThatWentWithItIs() = BlockStore(root).use { store ->
+        val b = both(store)
+        val ledger = ArrayList<Pair<String, Boolean>>()
+        val picks = ArrayList<Pair<BlockKey, Boolean>>()
+        cache.forEachKey { } // the cache's index is whole, so what comes is what changes
+        cache.onIndex += b.unlessMoved { key, present -> ledger += key to present }
+        b.follow({ key, present -> ledger += key to present }) { key, again -> picks += key to again }
+        cache.remove("s/osm@v1/13/1320/2880.pbf") // staged too
+        assertEquals(emptyList(), ledger)
+        cache.remove("s/osm@v1/14/2640/5760.pbf")
+        assertEquals(listOf("s/osm@v1/14/2640/5760.pbf" to false), ledger)
+        ledger.clear()
+        // The block goes; its root is loose too, so that tile is still held.
+        store.delete(store.files(block).first { !it.staged }.id)
+        assertEquals(setOf(660 to 1440, 661 to 1440, 660 to 1441, 661 to 1441).map { (x, y) -> "s/osm@v1/12/$x/$y.pbf" to false }.toSet(), ledger.toSet())
+        assertEquals(listOf(block to true), picks)
+        ledger.clear()
+        picks.clear()
+        store.commit(BlockContent(block, v1, 9, mapOf(at(11, 330, 720) to BlockTile(byteArrayOf(11)))))
+        assertEquals(listOf("s/osm@v1/11/330/720.pbf" to true), ledger)
+        assertEquals(listOf(block to false), picks)
     }
 
     /** A store that knows tiles by their numbers alone, as the block store does. */

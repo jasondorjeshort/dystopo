@@ -11,6 +11,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockMeta
 import io.github.jasondorjeshort.dystopo.areas.BlockName
 import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
+import io.github.jasondorjeshort.dystopo.areas.BlockTileInfo
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.DamagedBlockException
 import io.github.jasondorjeshort.dystopo.areas.DamagedTileException
@@ -81,6 +82,7 @@ class BlockStore internal constructor(
     /** The files of one [BlockMeta] in one place. */
     internal class Folder(val layer: BlockLayer, val staged: Boolean, val meta: BlockMeta) {
         val path = (if (staged) "$STAGING/" else "") + layer.route + "/" + meta.id
+        val copyName = meta.dataset + meta.version.name?.let { "@$it" }.orEmpty()
     }
 
     /** One file from its writing to its delete: what the listing's entries for it share. */
@@ -90,6 +92,9 @@ class BlockStore internal constructor(
 
         /** Deleted, or about to be: not opened again. */
         @Volatile var gone = false
+
+        /** T572a: the tiles the file holds, once known, where its name does not say it. */
+        @Volatile var holds: BlockTiles? = null
     }
 
     /**
@@ -109,6 +114,9 @@ class BlockStore internal constructor(
         val inTrunkFile: Boolean get() = tile != null
         val fetchedAtMs: Long get() = name.fetchedAtMs
 
+        /** T572a: the copy its tiles are of, named as the held reader names one: `<source>/<route>[@<version>]`. */
+        val copyName: String get() = folder.copyName
+
         /** What it holds; not of a trunk file, which holds many. */
         val key: BlockKey get() = tile ?: BlockKey(layer, name.z, name.x, name.y).also { check(!name.trunkFile) { "a trunk file has no key" } }
 
@@ -127,6 +135,9 @@ class BlockStore internal constructor(
             val bad = write.damaged.filter { tile == null || it == TileId(tile.z, tile.x, tile.y) }.minOfOrNull { it.z } ?: return d
             return minOf(d, bad - 1).takeIf { it >= key.z }
         }
+
+        /** T572a: what the name says it holds; null when only the file can tell: of a staged one, or one complete to nothing. */
+        internal fun named(): BlockTiles? = if (staged) null else (if (tile == null) name.depth else tile.z.takeIf { counts })?.takeIf { it in key.z..key.holds }?.let { BlockTiles.whole(key, it) }
 
         internal fun fileName() = name
         internal fun inTile(key: BlockKey, counts: Boolean) = Held(folder, name, 0L, key, write, counts)
@@ -151,8 +162,26 @@ class BlockStore internal constructor(
     /** A file found damaged when only asked what is held. */
     private class Suspect(val file: File, val name: BlockName, val layer: BlockLayer, val staged: Boolean, val why: String)
 
+    /**
+     * T572a: what one write or delete did to the tiles of [key] held under the copy [copy] ([Held.copyName]), the staged files with
+     * the others: the tiles no file holds any more, those that none held before, and whether one is now other bytes than it was.
+     */
+    class Change(val copy: String, val key: BlockKey, val gone: BlockTiles, val came: BlockTiles, val rewritten: Boolean)
+
+    /**
+     * T572a: told of every change of a block or trunk tile after it is made, once a call, under no lock of the store: all three can
+     * be empty, when the same tiles lie in another file now. Not of a trunk file. A file found damaged is told of too.
+     */
+    @Volatile var onChange: ((Change) -> Unit)? = null
+
+    /** Changes not told yet. */
+    private val untold = ArrayList<Change>()
+
     private val lock = Any()
     private var ready = false
+
+    /** The first listing is under way: what it finds is no change. */
+    private var scanning = false
     private val blocks = HashMap<Long, List<Held>>()
     private val staging = HashMap<Long, List<Held>>()
     private val trunks = ArrayList<Held>()
@@ -202,6 +231,47 @@ class BlockStore internal constructor(
     /** Every file: blocks, trunk tiles and trunk files, then the staged ones. */
     fun all(): List<Held> = synchronized(lock) { scan(); blocks.values.flatten() + trunks + staging.values.flatten() }
 
+    /** T572a: the files of [key], the last fetched first and the staged ones last: [copies] without the trunk files, so nothing is opened. */
+    fun files(key: BlockKey): List<Held> = synchronized(lock) {
+        scan()
+        val c = code(key)
+        blocks[c].orEmpty().sortedByDescending { it.fetchedAtMs } + staging[c].orEmpty().sortedByDescending { it.fetchedAtMs }
+    }
+
+    /** T572a: whether it holds neither a block nor a trunk tile, staged ones included. */
+    val isEmpty: Boolean get() = synchronized(lock) { scan(); blocks.isEmpty() && staging.isEmpty() }
+
+    /**
+     * T572a: the tiles [held] holds, those found damaged left out. By its name; a staged file is opened for it once in the process.
+     * Nothing when it cannot be read. Not of a trunk file.
+     */
+    fun tilesOf(held: Held): BlockTiles {
+        val all = known(held) ?: reading(held, asking = true) { it.block?.held }.orNull()?.also { held.write.holds = it } ?: return BlockTiles()
+        return all - damagedTiles(held)
+    }
+
+    private fun known(held: Held): BlockTiles? = held.named() ?: held.write.holds
+
+    private fun damagedTiles(held: Held): BlockTiles =
+        held.write.damaged.fold(BlockTiles()) { a, t -> if (BlockKey.of(held.layer, t.z, t.x, t.y) == held.key) a.plus(BlockTiles.index(held.key, t.z, t.x, t.y)) else a }
+
+    /** T572a: what the file says of tile z/x/y without its bytes; null when it does not hold it. */
+    fun info(held: Held, z: Int, x: Int, y: Int): BlockTileInfo? {
+        val i = if (BlockKey.of(held.layer, z, x, y) == held.key) BlockTiles.index(held.key, z, x, y) else return null
+        return if (tilesOf(held).has(i)) reading(held, asking = true) { it.block?.info(i) }.orNull() else null
+    }
+
+    /** T572a: the bytes of the files on the disk, the staged ones apart: a stopped download's, which nothing shows as saved. */
+    class Bytes(val saved: Long, val staged: Long)
+
+    val bytes: Bytes get() = synchronized(lock) { scan(); Bytes((blocks.values.flatten() + trunks).sumOf { it.bytes }, staging.values.sumOf { l -> l.sumOf { it.bytes } }) }
+
+    /** T572a: lists the files and looks into the staged ones, so that no later question waits for it: a start's, on a thread of its own. */
+    fun warm() {
+        val staged = synchronized(lock) { scan(); staging.values.flatten() }
+        staged.forEach { tilesOf(it) }
+    }
+
     fun trouble(): Trouble = synchronized(lock) {
         scan()
         val tiles = (blocks.values.flatten() + trunks + staging.values.flatten()).flatMap { h -> h.write.damaged.map { "${h.path}: $it" } }
@@ -238,7 +308,11 @@ class BlockStore internal constructor(
             try {
                 o.trunk?.tile(z, x, y) ?: o.block?.let { b -> if (BlockKey.of(b.key.layer, z, x, y) == b.key) b.tile(BlockTiles.index(b.key, z, x, y)) else null }
             } catch (e: DamagedTileException) {
-                synchronized(held.write) { held.write.damaged += TileId(z, x, y) }
+                val t = TileId(z, x, y)
+                val new = synchronized(held.write) { (t !in held.write.damaged).also { held.write.damaged += t } }
+                if (new && onChange != null && !held.isTrunkFile && !held.inTrunkFile) synchronized(lock) {
+                    if (holds(held)) untold += Change(held.copyName, held.key, BlockTiles().plus(BlockTiles.index(held.key, z, x, y)) - beside(held), BlockTiles(), rewritten = false)
+                }
                 throw e
             }
         }
@@ -287,13 +361,13 @@ class BlockStore internal constructor(
                 opened(held) ?: return Got.Lost
             } catch (e: DamagedBlockException) {
                 damaged(held, e.message ?: "damaged", asking)
+                tell()
                 return if (asking) Got.Lost else Got.Damaged
             } catch (e: IOException) {
-                return failed(held)
+                return failed(held).also { tell() }
             }
-            synchronized(o) {
-                if (o.closed) return@synchronized
-                return try {
+            val got: Got<T>? = synchronized(o) {
+                if (o.closed) null else try {
                     Got.Value(read(o))
                 } catch (e: DamagedTileException) {
                     Got.Damaged
@@ -309,6 +383,7 @@ class BlockStore internal constructor(
                     failed(held)
                 }
             }
+            if (got != null) return got.also { if (it !is Got.Value) tell() }
         }
     }
 
@@ -410,6 +485,7 @@ class BlockStore internal constructor(
                 }
             }
         }
+        tell()
     }
 
     private fun path(f: File) = f.relativeTo(root).invariantSeparatorsPath
@@ -430,30 +506,39 @@ class BlockStore internal constructor(
      * staged files the block was completed from). Throws an [IOException] when it cannot be written; nothing is lost then.
      * When the folder could not be synced they stay, and are in [copies] as before. The block's fetched-at is at least one
      * past the newest held of its delivery, whatever the phone's clock says: read it from the answer.
+     *
+     * T572a: [safe] is called with the new file once a power cut cannot take it back, before anything it replaces goes: only then
+     * may the caller delete what it was made from. It is not called when the folder could not be synced; false keeps the copies.
      */
-    fun commit(block: BlockContent, frees: Collection<String> = emptyList()): Held = write(block, staged = false, newest = true).replacing(frees)
+    fun commit(block: BlockContent, frees: Collection<String> = emptyList(), safe: (Held) -> Boolean = { true }): Held = telling { write(block, staged = false, newest = true).replacing(frees, safe) }
 
     /**
      * Keeps the tiles of a block a stop left unfinished. What was staged of the same delivery and is not in [block] is carried
-     * over into the one file; another version's stays a file of its own, as does one a later app wrote.
+     * over into the one file; another version's stays a file of its own, as does one a later app wrote. [safe] as [commit]'s.
      */
-    fun stage(block: BlockContent): Held {
+    fun stage(block: BlockContent, safe: (Held) -> Boolean = { true }): Held = telling {
         settle()
         val before = staged(block.key).filter { it.meta == block.meta }.mapNotNull { h -> reading(h) { it.block?.forRewrite(skipDamaged = true) }.orNull()?.let { h to it } }
         val kept = before.fold(emptyMap<Int, BlockTile>()) { newest, (_, older) -> older.tiles + newest }
         val merged = if (kept.isEmpty()) block else BlockContent(block.key, block.meta, block.fetchedAtMs, kept + block.tiles, block.rank.takeIf { block.key.layer != BlockLayer.MAP })
-        return write(merged, staged = true, newest = true).replacing(before.map { it.first.id })
+        write(merged, staged = true, newest = true).replacing(before.map { it.first.id }, safe)
     }
 
     /**
      * Rewrites [held] without its levels under [depth] (`ReleaseAct.Cut`). Null, and the file stays whole, when a tile that
-     * would be kept cannot be read or a later version wrote what this one cannot carry over.
+     * would be kept cannot be read or a later version wrote what this one cannot carry over. [safe] as [commit]'s, but where it
+     * says false the shorter file goes and the answer is null.
      */
-    fun cut(held: Held, depth: Int): Held? {
+    fun cut(held: Held, depth: Int, safe: (Held) -> Boolean = { true }): Held? = telling {
         settle()
-        val c = reading(held) { it.block?.forRewrite(depth) }.orDamage(held) ?: return null
-        return write(c.cut(depth), held.staged, newest = false).replacing(listOf(held.id))
+        val c = reading(held) { it.block?.forRewrite(depth) }.orDamage(held) ?: return@telling null
+        var go = true
+        val short = write(c.cut(depth), held.staged, newest = false).replacing(listOf(held.id)) { s -> safe(s).also { go = it } }
+        if (go) short else null.also { delete(short.id) }
     }
+
+    /** Runs [write] and tells of its changes, also when it fails. */
+    private inline fun <T> telling(write: () -> T): T = try { write() } finally { tell() }
 
     /**
      * Writes the trunk file of [meta]: [fill] adds the tiles in the order of their ids ([TrunkFile.Writer]). Streamed, its
@@ -487,14 +572,31 @@ class BlockStore internal constructor(
         }
     }.first
 
-    private fun write(b: BlockContent, staged: Boolean, newest: Boolean): Pair<Held, Boolean> =
-        place(Folder(b.key.layer, staged, b.meta), BlockName(b.key.z, b.key.x, b.key.y, b.depth, b.rank, b.fetchedAtMs), newest) { tmp, at ->
+    private fun write(b: BlockContent, staged: Boolean, newest: Boolean): Pair<Held, Boolean> {
+        val folder = Folder(b.key.layer, staged, b.meta)
+        val before = if (onChange == null) emptyList() else files(b.key).filter { it.copyName == folder.copyName }.onEach { tilesOf(it) }
+            .mapNotNull { h -> reading(h, asking = true) { it.block }.orNull() }
+        return place(folder, BlockName(b.key.z, b.key.x, b.key.y, b.depth, b.rank, b.fetchedAtMs), newest, b.held) { tmp, at ->
             val bytes = BlockFile.encode(b.at(at))
             FileOutputStream(tmp).use { it.write(bytes) }
+        }.also { (new, _) ->
+            val now = if (before.isEmpty()) null else reading(new, asking = true) { it.block }.orNull()
+            if (now != null && before.any { was -> now.differs(was) }) synchronized(lock) { untold += Change(new.copyName, new.key, BlockTiles(), BlockTiles(), rewritten = true) }
         }
+    }
+
+    /** Whether a tile both have is not the same: told from the two indexes. */
+    private fun OpenBlock.differs(o: OpenBlock): Boolean {
+        for (i in 0 until BlockTiles.whole(key, key.holds).count) {
+            val a = info(i) ?: continue
+            val b = o.info(i) ?: continue
+            if (a.crc != b.crc || a.bytes != b.bytes || a.schema != b.schema) return true
+        }
+        return false
+    }
 
     /** The new file; those it replaces go only when its name is known to be on the disk. */
-    private fun Pair<Held, Boolean>.replacing(ids: Collection<String>): Held = also { (new, synced) -> if (synced) delete(ids - new.id) }.first
+    private fun Pair<Held, Boolean>.replacing(ids: Collection<String>, safe: (Held) -> Boolean): Held = also { (new, synced) -> if (synced && safe(new)) delete(ids - new.id) }.first
 
     /**
      * A name no file has or is getting: [name] at its time, or later by as little as it takes ([newest]: past every held one of
@@ -510,7 +612,7 @@ class BlockStore internal constructor(
     }
 
     /** Temporary name, sync, rename, the folder's sync: the new file, held from the rename on, and whether that sync succeeded. */
-    private fun place(f: Folder, wish: BlockName, newest: Boolean, write: (File, Long) -> Unit): Pair<Held, Boolean> {
+    private fun place(f: Folder, wish: BlockName, newest: Boolean, holds: BlockTiles? = null, write: (File, Long) -> Unit): Pair<Held, Boolean> {
         settle()
         val folder = folderOf(f.layer, f.staged, f.meta)
         val dir = File(root, folder.path)
@@ -523,7 +625,7 @@ class BlockStore internal constructor(
         LIVE += part.absolutePath
         try {
             write(part, name.fetchedAtMs)
-            held = Held(folder, name, part.length())
+            held = Held(folder, name, part.length()).also { it.write.holds = holds }
             ReplaceFile.replace(part, target) { from, to ->
                 synchronized(lock) {
                     rename(from, to)
@@ -568,6 +670,7 @@ class BlockStore internal constructor(
         val dirs = LinkedHashSet<File>()
         for (id in ids) {
             val held = find(id) ?: continue
+            if (onChange != null && !held.isTrunkFile && !held.inTrunkFile) files(held.key).filter { it.copyName == held.copyName }.forEach { tilesOf(it) } // T572a: known before it goes
             // From here no read opens it; one under way ends before the close.
             held.write.gone = true
             close(held)
@@ -582,6 +685,7 @@ class BlockStore internal constructor(
             }
         }
         dirs.forEach { sync(it) }
+        tell()
         return gone
     }
 
@@ -602,15 +706,47 @@ class BlockStore internal constructor(
     }
 
     private fun remember(held: Held) {
-        if (held.isTrunkFile) trunks += held else placeOf(held).let { m -> code(held.key).let { m[it] = m[it].orEmpty() + held } }
+        if (held.isTrunkFile) trunks += held else noting(held) { placeOf(held).let { m -> code(held.key).let { m[it] = m[it].orEmpty() + held } } }
+    }
+
+    /**
+     * T572a: [change] of the listing by [held], kept for [tell]. No file is opened under the lock: one whose tiles are not known (it
+     * could not be read) counts as holding all of them when it goes, and as none beside another.
+     */
+    private fun <T> noting(held: Held, change: () -> T): T {
+        if (onChange == null || scanning) return change()
+        fun listed() = placeOf(held)[code(held.key)].orEmpty().any { it.write === held.write }
+        val was = listed()
+        return change().also {
+            val now = listed()
+            if (was != now) {
+                val only = (known(held) ?: BlockTiles.whole(held.key, held.key.holds)) - beside(held)
+                untold += Change(held.copyName, held.key, if (now) BlockTiles() else only, if (now) only else BlockTiles(), rewritten = false)
+            }
+        }
+    }
+
+    /** Under [lock]: the tiles of [held]'s copy that the other files of its block are known to hold. */
+    private fun beside(held: Held): BlockTiles = (blocks[code(held.key)].orEmpty() + staging[code(held.key)].orEmpty())
+        .filter { it.write !== held.write && it.copyName == held.copyName }.fold(BlockTiles()) { a, h -> a + ((known(h) ?: BlockTiles()) - damagedTiles(h)) }
+
+    /** Tells [onChange] what changed, one [Change] a copy and block; never under the lock. */
+    private fun tell() {
+        if (Thread.holdsLock(lock)) return
+        val list = synchronized(lock) { if (untold.isEmpty()) return else untold.toList().also { untold.clear() } }
+        val f = onChange ?: return
+        for (of in list.groupBy { it.copy to it.key }.values) f(
+            of.reduce { a, b -> Change(a.copy, a.key, (a.gone - b.came) + b.gone, (a.came - b.gone) + b.came, a.rewritten || b.rewritten) },
+        )
     }
 
     private fun holds(held: Held): Boolean =
         (if (held.isTrunkFile || held.inTrunkFile) trunks else placeOf(held)[code(held.key)].orEmpty()).any { it.write === held.write }
 
     /** Whether that very file was held; it is not after. */
-    private fun forget(held: Held): Boolean {
-        if (held.isTrunkFile || held.inTrunkFile) return trunks.removeAll { it.write === held.write }
+    private fun forget(held: Held): Boolean = if (held.isTrunkFile || held.inTrunkFile) trunks.removeAll { it.write === held.write } else noting(held) { take(held) }
+
+    private fun take(held: Held): Boolean {
         val m = placeOf(held)
         val k = code(held.key)
         val rest = m[k].orEmpty().filterNot { it.write === held.write }
@@ -623,11 +759,13 @@ class BlockStore internal constructor(
         if (ready) return
         val t0 = System.nanoTime()
         ready = true
+        scanning = true
         File(root, ASIDE).listFiles().orEmpty().sorted().forEach { aside += "$ASIDE/${it.name}" }
         for (staged in listOf(false, true)) for (layer in BlockLayer.entries) {
             val base = File(if (staged) File(root, STAGING) else root, layer.route)
             for (dir in base.listFiles { f -> f.isDirectory }.orEmpty().sorted()) scan(dir, layer, staged)
         }
+        scanning = false
         scanMs = (System.nanoTime() - t0) / 1_000_000
     }
 

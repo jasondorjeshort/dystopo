@@ -145,6 +145,16 @@ class HeldPicks(
         changes.incrementAndGet()
     }
 
+    /**
+     * T572a: the block store's hook, under no lock: a file of [key] came or went under an area's copy. [again]: a tile it held is
+     * now other bytes or went; else the same tiles only lie elsewhere, or new ones came.
+     */
+    fun blockChanged(key: BlockKey, again: Boolean) {
+        if (again) rewrittenCount.incrementAndGet()
+        synchronized(entries) { entries[key] }?.let { if (again) it.stored.incrementAndGet(); it.touched.incrementAndGet() }
+        changes.incrementAndGet()
+    }
+
     private fun blockOf(key: String): BlockKey? {
         val layer = when (key.substringAfter('/').substringBefore('/').substringBefore('@')) {
             BlockLayer.MAP.route -> BlockLayer.MAP

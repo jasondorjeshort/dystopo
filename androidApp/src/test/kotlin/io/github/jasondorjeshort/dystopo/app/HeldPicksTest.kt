@@ -72,6 +72,25 @@ class HeldPicksTest {
     }
 
     @Test
+    fun aBlockThatIsWrittenOrGoesIsLookedAtAgain() {
+        land(11, 330, 720)
+        picks.block(block)
+        val at = picks.generationOf(block)
+        val all = picks.generation
+        val worked = made
+        // Its tiles moved into a file: looked at again, and the same answer keeps its number.
+        picks.blockChanged(block, again = false)
+        assertTrue(picks.generation > all)
+        assertEquals(at, picks.generationOf(block))
+        assertEquals(worked + 1, made)
+        assertEquals(0L, picks.rewritten)
+        // Other bytes under the same name.
+        picks.blockChanged(block, again = true)
+        assertTrue(picks.generationOf(block) != at)
+        assertEquals(1L, picks.rewritten)
+    }
+
+    @Test
     fun aRecordThatTurnsTheOrderRoundGivesTheBlockANumberNeverGivenBefore() {
         val dates = hashMapOf("x/osm" to 1L, "y/osm" to 1L)
         val two = Holdings.Holding("two", Holdings.Kind.AREA, Holdings.Stored(8, 14), null, cells = { _, _, _, _ -> true }, parts = { key ->
