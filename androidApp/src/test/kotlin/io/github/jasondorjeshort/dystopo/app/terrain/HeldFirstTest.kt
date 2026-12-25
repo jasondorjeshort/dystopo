@@ -50,9 +50,9 @@ class HeldFirstTest {
     private fun flat(name: String, value: Float, maxZoom: Int, b: PackBounds?, whole: Boolean = false, dateMs: Long = 0) =
         ElevationSource(name, maxZoom, b, b?.let { MergedTerrain.wholeTileReach(it, 8) }, dateMs, whole) { w -> ElevationGrid(w.width, w.height, w.cellSizeMeters, FloatArray(w.width * w.height) { value }) }
 
-    private inner class OneMap(val name: String, val value: Float, maxZoom: Int, b: PackBounds = box, dateMs: Long = 0) {
+    private inner class OneMap(val name: String, val value: Float, maxZoom: Int, b: PackBounds = box, dateMs: Long = 0, wholeTiles: Boolean = false) {
         val holding = Holdings.Holding(name, Holdings.Kind.MAP, Holdings.Stored(8, 14, b), Holdings.Stored(8, maxZoom, b), VectorProfile.OPENMAPTILES, dateMs = dateMs)
-        val held = HeldMap(holding.id, 8, DemPyramid(8, maxZoom, { error("not read") }) { _, _, _ -> null }, flat(name, value, maxZoom, b, dateMs = dateMs))
+        val held = HeldMap(holding.id, 8, DemPyramid(8, maxZoom, { error("not read") }) { _, _, _ -> null }, flat(name, value, maxZoom, b, dateMs = dateMs), wholeTiles)
     }
 
     /** An area over [b] wanted to [wanted], its elevation held to [to]: it holds every tile [cells] touches, its box's own or, as on the phone, whole cells past it. */
@@ -245,6 +245,26 @@ class HeldFirstTest {
             val deeper = flat(MergedTerrain.ONLINE, 9f, 15, null)
             assertEquals(listOf(9f, 9f, 9f), row(Phone(map, emptyList(), browsed = setOf(tile(z)), online = deeper, byDepth = true)), "z$z, online deeper")
         }
+    }
+
+    @Test
+    fun aMapThatHoldsItsEdgeTilesWholeAnswersInTheWholeTileWithNoFade() {
+        for (z in listOf(11, 14)) {
+            val (_, x, y) = tile(z)
+            val b = PackBounds(-122.5, 46.0, WebMercator.xToLon(x + 0.75, z), 47.5)
+            fun row(p: Phone) = p.read(MercatorWindow(z, x * 256, y * 256 + 128, 256, 1)).values.toSet()
+            fun map(max: Int = 14, whole: Boolean = true) = listOf(OneMap("map", 1f, max, b, wholeTiles = whole))
+            assertEquals(setOf(1f), row(Phone(map(), emptyList(), browsed = setOf(tile(z)), online = net)), "z$z, one browsed")
+            assertEquals(setOf(1f), row(Phone(map(), emptyList(), online = net)), "z$z, none browsed")
+            // The tile beside it is none of the map's.
+            assertEquals(9f, Phone(map(), emptyList(), online = net).read(MercatorWindow(z, x * 256 + 300, y * 256 + 128, 1, 1)).values[0], "z$z, the next tile")
+            // One that may be cut fades into the other over the last 300 m of its box.
+            assertTrue(row(Phone(map(whole = false), emptyList(), browsed = setOf(tile(z)), online = net)).any { it > 1f && it < 9f }, "z$z, cut")
+            assertEquals(setOf(9f), row(Phone(map(), emptyList(), browsed = setOf(tile(z)), online = flat(MergedTerrain.ONLINE, 9f, 15, null), byDepth = true)), "z$z, online deeper")
+        }
+        // Past the zoom the map stores the browsed tile is the deeper.
+        val p = Phone(listOf(OneMap("map", 1f, 12, PackBounds(-122.5, 46.0, WebMercator.xToLon(tile(14).second + 0.75, 14), 47.5), wholeTiles = true)), emptyList(), browsed = setOf(tile(14)), online = net)
+        assertEquals(9f, p.height(14))
     }
 
     @Test

@@ -280,16 +280,17 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
 
 /**
  * T569: an offline map's elevation as a source of [MergedTerrain], for the views' read and the point read alike: [id] its
- * [Holdings.Holding.id], [minZoom] its first zoom, [pyramid] its tiles.
+ * [Holdings.Holding.id], [minZoom] its first zoom, [pyramid] its tiles, [wholeTiles] whether those its box cuts are whole all the
+ * same ([Pack.wholeElevation]).
  */
-class HeldMap(val id: String, val minZoom: Int, val pyramid: DemPyramid, val source: ElevationSource) {
+class HeldMap(val id: String, val minZoom: Int, val pyramid: DemPyramid, val source: ElevationSource, val wholeTiles: Boolean = false) {
     companion object {
         /** The open maps with elevation, each over [pyramidOf] its archive. */
         fun of(tiles: TileService, pyramidOf: (Pack) -> DemPyramid): List<HeldMap> = tiles.packs.regions.mapNotNull { r ->
             val h = (r.dem ?: return@mapNotNull null).header
             val box = PackBounds(h.minLon, h.minLat, h.maxLon, h.maxLat)
             val p = pyramidOf(r.dem)
-            HeldMap(r.holding.id, h.minZoom, p, ElevationSource(r.name, h.maxZoom, box, MergedTerrain.wholeTileReach(box, h.minZoom), r.dateMs) { w -> p.window(w.zoom, w.x0, w.y0, w.width, w.height) })
+            HeldMap(r.holding.id, h.minZoom, p, ElevationSource(r.name, h.maxZoom, box, MergedTerrain.wholeTileReach(box, h.minZoom), r.dateMs) { w -> p.window(w.zoom, w.x0, w.y0, w.width, w.height) }, r.dem.wholeElevation)
         }
     }
 }
