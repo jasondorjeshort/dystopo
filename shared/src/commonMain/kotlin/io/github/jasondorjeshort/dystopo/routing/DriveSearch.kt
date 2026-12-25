@@ -451,6 +451,7 @@ internal class DriveSearch(
             if (f.peekKey() + r.peekKey() >= mu) break
             if (expanded >= maxStates && (mu == Double.POSITIVE_INFINITY || model.lift)) { // T480: a lifted search's budget is hard
                 // T89: the budget, in junctions as the node search counts them (T281: states / DRIVE_STATES_PER_JUNCTION).
+                router.met?.limit() // T578b
                 return RouteResult.Failed(
                     RouteFailure.SEARCH_LIMIT,
                     "no route found within the search limit ($maxSettled junctions settled, ${router.distanceText(networkM[0])} of " +

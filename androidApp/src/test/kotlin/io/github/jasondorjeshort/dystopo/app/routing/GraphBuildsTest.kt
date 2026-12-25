@@ -256,9 +256,86 @@ class GraphBuildsTest {
             assertTrue(wait(had).plansAgain(how, listOf("tiles 8", 3L, had[2])), "$how: a tile changed, or a map went")
             assertTrue(wait(had + "metres").plansAgain(how, had + "miles"), "$how: a setting changed")
             assertTrue(wait(null).plansAgain(how, had), "$how: not known what it was planned on")
+            assertFalse(wait(null).plansAgain(how, null), "$how: not known then nor now: nothing says that a piece came")
         }
         for (how in listOf(GraphBuilds.End.CANCELLED, GraphBuilds.End.REFUSED, GraphBuilds.End.FAILED)) assertFalse(wait(null).plansAgain(how, had), "$how: said, not planned")
         assertEquals(had, wait(had).on(RouteAsk.ID, "Your route").standing, "the pieces a download changed are measured against the route's own plan")
+    }
+
+    /** The card and the app's clock: [now] is the card, [pieces] what a plan is made on; a plan may find that navigation began while it ran. */
+    private inner class Phone(var now: CardNow, var pieces: Any?, val whilePlanning: Phone.() -> Unit = {}) : Settling.On {
+        val settling = Settling(this)
+        val did = ArrayList<String>()
+        val said = ArrayList<String?>()
+        var again: (() -> Unit)? = null
+        override fun step(w: ReplanWait) = w.step(now)
+        override fun standing() = pieces
+        override fun later(again: () -> Unit) { this.again = again }
+        override fun replan(w: ReplanWait, how: GraphBuilds.End) {
+            did += "plan"
+            whilePlanning()
+            if (w.step(now) == ReplanStep.RUN) did += "shown" else settling.settle(w, how)
+        }
+        override fun downloaded(w: ReplanWait, how: GraphBuilds.End) { did += "downloaded" }
+        override fun say(w: ReplanWait, text: String?) { said += text }
+        override fun did(w: ReplanWait, how: GraphBuilds.End, what: String) { did += what }
+        fun tick() { val a = again; again = null; a?.invoke() }
+    }
+
+    private fun waiting(planId: String? = "r1", line: String = WAY_PREPARING, standing: Any? = 1) = ReplanWait(RouteAsk.ID, ROUTE_ASK_NAME, a1, b1, TravelMode.HIKE, "Route", planId, line, standing = standing, rounds = 1)
+
+    @Test
+    fun aRouteIsNotReplacedUntilNavigationHasEnded() {
+        val p = Phone(card(busy = true), pieces = 2)
+        p.settling.settle(waiting(), GraphBuilds.End.READY)
+        repeat(3) { p.tick() }
+        assertEquals(List(4) { "held" }, p.did, "looked at again and again, and nothing planned")
+        assertEquals(emptyList(), p.said, "nor the line changed")
+        p.now = card()
+        p.tick()
+        assertEquals(listOf("plan", "shown"), p.did.drop(4))
+        assertNull(p.again)
+        // It began while the route was planned: that plan is not shown, and made anew afterwards.
+        val q = Phone(card(), pieces = 2) { if (did.count { it == "plan" } == 1) now = card(busy = true) }
+        q.settling.settle(waiting(), GraphBuilds.End.READY)
+        assertEquals(listOf("plan", "held"), q.did)
+        q.now = card()
+        q.tick()
+        assertEquals(listOf("plan", "held", "plan", "shown"), q.did)
+        // Another route by the time it ends.
+        val r = Phone(card(busy = true), pieces = 2)
+        r.settling.settle(waiting(), GraphBuilds.End.READY)
+        r.now = card(plan = "r2")
+        r.tick()
+        assertEquals(listOf("held", "dropped"), r.did)
+        assertNull(r.again)
+    }
+
+    @Test
+    fun aBuildThatBroughtNothingIsSaidOnce() {
+        for (known in listOf<Any?>(1, null)) for (how in listOf(GraphBuilds.End.READY, GraphBuilds.End.GONE)) {
+            val p = Phone(card(), pieces = known)
+            p.settling.settle(waiting(standing = known), how)
+            assertEquals(listOf("same") to listOf<String?>(WAY_UNBUILT), p.did to p.said, "$how, planned on $known")
+            assertNull(p.again)
+            val f = Phone(card(phase = "failed", plan = null), pieces = known)
+            f.settling.settle(waiting(planId = null, line = stillPreparingLine(0, 2), standing = known), how)
+            assertEquals(listOf("same") to listOf<String?>("Routes here could not be prepared"), f.did to f.said)
+        }
+        val updated = Phone(card(), pieces = 1)
+        updated.settling.settle(waiting(line = MAP_UPDATED), GraphBuilds.End.READY)
+        assertEquals(listOf("same") to emptyList<String?>(), updated.did to updated.said, "what has changed still has")
+        val cancelled = Phone(card(), pieces = 2)
+        cancelled.settling.settle(waiting(), GraphBuilds.End.CANCELLED)
+        assertEquals(listOf("said") to listOf<String?>(WAY_UNBUILT), cancelled.did to cancelled.said)
+    }
+
+    @Test
+    fun aRouteWhoseNextPlanFailsKeepsItsLine() {
+        assertEquals(WAY_UNBUILT, keptLine(WAY_PREPARING))
+        assertEquals(WAY_UNBUILT, keptLine(packBuildingLine("Rainier")))
+        assertEquals(MAP_UPDATED, keptLine(MAP_UPDATED))
+        assertNull(keptLine(null))
     }
 
     @Test

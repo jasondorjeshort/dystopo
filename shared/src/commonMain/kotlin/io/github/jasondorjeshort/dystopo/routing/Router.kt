@@ -1062,6 +1062,7 @@ class TileRouter(
             }
             val r = route(View(tiles, overlay, detail, model.metric), model, fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
             // T89: a component-summary refusal is final; only a search the overlay could not carry is repeated in full (within the budget).
+            // T578b: what it met stands: the one in full may end at its limit before it comes that far.
             if (r !is RouteResult.Failed || r.reason != RouteFailure.NOT_CONNECTED || r.details["componentSummary"] == true) return r
         }
         return route(View(tiles), model, fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
@@ -1071,7 +1072,6 @@ class TileRouter(
         view: View, model: CostModel, fromLat: Double, fromLon: Double, toLat: Double, toLon: Double,
         mode: TravelMode, maxSnapM: Double, name: String, ids: UuidGenerator,
     ): RouteResult {
-        met?.begin() // T578b: the search in full meets them all again
         // T73: drive mode snaps only onto roads cars may use, in graphs built with the road data.
         val accept: ((GraphPiece, Int) -> Boolean)? = if (mode == TravelMode.DRIVE) { p, e -> p.graph.source.drive && model.usable(p.graph, e) } else null
         val s = snap(view, fromLat, fromLon, maxSnapM, accept) ?: return offNetwork(view, model, RouteFailure.START_OFF_NETWORK, "start", fromLat, fromLon, maxSnapM)
@@ -1499,6 +1499,7 @@ class TileRouter(
                 if (f.peekKey() + r.peekKey() >= mu) break
                 if (expanded >= maxSettled && (mu == Double.POSITIVE_INFINITY || model.lift)) {
                     // T89: the budget: fail plainly instead of searching on through every pack. T480: a lifted search's is hard.
+                    met?.limit() // T578b
                     return RouteResult.Failed(
                         RouteFailure.SEARCH_LIMIT,
                         "no route found within the search limit ($maxSettled junctions settled, ${d(networkM[0])} of " +

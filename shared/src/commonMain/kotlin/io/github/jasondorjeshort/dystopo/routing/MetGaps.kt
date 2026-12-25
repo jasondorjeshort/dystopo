@@ -10,6 +10,7 @@ package io.github.jasondorjeshort.dystopo.routing
  * - after a route was found, the gaps are those under its cost. No other missing tile can better it, wherever it lies;
  * - after a search that found none, those that both ends' networks run into; none when the network that was searched to its end runs
  *   into none: then no piece still to be built joins the two;
+ * - after a search that ended at its limit, all it met: each may join the two, or not;
  * - after any other failure, none: nothing is known.
  *
  * Not for two routes at once.
@@ -41,6 +42,9 @@ class MetGaps {
 
     /** None was, and the network around end [exhausted] (0 the start, 1 the end) was searched whole. */
     internal fun apart(exhausted: Int) { gaps = if (met[exhausted].isEmpty()) emptyList() else all() }
+
+    /** The search ended at its limit with neither network searched whole. */
+    internal fun limit() { gaps = all() }
 
     private fun all(): List<Gap> = (met[0].values + met[1].values).sortedBy { it.bound }.distinctBy { it.x to it.y }
 }

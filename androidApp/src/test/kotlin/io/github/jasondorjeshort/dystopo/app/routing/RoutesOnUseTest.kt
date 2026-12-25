@@ -150,6 +150,42 @@ class RoutesOnUseTest {
         assertTrue(said(gaps = emptyList()).message.startsWith("No way through: "))
     }
 
+    /** T578b: a search that ended at its limit, or a drive with no major roads to go on over, may have met what joins the ends. */
+    @Test
+    fun aSearchThatEndedAtItsLimitAsksForWhatItMet() {
+        val g = Ground("##.", "ooo", "##o")
+        val blocks = listOf(MetGaps.Gap(302, 701, 10.0), MetGaps.Gap(300, 700, 11.0), MetGaps.Gap(300, 701, 12.0))
+        for (reason in listOf(RouteFailure.SEARCH_LIMIT, RouteFailure.ROADS_MISSING)) {
+            val f = RouteResult.Failed(reason, "the search's words")
+            assertEquals(listOf(sq(2, 1), sq(0, 1)), RouteStop.gaps(f, blocks, true, at(g)), "$reason")
+            assertEquals(emptyList(), RouteStop.gaps(f, emptyList(), true, at(g)), "$reason: it met none, so nothing is known to help")
+        }
+        val f = RouteResult.Failed(RouteFailure.SEARCH_LIMIT, "the search's words", mapOf("expanded" to 600_000))
+        fun said(leftOut: Boolean = false, refused: Boolean = false, building: Boolean = false, gaps: List<Square> = listOf(sq(2, 1))) =
+            RouteStop.named(f, at(g), { leftOut }, { refused }, { building }, { _, _ -> null }, ContourUnits.METERS, drive = false, gaps = gaps)
+        assertEquals("No route yet. Part of the map was not prepared; plan the route again to go on.", said().message)
+        assertEquals("No route yet. Part of the map could not be read.", said(leftOut = true).message)
+        assertEquals(listOf("unbuilt", "unread", "refused", "preparing"), listOf(said(), said(leftOut = true), said(refused = true), said(building = true)).map { it.details["stopWhy"] })
+        assertEquals("the search's words", said().details["search"])
+        assertSame(f, said(gaps = emptyList()), "too long, or not joined: its own words")
+    }
+
+    @Test
+    fun aBlockWithoutAPieceNearerThanTheRoadTakenIsSaid() {
+        val far = WebMercator.yToLat(700.5, 11) to WebMercator.xToLon(300.5, 11) // in the middle of a block
+        fun route(startM: Double) = Crow.plan(edge.first, edge.second, far.first, far.second, null).let { RouteResult.Found(it.copy(start = it.start.copy(distanceM = startM))) }
+        fun beside(r: RouteResult, g: Ground = Ground("#o"), from: Pair<Double, Double> = edge, to: Pair<Double, Double> = far) = RouteStop.beside(r, from, to, 300.0, at(g))
+        assertTrue(beside(route(250.0)), "the border is some 130 m away: a nearer road may lie past it")
+        assertFalse(beside(route(20.0)))
+        assertFalse(beside(route(250.0), Ground("##")) || beside(route(250.0), Ground("#")), "a piece, or no map there")
+        assertTrue(beside(RouteResult.Failed(RouteFailure.START_OFF_NETWORK, "off")))
+        assertFalse(beside(RouteResult.Failed(RouteFailure.END_OFF_NETWORK, "off")), "the other end")
+        assertTrue(beside(RouteResult.Failed(RouteFailure.END_OFF_NETWORK, "off"), from = far, to = edge))
+        assertFalse(beside(RouteResult.Failed(RouteFailure.NOT_CONNECTED, "apart")))
+        assertEquals("No trail or road within 300 m of the start. Preparing routes was cancelled; plan the route again to go on", twoLines("No trail or road within 300 m of the start.", askEndedLine(GraphBuilds.End.CANCELLED, found = false)))
+        assertEquals(WAY_UNBUILT, RoutePlanner.Planned(route(250.0), beside = true).let { foundLine(it.changed, it.ask != null, it.packName, it.areaBuilding?.name, it.unbuilt) })
+    }
+
     // ---- the card's lines ----
 
     @Test
