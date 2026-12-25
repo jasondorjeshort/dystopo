@@ -6,7 +6,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 
 ## Now
 
-- 26 of 44 tasks are merged; each one's **Status:** line on the board is the record.
+- 26 of 45 tasks are merged; each one's **Status:** line on the board is the record.
 - Three are in work, all pushed. The emulator takes them in this order; none merges before its device steps are read and its judge or reviewer has said MERGE:
   1. T578b (holds T580 at 12ee898d, reviewed): pieces on use. Its device turn began about 07:55 on the joint APK; it keeps logs for the hang T580 met once. Then it merges `main`.
   2. T568 (47d93907, reviewed): contours, shade and cliff ticks on the pick. Scripts ready; it merges `main` and needs a new APK. About 2 h, the last 46 min timed and alone. Its turn also runs T602's two open steps (an area added with a source online, `edge-trails` during a download) and T580's three (`area-readers`, `clear-restart`, `search-map`).
@@ -16,7 +16,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 ## Next
 
 1. Finish the three in that order. T574 conflicts with T580 and T578b in `docs/reference/android-app.md` ("Search inside an area kept as tiles"): keep their text and T574's first sentence.
-2. T572a (its board entry holds what the reviews left it), then T572b, T573a to T573c: one merge from T572a to T573c.
+2. T572d (elevation, by itself, in work since 2026-12-25). T572a (designed 2026-12-25, a critic reads the design; built after the three above), then T572b, T573a to T573c: one merge from T572a to T573c.
 3. T583a, T575, T576 and the lost place at an area's edge (T580's Status line), then the block alpha. Before it: the cold-start time of an edge tile in a release build (T600: about 430 ms in debug).
 4. T585, T586, T583b, T587, T589 to T591, the closing sweep, the last alpha. The sweep adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log, `route-build-notified`.
 5. At the close: the update from the base (Hatchery `main` 8ff857e holds both of this project's carry-backs), and T595's follow-ups carried back.
@@ -32,7 +32,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 
 ## Open findings
 
-- `docs/findings/2026-12-05-sky-agree-flying-spread-over-tolerance-at-one-zoom.md`: cause read, T572a mends it.
+- `docs/findings/2026-12-05-sky-agree-flying-spread-over-tolerance-at-one-zoom.md`: cause read, T572d mends it.
 - `docs/findings/2026-12-22-the-app-gone-in-the-tours-quiet-wait.md`: the next tour that loses the app names the reason.
 - `docs/findings/2026-12-25-the-app-did-not-answer-once-in-a-search-step.md`: save the evidence before any reboot.
 - `docs/findings/2026-12-24-maplibre-stops-drawing-before-the-picture-is-whole.md`: cause unknown; not seen again in forty first starts.
