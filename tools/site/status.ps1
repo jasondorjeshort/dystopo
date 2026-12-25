@@ -11,6 +11,14 @@
     - /metrics through Caddy must be 403;
     - Caddy's certificate as served: issuer kind, hours or days left, whether Windows trusts it;
     - counts from /stats and /metrics on 127.0.0.1: requests, 5xx, tiles served, live renders, errors.
+  A site behind a proxy on another machine (install.ps1 -ExternalProxy, read from site.env) has no Caddy and
+  no certificate here: the server's task, /healthz, the counts, and instead of the proxy's checks
+    - the address the server listens on (every address, or loopback only on a test instance) and that the
+      site's task holds the port;
+    - the firewall rule: enabled and matching the port, the recorded JDK's javaw.exe, the local subnet and
+      every profile, with no enabled Block rule for that program.
+  It does not prove that another machine gets through: a request from this PC to its own LAN address does
+  not pass the firewall. Open the site from another computer for that.
   It prints no URL, host name, path or log line, so its output can be pasted anywhere.
 
 .EXAMPLE
@@ -25,6 +33,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root).TrimEnd('\', '/')
 $script:failures = 0
+. (Join-Path $PSScriptRoot 'firewall.ps1')
 
 function Line([string]$what, [string]$text, [bool]$ok) {
     $mark = if ($ok) { 'ok  ' } else { 'FAIL'; $script:failures++ }
@@ -39,6 +48,7 @@ $port = [int]$siteEnv['DYSTOPO_SITE_PORT']
 $httpsPort = if ($siteEnv['DYSTOPO_SITE_HTTPS_PORT']) { [int]$siteEnv['DYSTOPO_SITE_HTTPS_PORT'] } else { 443 }
 $hostPort = if ($httpsPort -eq 443) { '' } else { ":$httpsPort" }
 $siteHost = $siteEnv['DYSTOPO_SITE_HOST']
+$external = $siteEnv['DYSTOPO_SITE_MODE'] -eq 'external-proxy'
 $tmp = Join-Path $env:TEMP ("dystopo-site-status-{0}.json" -f $PID)
 
 # GET over curl.exe: status code, milliseconds, and the body parsed as JSON when it is JSON.
@@ -60,7 +70,7 @@ $svc = New-Object -ComObject Schedule.Service
 $svc.Connect()
 $running = @{}
 foreach ($rt in @($svc.GetRunningTasks(0))) { $running[$rt.Path] = [int]$rt.EnginePID }
-foreach ($kind in @('server', 'proxy')) {
+foreach ($kind in $(if ($external) { @('server') } else { @('server', 'proxy') })) {
     $taskName = "Dystopo site $kind$Name"
     $t = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -eq '\' }
     if (-not $t) { Line "$kind task" 'not registered' $false; continue }
@@ -80,6 +90,30 @@ if ($h.code -eq 200 -and $h.body) {
     Line 'server' ("healthz {0} (0: no answer)" -f $h.code) $false
 }
 
+if ($external) {
+# --- the listening address and the firewall (a proxy on another machine) -------------------------------
+$wantAll = $siteEnv['DYSTOPO_SITE_SERVER_BIND'] -ne '127.0.0.1'
+$listeners = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)
+$taskPid = $running["\Dystopo site server$Name"]
+$ours = @($listeners | Where-Object { $_.OwningProcess -eq $taskPid })
+# Windows lists a socket on every address as 0.0.0.0, or as :: when it is an IPv6 one that takes IPv4 too.
+$onAll = @($ours | Where-Object { @('0.0.0.0', '::') -contains $_.LocalAddress }).Count -gt 0
+if ($listeners.Count -eq 0) { Line 'listening' 'nothing listens on the port' $false }
+elseif ($ours.Count -eq 0) { Line 'listening' "another program holds the port, not the site's task" $false }
+elseif ($onAll) { Line 'listening' ("on every address, {0}" -f $(if ($wantAll) { 'as configured' } else { 'but configured for loopback only' })) $wantAll }
+else { Line 'listening' ("on one address, {0}" -f $(if ($wantAll) { 'but configured for every address' } else { 'loopback only as configured (a test instance)' })) (-not $wantAll) }
+
+if (-not $wantAll) { Line 'firewall' 'no rule needed on loopback' $true }
+else {
+    try {
+        $fw = Get-SiteFirewallState $port (Join-Path $siteEnv['JAVA_HOME'] 'bin\javaw.exe')
+        if ($fw.blocking.Count -gt 0) { Line 'firewall' ("{0} enabled Block rule(s) for the site's java beat the Allow rule (install.ps1 names them)" -f $fw.blocking.Count) $false }
+        elseif ($fw.allowed) { Line 'firewall' "the rule admits the port to the site's java from the local subnet" $true }
+        else { Line 'firewall' 'no enabled rule matches the port and the recorded JDK (install.ps1 -Firewall as administrator)' $false }
+    } catch { Line 'firewall' ("the rules could not be read ({0})" -f $_.Exception.GetType().Name) $false }
+    Write-Host ("{0} {1,-16} {2}" -f 'note', 'other machines', 'not tested from here: open the site from another computer')
+}
+} else {
 # --- the proxy -----------------------------------------------------------------------------------------
 # Straight to 127.0.0.1 on the HTTPS port with the site's name, so the check does not depend on the router or the DNS.
 $curlTls = @('--resolve', "${siteHost}:${httpsPort}:127.0.0.1")
@@ -116,6 +150,7 @@ try {
     }
 } catch {
     Line 'certificate' ("no TLS answer on {0} ({1})" -f $httpsPort, $_.Exception.GetType().Name) $false
+}
 }
 
 # --- counts --------------------------------------------------------------------------------------------
