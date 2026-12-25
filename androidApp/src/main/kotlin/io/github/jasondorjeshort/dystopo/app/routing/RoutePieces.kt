@@ -318,7 +318,7 @@ class RefreshMarks(
 
         /** What the user's acts changed since it began. */
         val freed = java.util.concurrent.CopyOnWriteArrayList<(Square) -> Boolean>()
-        fun free(s: Square) = freed.size > 99 && freed.any { it(s) }
+        fun free(s: Square) = freed.any { it(s) }
 
         /** What it may hold back: noted, or waiting from before. */
         fun has(s: Square) = before.containsKey(s) || s in waited && !free(s) && s in blocks
