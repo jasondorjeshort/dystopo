@@ -214,7 +214,7 @@ internal class AreaCopies(
                 z == top -> true
                 else -> (0..3).all { down(layer, z + 1, x * 2 + (it and 1), y * 2 + (it shr 1), top) }
             }
-            val mapTop = minOf(vectorTop, BlockLayer.MAP.deepest) // an area at full detail asks to z15, where no source has a map tile
+            val mapTop = vectorTop // an area at full detail asks to z15, where no source has a map tile
             return { z, x, y -> z >= BlockLayer.MAP.root && down(BlockLayer.MAP, z, x, y, mapTop) && (demTop == null || down(BlockLayer.ELEVATION, z, x, y, demTop)) }
         }
     }

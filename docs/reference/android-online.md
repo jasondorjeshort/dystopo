@@ -140,8 +140,8 @@ the walk over the areas, `BlockMoveWork.kt` its thread, gate and notification). 
 - **A hole** (a tile the area lacks, whatever the reason) is never written as "the source has none", for the map or for elevation.
   Its block is staged, the area gets no `blocksOnly` and keeps its row and chip as they were; its next Update asks for the tile once.
 - **The mark** `blocksOnly` is given when blocks hold every tile the area's download takes (`WantedBlocks.takes`: elevation in cells of 4 by
-  4). The area pins a little more elevation than that (`Areas.pinCover` rounds to 8 by 8); a tile viewed there stays loose, and with it
-  the area stays without the mark, as after a download.
+  4). The area pins a little more elevation than that (`Areas.pinCover` rounds to 8 by 8). A tile viewed there is kept aside with its
+  block where the area wants that block; else it stays loose, and the area without the mark, as after a download.
 - **When**: from each opening, on its own thread in the background, one block at a time; on the screen it rests as long as the block took. It waits for a
   navigation, a recording, a download, a removal, a route build and, on the screen, a search build. Off the screen it goes on only
   under its own notification ("Tidying offline maps", "123 of 456 pieces. Nothing is downloaded.", channel "Map downloads"; none

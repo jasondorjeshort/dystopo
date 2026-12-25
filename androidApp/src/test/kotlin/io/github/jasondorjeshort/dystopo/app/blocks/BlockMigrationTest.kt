@@ -826,20 +826,26 @@ class BlockMigrationTest {
         }
     }
 
-    /** Elevation that was only viewed, in the ring the area pins and its download does not take: it stays, the area as it was, and no start looks at it again. */
+    /**
+     * Elevation that was only viewed, in the ring the area pins and its download does not take. In a block the area wants it is kept aside
+     * with it; in one it does not want it stays loose, the area as it was, and no start looks at it again.
+     */
     @Test
-    fun elevationViewedBesideTheAreaStays() {
-        val p = Phone()
-        p.wholeCells = true
-        val r = small()
-        p.list = listOf(r)
-        p.downloaded(r)
-        val beside = (all(14, p.coverOf(r).getValue(14)) - all(14, p.takes(r, BlockLayer.ELEVATION).getValue(14))).first()
-        p.put(dem1, beside)
-        assertEquals(BlockMovePass.Stop.DONE, p.pass())
-        assertEquals(setOf(name(dem1, beside)), p.loose())
-        assertEquals(listOf(r.copy(moved = true)), p.list, "no mark, so the tile is still pinned")
-        assertEquals(BlockMovePass.Stop.NOTHING, p.pass())
+    fun elevationViewedBesideTheAreaIsNotLost() {
+        for (z in listOf(14, 13)) {
+            val p = Phone()
+            p.wholeCells = true
+            val r = small()
+            p.list = listOf(r)
+            p.downloaded(r)
+            val beside = (all(z, p.coverOf(r).getValue(z)) - all(z, p.takes(r, BlockLayer.ELEVATION).getValue(z))).first()
+            p.put(dem1, beside)
+            assertEquals(BlockMovePass.Stop.DONE, p.pass())
+            assertEquals(if (z == 14) emptySet() else setOf(name(dem1, beside)), p.loose())
+            p.allThere(dem1, listOf(beside))
+            assertEquals(listOf(r.copy(moved = true, blocksOnly = z == 14)), p.list, "with a loose tile no mark, so that is still pinned")
+            assertEquals(BlockMovePass.Stop.NOTHING, p.pass())
+        }
     }
 
     /** A walk that ends between an area's last block and its mark leaves a finished area with nothing loose and no mark. */
