@@ -102,7 +102,7 @@ while true; do
   fi
   [ "${state%% *}" = completed ] && break
   [ $((SECONDS - start)) -lt $((wait_min * 60)) ] || die 3 "run $id is not done after $wait_min minutes ($url)"
-  if [ $((SECONDS - said)) -ge 60 ]; then said=$SECONDS; echo "ci-apk: $(date +%H:%M) $state, $(((SECONDS - start) / 60)) min"; fi
+  if [ $((SECONDS - said)) -ge 60 ]; then said=$SECONDS; echo "ci-apk: $(date +%H:%M) ${state% }, $(((SECONDS - start) / 60)) min"; fi
   sleep "$poll_s"
 done
 if [ "${state#* }" != success ]; then
@@ -127,8 +127,10 @@ have=$(sha256sum < "$tmp/dl/app.apk" | cut -c1-64)
 built=$(tr -d '\r\n' < "$tmp/dl/commit.txt")
 [ "$built" = "$sha" ] || die 4 "the artifact is of commit '$built', not $sha"
 
-# The debug key's store, alias and passwords are the Android tools' published defaults, not secrets.
-"${signer[@]}" sign --ks "$key" --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android \
+# The debug key's store, alias and passwords are the Android tools' published defaults, not secrets. The v2
+# signature alone, as Gradle signs a debug build here.
+"${signer[@]}" sign --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled false \
+  --ks "$key" --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android \
   --out "$tmp/signed.apk" "$tmp/dl/app.apk" || die 5 "apksigner could not sign"
 "${signer[@]}" verify --print-certs "$tmp/signed.apk" > "$tmp/certs" || die 5 "the signature does not verify"
 [ -s "$tmp/signed.apk" ] || die 5 "apksigner wrote no APK"
