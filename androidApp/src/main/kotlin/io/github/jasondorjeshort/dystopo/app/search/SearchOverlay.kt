@@ -323,10 +323,11 @@ internal fun OfflineMapsLink(onOpen: () -> Unit = {}) {
 /** T255: what search and routes need, beside the search box's "needs an offline map here" line; gathered by `HelpRegistry`. */
 internal val SEARCH_COVERAGE_HELP: List<io.github.jasondorjeshort.dystopo.app.help.HelpText> = listOf(
     io.github.jasondorjeshort.dystopo.app.help.HelpText("search.offlineMap", "What search and routes need", "The map: the search box", needs = "a view with map tiles only") {
-        // T377: an area downloaded as map tiles is searchable; routes still need an offline map with routing.
-        "Search reads the places of an offline map, or of an area you downloaded as map tiles. Routes need an offline map " +
-            "with routing: an area kept as map tiles has no trails to route on. Tiles viewed earlier or cut from a wider " +
-            "zoom hold nothing to search or route on. Download this area from Offline maps."
+        // T574: an area is searched (T377, T580) and routed on (T432, T578a) as a map is; Less has no z14; "Main roads only" is for
+        // drives over the major roads (T449); the map viewed earlier is searched (T439), never routed on.
+        "Search and routes work in offline maps and in the areas you downloaded. An area at Less detail has fewer places and " +
+            "lacks some paths; at Main roads only it serves long drives alone. Where you only viewed the map, search may find " +
+            "some places, but routes do not work. Tap Download this area on the map."
     },
 )
 

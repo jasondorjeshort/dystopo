@@ -338,6 +338,17 @@ class HelpRegistryTest {
     // end T530
 
     @Test
+    fun theCoverageHelpSaysWhatADownloadedAreaAnswers() { // T574: it said an area "has no trails to route on", untrue since T432
+        assertEquals(
+            "Search and routes work in offline maps and in the areas you downloaded. An area at Less detail has fewer places and lacks some paths; at Main roads only it serves " +
+                "long drives alone. Where you only viewed the map, search may find some places, but routes do not work. Tap Download this area on the map.",
+            HelpRegistry.byKey("search.offlineMap")!!.text(ContourUnits.METERS),
+        )
+        // Areas have routing too, so a map the budget never clears is named by what its row reads.
+        for (k in listOf("areas.offline", "storage.packs")) HelpRegistry.byKey(k)!!.text(ContourUnits.METERS).let { t -> assertTrue("Never cleared" in t && "with routing" !in t, "$k: $t") }
+    }
+
+    @Test
     fun eachTextIsOneShortParagraph() {
         for (u in ContourUnits.entries) for (h in HelpRegistry.all) {
             val t = h.text(u)

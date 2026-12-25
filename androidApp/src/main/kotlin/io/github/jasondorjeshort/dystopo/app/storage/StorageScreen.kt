@@ -436,7 +436,7 @@ internal val STORAGE_HELP: List<HelpText> = run {
                 "what is on the map or on the route ahead. A larger budget keeps more for use with no signal."
         },
         HelpText("storage.packs", STORE_OUTSIDE, at(STORE_OUTSIDE), show = show) {
-            "Offline maps you downloaded with routing and place search, or imported: terrain, map data, trails for " +
+            "Offline maps from your server or a file, and others that read Never cleared: terrain, map data, trails for " +
                 "routes and places for search. They are never cleared to make room; remove one in ${Screens.OFFLINE_MAPS}."
         },
         HelpText("storage.online", "Online tiles", at("Online tiles"), show = show) {
