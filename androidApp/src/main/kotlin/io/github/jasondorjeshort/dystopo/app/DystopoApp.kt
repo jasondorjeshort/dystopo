@@ -166,6 +166,7 @@ class DystopoApp : Application(), androidx.work.Configuration.Provider {
         io.github.jasondorjeshort.dystopo.app.areas.ResumeCheck.install()
         io.github.jasondorjeshort.dystopo.app.areas.ResumeCheck.request(io.github.jasondorjeshort.dystopo.app.areas.ResumeCheck.TRIGGER_START)
         io.github.jasondorjeshort.dystopo.app.areas.TripCorridors.request("start")
+        io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration.start(this) // T572b: the areas' loose tiles into blocks, on its own thread
     }
 
     /** T57: the debug server (null with [fixedDebugPort] or in release builds). */

@@ -1,10 +1,13 @@
 package io.github.jasondorjeshort.dystopo.app.blocks
 
+import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.areas.AreaCopies
 import io.github.jasondorjeshort.dystopo.app.areas.AreaDownload
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.areas.SpanList
 import io.github.jasondorjeshort.dystopo.app.areas.WantedBlocks
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
+import io.github.jasondorjeshort.dystopo.app.online.HeldReader
 import io.github.jasondorjeshort.dystopo.areas.BlockContent
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
@@ -15,7 +18,9 @@ import io.github.jasondorjeshort.dystopo.areas.CellKey
 import io.github.jasondorjeshort.dystopo.areas.CellRecord
 import io.github.jasondorjeshort.dystopo.areas.Cells
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
+import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.packs.HeldPart
+import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -28,8 +33,18 @@ import java.util.zip.GZIPInputStream
  * block at a time, resumed from what still lies loose. Nothing is fetched and nothing goes before what replaces it was read back.
  */
 object BlockMigration {
-    /** The mover's areas still ahead. Nothing begins it yet: the pass comes with a later commit. */
+    /** The mover's areas still ahead. */
     internal val ahead = MoveAhead { id -> AreaDownload.job?.let { it.running && it.id == id } == true }
+
+    /** This process's one mover ([BlockMoveDriver]); null before the first screen. */
+    @Volatile internal var driver: BlockMoveDriver? = null
+        private set
+
+    /** Asked at the first screen, of the launch's `pending` stage: a thread of its own does the rest. */
+    @Synchronized
+    fun start(app: DystopoApp) {
+        (driver ?: BlockMoveDriver(app, ahead).also { driver = it }).start()
+    }
 
     /**
      * Whether a mover of this process is running, or paused and sure to go on without the user, and still has area [areaId] to pass.
@@ -51,7 +66,7 @@ object BlockMigration {
 internal class MoveAhead(private val downloads: (areaId: String) -> Boolean) {
     @Volatile private var areas: Set<String> = emptySet()
 
-    fun pending(areaId: String): Boolean = areaId in areas && !downloads(areaId)
+    fun pending(areaId: String): Boolean = areaId in areas
 
     /** Runs [move] over the areas [ids]; it calls what it is given as it has passed one. However it ends, none is ahead then. */
     fun during(ids: Collection<String>, move: (passed: (String) -> Unit) -> Unit) {
@@ -59,7 +74,7 @@ internal class MoveAhead(private val downloads: (areaId: String) -> Boolean) {
         try {
             move { areas = areas - it }
         } finally {
-            areas = emptySet()
+            // red
         }
     }
 }
@@ -70,12 +85,15 @@ internal class MovingArea(
     val reads: Map<String, List<String>>,
     /** The ledger's records of a cell; it is loaded before anything moves. */
     private val records: (CellKey) -> List<CellRecord>,
-    private val over: (Map<String, List<String>>) -> AreaCopies,
+    /** The tiles it asks for ([Areas.pinCover]); made once, it is many. */
+    cover: () -> Map<Int, TileSet>,
+    private val over: (Map<String, List<String>>, () -> Map<Int, TileSet>) -> AreaCopies,
 ) {
+    private val cover by lazy(cover)
     private val made = HashMap<Pair<String, List<String>>, AreaCopies>()
 
     /** What of the area lies under the copies [names] of [layer]. Kept: its cover is many tiles. */
-    private fun copies(layer: BlockLayer, names: List<String>) = made.getOrPut(layer.route to names) { over(reads + (layer.route to names)) }
+    private fun copies(layer: BlockLayer, names: List<String>) = made.getOrPut(layer.route to names) { over(reads + (layer.route to names)) { cover } }
 
     /**
      * The loose tiles of [copy] in [key] that are the area's ([AreaCopies.looseTilesOf]). Under a copy it does not read (the source moved
@@ -96,6 +114,55 @@ internal class MovingArea(
 
     /** Its part of [copy] in [key], as the area reads it now. */
     fun part(copy: String, key: BlockKey, names: List<String>): HeldPart? = copies(key.layer, names).partsOf(key).firstOrNull { it.copy.id == copy }
+
+    /** What lies loose where the area asks: the blocks and trunk tiles that is in, and [sum], another for any other tiles or another rule whose they are. */
+    class Rest(val blocks: Set<BlockKey>, val sum: Long)
+
+    /** The deepest zoom the area asks of [layer]; -1 for none, as a roads row has no elevation. */
+    private fun top(layer: BlockLayer): Int = r.area.let { a ->
+        if (layer == BlockLayer.MAP) a.maxZoom else  a.demMaxZoom ?: a.maxZoom
+    }
+
+    /** [Rest] among the loose tiles of [names], whoever fetched them. It reads the index's rows alone. */
+    fun rest(loose: HeldReader, names: Collection<String>): Rest {
+        val blocks = LinkedHashSet<BlockKey>()
+        var sum = listOf(r.state, r.raise != null, r.parts?.held, r.area.id, r.source, r.versions).toString().fold(FNV) { h, c -> (h xor c.code.toLong()) * FNV_PRIME }
+        fun add(n: Int) { sum = (sum xor n.toLong()) * FNV_PRIME }
+        val spans = SpanList()
+        for (layer in BlockLayer.entries) for (copy in (reads[layer.route].orEmpty() + names.filter { it.substringAfter('/').substringBefore('@') == layer.route }).distinct().sorted()) {
+            for ((z, tiles) in cover.entries.sortedBy { it.key }) if (z <= minOf(top(layer), layer.holds)) tiles.forEachRow { y, x0, x1 ->
+                spans.clear()
+                loose.spans(copy, layer.ext, z, y, x0, x1, spans)
+                spans.forEach { a, b ->
+                    add(copy.hashCode()); add(z); add(y); add(a); add(b)
+                    var x = a
+                    while (x <= b) {
+                        val key = BlockKey.of(layer, z, x, y) ?: break
+                        blocks += key
+                        x = (key.x + 1) shl (z - key.z)
+                    }
+                }
+            }
+        }
+        return Rest(blocks, sum)
+    }
+
+    /**
+     * Whether blocks hold every tile a download of the area takes from the zooms a square counts from ([AreaCopies.byTiles]), under any
+     * copy: only then does the chip say the same by its tiles as by its outline. A trunk tile that is missing is asked for all the same.
+     */
+    fun inBlocksWhole(store: BlockStore): Boolean {
+        val want = HashMap<BlockKey, BlockTiles>()
+        for (layer in BlockLayer.entries) for ((z, tiles) in cover) if (z in maxOf(r.area.minZoom, BlockLayer.MAP.root)..minOf(top(layer), layer.deepest)) tiles.forEachRow { y, x0, x1 ->
+            for (x in x0..x1) BlockKey.of(layer, z, x, y)?.let { k -> want[k] = (want[k] ?: BlockTiles()).plus(BlockTiles.index(k, z, x, y)) }
+        }
+        return want.all { (k, t) -> (store.files(k).fold(t) { left, h -> if (h.isTrunkFile) left else left - store.tilesOf(h) }).count == 0 }
+    }
+
+    private companion object {
+        const val FNV = -0x340d631b7bdddcdbL
+        const val FNV_PRIME = 0x100000001b3L
+    }
 }
 
 /**
@@ -315,6 +382,8 @@ internal class BlockMover(
     private fun same(a: ByteArray?, b: ByteArray?) = if (a == null || b == null) a == null && b == null else a.contentEquals(b)
 
     companion object {
+        private const val IEND = 0x49454e44
+
         /**
          * Whether [bytes] are a tile of [layer], whole: [isTile], and what the format says of its own bytes. A stop of an older app, or
          * a power cut, may have left a file cut short or ended in zeros: in a block's file it would get a checksum that calls it good.
@@ -330,7 +399,7 @@ internal class BlockMover(
             else -> true
         }
 
-        /** Whether a PNG's chunks follow one another to the closing one, each with the checksum it was written with. */
+        /** Whether a PNG's chunks follow one another to the closing one, each with the checksum it was written with; what lies behind that is no part of it. */
         private fun chunksAreWhole(png: ByteArray): Boolean {
             val b = ByteBuffer.wrap(png)
             var at = 8
@@ -339,9 +408,10 @@ internal class BlockMover(
                 if (n < 0 || n > png.size - at - 12) return false
                 val crc = CRC32().apply { update(png, at + 4, n + 4) }
                 if (crc.value.toInt() != b.getInt(at + 8 + n)) return false
+                if (b.getInt(at + 4) == IEND) return at + 12 == png.size
                 at += 12 + n
             }
-            return at == png.size
+            return false
         }
     }
 }

@@ -3,7 +3,10 @@ package io.github.jasondorjeshort.dystopo.app.blocks
 import io.github.jasondorjeshort.dystopo.app.areas.AreaCopies
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.areas.CachedRows
+import io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList
+import io.github.jasondorjeshort.dystopo.app.areas.WantBook
 import io.github.jasondorjeshort.dystopo.app.areas.WantedBlocks
+import io.github.jasondorjeshort.dystopo.app.areas.blocksOnlyAfter
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockMover.Left
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockMover.State
 import io.github.jasondorjeshort.dystopo.app.online.Between
@@ -27,6 +30,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockWant
 import io.github.jasondorjeshort.dystopo.areas.CellProgress
 import io.github.jasondorjeshort.dystopo.areas.Cells
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
+import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.HeldBlock
 import java.io.ByteArrayOutputStream
@@ -106,14 +110,37 @@ class BlockMigrationTest {
         var coarse: (String, Int, ByteArray) -> Boolean = { _, _, _ -> false }
         private val wants = WantedBlocks { list }
 
-        fun copies(r: Areas.Record, c: Map<String, List<String>> = mapOf("osm" to osm, "dem" to demCopies)) =
-            AreaCopies(r, c, held, { AreaPins.cover(r.area) }, { ledger.records(it) }, { null }, r.state == "done", null)
+        fun copies(r: Areas.Record, c: Map<String, List<String>> = mapOf("osm" to osm, "dem" to demCopies), cover: () -> Map<Int, TileSet> = { coverOf(r) }) =
+            AreaCopies(r, c, held, cover, { ledger.records(it) }, { null }, r.state == "done", null)
 
-        fun move(key: BlockKey): List<BlockMover.End> = BlockMover(
-            store, held, { wants.now() },
-            { HashSet<String>().also { s -> cache.forEachKey { k -> s += k.split('/').let { "${it[0]}/${it[1]}" } } } },
-            { cache.remove(it); onStep("REMOVED", File(it)) }, { sure }, { download }, { c, z, b -> coarse(c, z, b) }, { room },
-        ).move(key, list.orEmpty().map { r -> MovingArea(r, mapOf("osm" to osm, "dem" to demCopies), { ledger.records(it) }) { copies(r, it) } })
+        /** The tiles alone, or as a download walks them ([wholeCells]). */
+        var wholeCells = false
+        fun coverOf(r: Areas.Record) = if (wholeCells) Areas.pinCover(r.area) else AreaPins.cover(r.area)
+
+        private fun names() = HashSet<String>().also { s -> cache.forEachKey { k -> s += k.split('/').let { "${it[0]}/${it[1]}" } } }.sorted()
+        fun moving(r: Areas.Record) = MovingArea(r, mapOf("osm" to osm, "dem" to demCopies), { ledger.records(it) }, { coverOf(r) }) { c, cover -> copies(r, c, cover) }
+        private fun mover() = BlockMover(
+            store, held, { wants.now() }, ::names, { cache.remove(it); onStep("REMOVED", File(it)) }, { sure }, { download }, { c, z, b -> coarse(c, z, b) }, { room },
+        )
+
+        fun move(key: BlockKey): List<BlockMover.End> = mover().move(key, list.orEmpty().map(::moving))
+
+        // One walk over all areas, as at an opening.
+        val ahead = MoveAhead { false }
+        var saves = true
+        var looked = 0
+        var next: (Int, Int) -> Boolean = { _, _ -> true }
+        private fun change(id: String, f: (Areas.Record) -> Areas.Record) { list = list?.map { if (it.id == id) f(it) else it } }
+
+        fun pass(): BlockMovePass.Stop {
+            looked = 0
+            return BlockMovePass(
+                { list }, ::moving, held, store, names(), mover(), MoveNotes(File(dir, "no_backup/blocks-move.json")), ahead,
+                begin = { ids -> if (saves) ids.forEach { id -> change(id) { it.copy(moved = true) } }; onStep("SAVED", dir); saves },
+                mark = { id -> change(id) { r -> r.copy(blocksOnly = blocksOnlyAfter(r, looseLeft = false) { copies(r).anyLoose() }) } },
+                next = { done, of -> next(done, of).also { if (it) looked++ } },
+            ).run()
+        }
 
         /** What the areas' tiles of [key] are known by. */
         fun id(key: BlockKey) = HeldBlock.of(key, list!!.flatMap { copies(it).partsOf(key) }).id
@@ -495,6 +522,13 @@ class BlockMigrationTest {
             assertContentEquals(b, p.cache.get(name(copy, tile)))
             p.allThere(copy, all - tile)
         }
+        // What lies behind the closing chunk is no part of the picture.
+        Phone().let { p ->
+            p.fill(dem1, tiles(dem, 14))
+            p.put(dem1, Triple(14, 2642, 5762), png + ByteArray(7) { 9 })
+            assertEquals(State.COMMITTED, p.move(dem).single().state)
+            assertContentEquals(png + ByteArray(7) { 9 }, p.held.read(dem1, 14, 2642, 5762, "png"))
+        }
         // A view's copy of a coarser zoom is a whole picture, and no download's.
         val p = Phone()
         p.fill(dem1, tiles(dem, 14))
@@ -722,6 +756,293 @@ class BlockMigrationTest {
         assertFalse("moved" in r.json())
         val back = Areas.Record.parse(io.github.jasondorjeshort.dystopo.pmtiles.MiniJson.parseObject(io.github.jasondorjeshort.dystopo.pmtiles.MiniJson.encode(r.copy(moved = true).json())))
         assertTrue(back.moved)
+    }
+
+    // ---- One walk over all areas ----
+
+    /** Every tile a download of [r] takes, as an app before the blocks left them. */
+    private fun Phone.downloaded(r: Areas.Record, without: Set<Triple<Int, Int, Int>> = emptySet(), mapTop: Int = 14) {
+        for ((z, set) in coverOf(r)) if (z >= r.area.minZoom) {
+            val t = ArrayList<Triple<Int, Int, Int>>().also { l -> set.forEachRow { y, x0, x1 -> for (x in x0..x1) l += Triple(z, x, y) } } - without
+            if (z <= mapTop) fill(osm1, t)
+            if (z <= (r.area.demMaxZoom ?: r.area.maxZoom)) fill(dem1, t)
+        }
+    }
+
+    /** A small area: a part of one z13 square. */
+    private fun small(top: Int = 14, at: Double = 0.3, state: String = "done") = area(top = top, state = state, from = at, to = at + 0.05)
+
+    @Test
+    fun aWalkMovesAllAndMarks() {
+        val p = Phone()
+        p.wholeCells = true
+        val r = small(top = 15)
+        p.list = listOf(r, small(at = 0.5))
+        p.list!!.forEach { p.downloaded(it) }
+        val was = p.loose()
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertEquals(emptySet(), p.loose())
+        was.forEach { k -> assertNotNull(k.split('/').let { (s, c, z, x, y) -> p.held.read("$s/$c", z.toInt(), x.toInt(), y.substringBefore('.').toInt(), y.substringAfter('.')) }, k) }
+        assertTrue(p.looked < p.store.all().size + 1, "a block of two areas is looked at once: ${p.looked}")
+        p.list!!.forEach { assertTrue(it.moved && it.blocksOnly, "$it") }
+        // The chip says of the marked area by its tiles what it said by its outline.
+        val m = p.list!![0]
+        assertFalse(Areas.byOutline(m))
+        val held = AreaCopies.byTiles(p.copies(m).holding(), m.area.maxZoom, m.area.maxZoom)
+        for (z in 11..15) io.github.jasondorjeshort.dystopo.areas.TileCover.of(m.area, z).forEachRow { y, x0, x1 -> for (x in x0..x1) assertTrue(held(z, x, y), "$z/$x/$y") }
+        assertEquals(BlockMovePass.Stop.NOTHING, p.pass())
+    }
+
+    /** The user sees of it what they saw before, until their next Update asks for the tile that is missing. */
+    @Test
+    fun aFinishedAreaWithAHoleKeepsItsRowAndChip() {
+        for (layer in BlockLayer.entries) {
+            val p = Phone()
+            p.wholeCells = true
+            val r = small()
+            p.list = listOf(r)
+            p.downloaded(r)
+            val hole = p.coverOf(r).getValue(14).let { s -> var t: Triple<Int, Int, Int>? = null; s.forEachRow { y, x0, _ -> t = Triple(14, x0, y) }; t!! }
+            p.cache.remove(name(if (layer == BlockLayer.MAP) osm1 else dem1, hole))
+            fun row() = OfflineMapList.rows(OfflineMapList.Inputs(records = p.list!!, coverage = mapOf(r.id to 1.0))).single()
+            val before = row()
+            assertTrue(Areas.byOutline(r))
+            assertEquals(BlockMovePass.Stop.DONE, p.pass())
+            assertEquals(emptySet(), p.loose())
+            assertEquals(1, p.store.all().count { it.staged }, "the block that lacks the tile")
+            assertEquals(listOf(r.copy(moved = true)), p.list, "no mark")
+            assertTrue(Areas.byOutline(p.list!!.single()), "the chip takes it at its outline")
+            assertEquals(before, row())
+            assertFalse(p.held.has(if (layer == BlockLayer.MAP) osm1 else dem1, hole.first, hole.second, hole.third, layer.ext))
+            assertEquals(BlockMovePass.Stop.NOTHING, p.pass(), "nothing is looked at again")
+        }
+    }
+
+    /** A walk that ends between an area's last block and its mark leaves a finished area with nothing loose and no mark. */
+    @Test
+    fun aMarkThatWasMissedComesLater() {
+        val p = Phone()
+        p.wholeCells = true
+        p.list = listOf(small())
+        p.downloaded(p.list!!.single())
+        p.pass()
+        p.list = p.list!!.map { it.copy(blocksOnly = false) }
+        assertTrue(File(p.dir, "no_backup/blocks-move.json").delete())
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertEquals(0, p.looked)
+        assertTrue(p.list!!.single().blocksOnly)
+    }
+
+    @Test
+    fun whatIsNotMoved() {
+        val r = area()
+        val not = mapOf(
+            "a map file's" to r.copy(pack = "rainier"), "may be cleared" to r.copy(pinned = false), "a trip's corridor" to r.copy(tripId = "t"), "in blocks" to r.copy(blocksOnly = true),
+            "of a newer app" to r.copy(opaque = Areas.Record.Opaque(emptyMap(), "a newer version")),
+        )
+        for ((what, n) in not) {
+            assertFalse(BlockMovePass.moves(n), what)
+            val p = Phone()
+            p.fill(osm1, tiles(map))
+            p.list = listOf(n)
+            assertEquals(BlockMovePass.Stop.NOTHING, p.pass(), what)
+            assertEquals(85, p.loose().size, what)
+            assertEquals(listOf(n), p.list, what)
+            // With an area over the same ground its tiles move all the same.
+            if (what != "of a newer app") {
+                p.list = listOf(n, small())
+                p.pass()
+                assertTrue(p.loose().size < 85, what)
+            }
+        }
+        // An entry of the list that says nothing may be an area over any of these.
+        val p = Phone()
+        p.fill(osm1, tiles(map))
+        p.list = null
+        assertEquals(BlockMovePass.Stop.UNSURE, p.pass())
+        assertEquals(85, p.loose().size)
+    }
+
+    @Test
+    fun aRoadsRowMoves() {
+        val p = Phone()
+        val a = AreaOfInterest(area().area.shape, 7, 7, "A country")
+        p.list = listOf(Areas.Record(a.id, "A country", a, 500, state = "done", source = "s"))
+        val z7 = listOf(Triple(7, 20, 45))
+        p.fill(osm1, z7)
+        p.put(dem1, z7[0]) // only viewed: the row has no elevation
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertEquals(setOf(name(dem1, z7[0])), p.loose())
+        p.allThere(osm1, z7)
+        assertEquals(1, p.saved(BlockKey(BlockLayer.MAP, 7, 20, 45)).size)
+    }
+
+    /** Kept on the disk before the first tile goes; where it cannot be, none goes. */
+    @Test
+    fun movedIsSavedFirst() {
+        val p = Phone()
+        p.list = listOf(small())
+        p.downloaded(p.list!!.single())
+        val was = p.loose()
+        p.saves = false
+        assertEquals(BlockMovePass.Stop.UNSAVED, p.pass())
+        assertEquals(was, p.loose())
+        p.saves = true
+        val at = ArrayList<String>()
+        p.onStep = { s, _ -> at += s; if (s == "REMOVED") assertTrue(p.list!!.single().moved) }
+        p.pass()
+        assertEquals("SAVED", at.first())
+        assertTrue("REMOVED" in at)
+        // It lives on in the want store, which the app writes the areas to.
+        val book = WantBook(kotlin.random.Random(1)).also { it.sync(p.list!!) }
+        assertTrue(WantBook(kotlin.random.Random(2)).adopt(io.github.jasondorjeshort.dystopo.areas.WantStore.decode(book.store.encode())).single().moved)
+        // An older app that saved the area dropped it: it comes back, though nothing is loose.
+        p.list = p.list!!.map { it.copy(moved = false, blocksOnly = false) }
+        p.pass()
+        assertTrue(p.list!!.single().moved)
+    }
+
+    @Test
+    fun anUnchangedRestIsNotLookedAt() {
+        val p = Phone()
+        p.list = listOf(area(state = "partial"))
+        p.fill(osm1, tiles(map, 13))
+        val viewed = listOf(Triple(14, 2640, 5760), Triple(14, 2647, 5767))
+        viewed.forEach { p.put(osm1, it) }
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertEquals(1, p.looked)
+        assertEquals(viewed.map { name(osm1, it) }.toSet(), p.loose())
+        assertEquals(BlockMovePass.Stop.NOTHING, p.pass())
+        assertEquals(0, p.looked)
+        // At another start as well, until something comes or the area is another.
+        val q = p.settle().killed()
+        assertEquals(BlockMovePass.Stop.NOTHING, q.pass())
+        q.fill(osm1, listOf(Triple(14, 2641, 5760)))
+        assertEquals(BlockMovePass.Stop.DONE, q.pass())
+        assertEquals(1, q.looked)
+        q.list = q.list!!.map { it.copy(state = "done") }
+        assertEquals(BlockMovePass.Stop.DONE, q.pass())
+        assertEquals(emptySet(), q.loose())
+        // What another start may do better is looked at again: here the folder could not be synced.
+        val r = Phone()
+        r.fill(dem1, tiles(dem, 14))
+        r.onStep = { s, _ -> if (s == "FOLDER_SYNC") throw IOException("no sync") }
+        assertEquals(BlockMovePass.Stop.DONE, r.pass())
+        assertEquals(5, r.loose().size)
+        r.onStep = { _, _ -> }
+        assertEquals(BlockMovePass.Stop.DONE, r.pass())
+        assertEquals(emptySet(), r.loose())
+    }
+
+    /** What waits for the mover waits no longer than it goes on, however it ends. */
+    @Test
+    fun pendingEnds() {
+        fun phone() = Phone().also { p ->
+            p.list = listOf(small(), small(at = 3.3), area(top = 13, from = 0.9, to = 0.95).copy(blocksOnly = true))
+            p.list!!.take(2).forEach { r -> p.downloaded(r) }
+        }
+        fun Phone.waiting() = list!!.map { ahead.pending(it.id) }
+        val p = phone()
+        assertEquals(listOf(false, false, false), p.waiting())
+        val seen = ArrayList<List<Boolean>>()
+        p.next = { _, _ -> seen += p.waiting(); true }
+        p.cache.put(name(osm1, Triple(14, 2642, 5762)), "<html>".toByteArray()) // one that stays for good holds nobody up
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertEquals(listOf(true, true, false), seen.first())
+        assertTrue(listOf(false, true, false) in seen || listOf(true, false, false) in seen, "one is passed before the other: ${seen.distinct()}")
+        assertEquals(listOf(false, false, false), p.waiting())
+        // Stopped, given up, or thrown.
+        val ends = listOf<Pair<BlockMovePass.Stop?, (Phone) -> Unit>>(
+            BlockMovePass.Stop.STOPPED to { q -> q.next = { done, _ -> done < 2 } },
+            BlockMovePass.Stop.FULL to { q -> q.room = 0 },
+            BlockMovePass.Stop.UNSURE to { q -> q.sure = false },
+            null to { q -> q.next = { _, _ -> throw IllegalStateException("a defect") } },
+        )
+        for ((stop, how) in ends) {
+            val q = phone()
+            how(q)
+            assertEquals(stop, runCatching { q.pass() }.getOrNull())
+            assertEquals(listOf(false, false, false), q.waiting(), "$stop")
+            assertFalse(q.loose().isEmpty())
+        }
+    }
+
+    /** The list as it is at each block: an area removed, or finished by a download the walk waited for. */
+    @Test
+    fun theWalkFollowsTheList() {
+        val p = Phone()
+        p.list = listOf(small(), small(at = 0.7))
+        p.list!!.forEach { r -> p.downloaded(r) }
+        val gone = p.list!![0]
+        p.next = { done, _ -> if (done == 1) p.list = p.list!!.filter { it.id != gone.id }; true }
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertFalse(p.ahead.pending(gone.id))
+        assertFalse(p.loose().isEmpty(), "the removal deletes them, not this")
+        // A block whose area changes under it every time is left for the next opening, not tried for ever.
+        val q = Phone()
+        q.fill(dem1, tiles(dem, 14))
+        q.onStep = { s, _ -> if (s == "FOLDER_SYNC") q.download = true }
+        assertEquals(BlockMovePass.Stop.DONE, q.pass())
+        assertEquals(BlockMovePass.TRIES, q.looked)
+        assertEquals(5, q.loose().size)
+        assertFalse(q.list!!.single().blocksOnly)
+        q.download = false
+        q.onStep = { _, _ -> }
+        q.pass()
+        assertEquals(emptySet(), q.loose())
+    }
+
+    @Test
+    fun theDaysHourIsKept() {
+        val dir = Files.createTempDirectory("notes").toFile()
+        try {
+            val f = File(dir, "a/blocks-move.json")
+            val n = MoveNotes(f)
+            n.spend("2026-12-25", 1_000)
+            n.spend("2026-12-25", 500)
+            n.rest("a", -7L)
+            n.rest("b", 8L)
+            val again = MoveNotes(f)
+            assertEquals(listOf(1_500L, 0L), listOf(again.spent("2026-12-25"), again.spent("2026-12-26")))
+            assertEquals(listOf<Long?>(-7L, 8L, null), listOf(again.rest("a"), again.rest("b"), again.rest("c")))
+            again.keep(setOf("b"))
+            again.spend("2026-12-26", 3)
+            assertEquals(listOf<Long?>(null, 8L, 3L), MoveNotes(f).let { listOf(it.rest("a"), it.rest("b"), it.spent("2026-12-26")) })
+            f.writeText("{")
+            assertEquals(0L, MoveNotes(f).spent("2026-12-26"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun theGate() {
+        val hour = MoveGate.DAY_MS
+        assertEquals(MoveGate.Go, MoveGate.turn(onScreen = true, notified = false, spentMs = 2 * hour, busy = null))
+        assertEquals(MoveGate.Go, MoveGate.turn(onScreen = false, notified = true, spentMs = hour - 1, busy = null))
+        assertTrue(MoveGate.turn(onScreen = false, notified = true, spentMs = hour, busy = null) is MoveGate.Stop)
+        assertTrue(MoveGate.turn(onScreen = false, notified = false, spentMs = 0, busy = null) is MoveGate.Stop, "whoever else has a notification")
+        assertTrue(MoveGate.turn(onScreen = false, notified = false, spentMs = 0, busy = "a download") is MoveGate.Stop, "it does not go on by itself")
+        for (screen in listOf(true, false)) assertEquals(MoveGate.Wait("a recording"), MoveGate.turn(screen, notified = true, spentMs = 0, busy = "a recording"))
+        // The notification: from the screen, for enough blocks, and not over a mover that waits.
+        assertTrue(MoveGate.notifies(onScreen = true, notified = false, refused = false, left = 20))
+        assertFalse(MoveGate.notifies(onScreen = true, notified = false, refused = false, left = 19))
+        assertFalse(MoveGate.notifies(onScreen = false, notified = false, refused = false, left = 500))
+        assertFalse(MoveGate.notifies(onScreen = true, notified = false, refused = true, left = 500))
+        assertFalse(MoveGate.notifies(onScreen = true, notified = true, refused = false, left = 500))
+        assertTrue(MoveGate.holds(moving = true, waitedMs = 29_000))
+        assertFalse(MoveGate.holds(moving = true, waitedMs = 30_000))
+        assertFalse(MoveGate.holds(moving = false, waitedMs = 0))
+        // On the screen half the time is the map's.
+        assertEquals(listOf(40L, 0L, 5_000L), listOf(MoveGate.restMs(true, 40), MoveGate.restMs(false, 40), MoveGate.restMs(true, 60_000)))
+    }
+
+    @Test
+    fun theWords() {
+        assertEquals("Tidying offline maps", MOVE_TITLE)
+        assertEquals("123 of 456 pieces. Nothing is downloaded.", moveText(123, 456))
+        assertEquals("0 of 5,000 pieces. Nothing is downloaded.", moveText(-1, 5_000))
+        assertEquals("1,204 of 1,204 pieces. Nothing is downloaded.", moveText(1_300, 1_204))
     }
 
     private companion object {
