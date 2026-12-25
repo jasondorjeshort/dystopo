@@ -9253,7 +9253,7 @@ RB_NAME = "Rainier routes"
 RB_HOLD_MS = 2500
 RB_LINE = re.compile(r"^Building routes: (\d[\d,]*) of (\d[\d,]*) pieces$")  # DownloadWorker.buildText
 RB_CARD = r"^(Building routes for Rainier routes(: \d+ of \d+)?|Preparing routes: \d+ of \d+ pieces)$"  # RouteSession.buildingRoutesLine; T578b: a route's own pieces come first (preparingLine)
-RB_STILL = r"still being built|^Preparing routes: .*this route is planned once"  # RouteSession.stillBuildingLine, AREA_BUILDING; T578b: stillPreparingLine
+RB_STILL = r"still being (built|prepared)|^Preparing routes: .*this route is planned once"  # RouteSession.stillBuildingLine, AREA_BUILDING; T578b: stillPreparingLine, WAY_PREPARING
 RB_FROM, RB_TO = (46.7864, -121.7366), (46.8007, -121.7302)  # Paradise to Panorama Point, inside the box
 
 
@@ -9498,8 +9498,10 @@ def route_build_notified_step(dev, args):
             th.join(150)
             code, body = res.get("r") or (None, None)
             card["route"] = {"code": code, "error": (body or {}).get("error"), "message": ((body or {}).get("ui") or {}).get("message")}
-            n, _nodes = dev.wait_for(RB_STILL, 10)
-            card["still"] = n and n["text"]
+            # by the app's own word first: on a busy emulator the line may be gone (the route planned again) before a screen dump is there
+            said = (((srv.call("GET", "/route?wait=0", timeout=30)[1] or {}).get("ui") or {}).get("message")) or ""
+            n = None if re.search(RB_STILL, said) else dev.wait_for(RB_STILL, 10)[0]
+            card["still"] = said if n is None and re.search(RB_STILL, said) else n and n["text"]
             card["pngWait"] = dev.screencap("route-build-card-wait")[0]
             srv.call("POST", "/route/clear")
 
