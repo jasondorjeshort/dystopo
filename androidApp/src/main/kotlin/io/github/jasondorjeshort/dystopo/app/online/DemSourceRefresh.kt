@@ -93,7 +93,8 @@ object DemSourceRefresh {
  * at once (`OnlineTiles.fetchBehind`: the elevation where the network stores deeper than the map, the vector tile past a
  * map's or the overview's zooms). Landed tiles are announced by one source refresh per settled batch, never one per tile:
  * [take] gives the tiles landed since the last refresh once none has landed for [quietMs] and none is in flight (or the
- * first has waited [holdMs]: a slow render does not hold the rest back for ever), **and the camera is at rest** (the
+ * first, or a batch that a camera move held back since its first rest, has waited [holdMs]: a slow render does not hold the rest back
+ * for ever), **and the camera is at rest** (the
  * proposal's fallback, taken: a refresh swaps the elevation source and changes the contour and shade addresses, so every
  * visible tile is asked again; during a pan that would be one reload of the screen per batch, and nothing else keeps it to
  * one per rest), each made without a blank frame ([SeamlessDemRefresh]). Thread-safe; pure, tested (`BehindBatchTest`).
@@ -104,6 +105,7 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
     private var firstLandedAt = 0L
     private var lastLandedAt = 0L
     private var heldNoted = false
+    private var restAt = 0L // T602: the first look at rest at a batch that had waited for the camera; 0: none yet
 
     /** Fetches started, landed, failed; bytes landed; refreshes asked; batches that waited for the camera to rest. */
     var started = 0L
@@ -172,7 +174,9 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
     @Synchronized
     fun take(now: Long, moving: Boolean): Int {
         if (landed == 0 || now - lastLandedAt < quietMs) return 0
-        if (inFlight > 0 && now - firstLandedAt < holdMs) return 0
+        // T602: tiles landed for the view before wait for the fetches the new one starts once it is whole: one refresh for both.
+        if (heldNoted && !moving && restAt == 0L) restAt = now
+        if (inFlight > 0 && now - maxOf(firstLandedAt, restAt) < holdMs) return 0
         if (moving) {
             if (!heldNoted) heldForRest++
             heldNoted = true
@@ -181,6 +185,7 @@ class BehindBatch(private val quietMs: Long = QUIET_MS, private val holdMs: Long
         val n = landed
         landed = 0
         heldNoted = false
+        restAt = 0L
         refreshes++
         announcing++ // T391
         return n

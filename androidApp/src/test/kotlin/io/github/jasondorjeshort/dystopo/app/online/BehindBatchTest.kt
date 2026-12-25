@@ -61,6 +61,11 @@ class BehindBatchTest {
         b.started(); b.landed(50_000, 10)
         assertEquals(0, b.take(59_000, true))
         assertEquals(1, b.take(60_000, false))
+        // The map follows a position, a short rest a second, and something is always in flight: counted from the first rest.
+        b.started(); b.landed(70_000, 10); b.started()
+        assertEquals(0, b.take(79_000, true))
+        for (now in 80_000L until 88_000L step 250) assertEquals(0, b.take(now, moving = now % 1_000 < 500), "at $now")
+        assertEquals(1, (88_000L..89_000L step 250).sumOf { b.take(it, moving = it % 1_000 < 500) })
     }
 
     @Test
