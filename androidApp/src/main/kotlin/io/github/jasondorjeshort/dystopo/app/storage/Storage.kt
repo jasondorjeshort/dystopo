@@ -245,7 +245,7 @@ object Storage {
     }
 
     /** T572a: every row of [stores] once, and the pinned contour tiles no row counts: what the app takes, so the rows never add up to more. */
-    internal fun totalOf(stores: Collection<Map<String, Any?>>, derivedPinned: Long): Long = stores.sumOf { it["bytes"] as Long }
+    internal fun totalOf(stores: Collection<Map<String, Any?>>, derivedPinned: Long): Long = stores.sumOf { it["bytes"] as Long } + derivedPinned
 
     // T443d
     /**

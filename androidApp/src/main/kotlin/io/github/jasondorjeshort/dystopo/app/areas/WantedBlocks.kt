@@ -77,7 +77,7 @@ internal class WantedBlocks(
  */
 internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> BlockPlan, lock: Any, only: (BlockStore.Held) -> Boolean = { true }, onChunk: (deleted: Int, total: Int) -> Unit = { _, _ -> }): Int {
     val files = store.all().filter { !it.isTrunkFile && it.meta.origin == BlockOrigin.SOURCE && release.blocks.shallowest(it.key) != null && only(it) }
-    if (files.isEmpty() || RED) return 0
+    if (files.isEmpty()) return 0
     fun deeper(h: BlockStore.Held, depth: Int) = (store.tilesOf(h) - BlockTiles.whole(h.key, depth)).count
     val first = plan()
     val total = files.sumOf { h -> when (val act = first.act(release, h.key, h.copy)) { ReleaseAct.Keep -> 0; ReleaseAct.Delete -> store.tilesOf(h).count; is ReleaseAct.Cut -> deeper(h, act.depth) } }
@@ -105,7 +105,7 @@ internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> Bl
     return deleted
 }
 
-/** The rule before T572a, for the red run of its tests. */
+/** The rules of the walk by block are switched off until the commit that brings it. */
 internal val RED = System.getProperty("dystopo.red") != "off"
 
 
@@ -136,7 +136,7 @@ private const val FREE_FILES = 8
 
 /** T572a: the bytes [store] has of what [set] names, of the copies [copies]; [from] the shallowest zoom that counts in a layer, null: none of it. */
 internal fun blockBytes(store: BlockStore, set: BlockSet, copies: (BlockLayer, String) -> Boolean, from: (BlockLayer) -> Int? = { 0 }, other: BlockSet? = null): Long =
-    store.all().filter { !it.isTrunkFile && !RED }.sumOf { h ->
+    store.all().filter { !it.isTrunkFile }.sumOf { h ->
         val to = set.depth(h.key) ?: return@sumOf 0L
         val lo = from(h.layer) ?: return@sumOf 0L
         if (!copies(h.layer, h.copyName)) return@sumOf 0L
