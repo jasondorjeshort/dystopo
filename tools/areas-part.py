@@ -335,6 +335,13 @@ class Ctx:
             fh.write(data)
         return path.replace("\\", "/")
 
+    def window(self, name):
+        """The whole window: /screenshot is the map alone, without the credit line and the search box."""
+        path = os.path.join(self.out_dir, name + ".png")
+        with open(path, "wb") as fh:
+            subprocess.run([self.dev.exe, "-s", self.dev.serial, "exec-out", "screencap", "-p"], stdout=fh, timeout=60, check=True)
+        return path.replace("\\", "/")
+
 
 def attach(dev):
     """The running app's token; the app started again when its line has left the log."""
@@ -614,16 +621,9 @@ def step_area_readers(ctx):
         ctx.still()
         time.sleep(3)  # the line narrows 1.5 s after the camera's rest
 
-    def window(name):
-        """The whole window: /screenshot is the map alone, without the credit line."""
-        path = os.path.join(ctx.out_dir, name + ".png")
-        with open(path, "wb") as fh:
-            subprocess.run([dev.exe, "-s", dev.serial, "exec-out", "screencap", "-p"], stdout=fh, timeout=60, check=True)
-        return path.replace("\\", "/")
-
     def credit(case, draws_osm=True, of=None):
         a = ctx.ask("/attribution")
-        credits[case] = {"line": a.get("lineShown"), "drawsOsm": draws_osm, "of": of, "viewCopies": a.get("viewCopies"), "png": window("credit-" + case)}
+        credits[case] = {"line": a.get("lineShown"), "drawsOsm": draws_osm, "of": of, "viewCopies": a.get("viewCopies"), "png": ctx.window("credit-" + case)}
 
     def about(case):
         credits["about-" + case] = {"line": ctx.ask("/attribution").get("compact"), "drawsOsm": True}
@@ -685,7 +685,7 @@ def step_area_readers(ctx):
         ctx.ask(f"/camera?lat={beyond[0]}&lon={beyond[1]}&zoom=14", "POST")
         for i in range(3):  # at once, before the look at the new view (a finger's pan is done by hand)
             a = ctx.ask("/attribution")
-            credits[f"map-to-area-{i}"] = {"line": a.get("lineShown"), "drawsOsm": True, "viewCopies": a.get("viewCopies"), "png": window(f"credit-map-to-area-{i}")}
+            credits[f"map-to-area-{i}"] = {"line": a.get("lineShown"), "drawsOsm": True, "viewCopies": a.get("viewCopies"), "png": ctx.window(f"credit-map-to-area-{i}")}
         ctx.still()
         time.sleep(3)
         credit("map-to-area", of=key)
@@ -723,7 +723,7 @@ def step_area_readers(ctx):
         time.sleep(6)  # the row asks every 2 s, and the answer under it is made again at most every 2 s
         card = {k: details().get(k) for k in ("summary", "drawnSummary", "waterMarkers")}
         card["count"] = water_count()
-        card["png"] = window("card-during-download")
+        card["png"] = ctx.window("card-during-download")
         bad.extend(card_problems(card))
         ctx.ask("/route/clear", "POST")
         fx.network(dev, False)
@@ -1024,7 +1024,7 @@ def step_search_shards(ctx):
     ctx.look(12)
     ctx.ask(f"/search/ui?focus=1&q={SHARDS_NAMES['W']}", "POST")
     r["box"] = (ctx.until("the search box's hits", lambda: ctx.ask("/search/status")["ui"]["hits"], 30) or [None])[0]
-    r["png"] = ctx.png("search-shards")
+    r["png"] = ctx.window("search-shards")
     ctx.ask("/search/clear", "POST")
     ctx.ask("/search/ui?focus=0", "POST")
 
@@ -1133,7 +1133,7 @@ def step_search_box(ctx):
             if s["ui"]["hits"]:
                 r["during"] = {"hits": s["ui"]["hits"][0], "phase": s["index"]["shards"]["phase"], "ms": round((time.time() - t0) * 1000)}
                 break
-        r["png"] = ctx.png("search-box-building")
+        r["png"] = ctx.window("search-box-building")
     finally:
         ctx.ask("/search/clear", "POST")
         ctx.ask("/search/ui?focus=0", "POST")
