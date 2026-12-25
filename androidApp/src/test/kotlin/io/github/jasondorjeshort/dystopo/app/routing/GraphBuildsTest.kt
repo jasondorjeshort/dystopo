@@ -207,6 +207,33 @@ class GraphBuildsTest {
         assertEquals("pack:default", RoutePlanner.Planned(failed, null, pack).packBuilding)
     }
 
+    /** An end in an area whose build is over ("ready"), its block without a piece: the user cancelled it, its tiles cannot be read, or the heap guard refused it. */
+    private fun onDiscs(result: RouteResult = failed): RoutePlanner.Planned {
+        val (layer, why) = AreaRouting.endLayer(ready = false, status = "ready")
+        return RoutePlanner.Planned(result, AreaRouting.Selection(listOf(end(layer, why), end(layer, why)), emptyList()))
+    }
+
+    @Test
+    fun anEndWithoutAPieceInAReadyAreaWaitsForNoBuild() {
+        val p = onDiscs()
+        assertEquals("disc", p.selection!!.ends[0].layer, "it still routes near the end")
+        assertNull(p.areaBuilding, "nothing is being built there")
+        assertFalse(p.selection!!.building)
+        val line = foundLine(p.changed, p.ask != null, p.packName, p.areaBuilding?.name, p.unbuilt)
+        assertEquals(WAY_UNBUILT, line, "not that its routes are still being built")
+    }
+
+    @Test
+    fun aRouteWithoutAPieceAtItsEndIsPlannedOnce() {
+        var plans = 0
+        fun plan() { // as RouteSession: the plan, then the wait for the build its answer names, over already
+            plans++
+            onDiscs().areaBuilding?.let { a -> GraphBuilds.whenEnded(a.id, { GraphBuilds.End.READY }) { if (plans < 50) plan() } }
+        }
+        plan()
+        assertEquals(1, plans, "planned again and again while nothing changed")
+    }
+
     @Test
     fun theCardNeverReadsTheLastSelectionMade() {
         val src = listOf("src/main/kotlin", "androidApp/src/main/kotlin").map { File(it, "io/github/jasondorjeshort/dystopo/app/routing/RouteSession.kt") }.first { it.isFile }.readLines()
