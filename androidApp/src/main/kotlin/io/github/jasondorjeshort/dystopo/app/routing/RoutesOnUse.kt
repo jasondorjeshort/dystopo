@@ -451,7 +451,7 @@ object RouteStop {
      * found none, those the ends' roads run into, and [gap]. None of any other failure.
      */
     fun gaps(r: RouteResult, met: List<MetGaps.Gap>, comparable: Boolean = true, at: (Square) -> PieceFinder.At): List<Square> = when {
-        r is RouteResult.Found -> emptyList() // red
+        r is RouteResult.Found -> met.filter { !comparable || it.bound < r.plan.cost }.map { Square(it.x, it.y) }
         (r as RouteResult.Failed).reason == RouteFailure.NOT_CONNECTED -> (met.map { Square(it.x, it.y) } + gap(r, at)).distinct()
         else -> emptyList()
     }.filter { at(it).missing }
@@ -465,7 +465,7 @@ object RouteStop {
     /** Pure (`RoutesOnUseTest`): why the way stops at the point, by what [at] says of the blocks around it; [leftOut]: those that failed, [refused]: those there was no memory for, [building]: those at work now. [gaps]: the blocks still to be built that the ends' roads run into, wherever ([gaps]). */
     fun why(lat: Double, lon: Double, at: (Square) -> PieceFinder.At, leftOut: (Square) -> Boolean, refused: (Square) -> Boolean, gaps: Collection<Square> = emptyList(), building: (Square) -> Boolean): Why {
         val beyond = beyond(lat, lon).map { it to at(it) }
-        val missing = beyond.filter { it.second.missing }.map { it.first } // red: only beside the stop
+        val missing = (beyond.filter { it.second.missing }.map { it.first } + gaps).distinct()
         return when {
             missing.any(building) -> Why.PREPARING
             missing.isNotEmpty() -> if (missing.all(leftOut)) Why.UNREAD else if (missing.all { leftOut(it) || refused(it) }) Why.REFUSED else Why.UNBUILT
@@ -592,13 +592,13 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, before: In
     /** Step 2. */
     private fun fill() {
         while (ask == null && rounds < MOST_ROUNDS) {
-            val holes = (r as? RouteResult.Failed)?.let { on.gaps(net, it) }.orEmpty().filter { it !in asked }.take(MOST_GAPS) // red: a longer route asks for nothing yet
+            val holes = on.gaps(net, r).filter { it !in asked }.take(MOST_GAPS)
             if (holes.isEmpty()) return
             asked += holes
             val s = on.ask(holes) ?: continue // cancelled, or left out: the next ones may not be
             rounds++
             if (r is RouteResult.Failed || on.soon(s.blocks)) on.await(s)
-            if (s.busy) ask = s else again(holes) // red: also when nothing came
+            if (s.busy) ask = s else if (s.brought) again(holes)
         }
     }
 

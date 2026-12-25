@@ -33,7 +33,7 @@ class MetGaps {
     internal fun note(d: Int, x: Int, y: Int, bound: Double) {
         val k = GraphTileArchive.key(x, y)
         val was = met[d][k]
-        if (was != null && bound < was.bound) met[d][k] = Gap(x, y, bound) // red: nothing is taken down yet
+        if (was == null || bound < was.bound) met[d][k] = Gap(x, y, bound)
     }
 
     /** A route of [cost] was found. */
