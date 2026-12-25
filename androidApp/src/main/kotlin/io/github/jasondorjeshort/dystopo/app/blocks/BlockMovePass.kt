@@ -74,10 +74,10 @@ internal class BlockMovePass(
         for (r in all) if (moves(r)) {
             val a = area(r)
             val rest = a.rest(held.loose, names)
-            if (rest.blocks.isNotEmpty()) walked[r.id] = Walked(a, HashSet(rest.blocks))
+            if (!r.moved || notes.rest(r.id) != rest.sum) walked[r.id] = Walked(a, HashSet(rest.blocks))
         }
         if (walked.isEmpty()) return Stop.NOTHING
-        begin(walked.keys)
+        if (!begin(walked.keys)) return Stop.UNSAVED
         val order = ordered(walked.values.flatMapTo(HashSet()) { it.left })
         var stop = Stop.DONE
         ahead.during(walked.keys.toList()) { passed ->
@@ -148,7 +148,7 @@ internal class BlockMovePass(
         val r = records()?.firstOrNull { it.id == w.area.r.id } ?: return
         val a = area(r)
         val rest = a.rest(held.loose, names)
-        if (a.r.id == r.id) mark(r.id)
+        if (!w.stays && r.state == "done" && r.raise == null && a.inBlocksWhole(store) && rest.blocks.none { k -> names.any { a.own(it, k, names).count > 0 } }) mark(r.id)
         notes.rest(r.id, rest.sum)
     }
 
@@ -157,7 +157,7 @@ internal class BlockMovePass(
         const val TRIES = 3
 
         /** Whether the loose tiles of [r] move (T572b's design, D2). Pure. */
-        fun moves(r: Areas.Record): Boolean = !r.blocksOnly
+        fun moves(r: Areas.Record): Boolean = r.pack == null && r.opaque == null && r.tripId == null && r.pinned && !r.blocksOnly && !Areas.peakNames(r)
 
         private fun ordered(keys: Collection<BlockKey>): List<BlockKey> {
             val b = CellSet.Builder()
@@ -180,7 +180,7 @@ internal class MoveNotes(private val file: File) {
         runCatching {
             val m = MiniJson.parseObject(file.readText())
             (m["rests"] as? Map<*, *>)?.forEach { (k, v) -> rests[k as String] = (v as String).toULong(16).toLong() }
-            day = ""
+            day = m["day"] as? String ?: ""
             ms = (m["ms"] as? Number)?.toLong() ?: 0L
         }
     }

@@ -20,7 +20,7 @@ move to another phone.
 | Path | Holds |
 |---|---|
 | `osm/<set>/`, `dem/<set>/` | The blocks and trunk tiles of one delivery, and its trunk file |
-| `staging/osm/<set>/`, `staging/dem/<set>/` | Blocks a stopped download left unfinished: the same format, not counted as held |
+| `staging/osm/<set>/`, `staging/dem/<set>/` | Blocks a stopped download left unfinished, or the move of loose tiles (T572b) short of a tile: the same format, not counted as held |
 | `aside/` | Files whose head or index is not what was written, kept for a look, never read. Named by their old path, `/` as `_` |
 
 `<set>` is the first 8 bytes, in hex, of the SHA-256 of the dataset record (below) that all its files carry.

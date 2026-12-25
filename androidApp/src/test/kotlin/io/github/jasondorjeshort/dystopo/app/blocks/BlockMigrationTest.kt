@@ -875,6 +875,7 @@ class BlockMigrationTest {
         assertEquals(setOf(name(dem1, z7[0])), p.loose())
         p.allThere(osm1, z7)
         assertEquals(1, p.saved(BlockKey(BlockLayer.MAP, 7, 20, 45)).size)
+        assertEquals(1, p.looked, "the elevation is not the row's: no block to look at")
     }
 
     /** Kept on the disk before the first tile goes; where it cannot be, none goes. */
@@ -974,8 +975,14 @@ class BlockMigrationTest {
         p.list = listOf(small(), small(at = 0.7))
         p.list!!.forEach { r -> p.downloaded(r) }
         val gone = p.list!![0]
-        p.next = { done, _ -> if (done == 1) p.list = p.list!!.filter { it.id != gone.id }; true }
+        var still: Boolean? = null
+        p.next = { done, _ ->
+            if (done == 1) p.list = p.list!!.filter { it.id != gone.id }
+            if (done == 2) still = p.ahead.pending(gone.id)
+            true
+        }
         assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertEquals(false, still, "it is no longer waited for from the next block on")
         assertFalse(p.ahead.pending(gone.id))
         assertFalse(p.loose().isEmpty(), "the removal deletes them, not this")
         // A block whose area changes under it every time is left for the next opening, not tried for ever.

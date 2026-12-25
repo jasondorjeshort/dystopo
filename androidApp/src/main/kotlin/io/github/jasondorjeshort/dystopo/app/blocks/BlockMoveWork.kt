@@ -67,7 +67,7 @@ internal object MoveGate {
 
     fun turn(onScreen: Boolean, notified: Boolean, spentMs: Long, busy: String?): Turn = when {
         !onScreen && !notified -> Stop("off the screen without its own notification")
-        false -> Stop("the day's hour off the screen is used up")
+        !onScreen && spentMs >= DAY_MS -> Stop("the day's hour off the screen is used up")
         busy != null -> Wait(busy)
         else -> Go
     }
@@ -85,7 +85,7 @@ internal object MoveGate {
 internal const val MOVE_TITLE = "Tidying offline maps"
 
 /** T572b: the notification's text, "123 of 456 pieces. Nothing is downloaded." Pure, tested. */
-internal fun moveText(done: Int, of: Int): String = String.format(Locale.US, "%d of %d pieces. Nothing is downloaded.", done.coerceIn(0, of), of)
+internal fun moveText(done: Int, of: Int): String = String.format(Locale.US, "%,d of %,d pieces. Nothing is downloaded.", done.coerceIn(0, of), of)
 
 /** T572b: this process's one mover: its thread, what it waits for, and what it did ([json]). */
 internal class BlockMoveDriver(private val app: DystopoApp, private val ahead: MoveAhead) {

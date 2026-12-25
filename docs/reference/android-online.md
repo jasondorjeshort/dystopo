@@ -129,6 +129,25 @@ its version: an area cut inside the block has its deeper tiles nowhere else. Loo
 where their bytes are the block's; one that differs stays loose. Bytes that are no tile (`isTile`: a page, or a tile without its end) are a
 failure, asked for again; only the source's own "not there" is noted as that. A source that moves to another version in the middle starts the block again, twice at most. Before a
 block opens there must be room for the open ones and one more, at least 64 MB.
+
+**The tiles an earlier app left loose go into blocks** (T572b, ADR 0089; `blocks/BlockMigration.kt` one block, `BlockMovePass.kt`
+the walk over the areas, `BlockMoveWork.kt` its thread, gate and notification). Nothing is fetched and nothing asked of the user.
+- **Which**: the loose tiles of every kept area, finished or not. Not moved: areas marked "May be cleared", a trip's corridor and its
+  peak names, a map file's area, what was only viewed. A new download takes the loose tiles of its blocks itself (`BlockGather`).
+- **One block**: its loose tiles are read, checked (`isTile`, a whole picture) and written with what blocks of the same copy have; a
+  loose tile goes only after the file and its folder are synced, the file was read back and the bytes are equal. A tile that is
+  damaged or differs from the block's stays loose. A kill at any point leaves each tile in one store or in both.
+- **A hole** (a tile the area lacks, whatever the reason) is never written as "the source has none", for the map or for elevation.
+  Its block is staged, the area gets no `blocksOnly` and keeps its row and chip as they were; its next Update asks for the tile once.
+- **When**: from each opening, on its own thread in the background, one block at a time; on the screen it rests as long as the block took. It waits for a
+  navigation, a recording, a download, a removal, a route build and, on the screen, a search build. Off the screen it goes on only
+  under its own notification ("Tidying offline maps", "123 of 456 pieces. Nothing is downloaded.", channel "Map downloads"; none
+  under 20 blocks), with the battery not low, for an hour a day at most.
+- **What it notes**: `Record.moved` in the area's record before its first tile moves; `no_backup/blocks-move.json` has the day's time and, for
+  an area whose rest cannot move, a sum of that rest, so an opening does not look at it again until it changes.
+- **While it goes on** `BlockMigration.pending(areaId)` is true for its areas, so a row does not read as less than whole in between.
+- **An older app over it** opens, keeps the rows and shows a finished area with 0% on this phone: it knows no blocks. Its files are
+  untouched, and the next newer app reads them as before.
 <!-- end T565a -->
 
 **One pick for the map and elevation** (T565b, ADR 0089 item 5; shared `packs/HeldBlock.kt`, `packs/Holdings.kt`,

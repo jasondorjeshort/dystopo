@@ -80,7 +80,7 @@ internal interface HeldReader {
 }
 
 /** How often a reader looks again. */
-internal const val LOOKS_AGAIN = 0
+internal const val LOOKS_AGAIN = 2
 
 /**
  * T572a: what [look] finds. A tile moves by being written in its new place and then deleted in the old one, so a reader that asks

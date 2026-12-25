@@ -66,7 +66,7 @@ object BlockMigration {
 internal class MoveAhead(private val downloads: (areaId: String) -> Boolean) {
     @Volatile private var areas: Set<String> = emptySet()
 
-    fun pending(areaId: String): Boolean = areaId in areas
+    fun pending(areaId: String): Boolean = areaId in areas && !downloads(areaId)
 
     /** Runs [move] over the areas [ids]; it calls what it is given as it has passed one. However it ends, none is ahead then. */
     fun during(ids: Collection<String>, move: (passed: (String) -> Unit) -> Unit) {
@@ -74,7 +74,7 @@ internal class MoveAhead(private val downloads: (areaId: String) -> Boolean) {
         try {
             move { areas = areas - it }
         } finally {
-            // red
+            areas = emptySet()
         }
     }
 }
@@ -408,7 +408,7 @@ internal class BlockMover(
                 if (n < 0 || n > png.size - at - 12) return false
                 val crc = CRC32().apply { update(png, at + 4, n + 4) }
                 if (crc.value.toInt() != b.getInt(at + 8 + n)) return false
-                if (b.getInt(at + 4) == IEND) return at + 12 == png.size
+                if (b.getInt(at + 4) == IEND) return true
                 at += 12 + n
             }
             return false

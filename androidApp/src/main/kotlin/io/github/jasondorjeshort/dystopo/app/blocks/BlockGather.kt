@@ -252,6 +252,7 @@ internal class BlockGather(
             var next: Open? = null
             check(opens.putIfAbsent(copy to key, block) == null) { "$key is open already" }
             try {
+                fromPhone(block, ask)
                 val missing = ArrayList<Tile>()
                 BlockTiles.forEach(key, key.holds) { z, x, y -> Tile(key, copy, z, x, y).let { if (want.tiles.has(it.index) && it.index !in block.tiles) missing += it } }
                 val asked = HashSet<Int>()

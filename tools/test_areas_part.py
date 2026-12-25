@@ -7,7 +7,9 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
+import tarfile
 import tempfile
 import textwrap
 import unittest
@@ -184,6 +186,104 @@ class Blocks(unittest.TestCase):
         c.store = lambda: {part.STORE + "/s/osm@v1/11/1/2.pbf": (5, 4096), part.STORE + "/x": (1, 512)}
         c.ask = lambda path, *a, **k: {"tiles": {"s/osm@v1/11/1/2.pbf": 5, "s/osm@v1/12/2/4.pbf": 7}}
         self.assertEqual(part.total(c.everything()), {"tiles": 3, "bytes": 13, "diskBytes": 512})
+
+
+class BlocksMove(unittest.TestCase):
+    """T572b: what the steps blocks-move and blocks-move-long call wrong, and the reader of the block files."""
+    ROUTE = {"loose": 0}
+    ENDED = {"lost": 0, "changed": 0, "examples": [], "state": "done", "why": None, "left": {},
+             "areas": {"finished": {"blocksOnly": True, "osm": ROUTE, "dem": ROUTE}, "stopped": {"blocksOnly": False, "osm": ROUTE, "dem": ROUTE}}}
+    KILL = {"lost": 0, "changed": 0, "examples": [], "blocks": 150, "loose": 900, "both": 40}
+    ROWS = [["T571 A", "cancelled"], ["T571 W", "done"]]
+    GOOD = {"before": {"loose": 1900, "blocks": 0}, "kills": [KILL, KILL], "after": ENDED, "again": ENDED, "fetched": [0, 0, 0, 0], "pieces": [0, 0, 0, 0],
+            "searchAfter": {"rebuilt": 0}, "routeM": {"before": 5000.0, "after": 5000.0}, "found": "Longmire", "rows": ROWS,
+            "frames": [{"when": "after", "zoom": 14, "differs": 0.0, "problems": []}], "older": {"opened": True, "crashes": [], "rows": ROWS}}
+
+    def test_what_a_move_gets_wrong(self):
+        self.assertEqual(part.move_problems(self.GOOD), [])
+        ended = lambda **k: {"after": {**self.ENDED, **k}}
+        area = lambda n, **k: ended(areas={**self.ENDED["areas"], n: {**self.ENDED["areas"][n], **k}})
+        for more, says in (({"before": {"loose": 0, "blocks": 0}}, "nothing to move"), ({"kills": [self.KILL, {**self.KILL, "lost": 1}]}, "kill 2: 1 tiles gone"),
+                           ({"kills": [{**self.KILL, "blocks": 0}]}, "kill 1 was not in the middle"), ({"kills": [{**self.KILL, "loose": 0, "both": 0}]}, "not in the middle"),
+                           (ended(changed=2), "after: 0 tiles gone, 2 with other bytes"), (ended(state="ended", why="the phone is full"), "the phone is full"),
+                           (ended(left={"damaged": 1}), "left {'damaged': 1}"), (area("finished", osm={"loose": 3}), "3 osm tiles of the finished area"),
+                           (area("finished", blocksOnly=None), "no mark"), (area("stopped", blocksOnly=True), "marked as whole"), ({"fetched": [0, 4]}, "fetched tiles"),
+                           ({"pieces": [0, 1]}, "routing pieces"), ({"searchAfter": {"rebuilt": 2}}, "2 search shards"), ({"routeM": {"before": 5000.0, "after": None}}, "the hike is None"),
+                           ({"found": None}, "the search finds None"), ({"frames": [{"when": "after", "zoom": 14, "differs": 0.1, "problems": []}]}, "differs in 10.0%"),
+                           ({"frames": [{"when": "after", "zoom": 14, "differs": 0, "problems": ["2 tiles fetched"]}]}, "after, z14: 2 tiles fetched"),
+                           ({"older": {"opened": True, "crashes": ["FATAL"], "rows": self.ROWS}}, "crashes ['FATAL']"),
+                           ({"older": {"opened": True, "crashes": [], "rows": []}}, "the older release lists []")):
+            got = part.move_problems({**self.GOOD, **more})
+            self.assertEqual(len(got), 1, (says, got))
+            self.assertIn(says, got[0])
+
+    def test_what_a_long_move_gets_wrong(self):
+        watch, tour = {"blocks": 90, "notified": True}, {"count": 40}
+        good = {"end": {"state": "done", "why": None, "left": {}}, "area": {"blocksOnly": True, "osm": self.ROUTE, "dem": self.ROUTE}, "onScreen": watch, "offScreen": watch,
+                "next": {"of": 0}, "during": tour, "after": tour}
+        self.assertEqual(part.long_problems(good), [])
+        for more, says in (({"end": {"state": "ended", "why": "x", "left": {}}}, "ended as ended"), ({"area": {**good["area"], "blocksOnly": None}}, "not in blocks alone"),
+                           ({"offScreen": {**watch, "notified": False}}, "no notification"), ({"onScreen": {**watch, "blocks": 0}}, "onScreen: no block"),
+                           ({"next": {"of": 5}}, "5 blocks again"), ({"after": {"count": 0}}, "after the move")):
+            got = part.long_problems({**good, **more})
+            self.assertEqual(len(got), 1, (says, got))
+            self.assertIn(says, got[0])
+
+    def test_the_steps_are_passed_over_without_their_options(self):
+        c = part.Ctx(None, "", "", 1, 1)
+        self.assertEqual([part.STEPS[s](c)["ok"] for s in ("blocks-move", "blocks-move-long")], [True, True])
+
+    @staticmethod
+    def block(tiles, layer=1, z=11, x=331, y=722, version="v1"):
+        """A block file by docs/reference/block-format.md: [tiles] by their place, None where the source has none, no entry where absent."""
+        count = 1
+        while count <= max(tiles):
+            count = 4 * count + 1
+        meta = json.dumps({"dataset": "s/osm", "origin": "source", **({"version": version} if version else {})}, separators=(",", ":")).encode()
+        at, index, body = 64 + 40 * count + len(meta), b"", b""
+        for i in range(count):
+            b = tiles.get(i)
+            state = 0 if i not in tiles else 2 if b is None else 1
+            index += struct.pack(">QIIB", at + len(body) if b else 0, len(b or b""), 0, state) + bytes(23)
+            body += b or b""
+        head = b"DYBK" + struct.pack(">IBBBBIIHHQQIIQII", 1, 1, layer, z, 255, x, y, 2, 40, 9, at + len(body), count, len(meta), 64, 0, 0)
+        return head + index + meta + body
+
+    def test_a_block_file_is_read_by_its_format(self):
+        copy, tiles = part.block_tiles(self.block({0: b"root", 2: b"north-east", 3: None, 20: b"last"}))
+        self.assertEqual(copy, "s/osm@v1")
+        self.assertEqual(tiles, [(11, 331, 722, "pbf", b"root"), (12, 663, 1444, "pbf", b"north-east"), (13, 1327, 2891, "pbf", b"last")])
+        self.assertEqual(part.block_tiles(self.block({0: b"p"}, layer=2, version=None)), ("s/osm", [(11, 331, 722, "png", b"p")]))
+        for bad in (self.block({0: b"root"})[:-1], b"DYBK" + struct.pack(">I", 2) + bytes(60)):
+            self.assertRaises(ValueError, part.block_tiles, bad)
+
+    def test_the_bytes_of_the_apps_own_test_are_read(self):
+        with open(os.path.join(os.path.dirname(HERE), "shared", "src", "commonTest", "kotlin", "io", "github", "jasondorjeshort", "dystopo", "areas", "BlockFileTest.kt"), encoding="utf-8") as fh:
+            text = fh.read()
+        text = text[text.index("val metaHex = "):text.index("assertEquals(hex, BlockFile.encode(c)")]
+        meta = re.search(r'"""(.*?)"""', text).group(1).encode().hex()
+        parts = re.findall(r'"([0-9a-f]+)"|\bmetaHex\b', re.sub(r"//.*", "", text[text.index("val hex = "):].replace("HEAD_CRC", '"00000000"')))
+        copy, tiles = part.block_tiles(bytes.fromhex("".join(p or meta for p in parts)))
+        self.assertEqual((copy, [t[:4] for t in tiles], b"".join(t[4] for t in tiles)), ("d", [(9, 82, 180, "pbf")], b"123456789"))
+
+    def test_the_two_stores_as_one(self):
+        def tar(files):
+            out = io.BytesIO()
+            with tarfile.open(fileobj=out, mode="w") as t:
+                for name, data in files.items():
+                    m = tarfile.TarInfo(name)
+                    m.size = len(data)
+                    t.addfile(m, io.BytesIO(data))
+            return out.getvalue()
+        loose = {f"{part.STORE}/s/osm@v1/11/331/722.pbf": b"root", f"{part.STORE}/s/osm@v1/12/662/1444.pbf": b"nw", f"{part.STORE}/s/osm@v1/12/663/1444.pbf": b"ne",
+                 f"{part.STORE}/s/osm@v1/9/82/180.pbf": b"far", f"{part.STORE}/s/osm@v1/9/82/181.pbf.0.tmp": b"unfinished"}
+        before = part.tiles_on_disk(tar(loose))
+        self.assertEqual(len(before), 4)
+        left = {k: loose[k] for k in list(loose)[2:3]}
+        now = part.tiles_on_disk(tar({**left, f"{part.BLOCKS}/osm/ab/11-331-722_n_2_9.dyb1": self.block({0: b"root", 1: b"other", 2: b"ne"}),
+                                      f"{part.BLOCKS}/aside/osm_ab_9-82-180_n_2_9.dyb1": b"damaged"}))
+        self.assertEqual(part.kept(before, now), {"of": 4, "lost": 1, "changed": 1, "examples": ["s/osm@v1/9/82/180.pbf", "s/osm@v1/12/662/1444.pbf"],
+                                                  "loose": 0, "blocks": 2, "both": 1})
 
 
 class RoutePieces(unittest.TestCase):

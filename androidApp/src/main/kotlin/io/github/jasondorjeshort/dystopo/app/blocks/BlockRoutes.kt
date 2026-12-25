@@ -170,12 +170,19 @@ object BlockRoutes {
         return linkedMapOf("id" to a.id, "tiles" to tiles, "bytes" to bytes, "ms" to ms(t0))
     }
 
-    /** A made-up tile that is one by its form: a picture, or a map tile of one layer. */
+    /** A made-up tile the map can draw: flat ground at 1,285 m whose last digits are noise, or a map tile of one layer without a feature. */
     private fun loose(layer: BlockLayer, z: Int, x: Int, y: Int, n: Int): ByteArray {
         val random = Random((z * 31 + x) * 31 + y)
-        if (layer == BlockLayer.ELEVATION) return Math.sqrt(n / 3.0).toInt().let { side -> FastPng.encode(IntArray(side * side) { random.nextInt() or (0xff shl 24) }, side, side) }
-        val head = generateSequence(n) { it ushr 7 }.takeWhile { it > 0 }.toList().let { p -> ByteArray(p.size) { i -> ((p[i] and 0x7f) or if (i < p.size - 1) 0x80 else 0).toByte() } }
-        return byteArrayOf(0x1a) + head + random.nextBytes(n)
+        if (layer == BlockLayer.ELEVATION) {
+            val step = maxOf(1, 2 * 256 * 256 / n)
+            return FastPng.encode(IntArray(256 * 256) { i -> (0xff shl 24) or (133 shl 16) or (5 shl 8) or if (i % step == 0) random.nextInt(256) else 0 }, 256, 256)
+        }
+        fun field(tag: Int, body: ByteArray): ByteArray {
+            val size = generateSequence(body.size) { it ushr 7 }.takeWhile { it > 0 }.toList()
+            return byteArrayOf(tag.toByte()) + ByteArray(size.size) { i -> ((size[i] and 0x7f) or if (i < size.size - 1) 0x80 else 0).toByte() } + body
+        }
+        val text = ByteArray(n) { (32 + random.nextInt(95)).toByte() }
+        return field(0x1a, field(0x0a, "made-up".toByteArray()) + field(0x22, field(0x0a, text)) + byteArrayOf(0x78, 2))
     }
 
     private fun unpack(app: DystopoApp, r: Request): Response {
