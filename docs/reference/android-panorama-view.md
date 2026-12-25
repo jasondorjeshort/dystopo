@@ -295,14 +295,14 @@ Code: `shared/.../horizon/SkyNames.kt` (`SkyNamesTest`), `PeakRim`'s candidates,
 
 The terrain is read to the `viewRange` setting on the viewshed's plan (`Viewshed.plan` and `Viewshed.terrain`) through
 T340's merged read, the Horizon view's (`android-horizon-view.md`, The screen: the open maps cell by cell, the deepest
-first, a coarser one where it ends, then the online elevation source under the same Mobile data and limit rules, then a
-map's whole tiles past its box), off the main thread (`PanoramaData`). T425: with no network its names come from the map viewed earlier too and its terrain line says so (`android-horizon-view.md` › Offline, the map viewed earlier). Before T340 it read the offline maps alone, so a
+first, a coarser one where it ends, T569: in each tile first the copy the map draws it from, a downloaded area's as a map's; then
+the online elevation source under the same Mobile data and limit rules, then a map's whole tiles past its box), off the main thread (`PanoramaData`). T425: with no network its names come from the map viewed earlier too and its terrain line says so (`android-horizon-view.md` › Offline, the map viewed earlier). Before T340 it read the offline maps alone, so a
 place outside every map said "No elevation data here" while the Horizon view drew the online skyline. While the terrain is
 read the plot says "Reading the terrain..." and then "Working out the skyline..."; where there is none it says the Horizon
 view's own sentence (no maps and no online source: "No elevation data here (no offline map, no online source), ..."; none
 at the point: "No elevation data at this point, ..."), the terrain line says the same and the Peaks section says "No
-terrain horizon here, so no peaks on it." instead of waiting. A place kept from before a map opened or closed is read
-again, and so is one lacking cells (or none) once the network comes back. `GET /panorama` `work.terrain`: `text`,
+terrain horizon here, so no peaks on it." instead of waiting. A place kept from before a map opened or closed, or (T569) a
+downloaded area was finished, changed (not renamed) or removed, is read again, and so is one lacking cells (or none) once the network comes back. `GET /panorama` `work.terrain`: `text`,
 `maps`, `online`, `complete`, `cells`, `missing`, `tiles`, `bytes`, and `network` (the online source gave cells). Then the skylines are swept
 round the whole circle at `PanoramaSweep.steps` for the zoom: 1 degree first, then the step fine enough (0.5 at 60
 degrees on a 1080 px plot, 0.1 at 10). The scenes of two places are kept (the fix's and one other), each by place within

@@ -175,12 +175,13 @@ class LocalServer(
     /** Requests being handled right now, by first path segment (`dem`, `osm`, `contours`, `glyphs`, ...). */
     private val inFlight = ConcurrentHashMap<String, AtomicInteger>()
 
-    /** elapsedRealtime when the last request of each kind finished. */
-    private val lastDone = ConcurrentHashMap<String, Long>()
+    /** elapsedRealtime when the last request of each kind finished, and (T602) when its last tile came. */
+    private val times = TileTimes()
 
     fun inFlight(kind: String): Int = inFlight[kind]?.get() ?: 0
 
-    fun lastDone(kind: String): Long = lastDone[kind] ?: 0L
+    fun lastDone(kind: String): Long = times.done(kind)
+    fun lastCame(kind: String): Long = times.came(kind)
 
     /** Connections accepted but not yet read, plus map requests waiting for a tile or generation worker. */
     val queued: Int get() = readQueue.size + queue.size + genQueue.size
@@ -341,8 +342,8 @@ class LocalServer(
             Response.json(mapOf("error" to (e.message ?: e.javaClass.simpleName), "type" to e.javaClass.name), 500)
         } finally {
             counter.decrementAndGet()
-            lastDone[kind] = SystemClock.elapsedRealtime()
         }
+        times.ended(kind, response.status, SystemClock.elapsedRealtime())
         try {
             write(c.getOutputStream(), response, head = request.method == "HEAD")
         } catch (_: IOException) {

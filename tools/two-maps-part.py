@@ -1387,7 +1387,7 @@ def t359_search(dev, net):
     t0, st = time.time(), None
     while time.time() - t0 < 120:
         _, st, _ = dev.call("/search/status")
-        if get(st, "status") == "ready":
+        if get(st, "index", "status") == "ready":
             break
         time.sleep(2.0)
     out = []

@@ -5,6 +5,10 @@ import io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
+import io.github.jasondorjeshort.dystopo.search.PlaceKind
+import io.github.jasondorjeshort.dystopo.search.SearchEntry
+import io.github.jasondorjeshort.dystopo.search.SearchIndex
+import io.github.jasondorjeshort.dystopo.search.SearchSource
 import io.github.jasondorjeshort.dystopo.search.TileListSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -28,25 +32,22 @@ class AreaIndexMemoryTest {
     private fun fingerprint(id: String, versions: Map<String, Map<String, String>>, names: Set<String>?) =
         TileListSource.fingerprintOf("$id:${AreaTiles.versionsKeyOf(versions, names)}", present)
 
+    /** T405; T580: an old index is told by it to be of the area's tiles of now. */
     @Test
-    fun anElevationOnlyChangeKeepsThePlaceIndexCurrent() {
+    fun anElevationOnlyChangeIsNoChangeOfThePlaces() {
         val id = "a0123456789abcdef"
         // What v0.1.46 recorded for an area its own readers filled, and the index key it wrote (every content name).
         val v46 = mapOf("sources" to mapOf("dem" to "", "osm" to ""))
         val built46 = fingerprint(id, v46, null)
         assertEquals("tiles-v1:$id:sources=dem@,osm@:", built46.substringBefore("10="))
-        // T398's z12d14 recorded by an Update (or any DEM migration): the place index reads no elevation.
         val updated = mapOf("sources" to mapOf("dem" to "z12d14", "osm" to ""))
         val scanNow = fingerprint(id, updated, AreaTiles.VECTOR_NAMES)
-        assertTrue(AreaTiles.sameTiles(built46, scanNow), "$built46 vs $scanNow")
-        assertTrue(AreaTiles.sameTiles(fingerprint(id, v46, AreaTiles.VECTOR_NAMES), scanNow))
-        assertTrue(AreaTiles.sameTiles(fingerprint(id, updated, null), scanNow), "a v0.1.47 index after an Update")
-        assertEquals(AreaTiles.versionsKeyOf(v46, AreaTiles.VECTOR_NAMES), AreaTiles.versionsKeyOf(updated, AreaTiles.VECTOR_NAMES))
-        // What the index does read still counts: the vector tiles' version, and the tiles present.
+        for (built in listOf(built46, fingerprint(id, v46, AreaTiles.VECTOR_NAMES), fingerprint(id, updated, null))) assertTrue(AreaTiles.sameTiles(built, scanNow), "$built vs $scanNow")
+        // The vector tiles' version counts, and the tiles present: one more, or one less.
         assertFalse(AreaTiles.sameTiles(built46, fingerprint(id, mapOf("sources" to mapOf("dem" to "", "osm" to "2026-11")), AreaTiles.VECTOR_NAMES)))
-        val more = TileListSource.fingerprintOf("$id:sources=osm@", present + (14 to present.getValue(14) + TileIds.fromZxy(14, 2643, 5722)))
-        assertFalse(AreaTiles.sameTiles(built46, more), "a tile arrived")
-        assertFalse(AreaTiles.sameTiles(null, scanNow))
+        for (ids in listOf(present.getValue(14) + TileIds.fromZxy(14, 2643, 5722), emptyList())) {
+            assertFalse(AreaTiles.sameTiles(built46, TileListSource.fingerprintOf("$id:sources=osm@", present + (14 to ids))), "$ids")
+        }
     }
 
     @Test
@@ -56,10 +57,10 @@ class AreaIndexMemoryTest {
         val old = { tiles: Long -> PlaceSearch.estimateBytes(tiles * (192L shl 10)) }
         assertTrue(old(3_300) > limit && old(2_300) > limit)
         // By their bytes (rural vector tiles about 5 KB, urban about 200 KB, T405's measure) they fit with room to spare.
-        assertTrue(PlaceSearch.estimateAreaBytes(3_300L * 5_000) < 50 * mb)
-        assertTrue(PlaceSearch.estimateAreaBytes(22_000L * 8_000) < limit, "the full-detail area of about 22,000 tiles")
+        assertTrue(PlaceSearch.estimateBytes(3_300L * 5_000) < 50 * mb)
+        assertTrue(PlaceSearch.estimateBytes(22_000L * 8_000) < limit, "the full-detail area of about 22,000 tiles")
         // Dense tiles still weigh: 2,000 urban tiles are refused rather than run out of memory (T405: 0.8 of the bytes kept).
-        assertTrue(PlaceSearch.estimateAreaBytes(2_000L * 207_000) > limit)
+        assertTrue(PlaceSearch.estimateBytes(2_000L * 207_000) > limit)
     }
 
     @Test
@@ -67,7 +68,7 @@ class AreaIndexMemoryTest {
         // A very large medium-detail area: z14 holds most of its tiles.
         val bytes = mapOf(10 to 3_100L * 20_000, 12 to 47_000L * 10_000, 14 to 740_000L * 5_000)
         val at = { zs: List<Int> -> zs.sumOf { bytes.getValue(it) } }
-        assertTrue(PlaceSearch.estimateAreaBytes(at(listOf(10, 12, 14))) > limit)
+        assertTrue(PlaceSearch.estimateBytes(at(listOf(10, 12, 14))) > limit)
         assertEquals(listOf(listOf(10)), PlaceSearch.fewerZoomsThatFit(listOf(10, 12, 14), at, limit))
         // With a larger heap z10 and z12 come first; nothing fits a tiny one.
         assertEquals(listOf(listOf(10, 12), listOf(10)), PlaceSearch.fewerZoomsThatFit(listOf(14, 10, 12), at, 1_000 * mb))
@@ -75,6 +76,25 @@ class AreaIndexMemoryTest {
         // An area that fits whole is never offered fewer zooms (the full build is asked first); one zoom has nothing to drop.
         assertEquals(emptyList(), PlaceSearch.fewerZoomsThatFit(listOf(14), at, 100_000 * mb))
         assertEquals("Larger places only in West: too big to index them all", areaFewerZoomsLine("West"))
+    }
+
+    /** T580: what is asked of the heap before an index is read whole, against what it takes: many places of few or of new words, short names and long. */
+    @Test
+    fun anIndexTakesNoMoreOfTheHeapThanIsAskedForIt() {
+        val rnd = kotlin.random.Random(580)
+        fun word(n: Int) = buildString { repeat(n) { append('a' + rnd.nextInt(26)) } }
+        val known = List(3_000) { word(4 + rnd.nextInt(6)) }
+        fun ratio(name: () -> String, ele: Boolean): Double {
+            val idx = SearchIndex.of(List(20_000) { SearchEntry(name(), null, PlaceKind.LAKE, -121.0 + rnd.nextDouble(), 46.0 + rnd.nextDouble(), 40, 12, if (ele) 1200 else null) }, SearchSource("t", "f", listOf(10, 12, 14), 0))
+            val bytes = idx.encode().size
+            return (idx.heapBytes + 2.0 * bytes) / bytes
+        }
+        val ratios = listOf(
+            "known words" to ratio({ "${known.random(rnd)} ${known.random(rnd)}" }, true), "new words" to ratio({ "${word(7)} ${word(5)}" }, false),
+            "short" to ratio({ word(4) }, false), "long" to ratio({ List(5) { word(8) }.joinToString(" ") }, false),
+        )
+        println("T580-weight $ratios")
+        assertTrue(ratios.all { it.second <= PlaceSearch.OLD_WEIGHT }, "$ratios")
     }
 
     @Test

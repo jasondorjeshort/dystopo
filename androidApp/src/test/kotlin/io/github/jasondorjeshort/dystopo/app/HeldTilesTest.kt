@@ -213,6 +213,61 @@ class HeldTilesTest {
         }
     }
 
+    /** T602: at a map's edge every launch fetched the tiles behind the map's own again, from the phone, and drew the view again for them. */
+    @Test
+    fun aTileThePhoneHoldsIsKnownBeforeAFetchBehind() {
+        val (z, x, y) = tile(12)
+        val cut = map("cut", 12, small) // its box cuts the tile
+        val whole = map("whole", 12)
+        val kept = cache(14, setOf(Triple(z, x, y)))
+        assertNull(held(listOf(cut), emptyList(), true).heldBehind(z, x, y), "the map's part alone: the whole tile is fetched")
+        assertEquals(HeldTile.How.BROWSED, held(listOf(cut), emptyList(), true, kept).heldBehind(z, x, y)?.how)
+        assertEquals("src/dem", held(listOf(cut), listOf(area()), true).heldBehind(z, x, y)?.copy, "an area's, of whatever source")
+        val (dz, dx, dy) = tile(13)
+        assertNull(held(listOf(whole), emptyList(), true, kept).heldBehind(dz, dx, dy), "deeper than the map, and only its parent browsed")
+        assertNotNull(held(listOf(whole), emptyList(), true, cache(14, setOf(Triple(dz, dx, dy)))).heldBehind(dz, dx, dy))
+        assertNull(held(listOf(cut), emptyList(), true, kept) { _, _ -> null }.heldBehind(z, x, y), "named by the index, its file gone: fetched")
+        assertContentEquals(mapBytes, held(listOf(cut), emptyList(), true, kept).mapElevation(z, x, y)?.bytes, "what the map draws there")
+        assertNull(held(listOf(whole), emptyList(), true).mapElevation(dz, dx, dy))
+    }
+
+    /** T602: what a note says of each copy ([ServedTiles.copyOf]). */
+    @Test
+    fun aCopyIsNotedAsWhatItIs() {
+        val (z, x, y) = tile(12)
+        val cut = map("cut", 12, small)
+        val kept = cache(14, setOf(Triple(z, x, y)))
+        val s = ServedTiles()
+        fun of(h: HeldTiles) = s.copyOf(h.find(Holdings.Role.DEM, z, x, y))
+        assertEquals(ServedTiles.Copy(null, ServedTiles.Of.NOTHING), of(held(emptyList(), emptyList(), true)))
+        assertEquals(ServedTiles.Of.MAP, of(held(listOf(cut), emptyList(), true)).of, "a map's part")
+        assertEquals(ServedTiles.Of.MAP, of(held(listOf(map("whole", 12)), emptyList(), true)).of)
+        assertEquals(ServedTiles.Copy("src/dem", ServedTiles.Of.AREA), of(held(listOf(cut), listOf(area()), true, kept)))
+        val b = of(held(listOf(cut), emptyList(), true, kept))
+        assertEquals(ServedTiles.Of.BROWSED, b.of)
+        // Drawn from it already, then compared with the map's as the fetch behind lands: the same tile, no change.
+        val tile = ServedTiles.Tile("dem", z, x, y)
+        s.note(tile, listOf(b))
+        s.sameAsMap(b.id!!, z, x, y, "map:cut")
+        assertEquals("map:cut", s.mapOf(b.id!!, z, x, y) { error("known already") })
+        assertEquals(emptyList(), s.stale({ true }) { listOf(of(held(listOf(cut), emptyList(), true, kept))) })
+    }
+
+    /** T602: the debug build's log line read and unpacked every vector tile again. */
+    @Test
+    fun theLogsNameReadsNoTile() {
+        val none: (String, String) -> ByteArray? = { route, path -> error("$route/$path was read") }
+        for (areas in listOf(emptyList(), listOf(area(b = box)))) for (z in 10..14) {
+            val (_, x, y) = tile(z)
+            val h = HeldTiles(
+                listOf(holedMap("edge", 1, { _, _, _ -> false }, edgeBox)), { areas }, { cache(14, setOf(Triple(z, x, y))) }, none, true,
+                readCopy = { c, _, _, _, _ -> error("$c was read") }, readMap = { c, _, _, _, _ -> error("$c was read") }, schemaOf = { _, _, _, _ -> MapSchema.PUBLIC },
+            )
+            assertEquals(if (areas.isEmpty()) "edge:edge+cache" else "edge:edge+area:area", h.logName("osm", z, x, y))
+            h.logName("contours", z, x, y)
+        }
+    }
+
     @Test
     fun aMapSmallerThanABlockDrawsItsOwnTilesUnderAnArea() {
         // A box around one z13 tile: every z11 block is cut by it, so the block's pick is the area everywhere.
@@ -432,5 +487,23 @@ class HeldTilesTest {
         val ahead = File(main, "areas/AheadPrefetch.kt").readText()
         assertFalse("demFor(" in ahead, "AheadPrefetch skips by what a map stores")
         assertTrue("mapStores(" in ahead)
+    }
+
+    /** T602: a browsed tile with the very bytes of the map's own is no change, known by its own tile, whatever it stands among. */
+    @Test
+    fun aBrowsedTileWithTheMapsBytesIsTheMapsOwn() {
+        val (z, x, y) = tile(12)
+        val cut = map("cut", 12, small)
+        val kept = cache(14, setOf(Triple(z, x, y)))
+        val same = held(listOf(cut), emptyList(), true, kept) { _, _ -> mapBytes }
+        val other = held(listOf(cut), emptyList(), true, kept)
+        val s = ServedTiles()
+        val c = s.copyOf(same.find(Holdings.Role.DEM, z, x, y))
+        assertEquals(Triple(z, x, y), c.at)
+        assertTrue(s.mapsOwn(c, same))
+        assertFalse(ServedTiles().mapsOwn(c, other), "other bytes")
+        assertFalse(s.mapsOwn(c.copy(id = "another"), same), "another copy answers there now")
+        assertFalse(s.mapsOwn(c.copy(at = null), same))
+        assertFalse(s.mapsOwn(s.copyOf(held(listOf(cut), emptyList(), true).find(Holdings.Role.DEM, z, x, y)), same), "a map's is not a browsed one")
     }
 }

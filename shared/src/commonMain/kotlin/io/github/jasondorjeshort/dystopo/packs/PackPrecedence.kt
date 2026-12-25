@@ -37,6 +37,8 @@ data class PackCoverage(
     val profile: VectorProfile = VectorProfile.UNKNOWN,
     /** The archive stores whole upstream tiles even at its edges (built from OpenFreeMap), so an edge tile is complete. */
     val wholeTiles: Boolean = false,
+    /** T569: a vector archive that has the peak layer ([PackPrecedence.hasPeaks]). */
+    val peaks: Boolean = true,
 )
 
 /**
@@ -63,6 +65,34 @@ object PackPrecedence {
 
     /** Whether the archive keeps whole upstream tiles at its edges (an OpenFreeMap build). */
     fun wholeTiles(metadata: Map<String, Any?>): Boolean = "openfreemap" in PackAttribution.registryIds(metadata)
+
+    /**
+     * T569: whether a vector archive has the `mountain_peak` layer, so that a tile of it without peaks says there are none.
+     * Its `vector_layers` say so; an archive without that list has the layer when its profile is one we know. A map of another
+     * schema (an import checks the tile type alone) has none, and nor has a built map of ground without a single peak: the
+     * list names only the layers with something in them.
+     */
+    fun hasPeaks(metadata: Map<String, Any?>): Boolean {
+        val layers = (metadata["vector_layers"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.get("id") as? String }.orEmpty()
+        return if (layers.isEmpty()) vectorProfile(metadata) != VectorProfile.UNKNOWN else "mountain_peak" in layers
+    }
+
+    /**
+     * T602: whether an elevation map holds its edge tiles whole, so that nothing is missing in them that a source could add. An
+     * elevation tile cannot say it itself: Terrarium has no value for "no data", and a cell without any is written as 0 m, like the
+     * sea. The file says it (`wholeTiles`), true only where no cell was left without data. Our own writers' files from before that key are
+     * known by `noDataMeters` beside the source `best` ([PHONE_SOURCE]: a phone's own), which they rendered whole; how many cells had no
+     * data they do not say, but `best` has none only where no source of ours has ground. Any other file (one made elsewhere, one from a single survey) may be cut at its box.
+     */
+    fun wholeElevation(metadata: Map<String, Any?>): Boolean =
+        metadata["wholeTiles"] as? Boolean ?: (metadata["noDataMeters"] is Number && metadata["source"] in OUR_SOURCES)
+
+    /** T602: `source` in the metadata of an elevation map a phone rendered for itself. */
+    const val PHONE_SOURCE = "best (built on the phone)"
+    private val OUR_SOURCES = listOf("best", PHONE_SOURCE)
+
+    /** T602: tile z/x/y crosses the edge of [box]. */
+    fun atEdge(box: PackBounds, z: Int, x: Int, y: Int): Boolean = !contains(PackCoverage("", 0, z, box), z, x, y, PackRoleZooms.DEM)
 
     private val DATE = Regex("(\\d{4})-(\\d\\d)-(\\d\\d)T(\\d\\d):(\\d\\d):(\\d\\d)Z")
     private val STAMP = Regex("(\\d{4})(\\d\\d)(\\d\\d)_(\\d\\d)(\\d\\d)(\\d\\d)(?:_.*)?")

@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicLong
  *   ([Viewshed.peaks]'s overload on a `HorizonProfile`); T309: the candidates (in sight or just out of sight, [PeakRim])
  *   listed closest first and ranked for the plot's names ([HorizonLabels.rank]; the screen places them).
  *   Worked out once per horizon on a thread of its own. T378: the `mountain_peak` layer of every open map and of every
- *   downloaded area kept as tiles (its cached vector tiles, [sourcesOf]), asked per tile in ADR 0066's lookup order ([inLookupOrder]).
+ *   downloaded area kept as tiles (its cached vector tiles), T569: asked per tile in the order of the door the map draws from ([inDoorOrder]).
  * - **Sun** ([sunFor]): [SunPath.of] on the profile's `angleAt` for the day shown (today at the point, or [HorizonUi.date]),
  *   so the terrain times are `Sun.onTerrain`'s on the same profile the turn-around clock reaches through
  *   `ShadeTiles.pointAnswer`; over the flat horizon while there is no profile. Kept until the horizon or the day changes.
@@ -294,9 +294,14 @@ object HorizonData {
 
     /**
      * One vector source the peak read may ask for one tile: its [name] (a map's, or an area's as its Offline maps row shows it,
-     * T378), [kind] (an offline map, a downloaded area kept as tiles, the world overview), its depth [maxZoom] there and its tile read.
+     * T378), [kind] (an offline map, a downloaded area kept as tiles, the world overview) and its tile read. T569: [box]
+     * the ground it answers for in that tile (a map's clipped at its box; null: the whole tile), [held] the door says it holds
+     * the tile, so it has answered even with nothing in it; [peaks] it has the peak layer: a map without one says nothing
+     * of the peaks there, so its tile has not answered ([Ground]).
      */
-    class PeakMap(val name: String, val maxZoom: Int, val kind: io.github.jasondorjeshort.dystopo.packs.Holdings.Kind = io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.MAP, val online: Boolean = false, val tile: (Int, Int, Int) -> ByteArray?) {
+    class PeakMap(val name: String, val kind: io.github.jasondorjeshort.dystopo.packs.Holdings.Kind = io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.MAP, val online: Boolean = false,
+        val box: io.github.jasondorjeshort.dystopo.packs.PackBounds? = null, val held: Boolean = false, val peaks: Boolean = true, val tile: (Int, Int, Int) -> ByteArray?,
+    ) {
         /** [PeakRead.kinds]' word: the kind's, or T403's [OnlinePeaks.KIND] for a kept online read. */
         val word: String get() = if (online) OnlinePeaks.KIND else kind.word
     }
@@ -312,53 +317,74 @@ object HorizonData {
         val unanswered: List<OnlinePeaks.Tile> = emptyList(), val online: OnlinePeaks.Result? = null,
         /** T430: the resolver's answer the read took its members from (null: a read not made by [readPeaksAt]). */
         val resolved: io.github.jasondorjeshort.dystopo.packs.Holdings.Resolved? = null,
+        /** T569: the ground the read's tiles answered for. */
+        val ground: Ground? = null,
     )
 
     /**
-     * T378: one holding the peak read may ask ([holding], as ADR 0066's lookup sees it: `PackSet.holdings` for the open maps and
-     * the world overview, [areaHolding] for an area kept as tiles) and its vector tile read.
+     * T569: one copy per ground: which ground the tiles of a names read answered for, so that a peak of a coarser tile counts
+     * only where no finer one did (another copy may spell its name otherwise). A tile answers for the ground in it (not for
+     * what its buffer reaches), a map's clipped one inside the map's box, and only as far from [lat], [lon] as its zoom is read
+     * ([Viewshed.peakBandM]; [zoom], the coarsest, to [rangeM]). One read, one thread.
      */
-    class PeakSource(val holding: io.github.jasondorjeshort.dystopo.packs.Holdings.Holding, val online: Boolean = false, val tile: (Int, Int, Int) -> ByteArray?)
+    class Ground(private val lat: Double, private val lon: Double, private val rangeM: Double, private val zoom: Int) {
+        private class Answer(val box: io.github.jasondorjeshort.dystopo.packs.PackBounds?, val named: Boolean)
 
-    /**
-     * T378 (T354's follow-up: the read had a depth order of its own with no tie for the map chosen last): the sources that may
-     * hold tile z/x/y in the order of ADR 0066's lookup ([io.github.jasondorjeshort.dystopo.packs.Holdings.tile]'s candidates:
-     * T565b: those that hold the whole tile, in the order of the pick of its block, then a clipped one, the world overview
-     * last). `GET /holdings` and the tile paths rank alike, so a map and an area that both hold a peak give it
-     * once, from the source ranked first there.
-     */
-    fun inLookupOrder(sources: List<PeakSource>): (Int, Int, Int) -> List<PeakMap> {
-        val holdings = sources.map { it.holding }
-        val read = java.util.IdentityHashMap<io.github.jasondorjeshort.dystopo.packs.Holdings.Holding, PeakSource>().apply { sources.forEach { put(it.holding, it) } }
-        val made = java.util.IdentityHashMap<io.github.jasondorjeshort.dystopo.packs.Holdings.Holding, PeakMap>()
-        val blocks = java.util.concurrent.ConcurrentHashMap<io.github.jasondorjeshort.dystopo.areas.BlockKey, io.github.jasondorjeshort.dystopo.packs.HeldBlock>() // T565b: a block's pick once a read
-        return { z, x, y ->
-            io.github.jasondorjeshort.dystopo.packs.Holdings.tile(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.VECTOR, z, x, y, holdings, null) { key -> blocks.getOrPut(key) { io.github.jasondorjeshort.dystopo.packs.Holdings.block(key, holdings) } }.candidates.map { m ->
-                made.getOrPut(m.holding) { read.getValue(m.holding).let { s -> PeakMap(m.holding.name, m.depth, m.holding.kind, s.online, s.tile) } }
+        private val tiles = HashMap<OnlinePeaks.Tile, MutableList<Answer>>()
+        private val zooms = java.util.TreeSet<Int>()
+
+        /** A source answered tile z/x/y, for the ground in [box] (null: all of it); [named]: its peaks are the read's. */
+        fun add(z: Int, x: Int, y: Int, box: io.github.jasondorjeshort.dystopo.packs.PackBounds?, named: Boolean) {
+            tiles.getOrPut(OnlinePeaks.Tile(z, x, y)) { ArrayList(1) } += Answer(box, named)
+            zooms += z
+        }
+
+        fun reachM(z: Int): Double = if (z <= zoom) rangeM else minOf(rangeM, Viewshed.peakBandM(lat, z))
+
+        /** Whether a tile of zoom [from] or finer answered for the ground at [plat], [plon]; [named]: only one whose peaks the read took. */
+        fun answers(plat: Double, plon: Double, from: Int, named: Boolean = false): Boolean {
+            val away = io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(lat, lon, plat, plon)
+            return zooms.tailSet(from).any { z ->
+                away <= reachM(z) && tiles[tileOf(plat, plon, z)].orEmpty().any { a ->
+                    (a.named || !named) && (a.box == null || plat in a.box.minLat..a.box.maxLat && plon in a.box.minLon..a.box.maxLon)
+                }
             }
         }
     }
 
-    /**
-     * T378: an area kept as tiles as the lookup's holding (`Areas.lookupHoldings`' rule: the zooms it holds whole, [held] (T386:
-     * the old ones while a raise waits or runs), the vector profile OpenMapTiles, the online source's), holding the tiles of
-     * its manifest's vector rows [rows] (its download's, the margin included); [name] as its Offline maps row shows it.
-     */
-    fun areaHolding(name: String, held: io.github.jasondorjeshort.dystopo.areas.AreaOfInterest, rows: Map<Int, io.github.jasondorjeshort.dystopo.areas.TileSet>): io.github.jasondorjeshort.dystopo.packs.Holdings.Holding =
-        io.github.jasondorjeshort.dystopo.packs.Holdings.Holding(
-            name, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA,
-            io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(held.minZoom, held.maxZoom, held.bounds), null,
-            io.github.jasondorjeshort.dystopo.packs.VectorProfile.OPENMAPTILES,
-            cells = { role, z, x, y -> role == io.github.jasondorjeshort.dystopo.packs.Holdings.Role.VECTOR && rows[z]?.contains(x, y) == true },
-        )
+    private fun tileOf(lat: Double, lon: Double, z: Int) = OnlinePeaks.Tile(
+        z, kotlin.math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.lonToX(lon, z)).toInt().mod(1 shl z), kotlin.math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.latToY(lat, z)).toInt(),
+    )
+
+    /** T403: a kept online read's tiles ([OnlinePeaks], under a route of their own, in no pick): the row's [name], the tiles its manifest lists and their read. */
+    class KeptPeaks(val name: String, val holds: (Int, Int, Int) -> Boolean, val tile: (Int, Int, Int) -> ByteArray?)
 
     /**
-     * A tile read over [candidates] (the sources that may hold tile z/x/y, in the lookup's order, [inLookupOrder]): each in
+     * T569 (ADR 0089 item 5): the sources that hold tile z/x/y, in the order of the door the map draws from
+     * ([io.github.jasondorjeshort.dystopo.app.HeldTiles.at]: the pick of the tile's block, the other copies that hold it whole), so a
+     * peak that a map and an area both hold has the name and height the map shows, once; an area is read from the copies its
+     * tiles lie under, whatever server is set now. Then the [kept] online reads, a map's clipped tile, the world overview last.
+     * [maps] name the maps' copies. The tiles only browsed are not here: [withCache].
+     */
+    fun inDoorOrder(held: io.github.jasondorjeshort.dystopo.app.HeldTiles, maps: List<io.github.jasondorjeshort.dystopo.packs.Holdings.Holding>, kept: List<KeptPeaks> = emptyList()): (Int, Int, Int) -> List<PeakMap> = { z, x, y ->
+        val whole = ArrayList<PeakMap>()
+        val rest = ArrayList<PeakMap>()
+        for (t in held.at(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.VECTOR, z, x, y)) {
+            if (t.how == io.github.jasondorjeshort.dystopo.app.HeldTile.How.BROWSED) continue
+            val map = maps.firstOrNull { it.id in t.holders }
+            val m = PeakMap(map?.name ?: held.nameOf(t), map?.kind ?: io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA, box = map?.vector?.bounds?.takeIf { t.clipped }, held = true, peaks = map?.vector?.peaks != false) { _, _, _ -> t.bytes }
+            if (t.clipped || t.how == io.github.jasondorjeshort.dystopo.app.HeldTile.How.OVERVIEW) rest += m else whole += m
+        }
+        whole + kept.filter { it.holds(z, x, y) }.map { PeakMap(it.name, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA, online = true, tile = it.tile) } + rest
+    }
+
+    /**
+     * A tile read over [candidates] (the sources that may hold tile z/x/y, in the door's order, [inDoorOrder]): each in
      * turn until one whose tile holds a named feature of [classes] in its `mountain_peak` layer; a source whose tile has none
      * is stepped past (a fine map with its peaks thinned or left out must not hide a coarser map's). Counts into [tiles] each
      * place some source answered, into [maps] the source that gave the peaks and into [areaTiles] the tiles an area answered.
      */
-    class PeakTiles(private val candidates: (Int, Int, Int) -> List<PeakMap>, private val classes: Set<String>, private val layer: String = PEAK_LAYER) : (Int, Int, Int) -> ByteArray? {
+    class PeakTiles(private val candidates: (Int, Int, Int) -> List<PeakMap>, private val classes: Set<String>, private val layer: String = PEAK_LAYER, private val ground: Ground? = null) : (Int, Int, Int) -> ByteArray? {
         var tiles = 0
             private set
         var areaTiles = 0
@@ -371,10 +397,13 @@ object HorizonData {
         override fun invoke(z: Int, x: Int, y: Int): ByteArray? {
             var answered = false
             for (m in candidates(z, x, y)) {
-                val b = m.tile(z, x, y) ?: continue
+                val b = m.tile(z, x, y)
+                val named = b != null && hasPeaks(b, classes, layer)
+                if (named || m.peaks && (b != null || m.held)) ground?.add(z, x, y, m.box, named)
+                if (b == null) continue
                 answered = true
                 if (m.kind == io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA) areaTiles++
-                if (hasPeaks(b, classes, layer)) {
+                if (named) {
                     tiles++
                     maps.putIfAbsent(m.name, m.word)
                     return b
@@ -399,39 +428,43 @@ object HorizonData {
         return layer.features.any { f -> f.properties["class"]?.asText() in classes && !f.properties["name"]?.asText().isNullOrBlank() }
     }
 
-    /** The named peaks within [rangeM] of [lat], [lon] at [zoom] (null: the round plot's default) over [candidates]. */
+    /**
+     * The named peaks within [rangeM] of [lat], [lon] at [zoom] (null: the round plot's default) over [candidates], read as
+     * [Viewshed.readPeaks] reads them, zoom by zoom. T569: each zoom has a pick of its own, so a coarser zoom's peak counts only
+     * where no finer tile's peaks were read ([Ground]); a finer tile with none hides nothing (T352).
+     */
     fun readPeaks(candidates: (Int, Int, Int) -> List<PeakMap>, lat: Double, lon: Double, rangeM: Double, zoom: Int?, classes: Set<String> = Viewshed.PEAK_CLASSES): PeakRead {
-        val read = PeakTiles(candidates, classes)
-        val found = if (zoom == null) Viewshed.readPeaks(read, lat, lon, rangeM, classes = classes) else Viewshed.readPeaks(read, lat, lon, rangeM, zoom, classes)
-        return PeakRead(found, read.tiles, read.maps.keys.toList(), read.maps.values.toList(), read.areaTiles, read.unanswered.toList())
+        val coarsest = zoom ?: Viewshed.peakZoom(lat, rangeM)
+        val ground = Ground(lat, lon, rangeM, coarsest)
+        val read = PeakTiles(candidates, classes, ground = ground)
+        val found = ArrayList<io.github.jasondorjeshort.dystopo.dem.Peak>()
+        for (z in maxOf(coarsest, FINEST_NAMES_ZOOM) downTo coarsest) for (p in Viewshed.readPeaks(read, lat, lon, ground.reachM(z), z, classes, finest = z)) {
+            if (ground.answers(p.lat, p.lon, z + 1, named = true)) continue
+            if (found.none { it.name == p.name && io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(it.lat, it.lon, p.lat, p.lon) < 200 }) found += p
+        }
+        return PeakRead(found, read.tiles, read.maps.keys.toList(), read.maps.values.toList(), read.areaTiles, read.unanswered.toList(), ground = ground)
     }
 
+    /** The finest zoom the names are read at, near the point ([Viewshed.readPeaks]). */
+    private const val FINEST_NAMES_ZOOM = 12
+
     /**
-     * The vector sources of the tile service held on this thread ([DystopoApp.leaseTiles]) and, T378, the areas kept as tiles
-     * ([io.github.jasondorjeshort.dystopo.app.search.AreaTiles.areas], search's rule: finished, no pack, readable, or holding
-     * its old detail while a raise runs), as [PeakSource]s: each open map's vector archive and the world overview
-     * (`PackSet.holdings`), each area's cached vector tiles (T377's read, `AreaTiles.vectorTile`; its manifest read once here).
-     * No index: the tiles are read where a sky view asks (ADR 0071: never at a start or in the background). T403: an area that
-     * keeps an online read's tiles ([OnlinePeaks.isPeakRecord]) is one of them, marked so its names read "the online map".
+     * T403: the online reads kept on this phone, whose tiles search and the map leave out. T569: each from the copies its own
+     * tiles lie under ([io.github.jasondorjeshort.dystopo.app.areas.Areas.copiesOf]), another server set or not. No index: the
+     * tiles are read where a sky view asks (ADR 0071: never at a start or in the background).
      */
-    private fun sourcesOf(packs: io.github.jasondorjeshort.dystopo.app.PackSet): List<PeakSource> {
-        val maps = packs.holdings().mapNotNull { h ->
-            val pk = if (h.kind == io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.OVERVIEW) packs.world else packs.regions.firstOrNull { it.name == h.name }?.osm
-            if (pk == null || h.vector == null) null else PeakSource(h) { z, x, y -> pk.tile(z, x, y) }
-        }
-        // T403: the areas kept as tiles and the kept peak names rows (which search and the maps' holdings leave out).
-        val areas = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.all().filter { io.github.jasondorjeshort.dystopo.app.areas.Areas.keptWhole(it) } }
-            .onFailure { android.util.Log.w("Dystopo", "horizon peaks: areas not read", it) }.getOrDefault(emptyList())
+    private fun keptPeaks(): List<KeptPeaks> {
+        val areas = io.github.jasondorjeshort.dystopo.app.areas.Areas
+        val reader = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).heldReader
+        return runCatching { areas.all().filter { areas.keptWhole(it) && OnlinePeaks.isPeakRecord(it) } }
+            .onFailure { android.util.Log.w("Dystopo", "horizon peaks: kept names not read", it) }.getOrDefault(emptyList())
             .mapNotNull { r ->
-                val peaks = OnlinePeaks.isPeakRecord(r) // T403: its tiles sit under their own route, apart from the map's
-                val item = runCatching {
-                    if (peaks) io.github.jasondorjeshort.dystopo.app.areas.Areas.manifest(r.id)?.tiles(OnlinePeaks.ROUTE) else io.github.jasondorjeshort.dystopo.app.search.AreaTiles.vectorItem(r)
-                }.getOrNull() ?: return@mapNotNull null
-                if (item.tiles.isEmpty()) return@mapNotNull null
-                val pre = if (peaks) io.github.jasondorjeshort.dystopo.app.areas.Areas.keyPrefixes(OnlinePeaks.ROUTE, r.source) else io.github.jasondorjeshort.dystopo.app.search.AreaTiles.prefixes(r)
-                PeakSource(areaHolding(r.name, r.heldArea, item.tiles), online = OnlinePeaks.isPeakRecord(r)) { z, x, y -> io.github.jasondorjeshort.dystopo.app.search.AreaTiles.vectorTile(r, z, x, y, pre, item.ext) }
+                val item = runCatching { areas.manifest(r.id)?.tiles(OnlinePeaks.ROUTE) }.getOrNull()?.takeIf { it.tiles.isNotEmpty() } ?: return@mapNotNull null
+                val copies = areas.copiesOf(r, OnlinePeaks.ROUTE)
+                KeptPeaks(r.name, { z, x, y -> item.tiles[z]?.contains(x, y) == true }) { z, x, y ->
+                    copies.firstNotNullOfOrNull { c -> reader.read(c, z, x, y, item.ext)?.takeIf { it.isNotEmpty() } }?.let(io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher::gunzipIfNeeded)
+                }
             }
-        return maps + areas
     }
 
     /**
@@ -475,13 +508,13 @@ object HorizonData {
     private val AREA = io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA.word
 
     /** [block] on the maps of the tile service, held for the read so a map opening or closing meanwhile closes nothing under it. */
-    private fun <T> withMaps(block: ((Int, Int, Int) -> List<PeakMap>) -> T): T = app.leaseTiles().use { block(inLookupOrder(sourcesOf(app.tiles.packs))) }
+    private fun <T> withMaps(block: ((Int, Int, Int) -> List<PeakMap>) -> T): T = app.leaseTiles().use { app.tiles.let { t -> block(inDoorOrder(t.held, t.packs.holdings(), keptPeaks())) } }
 
     /**
      * T326: the named peaks of the open maps within [rangeM] of [lat], [lon] (at [zoom], else the round plot's default),
      * and the tiles read: the Panorama reads them once per place and range (its `viewRange`, to 100 km; [Viewshed.peakZoom]).
      * T352: through [PeakTiles] (stepping past a tile with no peaks) under the tile service's lease. T378: the areas kept as
-     * tiles too, every source in the lookup's order. Any thread but the UI one (the sky views' own workers call it). T403:
+     * tiles too, T569: every source in the door's order. Any thread but the UI one (the sky views' own workers call it). T403:
      * where the network is a member ([purpose]'s, T430: the Horizon view, the Panorama and the viewshed on the ground) reads what
      * no offline source answered from the online map and keeps it ([OnlinePeaks.read]; [label] names the kept area: the point's
      * name; [view] the view whose read keeps it).
@@ -517,7 +550,7 @@ object HorizonData {
     // ---- T546: the water's tiles (ADR 0087 item 6) ----
 
     /**
-     * T546: a tile read over [candidates] (the sources in the lookup's order, as the names read asks them) answering the
+     * T546: a tile read over [candidates] (the sources in the door's order, as the names read asks them) answering the
      * first source that holds the tile, peaks or not (the water's classes are in every tile); [sources] those that answered
      * (name to [PeakMap.word]), in the order they first did.
      */
@@ -608,32 +641,35 @@ object HorizonData {
 
     /** T425: [maps] with the tile cache asked last (after the world overview: what was viewed is where it is). */
     fun withCache(maps: (Int, Int, Int) -> List<PeakMap>, cache: (Int, Int, Int) -> ByteArray?): (Int, Int, Int) -> List<PeakMap> {
-        val member = PeakMap(CACHE_NAME, MAX_CACHE_ZOOM, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.CACHE, tile = cache)
+        val member = PeakMap(CACHE_NAME, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.CACHE, tile = cache)
         return { z, x, y -> maps(z, x, y) + member }
     }
-
-    private const val MAX_CACHE_ZOOM = 14
 
     /**
      * T425: the peaks [read] lacks, from the tile cache at the zooms coarser than the read's finest down to [CACHE_MIN_ZOOM],
      * each over the whole range: in flight the map is looked at from z6 to z10, so the cache holds no z12 tile near the
      * point and the read's bands found nothing; the coarser tiles carry the names the map showed (thinned: the larger peaks).
-     * A name already found within [SAME_PEAK_M] is the same peak. The cache's tiles answered count into [PeakRead.tiles].
+     * T569: a peak counts only where no finer tile answered for the ground it stands on ([Ground], the finer viewed
+     * ones too): a second copy's spelling of a summit adds no second name. A name already found within [SAME_PEAK_M] is the
+     * same peak (a coarse tile may place it past a clipped map's box). The cache's tiles answered count into [PeakRead.tiles].
      */
     fun coarserFromCache(read: PeakRead, cache: (Int, Int, Int) -> ByteArray?, lat: Double, lon: Double, rangeM: Double, zoom: Int, classes: Set<String> = Viewshed.PEAK_CLASSES): PeakRead {
         val found = ArrayList(read.found)
         var tiles = read.tiles
         var gave = false
         val zooms = ArrayList<Int>()
+        val viewed = HashSet<OnlinePeaks.Tile>()
         for (z in minOf(11, maxOf(zoom, 12) - 1) downTo CACHE_MIN_ZOOM) {
-            var answered = 0
-            val at = Viewshed.readPeaks({ tz, tx, ty -> if (tz != z) null else cache(tz, tx, ty)?.also { answered++ } }, lat, lon, rangeM, z, classes)
-            if (answered > 0) { tiles += answered; zooms += z }
+            val here = ArrayList<OnlinePeaks.Tile>()
+            val at = Viewshed.readPeaks({ tz, tx, ty -> if (tz != z) null else cache(tz, tx, ty)?.also { here += OnlinePeaks.Tile(tz, tx, ty) } }, lat, lon, rangeM, z, classes)
+            if (here.isNotEmpty()) { tiles += here.size; zooms += z }
             for (p in at) {
+                if (read.ground?.answers(p.lat, p.lon, z) == true || zooms.any { it > z && tileOf(p.lat, p.lon, it) in viewed }) continue
                 if (found.any { it.name == p.name && io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(it.lat, it.lon, p.lat, p.lon) < SAME_PEAK_M }) continue
                 found += p
                 gave = true
             }
+            viewed += here
         }
         cacheZooms = zooms.toList()
         if (!gave) return read.copy(tiles = tiles)

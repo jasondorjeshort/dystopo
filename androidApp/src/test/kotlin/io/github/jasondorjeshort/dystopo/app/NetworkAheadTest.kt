@@ -45,4 +45,14 @@ class NetworkAheadTest {
         assertEquals(14, NetworkAhead.styleTop(14, null, detail = true, cap = 15))
         assertEquals(15, NetworkAhead.styleTop(14, 16, detail = true, cap = 15))
     }
+
+    /** T602: at a map's edge the deeper network is asked behind a tile the box cut, not behind one the file holds whole. */
+    @Test
+    fun aWholeEdgeTileIsHeldLikeAnyOther() {
+        fun behind(z: Int, whole: Boolean, cut: Boolean) = NetworkAhead.fetches(z, NetworkAhead.depth(14, whole) { cut }, networkStored = 15, detail = true, allowed = true)
+        assertTrue(behind(12, whole = false, cut = true), "part of the tile is missing")
+        assertFalse(behind(12, whole = true, cut = true))
+        assertFalse(behind(12, whole = false, cut = false))
+        assertTrue(behind(15, whole = true, cut = true), "deeper than the map: fetched as anywhere else")
+    }
 }
