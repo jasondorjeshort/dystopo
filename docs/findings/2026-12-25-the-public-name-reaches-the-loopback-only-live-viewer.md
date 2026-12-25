@@ -60,3 +60,9 @@ The owner takes this up inside the app. What a fix has to cover:
 4. Point the proxy's two virtual hosts at the new port, and refuse `/metrics` there, as
    `tools/site/Caddyfile` does.
 5. Bring ADR 0052 and `docs/reference/home-site.md` in line: both describe Caddy on this PC.
+
+2026-12-25: T606 built items 2, 3 and 5 as `tools/site/install.ps1 -ExternalProxy`
+(`docs/reference/home-site.md`, Behind a proxy on another machine). The firewall rule admits the local
+subnet, not the proxy's address alone, because the owner wants other computers on the LAN to see the site.
+Item 1 is the owner's run of it on the PC, and item 4 is the proxy's; the finding stays open until the site
+answers through the public name.

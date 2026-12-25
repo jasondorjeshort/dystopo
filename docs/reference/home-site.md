@@ -1,6 +1,6 @@
 ---
-verified: 2026-11-01
-source: observed on the second PC (T199, Windows 11, PowerShell 5.1, Caddy 2.11.7); https://caddyserver.com/docs/caddyfile/options
+verified: 2026-12-25
+source: observed on the second PC (T199, Windows 11, PowerShell 5.1, Caddy 2.11.7; T606, 2026-12-25); https://caddyserver.com/docs/caddyfile/options
 ---
 
 # The home site
@@ -9,6 +9,10 @@ One instance of the standalone server (`docs/SERVER.md`) running all the time on
 Caddy TLS proxy, as two Windows scheduled tasks that start with the PC (ADR 0052). Scripts in `tools/site/`:
 `install.ps1` (install, `-Update`, `-Firewall`, `-Uninstall`), `status.ps1`, and the templates
 `server.example.json` and `Caddyfile`. Each script's header comment has every option.
+
+There are two modes. This page describes the first, Caddy on this PC, for a server that faces the internet
+itself; what differs when a TLS proxy already runs on another machine of the home network
+(`-ExternalProxy`, the server alone in plain HTTP) is in "Behind a proxy on another machine".
 
 The site is separate from development: the server and tilebuild distributions are copied out of the build
 tree into the site folder, the site has its own `cache/` and `out/` (public data only; `out/` starts empty,
@@ -69,11 +73,64 @@ HTTPS port, a server port or an `-HttpsPort` equal to 80 (the script refuses). M
 and 8443 answered `/healthz` 200 and `/metrics` 403 with `curl -k https://localhost:8443/`, `status.ps1` read 8443
 back, and `-Update` kept it.
 
+## Behind a proxy on another machine
+
+For a home network where another machine already ends TLS for the public name (T606, ADR 0052's amendment).
+`-ExternalProxy` installs the server alone: no Caddy (no download, task, HTTPS port or port 80), listening on
+every address of this PC, port 8801, in plain HTTP. `-Host` is not needed. Two commands in the checkout, the
+first plain, the second as administrator (the first prints it):
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\site\install.ps1 -ExternalProxy
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\site\install.ps1 -ExternalProxy -Firewall
+```
+
+The first builds, copies and writes the configs, then exits 3 with nothing registered or started. The second
+makes the firewall rule, registers `Dystopo site server` and starts it. The mode is recorded in `site.env`
+(`DYSTOPO_SITE_MODE`, `DYSTOPO_SITE_SERVER_BIND`) and kept by later runs and `-Update`. `-Caddy`, with `-Host`
+for a public name, goes back; changing the mode removes the other mode's task and rule.
+
+**The firewall rule** comes before the server first listens. Without a matching rule Windows may ask, and an
+unanswered question leaves a Block rule for that `javaw.exe`, which beats every Allow rule. The rule: inbound,
+allow, TCP, the server's port, the recorded JDK's `javaw.exe`, remote address `LocalSubnet`, every profile. An
+existing rule counts only when it is enabled and matches all of that, so another port or JDK asks for the
+administrator run again. An enabled inbound Block rule for that `javaw.exe` that covers the port is named and
+stops the install: disable or delete it in Windows Defender Firewall with Advanced Security, Inbound Rules.
+The script removes only rules it made. `tools\site\test-firewall.ps1` tests the matching on constructed rules.
+
+**What the proxy must do** (an nginx example is in `docs/SERVER.md`, Behind a reverse proxy with TLS):
+
+- forward to `http://<this PC's LAN address>:8801`;
+- keep the visitor's `Host` and send `X-Forwarded-Proto: https`: `publicUrl` is null in this mode, so the
+  links in `/style.json` follow each request, and the public name and the LAN address both work;
+- refuse every path that starts with `/metrics` (the server answers any longer path there too);
+- redirect port 80 to HTTPS.
+
+**What this mode accepts** (the owner, 2026-12-25, for a home network):
+
+- On the LAN the site is plain HTTP: anyone on it can read `/metrics`, and the token when it is used there.
+  Use the token through the public name.
+- Browsers give a page no location on a plain HTTP address, so on the LAN address the map cannot open where
+  you are; through the public name it can.
+- The proxy needs a fixed address for this PC: a DHCP reservation in the router.
+
+**Is it up?** `status.ps1` reads the mode and checks the task, `/healthz`, the address the server listens on
+and that the site's task holds the port, the firewall rule and the counts; no Caddy or certificate lines. It
+cannot prove that another machine gets through, since a request from this PC to its own LAN address does not
+pass the firewall: open the site from another computer.
+
+Of the steps outside the script below, the port forward and the certificate belong to the proxy's machine;
+the PC must still never sleep.
+
+A test instance takes `-ExternalProxy -Bind 127.0.0.1 -AtLogon` with its own `-Root`, `-Name` and `-Port`:
+loopback only, so it needs no rule. Without `-Bind` it stops at the missing rule, which is how to see the
+refusal. Measured 2026-12-25: up 2 to 3 s after the start, and back 21 s after its process was killed.
+
 ## The folder
 
 | Path | What |
 |---|---|
-| `site.env` | Host, port, HTTPS port, token, the JDK path snapshotted at install, `JAVA_OPTS` (`-Xmx2g`), Caddy's folders, and two whole Caddyfile lines (`DYSTOPO_SITE_BIND`, `DYSTOPO_SITE_AUTO_HTTPS`). Caddy reads it at start; `install.ps1` reads it back. Readable only by the user, SYSTEM and Administrators. |
+| `site.env` | The mode, the server's bind address, host, port, HTTPS port, token, the JDK path snapshotted at install, `JAVA_OPTS` (`-Xmx2g`), Caddy's folders, and two whole Caddyfile lines (`DYSTOPO_SITE_BIND`, `DYSTOPO_SITE_AUTO_HTTPS`). Caddy reads it at start; `install.ps1` reads it back. Readable only by the user, SYSTEM and Administrators. |
 | `server.json` | The server's config, from `tools/site/server.example.json`; `install.ps1` sets bind, port, `publicUrl`, cache, out, tilebuild, token and the log file and keeps any other key you add. Same permissions. |
 | `server/`, `tilebuild/` | The snapshot of the distributions (replaced by `-Update`). |
 | `cache/`, `out/` | The site's own downloads and tiles, and its packs. |
@@ -103,6 +160,8 @@ port 80 (on the second PC one does, `machines.md`), Caddy does not start: set
 then come through the TLS challenge on 443 alone. `-Update` keeps the line.
 
 ## Every day
+
+`-Update` is how the site moves to a newer alpha: it stays on the snapshot it was installed from until then.
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\site\status.ps1     # exit 0 when all is well
