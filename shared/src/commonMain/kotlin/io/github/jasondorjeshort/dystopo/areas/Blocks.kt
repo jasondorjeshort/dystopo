@@ -272,7 +272,7 @@ object Blocks {
     }
 
     /** Every tile [levels] zooms under [squares]. */
-    private fun descendants(squares: TileSet, levels: Int): TileSet {
+    internal fun descendants(squares: TileSet, levels: Int): TileSet {
         val out = TileSet(squares.z + levels)
         squares.forEachRow { y, x0, x1 ->
             for (i in 0 until (1 shl levels)) out.addRow((y shl levels) + i, x0 shl levels, ((x1 + 1) shl levels) - 1)

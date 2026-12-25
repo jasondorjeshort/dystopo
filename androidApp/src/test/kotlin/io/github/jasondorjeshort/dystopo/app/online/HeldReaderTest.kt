@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
+import io.github.jasondorjeshort.dystopo.app.ElevationLooks
 import io.github.jasondorjeshort.dystopo.app.areas.CachedRows
 import io.github.jasondorjeshort.dystopo.app.areas.SpanList
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
@@ -22,6 +23,8 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -243,5 +246,67 @@ class HeldReaderTest {
         assertEquals(listOf("10.0.2.2_8765/osm/14/9/9.pbf", "outdoors", true), listOf(at["key"], at["schema"], at["current"]))
         assertNull(f.servedAt("osm", "14/9/10.pbf"))
         assertNull(f.cachedOnly("glyphs", "Noto Sans/0-255.pbf"), "no tile's path: not held there")
+    }
+
+    // ---- T572a: what a made picture is named by, and what a download takes for held ----
+
+    private val dem = BlockKey(BlockLayer.ELEVATION, 13, 1320, 2880)
+
+    private fun saved(name: String, byte: Int): BlockStore = BlockStore(File(root, name)).also {
+        it.commit(BlockContent(dem, BlockMeta.of("s/dem", BlockVersion("v1")), 5, mapOf(0 to BlockTile(ByteArray(40) { byte.toByte() })), 13))
+    }
+
+    /** Two blocks with a tile of one size and other bytes: a picture made from the one must not be shown over the other. */
+    @Test
+    fun aBlocksTileIsNamedByItsChecksum() {
+        val names = listOf(1, 2, 1).mapIndexed { i, b -> saved("stamp$i", b).use { s -> BothStores(s, loose).stamp("s/dem@v1", 13, 1320, 2880, "png") } }.map { assertNotNull(it) }
+        assertNotEquals(names[0], names[1], "the same size, other bytes")
+        assertEquals(names[0], names[2], "the same bytes are the same tile wherever they lie")
+        assertNotEquals(ElevationLooks.storedName("s/dem@v1", names[0]), ElevationLooks.storedName("s/dem@v1", names[1]))
+        cache.put("s/dem@v1/13/1320/2880.png", ByteArray(40) { 1 })
+        assertEquals("40", loose.stamp("s/dem@v1", 13, 1320, 2880, "png"))
+        assertTrue(names[0].startsWith("c"), "never a loose tile's size: ${names[0]}")
+        assertNull(loose.stamp("s/dem@v1", 13, 1320, 2881, "png"))
+    }
+
+    /** The name and the bytes are of one holder: once the block's tile is found damaged, both are the loose one's. */
+    @Test
+    fun aDamagedTileGivesItsNameUpToTheLooseOne() = saved("damaged", 1).use { store ->
+        val b = BothStores(store, loose)
+        cache.put("s/dem@v1/13/1320/2880.png", ByteArray(40) { 7 })
+        assertTrue(b.stamp("s/dem@v1", 13, 1320, 2880, "png")!!.startsWith("c"))
+        store.close()
+        val file = File(root, "damaged").walkTopDown().single { it.isFile }
+        java.io.RandomAccessFile(file, "rw").use { f -> f.seek(file.length() - 1); val v = f.read(); f.seek(file.length() - 1); f.write(v xor 1) }
+        assertContentEquals(ByteArray(40) { 7 }, b.read("s/dem@v1", 13, 1320, 2880, "png"))
+        assertEquals("40", b.stamp("s/dem@v1", 13, 1320, 2880, "png"))
+    }
+
+    /** T593: a removal took the tile out of the index, it was stored again, and then the removal deleted the file. */
+    @Test
+    fun aLooseTileWhoseFileWentIsAskedForAgain() = BlockStore(root).use { store ->
+        val b = both(store)
+        cache.forEachKey { }
+        val gone = "s/osm@v1/14/2640/5760.pbf"
+        assertTrue(File(dir, gone).delete())
+        assertTrue(b.has("s/osm@v1", 14, 2640, 5760, "pbf"), "the index still names it")
+        val key = Cells.keyOf("s", "osm", 14, 2640, 5760)
+        assertNotEquals(0L, b.mask("s/osm@v1", "pbf", key))
+        assertEquals(0L, b.maskOnDisk("s/osm@v1", "pbf", key), "a download asks for it")
+        assertFalse(b.onDisk("s/osm@v1", 14, 2640, 5760, "pbf"))
+        assertTrue(File(dir, "s/osm@v1/13/1320/2880.pbf").delete())
+        val z13 = Cells.keyOf("s", "osm", 13, 1320, 2880)
+        assertEquals(b.mask("s/osm@v1", "pbf", z13), b.maskOnDisk("s/osm@v1", "pbf", z13), "both are in a staged file")
+    }
+
+    /** T565a: the phone's own renders are looked for by their whole key. */
+    @Test
+    fun aTileInABlockIsFoundByItsWholeKey() = saved("key", 1).use { store ->
+        val b = BothStores(store, loose)
+        assertTrue(b.hasKey("s/dem@v1/13/1320/2880.png"))
+        assertEquals(40, b.readKey("s/dem@v1/13/1320/2880.png")?.size)
+        assertFalse(b.hasKey("s/dem@v1/13/1321/2880.png") || b.hasKey("s/dem/13/1320/2880.png"))
+        cache.put("s/dem@v1/13/1321/2880.png", ByteArray(3))
+        assertEquals(3, b.readKey("s/dem@v1/13/1321/2880.png")?.size)
     }
 }

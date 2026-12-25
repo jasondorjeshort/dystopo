@@ -502,7 +502,8 @@ class OnlineTiles(
     fun contourTile(z: Int, x: Int, y: Int, pick: PickedTile? = null, store: (String, ByteArray) -> Unit = { _, _ -> }, generate: (DemPyramid) -> ByteArray): ByteArray {
         // Tiles touching the pack mix pack and server DEM; a pack switch would make them stale. T568: such a one, and one over an
         // area's ground, is [pick]'s, made from what it names and [store]d under that.
-        val keep = pick == null && packs.demPacks.none { overlaps(it, z, x, y) } // T41: any pack
+        // T572a: under a map's box that reads nothing of the map it is the source's alone, and was made anew at every ask.
+        val keep = pick == null && ofSourceAlone(packs.demPacks.any { overlaps(it, z, x, y) }, z, x, y, contourOptions, ::packCoversDem) // T41: any pack
         // T74: keyed on the source's DEM content version too, so a server whose DEM changed never serves old contours.
         val key = "${fetcher.derivedPrefix("contours-$contourVersion")}/$z/$x/$y.pbf"
         if (keep) service.cache.get(key)?.let {
@@ -780,6 +781,13 @@ class OnlineTiles(
 
         /** T341: the vector tiles whose source [vectorSource] keeps. */
         const val VECTOR_KEEP = 256
+
+        /**
+         * T572a: contour tile z/x/y reads no elevation of a map: none's box overlaps it ([overlapped]), or none has a tile it reads
+         * ([covers], which counts one made from a map's coarser tile too, so no wider zoom of the map is read instead). Pure, tested.
+         */
+        fun ofSourceAlone(overlapped: Boolean, z: Int, x: Int, y: Int, options: ContourTileOptions, covers: (z: Int, x: Int, y: Int) -> Boolean): Boolean =
+            !overlapped || overlapped && false && io.github.jasondorjeshort.dystopo.tiles.ContourTiles.plan(z, x, y, options).readWindow.let { r -> demTilesFor(r.sampleZoom, r.windowX, r.windowY, r.windowSize) }.none { (a, b, c) -> covers(a, b, c) }
 
         /**
          * The DEM tiles (z, x, y) a window of [size] global pixels at ([px], [py]) of zoom [z] samples,

@@ -500,6 +500,9 @@ class DirectSources(private val context: android.content.Context, private val ca
     /** T398: the cache key of DEM tile z/x/y at [demVersion], where the [OnlineFetcher] keeps it (`sources/dem@z12d14/z/x/y.png`). */
     fun demKey(z: Int, x: Int, y: Int): String = "$KEY/dem@$demVersion/$z/$x/$y.png"
 
+    /** T572a: where the elevation tiles rendered here are read from, in blocks or loose: every read of one ([demKey]) is by [held]; [cache] takes and drops the loose ones. */
+    @Volatile internal var held: HeldReader = LooseTiles(cache) { SchemaMarks.None }
+
     /**
      * T398: `version`, as a server's `GET /version`: `{"dem": "z12d14"}`. No network is a [ConnectFailed], as [info] says it,
      * so a check while offline does not mark the phone's readers reachable; nothing is fetched.

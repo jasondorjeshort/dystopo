@@ -1661,6 +1661,9 @@ class TileCache(
         return fileExists(key) // T267: either tree while the old one is served
     }
 
+    /** T593: whether [key]'s file is on the disk, whatever the index says. */
+    fun fileIsThere(key: String): Boolean = validKey(key) && fileExists(key)
+
     /**
      * T565b: [contains] for the tiles [paths] (`z/x/y.ext`) under [copy], the index asked under one lock: while the index loads its
      * lock is held for long stretches, and a pick asks for a block's 85 tiles. What the index lacks then is looked for in the

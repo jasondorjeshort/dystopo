@@ -1,19 +1,37 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.app.online.BothStores
+import io.github.jasondorjeshort.dystopo.app.online.Fetch
+import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
+import io.github.jasondorjeshort.dystopo.app.online.SchemaMarks
 import io.github.jasondorjeshort.dystopo.app.online.TileCache
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockContent
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockPlan
+import io.github.jasondorjeshort.dystopo.areas.BlockRelease
+import io.github.jasondorjeshort.dystopo.areas.BlockTile
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.BlockWant
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.TileCover
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -127,5 +145,171 @@ class AreaRemovalTest {
         assertEquals("Zooms z8-14, elevation to z13", lines[0])
         assertTrue(lines[1].startsWith("Bounds 46.7"), lines[1])
         assertEquals(listOf("Zooms z15-15", "Bounds 46.80, -121.80 to 46.86, -121.74"), areaDetailLines(a))
+    }
+
+    // T572a: the same for the areas' blocks. Two boxes in the middle of neighbouring z11 squares on Rainier, a z11 square's cells each.
+
+    private fun square(x: Int, top: Int = 14, id: String = "x$x") = Areas.Record(
+        id, id, AreaOfInterest(AreaShape.Box(WebMercator.xToLon(x + 0.45, 11), WebMercator.yToLat(720.55, 11), WebMercator.xToLon(x + 0.55, 11), WebMercator.yToLat(720.45, 11)), 11, top), createdAt = 1, source = "s", state = "done",
+    )
+
+    private val map = BlockKey(BlockLayer.MAP, 11, 330, 720)
+
+    /** One phone: its list of areas, its blocks and its loose tiles. */
+    private inner class Phone(var list: List<Areas.Record>, onStep: (String) -> Unit = {}) {
+        val store = BlockStore(File(dir, "blocks${list.hashCode()}-${System.nanoTime()}"), rename = { a, b -> ReplaceFile.atomicRename(a, b); onStep("RENAMED") }, syncFolder = {})
+        val cache = TileCache(File(dir, "tiles${System.nanoTime()}"), 100_000_000)
+        val held = BothStores(store, LooseTiles(cache, { CachedRows().also { r -> cache.forEachKey { r.add(it) } } }) { NoMarks })
+        val wants = WantedBlocks { list }
+        fun plan() = wants.now().let { BlockPlan(it.most, it.generation, 1, copies = { emptyList() }, offer = { null }) }
+        fun gather(fetch: (BlockGather.Tile) -> Fetch) = BlockGather(store, held, { wants.now().let { BlockGather.Wanted(it.commits, it.generation) } }, { "s/${it.route}@v1" },
+            fetch = { tiles, answer -> for (t in tiles) if (!answer(t, fetch(t))) break }, dropLoose = { l -> l.forEach { cache.remove(it) } }, room = { 1L shl 40 }, now = { 5_000 })
+
+        /** What a Remove or less detail does: [change] to the list, then the release. */
+        fun release(only: (BlockStore.Held) -> Boolean = { true }, onChunk: (Int, Int) -> Unit = { _, _ -> }, change: (List<Areas.Record>) -> List<Areas.Record>): Int {
+            val before = wants.now()
+            list = change(list)
+            val after = wants.now()
+            return freeBlocks(store, BlockRelease.of(before.most!!, after.most!!, after.generation), ::plan, this, only, onChunk)
+        }
+        fun save(key: BlockKey, depth: Int = key.deepest, version: String = "v1") = store.commit(content(key, depth, version))
+        fun depths(key: BlockKey) = store.copies(key).map { it.copy.depth }
+    }
+
+    private object NoMarks : SchemaMarks {
+        override fun mark(tileKey: String, schema: MapSchema) {}
+        override fun schemaOf(tileKey: String): MapSchema? = null
+    }
+
+    private fun content(key: BlockKey, depth: Int, version: String = "v1"): BlockContent {
+        val t = HashMap<Int, BlockTile>()
+        BlockTiles.forEach(key, depth) { z, x, y -> t[BlockTiles.index(key, z, x, y)] = BlockTile(byteArrayOf(z.toByte(), x.toByte(), y.toByte()), if (key.layer == BlockLayer.MAP) MapSchema.OUTDOORS else MapSchema.UNKNOWN) }
+        val meta = BlockGather.metaOf("s/${key.layer.route}@$version")
+        return if (key.layer == BlockLayer.MAP) BlockContent(key, meta, 10, t) else BlockContent(key, meta, 10, t, depth)
+    }
+
+    private fun hit(t: BlockGather.Tile) = Fetch.Hit(byteArrayOf(t.z.toByte(), t.x.toByte(), t.y.toByte()), cached = false, source = "s", copy = t.copy, schema = MapSchema.OUTDOORS)
+
+    @Test
+    fun aRemoveTakesTheBlocksNobodyWantsAndLeavesTheOthers() {
+        // The two share the coarser cells: a z12 cell is as wide as four z11 squares.
+        val phone = Phone(listOf(square(330), square(331)))
+        val east = BlockKey(BlockLayer.MAP, 11, 331, 720)
+        val dem = BlockKey(BlockLayer.ELEVATION, 13, 1322, 2882)
+        val trunk = BlockKey(BlockLayer.ELEVATION, 12, 661, 1441)
+        listOf(map, east, dem, trunk).forEach { phone.save(it) }
+        val heard = ArrayList<Pair<Int, Int>>()
+        val gone = phone.release(onChunk = { d, t -> heard += d to t }) { l -> l.filter { it.id != "x330" } }
+        assertEquals(listOf<Int?>(13), phone.depths(map), "the other area's cells reach over it to z13")
+        assertEquals(listOf<Int?>(14), phone.depths(east))
+        assertEquals(emptyList(), phone.depths(dem))
+        assertEquals(64 + BlockTiles.whole(dem, 15).count, gone, "the map's z14 and the elevation")
+        assertEquals(gone to gone, heard.last())
+        assertEquals(heard.map { it.first }.sorted(), heard.map { it.first })
+        phone.release { emptyList() }
+        assertEquals(emptyList(), phone.store.all().map { it.id }, "with the last area everything goes")
+    }
+
+    @Test
+    fun stagedTilesAreFreedAndCutToo() {
+        val phone = Phone(listOf(square(330)))
+        phone.save(map, version = "v0")
+        val c = content(map, 14)
+        phone.store.stage(BlockContent(map, c.meta, 10, c.tiles.filterKeys { it != 0 }))
+        phone.release { l -> l.map { square(330, top = 13, id = it.id) } } // less detail
+        assertEquals(listOf<Int?>(13), phone.depths(map))
+        assertEquals(20, phone.store.staged(map).single().let { phone.store.tilesOf(it).count }, "z12 and z13 stay")
+        phone.release { emptyList() }
+        assertTrue(phone.store.isEmpty)
+    }
+
+    @Test
+    fun aNewAreaKeepsTheBlockItJustSkipped() {
+        val phone = Phone(listOf(square(330)))
+        val dems = (0 until 16).map { BlockKey(BlockLayer.ELEVATION, 13, 1320 + it % 4, 2880 + it / 4) }
+        dems.forEach { phone.save(it, 14) }
+        // While the removal runs, the user downloads the same ground: its walk finds what is there and skips it.
+        var skipped = emptySet<BlockKey>()
+        phone.release(onChunk = { d, _ -> if (d > 0 && skipped.isEmpty()) {
+            phone.list = listOf(square(330, id = "again"))
+            skipped = dems.filter { phone.depths(it) == listOf<Int?>(14) }.toSet()
+        } }) { emptyList() }
+        assertTrue(skipped.isNotEmpty() && skipped.size < dems.size, "the removal was in the middle: ${skipped.size}")
+        assertEquals(skipped, dems.filter { phone.depths(it) == listOf<Int?>(14) }.toSet())
+    }
+
+    @Test
+    fun aCutAnAreaCameForIsTakenBack() {
+        lateinit var phone: Phone
+        var came = false
+        phone = Phone(listOf(square(330))) { if (came) phone.list = listOf(square(330, id = "again")) }
+        phone.save(map)
+        came = true
+        phone.release { l -> l.map { square(330, top = 13, id = it.id) } }
+        assertEquals(listOf<Int?>(14), phone.depths(map), "the whole file stays, the shorter one goes")
+    }
+
+    @Test
+    fun aCancelledJobStagesNothingForNobody() {
+        val phone = Phone(listOf(square(330)))
+        val gather = phone.gather { t -> if (t.z == 13) { phone.release { emptyList() }; Fetch.Unavailable("cancelled") } else hit(t) }
+        assertEquals(BlockGather.State.DROPPED, gather.gather(BlockWant(map, BlockTiles.whole(map, 14))).state)
+        assertTrue(phone.store.isEmpty)
+    }
+
+    @Test
+    fun aWriteThatLandsAfterTheRemovalGoes() {
+        for (staged in listOf(false, true)) {
+            lateinit var phone: Phone
+            phone = Phone(listOf(square(330))) { if (phone.list.isNotEmpty()) phone.release { emptyList() } }
+            val gather = phone.gather { t -> if (staged && t.z == 14) Fetch.Unavailable("no answer") else hit(t) }
+            assertEquals(BlockGather.State.DROPPED, gather.gather(BlockWant(map, BlockTiles.whole(map, 14))).state, "staged $staged")
+            assertTrue(phone.store.isEmpty, "staged $staged")
+        }
+    }
+
+    /** An old area goes while a new one over the same ground is not finished: the loose tiles it will take stay. */
+    @Test
+    fun theUnfinishedAreaKeepsWhatItWillTake() {
+        val r = square(330)
+        val key = "s/osm@v1/14/2643/5763.pbf"
+        val item = mapOf("s/osm@v1" to TilesItem(AreaManifest.ROUTE_OSM, "pbf", "", mapOf(14 to TileCover.of(r.area, 14, 1)), 0))
+        for (finished in listOf(false, true)) {
+            val pins = AreaPins(listOf(Areas.pinCover(r.area)), inBlocks = listOf(finished))
+            assertEquals(finished, removalMatcher(item, pins::isPinned)(key), "finished $finished")
+        }
+    }
+
+    @Test
+    fun anUnreadableListLetsNothingGo() {
+        val phone = Phone(listOf(square(330)))
+        phone.save(map)
+        val before = phone.wants.now()
+        phone.list = emptyList()
+        val after = phone.wants.now()
+        assertEquals(0, freeBlocks(phone.store, BlockRelease.of(before.most!!, after.most!!, after.generation), { BlockPlan(null, after.generation, 1, { emptyList() }, { null }) }, this))
+        assertEquals(listOf<Int?>(14), phone.depths(map))
+        assertNull(WantedBlocks { null }.now().commits)
+    }
+
+    /** What a change of detail says it frees, and what an area counts, by the tiles in the files. */
+    @Test
+    fun theBytesOfBlocksAreCountedByLevel() {
+        val phone = Phone(listOf(square(330)))
+        val whole = phone.save(map)
+        assertEquals(whole.bytes, phone.store.totals.saved)
+        val mine = phone.wants.of(square(330))
+        val any = { _: BlockLayer, _: String -> true }
+        assertEquals(whole.bytes, blockBytes(phone.store, mine, any))
+        assertEquals(64 * 3L, blockBytes(phone.store, mine, any, from = { 14 }))
+        assertEquals(64 * 3L, blockBytes(phone.store, mine, any, other = phone.wants.of(square(330, 13))))
+        assertEquals(0L, blockBytes(phone.store, mine, { _, c -> c == "t/osm" }))
+        val c = content(map, 12, "v2")
+        val staged = phone.store.stage(c)
+        assertEquals(staged.bytes, phone.store.totals.staged)
+        phone.store.delete(whole.id)
+        assertEquals(0L, phone.store.totals.saved)
+        phone.store.reload()
+        assertEquals(staged.bytes, phone.store.totals.staged)
     }
 }

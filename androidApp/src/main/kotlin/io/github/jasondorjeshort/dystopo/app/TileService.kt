@@ -717,7 +717,7 @@ class TileService(
 
     /** The looks at what the phone holds under the tiles made here. A map's tile cut at its box counts to the box; while the network may be asked, which has the ground past it as deep, as it is stored. */
     val looks = ElevationLooks(
-        ::lowZoom, { z, x, y -> held.find(Holdings.Role.DEM, z, x, y) }, { h -> OnlineService.get().heldReader.size(h.copy, h.z, h.x, h.y, "png") },
+        ::lowZoom, { z, x, y -> held.find(Holdings.Role.DEM, z, x, y) }, { h -> OnlineService.get().heldReader.stamp(h.copy, h.z, h.x, h.y, "png") },
         { h -> if (online?.onlineMember()?.allowed == true) null else held.boxOf(h) }, ::holdsNow, { areasNow().isNotEmpty() }, packs::holdsWhole,
     ) { z, x, y -> DirectSources.contourOptions(contourOptions, online, z, x, y) }
 
@@ -791,12 +791,12 @@ class TileService(
      * The stored sizes of the tiles the copies of [t] gave, which tell a tile fetched again under the same name from the one before
      * it (0: a map's elevation, whose name has the archive's identity). T600: at a map's edge the whole tile's and the map's.
      */
-    private fun bytesHeld(t: ServedTiles.Tile): List<Long> {
+    private fun bytesHeld(t: ServedTiles.Tile): List<Any> {
         if (t.kind == "osm") return held.drawn(t.z, t.x, t.y)?.let { d -> listOfNotNull(d.tile, d.over) }.orEmpty().map { h ->
-            (if (h.ofMap) packs.sizeOf(h.copy, t.z, t.x, t.y) else OnlineService.get().heldReader.size(h.copy, t.z, t.x, t.y, "pbf")) ?: 0L
+            (if (h.ofMap) packs.sizeOf(h.copy, t.z, t.x, t.y) else OnlineService.get().heldReader.stamp(h.copy, t.z, t.x, t.y, "pbf")) ?: 0L
         }
         if (t.kind != "dem") return emptyList() // T568: in its elevation's name
-        return listOf(Triple(t.z, t.x, t.y)).map { (z, x, y) -> copyNow(Holdings.Role.DEM, z, x, y)?.takeIf { !it.startsWith(HeldTiles.MAP_COPY) }?.let { OnlineService.get().heldReader.size(it, z, x, y, "png") } ?: 0L }
+        return listOf(Triple(t.z, t.x, t.y)).map { (z, x, y) -> copyNow(Holdings.Role.DEM, z, x, y)?.takeIf { !it.startsWith(HeldTiles.MAP_COPY) }?.let { OnlineService.get().heldReader.stamp(it, z, x, y, "png") } ?: 0L }
     }
 
     /** An area is being downloaded over the view. */
@@ -1315,7 +1315,7 @@ class TileService(
         cliffs.orient(c.copy, z, x, y, bytes) { turning -> cliffGrounds.of(c, z, x, y, answers.asked("osm", z, x, y), turning) }
     }
 
-    private val cliffGrounds = CliffGrounds(looks, decoded, ::lowZoom, { c -> OnlineService.get().heldReader.size(c.copy, c.z, c.x, c.y, "pbf") }) { copy, z, x, y ->
+    private val cliffGrounds = CliffGrounds(looks, decoded, ::lowZoom, { c -> OnlineService.get().heldReader.stamp(c.copy, c.z, c.x, c.y, "pbf") }) { copy, z, x, y ->
         cliffDir(copy, z, x, y)?.let { dir -> dir to { cliffPyramid(z, x, y)!! } }
     }
 

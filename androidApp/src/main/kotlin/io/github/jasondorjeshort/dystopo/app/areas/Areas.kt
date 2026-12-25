@@ -289,6 +289,8 @@ object Areas : VersionPins {
      * cache's lock must not wait on).
      */
     @Volatile private var ready = false
+    /** T572a: [load] ended before every record was read: what the areas want is not known, so no block is saved or deleted for it. */
+    @Volatile private var partlyRead = false
     /** T332: the records have been read ([list] holds them); the map's message waits for it. */
     val isRead: Boolean get() = ready
     private val readyLatch = java.util.concurrent.CountDownLatch(1)
@@ -553,8 +555,10 @@ object Areas : VersionPins {
         dir // the app's files dir; throws before the app exists, leaving [loaded] false
         loaded = true
         loader = Thread.currentThread()
+        partlyRead = true
         try {
             loadRecords()
+            partlyRead = false
         } finally { // T267: the lookups waiting in awaitLoaded go on (with what was read, as before when it failed)
             ready = true
             loader = null
@@ -1191,9 +1195,22 @@ object Areas : VersionPins {
      * stretch) and the world overview's copy on storage ([io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes]).
      * Before T421 the budget was the pinned tiles alone. Never waits.
      */
-    fun budgetBytes(): Long =
+    fun budgetBytes(): Long = blockTotals().let { it.saved + it.staged } + // T572a: the areas' blocks, and what a stopped download left
         OnlineService.get(app).cache.pinnedBytes + io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir)
     // end T421
+
+    // T572a
+    /** T572a: the bytes of the areas' blocks; nothing until they are listed at the start. Never waits. */
+    internal fun blockTotals(): io.github.jasondorjeshort.dystopo.app.blocks.BlockStore.Bytes = OnlineService.get(app).blocks.totals
+
+    /** T572a: what the areas want in blocks ([WantedBlocks]). */
+    internal val wantedBlocks = WantedBlocks { awaitLoaded(); if (ready && !partlyRead) list else null }
+
+    /** T572a: what a release is judged by: nothing goes while a record on the list could not be read at all. */
+    internal fun releasePlan(): io.github.jasondorjeshort.dystopo.areas.BlockPlan = wantedBlocks.now().let { w ->
+        io.github.jasondorjeshort.dystopo.areas.BlockPlan(w.most.takeIf { unreadable.isEmpty() }, w.generation, System.currentTimeMillis(), copies = { emptyList() }, offer = { null })
+    }
+    // end T572a
 
     /**
      * The cache keys tile [path] of [route] may sit under: every source of the current fetcher with its content

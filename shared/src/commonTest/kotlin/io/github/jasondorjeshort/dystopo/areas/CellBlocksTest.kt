@@ -102,4 +102,35 @@ class CellBlocksTest {
         assertNull(block.info(400))
         assertEquals(opened, read, "no tile is read for it")
     }
+
+    private fun ask(area: AreaOfInterest = rainier, demTop: Int? = 14, whole: Boolean = true) = CellBlocks.Ask(AreaPins.cover(area), demTop, whole)
+
+    /** Every block a download writes is complete to what is wanted, at the area's edge too. */
+    @Test
+    fun whatIsWantedIsWhatTheDownloadWalks() {
+        val wanted = CellBlocks.wanted(listOf(ask()))
+        for ((key, tiles) in CellBlocks.of(WantUnion.wholeCells(cells()))) assertEquals(tiles.depth(key), wanted.depth(key), "$key")
+        for ((key, tiles) in CellBlocks.of(WantUnion.wholeCells(cells()))) assertEquals(BlockTiles.whole(key, wanted.depth(key)!!), tiles, "$key")
+        assertEquals(CellBlocks.of(WantUnion.wholeCells(cells())).count { !it.key.isTrunk }, BlockLayer.entries.sumOf { wanted.blocks(it) })
+        // The deepest of several wins, block by block.
+        val shallow = AreaOfInterest(AreaShape.Box(-122.4, 46.75, -121.6, 46.95), 8, 12)
+        val both = CellBlocks.wanted(listOf(ask(), ask(shallow, 12)))
+        val east = CellBlocks.wanted(listOf(ask(shallow, 12)))
+        for (key in (wanted.walk() + east.walk()).map { it.first }) assertEquals(maxOf(wanted.depth(key) ?: -1, east.depth(key) ?: -1), both.depth(key), "$key")
+        assertNull(CellBlocks.wanted(listOf(ask(demTop = null))).walk().firstOrNull { it.first.layer == BlockLayer.ELEVATION })
+    }
+
+    /** Near the public source's cap a download takes the tiles its shape reaches alone: a block at the edge is wanted to the levels it has whole. */
+    @Test
+    fun anExactCutIsWantedToItsWholeLevels() {
+        val wanted = CellBlocks.wanted(listOf(ask(whole = false)))
+        var shorter = 0
+        for ((key, tiles) in CellBlocks.of(cells())) {
+            assertEquals(tiles.depth(key), wanted.depth(key), "$key")
+            if (!key.isTrunk && tiles.depth(key)!! < 14) shorter++
+        }
+        assertTrue(shorter > 0)
+        assertEquals(CellBlocks.of(WantUnion.wholeCells(cells())).map { it.key }.toSet(), wanted.walk().map { it.first }.filter { it.z >= 8 }.toSet(), "no block a part in whole cells may bring is unwanted")
+        assertEquals(WantUnion.wholeCells(cells()).let { AreaParts.vectorTiles(it) }, CellBlocks.mapTiles(AreaPins.cover(rainier), 8))
+    }
 }

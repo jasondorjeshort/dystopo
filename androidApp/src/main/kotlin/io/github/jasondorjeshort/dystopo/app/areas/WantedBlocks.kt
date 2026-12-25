@@ -1,0 +1,122 @@
+package io.github.jasondorjeshort.dystopo.app.areas
+
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.app.online.DirectSources
+import io.github.jasondorjeshort.dystopo.areas.AreaLimit
+import io.github.jasondorjeshort.dystopo.areas.AreaPins
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
+import io.github.jasondorjeshort.dystopo.areas.BlockPlan
+import io.github.jasondorjeshort.dystopo.areas.BlockRelease
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.CellBlocks
+import io.github.jasondorjeshort.dystopo.areas.ReleaseAct
+
+/**
+ * T572a (ADR 0089 item 7): what the areas on the list want, in the blocks and trunk tiles their downloads write: what a commit is
+ * asked against and what a Remove leaves. Made anew only when an area comes, goes or changes its shape or detail; a download's
+ * progress does not count. Takes only its own lock.
+ */
+internal class WantedBlocks(
+    /** The areas now; null while they cannot be read. */
+    private val records: () -> List<Areas.Record>?,
+) {
+    /**
+     * [commits]: how deep each block is wanted, where an area near the public source's cap counts for what its download takes.
+     * [most]: the same with every cell whole, more than any download brought: what is not in it, nobody wants. Both null when the list
+     * cannot be read. [generation] is the list's.
+     */
+    class Now(val commits: BlockSet?, val most: BlockSet?, val generation: Long)
+
+    private class Kept(val from: Any, val ask: CellBlocks.Ask, val most: CellBlocks.Ask)
+
+    private val kept = HashMap<String, Kept>()
+    private var last: Pair<Any, Now>? = null
+    private var generation = 0L
+
+    @Synchronized
+    fun now(): Now {
+        val all = records()?.filter { it.pack == null && !Areas.peakNames(it) } ?: return Now(null, null, generation)
+        val from = all.map(::keyOf)
+        last?.takeIf { it.first == from }?.let { return it.second }
+        kept.keys.retainAll(all.mapTo(HashSet()) { it.id })
+        val asks = all.map(::askOf)
+        val most = CellBlocks.wanted(asks.map { it.most })
+        generation++
+        return Now(if (asks.all { it.ask.whole }) most else CellBlocks.wanted(asks.map { it.ask }), most, generation).also { last = from to it }
+    }
+
+    /** What [r] alone wants at most. */
+    @Synchronized
+    fun of(r: Areas.Record): BlockSet = if (r.pack != null || Areas.peakNames(r)) BlockSet.EMPTY else CellBlocks.wanted(listOf(askOf(r).most))
+
+    private fun keyOf(r: Areas.Record) = listOf(r.id, r.area, r.opaque != null, r.source == DirectSources.SERVER)
+
+    private fun askOf(r: Areas.Record): Kept {
+        val from = keyOf(r)
+        return kept[r.id]?.takeIf { it.from == from } ?: made(r, from).also { kept[r.id] = it }
+    }
+
+    private fun made(r: Areas.Record, from: Any): Kept {
+        val a = if (r.opaque != null) opaquePinArea(r.area, AreaDownload.heapTiles()) else r.area
+        val tiles = AreaPins.cover(a)
+        val demTop = if (r.opaque != null) a.maxZoom else a.demTop.takeIf { it >= a.minZoom && !io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(a) }
+        val most = CellBlocks.Ask(tiles, demTop)
+        // As [walkCellsOf] decides it, for the area in one piece; its parts may take whole cells, and what they bring beyond this is kept aside.
+        val whole = r.source != DirectSources.SERVER || CellBlocks.mapTiles(tiles, maxOf(a.minZoom, 8)) <= AreaLimit.DIRECT_MAX_TILES
+        return Kept(from, if (whole) most else CellBlocks.Ask(tiles, demTop, whole = false), most)
+    }
+}
+
+/**
+ * T572a: deletes or cuts what [release] names in [store] and no area wants now, the staged files with the others; how many tiles went.
+ * [plan] is asked again for every few files, and those are deleted under [lock], the area list's: an area is on the list before its
+ * download looks at what is held, so nothing it saw goes. A cut is a long write and made without the lock; before the whole file goes
+ * the plan is asked once more. A kill leaves files that nothing wants and no budget evicts (T573a keeps a log of releases).
+ */
+internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> BlockPlan, lock: Any, only: (BlockStore.Held) -> Boolean = { true }, onChunk: (deleted: Int, total: Int) -> Unit = { _, _ -> }): Int {
+    val files = store.all().filter { !it.isTrunkFile && it.meta.origin == BlockOrigin.SOURCE && release.blocks.shallowest(it.key) != null && only(it) }
+    if (files.isEmpty() || RED) return 0
+    fun deeper(h: BlockStore.Held, depth: Int) = (store.tilesOf(h) - BlockTiles.whole(h.key, depth)).count
+    val first = plan()
+    val total = files.sumOf { h -> when (val act = first.act(release, h.key, h.copy)) { ReleaseAct.Keep -> 0; ReleaseAct.Delete -> store.tilesOf(h).count; is ReleaseAct.Cut -> deeper(h, act.depth) } }
+    var deleted = 0
+    onChunk(0, total)
+    for (part in files.chunked(FREE_FILES)) {
+        val cuts = ArrayList<Pair<BlockStore.Held, ReleaseAct.Cut>>()
+        synchronized(lock) {
+            val now = plan()
+            val gone = part.filter { h ->
+                val act = now.act(release, h.key, h.copy)
+                if (act is ReleaseAct.Cut) cuts += h to act
+                act == ReleaseAct.Delete
+            }.associate { it.id to store.tilesOf(it).count }
+            deleted += store.delete(gone.keys).sumOf { gone.getValue(it) }
+        }
+        for ((h, act) in cuts) {
+            val n = deeper(h, act.depth)
+            if (n == 0) continue
+            // Deleted here, under the lock, and not by the store after it.
+            store.cut(h, act.depth) { synchronized(lock) { (plan().act(release, h.key, h.copy) == act).also { if (it) store.delete(h.id) } } }?.let { deleted += n }
+        }
+        onChunk(deleted, total)
+    }
+    return deleted
+}
+
+/** The rule before T572a, for the red run of its tests. */
+internal val RED = System.getProperty("dystopo.red") != "off"
+
+/** The files asked and deleted while the area list is held: the longest that holds it is one folder's sync a few files. */
+private const val FREE_FILES = 8
+
+/** T572a: the bytes [store] has of what [set] names, of the copies [copies]; [from] the shallowest zoom that counts in a layer, null: none of it. */
+internal fun blockBytes(store: BlockStore, set: BlockSet, copies: (BlockLayer, String) -> Boolean, from: (BlockLayer) -> Int? = { 0 }, other: BlockSet? = null): Long =
+    store.all().filter { !it.isTrunkFile && !RED }.sumOf { h ->
+        val to = set.depth(h.key) ?: return@sumOf 0L
+        val lo = from(h.layer) ?: return@sumOf 0L
+        if (!copies(h.layer, h.copyName)) return@sumOf 0L
+        val least = maxOf(lo, (other?.depth(h.key) ?: -1) + 1)
+        if (least > to) 0L else store.bytesOf(h, least, to)
+    }

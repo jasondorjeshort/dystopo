@@ -68,6 +68,7 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
     AreaDownload.cancel(r.id)
     io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.refreshing(r.id, auto = false) // T578b: what goes with it is the user's change
     val t0 = System.currentTimeMillis()
+    val before = wantedBlocks.now() // T572a
     synchronized(this) {
         removals = removals + Removal(r, t0) // before the record leaves [list], so the row never blinks
         records.remove(r.id)
@@ -85,6 +86,8 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
         var pack: Map<String, Any?>? = null
         if (r.pack != null && PackManager.get(app).find(r.pack) != null) pack = runCatching { PackManager.get(app).delete(r.pack) }.getOrElse { mapOf("error" to it.message) }
         val cache = OnlineService.get(app).cache
+        // T572a: its blocks first, then what lies loose; the row counts both.
+        val blockTiles = if (r.pack != null) 0 else free(before) { done, total -> progress(r, done, total); if (chunkDelayMs > 0) Thread.sleep(chunkDelayMs) }
         if (m != null) {
             // T151: one pass over the cache's index, each key looked up in the manifest's rows; before, every tile of the
             // manifest was a prefix scan of the whole index (123 s for a cancelled France download of 934 tiles).
@@ -93,7 +96,7 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
             for (item in items) for (p in keyPrefixes(item.route, r.source)) byPrefix[p] = item
             tilesDeleted = cache.clearWhere(
                 onChunk = { done, total ->
-                    progress(r, done, total)
+                    progress(r, blockTiles + done, blockTiles + total)
                     if (chunkDelayMs > 0 && total > 0) Thread.sleep(chunkDelayMs)
                 },
                 matches = removalMatcher(byPrefix, Areas::isPinned),
@@ -105,10 +108,23 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
             runCatching { io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) }
         }
         runCatching { RoadsRows.afterAreaRemoved(r) } // T434: a row its tap brought, not yet on the phone, goes with the last area
-        return linkedMapOf("removed" to r.id, "tilesDeleted" to tilesDeleted + unheld, "pack" to pack, "ms" to System.currentTimeMillis() - t0)
+        return linkedMapOf("removed" to r.id, "tilesDeleted" to tilesDeleted + unheld + blockTiles, "blockTiles" to blockTiles, "pack" to pack, "ms" to System.currentTimeMillis() - t0)
     } finally {
         synchronized(this) { removals = removals.filter { it.record !== r } }
     }
+}
+
+/** T572a: frees what the areas wanted [before] a change of the list and do not want since; the tiles that went ([freeBlocks]). */
+private fun Areas.free(before: WantedBlocks.Now, onChunk: (Int, Int) -> Unit): Int {
+    val after = wantedBlocks.now()
+    val release = io.github.jasondorjeshort.dystopo.areas.BlockRelease.of(before.most ?: return 0, after.most ?: return 0, after.generation)
+    return freeBlocks(OnlineService.get(app).blocks, release, { releasePlan() }, lock = this, onChunk = onChunk)
+}
+
+/** T572a: whether copy `<source>/<route>[@<version>]` is one [r]'s tiles may lie under. */
+private fun Areas.itsCopies(r: Record): (io.github.jasondorjeshort.dystopo.areas.BlockLayer, String) -> Boolean {
+    val of = io.github.jasondorjeshort.dystopo.areas.BlockLayer.entries.associateWith { keyPrefixes(it.route, r.source).toSet() }
+    return { layer, copy -> copy in of.getValue(layer) }
 }
 
 /** T221: the counter of [r]'s removal, from [TileCache.clearWhere]. */
@@ -150,7 +166,8 @@ private fun Areas.pinnedByOthers(id: String): AreaPins {
  */
 fun Areas.countBytes(r: Record): Long? = runCatching {
     val m = manifest(r.id) ?: return null
-    OnlineService.get(app).cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefixOf(m.items.filterIsInstance<TilesItem>(), r)) { false })
+    OnlineService.get(app).cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefixOf(m.items.filterIsInstance<TilesItem>(), r)) { false }) +
+        blockBytes(OnlineService.get(app).blocks, wantedBlocks.of(r), itsCopies(r)) // T572a
 }.onFailure { Log.w(TAG, "counting ${r.name} failed", it) }.getOrNull()
 
 /**
@@ -161,7 +178,8 @@ fun Areas.countBytes(r: Record): Long? = runCatching {
 fun Areas.elevationBytes(r: Record): Long? = runCatching {
     val dem = (manifest(r.id) ?: return null).items.filterIsInstance<TilesItem>().filter { it.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_DEM }
     if (dem.isEmpty()) return 0L
-    OnlineService.get(app).cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefixOf(dem, r)) { false })
+    OnlineService.get(app).cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefixOf(dem, r)) { false }) +
+        blockBytes(OnlineService.get(app).blocks, wantedBlocks.of(r), itsCopies(r), from = { if (it == io.github.jasondorjeshort.dystopo.areas.BlockLayer.ELEVATION) 0 else null }) // T572a
 }.onFailure { Log.w(TAG, "counting ${r.name}'s elevation failed", it) }.getOrNull()
 
 /**
@@ -177,7 +195,12 @@ fun Areas.droppedBytes(r: Record, dropped: List<TilesItem>, count: Boolean = tru
         val others = pinsWithout(r.id)
         val own = cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefix) { false })
         val freed = cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefix) { others.isPinned(it) })
-        return linkedMapOf("own" to own, "freed" to freed, "counted" to true)
+        // T572a: of its blocks the levels from the first dropped zoom on, and of those what no other area wants
+        val from = { layer: io.github.jasondorjeshort.dystopo.areas.BlockLayer -> dropped.filter { it.route == layer.route }.mapNotNull { it.tiles.keys.minOrNull() }.minOrNull() }
+        val blocks = OnlineService.get(app).blocks
+        val mine = wantedBlocks.of(r)
+        val rest = WantedBlocks { list.filter { it.id != r.id } }.now().most
+        return linkedMapOf("own" to own + blockBytes(blocks, mine, itsCopies(r), from), "freed" to freed + blockBytes(blocks, mine, itsCopies(r), from, other = rest), "counted" to true)
     }.onFailure { Log.w(TAG, "counting the tiles a change frees failed", it) }
     val est = dropped.sumOf { io.github.jasondorjeshort.dystopo.areas.DetailChange.estimateOf(it.route, it.tiles) }
     return linkedMapOf("own" to est, "freed" to est, "counted" to false)
@@ -209,11 +232,14 @@ fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas
             throw IllegalStateException("the map tiles could not be counted: ${e.message}")
         } else droppedBytes(r, dropped)
         val bytesBefore = r.bytes
+        val blocksBefore = wantedBlocks.now() // T572a
         val n = rekey(r, target, io.github.jasondorjeshort.dystopo.areas.DetailChange.rekeyed(old, change), raise)
         var deleted = 0
-        if (lowering) deleted = cache.clearWhere(
+        fun counting(done: Int, total: Int) = synchronized(this) { lowerings = lowerings.map { if (it.id == n.id) it.copy(done = done, total = total) else it } }
+        val blockTiles = if (lowering) free(blocksBefore, ::counting) else 0 // T572a: as a removal's
+        if (lowering) deleted = blockTiles + cache.clearWhere(
             onChunk = { done, total ->
-                synchronized(this) { lowerings = lowerings.map { if (it.id == n.id) it.copy(done = done, total = total) else it } }
+                counting(blockTiles + done, blockTiles + total)
                 if (chunkDelayMs > 0 && total > 0) Thread.sleep(chunkDelayMs)
             },
             // Not [isPinned]: the area's own cover still holds the tiles below its new deepest zoom (an overzoomed view,

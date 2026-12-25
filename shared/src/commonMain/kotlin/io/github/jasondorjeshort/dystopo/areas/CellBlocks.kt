@@ -56,6 +56,59 @@ object CellBlocks {
      */
     fun elevationRank(key: BlockKey, depth: Int?, sourceDeepest: Int): Int = if (key.isTrunk) sourceDeepest else depth ?: key.z
 
+    /**
+     * What one area's download asks: [tiles] by zoom, as its shape reaches them with the planner's margin; the deepest elevation
+     * [demTop] (null: none). [whole]: it takes every cell it reaches whole; one near the public source's cap takes those tiles alone.
+     */
+    class Ask(val tiles: Map<Int, TileSet>, val demTop: Int?, val whole: Boolean = true)
+
+    /**
+     * What [asks] want together in the blocks and trunk tiles their downloads write, the deepest of them for each. By the cells a
+     * download walks, not by [Blocks.wanted]'s whole squares, or a block at an area's edge would never count as complete: T573a, which
+     * plans by block, takes this away. Of an ask that is not [Ask.whole] a block is wanted to the levels the ask has whole, and at
+     * least its root, so what else its download brought is kept.
+     */
+    fun wanted(asks: List<Ask>): BlockSet {
+        val sets = HashMap<Pair<BlockLayer, Int>, TileSet>()
+        fun add(layer: BlockLayer, zoom: Int, squares: TileSet) {
+            val into = sets.getOrPut(layer to zoom) { TileSet(squares.z) }
+            squares.forEachRow { y, x0, x1 -> into.addRow(y, x0, x1) }
+        }
+        for (ask in asks) for (layer in BlockLayer.entries) {
+            val top = minOf(layer.deepest, if (layer == BlockLayer.MAP) layer.deepest else ask.demTop ?: -1)
+            var above: TileSet? = null // the squares wanted one level up, of an ask that is not whole
+            for ((z, tiles) in ask.tiles.entries.sortedBy { it.key }) {
+                if (z > top) break
+                val squares = squares(layer, z, tiles)
+                if (z <= layer.root) add(layer, z, squares)
+                else if (ask.whole) add(layer, z, squares)
+                else {
+                    add(layer, layer.root, squares)
+                    val n = z - layer.root
+                    val full = TileSet(layer.root)
+                    tiles.ancestors(n).forEachRow { y, x0, x1 ->
+                        for (x in x0..x1) if ((z == layer.root + 1 || above?.contains(x, y) == true) && (0 until (1 shl n)).all { dy -> (0 until (1 shl n)).all { dx -> tiles.contains((x shl n) + dx, (y shl n) + dy) } }) full.add(x, y)
+                    }
+                    add(layer, z, full)
+                    above = full
+                }
+            }
+        }
+        return BlockSet(sets)
+    }
+
+    /** How many map tiles a download of [tiles] takes from zoom [from] on when it takes whole cells. */
+    fun mapTiles(tiles: Map<Int, TileSet>, from: Int): Long = tiles.entries.filter { it.key in from..BlockLayer.MAP.deepest }.sumOf { (z, t) ->
+        val s = Cells.shift(BlockLayer.MAP.route, z)
+        t.ancestors(s).size.toLong() shl 2 * s
+    }
+
+    /** [tiles] of zoom [z] in whole cells, as the trunk tiles or the roots of the blocks they lie in. */
+    private fun squares(layer: BlockLayer, z: Int, tiles: TileSet): TileSet {
+        val s = Cells.shift(layer.route, z)
+        return Blocks.descendants(tiles.ancestors(s), minOf(z, layer.root) - (z - s))
+    }
+
     private fun layerOf(cell: CellKey): BlockLayer? = BlockLayer.entries.firstOrNull { it.route == cell.route }
 
     /** The map's square over [key]; its own place for a trunk tile. */

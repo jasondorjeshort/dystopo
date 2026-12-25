@@ -268,7 +268,32 @@ class BlockStore internal constructor(
     /** T572a: the bytes of the files on the disk, the staged ones apart: a stopped download's, which nothing shows as saved. */
     class Bytes(val saved: Long, val staged: Long)
 
-    val bytes: Bytes get() = synchronized(lock) { scan(); Bytes((blocks.values.flatten() + trunks).sumOf { it.bytes }, staging.values.sumOf { l -> l.sumOf { it.bytes } }) }
+    val bytes: Bytes get() = synchronized(lock) { scan(); totals }
+
+    /** [bytes] without waiting: nothing until the files are listed ([warm]). */
+    @Volatile var totals = Bytes(0, 0)
+        private set
+
+    private fun count(held: Held, sign: Int) {
+        val n = sign * held.bytes
+        totals = totals.let { if (held.staged) Bytes(it.saved, it.staged + n) else Bytes(it.saved + n, it.staged) }
+    }
+
+    /**
+     * T572a: the bytes [held] has of its tiles from zoom [from] to [to]: the file's own length when that is all of them, else the
+     * tiles' without the file's index.
+     */
+    fun bytesOf(held: Held, from: Int = 0, to: Int = Int.MAX_VALUE): Long {
+        val key = held.key
+        val tiles = tilesOf(held)
+        var all = true
+        var n = 0L
+        val some = ArrayList<Int>()
+        BlockTiles.forEach(key, key.holds) { z, x, y -> BlockTiles.index(key, z, x, y).let { i -> if (tiles.has(i)) if (z in from..to) some += i else all = false } }
+        if (all) return held.bytes
+        reading(held, asking = true) { o -> some.forEach { i -> n += o.block?.info(i)?.bytes?.toLong() ?: 0L } }
+        return n
+    }
 
     /** T572a: lists the files and looks into the staged ones, so that no later question waits for it: a start's, on a thread of its own. */
     fun warm() {
@@ -288,6 +313,7 @@ class BlockStore internal constructor(
         synchronized(lock) {
             for (m in listOf(blocks, staging)) m.clear()
             trunks.clear()
+            totals = Bytes(0, 0)
             folders.clear()
             newer.clear()
             aside.clear()
@@ -719,6 +745,7 @@ class BlockStore internal constructor(
     }
 
     private fun remember(held: Held) {
+        count(held, 1)
         if (held.isTrunkFile) trunks += held else noting(held) { placeOf(held).let { m -> code(held.key).let { m[it] = m[it].orEmpty() + held } } }
     }
 
@@ -757,7 +784,8 @@ class BlockStore internal constructor(
         (if (held.isTrunkFile || held.inTrunkFile) trunks else placeOf(held)[code(held.key)].orEmpty()).any { it.write === held.write }
 
     /** Whether that very file was held; it is not after. */
-    private fun forget(held: Held): Boolean = if (held.isTrunkFile || held.inTrunkFile) trunks.removeAll { it.write === held.write } else noting(held) { take(held) }
+    private fun forget(held: Held): Boolean = (if (held.isTrunkFile || held.inTrunkFile) trunks.firstOrNull { it.write === held.write }?.also { trunks -= it } else held.takeIf { noting(held) { take(held) } })
+        ?.also { count(it, -1) } != null
 
     private fun take(held: Held): Boolean {
         val m = placeOf(held)

@@ -13,6 +13,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.CellBlocks
 import io.github.jasondorjeshort.dystopo.areas.CellKey
+import io.github.jasondorjeshort.dystopo.areas.Cells
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.TileHash
 
@@ -36,6 +37,18 @@ internal interface HeldReader {
 
     /** The stored bytes, without reading them; null when the copy does not hold the tile. */
     fun size(copy: String, z: Int, x: Int, y: Int, ext: String): Long?
+
+    /**
+     * T572a: what tells a tile's bytes from others under the same name, without reading them: a block's checksum of it (`c<crc>`), or a
+     * loose tile's size; null when the copy does not hold it. Of the tile [read] answers: once a damaged one was met, of the next.
+     */
+    fun stamp(copy: String, z: Int, x: Int, y: Int, ext: String): String? = size(copy, z, x, y, ext)?.toString()
+
+    /**
+     * T593: whether a tile it says it [has] is there: the cache's index can name one whose file a removal deleted as it was stored
+     * again. A look at the disk a tile, so for a download that would skip it, not for a picture.
+     */
+    fun onDisk(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = has(copy, z, x, y, ext)
 
     /** The schema of a map tile the copy holds; null for a tile of another route. */
     fun schema(copy: String, z: Int, x: Int, y: Int, ext: String): MapSchema?
@@ -63,6 +76,11 @@ internal interface HeldReader {
     private fun extOf(path: String) = path.substringAfterLast('.')
 }
 
+/** T572a: by the whole key, `<source>/<route>[@<version>]/<path>`, for who made it as one text ([DirectSources]). */
+internal fun HeldReader.readKey(key: String): ByteArray? = split(key).let { (copy, path) -> read(copy, path) }
+internal fun HeldReader.hasKey(key: String): Boolean = split(key).let { (copy, path) -> has(copy, path) }
+private fun split(key: String): Pair<String, String> = key.indexOf('/', key.indexOf('/') + 1).let { key.substring(0, it) to key.substring(it + 1) }
+
 /** The loose tiles of [cache], a file each under `<copy>/<path>`. [schemas] knows their schemas, [rows] is the cache's index as rows. */
 internal class LooseTiles(
     private val cache: TileCache,
@@ -73,6 +91,7 @@ internal class LooseTiles(
     override fun has(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = cache.contains("$copy/$z/$x/$y.$ext")
     override fun hasEach(copy: String, tiles: List<Triple<Int, Int, Int>>, ext: String): BooleanArray = cache.containsEach(copy, tiles.map { (z, x, y) -> "$z/$x/$y.$ext" })
     override fun size(copy: String, z: Int, x: Int, y: Int, ext: String): Long? = cache.sizeOf("$copy/$z/$x/$y.$ext")
+    override fun onDisk(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = has(copy, z, x, y, ext)
     override fun schema(copy: String, z: Int, x: Int, y: Int, ext: String): MapSchema? = schemas().schemaOf("$copy/$z/$x/$y.$ext")
 
     override fun hash(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? {
@@ -162,6 +181,18 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
 
     override fun size(copy: String, z: Int, x: Int, y: Int, ext: String): Long? =
         files(copy, z, x, y, ext).firstNotNullOfOrNull { blocks.info(it, z, x, y)?.bytes } ?: loose.size(copy, z, x, y, ext)
+
+    override fun stamp(copy: String, z: Int, x: Int, y: Int, ext: String): String? =
+        files(copy, z, x, y, ext).firstNotNullOfOrNull { f -> blocks.info(f, z, x, y)?.bytes?.toString() } ?: loose.stamp(copy, z, x, y, ext)
+
+    override fun onDisk(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = files(copy, z, x, y, ext).isNotEmpty() || loose.onDisk(copy, z, x, y, ext)
+
+    /** [mask] of the tiles that are there ([onDisk]): the ones a download need not ask for. */
+    fun maskOnDisk(copy: String, ext: String, key: CellKey): Long {
+        var m = mask(copy, ext, key)
+        Cells.forEachTile(key, m) { x, y -> if (!onDisk(copy, key.z, x, y, ext)) m = m and Cells.bit(key, x, y).inv() }
+        return m
+    }
 
     override fun schema(copy: String, z: Int, x: Int, y: Int, ext: String): MapSchema? {
         if (layerOf(copy, ext) == BlockLayer.MAP) files(copy, z, x, y, ext).firstNotNullOfOrNull { blocks.info(it, z, x, y)?.takeIf { t -> t.bytes != null } }?.let { return it.schema }

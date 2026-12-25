@@ -161,6 +161,7 @@ object Storage {
         val online = OnlineService.get(app).cache
         val pinned = online.pinnedBytes // T91
         val world = io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir) // T421: in the offline budget
+        val blocks = io.github.jasondorjeshort.dystopo.app.areas.Areas.blockTotals() // T572a: the areas' tiles in blocks, in the offline budget too
         val derived = ContourCache.get(app)
         // T242: while a cache's index is built its rows carry `indexing` (the screen says so where the figure goes), the
         // figures are what is indexed so far, and nothing here waits for the walk (the breakdowns read the whole index).
@@ -207,7 +208,9 @@ object Storage {
                 "location" to online.moveJson()?.get("location"), "moveState" to online.moveJson()?.get("moveState"), // T267
             ) + budgetFields(CacheKind.ONLINE, onlineFetchedBytes),
             PINNED to linkedMapOf(
-                "label" to STORE_IN_BUDGET, "bytes" to pinned + world, "entries" to online.pinnedSize, "worldOverviewBytes" to world, "budgetMb" to AppSettings.pinnedCacheMb, // T421: the overview counts (ADR 0075)
+                "label" to STORE_IN_BUDGET, "bytes" to pinned + world + blocks.saved + blocks.staged, "entries" to online.pinnedSize, "worldOverviewBytes" to world,
+                "blocksBytes" to blocks.saved, "stagedBytes" to blocks.staged, // T572a: what stopped downloads left, not shown as saved
+                "budgetMb" to AppSettings.pinnedCacheMb, // T421: the overview counts (ADR 0075)
                 "setting" to "pinnedCacheMb", "clearable" to false, "areas" to areas.count { it.pinned && it.pack == null },
                 "holds" to if (onlineReady) onlineBreakdown(online, pinned = true) else null, // T95
                 "indexing" to !onlineReady, // T242
@@ -227,7 +230,7 @@ object Storage {
                 "dirs" to dirsJson(SOURCES),
             ) + budgetFields(CacheKind.SOURCES, sourcesWalk.apparentBytes),
         )
-        val total = packsWalk.apparentBytes + pieces.bytes() + online.bytes + derived.bytes + sourcesWalk.apparentBytes // pinned included
+        val total = totalOf(stores.values, derivedPinned = derived.pinnedBytes)
         return linkedMapOf(
             "totalBytes" to total,
             "budget" to CacheBudget.json(), // T112
@@ -240,6 +243,9 @@ object Storage {
             "refresh" to refreshJson(), // T443d
         )
     }
+
+    /** T572a: every row of [stores] once, and the pinned contour tiles no row counts: what the app takes, so the rows never add up to more. */
+    internal fun totalOf(stores: Collection<Map<String, Any?>>, derivedPinned: Long): Long = stores.sumOf { it["bytes"] as Long }
 
     // T443d
     /**

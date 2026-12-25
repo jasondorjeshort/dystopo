@@ -13,14 +13,14 @@ import java.util.zip.CRC32
  * reads no tile and costs some tens of index lookups, so it is counted ([timing], `GET /holdings` `picks.looks`) and a cliff tile's,
  * which every pan over cliffs asks for, is kept while nothing the areas and maps hold changed ([cliffNow]).
  *
- * [low] is the shallowest zoom elevation is held at or asked for, [find] and [size] the door's ([HeldTiles.find], `HeldReader.size`), [box]
+ * [low] is the shallowest zoom elevation is held at or asked for, [find] and [size] the door's ([HeldTiles.find], `HeldReader.stamp`), [box]
  * the box that cuts a map's clipped tile (null: read it whole), [generation] [HeldPicks.generation], [areas] whether an area is on the phone,
  * [whole] whether a map's clipped tile is whole all the same (T602, `Pack.wholeElevation`): then no box cuts it.
  */
 class ElevationLooks(
     private val low: () -> Int,
     private val find: (z: Int, x: Int, y: Int) -> HeldTile?,
-    private val size: (HeldTile) -> Long?,
+    private val size: (HeldTile) -> Any?,
     private val box: (HeldTile) -> PackBounds?,
     private val generation: () -> Long,
     private val areas: () -> Boolean,
@@ -34,9 +34,9 @@ class ElevationLooks(
         private set
 
     /**
-     * A held elevation tile's name for what is made from it: a map's by its archive, any other by its copy and stored size (the index has
-     * it: nothing is read). It relies on a tile stored anew under its copy's name having another size: one of equal size serves what was
-     * made from the old. T572a's block store has a checksum of each tile, which then takes the size's place here.
+     * A held elevation tile's name for what is made from it: a map's by its archive, any other by its copy and its checksum in a block, or
+     * its stored size as a loose tile (the index has it: nothing is read). A loose tile stored anew relies on having another size: one
+     * of equal size serves what was made from the old.
      */
     fun storedName(h: HeldTile): String = if (h.ofMap) h.copy.substringAfterLast('@') else storedName(h.copy, size(h) ?: 0L)
 
@@ -112,8 +112,8 @@ class ElevationLooks(
     private fun lookAtCliff(z: Int, x: Int, y: Int): PickedElevation = cliff(z, x, y).also { synchronized(cliffs) { cliffs[Triple(z, x, y)] = Kept(it) } }
 
     companion object {
-        /** A tile's name by its copy's and its stored size ([storedName]). */
-        fun storedName(copy: String, size: Long) = "$copy~$size"
+        /** A tile's name by its copy's and its checksum or stored size ([storedName]). */
+        fun storedName(copy: String, size: Any) = "$copy~$size"
 
         /** The depths whose windows toward the sun are looked at: the tile's own and the two next to it. */
         const val SUN_DEPTHS = 3
@@ -129,7 +129,7 @@ class ElevationLooks(
  */
 class CliffGrounds(
     private val looks: ElevationLooks, private val decoded: DecodedTiles, private val low: () -> Int,
-    private val size: (HeldTile) -> Long?, private val maps: (copy: String, z: Int, x: Int, y: Int) -> Pair<String, () -> DemPyramid>?,
+    private val size: (HeldTile) -> Any?, private val maps: (copy: String, z: Int, x: Int, y: Int) -> Pair<String, () -> DemPyramid>?,
 ) {
     /** For vector tile z/x/y of [c], being answered as [asked] (null: outside [TileAnswers]), which is told the look; [turning] as [CliffTiles.orient] asks. */
     fun of(c: HeldTile, z: Int, x: Int, y: Int, asked: TileAnswers.Asked?, turning: Boolean): CliffTiles.Ground {
