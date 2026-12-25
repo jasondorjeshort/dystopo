@@ -245,8 +245,11 @@ class ReconcilerTest {
         fun remove(id: String) { if (recs.any { it.id == id }) releases.act(ReleaseLog.Kind.REMOVE, id) { l -> l.filterNot { it.id == id } }; loop.cancel(id) }
         fun less(id: String, depth: Int) { if (recs.any { it.id == id }) releases.act(ReleaseLog.Kind.DETAIL, id) { l -> l.map { if (it.id == id) it.copy(id = "$id-", depth = depth) else it } } }
 
-        /** A start, or a wake: until it rests. */
-        fun rest() { loop.run() }
+        /** A start, or a wake: until it rests. What the user does next is later than all that was fetched. */
+        fun rest() {
+            loop.run()
+            w.clock += 1_000
+        }
 
         /** All that a user could tell apart, and what the loop goes by; without the times. */
         fun state(): Map<String, Any?> = linkedMapOf(

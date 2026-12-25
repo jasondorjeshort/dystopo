@@ -181,9 +181,9 @@ private class BlockPlanner(val input: BlockRefreshInput) {
         var day = 0
         var left = limit - input.allowance.usedTodayBytes
         val out = steps.map { s ->
-            if (left <= 0) { day++; left = limit }
+            if (s.bytes > 0L && left <= 0) { day++; left = limit }
             left -= s.bytes
-            BlockRefreshStep(s.klass, s.tier, s.wantId, s.need, s.bytes, s.heldBack, day) // RED
+            BlockRefreshStep(s.klass, s.tier, s.wantId, s.need, s.bytes, s.heldBack, if (s.bytes > 0L) day else 0)
         }
         return out to day + 1
     }

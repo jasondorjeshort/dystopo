@@ -192,7 +192,7 @@ class BlockPlan(
      * no area wants any more, and the rank an elevation block had for them and kept when it was cut, would else keep it for good.
      */
     private fun counted(key: BlockKey, copy: BlockCopy, depth: Int?): BlockCopy {
-        if (depth != null || copy.origin != BlockOrigin.SOURCE || depth == null) return copy // RED
+        if (depth == null || copy.origin != BlockOrigin.SOURCE) return copy
         val rank = if (key.layer == BlockLayer.ELEVATION && !key.isTrunk) minOf(copy.rank, depth) else copy.rank
         return copy.copy(depth = copy.depth?.let { minOf(it, depth) }, rank = rank)
     }

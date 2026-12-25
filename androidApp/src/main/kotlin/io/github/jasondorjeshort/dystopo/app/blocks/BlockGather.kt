@@ -248,7 +248,7 @@ internal class BlockGather(
         var fetched = 0
         var round = 0
         while (true) {
-            val anew = since < 0L // RED
+            val anew = since > 0L && '@' !in copy
             val block = carried ?: Open(key, copy, if (anew) since else 0L)
             val deep = wanted().blocks?.depth(key)
             val ask = want.tiles + (deep?.let { BlockTiles.whole(key, it) } ?: BlockTiles())
@@ -323,7 +323,7 @@ internal class BlockGather(
     }
 
     /** Whether one saved file of [copy] has all of [tiles]: the plan looks at each file for itself (T573a), so two that have them are made one. */
-    private fun inOne(key: BlockKey, copy: String, tiles: BlockTiles): Boolean = (tiles - saved(key, copy)).count == 0 // RED
+    private fun inOne(key: BlockKey, copy: String, tiles: BlockTiles): Boolean = held.files(copy, key).any { !it.staged && (tiles - store.tilesOf(it)).count == 0 }
 
     /** What the saved blocks have of [copy]. */
     private fun saved(key: BlockKey, copy: String): BlockTiles = held.files(copy, key).filter { !it.staged }.fold(BlockTiles()) { a, h -> a + store.tilesOf(h) }

@@ -66,7 +66,7 @@ internal class LoopArea(
     val id: String get() = want.id
 
     /** Whether the loop may ask for it at all. */
-    val open: Boolean get() = asked != null && (done || !cancelled) // RED
+    val open: Boolean get() = asked != null && !gated && (done || !cancelled)
 }
 
 /** T573a: the area list, as the loop needs it. */
@@ -221,8 +221,11 @@ internal class Reconciler(
         val asked: BlockSet = same?.asked ?: Blocks.wanted(listing.areas.filter { it.open && it.pinned }.map { it.asked!! }, top)
         private val own: ConcurrentHashMap<String, BlockSet> = same?.own ?: ConcurrentHashMap()
 
-        /** What area [id] may ask for by itself. */
-        fun ownAsked(id: String): BlockSet = own.getOrPut(id) { Blocks.wanted(listOfNotNull(areas[id]?.asked), top) }
+        /** What area [id] may ask for by itself; not what only the wider margin of the depth it holds reaches: that is not kept, nor missing. */
+        fun ownAsked(id: String): BlockSet = own.getOrPut(id) {
+            val a = areas[id]
+            Blocks.wanted(listOfNotNull(a?.asked), top).let { if (a == null || a.asked == a.kept) it else it.intersect(wanted) }
+        }
 
         /** What area [id] keeps; null when it is not on the list. */
         fun ownKept(id: String): BlockSet? = areas[id]?.let { a -> listing.files(id) ?: Blocks.wanted(listOfNotNull(a.kept), Blocks.ELEVATION_TOP) }
@@ -344,7 +347,7 @@ internal class Reconciler(
                 }
             }
         }
-        return Standing(blocks, missing, newer, back, tiles, has, done, a.done && a.pinned) // RED
+        return Standing(blocks, missing, newer, back, tiles, has, done, a.done && a.pinned && !a.gated && a.settled)
     }
 
     // ---- The loop ----
@@ -505,12 +508,12 @@ internal class Reconciler(
                 through(todo)
                 if (grantSpent || dayOver) break
             }
-            // RED: tidy()
+            if (!area.settled && stopped.get() == null) tidy()
             gather.awaitClosed()
             val rest = needs()
             for ((n, _) in rest.orEmpty()) tries[n.key]?.let { t ->
                 // Losing the network holds nothing back: only a block that failed for itself, or while others came.
-                if (t.failed > 0 && (t.counts || answers.get() > t.at)) Unit // RED
+                if (t.failed > 0 && (t.counts || answers.get() > t.at)) offers[n.key.layer]?.let { ledger.failed(n.key, it.dataset, it.version) }
             }
             val back = rest.orEmpty().count { (n, _) -> isHeldBack(n.key, offers[n.key.layer]) }
             val reason = stopped.get() ?: if (grantSpent) Reason.GRANT else if (dayOver) Reason.DAY else Reason.DONE
@@ -596,7 +599,7 @@ internal class Reconciler(
             val offer = offers.getValue(key.layer)
             val anew = need.state == BlockState.STALE && offer.version.name == null
             val lacks = anew || lacking(src.copyOf(key.layer), key, need.depth).isNotEmpty()
-            // RED: the day's limit
+            if (lacks && tap == null && auto && day.reached()) { dayOver = true; return }
             if (lacks && bounded(key.layer) && !asks.left(area.id, HOST)) { grantSpent = true; return }
             val want = BlockWant(key, BlockTiles.whole(key, need.depth))
             val aside = ArrayList<String>()
@@ -623,7 +626,7 @@ internal class Reconciler(
             if (!ofPeer) t.gathered++
             when (e.state) {
                 BlockGather.State.COMMITTED -> ledger.committed(key, offer.dataset)
-                BlockGather.State.DROPPED -> Unit // RED
+                BlockGather.State.DROPPED -> e.note?.let { ledger.refused(key, it) }
                 BlockGather.State.STAGED -> if (e.failed > 0 && !ofPeer) {
                     if (t.failed++ == 0) t.at = answers.get()
                     t.counts = !away
@@ -650,7 +653,7 @@ internal class Reconciler(
             return plan(sets(), { offer }).commit(key, arrived)
         }
 
-        private fun bounded(layer: BlockLayer) = false && src.public && layer == BlockLayer.MAP // RED
+        private fun bounded(layer: BlockLayer) = src.public && layer == BlockLayer.MAP
 
         private fun fetch(tiles: List<BlockGather.Tile>, answer: (BlockGather.Tile, Fetch) -> Boolean) {
             val going = AtomicBoolean(true)
