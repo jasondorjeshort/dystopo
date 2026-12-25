@@ -110,11 +110,12 @@ Panorama and the viewshed share (`app/terrain/TerrainRead.kt` over the pure rule
 by cell: what the phone holds whose box holds the cell, the deepest first (then the newer data; the map chosen last plays no
 part), T569: but in each elevation tile first the copy the map draws it from (`HeldFirst` over the door,
 `android-online.md` › One pick for the map and elevation): a downloaded area's tile whole, with no fade at its box, in every cell it holds (whole cells, kilometres past its outline); a map's, or all
-the maps meeting at a finer map's edge, blended as the map's tiles are; a browsed one deeper than the map; where the map's box cuts the tile, the map's cells inside the box and a browsed tile's past it (the phone's own online tiles below z12 have half the detail, `DirectSources.renderDem`), or the map's whole tile, unfaded, where the file holds its edge tiles whole (`PackPrecedence.wholeElevation`, T602); the map itself still draws the browsed tile there (T572a); where nothing holds the
-tile itself, whoever has the nearest wider one, before it the online source's deeper tiles where no map lies, over a map only by depth (never a coarser one viewed earlier); then the online elevation source (the map's online DEM
-through the same fetcher, so the same Mobile data and session limit rules); then what a map's whole tiles hold past its
+the maps meeting at a finer map's edge, blended as the map's tiles are; a browsed one deeper than the map; where the map's box cuts the tile, the map's whole tile, unfaded, where the file holds its edge tiles whole (`PackPrecedence.wholeElevation`, T602), browsed there or not, as the map draws it (T572d); else the map's cells inside the box and a browsed tile's past it (the phone's own online tiles below z12 have half the detail, `DirectSources.renderDem`), where the map draws the browsed tile alone; where nothing holds the
+tile itself, whoever has the nearest wider one (a map past its box too, by its whole tile that reaches there), before it the online source's deeper tiles where no map lies, over a map only by depth, or those viewed earlier alone (never a coarser one); then the online elevation source (the map's online DEM
+through the same fetcher, so the same Mobile data and session limit rules; ahead of a map only at zooms the map does not store, T572d); then what a map's whole tiles hold past its
 box. Each source is asked only for the rectangle still missing, so a ring inside a fine map never reaches the network. The
-zoom is the deepest map's whose box holds the point (capped at z14), else the online source's. The terrain line names what
+zoom is the deepest map's whose box holds the point (capped at z14), else the online source's; T572d: no coarser than the depth of what
+the phone holds at the point (`Holdings.pointDepth`, the one rule, which the readout reads at): so z13 inside a z11 map where a z13 tile was viewed. The terrain line names what
 answered: "Terrain: highest 31° toward NE, 3.2 km away; from the 2 offline maps and the online source." ("offline map",
 "2 offline maps", "online source", or a map and the online source; T396: a downloaded area's cells read "downloaded
 area", "offline map and the downloaded area", "downloaded area and the online source" (`TerrainText.from`); before T340 it

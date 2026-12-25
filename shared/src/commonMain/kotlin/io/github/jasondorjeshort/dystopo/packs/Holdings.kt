@@ -137,7 +137,8 @@ object Holdings {
 
     /**
      * What a holding stores for one role: zooms [minZoom] to [maxZoom] (the stored maximum, its depth), inside [bounds] (null:
-     * wherever its cells say, the cache); [wholeTiles] it keeps whole upstream tiles at its edges (an OpenFreeMap build);
+     * wherever its cells say, the cache); [wholeTiles] it keeps whole upstream tiles at its edges (an OpenFreeMap build; T572d: or whole
+     * elevation tiles, `PackPrecedence.wholeElevation`);
      * T569: [peaks] its map tiles have the peak layer ([PackPrecedence.hasPeaks]; an area's and the cache's are taken to).
      */
     class Stored(val minZoom: Int, val maxZoom: Int, val bounds: PackBounds? = null, val wholeTiles: Boolean = false, val peaks: Boolean = true) {
@@ -363,29 +364,74 @@ object Holdings {
         return tile(role, z, x, y, holdings, online, blockOf)
     }
 
+    /** T572d: what the tile of one zoom that holds a point, as the door has it (`HeldTiles`), is to [pointDepth]. */
+    enum class PointTile {
+        /** An area's: whole. */
+        AREA,
+        /** Viewed online earlier: whole. */
+        VIEWED,
+        /** A map's, whole: also one its box cuts, where the file holds its edge tiles whole. */
+        MAP,
+        /** A map's that its box cuts: past the box the file may hold nothing. */
+        CUT,
+    }
+
     /**
-     * The zoom a point's elevation is read at, at most [cap] (`MergedTerrain.pointZoom`): the deepest of [inBox] (the maps
-     * whose box holds the point), else of [inReach] (whose whole tiles reach it), else [online] (the online source's stored
-     * maximum); with [onlineByDepth] the online source counts beside the phone's and the deeper wins (T368 turns it on).
-     * Null when nothing answers there.
+     * T572d: the one rule for the depth of the elevation at a point, at most [cap]: the deepest zoom at which a tile on the phone
+     * counts there. A map whose box holds the point counts to its own depth ([inBox], the deepest of them); past its box it counts at
+     * the zoom of the tile that reaches the point, not at its deepest, and only where no other map's box holds it: maps that meet
+     * in a tile are joined at their boxes. [at] says what the tile of a zoom is, asked for zooms past [inBox] alone, so a map's
+     * is one from past its box. A cut one counts only where nothing else does, as the merge reads it (`MergedTerrain`, a
+     * map's margin). Null: the phone holds nothing there.
+     *
+     * Every reader takes the depth from here: the readout and the other point reads read at it and name it (`PointRead`), the views' windows are
+     * no coarser ([pointZoom]), and `GET /holdings` tells the views' zoom from it. [viewedTo] is the deepest zoom a viewed tile
+     * counts at: for the views, while tiles may be fetched, what the source stores, since they read 30 km round the point at one
+     * zoom, and a single deeper tile would have all of that fetched deeper than the source has it.
      */
-    fun pointZoom(inBox: List<Int>, inReach: List<Int>, online: Int?, onlineByDepth: Boolean, cap: Int): Int? {
+    fun pointDepth(cap: Int, inBox: Int?, viewedTo: Int = cap, at: (z: Int) -> PointTile?): Int? {
+        var cut: Int? = null
+        for (z in cap downTo 0) {
+            if (inBox != null && z <= inBox) return z
+            when (at(z)) {
+                PointTile.AREA -> return z
+                PointTile.VIEWED -> if (z <= viewedTo) return z
+                PointTile.MAP -> if (inBox == null) return z
+                PointTile.CUT -> if (cut == null) cut = z
+                null -> Unit
+            }
+        }
+        return cut
+    }
+
+    /**
+     * The zoom a view reads its windows round a point at, at most [cap] (`MergedTerrain.pointZoom`): no coarser than the ground the
+     * phone [held] at the point itself ([pointDepth]), and else the deepest of [inBox] (the maps whose box holds the point), else of
+     * [inReach] (whose whole tiles reach it), else [online] (the online source's stored maximum); with [onlineByDepth] the
+     * online source counts beside the phone's and the deeper wins (T368 turns it on). Null when nothing answers there.
+     *
+     * T572d: past a map's box this may be deeper than [pointDepth], and on purpose: the windows reach on into the map, which
+     * has its whole detail there, while the point itself has the wide tile's. The ground at the point is the same at both zooms.
+     */
+    fun pointZoom(inBox: List<Int>, inReach: List<Int>, online: Int?, onlineByDepth: Boolean, cap: Int, held: Int? = null): Int? {
         val phone = inBox.maxOrNull() ?: inReach.maxOrNull()
         val z = if (onlineByDepth) listOfNotNull(phone, online).maxOrNull() else phone ?: online
-        return z?.let { minOf(it, cap) }
+        return listOfNotNull(z, held).maxOrNull()?.let { minOf(it, cap) }
     }
 
     /**
      * [pointZoom] over [holdings]: the maps' elevation (the terrain read's sources; areas and the cache are read through the
-     * online source) and [online]'s stored elevation maximum.
+     * online source) and [online]'s stored elevation maximum; T572d: [held] what the phone holds at the point
+     * where the maps over it go to the zoom given, for the views' zoom; none for the maps' own.
      */
-    fun readZoom(holdings: List<Holding>, online: Online?, lat: Double, lon: Double, cap: Int, onlineByDepth: Boolean = false): Int? {
+    fun readZoom(holdings: List<Holding>, online: Online?, lat: Double, lon: Double, cap: Int, onlineByDepth: Boolean = false, held: (inBox: Int?) -> Int? = { null }): Int? {
         val maps = holdings.filter { it.kind == Kind.MAP && !it.off }.mapNotNull { h -> h.dem?.takeIf { it.bounds != null } }
         fun holds(b: PackBounds) = lon >= b.minLon && lon <= b.maxLon && lat >= b.minLat && lat <= b.maxLat
+        val inBox = maps.filter { holds(it.bounds!!) }.map { it.maxZoom }
         return pointZoom(
-            maps.filter { holds(it.bounds!!) }.map { it.maxZoom },
+            inBox,
             maps.filter { holds(MergedTerrain.wholeTileReach(it.bounds!!, it.minZoom)) }.map { it.maxZoom },
-            online?.demMaxZoom, onlineByDepth, cap,
+            online?.demMaxZoom, onlineByDepth, cap, held(inBox.maxOrNull()),
         )
     }
 

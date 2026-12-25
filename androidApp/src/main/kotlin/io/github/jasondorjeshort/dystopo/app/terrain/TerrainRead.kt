@@ -87,13 +87,22 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
 
     val sources: List<ElevationSource> = MergedTerrain.order(maps.map { it.source } + areas.values + listOfNotNull(network), onlineByDepth)
 
-    /** T569: what goes first in each tile: the copy the map draws it from ([HeldFirst]). */
-    private val first = HeldFirst(tiles.held, maps, areas, network ?: viewed(), onlineByDepth, ::network)
+    private val viewedFrom = HashMap<Int, ElevationSource>()
 
-    /** T569: the tiles viewed earlier alone, for a read the network is no member of: the map draws them all the same. */
-    private fun viewed(): ElevationSource? = tiles.online?.let { o ->
-        ElevationSource(MergedTerrain.ONLINE, OnlineTiles.DEM_MAX_ZOOM, null) { w ->
-            pyramid("viewed", o.demMinZoom, OnlineTiles.DEM_MAX_ZOOM) { z, x, y -> o.fetcher.cachedOnly("dem", "$z/$x/$y.png") }.window(w.zoom, w.x0, w.y0, w.width, w.height)
+    /** T569: what goes first in each tile: the copy the map draws it from ([HeldFirst]). */
+    private val first = HeldFirst(tiles.held, maps, areas, network ?: viewed(0), onlineByDepth, ::network, ::viewed)
+
+    /**
+     * T569: the tiles viewed earlier alone, for a read the network is no member of: the map draws them all the same; T572d: and ahead of a
+     * coarser map where nothing may be fetched ahead of it. By the shallowest zoom it may answer from, one each.
+     */
+    private fun viewed(from: Int): ElevationSource? = tiles.online?.let { o ->
+        synchronized(viewedFrom) {
+            viewedFrom.getOrPut(from) {
+                ElevationSource(MergedTerrain.ONLINE, OnlineTiles.DEM_MAX_ZOOM, null) { w ->
+                    pyramid("viewed", o.demMinZoom, OnlineTiles.DEM_MAX_ZOOM) { z, x, y -> o.fetcher.cachedOnly("dem", "$z/$x/$y.png") }.window(w.zoom, w.x0, w.y0, w.width, w.height, from)
+                }
+            }
         }
     }
 
@@ -109,6 +118,9 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
     @Volatile var onlineBytes = 0L // T368
         private set
 
+    /** T572d: a tile came from the network, not the phone. */
+    @Volatile private var fetched = false
+
     /**
      * The online DEM's tiles alone, from the fetcher (its cache first: what was viewed earlier and the tiles of an offline map
      * kept as tiles, then the network under the fetcher's rules). Not [OnlineTiles.pyramid], which answers a tile a map's box
@@ -118,7 +130,7 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
         onlinePyramid ?: DemPyramid(o.demMinZoom, OnlineTiles.DEM_MAX_ZOOM, TileService.demDecoder(), cacheTiles = 48) { z, x, y ->
             if (left?.invoke() == true) throw java.util.concurrent.CancellationException("the read was left")
             if (z !in o.demMinZoom..OnlineTiles.DEM_MAX_ZOOM) null
-            else (o.fetcher.get("dem", "$z/$x/$y.png") as? io.github.jasondorjeshort.dystopo.app.online.Fetch.Hit)?.bytes?.also { b -> synchronized(this) { onlineTiles++; onlineBytes += b.size; onlineZooms[z] = (onlineZooms[z] ?: 0) + 1 } } // T368: and their bytes; T425: their zooms
+            else (o.fetcher.get("dem", "$z/$x/$y.png") as? io.github.jasondorjeshort.dystopo.app.online.Fetch.Hit)?.also { if (!it.cached) fetched = true }?.bytes?.also { b -> synchronized(this) { onlineTiles++; onlineBytes += b.size; onlineZooms[z] = (onlineZooms[z] ?: 0) + 1 } } // T368: and their bytes; T425: their zooms
         }.also { onlinePyramid = it }
     }
 
@@ -134,9 +146,9 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
         return MergedTerrain.read(w, sources, tally, onlineByDepth, first = first) // T368: the setting; T569: the pick
     }
 
-    /** The zoom to read ([lat], [lon]) at, at most [cap]; null when nothing answers there. */
+    /** The zoom to read the windows round ([lat], [lon]) at, at most [cap]; null when nothing answers there ([HeldFirst.viewZoom]). */
     fun pointZoom(lat: Double, lon: Double, cap: Int): Int? =
-        first.viewZoom(sources, lat, lon, cap, viewedTo = online?.onlineMember()?.takeIf { it.allowed }?.demMaxZoom ?: PointRule.MAX_ZOOM) // T368, T569, T572d
+        first.viewZoom(sources, lat, lon, cap, PointRule.viewedTo(runCatching { online?.onlineMember() }.getOrNull())) // T368, T569, T572d
 
     /** What answered so far, in the views' words and as JSON. */
     fun answered(): Answered {
@@ -166,6 +178,7 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
     override fun close() {
         synchronized(pyramids) { pyramids.clear() }
         lease.close()
+        if (fetched) PointRead.forget() // T572d: the point's own tile may be among them, and the readout keeps what it found for a while
     }
 
     /**
@@ -287,6 +300,13 @@ class HeldMap(val id: String, val minZoom: Int, val pyramid: DemPyramid, val sou
     /** [source] as it is asked in a tile its box cuts: with [wholeTiles] the whole tile, past the box too and with no fade. */
     val inCutTile: ElevationSource = if (wholeTiles) ElevationSource(source.name, source.maxZoom, source.bounds, source.reach, source.dateMs, whole = true, read = source.read) else source
 
+    private val wide = HashMap<Int, ElevationSource>()
+
+    /** T572d: [inCutTile] as its whole tile of zoom [z] has it, for ground past the box that no deeper one reaches. */
+    fun wide(z: Int): ElevationSource = if (!wholeTiles || z >= source.maxZoom) inCutTile else synchronized(wide) {
+        wide.getOrPut(z) { ElevationSource(source.name, z, source.bounds, source.reach, source.dateMs, whole = true, read = source.read) }
+    }
+
     companion object {
         /** The open maps with elevation, each over [pyramidOf] its archive. */
         fun of(tiles: TileService, pyramidOf: (Pack) -> DemPyramid): List<HeldMap> = tiles.packs.regions.mapNotNull { r ->
@@ -302,19 +322,23 @@ class HeldMap(val id: String, val minZoom: Int, val pyramid: DemPyramid, val sou
  * T569 (ADR 0089 item 5, ADR 0077): the sources [MergedTerrain.read] asks first in an elevation tile, so the sky views stand on the
  * ground the map draws: what the door ([HeldTiles.at]) has first there, as `TileService.demTile` reads it. A downloaded area's
  * tile and a browsed one ([browsed], the online source, which reads its cache first) whole; a map's, or, across a finer map's edge,
- * all the maps meeting there in [MergedTerrain.order] ([MergedTile.joins]). One case departs from the drawing: where a map's box
- * cuts the tile and one was browsed there, the map draws the browsed tile, and the views read the map's cells first ([cut]; T572a
- * has the drawing's order). Where nothing has the tile itself, whoever has
- * the nearest wider one; before an area's wider tile the online source's deeper ones ([finer]: none shallower than the zoom it is
- * given, so offline a coarse tile viewed earlier never goes before the area's) where no map lies, as the map asks them there, and
- * with [onlineByDepth] where it stores deeper. With no [areas] given (the point read) [browsed] reads their tiles too. The answers
- * are kept, so a read stands on one order throughout. Not on the UI thread.
+ * all the maps meeting there in [MergedTerrain.order] ([MergedTile.joins]). T572d: a map that holds its edge tiles whole
+ * ([HeldMap.wholeTiles]) has a tile its box cuts as any other, for the door and so for the drawing too, whatever was browsed there. One
+ * case departs from the drawing: a map whose file may be cut at its box. There the map draws one tile, the browsed one, since the map's may
+ * lack part of it; the views read cell by cell, so they need not give up the map's cells ([cut]).
+ *
+ * Where nothing has the tile itself, whoever has the nearest wider one (T572d: a map past its box too, by its whole tile that
+ * reaches there). Before that one what was browsed deeper: the online source where no map lies, as the map asks it there, and with
+ * [onlineByDepth] where it stores deeper ([finer]: none shallower than the zoom it is given, so offline a coarse tile viewed
+ * earlier never goes before an area's or a map's); else, where nothing may be fetched ahead of the map, the tiles on the phone
+ * alone ([kept], from the zoom given). With no [areas] given (the point read) [browsed] reads their tiles too, and the merge puts
+ * the held cells by their depth. The answers are kept, so a read stands on one order throughout. Not on the UI thread.
  */
 class HeldFirst(
     private val held: HeldTiles, private val maps: List<HeldMap>, private val areas: Map<String, ElevationSource>, private val browsed: ElevationSource?, private val onlineByDepth: Boolean,
-    private val finer: (from: Int) -> ElevationSource? = { browsed },
+    private val finer: (from: Int) -> ElevationSource? = { browsed }, private val kept: (from: Int) -> ElevationSource? = { null },
 ) : (Int, Int, Int) -> List<ElevationSource> {
-    private val kept = object : LinkedHashMap<Long, List<ElevationSource>>(64, 0.75f, true) {
+    private val answers = object : LinkedHashMap<Long, List<ElevationSource>>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, List<ElevationSource>>?) = size > KEEP
     }
 
@@ -326,53 +350,60 @@ class HeldFirst(
 
     override fun invoke(z: Int, x: Int, y: Int): List<ElevationSource> {
         val key = tileKey(z, x, y)
-        synchronized(kept) { kept[key] }?.let { return it }
+        synchronized(answers) { answers[key] }?.let { return it }
         val t0 = System.nanoTime()
         val l = of(z, x, y)
-        synchronized(kept) {
-            kept[key] = l
+        synchronized(answers) {
+            answers[key] = l
             asked++
             askedNs += System.nanoTime() - t0
         }
         return l
     }
 
-    /** T572d: the zoom a view reads its windows round ([lat], [lon]) at, at most [cap]; [viewedTo] the deepest zoom a tile viewed earlier counts at. */
-    fun viewZoom(sources: List<ElevationSource>, lat: Double, lon: Double, cap: Int, @Suppress("UNUSED_PARAMETER") viewedTo: Int = PointRule.MAX_ZOOM): Int? =
-        MergedTerrain.pointZoom(sources, lat, lon, cap, onlineByDepth).let { z -> areaZoom(lat, lon, z ?: -1, cap) ?: z }
-
-    /** The deepest zoom past [above], at most [cap], of which an area's tile is the one drawn at ([lat], [lon]); null: none. */
-    fun areaZoom(lat: Double, lon: Double, above: Int, cap: Int): Int? = if (areas.isEmpty()) null else (cap downTo above + 1).firstOrNull { z ->
-        val t = held.find(Holdings.Role.DEM, z, WebMercator.lonToX(lon, z).toInt(), WebMercator.latToY(lat, z).toInt())
-        t != null && t.holders.any { it in areas }
-    }
+    /** T572d: the zoom a view reads its windows round ([lat], [lon]) at, at most [cap] ([Holdings.pointZoom]); [viewedTo] as [Holdings.pointDepth] has it. */
+    fun viewZoom(sources: List<ElevationSource>, lat: Double, lon: Double, cap: Int, viewedTo: Int = PointRule.MAX_ZOOM): Int? =
+        MergedTerrain.pointZoom(sources, lat, lon, cap, onlineByDepth, with(PointRule) { held.depthAt(lat, lon, cap, deepestOver(maps, lat, lon), viewedTo) })
 
     /**
-     * The maps that store zoom [z] and whose box cuts the tile, in [MergedTerrain.order]: their cells count inside the box, whatever
-     * is browsed there, which the map draws instead (the phone's own online tile below z12 has half the detail, which took 22 m off a summit); a browsed tile
-     * fills what lies past the box, where the map does not hold its edge tiles whole ([HeldMap.inCutTile]).
+     * The maps whose file may be cut at its box, that store zoom [z] and whose box cuts the tile, in [MergedTerrain.order]: their cells
+     * count inside the box, whatever is browsed there, which the map draws instead (the phone's own online tile below z12 has half
+     * the detail, which took 22 m off a summit); a browsed tile fills what lies past the box.
      */
-    fun cut(z: Int, x: Int, y: Int): List<ElevationSource> {
+    fun cut(z: Int, x: Int, y: Int): List<ElevationSource> =
+        MergedTerrain.order(maps.filter { !it.wholeTiles && z in it.minZoom..it.source.maxZoom && cuts(it, z, x, y) }.map { it.source })
+
+    private fun cuts(m: HeldMap, z: Int, x: Int, y: Int): Boolean {
         val t = MergedTile.extent(z, x, y, margin = 0.0)
-        return MergedTerrain.order(maps.filter { z in it.minZoom..it.source.maxZoom && EdgeBlend.overlaps(it.source.bounds!!, t) && !EdgeBlend.within(t, it.source.bounds!!) }.map { it.inCutTile })
+        return EdgeBlend.overlaps(m.source.bounds!!, t) && !EdgeBlend.within(t, m.source.bounds!!)
     }
 
     private fun of(z: Int, x: Int, y: Int): List<ElevationSource> {
         val ext = MergedTile.extent(z, x, y)
         val over by lazy { MergedTerrain.order(maps.filter { z >= it.minZoom - 1 && EdgeBlend.overlaps(it.source.bounds!!, ext) }.map { it.source }) }
+        val past by lazy { MergedTile.extent(z, x, y, margin = 0.0).let { t -> over.none { EdgeBlend.overlaps(it.bounds!!, t) } } } // no map's box reaches the tile
+        var viewed: Int? = null // the deepest wider tile browsed
         for (d in 0..minOf(z, HeldTiles.MAX_UP)) {
             val t = held.find(Holdings.Role.DEM, z - d, x shr d, y shr d) ?: continue
             if (t.how == HeldTile.How.BROWSED || areas.isEmpty() && !t.ofMap) {
-                if (d == 0 && browsed != null) return cut(z, x, y).filterNot { onlineByDepth && browsed.maxZoom > it.maxZoom } + browsed
+                if (d == 0 && browsed != null) return (if (t.how == HeldTile.How.BROWSED) cut(z, x, y) else emptyList()) + browsed
+                if (viewed == null) viewed = t.z
                 continue
             }
+            val ahead = onlineByDepth && browsed != null && browsed.maxZoom > t.z
+            fun before(online: Boolean) = if (d == 0) emptyList() else listOfNotNull((if (online) finer(t.z + 1) else null) ?: viewed?.let(kept))
             if (t.ofMap) {
-                if (over.isEmpty()) continue // a wider tile the map's box cuts, none of it here
-                return if (MergedTile.joins(over.map { it.bounds!! }, ext)) over else maps.filter { it.id in t.holders }.map { if (t.clipped && d == 0 && z <= it.source.maxZoom) it.inCutTile else it.source }
+                val its = maps.filter { it.id in t.holders }
+                if (past) {
+                    if (t.clipped || its.isEmpty()) continue // its file may hold nothing here: read last, as every margin
+                    return before(online = true) + its.map { it.wide(t.z) }
+                }
+                // Over a map the network by depth is put in by the merge itself ([MergedTerrain.putFirst]).
+                val wider = if (ahead) emptyList() else before(online = false)
+                return wider + if (MergedTile.joins(over.map { it.bounds!! }, ext)) over else its.map { if (!t.clipped && cuts(it, z, x, y)) it.wide(t.z) else it.source }
             }
             val area = areas.entries.firstOrNull { it.key in t.holders }?.value ?: continue // several share one copy: the same ground
-            val online = browsed != null && d > 0 && (over.isEmpty() || onlineByDepth && browsed.maxZoom > t.z)
-            return if (online) listOfNotNull(finer(t.z + 1), area) else listOf(area)
+            return before(online = past || ahead) + area
         }
         return emptyList()
     }
@@ -413,6 +444,9 @@ internal class FoundTiles(private val held: HeldTiles) {
         val clipped = t.clipped
         val browsed = t.how == HeldTile.How.BROWSED
         val holders = t.holders
+
+        /** T572d: what it is to the depth at a point in it. */
+        val pointTile = PointRule.pointTile(t)
         val readable: Boolean by lazy { runCatching { held.find(Holdings.Role.DEM, z, x, y)?.bytes }.getOrNull() != null }
     }
 
@@ -438,28 +472,21 @@ internal class FoundTiles(private val held: HeldTiles) {
 }
 
 /**
- * T572d: what of the phone's own answers at one point: [zoom] the zoom read (null: nothing), [held] the same where an area's or a viewed
+ * T572d: what of the phone's own answers at one point: [zoom] the zoom read, the depth there (null: nothing), [held] the same where an area's or a viewed
  * tile answers, [map] the map whose tile does, [cut] whether a map's box cuts the held tile and its cells count at the point.
  */
 internal class HeldPoint(val zoom: Int?, val held: Int?, val map: HeldMap?, val cut: Boolean)
 
-/** T572d: [HeldPoint] at ([lat], [lon]) of [maps] and the tiles [found], [byMap] what the map draws a tile from. */
+/** T572d: [HeldPoint] at ([lat], [lon]) of [maps] and the tiles [found], by [Holdings.pointDepth]; [byMap] what the map draws a tile from. */
 internal fun heldPoint(found: FoundTiles, byMap: HeldFirst, maps: List<HeldMap>, lat: Double, lon: Double): HeldPoint {
-    val mapsZoom = MergedTerrain.pointZoom(maps.map { it.source }, lat, lon, PointRule.MAX_ZOOM)
-    for (hz in PointRule.MAX_ZOOM downTo (mapsZoom ?: 0)) {
-        val x = WebMercator.lonToX(lon, hz).toInt()
-        val y = WebMercator.latToY(lat, hz).toInt()
-        // T569: at the maps' own depth too: the pick says whether an area's tile or a map's is the one drawn.
-        val t = found[hz, x, y] ?: continue
-        val its = if (t.ofMap) maps.firstOrNull { it.id in t.holders } else null
-        if (t.clipped && (its == null || !its.wholeTiles || hz > its.source.maxZoom)) continue
-        if (t.ofMap) return HeldPoint(mapsZoom, null, its, false)
-        if (t.readable) {
-            val cut = t.browsed && byMap.cut(hz, x, y).any { it.whole || it.bounds!!.let { b -> lon in b.minLon..b.maxLon && lat in b.minLat..b.maxLat } }
-            return HeldPoint(maxOf(hz, mapsZoom ?: 0), hz, null, cut)
-        }
-    }
-    return HeldPoint(mapsZoom, null, null, false)
+    fun at(z: Int) = found[z, WebMercator.lonToX(lon, z).toInt(), WebMercator.latToY(lat, z).toInt()]
+    // An area's or a viewed tile that the index names and whose file is gone is none.
+    val zoom = Holdings.pointDepth(PointRule.MAX_ZOOM, PointRule.deepestOver(maps, lat, lon)) { z -> at(z)?.takeIf { it.ofMap || it.readable }?.pointTile } ?: return HeldPoint(null, null, null, false)
+    val t = at(zoom)
+    // T569: at the maps' own depth the pick says whether an area's tile or a map's is the one drawn.
+    if (t == null || t.ofMap || !t.readable) return HeldPoint(zoom, null, if (t?.ofMap == true && !t.clipped) maps.firstOrNull { it.id in t.holders } else null, false)
+    val cut = t.browsed && byMap.cut(zoom, WebMercator.lonToX(lon, zoom).toInt(), WebMercator.latToY(lat, zoom).toInt()).any { PointRule.inside(it.bounds!!, lat, lon) }
+    return HeldPoint(zoom, zoom, null, cut)
 }
 
 /** T340: the words of the merged read (ADR 0031: built in alpha, the owner adjusts them). */
@@ -513,8 +540,11 @@ object TerrainText {
  *   in flight or landed, a failed one asked again by a later read), so a later read has it. The readout, the pressure card,
  *   the long-press card and the route tools.
  *
- * What answers at a point is worked out once per z15 tile and kept until a fetch behind lands, the maps change, or
- * [HERE_MS] passes. [pyramidAt] composes the same sources into a pyramid for the readers that sweep an area around a point
+ * T572d: the zoom read is the depth at the point by the one rule, [Holdings.pointDepth]: past a map's box that of the map's tile that
+ * reaches there, never the map's deepest, unless a deeper tile was viewed there; the answer names it.
+ *
+ * What answers at a point is worked out once per z15 tile and kept until a fetch behind lands, a view has fetched tiles, the
+ * maps change, or [HERE_MS] passes. [pyramidAt] composes the same sources into a pyramid for the readers that sweep an area around a point
  * (the long-press card's sun and sight line, the way down, the route's exposure, shade and start time).
  */
 object PointRead {
@@ -534,12 +564,12 @@ object PointRead {
     }
 
     /**
-     * What answers at one point: [sources] in any order, [zoom] the read's, [held] the held cells' zoom ([floor] and up), [label]
+     * What answers at one point: [sources] in any order, [zoom] the read's, [held] the held cells' zoom, [label]
      * theirs, [first] what the pick has first in a tile. [fast] is the one source that answers alone where no edge's blend reaches (the held cells, or the first map by
      * the rule when the point is [FAST_INSIDE_M] inside its box, [fastBox]), read as `DemElevation` reads a pyramid: the same
      * value as the merged read there, without its window (the position estimate reads thousands of points a step).
      */
-    private class Here(val sources: List<ElevationSource>, val first: (Int, Int, Int) -> List<ElevationSource>, val zoom: Int?, val held: Int?, val floor: Int, val label: String?, val fast: DemPyramid?, val fastName: String?, val fastBox: PackBounds?)
+    private class Here(val sources: List<ElevationSource>, val first: (Int, Int, Int) -> List<ElevationSource>, val zoom: Int?, val held: Int?, val label: String?, val fast: DemPyramid?, val fastName: String?, val fastBox: PackBounds?)
 
     /** One state of what the phone holds: the tile service, its maps, the fetches landed; the held pyramids and the points worked out. */
     private class Gen(val tiles: TileService, val packs: Any, val landed: Long, val at: Long) {
@@ -552,7 +582,7 @@ object PointRead {
         val found = FoundTiles(tiles.held)
 
         /** T569: what the map draws a tile from: the maps, else the held cells of the tile's own zoom. */
-        val first = HeldFirst(tiles.held, heldMaps, emptyMap(), ElevationSource(MergedTerrain.ONLINE, PointRule.MAX_ZOOM, null) { w -> heldPyramid(this, w.zoom).window(w.zoom, w.x0, w.y0, w.width, w.height) }, onlineByDepth = false)
+        val first = HeldFirst(tiles.held, heldMaps, emptyMap(), ElevationSource(MergedTerrain.ONLINE, PointRule.MAX_ZOOM, null) { w -> heldPyramid(this, w.zoom).window(w.zoom, w.x0, w.y0, w.width, w.height) }, onlineByDepth = false, finer = { null })
         val minZoom: Int? = tiles.packs.demPacks.minOfOrNull { it.header.minZoom }
         val held = HashMap<Int, DemPyramid>()
         val here = object : LinkedHashMap<Long, Here>(64, 0.75f, true) {
@@ -623,21 +653,16 @@ object PointRead {
         val key = (WebMercator.lonToX(lon, tz).toLong() shl 32) or (WebMercator.latToY(lat, tz).toLong() and 0xffffffffL)
         synchronized(g.here) { g.here[key] }?.let { return it }
         val p = heldPoint(g.found, g.first, g.heldMaps, lat, lon)
-        val held = p.held
-        val map = p.map
-        val cut = p.cut
-        val mapsZoom = MergedTerrain.pointZoom(g.maps, lat, lon, PointRule.MAX_ZOOM)
-        val label = held?.let { hz -> if (g.tiles.online?.fetcher?.hasCached("dem", "$hz/${WebMercator.lonToX(lon, hz).toInt()}/${WebMercator.latToY(lat, hz).toInt()}.png") == true) "cache" else "area" }
-        val depth = held
-        val floor = if (depth != null && depth == mapsZoom) depth else PointRule.floor(mapsZoom)
-        val cells = depth?.let { heldCells(it, floor) { w -> heldPyramid(g, it).window(w.zoom, w.x0, w.y0, w.width, w.height) } }
-        val sources = g.maps + listOfNotNull(cells)
         val zoom = p.zoom
+        val depth = p.held
+        val label = depth?.let { hz -> if (g.tiles.online?.fetcher?.hasCached("dem", "$hz/${WebMercator.lonToX(lon, hz).toInt()}/${WebMercator.latToY(lat, hz).toInt()}.png") == true) "cache" else "area" }
+        val cells = depth?.let { heldCells(it, it) { w -> heldPyramid(g, it).window(w.zoom, w.x0, w.y0, w.width, w.height) } }
+        val sources = g.maps + listOfNotNull(cells)
         val first = g.first
         val h = when {
-            depth != null && zoom == depth && !cut -> Here(sources, first, zoom, depth, floor, label, heldPyramid(g, depth), label, null)
-            depth == null && map != null && map.source.maxZoom == zoom -> Here(sources, first, zoom, null, floor, label, map.pyramid, map.source.name, map.source.bounds)
-            else -> Here(sources, first, zoom, held, floor, label, null, null, null)
+            depth != null && !p.cut -> Here(sources, first, zoom, depth, label, heldPyramid(g, depth), label, null)
+            p.map != null && p.map.source.maxZoom == zoom -> Here(sources, first, zoom, null, label, p.map.pyramid, p.map.source.name, p.map.source.bounds)
+            else -> Here(sources, first, zoom, depth, label, null, null, null)
         }
         synchronized(g.here) { g.here[key] = h }
         return h
@@ -725,7 +750,7 @@ object PointRead {
      * What the phone holds composed into one pyramid by the map's rule, for the readers that sweep an area around a point (a sun
      * or a sight line over kilometres): the maps with T357's blend, and the held cells as one member per depth (each answers
      * the cells whose tile it holds at that depth, ranked by it, a shallower window the mean of its cells), so every cell takes
-     * the deepest held there wherever the reader stands; up to the zoom read at ([lat], [lon]), null where nothing is held
+     * the deepest held there wherever the reader stands; up to the zoom a view reads round ([lat], [lon]), null where nothing is held
      * there. [Mode.BEHIND] fetches the point's tile behind as [at] does. Its first zoom is [PointRule.composedLow] (T395):
      * at least as shallow as the readers' coarse layer, so that layer is read from the sources at its own zoom (or one
      * zoom down from it, the mean of four composed tiles), never by averaging the point's zoom over 30 km.
@@ -735,7 +760,8 @@ object PointRead {
         val h = here(g, lat, lon)
         bump("${mode.code}.$tag")
         if (mode == Mode.BEHIND) runCatching { behind(g, lat, lon, h) }
-        val top = h.zoom ?: return null
+        // T572d: as deep as the maps the area may reach into, as the views' windows ([Holdings.pointZoom]).
+        val top = MergedTerrain.pointZoom(g.maps, lat, lon, PointRule.MAX_ZOOM, held = h.zoom) ?: return null
         return synchronized(g.composed) {
             g.composed.getOrPut("$top") {
                 val low = PointRule.composedLow(top, g.minZoom)
@@ -800,8 +826,26 @@ object PointRule {
     fun composedLow(top: Int, mapsMinZoom: Int?): Int =
         minOf(mapsMinZoom ?: top, top - io.github.jasondorjeshort.dystopo.dem.Horizon.COARSE_ZOOMS).coerceIn(0, top)
 
-    /** The shallowest zoom a held cell must be at to rank ahead of the maps at a point they read at [mapsZoom] (null: none there). */
-    fun floor(mapsZoom: Int?): Int = mapsZoom?.plus(1) ?: 0
+    /** T572d: what the door's first tile [t] is to [Holdings.pointDepth]. */
+    fun pointTile(t: HeldTile): Holdings.PointTile = when {
+        t.how == HeldTile.How.BROWSED -> Holdings.PointTile.VIEWED
+        t.clipped -> Holdings.PointTile.CUT
+        t.ofMap -> Holdings.PointTile.MAP
+        else -> Holdings.PointTile.AREA
+    }
+
+    /** T572d: whether [box] holds ([lat], [lon]). */
+    fun inside(box: PackBounds, lat: Double, lon: Double): Boolean = lon in box.minLon..box.maxLon && lat in box.minLat..box.maxLat
+
+    /** T572d: the depth of the deepest of [maps] whose box holds the point; null: none does. */
+    fun deepestOver(maps: List<HeldMap>, lat: Double, lon: Double): Int? = maps.filter { inside(it.source.bounds!!, lat, lon) }.maxOfOrNull { it.source.maxZoom }
+
+    /** T572d: [Holdings.pointDepth] at ([lat], [lon]) as this door has it, nothing read. */
+    fun HeldTiles.depthAt(lat: Double, lon: Double, cap: Int, inBox: Int?, viewedTo: Int): Int? =
+        Holdings.pointDepth(cap, inBox, viewedTo) { z -> find(Holdings.Role.DEM, z, WebMercator.lonToX(lon, z).toInt(), WebMercator.latToY(lat, z).toInt())?.let(::pointTile) }
+
+    /** T572d: the deepest zoom a viewed tile counts at for a view's windows: what [online] stores while it may be asked. */
+    fun viewedTo(online: Holdings.Online?): Int = online?.takeIf { it.allowed }?.demMaxZoom ?: MAX_ZOOM
 
     /**
      * The zoom of the point's tile to fetch behind a read that answered at [heldZoom] (null: nothing held there), or null:

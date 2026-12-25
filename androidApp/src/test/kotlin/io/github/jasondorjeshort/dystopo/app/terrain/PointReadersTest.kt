@@ -83,6 +83,17 @@ class PointReadersTest {
         }
     }
 
+    /** T572d: the depth at a point has one rule (`Holdings.pointDepth`): asked in the terrain read's file alone, and the views' zoom there and for `GET /holdings`. */
+    @Test
+    fun theDepthAtAPointIsWorkedOutInOnePlace() {
+        val files = app.walkTopDown().filter { it.isFile && it.extension == "kt" }.map { it.relativeTo(app).invariantSeparatorsPath }.toList()
+        fun callers(call: String) = files.filter { call in code(it) }.toSet()
+        assertEquals(setOf("terrain/TerrainRead.kt"), callers("Holdings.pointDepth("))
+        assertEquals(setOf("terrain/TerrainRead.kt"), callers("MergedTerrain.pointZoom("))
+        assertEquals(setOf("terrain/TerrainRead.kt", "PacksRoutes.kt"), callers(".depthAt("))
+        assertEquals(setOf("PacksRoutes.kt"), callers("Holdings.readZoom("))
+    }
+
     @Test
     fun noReaderOpensAMapOfItsOwn() {
         val own = Regex("""DemPyramid\([^\n]*\.header\.|packs\.dem\b|demPacks""")

@@ -113,7 +113,8 @@ Tiles stay keyed by the server's address. `/version` also names the server itsel
 `areas/BlockPick.kt`, app `HeldPicks.kt`). Which copy the phone uses is decided once per block (map: a z11 tile with what is
 under it; elevation: a z13 tile) and layer, from the tiles each copy holds whole: complete to the deepest zoom, then the better
 schema (elevation: the deepest zoom the copy stores), then the newer data, then the key. A map's tiles are those its directory
-lists inside its box (one clipped at the edge is drawn, never counted); an area's are the tiles of its cells that are on the
+lists inside its box (one clipped at the edge is drawn, never counted; T572d: an elevation map's that the box cuts counts too where the
+file holds its edge tiles whole, `PackPrecedence.wholeElevation`, so it goes before a browsed one; the downloads fetch such a tile as before); an area's are the tiles of its cells that are on the
 phone, whatever its download's state, so nothing by its outline nor what it skipped for a map. A copy is one source, layer and
 version, so an update still running is a copy beside the old one and takes a block over when it is complete there. T569: a map's
 elevation has one date, its DEM file's time (`PackSet.Region.dateMs`: the archive names no date of its data, and a copy without one

@@ -27,7 +27,8 @@ import kotlin.math.floor
  *   by the tiles it holds, `tiles`, `rank`, `date` and whether it `holdsTile`, `id` and `generation`: when the answer last
  *   changed); `picks` (the generation of everything held, the picks kept, made with their times, the tiles drawn again); `overviewRule` (T341's answer for the vector tile, `GET /why`'s `online.vector`); `readZoom`
  *   (the zoom the sky views read the point at; T368: the network's stored zoom where it goes ahead under More detail from
- *   online with a fetch allowed, as `TerrainRead` reads), `mapReadZoom` (T368: the maps' own); `holdings` (every input: `name`, `kind`, `vector` and `dem` zooms and box,
+ *   online with a fetch allowed, as `TerrainRead` reads; T572d: no coarser than what the phone holds at the point,
+ *   `Holdings.pointDepth`), `mapReadZoom` (T368: the maps' own); `holdings` (every input: `name`, `kind`, `vector` and `dem` zooms and box,
  *   `profile`, `chosen`, `off`); `online` (the online member: `vectorMaxZoom`, `demMaxZoom` stored, `allowed`,
  *   `onlineDetail`, `notAllowedBecause`; null with no source set). `GET /why`'s `maps` and `online.vector` read the same answer.
  * - `GET /packs`: every pack on the device (name, bounds, zooms, bytes, attribution, per-archive
@@ -78,8 +79,8 @@ object PacksRoutes {
      * [overviewRule] T341's rule for the vector tile ([Holdings.vectorTile], the tile path's at the overview's zooms) read
      * from the same answer; [readZoom] the zoom the sky views read the point's terrain at ([Holdings.readZoom], capped at
      * `ShadeTiles.POINT_ZOOM` as the Horizon view caps it; T368: with More detail from online on and a fetch allowed, the
-     * online source's stored maximum counts beside the maps' and the deeper wins, as `TerrainRead` reads; [mapReadZoom] the
-     * maps' alone).
+     * online source's stored maximum counts beside the maps' and the deeper wins, as `TerrainRead` reads; T572d: no coarser than
+     * the depth of what is held at the point; [mapReadZoom] the maps' alone).
      */
     class HoldingsHere(
         val zoom: Double, val lat: Double, val lon: Double, val holdings: List<Holdings.Holding>, val online: Holdings.Online?,
@@ -155,7 +156,7 @@ object PacksRoutes {
         val rule = Holdings.vectorTile(vz, vectorNow.serving?.holding?.kind == Holdings.Kind.MAP, overview, member, vector.members.any { it.holding.kind == Holdings.Kind.CACHE })
         return HoldingsHere(
             zoom, lat, lon, all, member, vector, dem, vectorNow,
-            Holdings.point(Holdings.Role.DEM, lat, lon, dz, now, member), rule, Holdings.readZoom(all, member, lat, lon, ShadeTiles.POINT_ZOOM, onlineByDepth = io.github.jasondorjeshort.dystopo.app.online.OnlineTiles.aheadByDepth(member)), // T368: TerrainRead's rule
+            Holdings.point(Holdings.Role.DEM, lat, lon, dz, now, member), rule, Holdings.readZoom(all, member, lat, lon, ShadeTiles.POINT_ZOOM, onlineByDepth = io.github.jasondorjeshort.dystopo.app.online.OnlineTiles.aheadByDepth(member), held = { inBox -> with(io.github.jasondorjeshort.dystopo.app.terrain.PointRule) { app.tiles.held.depthAt(lat, lon, ShadeTiles.POINT_ZOOM, inBox, viewedTo(member)) } }), // T368: TerrainRead's rule; T572d
             vector.let { h -> app.tiles.held.aheadDrawn(h.z, h.x, h.y)?.takeIf { it.bytes != null }?.let(app.tiles.held::nameOf) ?: "cache".takeIf { rule.serves == Holdings.Source.CACHE } }, // T356: and T341's kept tile at the overview's zooms
             dem.let { h -> app.tiles.held.ahead(Holdings.Role.DEM, h.z, h.x, h.y)?.takeIf { it.bytes != null }?.let(app.tiles.held::nameOf) }, // T356
             mapReadZoom = Holdings.readZoom(all, member, lat, lon, ShadeTiles.POINT_ZOOM), // T368: the maps' own

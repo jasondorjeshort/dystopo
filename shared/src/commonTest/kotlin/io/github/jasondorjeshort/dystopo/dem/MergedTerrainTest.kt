@@ -240,6 +240,35 @@ class MergedTerrainTest {
         assertEquals(ordered, MergedTerrain.putFirst(ordered, emptyList(), onlineByDepth = true))
     }
 
+    /** T572d: at a zoom the map stores a source that stores deeper has no more in the tile; past the map's depth it does. */
+    @Test
+    fun theOnlineSourceCountsNoDeeperThanTheWindow() {
+        val map = source("map", 12, wideBox, 1f)
+        val net = source("net", 15, null, 3f)
+        val held = ElevationSource(MergedTerrain.ONLINE, 15, null, whole = true) { null }
+        for ((zoom, names) in listOf(11 to listOf("map", "net"), 12 to listOf("map", "net"), 13 to listOf("net", "map"))) {
+            assertEquals(names, MergedTerrain.order(listOf(map, net), onlineByDepth = true, zoom = zoom).map { it.name }, "z$zoom")
+            assertEquals(names, MergedTerrain.putFirst(listOf(map, net), listOf(map), onlineByDepth = true, zoom = zoom).map { it.name }, "z$zoom, the map first")
+            // Held cells answer a shallower window as the mean of their own, at their own depth.
+            assertEquals(held, MergedTerrain.order(listOf(map, held), onlineByDepth = true, zoom = zoom).first(), "z$zoom, held")
+        }
+        fun cell(z: Int) = MercatorWindow(z, (WebMercator.lonToX(-121.76, z) * 256).toInt(), (WebMercator.latToY(46.85, z) * 256).toInt(), 1, 1)
+        assertEquals(listOf(1f, 3f), listOf(12, 13).map { MergedTerrain.read(cell(it), listOf(map, net), onlineByDepth = true).values[0] })
+    }
+
+    /** T572d: a tile past every box is asked about where a map's wide tiles reach it, and no further. */
+    @Test
+    fun aTilePastTheBoxesThatAMapReachesIsAskedAbout() {
+        val asked = ArrayList<Pair<Int, Int>>()
+        val ask = { _: Int, x: Int, y: Int -> asked += x to y; emptyList<ElevationSource>() }
+        val fine = source("fine", 14, fineBox, 2f, reach = MergedTerrain.wholeTileReach(fineBox, 8))
+        MergedTerrain.read(window(46.5, -121.75, size = 16), listOf(fine, source("net", 14, null, 3f)), first = ask)
+        assertTrue(asked.isNotEmpty())
+        asked.clear()
+        MergedTerrain.read(window(40.0, -100.0, size = 16), listOf(fine, source("net", 14, null, 3f)), first = ask)
+        assertTrue(asked.isEmpty(), "$asked")
+    }
+
     @Test
     fun aWindowCutByTheOrderReadsAsItDoesWhole() {
         // The same order in every tile, said with lists that differ: the values and the 300 m fade are the same.

@@ -66,11 +66,22 @@ A read-only reading of both runs' `features-sky.json` against `AgreeRoutes.kt` (
   `onlineByDepth = false`, and `ComposedCells` puts the maps `cut` names first whatever the online source stores. So over the same tile the views
   stand on the online cells and the readout on the map's. With the phone's own sources as they are set (views to z12) and a map to z14 it does not arise.
 
+- **The mend (T572d, 2026-12-25; tests and CI, the device step not run yet).** The depth at a point has one rule,
+  `Holdings.pointDepth`: the deepest zoom at which a tile on the phone counts there; a map past its box counts at the zoom of the
+  tile that reaches the point. `PointRead` reads at it and names it, so at the Flying place it reads the z13 or z14 tile
+  viewed there, or without one the map's z9 tile, called z9. The views' windows are no coarser than it; past a map's box they
+  may be deeper on purpose, since they reach on into the map (`Holdings.pointZoom`).
+- **The second case is mended too.** The network counts no deeper than the window that is read (`MergedTerrain.order`), so at a zoom the
+  map stores, the views take the map's cells as the readout does, whatever the source stores beyond it. A map that holds its edge
+  tiles whole has them in the door like any other tile (`PackPrecedence.contains`), so the drawing, the views and the
+  readout take one copy there.
+- **Kept as it was:** a tile the map's own browsing fetched is seen by the readout up to `HERE_MS` late. One a view's read fetched is seen at once now.
+
 ## Next
 
 Add those four fields to `_agree_brief` and the Flying error text, run `-Only features-sky` once, then either
 extend the record (a held zoom set, or different sources) or fix the read if source and zoom are the same. The
 tolerance is not widened without that evidence.
 
-T454b did the first half. The mend is the depth itself: a map past its box counts at the zoom of the tile that reaches the
-point, not at its maximum. T572d has it, as part of one depth rule for every reader, and the second case with it.
+T454b did the first half, T572d the mend. Left: `sky-agree` whole on a clean install with both maps, its flying case green, and the three
+views at the point near Mont Blanc; then this is resolved.

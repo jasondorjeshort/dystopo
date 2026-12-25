@@ -224,8 +224,8 @@ class HeldFirstTest {
         // A coarser map under it: the view there reads at the area's depth, as the map draws it.
         val coarse = Phone(listOf(OneMap("map", 1f, 12)), listOf(Area("area", 2f, 14, b = outline, cells = cells)))
         assertEquals(12, MergedTerrain.pointZoom(coarse.sources, lat, lon, 14))
-        assertEquals(14, coarse.first.areaZoom(lat, lon, 12, 14))
-        assertEquals(null, coarse.first.areaZoom(lat, east, 12, 14))
+        assertEquals(14, coarse.first.viewZoom(coarse.sources, lat, lon, 14))
+        assertEquals(12, coarse.first.viewZoom(coarse.sources, lat, east, 14))
     }
 
     @Test
@@ -307,6 +307,10 @@ class HeldFirstTest {
         assertEquals(8, point(Phone(listOf(pastTheBox(wholeTiles = false)), emptyList(), browsed = setOf(tile(8)), online = net)).zoom)
         assertEquals(9, point(Phone(listOf(pastTheBox(wholeTiles = false)), emptyList())).zoom)
         assertEquals(null, point(Phone(emptyList(), emptyList())).zoom)
+        // Inside a coarser map the two are joined at the finer's box, so past it the coarser is the ground.
+        val both = Phone(listOf(pastTheBox(), OneMap("wide", 2f, 8, PackBounds(-122.6, 45.9, -121.0, 47.6))), emptyList())
+        assertEquals(8, point(both).zoom)
+        assertEquals(2f, both.height(9))
     }
 
     @Test
@@ -318,6 +322,66 @@ class HeldFirstTest {
         assertEquals(11, p.first.viewZoom(p.sources, lat, -121.6, 14), "none viewed there")
         // While tiles may be fetched, one deeper than the source stores is not a depth to read 30 km round it at.
         assertEquals(12, Phone(listOf(OneMap("map", 1f, 11)), emptyList(), browsed = setOf(tile(12), tile(13)), online = net).let { it.first.viewZoom(it.sources, lat, lon, 14, viewedTo = 12) })
+    }
+
+    /** The tiles viewed earlier as a source: [value] in those of [tiles] and what lies under them, none shallower than `from`. */
+    private fun viewedTiles(value: Float, vararg tiles: Triple<Int, Int, Int>): (Int) -> ElevationSource {
+        val p = DemPyramid(8, 15, RawElevations) { z, x, y -> if (Triple(z, x, y) in tiles) RawElevations.encode(FloatArray(256 * 256) { value }) else null }
+        val from = HashMap<Int, ElevationSource>()
+        return { z -> from.getOrPut(z) { ElevationSource(MergedTerrain.ONLINE, 15, null) { w -> p.window(w.zoom, w.x0, w.y0, w.width, w.height, z) } } }
+    }
+
+    @Test
+    fun theViewsStandOnTheGroundThePointHasPastAMapsBoxToo() {
+        val map = pastTheBox()
+        val nothing: (Int) -> ElevationSource? = { null }
+        for ((viewedAt, whose) in listOf(8 to 1f, 13 to 9f)) { // coarser than the map's z9 tile there, and deeper
+            val viewed = viewedTiles(9f, tile(viewedAt))
+            val p = Phone(listOf(map), emptyList(), browsed = setOf(tile(viewedAt)), online = viewed(0))
+            assertEquals(maxOf(9, viewedAt), point(p).zoom)
+            for (offline in listOf(false, true)) {
+                val first = HeldFirst(p.held, listOf(map.held), emptyMap(), viewed(0), false, if (offline) nothing else viewed, viewed)
+                val sources = if (offline) listOf(map.held.source) else p.sources
+                val zoom = first.viewZoom(sources, lat, lon, 14)!!
+                assertEquals(14, zoom, "the windows reach into the map")
+                val got = tile(zoom).let { (z, x, y) -> MergedTerrain.read(MercatorWindow(z, x * 256 + 128, y * 256 + 128, 1, 1), sources, first = first).values[0] }
+                assertEquals(whose, got, "z$viewedAt viewed, ${if (offline) "the network no member" else "the network a member"}")
+            }
+        }
+    }
+
+    @Test
+    fun aDeeperTileViewedGoesBeforeACoarserMapUnderAWindowDeeperStill() {
+        val viewed = viewedTiles(9f, tile(13))
+        val p = Phone(listOf(OneMap("map", 1f, 11)), emptyList(), browsed = setOf(tile(13)), viewed = viewed(0))
+        val first = HeldFirst(p.held, p.maps.map { it.held }, emptyMap(), viewed(0), false, { null }, viewed)
+        fun at(z: Int, atLon: Double = lon) = tile(z, atLon).let { (_, x, y) -> MergedTerrain.read(MercatorWindow(z, x * 256 + 128, y * 256 + 128, 1, 1), p.sources, first = first).values[0] }
+        assertEquals(listOf(1f, 9f, 9f), listOf(12, 13, 14).map { at(it) })
+        assertEquals(1f, at(14, -121.6), "none viewed there")
+    }
+
+    @Test
+    fun theDepthAtAPointTakesFewLookups() {
+        fun lookups(p: Phone): Int = FoundTiles(p.held).let { f -> heldPoint(f, p.first, p.maps.map { it.held }, lat, lon); f.asked }
+        assertEquals(2, lookups(Phone(listOf(OneMap("map", 1f, 14)), emptyList())), "inside a z14 map: z15 and its own")
+        assertEquals(1, lookups(Phone(listOf(OneMap("map", 1f, 11)), emptyList(), browsed = setOf(tile(15)), viewed = net)), "a z15 tile viewed")
+        assertEquals(3, lookups(Phone(listOf(pastTheBox()), emptyList(), browsed = setOf(tile(13)), viewed = net)), "in flight, z13 viewed")
+        assertEquals(7, lookups(Phone(listOf(pastTheBox()), emptyList())), "past a box, z9 the first that reaches")
+        assertEquals(16, lookups(Phone(emptyList(), emptyList())), "nothing held")
+        // Points beside each other share them.
+        val p = Phone(listOf(pastTheBox()), emptyList())
+        val f = FoundTiles(p.held)
+        for (i in 0 until 10) heldPoint(f, p.first, p.maps.map { it.held }, lat, lon + i * 0.0005)
+        assertTrue(f.asked <= 9, "${f.asked} for ten points over 400 m")
+    }
+
+    @Test
+    fun aWholeElevationTileAtAMapsEdgeIsDownloadedAllTheSame() {
+        val (z, x, y) = tile(9)
+        val held = Phone(listOf(pastTheBox()), emptyList()).held
+        assertEquals(HeldTile.How.PICK, held.find(Holdings.Role.DEM, z, x, y)?.how)
+        assertFalse(held.mapStores(Holdings.Role.DEM, z, x, y))
+        assertTrue(held.mapStores(Holdings.Role.DEM, z + 2, (x shl 2), (y shl 2) + 1), "one inside its box is not")
     }
 
     @Test

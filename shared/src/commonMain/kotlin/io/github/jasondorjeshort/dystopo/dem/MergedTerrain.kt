@@ -40,7 +40,9 @@ class ElevationSource(
  *    it from (the pick of the tile's block, ADR 0089 item 5), and that goes before the rest in the whole tile;
  * 2. then the online source, where it is in the list (the caller leaves it out offline, or where the data rules forbid it);
  *    T354: last whatever its depth while `onlineByDepth` is false (every caller today); true ranks it among the maps by its
- *    stored maximum, ahead of a map only where it stores deeper (ADR 0066 decision 2, T368 turns it on);
+ *    stored maximum, ahead of a map only where it stores deeper (ADR 0066 decision 2, T368 turns it on). T572d: deeper than the
+ *    map has in this window: a tile of a zoom the map stores has no more in it from a source that stores deeper ones too, and
+ *    the map is drawn from its own there;
  * 3. then what a map's whole tiles hold past its box ([ElevationSource.reach]), the deepest first: a margin can be as coarse
  *    as the map's first zoom, so the online source, which has full detail there, goes before it.
  *
@@ -55,29 +57,32 @@ object MergedTerrain {
     /** The [Tally] key of the online source's cells. */
     const val ONLINE = "online"
 
+    /** T572d: the depth [s] is ranked by in a window of [zoom]: the network's is what it has at that zoom; held cells ([ElevationSource.whole]) keep their own. */
+    private fun depth(s: ElevationSource, zoom: Int): Int = if (s.online && !s.whole) minOf(s.maxZoom, zoom) else s.maxZoom
+
     /**
      * T565b: deepest first, then what the phone holds before the online source, then the newer data, then the name. With
-     * [onlineByDepth] false the online source is last whatever its depth.
+     * [onlineByDepth] false the online source is last whatever its depth. T572d: for a window of [zoom] ([depth]).
      */
-    fun order(onlineByDepth: Boolean): Comparator<ElevationSource> {
-        val rule = compareBy<ElevationSource>({ -it.maxZoom }, { if (it.online) 1 else 0 }, { -it.dateMs }, { it.name })
+    fun order(onlineByDepth: Boolean, zoom: Int = Int.MAX_VALUE): Comparator<ElevationSource> {
+        val rule = compareBy<ElevationSource>({ -depth(it, zoom) }, { if (it.online) 1 else 0 }, { -it.dateMs }, { it.name })
         return if (onlineByDepth) rule else compareBy<ElevationSource> { if (it.online) 1 else 0 }.then(rule)
     }
 
     /** The order the maps are asked in today: the offline maps deepest first, the online source last ([order] with `onlineByDepth` false). */
     val ORDER: Comparator<ElevationSource> = order(onlineByDepth = false)
 
-    fun order(sources: List<ElevationSource>, onlineByDepth: Boolean = false): List<ElevationSource> = sources.sortedWith(order(onlineByDepth))
+    fun order(sources: List<ElevationSource>, onlineByDepth: Boolean = false, zoom: Int = Int.MAX_VALUE): List<ElevationSource> = sources.sortedWith(order(onlineByDepth, zoom))
 
     /**
      * T569: [ordered] with [first] moved ahead, in its own order. With [onlineByDepth] an online source keeps its place by depth:
-     * before the first of them that stores less; not where [first] has one: the caller placed it.
+     * before the first of them that stores less (T572d: than it has at [zoom]); not where [first] has one: the caller placed it.
      */
-    fun putFirst(ordered: List<ElevationSource>, first: List<ElevationSource>, onlineByDepth: Boolean): List<ElevationSource> {
+    fun putFirst(ordered: List<ElevationSource>, first: List<ElevationSource>, onlineByDepth: Boolean, zoom: Int = Int.MAX_VALUE): List<ElevationSource> {
         if (first.isEmpty()) return ordered
         val out = ArrayList(first)
         if (onlineByDepth && first.none { it.online }) for (o in ordered) if (o.online && o !in first) {
-            val at = out.indexOfFirst { !it.online && it.maxZoom < o.maxZoom }
+            val at = out.indexOfFirst { !it.online && it.maxZoom < depth(o, zoom) }
             if (at >= 0) out.add(at, o)
         }
         for (s in ordered) if (s !in out) out += s
@@ -98,16 +103,17 @@ object MergedTerrain {
     private fun holds(b: PackBounds, lon: Double, lat: Double) = lon >= b.minLon && lon <= b.maxLon && lat >= b.minLat && lat <= b.maxLat
 
     /**
-     * The zoom to read a point's terrain at, at most [cap] ([Holdings.pointZoom], the lookup's rule): the deepest map whose box
-     * holds ([lat], [lon]), else the deepest whose tiles reach it, else the online source's; with [onlineByDepth] the online
-     * source's stored maximum counts beside the maps' and the deeper wins. Null when nothing in [sources] answers there.
+     * The zoom to read the windows round a point at, at most [cap] ([Holdings.pointZoom], the lookup's rule): the deepest map whose
+     * box holds ([lat], [lon]), else the deepest whose tiles reach it, else the online source's; with [onlineByDepth] the online
+     * source's stored maximum counts beside the maps' and the deeper wins; T572d: never coarser than what the phone has [held]
+     * at the point itself ([Holdings.pointDepth]). Null when nothing in [sources] answers there.
      */
-    fun pointZoom(sources: List<ElevationSource>, lat: Double, lon: Double, cap: Int, onlineByDepth: Boolean = false): Int? {
+    fun pointZoom(sources: List<ElevationSource>, lat: Double, lon: Double, cap: Int, onlineByDepth: Boolean = false, held: Int? = null): Int? {
         val maps = sources.filter { !it.online }
         return Holdings.pointZoom(
             maps.filter { holds(it.bounds!!, lon, lat) }.map { it.maxZoom },
             maps.filter { it.reach != null && holds(it.reach, lon, lat) }.map { it.maxZoom },
-            sources.filter { it.online }.maxOfOrNull { it.maxZoom }, onlineByDepth, cap,
+            sources.filter { it.online }.maxOfOrNull { it.maxZoom }, onlineByDepth, cap, held,
         )
     }
 
@@ -145,22 +151,23 @@ object MergedTerrain {
      * T569: [first] names, for a tile of the window's zoom, the sources asked before the others in that tile ([putFirst]); empty
      * for the order as it is. It is asked once a tile, and only where the answer can matter: any tile once [sources] have a
      * [ElevationSource.whole] one (an area holds whole cells, kilometres past its box), else a tile two held sources overlap, one
-     * a map's box cuts (a browsed tile fills it past the box), or one deeper than the map over it stores.
+     * a map's box cuts (a browsed tile fills it past the box), one deeper than the map over it stores, or (T572d) one past every box
+     * that a map's wide tiles reach.
      */
     fun read(
         w: MercatorWindow, sources: List<ElevationSource>, tally: Tally? = null, onlineByDepth: Boolean = false, bandM: Double = EdgeBlend.BAND_M,
         first: ((z: Int, x: Int, y: Int) -> List<ElevationSource>)? = null,
     ): ElevationGrid {
-        val ordered = order(sources, onlineByDepth)
+        val ordered = order(sources, onlineByDepth, w.zoom)
         val parts = if (first == null) emptyList() else split(w, ordered, first)
         val values = if (parts.size < 2) {
             val lead = parts.firstOrNull()?.first.orEmpty()
-            readPart(w, putFirst(ordered, lead, onlineByDepth), lead, tally, bandM)
+            readPart(w, putFirst(ordered, lead, onlineByDepth, w.zoom), lead, tally, bandM)
         } else {
             val out = FloatArray(w.width * w.height)
             for (p in parts) {
                 val pw = MercatorWindow(w.zoom, w.x0 + p.c0, w.y0 + p.r0, p.c1 - p.c0 + 1, p.r1 - p.r0 + 1, w.tileSize)
-                val v = readPart(pw, putFirst(ordered, p.first, onlineByDepth), p.first, tally, bandM)
+                val v = readPart(pw, putFirst(ordered, p.first, onlineByDepth, w.zoom), p.first, tally, bandM)
                 for (j in 0 until pw.height) v.copyInto(out, (p.r0 + j) * w.width + p.c0, j * pw.width, (j + 1) * pw.width)
             }
             out
@@ -190,7 +197,8 @@ object MergedTerrain {
             val x = tx.mod(n)
             val t = MergedTile.extent(w.zoom, x, ty, margin = 0.0)
             val over = held.filter { EdgeBlend.overlaps(it.bounds!!, t) }
-            val asks = areas || over.size > 1 || over.any { w.zoom > it.maxZoom || !EdgeBlend.within(t, it.bounds!!) }
+            val asks = areas || over.size > 1 || over.any { w.zoom > it.maxZoom || !EdgeBlend.within(t, it.bounds!!) } ||
+                over.isEmpty() && held.any { it.reach != null && it.reach != it.bounds && EdgeBlend.overlaps(it.reach, t) }
             return if (asks) first(w.zoom, x, ty) else emptyList()
         }
         val rows = (ty0..ty1).map { ty -> (tx0..tx1).map { tx -> of(tx, ty) } }
