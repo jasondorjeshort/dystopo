@@ -136,6 +136,31 @@ class ServedTilesTest {
         assertFalse(s.waiting)
     }
 
+    /** T568 beside T602's hold: ticks wait for the download, and not again for fetches held back behind the view ([ServedTiles.stale]'s `coming`). */
+    @Test
+    fun ticksDoNotWaitASecondTimeForWhatIsFetchedBehind() {
+        fun over(tiles: Int) = map + List(4) { ServedTiles.Copy(if (it < tiles) "s/dem" else null, if (it < tiles) ServedTiles.Of.AREA else ServedTiles.Of.NOTHING, ticks = true) }
+        val s = ServedTiles()
+        s.note(a, over(0), at = 10)
+        assertEquals(emptyList(), s.stale({ true }, { true }, at = 1_000, downloading = true) { over(4) })
+        assertEquals(listOf(a), s.stale({ true }, { true }, at = 1_000 + ServedTiles.WAIT_MS, downloading = true) { over(4) }, "nothing more landed")
+        s.note(a, over(0), at = 40_000)
+        assertEquals(emptyList(), s.stale({ true }, { true }, at = 41_000, downloading = true) { over(4) })
+        assertEquals(listOf(a), s.stale({ true }, { true }, at = 42_000) { over(4) }, "the download ended")
+    }
+
+    /** The bytes are compared for the tile's own ground alone: a neighbour's change redraws nothing, so nothing is read for it. */
+    @Test
+    fun aNeighboursBrowsedCopyIsNotCompared() {
+        val s = ServedTiles()
+        s.note(lines, map + map.map { it.copy(beside = true) })
+        val at = Triple(9, 1, 1)
+        val landed = listOf(browsed.single().copy(at = at), browsed.single().copy(at = Triple(9, 2, 1), beside = true))
+        val compared = ArrayList<Triple<Int, Int, Int>?>()
+        assertEquals(emptyList(), s.stale({ true }, mapsOwn = { compared += it.at; true }) { landed })
+        assertEquals(listOf<Triple<Int, Int, Int>?>(at), compared)
+    }
+
     // ---- T602: a browsed tile that lands is drawn once ----
 
     /** The refresh that comes for a landed tile draws it; nothing is asked for a second time, and nothing is left undrawn if it did not. */

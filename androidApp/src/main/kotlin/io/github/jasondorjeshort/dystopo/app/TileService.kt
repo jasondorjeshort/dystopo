@@ -718,23 +718,18 @@ class TileService(
     /** The looks at what the phone holds under the tiles made here. A map's tile cut at its box counts to the box; while the network may be asked, which has the ground past it as deep, as it is stored. */
     val looks = ElevationLooks(
         ::lowZoom, { z, x, y -> held.find(Holdings.Role.DEM, z, x, y) }, { h -> OnlineService.get().heldReader.size(h.copy, h.z, h.x, h.y, "png") },
-        { h -> if (online?.onlineMember()?.allowed == true) null else held.boxOf(h) }, ::holdsNow, { areasNow().isNotEmpty() },
+        { h -> if (online?.onlineMember()?.allowed == true) null else held.boxOf(h) }, ::holdsNow, { areasNow().isNotEmpty() }, packs::holdsWhole,
     ) { z, x, y -> DirectSources.contourOptions(contourOptions, online, z, x, y) }
 
-    /** The maps answer the ground of the tile made from [e] by themselves; [inside]: their paths take the tile. */
-    private fun onlyMaps(e: PickedElevation, inside: Boolean): Boolean = inside && e.core { _, h -> h == null || h.ofMap }
+    private val rule = PickRule(online != null, { online?.onlineMember()?.allowed == true }) { z, x, y -> packs.demFor(z, x, y) != null }
 
-    /**
-     * The tile made from what [look] finds, where the pick makes it: an area holds some of what it reads (beside its ground too, or
-     * the lines and the shade would not meet at its border), or online tiles lie beside a map's. Null where the maps make it alone or the
-     * online source does: kept by their names as before. [near]: a map lies under it. The network is asked for what nobody holds outside the maps while it may be.
-     */
+    /** The tile made from what [look] finds, where the pick makes it ([PickRule]); null where the maps make it alone or the online source does. */
     private fun picked(e: PickedElevation, inside: Boolean, near: Boolean, look: () -> PickedElevation): PickedTile? {
-        val o = online
-        fun ours(p: PickedElevation) = p.areas || o != null && (near || p.maps) && !onlyMaps(p, inside)
-        if (!ours(e)) return null
-        fun lacks(p: PickedElevation) = o != null && p.lacking.any { packs.demFor(it.z, it.x, it.y) == null } && o.onlineMember().allowed
-        return PickedTile(e, lacks(e), lowZoom(), decoded, looks::storedName, look, ::lacks, ::ours) { h, b -> o?.settled(h, b) ?: true }
+        if (!rule.ours(e, inside, near)) return null
+        return PickedTile(
+            e, rule.asks(e, inside), lowZoom(), decoded, looks::storedName, look, { rule.asks(it, inside) }, { rule.ours(it, inside, near) },
+            { h, b -> online?.settled(h, b) ?: true }, rule.open(e, inside),
+        )
     }
 
     /** The elevation the map's tile [t] is made over, or by which its cliffs' ticks are turned; null: none. */
@@ -1233,7 +1228,7 @@ class TileService(
     fun shadeTile(z: Int, x: Int, y: Int): TileResult {
         val inside = packs.demFor(z, x, y) != null
         val e = askedOver("shade", z, x, y)
-        val fromMaps = onlyMaps(e, inside)
+        val fromMaps = rule.onlyMaps(e, inside)
         val pick = picked(e, inside, inside) { looks.shade(z, x, y) } // T356, T568: over and beside an area's cells
         answers.asked("shade", z, x, y)?.let { it.pick = pick; it.online = online != null && (pick?.asks ?: !fromMaps) }
         return shade.tile(z, x, y, packCovers = fromMaps, pick = pick)
@@ -1245,7 +1240,7 @@ class TileService(
         val o = shade.sunOptions(minute)
         val look = { looks.sun(z, x, y, o, online != null) }
         val e = look()
-        return shade.sunTile(z, x, y, minute, packCovers = onlyMaps(e, inside), pick = picked(e, inside, inside, look))
+        return shade.sunTile(z, x, y, minute, packCovers = rule.onlyMaps(e, inside), pick = picked(e, inside, inside, look))
     }
 
     fun osmTile(z: Int, x: Int, y: Int): TileResult {
@@ -1343,7 +1338,7 @@ class TileService(
             val inside = packs.demContains(z, x, y)
             val e = askedOver("contours", z, x, y)
             val pick = picked(e, inside, packs.demFor(z, x, y, PackRoleZooms.CONTOUR) != null) { looks.contour(z, x, y) }
-            answers.asked("contours", z, x, y)?.let { it.pick = pick; it.online = online != null && (pick?.asks ?: !onlyMaps(e, inside)) }
+            answers.asked("contours", z, x, y)?.let { it.pick = pick; it.online = online != null && (pick?.asks ?: !rule.onlyMaps(e, inside)) }
             val pickKey = ContourCache.key(contourDir(ContourCache.PICK), z, x, y)
             val keep = { name: String, b: ByteArray -> ContourCache.putPicked(contourCache, pickKey, name, b) }
             if (pick != null) {
@@ -1352,7 +1347,7 @@ class TileService(
                 contourCache.get(key)?.let { pick.found = true; contourCacheHits.incrementAndGet(); return ok(contours, "application/x-protobuf", it) }
             }
             // end T568
-            online?.takeIf { pick != null || !onlyMaps(e, inside) }?.let { o ->
+            online?.takeIf { pick != null || !rule.onlyMaps(e, inside) }?.let { o ->
                 if (o.fetcher.server == DirectSources.SERVER) DirectTrace.mark("c? $z/$x/$y") // T88
                 DirectSources.staleContour(o, contourOptions, z, x, y, pick) { p, d -> generateContourTile(p, z, x, y, null, contourGen, options = d) }?.let { DirectTrace.mark("c200p $z/$x/$y ${it.size}"); return ok(contours, "application/x-protobuf", it, partial = true) } // T85: not kept
                 val made = o.contourTile(z, x, y, pick, keep) { p -> DirectSources.contourOptions(contourOptions, o, z, x, y).let { d -> generateContourTile(DirectSources.contourPyramid(o, d, z, x, y, pick = pick) ?: p, z, x, y, null, contourGen, options = d) } } // T85: direct sources read the hillshade zoom; T98: a server's tile over a pack at least the pack's first zoom

@@ -91,7 +91,7 @@ class PickedElevation private constructor(private val tiles: LinkedHashMap<TileI
          * [stored] names a held tile by its copy and its bytes. A window more than [WIDE] zooms above [low] is of a tile no view asks
          * for: it would read a great many tiles, and nothing is looked up. [box] is where a map's tile is cut (null: it counts whole).
          */
-        fun of(windows: List<Window>, low: Int, stored: (HeldTile) -> String, box: (HeldTile) -> PackBounds? = { null }, generation: Long = 0L, find: (z: Int, x: Int, y: Int) -> HeldTile?): PickedElevation {
+        fun of(windows: List<Window>, low: Int, stored: (HeldTile) -> String, box: (HeldTile) -> PackBounds? = { null }, generation: Long = 0L, whole: (HeldTile) -> Boolean = { false }, find: (z: Int, x: Int, y: Int) -> HeldTile?): PickedElevation {
             val tiles = LinkedHashMap<TileId, HeldTile?>()
             val top = HashSet<TileId>()
             val core = HashSet<TileId>()
@@ -185,6 +185,30 @@ class DecodedTiles(private val decoder: ImageDecoder, private val keep: Int = 64
 }
 
 /**
+ * T568: who makes a contour, shade or sun tile from what a look found, and whether it waits for the network. [source]: an online source
+ * is set; [allowed]: it may be asked now; [inMaps]: a map answers elevation tile z/x/y. Pure, tested; `inside` says that the maps'
+ * own paths take the tile, `near` that a map lies under it.
+ */
+class PickRule(private val source: Boolean, private val allowed: () -> Boolean, private val inMaps: (z: Int, x: Int, y: Int) -> Boolean) {
+    /** The maps answer the ground of the tile made from [e] by themselves. */
+    fun onlyMaps(e: PickedElevation, inside: Boolean): Boolean = inside && e.core { _, h -> h == null || h.ofMap }
+
+    /**
+     * The tile is the pick's: an area holds some of what it reads (beside its ground too, or the lines and the shade would not
+     * meet at its border), or online tiles lie beside a map's. Else the maps make it alone, or the online source does: kept by their names as before.
+     */
+    fun ours(e: PickedElevation, inside: Boolean, near: Boolean): Boolean = e.areas || source && (near || e.maps) && !onlyMaps(e, inside)
+
+    /** The network is asked for what nobody holds outside the maps, and the tile waits for it. */
+    fun asks(e: PickedElevation, inside: Boolean): Boolean = lacks(e)
+
+    /** Of a tile that does not ask, the elevation tiles nobody holds that are no border; null: each is one. */
+    fun open(e: PickedElevation, inside: Boolean): ((z: Int, x: Int, y: Int) -> Boolean)? = null
+
+    private fun lacks(e: PickedElevation) = source && e.lacking.any { !inMaps(it.z, it.x, it.y) } && allowed()
+}
+
+/**
  * T568: one tile being made on the phone from the pick. [now] looks at what is held ([PickedElevation]); the first look names the
  * tile to be found ([name]) and says what it is made from ([surface]), the look after the making whether it may be kept, and
  * under which name ([keepAs]). [asks]: the network is asked for the tiles nobody holds, so the name says so: the same tile made
@@ -194,10 +218,13 @@ class DecodedTiles(private val decoder: ImageDecoder, private val keep: Int = 64
  * make and keep; what comes from the online source alone is kept with that source's ([alone]).
  *
  * [settled] tells of a tile's bytes that they stay as they are: false for one that is sharpened behind (T404).
+ *
+ * [open] ([PickRule.open]): what nobody holds there is no border though it is not asked for.
  */
 class PickedTile(
     val from: PickedElevation, val asks: Boolean, private val low: Int, private val decoded: DecodedTiles, private val nameHeld: (HeldTile) -> String,
     private val now: () -> PickedElevation, private val lacks: (PickedElevation) -> Boolean, private val ours: (PickedElevation) -> Boolean, private val settled: (HeldTile, ByteArray) -> Boolean = { _, _ -> true },
+    private val open: ((z: Int, x: Int, y: Int) -> Boolean)? = null,
 ) {
     val name: String = nameOf(from, asks)
 

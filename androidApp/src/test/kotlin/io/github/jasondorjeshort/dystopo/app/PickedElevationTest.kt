@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.app
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.dem.DepthBlend
 import io.github.jasondorjeshort.dystopo.dem.EdgeBlend
+import io.github.jasondorjeshort.dystopo.geo.TileId
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
@@ -45,6 +46,9 @@ class PickedElevationTest {
 
         /** The map's box ends here: its tiles that reach past it are clipped. */
         var box: PackBounds? = null
+
+        /** Its tiles are whole there all the same (`wholeTiles`). */
+        var whole = false
         private fun cutAt(h: HeldTile): PackBounds? = box
         private fun past(z: Int, x: Int): Boolean = box?.let { WebMercator.xToLon(x + 1.0, z) > it.maxLon } == true
 
@@ -59,11 +63,17 @@ class PickedElevationTest {
         }
 
         fun stored(h: HeldTile) = if (h.ofMap) h.copy.substringAfterLast('@') else "${h.copy}~${size(h.z, h.x, h.y)}"
-        fun look(w: PickedElevation.Window) = PickedElevation.of(listOf(w), 8, ::stored, ::cutAt, find = ::find)
+        fun look(w: PickedElevation.Window) = PickedElevation.of(listOf(w), 8, ::stored, ::cutAt, whole = { whole }, find = ::find)
         fun look(tz: Int, tx: Int, ty: Int) = ContourTiles.plan(tz, tx, ty, options).readWindow.let { look(PickedElevation.Window(it.sampleZoom, it.windowX, it.windowY, it.windowSize, halo = it.halo)) }
         val decoded = DecodedTiles(decoder)
         fun tileOf(w: () -> PickedElevation, asks: Boolean = false, lacks: (PickedElevation) -> Boolean = { false }, settled: (HeldTile, ByteArray) -> Boolean = { _, _ -> true }) =
             PickedTile(w(), asks, 8, decoded, ::stored, w, lacks, { it.areas || it.maps }, settled)
+
+        /** The tile over [w] as the tile service makes it, with a source that may be asked or not ([allowed]). */
+        fun ruled(allowed: Boolean, inside: Boolean = true, w: () -> PickedElevation): PickedTile {
+            val rule = PickRule(true, { allowed }) { z, x, _ -> z in 8..15 && WebMercator.xToLon(x.toDouble(), z) < (box?.maxLon ?: 180.0) }
+            return w().let { e -> PickedTile(e, rule.asks(e, inside), 8, decoded, ::stored, w, { rule.asks(it, inside) }, { rule.ours(it, inside, true) }, open = rule.open(e, inside)) }
+        }
     }
 
     private val options = ContourTileOptions()
@@ -275,6 +285,75 @@ class PickedElevationTest {
         val whole = PickedElevation.of(listOf(PickedElevation.Window(13, x / 2 * 256, y / 2 * 256, 256)), 8, phone::stored, find = phone::find)
         assertNull(whole.cut(13, x / 2, y / 2))
         assertNotEquals(whole.name, e.name)
+    }
+
+    /** T602: the map's file says that its edge tiles are whole: there is no box in them to fade at, and nothing lacking. */
+    @Test
+    fun aMapThatHoldsItsEdgeTilesWholeHasNoBoxAndNoFadeThere() {
+        val phone = Phone(area = { a, _, _ -> a in 8..12 })
+        phone.box = PackBounds(-123.0, 46.0, WebMercator.xToLon(x / 2 + 0.5, 13), 48.0) // through the middle of z13 tile x/2
+        val w = PickedElevation.Window(13, x / 2 * 256, y / 2 * 256, 256)
+        val cut = phone.look(w)
+        phone.whole = true
+        val e = phone.look(w)
+        assertNull(e.cut(13, x / 2, y / 2))
+        assertFalse(e.hasCuts)
+        assertEquals(cut.lacking.toSet() - (y / 2 - 1..y / 2 + 1).map { TileId(13, x / 2, it) }.toSet(), e.lacking.toSet(), "only the tiles past it are lacking")
+        assertNotEquals(cut.name, e.name)
+        val row = phone.tileOf({ e }).surface().tile(13, x / 2, y / 2)!!.copyOfRange(128 * 256, 129 * 256)
+        for (i in listOf(20, 100, 128, 160, 200)) assertEquals(ground((x / 2 + (i + 0.5) / 256) / 8192, (y / 2 + 128.5 / 256) / 8192, 13), row[i], 0.01f, "cell $i is the map's own")
+        // While the network may be asked no box is given at all: the same tile, found by the same name.
+        assertEquals(e.name, PickedElevation.of(listOf(w), 8, phone::stored, whole = { true }, find = phone::find).name)
+    }
+
+    // ---- inside a map, beside an area and at the map's rim: the picture first ----
+
+    /** z12 tile 1325 >> 1 at the east rim of a map whose box ends with it; an area's z13 tiles lie west of it, nothing east. */
+    private fun rim(): Phone = Phone(area = { a, b, _ -> a == 13 && b == x / 4 * 2 - 1 }).apply { box = PackBounds(-123.0, 46.0, WebMercator.xToLon(x / 4 * 2 + 2.0, 13), 48.0) }
+
+    @Test
+    fun insideAMapATileBesideAnAreaDoesNotWaitForWhatLiesPastTheMap() {
+        val phone = rim()
+        val look = { phone.look(12, x / 4, y / 4) }
+        val e = look()
+        assertTrue(e.areas && e.lacking.any { it.x == x / 4 * 2 + 2 }, "an area beside it, and nobody holds what is past the map")
+        val t = phone.ruled(allowed = true, w = look)
+        assertFalse(t.asks, "made at once")
+        // No fade toward what is only not here yet: the tile beside it, which asks, reads this ground as it is held too.
+        val own = t.surface().tile(13, x / 4 * 2 + 1, y / 4 * 2)!!
+        for (i in listOf(0, 128, 230, 250, 255)) assertEquals(ground((x / 4 * 2 + 1 + (i + 0.5) / 256) / 8192, (y / 4 * 2 + 128.5 / 256) / 8192, 13), own[128 * 256 + i], 0.01f, "cell $i")
+        assertEquals(t.name, t.keepAs())
+        // Once the tile past the map is held the made one goes by another name: its last cells are that tile's.
+        phone.browsed = { a, b, _ -> a == 13 && b == x / 4 * 2 + 2 }
+        assertNull(t.keepAs(), "it came meanwhile")
+        val then = phone.ruled(allowed = true, w = look)
+        assertFalse(then.asks)
+        assertEquals(look().name, then.name)
+    }
+
+    @Test
+    fun withoutTheNetworkTheSameTileFadesAsWhatIsDrawnPastTheMapDoes() {
+        val phone = rim()
+        val look = { phone.look(12, x / 4, y / 4) }
+        val t = phone.ruled(allowed = false, w = look)
+        assertFalse(t.asks)
+        val own = t.surface().tile(13, x / 4 * 2 + 1, y / 4 * 2)!!
+        assertTrue(abs(own[128 * 256 + 255] - ground((x / 4 * 2 + 1 + 255.5 / 256) / 8192, (y / 4 * 2 + 128.5 / 256) / 8192, 13)) > 5f, "into the wider zoom")
+        assertNotEquals(t.name, phone.ruled(allowed = true, w = look).name, "two tiles, two names")
+    }
+
+    @Test
+    fun aTileThatTheMapsDoNotMakeAsksAsBefore() {
+        val phone = rim()
+        val look = { phone.look(12, x / 4, y / 4) }
+        assertTrue(phone.ruled(allowed = true, inside = false, w = look).asks, "partly past the map")
+        phone.area = { a, b, _ -> a == 13 && b == x / 4 * 2 }
+        assertTrue(phone.ruled(allowed = true, w = look).asks, "over an area's ground")
+        assertFalse(phone.ruled(allowed = false, w = look).asks)
+        assertFalse(PickRule(false, { true }) { _, _, _ -> false }.asks(look(), true), "no source set")
+        // Inside the map with nothing of an area's near, the map makes it alone.
+        phone.area = { _, _, _ -> false }
+        assertFalse(PickRule(true, { true }) { _, _, _ -> false }.ours(look(), inside = true, near = true))
     }
 
     // ---- the decoded tiles ----

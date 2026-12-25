@@ -14,7 +14,8 @@ import java.util.zip.CRC32
  * which every pan over cliffs asks for, is kept while nothing the areas and maps hold changed ([cliffNow]).
  *
  * [low] is the shallowest zoom elevation is held at or asked for, [find] and [size] the door's ([HeldTiles.find], `HeldReader.size`), [box]
- * the box that cuts a map's clipped tile (null: read it whole), [generation] [HeldPicks.generation], [areas] whether an area is on the phone.
+ * the box that cuts a map's clipped tile (null: read it whole), [generation] [HeldPicks.generation], [areas] whether an area is on the phone,
+ * [whole] whether a map's clipped tile is whole all the same (T602, `Pack.wholeElevation`): then no box cuts it.
  */
 class ElevationLooks(
     private val low: () -> Int,
@@ -23,6 +24,7 @@ class ElevationLooks(
     private val box: (HeldTile) -> PackBounds?,
     private val generation: () -> Long,
     private val areas: () -> Boolean,
+    private val whole: (HeldTile) -> Boolean = { false },
     private val contourOptions: (z: Int, x: Int, y: Int) -> ContourTileOptions,
 ) {
     val timing = Timing(keepRecent = 40)
@@ -41,7 +43,7 @@ class ElevationLooks(
     fun of(windows: List<PickedElevation.Window>): PickedElevation {
         val started = System.nanoTime()
         val gen = generation() // before the look: what comes during it asks for another
-        val e = PickedElevation.of(windows, low(), ::storedName, box, gen, find)
+        val e = PickedElevation.of(windows, low(), ::storedName, box, gen, whole, find)
         val ns = System.nanoTime() - started
         synchronized(timing) { count++ }
         timing.add(ns / 1e6, mapOf("us" to ns / 1000, "named" to e.any))
