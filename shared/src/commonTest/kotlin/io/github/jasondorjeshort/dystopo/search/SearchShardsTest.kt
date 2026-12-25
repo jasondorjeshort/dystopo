@@ -223,6 +223,89 @@ class SearchShardsTest {
         assertEquals(2, SearchIndexBuilder(source, "t").build().entries.size)
     }
 
+    /** T580: a road's piece at [lon], [lat], named by a tile of zoom [z] with nothing deeper under it. */
+    private class Piece(val z: Int, val lon: Double, val lat: Double)
+
+    /** T580: the index of a shard that reads [pieces] of roads, all of one name. */
+    private fun roads(vararg pieces: Piece): SearchIndex {
+        val tiles = pieces.associate { p ->
+            val (x, y, px, py) = xy(p.z, p.lon, p.lat).toList()
+            val road = Feature(null, mapOf("class" to Value.StringValue("secondary"), "name" to Value.StringValue("Park Road")), Geometry.Lines(listOf(listOf(TilePoint(px - 9, py), TilePoint(px, py), TilePoint(px + 9, py)))))
+            Triple(p.z, x, y) to VectorTile(listOf(Layer("transportation_name", listOf(road), EXTENT))).encode()
+        }
+        return shard(tiles) { _, _ -> true }
+    }
+
+    private fun shard(tiles: Map<Triple<Int, Int, Int>, ByteArray>, says: (z: Int, x: Int) -> Boolean): SearchIndex {
+        val zooms = tiles.keys.map { it.first }.distinct().sorted()
+        val present = tiles.keys.groupBy({ it.first }, { (z, x, y) -> TileIds.fromZxy(z, x, y) })
+        val list = TileListSource("t", zooms.first(), zooms.last(), 46.77, present, zooms) { z, x, y -> tiles[Triple(z, x, y)] }
+        return SearchIndexBuilder(object : TileSetSource by list { override fun leaf(z: Int, x: Int, y: Int) = says(z, x) }, "t").build()
+    }
+
+    private val west = Piece(14, -121.80, 46.77)
+    private val east = Piece(14, -121.54, 46.77) // 20 km from it: another road of that name
+    private val wide = Piece(10, -121.56, 46.52) // 28 km south of the east one, 33 km from the west one
+    private val far = Piece(10, -120.20, 46.77) // over 100 km from both
+
+    /** T580: a wide tile at the edge of an area names a road: it is the nearest one, and makes no two roads one. */
+    @Test
+    fun twoRoadsOfOneNameStayTwoWhereAWideTileNamesIt() {
+        fun lons(vararg p: Piece) = roads(*p).entries.map { it.lon }.sorted()
+        for (order in listOf(listOf(west, east, wide), listOf(wide, east, west))) {
+            val found = lons(*order.toTypedArray())
+            assertEquals(2, found.size, "$found")
+            assertEquals(west.lon, found[0], 1e-3)
+            assertEquals(east.lon, found[1], 1e-3, "where the deep tile has it")
+        }
+        assertEquals(1, lons(west, wide).size)
+        // What only a wide tile names, with no other of its name in reach, is a place.
+        val all = lons(west, east, wide, far)
+        assertEquals(3, all.size, "$all")
+        assertEquals(far.lon, all[2], 1e-3)
+        assertEquals(listOf(far.lon), lons(far).map { kotlin.math.round(it * 100) / 100 })
+    }
+
+    /** T580: the same where shards hold the two roads and the wide tile, in whatever order they come. */
+    @Test
+    fun twoRoadsOfOneNameStayTwoAcrossShards() {
+        fun found(vararg shards: SearchIndex): List<List<Double>> {
+            val orders = shards.indices.flatMap { a -> shards.indices.flatMap { b -> shards.indices.map { c -> listOf(a, b, c).distinct() } } }.filter { it.size == shards.size }.distinct()
+            // The scores are equal, so the shard's name decides which hit comes first.
+            return orders.map { o -> MultiPackSearch.search(o.mapIndexed { i, n -> "$i" to shards[n] }, "park road").map { it.hit.entry.lon }.sorted() }
+        }
+        fun two(what: String, found: List<List<Double>>) = found.forEach { f ->
+            assertEquals(2, f.size, "$what: $f")
+            assertEquals(west.lon, f[0], 1e-3, what)
+            assertEquals(east.lon, f[1], 1e-3, what)
+        }
+        two("no wide tile", found(roads(west), roads(east)))
+        two("a shard of the wide tile alone", found(roads(west), roads(east), roads(wide)))
+        two("the wide tile beside the west road", found(roads(west, wide), roads(east)))
+        two("both in one shard", found(roads(west, east), roads(wide)))
+        for (f in found(roads(west), roads(east), roads(far))) assertEquals(3, f.size, "$f")
+        // A road that runs on through the wide tiles of one shard after another is one, listed where the deep tile has it.
+        for (f in found(roads(west), roads(Piece(10, -122.40, 46.77)), roads(Piece(10, -123.00, 46.77)))) {
+            assertEquals(1, f.size, "$f")
+            assertEquals(west.lon, f[0], 1e-3)
+        }
+    }
+
+    /** T580: a long lake with its label in one shard, and its far end in a wide tile at the edge of the next. */
+    @Test
+    fun aLakeWhoseFarEndAnotherShardsWideTileSeesIsListedOnce() {
+        fun lake(from: Int, to: Int, y: Int) = VectorTile(
+            listOf(Layer("water_name", listOf(Feature(null, mapOf("class" to Value.StringValue("lake"), "name" to Value.StringValue("Long Lake")), Geometry.Lines(listOf(listOf(TilePoint(from, y), TilePoint(to, y)))))), EXTENT)),
+        ).encode()
+        val (c, d) = xy(12, -121.70, 46.77).toList()
+        // As in SearchIndexBuilderTest.aLakesFarEndSeenByAWideTileAloneIsNoLakeOfItsOwn, but the last tile is the next shard's.
+        val label = shard(mapOf(Triple(14, 4 * c + 1, 4 * d) to lake(-2458, 2 * EXTENT, 2000), Triple(12, c, d) to lake(410, 4506, 500))) { z, _ -> z == 14 }
+        val end = shard(mapOf(Triple(12, c + 2, d) to lake(-EXTENT, -3686, 500))) { _, _ -> true }
+        assertEquals(listOf(1, 1), listOf(label.entries.size, end.entries.size))
+        assertEquals(1, MultiPackSearch.search(listOf("a" to label, "b" to end), "long lake").size)
+        assertEquals(1, MultiPackSearch.search(listOf("b" to label, "a" to end), "long lake").size)
+    }
+
     // ---- the merge ----
 
     @Test

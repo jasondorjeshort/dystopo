@@ -231,6 +231,9 @@ class RoutePieces(unittest.TestCase):
         a = {"name": "Longmire", "kind": "village", "lat": 46.75, "lon": -121.81}
         self.assertEqual(part.listed_twice([a, {**a, "lat": 46.751}]), ["Longmire"])
         self.assertEqual(part.listed_twice([a, {**a, "lat": 46.9}, {**a, "kind": "peak"}, {**a, "name": "Paradise"}]), [])
+        # The app takes two of one name for one place within 1.0 km (MultiPackSearch.DUPLICATE_KM), not within a square of that side.
+        self.assertEqual(part.listed_twice([a, {**a, "lat": 46.758, "lon": -121.80}]), [], "1.17 km apart")
+        self.assertEqual(part.listed_twice([a, {**a, "lon": -121.7975}]), ["Longmire"], "0.95 km apart")
 
     def test_what_the_shared_pieces_get_wrong(self):
         good = {"distanceM": 9346.2, "layers": ["area", "area"], "blocksOfEach": [4, 4], "buildsAfterBoth": 6, "holes": [],
