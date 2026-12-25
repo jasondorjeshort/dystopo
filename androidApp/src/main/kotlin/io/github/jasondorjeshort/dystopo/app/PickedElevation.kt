@@ -205,8 +205,8 @@ class PickRule(
         return PickRule(source, allowed, inMaps) { h -> own.any { it.copy == h.copy && it.z == h.z && it.x == h.x && it.y == h.y } }
     }
 
-    /** The maps answer the ground of the tile made from [e] by themselves. */
-    fun onlyMaps(e: PickedElevation, inside: Boolean): Boolean = inside && e.core { _, h -> h == null || h.ofMap }
+    /** The maps answer the ground of the tile made from [e] by themselves; a copy of their edge tile kept from looking at the map, with the same bytes, is theirs. */
+    fun onlyMaps(e: PickedElevation, inside: Boolean): Boolean = inside && e.core { _, h -> h == null || h.ofMap || mapsOwn(h) }
 
     /**
      * The tile is the pick's: an area holds some of what it reads (beside its ground too, or the lines and the shade would not
