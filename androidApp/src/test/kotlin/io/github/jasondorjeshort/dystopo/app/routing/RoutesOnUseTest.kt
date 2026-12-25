@@ -150,6 +150,26 @@ class RoutesOnUseTest {
         assertTrue(said(gaps = emptyList()).message.startsWith("No way through: "))
     }
 
+    /** T578b: a search that ended at its limit, or a drive with no major roads to go on over, may have met what joins the ends. */
+    @Test
+    fun aSearchThatEndedAtItsLimitAsksForWhatItMet() {
+        val g = Ground("##.", "ooo", "##o")
+        val blocks = listOf(MetGaps.Gap(302, 701, 10.0), MetGaps.Gap(300, 700, 11.0), MetGaps.Gap(300, 701, 12.0))
+        for (reason in listOf(RouteFailure.SEARCH_LIMIT, RouteFailure.ROADS_MISSING)) {
+            val f = RouteResult.Failed(reason, "the search's words")
+            assertEquals(listOf(sq(2, 1), sq(0, 1)), RouteStop.gaps(f, blocks, true, at(g)), "$reason")
+            assertEquals(emptyList(), RouteStop.gaps(f, emptyList(), true, at(g)), "$reason: it met none, so nothing is known to help")
+        }
+        val f = RouteResult.Failed(RouteFailure.SEARCH_LIMIT, "the search's words", mapOf("expanded" to 600_000))
+        fun said(leftOut: Boolean = false, refused: Boolean = false, building: Boolean = false, gaps: List<Square> = listOf(sq(2, 1))) =
+            RouteStop.named(f, at(g), { leftOut }, { refused }, { building }, { _, _ -> null }, ContourUnits.METERS, drive = false, gaps = gaps)
+        assertEquals("No route yet. Part of the map was not prepared; plan the route again to go on.", said().message)
+        assertEquals("No route yet. Part of the map could not be read.", said(leftOut = true).message)
+        assertEquals(listOf("unbuilt", "unread", "refused", "preparing"), listOf(said(), said(leftOut = true), said(refused = true), said(building = true)).map { it.details["stopWhy"] })
+        assertEquals("the search's words", said().details["search"])
+        assertSame(f, said(gaps = emptyList()), "too long, or not joined: its own words")
+    }
+
     // ---- the card's lines ----
 
     @Test

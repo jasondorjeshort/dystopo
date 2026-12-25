@@ -34,9 +34,9 @@ class MetGapsTest {
         val built = HashSet<Pair<Int, Int>>()
         val met = MetGaps()
 
-        fun router(quick: Boolean = false, overlay: DriveOverlay? = null) = TileRouter(
+        fun router(quick: Boolean = false, overlay: DriveOverlay? = null, maxSettled: Int = Router.DEFAULT_MAX_SETTLED, metric: DriveMetric = DriveMetric.TIME) = TileRouter(
             TiledGraph(emptyList(), find = { x, y -> files[x - X0 to y - Y0]?.takeIf { (x - X0 to y - Y0) in built } }, lacking = { x, y -> (x - X0 to y - Y0).let { it in held && it !in built } }),
-            overlay, driveTurns = !quick, turns = TurnCost(TurnTable.ZERO), met = met,
+            overlay, maxSettled, driveTurns = !quick, turns = TurnCost(TurnTable.ZERO), metric = metric, met = met,
         )
 
         fun gaps() = met.gaps.map { it.x - X0 to it.y - Y0 }
@@ -130,15 +130,18 @@ class MetGapsTest {
     private val a = 5.5 to 6.3
     private val b = 13.5 to 7.7
 
+    private fun overlay() = DriveOverlay(turns = TurnCost(TurnTable.ZERO))
+
     private fun searches(w: World): List<Pair<String, Pair<TravelMode, TileRouter>>> = listOf(
         "hike" to (TravelMode.HIKE to w.router()), "bike" to (TravelMode.BIKE to w.router()), "drive" to (TravelMode.DRIVE to w.router()),
-        "quick drive" to (TravelMode.DRIVE to w.router(quick = true)), "long drive" to (TravelMode.DRIVE to w.router(overlay = DriveOverlay(turns = TurnCost(TurnTable.ZERO)))),
+        "quick drive" to (TravelMode.DRIVE to w.router(quick = true)), "long drive" to (TravelMode.DRIVE to w.router(overlay = overlay())),
+        "least fuel" to (TravelMode.DRIVE to w.router(metric = DriveMetric.FUEL)), "long drive on least fuel" to (TravelMode.DRIVE to w.router(overlay = overlay(), metric = DriveMetric.FUEL)),
     )
 
     /** What it is all for: the last route is the one with every piece there, for a part of the pieces. */
     @Test
     fun theLastRouteIsTheOneWithEveryPieceForAPartOfThem() {
-        for (i in 0 until 5) {
+        for (i in searches(grid()).indices) {
             val full = grid()
             full.built += full.held
             val (name, by) = searches(full)[i]
@@ -156,7 +159,7 @@ class MetGapsTest {
     /** Six blocks of the best way gone, and six far from it: the first are built, the others never. */
     @Test
     fun sixBlocksRemovedAreAskedForAndNoOther() {
-        for (i in 0 until 5) {
+        for (i in searches(grid()).indices) {
             val w = grid()
             w.built += w.held
             val (name, by) = searches(w)[i]
@@ -169,6 +172,39 @@ class MetGapsTest {
             val r = w.rounds(a, b, by.first, by.second)
             assertEquals(best.cost, found(r.result).cost, best.cost * 1e-6, name)
             assertTrue(r.asked.none { it in off } && r.rounds in 0..6, "$name: ${r.asked} in ${r.rounds} rounds")
+        }
+    }
+
+    /** Two large networks and one column of blocks between them: neither is searched to its end before the limit, and what would join them was met. */
+    @Test
+    fun aSearchThatEndsAtItsLimitKeepsTheBlocksItMet() {
+        for ((name, mode, quick) in listOf(Triple("hike", TravelMode.HIKE, false), Triple("bike", TravelMode.BIKE, false), Triple("drive", TravelMode.DRIVE, false), Triple("quick drive", TravelMode.DRIVE, true))) {
+            val w = grid()
+            w.built += w.held.filter { it.first != 9 }
+            fun route(maxSettled: Int) = w.router(quick, maxSettled = maxSettled).route(lat(6.3), lon(8.5), lat(7.7), lon(10.5), mode)
+            assertEquals(RouteFailure.SEARCH_LIMIT, assertIs<RouteResult.Failed>(route(250), name).reason, name)
+            assertTrue(w.gaps().isNotEmpty() && w.gaps().all { it.first == 9 }, "$name: ${w.gaps()}")
+            assertTrue(w.met.gaps.zipWithNext().all { (a, b) -> a.bound <= b.bound }, name)
+            w.built += w.gaps()
+            found(route(Router.DEFAULT_MAX_SETTLED))
+        }
+    }
+
+    /** The long drive: the search over the overlay finds that the ends are apart, and the one in full, lost in a town on each side, ends at its limit. */
+    @Test
+    fun aLongDriveWhoseSearchInFullEndsAtItsLimitKeepsTheBlocksItMet() {
+        fun town(x: Int): List<Pair<WayClass, List<Pair<Double, Double>>>> = (4..28).flatMap { k ->
+            listOf(WayClass.MINOR to (4..28).map { x + it / 32.0 to k / 32.0 }, WayClass.MINOR to (4..28).map { x + k / 32.0 to it / 32.0 })
+        }
+        val roads = listOf(0.5 to 5.125, 5.875 to 11.125, 11.875 to 16.5).map { (a, b) -> WayClass.TERTIARY to listOf(a to 0.5, b to 0.5) }
+        for (quick in listOf(false, true)) {
+            val w = World(roads + town(5) + town(11))
+            w.built += w.held - (8 to 0)
+            fun route() = w.router(quick, overlay(), maxSettled = 300).route(lat(0.5), lon(1.5), lat(0.5), lon(15.5), TravelMode.DRIVE)
+            assertEquals(RouteFailure.SEARCH_LIMIT, assertIs<RouteResult.Failed>(route(), "quick $quick").reason)
+            assertEquals(listOf(8 to 0), w.gaps(), "quick $quick")
+            w.built += w.gaps()
+            found(route()) // over the overlay, within the same limit
         }
     }
 

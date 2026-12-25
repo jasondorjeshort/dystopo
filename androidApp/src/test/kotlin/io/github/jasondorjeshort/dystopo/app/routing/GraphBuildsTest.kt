@@ -256,6 +256,7 @@ class GraphBuildsTest {
             assertTrue(wait(had).plansAgain(how, listOf("tiles 8", 3L, had[2])), "$how: a tile changed, or a map went")
             assertTrue(wait(had + "metres").plansAgain(how, had + "miles"), "$how: a setting changed")
             assertTrue(wait(null).plansAgain(how, had), "$how: not known what it was planned on")
+            assertFalse(wait(null).plansAgain(how, null), "$how: not known then nor now: nothing says that a piece came")
         }
         for (how in listOf(GraphBuilds.End.CANCELLED, GraphBuilds.End.REFUSED, GraphBuilds.End.FAILED)) assertFalse(wait(null).plansAgain(how, had), "$how: said, not planned")
         assertEquals(had, wait(had).on(RouteAsk.ID, "Your route").standing, "the pieces a download changed are measured against the route's own plan")
