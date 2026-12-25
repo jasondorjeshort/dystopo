@@ -869,6 +869,7 @@ def step_route_pieces(ctx):
 
 # T580
 SHARDS_NAMES = {"W": "Longmire", "E": "Paradise"}  # each in one circle alone
+SHARDS_GONE = "Martha Falls"  # in no tile of circle W, which has the wide tile that names Paradise
 SHARDS_BENCH = 1000
 SHARDS_MERGE_MS = 100
 
@@ -891,7 +892,7 @@ def shards_problems(r):
     d = r["during"]
     if not d["asked"] or d["missed"]:
         out.append(f"while the shards were built anew {d['missed']} of {d['asked']} queries were not answered")
-    if r["removed"]["found"] or not r["removed"]["kept"]:
+    if not r["removed"]["before"] or r["removed"]["found"] or not r["removed"]["kept"]:
         out.append(f"after one area was removed: {r['removed']}")
     if r["box"] != SHARDS_NAMES["W"]:
         out.append(f"the search box shows {r['box']}")
@@ -1028,9 +1029,12 @@ def step_search_shards(ctx):
     ctx.ask("/search/clear", "POST")
     ctx.ask("/search/ui?focus=0", "POST")
 
+    def gone():
+        return [h["name"] for h in hits(SHARDS_GONE) or [] if h["name"] == SHARDS_GONE and h.get("source") != "cache"]
+    before = gone()
     ctx.ask(f"/areas/{ids.pop('E')}", "DELETE", 300)
     settled()
-    r["removed"] = {"found": [h["name"] for h in hits(SHARDS_NAMES["E"]) or [] if h["name"] == SHARDS_NAMES["E"] and h.get("source") != "cache"], "kept": bool(hits(SHARDS_NAMES["W"]))}
+    r["removed"] = {"before": before, "found": gone(), "kept": bool(hits(SHARDS_NAMES["W"]))}
     r["bench"] = ctx.ask(f"/search/bench?shards={SHARDS_BENCH}", "GET", 300)
     bad = shards_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
