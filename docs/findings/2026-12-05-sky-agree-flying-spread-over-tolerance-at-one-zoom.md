@@ -75,6 +75,10 @@ A read-only reading of both runs' `features-sky.json` against `AgreeRoutes.kt` (
   map stores, the views take the map's cells as the readout does, whatever the source stores beyond it. A map that holds its edge
   tiles whole has them in the door like any other tile (`PackPrecedence.contains`), so the drawing, the views and the
   readout take one copy there.
+- **From the review:** the views looked for a map's wide tile five zooms up at most, so where a map from z8 reaches a point by its
+  z8 tile alone, the Horizon (z14 windows) stood on a viewed z8 tile and the others on the map's. They look as far up as
+  the rule does now (`HeldFirst`), to the first zoom of a map or an area that reaches the tile.
+- **Left, a known limit:** the views go to z14, so ground viewed at z15 alone counts for the readout and not for them.
 - **Kept as it was:** a tile the map's own browsing fetched is seen by the readout up to `HERE_MS` late. One a view's read fetched is seen at once now.
 
 ## Next

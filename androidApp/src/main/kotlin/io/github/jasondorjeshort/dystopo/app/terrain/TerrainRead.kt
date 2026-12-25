@@ -59,6 +59,9 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
 
     private val maps: List<HeldMap> = HeldMap.of(tiles) { pk -> pyramid("map:${pk.file.path}", pk.header.minZoom, pk.header.maxZoom, pk::tile) }
 
+    /** T572d: the shallowest zoom of any of [areas]. */
+    private var areasFrom = OnlineTiles.DEM_MAX_ZOOM
+
     /**
      * T368, T569: each downloaded area as a member of its own (its box, its elevation zooms), by [Holdings.Holding.id], read from
      * the tiles it holds only ([TileService.heldDem]: never the network). Drawn whole ([ElevationSource.whole]), as the map draws it.
@@ -69,6 +72,7 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
             val s = a.dem ?: continue
             val box = s.bounds ?: continue
             val cells = a.cells
+            areasFrom = minOf(areasFrom, s.minZoom)
             put(a.id, ElevationSource("${TerrainText.AREA_PREFIX}${a.name}", s.maxZoom, box, MergedTerrain.wholeTileReach(box, s.minZoom), a.dateMs, whole = true) { w ->
                 pyramid(a.id, s.minZoom, s.maxZoom) { z, x, y -> if (cells != null && !cells(Holdings.Role.DEM, z, x, y)) null else tiles.heldDem(z, x, y) }.window(w.zoom, w.x0, w.y0, w.width, w.height)
             })
@@ -90,7 +94,7 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
     private val viewedFrom = HashMap<Int, ElevationSource>()
 
     /** T569: what goes first in each tile: the copy the map draws it from ([HeldFirst]). */
-    private val first = HeldFirst(tiles.held, maps, areas, network ?: viewed(0), onlineByDepth, ::network, ::viewed)
+    private val first = HeldFirst(tiles.held, maps, areas, network ?: viewed(0), onlineByDepth, ::network, ::viewed, areasFrom)
 
     /**
      * T569: the tiles viewed earlier alone, for a read the network is no member of: the map draws them all the same; T572d: and ahead of a
@@ -332,7 +336,8 @@ class HeldMap(val id: String, val minZoom: Int, val pyramid: DemPyramid, val sou
  * [onlineByDepth] where it stores deeper ([finer]: none shallower than the zoom it is given, so offline a coarse tile viewed
  * earlier never goes before an area's or a map's); else, where nothing may be fetched ahead of the map, the tiles on the phone
  * alone ([kept], from the zoom given). With no [areas] given (the point read) [browsed] reads their tiles too, and the merge puts
- * the held cells by their depth. The answers are kept, so a read stands on one order throughout. Not on the UI thread.
+ * the held cells by their depth. [areasFrom] is the shallowest zoom the areas may hold ([lowest]).
+ * The answers are kept, so a read stands on one order throughout. Not on the UI thread.
  */
 class HeldFirst(
     private val held: HeldTiles, private val maps: List<HeldMap>, private val areas: Map<String, ElevationSource>, private val browsed: ElevationSource?, private val onlineByDepth: Boolean,
@@ -383,12 +388,23 @@ class HeldFirst(
         return EdgeBlend.overlaps(m.source.bounds!!, t) && !EdgeBlend.within(t, m.source.bounds!!)
     }
 
+    /**
+     * T572d: how far up a tile is looked for: to the shallowest zoom of a map whose tiles reach this one, or of an area ([areasFrom]),
+     * as far as the depth at a point is ([Holdings.pointDepth]). Not `HeldTiles.MAX_UP`: a z14 window past the box of a map from z8 met
+     * its wide tile six zooms up in no view but those that read at z13.
+     */
+    private fun lowest(z: Int, x: Int, y: Int): Int {
+        val t = MergedTile.extent(z, x, y, margin = 0.0)
+        val map = maps.filter { EdgeBlend.overlaps(it.source.reach ?: it.source.bounds!!, t) }.minOfOrNull { it.minZoom } ?: z
+        return minOf(z, map, if (areas.isEmpty()) z else areasFrom)
+    }
+
     private fun of(z: Int, x: Int, y: Int): List<ElevationSource> {
         val ext = MergedTile.extent(z, x, y)
         val over by lazy { MergedTerrain.order(maps.filter { z >= it.minZoom - 1 && EdgeBlend.overlaps(it.source.bounds!!, ext) }.map { it.source }) }
         val past by lazy { MergedTile.extent(z, x, y, margin = 0.0).let { t -> over.none { EdgeBlend.overlaps(it.bounds!!, t) } } } // no map's box reaches the tile
         var viewed: Int? = null // the deepest wider tile browsed
-        for (d in 0..minOf(z, HeldTiles.MAX_UP)) {
+        for (d in 0..z - lowest(z, x, y)) {
             looks.incrementAndGet()
             val t = held.find(Holdings.Role.DEM, z - d, x shr d, y shr d) ?: continue
             if (t.how == HeldTile.How.BROWSED || areas.isEmpty() && !t.ofMap) {

@@ -388,6 +388,9 @@ object Holdings {
      * no coarser ([pointZoom]), and `GET /holdings` tells the views' zoom from it. [viewedTo] is the deepest zoom a viewed tile
      * counts at: for the views, while tiles may be fetched, what the source stores, since they read 30 km round the point at one
      * zoom, and a single deeper tile would have all of that fetched deeper than the source has it.
+     *
+     * A known limit: the views go to z14 ([cap] theirs), so ground viewed at z15 alone (looked at from map zoom 14 on, nothing of z12 to
+     * z14 kept) counts for the point reads and not for them; they stand on the map there. It would take the mean of the z15 cells.
      */
     fun pointDepth(cap: Int, inBox: Int?, viewedTo: Int = cap, at: (z: Int) -> PointTile?): Int? {
         var cut: Int? = null

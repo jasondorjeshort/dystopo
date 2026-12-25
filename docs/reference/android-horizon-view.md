@@ -115,7 +115,7 @@ tile itself, whoever has the nearest wider one (a map past its box too, by its w
 through the same fetcher, so the same Mobile data and session limit rules; ahead of a map only at zooms the map does not store, T572d); then what a map's whole tiles hold past its
 box. Each source is asked only for the rectangle still missing, so a ring inside a fine map never reaches the network. The
 zoom is the deepest map's whose box holds the point (capped at z14), else the online source's; T572d: no coarser than the depth of what
-the phone holds at the point (`Holdings.pointDepth`, the one rule, which the readout reads at): so z13 inside a z11 map where a z13 tile was viewed. The terrain line names what
+the phone holds at the point (`Holdings.pointDepth`, the one rule, which the readout reads at): so z13 inside a z11 map where a z13 tile was viewed (not one viewed at z15 alone: the views go to z14, the readout to z15). The terrain line names what
 answered: "Terrain: highest 31° toward NE, 3.2 km away; from the 2 offline maps and the online source." ("offline map",
 "2 offline maps", "online source", or a map and the online source; T396: a downloaded area's cells read "downloaded
 area", "offline map and the downloaded area", "downloaded area and the online source" (`TerrainText.from`); before T340 it
