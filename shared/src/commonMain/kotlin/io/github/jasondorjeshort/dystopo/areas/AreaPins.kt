@@ -38,8 +38,13 @@ class AreaPins(
      * cap included): the view says at which versions, never whether.
      */
     private val cells: CellVersionView = CellVersionView.NONE,
+    /**
+     * T572a: per cover, whether every map and elevation tile of it lies in blocks, which no budget evicts: it pins no loose one
+     * ([isPinned]), so what is only viewed inside it can go. What is made from its tiles stays pinned; nothing else changes.
+     */
+    inBlocks: List<Boolean> = emptyList(),
 ) {
-    private class Cover(val sets: Map<Int, TileSet>, val versions: Map<String, Map<String, String>>, val demTop: Int?, val shallow: Boolean = false) {
+    private class Cover(val sets: Map<Int, TileSet>, val versions: Map<String, Map<String, String>>, val demTop: Int?, val shallow: Boolean = false, val inBlocks: Boolean = false) {
         val maxZoom = sets.keys.maxOrNull() ?: -1
         val minZoom = sets.keys.minOrNull() ?: 0
 
@@ -59,7 +64,7 @@ class AreaPins(
         }
     }
 
-    private val covers = covers.mapIndexed { i, c -> Cover(c, versions.getOrNull(i).orEmpty(), demTops.getOrNull(i), shallow.getOrNull(i) == true) }.filter { it.maxZoom >= 0 }
+    private val covers = covers.mapIndexed { i, c -> Cover(c, versions.getOrNull(i).orEmpty(), demTops.getOrNull(i), shallow.getOrNull(i) == true, inBlocks.getOrNull(i) == true) }.filter { it.maxZoom >= 0 }
 
     /** Source key to content name to the versions some cover holds. */
     private val held: Map<String, Map<String, Set<String>>> = buildMap<String, MutableMap<String, MutableSet<String>>> {
@@ -79,7 +84,18 @@ class AreaPins(
         if (parts.size >= 2 && parts[1].substringBefore('@') == "glyphs") return true // T74: routes may carry a content version
         val (z, x, y) = tileOf(key) ?: return false
         val route = parts[1].substringBefore('@') // T170: the elevation cap of a capped cover
+        val inBlocks = route == AreaManifest.ROUTE_DEM || route == AreaManifest.ROUTE_OSM
         return covers.any { it.holdsRoute(route, z, x, y) }
+    }
+
+    /**
+     * T572a: whether the map or elevation tile [key] is one a cover asks for itself, at its own zooms: not one viewed deeper inside
+     * it, which [isPinned] keeps.
+     */
+    fun asks(key: String): Boolean {
+        val (z, x, y) = tileOf(key) ?: return false
+        val route = key.substringAfter('/').substringBefore('/').substringBefore('@')
+        return covers.any { z <= it.maxZoom && it.holdsRoute(route, z, x, y) }
     }
 
     /** T95: the versions of content [name] (`dem`, `osm`) of [source] (a cache key) that pinned covers were fetched at. */

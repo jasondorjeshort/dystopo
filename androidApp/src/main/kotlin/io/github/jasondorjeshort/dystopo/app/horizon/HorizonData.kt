@@ -372,11 +372,15 @@ object HorizonData {
         for (t in held.at(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.VECTOR, z, x, y)) {
             if (t.how == io.github.jasondorjeshort.dystopo.app.HeldTile.How.BROWSED) continue
             val map = maps.firstOrNull { it.id in t.holders }
-            val m = PeakMap(map?.name ?: held.nameOf(t), map?.kind ?: io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA, box = map?.vector?.bounds?.takeIf { t.clipped }, held = true, peaks = map?.vector?.peaks != false) { _, _, _ -> t.bytes }
+            val m = PeakMap(map?.name ?: held.nameOf(t), map?.kind ?: io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA, box = map?.vector?.bounds?.takeIf { t.clipped }, held = true, peaks = if (map != null) map.vector?.peaks != false else true) { _, _, _ -> t.bytes }
             if (t.clipped || t.how == io.github.jasondorjeshort.dystopo.app.HeldTile.How.OVERVIEW) rest += m else whole += m
         }
         whole + kept.filter { it.holds(z, x, y) }.map { PeakMap(it.name, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA, online = true, tile = it.tile) } + rest
     }
+
+    /** T572a: whether an area's tile with no peak in it says that there is none: only when it is known which layers it has. The world overview's always. */
+    private fun namesPeaks(t: io.github.jasondorjeshort.dystopo.app.HeldTile): Boolean =
+        t.how == io.github.jasondorjeshort.dystopo.app.HeldTile.How.OVERVIEW || t.schema.let { it == io.github.jasondorjeshort.dystopo.areas.MapSchema.PUBLIC || it == io.github.jasondorjeshort.dystopo.areas.MapSchema.OUTDOORS }
 
     /**
      * A tile read over [candidates] (the sources that may hold tile z/x/y, in the door's order, [inDoorOrder]): each in

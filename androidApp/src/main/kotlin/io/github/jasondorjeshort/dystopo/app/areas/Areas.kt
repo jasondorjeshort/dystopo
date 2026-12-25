@@ -109,6 +109,12 @@ object Areas : VersionPins {
          * them is started). Written only when set; a record without it (every record before T417) is one part (ADR 0033).
          */
         val parts: Parts? = null,
+        /**
+         * T572a (ADR 0089): every map and elevation tile of the area lies in blocks: no loose one is its own ([AreaCopies]) or
+         * pinned by it. Written only when set; a record without it (every one before T572a, and any an older app changed since:
+         * its save drops it, and its download makes loose tiles) may have loose tiles.
+         */
+        val blocksOnly: Boolean = false,
     ) {
         val kind: String get() = if (pack != null) "pack" else "tiles"
 
@@ -253,6 +259,7 @@ object Areas : VersionPins {
                 off = m["off"] == true, // T342: absent reads on
                 raise = (m["raise"] as? Map<*, *>)?.let { Raise.parse(it) }, // T386: absent reads none
                 parts = (m["parts"] as? Map<*, *>)?.let { Parts.parse(it) }, // T417: absent reads one part
+                blocksOnly = m["blocksOnly"] == true, // T572a: absent reads loose tiles too
             )
         }
     }
@@ -349,25 +356,31 @@ object Areas : VersionPins {
     @Volatile internal var peakPins: AreaPins = AreaPins.NONE
 
     /** T236: the covers of the tile areas on the one list, built again only when [list] changes ([isRecorded]). */
-    @Volatile private var recordedPins: Pair<List<Record>, AreaPins>? = null
+    @Volatile private var recordedPins: Recorded? = null
+
+    /** T572a: the pins of [list]'s tile areas, and of those that may have loose tiles ([Record.blocksOnly]). */
+    private class Recorded(val list: List<Record>, val pins: AreaPins, val loose: AreaPins)
 
     /**
      * T236 (ADR 0056 B3): true when the cache entry [key] is a tile of an offline map on the list (a tile area, kept or
      * "May be cleared"), for the status chip's "on this phone". Unlike [isPinned] it asks the records' covers only, not
      * navigation's transient pins, which have no row to link to. Takes no lock; any thread (the chip asks from a worker).
      */
-    fun isRecorded(key: String): Boolean {
+    fun isRecorded(key: String): Boolean = recorded().pins.isPinned(key)
+
+    /** T572a: whether the loose tile [key] is one the picks may take ([io.github.jasondorjeshort.dystopo.app.HeldPicks]): an area asks for it, or the route ahead. */
+    fun picksFrom(key: String): Boolean = recorded().loose.asks(key) || transientPins.isPinned(key)
+
+    private fun recorded(): Recorded {
         awaitLoaded()
         val all = list
         val memo = recordedPins
-        val pins = if (memo != null && memo.first === all) memo.second else {
+        return if (memo != null && memo.list === all) memo else {
             val tiles = all.filter { it.pack == null && !peakNames(it) && !RoadsRows.routingOnly(it) } // T403: a peak names row is no map; T434: nor a roads row
-            AreaPins(
-                tiles.map { r -> if (r.opaque != null) AreaPins.cover(opaquePinArea(r.area, AreaDownload.heapTiles())) else pinCover(r.area) }, // T443b: whole cells
-                demTops = tiles.map { r -> r.area.demMaxZoom.takeIf { r.opaque == null } },
-            ).also { recordedPins = all to it }
+            val covers = tiles.map { r -> if (r.opaque != null) AreaPins.cover(opaquePinArea(r.area, AreaDownload.heapTiles())) else pinCover(r.area) } // T443b: whole cells
+            fun pins(of: List<Int>) = AreaPins(of.map { covers[it] }, demTops = of.map { i -> tiles[i].area.demMaxZoom.takeIf { tiles[i].opaque == null } })
+            Recorded(all, pins(tiles.indices.toList()), pins(tiles.indices.filter { !tiles[it].blocksOnly })).also { recordedPins = it }
         }
-        return pins.isPinned(key)
     }
 
     /** T343: the finished tile areas as holdings, built again only when [list] changes ([holdings]). */
@@ -392,7 +405,7 @@ object Areas : VersionPins {
         }
         awaitLoaded()
         val all = list
-        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) && !RoadsRows.routingOnly(it) }.map { r -> // T403; T434: a roads row is routing data, no map
+        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !it.blocksOnly && !peakNames(it) && !RoadsRows.routingOnly(it) }.map { r -> // T403; T434: a roads row is routing data, no map; T572a: [areasByTiles]
             val sets = java.util.concurrent.ConcurrentHashMap<Int, TileSet>()
             val a = r.heldArea // T386: what it holds whole while a raise waits or runs
             val parts = heldCells(r) // T417: an area in parts, where its parts are saved
@@ -402,6 +415,19 @@ object Areas : VersionPins {
             )
         }.also { heldAreas = all to it }
         return maps + areas
+    }
+
+    /**
+     * T572a: an area not held whole (its first download waits, runs or was cut short) holds for the chip and the Download button what
+     * its tiles say ([AreaCopies.byTiles]); before, it held nothing until it was finished. So does one in blocks alone, where one that
+     * was damaged is missing. Any other finished one is taken at its word, as before.
+     */
+    private fun areasByTiles(all: List<Record>): List<HeldHere.Holding> {
+        val open = all.filter { it.pack == null && it.opaque == null && (!keptWhole(it) || it.blocksOnly) && !peakNames(it) && !RoadsRows.routingOnly(it) }.associateBy { "area:${it.id}" }
+        return if (open.isEmpty()) emptyList() else areaHoldings().mapNotNull { h ->
+            val a = open[h.id]?.let { if (keptWhole(it)) it.heldArea else it.area } ?: return@mapNotNull null
+            HeldHere.Holding(h.name, HeldHere.Kind.AREA, a.bounds, a.maxZoom, a.demMaxZoom ?: a.maxZoom, routing = false, cells = AreaCopies.byTiles(h, a.maxZoom, (a.demMaxZoom ?: a.maxZoom).takeIf { h.dem != null }))
+        }
     }
 
     /** T565b: [areaHoldings] and what they were made from: the list, then what of it decides them, and the fetcher's versions. */
@@ -425,7 +451,7 @@ object Areas : VersionPins {
         lookupAreas?.let { if (it.list === all && it.versions == versions) return it.holdings }
         val areas = all.filter { it.pack == null && it.opaque == null && !peakNames(it) && !RoadsRows.routingOnly(it) } // T403; T434: a roads row is routing data, no map
         val copies = areas.map { r -> listOf(AreaManifest.ROUTE_DEM, AreaManifest.ROUTE_OSM).associateWith { copiesOf(r, it) } }
-        val from = areas.mapIndexed { i, r -> listOf(r.id, r.name, r.area, copies[i]) }
+        val from = areas.mapIndexed { i, r -> listOf(r.id, r.name, r.area, copies[i], r.blocksOnly, keptWhole(r), r.raise, r.parts?.held) } // T572a: what decides whose a loose tile is
         val was = lookupAreas
         val holdings = if (was != null && was.from == from) was.holdings else areas.mapIndexed { i, r -> areaHolding(r, copies[i]) }
         lookupAreas = AreaHoldings(all, versions, from, holdings)
@@ -445,54 +471,12 @@ object Areas : VersionPins {
         return (own + now).distinct()
     }
 
-    private fun areaHolding(r: Record, copies: Map<String, List<String>>): io.github.jasondorjeshort.dystopo.packs.Holdings.Holding {
+    private fun areaHolding(r: Record, copies: Map<String, List<String>>): io.github.jasondorjeshort.dystopo.packs.Holdings.Holding = areaCopies(r, copies).holding()
+
+    /** T572a: which tiles on the phone are [r]'s ([AreaCopies]), by what the record says now. */
+    internal fun areaCopies(r: Record, copies: Map<String, List<String>> = listOf(AreaManifest.ROUTE_DEM, AreaManifest.ROUTE_OSM).associateWith { copiesOf(r, it) }): AreaCopies {
         val service = OnlineService.get(app)
-        val held = service.heldReader
-        val a = r.area
-        val cover by lazy { pinCover(a) }
-        fun route(role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role) = role.layer.route
-        fun ext(role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role) = if (role == io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM) "png" else "pbf"
-        fun covers(role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role, z: Int, x: Int, y: Int) =
-            (role == io.github.jasondorjeshort.dystopo.packs.Holdings.Role.VECTOR || z <= (a.demMaxZoom ?: a.maxZoom)) && cover[z]?.contains(x, y) == true
-        // T403: an elevation cap below its first zoom (a kept peak names read, `OnlinePeaks.areaFor`) holds no elevation.
-        val dem = io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(a.minZoom, a.demMaxZoom ?: a.maxZoom, a.bounds).takeIf { a.demTop >= a.minZoom }
-        val id = "area:${r.id}"
-        return io.github.jasondorjeshort.dystopo.packs.Holdings.Holding(
-            r.name, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA, io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(a.minZoom, a.maxZoom, a.bounds), dem,
-            io.github.jasondorjeshort.dystopo.packs.VectorProfile.OPENMAPTILES,
-            cells = { role, z, x, y -> covers(role, z, x, y) && copies.getValue(route(role)).any { held.has(it, z, x, y, ext(role)) } },
-            dateMs = r.createdAt, id = id,
-            parts = parts@{ key ->
-                val role = io.github.jasondorjeshort.dystopo.packs.Holdings.Role.of(key.layer)
-                val top = minOf(key.holds, a.maxZoom)
-                if (role == io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM && dem == null) return@parts emptyList()
-                val mine = ArrayList<Triple<Int, Int, Int>>()
-                io.github.jasondorjeshort.dystopo.areas.BlockTiles.forEach(key, top) { z, x, y -> if (covers(role, z, x, y)) mine += Triple(z, x, y) }
-                if (mine.isEmpty()) return@parts emptyList()
-                copies.getValue(route(role)).mapNotNull { copy ->
-                    var tiles = io.github.jasondorjeshort.dystopo.areas.BlockTiles()
-                    var last: Triple<Int, Int, Int>? = null
-                    val has = held.hasEach(copy, mine, ext(role))
-                    for ((i, t) in mine.withIndex()) if (has[i]) {
-                        tiles = tiles.plus(io.github.jasondorjeshort.dystopo.areas.BlockTiles.index(key, t.first, t.second, t.third))
-                        last = t
-                    }
-                    val (z, x, y) = last ?: return@mapNotNull null
-                    val version = copy.substringAfter('@', "")
-                    val cell = service.cells.records(io.github.jasondorjeshort.dystopo.areas.Cells.keyOf(copy.substringBefore('/'), route(role), z, x, y)).firstOrNull { it.version == version }
-                    val rank = if (role == io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM) dem!!.maxZoom
-                        else io.github.jasondorjeshort.dystopo.areas.BlockPick.schemaRank(key) { tz, tx, ty -> held.schema(copy, tz, tx, ty, ext(role)) }
-                    io.github.jasondorjeshort.dystopo.packs.HeldPart(
-                        io.github.jasondorjeshort.dystopo.areas.BlockCopy(
-                            copy, copy.substringBefore('@'), tiles.depth(key), rank,
-                            io.github.jasondorjeshort.dystopo.areas.BlockVersion(version.ifEmpty { null }, io.github.jasondorjeshort.dystopo.packs.PackPrecedence.versionMs(version)),
-                            cell?.fetchedAtMs?.takeIf { it > 0 } ?: r.createdAt,
-                        ),
-                        tiles, setOf(id),
-                    )
-                }
-            },
-        )
+        return AreaCopies(r, copies, service.heldReader, { pinCover(r.area) }, { k -> service.cells.takeIf { it.ready }?.records(k) }, { AreaDownload.fetchedLogOf(r.id) }, keptWhole(r), heldCells(r))
     }
 
     /**
@@ -1123,7 +1107,7 @@ object Areas : VersionPins {
     }
 
     /** T386: what [current] was made from ([changed]): the pinned records' ids, then every cover (theirs, then navigation's). */
-    internal class PinInputs(val ids: List<String>, val covers: List<Map<Int, TileSet>>, val versions: List<Map<String, Map<String, String>>>, val demTops: List<Int?>, val shallow: List<Boolean> = emptyList())
+    internal class PinInputs(val ids: List<String>, val covers: List<Map<Int, TileSet>>, val versions: List<Map<String, Map<String, String>>>, val demTops: List<Int?>, val shallow: List<Boolean> = emptyList(), val inBlocks: List<Boolean> = emptyList())
 
     @Volatile internal var pinInputs = PinInputs(emptyList(), emptyList(), emptyList(), emptyList())
 
@@ -1147,18 +1131,20 @@ object Areas : VersionPins {
         // T140: an opaque record pins its box at the zooms the heap allows ([opaquePinArea]): a newer kind may be far larger.
         val covers = pinned.map { r -> coverMemo.getOrPut(r.id) { if (r.opaque != null) AreaPins.cover(opaquePinArea(r.area, AreaDownload.heapTiles())) else pinCover(r.area) } } + // T443b: whole cells
             transient.values.map { it.first }
-        val same = covers + peakCovers == pinCovers // T403: the peak names rows' covers count too (the pinned bytes)
+        // T572a: only while its download is done and no raise waits: until then what it will take from the loose tiles stays.
+        val inBlocks = pinned.map { it.blocksOnly && it.state == "done" && it.raise == null }
+        val same = covers + peakCovers == pinCovers && inBlocks == pinInputs.inBlocks // T403: the peak names rows' covers count too (the pinned bytes)
         pinCovers = covers + peakCovers
         // T95: with the versions; T170: and a medium area's elevation cap (DEM tiles past it are not pinned).
         val versions = pinned.map { it.versions } + transient.values.map { it.second }
         // T434: an area at z7 alone (a roads row) holds no elevation: it pins none, so an area removed beside it leaves none behind.
         val demTops = pinned.map { r -> if (r.opaque == null && io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.area)) -1 else r.area.demMaxZoom.takeIf { r.opaque == null } }
         val shallow = pinned.map { r -> r.opaque == null && io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.area) } // T434: no deeper tile
-        pinInputs = PinInputs(pinned.map { it.id }, covers, versions, demTops, shallow) // T386: before [current], which [pinnedByOthers] keys on
-        current = AreaPins(covers, versions, demTops, shallow, cellView) // T443c: the per-cell version is the truth for `holds`
+        pinInputs = PinInputs(pinned.map { it.id }, covers, versions, demTops, shallow, inBlocks) // T386: before [current], which [pinnedByOthers] keys on
+        current = AreaPins(covers, versions, demTops, shallow, cellView, inBlocks) // T443c: the per-cell version is the truth for `holds`
         wantMemo = wantsByRecord() // T443c
         // T421: the trip's stretch apart from the records, for its row's size ([tripBytes])
-        recordPins = AreaPins(covers.take(pinned.size), versions.take(pinned.size), demTops, shallow)
+        recordPins = AreaPins(covers.take(pinned.size), versions.take(pinned.size), demTops, shallow, inBlocks = inBlocks)
         transientPins = if (transient.isEmpty()) AreaPins.NONE else AreaPins(transient.values.map { it.first }, transient.values.map { it.second })
         if (!same) onPinsChanged?.let { hook -> Thread(hook, "areas-recount").apply { isDaemon = true }.start() }
         list = all

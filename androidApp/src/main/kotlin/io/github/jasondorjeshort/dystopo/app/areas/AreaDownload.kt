@@ -1613,6 +1613,21 @@ object AreaDownload {
         return j.stalled != null
     }
 
+    /** T572a: the logs read for [fetchedLogOf], with their files' time and length. */
+    private val loggedMemo = HashMap<String, Triple<Long, Long, FetchedLog>>()
+
+    /** T572a: the tiles area [id]'s download fetched, across its runs: the running one's own, else the file's, read again only when it changed. */
+    fun fetchedLogOf(id: String): FetchedLog? {
+        job?.takeIf { it.id == id }?.let { return it.fetchedLog }
+        val f = fetchedFile(id).takeIf { it.isFile } ?: return null
+        val time = f.lastModified()
+        val length = f.length()
+        synchronized(loggedMemo) { loggedMemo[id]?.takeIf { it.first == time && it.second == length }?.let { return it.third } }
+        val l = runCatching { FetchedLog.parse(MiniJson.parseObject(f.readText())) }.getOrNull() ?: return null
+        synchronized(loggedMemo) { loggedMemo[id] = Triple(time, length, l) }
+        return l
+    }
+
     /** T443b: where a download keeps the tiles it fetched from the network across its runs, beside its manifest. */
     fun fetchedFile(id: String): java.io.File = java.io.File(Areas.manifestFile(id).parentFile, "$id.fetched.json")
 
@@ -2547,6 +2562,10 @@ class FetchedLog {
         private set
 
     val isEmpty: Boolean @Synchronized get() = fetchedTiles == 0L
+
+    /** T572a: whether tile z/x/y of [route] was fetched. */
+    @Synchronized
+    fun has(route: String, z: Int, x: Int, y: Int): Boolean = sets[route]?.get(z)?.contains(x, y) == true
 
     /** Tile z/x/y of [route] fetched ([bytes]); true when this download had fetched it before. */
     @Synchronized

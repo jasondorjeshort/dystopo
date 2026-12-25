@@ -8,6 +8,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockPick
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.mvt.Feature
@@ -65,10 +66,10 @@ class HorizonDataPeaksTest {
     private class Source(val holding: Holdings.Holding, val copy: String = holding.id, val tile: (Int, Int, Int) -> ByteArray?)
 
     /** The door over [sources]: the maps and the areas, each read by its copy's name alone; the server set now is another than any area's. */
-    private fun door(sources: List<Source>): (Int, Int, Int) -> List<HorizonData.PeakMap> {
+    private fun door(sources: List<Source>, schema: MapSchema = MapSchema.PUBLIC): (Int, Int, Int) -> List<HorizonData.PeakMap> {
         val (maps, areas) = sources.map { it.holding }.partition { it.kind == Holdings.Kind.MAP }
         fun of(copy: String, z: Int, x: Int, y: Int) = sources.firstOrNull { it.copy == copy }?.tile?.invoke(z, x, y)
-        val held = HeldTiles(maps, { areas }, { null }, { _, _ -> null }, sourceSet = true, readCopy = { copy, z, x, y, _ -> of(copy, z, x, y) }, readMap = { copy, _, z, x, y -> of(copy, z, x, y) }, onlineReads = { _, _ -> "set.example_8765/osm" })
+        val held = HeldTiles(maps, { areas }, { null }, { _, _ -> null }, sourceSet = true, readCopy = { copy, z, x, y, _ -> of(copy, z, x, y) }, readMap = { copy, _, z, x, y -> of(copy, z, x, y) }, onlineReads = { _, _ -> "set.example_8765/osm" }, schemaOf = { _, _, _, _ -> schema })
         return HorizonData.inDoorOrder(held, maps)
     }
 
@@ -270,10 +271,10 @@ class HorizonDataPeaksTest {
     }
 
     /** T569: the names over [sources] with the map viewed earlier holding [viewed] at z9 and z10 only (an area's tiles lie in that cache too). */
-    private fun withViewed(sources: List<Source>, viewed: List<Triple<String, Double, Double>>): List<String> {
+    private fun withViewed(sources: List<Source>, viewed: List<Triple<String, Double, Double>>, schema: MapSchema = MapSchema.PUBLIC): List<String> {
         val t = tiles(viewed)
         val cache = { z: Int, x: Int, y: Int -> if (z <= 10) t[Triple(z, x, y)] else null }
-        val first = HorizonData.readPeaks(HorizonData.withCache(door(sources), cache), lat, lon, 10_000.0, 12)
+        val first = HorizonData.readPeaks(HorizonData.withCache(door(sources, schema), cache), lat, lon, 10_000.0, 12)
         return HorizonData.coarserFromCache(first, cache, lat, lon, 10_000.0, 12).found.map { it.name }.sorted()
     }
 
@@ -298,6 +299,16 @@ class HorizonDataPeaksTest {
         val area = areaSource("area", AreaDetail.FULL, rowsAround(listOf(summit), 12), tiles(emptyList()).mapValues { ByteArray(0) })
         assertEquals(listOf("Mount Rainier", "Panorama Point"), withViewed(emptyList(), withPeaks))
         assertEquals(listOf("Panorama Point"), withViewed(listOf(area), withPeaks))
+    }
+
+    @Test
+    fun anAreasEmptyTileHidesAViewedPeakOnlyWhereItsLayersAreKnown() {
+        // T572a: a tile of a server's own schema may lack the peak layer; nothing in it says that there are no peaks.
+        val area = areaSource("area", AreaDetail.FULL, rowsAround(listOf(46.8529 to -121.7603), 12), tiles(emptyList()).mapValues { ByteArray(0) })
+        for ((schema, names) in mapOf(
+            MapSchema.PUBLIC to listOf("Panorama Point"), MapSchema.OUTDOORS to listOf("Panorama Point"),
+            MapSchema.UNKNOWN to listOf("Mount Rainier", "Panorama Point"), MapSchema.MIXED to listOf("Mount Rainier", "Panorama Point"),
+        )) assertEquals(names, withViewed(listOf(area), withPeaks, schema), "$schema")
     }
 
     @Test
