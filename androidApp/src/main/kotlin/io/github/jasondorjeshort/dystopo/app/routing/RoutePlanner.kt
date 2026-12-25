@@ -11,6 +11,7 @@ import io.github.jasondorjeshort.dystopo.app.TileService
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.gunzip
 import io.github.jasondorjeshort.dystopo.app.online.HeapGuard
+import io.github.jasondorjeshort.dystopo.app.online.settled
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.gpx.Gpx
 import io.github.jasondorjeshort.dystopo.gpx.GpxDocument
@@ -878,7 +879,7 @@ object RoutePlanner {
         val ext = io.github.jasondorjeshort.dystopo.app.search.AreaTiles.EXT
         val tiles = io.github.jasondorjeshort.dystopo.routing.RoadNameTiles { z, x, y ->
             packs?.let { app.leaseTiles().use { app.tiles.packs.osmCandidates(z, x, y).firstNotNullOfOrNull { it.tile(z, x, y) } } } // T578b: from the maps as they are open now: switching one closes those the plan began with
-                ?: held?.let { h -> prefixes.firstNotNullOfOrNull { p -> h.read(p, z, x, y, ext)?.let { io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.gunzipIfNeeded(it) } } }
+                ?: held?.let { h -> h.settled { prefixes.firstNotNullOfOrNull { p -> h.read(p, z, x, y, ext) } }?.let { io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.gunzipIfNeeded(it) } }
         }
         return io.github.jasondorjeshort.dystopo.routing.RoadNames(tiles).also { lastRoadNames = it }
     }

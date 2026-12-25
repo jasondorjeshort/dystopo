@@ -8,8 +8,11 @@ import io.github.jasondorjeshort.dystopo.app.online.DirectSources
 import io.github.jasondorjeshort.dystopo.app.online.Fetch
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.AppSettings
+import io.github.jasondorjeshort.dystopo.app.blocks.asTile
+import io.github.jasondorjeshort.dystopo.app.blocks.isTile
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.OnlineTiles
+import io.github.jasondorjeshort.dystopo.app.online.steady
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
@@ -55,8 +58,8 @@ import java.util.concurrent.atomic.AtomicLong
  * 2. Every DEM and vector tile of the manifest goes through the online fetcher (the same path the map uses, so the
  *    map later finds them in the cache with the network off), six at a time, low zooms first. Tiles a pack already
  *    holds are skipped; tiles already cached are not fetched again, so running the download again resumes it.
- *    Each fetched tile is checked (a DEM tile must be a PNG, a vector tile must not fail to unzip); a bad one is
- *    dropped from the cache and counted under `invalid`. Failed tiles are tried once more at the end.
+ *    Each fetched tile is checked from its first byte to its last ([isTile]); a bad one is dropped from the cache,
+ *    counted under `invalid` and a failed tile. Failed tiles are tried once more at the end.
  * 3. With `contours`, the contour tiles of the corridor are made and cached too (they are otherwise made on the
  *    phone when first shown, from the cached DEM, also offline).
  *
@@ -1341,7 +1344,7 @@ object AreaDownload {
         val anyPack = runCatching { app.tiles.packs.regions.isNotEmpty() }.getOrDefault(true)
         val held = OnlineService.get(app).heldReader
         return heldWithPacks(
-            cached = { key -> ext[key.route]?.let { e -> prefixes.getValue(key.route).let { c -> if (onDisk) c.fold(0L) { m, p -> m or held.maskOnDisk(p, e, key) } else Areas.cellMask(c, e, key) } } },
+            cached = { key -> ext[key.route]?.let { e -> prefixes.getValue(key.route).let { c -> if (onDisk) held.steady { c.fold(0L) { m, p -> m or held.maskOnDisk(p, e, key) } } else Areas.cellMask(c, e, key) } } },
             inPack = { key, x, y -> inPack(area, key.route, key.z, x, y) }, anyPack = anyPack, packs = packs,
         )
     }
@@ -1528,7 +1531,7 @@ object AreaDownload {
             service.blocks, service.heldReader, { Areas.wantedBlocks.now().let { BlockGather.Wanted(it.commits, it.generation) } }, main.copyOf, main.fetch,
             dropLoose = { keys -> keys.forEach { service.cache.remove(it) } }, elevationDeepest = { deepest },
             dateOf = { t -> ledger.records(Cells.keyOf(own.key, t.key.layer.route, t.z, t.x, t.y)).firstOrNull { it.version == t.copy.substringAfter('@', "") }?.fetchedAtMs?.takeIf { it > 0 } },
-            takes = { t, tile -> tile.bytes?.let { b -> valid(t.key.layer.route, b) && !(j.direct && t.key.layer == BlockLayer.ELEVATION && DirectSources.coarserThanDownload(t.z, b, deepest)) } == true },
+            takes = { t, tile -> tile.bytes?.let { b -> isTile(t.key.layer, b) && !(j.direct && t.key.layer == BlockLayer.ELEVATION && DirectSources.coarserThanDownload(t.z, b, deepest)) } == true },
             before = { k -> if (j.auto != null) io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.reached(k.layer.route, k.z, k.x, k.y) }, // T578b: before the tiles change
         )
         val held = heldTiles(j.area, fetcher, j.manifest!!.items.filterIsInstance<TilesItem>(), onDisk = true)
@@ -1763,13 +1766,11 @@ object AreaDownload {
             j.sharpened.incrementAndGet()
             got = ask()
         }
-        if (got.let { it is Fetch.Hit && it.cached && !valid(route, it.bytes) }) { dropInvalid(); got = ask() }
+        if (got.let { it is Fetch.Hit && it.cached && !isTile(t.key.layer, it.bytes) }) { dropInvalid(); got = ask() }
+        asTile(t.key.layer, got).let { if (it !== got) { dropInvalid(); got = it } }
         when (val f = got) {
             is Fetch.Hit -> {
-                if (!valid(route, f.bytes)) {
-                    dropInvalid()
-                    got = Fetch.Missing // no elevation: the source has none here, as it was passed over before
-                } else if (f.cached) {
+                if (f.cached) {
                     j.cached.incrementAndGet()
                     j.cachedBytes.addAndGet(f.bytes.size.toLong())
                 } else {
@@ -1795,11 +1796,6 @@ object AreaDownload {
             }
         }
         return if (!own && got is Fetch.Missing) Fetch.Unavailable("not on that phone") else got
-    }
-
-    private fun valid(route: String, bytes: ByteArray): Boolean = when (route) {
-        AreaManifest.ROUTE_DEM -> bytes.size > 8 && bytes[0] == 0x89.toByte() && bytes[1] == 'P'.code.toByte() && bytes[2] == 'N'.code.toByte() && bytes[3] == 'G'.code.toByte()
-        else -> true
     }
 
     /**

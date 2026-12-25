@@ -178,6 +178,19 @@ class BlockStore internal constructor(
      */
     @Volatile var onChange: ((Change) -> Unit)? = null
 
+    /**
+     * T572a: raised whenever a file is placed or is no longer held, before anything it replaces goes: a reader that found a tile in no
+     * place, while this moved, looks again ([io.github.jasondorjeshort.dystopo.app.online.settled]).
+     */
+    @Volatile var changes = 0L
+        private set
+
+    /** T572a: told of a block whose new file is placed, before those it replaces go: which copy serves it is asked anew. Under no lock. */
+    @Volatile var onPlaced: ((BlockKey) -> Unit)? = null
+
+    /** Called before a tile of a listed file is read, for the tests. */
+    @Volatile internal var onRead: ((Held) -> Unit)? = null
+
     /** Changes not told yet. */
     private val untold = ArrayList<Change>()
 
@@ -334,6 +347,7 @@ class BlockStore internal constructor(
     /** Tile z/x/y of [held]. */
     fun tile(held: Held, z: Int, x: Int, y: Int): TileAnswer {
         settle()
+        onRead?.invoke(held)
         val got = reading(held) { o ->
             try {
                 o.trunk?.tile(z, x, y) ?: o.block?.let { b -> if (BlockKey.of(b.key.layer, z, x, y) == b.key) b.tile(BlockTiles.index(b.key, z, x, y)) else null }
@@ -627,7 +641,10 @@ class BlockStore internal constructor(
     }
 
     /** The new file; those it replaces go only when its name is known to be on the disk. */
-    private fun Pair<Held, Boolean>.replacing(ids: Collection<String>, safe: (Held) -> Boolean): Held = also { (new, synced) -> if (synced && safe(new)) delete(ids - new.id) }.first
+    private fun Pair<Held, Boolean>.replacing(ids: Collection<String>, safe: (Held) -> Boolean): Held = also { (new, synced) ->
+        onPlaced?.invoke(new.key)
+        if (synced && safe(new)) delete(ids - new.id)
+    }.first
 
     /**
      * A name no file has or is getting: [name] at its time, or later by as little as it takes ([newest]: past every held one of
@@ -682,6 +699,9 @@ class BlockStore internal constructor(
         return held to synced
     }
 
+    /** T572a: whether the name of [held] is on the disk now, so that a power cut cannot take it back: its folders are synced again. */
+    fun secured(held: Held): Boolean = !held.write.gone && generateSequence(File(root, held.path).parentFile) { d -> d.parentFile.takeIf { d != root.parentFile } }.all { sync(it) }
+
     private fun sync(dir: File): Boolean = try {
         syncFolder(dir)
         true
@@ -713,7 +733,10 @@ class BlockStore internal constructor(
                     forget(held)
                     gone += id
                     dirs += file.parentFile!!
-                } else held.write.gone = false
+                } else {
+                    held.write.gone = false
+                    changes++ // who found it gone looks again
+                }
             }
         }
         dirs.forEach { sync(it) }
@@ -745,6 +768,7 @@ class BlockStore internal constructor(
     }
 
     private fun remember(held: Held) {
+        changes++
         count(held, 1)
         if (held.isTrunkFile) trunks += held else noting(held) { placeOf(held).let { m -> code(held.key).let { m[it] = m[it].orEmpty() + held } } }
     }
@@ -785,7 +809,7 @@ class BlockStore internal constructor(
 
     /** Whether that very file was held; it is not after. */
     private fun forget(held: Held): Boolean = (if (held.isTrunkFile || held.inTrunkFile) trunks.firstOrNull { it.write === held.write }?.also { trunks -= it } else held.takeIf { noting(held) { take(held) } })
-        ?.also { count(it, -1) } != null
+        ?.also { changes++; count(it, -1) } != null
 
     private fun take(held: Held): Boolean {
         val m = placeOf(held)

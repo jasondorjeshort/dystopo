@@ -5,6 +5,7 @@ import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.online.settled
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
@@ -101,8 +102,7 @@ object CacheTiles {
         val zooms = lists.keys.sorted()
         val src = TileListSource("$KEY:${pre.joinToString(",")}", zooms.first(), zooms.last(), midLat(lists), lists, zooms) { z, x, y ->
             Foreground.block() // ADR 0071: off the screen the build waits
-            for (p in pre) held.read(p, z, x, y, AreaTiles.EXT)?.takeIf { it.isNotEmpty() }?.let { return@TileListSource OnlineFetcher.gunzipIfNeeded(it) }
-            null
+            held.settled { pre.firstNotNullOfOrNull { p -> held.read(p, z, x, y, AreaTiles.EXT)?.takeIf { it.isNotEmpty() } } }?.let(OnlineFetcher::gunzipIfNeeded)
         }
         val planned = lists.mapValues { it.value.size }
         return Found(AreaTiles.Scan(src, planned, planned.mapValues { 0 }, zooms, System.currentTimeMillis() - t0, bytes), pre, keys.size, skipped)

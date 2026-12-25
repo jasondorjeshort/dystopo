@@ -83,6 +83,7 @@ class OnlineService private constructor(private val app: DystopoApp) {
         cache.clearHooks += { l.cleared(cache.generation) }
         cache.onIndex += heldReader.unlessMoved(l::indexChanged)
         heldReader.follow(l::indexChanged) { key, again -> picks.blockChanged(key, again) }
+        blocks.onPlaced = { key -> picks.blockChanged(key, again = false) } // T572a: a pick may name a version whose block goes next
         l.onRecord = { picks.recordChanged(it) } // T565b: here, not by [picks]: the load below may make those before `cells` is set
         cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { between, tile, other -> cache.forEachTile(between, tile, other); between(); heldReader.forEachBlockKey(f = other) }; picks.reconsider() }, "cell-ledger-load").apply { isDaemon = true }.start() } // T565b: its marks and dates rank the copies
     }

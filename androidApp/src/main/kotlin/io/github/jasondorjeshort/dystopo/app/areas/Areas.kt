@@ -22,6 +22,8 @@ import io.github.jasondorjeshort.dystopo.packs.HeldHere
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.io.File
 import io.github.jasondorjeshort.dystopo.app.objectStateOf
+import io.github.jasondorjeshort.dystopo.app.online.settledYes
+import io.github.jasondorjeshort.dystopo.app.online.steady
 
 /**
  * T75: the phone's areas of interest (design principle 4). An area is a box or a route corridor with a zoom range
@@ -640,9 +642,7 @@ object Areas : VersionPins {
      */
     fun cellMask(prefixes: List<String>, ext: String, key: io.github.jasondorjeshort.dystopo.areas.CellKey): Long {
         val held = OnlineService.get(app).heldReader
-        var m = 0L
-        for (p in prefixes) m = m or held.mask(p, ext, key)
-        return m
+        return held.steady { prefixes.fold(0L) { m, p -> m or held.mask(p, ext, key) } }
     }
 
     /**
@@ -1137,7 +1137,7 @@ object Areas : VersionPins {
         val covers = pinned.map { r -> coverMemo.getOrPut(r.id) { if (r.opaque != null) AreaPins.cover(opaquePinArea(r.area, AreaDownload.heapTiles())) else pinCover(r.area) } } + // T443b: whole cells
             transient.values.map { it.first }
         // T572a: only while its download is done and no raise waits: until then what it will take from the loose tiles stays.
-        val inBlocks = pinned.map { it.blocksOnly && it.state == "done" && it.raise == null }
+        val inBlocks = pinned.map { it.needsNoLoose }
         val same = covers + peakCovers == pinCovers && inBlocks == pinInputs.inBlocks // T403: the peak names rows' covers count too (the pinned bytes)
         pinCovers = covers + peakCovers
         // T95: with the versions; T170: and a medium area's elevation cap (DEM tiles past it are not pinned).
@@ -1204,12 +1204,13 @@ object Areas : VersionPins {
     internal fun blockTotals(): io.github.jasondorjeshort.dystopo.app.blocks.BlockStore.Bytes = OnlineService.get(app).blocks.totals
 
     /** T572a: what the areas want in blocks ([WantedBlocks]). */
-    internal val wantedBlocks = WantedBlocks { awaitLoaded(); if (ready && !partlyRead) list else null }
+    internal val wantedBlocks = WantedBlocks { awaitLoaded(); listState().known }
+
+    private fun listState() = ListState(list, ready, partlyRead, unreadable.size)
 
     /** T572a: what a release is judged by: nothing goes while a record on the list could not be read at all. */
-    internal fun releasePlan(): io.github.jasondorjeshort.dystopo.areas.BlockPlan = wantedBlocks.now().let { w ->
-        io.github.jasondorjeshort.dystopo.areas.BlockPlan(w.most.takeIf { unreadable.isEmpty() }, w.generation, System.currentTimeMillis(), copies = { emptyList() }, offer = { null })
-    }
+    internal fun releasePlan(): io.github.jasondorjeshort.dystopo.areas.BlockPlan = wantedBlocks.now().let { listState().releasePlan(it) }
+
     /**
      * T572a: after a run of [id]'s download: an area held whole of whose tiles none is loose is in blocks alone ([Record.blocksOnly]).
      * It is asked for each finished run, whatever that fetched. A run that ended otherwise never sets the mark, and takes it off
@@ -1228,7 +1229,7 @@ object Areas : VersionPins {
         val now = fetcher.sourceList.associateBy { it.key }
         return synchronized(this) {
             val r = get(id) ?: return 0
-            if (!ready || partlyRead || unreadable.isNotEmpty()) return 0
+            if (!listState().mayRelease) return 0
             val others = list.filter { it.id != id }
             dropOlder(service.blocks, service.heldReader, wantedBlocks.of(r), { source, layer -> now[source]?.prefix(layer.route) }, gone) { source ->
                 WantedBlocks { if (source in gone) others.filter { source in it.versions.keys } else others }.now().most
@@ -1258,13 +1259,15 @@ object Areas : VersionPins {
 
     fun cached(route: String, path: String, source: String? = null): Boolean {
         val held = OnlineService.get(app).heldReader
-        return keyPrefixes(route, source).any { held.has(it, path) }
+        val copies = keyPrefixes(route, source)
+        return held.settledYes { copies.any { held.has(it, path) } }
     }
 
     /** T95: whether tile [path] of [route] is cached at the current version of some source (not only at an older one a pin holds). */
     fun cachedCurrent(route: String, path: String, source: String? = null): Boolean {
         val held = OnlineService.get(app).heldReader
-        return keyPrefixes(route, source, held = false).any { held.has(it, path) }
+        val copies = keyPrefixes(route, source, held = false)
+        return held.settledYes { copies.any { held.has(it, path) } }
     }
 
     fun manifestFile(id: String) = File(dir, "$id.json")
@@ -1694,6 +1697,12 @@ internal fun packSpan(c: io.github.jasondorjeshort.dystopo.packs.PackCoverage, r
     while (hi >= lo && !ov(hi) && n++ < 3) hi--
     return if (lo <= hi && ov(lo) && ov(hi)) lo..hi else null
 }
+
+/**
+ * T572a: whether the pins leave the loose tiles of this area to the budget: it is in blocks alone, its download is done and no raise
+ * of its detail waits. Until then it may still take from the loose tiles, which must be there.
+ */
+internal val Areas.Record.needsNoLoose: Boolean get() = blocksOnly && state == "done" && raise == null
 
 /** Pure, tested: [Areas.markBlocks]' rule for [r] as its run left it; [anyLoose]: [AreaCopies.anyLoose]. */
 internal fun blocksOnlyAfter(r: Areas.Record, looseLeft: Boolean, anyLoose: () -> Boolean): Boolean {

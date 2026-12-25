@@ -303,16 +303,7 @@ class OnlineFetcher(
     fun get(route: String, path: String, transform: (ByteArray) -> ByteArray = { it }, fresh: Boolean = false): Fetch {
         requests.incrementAndGet()
         for (s in sourceList) maybeCheckVersions(s)
-        for (s in sourceList) {
-            held.read(s.prefix(route), path)?.let {
-                if (!(it.isEmpty() && route in EMPTY_IS_MISS)) {
-                    cacheHits.incrementAndGet()
-                    s.cacheHits.incrementAndGet()
-                    return Fetch.Hit(it, cached = true, source = s.key)
-                }
-            }
-        }
-        if (!fresh) pinnedVersion(route, path)?.let { return it }
+        held.settled { currentVersion(route, path) ?: if (fresh) null else pinnedVersion(route, path) }?.let { return it }
         var unavailable: Fetch.Unavailable? = null
         for (s in networkOrder) {
             when (val f = getFrom(s, route, path, transform)) {
@@ -329,7 +320,9 @@ class OnlineFetcher(
      * pinned areas hold; null otherwise. Never the network, and nothing is recorded: no request, no negative-cache entry
      * (the wider-zoom fallback asks for the ancestors of a tile it could not fetch, [WiderZoom]).
      */
-    fun cachedOnly(route: String, path: String): ByteArray? {
+    fun cachedOnly(route: String, path: String): ByteArray? = held.settled { cachedNow(route, path) }
+
+    private fun cachedNow(route: String, path: String): ByteArray? {
         for (s in sourceList) {
             held.read(s.prefix(route), path)?.let { if (!(it.isEmpty() && route in EMPTY_IS_MISS)) return it }
         }
@@ -346,7 +339,7 @@ class OnlineFetcher(
 
     /** T254: true when [cachedOnly] would find tile [path] of [route] (the current versions without reading the bytes). */
     fun hasCached(route: String, path: String): Boolean =
-        sourceList.any { held.has(it.prefix(route), path) } || (!pins.pins().isEmpty && cachedOnly(route, path) != null)
+        held.settledYes { sourceList.any { held.has(it.prefix(route), path) } || (!pins.pins().isEmpty && cachedNow(route, path) != null) }
 
     /**
      * T572a: tile [path] of [route] from [source] (its key) alone, at the version it has now, for a download that saves it in a
@@ -464,6 +457,20 @@ class OnlineFetcher(
         }
     }
 
+    /** Tile [path] of [route] as the phone holds it at the version a source has now, or null. */
+    private fun currentVersion(route: String, path: String): Fetch.Hit? {
+        for (s in sourceList) {
+            held.read(s.prefix(route), path)?.let {
+                if (!(it.isEmpty() && route in EMPTY_IS_MISS)) {
+                    cacheHits.incrementAndGet()
+                    s.cacheHits.incrementAndGet()
+                    return Fetch.Hit(it, cached = true, source = s.key)
+                }
+            }
+        }
+        return null
+    }
+
     /** T95: tile [path] of [route] under a version a pinned area holds (not the current one), or null. T443c: the newest first ([heldOrder]). */
     private fun pinnedVersion(route: String, path: String): Fetch.Hit? {
         val name = VERSION_OF[route] ?: return null
@@ -501,7 +508,9 @@ class OnlineFetcher(
      * T443c (`GET /areas/cells` `servedAt`): where [get] reads tile [path] of [route] now with no network: the source, the version
      * (`current` when it is the source's current one) and the cache key; null when the phone holds it at no version.
      */
-    fun servedAt(route: String, path: String): Map<String, Any?>? {
+    fun servedAt(route: String, path: String): Map<String, Any?>? = held.settled { servedNow(route, path) }
+
+    private fun servedNow(route: String, path: String): Map<String, Any?>? {
         val name = VERSION_OF[route]
         for (s in sourceList) {
             val c = s.prefix(route)
