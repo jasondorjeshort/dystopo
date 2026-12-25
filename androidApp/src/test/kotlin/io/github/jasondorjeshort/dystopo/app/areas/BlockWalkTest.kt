@@ -281,15 +281,17 @@ class BlockWalkTest {
     /** A stop: no further block, and no cell is whole before its last block. */
     @Test
     fun aStopIsBetweenBlocksAndTellsNoCellTooEarly() {
-        val w = World(dem, dem2) // each cell lies over both
+        val w = World(dem, dem2) // the cells of z13 and z14 lie over both, one of z15 in each
         val walked = w.statuses()
         val first = BlockWalk.plan(walked, walked, byPlan = false).take(1)
         w.walk().run(first, walked)
         assertEquals(21, w.asked.size)
-        assertEquals(emptyList(), w.whole, "their other tiles are not there")
+        assertEquals(listOf(Cells.keyOf("s", "dem", 15, 5280, 11520)), w.whole.map { it.key }, "the other tiles of those over both are not there")
+        w.whole.clear()
         w.halt = { true }
         w.walk().run(BlockWalk.plan(walked, walked, byPlan = false), walked)
         assertEquals(21, w.asked.size, "stopped")
+        assertEquals(emptyList(), w.whole)
         w.halt = { false }
         w.walk().run(BlockWalk.plan(walked, walked, byPlan = false), walked)
         assertEquals(w.cells.size, w.whole.size)
