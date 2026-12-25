@@ -185,6 +185,10 @@ asked = [dict(line("/camera?lat=1&lon=2"), method="POST", ts="2026-10-27T00:00:0
          dict(line("/osm/10/1/2.pbf", status=503), ts="2026-10-27T00:00:01.100Z", ms=5), dict(line("/osm/10/1/2.pbf"), ts="2026-10-27T00:00:02.100Z", ms=5)]
 again = [dict(ln, ts=str(ln["ts"]).replace("00:00:0", "00:00:1")) for ln in asked[1:]]
 assert ac.whole_seconds(asked) == (2.5, "contours/10/1/2") == ac.whole_seconds(asked + again), ac.whole_seconds(asked + again)  # a refresh after it adds nothing
+kept = dict(line("/osm/10/1/3.pbf"), ts="2026-10-27T00:00:12.000Z", ms=9)  # on the map from the view before: only the refresh asks for it
+assert ac.whole_seconds(asked + again + [kept], {"osm/10/1/3"}) == (2.5, "contours/10/1/2"), ac.whole_seconds(asked + again + [kept], {"osm/10/1/3"})
+assert ac.whole_seconds(asked + again + [kept]) == (11.0, "osm/10/1/3")  # never asked for before: a hole until then
+assert ac.whole_seconds(asked, {"contours/10/1/2"}) == (2.5, "contours/10/1/2")  # asked for with the view's own, no refresh
 assert ac.whole_seconds(asked[1:]) == (None, None) == ac.whole_seconds(asked[:1]) == ac.whole_seconds(None)
 assert ac.refreshes_made({}) == ac.refreshes_made(None)
 o = {"behind": {"dem": {"refreshes": 1}}, "stalledOsm": {"sourceRefreshes": 2, "lastSourceRefresh": {"at": 5}}}

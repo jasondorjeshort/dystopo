@@ -820,19 +820,34 @@ def tile_of_path(path):
     return str(path or "").rsplit(".", 1)[0].strip("/").split("/", 1)[-1]
 
 
-def whole_seconds(view_lines):
+def tile_asks(lines):
+    """T602: the tile requests among lines of the request log: [(source/z/x/y, its group, asked at, answered at, whether with a tile or none)]."""
+    out = []
+    for ln in lines or []:
+        group = next((k for k, g in DRAWS_GROUPS.items() if ln.get("route") in g), None)
+        if group and ln.get("ts"):
+            at = datetime.datetime.fromisoformat(str(ln["ts"]).replace("Z", "+00:00")).timestamp()
+            out.append((f"{ln['route']}/{tile_of_path(str(ln.get('path')).split('?', 1)[0])}", group, at, at + (ln.get("ms") or 0) / 1000, (ln.get("status") or 500) < 500))
+    return out
+
+
+def whole_seconds(view_lines, had=()):
     """T602: (seconds, tile): from the camera's move until the last of the view's tiles had its first answer: from then on the picture has no
     hole, whatever is made again after it. From the view's lines (`ts` is when a request came, `ms` how long its answer took); an
-    answer 5xx is none. (None, None) without the move or a tile. MapLibre's own time to draw the last tile is not in it."""
-    def at(ln):
-        return datetime.datetime.fromisoformat(str(ln["ts"]).replace("Z", "+00:00")).timestamp()
-    lines = [ln for ln in view_lines or [] if ln.get("ts")]
-    moved = [at(ln) for ln in lines if str(ln.get("path")).split("?", 1)[0] == "/camera" and ln.get("method") == "POST"]
-    first = {}
-    for ln in lines:
-        if any(ln.get("route") in g for g in DRAWS_GROUPS.values()) and (ln.get("status") or 500) < 500:
-            t, end = f"{ln['route']}/{tile_of_path(str(ln.get('path')).split('?', 1)[0])}", at(ln) + (ln.get("ms") or 0) / 1000
+    answer 5xx is none. [had]: the tiles asked for before this view. One of them that comes only as its source is made again was on the
+    map all along (kept from an earlier view) and does not count: it once made a view look 3 s slower than it was.
+    (None, None) without the move or a tile. MapLibre's own time to draw the last tile is not in it."""
+    moved = [datetime.datetime.fromisoformat(str(ln["ts"]).replace("Z", "+00:00")).timestamp() for ln in view_lines or []
+             if ln.get("ts") and str(ln.get("path")).split("?", 1)[0] == "/camera" and ln.get("method") == "POST"]
+    first, begun, again = {}, {}, {}
+    for t, group, at, end, ok in sorted(tile_asks(view_lines), key=lambda a: a[2]):
+        if ok:
+            if t in first:
+                again.setdefault(group, at)
+            else:
+                begun[t] = (group, at)
             first[t] = min(first.get(t, end), end)
+    first = {t: end for t, end in first.items() if not (t in had and begun[t][1] >= again.get(begun[t][0], float("inf")) - 0.5)}
     if not moved or not first:
         return None, None
     last = max(first, key=first.get)
@@ -2464,6 +2479,7 @@ def tour(state):
 
     reports, rasters = [], []
     state.update(reports=reports, server=server, planned=views)  # T557
+    had = set()  # T602: the tiles asked for before the view at hand
     try:  # T602: what the launch's own view fetched behind it is drawn before the first view, which is not charged with it
         summary["launchBehindWaitS"], timed_out = behind_wait(server, look_s=LOOK_S)
         if timed_out:  # what never came to rest
@@ -2624,7 +2640,8 @@ def tour(state):
                                      else "no request log (an app without GET /stats/requests)"))
         else:  # each tile drawn once, or again for a tile that changed
             rep["draws"], problems = draws_check(view_lines)
-            rep["wholeSeconds"], rep["wholeLast"] = whole_seconds(view_lines)
+            rep["wholeSeconds"], rep["wholeLast"] = whole_seconds(view_lines, had)
+            had |= {a[0] for a in tile_asks(view_lines)}
             c["draws"] = not problems
             if problems:
                 rep["drawnTooOften"] = problems
