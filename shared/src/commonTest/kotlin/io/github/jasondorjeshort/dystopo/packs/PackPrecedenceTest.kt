@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.packs
 
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import kotlin.math.floor
+import io.github.jasondorjeshort.dystopo.dem.TileWindows
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -66,5 +67,35 @@ class PackPrecedenceTest {
         assertEquals(day + 8 * 3600_000 + 1000, PackPrecedence.versionMs("20251220_080001_pt"))
         for (name in listOf("", "abc", "20251320_080001_pt", "2025")) assertEquals(null, PackPrecedence.versionMs(name), name)
         assertEquals(null, PackPrecedence.dataMs(emptyMap()))
+    }
+
+    /** T602: an elevation tile at a map's edge is whole where the file says so, or one of our writers made it. */
+    @Test
+    fun theFileSaysWhetherItsElevationIsWholeAtTheEdge() {
+        val ours = mapOf("format" to "png", "encoding" to "terrarium", "tileSize" to 256.0, "source" to "best", "noDataMeters" to 0.0, "verticalDatum" to "EGM2008")
+        assertEquals(true, PackPrecedence.wholeElevation(ours))
+        assertEquals(true, PackPrecedence.wholeElevation(ours + mapOf("source" to "lidar", "wholeTiles" to true)))
+        // The file's own word goes before what its writer is known for.
+        assertEquals(false, PackPrecedence.wholeElevation(ours + mapOf("wholeTiles" to false)))
+        assertEquals(false, PackPrecedence.wholeElevation(ours + mapOf("source" to "lidar")))
+        assertEquals(false, PackPrecedence.wholeElevation(ours - "noDataMeters"))
+        assertEquals(false, PackPrecedence.wholeElevation(mapOf("format" to "png", "encoding" to "terrarium")))
+        assertEquals(false, PackPrecedence.wholeElevation(emptyMap()))
+    }
+
+    /** T602: a phone's own map from before the key was rendered whole too; which tiles a box cuts. */
+    @Test
+    fun aMapBuiltOnThePhoneIsWholeAtItsEdge() {
+        val phone = mapOf("source" to "best (built on the phone)", "noDataMeters" to 0.0)
+        assertEquals(true, PackPrecedence.wholeElevation(phone))
+        assertEquals(false, PackPrecedence.wholeElevation(phone + mapOf("wholeTiles" to false)))
+        assertEquals(false, PackPrecedence.wholeElevation(phone - "noDataMeters"))
+        val t = PackPrecedence.tileBounds(12, 663, 1442)
+        assertEquals(false, PackPrecedence.atEdge(t, 12, 663, 1442))
+        assertEquals(false, PackPrecedence.atEdge(t, 13, 1326, 2884))
+        assertEquals(true, PackPrecedence.atEdge(t, 11, 331, 721))
+        // A cell without data is written as the sea is: neither is claimed.
+        assertEquals(false, TileWindows.mayLackData(floatArrayOf(1f, -0.5f, 2_000f)))
+        assertEquals(true, TileWindows.mayLackData(floatArrayOf(1f, 0f)))
     }
 }

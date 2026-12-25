@@ -128,6 +128,73 @@ tiles = {k: {"served": 1, "notFound": 0, "errors": 0} for k in ac.SOURCES}
 assert ac.tiles_check(tiles, ["dem", "osm"], [], x, [line("/dem/9/81/180.png", pack=ONLINE)]) == (True, [])
 assert ac.pack_answered([line("/contours/9/82/180.pbf", pack=None), line("/contours/9/82/180.pbf")], "contours") == [line("/contours/9/82/180.pbf")]
 
+# T602: how often a view's tiles are made. The trace of region-z10: ten elevation tiles.
+def view(route, ext, n, sizes):
+    """Each of n tiles asked for once per entry of sizes, answered with that many bytes."""
+    return [dict(line(f"/{route}/11/330/{y}.{ext}?v=1"), bytes=b, ts=f"2026-10-27T00:00:{k:02d}Z") for k, b in enumerate(sizes) for y in range(n)]
+
+
+d, bad = ac.draws_check(view("dem", "png", 10, [5]) + view("contours", "pbf", 5, [5]) + view("osm", "pbf", 4, [5]))
+assert bad == [] and d["dem"] == {"tiles": 10, "made": 10, "times": 1, "limit": 1} and "shade" not in d, (d, bad)
+d, bad = ac.draws_check(view("dem", "png", 10, [5, 5, 5]) + view("contours", "pbf", 5, [5, 5, 5]) + view("osm", "pbf", 4, [5]))
+assert [b.split(":")[0] for b in bad] == ["dem", "contours"] and "no tile came with other bytes" in bad[0], bad  # the triple draw, whatever the app says landed
+changed = [dict(line("/dem/11/330/99.png"), bytes=b, ts=f"2026-10-27T00:00:{k:02d}Z") for k, b in enumerate([5, 9, 9])]
+d, bad = ac.draws_check(view("dem", "png", 10, [5, 5, 5]) + view("contours", "pbf", 5, [5, 5, 5]) + changed)
+assert bad == [] and d["dem"]["changed"] == ["dem/11/330/99"] and d["contours"]["limit"] == 3, (d, bad)  # one that drew a tile; its lines come with it
+d, bad = ac.draws_check(view("dem", "png", 10, [5] * 5) + changed)
+assert len(bad) == 1 and "beside the refresh that drew dem/11/330/99" in bad[0], bad  # a second does not hide behind it
+d, bad = ac.draws_check(view("dem", "png", 10, [5, 5, 5]) + view("osm", "pbf", 4, [5, 9]))
+assert [b.split(":")[0] for b in bad] == ["dem"], bad  # nor the elevation's behind the vector tiles'
+assert ac.draws_check(view("osm", "pbf", 4, [5, 9, 9]))[1] == []  # copies changed: a source ahead, then the source
+assert len(ac.draws_check(view("osm", "pbf", 4, [5, 9, 9, 9]))[1]) == 1  # its own refresh and that one, as before T602
+d, bad = ac.draws_check(view("dem", "png", 10, [5]) + view("dem", "png", 2, [5]) + [line("/dem/11/330/0.png", status=304)] * 9)
+assert bad == [] and d["dem"]["made"] == 12, d  # a tile or two asked for again, and answers without a body, are no redraw
+assert ac.refresh_pending({"behind": {"dem": {"inFlight": 0, "waiting": 0}, "refreshing": False}, "coming": {"elevation": False, "vector": False}}, {"picks": {"served": {"waiting": False}}}) == []
+assert ac.refresh_pending({"behind": {"dem": {"waiting": 2}}}, None) == ["waiting"] and ac.refresh_pending({}, {}) == []  # an older app
+assert ac.refresh_pending({"coming": {"elevation": False, "vector": True}}, {"picks": {"served": {"waiting": True}}}) == ["coming:vector", "served.waiting"]
+
+
+class Quiet:
+    """Answers /online from a list of `coming` (its last one from then on), and notes what was asked."""
+    def __init__(self, coming, waiting=()):
+        self.coming, self.waiting, self.asked = list(coming), list(waiting), []
+
+    def json(self, path, timeout=0):
+        self.asked.append(path)
+        if path == "/holdings":
+            return {"picks": {"served": {"waiting": self.waiting.pop(0) if self.waiting else False}}}
+        return {"coming": {"vector": self.coming.pop(0) if len(self.coming) > 1 else self.coming[0]}}
+
+
+slept, real_sleep = [], ac.time.sleep
+ac.time.sleep = slept.append
+try:
+    q = Quiet([False])
+    assert ac.behind_wait(q) == (0, False) and q.asked == ["/online"] and slept == []  # inside a timed view: one light question
+    q = Quiet([False])
+    assert ac.behind_wait(q, look_s=2.5) == (0, False) and q.asked == ["/online", "/online", "/holdings"] and slept == [2.5]
+    q, slept[:] = Quiet([False, True, False]), []
+    assert ac.behind_wait(q, look_s=2.5)[1] is False and slept == [2.5, 0.5, 2.5], slept  # a refresh the look found is this view's
+    q, slept[:] = Quiet([False], [True]), []
+    assert ac.behind_wait(q, look_s=2.5)[1] is False and slept == [2.5, 0.5, 2.5], slept
+finally:
+    ac.time.sleep = real_sleep
+assert ac.behind_wait(Quiet([True]), max_s=0)[1] is True
+asked = [dict(line("/camera?lat=1&lon=2"), method="POST", ts="2026-10-27T00:00:01.000Z", ms=9, route="/camera"),
+         dict(line("/dem/11/330/1.png"), ts="2026-10-27T00:00:01.500Z", ms=100), dict(line("/contours/10/1/2.pbf"), ts="2026-10-27T00:00:02.000Z", ms=1500),
+         dict(line("/osm/10/1/2.pbf", status=503), ts="2026-10-27T00:00:01.100Z", ms=5), dict(line("/osm/10/1/2.pbf"), ts="2026-10-27T00:00:02.100Z", ms=5)]
+again = [dict(ln, ts=str(ln["ts"]).replace("00:00:0", "00:00:1")) for ln in asked[1:]]
+assert ac.whole_seconds(asked) == (2.5, "contours/10/1/2") == ac.whole_seconds(asked + again), ac.whole_seconds(asked + again)  # a refresh after it adds nothing
+kept = dict(line("/osm/10/1/3.pbf"), ts="2026-10-27T00:00:12.000Z", ms=9)  # on the map from the view before: only the refresh asks for it
+assert ac.whole_seconds(asked + again + [kept], {"osm/10/1/3"}) == (2.5, "contours/10/1/2"), ac.whole_seconds(asked + again + [kept], {"osm/10/1/3"})
+assert ac.whole_seconds(asked + again + [kept]) == (11.0, "osm/10/1/3")  # never asked for before: a hole until then
+assert ac.whole_seconds(asked, {"contours/10/1/2"}) == (2.5, "contours/10/1/2")  # asked for with the view's own, no refresh
+assert ac.whole_seconds(asked[1:]) == (None, None) == ac.whole_seconds(asked[:1]) == ac.whole_seconds(None)
+assert ac.refreshes_made({}) == ac.refreshes_made(None)
+o = {"behind": {"dem": {"refreshes": 1}}, "stalledOsm": {"sourceRefreshes": 2, "lastSourceRefresh": {"at": 5}}}
+assert ac.refreshes_made(o) == ac.refreshes_made(json.loads(json.dumps(o)))
+assert ac.refreshes_made(o) != ac.refreshes_made({**o, "stalledOsm": {"sourceRefreshes": 2, "lastSourceRefresh": {"at": 9}}})  # changed copies: only the time tells
+
 # T185: the HTTP retries, against a local server whose /cut answers announce 100 bytes and send 10 the first `cuts` times.
 class Handler(http.server.BaseHTTPRequestHandler):
     seen = []

@@ -9,13 +9,16 @@ import io.github.jasondorjeshort.dystopo.areas.AssetItem
 import io.github.jasondorjeshort.dystopo.areas.FileItem
 import io.github.jasondorjeshort.dystopo.areas.LocalItem
 import io.github.jasondorjeshort.dystopo.areas.ManifestItem
+import io.github.jasondorjeshort.dystopo.dem.TileWindows
 import io.github.jasondorjeshort.dystopo.geo.BoundingBox
 import io.github.jasondorjeshort.dystopo.geo.TileId
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.maplibre.JsonWriter
 import io.github.jasondorjeshort.dystopo.packs.OsmPackMetadata
 import io.github.jasondorjeshort.dystopo.packs.OsmPackWriter
+import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.packs.PackNames
+import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
 import io.github.jasondorjeshort.dystopo.packs.PackRole
 import io.github.jasondorjeshort.dystopo.pmtiles.ByteSink
 import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesReader
@@ -559,6 +562,8 @@ class BuildRoutes(
         val started = System.nanoTime()
         val provenance = LinkedHashSet<String>()
         val writtenZooms = java.util.TreeSet<Int>()
+        val bounds = PackBounds(job.box.west, job.box.south, job.box.east, job.box.north)
+        var whole = true // T602: no edge tile has a cell that may be without data
         DemPmtilesWriter(out).use { w ->
             for (z in job.demZooms) {
                 pump(job, WebMercator.tilesCovering(job.box, z), demWindow, { t -> live.liveDemAsync(t.z, t.x, t.y) }) { t, d ->
@@ -568,6 +573,7 @@ class BuildRoutes(
                     if (d.provenance.isEmpty()) job.dem.empty.incrementAndGet()
                     else {
                         w.add(t, d.png)
+                        if (whole && PackPrecedence.atEdge(bounds, t.z, t.x, t.y)) whole = !TileWindows.mayLackData(demDecoder.elevations(d.png, 256, 256))
                         job.dem.written.incrementAndGet()
                         provenance += d.provenance
                         writtenZooms += t.z
@@ -584,7 +590,7 @@ class BuildRoutes(
                 name = "${job.name}-dem", tileSize = 256, bounds = TileSets.geoJsonBounds(job.box),
                 minzoom = writtenZooms.first(), maxzoom = writtenZooms.last(), source = "best",
                 attribution = registry.attribution(ids), attributionHtml = registry.attributionHtml(ids), provenance = ids,
-                license = TileSets.licenseExpression(ids, registry),
+                license = TileSets.licenseExpression(ids, registry), wholeTiles = whole,
             )
             // The header's zooms are the ones that have tiles (a viewer asks nothing outside them).
             w.finish(meta, job.box, writtenZooms.first(), writtenZooms.last())

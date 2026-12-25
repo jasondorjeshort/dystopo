@@ -83,6 +83,9 @@ class Pack(val name: String, val file: File) : AutoCloseable {
 
     val metadata: Map<String, Any?> by lazy { synchronized(lock) { runCatching { reader.metadata() }.getOrDefault(emptyMap()) } }
 
+    /** T602: an elevation map whose tiles at its edge are whole ([PackPrecedence.wholeElevation]); its metadata is read once. */
+    val wholeElevation: Boolean by lazy { runCatching { PackPrecedence.wholeElevation(metadata) }.getOrDefault(false) }
+
     /** The `attribution` metadata field with any HTML tags removed. */
     val attribution: String
         get() = (metadata["attribution"] as? String).orEmpty().replace(Regex("<[^>]*>"), "").trim()

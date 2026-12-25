@@ -137,13 +137,17 @@ goes by when it was fetched), for the pick, the terrain reads and the blend at i
   the map's where its own tile next door names it. The made tile is no copy's: only `osmTile` gets it, its `ETag` is of both
   copies' names and stored sizes, and `read`, `find` and `at` never give it. Roads and parks are the whole tile's alone, so what
   only the map's schema says of them (a wilderness's dotted line) ends with the edge tile.
+  Known and left (T602): a lake's name also depends on what the tile next door is drawn from, which neither the `ETag` nor
+  `ServedTiles` sees. When that changes, the source is made again and every tile asked for, so the name comes out right; only while
+  an area is being downloaded can the edge tile be answered 304 and keep the old choice, the lake then named twice or not at all
+  until the tile is next made. Seeing it would take up to eight more looks at the copies for each edge tile, on each ask and each look.
 - **What a reader asks for a block:** `OnlineService.get().picks` (`TileService.picks`): `block(key)` gives the `HeldBlock`: `pick`,
   `parts` (every copy, best first, with its tiles), `holders(z, x, y)`, `id`. `HeldBlock.keyOver` is a tile's block. A copy named
   `map:<name>@<identity>` is an offline map's archive, any other is asked of the held reader. `PackSet.osmFor` and `demFor`
   follow the pick among the maps.
 - **Where the pick lacks a tile:** as the door has it, a map whose archive has no such tile inside its box after every copy that
   has one. Online comes before a cut from a wider zoom; a clipped tile is drawn and the whole one fetched behind it (More detail
-  from online). The same with no source set: past the zoom an area holds, its wider tile is cut for the map (contours and shade
+  from online; T602: not an elevation tile whose map holds it whole to the tile's edge, `android-app.md`). The same with no source set: past the zoom an area holds, its wider tile is cut for the map (contours and shade
   are made from its elevation), where the map was blank before.
 - **The generations, for what is kept in memory:** `generation` moves with every change of what the areas and maps hold: look
   again at the blocks drawn. `generationOf(key)` is one block's number, given once and never again: new when the order of its
@@ -175,6 +179,18 @@ goes by when it was fetched), for the pick, the terrain reads and the blend at i
   done to its bytes after it: a change to `LineLabels` or the cliff ticks needs a new mark in the tile URL. A redraw that was skipped
   or failed is asked for again, 2 s later and ever more slowly, to a minute (`RedrawRetry`). It waits for the
   camera to rest; the elevation is swapped behind hidden copies of its layers (T368).
+- **A browsed tile that lands is drawn once** (T602). The fetches behind a drawn tile, a failed tile's retry and the sharpening each
+  make the source again themselves; `ServedTiles` leaves a tile that only a browsed one changed to that refresh, and looks again
+  after it (at the latest after 30 s, `WAIT_MS`), so a tile that no refresh drew is still found; one that left the view while it
+  waited is looked for when the view moves. An area that came or went never waits. A source made again drops the notes from
+  before it: MapLibre asks for each tile it draws again. The fetch behind a map's elevation tile asks the phone first
+  (`HeldTiles.heldBehind`, which reads the tile, on the prefetch pool: one whose file is gone is fetched, and an area's counts whatever source it came
+  from). Only a tile that draws something else makes a refresh (`Landing`): one found on the phone makes none, and neither does one
+  whose bytes are the map's own, as a map's edge tiles stored whole are (both `behind.dem.nothingNew`). Before, every launch at a
+  map's edge drew the elevation, the lines and the shade again for tiles it had. The look compares too
+  (`ServedTiles.mapOf`, once per tile), as any reader may have fetched the tile; copies keep their own names, equal bytes only
+  cancel a change. Lines and shade that fetch their own elevation are
+  not made again as it lands, but lines made without waiting for it (`DirectSources.staleContour`, `TileResult.partial`) are.
 - **The vector source is swapped under the map's last frame** (`CoveredOsmRefresh`), so nothing goes blank: its tiles are loaded
   ahead by a second source nobody sees, then the frame is laid over the map and the source replaced. The shown position is in that
   frame, so where it moves the frame goes as a newer fix comes, at the latest about a second after the position it shows, and while
