@@ -145,7 +145,7 @@ object MergedTerrain {
      * T569: [first] names, for a tile of the window's zoom, the sources asked before the others in that tile ([putFirst]); empty
      * for the order as it is. It is asked once a tile, and only where the answer can matter: any tile once [sources] have a
      * [ElevationSource.whole] one (an area holds whole cells, kilometres past its box), else a tile two held sources overlap, one
-     * a map's box cuts (a browsed tile goes before a clipped one), or one deeper than the map over it stores.
+     * a map's box cuts (a browsed tile fills it past the box), or one deeper than the map over it stores.
      */
     fun read(
         w: MercatorWindow, sources: List<ElevationSource>, tally: Tally? = null, onlineByDepth: Boolean = false, bandM: Double = EdgeBlend.BAND_M,
