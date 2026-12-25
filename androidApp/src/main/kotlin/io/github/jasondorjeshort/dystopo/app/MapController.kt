@@ -150,6 +150,40 @@ class MapController {
         main.post { map?.triggerRepaint() }
     }
 
+    /** The last frame was a full one with every visible tile loaded. */
+    private val whole: Boolean get() = fullyLoaded && lastFrameFully
+
+    // T602: the same repair by itself, for a phone where nobody reads `/health` ([RepaintWatch]). Main thread.
+    private val repaintWatch = RepaintWatch(STUCK_MS)
+    private var watching = false
+    @Volatile var repaintKicksOwn = 0L
+        private set
+
+    private fun watchPicture() {
+        if (watching) return
+        watching = true
+        main.postDelayed({
+            watching = false
+            // Off the screen nothing is drawn; the first frame after it looks again.
+            if (map != null && backgroundReason() == null) lookAtPicture(SystemClock.elapsedRealtime())
+        }, LOOK_MS)
+    }
+
+    private fun lookAtPicture(now: Long) {
+        val look = repaintWatch.look(now, RepaintWatch.State(whole, pendingTiles(), animating, lastFrameAt, lastTileAt(), lastCameraAt))
+        if (look == RepaintWatch.Look.DONE) return
+        if (look == RepaintWatch.Look.DRAW) {
+            lastRepaintKickAt = now
+            repaintKicks++
+            repaintKicksOwn++
+            map?.triggerRepaint()
+        }
+        watchPicture()
+    }
+
+    /** T602: what the fetches behind the view wait for ([io.github.jasondorjeshort.dystopo.app.online.BehindHold]). */
+    fun behindView() = io.github.jasondorjeshort.dystopo.app.online.BehindHold.View(whole, mapLibreIdle, animating, Foreground.started, pendingTiles(), lastTileAt(), lastCameraAt)
+
     val idle: Boolean get() = idleBlockers().isEmpty()
 
     fun idleJson(): Map<String, Any?> {
@@ -170,6 +204,7 @@ class MapController {
             "mapLibreIdle" to mapLibreIdle,
             "mapLibreIdleEvents" to idleEvents,
             "repaintKicks" to repaintKicks,
+            "repaintKicksOwn" to repaintKicksOwn, // T602
             "lastScreenshot" to lastScreenshot,
         )
     }
@@ -210,6 +245,7 @@ class MapController {
             lastFrameFully = fully
             if (!fully) lastPartialFrameAt = lastFrameAt
             sampleLoaded(view, fully)
+            if (!whole) watchPicture() // T602
         }
         view.addOnDidBecomeIdleListener {
             idleEvents++
@@ -1176,6 +1212,9 @@ class MapController {
 
         /** A partial frame with nothing pending and no new frame for this long gets a repaint ([kickRepaint]). */
         const val STUCK_MS = 2_000L
+
+        /** T602: how often a picture that is not whole is looked at. */
+        const val LOOK_MS = 500L
 
         /** T565b: the position moves while its last move is no older. */
         const val MOVING_MS = 15_000L

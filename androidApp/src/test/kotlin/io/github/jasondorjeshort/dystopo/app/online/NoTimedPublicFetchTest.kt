@@ -66,6 +66,10 @@ class NoTimedPublicFetchTest {
         // (the readout at a fix, the long-press card), once per tile like the view's, never on a timer nor a vector tile.
         assertEquals(listOf("TerrainRead.kt", "TileService.kt"), callers.sorted(), "T341's fetch behind starts only from a view's tile request or a point read")
         assertTrue("if (!behind.add(path)) return" in body(source("online/OnlineTiles.kt"), "fetchBehind"), "once per tile")
+        // T602: the ticker lets go what a view asked for and [BehindHold] held until its picture was whole; it finds no tile of its own.
+        val starters = main.walkTopDown().filter { it.isFile && it.extension == "kt" }.filter { f -> Regex("""\.startBehind\(""").containsMatchIn(f.readText()) }.map { it.name }.toList()
+        assertEquals(listOf("DemSourceRefresh.kt"), starters)
+        assertTrue("for (b in now)" in body(source("online/DemSourceRefresh.kt"), "start"), "only what was held")
     }
 
     @Test

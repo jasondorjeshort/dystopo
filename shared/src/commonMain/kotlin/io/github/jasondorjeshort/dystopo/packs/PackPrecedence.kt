@@ -70,7 +70,8 @@ object PackPrecedence {
      * sea. The file says it (`wholeTiles`); our own writers' files from before that key are known by `noDataMeters` beside the source `best`,
      * which they always rendered whole. Any other file (one made elsewhere, one from a single survey) may be cut at its box.
      */
-    fun wholeElevation(metadata: Map<String, Any?>): Boolean = false
+    fun wholeElevation(metadata: Map<String, Any?>): Boolean =
+        metadata["wholeTiles"] as? Boolean ?: (metadata["noDataMeters"] is Number && metadata["source"] == "best")
 
     private val DATE = Regex("(\\d{4})-(\\d\\d)-(\\d\\d)T(\\d\\d):(\\d\\d):(\\d\\d)Z")
     private val STAMP = Regex("(\\d{4})(\\d\\d)(\\d\\d)_(\\d\\d)(\\d\\d)(\\d\\d)(?:_.*)?")

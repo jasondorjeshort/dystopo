@@ -266,22 +266,46 @@ object BehindRefresh {
     }
     private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
 
-    /**
-     * Whether the map has been fully loaded once since the app started. Until then the elevation tiles to fetch behind are
-     * only noted ([defer]) and started once it is ([TileService.startDeferredBehind]): fetched during the launch they held its
-     * fully-loaded figure back by about 1.5 to 2.5 s on the emulator (a saved view at z14 inside a map a server stores deeper).
-     */
+    /** Whether the launch's first view was loaded, or let go of ([BehindHold]): a point read asks for nothing before it. */
     @Volatile var launchLoaded = false
-    private val deferred = java.util.concurrent.ConcurrentLinkedQueue<Triple<Int, Int, Int>>()
 
-    /** Elevation tile z/x/y to fetch behind once the launch's first view is loaded. */
-    fun defer(z: Int, x: Int, y: Int) {
-        if (deferred.size < MAX_DEFERRED) deferred.add(Triple(z, x, y))
-        poke()
+    /** T602: a tile to fetch behind the view, asked of [tiles]. */
+    class Behind(val tiles: OnlineTiles, val role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role, val z: Int, val x: Int, val y: Int)
+
+    /**
+     * T602: what waits for the view's whole picture, elevation and vector tiles. During the launch the fetches held its fully-loaded
+     * figure back by about 1.5 to 2.5 s on the emulator (T368, which held the elevation there); in every view they took the
+     * threads its own lines wait for.
+     */
+    private val hold = BehindHold<Behind>()
+    private val starting = java.util.concurrent.atomic.AtomicInteger()
+
+    /** T602: [b] is fetched behind the view, now or once its picture is whole. */
+    fun ask(b: Behind) {
+        val app = io.github.jasondorjeshort.dystopo.app.DystopoApp.instance
+        start { hold.ask(android.os.SystemClock.elapsedRealtime(), app.map.behindView(), b) }
+        if (hold.size > 0) poke()
     }
 
+    /** Starts what [due] gives; [holds] has no gap between the hold and the fetch. A tile asked of a source since replaced is dropped: the new one's style asks again. */
+    private fun start(due: () -> List<Behind>) {
+        starting.incrementAndGet()
+        try {
+            val now = due()
+            if (now.isEmpty()) return
+            launchLoaded = true
+            val online = io.github.jasondorjeshort.dystopo.app.DystopoApp.instance.tiles.online
+            for (b in now) if (b.tiles === online) b.tiles.startBehind(b.z, b.x, b.y, b.role)
+        } finally {
+            starting.decrementAndGet()
+        }
+    }
+
+    /** T602: tiles of [role] wait to be fetched, or are being started. */
+    fun holds(role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role): Boolean = hold.any { it.role == role } || starting.get() > 0
+
     /** T602: a refresh of the elevation is on its way or under way: it draws what lands meanwhile. */
-    val coming: Boolean get() = dem.pending || dem.announcing > 0 || SeamlessDemRefresh.running || !deferred.isEmpty()
+    val coming: Boolean get() = holds(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM) || dem.pending || dem.announcing > 0 || SeamlessDemRefresh.running
 
     private val copies = java.util.concurrent.atomic.AtomicInteger()
 
@@ -302,11 +326,8 @@ object BehindRefresh {
         try {
             val app = io.github.jasondorjeshort.dystopo.app.DystopoApp.instance
             val now = System.currentTimeMillis()
-            if (!deferred.isEmpty() && app.map.fullyLoaded) {
-                launchLoaded = true
-                val tiles = generateSequence { deferred.poll() }.toList()
-                app.tiles.startDeferredBehind(tiles)
-            }
+            if (app.map.fullyLoaded) launchLoaded = true
+            if (hold.size > 0) start { hold.due(android.os.SystemClock.elapsedRealtime(), app.map.behindView()) }
             // At rest: the camera still and the view it shows loaded (a refresh started while the first view loads held the
             // launch's fully-loaded figure back by about 2.6 s on the emulator).
             val n = if (SeamlessDemRefresh.running || CoveredOsmRefresh.running) 0 else dem.take(now, app.map.animating || !app.map.fullyLoaded)
@@ -316,7 +337,7 @@ object BehindRefresh {
             android.util.Log.w("BehindRefresh", "refresh after fetches behind failed", e)
         } finally {
             ticking.set(false)
-            if (dem.pending || SeamlessDemRefresh.running || !deferred.isEmpty()) poke()
+            if (dem.pending || SeamlessDemRefresh.running || hold.size > 0) poke()
         }
     }
 
@@ -347,11 +368,10 @@ object BehindRefresh {
     }
 
     /** T391: `refreshing` is also true from the batch's take until its record (the swap built and posted, not yet run). */
-    fun json(): Map<String, Any?> = linkedMapOf("dem" to dem.json(), "refreshing" to (SeamlessDemRefresh.running || dem.announcing > 0), "launchLoaded" to launchLoaded, "deferred" to deferred.size, "recent" to synchronized(recent) { recent.toList() })
+    fun json(): Map<String, Any?> = linkedMapOf("dem" to dem.json(), "refreshing" to (SeamlessDemRefresh.running || dem.announcing > 0), "launchLoaded" to launchLoaded, "deferred" to hold.size, "recent" to synchronized(recent) { recent.toList() })
 
     const val TICK_MS = 250L
     private const val KEEP = 12
-    private const val MAX_DEFERRED = 512
 }
 
 /**

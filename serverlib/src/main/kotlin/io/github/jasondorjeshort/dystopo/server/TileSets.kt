@@ -1,6 +1,7 @@
 package io.github.jasondorjeshort.dystopo.server
 
 import io.github.jasondorjeshort.dystopo.geo.BoundingBox
+import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
 import io.github.jasondorjeshort.dystopo.sources.SourceRegistry
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -28,6 +29,8 @@ data class TileSetMetadata(
     val provenance: List<String>,
     /** SPDX-style licence expression of the data in the tiles, from the registry for [provenance] ([licenseExpression]). */
     val license: String? = null,
+    /** T602: every tile is whole, one at the box's edge too: no cell in them was left without data ([PackPrecedence.wholeElevation]). */
+    val wholeTiles: Boolean = false,
 )
 
 /** Tile set helpers shared by `tiles`, pack builds and the catalog. */

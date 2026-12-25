@@ -16,5 +16,17 @@ class RepaintWatch(private val stuckMs: Long, private val most: Int = 5) {
     /** What the map says of itself at a look; times in elapsed ms, 0 for never. */
     class State(val whole: Boolean, val pending: Int, val moving: Boolean, val lastFrameAt: Long, val lastTileAt: Long, val lastCameraAt: Long)
 
-    fun look(now: Long, s: State): Look = Look.DONE
+    private var asked = 0
+    private var askedAt = 0L
+
+    fun look(now: Long, s: State): Look {
+        if (s.whole || maxOf(s.lastTileAt, s.lastCameraAt) > askedAt) asked = 0
+        if (s.whole) return Look.DONE
+        if (s.pending > 0 || s.moving) return Look.LATER
+        if (asked >= most) return Look.DONE
+        if (now - (if (asked > 0) maxOf(s.lastFrameAt, askedAt) else s.lastFrameAt) < stuckMs shl asked) return Look.LATER
+        asked++
+        askedAt = now
+        return Look.DRAW
+    }
 }

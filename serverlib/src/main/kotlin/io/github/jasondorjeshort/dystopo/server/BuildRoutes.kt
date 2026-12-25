@@ -584,7 +584,7 @@ class BuildRoutes(
                 name = "${job.name}-dem", tileSize = 256, bounds = TileSets.geoJsonBounds(job.box),
                 minzoom = writtenZooms.first(), maxzoom = writtenZooms.last(), source = "best",
                 attribution = registry.attribution(ids), attributionHtml = registry.attributionHtml(ids), provenance = ids,
-                license = TileSets.licenseExpression(ids, registry),
+                license = TileSets.licenseExpression(ids, registry), wholeTiles = true, // `best` has ground everywhere but the open ocean
             )
             // The header's zooms are the ones that have tiles (a viewer asks nothing outside them).
             w.finish(meta, job.box, writtenZooms.first(), writtenZooms.last())

@@ -178,11 +178,12 @@ class TilesCommand : CliktCommand(name = "tiles") {
         val provenance = ElevationSource.mergeProvenance(provenanceSeen.toList())
         // Credit what went into the written tiles; if nothing was written, credit the whole source.
         val creditIds = provenance.ifEmpty { src.registryIds }
+        val whole = source == "best" || zooms.sumOf { it.noDataCells } == 0L // T602
 
         val archiveReport = archive?.use { a ->
             val file = pmtiles!!
             if (zooms.sumOf { it.written } == 0) throw UsageError("no tiles with data in the box; nothing to put in ${file.path}")
-            val written = a.finish(tileSetMetadata(file.nameWithoutExtension, box, tileSize, provenance, creditIds), box, minZoom, maxZoom)
+            val written = a.finish(tileSetMetadata(file.nameWithoutExtension, box, tileSize, provenance, creditIds, whole), box, minZoom, maxZoom)
             if (!verify) written
             else written.copy(verify = DemPmtilesWriter.verify(file, expectedDigests) { png -> readTile(png, 1.0).values })
         }
@@ -190,7 +191,7 @@ class TilesCommand : CliktCommand(name = "tiles") {
         if (writeXyz) {
             outDir.mkdirs()
             File(outDir, "metadata.json").writeText(
-                reportJson.encodeToString(tileSetMetadata(outDir.name, box, tileSize, provenance, creditIds)),
+                reportJson.encodeToString(tileSetMetadata(outDir.name, box, tileSize, provenance, creditIds, whole)),
             )
         }
 
@@ -228,7 +229,7 @@ class TilesCommand : CliktCommand(name = "tiles") {
         echo(reportJson.encodeToString(report))
     }
 
-    private fun tileSetMetadata(name: String, box: BoundingBox, tileSize: Int, provenance: List<String>, creditIds: List<String>) =
+    private fun tileSetMetadata(name: String, box: BoundingBox, tileSize: Int, provenance: List<String>, creditIds: List<String>, whole: Boolean) =
         TileSetMetadata(
             name = name, tileSize = tileSize, bounds = geoJsonBounds(box),
             minzoom = minZoom, maxzoom = maxZoom, source = source,
@@ -236,6 +237,7 @@ class TilesCommand : CliktCommand(name = "tiles") {
             attributionHtml = SourceRegistry.builtIn.attributionHtml(creditIds),
             provenance = provenance,
             license = licenseExpression(creditIds),
+            wholeTiles = whole,
         )
 
     /** Widest blend band the source uses; the halo is sized from it. */
