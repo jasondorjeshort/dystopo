@@ -311,7 +311,8 @@ class PiecesOnUse(unittest.TestCase):  # T578b
         good = {"late": {"message": None, "failure": "Preparing routes: 0 of 1 pieces; this route is planned once they are ready", "phaseAfter": "route", "messageAfter": None},
                 "same": {"ran": True, **quiet}, "tapped": {"built": 0, "builtAfter": 3},
                 "cancel": {**quiet, "failure": "Preparing routes was cancelled; plan the route again to go on", "again": {"distanceM": 14000.0, "built": 1}},
-                "fail": {"built": 0, "leftOut": [{"block": "11/331/722", "times": 1, "pauseMs": 600000}], "second": {"lines": []}, "mended": {"distanceM": 14000.0}}}
+                "fail": {"built": 0, "leftOut": [{"block": "11/331/722", "times": 1, "pauseMs": 600000}], "second": {"lines": []}, "mended": {"distanceM": 14000.0}},
+                "ends": {k: {"replans": 0, "messageAfter": part.WAY_UNBUILT} for k in ("cancelled", "unread", "refused")}}
         self.assertEqual(part.waits_problems(good), [])
         self.assertEqual(part.waits_problems({**good, "late": {**good["late"], "message": part.WAY_PREPARING, "failure": None}}), [], "one round it is shown meanwhile")
         for key, more, says in (("late", {"failure": "the trail network is still being built (ready); try again in a moment"}, "past the wait: the card says"), ("late", {"phaseAfter": "failed"}, "not planned again"),
@@ -319,7 +320,9 @@ class PiecesOnUse(unittest.TestCase):  # T578b
                                 ("cancel", {"builtAfter": 1}, "1 built"), ("cancel", {"failure": "no way"}, "says 'no way'"), ("cancel", {"again": {"distanceM": None, "built": 0}}, "after Cancel"), ("cancel", {"again": {"distanceM": 14000.0, "built": 1, "server": True}}, "cancel: again: the server planned"),
                                 ("fail", {"leftOut": []}, "left out once"), ("fail", {"leftOut": [{"times": 2, "pauseMs": 1200000}]}, "left out once"), ("fail", {"second": {"lines": ["Preparing routes: 0 of 1 pieces"]}}, "tried again at once"),
                                 ("fail", {"mended": {"distanceM": None}}, "once the block reads"),
-                                ("fail", {"messageAfter": part.WAY_PREPARING}, "waits for nothing")):
+                                ("fail", {"messageAfter": part.WAY_PREPARING}, "waits for nothing"),
+                                ("ends", {"refused": {"replans": 30, "messageAfter": part.WAY_UNBUILT}}, "again 30 times"),
+                                ("ends", {"unread": {"replans": 0, "messageAfter": "Routes in T571 W are still being built; this route uses the roads near each end"}}, "still being built")):
             got = part.waits_problems({**good, key: {**good[key], **more}})
             self.assertEqual(len(got), 1, got)
             self.assertIn(says, got[0])

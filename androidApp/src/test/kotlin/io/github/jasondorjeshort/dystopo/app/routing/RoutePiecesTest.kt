@@ -261,6 +261,21 @@ class RoutePiecesTest {
     }
 
     @Test
+    fun theStoreCountsWhatChangesARoute() {
+        val phone = Phone(Copy("t", map = true).fill(west))
+        val store = PieceStore(pieces)
+        assertEquals(0L, store.changes)
+        run(store, phone, Work()).bring(west)
+        val built = store.changes
+        assertTrue(built > 0, "a piece came")
+        run(store, phone, Work()).bring(west)
+        assertNotNull(run(store, phone, Work()).current(west))
+        assertEquals(built, store.changes, "looked at and asked for again: the same pieces")
+        store.remove(west)
+        assertTrue(store.changes > built, "it went")
+    }
+
+    @Test
     fun aMapSwitchedOffAndOnAgainBuildsNothing() {
         val a = Copy("a", map = true).fill(west)
         val b = Copy("b", map = false).fill(west).apply { roads[Triple(14, px * 8, py * 8)] = road(5, 5, "Else") }

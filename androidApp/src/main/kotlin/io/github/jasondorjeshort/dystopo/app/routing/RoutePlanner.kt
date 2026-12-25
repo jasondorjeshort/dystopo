@@ -682,6 +682,8 @@ object RoutePlanner {
         val router: Router, val selection: AreaRouting.Selection?, val building: State?, val uncovered: Set<Int> = emptySet(),
         /** T578b: what the router finds its pieces with, the ask for what the route lacks that is still at work, and the holes on its way ([RouteBlocks.way]). */
         val finder: PieceFinder? = null, val ask: RouteAsk.State? = null, val holes: List<Square> = emptyList(),
+        /** T578b: how the building of the pieces at its ends ended, where it is over and one is missing. */
+        val ended: GraphBuilds.End? = null,
     )
 
     /**
@@ -695,14 +697,33 @@ object RoutePlanner {
         else -> false
     }
 
+    /**
+     * T578b, pure (`GraphBuildsTest`): how the building of a route's pieces ended where one at its end is missing still: [cancelled] by the
+     * user, [refused] the memory, else as its last ask did ([status], null: nothing was asked). A `ready` one lacks a block that failed.
+     */
+    fun endedWithout(cancelled: Boolean, status: String?, refused: Boolean): GraphBuilds.End =
+        if (cancelled) GraphBuilds.End.CANCELLED else if (refused) GraphBuilds.End.REFUSED
+        else GraphBuilds.endOf(status ?: "error")?.takeIf { it != GraphBuilds.End.READY } ?: GraphBuilds.End.FAILED
+
+    /**
+     * T578b: all that a route is planned on, but its ends and its settings: equal before and after, and the same route comes out of
+     * another plan. The tiles, pieces and faults ([RoutePieces.standing]), and the graphs that are open besides them.
+     */
+    fun standing(): List<Any?> = RoutePieces.standing(DystopoApp.instance) + listOf(AreaRouting.opened(), states.mapValues { it.value.net })
+
     /** T559: a plan's answer with what it was planned on, so the caller never reads another plan's ([AreaRouting.last]). */
     class Planned(
         val result: RouteResult, val selection: AreaRouting.Selection? = null, building: State? = null, private val uncovered: Set<Int> = emptySet(),
         /** T578b: the ask still at work for this route's pieces; whether a piece it ran on, or failed on, is of tiles that have changed since; and whether it does without pieces nobody builds. */
-        val ask: RouteAsk.State? = null, val changed: Boolean = false, val unbuilt: Boolean = false,
+        val ask: RouteAsk.State? = null, val changed: Boolean = false, unbuilt: Boolean = false,
         /** The changed blocks a download at work goes on changing, by its area ([RouteSteps.Outcome.loading]). */
         val loading: Map<Square, String> = emptyMap(),
+        /** How the building of its ends' pieces ended without one of them, or null ([Network.ended]). */
+        val ended: GraphBuilds.End? = null,
     ) {
+        /** T578b: it does without a piece nobody builds, on its way or at an end ([AreaRouting.Selection.unbuilt]). */
+        val unbuilt: Boolean = unbuilt || selection?.unbuilt == true
+
         /** The id ([GraphBuilds]) of the pack an end lies in whose graph was still building past the wait, or null. */
         val packBuilding: String? = building?.buildId
         val packName: String? = building?.buildName
@@ -733,6 +754,7 @@ object RoutePlanner {
         var finder = RoutePieces.finder(app, exact)
         var ask: RouteAsk.State? = null
         fun missing() = around.flatten().distinct().filter { finder.at(it).missing }
+        fun ended(): GraphBuilds.End? = if (plan == null || !route || ask?.busy == true) null else missing().takeIf { it.isNotEmpty() }?.let { m -> endedWithout(plan.cancelled, ask?.status, m.any { it in plan.refused }) }
         fun anything() = (if (points.isEmpty()) states.values.any { it.net != null } else points.size > 2 && RouteBlocks.along(points).any(finder::has) || points.size <= 2 && around.flatten().any(finder::has))
         if (route) {
             if (missing().isNotEmpty() && awaitShipped(wanted, points, deadline)) finder = RoutePieces.finder(app, exact)
@@ -758,9 +780,7 @@ object RoutePlanner {
         if (archives.isEmpty() && !anything()) {
             // T77: no pack here (or none on the device): the server plans it when one is set.
             if (server != null) return Network(Measured(FallbackRouter(null, server) { _, _ -> false }), area, building, uncovered)
-            val ended = if (ask?.busy == true || !route || missing().isEmpty()) null else if (plan?.cancelled == true) GraphBuilds.End.CANCELLED
-                else GraphBuilds.endOf(ask?.status ?: "error")?.takeIf { it != GraphBuilds.End.READY } ?: GraphBuilds.End.FAILED // ready but for the blocks that failed
-            throw NotReady(wanted.firstOrNull { it.status != "error" } ?: wanted.firstOrNull() ?: primary, ask?.takeIf { it.busy }, ended)
+            throw NotReady(wanted.firstOrNull { it.status != "error" } ?: wanted.firstOrNull() ?: primary, ask?.takeIf { it.busy }, ended())
         }
         var connected = true
         var holes = emptyList<Square>()
@@ -793,9 +813,9 @@ object RoutePlanner {
             connected && whole(0) && whole(1) && archives.isEmpty(), deadline,
         )
         val busy = ask?.takeIf { it.busy }
-        if (server == null) return Network(Measured(local), area, building, uncovered, finder, busy, holes)
+        if (server == null) return Network(Measured(local), area, building, uncovered, finder, busy, holes, ended())
         val boxes = states.values.map { it.bounds } + AreaRouting.boxes()
-        return Network(Measured(FallbackRouter(local, server) { lat, lon -> boxes.any { b -> lon in b[0]..b[2] && lat in b[1]..b[3] } }), area, building, uncovered, finder, busy, holes)
+        return Network(Measured(FallbackRouter(local, server) { lat, lon -> boxes.any { b -> lon in b[0]..b[2] && lat in b[1]..b[3] } }), area, building, uncovered, finder, busy, holes, ended())
     }
 
     private fun State.holds(p: Pair<Double, Double>): Boolean = p.second in bounds[0]..bounds[2] && p.first in bounds[1]..bounds[3]
@@ -983,9 +1003,9 @@ object RoutePlanner {
         val net = out.net
         val f = out.result as? RouteResult.Failed ?: return Planned(out.result, net.selection, net.building, net.uncovered, out.ask, out.changed, net.holes.isNotEmpty(), out.loading)
         val explained = OffNetwork.explain(net.router, f, fromLat to fromLon, toLat to toLon, snapM, AppSettings.ROUTE_SNAP_RANGE.last.toDouble(), AppSettings.units, mode)
-        val finder = net.finder ?: return Planned(explained, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading)
+        val finder = net.finder ?: return Planned(explained, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading, ended = net.ended)
         val stopped = RouteStop.named(explained, finder::at, { s -> s in RoutePieces.leftOut(app, listOf(s)) }, { s -> s in plan.refused }, { s -> s in out.ask?.blocks.orEmpty() }, ::nameNear, AppSettings.units, mode == TravelMode.DRIVE)
-        return Planned(stopped, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading)
+        return Planned(stopped, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading, ended = net.ended)
     }
 
     /** The nearest named place within [NAME_M] of a point, for where a route stops. */

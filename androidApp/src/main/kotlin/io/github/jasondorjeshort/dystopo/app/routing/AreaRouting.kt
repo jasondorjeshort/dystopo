@@ -215,6 +215,9 @@ object AreaRouting {
         return (if (z >= PartitionedGraphBuild.ZOOM) squares.toSet() else emptySet()).also { blockSets[id] = stamp to it }
     }
 
+    /** T578b: the graphs the areas read above z11 have open, for [RoutePlanner.standing]. */
+    fun opened(): Map<String, GraphTileArchive> = states.mapNotNull { (id, s) -> s.archive?.let { id to it } }.toMap()
+
     /** T578a: the blocks of every area read at z11 or deeper. */
     fun blocks(): Set<Square> = AreaTiles.areas().flatMapTo(HashSet()) { blocksOf(it.id) }
 
@@ -825,7 +828,7 @@ object AreaRouting {
 
     /**
      * What one end of a route used: its [layer] (`pack`, `area`, `disc` or `none`), the area, and the disc when one. T472: [why]
-     * a disc end is on a disc (`refused`, `building`: the area's graph still building past the plan's wait, `error`,
+     * a disc end is on a disc (`refused`, `building`: the area's graph still building past the plan's wait, `unbuilt`, `error`,
      * `search-limit`: the search on the area's graph passed its limit and a drive joins on B).
      */
     class End(
@@ -853,6 +856,8 @@ object AreaRouting {
         val discsApart: Boolean get() = discsApart(ends.map { it.layer to it.disc?.key })
         /** T472: an end is on a disc only because its area's graph was still building past the plan's wait. */
         val building: Boolean get() = ends.any { it.layer == "disc" && it.why == "building" }
+        /** T578b: an end is on a disc for want of a piece nobody builds ([endLayer]). */
+        val unbuilt: Boolean get() = ends.any { it.layer == "disc" && it.why == "unbuilt" }
         /** The route's outcome where this layer explains it (`discs-apart`), for `GET /route/status`; null otherwise. */
         @Volatile var outcome: String? = null
         fun json(): Map<String, Any?> = linkedMapOf("ends" to ends.map { it.json() }, "graphs" to archives.size, "discsApart" to discsApart, "building" to building, "outcome" to outcome, "ms" to ms)
@@ -886,11 +891,14 @@ object AreaRouting {
      * T472, pure (`AreaGraphStagingTest`): the layer an end in an area takes from its graph's state after the plan's wait:
      * `area` when its graph is open ([ready]); else `disc`, with why: `refused`, `error`, or `building` (still loading,
      * measuring, waiting or building past the wait, or killed mid-build: its build goes on, and the next route takes it).
+     * T578b: `unbuilt` where the area's build is over and the end's block has no piece all the same (cancelled, its tiles
+     * unreadable, refused): nothing goes on there that a route could wait for.
      */
     fun endLayer(ready: Boolean, status: String): Pair<String, String?> = when {
         ready -> "area" to null
         status == "refused" -> "disc" to "refused"
         status == "error" -> "disc" to "error"
+        status == "ready" -> "disc" to "unbuilt"
         else -> "disc" to "building"
     }
 

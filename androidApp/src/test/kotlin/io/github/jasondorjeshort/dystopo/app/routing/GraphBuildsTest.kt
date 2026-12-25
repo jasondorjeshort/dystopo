@@ -235,6 +235,29 @@ class GraphBuildsTest {
     }
 
     @Test
+    fun aBuildThatBroughtNothingPlansNoRouteAgain() {
+        fun wait(standing: Any?) = ReplanWait("a0001", "Rainier", a1, b1, TravelMode.HIKE, "Route", "r1", "line", standing = standing)
+        val had = listOf("tiles 7", 3L, mapOf(Square(1, 2) to "unread"))
+        for (how in listOf(GraphBuilds.End.READY, GraphBuilds.End.GONE)) {
+            assertFalse(wait(had).plansAgain(how, had.toList()), "$how: the same tiles, pieces and faults")
+            assertTrue(wait(had).plansAgain(how, listOf("tiles 7", 4L, had[2])), "$how: a piece came")
+            assertTrue(wait(had).plansAgain(how, listOf("tiles 8", 3L, had[2])), "$how: a tile changed, or a map went")
+            assertTrue(wait(null).plansAgain(how, had), "$how: not known what it was planned on")
+        }
+        for (how in listOf(GraphBuilds.End.CANCELLED, GraphBuilds.End.REFUSED, GraphBuilds.End.FAILED)) assertFalse(wait(null).plansAgain(how, had), "$how: said, not planned")
+        assertEquals(had, wait(had).on(RouteAsk.ID, "Your route").standing, "the pieces a download changed are measured against the route's own plan")
+    }
+
+    @Test
+    fun aMissingPieceAtAnEndSaysWhy() {
+        assertEquals(GraphBuilds.End.CANCELLED, RoutePlanner.endedWithout(cancelled = true, status = "cancelled", refused = false))
+        assertEquals(GraphBuilds.End.CANCELLED, RoutePlanner.endedWithout(cancelled = true, status = null, refused = false), "looked at again in the same plan, which asks for nothing more")
+        assertEquals(GraphBuilds.End.REFUSED, RoutePlanner.endedWithout(cancelled = false, status = null, refused = true))
+        assertEquals(GraphBuilds.End.FAILED, RoutePlanner.endedWithout(cancelled = false, status = "ready", refused = false), "ready but for a block that cannot be read")
+        assertEquals(GraphBuilds.End.FAILED, RoutePlanner.endedWithout(cancelled = false, status = null, refused = false), "left out: it failed a while ago")
+    }
+
+    @Test
     fun theCardNeverReadsTheLastSelectionMade() {
         val src = listOf("src/main/kotlin", "androidApp/src/main/kotlin").map { File(it, "io/github/jasondorjeshort/dystopo/app/routing/RouteSession.kt") }.first { it.isFile }.readLines()
         assertFalse(src.any { "AreaRouting.last" in it && "//" !in it }, "RouteSession reads its plan's own selection ([RoutePlanner.Planned])")

@@ -944,6 +944,13 @@ class OnUse:
             raise RuntimeError(f"reading the log: exit {code} {out.strip()[-200:]}")
         return out.count("build worker in the foreground (the routes of ")
 
+    def replans(self):
+        """How often the app planned a route again by itself since it was started, or looked whether to, by its log."""
+        code, out = self.ctx.dev.adb("logcat", "-d", "-s", "DystopoRouting:I", timeout=60)
+        if code:
+            raise RuntimeError(f"reading the log: exit {code} {out.strip()[-200:]}")
+        return len(re.findall(r"route waiting for .*: (?!held)\w+", out))
+
     def hold(self, ms):
         self.ctx.ask(f"/areas/fixture/graph-stale?holdMs={ms}", "POST")
 
@@ -1048,6 +1055,7 @@ def step_pieces_on_use(ctx):
 
 UNFINISHED = re.compile(r"^Preparing routes: [\d,]+ of [\d,]+ pieces; this route is planned once they are ready$")  # RoutesOnUse.kt stillPreparingLine
 WAY_PREPARING = "Part of the map is still being prepared; this route is planned again once it is"  # RoutesOnUse.kt
+WAY_UNBUILT = "Part of the map was not prepared; this route does without it"  # RoutesOnUse.kt WAY_UNBUILT
 
 
 def waits_problems(r):
@@ -1078,12 +1086,17 @@ def waits_problems(r):
     for what in ("message", "failure", "messageAfter"):
         if re.search("is planned again|still being prepared", fail.get(what) or ""):
             out.append(f"a block that fails: the card waits for nothing: {fail[what]!r}")
+    for what, x in r["ends"].items():
+        if x["replans"] > 1:
+            out.append(f"no pieces at the ends ({what}): the route was planned again {x['replans']} times with nothing changed")
+        if x["messageAfter"] != WAY_UNBUILT:
+            out.append(f"no pieces at the ends ({what}): the card says {x['messageAfter']!r}")
     return out
 
 
 def step_pieces_waits(ctx):
     """Routing pieces that take longer than the route waits, an automatic refresh that changes nothing, a tapped Update after one,
-    Cancel on "Your route", and a block whose tiles cannot be read."""
+    Cancel on "Your route", a block whose tiles cannot be read, and ends whose pieces were cancelled, cannot be read or are refused."""
     u = OnUse(ctx)
     r = {}
     try:
@@ -1135,9 +1148,30 @@ def step_pieces_waits(ctx):
         u.fixture("mend", USE_WAY)
         r["fail"]["mended"] = u.hike()
         r["fail"]["messageAfter"] = u.after(u.hike())["messageAfter"]
+
+        # no piece at either end and none to come, though the areas are ready: planned once, on the roads near each end
+        r["ends"] = {}
+        for what in ("cancelled", "unread", "refused"):
+            ctx.ask("/route/clear", "POST")
+            u.idle("rest before the ends' pieces go")
+            u.fixture("fail" if what == "unread" else "hole", USE_BLOCKS)
+            if what == "cancelled":
+                u.hold(USE_HOLD_MS)
+            if what == "refused":
+                ctx.ask("/route/guard?maxBytes=1", "POST")
+            was = u.replans()
+            x = u.after(u.hike(on_line=(lambda: u.fixture("cancel")) if what == "cancelled" else None))
+            r["ends"][what] = {**x, "replans": u.replans() - was, "png": ctx.window(f"pieces-waits-ends-{what}")}
+            u.hold(0)
+            ctx.ask("/route/guard?clear=1", "POST")
+            u.fixture("mend", USE_BLOCKS)
+            ctx.ask("/route/clear", "POST")
+            u.hike()
+            u.idle("the pieces again")
     finally:
         u.hold(0)
-        u.fixture("mend", USE_WAY)
+        ctx.ask("/route/guard?clear=1", "POST")
+        u.fixture("mend", USE_BLOCKS)
         ctx.ask("/settings?keepMapsUpToDate=tap", "POST")
         ctx.ask("/route/clear", "POST")
     bad = waits_problems(r)

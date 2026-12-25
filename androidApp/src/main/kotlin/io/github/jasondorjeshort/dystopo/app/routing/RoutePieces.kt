@@ -87,6 +87,10 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
     private val pieces = HashMap<Square, LinkedHashMap<String, Piece>>() // least recently used first
     private val stamps = HashMap<Square, LinkedHashMap<String, String>>()
     private var loaded = false
+
+    /** T578b: goes on with each piece that comes or goes and each block read: two equal ones, the same pieces ([RoutePlanner.standing]). */
+    @Volatile var changes = 0L
+        private set
     private val writing = Any() // one writer: an area's and a map's work may take over the same block at once
 
     private fun load() {
@@ -138,6 +142,7 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
         load()
         if (stamps[s]?.get(stamp) == key) return
         note(s, stamp, key)
+        changes++
         runCatching { dir.mkdirs(); File(dir, STAMPS).appendText("${s.x} ${s.y} $stamp $key\n") }
     }
 
@@ -151,6 +156,7 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
         val m = pieces[s] ?: return null
         var p = m.remove(key) ?: return null
         if (!p.stands || p.graph.error != null) {
+            changes++
             p.graph.archive?.let(forget)
             if (!p.path.isFile) return null
             p = Piece(s, key, p.path)
@@ -219,6 +225,7 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
             val m = pieces.getOrPut(s) { LinkedHashMap() }
             m.remove(key)?.graph?.archive?.let(forget)
             m[key] = p
+            changes++
         }
         p
     }
@@ -229,6 +236,7 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
         val p = pieces[s]?.get(key) ?: return
         if (fault(p) == null) return
         pieces[s]?.remove(key)
+        changes++
         p.graph.archive?.let(forget)
         p.path.delete()
     }
@@ -242,6 +250,7 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
 
     private fun drop(m: LinkedHashMap<String, Piece>, key: String) {
         val p = m.remove(key) ?: return
+        changes++
         p.graph.archive?.let(forget)
         p.path.delete()
     }
@@ -885,6 +894,9 @@ object RoutePieces {
 
     /** Each block's last fault, whoever tried it ([PieceRun.Fault]). */
     private val faults = ConcurrentHashMap<Square, PieceRun.Fault>()
+
+    /** T578b: what the pieces are and why some are not, for [RoutePlanner.standing]: the tiles held, the pieces, each block's last fault. */
+    fun standing(app: DystopoApp): List<Any?> = listOf(seen(app), store.changes, HashMap(faults))
 
     /** Those of [squares] not tried now: their tiles failed a while ago ([PieceRun.Fault.holds]). */
     fun leftOut(app: DystopoApp, squares: Collection<Square>): Set<Square> = picked(app).let { p -> squares.filter { s -> faults[s]?.holds(p.stamp(s), SystemClock.elapsedRealtime()) == true }.toSet() }
