@@ -25,12 +25,19 @@ class BlockPlanTest {
         var gives: (BlockKey) -> Int = { BlockPick.RANK_PUBLIC }
         var fails: (BlockKey) -> Boolean = { false }
         val asked = ArrayList<BlockKey>()
+
+        // T573a
+        var askedNow: (() -> BlockSet?)? = null
+        var built = 0L
+        var since: Long? = null
+        var givenUp = emptySet<String>()
         private var n = 0
 
         fun wantedNow() = RandomAreas.wanted(areas.values.toList())
         fun plan(wanted: BlockSet? = if (readable) wantedNow() else null) = BlockPlan(
             wanted, generation, now, { held[it].orEmpty() }, { SourceOffer(source, version, knownRank) }, { notes[it] },
             { id -> areas[id]?.let { RandomAreas.wanted(listOf(it)) } },
+            asked = askedNow.let { if (it == null) wanted else it() }, builtMs = built, sinceMs = since, givenUp = { givenUp },
         )
 
         fun arrived(key: BlockKey, depth: Int) = BlockCopy("b${n++}", source, depth, gives(key), version, now)
@@ -51,7 +58,7 @@ class BlockPlanTest {
             when (act) {
                 is CommitAct.Commit -> {
                     val freed = act.frees.map { it.id }.toSet()
-                    for (c in act.frees) assertTrue(c.id in replacing || !plan.isProtected(key, c), "$c is protected")
+                    for (c in act.frees) assertTrue(c.id in replacing || c.dataset in givenUp || !plan.isProtected(key, c), "$c is protected")
                     held[key] = held[key].orEmpty().filter { it.id !in freed } + copy.copy(depth = act.depth ?: copy.depth)
                 }
                 is CommitAct.Worse -> act.note?.let { notes[key] = it }
@@ -285,7 +292,7 @@ class BlockPlanTest {
         val k = p.block()
         p.hold(k, BlockCopy("u", "server", 14, BlockPick.RANK_PUBLIC, BlockVersion("v1"), p.now))
         fun with(o: SourceOffer) = BlockPlan(p.wantedNow(), 1, p.now, { p.held[it].orEmpty() }, { o }).state(k, 14)
-        assertEquals(BlockState.MET, with(SourceOffer("server", BlockVersion("v2"), BlockPick.RANK_OUTDOORS)))
+        assertEquals(BlockState.STALE, with(SourceOffer("server", BlockVersion("v2"), BlockPick.RANK_OUTDOORS))) // T573a: another version is newer
         assertEquals(BlockState.BETTER, with(SourceOffer("server", BlockVersion("v2"), BlockPick.RANK_OUTDOORS, listed = true)))
         assertEquals(BlockState.MET, with(SourceOffer("server", BlockVersion("v1"), BlockPick.RANK_OUTDOORS, listed = true)))
     }
@@ -358,5 +365,257 @@ class BlockPlanTest {
         val p = phone()
         for ((key, depth) in p.wantedNow().walk()) p.hold(key, BlockCopy("p", "pack", depth, BlockPick.RANK_PUBLIC, origin = BlockOrigin.PACK))
         assertEquals(0, p.run())
+    }
+
+    // T573a
+
+    @Test
+    fun anUnmarkedMapMeetsItsGround() {
+        val p = phone()
+        p.knownRank = BlockPick.RANK_PUBLIC
+        p.version = BlockVersion("v9", 999 * day)
+        for ((key, depth) in p.wantedNow().walk()) p.hold(key, BlockCopy("p", "pack", depth, BlockPick.RANK_UNKNOWN, origin = BlockOrigin.PACK))
+        assertEquals(0, p.run(), "a mounted map's ground is not fetched again")
+        // Beside a block of the source's that is older, too; and a map that lacks a level is no answer.
+        val k = p.block()
+        val map = p.held.getValue(k).single()
+        p.hold(k, BlockCopy("s", "server", 14, BlockPick.RANK_PUBLIC, BlockVersion("v1", day), day), map)
+        assertEquals(BlockState.MET, p.state(k))
+        p.hold(k, map.copy(depth = 13))
+        assertEquals(BlockState.MISSING, p.state(k))
+    }
+
+    /** What is asked for is kept, and then it is not asked for again: whatever is held and whatever the source says of itself. */
+    @Test
+    fun aStaleBlockIsOneWhoseRefreshWouldBeKept() {
+        val seen = HashMap<BlockState, Int>()
+        RandomAreas.property(400) { r ->
+            val p = phone()
+            val k = p.block()
+            fun date() = listOf(null, 940 * day, 960 * day, 990 * day, 2_000 * day)[r.nextInt(5)]
+            fun name() = listOf(null, "v1", "v2")[r.nextInt(3)]
+            p.held[k] = List(1 + r.nextInt(3)) {
+                BlockCopy("o$it", listOf("server", "x", "y")[r.nextInt(3)], listOf(13, 14, 14)[r.nextInt(3)], r.nextInt(3), BlockVersion(name(), date()), listOf(930 * day, 975 * day, p.now, 2_000 * day)[r.nextInt(4)], listOf(BlockOrigin.SOURCE, BlockOrigin.SOURCE, BlockOrigin.FILE, BlockOrigin.PEER)[r.nextInt(4)], "a")
+            }
+            p.version = BlockVersion(name(), date())
+            p.knownRank = listOf(null, 1, 2)[r.nextInt(3)]
+            val plan = p.plan()
+            val before = plan.state(k, 14)
+            seen[before] = (seen[before] ?: 0) + 1
+            if (before == BlockState.MET) return@property
+            // The source gives what was expected of it: its own rank as known, else the rank of what is held.
+            val own = BlockPick.pick(p.held.getValue(k).filter { it.dataset == "server" && it.completeTo(14) }, 14)?.copy?.rank
+            val rank = own ?: p.knownRank ?: BlockPick.pick(p.held.getValue(k), 14)!!.copy.rank
+            val act = p.commit(plan, k, p.arrived(k, 14).copy(rank = rank))
+            assertIs<CommitAct.Commit>(act, "$before, and then refused: ${p.held[k]} against ${p.version}")
+            assertEquals(BlockState.MET, p.state(k), "$before, fetched and asked again: ${p.held[k]} against ${p.version}")
+        }
+        assertEquals(BlockState.entries.toSet(), seen.keys, "$seen")
+    }
+
+    @Test
+    fun aDateAheadIsNoDate() {
+        val p = phone()
+        val k = p.block()
+        val year = 365 * day
+        // Another dataset's data dated a year ahead neither wins for good nor stays fresh for good.
+        p.version = BlockVersion("v1", 999 * day)
+        p.hold(k, BlockCopy("o", "other", 14, 1, BlockVersion("w", p.now + year), p.now - day))
+        assertEquals(BlockState.STALE, p.state(k))
+        assertIs<CommitAct.Commit>(p.commit(p.plan(), k, p.arrived(k, 14)))
+        assertEquals(BlockState.MET, p.state(k))
+        // Fetched while the clock was ahead, from a source without versions: stale once, then with an honest date.
+        p.version = BlockVersion()
+        p.hold(k, BlockCopy("s", "server", 14, 1, fetchedAtMs = p.now + year))
+        assertEquals(BlockState.STALE, p.state(k))
+        p.commit(p.plan(), k, p.arrived(k, 14))
+        assertEquals(BlockState.MET, p.state(k))
+        // A server whose own clock is ahead: its next version is still newer, and it is not asked for the same one twice.
+        p.version = BlockVersion("v2", p.now + year)
+        p.commit(p.plan(), k, p.arrived(k, 14))
+        assertEquals(BlockState.MET, p.state(k))
+        p.version = BlockVersion("v3", p.now + 2 * year)
+        assertEquals(BlockState.STALE, p.state(k))
+        // An hour is no date ahead: a clock may be a little off.
+        p.version = BlockVersion()
+        p.hold(k, BlockCopy("s", "server", 14, 1, fetchedAtMs = p.now + day / 24))
+        assertEquals(BlockState.MET, p.state(k))
+    }
+
+    /** A dead battery's clock: nothing is old by it, and what is missing is still fetched. */
+    @Test
+    fun whileTheClockIsBehindTheAppNothingIsOld() {
+        val p = phone()
+        val k = p.block()
+        p.built = 900 * day
+        p.version = BlockVersion()
+        p.hold(k, BlockCopy("s", "server", 14, 1, fetchedAtMs = 950 * day))
+        p.now = day
+        assertEquals(BlockState.MET, p.state(k), "a clock at 1970")
+        p.notes[k] = WorseNote("server", BlockVersion(), 950 * day)
+        assertEquals(BlockState.MET, p.state(k))
+        p.held.remove(k)
+        assertEquals(BlockState.MISSING, p.state(k))
+        p.notes.clear()
+        p.hold(k, BlockCopy("s", "server", 14, 1, fetchedAtMs = 950 * day))
+        p.now = 981 * day
+        assertEquals(BlockState.STALE, p.state(k), "the clock is right again")
+    }
+
+    @Test
+    fun aRaiseLeftForLaterIsNeitherFetchedNorMissing() {
+        val p = phone()
+        val held = area.withZooms(8, 13)
+        val k = p.block()
+        p.askedNow = { RandomAreas.wanted(listOf(held)) } // the target is z15, the raise waits
+        for ((key, depth) in p.askedNow!!()!!.walk()) p.hold(key, BlockCopy("h", "server", depth, 1, BlockVersion("v1"), p.now))
+        assertTrue(p.wantedNow().walk().any { (key, depth) -> (p.held[key]?.single()?.depth ?: -1) < depth }, "the raise wants more than is held")
+        assertEquals(0, p.run())
+        assertEquals(BlockState.MET, p.plan().state(k, 13))
+        // An Update meanwhile renews what is held, to the depth it has, and that is enough to commit.
+        p.version = BlockVersion("v2")
+        assertEquals(13, p.plan().toRefresh().first { it.key == k }.depth)
+        assertEquals(CommitAct.Commit(13, listOf(p.held.getValue(k).single())), p.plan().commit(k, p.arrived(k, 13)))
+        assertTrue(p.run() > 0)
+        assertEquals("v2" to 13, p.held.getValue(k).single().let { it.version.name to it.depth })
+        // More than was asked, and wanted: kept.
+        assertEquals(14, (p.plan().commit(k, p.arrived(k, 14)) as CommitAct.Commit).depth)
+        // A block an area since removed took deeper keeps its depth in a refresh, and none is asked past what is wanted.
+        p.hold(k, BlockCopy("h", "server", 14, 1, BlockVersion("v1"), p.now))
+        assertEquals(14, p.plan().toRefresh().first { it.key == k }.depth)
+        assertEquals(CommitAct.Incomplete, p.plan().commit(k, p.arrived(k, 13)))
+        p.areas = mapOf("a" to held)
+        assertEquals(CommitAct.Commit(13, emptyList()), p.plan().let { p.held.remove(k); it.commit(k, p.arrived(k, 14)) })
+        // Nothing of an area that is not to be looked at yet, and nothing of it is unwanted either.
+        p.areas = mapOf("a" to area)
+        p.askedNow = { BlockSet.EMPTY }
+        assertEquals(0, p.run())
+        assertIs<CommitAct.Commit>(p.plan().commit(k, p.arrived(k, 14)))
+        val release = BlockRelease(p.generation, p.wantedNow())
+        for ((key, copies) in p.held) for (c in copies) assertEquals(ReleaseAct.Keep, p.plan().act(release, key, c))
+    }
+
+    @Test
+    fun anUnknownBlockAtTheSameVersionIsNotStale() {
+        val p = phone()
+        val k = p.block()
+        val ago = p.now - 900 * day
+        // The same version's name: never newer, whatever the dates say.
+        p.version = BlockVersion("v1", 999 * day)
+        p.hold(k, BlockCopy("u", "server", 14, BlockPick.RANK_UNKNOWN, BlockVersion("v1"), ago))
+        assertEquals(BlockState.MET, p.state(k))
+        p.hold(k, BlockCopy("u", "server", 14, BlockPick.RANK_UNKNOWN, BlockVersion("v1", 5 * day), ago))
+        assertEquals(BlockState.MET, p.state(k))
+        // Another name without a date: newer at once. Of an unnamed one only the age speaks.
+        p.version = BlockVersion("v2")
+        p.hold(k, BlockCopy("u", "server", 14, BlockPick.RANK_UNKNOWN, BlockVersion("v1"), p.now))
+        assertEquals(BlockState.STALE, p.state(k))
+        p.hold(k, BlockCopy("u", "server", 14, BlockPick.RANK_UNKNOWN, BlockVersion(), p.now - 29 * day))
+        assertEquals(BlockState.MET, p.state(k))
+        p.hold(k, BlockCopy("u", "server", 14, BlockPick.RANK_UNKNOWN, BlockVersion(), p.now - 30 * day))
+        assertEquals(BlockState.STALE, p.state(k))
+        // Two sources' names say nothing of each other.
+        p.hold(k, BlockCopy("u", "other", 14, 1, BlockVersion("v1"), p.now - day))
+        assertEquals(BlockState.MET, p.state(k))
+    }
+
+    @Test
+    fun aWorseBlockIsAskedOnceAVersion() {
+        val p = phone()
+        p.gives = { BlockPick.RANK_OUTDOORS }
+        p.run()
+        val k = p.block()
+        // One dataset turns poorer, version by version: each is asked for once.
+        p.gives = { BlockPick.RANK_PUBLIC }
+        for (v in listOf("v2", "v3")) {
+            p.version = BlockVersion(v)
+            assertTrue(p.run() > 0, v)
+            assertTrue(k in p.asked, v)
+            assertEquals(WorseNote("server", BlockVersion(v), p.now), p.notes[k])
+            assertEquals(0, p.run(), "$v asked for twice")
+            assertEquals("v1", p.held.getValue(k).single().version.name)
+        }
+    }
+
+    /** A server that went back to older data: its new version is another, and takes the place of the one before. */
+    @Test
+    fun aNewVersionWithAnEarlierDateIsKept() {
+        val p = phone()
+        val k = p.block()
+        p.hold(k, BlockCopy("s", "server", 14, 1, BlockVersion("v1", 990 * day), p.now - day))
+        p.version = BlockVersion("v2", 980 * day)
+        assertEquals(BlockState.MET, p.state(k), "older data is not asked for")
+        assertIs<CommitAct.Commit>(p.commit(p.plan(), k, p.arrived(k, 14)), "and is no worse once it is here")
+        assertEquals("v2", p.held.getValue(k).single().version.name)
+    }
+
+    /** Two versions in turn, as behind two servers of one name: a tap fetches each block once. */
+    @Test
+    fun whatWasFetchedSinceTheTapIsNotFetchedAgain() {
+        val p = phone()
+        p.run()
+        p.now += day
+        p.since = p.now
+        p.version = BlockVersion("v2")
+        val all = p.run()
+        assertTrue(all > 0)
+        for (v in listOf("v1", "v2", "v3")) {
+            p.version = BlockVersion(v)
+            p.now += 1000
+            assertEquals(0, p.run(), v)
+        }
+        p.since = p.now // the next tap
+        assertEquals(all, p.run())
+    }
+
+    @Test
+    fun aDatasetGivenUpIsMissingAndGoesInTheCommit() {
+        val p = phone()
+        val k = p.block()
+        val file = BlockCopy("f", "hash", 14, BlockPick.RANK_OUTDOORS, BlockVersion(), p.now, BlockOrigin.FILE, "a")
+        p.hold(k, file)
+        assertEquals(BlockState.MET, p.state(k))
+        p.givenUp = setOf("hash")
+        assertEquals(BlockState.MISSING, p.state(k))
+        // What does not come leaves the old one.
+        assertEquals(CommitAct.Incomplete, p.commit(p.plan(), k, p.arrived(k, 13)))
+        assertEquals(listOf(file), p.held[k])
+        assertEquals(listOf(file), (p.commit(p.plan(), k, p.arrived(k, 14)) as CommitAct.Commit).frees)
+        assertEquals(listOf("server"), p.held.getValue(k).map { it.dataset })
+        assertEquals(BlockState.MET, p.state(k))
+        // The source's own blocks are never given up for itself.
+        p.givenUp = setOf("server")
+        assertEquals(BlockState.MET, p.state(k))
+    }
+
+    /** Invariant 5 again, for the copies that a release must treat apart: protected, deeper than it names, written since it was. */
+    @Test
+    fun aReleaseLeavesWhatIsProtectedAndTakesWhatLiesDeeper() = RandomAreas.property(40) { r ->
+        val p = Phone()
+        p.areas = named(r) + ("file" to RandomAreas.area(r))
+        val own = p.wantedNow()
+        val gone = (p.areas.keys - "file").random(r)
+        for ((key, depth) in own.walk()) p.held[key] = listOf(
+            BlockCopy("s", "server", depth, 1, BlockVersion("v1"), p.now),
+            BlockCopy("deep", "server", key.holds, 1, BlockVersion("v0"), p.now),
+            BlockCopy("f", "hash", depth, 1, origin = BlockOrigin.FILE, owner = "file"),
+            BlockCopy("p", "pack", depth, 1, origin = BlockOrigin.PACK),
+        )
+        val release = p.change(p.areas - gone)
+        // One block is replaced between the act and the deletes: the new file is judged as the old one would have been.
+        val written = p.held.keys.random(r)
+        p.held[written] = p.held.getValue(written).map { if (it.id == "s") it.copy(id = "new", version = BlockVersion("v2")) else it }
+        val before = p.snapshot()
+        p.carryOut(release)
+        val after = p.wantedNow()
+        for ((key, copies) in before) {
+            val left = p.held.getValue(key).associateBy { it.id }
+            assertTrue("f" in left && "p" in left, "$key")
+            val named = release.blocks.shallowest(key)
+            for (c in copies.filter { it.origin == BlockOrigin.SOURCE }) {
+                val to = if (named == null) c.depth!! else maxOf(after.depth(key) ?: -1, named - 1)
+                assertEquals(if (to < key.z) null else if (to >= key.deepest) c.depth else minOf(to, c.depth!!), left[c.id]?.depth, "$key ${c.id}: named from $named, wanted to ${after.depth(key)}")
+            }
+        }
     }
 }

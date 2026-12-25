@@ -120,6 +120,17 @@ class CellBlocksTest {
         assertNull(CellBlocks.wanted(listOf(ask(demTop = null))).walk().firstOrNull { it.first.layer == BlockLayer.ELEVATION })
     }
 
+    /**
+     * T573a: what a download by whole cells took is all that is asked by block, so an upgrade fetches nothing: over random shapes at the
+     * details the app offers (their first zoom is 8).
+     */
+    @Test
+    fun aWholeCellAreaHoldsItsSquares() = RandomAreas.property { r ->
+        val area = generateSequence { RandomAreas.area(r) }.first { it.minZoom == 8 }
+        val cells = CellBlocks.wanted(listOf(ask(area, area.demTop.takeIf { it >= area.minZoom })))
+        for ((key, depth) in Blocks.wanted(listOf(AreaAsk.of(area))).walk()) assertTrue((cells.depth(key) ?: -1) >= depth, "$key to $depth, held to ${cells.depth(key)}: $area")
+    }
+
     /** Near the public source's cap a download takes the tiles its shape reaches alone: a block at the edge is wanted to the levels it has whole. */
     @Test
     fun anExactCutIsWantedToItsWholeLevels() {

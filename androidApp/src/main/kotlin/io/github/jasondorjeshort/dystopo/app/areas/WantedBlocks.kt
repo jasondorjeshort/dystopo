@@ -74,9 +74,10 @@ internal class WantedBlocks(
  * [plan] is asked again for every few files, and those are deleted under [lock], the area list's: an area is on the list before its
  * download looks at what is held, so nothing it saw goes. A cut is a long write and made without the lock; before the whole file goes
  * the plan is asked once more. A kill leaves files that nothing wants and no budget evicts (T573a keeps a log of releases).
+ * Only the sources' files, and (T573a) those of the file area [owner] that the release is for.
  */
-internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> BlockPlan, lock: Any, only: (BlockStore.Held) -> Boolean = { true }, onChunk: (deleted: Int, total: Int) -> Unit = { _, _ -> }): Int {
-    val files = store.all().filter { !it.isTrunkFile && it.meta.origin == BlockOrigin.SOURCE && release.blocks.shallowest(it.key) != null && only(it) }
+internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> BlockPlan, lock: Any, only: (BlockStore.Held) -> Boolean = { true }, onChunk: (deleted: Int, total: Int) -> Unit = { _, _ -> }, owner: String? = null): Int {
+    val files = store.all().filter { isFreed(it, owner) && release.blocks.shallowest(it.key) != null && only(it) }
     if (files.isEmpty()) return 0
     fun deeper(h: BlockStore.Held, depth: Int) = (store.tilesOf(h) - BlockTiles.whole(h.key, depth)).count
     val first = plan()
@@ -97,6 +98,13 @@ internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> Bl
         for ((h, act) in cuts) {
             val n = deeper(h, act.depth)
             if (n == 0) continue
+            // T573a: a kill between the two left the shorter file beside this one: it has all that stays, and this only has to go.
+            val stays = store.tilesOf(h).let { it - (it - BlockTiles.whole(h.key, act.depth)) }
+            if (store.files(h.key).any { it.id != h.id && it.staged == h.staged && it.meta == h.meta && it.fetchedAtMs >= h.fetchedAtMs && it.copy.depth == act.depth && (stays - store.tilesOf(it)).count < 0 }) // RED
+            {
+                synchronized(lock) { if (plan().act(release, h.key, h.copy) == act && store.delete(h.id)) deleted += n }
+                continue
+            }
             // Deleted here, under the lock, and not by the store after it.
             store.cut(h, act.depth) { synchronized(lock) { (plan().act(release, h.key, h.copy) == act).also { if (it) store.delete(h.id) } } }?.let { deleted += n }
         }
@@ -125,6 +133,9 @@ internal fun dropOlder(
     val tiles = old.associate { it.id to store.tilesOf(it).count }
     return store.delete(tiles.keys).sumOf { tiles.getValue(it) }
 }
+
+/** T573a: whether a release for the file area [owner] (null: for none) may free [h] at all: a source's file, or one of that area's. */
+internal fun isFreed(h: BlockStore.Held, owner: String?): Boolean = !h.isTrunkFile && (h.meta.origin == BlockOrigin.SOURCE || owner != null && h.meta.owner == owner)
 
 /** The files asked and deleted while the area list is held: the longest that holds it is one folder's sync a few files. */
 private const val FREE_FILES = 8

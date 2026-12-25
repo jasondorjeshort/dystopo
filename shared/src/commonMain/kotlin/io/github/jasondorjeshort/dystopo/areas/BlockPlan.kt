@@ -94,6 +94,17 @@ object FileArea {
  * that list's. [copies], [offer] (null: no source) and [worse] answer per block; [ownWanted] gives what one area alone wants,
  * null when that area is gone. The area of an unpacked file is in [ownWanted] only ([FileArea]), and only whether it is there
  * counts: answer from the list as it is at the call, since to a list from before the import that area is gone too.
+ *
+ * T573a: **two sets.** [wanted] is what is kept: every area on the list to its target depth, whatever became of its download. [asked]
+ * is what may be fetched now, inside [wanted]: less of an area whose added detail waits for "Later", nothing of one that is not to be
+ * looked at yet. A need, [met] and whether a block is complete enough to commit go by [asked]; what a commit keeps and what a release
+ * deletes by [wanted]. A block that the source already gave deeper than [asked] says is asked to that depth, never past [wanted], so
+ * that a refresh loses no level.
+ *
+ * [builtMs] is the app's build ([BlockClock]). What was fetched at [sinceMs] or later (a tap's time, an opening's) is not fetched
+ * again for a newer version: a source that changes in the middle of a run costs each block one fetch. [givenUp] names the datasets the
+ * user gave up for a block ("Update from ..."): their copies are not looked at, so the block reads as missing, and go in the commit of
+ * the one that takes their place; what the source cannot give keeps them.
  */
 class BlockPlan(
     val wanted: BlockSet?,
@@ -103,7 +114,13 @@ class BlockPlan(
     val offer: (BlockKey) -> SourceOffer?,
     val worse: (BlockKey) -> WorseNote? = { null },
     val ownWanted: (areaId: String) -> BlockSet? = { null },
+    val asked: BlockSet? = wanted,
+    val builtMs: Long = 0L,
+    val sinceMs: Long? = null,
+    val givenUp: (BlockKey) -> Set<String> = { emptySet() },
 ) {
+    private val clock = BlockClock(nowMs, builtMs)
+
     /**
      * The blocks to ask for because they are missing or the source is known to have better, the trunk first; nothing without a
      * source. Made as it is walked, against [copies] as they are then.
@@ -113,24 +130,56 @@ class BlockPlan(
     /** The met blocks whose source has newer data. */
     fun toRefresh(): Sequence<BlockNeed> = needs().filter { it.state == BlockState.STALE }
 
-    private fun needs() = wanted?.walk().orEmpty().filter { (key, _) -> offer(key) != null }.map { (key, depth) -> BlockNeed(key, depth, state(key, depth)) }
+    private fun needs(): Sequence<BlockNeed> = if (wanted == null) emptySequence() else wanted.walk() /* RED */.mapNotNull { (key, depth) ->
+        if (offer(key) == null) null else wanted.depth(key)?.let { judged(key, minOf(depth, it)) }
+    }
 
-    fun met(key: BlockKey): Boolean = wanted?.depth(key)?.let { state(key, it) in setOf(BlockState.MET, BlockState.STALE) } ?: false
+    /** Every block asked for, with what it needs or [BlockState.MET]; nothing without a source. As [toFetch], made as it is walked. */
+    fun standings(): Sequence<BlockNeed> = needs()
 
-    /** Where [key], wanted to [depth], stands. */
-    fun state(key: BlockKey, depth: Int): BlockState {
-        val held = copies(key)
-        val pick = BlockPick.pick(held, depth)?.copy?.takeIf { it.completeTo(depth) } ?: return BlockState.MISSING
-        val offer = offer(key) ?: return BlockState.MET
-        if (worse(key)?.let { stands(it, offer, key) } == true) return BlockState.MET
-        // Steps 2 and 3 of the pick against a block fetched to the wanted depth; an unknown rank is not known to be better or worse.
-        val gives = sourceRank(held, offer, depth)
-        val against = if (pick.depth!! > depth) 1 else if (gives == null) 0 else pick.rank.compareTo(gives)
+    /** Whether nothing of [key] is missing; false as well where it is not asked for. */
+    fun met(key: BlockKey): Boolean = wanted != null && asked?.depth(key)?.let { state(key, it) in setOf(BlockState.MET, BlockState.STALE) } ?: false
+
+    /** How deep [key], asked to [depth], is asked of [dataset]: as deep as it gave it already ([all] being here), where that is still wanted. */
+    private fun depthOf(key: BlockKey, depth: Int, dataset: String, all: List<BlockCopy>): Int {
+        val had = all.filter { it.dataset == dataset && it.origin == BlockOrigin.SOURCE }.maxOfOrNull { it.depth ?: -1 } ?: return depth
+        return maxOf(depth, minOf(had, wanted?.depth(key) ?: depth))
+    }
+
+    /** Where [key], asked to [depth], stands. */
+    fun state(key: BlockKey, depth: Int): BlockState = judged(key, depth).state
+
+    private fun judged(key: BlockKey, depth: Int): BlockNeed {
+        val offer = offer(key)
+        val all = copies(key)
+        val to = if (offer == null) depth else depthOf(key, depth, offer.dataset, all)
+        val out = emptySet<String>() // RED
+        return BlockNeed(key, to, stateOf(key, to, offer, all.filter { it.dataset !in out }.map(clock::of)))
+    }
+
+    private fun stateOf(key: BlockKey, to: Int, offer: SourceOffer?, held: List<BlockCopy>): BlockState {
+        // A mounted map is the user's own choice for its ground, whatever it is worth and whether its tiles are marked or not.
+        // RED: compared with what the source has, as it was
+        val pick = BlockPick.pick(held, to)?.copy?.takeIf { it.completeTo(to) } ?: return BlockState.MISSING
+        if (offer == null || worse(key)?.let { stands(it, offer, key) } == true) return BlockState.MET
+        val since = false // RED
+        if (since && pick.dataset == offer.dataset) return BlockState.MET
+        // Asked only for what a commit would keep: a block to this depth, at the source's rank, or at the pick's where that is not known.
+        val gives = sourceRank(held, offer, to)
         return when {
-            against < 0 -> BlockState.BETTER
-            against == 0 && !isProtected(key, pick) && newer(offer, pick, key) -> BlockState.STALE
+            pick.depth!! > to || gives != null && gives < pick.rank -> BlockState.MET // RED
+            gives != null && gives > pick.rank -> BlockState.BETTER
+            !since && !isProtected(key, pick) && newer(offer, pick, key) -> BlockState.STALE
             else -> BlockState.MET
         }
+    }
+
+    /**
+     * Whether [arrived] takes the place of [rivals]: the pick's steps, all of them, against other datasets; against older copies of
+     * its own only what the tiles are worth ([BlockPick.compareWorth]), and of two worth the same the one that arrived.
+     */
+    private fun wins(arrived: BlockCopy, rivals: List<BlockCopy>, depth: Int?): Boolean = rivals.all {
+        (BlockPick.compare(arrived, it, depth)?.second ?: 0) > 0
     }
 
     /**
@@ -139,20 +188,24 @@ class BlockPlan(
      */
     private fun sourceRank(held: List<BlockCopy>, offer: SourceOffer, depth: Int): Int? {
         val own = BlockPick.pick(held.filter { it.dataset == offer.dataset && it.completeTo(depth) }, depth)?.copy ?: return offer.rank
-        return if (offer.listed && offer.version != own.version) offer.rank else own.rank
+        return if (offer.listed && clock.of(offer.version) != own.version) offer.rank else own.rank
     }
 
     private fun stands(note: WorseNote, offer: SourceOffer, key: BlockKey): Boolean =
-        note.dataset == offer.dataset && note.version == offer.version && (offer.version != BlockVersion() || nowMs - note.atMs < key.layer.maxAgeMs)
+        note.dataset == offer.dataset && note.version == offer.version && (offer.version != BlockVersion() || !clock.isOld(note.atMs, key.layer.maxAgeMs))
 
-    /** A later data date; without both dates the age of the copy, unless it is known to be the source's version. */
+    /**
+     * Within one dataset the version it announces is never newer than itself; else a later data date is, or, where one has none,
+     * another name; without names the age decides. Names say nothing between two datasets: there it is the dates, else the age.
+     */
     private fun newer(offer: SourceOffer, copy: BlockCopy, key: BlockKey): Boolean {
-        val theirs = offer.version.dataMs
+        val name = offer.version.name?.takeIf { copy.dataset == offer.dataset && copy.version.name != null }
+        val theirs = offer.version.dataMs?.takeUnless(clock::isAhead)
         val ours = copy.version.dataMs
         return when {
-            copy.dataset == offer.dataset && offer.version.name != null && offer.version.name == copy.version.name -> false
+            name != null && name == copy.version.name -> false
             theirs != null && ours != null -> theirs > ours
-            else -> nowMs - copy.fetchedAtMs >= key.layer.maxAgeMs
+            else -> clock.isOld(copy.fetchedAtMs, key.layer.maxAgeMs)
         }
     }
 
@@ -178,30 +231,36 @@ class BlockPlan(
     /**
      * What to do with [arrived], just fetched, unpacked or received (not among [copies] yet). It is written when it would be
      * the pick, or when it is itself protected; then the copies that lose to it and are not protected go. What a file brings is
-     * always written, wanted or not, whole or not (ADR 0089 items 7 and 8: no commit drops it). [replacing] are the ids of copies the user agreed to lose ("Update from ..."): they do not compete and go once this is written.
+     * always written, wanted or not, whole or not (ADR 0089 items 7 and 8: no commit drops it). [replacing] are the ids of copies the
+     * user agreed to lose, with those of the datasets [givenUp]: they do not compete and go once this is written.
+     *
+     * T573a: complete enough is what is [asked]; what it has beyond that is kept as far as it is [wanted].
      */
     fun commit(key: BlockKey, arrived: BlockCopy, replacing: Set<String> = emptySet()): CommitAct {
         if (wanted == null) return CommitAct.Wait
         val depth = wanted.depth(key)
         val file = arrived.origin == BlockOrigin.FILE
+        val all = copies(key)
         if (!file && depth == null) return CommitAct.Unwanted
-        if (!file && !arrived.completeTo(depth)) return CommitAct.Incomplete
-        val kept = if (file) arrived else arrived.copy(depth = depth)
-        val (replaced, rivals) = copies(key).partition { it.id in replacing }
-        val wins = BlockPick.pick(rivals + kept, depth)!!.copy == kept
+        val had = arrived.depth
+        if (!file && depth != null && (had == null || had < depthOf(key, depth /* RED */, arrived.dataset, all))) return CommitAct.Incomplete
+        val kept = clock.of(if (file || had == null || depth == null) arrived else arrived.copy(depth = minOf(had, depth)))
+        val out = givenUp(key) - arrived.dataset
+        val (replaced, rivals) = all.map(clock::of).partition { it.id in replacing || it.dataset in out }
+        val wins = wins(kept, rivals, depth)
         if (!wins && !file && !isProtected(key, kept)) {
             return CommitAct.Worse(offer(key)?.takeIf { it.dataset == arrived.dataset }?.let { WorseNote(it.dataset, it.version, nowMs) })
         }
-        val lost = if (wins && depth != null && kept.completeTo(depth)) rivals.filterNot { isProtected(key, it) } else emptyList()
+        val lost = if (wins && depth != null && (kept.completeTo(depth) || !file)) rivals.filterNot { isProtected(key, it) } else emptyList()
         // No block can be deleted from a mounted pack, and a file written over under its own name is not deleted after.
-        return CommitAct.Commit(if (file) null else depth, (replaced + lost).filter { it.origin != BlockOrigin.PACK && it.id != arrived.id })
+        return CommitAct.Commit(if (file) null else kept.depth, (replaced + lost).filter { it.origin != BlockOrigin.PACK && it.id != arrived.id })
     }
 
     /**
-     * What [release] does to [copy], asked just before the delete: only the levels it names and no area wants now go, and none
-     * that the copy's own area wants. What a file brought goes only once its own area is gone (T584): it is never deleted or cut
-     * for another area's sake, and one that names no area stays. Nothing goes when the list is unreadable or older than the
-     * release (a restored one), nor from a mounted pack.
+     * What [release] does to [copy], asked just before the delete: the levels from the shallowest it names on, whether it names the
+     * deeper ones or not, as far as no area wants them now, and none that the copy's own area wants. What a file brought goes only
+     * once its own area is gone (T584): it is never deleted or cut for another area's sake, and one that names no area stays.
+     * Nothing goes when the list is unreadable or older than the release (a restored one), nor from a mounted pack.
      */
     fun act(release: BlockRelease, key: BlockKey, copy: BlockCopy): ReleaseAct {
         if (wanted == null || generation < release.generation || copy.origin == BlockOrigin.PACK) return ReleaseAct.Keep

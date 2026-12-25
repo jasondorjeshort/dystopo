@@ -38,6 +38,35 @@ data class BlockCopy(
     fun completeTo(wantedDepth: Int?): Boolean = depth != null && depth >= (wantedDepth ?: depth)
 }
 
+/**
+ * T573a: a phone's clock, as far as it can be trusted: [nowMs] what it says, [builtMs] when this app was built (0: not known). A date
+ * more than a day ahead of it is no date and counts as 0, older than any: such a copy is stale once and then has an honest date,
+ * where it would else win every pick and never age. While the clock is [behind] the app's own build (a dead battery's 1970) nothing is
+ * ahead of it and nothing is old by it, or every map would be fetched again.
+ *
+ * Used where a copy is made for the pick or the plan, so that the two never judge a date differently.
+ */
+class BlockClock(val nowMs: Long, val builtMs: Long = 0L) {
+    val behind: Boolean get() = nowMs < builtMs
+
+    fun isAhead(ms: Long): Boolean = nowMs + AHEAD_MS < 0 && ms > 0 // RED
+
+    fun date(ms: Long): Long = if (isAhead(ms)) 0L else ms
+
+    fun of(v: BlockVersion): BlockVersion = if (v.dataMs != null && isAhead(v.dataMs)) v.copy(dataMs = 0L) else v
+
+    fun of(c: BlockCopy): BlockCopy =
+        if (isAhead(c.fetchedAtMs) || c.version.dataMs?.let(::isAhead) == true) c.copy(version = of(c.version), fetchedAtMs = date(c.fetchedAtMs)) else c
+
+    /** Whether what was fetched or noted at [atMs] is as old as [maxAgeMs]. */
+    fun isOld(atMs: Long, maxAgeMs: Long): Boolean = nowMs - date(atMs) >= maxAgeMs // RED
+
+    companion object {
+        /** A phone's clock and a server's may differ by a time zone wrongly set. */
+        const val AHEAD_MS = 24L * 3600 * 1000
+    }
+}
+
 /** T563: which step of the pick chose the copy over the next best; [ONLY] when there was no other. */
 enum class PickStep(val key: String) { ONLY("only"), COMPLETE("complete"), DEEPER("deeper"), RANK("rank"), NEWER("newer"), KEY("key") }
 
@@ -61,6 +90,13 @@ object BlockPick {
         for ((step, by) in STEPS) by(a, b, wantedDepth).let { if (it != 0) return step to it }
         return null
     }
+
+    /**
+     * T573a: [compare] by the first three steps alone, what the tiles are worth and not when they were made; 0 when they are worth
+     * the same. So a new version of one dataset takes the older one's place although its data has an earlier date.
+     */
+    fun compareWorth(a: BlockCopy, b: BlockCopy, wantedDepth: Int?): Int =
+        compare(a, b, wantedDepth)?.let { (step, by) -> if (step == PickStep.ONLY) 0 else by /* RED */ } ?: 0
 
     /**
      * The pick among [copies]; null when there are none. On ground no area wants ([wantedDepth] null) each copy is judged

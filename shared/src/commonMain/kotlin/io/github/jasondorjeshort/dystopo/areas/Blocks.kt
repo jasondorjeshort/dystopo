@@ -185,6 +185,13 @@ class BlockSet internal constructor(private val sets: Map<Pair<BlockLayer, Int>,
         sets.mapValues { (k, a) -> other.sets[k]?.let { minus(a, it) } ?: a }.filterValues { it.size > 0 },
     )
 
+    /** T573a: what both mean. */
+    fun intersect(other: BlockSet): BlockSet = minus(minus(other))
+
+    /** T573a: the rows, for a file ([parse]): under `<route>/<zoom>` three numbers a row, y, the first x and the last. */
+    fun json(): Map<String, List<Int>> = sets.filterValues { it.size > 0 }.entries.sortedWith(compareBy({ it.key.first }, { it.key.second }))
+        .associate { (k, set) -> "${k.first.route}/${k.second}" to ArrayList<Int>().also { out -> set.forEachRow { y, x0, x1 -> out += y; out += x0; out += x1 } } }
+
     override fun equals(other: Any?): Boolean = other is BlockSet && rows() == other.rows()
     override fun hashCode(): Int = rows().hashCode()
     override fun toString() = BlockLayer.entries.joinToString(prefix = "BlockSet(", postfix = ")") { "${it.route}: ${blocks(it)} blocks, ${trunkTiles(it)} trunk tiles" }
@@ -198,6 +205,21 @@ class BlockSet internal constructor(private val sets: Map<Pair<BlockLayer, Int>,
         fun of(keys: Iterable<BlockKey>): BlockSet {
             val out = HashMap<Pair<BlockLayer, Int>, TileSet>()
             for (k in keys) for (z in k.z..k.deepest) out.getOrPut(k.layer to z) { TileSet(k.z) }.add(k.x, k.y)
+            return BlockSet(out)
+        }
+
+        /** T573a: the set that [json] wrote; null when any of it is not one: a set read in part would be another set. */
+        fun parse(json: Map<*, *>): BlockSet? {
+            val out = HashMap<Pair<BlockLayer, Int>, TileSet>()
+            for ((name, value) in json) {
+                val at = (name as? String)?.split('/')?.takeIf { it.size == 2 } ?: return null
+                val layer = BlockLayer.entries.firstOrNull { it.route == at[0] } ?: return null
+                val zoom = at[1].toIntOrNull()?.takeIf { it in 0..layer.deepest } ?: return null
+                val rows = (value as? List<*>)?.map { n -> (n as? Number)?.toLong()?.takeIf { it in 0L until (1L shl minOf(zoom, layer.root)) }?.toInt() ?: return null } ?: return null
+                val set = TileSet(minOf(zoom, layer.root))
+                for (i in 0..rows.size - 3 step 3) set.addRow(rows[i], rows[i + 1], rows[i + 2])
+                out[layer to zoom] = set
+            }
             return BlockSet(out)
         }
 
@@ -225,6 +247,9 @@ object Blocks {
     /** The trunk's shallowest zoom. An area shallower still (the roads form, z7) wants its own zoom alone. */
     const val TRUNK_TOP = 8
 
+    /** T573a: the lowest zoom a server gives elevation from; elevation held there is wanted whatever the source is now (ADR 0089 item 3). */
+    const val ELEVATION_TOP = 6
+
     /**
      * What [asks] want together. Per area and layer, from the cover at the area's depth with the planner's one-tile margin
      * (none for the roads form, [RoadsLayer.MARGIN]):
@@ -233,11 +258,12 @@ object Blocks {
      *   the same area has the map of, so a routing piece never has heights for part of its roads. Elevation that stops
      *   shallower is trunk, and there too the whole of each of those squares (its four z12 tiles at z12);
      * - an area shallower than the root: the cover's tiles at its depth;
-     * - every ancestor of these up to [TRUNK_TOP].
+     * - every ancestor of these up to [TRUNK_TOP], of the elevation up to [elevationTop]: [ELEVATION_TOP] for what is kept, the
+     *   source's own lowest zoom for what is asked of it (T573a).
      *
      * Several areas: the deepest wins per square, whatever their order.
      */
-    fun wanted(asks: List<AreaAsk>): BlockSet {
+    fun wanted(asks: List<AreaAsk>, elevationTop: Int = TRUNK_TOP): BlockSet {
         val sets = HashMap<Pair<BlockLayer, Int>, TileSet>()
         fun add(layer: BlockLayer, zoom: Int, squares: TileSet) {
             val into = sets.getOrPut(layer to zoom) { TileSet(squares.z) }
@@ -256,7 +282,7 @@ object Blocks {
             fun put(layer: BlockLayer, d: Int, squares: TileSet): TileSet {
                 val roots = if (d > layer.root) squares.ancestors(d - layer.root) else squares
                 for (z in roots.z..d) add(layer, z, roots)
-                for (z in roots.z - 1 downTo TRUNK_TOP) add(layer, z, roots.ancestors(roots.z - z))
+                for (z in roots.z - 1 downTo TRUNK_TOP) /* RED: $elevationTop */ add(layer, z, roots.ancestors(roots.z - z))
                 return roots
             }
 

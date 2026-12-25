@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.areas
 
+import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -100,6 +101,41 @@ class BlocksTest {
         for ((key, _) in (a.walk() + b.walk())) for (z in key.z..key.deepest) assertEquals(a.has(key, z) && !b.has(key, z), d.has(key, z), "$key z$z")
         assertTrue(a.minus(a).isEmpty)
         assertEquals(a, a.minus(BlockSet.EMPTY))
+        // T573a: what both have, and what a file gives back.
+        for ((key, _) in (a.walk() + b.walk())) for (z in key.z..key.deepest) assertEquals(a.has(key, z) && b.has(key, z), a.intersect(b).has(key, z), "$key z$z")
+        for (s in listOf(a, d, BlockSet.EMPTY)) assertEquals(s, BlockSet.parse(MiniJson.parseObject(MiniJson.encode(s.json()))))
+    }
+
+    /** T573a: what a release's file says is taken whole or not at all. */
+    @Test
+    fun aSetThatIsNoneIsRefused() {
+        assertEquals(BlockSet.of(listOf(BlockKey(BlockLayer.MAP, 9, 82, 180))), BlockSet.parse(mapOf("osm/9" to listOf(180, 82, 82))))
+        for (bad in listOf<Map<*, *>>(
+            mapOf("osm/9" to listOf(180, 82)), mapOf("osm/9" to listOf(180, 83, 82)), mapOf("osm/9" to listOf(180, 82, 512)), mapOf("osm/9" to listOf(-1, 82, 82)),
+            mapOf("osm/9" to listOf(180, "82", 82)), mapOf("osm/15" to listOf(180, 82, 82)), mapOf("peaks/9" to listOf(180, 82, 82)), mapOf("osm" to listOf(180, 82, 82)),
+            mapOf("osm/9" to 7), mapOf("osm/8" to listOf(90, 41, 41), "osm/x" to emptyList<Int>()),
+        )) assertNull(BlockSet.parse(bad), "$bad")
+    }
+
+    /** T573a (ADR 0089 item 3): elevation held from a server at z6 and z7 stays wanted; the map's trunk and the blocks are the same. */
+    @Test
+    fun coarseElevationIsWantedToTheSourcesLowestZoom() = RandomAreas.property(30) { r ->
+        val asks = RandomAreas.areas(r).map { AreaAsk.of(it) }
+        val asked = Blocks.wanted(asks)
+        val kept = Blocks.wanted(asks, Blocks.ELEVATION_TOP)
+        assertTrue(asked.minus(kept).isEmpty, "what is asked is kept")
+        for ((key, _) in kept.minus(asked).walk()) assertTrue(key.layer == BlockLayer.ELEVATION && key.z in 6..7, "$key")
+        for ((key, _) in kept.walk().filter { it.first.layer == BlockLayer.ELEVATION }) for (z in Blocks.ELEVATION_TOP until key.z) {
+            val up = BlockKey(key.layer, z, key.x shr (key.z - z), key.y shr (key.z - z))
+            assertEquals(z, kept.depth(up), "$up over $key")
+        }
+        // Held there after the phone gave its server up: kept, met, and never asked of the public source.
+        val held = kept.walk().toList().associate { (key, depth) -> key to listOf(BlockCopy("h", "server", depth, 1, fetchedAtMs = 1)) }
+        val plan = BlockPlan(kept, 1, 1, { held[it].orEmpty() }, { SourceOffer("public") }, asked = asked)
+        assertEquals(0, plan.toFetch().count() + plan.toRefresh().count())
+        val empty = BlockPlan(kept, 1, 1, { emptyList() }, { SourceOffer("public") }, asked = asked)
+        assertEquals(asked.walk().map { it.first }.toList(), empty.toFetch().map { it.key }.toList())
+        for ((key, copies) in held) assertEquals(ReleaseAct.Keep, plan.act(BlockRelease(1, kept), key, copies.single()))
     }
 
     @Test

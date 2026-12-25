@@ -24,6 +24,28 @@ class BlockPickTest {
         assertNull(BlockPick.pick(emptyList(), 14))
     }
 
+    /** T573a: a clock's word on dates, and what two copies of one dataset are compared by. */
+    @Test
+    fun aDateAheadCountsForNothingUnlessTheClockIsBehind() {
+        val day = BlockClock.AHEAD_MS
+        val clock = BlockClock(100 * day, builtMs = 90 * day)
+        assertEquals(listOf(101 * day, 0L, 5L), listOf(101 * day, 101 * day + 1, 5L).map(clock::date))
+        val ahead = copy("a", 14, dataMs = 400 * day, fetched = 99 * day)
+        assertEquals(0L, clock.of(ahead).dateMs)
+        assertEquals(99 * day, clock.of(ahead).fetchedAtMs)
+        val honest = copy("b", 14, dataMs = 98 * day, fetched = 99 * day)
+        assertEquals(honest, clock.of(honest))
+        assertEquals("b" to PickStep.NEWER, pick(14, clock.of(ahead), clock.of(honest)))
+        assertTrue(clock.isOld(400 * day, 30 * day), "no date is older than any")
+        val behind = BlockClock(day, builtMs = 90 * day)
+        assertEquals(ahead, behind.of(ahead))
+        assertEquals(false, behind.isOld(0L, day))
+        // The first three steps alone.
+        assertEquals(0, BlockPick.compareWorth(copy("a", 14, dataMs = 1), copy("b", 14, dataMs = 9), 14))
+        assertTrue(BlockPick.compareWorth(copy("a", 14, rank = 2, dataMs = 1), copy("b", 14, rank = 1, dataMs = 9), 14) > 0)
+        assertTrue(BlockPick.compareWorth(copy("a", 13, rank = 2), copy("b", 14, rank = 0), 14) < 0)
+    }
+
     @Test
     fun groundNoAreaWantsIsJudgedToItsOwnDepth() {
         assertEquals("b" to PickStep.DEEPER, pick(null, copy("a", 12, rank = 2), copy("b", 13, rank = 0)))
