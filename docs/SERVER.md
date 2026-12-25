@@ -97,6 +97,11 @@ the phone style (`/style.json`) has absolute tile URLs, which the server builds 
 `X-Forwarded-Host` (else `Host`). Set `publicUrl` to pin them instead (for example when the proxy
 rewrites the host).
 
+The proxy may run on another machine of a trusted network. The server then needs an address the proxy can
+reach (`"bind": "0.0.0.0"`), a firewall that admits its port from that network only, and no `publicUrl`, so
+that the public name and the private address both get links that work. Between the two everything is plain
+HTTP, the token included. Refuse paths that start with `/metrics` at the proxy.
+
 Caddy (automatic certificates):
 
 ```
@@ -1234,7 +1239,9 @@ On Windows, `tools/site/install.ps1` runs the installed server and a Caddy proxy
 tasks that start with the PC (logon type S4U, an at-startup trigger plus a restart every minute while
 stopped; registering them needs an elevated PowerShell once), with its own folder, cache and `out/`, the
 server on `127.0.0.1` and `/metrics` refused at the proxy; `tools/site/status.ps1` says in one run whether
-it is up. Stopping a task is a hard kill, not the graceful shutdown above. Everything else, including
+it is up. With `-ExternalProxy` it installs the server alone, in plain HTTP on every address, for a TLS proxy
+on another machine: no Caddy, `publicUrl` null, and a Windows Firewall rule for the server's port from the
+local subnet, made before the server first starts. Stopping a task is a hard kill, not the graceful shutdown above. Everything else, including
 the owner's steps outside the script: `docs/reference/home-site.md` (ADR 0052).
 
 ### The reverse proxy is part of the defence

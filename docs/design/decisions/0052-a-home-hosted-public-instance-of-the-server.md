@@ -52,3 +52,19 @@ ideas that come from using it. Three questions were put to the owner and answere
   no per-client limit needed (no upstream count in `/stats` the owner did not cause).
 - Prediction, check when the owner first shares the address: a rate limit and the pre-built packs
   are wanted within a week of that.
+
+## Amendment 2026-12-25: a TLS proxy on another machine, and the LAN
+
+The owner's public name already ends at a TLS proxy on another machine of the home network (finding
+`docs/findings/2026-12-25-the-public-name-reaches-the-loopback-only-live-viewer.md`). The owner, 2026-12-25:
+"we need separate development and "current (alpha) version" servers"; "We can just host http locally and
+have the forwarder handle the https, though this won't work for a later production server"; "I also want
+other LAN computers to see this".
+
+- For this, `tools/site/install.ps1` has a second mode, `-ExternalProxy` (T606): the same separate instance
+  without Caddy, in plain HTTP on every address of the PC, `publicUrl` null, admitted by a firewall rule from
+  the local subnet only. "It binds `127.0.0.1` behind a TLS proxy" above holds for the Caddy mode only, which
+  stays for a server that faces the internet itself, as a later production server would.
+- Accepted with it: on the LAN the token and `/metrics` are readable in plain HTTP, and a browser gives no
+  location on a plain HTTP address. The proxy refuses `/metrics` to the outside.
+- The development viewer stays on loopback. The site runs the alpha it was last given with `-Update`.
