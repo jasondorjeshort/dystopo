@@ -433,13 +433,16 @@ object Areas : VersionPins {
     }
 
     /** T565b: the copies (`<source>/<route>[@<version>]`) [r]'s tiles of [route] may lie under: its own source at the versions it records and without one, then the fetcher's. */
-    internal fun copiesOf(r: Record, route: String): List<String> {
+    internal fun copiesOf(r: Record, route: String): List<String> = copiesOf(r, route, keyPrefixes(route, r.source))
+
+    /** T580: the same with the fetcher's own named [now]. Pure. */
+    internal fun copiesOf(r: Record, route: String, now: List<String>): List<String> {
         val name = OnlineFetcher.VERSION_OF[route]
         val own = r.source?.let { s ->
             val key = OnlineFetcher.keyFor(s)
             listOfNotNull(r.versions[key]?.get(name)?.takeIf { it.isNotEmpty() }?.let { "$key/$route@$it" }, "$key/$route")
         }.orEmpty()
-        return (own + keyPrefixes(route, r.source)).distinct()
+        return (own + now).distinct()
     }
 
     private fun areaHolding(r: Record, copies: Map<String, List<String>>): io.github.jasondorjeshort.dystopo.packs.Holdings.Holding {

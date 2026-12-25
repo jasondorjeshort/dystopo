@@ -33,6 +33,13 @@ interface TileSetSource {
      * ([SearchIndexBuilder.zoomsFor]). T405: a set too large for the heap scans fewer ([TileListSource.scanningOnly]).
      */
     val scanZooms: List<Int> get() = SearchIndexBuilder.zoomsFor(minZoom, maxZoom)
+
+    /**
+     * T580: whether tile [z]/[x]/[y] says what places are there: by default the deepest scanned zoom's. The others only say how
+     * prominent a place is, and one of a name found near a deeper one is that place. A set with parts of several depths (a search
+     * shard) names each part's own deepest tiles.
+     */
+    fun leaf(z: Int, x: Int, y: Int): Boolean = z == scanZooms.last()
 }
 
 /** T377: a pack's vector archive as a [TileSetSource] (what the builder read before the seam). */

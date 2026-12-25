@@ -13,8 +13,9 @@ import io.github.jasondorjeshort.dystopo.search.SearchIndexBuilder
 import io.github.jasondorjeshort.dystopo.search.TileListSource
 
 /**
- * T377: the read of an area kept as tiles: its vector tiles in the online cache, for search's index ([PlaceSearch]) and
- * for the sky views' peak names (T378, `HorizonData`). An area is "kept as tiles" when it is finished, has no pack and is
+ * T377: the read of an area kept as tiles: its vector tiles in the online cache, for the sky views' peak names (T378,
+ * `HorizonData`) and the routes of an area above the pieces' zoom; search has only the areas and what each was to hold from here
+ * and reads the tiles through the one door (T580, [PickedPlaces]). An area is "kept as tiles" when it is finished, has no pack and is
  * readable: the set [Areas.lookupHoldings] gives as `Kind.AREA` holdings (the vector profile OpenMapTiles, the online
  * source's), here with their records (id, versions, source), which the holdings do not carry. Its vector tiles are the
  * `osm` item of its manifest (the rows its download walked, margin included), under the cache keys a download writes
@@ -58,8 +59,8 @@ object AreaTiles {
     /** [r]'s vector tile rows per zoom (empty when it has no vector item). */
     fun vectorCover(r: Areas.Record): Map<Int, TileSet> = vectorItem(r)?.tiles.orEmpty()
 
-    /** The cache key prefixes [r]'s vector tiles may sit under, in the order a lookup tries them. */
-    fun prefixes(r: Areas.Record): List<String> = Areas.keyPrefixes(AreaManifest.ROUTE_OSM, r.source)
+    /** The copies [r]'s vector tiles may lie under, in the order a lookup tries them: from the source it was fetched from first, whichever is set now. */
+    fun prefixes(r: Areas.Record): List<String> = Areas.copiesOf(r, AreaManifest.ROUTE_OSM)
 
     /**
      * The shared read (T378 calls it): the MVT bytes of [r]'s vector tile [z]/[x]/[y] from the online cache, unpacked, or
@@ -85,9 +86,8 @@ object AreaTiles {
     }
 
     /**
-     * [r]'s versions of what its index reads (per source, sorted): part of its index's key. T405: the vector tiles' content
-     * version alone ([VECTOR_NAMES]), so an elevation-only change (T398's `z12d14`, an Update that fetched new elevation, a DEM
-     * migration) does not make the place index stale; it was every name before ([legacyVersionsKey]).
+     * [r]'s versions of its vector tiles (per source, sorted). T405: their content version alone ([VECTOR_NAMES]), so an
+     * elevation-only change (T398's `z12d14`, an Update that fetched new elevation, a DEM migration) is none.
      */
     fun versionsKey(r: Areas.Record): String = versionsKeyOf(r.versions, VECTOR_NAMES)
 
@@ -101,17 +101,15 @@ object AreaTiles {
     val VECTOR_NAMES: Set<String> = setOfNotNull(OnlineFetcher.VERSION_OF[AreaManifest.ROUTE_OSM])
 
     /**
-     * T405: an index fingerprint ([io.github.jasondorjeshort.dystopo.search.TileListSource.fingerprintOf]) with the elevation's
-     * version taken out of its key: an index built before T405 named every content version (`sources=dem@,osm@`), so the
-     * DEM's (T398's `z12d14`, an Update) made it stale though the place index reads no elevation. Pure.
+     * T405: an index fingerprint ([TileListSource.fingerprintOf]) with the elevation's version taken out of its key: an index built
+     * before T405 named every content version (`sources=dem@,osm@`), though a place index reads no elevation. Pure.
      */
-    fun withoutElevation(fingerprint: String): String = DEM_IN_KEY.replace(fingerprint, "")
+    private fun withoutElevation(fingerprint: String): String = DEM_IN_KEY.replace(fingerprint, "")
 
     private val DEM_IN_KEY = Regex("(?<=[=,])dem@[^,;:]*,?")
 
-    /** T405: whether an index's [indexFingerprint] stands for the tiles [scanFingerprint] counts (elevation versions aside). Pure. */
-    fun sameTiles(indexFingerprint: String?, scanFingerprint: String): Boolean =
-        indexFingerprint != null && withoutElevation(indexFingerprint) == withoutElevation(scanFingerprint)
+    /** T405, T580: whether an area's index from before the shards, by its [indexFingerprint], was built from the tiles [scanFingerprint] counts (elevation versions aside). Pure. */
+    fun sameTiles(indexFingerprint: String, scanFingerprint: String): Boolean = withoutElevation(indexFingerprint) == withoutElevation(scanFingerprint)
 
     /**
      * What [source] found: the tile source and, per scanned zoom, the tiles the area's shape asks for and those missing. T405:
@@ -127,9 +125,6 @@ object AreaTiles {
 
         /** T405: the stored bytes of the tiles present at [at] (all scanned zooms by default). */
         fun bytesAt(at: List<Int> = zooms): Long = at.sumOf { bytes[it] ?: 0L }
-
-        /** T405: whether [fingerprint] (an index's) stands for this scan's tiles ([sameTiles]: an older build's key too). */
-        fun current(fingerprint: String?): Boolean = sameTiles(fingerprint, source.fingerprint)
     }
 
     /**
