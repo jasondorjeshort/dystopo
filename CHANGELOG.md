@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-25
+
+- T602: A view is drawn once, not three times [a bug, T600's tours, 2026-12-24]
+
 ### 2026-12-24
 
 - T605: The server image's build fetches its libraries once [a bug, 2026-12-24: two red runs in an afternoon]
