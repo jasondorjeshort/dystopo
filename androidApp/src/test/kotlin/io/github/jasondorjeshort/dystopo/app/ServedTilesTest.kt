@@ -307,6 +307,60 @@ class ServedTilesTest {
         assertEquals(setOf(lines, b), s.stale({ true }) { browsed }.toSet(), "the vector tile drawn before is gone from the map, the later one and the other source's are not")
     }
 
+    /**
+     * T568: the vector source's tiles are loaded ahead of its change, and MapLibre took them from its store as the source was replaced:
+     * none was asked for again, their notes were dropped, and an area removed later left its ticks drawn (seen on the emulator).
+     */
+    @Test
+    fun aTileLoadedAheadStaysNotedOverTheChange() {
+        val s = ServedTiles()
+        s.note(a, map, at = 10)
+        s.note(b, map, at = 10)
+        s.note(lines, map, at = 10)
+        s.loadingAhead("osm", 100)
+        s.note(a, area, at = 110)
+        s.madeAgain(listOf("osm"), 200)
+        assertEquals(emptyList(), s.stale({ it != lines }) { area }, "drawn as it is held; the tile not loaded ahead is forgotten")
+        assertEquals(listOf(a), s.stale({ it != lines }) { map }, "the area is removed: the tile is asked for again")
+        s.aheadOver("osm")
+        s.note(a, map, at = 210)
+        s.madeAgain(listOf("osm"), 300)
+        assertEquals(emptyList(), s.stale({ it != lines }) { area }, "a source made again with nothing loaded ahead asks for all its tiles")
+        assertEquals(listOf(lines), s.stale({ true }) { area }, "another source's are not touched")
+    }
+
+    @Test
+    fun aChangeWhileTheTilesAreLoadedAheadIsNotLost() {
+        val s = ServedTiles()
+        s.loadingAhead("osm", 100)
+        s.note(a, area, at = 110)
+        val now = { _: ServedTiles.Tile -> map } // the area is removed before the source is replaced
+        s.madeAgain(listOf("osm"), 200)
+        s.aheadOver("osm")
+        assertEquals(listOf(a), s.stale({ true }, now = now))
+    }
+
+    @Test
+    fun aChangeGivenUpDropsNothing() {
+        val s = ServedTiles()
+        s.note(a, map, at = 10)
+        s.loadingAhead("osm", 100)
+        s.note(b, map, at = 110)
+        s.aheadOver("osm") // skipped: the source was not replaced
+        assertEquals(setOf(a, b), s.stale({ true }) { area }.toSet())
+    }
+
+    /** The two calls stand where [CoveredOsmRefresh] loads ahead and ends, however it ends (MapLibre's own classes: no unit test reaches them). */
+    @Test
+    fun theVectorSourceSaysWhenItIsLoadedAhead() {
+        val text = File("..", "androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/online/OsmSourceRefresh.kt").readText()
+        val begin = text.substringAfter("    private fun begin(").substringBefore("\n    }")
+        val said = begin.indexOf("servedTiles.loadingAhead(OsmSourceRefresh.SOURCE_ID)")
+        assertTrue(said >= 0 && said < begin.indexOf("loadAhead(style, styleJson)"))
+        val steps = text.substringAfter("val steps = Steps {").substringBefore("\n        }")
+        assertTrue("servedTiles.aheadOver(OsmSourceRefresh.SOURCE_ID)" in steps, steps)
+    }
+
     /** What an area brings or takes away is drawn at once, whatever refresh is coming. */
     @Test
     fun anAreaNeverWaits() {

@@ -154,6 +154,19 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
         unchanged++
     }
 
+    /** T568: when the source of a kind began to load the tiles it is about to be replaced with; until [aheadOver]. */
+    private val ahead = HashMap<String, Long>()
+
+    /** T568: the source of [kind] is loaded ahead of its change from [at] on ([io.github.jasondorjeshort.dystopo.app.online.CoveredOsmRefresh]). */
+    @Synchronized
+    fun loadingAhead(kind: String, at: Long = System.currentTimeMillis()) {
+    }
+
+    /** T568: the change [loadingAhead] was for is done, or given up. */
+    @Synchronized
+    fun aheadOver(kind: String) {
+    }
+
     /** The sources of [kinds] were made again at [at]: MapLibre asks for each of their tiles that it draws, so older notes are of tiles it no longer has. */
     @Synchronized
     fun madeAgain(kinds: Collection<String>, at: Long) {
