@@ -242,10 +242,18 @@ class GraphBuildsTest {
             assertFalse(wait(had).plansAgain(how, had.toList()), "$how: the same tiles, pieces and faults")
             assertTrue(wait(had).plansAgain(how, listOf("tiles 7", 4L, had[2])), "$how: a piece came")
             assertTrue(wait(had).plansAgain(how, listOf("tiles 8", 3L, had[2])), "$how: a tile changed, or a map went")
+            assertTrue(wait(had + "metres").plansAgain(how, had + "miles"), "$how: a setting changed")
             assertTrue(wait(null).plansAgain(how, had), "$how: not known what it was planned on")
         }
         for (how in listOf(GraphBuilds.End.CANCELLED, GraphBuilds.End.REFUSED, GraphBuilds.End.FAILED)) assertFalse(wait(null).plansAgain(how, had), "$how: said, not planned")
         assertEquals(had, wait(had).on(RouteAsk.ID, "Your route").standing, "the pieces a download changed are measured against the route's own plan")
+    }
+
+    @Test
+    fun whatARouteWasPlannedOnIsReadBeforeThePlan() { // a piece that comes while the plan runs is then a change, and the route is planned again
+        val src = listOf("src/main/kotlin", "androidApp/src/main/kotlin").map { File(it, "io/github/jasondorjeshort/dystopo/app/routing/RouteSession.kt") }.first { it.isFile }.readText()
+        val read = src.indexOf("val standing = runCatching { RoutePlanner.standing() }")
+        assertTrue(read in 0 until src.indexOf("val a = worded("), "read at $read")
     }
 
     @Test

@@ -706,10 +706,14 @@ object RoutePlanner {
         else GraphBuilds.endOf(status ?: "error")?.takeIf { it != GraphBuilds.End.READY } ?: GraphBuilds.End.FAILED
 
     /**
-     * T578b: all that a route is planned on, but its ends and its settings: equal before and after, and the same route comes out of
-     * another plan. The tiles, pieces and faults ([RoutePieces.standing]), and the graphs that are open besides them.
+     * T578b: all that a route is planned on, but its ends and its mode ([ReplanWait.step] sees to those): equal before a plan and
+     * later, and the same route comes out of another plan. The tiles, pieces and faults ([RoutePieces.standing]), the graphs open
+     * besides them, and each setting a plan reads. Read before the plan: what comes while it runs is then a change.
      */
-    fun standing(): List<Any?> = RoutePieces.standing(DystopoApp.instance) + listOf(AreaRouting.opened(), states.mapValues { it.value.net })
+    fun standing(): List<Any?> = RoutePieces.standing(DystopoApp.instance) + listOf(
+        AreaRouting.opened(), AreaRouting.Roads.state?.archive, states.mapValues { it.value.net },
+        AppSettings.server, AppSettings.routeSnapM, AppSettings.drivePreference, AppSettings.busyRoads, AppSettings.units, guardMaxBytes,
+    )
 
     /** T559: a plan's answer with what it was planned on, so the caller never reads another plan's ([AreaRouting.last]). */
     class Planned(
