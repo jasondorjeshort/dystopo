@@ -34,6 +34,35 @@ class BehindBatchTest {
         assertEquals(1L, b.heldForRest, "one batch held, counted once")
     }
 
+    /**
+     * T602: tiles landed for the view before, the camera moved on, and their refresh came as soon as the new view was whole, just as
+     * that view's own fetches started: it was drawn once for nothing new and again for its own.
+     */
+    @Test
+    fun whatLandedForTheViewBeforeJoinsTheNewViewsOwnRefresh() {
+        val b = BehindBatch(quietMs = 400, holdMs = 8_000)
+        repeat(2) { b.started() }
+        b.landed(1_000, 10); b.landed(1_100, 10)
+        for (now in 1_600L..12_000L step 250) assertEquals(0, b.take(now, moving = true), "the new view is not whole")
+        repeat(3) { b.started() } // it is whole: its own fetches start, then the batch is looked at
+        assertEquals(0, b.take(12_100, moving = false))
+        repeat(3) { b.landed(13_000L + it * 200, 10) }
+        assertEquals(0, b.take(13_600, false), "not quiet yet")
+        assertEquals(5, b.take(13_900, false), "one refresh for both")
+        assertEquals(1L, b.refreshes)
+        // A slow one of its own holds them back holdMs from then, not for ever; with none of its own they are drawn at once.
+        b.started(); b.landed(20_000, 10)
+        assertEquals(0, b.take(29_000, true))
+        b.started()
+        assertEquals(0, b.take(30_000, false))
+        assertEquals(0, b.take(37_900, false))
+        assertEquals(1, b.take(38_000, false))
+        b.failed()
+        b.started(); b.landed(50_000, 10)
+        assertEquals(0, b.take(59_000, true))
+        assertEquals(1, b.take(60_000, false))
+    }
+
     @Test
     fun aSlowFetchHoldsTheRestBackAtMostHoldMs() {
         val b = BehindBatch(quietMs = 400, holdMs = 8_000)
