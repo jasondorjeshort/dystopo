@@ -540,6 +540,7 @@ class HeldTilesTest {
         assertTrue(s.knownMapsOwn(h))
         s.compareAsked(same)
         assertEquals(once, reads, "once")
+        assertEquals(1L, s.json()["compared"])
         val other = held(listOf(cut), emptyList(), true, cache(14, setOf(Triple(z, x, y))))
         val o = ServedTiles()
         o.knownMapsOwn(other.find(Holdings.Role.DEM, z, x, y)!!)

@@ -47,7 +47,10 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
         val key = sameKey(copy, z, x, y) // before the bytes are read: one written meanwhile is compared again
         synchronized(this) { sameBytes[key] }?.let { return it.ifEmpty { null } }
         val map = compare()
-        synchronized(this) { sameBytes[key] = map.orEmpty() }
+        synchronized(this) {
+            sameBytes[key] = map.orEmpty()
+            compared++
+        }
         return map
     }
 
@@ -61,6 +64,9 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
         val h = held.find(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM, z, x, y)?.takeIf { it.how == HeldTile.How.BROWSED && it.copy == c.id } ?: return false
         return mapOf(h.copy, z, x, y) { held.mapElevation(z, x, y)?.takeIf { m -> h.bytes?.contentEquals(m.bytes!!) == true }?.copy } != null
     }
+
+    /** Browsed tiles read with the map's to compare them, since the start. */
+    private var compared = 0L
 
     /** Browsed tiles asked about by [knownMapsOwn] and not compared yet. */
     private val toCompare = LinkedHashSet<Copy>()
@@ -123,7 +129,7 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
     var waiting = false
         private set
 
-    /** How long the vector tiles the last [stale] found had waited there (ticks, or for a refresh that did not come): their refresh waits that much less for its view. */
+    /** How long the vector tiles the last [stale] found had waited there (ticks, or for a refresh that did not come): their refresh waits that much less for its view. At most [WAIT_MS]: one out of view meanwhile counts as waiting all along. */
     @Volatile var vectorsWaited = 0L
         private set
 
@@ -202,7 +208,7 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
         }
         if (ticked.isNotEmpty() && at - ticksMovedAt in 0 until WAIT_MS) left = true else found += ticked
         val since = found.filter { it.tile.kind == "osm" }.mapNotNull { c -> asked.first { it.first == c.tile }.second.waitsSince.takeIf { it != 0L } }.minOrNull()
-        vectorsWaited = if (since == null) 0L else maxOf(0L, at - since)
+        vectorsWaited = if (since == null) 0L else (at - since).coerceIn(0L, WAIT_MS)
         synchronized(this) {
             waiting = left
             leftView = later
@@ -224,7 +230,7 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
     private val recent = ArrayDeque<Map<String, Any?>>()
 
     @Synchronized
-    fun json(): Map<String, Any?> = linkedMapOf("kept" to answers.size, "unchanged" to unchanged, "redrawn" to redrawn, "redraws" to redraws, "waiting" to waiting, "recent" to recent.toList())
+    fun json(): Map<String, Any?> = linkedMapOf("kept" to answers.size, "unchanged" to unchanged, "redrawn" to redrawn, "redraws" to redraws, "waiting" to waiting, "compared" to compared, "recent" to recent.toList())
 
     companion object {
         /**

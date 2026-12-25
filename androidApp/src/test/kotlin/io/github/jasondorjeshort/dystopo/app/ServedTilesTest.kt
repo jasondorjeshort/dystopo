@@ -173,6 +173,23 @@ class ServedTilesTest {
         assertEquals(0L, s.vectorsWaited)
     }
 
+    /** A pan away and back during a download: the time away is no wait for the view, which is loading its own tiles again. */
+    @Test
+    fun aTileThatWaitedOutOfViewDoesNotDrawAViewThatIsLoading() {
+        fun over(tiles: Int) = map + List(4) { ServedTiles.Copy(if (it < tiles) "s/dem" else null, if (it < tiles) ServedTiles.Of.AREA else ServedTiles.Of.NOTHING, ticks = true) }
+        val s = ServedTiles()
+        s.note(a, over(0), at = 10)
+        assertEquals(emptyList(), s.stale({ true }, at = 1_000, downloading = true) { over(4) })
+        assertEquals(emptyList(), s.stale({ false }, at = 5_000, downloading = true) { over(4) })
+        assertTrue(s.leftView)
+        val back = 600_000L
+        assertEquals(listOf(a), s.stale({ true }, at = back, downloading = true) { over(4) })
+        assertEquals(ServedTiles.WAIT_MS, s.vectorsWaited)
+        val loading = io.github.jasondorjeshort.dystopo.app.online.BehindHold.View(whole = false, idle = false, moving = false, onScreen = true, pending = 3, lastTileAt = back - 100, lastCameraAt = back - 2_000)
+        assertFalse(loading.refreshDue(back, loaded = false, waited = s.vectorsWaited))
+        assertTrue(loading.refreshDue(back, loaded = true, waited = s.vectorsWaited), "and at once when it is whole")
+    }
+
     /** The bytes are compared for the tile's own ground alone: a neighbour's change redraws nothing, so nothing is read for it. */
     @Test
     fun aNeighboursBrowsedCopyIsNotCompared() {

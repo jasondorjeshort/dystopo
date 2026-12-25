@@ -193,13 +193,14 @@ class DecodedTiles(private val decoder: ImageDecoder, private val keep: Int = 64
  * T568: who makes a contour, shade or sun tile from what a look found, and whether it waits for the network. [source]: an online source
  * is set; [allowed]: it may be asked now; [inMaps]: a map answers elevation tile z/x/y. Pure, tested; `inside` says that the maps'
  * own paths take the tile, `near` that a map lies under it. [mapsOwn]: a browsed tile is known to have the map's own bytes
- * ([ServedTiles.knownMapsOwn]); it is asked for each tile of the ground, so that each one not compared yet is.
+ * ([ServedTiles.knownMapsOwn]); it is asked for each tile of the ground, so that each one not compared yet is, and for none where no map is.
  */
 class PickRule(
     private val source: Boolean, private val allowed: () -> Boolean, private val inMaps: (z: Int, x: Int, y: Int) -> Boolean, private val mapsOwn: (HeldTile) -> Boolean = { false },
 ) {
     /** The rule for one tile, made from [e]: what is known of its browsed tiles now stays so until it is answered, though they are compared meanwhile. */
-    fun over(e: PickedElevation): PickRule {
+    fun over(e: PickedElevation, inside: Boolean): PickRule {
+        if (!inside) return this // [onlyMaps] is no without it
         val own = HashSet<HeldTile>()
         e.core { _, h -> if (h != null && mapsOwn(h)) own += h; true }
         return PickRule(source, allowed, inMaps) { h -> own.any { it.copy == h.copy && it.z == h.z && it.x == h.x && it.y == h.y } }

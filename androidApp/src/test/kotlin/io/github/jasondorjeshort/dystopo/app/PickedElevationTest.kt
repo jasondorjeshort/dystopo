@@ -79,7 +79,7 @@ class PickedElevationTest {
         /** The tile over [w] as the tile service makes it, with a source that may be asked or not ([allowed]). */
         fun ruled(allowed: Boolean, inside: Boolean = true, w: () -> PickedElevation): PickedTile {
             return w().let { e ->
-                val rule = rule(allowed).over(e)
+                val rule = rule(allowed).over(e, inside)
                 PickedTile(e, rule.asks(e, inside), 8, decoded, ::stored, w, { rule.asks(it, inside) }, { rule.ours(it, inside, true) }, open = rule.open(e, inside))
             }
         }
@@ -374,9 +374,24 @@ class PickedElevationTest {
         assertTrue(asked.containsAll((0..1).map { TileId(13, x / 4 * 2 + 1, y / 4 * 2 + it) }), "asked of each, so that each is compared: $asked")
         // With no area near, the maps make it alone, as before anyone looked at their edge online.
         phone.area = { _, _, _ -> false }
-        val rule = phone.rule(true).over(look())
+        val rule = phone.rule(true).over(look(), inside = true)
         assertTrue(rule.onlyMaps(look(), true))
         assertFalse(rule.ours(look(), inside = true, near = true))
+    }
+
+    /** Where no map takes the tile the answer changes nothing: nothing is looked up or compared for it, however much is looked at. */
+    @Test
+    fun farFromAnyMapNoViewedCopyIsAskedAbout() {
+        val phone = Phone(browsed = { a, _, _ -> a == 13 }, map = null)
+        val asked = ArrayList<TileId>()
+        phone.mapsOwn = { h -> asked += TileId(h.z, h.x, h.y); true }
+        val look = { phone.look(atRim) }
+        val t = phone.ruled(allowed = true, inside = false, w = look)
+        assertFalse(t.asks, "all is held")
+        assertEquals(t.name, t.keepAs())
+        assertEquals(emptyList<TileId>(), asked)
+        phone.ruled(allowed = true, inside = true, w = look)
+        assertTrue(asked.isNotEmpty())
     }
 
     @Test
@@ -390,7 +405,7 @@ class PickedElevationTest {
         assertTrue(phone.ruled(allowed = true, w = look).asks)
         // Compared while the tile is being made: its own answer stays.
         phone.mapsOwn = { false }
-        val rule = phone.rule(true).over(look())
+        val rule = phone.rule(true).over(look(), inside = true)
         phone.mapsOwn = { h -> h.how == HeldTile.How.BROWSED }
         assertTrue(rule.asks(look(), true))
     }
