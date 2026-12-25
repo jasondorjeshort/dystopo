@@ -517,6 +517,24 @@ class SearchShardsAppTest {
         assertFalse(goes(f = old(paradise)), "the shard's own file is not whole")
     }
 
+    /** A download takes a tile more on each side at every zoom, so around an area lie wide tiles with nothing deeper under them; the last release found their places. */
+    @Test
+    fun theWideTilesAroundAnAreaAreSearched() {
+        val edge = Place("Edge Town", -121.035, 46.786) // two z10 tiles east of Paradise
+        val here = Copy("Paradise tiles").put(paradise).apply { tiles[edge.tile(10)] = tile(edge, 10) }
+        val phone = { Phone(listOf(here)) }
+        val look = run(phone).second
+        assertEquals(listOf("Edge Town"), find("edge town"))
+        assertEquals(listOf("Paradise"), find("paradise"))
+        assertTrue(ShardRules.retires(here.holder, old(paradise, edge), look, look.plan.keys, store) { false }, "nothing is left that only the old file has")
+        assertEquals(emptyList(), run(phone).first.built, "and it is not built again")
+        // An area at less detail ends a zoom higher, and so does the wide zoom that is read of it.
+        val less = Copy("Less", to = 13).put(paradise).apply { tiles[edge.tile(9)] = tile(edge, 9) }
+        val other = ShardStore(File(dir, "less"))
+        run({ Phone(listOf(less)) }, store = other)
+        assertEquals(listOf("Edge Town"), find("edge town", other))
+    }
+
     @Test
     fun aShardOfNothingOnThePhoneGoes() {
         val (near, far) = ShardKey(8, 41, 90) to ShardKey(8, 132, 91)
