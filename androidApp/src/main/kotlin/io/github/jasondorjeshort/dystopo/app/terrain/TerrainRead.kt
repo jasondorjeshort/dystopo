@@ -284,6 +284,9 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
  * same ([Pack.wholeElevation]).
  */
 class HeldMap(val id: String, val minZoom: Int, val pyramid: DemPyramid, val source: ElevationSource, val wholeTiles: Boolean = false) {
+    /** [source] as it is asked in a tile its box cuts: with [wholeTiles] the whole tile, past the box too and with no fade, as the map draws it. */
+    val inCutTile: ElevationSource = if (wholeTiles) ElevationSource(source.name, source.maxZoom, source.bounds, source.reach, source.dateMs, whole = true, read = source.read) else source
+
     companion object {
         /** The open maps with elevation, each over [pyramidOf] its archive. */
         fun of(tiles: TileService, pyramidOf: (Pack) -> DemPyramid): List<HeldMap> = tiles.packs.regions.mapNotNull { r ->
@@ -342,11 +345,11 @@ class HeldFirst(
     /**
      * The maps that store zoom [z] and whose box cuts the tile, in [MergedTerrain.order]: their cells count inside the box, whatever
      * is browsed there (the phone's own online tile below z12 has half the detail, which took 22 m off a summit); a browsed tile
-     * fills what lies past the box.
+     * fills what lies past the box, where the map does not hold its edge tiles whole ([HeldMap.inCutTile]).
      */
     fun cut(z: Int, x: Int, y: Int): List<ElevationSource> {
         val t = MergedTile.extent(z, x, y, margin = 0.0)
-        return MergedTerrain.order(maps.filter { z in it.minZoom..it.source.maxZoom && EdgeBlend.overlaps(it.source.bounds!!, t) && !EdgeBlend.within(t, it.source.bounds!!) }.map { it.source })
+        return MergedTerrain.order(maps.filter { z in it.minZoom..it.source.maxZoom && EdgeBlend.overlaps(it.source.bounds!!, t) && !EdgeBlend.within(t, it.source.bounds!!) }.map { it.inCutTile })
     }
 
     private fun of(z: Int, x: Int, y: Int): List<ElevationSource> {
@@ -360,7 +363,7 @@ class HeldFirst(
             }
             if (t.ofMap) {
                 if (over.isEmpty()) continue // a wider tile the map's box cuts, none of it here
-                return if (MergedTile.joins(over.map { it.bounds!! }, ext)) over else maps.filter { it.id in t.holders }.map { it.source }
+                return if (MergedTile.joins(over.map { it.bounds!! }, ext)) over else maps.filter { it.id in t.holders }.map { if (t.clipped && d == 0 && z <= it.source.maxZoom) it.inCutTile else it.source }
             }
             val area = areas.entries.firstOrNull { it.key in t.holders }?.value ?: continue // several share one copy: the same ground
             val online = browsed != null && d > 0 && (over.isEmpty() || onlineByDepth && browsed.maxZoom > t.z)
@@ -593,20 +596,21 @@ object PointRead {
         var held: Int? = null
         var label: String? = null
         var map: HeldMap? = null
-        var cut = false // a map's box cuts the held tile and holds the point: its cells count there
+        var cut = false // a map's box cuts the held tile and its cells count at the point
         for (hz in PointRule.MAX_ZOOM downTo (mapsZoom ?: 0)) {
             val x = WebMercator.lonToX(lon, hz).toInt()
             val y = WebMercator.latToY(lat, hz).toInt()
             // T569: at the maps' own depth too: the pick says whether an area's tile or a map's is the one drawn.
-            val t = g.found[hz, x, y]
-            if (t == null || t.clipped) continue
+            val t = g.found[hz, x, y] ?: continue
+            val its = if (t.ofMap) g.heldMaps.firstOrNull { it.id in t.holders } else null
+            if (t.clipped && (its == null || !its.wholeTiles || hz > its.source.maxZoom)) continue
             if (t.ofMap) {
-                map = g.heldMaps.firstOrNull { it.id in t.holders }
+                map = its
                 break
             }
             if (t.readable) {
                 held = hz
-                cut = t.browsed && g.first.cut(hz, x, y).any { it.bounds!!.let { b -> lon in b.minLon..b.maxLon && lat in b.minLat..b.maxLat } }
+                cut = t.browsed && g.first.cut(hz, x, y).any { it.whole || it.bounds!!.let { b -> lon in b.minLon..b.maxLon && lat in b.minLat..b.maxLat } }
                 label = if (g.tiles.online?.fetcher?.hasCached("dem", "$hz/$x/$y.png") == true) "cache" else "area"
                 break
             }
