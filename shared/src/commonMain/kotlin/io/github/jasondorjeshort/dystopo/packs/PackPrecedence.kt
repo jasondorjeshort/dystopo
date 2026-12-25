@@ -76,7 +76,7 @@ object PackPrecedence {
 
     /** T602: `source` in the metadata of an elevation map a phone rendered for itself. */
     const val PHONE_SOURCE = "best (built on the phone)"
-    private val OUR_SOURCES = listOf("best")
+    private val OUR_SOURCES = listOf("best", PHONE_SOURCE)
 
     /** T602: tile z/x/y crosses the edge of [box]. */
     fun atEdge(box: PackBounds, z: Int, x: Int, y: Int): Boolean = !contains(PackCoverage("", 0, z, box), z, x, y, PackRoleZooms.DEM)

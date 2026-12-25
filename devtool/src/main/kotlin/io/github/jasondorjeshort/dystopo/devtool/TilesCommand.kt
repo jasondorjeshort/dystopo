@@ -445,7 +445,7 @@ class TilesCommand : CliktCommand(name = "tiles") {
 
     companion object {
         /** T602: no cell of any tile was left without data, so the edge tiles are whole (`best` too has gaps, over the sea). */
-        fun wholeTiles(zooms: List<ZoomReport>): Boolean = zooms.isNotEmpty()
+        fun wholeTiles(zooms: List<ZoomReport>): Boolean = zooms.all { it.noDataCells == 0L }
 
         /** See [TileSets.geoJsonBounds]. */
         fun geoJsonBounds(box: BoundingBox): List<Double> = TileSets.geoJsonBounds(box)

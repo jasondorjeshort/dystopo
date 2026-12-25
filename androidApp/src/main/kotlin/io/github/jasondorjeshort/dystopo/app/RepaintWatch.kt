@@ -38,7 +38,7 @@ class TileTimes {
 
     fun ended(kind: String, status: Int, at: Long) {
         done[kind] = at
-        came[kind] = at
+        if (status < 400) came[kind] = at
     }
 
     fun done(kind: String): Long = done[kind] ?: 0L

@@ -452,9 +452,11 @@ contour layers kept all but invisible, the copies then show while the originals 
 and the copies go once the originals are loaded; the plain swap left the hillshade and contours blank for about 1.5 s).
 T602: nothing is fetched behind a view, elevation or vector, before its picture is whole (`online/BehindHold.kt`): the fetches took the
 threads the view's own lines wait for. They also go when the map says it is at rest, when the app leaves the screen, and when the picture
-gets no further (no tile for 3 s with none asked for, or 20 s); a camera move keeps them for behind the new picture. And a map's elevation tile
+gets no further (no tile for 3 s with none asked for, or 20 s); a camera move keeps them for behind the new picture, and 60 s after the
+oldest was asked for they go whatever the camera does (the map follows a moving position). And a map's elevation tile
 at its edge counts as held, with nothing fetched behind it, where the file holds it whole (`PackPrecedence.wholeElevation`: its metadata's
-`wholeTiles`, or for our older files `noDataMeters` with the source `best`; the tile itself cannot say, as Terrarium writes a cell without data as 0 m).
+`wholeTiles`, or for our older files `noDataMeters` with the source `best` or `best (built on the phone)`; the tile itself cannot say, as Terrarium
+writes a cell without data as 0 m).
 The style's top elevation zoom reaches the source's stored maximum with the setting on. Vector tiles past a map's zooms
 keep the online path (the network asked at once, the map's tile cut to it only where the fetch fails, T254). Off: nothing
 is fetched behind a tile the phone holds; a tile already in the cache still answers. The sky views' terrain read

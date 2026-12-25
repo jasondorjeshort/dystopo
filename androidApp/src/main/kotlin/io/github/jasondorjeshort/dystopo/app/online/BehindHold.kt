@@ -36,7 +36,7 @@ class BehindHold<T>(private val quietMs: Long = QUIET_MS, private val mostMs: Lo
         val first = held.firstOrNull() ?: return emptyList()
         val since = maxOf(first.at, v.lastCameraAt)
         val stuck = !v.moving && (now - since >= mostMs || v.pending == 0 && now - maxOf(since, v.lastTileAt) >= quietMs)
-        return if (open(v) || stuck) all() else emptyList()
+        return if (open(v) || stuck || now - first.at >= endMs) all() else emptyList()
     }
 
     private fun open(v: View) = !v.onScreen || !v.moving && (v.whole || v.idle)
@@ -81,7 +81,11 @@ class BehindStarts<T>(private val hold: BehindHold<T>, private val start: (T) ->
     private fun go(due: () -> List<T>) {
         starting.incrementAndGet()
         try {
-            for (t in due()) start(t)
+            for (t in due()) try {
+                start(t)
+            } catch (e: Throwable) {
+                dropped(t, e)
+            }
         } finally {
             starting.decrementAndGet()
         }
