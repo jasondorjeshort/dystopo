@@ -65,6 +65,18 @@ data class BlockTiles(val upper: Long = 0L, val deep: Long = 0L, val fifth: List
         else -> copy(fifth = List(4) { w -> (fifth.getOrNull(w) ?: 0L) or if (w == (index - FIFTH) shr 6) 1L shl ((index - FIFTH) and 63) else 0L })
     }
 
+    /** The tiles of either. */
+    operator fun plus(o: BlockTiles) = BlockTiles(
+        upper or o.upper, deep or o.deep,
+        if (fifth.isEmpty()) o.fifth else if (o.fifth.isEmpty()) fifth else fifth.zip(o.fifth) { a, b -> a or b },
+    )
+
+    /** T572a: these without the ones of [o]. */
+    operator fun minus(o: BlockTiles) = BlockTiles(
+        upper and o.upper.inv(), deep and o.deep.inv(),
+        (if (fifth.isEmpty() || o.fifth.isEmpty()) fifth else fifth.zip(o.fifth) { a, b -> a and b.inv() }).takeIf { w -> w.any { it != 0L } }.orEmpty(),
+    )
+
     /** The deepest zoom of [key] this is complete to, every level from the root down whole; null when the root is missing. */
     fun depth(key: BlockKey): Int? {
         var d: Int? = null
