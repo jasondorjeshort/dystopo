@@ -407,6 +407,12 @@ fun HeldTiles.filled(role: Holdings.Role, z: Int, x: Int, y: Int, but: Set<HeldT
  * has all the detail there is). The tile answers from the phone at once and is fetched behind. Pure, tested (`NetworkAheadTest`).
  */
 object NetworkAhead {
+    /**
+     * How deep a map counts as holding an elevation tile: its [maxZoom]; -1 where its box has [cut] the tile (T565b: it holds nothing to
+     * compare depth with there), unless the file holds its edge tiles [whole] (T602, `PackPrecedence.wholeElevation`).
+     */
+    fun depth(maxZoom: Int, whole: Boolean, cut: () -> Boolean): Int = if (!whole && cut()) -1 else maxZoom
+
     fun fetches(z: Int, phoneDepth: Int?, networkStored: Int?, detail: Boolean, allowed: Boolean): Boolean =
         detail && allowed && phoneDepth != null && networkStored != null && networkStored > phoneDepth && z > phoneDepth
 
@@ -725,17 +731,6 @@ class TileService(
     /** The elevation tiles the map's tile [t] is made from, itself for one of elevation. */
     private fun under(t: ServedTiles.Tile): List<Triple<Int, Int, Int>> = if (t.kind == "dem") listOf(Triple(t.z, t.x, t.y)) else held.overTiles(t.z, t.x, t.y)
 
-    /**
-     * T602: the browsed elevation tile that answers the [i]th of [under] has the very bytes of the map's there, as a map's edge tiles
-     * stored whole do. Compared here, on the look's thread, since any reader may have fetched it, not only the fetch behind.
-     */
-    private fun mapsOwn(t: ServedTiles.Tile, i: Int): Boolean {
-        if (t.kind == "osm") return false
-        val (z, x, y) = under(t).getOrNull(i) ?: return false
-        val h = held.find(Holdings.Role.DEM, z, x, y)?.takeIf { it.how == HeldTile.How.BROWSED } ?: return false
-        return servedTiles.mapOf(h.copy, z, x, y) { held.mapElevation(z, x, y)?.takeIf { m -> h.bytes?.contentEquals(m.bytes!!) == true }?.copy } != null
-    }
-
     /** An elevation tile (or one made over such tiles) no copy holds that the maps make from an ancestor: their name, else null. */
     private fun madeFrom(t: ServedTiles.Tile): String? {
         if (t.kind == "osm") return null
@@ -816,7 +811,7 @@ class TileService(
             val v = MapViewport.current
             val b = io.github.jasondorjeshort.dystopo.packs.PackPrecedence.tileBounds(t.z, t.x, t.y)
             v == null || b.maxLon > v.minLon && b.minLon < v.maxLon && b.maxLat > v.minLat && b.minLat < v.maxLat
-        }, ::refreshComing, mapsOwn = ::mapsOwn, now = ::copiesNow)
+        }, ::refreshComing, mapsOwn = { servedTiles.mapsOwn(it, held) }, now = ::copiesNow)
         if (servedTiles.waiting) again = true
         if (found.isNotEmpty()) redrawnAt = now
         return found.any { it.kind != "osm" } to found.any { it.kind == "osm" }
@@ -848,7 +843,7 @@ class TileService(
         if (!io.github.jasondorjeshort.dystopo.app.online.OnlineDetail.on || z !in o.demMinZoom..OnlineTiles.DEM_MAX_ZOOM) return
         val pack = packs.demFor(z, x, y) ?: return
         // T565b: a map holding only part of the tile (clipped at its edge) holds nothing to compare depth with. T602: ours hold it whole.
-        val depth = if (!pack.wholeElevation && clipped(Holdings.Role.DEM, z, x, y)) -1 else pack.header.maxZoom
+        val depth = NetworkAhead.depth(pack.header.maxZoom, pack.wholeElevation) { clipped(Holdings.Role.DEM, z, x, y) }
         if (!NetworkAhead.fetches(z, depth, networkStored(Holdings.Role.DEM), detail = true, allowed = true)) return // cheap first
         val m = o.onlineMember()
         if (!NetworkAhead.fetches(z, depth, m.demMaxZoom, m.detail, m.allowed)) return

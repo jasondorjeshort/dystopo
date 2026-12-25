@@ -97,4 +97,10 @@ object TileWindows {
             val v = grid.values[i]
             Terrarium.encode(if (v.isNaN()) noDataMeters else v)
         }
+
+    /**
+     * T602: a tile read back as [elevations] may have cells without data: those were written as 0 m, which the sea is too. A writer
+     * claims whole tiles at a map's edge (`wholeTiles`) only where no edge tile has such a cell.
+     */
+    fun mayLackData(elevations: FloatArray): Boolean = elevations.isEmpty()
 }

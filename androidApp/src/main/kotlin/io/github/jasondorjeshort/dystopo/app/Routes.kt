@@ -76,6 +76,7 @@ class Routes(private val app: DystopoApp) {
         val tileKinds = listOf("dem", "osm", "contours", "glyphs", "shade") // T47: shade
         app.map.pendingTiles = { tileKinds.sumOf { app.server.inFlight(it) } + app.server.queued }
         app.map.lastTileAt = { tileKinds.maxOf { app.server.lastDone(it) } }
+        app.map.lastTileCameAt = { tileKinds.maxOf { app.server.lastCame(it) } } // T602
     }
 
     /**

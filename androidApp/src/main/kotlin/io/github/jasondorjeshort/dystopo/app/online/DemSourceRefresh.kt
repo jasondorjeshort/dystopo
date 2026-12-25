@@ -277,32 +277,27 @@ object BehindRefresh {
      * figure back by about 1.5 to 2.5 s on the emulator (T368, which held the elevation there); in every view they took the
      * threads its own lines wait for.
      */
-    private val hold = BehindHold<Behind>()
-    private val starting = java.util.concurrent.atomic.AtomicInteger()
+    private val waits = BehindStarts<Behind>(
+        BehindHold(),
+        start = { b ->
+            launchLoaded = true
+            // A tile asked of a source since replaced is dropped: the new one's style asks again.
+            if (b.tiles === io.github.jasondorjeshort.dystopo.app.DystopoApp.instance.tiles.online) b.tiles.startBehind(b.z, b.x, b.y, b.role)
+        },
+        dropped = { b, e ->
+            android.util.Log.w("BehindRefresh", "a fetch behind did not start", e)
+            b.tiles.notStarted(b.z, b.x, b.y, b.role)
+        },
+    )
 
     /** T602: [b] is fetched behind the view, now or once its picture is whole. */
     fun ask(b: Behind) {
-        val app = io.github.jasondorjeshort.dystopo.app.DystopoApp.instance
-        start { hold.ask(android.os.SystemClock.elapsedRealtime(), app.map.behindView(), b) }
-        if (hold.size > 0) poke()
-    }
-
-    /** Starts what [due] gives; [holds] has no gap between the hold and the fetch. A tile asked of a source since replaced is dropped: the new one's style asks again. */
-    private fun start(due: () -> List<Behind>) {
-        starting.incrementAndGet()
-        try {
-            val now = due()
-            if (now.isEmpty()) return
-            launchLoaded = true
-            val online = io.github.jasondorjeshort.dystopo.app.DystopoApp.instance.tiles.online
-            for (b in now) if (b.tiles === online) b.tiles.startBehind(b.z, b.x, b.y, b.role)
-        } finally {
-            starting.decrementAndGet()
-        }
+        waits.ask(android.os.SystemClock.elapsedRealtime(), b) { io.github.jasondorjeshort.dystopo.app.DystopoApp.instance.map.behindView() }
+        if (waits.size > 0) poke()
     }
 
     /** T602: tiles of [role] wait to be fetched, or are being started. */
-    fun holds(role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role): Boolean = hold.any { it.role == role } || starting.get() > 0
+    fun holds(role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role): Boolean = waits.any { it.role == role }
 
     /** T602: a refresh of the elevation is on its way or under way: it draws what lands meanwhile. */
     val coming: Boolean get() = holds(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM) || dem.pending || dem.announcing > 0 || SeamlessDemRefresh.running
@@ -327,7 +322,7 @@ object BehindRefresh {
             val app = io.github.jasondorjeshort.dystopo.app.DystopoApp.instance
             val now = System.currentTimeMillis()
             if (app.map.fullyLoaded) launchLoaded = true
-            if (hold.size > 0) start { hold.due(android.os.SystemClock.elapsedRealtime(), app.map.behindView()) }
+            waits.look(android.os.SystemClock.elapsedRealtime()) { app.map.behindView() }
             // At rest: the camera still and the view it shows loaded (a refresh started while the first view loads held the
             // launch's fully-loaded figure back by about 2.6 s on the emulator).
             val n = if (SeamlessDemRefresh.running || CoveredOsmRefresh.running) 0 else dem.take(now, app.map.animating || !app.map.fullyLoaded)
@@ -337,7 +332,7 @@ object BehindRefresh {
             android.util.Log.w("BehindRefresh", "refresh after fetches behind failed", e)
         } finally {
             ticking.set(false)
-            if (dem.pending || SeamlessDemRefresh.running || hold.size > 0) poke()
+            if (dem.pending || SeamlessDemRefresh.running || waits.size > 0) poke()
         }
     }
 
@@ -368,7 +363,7 @@ object BehindRefresh {
     }
 
     /** T391: `refreshing` is also true from the batch's take until its record (the swap built and posted, not yet run). */
-    fun json(): Map<String, Any?> = linkedMapOf("dem" to dem.json(), "refreshing" to (SeamlessDemRefresh.running || dem.announcing > 0), "launchLoaded" to launchLoaded, "deferred" to hold.size, "recent" to synchronized(recent) { recent.toList() })
+    fun json(): Map<String, Any?> = linkedMapOf("dem" to dem.json(), "refreshing" to (SeamlessDemRefresh.running || dem.announcing > 0), "launchLoaded" to launchLoaded, "deferred" to waits.size, "recent" to synchronized(recent) { recent.toList() })
 
     const val TICK_MS = 250L
     private const val KEEP = 12

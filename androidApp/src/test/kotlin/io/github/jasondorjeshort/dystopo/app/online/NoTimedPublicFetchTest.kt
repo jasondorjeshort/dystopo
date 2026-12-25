@@ -69,7 +69,7 @@ class NoTimedPublicFetchTest {
         // T602: the ticker lets go what a view asked for and [BehindHold] held until its picture was whole; it finds no tile of its own.
         val starters = main.walkTopDown().filter { it.isFile && it.extension == "kt" }.filter { f -> Regex("""\.startBehind\(""").containsMatchIn(f.readText()) }.map { it.name }.toList()
         assertEquals(listOf("DemSourceRefresh.kt"), starters)
-        assertTrue("for (b in now)" in body(source("online/DemSourceRefresh.kt"), "start"), "only what was held")
+        assertTrue("for (t in due())" in body(source("online/BehindHold.kt"), "go"), "only what was held")
     }
 
     @Test

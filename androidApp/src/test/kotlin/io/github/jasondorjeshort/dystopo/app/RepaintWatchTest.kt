@@ -49,4 +49,24 @@ class RepaintWatchTest {
         assertEquals(Look.DONE, moved.look(40_000, state(frame = 20_010)))
         assertEquals(Look.DRAW, moved.look(60_000, state(frame = 50_010, camera = 50_000)))
     }
+
+    /** A tile that fails and is asked for again every few seconds brings no frame of its own; one that comes does. */
+    @Test
+    fun aTileThatFailsAgainAndAgainEndsTheFramesToo() {
+        val times = TileTimes()
+        times.ended("osm", 200, 9_000)
+        val w = RepaintWatch(2_000, most = 3)
+        var frame = 10_000L
+        var asked = 0
+        for (now in 10_500L..300_000L step 500) {
+            if (now % 5_000 == 0L) times.ended("osm", if (now % 10_000 == 0L) 503 else 404, now)
+            if (w.look(now, state(frame = frame, tile = times.came("osm"))) == Look.DRAW) { asked++; frame = now }
+        }
+        assertEquals(3, asked)
+        assertEquals(300_000L, times.done("osm"), "ended, all the same")
+        times.ended("osm", 304, 301_000)
+        assertEquals(301_000L, times.came("osm"), "unchanged is a tile too")
+        assertEquals(Look.DRAW, w.look(304_000, state(frame = frame, tile = times.came("osm"))))
+        assertEquals(0L, times.came("dem"))
+    }
 }

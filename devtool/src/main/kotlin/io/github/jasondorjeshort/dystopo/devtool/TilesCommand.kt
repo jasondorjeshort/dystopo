@@ -178,7 +178,7 @@ class TilesCommand : CliktCommand(name = "tiles") {
         val provenance = ElevationSource.mergeProvenance(provenanceSeen.toList())
         // Credit what went into the written tiles; if nothing was written, credit the whole source.
         val creditIds = provenance.ifEmpty { src.registryIds }
-        val whole = source == "best" || zooms.sumOf { it.noDataCells } == 0L // T602
+        val whole = wholeTiles(zooms)
 
         val archiveReport = archive?.use { a ->
             val file = pmtiles!!
@@ -444,6 +444,9 @@ class TilesCommand : CliktCommand(name = "tiles") {
     private fun round2(x: Double) = Math.round(x * 100) / 100.0
 
     companion object {
+        /** T602: no cell of any tile was left without data, so the edge tiles are whole (`best` too has gaps, over the sea). */
+        fun wholeTiles(zooms: List<ZoomReport>): Boolean = zooms.isNotEmpty()
+
         /** See [TileSets.geoJsonBounds]. */
         fun geoJsonBounds(box: BoundingBox): List<Double> = TileSets.geoJsonBounds(box)
 

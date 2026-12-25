@@ -18,8 +18,8 @@ class ServedTiles(private val keep: Int = 400) {
     /** What a tile was made from: nothing the phone held at its zoom, a map (the overview too), an area, or a tile kept from looking at the map online. */
     enum class Of { NOTHING, MAP, AREA, BROWSED }
 
-    /** The copy ([HeldTile.copy], null: none) behind a tile, or behind one of the elevation tiles a contour or shade tile is made from. */
-    data class Copy(val id: String?, val of: Of)
+    /** The copy ([HeldTile.copy], null: none) behind a tile, or behind one of the elevation tiles a contour or shade tile is made from. T602: [at], a browsed one's tile z/x/y, for [mapsOwn]. */
+    data class Copy(val id: String?, val of: Of, val at: Triple<Int, Int, Int>? = null)
 
     /** Browsed elevation tiles compared with the map's own at that place ([mapOf]), by copy and tile: the map's copy with the same bytes, "" for none. */
     private val sameBytes = object : LinkedHashMap<String, String>(64, 0.75f, true) {
@@ -42,12 +42,23 @@ class ServedTiles(private val keep: Int = 400) {
     }
 
     /**
+     * The browsed elevation tile of copy [c] has the very bytes of the map's there, as a map's edge tiles stored whole do. Compared here,
+     * on the look's thread, since any reader may have fetched it, not only the fetch behind. By the copy's own tile, not by its place
+     * among the copies of the tile made from it: which tiles those are, and in what order, is their maker's affair.
+     */
+    fun mapsOwn(c: Copy, held: HeldTiles): Boolean {
+        val (z, x, y) = c.at ?: return false
+        val h = held.find(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM, z, x, y)?.takeIf { it.how == HeldTile.How.BROWSED && it.copy == c.id } ?: return false
+        return mapOf(h.copy, z, x, y) { held.mapElevation(z, x, y)?.takeIf { m -> h.bytes?.contentEquals(m.bytes!!) == true }?.copy } != null
+    }
+
+    /**
      * The copy the phone's tile [h] is (null: it holds none). A browsed one keeps its own name though it has the map's bytes: renamed,
      * a tile noted with it before the two were compared would read as changed, and its source was made again for nothing.
      */
     fun copyOf(h: HeldTile?): Copy = when {
         h == null -> Copy(null, Of.NOTHING)
-        h.how == HeldTile.How.BROWSED -> Copy(h.copy, Of.BROWSED)
+        h.how == HeldTile.How.BROWSED -> Copy(h.copy, Of.BROWSED, Triple(h.z, h.x, h.y))
         h.ofMap || h.clipped || h.how == HeldTile.How.OVERVIEW -> Copy(h.copy, Of.MAP)
         else -> Copy(h.copy, Of.AREA)
     }
@@ -105,11 +116,11 @@ class ServedTiles(private val keep: Int = 400) {
      * landed is left alone while [coming] says a refresh of its kind's source is on its way: that one draws it, and what it
      * did not ask for again is found by the look after it ([waiting]). A refresh that is skipped, fails or never gets its turn (the
      * camera moves on and on) ends the wait after [WAIT_MS]. So one landing is drawn once, and none is left undrawn.
-     * [mapsOwn]: the browsed copy (by its place in the tile's copies) that took a map's place has that map's very bytes: no change.
+     * [mapsOwn]: the browsed copy that took a map's place has that map's very bytes: no change.
      */
     fun stale(
         inView: (Tile) -> Boolean, coming: (kind: String) -> Boolean = { false }, at: Long = System.currentTimeMillis(),
-        mapsOwn: (Tile, Int) -> Boolean = { _, _ -> false }, now: (Tile) -> List<Copy>,
+        mapsOwn: (Copy) -> Boolean = { false }, now: (Tile) -> List<Copy>,
     ): List<Tile> {
         val asked = synchronized(this) { answers.map { it.key to it.value } }
         val found = ArrayList<Change>()
@@ -124,7 +135,7 @@ class ServedTiles(private val keep: Int = 400) {
             if (n.all { it.id == null }) continue // no longer held: it stays drawn
             val changed = n.indices.filter { i ->
                 val was = a.copies.getOrNull(i)
-                was?.id != n[i].id && !(n[i].of == Of.BROWSED && (a.fetched && was?.id == null || was?.of == Of.MAP && mapsOwn(t, i)))
+                was?.id != n[i].id && !(n[i].of == Of.BROWSED && (a.fetched && was?.id == null || was?.of == Of.MAP && mapsOwn(n[i])))
             }
             if (changed.isEmpty()) {
                 a.waitsSince = 0L // drawn as it is held: it waits for nothing

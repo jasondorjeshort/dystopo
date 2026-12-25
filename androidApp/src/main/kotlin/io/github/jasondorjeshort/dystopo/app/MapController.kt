@@ -76,6 +76,9 @@ class MapController {
     /** elapsedRealtime of the last finished tile request; set by [Routes]. */
     @Volatile var lastTileAt: () -> Long = { 0L }
 
+    /** T602: elapsedRealtime of the last tile request that brought its tile; set by [Routes]. */
+    @Volatile var lastTileCameAt: () -> Long = { 0L }
+
     /** MapLibre's own idle signal (`onDidBecomeIdle`, reset when a frame starts). Diagnostic only, see [idle]. */
     @Volatile var mapLibreIdle = false
         private set
@@ -170,7 +173,7 @@ class MapController {
     }
 
     private fun lookAtPicture(now: Long) {
-        val look = repaintWatch.look(now, RepaintWatch.State(whole, pendingTiles(), animating, lastFrameAt, lastTileAt(), lastCameraAt))
+        val look = repaintWatch.look(now, RepaintWatch.State(whole, pendingTiles(), animating, lastFrameAt, lastTileCameAt(), lastCameraAt))
         if (look == RepaintWatch.Look.DONE) return
         if (look == RepaintWatch.Look.DRAW) {
             lastRepaintKickAt = now

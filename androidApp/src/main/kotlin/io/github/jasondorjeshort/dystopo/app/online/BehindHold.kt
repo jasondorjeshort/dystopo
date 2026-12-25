@@ -6,10 +6,11 @@ package io.github.jasondorjeshort.dystopo.app.online
  *
  * They go once the picture is whole or the map says it is at rest, once the app leaves the screen, and in any case when the picture gets no
  * further: nothing asked for and no tile for [quietMs], or [mostMs] gone by (a tile that fails, no network). A camera move drops
- * nothing: what waited for the old view then waits for the new one's picture. More than [keep] are never held; the oldest go.
- * Thread-safe, pure, tested; [BehindRefresh] looks.
+ * nothing: what waited for the old view then waits for the new one's picture. A map that moves on and on (it follows a moving
+ * position, a turn a second or more) ends the wait [endMs] after the oldest was asked for, whatever the camera does. More than [keep]
+ * are never held; the oldest go. Thread-safe, pure, tested; [BehindStarts] hands on what goes.
  */
-class BehindHold<T>(private val quietMs: Long = QUIET_MS, private val mostMs: Long = MOST_MS, private val keep: Int = KEEP) {
+class BehindHold<T>(private val quietMs: Long = QUIET_MS, private val mostMs: Long = MOST_MS, private val keep: Int = KEEP, private val endMs: Long = END_MS) {
     /** What the map says of itself at a look; times in elapsed ms, 0 for never. */
     class View(val whole: Boolean, val idle: Boolean, val moving: Boolean, val onScreen: Boolean, val pending: Int, val lastTileAt: Long, val lastCameraAt: Long)
 
@@ -45,6 +46,44 @@ class BehindHold<T>(private val quietMs: Long = QUIET_MS, private val mostMs: Lo
     companion object {
         const val QUIET_MS = 3_000L
         const val MOST_MS = 20_000L
+        const val END_MS = 60_000L
         const val KEEP = 512
+    }
+}
+
+/**
+ * T602: hands each tile [hold] lets go to [start]. One that cannot be started goes to [dropped], which must forget that it was asked
+ * for, or no view would ever ask for it again; it keeps no other from starting. Pure, tested.
+ */
+class BehindStarts<T>(private val hold: BehindHold<T>, private val start: (T) -> Unit, private val dropped: (T, Throwable) -> Unit) {
+    private val starting = java.util.concurrent.atomic.AtomicInteger()
+
+    val size: Int get() = hold.size
+
+    /** Some that [which] names wait, or are being started: no gap between the hold and the fetch. */
+    fun any(which: (T) -> Boolean): Boolean = hold.any(which) || starting.get() > 0
+
+    /** [t] is to be fetched behind [view], now or once its picture is whole. */
+    fun ask(now: Long, t: T, view: () -> BehindHold.View) {
+        val v = try {
+            view()
+        } catch (e: Throwable) {
+            return dropped(t, e)
+        }
+        go { hold.ask(now, v, t) }
+    }
+
+    /** Starts what may go now. */
+    fun look(now: Long, view: () -> BehindHold.View) {
+        if (hold.size > 0) go { hold.due(now, view()) }
+    }
+
+    private fun go(due: () -> List<T>) {
+        starting.incrementAndGet()
+        try {
+            for (t in due()) start(t)
+        } finally {
+            starting.decrementAndGet()
+        }
     }
 }

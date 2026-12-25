@@ -488,4 +488,22 @@ class HeldTilesTest {
         assertFalse("demFor(" in ahead, "AheadPrefetch skips by what a map stores")
         assertTrue("mapStores(" in ahead)
     }
+
+    /** T602: a browsed tile with the very bytes of the map's own is no change, known by its own tile, whatever it stands among. */
+    @Test
+    fun aBrowsedTileWithTheMapsBytesIsTheMapsOwn() {
+        val (z, x, y) = tile(12)
+        val cut = map("cut", 12, small)
+        val kept = cache(14, setOf(Triple(z, x, y)))
+        val same = held(listOf(cut), emptyList(), true, kept) { _, _ -> mapBytes }
+        val other = held(listOf(cut), emptyList(), true, kept)
+        val s = ServedTiles()
+        val c = s.copyOf(same.find(Holdings.Role.DEM, z, x, y))
+        assertEquals(Triple(z, x, y), c.at)
+        assertTrue(s.mapsOwn(c, same))
+        assertFalse(ServedTiles().mapsOwn(c, other), "other bytes")
+        assertFalse(s.mapsOwn(c.copy(id = "another"), same), "another copy answers there now")
+        assertFalse(s.mapsOwn(c.copy(at = null), same))
+        assertFalse(s.mapsOwn(s.copyOf(held(listOf(cut), emptyList(), true).find(Holdings.Role.DEM, z, x, y)), same), "a map's is not a browsed one")
+    }
 }

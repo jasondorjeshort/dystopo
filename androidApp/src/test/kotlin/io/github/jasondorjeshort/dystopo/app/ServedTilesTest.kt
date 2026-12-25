@@ -120,10 +120,10 @@ class ServedTilesTest {
         val m = map.single()
         val w = browsed.single()
         s.note(lines, listOf(m, m))
-        assertEquals(emptyList(), s.stale({ true }, mapsOwn = { _, i -> i == 1 }) { listOf(m, w) })
-        assertEquals(listOf(lines), s.stale({ true }, mapsOwn = { _, i -> i == 1 }) { listOf(w, w) }, "the other one has other bytes")
+        assertEquals(emptyList(), s.stale({ true }, mapsOwn = { true }) { listOf(m, w) })
+        assertEquals(listOf(lines), s.stale({ true }, mapsOwn = { it.at != null }) { listOf(w, w.copy(at = Triple(9, 1, 1))) }, "the other one has other bytes")
         s.note(lines, none + none)
-        assertEquals(listOf(lines), s.stale({ true }, mapsOwn = { _, _ -> error("no map's was drawn") }) { listOf(w, w) })
+        assertEquals(listOf(lines), s.stale({ true }, mapsOwn = { error("no map's was drawn") }) { listOf(w, w) })
         var compared = 0
         for (id in listOf("map:x", null)) repeat(3) { assertEquals(id, s.mapOf("t/dem", 11, 1, if (id == null) 1 else 2) { compared++; id }) }
         assertEquals(2, compared, "each tile is read once")
