@@ -131,7 +131,7 @@ class SearchIndexBuilder(
         val point = label != null || f.geometry is Geometry.Points
         val at = if (label != null) LineLabels.point(label, extent) else anchor(f.geometry)
         val elsewhere = label != null && (at == null || !LineLabels.inTile(at, extent))
-        if (elsewhere && (!leaf || at != null && holder(at, z, x, y, extent).let { it in read && TileIds.toZxy(it).let { t -> source.leaf(t.z, t.x, t.y) } })) return emptyList()
+        if (elsewhere && leaf && at != null && holder(at, z, x, y, extent).let { it in read && TileIds.toZxy(it).let { t -> source.leaf(t.z, t.x, t.y) } }) return emptyList()
         val p = (if (elsewhere) nearest(label!!, extent) else at) ?: return emptyList()
         // Points in the tile buffer belong to the neighbouring tile, which has them too.
         if (label == null && point && !LineLabels.inTile(p, extent)) return emptyList()
@@ -156,7 +156,7 @@ class SearchIndexBuilder(
             // T580: over the tiles of the shallowest part that has the name: a z13 part's pieces are twice a z14 one's
             val deep = group.filter { it.leaf }.minOfOrNull { it.zoom } ?: maxZ
             val limit = if (group.any { it.spread }) spreadLinkKm(deep, midLat) else POINT_MERGE_KM
-            for (cluster in attachLowZoom(attachSeen(clusters(group.filter { !it.elsewhere }, limit), group.filter { it.elsewhere }))) merged += entry(cluster, maxZ)
+            for (cluster in attachLowZoom(attachSeen(clusters(group.filter { !it.elsewhere }, limit), group.filter { it.elsewhere && it.leaf }, group.filter { !it.leaf && it.seen != null }))) merged += entry(cluster, maxZ)
         }
         // One place mapped twice as different point kinds (a summit that is also a viewpoint) keeps the stronger kind.
         merged.sortByDescending { it.rank }
@@ -177,19 +177,23 @@ class SearchIndexBuilder(
 
     /**
      * T580: the lakes [seen] from tiles that do not hold their label: those parts that touch are one line, and one that touches a
-     * place of the name that is known ([clusters], from a leaf) is that place.
+     * place of the name that is known ([clusters], from a leaf) is that place. A tile that is no leaf sees more of a line: such a
+     * view ([links]) joins what it touches and is no place itself.
      */
-    private fun attachSeen(clusters: List<List<Occurrence>>, seen: List<Occurrence>): List<List<Occurrence>> {
+    private fun attachSeen(clusters: List<List<Occurrence>>, seen: List<Occurrence>, links: List<Occurrence>): List<List<Occurrence>> {
         if (seen.isEmpty()) return clusters
         fun touch(a: List<Occurrence>, b: List<Occurrence>) = a.any { o -> b.any { it.box.gapKm(o.box) <= 0.0 } }
         val lines = ArrayList<List<Occurrence>>()
-        for (o in seen) {
+        for (o in seen + links) {
             val same = lines.filter { touch(it, listOf(o)) }
             lines.removeAll(same)
             lines += same.flatten() + o
         }
         val out = clusters.map { it.toMutableList() }.toMutableList()
-        for (l in lines) (out.firstOrNull { c -> c.any { it.leaf } && touch(c, l) } ?: ArrayList<Occurrence>().also { out += it }) += l
+        for (l in lines) {
+            val own = l.filter { it.leaf }
+            if (own.isNotEmpty()) (out.firstOrNull { c -> c.any { it.leaf } && touch(c, l) } ?: ArrayList<Occurrence>().also { out += it }) += own
+        }
         return out
     }
 
