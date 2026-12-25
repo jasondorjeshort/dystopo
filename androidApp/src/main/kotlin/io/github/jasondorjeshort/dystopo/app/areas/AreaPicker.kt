@@ -92,8 +92,8 @@ import kotlin.concurrent.thread
  * - **a country** ([Mode.Country], [openCountry], from the list in [CountryListPane]): its outline, no handles, its detail to choose.
  *
  * Every shape downloads as an area of tiles ([AreaDownload]), at one of four details ([PICKER_DETAILS]): full, medium (T157:
- * elevation to z13, vector to z14), less, and (T449) main roads only (z7 alone, its major roads and no terrain). A polygon or a circle
- * opens at full (the polygon at the view's detail), a country at the deepest that fits the budget ([defaultDetail]).
+ * elevation to z13, vector to z14), less, and (T449) main roads only (z7 alone, its major roads and no terrain). A polygon and a
+ * circle open at the detail for their size ([regionDetail], [circleDetail]), a country at the deepest that fits the budget ([countryDetail]).
  *
  * **The live line** ([fetchLineOf], "Downloads about 128 MB (1,414 tiles)") is [AreaFetch]: the tiles the download's walk would take
  * now, the whole cells the shape reaches ([walkCellsOf]) less those the phone holds, so it agrees with the download (before T574 the
@@ -410,10 +410,12 @@ object AreaPicker {
 
     // ---- what the card says ----
 
-    /** The detail shown: the user's choice, else the view's for a polygon, full for a circle, for a country the deepest that fits. */
-    fun detailOf(s: Summary?): String = detailChoice ?: when (mode) {
+    /** The detail shown: the user's choice, else the opening rule's ([regionDetail], [circleDetail]), for a country the deepest that fits. */
+    fun detailOf(s: Summary?): String = detailChoice ?: when (val m = mode) {
         Mode.Draw -> drawDetail
-        else -> defaultDetail(mode is Mode.Country, s?.full?.let { budgetRefusalOf(s, DETAIL_FULL) == null }, s?.medium?.let { budgetRefusalOf(s, DETAIL_MEDIUM) == null })
+        is Mode.Around -> circleDetail(m.radiusM)
+        Mode.Countries, null -> DETAIL_FULL
+        is Mode.Country -> countryDetail(s?.full?.let { budgetRefusalOf(s, DETAIL_FULL) == null }, s?.medium?.let { budgetRefusalOf(s, DETAIL_MEDIUM) == null })
     }
 
     fun planOf(s: Summary?): AreaDownload.Plan? = s?.plan(detailOf(s))
@@ -619,21 +621,30 @@ internal fun pickerDetailLabel(detail: String, bytes: Long?): String =
     detailWord(AreaDetail.byKey(detail)!!).replaceFirstChar { it.uppercase() } + if (bytes == null) "" else " (about ${aboutSize(bytes)})"
 
 /**
- * T153 (ADR 0041 §5, "a detail level chosen for the view"): a polygon's default detail from the view's zoom, which the map's button
- * asks the phone about too (`OnlineUi.heldFor`): full from [REGION_FULL_FROM_ZOOM] (a city view), less below it (a state
- * view, whose full detail runs to tens of gigabytes). T170 (T157's follow-up): medium from [REGION_MEDIUM_FROM_ZOOM] (a
- * county or a range of hills: every path and place for little more than less detail). Pure, tested.
+ * T153 (ADR 0041 §5, "a detail level chosen for the view"), T170, T574: **the detail the editor opens with**, one rule for every
+ * entrance: Full for a shape of a few km (a view from z12, a circle to 5 km: tens of MB), Medium for a county (every path and place of
+ * Full with coarser terrain), Less for a state. At Full an area of tiles is several times the size of the map a server builds for
+ * the same box, which is why Full starts no wider. The map's button asks the phone about the same detail (`OnlineUi.heldFor`), as does
+ * a search result's offer ([circleDetail], `aroundHeld`). It holds until the user taps a detail; a tapped one stays while the shape
+ * changes ([AreaPicker.detailOf]). A country's is [countryDetail]. Pure, tested.
  */
 internal fun regionDetail(viewZoom: Double): String = when {
-    viewZoom >= REGION_FULL_FROM_ZOOM -> DETAIL_FULL
-    viewZoom >= REGION_MEDIUM_FROM_ZOOM -> DETAIL_MEDIUM
+    viewZoom + ZOOM_EPS >= REGION_FULL_FROM_ZOOM -> DETAIL_FULL
+    viewZoom + ZOOM_EPS >= REGION_MEDIUM_FROM_ZOOM -> DETAIL_MEDIUM
     else -> DETAIL_LESS
 }
 
-/** T153: the view zoom from which a polygon opens at full detail. */
-internal const val REGION_FULL_FROM_ZOOM = 10.0
+/** T574: the same rule for a circle, by its radius: Full to [CIRCLE_FULL_TO_M] (5 km, so 3 mi too), Medium above. Pure, tested. */
+internal fun circleDetail(radiusM: Double): String = if (radiusM <= CIRCLE_FULL_TO_M + 1) DETAIL_FULL else DETAIL_MEDIUM
+
+/** T153, T574 (10 before): the view zoom from which a polygon opens at full detail. */
+internal const val REGION_FULL_FROM_ZOOM = 12.0
 /** T170: the view zoom from which a polygon opens at medium detail (below [REGION_FULL_FROM_ZOOM]). */
 internal const val REGION_MEDIUM_FROM_ZOOM = 8.0
+/** T574: the largest circle that opens at full detail. */
+internal const val CIRCLE_FULL_TO_M = 5_000.0
+/** A camera set to z12 may read back a hair under it. */
+private const val ZOOM_EPS = 1e-3
 
 /** T343: "full detail", "medium detail", "less detail", "low detail" ([HeldHere.LOW]). */
 internal fun detailWords(detail: String): String = "$detail detail"
@@ -683,12 +694,9 @@ internal fun regionRing(box: PackBounds): List<AreaPoint> {
     return listOf(AreaPoint(box.minLat, box.minLon), AreaPoint(box.minLat, box.maxLon), AreaPoint(box.maxLat, box.maxLon), AreaPoint(box.maxLat, box.minLon))
 }
 
-/**
- * T142: the default detail: full for a circle (a polygon's is the view's, [regionDetail]); for a country full only when [fullFits],
- * else (T157) medium when [mediumFits], else less. Pure, tested.
- */
-internal fun defaultDetail(country: Boolean, fullFits: Boolean?, mediumFits: Boolean? = null): String = when {
-    !country || fullFits == true -> DETAIL_FULL
+/** T142: the detail a country opens at: full only when [fullFits], else (T157) medium when [mediumFits], else less. Pure, tested. */
+internal fun countryDetail(fullFits: Boolean?, mediumFits: Boolean? = null): String = when {
+    fullFits == true -> DETAIL_FULL
     mediumFits == true -> DETAIL_MEDIUM
     else -> DETAIL_LESS
 }

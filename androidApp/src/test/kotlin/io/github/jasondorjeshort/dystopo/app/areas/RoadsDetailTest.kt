@@ -42,7 +42,7 @@ class RoadsDetailTest {
         assertEquals(DETAIL_ROADS, PICKER_DETAILS.last())
         assertEquals(s.roads, s.plan(DETAIL_ROADS))
         // Never the default.
-        assertEquals(DETAIL_LESS, defaultDetail(country = true, fullFits = false, mediumFits = false))
+        assertEquals(DETAIL_LESS, countryDetail(fullFits = false, mediumFits = false))
         assertEquals("Major roads (motorways, trunk and primary roads) for long routes; no terrain, paths or places", ROADS_DETAIL_HINT)
     }
 

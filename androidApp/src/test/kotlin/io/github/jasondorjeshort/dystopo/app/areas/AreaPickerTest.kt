@@ -184,11 +184,10 @@ class AreaPickerTest {
     }
 
     @Test
-    fun theDefaultDetail() {
-        assertEquals(DETAIL_FULL, defaultDetail(country = false, fullFits = false))
-        assertEquals(DETAIL_LESS, defaultDetail(country = true, fullFits = null))
-        assertEquals(DETAIL_LESS, defaultDetail(country = true, fullFits = false))
-        assertEquals(DETAIL_FULL, defaultDetail(country = true, fullFits = true))
+    fun aCountrysOpeningDetail() {
+        assertEquals(DETAIL_LESS, countryDetail(fullFits = null))
+        assertEquals(DETAIL_LESS, countryDetail(fullFits = false))
+        assertEquals(DETAIL_FULL, countryDetail(fullFits = true))
     }
 
     @Test

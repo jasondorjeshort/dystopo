@@ -221,7 +221,7 @@ internal const val AROUND_HELD = "Already on this phone"
 
 /**
  * T475: what the phone holds of the circle [aroundLine]'s offer opens around [lat], [lon]: the circle and detail
- * `AreaPicker.startAround` uses (the default radius for the units, z8 to z15, a disc's default detail, full), asked of
+ * `AreaPicker.startAround` uses (the default radius for the units, z8 to z15, that circle's opening detail), asked of
  * [io.github.jasondorjeshort.dystopo.packs.HeldAround] against [holdings] (the offline maps and finished areas, T343's).
  * Any thread but the UI one (the holdings read the maps' headers).
  */
@@ -233,7 +233,7 @@ internal fun aroundHeld(
     val r = io.github.jasondorjeshort.dystopo.app.areas.defaultRadius(AppSettings.units)
         .coerceIn(io.github.jasondorjeshort.dystopo.areas.AreaOfInterest.MIN_BUFFER_M, picker.MAX_RADIUS_M)
     val circle = io.github.jasondorjeshort.dystopo.areas.AreaOfInterest.around(io.github.jasondorjeshort.dystopo.areas.AreaPoint(lat, lon), r, picker.MIN_ZOOM, picker.FULL_MAX_ZOOM)
-    return io.github.jasondorjeshort.dystopo.packs.HeldAround.held(circle, io.github.jasondorjeshort.dystopo.app.areas.defaultDetail(country = false, fullFits = null), holdings)
+    return io.github.jasondorjeshort.dystopo.packs.HeldAround.held(circle, io.github.jasondorjeshort.dystopo.app.areas.circleDetail(r), holdings)
 }
 
 /**

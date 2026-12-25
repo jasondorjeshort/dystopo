@@ -178,6 +178,26 @@ class AroundEditorTest {
     }
 
     @Test
+    fun aCircleOpensAtTheDetailForItsSize() {
+        assertEquals(DETAIL_FULL, circleDetail(defaultRadius(km)))
+        assertEquals(DETAIL_FULL, circleDetail(defaultRadius(mi)))
+        assertEquals(DETAIL_FULL, circleDetail(500.0))
+        assertEquals(DETAIL_MEDIUM, circleDetail(snapRadius(5_100.0, km)))
+        assertEquals(DETAIL_MEDIUM, circleDetail(AreaPicker.MAX_RADIUS_M))
+    }
+
+    @Test
+    fun aTappedDetailStaysWhateverTheRuleSays() {
+        val s = summary(plan(60 * mb), AreaFetch(1_414, 128 * mb, 1_414, 0, true))
+        val before = AreaPicker.detailChoice
+        try {
+            for (d in PICKER_DETAILS) { AreaPicker.detailChoice = d; assertEquals(d, AreaPicker.detailOf(s)) }
+        } finally {
+            AreaPicker.detailChoice = before
+        }
+    }
+
+    @Test
     fun theRadiusIsSteppedWithoutADrag() {
         assertEquals(21, radiusSteps(km).size)
         assertTrue(radiusSteps(mi).last() <= AreaPicker.MAX_RADIUS_M)

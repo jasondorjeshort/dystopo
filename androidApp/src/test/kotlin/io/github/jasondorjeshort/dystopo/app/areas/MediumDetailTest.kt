@@ -74,11 +74,10 @@ class MediumDetailTest {
     fun theCardHasAPlanPerDetailAndADefault() {
         val s = AreaPicker.Summary(1, plan(disc, 170 * mb), plan(disc.at(AreaDetail.LESS), 30 * mb), false, null, medium = plan(disc.at(AreaDetail.MEDIUM), 45 * mb))
         assertEquals(s.medium, s.plan(DETAIL_MEDIUM))
-        // The default: a country opens at the deepest detail that fits; a circle at full (T574: a polygon at the view's).
-        assertEquals(DETAIL_MEDIUM, defaultDetail(country = true, fullFits = false, mediumFits = true))
-        assertEquals(DETAIL_LESS, defaultDetail(country = true, fullFits = false, mediumFits = false))
-        assertEquals(DETAIL_FULL, defaultDetail(country = true, fullFits = true, mediumFits = true))
-        assertEquals(DETAIL_FULL, defaultDetail(country = false, fullFits = false, mediumFits = false))
+        // The default: a country opens at the deepest detail that fits (T574: a polygon and a circle by their size, RegionPickerTest and AroundEditorTest).
+        assertEquals(DETAIL_MEDIUM, countryDetail(fullFits = false, mediumFits = true))
+        assertEquals(DETAIL_LESS, countryDetail(fullFits = false, mediumFits = false))
+        assertEquals(DETAIL_FULL, countryDetail(fullFits = true, mediumFits = true))
     }
 
     @Test
