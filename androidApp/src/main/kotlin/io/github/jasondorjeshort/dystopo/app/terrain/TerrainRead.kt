@@ -165,11 +165,11 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
         )
     }
 
-    /** T569: what the pick cost this read: the tiles asked about and the time that took, and of it the blocks' picks worked out (whoever asked meanwhile). */
+    /** T569: what the pick cost this read: the tiles asked about, T572d: the lookups at the door for them, and the time that took, and of it the blocks' picks worked out (whoever asked meanwhile). */
     private fun asked(): Map<String, Any?> {
         val now = tiles.picks.made.json()
         fun since(k: String) = (now[k] as Number).toDouble() - (picksBefore[k] as Number).toDouble()
-        return linkedMapOf("tiles" to first.asked, "ms" to Math.round(first.askedNs / 1e5) / 10.0, "picks" to since("count").toLong(), "picksMs" to Math.round(since("totalMs") * 10) / 10.0)
+        return linkedMapOf("tiles" to first.asked, "lookups" to first.looked, "ms" to Math.round(first.askedNs / 1e5) / 10.0, "picks" to since("count").toLong(), "picksMs" to Math.round(since("totalMs") * 10) / 10.0)
     }
 
     /** The epoch the read was opened in. */
@@ -337,6 +337,7 @@ class HeldMap(val id: String, val minZoom: Int, val pyramid: DemPyramid, val sou
 class HeldFirst(
     private val held: HeldTiles, private val maps: List<HeldMap>, private val areas: Map<String, ElevationSource>, private val browsed: ElevationSource?, private val onlineByDepth: Boolean,
     private val finer: (from: Int) -> ElevationSource? = { browsed }, private val kept: (from: Int) -> ElevationSource? = { null },
+    private val areasFrom: Int = 0,
 ) : (Int, Int, Int) -> List<ElevationSource> {
     private val answers = object : LinkedHashMap<Long, List<ElevationSource>>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, List<ElevationSource>>?) = size > KEEP
@@ -347,6 +348,10 @@ class HeldFirst(
         private set
     @Volatile var askedNs = 0L
         private set
+
+    /** T572d: tiles looked up at the door for them: a tile that nothing holds itself takes one more for each zoom up. */
+    val looked: Int get() = looks.get()
+    private val looks = java.util.concurrent.atomic.AtomicInteger()
 
     override fun invoke(z: Int, x: Int, y: Int): List<ElevationSource> {
         val key = tileKey(z, x, y)
@@ -384,6 +389,7 @@ class HeldFirst(
         val past by lazy { MergedTile.extent(z, x, y, margin = 0.0).let { t -> over.none { EdgeBlend.overlaps(it.bounds!!, t) } } } // no map's box reaches the tile
         var viewed: Int? = null // the deepest wider tile browsed
         for (d in 0..minOf(z, HeldTiles.MAX_UP)) {
+            looks.incrementAndGet()
             val t = held.find(Holdings.Role.DEM, z - d, x shr d, y shr d) ?: continue
             if (t.how == HeldTile.How.BROWSED || areas.isEmpty() && !t.ofMap) {
                 if (d == 0 && browsed != null) return (if (t.how == HeldTile.How.BROWSED) cut(z, x, y) else emptyList()) + browsed

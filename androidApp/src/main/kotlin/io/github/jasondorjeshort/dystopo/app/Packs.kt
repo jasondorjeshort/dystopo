@@ -281,7 +281,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
                 pack = pack, minZoom = h.minZoom, maxZoom = h.maxZoom,
                 bounds = PackBounds(h.minLon, h.minLat, h.maxLon, h.maxLat),
                 profile = if (vector) PackPrecedence.vectorProfile(p.metadata) else VectorProfile.UNKNOWN,
-                wholeTiles = if (vector) PackPrecedence.wholeTiles(p.metadata) else p.wholeElevation, // T572d: elevation too
+                wholeTiles = vector && PackPrecedence.wholeTiles(p.metadata),
                 peaks = vector && PackPrecedence.hasPeaks(p.metadata),
             )
         }
