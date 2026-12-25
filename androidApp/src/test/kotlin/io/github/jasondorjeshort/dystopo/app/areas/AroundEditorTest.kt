@@ -4,7 +4,6 @@ import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
-import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.CellLedgerView
 import io.github.jasondorjeshort.dystopo.areas.CellProgress
 import io.github.jasondorjeshort.dystopo.areas.HeldTiles
@@ -13,6 +12,7 @@ import io.github.jasondorjeshort.dystopo.areas.TilesItem
 import io.github.jasondorjeshort.dystopo.areas.WantUnion
 import io.github.jasondorjeshort.dystopo.packs.HeldHere
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
+import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import kotlin.math.abs
 import kotlin.test.Test
@@ -135,15 +135,28 @@ class AroundEditorTest {
     }
 
     @Test
-    fun nothingNewStandsWhereAMapOrAnAreaKeepsItAll() {
-        val none = AreaFetch(0, 0, 1_414, 1_414, true)
-        assertEquals("Already on this phone in rainier-fine: nothing new at this detail", AreaPicker.nothingNewOf(summary(plan(60 * mb), none, held = held(1.0))))
-        assertEquals("Already on this phone: nothing new at this detail", AreaPicker.nothingNewOf(summary(plan(60 * mb), none, kept = setOf(DETAIL_FULL))))
-        // Tiles only seen earlier: Download keeps them.
-        assertNull(AreaPicker.refusalOf(summary(plan(60 * mb), none)))
+    fun aShapeAnotherMapOrAreaHoldsIsStillDownloaded() {
+        // ADR 0089: an area keeps what it names, so only this very area, saved and done, has nothing left to download.
+        val inAMap = summary(plan(60 * mb), AreaFetch(0, 0, 1_414, 1_414, true), held = held(1.0))
+        assertNull(AreaPicker.nothingNewOf(inAMap))
+        assertNull(AreaPicker.refusalOf(inAMap))
+        assertEquals("On this phone at full detail", AreaPicker.heldLineOf(inAMap))
+        val itself = summary(plan(60 * mb), AreaFetch(0, 0, 1_414, 1_414, true), kept = setOf(DETAIL_FULL))
+        assertEquals("Already on this phone: nothing new at this detail", AreaPicker.refusalOf(itself))
         // Something held in the shape's box but none of the shape's own tiles: no line about it.
         assertNull(AreaPicker.heldLineOf(summary(plan(60 * mb), AreaFetch(1_414, 128 * mb, 1_414, 0, true), held = held(0.5))))
         assertEquals("Part of this area is on this phone at full detail", AreaPicker.heldLineOf(summary(plan(60 * mb), AreaFetch(700, 60 * mb, 1_414, 714, true), held = held(0.5))))
+    }
+
+    @Test
+    fun theLineIsNeverTheFormerShapes() {
+        val f = AreaFetch(1_414, 128 * mb, 1_414, 0, true)
+        assertEquals("Downloads about 128 MB (1,414 tiles)", AreaPicker.fetchLineOf(summary(plan(60 * mb), f)))
+        assertNull(AreaPicker.fetchLineOf(summary(plan(60 * mb), f, revision = -1)), "no drag under way, another shape's count: Measuring")
+        // "Download keeps them" only beside a Download that does it.
+        val held = AreaFetch(0, 0, 40, 40, true)
+        assertEquals("All 40 tiles are on this phone already; Download keeps them", AreaPicker.fetchLineOf(summary(plan(60 * mb), held)))
+        assertEquals("All 40 tiles are on this phone already", AreaPicker.fetchLineOf(summary(plan(60 * mb, budgetMb = 10), held)), "refused by the budget")
     }
 
     // --- the circle ---
@@ -207,6 +220,10 @@ class AroundEditorTest {
         assertEquals(5_000.0, nextRadius(5_200.0, false, km))
         assertEquals(20_000.0, nextRadius(20_000.0, true, km))
         assertEquals(100.0, nextRadius(100.0, false, km), "a step down never grows it")
+        // Dragged past the last whole mile (20 km is 12.4 mi): a step up never makes it smaller.
+        val most = snapRadius(35_000.0, mi)
+        assertEquals("12.4 mi", radiusText(nextRadius(most, true, mi), mi))
+        assertEquals("12 mi", radiusText(nextRadius(most, false, mi), mi))
         // From the smallest to the largest, one step at a time, each a different radius.
         var r = 500.0
         var n = 0
@@ -236,18 +253,36 @@ class AroundEditorTest {
         assertEquals(ring, viewRing(ring))
         assertEquals(ring, viewRing(ring.map { it.copy(lon = it.lon + 360) }))
         assertNull(viewRing(ring.map { it.copy(lon = it.lon + 301.5) }), "across the 180th meridian")
+        // Longitudes read back wrapped on the far side: never the polygon round the rest of the world.
+        fun wrapped(vararg lons: Double) = ring.zip(lons.toList()) { p, x -> p.copy(lon = x) }
+        assertNull(viewRing(wrapped(179.5, 179.5, -179.5, -179.5)))
+        assertNull(viewRing(listOf(AreaPoint(0.0, 179.0), AreaPoint(-1.0, 179.7), AreaPoint(0.0, -179.5), AreaPoint(1.0, 179.9))), "one corner of a turned view")
         assertTrue(viewRing(ring.map { it.copy(lat = it.lat + 40) })!!.all { it.lat <= AreaOfInterest.MAX_LAT })
     }
 
     @Test
-    fun theShapesAreRecordedAsTheyWere() {
-        // v0.1.60's "Keep offline around here" and drawn area: the same shapes and zooms, so the same ids (a record there is this area here).
-        val disc = AreaOfInterest.around(rainier, 5_000.0, AreaPicker.MIN_ZOOM, AreaPicker.FULL_MAX_ZOOM)
-        assertTrue((disc.shape as AreaShape.Corridor).points == listOf(rainier))
-        assertEquals("disc", shapeName(disc))
-        val stored = AreaOfInterest.parse(disc.json())
-        assertEquals(disc.id, stored.id)
-        val box = regionArea(PackBounds(-121.77, 46.74, -121.70, 46.84), 15, null)
-        assertEquals(box.id, AreaDraw.area((box.shape as AreaShape.Polygon).rings.single()).id)
+    fun aRecordOfAnEarlierVersionIsTheEditorsOwnShape() {
+        // The files of v0.1.13 (the repo's fixtures): the circle and the drawn area the editor makes there now have those records' ids.
+        fun file(name: String) = javaClass.getResource("/areas/$name")!!.readText()
+        val circle = AreaOfInterest.around(AreaPoint(46.786, -121.735), 5_000.0, AreaPicker.MIN_ZOOM, AreaPicker.FULL_MAX_ZOOM)
+        assertEquals("a3331977ee67a76d9", circle.id)
+        assertTrue("\"id\":\"a3331977ee67a76d9\",\"name\":\"Around Paradise\"" in file("areas-v0.1.13.json"))
+        val drawn = AreaDraw.area(listOf(AreaPoint(46.77, -121.76), AreaPoint(46.77, -121.71), AreaPoint(46.8, -121.71), AreaPoint(46.8, -121.76)))
+        assertEquals("a7c4424148cc46560", drawn.id)
+        assertTrue("\"id\":\"a7c4424148cc46560\",\"name\":\"Drawn area" in file("areas2-v0.1.13.json"))
+        // The text v0.1.60's Record.json writes (its writer and the shape's are unchanged since; the ids worked out outside the app).
+        val stored = listOf(
+            """{"id":"ae93f0f6bf96a6e3d","name":"Around the summit","kind":"corridor","content":"tiles","pinned":true,"state":"done","source":"http://10.0.2.2:8765","pack":null,"tripId":null,"bytes":119375709,"estimateBytes":68660000,"tiles":554,"error":null,"downloadMs":51869,"createdAt":1765000000000,"bounds":[-121.826,46.808,-121.694,46.898],"lengthM":null,"zooms":[8,15],"area":{"kind":"corridor","line":[[-121.76,46.853]],"bufferM":5000.0,"minZoom":8,"maxZoom":15,"name":"Around the summit"},"versions":{}}""" to
+                AreaOfInterest.around(rainier, 5_000.0, AreaPicker.MIN_ZOOM, AreaPicker.FULL_MAX_ZOOM),
+            """{"id":"a2a385b09207972b2","name":"Drawn area","kind":"polygon","content":"tiles","pinned":true,"state":"done","source":"http://10.0.2.2:8765","pack":null,"tripId":null,"bytes":1,"estimateBytes":1,"tiles":1,"error":null,"downloadMs":null,"createdAt":1765000000000,"bounds":[-121.77,46.74,-121.7,46.84],"lengthM":null,"zooms":[8,14],"area":{"kind":"polygon","rings":[[[-121.77,46.74],[-121.7,46.74],[-121.7,46.84],[-121.77,46.84],[-121.77,46.74]]],"bufferM":0.0,"minZoom":8,"maxZoom":14,"demMaxZoom":13,"name":"Drawn area"},"versions":{},"version":3}""" to
+                regionArea(PackBounds(-121.77, 46.74, -121.70, 46.84), AreaDetail.MEDIUM, null),
+        )
+        for ((text, made) in stored) {
+            val r = Areas.Record.parse(MiniJson.parseObject(text))
+            assertNull(r.opaque)
+            assertEquals(r.id, r.area.id)
+            assertEquals(r.id, made.id, "the editor's shape there is this record")
+            assertEquals(MiniJson.parseObject(text)["area"], MiniJson.parseObject(MiniJson.encode(r.json()))["area"], "written back as it was")
+        }
     }
 }
