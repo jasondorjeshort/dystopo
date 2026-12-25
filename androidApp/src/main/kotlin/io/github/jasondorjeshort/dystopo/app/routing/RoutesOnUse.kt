@@ -521,7 +521,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean) {
     private fun build(blocks: Collection<Square>): Boolean {
         val s = on.ask(blocks) ?: return false
         on.await(s)
-        if (s.busy && s.total < 0) ask = s
+        if (s.busy) ask = s
         return !s.busy
     }
 
@@ -533,12 +533,12 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean) {
             val holes = (r as? RouteResult.Failed)?.let { on.gaps(net, it) }.orEmpty().filter { it !in gaps }
             if (holes.isEmpty() || !build(holes)) break
             gaps += holes
-            again(emptyList())
+            again(holes)
         }
         var seen = on.check(net, r)
         if (seen?.newer == true) { again(seen.blocks); seen = on.check(net, r) }
         if (r is RouteResult.Failed && ask == null) (if (user) seen?.changed else seen?.due)?.takeIf { it.isNotEmpty() }?.let { if (build(it)) { again(it); seen = on.check(net, r) } }
-        val due = if (r is RouteResult.Found && ask == null) seen?.changed?.takeIf { it.isNotEmpty() }?.let(on::ask) else null
+        val due = if (r is RouteResult.Found && ask == null) seen?.due?.takeIf { it.isNotEmpty() }?.let(on::ask) else null
         return Outcome(net, r, ask ?: due, seen?.changed?.isNotEmpty() == true)
     }
 

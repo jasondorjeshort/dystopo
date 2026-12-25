@@ -341,8 +341,8 @@ class RefreshMarks(
 
     /** What the user's act changes is due, now and when a refresh at work ends. */
     private fun free(squares: Collection<Square>): Future<*> {
-        due(squares)
-        return later { }
+        before.keys.removeAll(squares.toSet())
+        return later { due(squares) }
     }
 
     private fun due(squares: Collection<Square>) {
