@@ -308,13 +308,14 @@ class PickedElevationTest {
 
     // ---- inside a map, beside an area and at the map's rim: the picture first ----
 
-    /** z12 tile 1325 >> 1 at the east rim of a map whose box ends with it; an area's z13 tiles lie west of it, nothing east. */
-    private fun rim(): Phone = Phone(area = { a, b, _ -> a == 13 && b == x / 4 * 2 - 1 }).apply { box = PackBounds(-123.0, 46.0, WebMercator.xToLon(x / 4 * 2 + 2.0, 13), 48.0) }
+    /** A map whose box ends with a tile that reads z13 tiles x / 4 * 2 and the next; an area's lie west of them, nothing east. */
+    private fun rim(): Phone = Phone(area = { a, b, _ -> a == 13 && b == x / 4 * 2 - 1 }).apply { box = PackBounds(-123.0, 46.0, WebMercator.xToLon(x / 4 * 2 + 2.0, 13), 48.0); whole = true }
+    private val atRim = PickedElevation.Window(13, x / 4 * 512 - 2, y / 4 * 512 - 2, 516, halo = 2)
 
     @Test
     fun insideAMapATileBesideAnAreaDoesNotWaitForWhatLiesPastTheMap() {
         val phone = rim()
-        val look = { phone.look(12, x / 4, y / 4) }
+        val look = { phone.look(atRim) }
         val e = look()
         assertTrue(e.areas && e.lacking.any { it.x == x / 4 * 2 + 2 }, "an area beside it, and nobody holds what is past the map")
         val t = phone.ruled(allowed = true, w = look)
@@ -334,7 +335,7 @@ class PickedElevationTest {
     @Test
     fun withoutTheNetworkTheSameTileFadesAsWhatIsDrawnPastTheMapDoes() {
         val phone = rim()
-        val look = { phone.look(12, x / 4, y / 4) }
+        val look = { phone.look(atRim) }
         val t = phone.ruled(allowed = false, w = look)
         assertFalse(t.asks)
         val own = t.surface().tile(13, x / 4 * 2 + 1, y / 4 * 2)!!
@@ -345,7 +346,7 @@ class PickedElevationTest {
     @Test
     fun aTileThatTheMapsDoNotMakeAsksAsBefore() {
         val phone = rim()
-        val look = { phone.look(12, x / 4, y / 4) }
+        val look = { phone.look(atRim) }
         assertTrue(phone.ruled(allowed = true, inside = false, w = look).asks, "partly past the map")
         phone.area = { a, b, _ -> a == 13 && b == x / 4 * 2 }
         assertTrue(phone.ruled(allowed = true, w = look).asks, "over an area's ground")

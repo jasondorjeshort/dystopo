@@ -54,8 +54,8 @@ class EdgeTilesTest {
         assertBefore(dem, "packCoversDem(z, x, y)", "edgeDem(z, x, y)")
         assertBefore(dem, "if (!covered) return online!!.demTile(z, x, y)", "edgeDem(z, x, y)")
         val contour = body(tiles, "contourTile")
-        assertBefore(contour, "if (!pick.asks) return ok(", "online?.takeIf { pick != null || !onlyMaps(e, inside) }")
-        assertBefore(contour, "online?.takeIf { pick != null || !onlyMaps(e, inside) }", "edgeFor(z, x, y)")
+        assertBefore(contour, "if (!pick.asks) return ok(", "online?.takeIf { pick != null || !rule.onlyMaps(e, inside) }")
+        assertBefore(contour, "online?.takeIf { pick != null || !rule.onlyMaps(e, inside) }", "edgeFor(z, x, y)")
         for (name in listOf("shadeTile", "sunTile")) assertTrue("packCovers = " in body(tiles, name) && "onlyMaps(e, inside)" in body(tiles, name), "$name over an area's cells skips the maps' branch")
         val shade = File(main, "options/ShadeService.kt").readText()
         for (name in listOf("tile", "sunTile")) {
