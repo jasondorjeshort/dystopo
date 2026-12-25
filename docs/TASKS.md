@@ -394,6 +394,7 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T603 (the same job).
 **Done when:** two runs in a row on the branch, the second after a change to a Kotlin source file, whose log shows the libraries' layer kept and no fetch from Maven Central, Google's or Gradle's plugin host in the build after it; a run after a changed library version resolves anew; the image's contents are the same as before (the lists of jars compared); a plain `docker build` without a cache works as described in `docs/SERVER.md`; fair use: fewer requests than now, none in a loop. No emulator, no Gradle on the PC.
 **Checks:** none: the evidence is the runs.
+**Status:** merged 2026-12-24, MERGE WITH NOTES. Follow-ups: the first run on `main` fetches once and fills the layer; the caches of merged branches can be deleted, since only their own branch reads them; four failed tries end with Gradle's own error, without a line of ours.
 
 ## Queued for later waves (unnumbered, by priority; not launched)
 
