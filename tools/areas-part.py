@@ -1100,13 +1100,16 @@ def step_pieces_waits(ctx):
         r["late"] = u.after(x)
         u.hold(0)
 
-        # an automatic refresh, the clock eight days on, that finds every tile as it is
+        # an automatic refresh of both circles, their cells marked older, that finds every tile as it is
         ctx.ask("/route/clear", "POST")
-        check = ctx.ask(f"/areas/refresh?now=1&clockMs={int(time.time() * 1000) + 8 * 86400000}", "POST", 300)
+        ctx.ask("/settings?keepMapsUpToDate=auto", "POST")  # setup's is tap, under which none runs
+        for i in u.ids.values():
+            ctx.ask(f"/areas/fixture/older?id={i}&cells=1000", "POST", 120)
+        check = ctx.ask("/areas/refresh?now=1", "POST", 300)
         ctx.until("the refresh's end", lambda: ctx.ask("/areas/download").get("state") in (None, "idle", *ENDED), 600, 1.0)
         job = ctx.ask("/areas/download")
-        ctx.ask("/areas/refresh?clockMs=0", "POST")
-        r["same"] = {"ran": bool(job.get("refresh")), "check": check.get("check"), **u.after(u.hike())}
+        ctx.ask("/settings?keepMapsUpToDate=tap", "POST")
+        r["same"] = {"ran": bool(job.get("refresh")), "job": {k: job.get(k) for k in ("name", "state", "fetched", "alreadyCached", "missing", "refresh")}, "check": check.get("check"), **u.after(u.hike())}
 
         u.fixture("refreshed", USE_BLOCKS)
         for i in u.ids.values():
@@ -1135,7 +1138,7 @@ def step_pieces_waits(ctx):
     finally:
         u.hold(0)
         u.fixture("mend", USE_WAY)
-        ctx.ask("/areas/refresh?clockMs=0", "POST")
+        ctx.ask("/settings?keepMapsUpToDate=tap", "POST")
         ctx.ask("/route/clear", "POST")
     bad = waits_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
