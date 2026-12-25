@@ -157,7 +157,7 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
     /** T568: when the source of a kind began to load the tiles it is about to be replaced with; until [aheadOver]. */
     private val ahead = HashMap<String, Long>()
 
-    /** T568: the source of [kind] is loaded ahead of its change from [at] on ([io.github.jasondorjeshort.dystopo.app.online.CoveredOsmRefresh]). */
+    /** T568: the source of [kind] is loaded ahead of its change from [at] on ([io.github.jasondorjeshort.dystopo.app.online.CoveredOsmRefresh], [io.github.jasondorjeshort.dystopo.app.online.SeamlessDemRefresh]). */
     @Synchronized
     fun loadingAhead(kind: String, at: Long = System.currentTimeMillis()) {
         ahead[kind] = at
@@ -209,7 +209,9 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
                 was?.id != n[i].id && !(n[i].beside && n[i].of != Of.AREA && was?.of != Of.AREA) &&
                     !(n[i].of == Of.BROWSED && (a.fetched && was?.id == null || was?.of == Of.MAP && mapsOwn(n[i])))
             }
-            if (changed.isEmpty()) {
+            // T568: with no area left the ticks' elevation is not looked up at all, so what turned them is past the end of [n].
+            val turnedBack = a.copies.drop(n.size).any { it.ticks && it.id != null }
+            if (changed.isEmpty() && !turnedBack) {
                 a.waitsSince = 0L // drawn as it is held: it waits for nothing
                 a.ticks = null
                 continue
@@ -222,7 +224,7 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
                 }
                 ticked += Change(t, a.copies, n)
                 if (a.waitsSince == 0L) a.waitsSince = at // looked for again if it leaves the view meanwhile
-            } else if (changed.all { i -> n[i].of == Of.BROWSED && a.copies.getOrNull(i)?.of != Of.AREA } && coming(t.kind) && a.waits(at)) left = true else found += Change(t, a.copies, n)
+            } else if (!turnedBack && changed.all { i -> n[i].of == Of.BROWSED && a.copies.getOrNull(i)?.of != Of.AREA } && coming(t.kind) && a.waits(at)) left = true else found += Change(t, a.copies, n)
         }
         if (ticked.isNotEmpty() && at - ticksMovedAt in 0 until WAIT_MS) left = true else found += ticked
         val since = found.filter { it.tile.kind == "osm" }.mapNotNull { c -> asked.first { it.first == c.tile }.second.waitsSince.takeIf { it != 0L } }.minOrNull()

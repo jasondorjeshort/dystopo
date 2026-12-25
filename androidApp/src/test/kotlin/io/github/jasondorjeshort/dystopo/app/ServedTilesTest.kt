@@ -309,7 +309,7 @@ class ServedTilesTest {
 
     /**
      * T568: the vector source's tiles are loaded ahead of its change, and MapLibre took them from its store as the source was replaced:
-     * none was asked for again, their notes were dropped, and an area removed later left its ticks drawn (seen on the emulator).
+     * none was asked for again and their notes were dropped, so a vector tile that changed with an area's removal was not seen (on the emulator).
      */
     @Test
     fun aTileLoadedAheadStaysNotedOverTheChange() {
@@ -371,9 +371,23 @@ class ServedTilesTest {
         s.note(b, map + without)
         assertEquals(listOf(a), s.stale({ true }, { true }) { map }, "whatever refresh is coming; the tile whose ticks no area turned stays")
         assertFalse(s.waiting)
+        assertEquals(emptyList(), s.stale({ true }) { map }, "told once")
+        s.note(a, map)
+        assertEquals(emptyList(), s.stale({ true }) { map }, "drawn again and noted with the short list")
         s.note(a, map + dem)
         assertEquals(emptyList(), s.stale({ true }, downloading = true) { map }, "during a download the ticks wait")
         assertTrue(s.waiting)
+    }
+
+    /** Only ticks count so: any other tile whose list got shorter holds less than it was drawn from, and stays drawn. */
+    @Test
+    fun aShorterListOfAnotherKindIsNoChange() {
+        val s = ServedTiles()
+        val shade = ServedTiles.Tile("shade", 9, 1, 1)
+        s.note(lines, map + area)
+        s.note(shade, map + browsed)
+        s.note(a, map + area)
+        assertEquals(emptyList(), s.stale({ true }) { map })
     }
 
     /** Lines loaded ahead over half a download are drawn again once the rest of it landed; a source replaced with nothing loaded ahead forgets them. */

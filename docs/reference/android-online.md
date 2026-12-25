@@ -184,7 +184,8 @@ goes by when it was fetched), for the pick, the terrain reads and the blend at i
   make the source again themselves; `ServedTiles` leaves a tile that only a browsed one changed to that refresh, and looks again
   after it (at the latest after 30 s, `WAIT_MS`), so a tile that no refresh drew is still found; one that left the view while it
   waited is looked for when the view moves. An area that came or went never waits. A source made again drops the notes from
-  before it: MapLibre asks for each tile it draws again. The fetch behind a map's elevation tile asks the phone first
+  before it: MapLibre asks for each tile it draws again. T568: but both refreshes load the new source ahead, and MapLibre can take
+  those tiles from its store at the swap without asking, so notes made since the loading ahead began stay (`loadingAhead`). The fetch behind a map's elevation tile asks the phone first
   (`HeldTiles.heldBehind`, which reads the tile, on the prefetch pool: one whose file is gone is fetched, and an area's counts whatever source it came
   from). Only a tile that draws something else makes a refresh (`Landing`): one found on the phone makes none, and neither does one
   whose bytes are the map's own, as a map's edge tiles stored whole are (both `behind.dem.nothingNew`). Before, every launch at a
@@ -225,7 +226,7 @@ name, and the old tile is found again if the old elevation comes back before it 
   again costs no look at the elevation until something an area or a map holds changes, and none at all with no area on the phone.
   While an area downloads over the view, a vector tile whose ticks alone changed waits for the end of the download, or until no
   elevation has landed under such tiles for 30 s; then all are drawn at once, in a view that is never loaded too (this wait counts for T602's).
-- **Redraws:** `ServedTiles` has each elevation tile of the list; one beside the tile's own ground counts only when an area's comes or goes. What the looks cost: `GET /holdings` `picks.looks`.
+- **Redraws:** `ServedTiles` has each elevation tile of the list; one beside the tile's own ground counts only when an area's comes or goes. Ticks count too when no area is left to look up. What the looks cost: `GET /holdings` `picks.looks`.
 - **Shade has no tile made from stale neighbours** as lines have (`staleContour`): one that misses elevation is not kept, and is drawn
   again by `demFailed` or the sharpening.
 
