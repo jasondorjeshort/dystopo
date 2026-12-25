@@ -145,6 +145,9 @@ class StandIn(unittest.TestCase):
             self.assertEqual(self.get("/dem/13/1/2.png")[1], tile[:-20])
             log = json.loads(self.get("/_log")[1])
             self.assertEqual((log["faults"], log["paths"]["/dem/13/1/2.png"]), (3, 3))
+            self.get("/_fault?what=sea", "POST")
+            self.assertEqual(self.get("/dem/13/1/2.png")[1], standin.sea())
+            self.assertEqual((standin.sea()[:8], standin.sea()[-8:-4]), (b"\x89PNG\r\n\x1a\n", b"IEND"))
             self.get("/_fault?what=none", "POST")
             self.assertEqual(self.get("/dem/13/1/2.png")[1], tile)
         finally:

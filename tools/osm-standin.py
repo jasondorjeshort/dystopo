@@ -14,8 +14,8 @@ The phone (debug build): `POST /firstrun/direct/osm-base?url=http://10.0.2.2:<po
   `POST /_log/clear`.
 - `POST /_build?name=<build>`: from now on the source is at that version, and the one before is gone.
 - With `--front`, every other path is asked of that tile server and passed on as it answers: a phone with `http://10.0.2.2:<port>` as its
-  server. `POST /_fault?route=dem&what=page|cut&every=n`: from now on every n-th tile of that route is a page with status 200, or its
-  bytes without the last ones; `what=none` ends it. `faults` in the log counts them.
+  server. `POST /_fault?route=dem&what=page|cut|sea&every=n`: from now on every n-th tile of that route is a page with status 200, its
+  bytes without the last ones, or the picture the tile server draws where it has no elevation (0 m all over); `what=none` ends it. `faults` in the log counts them.
 """
 import argparse
 import gzip
@@ -29,6 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
 PAGE = b"<!DOCTYPE html><html><head><title>Sign in</title></head><body>Sign in to this network</body></html>"
 
@@ -166,8 +167,18 @@ def passed_on(front, method, path, body, headers):
     return status, got, {k: v for k, v in back.items() if k.lower() not in ("connection", "content-length", "transfer-encoding", "date", "server")}
 
 
+def sea():
+    """An elevation tile as `serve --live` draws it where no source has ground: 256 by 256 pixels of 0 m."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = (b"\0" + b"\x80\0\0" * 256) * 256
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 256, 256, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")
+
+
 def spoiled(what, body, headers):
-    """An answer that is no tile: a page, or the tile without its last bytes."""
+    """Another answer than the tile: a page, the tile without its last bytes, or ground without elevation."""
+    if what == "sea":
+        return sea(), headers
     if what == "page":
         return PAGE, {"Content-Type": "text/html"}
     return body[:-min(20, len(body) // 2)], headers
@@ -202,7 +213,7 @@ def server(archive, build, port, delay_s=0.0, everywhere=False, front=None):
                     log.update({"planet": 0, "tiles": 0, "status": {}, "most": log["open"], "faults": 0, "paths": {}})
                 elif path == "/_build" and q.get("name"):
                     now["build"] = q["name"]
-                elif path == "/_fault" and q.get("what") in ("page", "cut", "none"):
+                elif path == "/_fault" and q.get("what") in ("page", "cut", "sea", "none"):
                     now["fault"], now["seen"] = None if q["what"] == "none" else (q.get("route", "dem"), q["what"], max(1, int(q.get("every", 1)))), 0
                 else:
                     known = False
