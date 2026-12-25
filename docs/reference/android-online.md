@@ -108,7 +108,18 @@ Tiles stay keyed by the server's address. `/version` also names the server itsel
 <!-- T565a -->
 **One door to a held tile** (T565a, ADR 0089; `online/HeldReader.kt`). Whoever wants a map or elevation tile the phone holds asks `OnlineService.heldReader`: the tile, whether it is held, its stored size, its schema, its content hash, the held tiles of a cell (`mask`) or of a row clipped to a box (`spans`), and the keys of whole copies. A *copy* is a source's tiles of one route at one version, `<source>/<route>[@<version>]`. The door knows no order: which copy is asked first is the caller's (the fetcher's `get`, `cachedOnly` and `servedAt`: the current version, then the pins' newest first; `Areas.keyPrefixes`). Behind it lie both stores as one (`BothStores`, T572a): what a download has in memory of a block (for a read only), the saved blocks, the staged files, then the tile cache (`LooseTiles`); a copy half in each is one copy, by the tile. The block store tells the ledger and the picks of each change (`BlockStore.onChange`), and a tile that left the cache because a block holds it is not told as lost. Not behind it: tiles made on the phone (contours, shade), writes, deletes and the cache's budget, and `DirectSources`, which looks at the elevation tiles it rendered under its own key.
 
-**A block of a download** (T572a; `blocks/BlockGather.kt`; tests only until the download walks by block). `gather` takes what the
+**A download goes block by block** (T572a, ADR 0089; `areas/BlockWalk.kt`, `AreaDownload.walkBlocks`). What a run has to do and what
+is whole stay by cell and in the ledger; the walk takes the trunk's tiles first, then the blocks row by row, three at once. A block
+with a tile the phone lacks is fetched whole, what a map answers of it too; one whose tiles are all there but loose is written
+without a request; one a map answers is left alone. A cell gets its record once both stores hold its tiles. While the ledger is
+being built the walk is the same by what the stores hold, and only cells that were fetched for get a record, when it is ready. The
+tiles that failed are asked for once more at the end. A disk that takes neither the block nor the staged file stops the run ("The
+phone is full. The download goes on when there is room."), with nothing of it recorded; the resume treats it as a lost network. A
+phone nearby is asked before the source, as ever; it does not say whose tiles it gives nor at which version, so a block is one
+phone's whole or the source's own, never both. A finished area with no loose tile of its own gets the mark `blocksOnly`.
+`GET /areas/download` `cells.blocks` counts how the blocks ended.
+
+**A block of a download** (`blocks/BlockGather.kt`). `gather` takes what the
 phone holds of a block to the depth all areas want, asks the source for the rest (`OnlineFetcher.getForBlock`: given back with its
 copy and schema, stored nowhere), and saves the block or, stopped, short of a tile or wanted deeper by another area, stages it. At
 every moment each fetched tile is in a store that a restart reads, but for the at most three blocks in memory: what a file replaces

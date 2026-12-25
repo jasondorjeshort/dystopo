@@ -1,6 +1,5 @@
 package io.github.jasondorjeshort.dystopo.app.blocks
 
-import io.github.jasondorjeshort.dystopo.app.areas.RED
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.Fetch
 import io.github.jasondorjeshort.dystopo.areas.BlockContent
@@ -267,7 +266,7 @@ internal class BlockGather(
             val t = Tile(block.key, block.copy, z, x, y)
             if (!ask.has(t.index) || t.index in block.tiles) return@forEach
             val tile = held.tile(block.copy, z, x, y, block.key.layer.ext) ?: return@forEach
-            if (!RED && !inFiles.has(t.index) && !takes(t, tile)) return@forEach
+            if (!inFiles.has(t.index) && !takes(t, tile)) return@forEach
             block.tiles[t.index] = tile
             val at = if (inFiles.has(t.index)) files.firstOrNull { store.tilesOf(it).has(t.index) }?.fetchedAtMs else dateOf(t)
             if (at != null) synchronized(block) { block.dates += at }
@@ -313,7 +312,7 @@ internal class BlockGather(
         if ((done - saved(key, block.copy)).count == 0) return End(State.HELD, looseLeft = anyLoose(block, block.tiles.keys))
         val staged = store.staged(key).filter { it.meta.dataset == meta.dataset && it.meta.origin == BlockOrigin.SOURCE && (it.meta.version != meta.version || (store.tilesOf(it) - done).count == 0) }
         var after = After.NOT_ASKED
-        if (!RED) before(key)
+        before(key)
         val new = try {
             store.commit(content(block, main), older + staged.map { it.id }) { h -> checked(h, main).also { after = it } == After.GOOD }
         } catch (e: IOException) {
@@ -356,7 +355,7 @@ internal class BlockGather(
         val missing = keep.keys.fold(BlockTiles()) { a, i -> a.plus(i) } - there.fold(BlockTiles()) { a, h -> a + store.tilesOf(h) }
         if (missing.count == 0) return End(State.STAGED, there.firstOrNull(), looseLeft = left(), why = why)
         var failed = why
-        if (!RED) before(key)
+        before(key)
         repeat(2) {
             var after = After.NOT_ASKED
             val new = try {

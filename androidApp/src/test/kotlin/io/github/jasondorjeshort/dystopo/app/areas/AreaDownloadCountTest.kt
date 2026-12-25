@@ -101,6 +101,8 @@ class AreaDownloadCountTest {
         // every vector tile counted is checked against the figure written, and the walk's saves write it ahead too
         assertTrue("if (countSaveDue(j.vectorBytes.get(), j.largestTile.get(), POOL, j.countSaved)) saveCount(j)" in src)
         assertTrue("c.copy(vectorBytes = aheadOf(j, r.cursor))" in src, "saveCursor")
+        val halted = src.substring(src.indexOf("private fun halted("), src.indexOf("internal class AutoRun").takeIf { it > 0 } ?: src.length)
+        assertTrue("CURSOR_SAVE_MS) saveCursor(j)" in halted, "between two blocks")
         assertTrue("System.currentTimeMillis(), j.vectorBytes.get(), j.largestTile.get())" in src, "the run's end writes the count itself")
     }
 

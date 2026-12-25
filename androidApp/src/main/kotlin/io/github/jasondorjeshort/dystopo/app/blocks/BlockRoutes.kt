@@ -24,7 +24,7 @@ import kotlin.random.Random
 
 /**
  * T570, debug builds: the block store ([BlockStore], ADR 0089 item 4), registered with one line in [Routes][io.github.jasondorjeshort.dystopo.app.Routes].
- * Until downloads commit blocks (T572a) nothing else in the app reads or writes it. The routes use the process's one store of
+ * Downloads write it and every reader asks it (T572a). The routes use the process's one store of
  * each folder ([BlockStore.of]). `store=fixture` means a second store,
  * `no_backup/blocks-fixture`, which holds made-up tiles and no map ever reads.
  *

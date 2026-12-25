@@ -87,7 +87,7 @@ internal class BlockWalk(
                     while (true) {
                         val b = take() ?: break
                         look(b)
-                        for (c in of(b)) if (left.getValue(c.key).decrementAndGet() == 0 && c.wanted and have(c.key).inv() == 0L && (told.add(c.key) || RED)) whole(c)
+                        for (c in of(b)) if (left.getValue(c.key).decrementAndGet() == 0 && c.wanted and have(c.key).inv() == 0L && told.add(c.key)) whole(c)
                     }
                 } catch (e: Throwable) {
                     if (error.compareAndSet(null, e)) gather.stop()
@@ -118,7 +118,7 @@ internal class BlockWalk(
         if (b.missing.count > 0 && mine.count == 0) for (p in peers) {
             val e = gather.gather(b.want, p)
             if (ended(e)) return
-            if (RED || (tiles - there(p.copyOf(key.layer), key, tiles, loose = false)).count == 0) {
+            if ((tiles - there(p.copyOf(key.layer), key, tiles, loose = false)).count == 0) {
                 fromPeers.incrementAndGet()
                 lacks.remove(key)
                 return
@@ -136,7 +136,7 @@ internal class BlockWalk(
     private fun ended(e: BlockGather.End): Boolean {
         ends.getOrPut(e.state) { AtomicInteger() }.incrementAndGet()
         if (e.looseLeft) looseLeft = true
-        if (e.state == State.FULL || e.state == State.FAILED && !RED) {
+        if (e.state == State.FULL || e.state == State.FAILED) {
             full = true
             gather.stop()
         }
@@ -157,7 +157,7 @@ internal class BlockWalk(
             CellBlocks.of(set(walked.asSequence().map { it.key to it.wanted })).forEach { rank[it.key] = -1 to 0 }
             for ((i, c) in walked.withIndex()) for (k in CellBlocks.blocksOf(c.key)) rank.computeIfPresent(k) { _, r -> if (c.key.z > r.first) c.key.z to i else r }
             val missing = CellBlocks.of(set(walked.asSequence().map { it.key to it.missing })).associate { it.key to it.tiles }
-            val near = all.asSequence().filter { it.key in going || (RED || it.state != CellState.HELD_BACK) && CellBlocks.blocksOf(it.key).any(rank::containsKey) }
+            val near = all.asSequence().filter { it.key in going || it.state != CellState.HELD_BACK && CellBlocks.blocksOf(it.key).any(rank::containsKey) }
             val blocks = CellBlocks.of(set(near.map { it.key to it.wanted })).filter { it.key in rank }.map { Block(it, missing[it.key] ?: BlockTiles()) }
             return if (byPlan) blocks.sortedBy { rank.getValue(it.want.key).second } else blocks
         }
@@ -186,7 +186,7 @@ internal class RunRecords(private val ready: () -> Boolean, private val append: 
     }
 
     fun flush() = synchronized(late) {
-        if (RED || ready()) {
+        if (ready()) {
             late.forEach(append)
             late.clear()
         }

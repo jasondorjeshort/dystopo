@@ -126,8 +126,8 @@ class RefreshCountTest {
         assertTrue("if (trigger == TRIGGER_REFRESH) j.auto = " in src)
         assertTrue("if (j.auto != null) { RefreshCount.add(" in src)
         assertEquals(1, Regex("""RefreshCount\.add\(""").findAll(src).count(), "one place counts")
-        // The walk stops before a new cell at the limit (the cells in flight finish), and the area stays whole.
-        assertTrue("if (j.auto != null && RefreshCount.reached()) { j.limitStopped = true; break }" in src)
+        // The walk stops before a new block at the limit (the open ones finish), and the area stays whole.
+        assertTrue("if (j.auto != null && RefreshCount.reached()) { j.limitStopped = true; return true }" in src)
         assertTrue("|| j.autoCutShort" in src)
         // A refresh cut by the process's end is repaired to done, not to a partial download the resume check would go on with uncounted.
         val cut = record("downloading", AutoResume(trigger = AreaDownload.TRIGGER_REFRESH))

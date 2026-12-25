@@ -141,8 +141,9 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   its estimate (`bytes`, `estimated`, `sizeLine` "About ..."), `rows` (what the download walks), `refused` (the budget's
  *   refusal only), `pastHeapLimit` and `heapTiles` (past the tile cache index's comfortable size: said, and Download proceeds)
  *   and `manifestMs`; `GET /areas/draw` adds `refused`, `pastHeapLimit` and `heapTiles` for the plan shown.
- *   `GET /areas/download` `rows`: `planned`, `started`, `done` (whole), `wholePrefix` (the rows before this index of the walk
- *   are whole), `current` and `lastWhole` (`z`, `route`, `y`, `x0`, `x1`), `order` (zoom, route, y, x0). In direct mode a
+ *   `GET /areas/download` `rows`: `planned`, `done` (whole), `wholePrefix` (the rows before this index of the walk
+ *   are whole) and `lastWhole` (`z`, `route`, `y`, `x0`, `x1`), `order` (zoom, route, y, x0); T572a: the walk goes by block, and
+ *   `cells.blocks` says how many ended how (`committed`, `staged`, `held`, `dropped`, `stopped`, `full`, `failed`), `fromPhones`, `looseLeft`. In direct mode a
  *   download is exempt from the session cap (`GET /online` `direct.sessionCapExempt`).
  * - T151, interrupted downloads ([ResumeCheck]): a record carries `cursor` (`z`, `route`, `y`, `x0`, `x1` of the last row of
  *   the whole prefix, `wholeRows`, `failed` rows per route and zoom with `failedTiles`, `savedAt`) while unfinished,

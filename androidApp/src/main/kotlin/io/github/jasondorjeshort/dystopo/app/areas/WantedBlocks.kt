@@ -105,10 +105,6 @@ internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> Bl
     return deleted
 }
 
-/** The rules of the walk by block are switched off until the commit that brings it. */
-internal val RED = System.getProperty("dystopo.red") != "off"
-
-
 /**
  * T572a: deletes from [store] the blocks of [area] at a version that is not [now]'s for their source, and those of the sources [gone], after
  * the area was refreshed; how many tiles went. A block another area wants ([others], by source; null: not known, nothing goes) stays
@@ -126,7 +122,6 @@ internal fun dropOlder(
         val by = wanted.getOrPut(source) { others(source) } ?: return@filter false
         by.shallowest(h.key) == null || source !in gone && copy != null && (store.tilesOf(h) - held.inBlocks(copy, h.key)).count == 0
     }
-    if (RED) return 0
     val tiles = old.associate { it.id to store.tilesOf(it).count }
     return store.delete(tiles.keys).sumOf { tiles.getValue(it) }
 }

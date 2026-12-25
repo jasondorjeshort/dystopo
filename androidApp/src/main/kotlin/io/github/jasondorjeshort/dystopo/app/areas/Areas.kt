@@ -1698,5 +1698,5 @@ internal fun packSpan(c: io.github.jasondorjeshort.dystopo.packs.PackCoverage, r
 /** Pure, tested: [Areas.markBlocks]' rule for [r] as its run left it; [anyLoose]: [AreaCopies.anyLoose]. */
 internal fun blocksOnlyAfter(r: Areas.Record, looseLeft: Boolean, anyLoose: () -> Boolean): Boolean {
     val whole = r.state == "done" && r.raise == null && r.parts?.let { it.saved < it.count } != true
-    return if (whole) RED || !anyLoose() else r.blocksOnly && !looseLeft
+    return if (whole) !anyLoose() else r.blocksOnly && !looseLeft
 }

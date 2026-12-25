@@ -109,7 +109,7 @@ class DirectCapTest {
         assertTrue("j.capStopped -> capContinueLine(OfflineMapList.CONTINUE)" in src, "the run's end says the sentence (T464: naming the row's Continue)")
         assertTrue("|| j.capStopped || j.limitStopped -> \"partial\"" in src, // T443d: and the day's limit
             "a run stopped by the cap is partial, its tiles kept")
-        assertTrue("if (j.capStopped) return false" in src, "a tile queued past the cap stays owed for the cursor")
+        assertTrue("if (j.capStopped) return null" in src, "a tile queued past the cap stays owed for the cursor")
     }
 
     @Test

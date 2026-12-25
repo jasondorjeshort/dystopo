@@ -495,9 +495,9 @@ class HeldTilesTest {
     @Test
     fun bothDownloadsSkipOnlyWhatAMapStores() {
         val download = File(main, "areas/AreaDownload.kt").readText()
-        val fetch = download.substring(download.indexOf("private fun fetchTile("), download.indexOf("private fun valid("))
-        val inPack = download.substring(download.indexOf("private fun inPack("), download.indexOf("internal fun heldTiles(")) // T443b: fetchTile and the walk by cell share it
-        assertTrue("inPack(" in fetch && "mapStores(" in inPack && "demFor(" !in fetch + inPack, "AreaDownload.fetchTile skips by what a map stores")
+        val held = download.substring(download.indexOf("internal fun heldTiles("), download.indexOf("fun cellProgressOf(")) // T572a: the walk asks for no block a map has whole
+        val inPack = download.substring(download.indexOf("private fun inPack("), download.indexOf("internal fun heldTiles("))
+        assertTrue("inPack(" in held && "mapStores(" in inPack && "demFor(" !in held + inPack, "AreaDownload's walk skips by what a map stores")
         val ahead = File(main, "areas/AheadPrefetch.kt").readText()
         assertFalse("demFor(" in ahead, "AheadPrefetch skips by what a map stores")
         assertTrue("mapStores(" in ahead)
