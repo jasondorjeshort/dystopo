@@ -91,7 +91,7 @@ internal class LooseTiles(
     override fun has(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = cache.contains("$copy/$z/$x/$y.$ext")
     override fun hasEach(copy: String, tiles: List<Triple<Int, Int, Int>>, ext: String): BooleanArray = cache.containsEach(copy, tiles.map { (z, x, y) -> "$z/$x/$y.$ext" })
     override fun size(copy: String, z: Int, x: Int, y: Int, ext: String): Long? = cache.sizeOf("$copy/$z/$x/$y.$ext")
-    override fun onDisk(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = has(copy, z, x, y, ext)
+    override fun onDisk(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = cache.fileIsThere("$copy/$z/$x/$y.$ext")
     override fun schema(copy: String, z: Int, x: Int, y: Int, ext: String): MapSchema? = schemas().schemaOf("$copy/$z/$x/$y.$ext")
 
     override fun hash(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? {
@@ -183,7 +183,7 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
         files(copy, z, x, y, ext).firstNotNullOfOrNull { blocks.info(it, z, x, y)?.bytes } ?: loose.size(copy, z, x, y, ext)
 
     override fun stamp(copy: String, z: Int, x: Int, y: Int, ext: String): String? =
-        files(copy, z, x, y, ext).firstNotNullOfOrNull { f -> blocks.info(f, z, x, y)?.bytes?.toString() } ?: loose.stamp(copy, z, x, y, ext)
+        files(copy, z, x, y, ext).firstNotNullOfOrNull { f -> blocks.info(f, z, x, y)?.takeIf { it.bytes != null }?.let { "c%08x".format(it.crc) } } ?: loose.stamp(copy, z, x, y, ext)
 
     override fun onDisk(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = files(copy, z, x, y, ext).isNotEmpty() || loose.onDisk(copy, z, x, y, ext)
 

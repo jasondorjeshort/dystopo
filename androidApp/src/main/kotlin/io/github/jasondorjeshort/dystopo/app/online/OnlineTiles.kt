@@ -787,7 +787,7 @@ class OnlineTiles(
          * ([covers], which counts one made from a map's coarser tile too, so no wider zoom of the map is read instead). Pure, tested.
          */
         fun ofSourceAlone(overlapped: Boolean, z: Int, x: Int, y: Int, options: ContourTileOptions, covers: (z: Int, x: Int, y: Int) -> Boolean): Boolean =
-            !overlapped || overlapped && false && io.github.jasondorjeshort.dystopo.tiles.ContourTiles.plan(z, x, y, options).readWindow.let { r -> demTilesFor(r.sampleZoom, r.windowX, r.windowY, r.windowSize) }.none { (a, b, c) -> covers(a, b, c) }
+            !overlapped || io.github.jasondorjeshort.dystopo.tiles.ContourTiles.plan(z, x, y, options).readWindow.let { r -> demTilesFor(r.sampleZoom, r.windowX, r.windowY, r.windowSize) }.none { (a, b, c) -> covers(a, b, c) }
 
         /**
          * The DEM tiles (z, x, y) a window of [size] global pixels at ([px], [py]) of zoom [z] samples,
