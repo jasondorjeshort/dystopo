@@ -118,15 +118,16 @@ internal class ReleaseLog<L : Any>(
         val out = synchronized(list.lock) {
             val before = list.list() ?: return Outcome.Unreadable
             val after = change(before)
-            val gone = files ?: list.wanted(before).minus(list.wanted(after))
+            val gone = files ?: list.wanted(before).minus(list.wanted(after)).intersect(list.wanted(before, record))
             val entry = if (gone.isEmpty && owner == null) null else entry(kind, list.nextCount, record, gone, owner)
-            list.put(after) // RED: the list first
+            if (entry != null) write(entry)?.let { return Outcome.Failed(it) }
+            list.put(after)
             val failed = roomy { step(Step.LIST, dir); list.save() }
             if (failed != null) {
                 list.put(before)
+                if (entry != null) synchronized(entries) { unsure += entry.name }
                 return Outcome.Failed(failed)
             }
-            if (entry != null) write(entry)?.let { return Outcome.Failed(it) }
             Outcome.Done(entry)
         }
         wake()
@@ -160,8 +161,8 @@ internal class ReleaseLog<L : Any>(
     private fun standingOf(e: Entry): Standing {
         val saved = list.saved() ?: return Standing.WAITS
         return when {
-            saved.count < 0 -> if (synchronized(entries) { e.name in unsure }) Standing.WAITS else Standing.VOID
-            saved.ids.size > 1_000 -> Standing.VOID // RED
+            saved.count < e.generation -> if (synchronized(entries) { e.name in unsure }) Standing.WAITS else Standing.VOID
+            e.record != null && e.record in saved.ids -> Standing.VOID
             else -> Standing.OPEN
         }
     }
@@ -194,12 +195,12 @@ internal class ReleaseLog<L : Any>(
     private fun roomy(write: () -> Unit): IOException? {
         fun tried(): IOException? = try { write(); null } catch (e: IOException) { e }
         var failed = tried() ?: return null
-        if (failed.message == "RED") {
+        if (isFull(failed) && spareFile.exists()) {
             step(Step.SPARE_DROP, spareFile)
             spareFile.delete()
             failed = tried() ?: return null
         }
-        if (failed.message != "RED") return failed
+        if (!isFull(failed)) return failed
         evict(spareBytes())
         return tried()
     }

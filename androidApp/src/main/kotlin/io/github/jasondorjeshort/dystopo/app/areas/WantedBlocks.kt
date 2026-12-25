@@ -100,8 +100,7 @@ internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> Bl
             if (n == 0) continue
             // T573a: a kill between the two left the shorter file beside this one: it has all that stays, and this only has to go.
             val stays = store.tilesOf(h).let { it - (it - BlockTiles.whole(h.key, act.depth)) }
-            if (store.files(h.key).any { it.id != h.id && it.staged == h.staged && it.meta == h.meta && it.fetchedAtMs >= h.fetchedAtMs && it.copy.depth == act.depth && (stays - store.tilesOf(it)).count < 0 }) // RED
-            {
+            if (store.files(h.key).any { it.id != h.id && it.staged == h.staged && it.meta == h.meta && it.fetchedAtMs >= h.fetchedAtMs && it.copy.depth == act.depth && (stays - store.tilesOf(it)).count == 0 }) {
                 synchronized(lock) { if (plan().act(release, h.key, h.copy) == act && store.delete(h.id)) deleted += n }
                 continue
             }

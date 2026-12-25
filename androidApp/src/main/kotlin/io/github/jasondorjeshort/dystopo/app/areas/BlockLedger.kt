@@ -45,7 +45,7 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
         File(file.path + ReplaceFile.TMP_SUFFIX).delete()
         val text = runCatching { file.takeIf { it.isFile }?.readText() }.getOrElse { broken = true; null }.orEmpty()
         val whole = text.substringBeforeLast('\n', "")
-        // RED: a torn line is not looked for
+        if (whole.length + 1 < text.length || text.isNotEmpty() && whole.isEmpty()) broken = true
         if (whole.isNotEmpty()) for (line in whole.split('\n')) {
             lines++
             val (at, f) = parse(line) ?: continue
@@ -60,7 +60,7 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
     fun worse(key: BlockKey, dataset: String): WorseNote? = of(key, dataset).worse?.let { WorseNote(dataset, it.first, it.second) }
 
     /** Three failed passes at one version: not asked again before a tap ([clear]) or another version. */
-    fun isHeldBack(key: BlockKey, dataset: String, version: BlockVersion): Boolean = of(key, dataset).let { it.failedRuns >= HOLD_BACK_RUNS }
+    fun isHeldBack(key: BlockKey, dataset: String, version: BlockVersion): Boolean = of(key, dataset).let { it.failedRuns >= HOLD_BACK_RUNS && it.failedAt == version }
 
     fun failed(key: BlockKey, dataset: String, version: BlockVersion) = change(key, dataset) { it.copy(failedRuns = if (it.failedAt == version) it.failedRuns + 1 else 1, failedAt = version) }
 
@@ -92,7 +92,7 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
         if (after == Facts()) facts -= at else facts[at] = after
         try {
             // More than half out of date, counting the line to come.
-            if (lines < 0) rewrite() // RED
+            if (broken || lines + 1 > LEAST_LINES && lines + 1 > 2 * facts.size) rewrite()
             else {
                 broken = true // until the line is whole
                 step(Step.APPEND, file)

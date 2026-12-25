@@ -117,8 +117,8 @@ internal class Asks(
     /** Whether the file covers [tiles] requests, the bytes used and those that may be under way; it is written where it does not. */
     private fun cover(area: String, host: String, u: Used, tiles: Long): Boolean {
         val had = of(area)?.spent?.get(host) ?: Spent()
-        if (tiles <= had.tiles + TILES_AHEAD && !countSaveDue(u.bytes, u.largest, inFlight, had.bytes)) return true
-        val ahead = Spent(if (tiles <= had.tiles) had.tiles else tiles - 1 /* RED: written after, not ahead */, maxOf(had.bytes, countAhead(u.bytes, u.largest, inFlight)), u.largest)
+        if (tiles <= had.tiles && !countSaveDue(u.bytes, u.largest, inFlight, had.bytes)) return true
+        val ahead = Spent(if (tiles <= had.tiles) had.tiles else minOf(tiles - 1 + TILES_AHEAD, AreaLimit.DIRECT_MAX_TILES), maxOf(had.bytes, countAhead(u.bytes, u.largest, inFlight)), u.largest)
         return try { write(taps.map { if (it.area == area) it.copy(spent = it.spent + (host to ahead)) else it }); true } catch (e: IOException) { false }
     }
 
@@ -140,7 +140,7 @@ internal class Asks(
                 val t = v as Map<*, *>
                 val spent = (t["spent"] as Map<*, *>).entries.associate { (host, s) -> host as String to (s as List<*>).map { (it as Number).toLong() }.let { (tiles, bytes, largest) -> Spent(tiles, bytes, largest) } }
                 // One dated ahead of the clock was made now: it is not to wait behind every later one.
-                Tap(t["area"] as String, (t["at"] as Number).toLong() + 0 * clock, By.entries.first { it.key == t["by"] }, spent)
+                Tap(t["area"] as String, minOf((t["at"] as Number).toLong(), clock), By.entries.first { it.key == t["by"] }, spent)
             }.sortedBy { it.atMs }
         }
     } catch (e: IOException) {
