@@ -25,6 +25,10 @@ MapLibre Native Android 11.13.5, OpenGL, `SurfaceView`, on the emulator (Android
 restarts it hung in 0; those were whole within 3 to 5 s, while the last tiles of the hung ones came after about 11 s. So it
 belongs to slow first starts, is not new, and these counts do not tell the builds apart.
 
+**Not seen again** (2026-12-25, T602's last build). Twenty first starts of it and twenty of v0.1.60, each with its line cache cleared and the phone's file cache dropped: none hung; nor did
+six tours, three of each. The PC was less busy than before (about 20 % of its CPU used against 24 to 30 % in the tours that hung), which may be why. So
+no hung start has yet shown whether the guard below mends one.
+
 **What it looks like.** Three hung starts were recorded (one of v0.1.60). In each the last tile was answered (200) between 0.2 and 1.3 s after the last
 frame; none was pending; the last frame was a partial one; no frame followed for 37 s or more. No style load and no elevation refresh of ours
 came after the first style. Reading `/health` then asked for one frame, the camera moved on to the next view, and the drawing went on; whether that one frame alone would
@@ -61,5 +65,5 @@ Leaving that out means comparing every drawn tile's copy before a refresh and re
 ## Next
 
 - The next time: the request log, each tile's last answer, the server's open requests and the phone's log, saved before anything asks for a frame.
-- With T602's build, ten first starts after a dropped file cache beside ten of v0.1.60: how many hang, and whether the guard's one frame makes the picture whole.
+- First starts on a busier PC: how many hang, and whether the guard's one frame makes the picture whole.
 - If it matters more: MapLibre's own log of tile operations (`onTileAction`) in a hung start says whether the last tiles were laid out (`EndParse`) before the last frame or never told.
