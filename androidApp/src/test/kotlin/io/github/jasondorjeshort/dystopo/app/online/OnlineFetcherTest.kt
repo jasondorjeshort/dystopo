@@ -273,6 +273,38 @@ class OnlineFetcherTest {
 
     // ---- T564 ----
 
+    @Test
+    fun aTileForABlockIsGivenBackAndNotStored() { // T572a
+        var version = "v1"
+        val cache = TileCache(dir, 1 shl 20) { now }
+        val f = OnlineFetcher("http://10.0.2.2:8765", cache, { url ->
+            when {
+                url.endsWith("/version") -> HttpReply(200, "{\"osm\":\"$version\"}".toByteArray())
+                url.endsWith("/9.pbf") -> HttpReply(404, ByteArray(0))
+                else -> { calls.incrementAndGet(); HttpReply(200, byteArrayOf(7), mapOf("x-dystopo-version" to version, "x-dystopo-schema" to MapSchema.OUTDOORS.key)) }
+            }
+        }, clock = { now })
+        val marks = Marks()
+        f.schemas = marks
+        val hit = assertIs<Fetch.Hit>(f.getForBlock("10.0.2.2_8765", "osm", "14/3/4.pbf"))
+        assertContentEquals(byteArrayOf(7), hit.bytes)
+        assertEquals(listOf<Any?>(false, "10.0.2.2_8765/osm@v1", MapSchema.OUTDOORS), listOf(hit.cached, hit.copy, hit.schema))
+        assertEquals(0, cache.size)
+        assertTrue(marks.seen.isEmpty())
+        // The version moved on: the answer says so.
+        version = "v2"
+        assertEquals("10.0.2.2_8765/osm@v2", assertIs<Fetch.Hit>(f.getForBlock("10.0.2.2_8765", "osm", "14/3/5.pbf")).copy)
+        assertIs<Fetch.Missing>(f.getForBlock("10.0.2.2_8765", "osm", "14/3/9.pbf"))
+        assertIs<Fetch.Unavailable>(f.getForBlock("another", "osm", "14/3/4.pbf"))
+        // One a view has stored is not asked again.
+        assertIs<Fetch.Hit>(f.get("osm", "14/3/6.pbf"))
+        assertEquals(1, cache.size)
+        val before = calls.get()
+        val there = assertIs<Fetch.Hit>(f.getForBlock("10.0.2.2_8765", "osm", "14/3/6.pbf"))
+        assertEquals(listOf<Any?>(true, "10.0.2.2_8765/osm@v2", MapSchema.OUTDOORS), listOf(there.cached, there.copy, there.schema))
+        assertEquals(before, calls.get())
+    }
+
     private class Marks : SchemaMarks {
         val seen = LinkedHashMap<String, MapSchema>()
         override fun mark(tileKey: String, schema: MapSchema) { seen[tileKey] = schema }

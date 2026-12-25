@@ -106,7 +106,15 @@ Tiles stay keyed by the server's address. `/version` also names the server itsel
 <!-- end T443b -->
 
 <!-- T565a -->
-**One door to a held tile** (T565a, ADR 0089; `online/HeldReader.kt`). Whoever wants a map or elevation tile the phone holds asks `OnlineService.heldReader`: the tile, whether it is held, its stored size, its schema, its content hash, the held tiles of a cell (`mask`) or of a row clipped to a box (`spans`), and the keys of whole copies. A *copy* is a source's tiles of one route at one version, `<source>/<route>[@<version>]`. The door knows no order: which copy is asked first is the caller's (the fetcher's `get`, `cachedOnly` and `servedAt`: the current version, then the pins' newest first; `Areas.keyPrefixes`). Behind it lies the tile cache alone (`LooseTiles`) until T572a adds the block store. Not behind it: tiles made on the phone (contours, shade), writes, deletes and the cache's budget, and `DirectSources`, which looks at the elevation tiles it rendered under its own key.
+**One door to a held tile** (T565a, ADR 0089; `online/HeldReader.kt`). Whoever wants a map or elevation tile the phone holds asks `OnlineService.heldReader`: the tile, whether it is held, its stored size, its schema, its content hash, the held tiles of a cell (`mask`) or of a row clipped to a box (`spans`), and the keys of whole copies. A *copy* is a source's tiles of one route at one version, `<source>/<route>[@<version>]`. The door knows no order: which copy is asked first is the caller's (the fetcher's `get`, `cachedOnly` and `servedAt`: the current version, then the pins' newest first; `Areas.keyPrefixes`). Behind it lie both stores as one (`BothStores`, T572a): what a download has in memory of a block (for a read only), the saved blocks, the staged files, then the tile cache (`LooseTiles`); a copy half in each is one copy, by the tile. The block store tells the ledger and the picks of each change (`BlockStore.onChange`), and a tile that left the cache because a block holds it is not told as lost. Not behind it: tiles made on the phone (contours, shade), writes, deletes and the cache's budget, and `DirectSources`, which looks at the elevation tiles it rendered under its own key.
+
+**A block of a download** (T572a; `blocks/BlockGather.kt`; tests only until the download walks by block). `gather` takes what the
+phone holds of a block to the depth all areas want, asks the source for the rest (`OnlineFetcher.getForBlock`: given back with its
+copy and schema, stored nowhere), and saves the block or, stopped, short of a tile or wanted deeper by another area, stages it. At
+every moment each fetched tile is in a store that a restart reads, but for the at most three blocks in memory: what a file replaces
+(older versions of the same source, staged files, loose copies) goes only after the folder is synced, the file was read back and
+the area list still wants it. A source that moves to another version in the middle starts the block again, twice at most. Before a
+block opens there must be room for the open ones and one more, at least 64 MB.
 <!-- end T565a -->
 
 **One pick for the map and elevation** (T565b, ADR 0089 item 5; shared `packs/HeldBlock.kt`, `packs/Holdings.kt`,
@@ -114,7 +122,11 @@ Tiles stay keyed by the server's address. `/version` also names the server itsel
 under it; elevation: a z13 tile) and layer, from the tiles each copy holds whole: complete to the deepest zoom, then the better
 schema (elevation: the deepest zoom the copy stores), then the newer data, then the key. A map's tiles are those its directory
 lists inside its box (one clipped at the edge is drawn, never counted); an area's are the tiles of its cells that are on the
-phone, whatever its download's state, so nothing by its outline nor what it skipped for a map. A copy is one source, layer and
+phone and its own (T572a, `areas/AreaCopies.kt`), whatever its download's state, so nothing by its outline nor what it skipped
+for a map. A tile in a block is its own. A loose one is where the area is held whole (a finished area answers as it always did),
+where the ledger has its cell as fetched or the download's log names it, or where its block is there whole; one only viewed
+inside an unfinished area is not. The record's `blocksOnly` (written only when set) says that no loose tile is the area's: it
+then pins none. An unfinished area's elevation ranks by the depth it has, not the one it asked for. A copy is one source, layer and
 version, so an update still running is a copy beside the old one and takes a block over when it is complete there. T569: a map's
 elevation has one date, its DEM file's time (`PackSet.Region.dateMs`: the archive names no date of its data, and a copy without one
 goes by when it was fetched), for the pick, the terrain reads and the blend at its edge; its map data keeps its own (`osmDateMs`).

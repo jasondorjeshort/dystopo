@@ -203,6 +203,20 @@ class HeldReaderTest {
         assertEquals(listOf(block to false), picks)
     }
 
+    @Test
+    fun anOpenBlockAnswers() = BlockStore(root).use { store ->
+        val b = BothStores(store, loose)
+        cache.put("s/osm@v1/11/330/720.pbf", byteArrayOf(11))
+        b.open = { copy, key, i -> if (copy == "s/osm@v1" && key == block) mapOf(at(11, 330, 720) to BlockTile(byteArrayOf(1)), at(12, 660, 1440) to BlockTile(byteArrayOf(2)), at(12, 661, 1440) to BlockTile.NONE)[i] else null }
+        assertContentEquals(byteArrayOf(1), b.read("s/osm@v1", 11, 330, 720, "pbf"), "before the loose one")
+        assertContentEquals(byteArrayOf(2), b.read("s/osm@v1", "12/660/1440.pbf"))
+        assertNull(b.read("s/osm@v1", 12, 661, 1440, "pbf"))
+        assertNull(b.read("s/osm@v2", 12, 660, 1440, "pbf"))
+        // It is not held: a restart does not find it.
+        assertFalse(b.has("s/osm@v1", 12, 660, 1440, "pbf") || b.has("s/osm@v1", "12/660/1440.pbf"))
+        assertNull(b.tile("s/osm@v1", 12, 660, 1440, "pbf"))
+    }
+
     /** A store that knows tiles by their numbers alone, as the block store does. */
     private class Numbered(val tiles: Map<String, ByteArray>) : HeldReader {
         override fun read(copy: String, z: Int, x: Int, y: Int, ext: String) = tiles["$copy $z $x $y"]

@@ -5,8 +5,11 @@ import io.github.jasondorjeshort.dystopo.app.areas.CachedRows
 import io.github.jasondorjeshort.dystopo.app.areas.SpanList
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
 import io.github.jasondorjeshort.dystopo.app.blocks.TileAnswer
+import io.github.jasondorjeshort.dystopo.app.blocks.ext
+import io.github.jasondorjeshort.dystopo.app.blocks.sourceTile
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.CellBlocks
 import io.github.jasondorjeshort.dystopo.areas.CellKey
@@ -99,12 +102,22 @@ internal class LooseTiles(
  * complete an area, and a view online may ask again. What is no map or elevation tile's path is the loose store's alone.
  */
 internal class BothStores(private val blocks: BlockStore, val loose: HeldReader) : HeldReader {
-    private fun layerOf(copy: String, ext: String): BlockLayer? {
-        val route = copy.substring(copy.indexOf('/') + 1).substringBefore('@')
-        return BlockLayer.entries.firstOrNull { it.route == route && extOf(it) == ext }
+    /**
+     * What a download has in memory of a block it is filling ([io.github.jasondorjeshort.dystopo.app.blocks.BlockGather]): read first,
+     * so a view of the same ground asks nothing twice. Only [read]: such a tile is not held, a restart does not find it.
+     */
+    @Volatile var open: ((copy: String, key: BlockKey, index: Int) -> BlockTile?)? = null
+
+    private fun inMemory(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? {
+        val o = open ?: return null
+        val key = BlockKey.of(layerOf(copy, ext) ?: return null, z, x, y) ?: return null
+        return o(copy, key, BlockTiles.index(key, z, x, y))?.bytes
     }
 
-    private fun extOf(layer: BlockLayer) = if (layer == BlockLayer.MAP) "pbf" else "png"
+    private fun layerOf(copy: String, ext: String): BlockLayer? {
+        val route = copy.substring(copy.indexOf('/') + 1).substringBefore('@')
+        return BlockLayer.entries.firstOrNull { it.route == route && it.ext == ext }
+    }
 
     /** The files of [copy] that hold the tile, in the order they are asked; none where the store holds nothing. */
     private fun files(copy: String, z: Int, x: Int, y: Int, ext: String): List<BlockStore.Held> {
@@ -122,8 +135,15 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
     /** The tiles of [copy] the block store holds of [key]. */
     fun inBlocks(copy: String, key: BlockKey): BlockTiles = files(copy, key).fold(BlockTiles()) { a, h -> a + blocks.tilesOf(h) }
 
+    /** The tile as a block holds it, from either store; one the source has none of too. */
+    fun tile(copy: String, z: Int, x: Int, y: Int, ext: String): BlockTile? {
+        val layer = layerOf(copy, ext) ?: return null
+        files(copy, z, x, y, ext).firstNotNullOfOrNull { (blocks.tile(it, z, x, y) as? TileAnswer.Here)?.tile }?.let { return it }
+        return loose.read(copy, z, x, y, ext)?.let { sourceTile(layer, it, loose.schema(copy, z, x, y, ext) ?: MapSchema.UNKNOWN) }
+    }
+
     override fun read(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? =
-        files(copy, z, x, y, ext).firstNotNullOfOrNull { (blocks.tile(it, z, x, y) as? TileAnswer.Here)?.tile?.bytes } ?: loose.read(copy, z, x, y, ext)
+        inMemory(copy, z, x, y, ext) ?: files(copy, z, x, y, ext).firstNotNullOfOrNull { (blocks.tile(it, z, x, y) as? TileAnswer.Here)?.tile?.bytes } ?: loose.read(copy, z, x, y, ext)
 
     override fun has(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = files(copy, z, x, y, ext).isNotEmpty() || loose.has(copy, z, x, y, ext)
 
@@ -189,7 +209,7 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
     }
 
     private fun keys(copy: String, key: BlockKey, tiles: BlockTiles, f: (String) -> Unit) {
-        if (tiles.count > 0) BlockTiles.forEach(key, key.holds) { z, x, y -> if (tiles.has(BlockTiles.index(key, z, x, y))) f("$copy/$z/$x/$y.${extOf(key.layer)}") }
+        if (tiles.count > 0) BlockTiles.forEach(key, key.holds) { z, x, y -> if (tiles.has(BlockTiles.index(key, z, x, y))) f("$copy/$z/$x/$y.${key.layer.ext}") }
     }
 
     override fun read(copy: String, path: String): ByteArray? = tileOf(copy, path)?.let { (z, x, y) -> read(copy, z, x, y, path.substringAfterLast('.')) } ?: loose.read(copy, path)
@@ -198,7 +218,7 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
 
     /** The tile a [path] names, where a block may hold it. */
     private fun tileOf(copy: String, path: String): Triple<Int, Int, Int>? =
-        if (blocks.isEmpty || layerOf(copy, path.substringAfterLast('.')) == null) null else OnlineFetcher.tileOfPath(path)
+        if (open == null && blocks.isEmpty || layerOf(copy, path.substringAfterLast('.')) == null) null else OnlineFetcher.tileOfPath(path)
 
     // ---- Who must hear of a change ----
 

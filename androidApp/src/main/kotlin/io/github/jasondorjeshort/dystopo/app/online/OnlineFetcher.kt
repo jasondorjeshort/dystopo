@@ -88,7 +88,11 @@ interface SchemaMarks {
  */
 sealed class Fetch {
     /** T78: [source] is the cache key of the source that answered (a server, the phone's readers, or a peer phone). */
-    class Hit(val bytes: ByteArray, val cached: Boolean, val source: String? = null) : Fetch()
+    class Hit(
+        val bytes: ByteArray, val cached: Boolean, val source: String? = null,
+        /** T572a, of a tile for a block: the copy it is of, `<source>/<route>[@<version>]`, and a map tile's schema. */
+        val copy: String? = null, val schema: MapSchema? = null,
+    ) : Fetch()
     object Missing : Fetch()
     class Unavailable(val reason: String) : Fetch()
 }
@@ -344,7 +348,25 @@ class OnlineFetcher(
     fun hasCached(route: String, path: String): Boolean =
         sourceList.any { held.has(it.prefix(route), path) } || (!pins.pins().isEmpty && cachedOnly(route, path) != null)
 
-    private fun getFrom(s: Source, route: String, path: String, transform: (ByteArray) -> ByteArray): Fetch {
+    /**
+     * T572a: tile [path] of [route] from [source] (its key) alone, at the version it has now, for a download that saves it in a
+     * block: held already, else over the network and **not stored here**. The answer says which copy it is of and its schema.
+     */
+    fun getForBlock(source: String, route: String, path: String): Fetch {
+        val s = sourceList.firstOrNull { it.key == source } ?: return Fetch.Unavailable("no source $source")
+        requests.incrementAndGet()
+        maybeCheckVersions(s)
+        val copy = s.prefix(route)
+        held.read(copy, path)?.let {
+            cacheHits.incrementAndGet()
+            s.cacheHits.incrementAndGet()
+            return Fetch.Hit(it, cached = true, source = s.key, copy = copy, schema = held.schema(copy, path))
+        }
+        return getFrom(s, route, path, { it }, store = false)
+    }
+
+    /** [store] false: the bytes are only given back. A view that shares the flight of such a request stores nothing either. */
+    private fun getFrom(s: Source, route: String, path: String, transform: (ByteArray) -> ByteArray, store: Boolean = true): Fetch {
         val tile = "$route/$path"
         val now = clock()
         s.missingUntil[tile]?.let { if (now < it) { negativeHits.incrementAndGet(); return Fetch.Missing } else s.missingUntil.remove(tile) }
@@ -367,7 +389,7 @@ class OnlineFetcher(
             }
         }
         try {
-            val result = fetch(s, route, path, transform)
+            val result = fetch(s, route, path, transform, store)
             mine.complete(result)
             return result
         } catch (e: Throwable) {
@@ -378,7 +400,7 @@ class OnlineFetcher(
         }
     }
 
-    private fun fetch(s: Source, route: String, path: String, transform: (ByteArray) -> ByteArray): Fetch {
+    private fun fetch(s: Source, route: String, path: String, transform: (ByteArray) -> ByteArray, store: Boolean): Fetch {
         val tile = "$route/$path"
         val url = "${s.base()}/$route/$path"
         permits.acquire()
@@ -404,12 +426,16 @@ class OnlineFetcher(
                         return Fetch.Missing
                     }
                     val bytes = transform(reply.body)
-                    val key = "${s.prefix(route)}/$path"
-                    cache.put(key, bytes)
-                    if (route == "osm") schemas.mark(key, CellSchemas.ofKey(reply.headers[SCHEMA_HEADER.lowercase()])) // T564
+                    val schema = if (route == "osm") CellSchemas.ofKey(reply.headers[SCHEMA_HEADER.lowercase()]) else null // T564
+                    // T572a: of the version its own answer names, though another answer moved the source on meanwhile.
+                    val copy = reply.headers[VERSION_HEADER.lowercase()]?.takeIf { !store && route in VERSION_OF && SAFE_VERSION.matches(it) }?.let { s.prefixAt(route, it) } ?: s.prefix(route)
+                    if (store) {
+                        cache.put("$copy/$path", bytes)
+                        if (schema != null) schemas.mark("$copy/$path", schema)
+                    }
                     s.fetched.incrementAndGet()
                     s.bytes.addAndGet(reply.body.size.toLong())
-                    Fetch.Hit(bytes, cached = false, source = s.key)
+                    Fetch.Hit(bytes, cached = false, source = s.key, copy = copy, schema = schema)
                 }
                 404, 410 -> {
                     notFound.incrementAndGet()

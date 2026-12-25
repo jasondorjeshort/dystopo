@@ -78,7 +78,11 @@ class BlockStore internal constructor(
     /** The rename, and the sync of a folder. */
     private val rename: (File, File) -> Unit = ReplaceFile::atomicRename,
     private val syncFolder: (File) -> Unit = Companion::syncFolder,
+    /** Called as each step of a write or a delete is about to end, for the tests: an [IOException] out of it is the disk's. */
+    private val step: (Step, File) -> Unit = { _, _ -> },
 ) : AutoCloseable {
+    internal enum class Step { WRITE, SYNC, READ_BACK, DELETE }
+
     /** The files of one [BlockMeta] in one place. */
     internal class Folder(val layer: BlockLayer, val staged: Boolean, val meta: BlockMeta) {
         val path = (if (staged) "$STAGING/" else "") + layer.route + "/" + meta.id
@@ -326,7 +330,7 @@ class BlockStore internal constructor(
     /** Everything a block holds, each tile checked; null when any of it cannot be read. */
     fun content(held: Held): BlockContent? {
         settle()
-        return reading(held) { it.block?.content() }.orDamage(held)
+        return reading(held) { o -> step(Step.READ_BACK, File(root, held.path)); o.block?.content() }.orDamage(held)
     }
 
     /** What was read; when it met a damaged tile, every damaged one of the block is noted. */
@@ -579,6 +583,7 @@ class BlockStore internal constructor(
         return place(folder, BlockName(b.key.z, b.key.x, b.key.y, b.depth, b.rank, b.fetchedAtMs), newest, b.held) { tmp, at ->
             val bytes = BlockFile.encode(b.at(at))
             FileOutputStream(tmp).use { it.write(bytes) }
+            step(Step.WRITE, tmp)
         }.also { (new, _) ->
             val now = if (before.isEmpty()) null else reading(new, asking = true) { it.block }.orNull()
             if (now != null && before.any { was -> now.differs(was) }) synchronized(lock) { untold += Change(new.copyName, new.key, BlockTiles(), BlockTiles(), rewritten = true) }
@@ -626,6 +631,7 @@ class BlockStore internal constructor(
         try {
             write(part, name.fetchedAtMs)
             held = Held(folder, name, part.length()).also { it.write.holds = holds }
+            step(Step.SYNC, part)
             ReplaceFile.replace(part, target) { from, to ->
                 synchronized(lock) {
                     rename(from, to)
@@ -677,7 +683,7 @@ class BlockStore internal constructor(
             val file = File(root, held.path)
             synchronized(lock) {
                 // Only the very file that was found: not one another call has deleted or written since.
-                if (holds(held) && (file.delete() || !file.exists())) {
+                if (holds(held) && (deletes(file) || !file.exists())) {
                     forget(held)
                     gone += id
                     dirs += file.parentFile!!
@@ -687,6 +693,13 @@ class BlockStore internal constructor(
         dirs.forEach { sync(it) }
         tell()
         return gone
+    }
+
+    private fun deletes(file: File): Boolean = try {
+        step(Step.DELETE, file)
+        file.delete()
+    } catch (e: IOException) {
+        false
     }
 
     private fun find(id: String): Held? = synchronized(lock) {
