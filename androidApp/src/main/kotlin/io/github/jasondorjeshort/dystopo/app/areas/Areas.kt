@@ -115,6 +115,12 @@ object Areas : VersionPins {
          * its save drops it, and its download makes loose tiles) may have loose tiles.
          */
         val blocksOnly: Boolean = false,
+        /**
+         * T572b: tiles an app before the blocks fetched for this area moved into blocks, or may have: it holds the whole z10 squares such
+         * an app took, which are more than its shape wants. Saved before the first of them moves. Written only when set; an older app's
+         * save drops it, and the next look at the area sets it again. More areas may have it than need it.
+         */
+        val moved: Boolean = false,
     ) {
         val kind: String get() = if (pack != null) "pack" else "tiles"
 
@@ -144,6 +150,7 @@ object Areas : VersionPins {
             raise?.let { m["raise"] = it.json() } // T386: the same
             parts?.let { m["parts"] = it.json() } // T417: the same
             if (blocksOnly) m["blocksOnly"] = true // T572a: the same
+            if (moved) m["moved"] = true // T572b: the same
         }
 
         /** T140: an unreadable record's raw JSON and the sentence that refused it. */
@@ -261,6 +268,7 @@ object Areas : VersionPins {
                 raise = (m["raise"] as? Map<*, *>)?.let { Raise.parse(it) }, // T386: absent reads none
                 parts = (m["parts"] as? Map<*, *>)?.let { Parts.parse(it) }, // T417: absent reads one part
                 blocksOnly = m["blocksOnly"] == true, // T572a: absent reads loose tiles too
+                moved = m["moved"] == true, // T572b
             )
         }
     }
