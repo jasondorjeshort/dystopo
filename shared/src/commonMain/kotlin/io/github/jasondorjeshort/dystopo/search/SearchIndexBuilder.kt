@@ -38,6 +38,10 @@ data class SearchBuildStats(
  * piece per tile), so occurrences with the same folded name and kind are merged by single-linkage
  * clustering: points within [POINT_MERGE_KM], line and polygon pieces within 2.5 max-zoom tile widths
  * of each other; a cluster only the lower zooms have joins the nearest max-zoom one ([LOW_ZOOM_ATTACH_KM]). Each cluster becomes one entry placed at its max-zoom occurrence nearest the cluster's centre.
+ * T580: where the tiles that say what is there ([TileSetSource.leaf]) are of several zooms, a line's or a polygon's piece reaches as
+ * far as its own tile's zoom gives ([spreadLinkKm]). Pieces within a zoom of the deepest that has the name (Less detail beside Full)
+ * join by the longer reach of the two. A wider tile's piece (the edge of what is held) goes to the nearest place in its reach, makes
+ * no two places one and does not move or widen the place; with none in reach it is a place of its own ([withWide]).
  * Lines are placed at their middle vertex, polygons (OpenMapTiles parks) at the centre of the exterior's
  * bounding box. T580: a lake's name line of the public tiles ([LineLabels.LAYER]) is a point: the one place every tile
  * that carries a piece of it agrees on ([LineLabels.point]), taken from the tile that holds it. Where that tile is not read (the
@@ -153,10 +157,9 @@ class SearchIndexBuilder(
         val groups = occurrences.groupBy { TextFold.normalized(it.name) + "\u0000" + SearchIndex.family(it.kind) }
         val merged = ArrayList<SearchEntry>()
         for ((_, group) in groups) {
-            // T580: over the tiles of the shallowest part that has the name: a z13 part's pieces are twice a z14 one's
-            val deep = group.filter { it.leaf }.minOfOrNull { it.zoom } ?: maxZ
-            val limit = if (group.any { it.spread }) spreadLinkKm(deep, midLat) else POINT_MERGE_KM
-            for (cluster in attachLowZoom(attachSeen(clusters(group.filter { !it.elsewhere }, limit), group.filter { it.elsewhere && it.leaf }, group.filter { !it.leaf && it.seen != null }))) merged += entry(cluster, maxZ)
+            val known = group.filter { !it.elsewhere }
+            val found = if (known.any { it.spread }) withWide(known, maxZ, midLat) else clusters(known) { POINT_MERGE_KM }
+            for (cluster in attachLowZoom(attachSeen(found, group.filter { it.elsewhere && it.leaf }, group.filter { !it.leaf && it.seen != null }))) merged += entry(cluster, maxZ)
         }
         // One place mapped twice as different point kinds (a summit that is also a viewpoint) keeps the stronger kind.
         merged.sortByDescending { it.rank }
@@ -175,13 +178,34 @@ class SearchIndexBuilder(
         return out
     }
 
+    /** T580: the places of the lines and polygons of one name, [group] (the class's KDoc has the rule). */
+    private fun withWide(group: List<Occurrence>, maxZ: Int, midLat: Double): List<List<Occurrence>> {
+        val deep = group.filter { it.leaf }.maxOfOrNull { it.zoom } ?: maxZ
+        val (wide, near) = group.partition { it.leaf && isWide(it.zoom, deep) }
+        val out = clusters(near) { spreadLinkKm(if (it.leaf) it.zoom else deep, midLat) }.toMutableList()
+        for ((zoom, pieces) in wide.groupBy { it.zoom }.entries.sortedByDescending { it.key }) {
+            val reach = spreadLinkKm(zoom, midLat)
+            fun gap(o: Occurrence, place: List<Occurrence>) = place.minOf { SearchIndex.distanceKm(o.lat, o.lon, it.lat, it.lon) }
+            val places = out.filter { p -> p.any { it.leaf } }
+            for (c in clusters(pieces) { reach }) {
+                val inReach = places.filter { p -> c.any { gap(it, p) <= reach } }
+                if (inReach.isEmpty()) out += c
+                else for ((place, of) in c.groupBy { o -> inReach.indices.minBy { gap(o, inReach[it]) } }) {
+                    val i = out.indexOfFirst { it.first() === inReach[place].first() }
+                    out[i] = out[i] + of
+                }
+            }
+        }
+        return out
+    }
+
     /**
      * T580: the lakes [seen] from tiles that do not hold their label: those parts that touch are one line, and one that touches a
      * place of the name that is known ([clusters], from a leaf) is that place. A tile that is no leaf sees more of a line: such a
-     * view ([links]) joins what it touches and is no place itself.
+     * view ([links]) joins what it touches, widens its box, and is no place itself.
      */
     private fun attachSeen(clusters: List<List<Occurrence>>, seen: List<Occurrence>, links: List<Occurrence>): List<List<Occurrence>> {
-        if (seen.isEmpty()) return clusters
+        if (seen.isEmpty() && links.isEmpty()) return clusters
         fun touch(a: List<Occurrence>, b: List<Occurrence>) = a.any { o -> b.any { it.box.gapKm(o.box) <= 0.0 } }
         val lines = ArrayList<List<Occurrence>>()
         for (o in seen + links) {
@@ -191,8 +215,8 @@ class SearchIndexBuilder(
         }
         val out = clusters.map { it.toMutableList() }.toMutableList()
         for (l in lines) {
-            val own = l.filter { it.leaf }
-            if (own.isNotEmpty()) (out.firstOrNull { c -> c.any { it.leaf } && touch(c, l) } ?: ArrayList<Occurrence>().also { out += it }) += own
+            val place = out.firstOrNull { c -> c.any { it.leaf } && touch(c, l) }
+            if (place != null) place += l else if (l.any { it.leaf }) out += l.toMutableList()
         }
         return out
     }
@@ -216,9 +240,10 @@ class SearchIndexBuilder(
         return out + alone
     }
 
-    /** Single-linkage clusters of [group] with link distance [limitKm] (union-find over a coarse grid). */
-    private fun clusters(group: List<Occurrence>, limitKm: Double): List<List<Occurrence>> {
-        if (group.size == 1) return listOf(group)
+    /** Single-linkage clusters of [group], two linked within the longer [reachKm] of theirs (union-find over a coarse grid). */
+    private fun clusters(group: List<Occurrence>, reachKm: (Occurrence) -> Double): List<List<Occurrence>> {
+        if (group.size <= 1) return if (group.isEmpty()) emptyList() else listOf(group)
+        val reach = DoubleArray(group.size) { reachKm(group[it]) }
         val parent = IntArray(group.size) { it }
         fun find(i: Int): Int {
             var r = i
@@ -227,7 +252,7 @@ class SearchIndexBuilder(
             while (parent[j] != r) { val n = parent[j]; parent[j] = r; j = n }
             return r
         }
-        val cellDeg = limitKm / 111.0
+        val cellDeg = reach.max() / 111.0
         val grid = HashMap<Long, MutableList<Int>>()
         fun cell(cx: Long, cy: Long) = (cx shl 32) xor (cy and 0xFFFFFFFFL)
         group.forEachIndexed { i, o ->
@@ -236,7 +261,7 @@ class SearchIndexBuilder(
             for (dx in -1L..1L) for (dy in -1L..1L) {
                 grid[cell(cx + dx, cy + dy)]?.forEach { j ->
                     val p = group[j]
-                    if (SearchIndex.distanceKm(o.lat, o.lon, p.lat, p.lon) <= limitKm) parent[find(i)] = find(j)
+                    if (SearchIndex.distanceKm(o.lat, o.lon, p.lat, p.lon) <= max(reach[i], reach[j])) parent[find(i)] = find(j)
                 }
             }
             grid.getOrPut(cell(cx, cy)) { ArrayList(2) } += i
@@ -245,7 +270,9 @@ class SearchIndexBuilder(
     }
 
     private fun entry(cluster: List<Occurrence>, maxZ: Int): SearchEntry {
-        val leaves = cluster.filter { it.leaf }
+        // T580: what only a wide tile sees of a place that a deeper one has says nothing of where it is, but for a lake's line.
+        val deepest = cluster.filter { it.leaf }.maxOfOrNull { it.zoom } ?: maxZ
+        val leaves = cluster.filter { it.leaf && (it.seen != null || !isWide(it.zoom, deepest)) }
         val top = leaves.filter { !it.elsewhere }.ifEmpty { leaves }.ifEmpty { cluster }
         val deep = if (top[0].leaf) top.maxOf { it.zoom } else maxZ
         val cLat = top.sumOf { it.lat } / top.size
@@ -253,7 +280,7 @@ class SearchIndexBuilder(
         val rep = top.minBy { SearchIndex.distanceKm(cLat, cLon, it.lat, it.lon) }
         // The strongest kind among the pieces (a waterway that is a river somewhere is a river).
         val kind = cluster.maxBy { it.kind.weight }.kind
-        val minZoom = cluster.minOf { it.zoom }
+        val minZoom = cluster.filter { it.leaf || !it.elsewhere }.minOf { it.zoom }
         val ele = cluster.mapNotNull { it.ele }.maxOrNull()
         val alt = cluster.firstNotNullOfOrNull { it.alt }?.takeIf { TextFold.normalized(it) != TextFold.normalized(rep.name) }
         // Lines (rivers, roads) show at low zooms because of their length, not their importance.
@@ -261,8 +288,11 @@ class SearchIndexBuilder(
         val eleBonus = if ((kind == PlaceKind.PEAK || kind == PlaceKind.VOLCANO) && ele != null) (ele / 250).coerceIn(0, 20) else 0
         val rank = (kind.weight + zoomBonus + eleBonus).coerceIn(0, 255)
         // T460: a line's or a polygon's pieces keep their box, so a search across shards lists a line two shards cut once.
-        val parts = leaves.ifEmpty { cluster }.map { it.box }
-        val box = if (cluster.any { it.spread || it.seen != null }) EntryBox(parts.minOf { it.minLon }, parts.minOf { it.minLat }, parts.maxOf { it.maxLon }, parts.maxOf { it.maxLat }) else null
+        // T580: with how deep they are from, which says how far they reach; a lake's also has what the tiles above see of its line.
+        val parts = leaves.ifEmpty { cluster }
+        val boxes = (parts + cluster.filter { !it.leaf && it.seen != null }).map { it.box }
+        val box = if (cluster.none { it.spread || it.seen != null }) null else
+            EntryBox(boxes.minOf { it.minLon }, boxes.minOf { it.minLat }, boxes.maxOf { it.maxLon }, boxes.maxOf { it.maxLat }, if (leaves.isEmpty()) maxZ else parts.minOf { it.zoom })
         return SearchEntry(rep.name, alt, kind, rep.lon, rep.lat, rank, minZoom, ele, box)
     }
 
@@ -279,6 +309,9 @@ class SearchIndexBuilder(
 
         /** The link distance of line and polygon pieces: 2.5 widths of a tile at [maxZ] at [lat], at least [SPREAD_MIN_MERGE_KM]. */
         fun spreadLinkKm(maxZ: Int, lat: Double): Double = max(SPREAD_MIN_MERGE_KM, 2.5 * 40075.0 * cos(lat * PI / 180) / (1 shl maxZ))
+
+        /** T580: whether a tile of [zoom] is a wide one beside one of [deep]: more than the one zoom above it that Less detail is. */
+        fun isWide(zoom: Int, deep: Int): Boolean = zoom < deep - 1
 
         /** Max zoom scanned (z14 holds every feature in both schemas), plus two and four zooms lower for prominence. */
         fun zoomsFor(h: PmtilesHeader): List<Int> = zoomsFor(h.minZoom, h.maxZoom)

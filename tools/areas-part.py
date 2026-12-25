@@ -28,8 +28,10 @@ be is put back at the end):
   clock and depend on the PC's load: only their presence is asserted.
 """
 import argparse
+import base64
 import importlib.util
 import json
+import math
 import os
 import re
 import subprocess
@@ -340,6 +342,9 @@ class Ctx:
         path = os.path.join(self.out_dir, name + ".png")
         with open(path, "wb") as fh:
             subprocess.run([self.dev.exe, "-s", self.dev.serial, "exec-out", "screencap", "-p"], stdout=fh, timeout=60, check=True)
+        with open(path, "rb") as fh:
+            if fh.read(4) != b"\x89PNG":
+                raise RuntimeError(f"the frame {name} is no PNG")
         return path.replace("\\", "/")
 
 
@@ -1225,6 +1230,8 @@ def step_pieces_plan(ctx):
 # T580
 SHARDS_NAMES = {"W": "Longmire", "E": "Paradise"}  # each in one circle alone
 SHARDS_GONE = "Martha Falls"  # in no tile of circle W, which has the wide tile that names Paradise
+SHARDS_ROAD = "Longmire-to-Paradise Road"  # each circle has its own end of it
+SHARDS_EDGE = "Tongue Mountain"  # 37 km south of circle W: of all its tiles only a z10 one at the edge has the name
 SHARDS_BENCH = 1000
 SHARDS_MERGE_MS = 100
 
@@ -1236,6 +1243,11 @@ def shards_problems(r):
         for n, h in r[when]["top"].items():
             if h != SHARDS_NAMES[n]:
                 out.append(f"{when}: {SHARDS_NAMES[n]} is not the first hit of its name but {h}")
+    for when in ("old", "built"):
+        if r[when]["road"] != 1:
+            out.append(f"{when}: {SHARDS_ROAD} is listed {r[when]['road']} times")
+    if not r["built"]["edge"]:
+        out.append(f"the wide tiles at the edge are not read: no {SHARDS_EDGE}")
     if r["old"]["files"] != 2 or r["old"]["rebuilt"]:
         out.append(f"the last release's two index files did not answer by themselves: {r['old']}")
     if r["built"]["files"] or not r["built"]["rebuilt"]:
@@ -1261,9 +1273,31 @@ def shards_problems(r):
 
 
 def listed_twice(hits):
-    """The names two hits of one kind have within about a kilometre."""
+    """The names two hits of one kind have within the app's kilometre (MultiPackSearch.DUPLICATE_KM, SearchIndex.distanceKm)."""
+    def km(a, b):
+        dlon = (b["lon"] - a["lon"]) * math.cos(math.radians((a["lat"] + b["lat"]) / 2))
+        return 6371 * math.radians(math.hypot(dlon, b["lat"] - a["lat"]))
+
     return sorted({a["name"] for i, a in enumerate(hits) for b in hits[i + 1:]
-                   if a["name"] == b["name"] and a.get("kind") == b.get("kind") and abs(a["lat"] - b["lat"]) < 0.009 and abs(a["lon"] - b["lon"]) < 0.013})
+                   if a["name"] == b["name"] and a.get("kind") == b.get("kind") and km(a, b) <= 1.0})
+
+
+def shard_has(data, name, kind):
+    """Whether the index file [data] has an entry of exactly this name and kind code (SearchIndex: length and name, length and other
+    name, kind). A hit does not tell: it is the one place that the shards' entries were joined to."""
+    key, at = bytes([len(name.encode())]) + name.encode(), -1
+    while (at := data.find(key, at + 1)) >= 0:
+        alt = at + len(key)
+        if alt < len(data) and data[alt] < 128 and data[alt + 1 + data[alt]:][:1] == bytes([kind]):
+            return True
+    return False
+
+
+def shard_times(x):
+    """What the last look and the builds of this process (the last 20) took."""
+    s = x["shards"]
+    return {"lookMs": s["lookMs"], "blocks": s["blocks"], "blocksCounted": s["blocksCounted"],
+            "builds": [{k: b.get(k) for k in ("shard", "ms", "tiles", "entries")} for b in s["recent"]]}
 
 
 class Search:
@@ -1284,6 +1318,21 @@ class Search:
     def hits(self, name):
         j = self.query(name)
         return None if j is None else j.get("hits") or []
+
+    def listed(self, name, kind=None):
+        """The hits of exactly this name that are not of the map viewed earlier."""
+        return [h for h in self.hits(name) or [] if h["name"] == name and h.get("source") != "cache" and kind in (None, h.get("kind"))]
+
+    def holders(self, x, name, kind):
+        """The shards of the index [x] whose files have an entry of this name and kind code."""
+        out = []
+        for shard in [p["shard"] for p in x["shards"]["list"] if p["shard"][0].isdigit()]:
+            code, text = self.ctx.dev.runas(f"base64 files/search/shards/{shard.replace('/', '-')}-search.idx", timeout=60)
+            if code:
+                raise RuntimeError(f"reading the shard {shard}: exit {code} {text.strip()[:200]}")
+            if shard_has(base64.b64decode("".join(text.split()), validate=True), name, kind):
+                out.append(shard)
+        return out
 
     def top(self, names):
         return {n: ((self.hits(SHARDS_NAMES[n]) or [{}])[0]).get("name") for n in names}
@@ -1346,7 +1395,7 @@ def step_search_shards(ctx):
             ctx.ask(f"/search/fixture/old-index?area={a}", "POST", 300)
         got = top()
         x = index()
-        r["old"] = {"top": got, "files": len(x["old"] or []), "rebuilt": x["shards"]["rebuilt"]}
+        r["old"] = {"top": got, "files": len(x["old"] or []), "rebuilt": x["shards"]["rebuilt"], "road": len(find.listed(SHARDS_ROAD))}
         before = x["shards"]["rebuilt"]
         ctx.until("the refused run's end", lambda: not index()["shards"]["phase"], 120)
     finally:
@@ -1355,7 +1404,8 @@ def step_search_shards(ctx):
     x = settled()
     s = x["shards"]
     r["built"] = {"top": top(), "files": len(x["old"] or []), "rebuilt": s["rebuilt"] - before, "twice": listed_twice([h for n in ids for h in hits(SHARDS_NAMES[n]) or []]),
-                  "shards": s["planned"], "bytes": s["bytes"], "entries": s["entries"], "lookMs": s["lookMs"], "recent": s["recent"], "summaryBytes": s["summaryBytes"]}
+                  "shards": s["planned"], "bytes": s["bytes"], "entries": s["entries"], "recent": s["recent"], "summaryBytes": s["summaryBytes"],
+                  "road": len(find.listed(SHARDS_ROAD)), "edge": len(find.listed(SHARDS_EDGE)), "times": shard_times(x)}
 
     asked = missed = 0
     ctx.ask("/search/build", "POST")
@@ -1375,17 +1425,18 @@ def step_search_shards(ctx):
     ctx.ready()
     got = top()
     x = settled()
-    r["restart"] = {"top": got, "rebuilt": x["shards"]["rebuilt"], "compared": x["shards"]["compared"]}
+    r["restart"] = {"top": got, "rebuilt": x["shards"]["rebuilt"], "compared": x["shards"]["compared"], "times": shard_times(x)}
     r["memory"] = x["shards"]["inMemory"]
     ctx.look(12)
     ctx.ask(f"/search/ui?focus=1&q={SHARDS_NAMES['W']}", "POST")
     r["box"] = (ctx.until("the search box's hits", lambda: ctx.ask("/search/status")["ui"]["hits"], 30) or [None])[0]
-    r["png"] = ctx.window("search-shards")
+    time.sleep(1)  # the hits are there before they are drawn
+    r["png"] = ctx.window("search-shards")  # the box with its hits, whole
     ctx.ask("/search/clear", "POST")
     ctx.ask("/search/ui?focus=0", "POST")
 
     def gone():
-        return [h["name"] for h in hits(SHARDS_GONE) or [] if h["name"] == SHARDS_GONE and h.get("source") != "cache"]
+        return [h["name"] for h in find.listed(SHARDS_GONE)]
     before = gone()
     ctx.ask(f"/areas/{ids.pop('E')}", "DELETE", 300)
     settled()
@@ -1642,14 +1693,15 @@ def step_search_map(ctx):
 
 # Lake McDonald in the public area `glacier-park` (areas.json), 15 km long: the side of a z8 tile, 113.906 W, cuts its upper end.
 SHARDS_LAKE = "Lake McDonald"
+LAKE_CODE = 20  # PlaceKind.LAKE
 SHARDS_LAKES = {"border": ((48.580, -113.925), 9000), "edge": ((48.535, -113.985), 3000)}  # the whole lake, and its lower end alone
 
 
 def lakes_problems(r):
     """What search got wrong about a lake that two shards have, or that the area's edge cuts."""
     out = [f"{case}: {SHARDS_LAKE} is listed {r[case]['listed']} times" for case in SHARDS_LAKES if r[case]["listed"] != 1]
-    if r["border"]["shards"] < 2:
-        out.append("no shard border runs through the lake: the step shows nothing")
+    if len(r["border"]["holders"]) < 2:
+        out.append(f"only {r['border']['holders']} of the shards {r['border']['shards']} has the lake: the step shows nothing")
     return out
 
 
@@ -1660,9 +1712,9 @@ def step_search_lakes(ctx):
         ctx.clear()
         find.area(centre, radius)
         x = find.settled(1)
-        hits = [h for h in find.hits(SHARDS_LAKE) or [] if h["name"] == SHARDS_LAKE and h.get("kind") == "lake"]
-        r[case] = {"listed": len(hits), "at": [[h["lat"], h["lon"]] for h in hits], "shards": sum(1 for p in x["shards"]["list"] if p["entries"] and int(p["shard"].split("/")[0]) >= 8),
-                   "list": [p["shard"] for p in x["shards"]["list"]]}
+        hits = find.listed(SHARDS_LAKE, "lake")
+        r[case] = {"listed": len(hits), "at": [[h["lat"], h["lon"]] for h in hits], "shards": [p["shard"] for p in x["shards"]["list"]],
+                   "holders": find.holders(x, SHARDS_LAKE, LAKE_CODE), "times": shard_times(x)}
     bad = lakes_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 

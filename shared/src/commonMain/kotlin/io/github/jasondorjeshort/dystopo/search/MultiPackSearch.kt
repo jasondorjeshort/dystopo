@@ -19,8 +19,10 @@ data class PackHit(val pack: String, val hit: SearchHit) {
  * T460 (border exactness): a line or a polygon a shard border cuts is one entry in each shard, each placed at its own
  * part's middle. Two entries from different indexes with the same folded name and merge family ([SearchIndex.family]),
  * both with a box ([SearchEntry.box], index version 2), are one place when their boxes lie within the builder's link
- * distance of line pieces ([SearchIndexBuilder.spreadLinkKm] at the coarser of the two indexes' deepest zooms). This also
- * lists once a river two adjacent areas both hold. T580: a lake named by a line has the box of what was seen of the line, and is
+ * distance of line pieces ([SearchIndexBuilder.spreadLinkKm] at the coarser of the two boxes' zooms, [EntryBox.zoom], or where a
+ * file does not say of the index's deepest). This also lists once a river two adjacent areas both hold. T580: an entry that only a
+ * wide tile has ([SearchIndexBuilder.isWide]: the edge of what is held) goes, as in the builder, to the nearest place in its reach
+ * and makes no two places one; with none in reach it is a place of its own. A lake named by a line has the box of what was seen of the line, and is
  * one place only where the boxes touch: a tile sees the line one tile past its edge, so two parts of one lake do.
  */
 object MultiPackSearch {
@@ -75,13 +77,35 @@ object MultiPackSearch {
         return Found(once(ranked, deepest, limit), cutShort)
     }
 
+    /** T580: a hit, and the zoom of the tiles it is from ([EntryBox.zoom]); a point's and a lake's reach does not depend on it. */
+    private class Part(val hit: PackHit, val zoom: Int)
+
+    /** T580: the hits that are one place. */
+    private class Place(val key: String, part: Part) {
+        val parts = arrayListOf(part)
+        var zoom = part.zoom
+            private set
+
+        /** The hit the place is listed by: the best of those that no wide tile alone has. */
+        val listed: PackHit get() = parts.first { !SearchIndexBuilder.isWide(it.zoom, zoom) }.hit
+
+        fun add(more: List<Part>) {
+            parts += more
+            zoom = maxOf(zoom, more.maxOf { it.zoom })
+        }
+
+        /** How far [p] is from the place by the boxes, null when out of reach. What a wide tile adds to a place says nothing to a deeper hit. */
+        fun gapKm(p: Part): Double? = parts.filter { !(SearchIndexBuilder.isWide(it.zoom, zoom) && SearchIndexBuilder.isWide(it.zoom, p.zoom)) && it.hit.pack != p.hit.pack }
+            .mapNotNull { spreadGapKm(it.hit.hit.entry, p.hit.hit.entry, minOf(it.zoom, p.zoom)) }.minOrNull()
+    }
+
     /**
      * The first [limit] of [ranked], each place once. T580: a hit that is left out for its box still joins others to its place: the
-     * two ends of a line may touch only its middle, which another index has and which may rank below either.
+     * two ends of a line may touch only its middle, which another index has and which may rank below either. One from a wide tile
+     * joins no two places that a deeper tile has.
      */
     private fun once(ranked: List<PackHit>, deepest: Map<String, Int>, limit: Int): List<PackHit> {
-        class Kept(val key: String, val parts: MutableList<PackHit>) { val first get() = parts[0] }
-        val kept = ArrayList<Kept>()
+        val kept = ArrayList<Place>()
         for (h in ranked) {
             val e = h.hit.entry
             val key = TextFold.normalized(e.name)
@@ -90,26 +114,29 @@ object MultiPackSearch {
                 // differently: across maps, the same name this close is one place when both are points or both lines.
                 (o.kind == e.kind || k.pack != h.pack && o.kind.line == e.kind.line) && SearchIndex.distanceKm(o.lat, o.lon, e.lat, e.lon) <= DUPLICATE_KM
             }
-            fun joins(k: PackHit) = k.pack != h.pack && sameSpread(k.hit.entry, e, minOf(deepest[k.pack] ?: DEFAULT_ZOOM, deepest[h.pack] ?: DEFAULT_ZOOM))
-            val same = kept.filter { k -> k.key == key && (near(k.first) || k.parts.any(::joins)) }
-            if (same.isEmpty()) kept += Kept(key, arrayListOf(h)) else {
-                same[0].parts += h
-                val joined = same.drop(1).filter { k -> k.parts.any(::joins) && same[0].parts.any { it !== h && joins(it) } }
-                for (k in joined) { same[0].parts += k.parts; kept.remove(k) }
+            val part = Part(h, if (e.box == null || e.kind == PlaceKind.LAKE) DEFAULT_ZOOM else e.box.zoom.takeIf { it > 0 } ?: deepest[h.pack] ?: DEFAULT_ZOOM)
+            val named = kept.filter { it.key == key }
+            val inReach = named.mapNotNull { k -> k.gapKm(part)?.let { k to it } }
+            val nearest = inReach.filter { (k, _) -> SearchIndexBuilder.isWide(part.zoom, k.zoom) }.minByOrNull { it.second }?.first
+            val joined = inReach.map { it.first }.filter { it === nearest || !SearchIndexBuilder.isWide(part.zoom, it.zoom) }
+            val into = joined.firstOrNull() ?: named.firstOrNull { near(it.listed) }
+            if (into == null) kept += Place(key, part) else {
+                into.add(listOf(part))
+                for (k in joined.drop(1)) { into.add(k.parts); kept.remove(k) }
             }
             if (kept.size >= limit) break
         }
-        return kept.map { it.first }
+        return kept.map { it.listed }
     }
 
     /** The deepest zoom assumed for an index that names none (the builder's cap). */
     private const val DEFAULT_ZOOM = 14
 
-    /** T460: [a] and [b] are pieces of one line or polygon: both boxed, one family, boxes within the link distance at [zoom]. */
-    private fun sameSpread(a: SearchEntry, b: SearchEntry, zoom: Int): Boolean {
-        val ba = a.box ?: return false
-        val bb = b.box ?: return false
-        if (SearchIndex.family(a.kind) != SearchIndex.family(b.kind)) return false
-        return ba.gapKm(bb) <= if (a.kind == PlaceKind.LAKE) 0.0 else SearchIndexBuilder.spreadLinkKm(zoom, (a.lat + b.lat) / 2)
+    /** T460: the gap of two pieces of one line or polygon: both boxed, one family, boxes within the link distance at [zoom]; else null. */
+    private fun spreadGapKm(a: SearchEntry, b: SearchEntry, zoom: Int): Double? {
+        val ba = a.box ?: return null
+        val bb = b.box ?: return null
+        if (SearchIndex.family(a.kind) != SearchIndex.family(b.kind)) return null
+        return ba.gapKm(bb).takeIf { it <= if (a.kind == PlaceKind.LAKE) 0.0 else SearchIndexBuilder.spreadLinkKm(zoom, (a.lat + b.lat) / 2) }
     }
 }
