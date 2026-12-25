@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-24
 
+- T605: The server image's build fetches its libraries once [a bug, 2026-12-24: two red runs in an afternoon]
 - T567: The features that ignore areas (ADR 0089, Context)
 - T578a: Routes over pieces on the phone (closes finding 2026-12-21; with T578b in T457's place)
 - T603: CI's image job does not depend on the extract host [a bug, 2026-12-24: three red runs in a day]
