@@ -43,7 +43,7 @@ class UnpackerTest {
     }
 
     private fun store(name: String, rename: (File, File) -> Unit = ReplaceFile::atomicRename) = store(File(dir, name), rename)
-    private fun store(root: File, rename: (File, File) -> Unit = ReplaceFile::atomicRename) = BlockStore(root, 4, rename) {}.also { stores += it }
+    private fun store(root: File, rename: (File, File) -> Unit = ReplaceFile::atomicRename) = BlockStore(root, 4, rename, {}).also { stores += it }
 
     private fun gzip(b: ByteArray) = ByteArrayOutputStream().also { o -> GZIPOutputStream(o).use { it.write(b) } }.toByteArray()
 
