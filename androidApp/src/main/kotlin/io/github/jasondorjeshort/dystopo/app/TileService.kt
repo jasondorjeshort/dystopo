@@ -231,6 +231,16 @@ class HeldTiles(
         return null
     }
 
+    /**
+     * T602: elevation tile z/x/y whole from an area or the online cache where that answers there, or null: a fetch behind the map would
+     * bring nothing new. Read, not only looked up: a tile the index names whose file is gone is fetched. (The network renews
+     * no tile in place: another version has another name, and the map is loaded again for it.)
+     */
+    fun heldBehind(z: Int, x: Int, y: Int): HeldTile? = read(Holdings.Role.DEM, z, x, y, HERE)?.takeUnless { it.ofMap || it.clipped || it.how == HeldTile.How.OVERVIEW }
+
+    /** T602: a map's own elevation tile z/x/y as stored, the one its box cuts too; null when no map stores one. */
+    fun mapElevation(z: Int, x: Int, y: Int): HeldTile? = at(Holdings.Role.DEM, z, x, y).firstOrNull { it.ofMap && it.how != HeldTile.How.OVERVIEW && it.bytes != null }
+
     /** [read] at this zoom without reading: the copy that should answer. */
     fun find(role: Holdings.Role, z: Int, x: Int, y: Int): HeldTile? = at(role, z, x, y).firstOrNull()
 
@@ -264,7 +274,8 @@ class HeldTiles(
         val ranked = all.mapNotNull { t ->
             val m = cut.firstOrNull { it.id in t.holders }
             when {
-                m != null -> m.partsOf(key).firstOrNull { it.copy.id == t.copy }?.copy?.copy(depth = minOf(m.vector!!.maxZoom, key.holds))
+                // T602: the block's part, already worked out; asked of the map only where it holds no whole tile of the block, so has none there.
+                m != null -> (block.parts.firstOrNull { it.copy.id == t.copy } ?: m.partsOf(key).firstOrNull { it.copy.id == t.copy })?.copy?.copy(depth = minOf(m.vector!!.maxZoom, key.holds))
                 t.how == HeldTile.How.PICK || t.how == HeldTile.How.HOLDER -> block.parts.firstOrNull { it.copy.id == t.copy }?.copy
                 else -> null // browsed, the overview: after every copy
             }?.let { it to t }
@@ -330,19 +341,20 @@ class HeldTiles(
     }
 
     /**
-     * `area:<name>` or `cache` for the request log: the holding whose tile answered ahead of the maps (its bytes found), for
-     * tile z/x/y of [kind] (`dem`, `shade`, `contours` read the elevation under them, `osm` the vector tile); null otherwise.
+     * `area:<name>` or `cache` for the request log: the holding whose tile answers ahead of the maps, for tile z/x/y of [kind]
+     * (`dem`, `shade`, `contours` read the elevation under them, `osm` the vector tile); null otherwise. T602: no tile is read
+     * for it (each was read and unpacked again, which bent every timing), so a tile stored empty names its copy too.
      * T600: `edge:<map>+area:<name>` (or `+cache`, `+<map>`) for a vector tile joined at a map's edge.
      */
     fun logName(kind: String, z: Int, x: Int, y: Int): String? {
-        if (kind == "osm") drawn(z, x, y, bytes = true)?.let { d ->
+        if (kind == "osm") drawn(z, x, y)?.let { d ->
             fun map(t: HeldTile) = t.copy.removePrefix(MAP_COPY).substringBeforeLast('@')
             if (d.over != null) return "edge:${map(d.over)}+" + if (d.tile.how == HeldTile.How.BROWSED) "cache" else if (d.tile.ofMap) map(d.tile) else "area:${nameOf(d.tile)}"
             if (d.tile.ofMap) return null
         }
         val role = if (kind == "osm") Holdings.Role.VECTOR else Holdings.Role.DEM
         val tiles = if (kind == "contours" || kind == "shade") overTiles(z, x, y) else listOf(Triple(z, x, y))
-        val t = tiles.firstNotNullOfOrNull { (tz, tx, ty) -> ahead(role, tz, tx, ty)?.takeIf { it.bytes != null } } ?: return null
+        val t = tiles.firstNotNullOfOrNull { (tz, tx, ty) -> ahead(role, tz, tx, ty) } ?: return null
         return if (t.how == HeldTile.How.BROWSED) "cache" else "area:${nameOf(t)}"
     }
 
@@ -395,6 +407,12 @@ fun HeldTiles.filled(role: Holdings.Role, z: Int, x: Int, y: Int, but: Set<HeldT
  * has all the detail there is). The tile answers from the phone at once and is fetched behind. Pure, tested (`NetworkAheadTest`).
  */
 object NetworkAhead {
+    /**
+     * How deep a map counts as holding an elevation tile: its [maxZoom]; -1 where its box has [cut] the tile (T565b: it holds nothing to
+     * compare depth with there), unless the file holds its edge tiles [whole] (T602, `PackPrecedence.wholeElevation`).
+     */
+    fun depth(maxZoom: Int, whole: Boolean, cut: () -> Boolean): Int = if (!whole && cut()) -1 else maxZoom
+
     fun fetches(z: Int, phoneDepth: Int?, networkStored: Int?, detail: Boolean, allowed: Boolean): Boolean =
         detail && allowed && phoneDepth != null && networkStored != null && networkStored > phoneDepth && z > phoneDepth
 
@@ -464,9 +482,10 @@ fun round1(d: Double) = Math.round(d * 10) / 10.0
 /**
  * HTTP-ish result of a tile request. T254: [widerZoom] is set on a tile the phone lacked and answered with the tile cut
  * from its nearest ancestor ([io.github.jasondorjeshort.dystopo.app.online.WiderZoom]): the ancestor's zoom, sent as the
- * [WIDER_HEADER] header and logged in `GET /stats/requests` (`widerZoom`).
+ * [WIDER_HEADER] header and logged in `GET /stats/requests` (`widerZoom`). T602: [partial], lines made without elevation tiles
+ * that were not there yet and that they did not wait for ([DirectSources.staleContour]).
  */
-class TileResult(val status: Int, val contentType: String, val body: ByteArray, val widerZoom: Int? = null, private val more: Map<String, String> = emptyMap()) {
+class TileResult(val status: Int, val contentType: String, val body: ByteArray, val widerZoom: Int? = null, private val more: Map<String, String> = emptyMap(), val partial: Boolean = false) {
     /** The response headers beyond the content type: [WIDER_HEADER] on a tile cut from a wider zoom. */
     val headers: Map<String, String> get() = widerZoom?.let { mapOf(WIDER_HEADER to it.toString()) }.orEmpty() + more
 
@@ -703,6 +722,15 @@ class TileService(
         else -> held.overTiles(t.z, t.x, t.y).map { (z, x, y) -> copyNow(Holdings.Role.DEM, z, x, y) }.takeIf { l -> l.any { it != null } }?.joinToString(",")
     }
 
+    /** T602: [copyNow]'s copies one by one, with what each is, for [servedTiles]. */
+    private fun copiesNow(t: ServedTiles.Tile): List<ServedTiles.Copy> {
+        if (t.kind == "osm") return held.drawn(t.z, t.x, t.y).let { listOf(ServedTiles.Copy(it?.copy, servedTiles.copyOf(it?.tile).of)) }
+        return under(t).map { (z, x, y) -> servedTiles.copyOf(held.find(Holdings.Role.DEM, z, x, y)) }
+    }
+
+    /** The elevation tiles the map's tile [t] is made from, itself for one of elevation. */
+    private fun under(t: ServedTiles.Tile): List<Triple<Int, Int, Int>> = if (t.kind == "dem") listOf(Triple(t.z, t.x, t.y)) else held.overTiles(t.z, t.x, t.y)
+
     /** An elevation tile (or one made over such tiles) no copy holds that the maps make from an ancestor: their name, else null. */
     private fun madeFrom(t: ServedTiles.Tile): String? {
         if (t.kind == "osm") return null
@@ -721,13 +749,22 @@ class TileService(
         val t = ServedTiles.Tile(kind, z, x, y)
         fun tag() = (copyNow(t) ?: madeFrom(t))?.let { ServedTiles.tag(it, bytesHeld(t)) }
         if (asked != null && asked == tag()) {
-            servedTiles.note(t, copyNow(t))
+            servedTiles.note(t, copiesNow(t))
             servedTiles.same()
             return TileResult(304, "text/plain", ByteArray(0), more = mapOf("ETag" to asked))
         }
         val before = if (running().isNotEmpty()) tag() else null
+        // T602: lines and shade made on the online path ask the network themselves for the elevation they read ([ServedTiles.note]).
+        val fetched = when (kind) { "contours" -> online?.packCoversContour(z, x, y) == false; "shade" -> online != null && !shadeFromMaps(z, x, y); else -> false }
+        val was = copiesNow(t)
         val r = make()
-        if (r.status == 200 || r.status == 404) servedTiles.note(t, copyNow(t))
+        if (r.status == 200 || r.status == 404) {
+            // A copy that took another's place while the tile was made may not be in it: noted as before, and looked at again.
+            val now = copiesNow(t)
+            val sure = ServedTiles.sure(was, now)
+            servedTiles.note(t, sure, fetched && !r.partial)
+            if (sure != now) lookAgain()
+        }
         val etag = before?.takeIf { r.status == 200 && r.widerZoom == null && it == tag() } ?: return r // the same copy before and after the bytes were read
         return TileResult(r.status, r.contentType, r.body, r.widerZoom, mapOf("ETag" to etag))
     }
@@ -749,19 +786,33 @@ class TileService(
 
     @Volatile private var lookedAt = -1L // a new service looks at what is drawn already: its maps may be others
     @Volatile private var redrawnAt = 0L
+    @Volatile private var again = false
+    @Volatile private var lookedIn: io.github.jasondorjeshort.dystopo.packs.PackBounds? = null
+
+    /** T602: the next look is made though nothing the areas hold changed: a tile was found on the phone that a drawn one may be without. */
+    fun lookAgain() {
+        again = true
+    }
+
+    /** T602: a refresh of the source of [kind] is coming or under way that draws the browsed tiles landed for it: no second one for them. */
+    private fun refreshComing(kind: String): Boolean = OnlineService.get().let { if (kind == "osm") it.osmRefreshComing else it.demRefreshComing }
 
     /** Every 2 s ([OnlineService]): once what is held changed, the tiles in view that another copy answers now; true for elevation, for vector. */
     fun changedInView(): Pair<Boolean, Boolean> {
         val gen = picks.generation
-        if (gen == lookedAt) return false to false
+        val view = MapViewport.current
+        if (gen == lookedAt && !again && !(servedTiles.leftView && view != lookedIn)) return false to false
         val now = System.currentTimeMillis()
         if (now - redrawnAt in 0 until ServedTiles.REDRAW_MS && downloadingInView()) return false to false
         lookedAt = gen
+        lookedIn = view
+        again = false // before the look: what lands during it asks for the next
         val found = servedTiles.stale({ t ->
             val v = MapViewport.current
             val b = io.github.jasondorjeshort.dystopo.packs.PackPrecedence.tileBounds(t.z, t.x, t.y)
             v == null || b.maxLon > v.minLon && b.minLon < v.maxLon && b.maxLat > v.minLat && b.minLat < v.maxLat
-        }, ::copyNow)
+        }, ::refreshComing, mapsOwn = { servedTiles.mapsOwn(it, held) }, now = ::copiesNow)
+        if (servedTiles.waiting) again = true
         if (found.isNotEmpty()) redrawnAt = now
         return found.any { it.kind != "osm" } to found.any { it.kind == "osm" }
     }
@@ -791,26 +842,17 @@ class TileService(
         val o = online ?: return
         if (!io.github.jasondorjeshort.dystopo.app.online.OnlineDetail.on || z !in o.demMinZoom..OnlineTiles.DEM_MAX_ZOOM) return
         val pack = packs.demFor(z, x, y) ?: return
-        // T565b: a map holding only part of the tile (clipped at its edge) holds nothing to compare depth with.
-        val depth = if (clipped(Holdings.Role.DEM, z, x, y)) -1 else pack.header.maxZoom
+        // T565b: a map holding only part of the tile (clipped at its edge) holds nothing to compare depth with. T602: ours hold it whole.
+        val depth = NetworkAhead.depth(pack.header.maxZoom, pack.wholeElevation) { clipped(Holdings.Role.DEM, z, x, y) }
         if (!NetworkAhead.fetches(z, depth, networkStored(Holdings.Role.DEM), detail = true, allowed = true)) return // cheap first
         val m = o.onlineMember()
         if (!NetworkAhead.fetches(z, depth, m.demMaxZoom, m.detail, m.allowed)) return
-        val refresh = io.github.jasondorjeshort.dystopo.app.online.BehindRefresh
-        if (!refresh.launchLoaded && !DystopoApp.instance.map.fullyLoaded) return refresh.defer(z, x, y) // after the launch's first view
-        refresh.launchLoaded = true
         o.fetchBehind(z, x, y, Holdings.Role.DEM)
     }
 
     /** T565b: the maps answer tile z/x/y of [role] only with one clipped at their edge. */
     private fun clipped(role: Holdings.Role, z: Int, x: Int, y: Int): Boolean =
         Holdings.ranked(role, z, x, y, packs.holdings().filter { it.kind == Holdings.Kind.MAP }, blockOf = picks::block).first.firstOrNull()?.how == Holdings.How.EDGE
-
-    /** T368: the elevation tiles noted during the launch ([demBehind]), fetched behind now that its first view is loaded. */
-    fun startDeferredBehind(tiles: List<Triple<Int, Int, Int>>) {
-        val o = online ?: return
-        for ((z, x, y) in tiles) o.fetchBehind(z, x, y, Holdings.Role.DEM)
-    }
 
     /** T368: [demBehind] for the elevation tiles contour tile z/x/y reads (512 px: one zoom deeper, at most z15). */
     private fun demBehindUnder(z: Int, x: Int, y: Int) {
@@ -1248,7 +1290,7 @@ class TileService(
             // T38: outside the pack, contours come from the online DEM through the same generation path (not the pack's cache).
             online?.takeUnless { it.packCoversContour(z, x, y) }?.let { o ->
                 if (o.fetcher.server == DirectSources.SERVER) DirectTrace.mark("c? $z/$x/$y") // T88
-                DirectSources.staleContour(o, contourOptions, z, x, y) { p, d -> generateContourTile(p, z, x, y, null, contourGen, options = d) }?.let { DirectTrace.mark("c200p $z/$x/$y ${it.size}"); return ok(contours, "application/x-protobuf", it) } // T85: not kept
+                DirectSources.staleContour(o, contourOptions, z, x, y) { p, d -> generateContourTile(p, z, x, y, null, contourGen, options = d) }?.let { DirectTrace.mark("c200p $z/$x/$y ${it.size}"); return ok(contours, "application/x-protobuf", it, partial = true) } // T85: not kept
                 val made = o.contourTile(z, x, y) { p -> DirectSources.contourOptions(contourOptions, o, z, x, y).let { d -> generateContourTile(DirectSources.contourPyramid(o, d, z, x, y) ?: p, z, x, y, null, contourGen, options = d) } } // T85: direct sources read the hillshade zoom; T98: a server's tile over a pack at least the pack's first zoom
                 if (o.fetcher.server == DirectSources.SERVER) DirectTrace.mark("c200 $z/$x/$y ${made.size}") // T88
                 return ok(contours, "application/x-protobuf", made)
@@ -1472,10 +1514,10 @@ class TileService(
     /** Deletes the cached contour tiles of every pack; returns how many files went. */
     fun clearContourCache(): Int = ContourCache.clear() // T41: every pack's directory
 
-    private fun ok(c: SourceCounters, type: String, bytes: ByteArray): TileResult {
+    private fun ok(c: SourceCounters, type: String, bytes: ByteArray, partial: Boolean = false): TileResult {
         c.served.incrementAndGet()
         c.bytes.addAndGet(bytes.size.toLong())
-        return TileResult(200, type, bytes)
+        return TileResult(200, type, bytes, partial = partial)
     }
 
     companion object {
