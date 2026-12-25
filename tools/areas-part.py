@@ -954,9 +954,9 @@ class Search:
         return [n for n in out.split("\n") if n.strip().endswith(".tmp")]
 
     def area(self, centre, radius):
-        """A circle at Full detail downloaded whole; its id."""
+        """A circle's map tiles down to z14 downloaded whole, with elevation at z8 alone (a name needs none); its id."""
         ctx = self.ctx
-        a = ctx.ask(f"/areas/download?parts=before&state=partial&around={centre[0]},{centre[1]}&radiusM={radius}&detail=full&name=T580", "POST", 120)["id"]
+        a = ctx.ask(f"/areas/download?parts=before&state=partial&around={centre[0]},{centre[1]}&radiusM={radius}&minZoom=8&maxZoom=14&demMaxZoom=8&name=T580", "POST", 120)["id"]
         ctx.ask(f"/areas/{a}/retry", "POST", 120)  # as Ctx.download: without the country's roads row
         d = ctx.until("the circle's download", lambda: (lambda d: d if d.get("id") == a and d.get("state") in ENDED else None)(ctx.ask("/areas/download")), 900, 1)
         if d["state"] != "done" or d.get("failed"):
