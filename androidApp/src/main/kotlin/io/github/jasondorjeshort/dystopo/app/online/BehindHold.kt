@@ -24,9 +24,10 @@ class BehindHold<T>(private val quietMs: Long = QUIET_MS, private val mostMs: Lo
 
         /**
          * A refresh that has had something to draw for [waited] ms may start: the camera rests, and the view is [loaded] or gets no
-         * further. Of the elevation's batch and of the vector tiles another copy answers, so an area's change shows without a network too.
+         * further; after [END_MS] whatever the camera does (it follows a moving position). Of the elevation's batch and of the vector tiles
+         * another copy answers, so an area's change shows without a network too.
          */
-        fun refreshDue(now: Long, loaded: Boolean, waited: Long): Boolean = !moving && (loaded || stuck(now, now - waited))
+        fun refreshDue(now: Long, loaded: Boolean, waited: Long): Boolean = waited >= END_MS || !moving && (loaded || stuck(now, now - waited))
     }
 
     private class Held<T>(val at: Long, val what: T)

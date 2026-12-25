@@ -455,7 +455,7 @@ threads the view's own lines wait for. They also go when the map says it is at r
 gets no further (no tile for 3 s with none asked for, or 20 s); a camera move keeps them for behind the new picture, and 60 s after the
 oldest was asked for they go whatever the camera does (the map follows a moving position). By the same limits a refresh with something to
 draw, of landed elevation or of tiles that a new or removed area changed, no longer waits for a view that is never loaded (offline, a tile
-that fails). Elevation that landed for the view before, undrawn as the camera moved on, joins the new view's own refresh; a view with nothing to
+that fails), nor longer than those 60 s for the camera to rest. Elevation that landed for the view before, undrawn as the camera moved on, joins the new view's own refresh; a view with nothing to
 fetch behind it is made once more for it, though none of its tiles changed. And a map's elevation tile
 at its edge counts as held, with nothing fetched behind it, where the file holds it whole (`PackPrecedence.wholeElevation`: its metadata's
 `wholeTiles`, or for our older files `noDataMeters` with the source `best` or `best (built on the phone)`; the tile itself cannot say, as Terrarium
