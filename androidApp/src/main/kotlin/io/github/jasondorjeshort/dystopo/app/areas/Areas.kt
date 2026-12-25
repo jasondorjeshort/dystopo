@@ -117,6 +117,12 @@ object Areas : VersionPins {
          * its save drops it, and its download makes loose tiles) may have loose tiles.
          */
         val blocksOnly: Boolean = false,
+        /**
+         * T572b: tiles an app before the blocks fetched for this area moved into blocks, or may have: it holds the whole z10 squares such
+         * an app took, which are more than its shape wants. Saved before the first of them moves. Written only when set; an older app's
+         * save drops it, and the next look at the area sets it again. More areas may have it than need it.
+         */
+        val moved: Boolean = false,
     ) {
         val kind: String get() = if (pack != null) "pack" else "tiles"
 
@@ -146,6 +152,7 @@ object Areas : VersionPins {
             raise?.let { m["raise"] = it.json() } // T386: the same
             parts?.let { m["parts"] = it.json() } // T417: the same
             if (blocksOnly) m["blocksOnly"] = true // T572a: the same
+            if (moved) m["moved"] = true // T572b: the same
         }
 
         /** T140: an unreadable record's raw JSON and the sentence that refused it. */
@@ -263,6 +270,7 @@ object Areas : VersionPins {
                 raise = (m["raise"] as? Map<*, *>)?.let { Raise.parse(it) }, // T386: absent reads none
                 parts = (m["parts"] as? Map<*, *>)?.let { Parts.parse(it) }, // T417: absent reads one part
                 blocksOnly = m["blocksOnly"] == true, // T572a: absent reads loose tiles too
+                moved = m["moved"] == true, // T572b
             )
         }
     }
@@ -410,7 +418,7 @@ object Areas : VersionPins {
         }
         awaitLoaded()
         val all = list
-        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !it.blocksOnly && !peakNames(it) && !RoadsRows.routingOnly(it) }.map { r -> // T403; T434: a roads row is routing data, no map; T572a: [areasByTiles]
+        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { byOutline(it) && !peakNames(it) && !RoadsRows.routingOnly(it) }.map { r -> // T403; T434: a roads row is routing data, no map; T572a: [areasByTiles]
             val sets = java.util.concurrent.ConcurrentHashMap<Int, TileSet>()
             val a = r.heldArea // T386: what it holds whole while a raise waits or runs
             val parts = heldCells(r) // T417: an area in parts, where its parts are saved
@@ -422,13 +430,16 @@ object Areas : VersionPins {
         return maps + areas + areasByTiles(all)
     }
 
+    /** T572b: whether [r] counts for the chip at its outline, as every finished area did before the blocks; else by its tiles ([areasByTiles]). Pure. */
+    internal fun byOutline(r: Record): Boolean = keptWhole(r) && !r.blocksOnly
+
     /**
      * T572a: an area not held whole (its first download waits, runs or was cut short) holds for the chip and the Download button what
      * its tiles say ([AreaCopies.byTiles]); before, it held nothing until it was finished. So does one in blocks alone, where one that
      * was damaged is missing. Any other finished one is taken at its word, as before.
      */
     private fun areasByTiles(all: List<Record>): List<HeldHere.Holding> {
-        val open = all.filter { it.pack == null && it.opaque == null && (!keptWhole(it) || it.blocksOnly) && !peakNames(it) && !RoadsRows.routingOnly(it) }.associateBy { "area:${it.id}" }
+        val open = all.filter { it.pack == null && it.opaque == null && !byOutline(it) && !peakNames(it) && !RoadsRows.routingOnly(it) }.associateBy { "area:${it.id}" }
         return if (open.isEmpty()) emptyList() else areaHoldings().mapNotNull { h ->
             val a = open[h.id]?.let { if (keptWhole(it)) it.heldArea else it.area } ?: return@mapNotNull null
             HeldHere.Holding(h.name, HeldHere.Kind.AREA, a.bounds, a.maxZoom, a.demMaxZoom ?: a.maxZoom, routing = false, cells = AreaCopies.byTiles(h, a.maxZoom, (a.demMaxZoom ?: a.maxZoom).takeIf { h.dem != null }))
@@ -479,9 +490,9 @@ object Areas : VersionPins {
     private fun areaHolding(r: Record, copies: Map<String, List<String>>): io.github.jasondorjeshort.dystopo.packs.Holdings.Holding = areaCopies(r, copies).holding()
 
     /** T572a: which tiles on the phone are [r]'s ([AreaCopies]), by what the record says now. */
-    internal fun areaCopies(r: Record, copies: Map<String, List<String>> = listOf(AreaManifest.ROUTE_DEM, AreaManifest.ROUTE_OSM).associateWith { copiesOf(r, it) }): AreaCopies {
+    internal fun areaCopies(r: Record, copies: Map<String, List<String>> = listOf(AreaManifest.ROUTE_DEM, AreaManifest.ROUTE_OSM).associateWith { copiesOf(r, it) }, cover: () -> Map<Int, TileSet> = { pinCover(r.area) }): AreaCopies {
         val service = OnlineService.get(app)
-        return AreaCopies(r, copies, service.heldReader, { pinCover(r.area) }, { k -> service.cells.takeIf { it.ready }?.records(k) }, { AreaDownload.fetchedLogOf(r.id) }, keptWhole(r), heldCells(r))
+        return AreaCopies(r, copies, service.heldReader, cover, { k -> service.cells.takeIf { it.ready }?.records(k) }, { AreaDownload.fetchedLogOf(r.id) }, keptWhole(r), heldCells(r))
     }
 
     /**
@@ -1223,6 +1234,21 @@ object Areas : VersionPins {
         if (only != r.blocksOnly) update(id) { it.copy(blocksOnly = only) }
     }
 
+    /** T572b: the areas for the mover ([io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration]); null while the list is not read whole: what is loose may be an area's nobody knows of. */
+    internal fun forMoving(): List<Record>? = listState().let { s -> s.known.takeIf { s.mayRelease } }
+
+    /** T572b: [Record.moved] for the areas [ids], in one save; false where the disk did not take it, and then nothing of them may move. */
+    @Synchronized
+    internal fun markMoved(ids: Collection<String>): Boolean {
+        load()
+        val new = ids.mapNotNull { records[it] }.filter { !it.moved }
+        if (new.isEmpty()) return true
+        for (r in new) records[r.id] = r.copy(moved = true)
+        changed()
+        if (!saved) for (r in new) records[r.id]?.let { records[r.id] = it.copy(moved = false) } // asked again at the next opening
+        return saved
+    }
+
     /** T572a: after [id] was refreshed whole: its blocks of the versions before, and of the sources [gone], that nobody needs ([dropOlder]). */
     internal fun dropOlderBlocks(id: String, gone: Set<String>, fetcher: OnlineFetcher): Int {
         val service = OnlineService.get(app)
@@ -1520,6 +1546,11 @@ internal class SpanList {
         a[n++] = (lo.toLong() shl 32) or (hi.toLong() and 0xffffffffL) // x is never negative, so the order is by lo, then hi
     }
 
+    /** T572b: the spans as they were added. */
+    fun forEach(f: (lo: Int, hi: Int) -> Unit) {
+        for (i in 0 until n) f((a[i] ushr 32).toInt(), a[i].toInt())
+    }
+
     /** The tiles in the union of the spans held. */
     fun unionLength(): Long {
         if (n == 0) return 0
@@ -1671,6 +1702,10 @@ internal class CachedRows {
         }
         return m
     }
+
+    /** T572b: every key prefix a tile is cached under. */
+    @Synchronized
+    fun prefixes(): Set<String> = byKey.keys.mapTo(HashSet()) { it.substringBeforeLast('|') }
 
     /** Tiles and spans held (`GET /areas` reports them with the cache). */
     @get:Synchronized val size: Long get() = tiles

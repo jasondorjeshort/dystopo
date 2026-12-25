@@ -862,7 +862,7 @@ if ($BothUnits -and $NoBothUnits) { throw '-BothUnits and -NoBothUnits together'
 # no selected part uses (-BasePort 8760 puts the network part's server on 8765, the coordinator's viewer).
 $portParts = @{ 'demo-server' = @('demo-static'); 'serve' = @('demo-serve'); 'firstrun-server' = @('first-run', 'bothunits')
     'serve-live' = @('live') + $(if ($DeviceServer -eq 'live') { $deviceParts } else { @() })
-    'ui-server' = @('features', 'features-routes', 'permissions'); 'network-server' = @('network'); 'network-proxy' = @('network'); 'update-mock' = @('update')
+    'ui-server' = @('features', 'features-routes', 'permissions', 'upgrade'); 'network-server' = @('network'); 'network-proxy' = @('network'); 'update-mock' = @('update')
     'debug-forward' = $deviceParts; 'release-probe' = $deviceParts; 'bothunits-forward' = @('bothunits'); 'phone-forward' = $phoneParts }
 # T191: whether a TCP port is taken. The listener table first; then a bind of the wildcard address with exclusive use,
 # which fails while any socket holds the port: inside the agents' sandbox the table leaves out listeners (a listener
@@ -2232,8 +2232,16 @@ try {
             $abi = Tool-Text $adbExe @('-s', $serial, 'shell', 'getprop', 'ro.product.cpu.abi')
             # Alpha releases since v0.1.4 ship only the universal APK (owner's policy 2026-10-11); older ones have per-ABI files too.
             $prev = Get-PreviousApk $tag $prevDir @("*-$abi.apk", '*-universal.apk') (Join-Path $ui 'previous') # T91: pinned and checked
-            Run $py (@('-I', 'tools/android-ui.py', 'upgrade', '--serial', $serial, '--prev-apk', $prev.FullName, '--apk', (Release-Apk $serial), '--dem', $dem, '--osm', $osm,
-                    '--label', $tag, '--out', (Join-Path $ui 'upgrade')) + $knownArgs) (Join-Path $Out 'upgrade.json') (Join-Path $Out 'upgrade.err.log')
+            # T572b: the area it downloads before the upgrade comes from a server of its own; without one the area steps are skipped.
+            $upServer = ''
+            try {
+                Start-Server 'upgrade-server' (Join-Path $repo 'server\build\install\server\bin\server.bat') @('--config', (Server-Config (Join-Path $ui 'upgrade-server') ($BasePort + 4) @($dem, $osm))) ($BasePort + 4) '/healthz' 180
+                $upServer = "http://$(Lan-Address):$($BasePort + 4)"
+            } catch { $script:partNote = "$($script:partNote) no server for the area steps: $($_.Exception.Message)".Trim() }
+            try {
+                Run $py (@('-I', 'tools/android-ui.py', 'upgrade', '--serial', $serial, '--prev-apk', $prev.FullName, '--apk', (Release-Apk $serial), '--dem', $dem, '--osm', $osm,
+                        '--label', $tag, '--out', (Join-Path $ui 'upgrade')) + @(if ($upServer) { '--server'; $upServer }) + $knownArgs) (Join-Path $Out 'upgrade.json') (Join-Path $Out 'upgrade.err.log')
+            } finally { Stop-Server 'upgrade-server' }
         }
         $null = Part 'background' {
             Build-Release

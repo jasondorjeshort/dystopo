@@ -3,6 +3,8 @@ package io.github.jasondorjeshort.dystopo.app.areas
 import io.github.jasondorjeshort.dystopo.app.PackSet
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.Want
 import io.github.jasondorjeshort.dystopo.areas.WantMigration
 import io.github.jasondorjeshort.dystopo.areas.WantStubs
@@ -143,6 +145,20 @@ class FrozenV055ReaderTest {
                 assertTrue(Want.boundsOf(s["bounds"]) != null)
             }
         }
+    }
+
+    /** T572b: an app before the blocks reads an area whose tiles moved as the finished one it is; only its own save drops what it does not know. */
+    @Test
+    fun aMovedAreaReads() {
+        val area = AreaOfInterest(AreaShape.Box(-121.75, 46.77, -121.72, 46.8), 8, 14, "Paradise")
+        val r = Areas.Record(area.id, "Paradise", area, 5, state = "done", source = "s", versions = mapOf("s" to mapOf("osm" to "v1")))
+        val moved = r.copy(moved = true, blocksOnly = true)
+        val old = V055.Record.parse(MiniJson.parseObject(MiniJson.encode(moved.json())))
+        assertNull(old.opaque)
+        assertEquals(V055.Record.parse(MiniJson.parseObject(MiniJson.encode(r.json()))).json(), old.json())
+        assertFalse(V055.unfinished(old), "it fetches nothing by itself for it")
+        val back = Areas.Record.parse(MiniJson.parseObject(MiniJson.encode(old.json())))
+        assertEquals(r.json(), back.json(), "as before the move: its loose tiles are looked for again")
     }
 
     // T443c

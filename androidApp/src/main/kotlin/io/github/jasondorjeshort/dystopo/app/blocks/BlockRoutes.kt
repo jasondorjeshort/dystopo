@@ -4,7 +4,12 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.PackSet
 import io.github.jasondorjeshort.dystopo.app.Request
 import io.github.jasondorjeshort.dystopo.app.Response
+import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.options.FastPng
 import io.github.jasondorjeshort.dystopo.app.storage.FileTrees
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.BlockContent
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
@@ -12,10 +17,14 @@ import io.github.jasondorjeshort.dystopo.areas.BlockMeta
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.BlockVersion
+import io.github.jasondorjeshort.dystopo.areas.CellKey
+import io.github.jasondorjeshort.dystopo.areas.CellProgress
+import io.github.jasondorjeshort.dystopo.areas.Cells
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.UnpackAccount
 import io.github.jasondorjeshort.dystopo.areas.UnpackPlan
 import io.github.jasondorjeshort.dystopo.areas.UnpackRefusedException
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.pmtiles.TileType
 import java.io.File
 import java.io.IOException
@@ -40,7 +49,18 @@ import kotlin.random.Random
  * - T572a, `area=<id>`: what the area wants of blocks and what is there of it, by layer (`osm`, `dem`): `blocks` and `trunkTiles`, of
  *   them `whole` (saved with all of it, at one version), `staged` (short of it, with tiles kept aside), `none`; `tiles` wanted, `inBlocks` and `aside` of them;
  *   `loose` (tiles of it that lie loose), `versions` (tiles in blocks by copy); and `blocksOnly`, the record's mark;
- * - T572a, `tiles=1`: every tile in a block or staged, as `<copy>/<z>/<x>/<y>.<ext>` with its bytes (0: the source has none).
+ * - T572a, `tiles=1`: every tile in a block or staged, as `<copy>/<z>/<x>/<y>.<ext>` with its bytes (0: the source has none);
+ * - T572b, `move`, the loose tiles of the areas on their way into blocks ([BlockMoveDriver]; null before the first screen): `state` (`waiting`,
+ *   `looking`, `moving`, `done`, `ended`, `off`, `failed`) and `why`; `done` of `of` blocks in this walk, `passes` (walks begun); `movedTiles`,
+ *   `left` (tiles that stay loose, by reason), `saved` and `staged` (blocks written; a staged one lacks a tile), `largestBytes`; `lookMs`
+ *   (finding what is loose), `blocks`, `p50Ms`, `p95Ms`, `maxMs`, `sumMs` (the blocks' times); `notified`, `refused`, `offScreenMs` (today's work
+ *   off the screen, an hour at most); `held` (it stands still, below).
+ *
+ * `POST /blocks/move?[on=0|1][&holdAfter=K][&plant=N[&tileBytes=8000]]` (T572b) answers with `move`:
+ * - `on=0` stops it after the block in hand; `on=1` lets it go on, or look again after it ended;
+ * - `holdAfter=K`: it stands still in the middle of a block after K more loose tiles went, for a `kill -9`;
+ * - `plant=N` (to 5,000) switches it off and makes a finished area over the Bonneville salt flats of about N blocks and trunk tiles, all
+ *   its tiles loose and made up, as an app before the blocks left them: `planted` (`id`, `tiles`, `bytes`, `ms`). It needs a source.
  *
  * `GET /blocks?store=fixture&reads=N[&seed=S]`: every file closed and the listing made again, then one tile of the
  * deepest level read from each of N different blocks: `scanMs`, `reads`, `p50Ms`, `p95Ms`, `maxMs`, `wrong` (tiles that are
@@ -86,6 +106,7 @@ object BlockRoutes {
                 val more = LinkedHashMap<String, Any?>()
                 if (area != null) more["area"] = ofArea(app, area, s)
                 if (r.query["tiles"] == "1") more["tiles"] = tiles(s)
+                more["move"] = BlockMigration.driver?.json()
                 Response.json(status(s) + more + if (key == null) emptyMap() else mapOf("copies" to s.copies(key).map(::row), "staged" to s.staged(key).map(::row)))
             }
         }
@@ -95,12 +116,73 @@ object BlockRoutes {
             val layer = BlockLayer.entries.firstOrNull { it.route == (r.query["layer"] ?: "osm") } ?: return bad("layer must be osm or dem")
             Response.json(write(app, n, tileBytes, layer))
         }
+        "POST" to "/blocks/move" -> move(app, r)
         "POST" to "/blocks/unpack" -> if (!unpacking.compareAndSet(false, true)) Response.json(mapOf("error" to "one is under way"), 409) else try {
             unpack(app, r)
         } finally {
             unpacking.set(false)
         }
         else -> null
+    }
+
+    private fun move(app: DystopoApp, r: Request): Response {
+        val d = BlockMigration.driver ?: return Response.json(mapOf("error" to "there is no mover before the first screen"), 409)
+        val hold = r.query["holdAfter"]?.let { it.toIntOrNull()?.takeIf { n -> n > 0 } ?: return bad("holdAfter must be 1 or more") }
+        val plant = r.query["plant"]?.let { it.toIntOrNull()?.takeIf { n -> n in 1..5000 } ?: return bad("plant must be 1 to 5000") }
+        val tileBytes = (r.query["tileBytes"] ?: "8000").toIntOrNull()?.takeIf { it in 100..1_000_000 } ?: return bad("tileBytes must be 100 to 1000000")
+        val on = r.query["on"]?.let { mapOf("0" to false, "1" to true)[it] ?: return bad("on must be 0 or 1") }
+        if (hold != null) d.holdAfter = hold
+        if (on == false || plant != null) d.on = false
+        val planted = plant?.let { plant(app, it, tileBytes) ?: return Response.json(mapOf("error" to "no source is set"), 409) }
+        if (on == true) {
+            d.on = true
+            d.start()
+        }
+        return Response.json(mapOf("move" to d.json()) + if (planted == null) emptyMap() else mapOf("planted" to planted))
+    }
+
+    /** A finished area of about [n] blocks and trunk tiles, all loose, under the source's names and versions of now, so nothing refreshes it. */
+    private fun plant(app: DystopoApp, n: Int, tileBytes: Int): Map<String, Any?>? {
+        val t0 = System.nanoTime()
+        val service = OnlineService.get(app)
+        val source = service.fetcher?.sourceList?.firstOrNull() ?: return null
+        // A z11 square is one map block and 16 of elevation; whole cells reach a little past the box.
+        val side = maxOf(1, Math.sqrt(n / 17.0).toInt())
+        val shape = AreaShape.Box(WebMercator.xToLon(376.01, 11), WebMercator.yToLat(767.99 + side - 1, 11), WebMercator.xToLon(376.99 + side - 1, 11), WebMercator.yToLat(767.01, 11))
+        val a = AreaOfInterest(shape, 8, 14, "Planted")
+        val now = System.currentTimeMillis()
+        Areas.put(Areas.Record(a.id, "Planted", a, now, state = "done", source = source.url, versions = mapOf(source.key to source.versions.toMap())))
+        var tiles = 0
+        var bytes = 0L
+        val cells = HashSet<CellKey>()
+        for ((z, set) in Areas.pinCover(a)) if (z in 8..14) for (layer in BlockLayer.entries) set.forEachRow { y, x0, x1 ->
+            for (x in x0..x1) {
+                val b = loose(layer, z, x, y, tileBytes)
+                val key = "${source.prefix(layer.route)}/$z/$x/$y.${layer.ext}"
+                service.cache.put(key, b)
+                if (layer == BlockLayer.MAP) service.cells.mark(key, MapSchema.OUTDOORS)
+                cells += Cells.keyOf(source.key, layer.route, z, x, y)
+                tiles++
+                bytes += b.size
+            }
+        }
+        for (c in cells) service.cells.append(CellProgress.completed(c, source.versions[c.route].orEmpty(), now))
+        return linkedMapOf("id" to a.id, "tiles" to tiles, "bytes" to bytes, "ms" to ms(t0))
+    }
+
+    /** A made-up tile the map can draw: flat ground at 1,285 m whose last digits are noise, or a map tile of one layer without a feature. */
+    private fun loose(layer: BlockLayer, z: Int, x: Int, y: Int, n: Int): ByteArray {
+        val random = Random((z * 31 + x) * 31 + y)
+        if (layer == BlockLayer.ELEVATION) {
+            val step = maxOf(1, 2 * 256 * 256 / n)
+            return FastPng.encode(IntArray(256 * 256) { i -> (0xff shl 24) or (133 shl 16) or (5 shl 8) or if (i % step == 0) random.nextInt(256) else 0 }, 256, 256)
+        }
+        fun field(tag: Int, body: ByteArray): ByteArray {
+            val size = generateSequence(body.size) { it ushr 7 }.takeWhile { it > 0 }.toList()
+            return byteArrayOf(tag.toByte()) + ByteArray(size.size) { i -> ((size[i] and 0x7f) or if (i < size.size - 1) 0x80 else 0).toByte() } + body
+        }
+        val text = ByteArray(n) { (32 + random.nextInt(95)).toByte() }
+        return field(0x1a, field(0x0a, "made-up".toByteArray()) + field(0x22, field(0x0a, text)) + byteArrayOf(0x78, 2))
     }
 
     private fun unpack(app: DystopoApp, r: Request): Response {

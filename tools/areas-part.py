@@ -3,6 +3,7 @@
 
     python -I tools/areas-part.py --serial emulator-5574 --port 9071 --server http://10.0.2.2:8698 [--steps circle-full,...]
                                   [--circle-runs 3] [--open-runs 3] [--out out/areas/areas.json]
+                                  [--old-apk <a debug APK of the last release>] [--long]
 
 Prints one JSON object (and writes it to --out): `steps`, each with `step`, `ok`, `error` and its figures. Exit 0 when every
 step is ok. Emulators only: the part deletes the area records it finds that are no region map's.
@@ -31,13 +32,17 @@ be is put back at the end):
 """
 import argparse
 import base64
+import hashlib
 import importlib.util
+import io
 import json
 import math
 import os
 import re
+import struct
 import subprocess
 import sys
+import tarfile
 import time
 import urllib.parse
 import urllib.request
@@ -55,6 +60,7 @@ def _load(name, file):
 
 fx = _load("two_maps_fixture", "two-maps-fixture.py")
 emu_reboot = _load("android_emu_reboot", "android_emu_reboot.py")
+frames = _load("android_check", "android-check.py")  # T572b: its pictures' reader
 
 STORE = "no_backup/tiles"  # the tile cache under the app's data folder (OnlineService.storeDir)
 BLOCKS = "no_backup/blocks"  # T572a: the downloads' blocks (BlockStore.DIR)
@@ -198,9 +204,10 @@ def parse_steps(text):
 # ---------- the device ----------
 
 class Ctx:
-    def __init__(self, dev, server, out_dir, circle_runs, open_runs, other=""):
+    def __init__(self, dev, server, out_dir, circle_runs, open_runs, other="", old_apk="", long=False):
         self.dev, self.server, self.out_dir, self.circle_runs, self.open_runs = dev, server, out_dir, circle_runs, open_runs
         self.other = other  # T580: a second server, for `search-other-server`
+        self.old_apk, self.long = old_apk, long  # T572b: `blocks-move`, `blocks-move-long`
         self.orphans, self.maps_off = [], []
 
     def ask(self, path, method="GET", timeout=60):
@@ -1966,12 +1973,444 @@ def step_blocks_area(ctx):
 # end T572a
 
 
+# T572b
+MOVE_HOLD = 150  # loose tiles gone when the mover is held in the middle of a block, for a kill -9
+MOVE_VIEWS = (14, 13)  # the frames' zooms at circle W's centre: each view lies inside the circle
+MOVE_FRAME_SHARE = 0.002  # of a frame's sampled points that may differ while the same tiles draw it
+MOVE_LONG = 5000  # blocks of the long step
+MOVE_WATCH_S = 120  # how long it is watched on and off the screen
+MOVED = ("done", "ended", "off", "failed")  # GET /blocks move.state: it does no more by itself
+
+
+def block_tiles(data):
+    """The tiles of a block file (docs/reference/block-format.md), read here and not by the app: [(z, x, y, ext, bytes)] and the copy's name."""
+    magic, version, kind, layer, z0, _, x0, y0 = struct.unpack(">4sIBBBBII", data[:20])
+    if magic != b"DYBK" or version != 1 or kind != 1:
+        raise ValueError(f"no block of version 1: {magic!r} {version} {kind}")
+    entry = struct.unpack(">H", data[22:24])[0]
+    length, entries, record, index = struct.unpack(">QIIQ", data[32:56])
+    if length != len(data):
+        raise ValueError(f"{len(data)} bytes of {length}")
+    meta = json.loads(data[index + entries * entry:index + entries * entry + record])
+    copy = meta["dataset"] + (f"@{meta['version']}" if meta.get("version") else "")
+    out, n, z = [], 0, z0
+    while n < entries:
+        side = 1 << (z - z0)
+        for i in range(side * side):
+            at, size, _, state = struct.unpack(">QIIB", data[index + (n + i) * entry:index + (n + i) * entry + 17])
+            if state == 1:
+                out.append((z, x0 * side + i % side, y0 * side + i // side, {1: "pbf", 2: "png"}[layer], data[at:at + size]))
+        n, z = n + side * side, z + 1
+    return copy, out
+
+
+def tiles_on_disk(tar):
+    """Every tile of a tar of the two stores by the name it has loose: {key: {"loose": hash or None, "blocks": [hashes]}}."""
+    out = {}
+
+    def at(key):
+        return out.setdefault(key, {"loose": None, "blocks": []})
+    with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+        for m in t:
+            if not m.isfile() or m.name.endswith(".tmp"):
+                continue
+            data = t.extractfile(m).read()
+            if m.name.startswith(STORE + "/"):
+                at(m.name[len(STORE) + 1:])["loose"] = hashlib.sha256(data).hexdigest()
+            elif m.name.startswith(BLOCKS + "/") and "/aside/" not in m.name and m.name.endswith(".dyb1"):
+                copy, tiles = block_tiles(data)
+                for z, x, y, ext, b in tiles:
+                    at(f"{copy}/{z}/{x}/{y}.{ext}")["blocks"].append(hashlib.sha256(b).hexdigest())
+    return out
+
+
+def kept(before, now):
+    """What became of the tiles [before] a move: gone, there with other bytes alone, and where the others are."""
+    lost, changed, loose, blocks, both = [], [], 0, 0, 0
+    for k, b in before.items():
+        want = {b["loose"], *b["blocks"]} - {None}
+        n = now.get(k) or {"loose": None, "blocks": []}
+        here = {n["loose"], *n["blocks"]} - {None}
+        if not here:
+            lost.append(k)
+        elif not want & here:
+            changed.append(k)
+        loose += n["loose"] is not None and not n["blocks"]
+        blocks += bool(n["blocks"]) and n["loose"] is None
+        both += bool(n["blocks"]) and n["loose"] is not None
+    return {"of": len(before), "lost": len(lost), "changed": len(changed), "examples": (lost + changed)[:5], "loose": loose, "blocks": blocks, "both": both}
+
+
+def move_problems(r):
+    """What the move of an earlier release's tiles got wrong (tools/test_areas_part.py)."""
+    out = []
+    if not r["before"]["loose"] or r["before"]["blocks"]:
+        out.append(f"the earlier release left {r['before']}: nothing to move")
+    for i, k in enumerate(r["kills"]):
+        if k["lost"] or k["changed"]:
+            out.append(f"kill {i + 1}: {k['lost']} tiles gone, {k['changed']} with other bytes: {k['examples']}")
+        if not k["blocks"] or not k["loose"] + k["both"]:
+            out.append(f"kill {i + 1} was not in the middle: {k['blocks']} tiles in blocks, {k['loose'] + k['both']} loose")
+    for when in ("after", "again"):
+        a = r[when]
+        if a["lost"] or a["changed"]:
+            out.append(f"{when}: {a['lost']} tiles gone, {a['changed']} with other bytes: {a['examples']}")
+        if a["state"] != "done" or a["left"]:
+            out.append(f"{when}: the move ended as {a['state']} ({a['why']}), left {a['left']}")
+        for name, x in a["areas"].items():
+            for route in ("osm", "dem"):
+                if x[route]["loose"]:
+                    out.append(f"{when}: {x[route]['loose']} {route} tiles of the {name} area are loose")
+        if a["areas"]["finished"]["blocksOnly"] is not True:
+            out.append(f"{when}: the finished area has no mark of being in blocks alone")
+        if a["areas"]["stopped"]["blocksOnly"] is True:
+            out.append(f"{when}: the area stopped part way is marked as whole")
+    if any(n for n in r["fetched"]):
+        out.append(f"the phone fetched tiles after the upgrade: {r['fetched']}, a process each")
+    if any(r["pieces"]):
+        out.append(f"routing pieces were built: {r['pieces']}, a process each")
+    if r["searchAfter"]["rebuilt"]:
+        out.append(f"{r['searchAfter']['rebuilt']} search shards built again after the move")
+    for when, m in r["routeM"].items():
+        if not m or abs(m - r["routeM"]["before"]) > 1:
+            out.append(f"{when}: the hike is {m} m, not {r['routeM']['before']}")
+    if r["found"] != SHARDS_NAMES["W"]:
+        out.append(f"the search finds {r['found']}, not {SHARDS_NAMES['W']}")
+    for f in r["frames"]:
+        if f["differs"] > MOVE_FRAME_SHARE:
+            out.append(f"{f['when']}: the frame at z{f['zoom']} differs in {f['differs']:.1%} of its points")
+        out += [f"{f['when']}, z{f['zoom']}: {p}" for p in f["problems"]]
+    o = r["older"]
+    if o["crashes"] or not o["opened"]:
+        out.append(f"the older release over it: opened {o['opened']}, crashes {o['crashes'][:2]}")
+    if o["rows"] != r["rows"]:
+        out.append(f"the older release lists {o['rows']}, not {r['rows']}")
+    return out
+
+
+class Move:
+    """The mover, asked over the routes, and the phone's files, read past the app."""
+
+    def __init__(self, ctx):
+        self.ctx, self.dev = ctx, ctx.dev
+
+    def now(self):
+        return self.ctx.ask("/blocks").get("move") or {}
+
+    def ended(self, timeout=1800):
+        return self.ctx.until("the move's end", lambda: (lambda m: m if m.get("state") in MOVED else None)(self.now()), timeout, 1.0)
+
+    def disk(self):
+        """[tiles_on_disk], the app stopped: nothing may be written meanwhile."""
+        self.dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)
+        _, out = self.dev.runas(f"for d in {STORE} {BLOCKS}; do [ -d $d ] && echo $d; done", timeout=30)
+        roots = [d for d in (STORE, BLOCKS) if d in out.split()]
+        if STORE not in roots:
+            raise RuntimeError(f"no tile store on the phone: {out.strip()[:200]}")
+        p = subprocess.run([self.dev.exe, "-s", self.dev.serial, "exec-out", f"run-as {fx.PACKAGE} tar -cf - {' '.join(roots)}"], capture_output=True, timeout=600)
+        if p.returncode or not p.stdout:
+            raise RuntimeError(f"reading the stores: exit {p.returncode} {p.stderr.decode('utf-8', 'replace')[:200]}")
+        return tiles_on_disk(p.stdout)
+
+    def install(self, apk):
+        """[apk] over what is there, a lower version too, and started. The data stays."""
+        code, out = self.dev.adb("install", "-r", "-d", apk, timeout=600)
+        if code or "Success" not in out:
+            raise RuntimeError(f"installing {os.path.basename(apk)}: {out.strip()[-300:]}")
+        self.dev.restart()
+
+    def installed(self):
+        """The APK on the phone, copied to the PC."""
+        _, out = self.dev.shell(f"pm path {fx.PACKAGE}", timeout=30)
+        paths = [ln[8:].strip() for ln in out.splitlines() if ln.startswith("package:")]
+        if len(paths) != 1:
+            raise RuntimeError(f"the installed APK: {out.strip()[:200]}")
+        apk = os.path.join(self.ctx.out_dir, "installed.apk")
+        code, out = self.dev.adb("pull", paths[0], apk, timeout=300)
+        if code:
+            raise RuntimeError(f"copying the installed APK: {out.strip()[-200:]}")
+        return apk
+
+    def hold(self):
+        """Held in the middle of a block."""
+        def asked():
+            st, j, err = self.dev.call(f"/blocks/move?holdAfter={MOVE_HOLD}", "POST", 30)
+            return j if st == 200 else None  # 409 before the first screen
+        self.ctx.until("the mover", asked, 60, 0.2)
+
+        def held():
+            m = self.now()
+            if m.get("state") in MOVED:
+                raise RuntimeError(f"the move was over before it was held: {m.get('state')} {m.get('why')}")
+            return m if m.get("held") else None
+        return self.ctx.until("the mover held", held, 600, 0.5)
+
+    def kill(self):
+        self.dev.runas(f"kill -9 $(pidof {fx.PACKAGE})", timeout=30)
+        self.ctx.until("the process gone", lambda: not fx.ad.app_pid(self.dev.exe, self.dev.serial, fx.PACKAGE), 20)
+
+    def used(self):
+        """What this process fetched and built."""
+        f, s = self.ctx.ask("/online").get("fetcher") or {}, self.ctx.ask("/route/status").get("pieces") or {}
+        return f.get("fetches"), s.get("built")
+
+    def tiles_since(self, ms):
+        """The map's own tile requests from the phone's clock [ms] on."""
+        lines = self.ctx.ask("/stats/requests?limit=4096").get("lines") or []
+        return [ln for ln in lines if ln.get("route") in ("dem", "osm") and iso_ms(ln["ts"]) >= ms]
+
+    def clock(self):
+        return int(self.dev.shell("date +%s%N", timeout=30)[1].strip()) / 1e6
+
+    def rows(self):
+        return sorted([r.get("name"), r.get("state")] for r in self.ctx.tile_areas())
+
+    def of(self, area):
+        a = self.ctx.ask(f"/blocks?area={area}", timeout=300)["area"]
+        return {"blocksOnly": a["blocksOnly"], **{k: {n: a[k].get(n) for n in ("tiles", "inBlocks", "aside", "loose", "whole", "staged", "none", "blocks", "trunkTiles")} for k in ("osm", "dem")}}
+
+
+def step_blocks_move(ctx):
+    """The tiles an earlier release (--old-apk, a debug build) left loose, into blocks: a finished area and one stopped part way, its
+    app upgraded, the process killed twice in the middle of a block. Every tile is there afterwards with its bytes, read from the files;
+    nothing is fetched, no routing piece built, no search index built again; the same frames with no network. Then that release over it,
+    and the upgrade once more. Without the option it is passed over."""
+    if not ctx.old_apk:
+        return {"skipped": "no --old-apk", "error": None, "ok": True}
+    dev, mv = ctx.dev, Move(ctx)
+    lat, lon = CIRCLES["W"]
+    a, b = USE_IN_W
+
+    def look(zoom):
+        ctx.ask(f"/camera?lat={lat}&lon={lon}&zoom={zoom}", "POST")
+        ctx.still()
+
+    def hike():
+        j = ctx.ask(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait=300000", "POST", 330)
+        ctx.ask("/route/clear", "POST")
+        return (j.get("route") or {}).get("distanceM")
+
+    ctx.clear()
+    ctx.wipe()
+    new = mv.installed()
+    r = {"kills": [], "fetched": [], "pieces": [], "frames": [], "routeM": {}}
+    first = {}
+
+    def pictures(when):
+        """The views with no network: against the first ones, and every tile from the phone."""
+        net = fx.network(dev, False)
+        if not net["ok"]:
+            raise RuntimeError(f"the network is not off: {net}")
+        try:
+            for zoom in MOVE_VIEWS:
+                was = (ctx.ask("/online").get("fetcher") or {}).get("fetches")
+                since, t0 = mv.clock(), time.time()
+                look(zoom)
+                path = ctx.png(f"blocks-move-{when}-z{zoom}")
+                with open(path, "rb") as fh:
+                    shot = frames.decode_png(fh.read())
+                differs = frames.changed_share(first.setdefault(zoom, shot), shot)
+                now = (ctx.ask("/online").get("fetcher") or {}).get("fetches")
+                bad = {}
+                for ln in mv.tiles_since(since):
+                    if str(ln.get("status")) != "200" or ln.get("widerZoom") is not None:
+                        bad[ln.get("path")] = ln.get("status")
+                r["frames"].append({"when": when, "zoom": zoom, "differs": differs, "png": path, "ms": round((time.time() - t0) * 1000),
+                                    "problems": ([f"tiles not answered whole: {dict(list(bad.items())[:3])}"] if bad else []) + ([f"{now - was} tiles fetched"] if now != was else [])})
+            look(MOVE_VIEWS[0])
+        finally:
+            on = fx.network(dev, True)
+        if not on["ok"]:
+            raise RuntimeError("the network did not come back")
+
+    def count():
+        fetched, built = mv.used()
+        r["fetched"].append(fetched)
+        r["pieces"].append(built)
+
+    def end(ids):
+        m = mv.ended()
+        out = {**{k: m.get(k) for k in ("state", "why", "left", "movedTiles", "saved", "staged", "lookMs", "p50Ms", "p95Ms", "maxMs", "largestBytes")},
+               "areas": {n: mv.of(i) for n, i in ids.items()}}
+        return out
+
+    try:
+        mv.install(ctx.old_apk)
+        ctx.ready()
+        look(MOVE_VIEWS[0])
+        ids = {"finished": ctx.download("W")[0]}
+        area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("A"), "POST", 120)["id"]
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+
+        def job():
+            d = ctx.ask("/areas/download")
+            return d if d.get("id") == area else {}
+
+        def going():
+            d = job()
+            if d.get("state") in ENDED:
+                raise RuntimeError(f"the second download ended before the stop: {d.get('state')} {d.get('error')}")
+            return (d.get("fetched") or 0) >= 2 * STOP_AT
+        ctx.until("tiles of the second circle", going, 180, 0.2)
+        ctx.ask("/areas/download", "DELETE")
+        ctx.until("the stop", lambda: job().get("state") in ENDED, 60)
+        ids["stopped"] = area
+        r["routeM"]["before"] = hike()
+        look(MOVE_VIEWS[0])
+        r["rows"] = mv.rows()
+        if len(r["rows"]) != 2:
+            raise RuntimeError(f"the earlier release has the areas {r['rows']}, not two")
+        before = mv.disk()
+        r["before"] = {"loose": sum(1 for t in before.values() if t["loose"]), "blocks": sum(1 for t in before.values() if t["blocks"])}
+
+        mv.install(new)
+        for i in range(2):
+            m = mv.hold()
+            if i == 0:
+                pictures("held")
+            r["routeM"][f"kill {i + 1}"] = hike()
+            count()
+            mv.kill()
+            r["kills"].append({**{k: m.get(k) for k in ("done", "of", "movedTiles")}, **kept(before, mv.disk())})
+            dev.restart()
+        ctx.ready()
+        r["after"] = end(ids)
+        pictures("after")
+        r["routeM"]["after"] = hike()
+        find = Search(ctx)
+        x = find.ran("the search index after the move")
+        r["searchBuilt"] = {"rebuilt": x["shards"]["rebuilt"], "planned": x["shards"]["planned"]}
+        count()
+        r["after"].update(kept(before, mv.disk()))
+        dev.restart()  # a start with everything in blocks builds nothing
+        ctx.ready()
+        x = find.ran("the search index at the next start")
+        r["searchAfter"] = {"rebuilt": x["shards"]["rebuilt"], "compared": x["shards"]["compared"]}
+        r["found"] = find.top("W")["W"]
+        r["secondLook"] = {k: mv.ended().get(k) for k in ("state", "of", "lookMs")}
+        r["rowsAfter"] = mv.rows()
+        count()
+
+        dev.adb("logcat", "-b", "crash", "-c", timeout=30)
+        mv.install(ctx.old_apk)
+        ctx.ready()
+        look(MOVE_VIEWS[0])
+        _, crash = dev.adb("logcat", "-b", "crash", "-d", timeout=60)
+        r["older"] = {"opened": bool(ctx.ask("/health").get("map")), "rows": mv.rows(), "crashes": [ln for ln in crash.splitlines() if "FATAL" in ln or fx.PACKAGE in ln],
+                      "png": ctx.window("blocks-move-older")}
+        mv.install(new)
+        ctx.ready()
+        r["again"] = end(ids)
+        pictures("again")
+        r["routeM"]["again"] = hike()
+        r["again"].update(kept(before, mv.disk()))
+    finally:
+        mv.install(new)  # whatever happened, the build under test is what the next step finds
+        os.remove(new)
+        ctx.ready()
+    bad = move_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+
+
+def spread(values):
+    v = sorted(values)
+    at = lambda q: v[int(q * (len(v) - 1))] if v else None
+    return {"count": len(v), "p50Ms": at(0.5), "p95Ms": at(0.95), "maxMs": v[-1] if v else None}
+
+
+def long_problems(r):
+    """What is wrong with a long move, beside its figures (tools/test_areas_part.py)."""
+    out = []
+    if r["end"]["state"] != "done" or r["end"]["left"]:
+        out.append(f"the move ended as {r['end']['state']} ({r['end']['why']}), left {r['end']['left']}")
+    if r["area"]["blocksOnly"] is not True or r["area"]["osm"]["loose"] or r["area"]["dem"]["loose"]:
+        out.append(f"the area is not in blocks alone: {r['area']}")
+    if not r["offScreen"]["notified"]:
+        out.append("no notification off the screen")
+    for k in ("onScreen", "offScreen"):
+        if not r[k]["blocks"]:
+            out.append(f"{k}: no block moved in {MOVE_WATCH_S} s")
+    if r["next"]["of"]:
+        out.append(f"the next opening looked at {r['next']['of']} blocks again")
+    for k in ("during", "after"):
+        if not r[k]["count"]:
+            out.append(f"no tile was asked for {k} the move")
+    return out
+
+
+def step_blocks_move_long(ctx):
+    """5,000 made-up blocks (--long): what a look costs at an opening, blocks a second on the screen and off it, memory, how fast the
+    map's tiles are answered while it moves and after, the largest file. Without the option it is passed over."""
+    if not ctx.long:
+        return {"skipped": "no --long", "error": None, "ok": True}
+    dev, mv = ctx.dev, Move(ctx)
+    ctx.clear()
+    ctx.wipe()
+    dev.shell(f"pm grant {fx.PACKAGE} android.permission.POST_NOTIFICATIONS", timeout=30)
+    r = {"planted": ctx.ask(f"/blocks/move?plant={MOVE_LONG}", "POST", 1800)["planted"], "heapMb": 0}
+    side = max(1, int(math.sqrt(MOVE_LONG / 17)))
+
+    def tour():
+        """How long the tiles of twelve views in the planted ground took to be answered."""
+        since = mv.clock()
+        for i in range(12):
+            w, s, e, n = fx.tile_bounds(11, 376 + i % side, 767 + (5 * i) % side)
+            ctx.ask(f"/camera?lat={(s + n) / 2}&lon={(w + e) / 2}&zoom=13", "POST")
+            time.sleep(3)
+            r["heapMb"] = max(r["heapMb"], round(ctx.ask("/stats")["memory"]["javaHeapUsedBytes"] / 1e6))
+        return spread([ln.get("ms", 0) for ln in mv.tiles_since(since)])
+
+    def moving():
+        m = mv.now()
+        if m.get("state") in MOVED:
+            raise RuntimeError(f"the move was over before it was watched: {m.get('state')} {m.get('why')}")
+        return m if m.get("state") == "moving" and m.get("done") else None
+
+    def watch():
+        a, t0 = mv.now(), time.time()
+        time.sleep(MOVE_WATCH_S)
+        b = mv.now()
+        n, s = (b.get("done") or 0) - (a.get("done") or 0), time.time() - t0
+        return {"blocks": n, "seconds": round(s, 1), "perSecond": round(n / s, 2), "state": b.get("state"), "why": b.get("why"), "notified": b.get("notified")}
+
+    dev.restart()
+    ctx.ready()
+    m = ctx.until("the first blocks", moving, 600)
+    r["lookMs"] = m["lookMs"]
+    r["startMs"] = (ctx.ask("/debug/startup").get("window") or {}).get("firstFrameMs")
+    r["onScreen"] = watch()
+    r["during"] = tour()
+    ctx.window("blocks-move-long")
+    dev.shell("input keyevent KEYCODE_HOME", timeout=30)
+    time.sleep(5)
+    r["offScreen"] = watch()
+    dev.shell("cmd statusbar expand-notifications", timeout=30)
+    time.sleep(2)
+    r["notification"] = ctx.window("blocks-move-notification")
+    dev.shell("cmd statusbar collapse", timeout=30)
+    dev.adb("shell", "am", "start", "-W", "-n", fx.ad.activity(fx.PACKAGE), timeout=60)
+    t0 = time.time()
+    m = mv.ended(3600)
+    r["end"] = {**{k: m.get(k) for k in ("state", "why", "left", "movedTiles", "blocks", "saved", "staged", "p50Ms", "p95Ms", "maxMs", "largestBytes", "offScreenMs")}, "restSeconds": round(time.time() - t0)}
+    r["area"] = mv.of(r["planted"]["id"])
+    dev.restart()
+    ctx.ready()
+    r["next"] = {k: mv.ended().get(k) for k in ("state", "of", "lookMs")}
+    r["after"] = tour()
+    ctx.clear()
+    bad = long_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T572b
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
     "held-view": step_held_view,  # T571
     "clear-restart": step_clear_restart,  # T593
     "blocks-area": step_blocks_area,  # T572a
+    "blocks-move": step_blocks_move,  # T572b
+    "blocks-move-long": step_blocks_move_long,  # T572b
     "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a
     "pieces-on-use": step_pieces_on_use,  # T578b
@@ -2018,6 +2457,8 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=8696)
     ap.add_argument("--server", required=True, help="the server the phone downloads from, as the phone names it (http://10.0.2.2:<port>)")
     ap.add_argument("--other-server", default="", help="a second server with other tiles, for search-other-server")
+    ap.add_argument("--old-apk", default="", help="a debug APK of the last published release, for blocks-move")
+    ap.add_argument("--long", action="store_true", help="run blocks-move-long too (half an hour)")
     ap.add_argument("--steps", default="", help="comma-separated; default all: " + ", ".join(STEPS))
     ap.add_argument("--circle-runs", type=int, default=1, help="times each download or removal is measured")
     ap.add_argument("--open-runs", type=int, default=3, help="cold openings of the held view")
@@ -2031,6 +2472,8 @@ def main(argv=None):
             raise ValueError(f"--server must be the PC's own, http://10.0.2.2:<port>, not {a.server!r}")
         if a.other_server and (not re.fullmatch(r"http://10\.0\.2\.2:\d+", a.other_server) or a.other_server == a.server):
             raise ValueError(f"--other-server must be another of the PC's own, not {a.other_server!r}")
+        if a.old_apk and not os.path.isfile(a.old_apk):
+            raise ValueError(f"--old-apk: no file {a.old_apk!r}")
     except ValueError as e:
         ap.error(str(e))
     out_dir = os.path.dirname(os.path.abspath(a.out))
@@ -2038,7 +2481,7 @@ def main(argv=None):
     try:
         dev = fx.Device(a.serial, a.port)
         attach(dev)
-        rep = run(Ctx(dev, a.server, out_dir, a.circle_runs, a.open_runs, a.other_server), names)
+        rep = run(Ctx(dev, a.server, out_dir, a.circle_runs, a.open_runs, a.other_server, a.old_apk, a.long), names)
     except Exception as e:
         rep = {"schema": 1, "part": "areas", "steps": [], "error": f"{type(e).__name__}: {e}"[:500]}
     rep["ok"] = not rep.get("error") and not rep.get("restoreProblems") and all(s["ok"] for s in rep["steps"])

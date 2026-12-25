@@ -87,6 +87,9 @@ Parts:
                versionCode: the sweep builds it with -PdystopoVersionCode=<commit count> as release.yml does.
                T267: tiles planted as root in the old build's cache/online/tiles are all in no_backup/tiles after it,
                each with its size, and the old tree gone (`tilesMoved`; skipped on an image without su).
+               T572b, last, with --server and su: the previous build installed anew, no map pushed, an area around Paradise
+               downloaded from the server by taps (`area-previous`), and this build over it (`area-moved`): every tile it held is
+               there with its bytes, in blocks but for the few the map fetched for itself, and Offline maps lists the same rows.
   update       (T83) the in-app update by taps: --prev-apk (the published release) with the pack, a track and metric
                units, pointed at a mock releases API from its first start (update-api.txt in the app's external files
                dir; the mock on 127.0.0.1:--mock-port is 10.0.2.2 to the emulator; T99), whose own start-up check
@@ -4221,7 +4224,111 @@ def part_upgrade(args):
         if not run.step(name, fn):
             break
     run.step("alive", lambda: alive_and_clean(dev))
+    for name, fn in upgraded_area(dev, args, new_apk):  # T572b
+        if not run.step(name, fn):
+            break
     return run.report(previous=os.path.basename(args.prev_apk), apk=os.path.basename(new_apk))
+
+
+# T572b: a downloaded area across the upgrade: its loose tiles go into blocks. Read as root from the files (a release build has no
+# run-as), with the reader of tools/areas-part.py. No map is pushed: a tile a map holds is not fetched for an area.
+AREA_MOVING = r"^(Downloading|Waiting|Paused|Updating|Building|Preparing)"
+AREA_LOOSE = 100  # tiles the map may have fetched for itself: they are no area's and stay loose
+
+
+def stores_as_root(dev, areas_part):
+    """Every tile on the phone (tiles_on_disk), the app stopped."""
+    dev.shell("am", "force-stop", PACKAGE)
+    data = f"/data/data/{PACKAGE}"
+    roots = [d for d in (areas_part.STORE, areas_part.BLOCKS) if su(dev, f"[ -d {data}/{d} ] && echo there").strip() == "there"]
+    p = subprocess.run([dev.exe, "-s", dev.serial, "exec-out", f"su 0 tar -cf - -C {data} {' '.join(roots)}"], capture_output=True, timeout=600)
+    if p.returncode or not p.stdout or not roots:
+        raise RuntimeError(f"reading the stores {roots}: exit {p.returncode} {p.stderr.decode('utf-8', 'replace')[:200]}")
+    return areas_part.tiles_on_disk(p.stdout)
+
+
+def moved_area_problems(before, now, rows_before, rows_after):
+    """What the upgrade did wrong to a downloaded area (tools/test_android_ui.py): [now] is areas-part's `kept`."""
+    out = []
+    if before < 200:
+        out.append(f"the previous build holds {before} tiles: no area")
+    if now["lost"] or now["changed"]:
+        out.append(f"{now['lost']} tiles gone, {now['changed']} with other bytes: {now['examples']}")
+    if now["loose"] + now["both"] > AREA_LOOSE or now["blocks"] < before - AREA_LOOSE:
+        out.append(f"{now['blocks']} of {before} tiles are in blocks alone, {now['loose'] + now['both']} loose")
+    lost = [t for t in rows_before if t not in rows_after and not re.search(r"\d", t)]
+    if lost:
+        out.append(f"Offline maps lost lines: {lost[:5]}")
+    return out
+
+
+def upgraded_area(dev, args, new_apk):
+    """The steps of [part_upgrade] for a downloaded area."""
+    areas_part = _load("areas_part", "areas-part.py")
+    st = {}
+
+    def rows(frame):
+        dev.tap_text(PACKS_CHIP, timeout=10)
+        time.sleep(2.5)
+        nodes = dev.nodes()
+        png = dev.screencap(frame)[0]
+        texts = [t.strip() for t in dev.texts(nodes) if t.strip()]
+        close_sheet(dev)
+        return texts, png
+
+    def still(what, read, timeout, quiet=20):
+        """[read]'s answer once it has stayed the same for [quiet] seconds."""
+        t0, was, since = time.time(), None, time.time()
+        while time.time() - t0 < timeout:
+            now = read()
+            if now != was:
+                was, since = now, time.time()
+            elif now and time.time() - since >= quiet:
+                return now
+            time.sleep(2)
+        raise RuntimeError(f"{what}: not still within {timeout} s ({was})")
+
+    def previous():
+        if not args.server or not has_su(dev):
+            st["skip"] = "no --server" if not args.server else "no su on this image: the stores cannot be read on a release build"
+            return {"ok": True, "skipped": st["skip"]}
+        install(dev, args.prev_apk)
+        dev.shell("am", "start", "-W", "-n", ACTIVITY, timeout=60)
+        dev.tap_text("^Not now$", timeout=15)
+        line = set_server(dev, args.server)
+        if not line or not line.startswith("Connected"):
+            return fail(f"Settings > Sources: {line}")
+        open_map(dev, *PARADISE, 13, cold=True)
+        time.sleep(5)  # the link's camera move ends before the press
+        w, h, _ = screen(dev)
+        long_press(dev, w // 2, h // 2)
+        dev.tap_text("^Download around here$", timeout=15)
+        dev.tap_text("^Download$", timeout=60)  # there once the sizes are known
+        n = still("the area's tiles", lambda: len(store_listing(dev, STORE_NEW)), 900)
+        texts, png = rows("upgrade-area-before")
+        if any(re.match(AREA_MOVING, t) for t in texts):
+            return fail(f"the area is not finished: {texts[:20]}")
+        st.update(before=stores_as_root(dev, areas_part), rows=texts)
+        return {"ok": True, "server": line, "tiles": n, "rows": texts[:40], "png": png}
+
+    def moved():
+        if st.get("skip"):
+            return {"ok": True, "skipped": st["skip"]}
+        out = dev.adb("install", "-r", new_apk, timeout=300, check_ok=False)
+        if "Success" not in out:
+            return fail(f"install -r: {out.strip()[-200:]}")
+        dev.adb("logcat", "-c", "-b", "crash", check_ok=False)
+        open_map(dev, *PARADISE, 13, cold=True)
+        t0 = time.time()
+        blocks = f"/data/data/{PACKAGE}/{areas_part.BLOCKS}"
+        still("the move", lambda: (len(store_listing(dev, blocks)), len(store_listing(dev, STORE_NEW))) if store_listing(dev, blocks) else None, 900)
+        seconds = round(time.time() - t0)
+        texts, png = rows("upgrade-area-after")
+        now = areas_part.kept(st["before"], stores_as_root(dev, areas_part))
+        bad = moved_area_problems(len(st["before"]), now, st["rows"], texts)
+        return {"ok": not bad, "tiles": now, "seconds": seconds, "rows": texts[:40], "png": png, **({"error": "; ".join(bad)} if bad else {})}
+    return [("area-previous", previous), ("area-moved", moved), ("area-alive", lambda: alive_and_clean(dev))]
+# end T572b
 
 
 # --- permissions (c) -----------------------------------------------------------------------------------------------

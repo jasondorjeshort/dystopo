@@ -263,7 +263,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         /** The unique work's name. */
         const val UNIQUE = "area-download"
         const val TAG = "DystopoResume"
-        private const val CHANNEL = "area-downloads"
+        internal const val CHANNEL = "area-downloads" // T572b: the mover's notification too
         private const val NOTIFICATION_ID = 156
         private const val WATCH_MS = 2_000L
         const val PAUSE_REASON = "paused by the system: "
@@ -391,7 +391,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         private fun stopStaleForeground(context: Context) {
             if (Foreground.screenSeen || active.get() > 0 || buildActive.get() > 0) return
             val nm = context.getSystemService(NotificationManager::class.java)
-            if (nm.activeNotifications.none { it.id == NOTIFICATION_ID || it.id == BUILD_NOTIFICATION_ID }) return
+            if (nm.activeNotifications.none { it.id == NOTIFICATION_ID || it.id == BUILD_NOTIFICATION_ID || it.id == io.github.jasondorjeshort.dystopo.app.blocks.BlockMoveWorker.NOTIFICATION_ID }) return
             context.startService(androidx.work.impl.foreground.SystemForegroundDispatcher.createStopForegroundIntent(context))
             Log.i(TAG, "a start without a screen: an ended run's notification posted again by the restarted foreground service; stopped")
         }

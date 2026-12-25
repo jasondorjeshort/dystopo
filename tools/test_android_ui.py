@@ -2118,3 +2118,13 @@ assert ui.first_second_faults("down-beyond-open", "horizon", [_own, _none], True
 assert ui.first_second_faults("down-beyond-open", "horizon", [_own, {**_own, "fromM": 74890}], True, stands=False) == ["down-beyond-open: land swept 74890 m away drawn, past 50000 m"]
 print("test_android_ui (T534): ok")
 # end T534
+
+# T572b: an area the published build downloaded, across the upgrade.
+_kept = {"lost": 0, "changed": 0, "examples": [], "loose": 30, "blocks": 900, "both": 0}
+assert ui.moved_area_problems(930, _kept, ["Your areas", "Around here, 25 December", "12 MB"], ["Your areas", "Around here, 25 December", "11 MB"]) == []
+for _more, _rows, _before, _says in (({"lost": 1}, [], 930, "1 tiles gone"), ({"changed": 2}, [], 930, "2 with other bytes"), ({"both": 80}, [], 930, "110 loose"),
+                                     ({"blocks": 100}, [], 930, "100 of 930"), ({}, ["Your areas"], 930, "lost lines: ['Your areas']"), ({}, [], 40, "no area")):
+    _got = ui.moved_area_problems(_before, {**_kept, **_more}, _rows, [])
+    assert len(_got) == 1 and _says in _got[0], (_says, _got)
+print("test_android_ui (T572b): ok")
+# end T572b

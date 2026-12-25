@@ -160,6 +160,9 @@ object PlaceSearch {
     @Volatile var states: List<State> = emptyList()
         private set
 
+    /** T572b: whether a run goes on now, asked of the run itself; [busy] is as the last question found it. */
+    val running: Boolean get() = phase != null
+
     /** Whether something is loaded or built now. */
     val busy: Boolean get() = states.any { it.busy }
 
