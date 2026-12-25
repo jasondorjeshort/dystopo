@@ -361,6 +361,39 @@ class ServedTilesTest {
         assertTrue("servedTiles.aheadOver(OsmSourceRefresh.SOURCE_ID)" in steps, steps)
     }
 
+    /** Lines loaded ahead over half a download are drawn again once the rest of it landed; a source replaced with nothing loaded ahead forgets them. */
+    @Test
+    fun linesLoadedAheadAreDrawnAgainOverWhatLandsLater() {
+        val kinds = listOf("dem", "contours", "shade")
+        val half = area + none
+        val s = ServedTiles()
+        for (k in kinds) s.loadingAhead(k, 100)
+        s.note(lines, half, at = 110)
+        s.madeAgain(kinds, 200)
+        for (k in kinds) s.aheadOver(k)
+        assertEquals(listOf(lines), s.stale({ true }) { area + area })
+        s.note(lines, half, at = 310)
+        s.madeAgain(kinds, 400)
+        assertEquals(emptyList(), s.stale({ true }) { area + area }, "replaced directly: the map asks for its tiles anew")
+    }
+
+    /**
+     * The elevation's sources are loaded ahead too, under hidden layers. With a download of 38 s on the emulator the first refresh drew lines
+     * over half the elevation, their notes were dropped as the sources were replaced, and the rest of it was never drawn.
+     */
+    @Test
+    fun theElevationSourcesSayWhenTheyAreLoadedAhead() {
+        val text = File("..", "androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/online/DemSourceRefresh.kt").readText()
+        val start = text.substringAfter("object SeamlessDemRefresh {").substringAfter("    fun start(").substringBefore("\n    }")
+        val at = start.indexOf("val at = System.currentTimeMillis()")
+        assertTrue(at >= 0 && at < start.indexOf("style.addSource(s)"), "the time is taken before the first new source is there")
+        val said = start.indexOf("for (id in DemSourceRefresh.SOURCE_IDS) servedTiles.loadingAhead(id, at)")
+        assertTrue(said >= 0 && said < start.indexOf("whenIdle(app, style)"))
+        val end = start.substringAfter("        fun end(").substringBefore("\n        }")
+        assertTrue("for (id in DemSourceRefresh.SOURCE_IDS) servedTiles.aheadOver(id)" in end, end)
+        assertEquals(1, Regex("running = false").findAll(start).count(), "however it ends, it ends there")
+    }
+
     /** What an area brings or takes away is drawn at once, whatever refresh is coming. */
     @Test
     fun anAreaNeverWaits() {
