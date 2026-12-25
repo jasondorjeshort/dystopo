@@ -26,16 +26,21 @@ class RegionPickerTest {
         assertEquals(DETAIL_LESS, regionDetail(6.0), "a state view opens at less detail")
     }
 
-    /** What the button opens with on a 411 by 891 dp phone at Mount Rainier (`viewBand`, 150 dp of controls at the top): a z10, a z11 and a z12 view. */
+    /** What the button opens with on a 411 by 891 dp phone at Mount Rainier, 150 dp of controls at the top and 130 at the bottom: all the user saw between them. */
     @Test
     fun aViewOfRainierOpensAtADownloadOfTensOfMegabytes() {
-        fun line(zoom: Double, box: PackBounds): String {
-            val a = regionArea(box, AreaDetail.byKey(regionDetail(zoom))!!, null)
+        val pane = Pane(411f, 891f, 1f)
+        fun line(zoom: Double, detail: String = regionDetail(zoom)): String {
+            val now = EditorCamera(46.853, -121.76, zoom)
+            val o = opening(now.corners(seenBand(pane, 150f, 130f), pane), zoom, 0.0, pane, viewBand(411f, 891f, 150f, 1f), 1.0) { now.corners(viewBand(411f, 891f, 150f, 1f), pane) }!!
+            val a = regionArea(AreaDraw.area(o.ring).bounds, AreaDetail.byKey(detail)!!, null)
             return fetchLine(areaFetch(AreaManifest.tileItems(a, a.demZooms(6, 15), a.osmZooms(14)), "s", direct = false, held = null))
         }
-        assertEquals("Downloads about 79 MB (1,366 tiles)", line(10.0, PackBounds(-121.8736, 46.8522, -121.6464, 46.9841)), "at Full 2,294 tiles, 221 MB")
-        assertEquals("Downloads about 56 MB (886 tiles)", line(11.0, PackBounds(-121.8168, 46.8526, -121.7032, 46.9186)), "at Full 1,286 tiles, 117 MB")
-        assertEquals("Downloads about 75 MB (774 tiles)", line(12.0, PackBounds(-121.7884, 46.8528, -121.7316, 46.8858)))
+        assertEquals("Downloads about 98 MB (1,788 tiles)", line(10.0))
+        assertEquals("Downloads about 71 MB (1,206 tiles)", line(11.0))
+        assertEquals("Downloads about 100 MB (1,110 tiles)", line(12.0))
+        assertEquals("Downloads about 386 MB (3,676 tiles)", line(10.0, DETAIL_FULL))
+        assertEquals("Downloads about 174 MB (1,878 tiles)", line(11.0, DETAIL_FULL))
     }
 
     @Test
