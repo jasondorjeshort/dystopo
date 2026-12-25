@@ -59,6 +59,12 @@ A read-only reading of both runs' `features-sky.json` against `AgreeRoutes.kt` (
   3. The answer names the zoom it was read at (about line 658), so the z9 cells are called "zoom 14".
   It breaks the read's own rule, "everything the phone holds is ranked by stored depth at the point" (ADR 0066 decision 3).
 - What the point has is kept for 30 s (`HERE_MS`), so a z14 tile the sky views fetch there is seen only by a later read.
+- **A second case where the readout can differ (read from the code at T569's 90b5a506, not seen on a phone):** a tile that a map's
+  box cuts and that was also viewed online, with an online source that stores deeper than the map (its stored maximum above
+  the map's, under "More detail from online"). The sky views then leave the map out and take the online tile whole
+  (`HeldFirst.of`, `onlineByDepth`). The readout and the composed point read never do: `PointRead`'s `HeldFirst` is made with
+  `onlineByDepth = false`, and `ComposedCells` puts the maps `cut` names first whatever the online source stores. So over the same tile the views
+  stand on the online cells and the readout on the map's. With the phone's own sources as they are set (views to z12) and a map to z14 it does not arise.
 
 ## Next
 
@@ -67,4 +73,4 @@ extend the record (a held zoom set, or different sources) or fix the read if sou
 tolerance is not widened without that evidence.
 
 T454b did the first half. The mend is the depth itself: a map past its box counts at the zoom of the tile that reaches the
-point, not at its maximum. T572a has it, as part of one depth rule for every reader.
+point, not at its maximum. T572a has it, as part of one depth rule for every reader, and the second case with it.

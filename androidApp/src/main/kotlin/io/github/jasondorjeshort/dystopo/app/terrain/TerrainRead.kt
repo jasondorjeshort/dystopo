@@ -284,7 +284,7 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
  * same ([Pack.wholeElevation]).
  */
 class HeldMap(val id: String, val minZoom: Int, val pyramid: DemPyramid, val source: ElevationSource, val wholeTiles: Boolean = false) {
-    /** [source] as it is asked in a tile its box cuts: with [wholeTiles] the whole tile, past the box too and with no fade, as the map draws it. */
+    /** [source] as it is asked in a tile its box cuts: with [wholeTiles] the whole tile, past the box too and with no fade. */
     val inCutTile: ElevationSource = if (wholeTiles) ElevationSource(source.name, source.maxZoom, source.bounds, source.reach, source.dateMs, whole = true, read = source.read) else source
 
     companion object {
@@ -301,9 +301,10 @@ class HeldMap(val id: String, val minZoom: Int, val pyramid: DemPyramid, val sou
 /**
  * T569 (ADR 0089 item 5, ADR 0077): the sources [MergedTerrain.read] asks first in an elevation tile, so the sky views stand on the
  * ground the map draws: what the door ([HeldTiles.at]) has first there, as `TileService.demTile` reads it. A downloaded area's
- * tile and a browsed one ([browsed], the online source, which reads its cache first) whole, but where a map's box cuts the tile the
- * map's cells first inside its box ([cut]); a map's, or, across a finer map's edge, all the maps meeting there in
- * [MergedTerrain.order] ([MergedTile.joins]). Where nothing has the tile itself, whoever has
+ * tile and a browsed one ([browsed], the online source, which reads its cache first) whole; a map's, or, across a finer map's edge,
+ * all the maps meeting there in [MergedTerrain.order] ([MergedTile.joins]). One case departs from the drawing: where a map's box
+ * cuts the tile and one was browsed there, the map draws the browsed tile, and the views read the map's cells first ([cut]; T572a
+ * has the drawing's order). Where nothing has the tile itself, whoever has
  * the nearest wider one; before an area's wider tile the online source's deeper ones ([finer]: none shallower than the zoom it is
  * given, so offline a coarse tile viewed earlier never goes before the area's) where no map lies, as the map asks them there, and
  * with [onlineByDepth] where it stores deeper. With no [areas] given (the point read) [browsed] reads their tiles too. The answers
@@ -344,7 +345,7 @@ class HeldFirst(
 
     /**
      * The maps that store zoom [z] and whose box cuts the tile, in [MergedTerrain.order]: their cells count inside the box, whatever
-     * is browsed there (the phone's own online tile below z12 has half the detail, which took 22 m off a summit); a browsed tile
+     * is browsed there, which the map draws instead (the phone's own online tile below z12 has half the detail, which took 22 m off a summit); a browsed tile
      * fills what lies past the box, where the map does not hold its edge tiles whole ([HeldMap.inCutTile]).
      */
     fun cut(z: Int, x: Int, y: Int): List<ElevationSource> {

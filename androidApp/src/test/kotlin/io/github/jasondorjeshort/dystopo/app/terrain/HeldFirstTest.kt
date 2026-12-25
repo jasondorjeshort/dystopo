@@ -267,6 +267,30 @@ class HeldFirstTest {
         assertEquals(9f, p.height(14))
     }
 
+    /**
+     * What it does now, not a rule: two maps whose boxes both cut one tile. A viewed tile there takes nothing from maps that may be
+     * cut: they fade into each other and into it. Of maps whose edge tiles are whole the deeper answers alone in the whole tile,
+     * where without the viewed tile the two are joined.
+     */
+    @Test
+    fun twoMapsCuttingOneTileAreJoinedButWholeOnesNotOnceItWasViewed() {
+        val (z, x, y) = tile(13)
+        fun box(part: Double) = PackBounds(-122.5, 46.0, WebMercator.xToLon(x + part, z), 47.5)
+        fun row(whole: Boolean, viewed: Boolean): List<Float> {
+            val maps = listOf(OneMap("fine", 1f, 14, box(0.5), wholeTiles = whole), OneMap("wide", 2f, 13, box(0.85), wholeTiles = whole))
+            val p = Phone(maps, emptyList(), browsed = if (viewed) setOf(tile(z)) else emptySet(), online = net)
+            return p.read(MercatorWindow(z, x * 256, y * 256 + 128, 256, 1)).values.toList()
+        }
+        fun joined(r: List<Float>, what: String) {
+            assertEquals(listOf(1f, 2f, 9f), listOf(r[32], r[170], r[250]), what)
+            assertTrue(r[120] > 1f && r[120] < 2f && r[212] > 2f && r[212] < 9f, "$what: a fade at each box")
+        }
+        joined(row(whole = false, viewed = true), "cut, viewed")
+        joined(row(whole = false, viewed = false), "cut, not viewed")
+        joined(row(whole = true, viewed = false), "whole, not viewed")
+        assertEquals(setOf(1f), row(whole = true, viewed = true).toSet(), "whole, viewed")
+    }
+
     @Test
     fun thePointAndTheComposedReadTakeAMapsCellsInATileItsBoxCuts() {
         val (z, x, y) = tile(14)
