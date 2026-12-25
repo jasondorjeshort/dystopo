@@ -53,7 +53,10 @@ internal class LoopArea(
     val cancelled: Boolean = false,
     /** Its tiles are being moved into blocks in this process, or are sure to be: nothing is asked for it until that is over (T572b). */
     val gated: Boolean = false,
-    /** It lies in blocks alone: the mover passed it, or a pass of this loop was whole. Before that its record speaks, not its blocks. */
+    /**
+     * Its blocks say how it stands: all of it lies in them, or a pass of this loop looked at every one ([Reconciler.Ended.looked]). Before that its
+     * record speaks: what a finished area lacks after an upgrade may have come from a mounted map, and nobody has missed it.
+     */
     val settled: Boolean = true,
     /** Unfinished, and goes on by itself. */
     val resumes: Boolean = false,
@@ -198,6 +201,9 @@ internal class Reconciler(
     class Ended(val reason: Reason, val tap: Asks.Tap?, val left: Int?, val heldBack: Int, val fetched: Int, val failed: Int, val replaced: Int, val looseLeft: Boolean, val why: String?) {
         /** Nothing is needed any more: the area lies in blocks. */
         val whole: Boolean get() = left == 0 && heldBack == 0
+
+        /** Every block was looked at: what is missing now was asked for and did not come. */
+        val looked: Boolean get() = reason == Reason.DONE && left != null
     }
 
     /**

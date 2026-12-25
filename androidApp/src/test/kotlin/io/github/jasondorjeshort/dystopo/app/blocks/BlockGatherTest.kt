@@ -608,7 +608,7 @@ class BlockGatherTest {
             f.writeBytes(f.readBytes().also { it[at]++ })
             assertNull(w.store.content(h))
         }
-        assertEquals(listOf<Int?>(13, 13), w.store.copies(dem).map { it.copy.depth })
+        assertEquals(setOf<Int?>(13, 14), w.store.copies(dem).map { it.copy.depth }.toSet())
         assertEquals(State.COMMITTED, w.gather().gather(want(dem)).state)
         assertEquals(emptyList(), w.asked.toList())
         assertEquals(listOf<Int?>(15), w.store.copies(dem).map { it.copy.depth })

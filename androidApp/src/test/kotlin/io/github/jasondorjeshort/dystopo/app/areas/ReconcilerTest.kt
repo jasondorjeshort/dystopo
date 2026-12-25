@@ -13,12 +13,14 @@ import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.Ask
 import io.github.jasondorjeshort.dystopo.areas.BlockClock
+import io.github.jasondorjeshort.dystopo.areas.BlockContent
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockName
 import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
+import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.CellKey
@@ -222,7 +224,8 @@ class ReconcilerTest {
         override fun began(area: LoopArea, tap: Asks.Tap?): Boolean = true.also { change(area.id) { it.copy(pinned = true, cancelled = false) } }
         override fun ended(area: LoopArea, end: Reconciler.Ended) {
             ends += end
-            if (end.whole) change(area.id) { it.copy(done = true, settled = true, resumes = false) }
+            if (end.whole) change(area.id) { it.copy(done = true, resumes = false) }
+            if (end.looked) change(area.id) { it.copy(settled = true) }
         }
         private fun change(id: String, by: (Rec) -> Rec) = synchronized(lock) {
             val next = recs.map { if (it.id == id) by(it) else it }
@@ -486,6 +489,35 @@ class ReconcilerTest {
             val s = p.loop.standing("a")!!
             assertEquals(listOf<Any>(true, 0, 0, s.tiles), listOf(s.speaks, s.missing, s.newer, s.tilesHeld))
         }
+    }
+
+    /** A tile that an older app took from a mounted map is not said to be missing before a pass asked for it and it did not come. */
+    @Test
+    fun whatAnUpgradeLeftOutIsMissingOnceAPassFoundItSo() {
+        val w = World()
+        val p = phone(w, a.copy(done = true, settled = false))
+        w.loosen(a)
+        val hole = "s/osm@v1/12/660/1440.pbf"
+        // As the mover leaves it: the block kept aside, without the one tile.
+        val key = keyOf(hole)
+        val tiles = HashMap<Int, BlockTile>()
+        BlockTiles.forEach(key, 12) { z, x, y ->
+            val name = "s/osm@v1/$z/$x/$y.pbf"
+            val bytes = w.loose.remove(name)
+            if (name != hole) tiles[BlockTiles.index(key, z, x, y)] = BlockTile(bytes, MapSchema.OUTDOORS)
+        }
+        p.store.stage(BlockContent(key, BlockGather.metaOf("s/osm@v1"), w.clock, tiles))
+        w.failing += "12/660/1440.pbf"
+        p.rest()
+        assertEquals(listOf<Any>(0, false, true), listOf(w.requests.size, p.loop.standing("a")!!.speaks, p.recs.single().done), "nobody asked")
+        p.loop.tap("a")
+        p.rest()
+        assertEquals(setOf(hole), w.requests.toSet())
+        assertEquals(listOf<Any>(true, 1, true), p.loop.standing("a")!!.let { listOf(it.speaks, it.missing, p.recs.single().done) })
+        w.failing.clear()
+        p.rest()
+        p.assertMet("it came")
+        assertEquals(setOf(hole), w.requests.toSet())
     }
 
     /** What the download's end once did by itself: an Update killed before the older blocks went leaves none after the next start. */
