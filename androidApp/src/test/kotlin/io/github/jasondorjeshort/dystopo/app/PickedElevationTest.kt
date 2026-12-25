@@ -403,10 +403,10 @@ class PickedElevationTest {
         phone.area = { a, b, _ -> a == 13 && b == x / 4 * 2 }
         assertTrue(phone.ruled(allowed = true, w = look).asks, "over an area's ground")
         assertFalse(phone.ruled(allowed = false, w = look).asks)
-        assertFalse(PickRule(false, { true }) { _, _, _ -> false }.asks(look(), true), "no source set")
+        assertFalse(PickRule(false, { true }, { _, _, _ -> false }).asks(look(), true), "no source set")
         // Inside the map with nothing of an area's near, the map makes it alone.
         phone.area = { _, _, _ -> false }
-        assertFalse(PickRule(true, { true }) { _, _, _ -> false }.ours(look(), inside = true, near = true))
+        assertFalse(PickRule(true, { true }, { _, _, _ -> false }).ours(look(), inside = true, near = true))
     }
 
     // ---- the decoded tiles ----
