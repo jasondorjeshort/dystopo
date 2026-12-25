@@ -236,6 +236,36 @@ class LooseTilesOfAreaTest {
         assertEquals(HeldHere.Verdict.ALL, chip())
     }
 
+    /** The area at Full detail as the chip takes it (`Areas.holdings`), all of it in blocks but the map tiles of [without]. */
+    private fun fullDetail(vararg without: Triple<Int, Int, Int>): HeldHere.Holding {
+        fun save(key: BlockKey, set: String, version: String) = store.commit(BlockContent(key, BlockMeta.of(set, BlockVersion(version)), 7,
+            (tilesOf(BlockTiles.whole(key, key.deepest), key) - without.toSet()).associate { (z, x, y) -> BlockTiles.index(key, z, x, y) to BlockTile(byteArrayOf(1), MapSchema.OUTDOORS) }))
+        save(block, "s/osm", "v1")
+        for (y in 2880..2883) for (x in 1320..1323) save(BlockKey(BlockLayer.ELEVATION, 13, x, y), "s/dem", "20261201T000000")
+        val r = record(top = 15, state = "done", blocksOnly = true)
+        return HeldHere.Holding("Paradise", HeldHere.Kind.AREA, box, 15, 15, routing = false, cells = AreaCopies.byTiles(copies(r).holding(), 15, 15))
+    }
+
+    /** Full detail asks to z15, where no source has a map tile: held is the map to its deepest level, z14, and the elevation to z15. */
+    @Test
+    fun fullDetailIsHeldWithTheMapToItsDeepestLevel() {
+        val here = fullDetail()
+        for ((z, x, y) in listOf(Triple(11, 330, 720), Triple(14, 2640, 5760), Triple(15, 5280, 11520))) assertTrue(here.cells!!(z, x, y), "$z/$x/$y")
+        assertEquals(HeldHere.Verdict.ALL, HeldHere.held(box, HeldHere.Ask("full", routing = false), listOf(here)).verdict)
+    }
+
+    /** One map tile of the deepest level is missing: the area is not held there, nor in any square above it; beside it, it is. */
+    @Test
+    fun fullDetailIsNotHeldWhereATileOfTheDeepestLevelIsMissing() {
+        val here = fullDetail(without = arrayOf(Triple(14, 2643, 5762)))
+        for ((z, x, y) in listOf(Triple(11, 330, 720), Triple(12, 660, 1440), Triple(13, 1321, 2881), Triple(14, 2643, 5762), Triple(15, 5286, 11524)))
+            assertFalse(here.cells!!(z, x, y), "$z/$x/$y")
+        assertTrue(here.cells!!(14, 2642, 5762), "the tile beside it")
+        val held = HeldHere.held(box, HeldHere.Ask("full", routing = false), listOf(here))
+        assertEquals(HeldHere.Verdict.PART, held.verdict)
+        assertEquals(63.0 / 64, held.shareAtDetail)
+    }
+
     @Test
     fun theMarkIsWrittenOnlyWhenSetAndAnOlderAppDropsIt() {
         val plain = record()
