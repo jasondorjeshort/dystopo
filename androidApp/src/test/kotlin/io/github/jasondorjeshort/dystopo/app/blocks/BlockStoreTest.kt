@@ -481,7 +481,7 @@ class BlockStoreTest {
         val s = store()
         val old = s.commit(block(map, v1, 1))
         val there = ArrayList<List<String>>()
-        s.onPlaced = { k -> there += s.files(k).map { it.meta.version.name }.sorted() }
+        s.onPlaced = { k -> there += s.files(k).mapNotNull { it.meta.version.name }.sorted() }
         val was = s.changes
         s.commit(block(map, v2, 2), listOf(old.id))
         assertEquals(listOf(listOf("v1", "v2")), there.toList())

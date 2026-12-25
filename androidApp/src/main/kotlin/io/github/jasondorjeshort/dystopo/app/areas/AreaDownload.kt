@@ -58,8 +58,8 @@ import java.util.concurrent.atomic.AtomicLong
  * 2. Every DEM and vector tile of the manifest goes through the online fetcher (the same path the map uses, so the
  *    map later finds them in the cache with the network off), six at a time, low zooms first. Tiles a pack already
  *    holds are skipped; tiles already cached are not fetched again, so running the download again resumes it.
- *    Each fetched tile is checked (a DEM tile must be a PNG, a vector tile must not fail to unzip); a bad one is
- *    dropped from the cache and counted under `invalid`. Failed tiles are tried once more at the end.
+ *    Each fetched tile is checked from its first byte to its last ([isTile]); a bad one is dropped from the cache,
+ *    counted under `invalid` and a failed tile. Failed tiles are tried once more at the end.
  * 3. With `contours`, the contour tiles of the corridor are made and cached too (they are otherwise made on the
  *    phone when first shown, from the cached DEM, also offline).
  *

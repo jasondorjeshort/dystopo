@@ -314,14 +314,14 @@ class BlockGatherTest {
         w.whole(dem, "s/dem@v1")
     }
 
-    /** A copy with no version may have been fetched anew by an older app over this one: only what is the same goes. */
+    /** Beside a saved block only the loose copies with the same bytes go, with a version or without. */
     @Test
-    fun aLooseCopyThatDiffersStaysWhereNoVersionTellsWhichIsNewer() {
-        val w = world { version = "" }
-        val c = content(dem, BlockGather.metaOf("s/dem"), tiles(dem))
+    fun aLooseCopyThatDiffersFromTheBlocksStays() = listOf("" to "s/dem", "v1" to "s/dem@v1").forEach { (v, copy) ->
+        val w = world { version = v }
+        val c = content(dem, BlockGather.metaOf(copy), tiles(dem))
         w.store.commit(c)
-        for ((z, x, y) in tiles(dem).take(5)) w.cache.put(name("s/dem", z, x, y), c.tiles.getValue(BlockTiles.index(dem, z, x, y)).bytes!!)
-        val newer = tiles(dem)[2].let { (z, x, y) -> name("s/dem", z, x, y) }
+        for ((z, x, y) in tiles(dem).take(5)) w.cache.put(name(copy, z, x, y), c.tiles.getValue(BlockTiles.index(dem, z, x, y)).bytes!!)
+        val newer = tiles(dem)[2].let { (z, x, y) -> name(copy, z, x, y) }
         w.cache.put(newer, byteArrayOf(1, 2, 3))
         val end = w.gather().gather(want(dem))
         assertEquals(listOf<Any>(State.HELD, true), listOf(end.state, end.looseLeft))

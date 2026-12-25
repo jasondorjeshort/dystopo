@@ -2,7 +2,7 @@
 """T572a: a stand-in for the public vector tile host, on this PC, over a PMTiles archive: for a device step that needs direct mode's
 own rules (its cap, four requests at once) without asking the public host.
 
-    python -I tools/osm-standin.py <archive.pmtiles> [--port 8829] [--build standin1] [--delay-ms 0] [--everywhere]
+    python -I tools/osm-standin.py <archive.pmtiles> [--port 8829] [--build standin1] [--delay-ms 0] [--everywhere] [--front http://127.0.0.1:8828]
 
 The phone (debug build): `POST /firstrun/direct/osm-base?url=http://10.0.2.2:<port>/planet`; `default` goes back.
 
@@ -10,7 +10,12 @@ The phone (debug build): `POST /firstrun/direct/osm-base?url=http://10.0.2.2:<po
 - `GET /planet/<build>/<z>/<x>/<y>.pbf`: the archive's tile; 200 with no bytes inside the archive's box where it has none (the source
   has a tile there, an empty one), 404 outside the box; with `--everywhere` the box is repeated over the world, for an area larger than
   the archive.
-- `GET /_log`: requests answered, by status, `planet` and `tiles`; `most` open at once. `POST /_log/clear`.
+- `GET /_log`: requests answered, by status, `planet` and `tiles`; `most` open at once; `paths` (each path asked for, with how often).
+  `POST /_log/clear`.
+- `POST /_build?name=<build>`: from now on the source is at that version, and the one before is gone.
+- With `--front`, every other path is asked of that tile server and passed on as it answers: a phone with `http://10.0.2.2:<port>` as its
+  server. `POST /_fault?route=dem&what=page|cut&every=n`: from now on every n-th tile of that route is a page with status 200, or its
+  bytes without the last ones; `what=none` ends it. `faults` in the log counts them.
 """
 import argparse
 import gzip
@@ -21,6 +26,11 @@ import struct
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+PAGE = b"<!DOCTYPE html><html><head><title>Sign in</title></head><body>Sign in to this network</body></html>"
 
 
 class Archive:
@@ -142,8 +152,30 @@ def answer(archive, build, path, host, everywhere=False):
     return 404, b"", {}
 
 
-def server(archive, build, port, delay_s=0.0, everywhere=False):
-    log, lock = {"planet": 0, "tiles": 0, "status": {}, "open": 0, "most": 0}, threading.Lock()
+def passed_on(front, method, path, body, headers):
+    """(status, body, headers) of the tile server behind this one."""
+    keep = {k: v for k, v in headers.items() if k.lower() not in ("host", "connection", "content-length", "transfer-encoding")}
+    q = urllib.request.Request(front + path, data=body if method == "POST" else None, headers=keep, method=method)
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(q, timeout=300) as a:
+            status, got, back = a.status, a.read(), a.headers
+    except urllib.error.HTTPError as e:
+        status, got, back = e.code, e.read(), e.headers
+    except OSError as e:
+        return 502, str(e).encode(), {}
+    return status, got, {k: v for k, v in back.items() if k.lower() not in ("connection", "content-length", "transfer-encoding", "date", "server")}
+
+
+def spoiled(what, body, headers):
+    """An answer that is no tile: a page, or the tile without its last bytes."""
+    if what == "page":
+        return PAGE, {"Content-Type": "text/html"}
+    return body[:-min(20, len(body) // 2)], headers
+
+
+def server(archive, build, port, delay_s=0.0, everywhere=False, front=None):
+    log, lock = {"planet": 0, "tiles": 0, "status": {}, "open": 0, "most": 0, "faults": 0, "paths": {}}, threading.Lock()
+    now = {"build": build, "fault": None, "seen": 0}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -160,9 +192,36 @@ def server(archive, build, port, delay_s=0.0, everywhere=False):
             self.wfile.write(body)
 
         def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            path, q = self.path.split("?")[0], dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
+            if front and not path.startswith("/_"):
+                return self.reply(*passed_on(front, "POST", self.path, body, self.headers))
+            known = True
             with lock:
-                log.update({"planet": 0, "tiles": 0, "status": {}, "most": log["open"]})
-            self.reply(200 if self.path == "/_log/clear" else 404, b"{}", {"Content-Type": "application/json"})
+                if path == "/_log/clear":
+                    log.update({"planet": 0, "tiles": 0, "status": {}, "most": log["open"], "faults": 0, "paths": {}})
+                elif path == "/_build" and q.get("name"):
+                    now["build"] = q["name"]
+                elif path == "/_fault" and q.get("what") in ("page", "cut", "none"):
+                    now["fault"], now["seen"] = None if q["what"] == "none" else (q.get("route", "dem"), q["what"], max(1, int(q.get("every", 1)))), 0
+                else:
+                    known = False
+            self.reply(200 if known else 404, b"{}", {"Content-Type": "application/json"})
+
+        def answered(self):
+            path = self.path.split("?")[0]
+            if not front or path.startswith("/planet"):
+                return answer(archive, now["build"], self.path, self.headers.get("Host") or f"127.0.0.1:{port}", everywhere)
+            status, body, headers = passed_on(front, "GET", self.path, None, self.headers)
+            fault = now["fault"]
+            if fault and status == 200 and body and path.startswith(f"/{fault[0]}/") and len(path.split("/")) == 5:
+                with lock:
+                    now["seen"] += 1
+                    hit = now["seen"] % fault[2] == 0
+                    log["faults"] += hit
+                if hit:
+                    body, headers = spoiled(fault[1], body, headers)
+            return status, body, headers
 
         def do_GET(self):
             if self.path == "/_log":
@@ -174,12 +233,13 @@ def server(archive, build, port, delay_s=0.0, everywhere=False):
             try:
                 if delay_s:
                     time.sleep(delay_s)
-                status, body, headers = answer(archive, build, self.path, self.headers.get("Host") or f"127.0.0.1:{port}", everywhere)
+                status, body, headers = self.answered()
             finally:
                 with lock:
                     log["open"] -= 1
             with lock:
                 log["planet" if self.path.split("?")[0] == "/planet" else "tiles"] += 1
+                log["paths"][self.path.split("?")[0]] = log["paths"].get(self.path.split("?")[0], 0) + 1
                 log["status"][str(status)] = log["status"].get(str(status), 0) + 1
             try:
                 self.reply(status, body, headers)
@@ -196,8 +256,9 @@ def main(argv=None):
     ap.add_argument("--build", default="standin1", help="the version it says it has")
     ap.add_argument("--delay-ms", type=int, default=0, help="before each answer")
     ap.add_argument("--everywhere", action="store_true", help="repeat the archive's box over the world")
+    ap.add_argument("--front", help="a tile server that every other path is passed on to")
     a = ap.parse_args(argv)
-    s = server(Archive(a.archive), a.build, a.port, a.delay_ms / 1000, a.everywhere)
+    s = server(Archive(a.archive), a.build, a.port, a.delay_ms / 1000, a.everywhere, a.front)
     print(json.dumps({"port": a.port, "build": a.build, "url": f"http://10.0.2.2:{a.port}/planet"}), flush=True)
     s.serve_forever()
 

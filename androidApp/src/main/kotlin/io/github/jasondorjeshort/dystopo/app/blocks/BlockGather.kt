@@ -403,21 +403,20 @@ internal class BlockGather(
 
     /**
      * The loose copies of tiles a saved block of [copy] has go, once its name is on the disk: a kill came between the two, or the
-     * folder could not be synced then. Whether any is left: a copy without a version may have been fetched anew by an older app, so
-     * there only the same bytes go (T572b takes the others in), and none goes for a tile the block says the source has not.
+     * folder could not be synced then. Only the same bytes go: one that differs stays loose, and so does one of a tile the block says
+     * the source has not (T572b has the same rule). Whether any is left.
      */
     private fun doubled(key: BlockKey, copy: String): Boolean {
         val files = held.files(copy, key).filter { !it.staged }
         val double = loose(key, copy, (0 until BlockTiles.whole(key, key.holds).count).toSet())
         if (double.isEmpty()) return false
         if (io.github.jasondorjeshort.dystopo.app.areas.RED) return true
-        val named = '@' in copy
         val secured = HashMap<String, Boolean>()
         val go = double.filter { k ->
             val (z, x, y) = OnlineFetcher.tileOfPath(k.substring(copy.length + 1)) ?: return@filter false
             val h = files.firstOrNull { store.tilesOf(it).has(BlockTiles.index(key, z, x, y)) } ?: return@filter false
             val b = (store.tile(h, z, x, y) as? TileAnswer.Here)?.tile?.bytes ?: return@filter false
-            (named || same(b, held.loose.read(copy, z, x, y, key.layer.ext))) && secured.getOrPut(h.id) { store.secured(h) }
+            same(b, held.loose.read(copy, z, x, y, key.layer.ext)) && secured.getOrPut(h.id) { store.secured(h) }
         }
         if (go.isNotEmpty()) runCatching { dropLoose(go) }
         return loose(key, copy, (0 until BlockTiles.whole(key, key.holds).count).toSet()).isNotEmpty()
