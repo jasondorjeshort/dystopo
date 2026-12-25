@@ -1,8 +1,11 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
+import io.github.jasondorjeshort.dystopo.app.ContourCache
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -34,5 +37,31 @@ class ContourSeamKeyTest {
         val a = OnlineTiles.contourKey(key, listOf(Triple(12, 662, 1441), Triple(12, 661, 1442)))
         val b = OnlineTiles.contourKey(key, listOf(Triple(12, 661, 1442), Triple(12, 662, 1441), Triple(12, 661, 1442)))
         assertEquals(a, b)
+    }
+
+    // ---- T568: tiles made from the pick ----
+
+    @Test
+    fun aTileOfThePickIsNamedByItsElevationAndOneIsKept() {
+        val root = Files.createTempDirectory("picks").toFile()
+        try {
+            val cache = TileCache(root, 1 shl 20)
+            val k = ContourCache.key(ContourCache.dirName("ft", 512, ContourCache.PICK), 13, 1310, 2860)
+            assertEquals("v2-ft-512-pick/13/1310/2860.pick-00aa.pbf", ContourCache.pickedKey(k, "00aa").replace(ContourCache.VERSION, "v2"))
+            ContourCache.putPicked(cache, k, "00aa", byteArrayOf(1))
+            ContourCache.putPicked(cache, k.replace("/2860", "/28600"), "00aa", byteArrayOf(9))
+            ContourCache.putPicked(cache, k, "00bbn", byteArrayOf(2))
+            assertNull(cache.get(ContourCache.pickedKey(k, "00aa")), "the area went: the tile made with it goes")
+            assertEquals(2, cache.get(ContourCache.pickedKey(k, "00bbn"))!!.single())
+            assertEquals(9, cache.get(ContourCache.pickedKey(k.replace("/2860", "/28600"), "00aa"))!!.single(), "another tile's stays")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun theDirectoriesOfThePickAreKeptWhicheverMapsAreThere() {
+        val dirs = listOf(ContourCache.dirName("ft", 512, ContourCache.PICK), ContourCache.shadeDir("multi-1.0", ContourCache.PICK), ContourCache.cliffDir(ContourCache.PICK, ContourCache.PICK))
+        for (d in dirs) assertTrue(ContourCache.keeps(d, emptySet()), d)
     }
 }

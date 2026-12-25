@@ -88,7 +88,7 @@ class OnlineService private constructor(private val app: DystopoApp) {
     }
 
     /** T565b: which copy answered each tile drawn; one for the app: after a reload MapLibre draws what it stored without asking again. */
-    internal val servedTiles = io.github.jasondorjeshort.dystopo.app.ServedTiles()
+    internal val servedTiles = io.github.jasondorjeshort.dystopo.app.ServedTiles(sizeOf = { copy, z, x, y -> heldReader.size(copy, z, x, y, "png") })
 
     @Volatile var fetcher: OnlineFetcher? = null
         private set
@@ -438,7 +438,7 @@ class OnlineService private constructor(private val app: DystopoApp) {
             // T565b: another copy answers tiles in view now: their source made again at the same address, so only those are drawn again (ServedTiles).
             val (dem, osm) = app.tiles.changedInView()
             if (osm) {
-                if (!osmCopiesChanged) osmChangedAt = now
+                if (!osmCopiesChanged) osmChangedAt = now - servedTiles.vectorsWaited // T568: ticks that waited in [ServedTiles] do not wait anew
                 osmCopiesChanged = true
             }
             // At rest and one refresh at a time, as the elevation's batch; tiles panned to meanwhile are asked for with their new copy.

@@ -83,6 +83,125 @@ class ServedTilesTest {
         assertTrue("ServedTiles.body(kind, res.status, res.body)" in routes, "the tile route answers with it")
     }
 
+    /** T568: beside a contour tile's own ground an area that comes or goes changes its lines; a browsed tile, or an area's of the same copy, does not. */
+    @Test
+    fun besideATileOnlyAnAreaThatComesOrGoesRedrawsIt() {
+        fun beside(c: List<ServedTiles.Copy>) = map + c.map { it.copy(beside = true) }
+        val sameCopy = copy("t/osm", ServedTiles.Of.AREA)
+        for ((was, now, redrawn) in listOf(Triple(none, area, true), Triple(area, none, true), Triple(area, browsed, true), Triple(none, browsed, false), Triple(browsed, none, false), Triple(browsed, sameCopy, false), Triple(sameCopy, browsed, false))) {
+            val s = ServedTiles()
+            s.note(lines, beside(was))
+            assertEquals(if (redrawn) listOf(lines) else emptyList(), s.stale({ true }) { beside(now) }, "$was to $now")
+        }
+    }
+
+    /** T568: a download's elevation tiles land one by one under a tile with cliffs: its ticks are drawn once, at the end. */
+    @Test
+    fun ticksAloneWaitForTheDownloadsEnd() {
+        fun over(tiles: Int, vector: String = "map:x") = copy(vector, ServedTiles.Of.MAP) + List(4) { ServedTiles.Copy(if (it < tiles) "s/dem" else null, if (it < tiles) ServedTiles.Of.AREA else ServedTiles.Of.NOTHING, ticks = true) }
+        val s = ServedTiles()
+        s.note(a, over(0))
+        for (n in 1..4) {
+            assertEquals(emptyList(), s.stale({ true }, downloading = true) { over(n) }, "$n landed")
+            assertTrue(s.waiting, "looked at again though nothing more changes")
+        }
+        assertEquals(listOf(a), s.stale({ true }) { over(4) }, "the download ended")
+        assertFalse(s.waiting)
+        s.note(a, over(4))
+        assertEquals(emptyList(), s.stale({ true }) { over(4) })
+        assertEquals(listOf(a), s.stale({ true }, downloading = true) { over(4, "s/osm") }, "its own copy changed: at once")
+        s.note(a, over(4))
+        assertEquals(listOf(a), s.stale({ true }) { over(0) }, "the area removed: at once")
+        s.note(a, over(0))
+        s.stale({ true }, downloading = true) { over(1) }
+        s.stale({ false }, downloading = true) { over(1) }
+        assertTrue(s.leftView, "looked for when the view comes back")
+    }
+
+    /** T568: a download that lands nothing more (no network, or it fetches elsewhere) holds no ticks back for good; then all are drawn at once. */
+    @Test
+    fun ticksWaitOnlyWhileElevationLands() {
+        fun over(tiles: Int) = map + List(4) { ServedTiles.Copy(if (it < tiles) "s/dem" else null, if (it < tiles) ServedTiles.Of.AREA else ServedTiles.Of.NOTHING, ticks = true) }
+        val s = ServedTiles()
+        s.note(a, over(0), at = 10)
+        s.note(b, over(0), at = 10)
+        fun look(at: Long, onA: Int, onB: Int, view: (ServedTiles.Tile) -> Boolean = { true }) = s.stale(view, at = at, downloading = true) { t -> over(if (t == a) onA else onB) }
+        val wait = ServedTiles.WAIT_MS
+        assertEquals(emptyList(), look(1_000, 1, 0))
+        assertEquals(emptyList(), look(wait, 1, 1), "one landed under the other tile")
+        assertEquals(emptyList(), look(wait + 5_000, 1, 1))
+        assertEquals(emptyList(), look(2 * wait - 1, 1, 1) { it == a }, "one out of view and back is no landing")
+        assertTrue(s.waiting)
+        assertEquals(setOf(a, b), look(2 * wait, 1, 1).toSet())
+        assertFalse(s.waiting)
+    }
+
+    /** T568 beside T602's hold: ticks wait for the download, and not again for fetches held back behind the view ([ServedTiles.stale]'s `coming`). */
+    @Test
+    fun ticksDoNotWaitASecondTimeForWhatIsFetchedBehind() {
+        fun over(tiles: Int) = map + List(4) { ServedTiles.Copy(if (it < tiles) "s/dem" else null, if (it < tiles) ServedTiles.Of.AREA else ServedTiles.Of.NOTHING, ticks = true) }
+        val s = ServedTiles()
+        s.note(a, over(0), at = 10)
+        assertEquals(emptyList(), s.stale({ true }, { true }, at = 1_000, downloading = true) { over(4) })
+        assertEquals(listOf(a), s.stale({ true }, { true }, at = 1_000 + ServedTiles.WAIT_MS, downloading = true) { over(4) }, "nothing more landed")
+        s.note(a, over(0), at = 40_000)
+        assertEquals(emptyList(), s.stale({ true }, { true }, at = 41_000, downloading = true) { over(4) })
+        assertEquals(listOf(a), s.stale({ true }, { true }, at = 42_000) { over(4) }, "the download ended")
+    }
+
+    /** T602's end of the wait, joined: a view that never gets whole (offline) draws the ticks at the very look that lets them go, and once. */
+    @Test
+    fun ticksLetGoAreDrawnAtOnceInAViewThatGetsNoFurther() {
+        fun over(tiles: Int) = map + List(4) { ServedTiles.Copy(if (it < tiles) "s/dem" else null, if (it < tiles) ServedTiles.Of.AREA else ServedTiles.Of.NOTHING, ticks = true) }
+        val s = ServedTiles()
+        val stuck = io.github.jasondorjeshort.dystopo.app.online.BehindHold.View(whole = false, idle = false, moving = false, onScreen = true, pending = 0, lastTileAt = 900, lastCameraAt = 500)
+        s.note(a, over(0), at = 10)
+        s.note(b, map, at = 10)
+        assertEquals(emptyList(), s.stale({ true }, at = 1_000, downloading = true) { t -> if (t == a) over(4) else map })
+        assertEquals(0L, s.vectorsWaited)
+        val at = 1_000 + ServedTiles.WAIT_MS
+        // Another copy answers the tile beside it just then: one redraw for both, and no second wait.
+        assertEquals(setOf(a, b), s.stale({ true }, at = at, downloading = true) { t -> if (t == a) over(4) else area }.toSet())
+        assertEquals(ServedTiles.WAIT_MS, s.vectorsWaited)
+        assertTrue(stuck.refreshDue(at, loaded = false, waited = s.vectorsWaited))
+        assertFalse(stuck.refreshDue(at, loaded = false, waited = 0L), "counted from this look they would wait once more")
+        s.note(a, over(4), at = at)
+        s.note(b, area, at = at)
+        assertEquals(emptyList(), s.stale({ true }, at = at + 2_000, downloading = true) { t -> if (t == a) over(4) else area }, "once")
+        // One that did not wait here waits for its view as any other.
+        assertEquals(listOf(b), s.stale({ true }, at = at + 4_000) { t -> if (t == a) over(4) else map })
+        assertEquals(0L, s.vectorsWaited)
+    }
+
+    /** A pan away and back during a download: the time away is no wait for the view, which is loading its own tiles again. */
+    @Test
+    fun aTileThatWaitedOutOfViewDoesNotDrawAViewThatIsLoading() {
+        fun over(tiles: Int) = map + List(4) { ServedTiles.Copy(if (it < tiles) "s/dem" else null, if (it < tiles) ServedTiles.Of.AREA else ServedTiles.Of.NOTHING, ticks = true) }
+        val s = ServedTiles()
+        s.note(a, over(0), at = 10)
+        assertEquals(emptyList(), s.stale({ true }, at = 1_000, downloading = true) { over(4) })
+        assertEquals(emptyList(), s.stale({ false }, at = 5_000, downloading = true) { over(4) })
+        assertTrue(s.leftView)
+        val back = 600_000L
+        assertEquals(listOf(a), s.stale({ true }, at = back, downloading = true) { over(4) })
+        assertEquals(ServedTiles.WAIT_MS, s.vectorsWaited)
+        val loading = io.github.jasondorjeshort.dystopo.app.online.BehindHold.View(whole = false, idle = false, moving = false, onScreen = true, pending = 3, lastTileAt = back - 100, lastCameraAt = back - 2_000)
+        assertFalse(loading.refreshDue(back, loaded = false, waited = s.vectorsWaited))
+        assertTrue(loading.refreshDue(back, loaded = true, waited = s.vectorsWaited), "and at once when it is whole")
+    }
+
+    /** The bytes are compared for the tile's own ground alone: a neighbour's change redraws nothing, so nothing is read for it. */
+    @Test
+    fun aNeighboursBrowsedCopyIsNotCompared() {
+        val s = ServedTiles()
+        s.note(lines, map + map.map { it.copy(beside = true) })
+        val at = Triple(9, 1, 1)
+        val landed = listOf(browsed.single().copy(at = at), browsed.single().copy(at = Triple(9, 2, 1), beside = true))
+        val compared = ArrayList<Triple<Int, Int, Int>?>()
+        assertEquals(emptyList(), s.stale({ true }, mapsOwn = { compared += it.at; true }) { landed })
+        assertEquals(listOf<Triple<Int, Int, Int>?>(at), compared)
+    }
+
     // ---- T602: a browsed tile that lands is drawn once ----
 
     /** The refresh that comes for a landed tile draws it; nothing is asked for a second time, and nothing is left undrawn if it did not. */

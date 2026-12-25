@@ -12,32 +12,45 @@ import java.util.zip.CRC32
  * ([TileService.answer]), and draws again only the tiles that are not answered 304. (An answer's `max-age` does nothing: MapLibre
  * 11.13 did not ask again when it had passed, seen on the emulator.) While a download runs over the view this is done at most
  * every [REDRAW_MS]. Pure, thread-safe, tested (`ServedTilesTest`).
+ *
+ * T568: [sizeOf] is the stored size of the browsed elevation tile z/x/y of a copy, from the store's index.
  */
-class ServedTiles(private val keep: Int = 400) {
+class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String, z: Int, x: Int, y: Int) -> Long? = { _, _, _, _ -> null }) {
     data class Tile(val kind: String, val z: Int, val x: Int, val y: Int)
     /** What a tile was made from: nothing the phone held at its zoom, a map (the overview too), an area, or a tile kept from looking at the map online. */
     enum class Of { NOTHING, MAP, AREA, BROWSED }
 
-    /** The copy ([HeldTile.copy], null: none) behind a tile, or behind one of the elevation tiles a contour or shade tile is made from. T602: [at], a browsed one's tile z/x/y, for [mapsOwn]. */
-    data class Copy(val id: String?, val of: Of, val at: Triple<Int, Int, Int>? = null)
+    /**
+     * The copy ([HeldTile.copy], null: none) behind a tile, or behind one of the elevation tiles a contour or shade tile is made from.
+     * T602: [at], a browsed one's tile z/x/y, for [mapsOwn].
+     * T568: [beside] the tile's own ground, where some cells of each neighbour are read: only an area's coming or going counts there.
+     * [ticks]: the elevation tile only turns a vector tile's cliff ticks, and waits for the end of a download ([stale]).
+     */
+    data class Copy(val id: String?, val of: Of, val at: Triple<Int, Int, Int>? = null, val beside: Boolean = false, val ticks: Boolean = false)
 
-    /** Browsed elevation tiles compared with the map's own at that place ([mapOf]), by copy and tile: the map's copy with the same bytes, "" for none. */
+    /** Browsed elevation tiles compared with the map's own at that place ([mapOf]), by [sameKey]: the map's copy with the same bytes, "" for none. */
     private val sameBytes = object : LinkedHashMap<String, String>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > keep
     }
 
+    /** By copy, stored size and tile: one written again under its copy's name (a view's tile sharpened to the map's own) is compared again. */
+    private fun sameKey(copy: String, z: Int, x: Int, y: Int) = "$copy~${sizeOf(copy, z, x, y)}/$z/$x/$y"
+
     /** The browsed elevation tile z/x/y of [copy] has the very bytes of [map]'s: whichever answers, the same is drawn, and [mapOf] knows it. */
-    @Synchronized
     fun sameAsMap(copy: String, z: Int, x: Int, y: Int, map: String) {
-        sameBytes["$copy/$z/$x/$y"] = map
+        val key = sameKey(copy, z, x, y)
+        synchronized(this) { sameBytes[key] = map }
     }
 
     /** The map whose very bytes the browsed elevation tile z/x/y of [copy] has, or null: [compare]d once (it reads both), whoever fetched the tile. */
     fun mapOf(copy: String, z: Int, x: Int, y: Int, compare: () -> String?): String? {
-        val key = "$copy/$z/$x/$y"
+        val key = sameKey(copy, z, x, y) // before the bytes are read: one written meanwhile is compared again
         synchronized(this) { sameBytes[key] }?.let { return it.ifEmpty { null } }
         val map = compare()
-        synchronized(this) { sameBytes[key] = map.orEmpty() }
+        synchronized(this) {
+            sameBytes[key] = map.orEmpty()
+            compared++
+        }
         return map
     }
 
@@ -50,6 +63,32 @@ class ServedTiles(private val keep: Int = 400) {
         val (z, x, y) = c.at ?: return false
         val h = held.find(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM, z, x, y)?.takeIf { it.how == HeldTile.How.BROWSED && it.copy == c.id } ?: return false
         return mapOf(h.copy, z, x, y) { held.mapElevation(z, x, y)?.takeIf { m -> h.bytes?.contentEquals(m.bytes!!) == true }?.copy } != null
+    }
+
+    /** Browsed tiles read with the map's to compare them, since the start. */
+    private var compared = 0L
+
+    /** Browsed tiles asked about by [knownMapsOwn] and not compared yet. */
+    private val toCompare = LinkedHashSet<Copy>()
+
+    /**
+     * T568: [mapsOwn] as far as it is known, for a tile the map asks for: nothing is read here. One not compared yet is not the map's, and
+     * [compareAsked] compares it for the asks after this one.
+     */
+    fun knownMapsOwn(h: HeldTile): Boolean {
+        if (h.how != HeldTile.How.BROWSED) return false
+        val key = sameKey(h.copy, h.z, h.x, h.y)
+        return synchronized(this) {
+            val known = sameBytes[key]
+            if (known == null && toCompare.size < keep) toCompare += copyOf(h)
+            !known.isNullOrEmpty()
+        }
+    }
+
+    /** T568: compares what [knownMapsOwn] was asked about, on the look's thread, each tile once. */
+    fun compareAsked(held: HeldTiles) {
+        val asked = synchronized(this) { toCompare.toList().also { toCompare.clear() } }
+        for (c in asked) runCatching { mapsOwn(c, held) }
     }
 
     /**
@@ -66,6 +105,9 @@ class ServedTiles(private val keep: Int = 400) {
     private class Answer(val copies: List<Copy>, val fetched: Boolean, val at: Long) {
         /** Since when it waits for a refresh said to be coming; 0: it does not. */
         @Volatile var waitsSince = 0L
+
+        /** The elevation its ticks were last seen to wait for ([ticksMovedAt]). */
+        @Volatile var ticks: List<String?>? = null
 
         fun waits(now: Long): Boolean {
             if (waitsSince == 0L) waitsSince = now
@@ -86,6 +128,13 @@ class ServedTiles(private val keep: Int = 400) {
     /** The last [stale] left a tile in view to the refresh that is coming for it. */
     var waiting = false
         private set
+
+    /** How long the vector tiles the last [stale] found had waited there (ticks, or for a refresh that did not come): their refresh waits that much less for its view. At most [WAIT_MS]: one out of view meanwhile counts as waiting all along. */
+    @Volatile var vectorsWaited = 0L
+        private set
+
+    /** When [stale] last saw elevation land under a tile whose ticks wait. */
+    @Volatile private var ticksMovedAt = 0L
 
     /** A tile that waited has left the view: [stale] is to be asked again once the view moves, though nothing else changed. */
     var leftView = false
@@ -117,15 +166,19 @@ class ServedTiles(private val keep: Int = 400) {
      * did not ask for again is found by the look after it ([waiting]). A refresh that is skipped, fails or never gets its turn (the
      * camera moves on and on) ends the wait after [WAIT_MS]. So one landing is drawn once, and none is left undrawn.
      * [mapsOwn]: the browsed copy that took a map's place has that map's very bytes: no change.
+     *
+     * T568: while [downloading] says an area is being fetched over the view, a vector tile whose ticks alone changed waits for its end,
+     * or until none has landed under such tiles for [WAIT_MS] (a download without network, or busy elsewhere), then all at once: each elevation tile that lands would lay a frame over the map ([io.github.jasondorjeshort.dystopo.app.online.CoveredOsmRefresh]) for a few ticks.
      */
     fun stale(
-        inView: (Tile) -> Boolean, coming: (kind: String) -> Boolean = { false }, at: Long = System.currentTimeMillis(),
+        inView: (Tile) -> Boolean, coming: (kind: String) -> Boolean = { false }, at: Long = System.currentTimeMillis(), downloading: Boolean = false,
         mapsOwn: (Copy) -> Boolean = { false }, now: (Tile) -> List<Copy>,
     ): List<Tile> {
         val asked = synchronized(this) { answers.map { it.key to it.value } }
         val found = ArrayList<Change>()
         var left = false
         var later = false
+        val ticked = ArrayList<Change>()
         for ((t, a) in asked) {
             if (!inView(t)) {
                 if (a.waitsSince != 0L) later = true // its refresh may have been skipped: found once it is in view again
@@ -135,14 +188,27 @@ class ServedTiles(private val keep: Int = 400) {
             if (n.all { it.id == null }) continue // no longer held: it stays drawn
             val changed = n.indices.filter { i ->
                 val was = a.copies.getOrNull(i)
-                was?.id != n[i].id && !(n[i].of == Of.BROWSED && (a.fetched && was?.id == null || was?.of == Of.MAP && mapsOwn(n[i])))
+                was?.id != n[i].id && !(n[i].beside && n[i].of != Of.AREA && was?.of != Of.AREA) &&
+                    !(n[i].of == Of.BROWSED && (a.fetched && was?.id == null || was?.of == Of.MAP && mapsOwn(n[i])))
             }
             if (changed.isEmpty()) {
                 a.waitsSince = 0L // drawn as it is held: it waits for nothing
+                a.ticks = null
                 continue
             }
-            if (changed.all { i -> n[i].of == Of.BROWSED && a.copies.getOrNull(i)?.of != Of.AREA } && coming(t.kind) && a.waits(at)) left = true else found += Change(t, a.copies, n)
+            if (downloading && changed.all { i -> n[i].ticks || a.copies.getOrNull(i)?.ticks == true }) {
+                val ticks = n.filter { it.ticks }.map { it.id }
+                if (a.ticks != ticks) {
+                    a.ticks = ticks
+                    ticksMovedAt = at
+                }
+                ticked += Change(t, a.copies, n)
+                if (a.waitsSince == 0L) a.waitsSince = at // looked for again if it leaves the view meanwhile
+            } else if (changed.all { i -> n[i].of == Of.BROWSED && a.copies.getOrNull(i)?.of != Of.AREA } && coming(t.kind) && a.waits(at)) left = true else found += Change(t, a.copies, n)
         }
+        if (ticked.isNotEmpty() && at - ticksMovedAt in 0 until WAIT_MS) left = true else found += ticked
+        val since = found.filter { it.tile.kind == "osm" }.mapNotNull { c -> asked.first { it.first == c.tile }.second.waitsSince.takeIf { it != 0L } }.minOrNull()
+        vectorsWaited = if (since == null) 0L else (at - since).coerceIn(0L, WAIT_MS)
         synchronized(this) {
             waiting = left
             leftView = later
@@ -164,7 +230,7 @@ class ServedTiles(private val keep: Int = 400) {
     private val recent = ArrayDeque<Map<String, Any?>>()
 
     @Synchronized
-    fun json(): Map<String, Any?> = linkedMapOf("kept" to answers.size, "unchanged" to unchanged, "redrawn" to redrawn, "redraws" to redraws, "waiting" to waiting, "recent" to recent.toList())
+    fun json(): Map<String, Any?> = linkedMapOf("kept" to answers.size, "unchanged" to unchanged, "redrawn" to redrawn, "redraws" to redraws, "waiting" to waiting, "compared" to compared, "recent" to recent.toList())
 
     companion object {
         /**
