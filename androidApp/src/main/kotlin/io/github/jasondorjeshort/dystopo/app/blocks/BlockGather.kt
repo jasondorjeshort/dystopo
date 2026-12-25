@@ -35,6 +35,53 @@ internal fun sourceTile(layer: BlockLayer, bytes: ByteArray, schema: MapSchema):
 )
 
 /**
+ * T572a: whether [bytes] are a tile of [layer]'s kind from the first byte to the last: a page a proxy answers with is none, nor is a
+ * body cut short. Nothing is decoded: an elevation picture is known by its head and its closing chunk, a map tile by its layers
+ * following one another to its end. An empty map tile is one, open sea; one still packed is taken as it is.
+ */
+internal fun isTile(layer: BlockLayer, bytes: ByteArray): Boolean = when (layer) {
+    BlockLayer.ELEVATION -> bytes.size > PNG_HEAD.size + PNG_END.size && PNG_HEAD.indices.all { bytes[it] == PNG_HEAD[it] } && PNG_END.indices.all { bytes[bytes.size - PNG_END.size + it] == PNG_END[it] }
+    BlockLayer.MAP -> bytes.size > 1 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte() || layersFill(bytes)
+}
+
+private fun bytesOf(vararg b: Int) = ByteArray(b.size) { b[it].toByte() }
+private val PNG_HEAD = bytesOf(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
+private val PNG_END = bytesOf(0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82)
+
+/** Whether [bytes] are a vector tile's fields (its layers are field 3, extensions have 16 and up), the last one ending with them. */
+private fun layersFill(bytes: ByteArray): Boolean {
+    var at = 0L
+    fun number(): Long? {
+        var n = 0L
+        for (shift in 0..63 step 7) {
+            if (at >= bytes.size) return null
+            val b = bytes[at.toInt()].toLong()
+            at++
+            n = n or ((b and 0x7f) shl shift)
+            if (b >= 0) return n
+        }
+        return null
+    }
+    while (at < bytes.size) {
+        val tag = number() ?: return false
+        val field = tag ushr 3
+        val kind = (tag and 7).toInt()
+        if (if (field == 3L) kind != 2 else field < 16) return false
+        when (kind) {
+            0 -> number() ?: return false
+            1 -> at += 8
+            2 -> {
+                val length = number()?.takeIf { it in 0..bytes.size } ?: return false
+                at += length
+            }
+            5 -> at += 4
+            else -> return false
+        }
+    }
+    return at == bytes.size.toLong()
+}
+
+/**
  * T572a (ADR 0089): one block of a download from its first tile to its file. [gather] takes what the phone holds of the block, asks
  * [fetch] for the rest, and saves it whole ([BlockStore.commit]) or, stopped or short of a tile, aside ([BlockStore.stage]).
  *

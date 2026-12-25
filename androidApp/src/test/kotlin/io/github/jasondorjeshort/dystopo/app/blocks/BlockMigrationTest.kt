@@ -1,0 +1,625 @@
+package io.github.jasondorjeshort.dystopo.app.blocks
+
+import io.github.jasondorjeshort.dystopo.app.areas.AreaCopies
+import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.areas.CachedRows
+import io.github.jasondorjeshort.dystopo.app.areas.WantedBlocks
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockMover.Left
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockMover.State
+import io.github.jasondorjeshort.dystopo.app.online.BothStores
+import io.github.jasondorjeshort.dystopo.app.online.CellLedger
+import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
+import io.github.jasondorjeshort.dystopo.app.online.TileCache
+import io.github.jasondorjeshort.dystopo.app.options.FastPng
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaPins
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockContent
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockPick
+import io.github.jasondorjeshort.dystopo.areas.BlockTile
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.CellProgress
+import io.github.jasondorjeshort.dystopo.areas.Cells
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import io.github.jasondorjeshort.dystopo.packs.HeldBlock
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.util.zip.GZIPOutputStream
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** T572b: an area's loose tiles become a block, and none is lost whatever happens in the middle. Mount Rainier's south side, public. */
+class BlockMigrationTest {
+    private val phones = ArrayList<Phone>()
+
+    @AfterTest
+    fun cleanup() {
+        phones.forEach { it.close() }
+        phones.forEach { it.dir.deleteRecursively() }
+    }
+
+    private val map = BlockKey(BlockLayer.MAP, 11, 330, 720)
+    private val dem = BlockKey(BlockLayer.ELEVATION, 13, 1321, 2881)
+    private val mapTrunk = BlockKey(BlockLayer.MAP, 9, 82, 180)
+    private val demTrunk = BlockKey(BlockLayer.ELEVATION, 12, 660, 1440)
+    private val osm1 = "s/osm@v1"
+    private val dem1 = "s/dem@v1"
+    private fun copyOf(key: BlockKey) = if (key.layer == BlockLayer.MAP) osm1 else dem1
+
+    /** An area over a part of the z11 square of [map], in its tile units. */
+    private fun area(top: Int = 14, demTop: Int? = null, state: String = "done", from: Double = 0.001, to: Double = 0.999): Areas.Record {
+        val a = AreaOfInterest(AreaShape.Box(WebMercator.xToLon(330 + from, 11), WebMercator.yToLat(720 + to, 11), WebMercator.xToLon(330 + to, 11), WebMercator.yToLat(720 + from, 11)), 8, top, "Paradise", demTop)
+        return Areas.Record(a.id, "Paradise", a, 500, state = state, source = "s")
+    }
+
+    /** A phone's files under [dir], opened as a start of the app opens them: the tile cache, the ledger beside it, the blocks. */
+    private inner class Phone(val dir: File = Files.createTempDirectory("block-move").toFile()) {
+        /** Before each step of a write, and after each loose tile that went. */
+        var onStep: (String, File) -> Unit = { _, _ -> }
+        var syncs = 0
+        val cache = TileCache(File(dir, "online/tiles").apply { mkdirs() }, 1L shl 28, snapshot = true, bootId = { "boot" }, clock = { NOW }).also {
+            it.keep = { true }
+            it.syncWrites = false
+            it.awaitReady()
+        }
+        val ledger = CellLedger(File(dir, "online/tiles.cells"), clock = { NOW })
+        val store = BlockStore(
+            File(dir, "no_backup/blocks"),
+            rename = { from, to -> onStep("RENAME", from); ReplaceFile.atomicRename(from, to); onStep("RENAMED", to) },
+            syncFolder = { syncs++; onStep("FOLDER_SYNC", it) },
+            step = { s, f -> onStep(s.name, f) },
+        )
+        val held = BothStores(store, LooseTiles(cache, { CachedRows().also { r -> cache.forEachKey { r.add(it) } } }) { ledger })
+
+        init {
+            phones += this
+            cache.snapshotHooks += ledger
+            cache.onIndex += held.unlessMoved(ledger::indexChanged)
+            held.follow(ledger::indexChanged) { _, _ -> }
+            ledger.load({ cache.generation }, 0) { between, tile, other -> cache.forEachTile(between, tile, other) }
+            check(ledger.ready)
+        }
+
+        var list: List<Areas.Record>? = listOf(area())
+        var osm = listOf(osm1)
+        var demCopies = listOf(dem1)
+        var download = false
+        var sure = true
+        var room = 1L shl 40
+        var coarse: (String, Int, ByteArray) -> Boolean = { _, _, _ -> false }
+        private val wants = WantedBlocks { list }
+
+        fun copies(r: Areas.Record, c: Map<String, List<String>> = mapOf("osm" to osm, "dem" to demCopies)) =
+            AreaCopies(r, c, held, { AreaPins.cover(r.area) }, { ledger.records(it) }, { null }, r.state == "done", null)
+
+        fun move(key: BlockKey): List<BlockMover.End> = BlockMover(
+            store, held, { wants.now() },
+            { HashSet<String>().also { s -> cache.forEachKey { k -> s += k.split('/').let { "${it[0]}/${it[1]}" } } } },
+            { cache.remove(it); onStep("REMOVED", File(it)) }, { sure }, { download }, { c, z, b -> coarse(c, z, b) }, { room },
+        ).move(key, list.orEmpty().map { r -> MovingArea(r, mapOf("osm" to osm, "dem" to demCopies), { ledger.records(it) }) { copies(r, it) } })
+
+        /** What the areas' tiles of [key] are known by. */
+        fun id(key: BlockKey) = HeldBlock.of(key, list!!.flatMap { copies(it).partsOf(key) }).id
+
+        fun put(copy: String, t: Triple<Int, Int, Int>, bytes: ByteArray = bytes(copy, t)) {
+            cache.put(name(copy, t), bytes)
+            if ("/osm" in copy) ledger.mark(name(copy, t), MapSchema.OUTDOORS)
+        }
+
+        fun fetched(copy: String, tiles: List<Triple<Int, Int, Int>>, at: Long = 1_000) = tiles.map { cell(copy, it) }.distinct().forEach { ledger.append(CellProgress.completed(it, copy.substringAfter('@', ""), at)) }
+
+        /** Loose tiles as a download left them. */
+        fun fill(copy: String, tiles: List<Triple<Int, Int, Int>>, at: Long = 1_000) {
+            tiles.forEach { put(copy, it) }
+            fetched(copy, tiles, at)
+        }
+
+        /** The index and the ledger on the disk, as after the app was away for a while. */
+        fun settle() = apply {
+            cache.saveSnapshot("test", force = true)
+            ledger.flush(sync = true)
+        }
+
+        fun loose(): Set<String> = HashSet<String>().also { s -> cache.forEachKey { s += it } }
+        fun saved(key: BlockKey) = store.files(key).filter { !it.staged }
+
+        /** The files as they are at this moment, which is what a kill leaves, opened again. */
+        fun killed(): Phone {
+            val to = Files.createTempDirectory("block-move").toFile()
+            dir.copyRecursively(to, overwrite = true) { _, _ -> OnErrorAction.SKIP }
+            return Phone(to).also { it.list = list; it.osm = osm; it.demCopies = demCopies }
+        }
+
+        fun close() {
+            store.close()
+            ledger.close()
+            cache.simulateKill()
+        }
+    }
+
+    private fun cell(copy: String, t: Triple<Int, Int, Int>) = Cells.keyOf(copy.substringBefore('/'), copy.substringAfter('/').substringBefore('@'), t.first, t.second, t.third)
+    private fun name(copy: String, t: Triple<Int, Int, Int>) = "$copy/${t.first}/${t.second}/${t.third}.${if ("/dem" in copy) "png" else "pbf"}"
+    private fun tiles(key: BlockKey, depth: Int = key.deepest) = ArrayList<Triple<Int, Int, Int>>().also { l -> BlockTiles.forEach(key, depth) { z, x, y -> l += Triple(z, x, y) } }
+
+    /** A tile's bytes, each its own: a picture, or a map tile of one layer, packed at every other. */
+    private fun bytes(copy: String, t: Triple<Int, Int, Int>): ByteArray {
+        val n = name(copy, t)
+        if ("/dem" in copy) return FastPng.encode(IntArray(16) { n.hashCode() * (it + 1) }, 4, 4)
+        val text = n.toByteArray()
+        val raw = byteArrayOf(0x1a, text.size.toByte()) + text
+        return if ((t.second + t.third) % 2 == 0) raw else zipped(raw)
+    }
+
+    private fun zipped(raw: ByteArray) = ByteArrayOutputStream().also { o -> GZIPOutputStream(o).use { it.write(raw) } }.toByteArray()
+
+    private fun content(copy: String, key: BlockKey, tiles: List<Triple<Int, Int, Int>>, at: Long = 1_000, none: List<Triple<Int, Int, Int>> = emptyList()): BlockContent {
+        val all = tiles.associate { BlockTiles.index(key, it.first, it.second, it.third) to sourceTile(key.layer, bytes(copy, it), MapSchema.OUTDOORS) } +
+            none.associate { BlockTiles.index(key, it.first, it.second, it.third) to BlockTile.NONE }
+        return BlockContent(key, BlockGather.metaOf(copy), at, all, if (key.layer == BlockLayer.MAP) null else key.deepest)
+    }
+
+    private fun Phone.allThere(copy: String, tiles: List<Triple<Int, Int, Int>>, at: String = "") = tiles.forEach { t ->
+        assertContentEquals(bytes(copy, t), held.read(copy, t.first, t.second, t.third, if ("/dem" in copy) "png" else "pbf"), "${name(copy, t)} $at")
+    }
+
+    @Test
+    fun aFinishedAreaMovesWhole() {
+        for ((key, depth, rank) in listOf(Triple(map, 14, BlockPick.RANK_OUTDOORS), Triple(dem, 14, 14), Triple(mapTrunk, 9, BlockPick.RANK_OUTDOORS), Triple(demTrunk, 12, 14))) {
+            val p = Phone()
+            val copy = copyOf(key)
+            val all = tiles(key, depth)
+            p.fill(copy, all)
+            val id = p.id(key)
+            val end = p.move(key).single()
+            assertEquals(listOf<Any?>(copy, State.COMMITTED, all.size, emptyMap<Left, Int>()), listOf(end.copy, end.state, end.moved, end.left), "$key")
+            assertEquals(emptySet(), p.loose(), "$key")
+            p.allThere(copy, all)
+            val file = p.store.files(key).single()
+            assertEquals(listOf<Any?>(false, depth, rank, 1_000L, "v1"), listOf(file.staged, file.copy.depth, file.copy.rank, file.fetchedAtMs, file.meta.version.name), "$key")
+            assertEquals(id, p.id(key), "what is made from it stays")
+            if (key.layer == BlockLayer.MAP) for (t in all) assertEquals(MapSchema.OUTDOORS, p.held.schema(copy, t.first, t.second, t.third, "pbf"))
+            for (t in all) assertEquals(listOf(1_000L), p.ledger.records(cell(copy, t)).map { it.fetchedAtMs }, "the ledger keeps the cell")
+            assertEquals(emptyList(), p.move(key), "nothing is left to do")
+        }
+    }
+
+    /** What the source has none of and what an older app left out, as a map on the phone had it, look the same: neither is written down as none. */
+    @Test
+    fun aHoleIsAskedLater() {
+        for ((key, depth) in listOf(map to 14, dem to 14)) {
+            val p = Phone()
+            val copy = copyOf(key)
+            val all = tiles(key, depth)
+            val hole = all[3]
+            p.fill(copy, all - hole)
+            val id = p.id(key)
+            val end = p.move(key).single()
+            assertEquals(State.STAGED, end.state, "$key")
+            assertEquals(all.size - 1, end.moved)
+            assertEquals(emptySet(), p.loose())
+            assertEquals(id, p.id(key))
+            p.allThere(copy, all - hole)
+            assertFalse(p.held.has(copy, hole.first, hole.second, hole.third, key.layer.ext), "$key: the next download asks for it")
+            // It came after all.
+            p.fill(copy, listOf(hole))
+            assertEquals(State.COMMITTED, p.move(key).single().state)
+            assertEquals(listOf(false), p.store.files(key).map { it.staged })
+            p.allThere(copy, all)
+        }
+    }
+
+    /** The source moved on in the middle of a run, twice: the area reads neither version now, and both were fetched for it. */
+    @Test
+    fun noTileLosesItsPin() {
+        val p = Phone()
+        p.osm = listOf("s/osm@v3", "s/osm")
+        val upper = tiles(map, 13)
+        val z14 = tiles(map) - upper.toSet()
+        val viewed = upper.takeLast(16)
+        p.fill("s/osm@v2", upper)
+        p.fill(osm1, z14)
+        viewed.forEach { p.put(osm1, it) }
+        val ends = p.move(map)
+        assertEquals(mapOf("s/osm@v2" to upper.size, osm1 to z14.size), ends.associate { it.copy to it.moved })
+        assertEquals(viewed.map { name(osm1, it) }.toSet(), p.loose(), "what was only viewed stays")
+        p.allThere("s/osm@v2", upper)
+        p.allThere(osm1, z14 + viewed)
+        assertEquals(z14.size, p.held.inBlocks(osm1, map).count)
+    }
+
+    @Test
+    fun aPausedAreaKeepsWhatWasOnlyViewed() {
+        val p = Phone()
+        p.list = listOf(area(state = "partial"))
+        val got = tiles(map, 13)
+        val viewed = listOf(Triple(14, 2640, 5760), Triple(14, 2647, 5767))
+        p.fill(osm1, got)
+        viewed.forEach { p.put(osm1, it) }
+        val id = p.id(map)
+        val end = p.move(map).single()
+        assertEquals(listOf<Any?>(State.STAGED, got.size), listOf(end.state, end.moved))
+        assertEquals(viewed.map { name(osm1, it) }.toSet(), p.loose())
+        assertEquals(id, p.id(map))
+        p.allThere(osm1, got + viewed)
+    }
+
+    @Test
+    fun twoAreasShareOneFile() {
+        for (copy in listOf(osm1, "s/osm")) {
+            val p = Phone()
+            p.osm = listOf(copy)
+            p.list = listOf(area(), area(top = 13, from = 0.1, to = 0.3))
+            p.fill(copy, tiles(map, 13), at = 2_000)
+            p.fill(copy, tiles(map) - tiles(map, 13).toSet(), at = 1_000)
+            val id = p.id(map)
+            val end = p.move(map).single()
+            assertEquals(listOf<Any?>(State.COMMITTED, 85), listOf(end.state, end.moved))
+            assertEquals(1, p.store.all().size)
+            assertEquals(id, p.id(map), copy)
+            p.allThere(copy, tiles(map))
+        }
+    }
+
+    @Test
+    fun theIdStays() {
+        for (key in listOf(map, dem)) for (missing in listOf(0, 2)) for (state in listOf("done", "partial")) for (copy in listOf("s/${key.layer.route}", copyOf(key))) {
+            val p = Phone()
+            p.osm = listOf("s/osm", osm1)
+            p.demCopies = listOf("s/dem", dem1)
+            p.list = listOf(area(state = state))
+            val some = tiles(key, 14).drop(missing)
+            some.groupBy { it.first }.forEach { (z, t) -> p.fill(copy, t, at = 100L * z) }
+            val id = p.id(key)
+            assertTrue(id.isNotEmpty())
+            p.move(key)
+            assertEquals(emptySet(), p.loose())
+            assertEquals(id, p.id(key), "$copy, $missing missing, $state")
+        }
+    }
+
+    /** The one case where it does not: a name without a version, a file there already. The tiles are the same. */
+    @Test
+    fun aVersionlessDateMayMove() {
+        val p = Phone()
+        p.osm = listOf("s/osm")
+        p.store.commit(content("s/osm", map, tiles(map, 13), at = 500))
+        p.fill("s/osm", tiles(map) - tiles(map, 13).toSet(), at = 1_000)
+        val end = p.move(map).single()
+        assertEquals(State.COMMITTED, end.state)
+        assertEquals(listOf(501L), p.store.files(map).map { it.fetchedAtMs })
+        p.allThere("s/osm", tiles(map))
+    }
+
+    @Test
+    fun aSharedTrunkTileTakesTheDeepest() {
+        val p = Phone()
+        p.list = listOf(area(top = 13), area(top = 15, from = 0.1, to = 0.6))
+        p.fill(dem1, tiles(demTrunk))
+        fun rank() = HeldBlock.of(demTrunk, p.list!!.flatMap { p.copies(it).partsOf(demTrunk) }).pick!!.copy.rank
+        assertEquals(15, rank())
+        assertEquals(15, p.move(demTrunk).single().held!!.copy.rank)
+        assertEquals(15, rank())
+    }
+
+    @Test
+    fun aRimBlockRanksByWhatItHas() {
+        val p = Phone()
+        val some = tiles(dem, 14).dropLast(1)
+        p.fill(dem1, some)
+        assertEquals(State.STAGED, p.move(dem).single().state)
+        assertEquals(13, p.copies(area()).partsOf(dem).single().copy.rank)
+        p.allThere(dem1, some)
+    }
+
+    /**
+     * The disk as it is before each step of the write and after each loose tile that went, opened as another start would open it: every
+     * tile is held with the bytes it had, its cell is still known as fetched, and another run ends as this one would have.
+     */
+    @Test
+    fun aKillAnywhereLosesNothing() {
+        for ((key, missing) in listOf(dem to 0, dem to 1, map to 0)) {
+            val p = Phone()
+            val copy = copyOf(key)
+            val all = tiles(key, 14).drop(missing)
+            p.fill(copy, all)
+            // What a stopped download had kept aside already.
+            if (key == map) p.store.stage(content(copy, key, all.takeLast(4)))
+            p.settle()
+            val id = p.id(key)
+            var removed = 0
+            val at = ArrayList<String>()
+            p.onStep = { step, _ ->
+                if (step != "REMOVED" || key == dem || ++removed % 12 == 0 || removed == all.size) {
+                    at += step
+                    val what = "$key without $missing, killed at ${at.size} $step"
+                    val q = p.killed()
+                    q.allThere(copy, all, what)
+                    for (t in all) assertEquals(listOf(1_000L), q.ledger.records(cell(copy, t)).map { it.fetchedAtMs }, what)
+                    q.move(key)
+                    assertEquals(emptySet(), q.loose(), what)
+                    q.allThere(copy, all, what)
+                    assertEquals(id, q.id(key), what)
+                    assertEquals(if (missing > 0) 0 else 1, q.saved(key).size, what)
+                    assertEquals(q.store.all().size, q.dir.walk().count { "no_backup" in it.path && it.isFile }, "$what: no file is left over")
+                    q.close()
+                }
+            }
+            p.move(key)
+            assertTrue(at.containsAll(listOf("WRITE", "SYNC", "RENAME", "RENAMED", "FOLDER_SYNC", "READ_BACK", "REMOVED")), "$at")
+            assertEquals(emptySet(), p.loose())
+        }
+    }
+
+    @Test
+    fun aFullDiskStops() {
+        for (failing in listOf("", "WRITE", "SYNC", "RENAME")) {
+            val p = Phone()
+            p.fill(dem1, tiles(dem, 14))
+            if (failing == "") p.room = 1L shl 20 else p.onStep = { s, _ -> if (s == failing) throw IOException("no space left") }
+            val end = p.move(dem).single()
+            assertEquals(listOf<Any?>(State.FULL, 0), listOf(end.state, end.moved), failing)
+            assertNotNull(end.why)
+            assertEquals(5, p.loose().size)
+            assertEquals(emptyList(), p.store.all())
+            p.allThere(dem1, tiles(dem, 14))
+        }
+    }
+
+    @Test
+    fun anUnsyncedFolderKeepsTheLoose() {
+        val p = Phone()
+        val all = tiles(dem, 14)
+        p.fill(dem1, all)
+        p.settle()
+        p.onStep = { s, _ -> if (s == "FOLDER_SYNC") throw IOException("no sync") }
+        val end = p.move(dem).single()
+        assertEquals(listOf<Any?>(State.UNSYNCED, 0, mapOf(Left.UNSYNCED to 5)), listOf(end.state, end.moved, end.left))
+        assertEquals(5, p.loose().size)
+        val again = p.move(dem).single()
+        assertEquals(listOf<Any?>(State.NOTHING, 0, mapOf(Left.UNSYNCED to 5)), listOf(again.state, again.moved, again.left))
+        assertEquals(5, p.loose().size)
+        assertEquals(1, p.store.all().size)
+        // Another start, and a disk that syncs.
+        val q = p.killed()
+        assertEquals(listOf<Any?>(State.NOTHING, 5), q.move(dem).single().let { listOf(it.state, it.moved) })
+        assertTrue(q.syncs > 0)
+        assertEquals(emptySet(), q.loose())
+        q.allThere(dem1, all)
+    }
+
+    @Test
+    fun aBadFileGoes() {
+        val p = Phone()
+        p.fill(dem1, tiles(dem, 14))
+        val faults = listOf<(String, File) -> Unit>(
+            { s, f -> if (s == "RENAMED") f.writeBytes(f.readBytes().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }) },
+            { s, _ -> if (s == "READ_BACK") throw IOException("the disk says no") },
+        )
+        for (f in faults) {
+            p.onStep = f
+            val end = p.move(dem).single()
+            assertEquals(listOf<Any?>(State.BAD, 0), listOf(end.state, end.moved))
+            assertEquals(5, p.loose().size)
+            assertEquals(emptyList(), p.store.all())
+        }
+        p.onStep = { _, _ -> }
+        assertEquals(State.COMMITTED, p.move(dem).single().state)
+        p.allThere(dem1, tiles(dem, 14))
+    }
+
+    @Test
+    fun aDamagedTileStaysLoose() {
+        val page = "<html><body>Sign in to the network</body></html>".toByteArray()
+        fun ends(b: ByteArray) = b.copyOf(b.size - 10) + ByteArray(10)
+        val t = Triple(12, 660, 1440)
+        val raw = byteArrayOf(0x1a, 40) + ByteArray(40) { it.toByte() }
+        val png = bytes(dem1, Triple(14, 2642, 5762))
+        val maps = listOf(zipped(raw).let { it.copyOf(it.size / 2) }, ends(zipped(raw)), zipped(raw).also { it[14] = (it[14] + 1).toByte() }, raw.copyOf(20), page, zipped(page))
+        val pictures = listOf(png.copyOf(png.size / 2), ends(png), png.copyOf().also { it[45] = (it[45] + 1).toByte() }, page)
+        for ((key, tile, list) in listOf(Triple(map, t, maps), Triple(dem, Triple(14, 2642, 5762), pictures))) for ((n, b) in list.withIndex()) {
+            val p = Phone()
+            val copy = copyOf(key)
+            val all = tiles(key, 14)
+            p.fill(copy, all)
+            p.put(copy, tile, b)
+            val end = p.move(key).single()
+            assertEquals(listOf<Any?>(State.STAGED, all.size - 1, mapOf(Left.DAMAGED to 1)), listOf(end.state, end.moved, end.left), "$key $n")
+            assertEquals(setOf(name(copy, tile)), p.loose())
+            assertContentEquals(b, p.cache.get(name(copy, tile)))
+            p.allThere(copy, all - tile)
+        }
+        // A view's copy of a coarser zoom is a whole picture, and no download's.
+        val p = Phone()
+        p.fill(dem1, tiles(dem, 14))
+        p.coarse = { _, z, b -> z == 14 && b.contentEquals(png) }
+        assertEquals(mapOf(Left.COARSE to 1), p.move(dem).single().left)
+        assertEquals(setOf(name(dem1, Triple(14, 2642, 5762))), p.loose())
+    }
+
+    @Test
+    fun aGoneFileIsTakenOff() {
+        val p = Phone()
+        val all = tiles(dem, 14)
+        p.fill(dem1, all)
+        assertTrue(File(p.cache.dir, name(dem1, all[2])).delete())
+        val end = p.move(dem).single()
+        assertEquals(listOf<Any?>(State.STAGED, 4, emptyMap<Left, Int>()), listOf(end.state, end.moved, end.left))
+        assertEquals(emptySet(), p.loose())
+    }
+
+    @Test
+    fun anEqualTwinGoes() {
+        val p = Phone()
+        p.list = listOf(area(state = "partial"))
+        val all = tiles(map)
+        val file = p.store.commit(content(osm1, map, all))
+        all.take(3).forEach { p.put(osm1, it) } // no date: it does not matter who fetched it
+        p.onStep = { s, _ -> if (s == "FOLDER_SYNC") throw IOException("no sync") }
+        assertEquals(mapOf(Left.UNSYNCED to 3), p.move(map).single().left)
+        assertEquals(3, p.loose().size, "a power cut may still take the file back")
+        p.onStep = { _, _ -> }
+        val end = p.move(map).single()
+        assertEquals(listOf<Any?>(State.NOTHING, 3, emptyMap<Left, Int>()), listOf(end.state, end.moved, end.left))
+        assertEquals(emptySet(), p.loose())
+        assertEquals(listOf(file.id), p.store.all().map { it.id }, "nothing was written")
+        p.allThere(osm1, all)
+    }
+
+    @Test
+    fun aDifferentTwinStays() {
+        for (copy in listOf(osm1, "s/osm")) {
+            val p = Phone()
+            p.osm = listOf(copy)
+            val all = tiles(map)
+            p.store.commit(content(copy, map, all))
+            val other = bytes("s/osm@v9", all[1])
+            p.fill(copy, listOf(all[0]))
+            p.put(copy, all[1], other)
+            val end = p.move(map).single()
+            assertEquals(listOf<Any?>(State.NOTHING, 1, mapOf(Left.DIFFERS to 1)), listOf(end.state, end.moved, end.left), copy)
+            assertContentEquals(other, p.cache.get(name(copy, all[1])))
+            p.allThere(copy, all)
+        }
+    }
+
+    @Test
+    fun aTileOverNoneIsTaken() {
+        for (staged in listOf(false, true)) {
+            val p = Phone()
+            val all = tiles(map)
+            val none = all[1]
+            val c = content(osm1, map, if (staged) all.drop(10) else all - none, none = listOf(none))
+            if (staged) p.store.stage(c) else p.store.commit(c)
+            // Not a tile: the file keeps what it says.
+            p.put(osm1, none, "<html>".toByteArray())
+            assertEquals(listOf<Any?>(State.NOTHING, mapOf(Left.DAMAGED to 1)), p.move(map).single().let { listOf(it.state, it.left) })
+            p.fill(osm1, listOf(none))
+            val end = p.move(map).single()
+            assertEquals(listOf<Any?>(if (staged) State.STAGED else State.COMMITTED, 1), listOf(end.state, end.moved))
+            assertEquals(1, p.store.all().size)
+            assertEquals(emptySet(), p.loose())
+            p.allThere(osm1, if (staged) all.drop(10) + none else all)
+        }
+    }
+
+    @Test
+    fun aRemovedAreaLeavesNoFile() {
+        val p = Phone()
+        p.fill(dem1, tiles(dem, 14))
+        val was = p.list
+        for (now in listOf<List<Areas.Record>?>(emptyList(), null)) {
+            p.list = was
+            p.onStep = { s, _ -> if (s == "FOLDER_SYNC") p.list = now }
+            val end = p.move(dem).single()
+            assertEquals(listOf<Any?>(State.AGAIN, 0), listOf(end.state, end.moved))
+            assertEquals(emptyList(), p.store.all())
+            assertEquals(5, p.loose().size, "the removal deletes them, not this")
+        }
+        p.onStep = { _, _ -> }
+        p.list = emptyList()
+        assertEquals(emptyList(), p.move(dem), "gone before it began")
+        assertEquals(5, p.loose().size)
+    }
+
+    @Test
+    fun aShallowerWishIsAskedAgain() {
+        val p = Phone()
+        p.fill(osm1, tiles(map))
+        p.onStep = { s, _ -> if (s == "FOLDER_SYNC") p.list = listOf(area(top = 12)) }
+        assertEquals(State.AGAIN, p.move(map).single().state)
+        assertEquals(emptyList(), p.store.all())
+        assertEquals(85, p.loose().size)
+        p.onStep = { _, _ -> }
+        val end = p.move(map).single()
+        assertEquals(listOf<Any?>(State.COMMITTED, 5, 12), listOf(end.state, end.moved, end.held?.copy?.depth))
+        assertEquals(80, p.loose().size)
+    }
+
+    @Test
+    fun aDownloadGoesFirst() {
+        val p = Phone()
+        p.fill(dem1, tiles(dem, 14))
+        p.onStep = { s, _ -> if (s == "FOLDER_SYNC") p.download = true }
+        assertEquals(State.AGAIN, p.move(dem).single().state)
+        assertEquals(emptyList(), p.store.all())
+        assertEquals(5, p.loose().size)
+    }
+
+    @Test
+    fun anOlderVersionFreesNoNewer() {
+        for ((there, comes) in listOf("s/dem@v2" to dem1, dem1 to "s/dem@v2")) {
+            val p = Phone()
+            p.demCopies = listOf("s/dem@v2", dem1)
+            val all = tiles(dem, 14)
+            p.store.commit(content(there, dem, all, at = 3_000))
+            p.fill(comes, all)
+            assertEquals(State.COMMITTED, p.move(dem).single().state)
+            assertEquals(setOf(there, comes), p.saved(dem).map { it.copyName }.toSet())
+            p.allThere(there, all)
+            p.allThere(comes, all)
+        }
+    }
+
+    /** A view stored a tile again while the file was written: the new one is not deleted for the old. */
+    @Test
+    fun aTileThatChangedMeanwhileStays() {
+        val p = Phone()
+        val all = tiles(dem, 14)
+        val newer = bytes("s/dem@v9", all[1])
+        p.fill(dem1, all)
+        p.onStep = { s, _ -> if (s == "FOLDER_SYNC") p.cache.put(name(dem1, all[1]), newer) }
+        val end = p.move(dem).single()
+        assertEquals(listOf<Any?>(State.COMMITTED, 4, mapOf(Left.DIFFERS to 1)), listOf(end.state, end.moved, end.left))
+        assertContentEquals(newer, p.cache.get(name(dem1, all[1])))
+    }
+
+    /** An older app took map tiles of z15 for some areas: a block is whole without them, and they are kept. */
+    @Test
+    fun whatLiesDeeperIsKeptAside() {
+        val p = Phone()
+        p.list = listOf(area(top = 15))
+        val deep = listOf(Triple(15, 5280, 11520), Triple(15, 5281, 11520))
+        p.fill(osm1, tiles(map) + deep)
+        val end = p.move(map).single()
+        assertEquals(listOf<Any?>(State.COMMITTED, 87, 14), listOf(end.state, end.moved, end.held?.copy?.depth))
+        assertEquals(emptySet(), p.loose())
+        assertEquals(listOf(false, true), p.store.files(map).map { it.staged })
+        p.allThere(osm1, tiles(map) + deep)
+    }
+
+    @Test
+    fun nothingMovesUnsure() {
+        val p = Phone()
+        p.fill(dem1, tiles(dem, 14))
+        p.sure = false
+        assertEquals(State.UNSURE, p.move(dem).single().state)
+        p.sure = true
+        p.list = null
+        assertEquals(State.UNSURE, p.move(dem).single().state)
+        assertEquals(5, p.loose().size)
+        assertEquals(emptyList(), p.store.all())
+    }
+
+    @Test
+    fun theRecordKeepsThatItMoved() {
+        val r = area()
+        assertFalse("moved" in r.json())
+        val back = Areas.Record.parse(io.github.jasondorjeshort.dystopo.pmtiles.MiniJson.parseObject(io.github.jasondorjeshort.dystopo.pmtiles.MiniJson.encode(r.copy(moved = true).json())))
+        assertTrue(back.moved)
+    }
+
+    private companion object {
+        const val NOW = 1_000_000L
+    }
+}

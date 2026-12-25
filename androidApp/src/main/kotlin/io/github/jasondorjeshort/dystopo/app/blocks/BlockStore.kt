@@ -682,6 +682,9 @@ class BlockStore internal constructor(
         return held to synced
     }
 
+    /** T572a: whether the name of [held] is on the disk now, so that a power cut cannot take it back: its folders are synced again. */
+    fun secured(held: Held): Boolean = !held.write.gone && generateSequence(File(root, held.path).parentFile) { d -> d.parentFile.takeIf { d != root.parentFile } }.all { sync(it) }
+
     private fun sync(dir: File): Boolean = try {
         syncFolder(dir)
         true
