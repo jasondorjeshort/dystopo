@@ -142,6 +142,13 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Done when:** a red test first for each case above; `sky-agree`'s flying case green with the maps in place; the three views agree at the point near Mont Blanc; no reader slower than before by more than 5% in `terrain` timings on the PC; `check` green.
 **Checks:** `{"checks":[{"name":"point-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*Holdings*","--tests","*PackPrecedence*",":androidApp:testDebugUnitTest","--tests","*HeldFirst*","--tests","*PointReaders*","--no-daemon"],"exit":0,"timeout":2400}]}`
 
+### T607. Debug APKs from CI (2026-12-25)
+**Goal:** the APKs of the device runs are built on GitHub's machines, not on the PC, where a build does not fit beside an emulator: one command gives the debug APK of a pushed commit, signed with the PC's own debug key, its sha256 beside it.
+**Owns:** new `.github/workflows/debug-apk.yml`, `tools/ci-apk.sh`, its test; `docs/reference/devtool-commands.md` or the page that names the device builds (one paragraph), `docs/reference/verifying-a-task.md` (one line). Touches no app code and not `ci.yml`.
+**Interacts with:** `tools/pc-load.ps1` (the gate is not asked for such a build).
+**Done when:** the APK of one commit built here and by CI hold the same classes, resources and manifest (the signature and build-time fields aside, each named); a wrong commit, a red build and a lost download each end with an exit code and no APK; `check` green.
+**Checks:** none.
+
 ### T573a. The reconciler, and only releases delete (ADR 0089 items 6 and 7; build step 8)
 **Goal:** one loop compares T563's wanted with the held blocks and fetches, refreshes or deletes the difference; no job keeps a list of tiles. Trunk first, then blocks from the open view outward, then refreshes (T443i's tiers). Three failed runs hold a block back; a tile the source has not is recorded. A release is written down with the area list's generation before anything is deleted, each block checked again just before it goes and each commit checked the same way. `Cells` and `WantUnion` retire. A mounted pack's coverage is still subtracted, and stays so for the shim.
 **From T563:** a mounted pack's ground is subtracted as such, whatever its schema mark: by rank alone an unmarked pack is not met against the public host and its ground would be fetched. An undated block against a dated source of equal rank can be fetched once a version and refused: judge "stale" by the same step the commit uses. `act` also drops held levels deeper than any the release named (its KDoc says otherwise): correct the text, with a test for a protected, a deeper and a replaced copy in the release property.

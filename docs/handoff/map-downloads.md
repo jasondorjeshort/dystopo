@@ -6,7 +6,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 
 ## Now
 
-- 26 of 45 tasks are merged; each one's **Status:** line on the board is the record.
+- 26 of 46 tasks are merged; each one's **Status:** line on the board is the record.
 - Three are in work, all pushed. The emulator takes them in this order; none merges before its device steps are read and its judge or reviewer has said MERGE:
   1. T578b (holds T580 at 12ee898d, reviewed): pieces on use. Its device turn began about 07:55 on the joint APK; it keeps logs for the hang T580 met once. Then it merges `main`.
   2. T568 (47d93907, reviewed): contours, shade and cliff ticks on the pick. Scripts ready; it merges `main` and needs a new APK. About 2 h, the last 46 min timed and alone. Its turn also runs T602's two open steps (an area added with a source online, `edge-trails` during a download) and T580's three (`area-readers`, `clear-restart`, `search-map`).
