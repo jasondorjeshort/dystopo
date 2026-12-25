@@ -874,7 +874,7 @@ def step_route_pieces(ctx):
 
 # T580
 SHARDS_NAMES = {"W": "Longmire", "E": "Paradise"}  # each in one circle alone
-SHARDS_GONE = "Martha Falls"  # in no tile of circle W, which has the wide tile that names Paradise
+SHARDS_GONE = "Cougar Falls"  # east of circle E, in no tile of W, whose wide tiles at its edge have all names of circle E itself
 SHARDS_ROAD = "Longmire-to-Paradise Road"  # each circle has its own end of it
 SHARDS_EDGE = "Tongue Mountain"  # 37 km south of circle W: of all its tiles only a z10 one at the edge has the name
 SHARDS_BENCH = 1000
@@ -982,6 +982,10 @@ class Search:
     def top(self, names):
         return {n: ((self.hits(SHARDS_NAMES[n]) or [{}])[0]).get("name") for n in names}
 
+    def twice(self, names):
+        """The names that the answer to one query lists twice; two queries may well have a place in common."""
+        return sorted({t for n in names for t in listed_twice(self.hits(SHARDS_NAMES[n]) or [])})
+
     def settled(self, areas=0, maps=0):
         """The index once no run goes on and so many areas and maps are ready."""
         def ready():
@@ -1048,7 +1052,7 @@ def step_search_shards(ctx):
     ctx.ask("/search/recheck", "POST")
     x = settled()
     s = x["shards"]
-    r["built"] = {"top": top(), "files": len(x["old"] or []), "rebuilt": s["rebuilt"] - before, "twice": listed_twice([h for n in ids for h in hits(SHARDS_NAMES[n]) or []]),
+    r["built"] = {"top": top(), "files": len(x["old"] or []), "rebuilt": s["rebuilt"] - before, "twice": find.twice(ids),
                   "shards": s["planned"], "bytes": s["bytes"], "entries": s["entries"], "recent": s["recent"], "summaryBytes": s["summaryBytes"],
                   "road": len(find.listed(SHARDS_ROAD)), "edge": len(find.listed(SHARDS_EDGE)), "times": shard_times(x)}
 
@@ -1084,6 +1088,7 @@ def step_search_shards(ctx):
         return [h["name"] for h in find.listed(SHARDS_GONE)]
     before = gone()
     ctx.ask(f"/areas/{ids.pop('E')}", "DELETE", 300)
+    find.ran("the run after an area was removed")  # settled() alone may ask before it has begun
     settled()
     r["removed"] = {"before": before, "found": gone(), "kept": bool(hits(SHARDS_NAMES["W"]))}
     r["bench"] = ctx.ask(f"/search/bench?shards={SHARDS_BENCH}", "GET", 300)
@@ -1117,7 +1122,7 @@ def step_search_detail(ctx):
     old = find.top(ids)
     x = find.settled(len(ids))
     r = {"old": old, "built": find.top(ids), "files": len(x["old"] or []), "zooms": {n: next(a["deepestZoom"] for a in x["areas"] if a["areaId"] == i) for n, i in ids.items()},
-         "twice": listed_twice([h for n in ids for h in find.hits(SHARDS_NAMES[n]) or []]), "shards": x["shards"]["planned"]}
+         "twice": find.twice(ids), "shards": x["shards"]["planned"]}
     bad = detail_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 

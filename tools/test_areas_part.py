@@ -164,13 +164,13 @@ class RoutePieces(unittest.TestCase):
     def test_what_search_over_the_shards_gets_wrong(self):
         names = {"W": "Longmire", "E": "Paradise"}
         good = {"old": {"top": names, "files": 2, "rebuilt": 0, "road": 1}, "built": {"top": names, "files": 0, "rebuilt": 1, "twice": [], "road": 1, "edge": 1}, "restart": {"top": names, "rebuilt": 0},
-                "during": {"asked": 4, "missed": 0}, "removed": {"before": ["Martha Falls"], "found": [], "kept": True}, "box": "Longmire", "memory": {"bytes": 1, "limitBytes": 2},
+                "during": {"asked": 4, "missed": 0}, "removed": {"before": ["Cougar Falls"], "found": [], "kept": True}, "box": "Longmire", "memory": {"bytes": 1, "limitBytes": 2},
                 "bench": {"shards": 1000, "one": {"medianMs": 9, "hits": 1}, "every": {"medianMs": 60, "hits": 20}, "none": {"medianMs": 80, "hits": 0}}}
         self.assertEqual(part.shards_problems(good), [])
         for more, says in (({"old": {**good["old"], "rebuilt": 1}}, "did not answer by themselves"), ({"old": {**good["old"], "top": {**names, "E": None}}}, "old: Paradise is not"),
                            ({"built": {**good["built"], "files": 1}}, "did not take the place"), ({"built": {**good["built"], "twice": ["Longmire"]}}, "listed twice"),
                            ({"restart": {"top": names, "rebuilt": 2}}, "2 shards built again"), ({"during": {"asked": 4, "missed": 1}}, "1 of 4 queries"),
-                           ({"during": {"asked": 0, "missed": 0}}, "0 of 0 queries"), ({"removed": {**good["removed"], "found": ["Martha Falls"]}}, "one area was removed"), ({"removed": {**good["removed"], "before": []}}, "one area was removed"),
+                           ({"during": {"asked": 0, "missed": 0}}, "0 of 0 queries"), ({"removed": {**good["removed"], "found": ["Cougar Falls"]}}, "one area was removed"), ({"removed": {**good["removed"], "before": []}}, "one area was removed"),
                            ({"box": None}, "the search box"), ({"memory": {"bytes": 3, "limitBytes": 2}}, "more indexes in memory"),
                            ({"old": {**good["old"], "road": 2}}, "old: Longmire-to-Paradise Road is listed 2 times"), ({"built": {**good["built"], "road": 0}}, "built: Longmire-to-Paradise Road is listed 0 times"),
                            ({"built": {**good["built"], "edge": 0}}, "the wide tiles at the edge are not read"),
@@ -257,6 +257,14 @@ class RoutePieces(unittest.TestCase):
         # The app takes two of one name for one place within 1.0 km (MultiPackSearch.DUPLICATE_KM), not within a square of that side.
         self.assertEqual(part.listed_twice([a, {**a, "lat": 46.758, "lon": -121.80}]), [], "1.17 km apart")
         self.assertEqual(part.listed_twice([a, {**a, "lon": -121.7975}]), ["Longmire"], "0.95 km apart")
+
+    def test_a_place_that_two_queries_find_is_not_listed_twice(self):
+        road, other = {"name": "Longmire-to-Paradise Road", "kind": "road", "lat": 46.77, "lon": -121.77}, {"name": "Longmire", "kind": "hamlet", "lat": 46.75, "lon": -121.81}
+        find = part.Search(None)
+        find.hits = {"Longmire": [other, road], "Paradise": [road]}.get
+        self.assertEqual(find.twice(("W", "E")), [])
+        find.hits = {"Longmire": [other, road], "Paradise": [road, {**road, "lon": -121.771}]}.get
+        self.assertEqual(find.twice(("W", "E")), ["Longmire-to-Paradise Road"])
 
     def test_what_the_shared_pieces_get_wrong(self):
         good = {"distanceM": 9346.2, "layers": ["area", "area"], "blocksOfEach": [4, 4], "buildsAfterBoth": 6, "holes": [],
