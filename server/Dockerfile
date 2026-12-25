@@ -29,7 +29,8 @@ COPY . .
 RUN chmod +x gradlew \
     && ./gradlew --no-daemon --console=plain :server:installDist :tilebuild:installDist \
     && test -x server/build/install/server/bin/server \
-    && ls tilebuild/build/install/tilebuild/lib/tilebuild*.jar
+    && ls tilebuild/build/install/tilebuild/lib/tilebuild*.jar \
+    && echo "library files in the Gradle cache: $(find /root/.gradle/caches/modules-2/files-2.1 -type f | wc -l)"
 
 FROM eclipse-temurin:21-jre
 

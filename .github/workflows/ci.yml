@@ -161,6 +161,10 @@ jobs:
           cache-from: type=gha,scope=server-image
           cache-to: type=gha,scope=server-image,mode=max
 
+      # T605, temporary: the distributions' jars, names and sizes, to compare the image before and after.
+      - name: List the jars (temporary)
+        run: docker run --rm --entrypoint sh dystopo-server -c 'cd /opt && find dystopo/lib tilebuild/lib -name "*.jar" -printf "JAR %p %s\n" | sort'
+
       # The container's cache volume is a host directory, so the aux data can be cached by Actions. T92: the
       # key is the aux URLs (Profiles.kt) plus the month, so a changed source or a new month fetches fresh
       # files (water polygons change upstream daily; one cold run a month, about a minute) with no hand bump.
