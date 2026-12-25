@@ -6,6 +6,7 @@ import io.github.jasondorjeshort.dystopo.app.areas.CachedRows
 import io.github.jasondorjeshort.dystopo.app.areas.WantedBlocks
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockMover.Left
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockMover.State
+import io.github.jasondorjeshort.dystopo.app.online.Between
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.CellLedger
 import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
@@ -30,7 +31,10 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.GZIPOutputStream
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -358,6 +362,56 @@ class BlockMigrationTest {
             p.move(key)
             assertTrue(at.containsAll(listOf("WRITE", "SYNC", "RENAME", "RENAMED", "FOLDER_SYNC", "READ_BACK", "REMOVED")), "$at")
             assertEquals(emptySet(), p.loose())
+        }
+    }
+
+    @Test
+    fun aReaderFindsEveryTileAllThroughAMove() {
+        for ((key, copy) in listOf(map to osm1, map to "s/osm", dem to dem1)) {
+            val all = tiles(key, 14)
+            fun phone() = Phone().also { p ->
+                p.osm = listOf(osm1, "s/osm")
+                p.fill(copy, all)
+                if (key == map) p.store.stage(content(copy, key, all.takeLast(4)))
+            }
+            // At every step.
+            val p = phone()
+            val id = p.id(key)
+            var steps = 0
+            p.onStep = { step, _ ->
+                steps++
+                p.allThere(copy, all, "at $step")
+                assertEquals(id, p.id(key), "$copy at $step")
+            }
+            p.move(key)
+            assertTrue(steps > all.size, "$steps steps")
+            assertEquals(emptySet(), p.loose())
+            // From another thread, as fast as it can.
+            val q = phone()
+            val lost = ConcurrentLinkedQueue<String>()
+            val done = AtomicBoolean()
+            var rounds = 0
+            val reader = thread {
+                while (!done.get() || rounds == 0) {
+                    for (t in all) if (q.held.read(copy, t.first, t.second, t.third, key.layer.ext) == null) lost += name(copy, t)
+                    if (q.id(key) != id) lost += "another id"
+                    rounds++
+                }
+            }
+            q.move(key)
+            done.set(true)
+            reader.join()
+            assertEquals(emptyList(), lost.toList(), "$copy, $rounds rounds")
+        }
+        // The whole move between a reader's look in the blocks and its look among the loose tiles.
+        for (t in tiles(dem, 14)) {
+            val p = Phone()
+            p.fill(dem1, tiles(dem, 14))
+            val between = Between(p.held.loose)
+            var end: State? = null
+            between.then = { end = p.move(dem).single().state }
+            assertContentEquals(bytes(dem1, t), BothStores(p.store, between).read(dem1, t.first, t.second, t.third, "png"), name(dem1, t))
+            assertEquals(State.COMMITTED, end)
         }
     }
 
