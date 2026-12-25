@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """T571: offline tests of tools/areas-part.py (the sweep's part areas); no device, no network."""
+import base64
 import importlib.util
 import io
 import json
@@ -8,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from contextlib import redirect_stderr
 
@@ -161,7 +163,7 @@ class ClearRestart(unittest.TestCase):
 class RoutePieces(unittest.TestCase):
     def test_what_search_over_the_shards_gets_wrong(self):
         names = {"W": "Longmire", "E": "Paradise"}
-        good = {"old": {"top": names, "files": 2, "rebuilt": 0}, "built": {"top": names, "files": 0, "rebuilt": 1, "twice": []}, "restart": {"top": names, "rebuilt": 0},
+        good = {"old": {"top": names, "files": 2, "rebuilt": 0, "road": 1}, "built": {"top": names, "files": 0, "rebuilt": 1, "twice": [], "road": 1, "edge": 1}, "restart": {"top": names, "rebuilt": 0},
                 "during": {"asked": 4, "missed": 0}, "removed": {"before": ["Martha Falls"], "found": [], "kept": True}, "box": "Longmire", "memory": {"bytes": 1, "limitBytes": 2},
                 "bench": {"shards": 1000, "one": {"medianMs": 9, "hits": 1}, "every": {"medianMs": 60, "hits": 20}, "none": {"medianMs": 80, "hits": 0}}}
         self.assertEqual(part.shards_problems(good), [])
@@ -170,6 +172,10 @@ class RoutePieces(unittest.TestCase):
                            ({"restart": {"top": names, "rebuilt": 2}}, "2 shards built again"), ({"during": {"asked": 4, "missed": 1}}, "1 of 4 queries"),
                            ({"during": {"asked": 0, "missed": 0}}, "0 of 0 queries"), ({"removed": {**good["removed"], "found": ["Martha Falls"]}}, "one area was removed"), ({"removed": {**good["removed"], "before": []}}, "one area was removed"),
                            ({"box": None}, "the search box"), ({"memory": {"bytes": 3, "limitBytes": 2}}, "more indexes in memory"),
+                           ({"old": {**good["old"], "road": 2}}, "old: Longmire-to-Paradise Road is listed 2 times"), ({"built": {**good["built"], "road": 0}}, "built: Longmire-to-Paradise Road is listed 0 times"),
+                           ({"built": {**good["built"], "edge": 0}}, "the wide tiles at the edge are not read"),
+                           ({"bench": {**good["bench"], "one": {"medianMs": 101, "hits": 1}}}, "1000 shards: {'one': 101}"),
+                           ({"bench": {**good["bench"], "every": {"medianMs": 107.3, "hits": 20}}}, "1000 shards: {'every': 107.3}"),
                            ({"bench": {**good["bench"], "none": {"medianMs": 100, "hits": 0}}}, "1000 shards: {'none': 100}")):
             got = part.shards_problems({**good, **more})
             self.assertTrue(len(got) == 1 and says in got[0], f"{says}: {got}")
@@ -208,9 +214,10 @@ class RoutePieces(unittest.TestCase):
             ({"typed": {"letters": [p, {**paradise, "cutShort": True}], "boxMs": 900}}, "does not give the place"), ({"typed": {"letters": [p, paradise], "boxMs": 9000}}, "letter by letter")))
 
     def test_what_search_gets_wrong_about_a_lake(self):
-        good = {"border": {"listed": 1, "shards": 2}, "edge": {"listed": 1, "shards": 1}}
-        self.reds(part.lakes_problems, good, (({"border": {"listed": 2, "shards": 2}}, "border: Lake McDonald is listed 2 times"), ({"edge": {"listed": 0, "shards": 1}}, "edge: Lake McDonald is listed 0"),
-                                              ({"border": {"listed": 1, "shards": 1}}, "no shard border")))
+        both = ["8/46/88", "8/47/88"]
+        good = {"border": {"listed": 1, "shards": both, "holders": both}, "edge": {"listed": 1, "shards": both, "holders": both[:1]}}
+        self.reds(part.lakes_problems, good, (({"border": {**good["border"], "listed": 2}}, "border: Lake McDonald is listed 2 times"), ({"edge": {**good["edge"], "listed": 0}}, "edge: Lake McDonald is listed 0"),
+                                              ({"border": {**good["border"], "holders": both[:1]}}, "only ['8/46/88'] of the shards")))
         with open(os.path.join(os.path.dirname(HERE), "areas.json"), encoding="utf-8") as fh:
             w, s, e, n = json.load(fh)["areas"]["glacier-park"]["bbox"]
         side = 47 / 256 * 360 - 180
@@ -220,6 +227,22 @@ class RoutePieces(unittest.TestCase):
         self.assertLess(abs(side - lon) * 111320 * 0.66, radius, "the border runs through it")
         (_, lon), radius = part.SHARDS_LAKES["edge"]
         self.assertGreater((side - lon) * 111320 * 0.66, radius, "one shard alone")
+
+    def test_which_shards_have_the_lake(self):
+        def entry(name, alt, kind):
+            return b"".join(bytes([len(t.encode())]) + t.encode() for t in (name, alt)) + bytes([kind]) + b"\0" * 11
+        lake, code = part.SHARDS_LAKE, part.LAKE_CODE
+        files = {"8/46/88": entry("Apgar", "", 5) + entry(lake, "", code), "8/47/88": entry(lake, "Lac McDonald", code),
+                 "8/45/88": entry(lake + " Lodge", "", code) + entry(lake, "", 41)}
+
+        class Dev:
+            def runas(self, script, timeout=0):
+                shard = script.split("/")[-1].removesuffix("-search.idx").replace("-", "/")
+                return 0, "\n".join(textwrap.wrap(base64.b64encode(files[shard]).decode(), 76)) + "\n"
+        find = part.Search(type("C", (), {"dev": Dev()}))
+        x = {"shards": {"list": [{"shard": s} for s in (*files, "overview")]}}
+        self.assertEqual(find.holders(x, lake, code), ["8/46/88", "8/47/88"])
+        self.assertFalse(part.shard_has(entry(lake, "", code)[:14], lake, code), "a file cut after the name")
 
     def test_what_another_server_takes_away(self):
         own = {"place": "Longmire", "walkM": 900, "peaks": ["Mount Ararat"]}
