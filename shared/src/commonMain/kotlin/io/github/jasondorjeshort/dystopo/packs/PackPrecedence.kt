@@ -64,6 +64,14 @@ object PackPrecedence {
     /** Whether the archive keeps whole upstream tiles at its edges (an OpenFreeMap build). */
     fun wholeTiles(metadata: Map<String, Any?>): Boolean = "openfreemap" in PackAttribution.registryIds(metadata)
 
+    /**
+     * T602: whether an elevation map holds its edge tiles whole, so that nothing is missing in them that a source could add. An
+     * elevation tile cannot say it itself: Terrarium has no value for "no data", and a cell without any is written as 0 m, like the
+     * sea. The file says it (`wholeTiles`); our own writers' files from before that key are known by `noDataMeters` beside the source `best`,
+     * which they always rendered whole. Any other file (one made elsewhere, one from a single survey) may be cut at its box.
+     */
+    fun wholeElevation(metadata: Map<String, Any?>): Boolean = false
+
     private val DATE = Regex("(\\d{4})-(\\d\\d)-(\\d\\d)T(\\d\\d):(\\d\\d):(\\d\\d)Z")
     private val STAMP = Regex("(\\d{4})(\\d\\d)(\\d\\d)_(\\d\\d)(\\d\\d)(\\d\\d)(?:_.*)?")
 

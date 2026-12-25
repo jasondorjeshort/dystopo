@@ -55,4 +55,18 @@ class PackPrecedenceTest {
         for (name in listOf("", "abc", "20251320_080001_pt", "2025")) assertEquals(null, PackPrecedence.versionMs(name), name)
         assertEquals(null, PackPrecedence.dataMs(emptyMap()))
     }
+
+    /** T602: an elevation tile at a map's edge is whole where the file says so, or one of our writers made it. */
+    @Test
+    fun theFileSaysWhetherItsElevationIsWholeAtTheEdge() {
+        val ours = mapOf("format" to "png", "encoding" to "terrarium", "tileSize" to 256.0, "source" to "best", "noDataMeters" to 0.0, "verticalDatum" to "EGM2008")
+        assertEquals(true, PackPrecedence.wholeElevation(ours))
+        assertEquals(true, PackPrecedence.wholeElevation(ours + mapOf("source" to "lidar", "wholeTiles" to true)))
+        // The file's own word goes before what its writer is known for.
+        assertEquals(false, PackPrecedence.wholeElevation(ours + mapOf("wholeTiles" to false)))
+        assertEquals(false, PackPrecedence.wholeElevation(ours + mapOf("source" to "lidar")))
+        assertEquals(false, PackPrecedence.wholeElevation(ours - "noDataMeters"))
+        assertEquals(false, PackPrecedence.wholeElevation(mapOf("format" to "png", "encoding" to "terrarium")))
+        assertEquals(false, PackPrecedence.wholeElevation(emptyMap()))
+    }
 }
