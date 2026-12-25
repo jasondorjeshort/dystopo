@@ -49,6 +49,12 @@ class PickedElevationTest {
 
         /** Its tiles are whole there all the same (`wholeTiles`). */
         var whole = false
+
+        /** Kept from looking at the map, and answering ahead of the map's own clipped tile there. */
+        var viewed: (Int, Int, Int) -> Boolean = { _, _, _ -> false }
+
+        /** What is known of a browsed tile: it has the map's own bytes. */
+        var mapsOwn: (HeldTile) -> Boolean = { false }
         private fun cutAt(h: HeldTile): PackBounds? = box
         private fun past(z: Int, x: Int): Boolean = box?.let { WebMercator.xToLon(x + 1.0, z) > it.maxLon } == true
 
@@ -57,6 +63,7 @@ class PickedElevationTest {
 
         fun find(z: Int, x: Int, y: Int): HeldTile? = when {
             area(z, x, y) -> tile(HeldTile.How.PICK, "src/dem@2", z, x, y)
+            viewed(z, x, y) -> tile(HeldTile.How.BROWSED, "src/dem@2", z, x, y)
             map != null && z in 8..13 && WebMercator.xToLon(x.toDouble(), z) < (box?.maxLon ?: 180.0) -> tile(if (past(z, x)) HeldTile.How.CLIPPED else HeldTile.How.PICK, map!!, z, x, y)
             browsed(z, x, y) -> tile(HeldTile.How.BROWSED, "src/dem@2", z, x, y)
             else -> null
@@ -71,9 +78,13 @@ class PickedElevationTest {
 
         /** The tile over [w] as the tile service makes it, with a source that may be asked or not ([allowed]). */
         fun ruled(allowed: Boolean, inside: Boolean = true, w: () -> PickedElevation): PickedTile {
-            val rule = PickRule(true, { allowed }) { z, x, _ -> z in 8..15 && WebMercator.xToLon(x.toDouble(), z) < (box?.maxLon ?: 180.0) }
-            return w().let { e -> PickedTile(e, rule.asks(e, inside), 8, decoded, ::stored, w, { rule.asks(it, inside) }, { rule.ours(it, inside, true) }, open = rule.open(e, inside)) }
+            return w().let { e ->
+                val rule = rule(allowed).over(e)
+                PickedTile(e, rule.asks(e, inside), 8, decoded, ::stored, w, { rule.asks(it, inside) }, { rule.ours(it, inside, true) }, open = rule.open(e, inside))
+            }
         }
+
+        fun rule(allowed: Boolean) = PickRule(true, { allowed }, { z, x, _ -> z in 8..15 && WebMercator.xToLon(x.toDouble(), z) < (box?.maxLon ?: 180.0) }) { mapsOwn(it) }
     }
 
     private val options = ContourTileOptions()
@@ -341,6 +352,47 @@ class PickedElevationTest {
         val own = t.surface().tile(13, x / 4 * 2 + 1, y / 4 * 2)!!
         assertTrue(abs(own[128 * 256 + 255] - ground((x / 4 * 2 + 1 + 255.5 / 256) / 8192, (y / 4 * 2 + 128.5 / 256) / 8192, 13)) > 5f, "into the wider zoom")
         assertNotEquals(t.name, phone.ruled(allowed = true, w = look).name, "two tiles, two names")
+    }
+
+    /** A shade tile across the map's box, whose edge tiles were looked at online too: the viewed copies answer there, and nobody holds what lies past them. */
+    private fun viewedRim(): Phone = rim().apply {
+        box = PackBounds(-123.0, 46.0, WebMercator.xToLon(x / 4 * 2 + 1.5, 13), 48.0) // through the middle of the tile's east half
+        viewed = { a, b, _ -> a == 13 && b == x / 4 * 2 + 1 }
+    }
+
+    @Test
+    fun aViewedCopyWithTheMapsOwnBytesIsTheMaps() {
+        val phone = viewedRim()
+        val asked = ArrayList<TileId>()
+        phone.mapsOwn = { h -> asked += TileId(h.z, h.x, h.y); h.how == HeldTile.How.BROWSED }
+        val look = { phone.look(atRim) }
+        val e = look()
+        assertTrue(e.areas && e.lacking.any { it.x == x / 4 * 2 + 2 }, "an area beside it, and nobody holds what is past the map")
+        val t = phone.ruled(allowed = true, w = look)
+        assertFalse(t.asks, "made at once")
+        assertEquals(t.name, t.keepAs())
+        assertTrue(asked.containsAll((0..1).map { TileId(13, x / 4 * 2 + 1, y / 4 * 2 + it) }), "asked of each, so that each is compared: $asked")
+        // With no area near, the maps make it alone, as before anyone looked at their edge online.
+        phone.area = { _, _, _ -> false }
+        val rule = phone.rule(true).over(look())
+        assertTrue(rule.onlyMaps(look(), true))
+        assertFalse(rule.ours(look(), inside = true, near = true))
+    }
+
+    @Test
+    fun aViewedCopyWithOtherBytesStillAsks() {
+        val phone = viewedRim()
+        val look = { phone.look(atRim) }
+        assertTrue(phone.ruled(allowed = true, w = look).asks)
+        assertFalse(phone.ruled(allowed = false, w = look).asks)
+        // One of the two with the map's bytes is not enough.
+        phone.mapsOwn = { h -> h.how == HeldTile.How.BROWSED && h.y == y / 4 * 2 }
+        assertTrue(phone.ruled(allowed = true, w = look).asks)
+        // Compared while the tile is being made: its own answer stays.
+        phone.mapsOwn = { false }
+        val rule = phone.rule(true).over(look())
+        phone.mapsOwn = { h -> h.how == HeldTile.How.BROWSED }
+        assertTrue(rule.asks(look(), true))
     }
 
     @Test

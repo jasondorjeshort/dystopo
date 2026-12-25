@@ -57,6 +57,27 @@ class ServedTiles(private val keep: Int = 400) {
         return mapOf(h.copy, z, x, y) { held.mapElevation(z, x, y)?.takeIf { m -> h.bytes?.contentEquals(m.bytes!!) == true }?.copy } != null
     }
 
+    /** Browsed tiles asked about by [knownMapsOwn] and not compared yet. */
+    private val toCompare = LinkedHashSet<Copy>()
+
+    /**
+     * T568: [mapsOwn] as far as it is known, for a tile the map asks for: nothing is read here. One not compared yet is not the map's, and
+     * [compareAsked] compares it for the asks after this one.
+     */
+    @Synchronized
+    fun knownMapsOwn(h: HeldTile): Boolean {
+        if (h.how != HeldTile.How.BROWSED) return false
+        sameBytes["${h.copy}/${h.z}/${h.x}/${h.y}"]?.let { return it.isNotEmpty() }
+        if (toCompare.size < keep) toCompare += copyOf(h)
+        return false
+    }
+
+    /** T568: compares what [knownMapsOwn] was asked about, on the look's thread, each tile once. */
+    fun compareAsked(held: HeldTiles) {
+        val asked = synchronized(this) { toCompare.toList().also { toCompare.clear() } }
+        for (c in asked) runCatching { mapsOwn(c, held) }
+    }
+
     /**
      * The copy the phone's tile [h] is (null: it holds none). A browsed one keeps its own name though it has the map's bytes: renamed,
      * a tile noted with it before the two were compared would read as changed, and its source was made again for nothing.

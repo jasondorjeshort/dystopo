@@ -520,4 +520,31 @@ class HeldTilesTest {
         assertFalse(s.mapsOwn(c.copy(at = null), same))
         assertFalse(s.mapsOwn(s.copyOf(held(listOf(cut), emptyList(), true).find(Holdings.Role.DEM, z, x, y)), same), "a map's is not a browsed one")
     }
+
+    /** T568: a tile being asked for hears only what is known; the comparison is made after it, once. */
+    @Test
+    fun whetherABrowsedTileIsTheMapsOwnIsReadBesideTheAsk() {
+        val (z, x, y) = tile(12)
+        val cut = map("cut", 12, small)
+        var reads = 0
+        val same = held(listOf(cut), emptyList(), true, cache(14, setOf(Triple(z, x, y)))) { _, _ -> reads++; mapBytes }
+        val h = same.find(Holdings.Role.DEM, z, x, y)!!
+        val before = reads
+        val s = ServedTiles()
+        assertFalse(s.knownMapsOwn(h), "not compared yet")
+        assertFalse(s.knownMapsOwn(h))
+        assertEquals(before, reads, "nothing read for an ask")
+        s.compareAsked(same)
+        val once = reads
+        assertTrue(once > before)
+        assertTrue(s.knownMapsOwn(h))
+        s.compareAsked(same)
+        assertEquals(once, reads, "once")
+        val other = held(listOf(cut), emptyList(), true, cache(14, setOf(Triple(z, x, y))))
+        val o = ServedTiles()
+        o.knownMapsOwn(other.find(Holdings.Role.DEM, z, x, y)!!)
+        o.compareAsked(other)
+        assertFalse(o.knownMapsOwn(other.find(Holdings.Role.DEM, z, x, y)!!), "other bytes")
+        assertFalse(s.knownMapsOwn(held(listOf(cut), emptyList(), true).find(Holdings.Role.DEM, z, x, y)!!), "a map's is not a browsed one")
+    }
 }

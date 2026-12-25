@@ -721,10 +721,10 @@ class TileService(
         { h -> if (online?.onlineMember()?.allowed == true) null else held.boxOf(h) }, ::holdsNow, { areasNow().isNotEmpty() }, packs::holdsWhole,
     ) { z, x, y -> DirectSources.contourOptions(contourOptions, online, z, x, y) }
 
-    private val rule = PickRule(online != null, { online?.onlineMember()?.allowed == true }) { z, x, y -> packs.demFor(z, x, y) != null }
+    private val rule = PickRule(online != null, { online?.onlineMember()?.allowed == true }, { z, x, y -> packs.demFor(z, x, y) != null }) { h -> OnlineService.get().servedTiles.knownMapsOwn(h) }
 
-    /** The tile made from what [look] finds, where the pick makes it ([PickRule]); null where the maps make it alone or the online source does. */
-    private fun picked(e: PickedElevation, inside: Boolean, near: Boolean, look: () -> PickedElevation): PickedTile? {
+    /** The tile made from what [look] finds, where the pick makes it ([rule], of this tile: [PickRule.over]); null where the maps make it alone or the online source does. */
+    private fun picked(rule: PickRule, e: PickedElevation, inside: Boolean, near: Boolean, look: () -> PickedElevation): PickedTile? {
         if (!rule.ours(e, inside, near)) return null
         return PickedTile(
             e, rule.asks(e, inside), lowZoom(), decoded, looks::storedName, look, { rule.asks(it, inside) }, { rule.ours(it, inside, near) },
@@ -817,6 +817,7 @@ class TileService(
 
     /** Every 2 s ([OnlineService]): once what is held changed, the tiles in view that another copy answers now; true for elevation, for vector. */
     fun changedInView(): Pair<Boolean, Boolean> {
+        servedTiles.compareAsked(held) // T568
         val gen = picks.generation
         val view = MapViewport.current
         if (gen == lookedAt && !again && !(servedTiles.leftView && view != lookedIn)) return false to false
@@ -1228,8 +1229,9 @@ class TileService(
     fun shadeTile(z: Int, x: Int, y: Int): TileResult {
         val inside = packs.demFor(z, x, y) != null
         val e = askedOver("shade", z, x, y)
+        val rule = rule.over(e)
         val fromMaps = rule.onlyMaps(e, inside)
-        val pick = picked(e, inside, inside) { looks.shade(z, x, y) } // T356, T568: over and beside an area's cells
+        val pick = picked(rule, e, inside, inside) { looks.shade(z, x, y) } // T356, T568: over and beside an area's cells
         answers.asked("shade", z, x, y)?.let { it.pick = pick; it.online = online != null && (pick?.asks ?: !fromMaps) }
         return shade.tile(z, x, y, packCovers = fromMaps, pick = pick)
     }
@@ -1240,7 +1242,8 @@ class TileService(
         val o = shade.sunOptions(minute)
         val look = { looks.sun(z, x, y, o, online != null) }
         val e = look()
-        return shade.sunTile(z, x, y, minute, packCovers = rule.onlyMaps(e, inside), pick = picked(e, inside, inside, look))
+        val rule = rule.over(e)
+        return shade.sunTile(z, x, y, minute, packCovers = rule.onlyMaps(e, inside), pick = picked(rule, e, inside, inside, look))
     }
 
     fun osmTile(z: Int, x: Int, y: Int): TileResult {
@@ -1337,7 +1340,8 @@ class TileService(
             // T568: over or beside an area's ground, and where online tiles lie beside a map's: made from the pick and kept under its name.
             val inside = packs.demContains(z, x, y)
             val e = askedOver("contours", z, x, y)
-            val pick = picked(e, inside, packs.demFor(z, x, y, PackRoleZooms.CONTOUR) != null) { looks.contour(z, x, y) }
+            val rule = rule.over(e)
+            val pick = picked(rule, e, inside, packs.demFor(z, x, y, PackRoleZooms.CONTOUR) != null) { looks.contour(z, x, y) }
             answers.asked("contours", z, x, y)?.let { it.pick = pick; it.online = online != null && (pick?.asks ?: !rule.onlyMaps(e, inside)) }
             val pickKey = ContourCache.key(contourDir(ContourCache.PICK), z, x, y)
             val keep = { name: String, b: ByteArray -> ContourCache.putPicked(contourCache, pickKey, name, b) }
