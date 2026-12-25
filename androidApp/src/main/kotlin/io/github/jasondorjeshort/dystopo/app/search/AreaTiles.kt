@@ -5,6 +5,8 @@ import io.github.jasondorjeshort.dystopo.app.areas.AreaDownload
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.online.settled
+import io.github.jasondorjeshort.dystopo.app.online.settledYes
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
@@ -68,21 +70,19 @@ object AreaTiles {
      */
     fun vectorTile(r: Areas.Record, z: Int, x: Int, y: Int, prefixes: List<String> = prefixes(r), ext: String = EXT): ByteArray? {
         val held = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).heldReader
-        for (p in prefixes) held.read(p, z, x, y, ext)?.let { return OnlineFetcher.gunzipIfNeeded(it) }
-        return null
+        return held.settled { prefixes.firstNotNullOfOrNull { held.read(it, z, x, y, ext) } }?.let(OnlineFetcher::gunzipIfNeeded)
     }
 
     /** T405: the stored size of the vector tile [z]/[x]/[y] under the first of [prefixes] that holds it, or null when none does. */
     fun sizeOf(z: Int, x: Int, y: Int, prefixes: List<String>, ext: String = EXT): Long? {
         val held = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).heldReader
-        for (p in prefixes) held.size(p, z, x, y, ext)?.let { return it }
-        return null
+        return held.settled { prefixes.firstNotNullOfOrNull { held.size(it, z, x, y, ext) } }
     }
 
     /** Whether the cache holds [r]'s vector tile [z]/[x]/[y] under one of [prefixes]. */
     fun present(z: Int, x: Int, y: Int, prefixes: List<String>, ext: String = EXT): Boolean {
         val held = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).heldReader
-        return prefixes.any { held.has(it, z, x, y, ext) }
+        return held.settledYes { prefixes.any { held.has(it, z, x, y, ext) } }
     }
 
     /**

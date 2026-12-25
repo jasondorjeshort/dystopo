@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.app.online
 import io.github.jasondorjeshort.dystopo.app.ElevationLooks
 import io.github.jasondorjeshort.dystopo.app.areas.CachedRows
 import io.github.jasondorjeshort.dystopo.app.areas.SpanList
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
 import io.github.jasondorjeshort.dystopo.areas.BlockContent
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
@@ -27,6 +28,25 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+/** Does [then] once: after a reader missed in the blocks, and before it looks among the loose tiles. */
+internal class Between(private val of: HeldReader) : HeldReader by of {
+    var then: (() -> Unit)? = null
+    private fun now() = then?.let { then = null; it() }
+    override fun read(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? { now(); return of.read(copy, z, x, y, ext) }
+    override fun read(copy: String, path: String): ByteArray? { now(); return of.read(copy, path) }
+    override fun has(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean { now(); return of.has(copy, z, x, y, ext) }
+    override fun has(copy: String, path: String): Boolean { now(); return of.has(copy, path) }
+    override fun hasEach(copy: String, tiles: List<Triple<Int, Int, Int>>, ext: String): BooleanArray { now(); return of.hasEach(copy, tiles, ext) }
+    override fun size(copy: String, z: Int, x: Int, y: Int, ext: String): Long? { now(); return of.size(copy, z, x, y, ext) }
+    override fun stamp(copy: String, z: Int, x: Int, y: Int, ext: String): String? { now(); return of.stamp(copy, z, x, y, ext) }
+    override fun onDisk(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean { now(); return of.onDisk(copy, z, x, y, ext) }
+    override fun schema(copy: String, z: Int, x: Int, y: Int, ext: String): MapSchema? { now(); return of.schema(copy, z, x, y, ext) }
+    override fun schema(copy: String, path: String): MapSchema? { now(); return of.schema(copy, path) }
+    override fun hash(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? { now(); return of.hash(copy, z, x, y, ext) }
+    override fun mask(copy: String, ext: String, key: CellKey): Long { now(); return of.mask(copy, ext, key) }
+    override fun forEachKey(copies: List<String>, f: (String) -> Unit) { now(); of.forEachKey(copies, f) }
+}
 
 /** T565a: the one door to a held tile. */
 class HeldReaderTest {
@@ -218,6 +238,108 @@ class HeldReaderTest {
         // It is not held: a restart does not find it.
         assertFalse(b.has("s/osm@v1", 12, 660, 1440, "pbf") || b.has("s/osm@v1", "12/660/1440.pbf"))
         assertNull(b.tile("s/osm@v1", 12, 660, 1440, "pbf"))
+    }
+
+    private val root11 = Triple(11, 330, 720)
+    private fun one(copy: String, byte: Int) = BlockContent(block, BlockGather.metaOf(copy), 5, mapOf(at(11, 330, 720) to BlockTile(byteArrayOf(byte.toByte()), MapSchema.OUTDOORS)))
+
+    /** A tile goes from the loose ones into a block after a reader missed it there and before it looks among the loose: every answer has it. */
+    @Test
+    fun aTileThatMovesIntoABlockMeanwhileIsFound() {
+        val copy = "s/osm@v1"
+        val (z, x, y) = root11
+        val cell = Cells.keyOf("s", "osm", z, x, y)
+        val looks = linkedMapOf<String, (BothStores) -> Any?>(
+            "read" to { it.read(copy, z, x, y, "pbf")?.toList() }, "read by path" to { it.read(copy, "$z/$x/$y.pbf")?.toList() }, "tile" to { it.tile(copy, z, x, y, "pbf")?.bytes?.toList() },
+            "has" to { it.has(copy, z, x, y, "pbf") }, "has by path" to { it.has(copy, "$z/$x/$y.pbf") }, "hasEach" to { it.hasEach(copy, listOf(root11), "pbf").toList() },
+            "size" to { it.size(copy, z, x, y, "pbf") }, "stamp" to { it.stamp(copy, z, x, y, "pbf") }, "onDisk" to { it.onDisk(copy, z, x, y, "pbf") }, "maskOnDisk" to { it.maskOnDisk(copy, "pbf", cell) },
+            "mask" to { it.mask(copy, "pbf", cell) }, "schema" to { it.schema(copy, z, x, y, "pbf") }, "schema by path" to { it.schema(copy, "$z/$x/$y.pbf") }, "hash" to { it.hash(copy, z, x, y, "pbf")?.toList() },
+            "forEachKey" to { b -> ArrayList<String>().also { l -> b.forEachKey(listOf(copy)) { l += it } }.filter { "/11/330/" in it } },
+        )
+        val wrong = ArrayList<String>()
+        for ((name, look) in looks) for (empty in listOf(true, false)) BlockStore(File(root, "$name$empty")).use { store ->
+            if (!empty) store.commit(BlockContent(BlockKey(BlockLayer.MAP, 11, 331, 720), v1, 5, mapOf(0 to BlockTile(byteArrayOf(5), MapSchema.OUTDOORS))))
+            cache.put("$copy/$z/$x/$y.pbf", byteArrayOf(11))
+            val between = Between(loose)
+            val b = BothStores(store, between)
+            var moved = false
+            between.then = { store.commit(one(copy, 11)); cache.remove("$copy/$z/$x/$y.pbf"); moved = true }
+            val found = look(b)
+            assertTrue(moved, "$name: the loose tiles are asked")
+            if (found != look(b)) wrong += "$name, ${if (empty) "the first block" else "another block"}: $found"
+        }
+        assertEquals(emptyList(), wrong.toList())
+    }
+
+    /** Does [then] once, after a reader missed under one name and before it looks under the next. */
+    private class BetweenNames(private val of: HeldReader) : HeldReader by of {
+        var then: (() -> Unit)? = null
+        private fun now() = then?.let { then = null; it() }
+        override fun read(copy: String, path: String): ByteArray? = of.read(copy, path).also { if (it == null) now() }
+        override fun has(copy: String, path: String): Boolean = of.has(copy, path).also { if (!it) now() }
+    }
+
+    /** An update saves the block at the new version and frees the old one's while a reader is between the two names. */
+    @Test
+    fun aTileWhoseVersionMovesOnMeanwhileIsFound() = BlockStore(root).use { store ->
+        val f = OnlineFetcher(listOf("http://a:1", "http://b:2"), cache, { throw ConnectFailed("offline") })
+        val between = BetweenNames(BothStores(store, loose))
+        f.held = between
+        val path = "11/330/720.pbf"
+        val looks = linkedMapOf<String, () -> Any?>(
+            "get" to { (f.get("osm", path) as? Fetch.Hit)?.bytes?.toList() }, "cachedOnly" to { f.cachedOnly("osm", path)?.toList() },
+            "hasCached" to { f.hasCached("osm", path).takeIf { it } }, "servedAt" to { f.servedAt("osm", path)?.get("key") },
+        )
+        val lost = ArrayList<String>()
+        for ((name, look) in looks) {
+            val old = store.commit(one("b_2/osm", 1))
+            between.then = { store.commit(one("a_1/osm", 2)); store.delete(old.id) }
+            if (look() == null) lost += name
+            assertNull(between.then, "$name: it moved")
+            store.delete(store.all().map { it.id })
+        }
+        assertEquals(emptyList(), lost.toList())
+    }
+
+    /** The file a reader has on its list goes before it is read: its tile is found where it went, and nothing is taken for damaged. */
+    @Test
+    fun aFileThatGoesBeforeItIsReadIsNoDamage() {
+        val meta = BlockGather.metaOf("s/osm@v1")
+        fun later(f: () -> Unit) = f
+        val moves = linkedMapOf<String, (BlockStore) -> () -> Unit>(
+            "staged to saved" to { s -> s.stage(one("s/osm@v1", 11)).let { old -> later { s.commit(one("s/osm@v1", 11)); s.delete(old.id) } } },
+            "joined to another" to { s -> s.stage(one("s/osm@v1", 11)).let { _ -> later { s.stage(BlockContent(block, meta, 6, mapOf(at(13, 1320, 2880) to BlockTile(byteArrayOf(3))))) } } },
+            "cut" to { s ->
+                val all = HashMap<Int, BlockTile>()
+                BlockTiles.forEach(block, 12) { z, x, y -> all[at(z, x, y)] = BlockTile(byteArrayOf(11), MapSchema.OUTDOORS) }
+                s.commit(BlockContent(block, meta, 6, all)).let { old -> later { assertNotNull(s.cut(old, 11)) } }
+            },
+        )
+        val lost = ArrayList<String>()
+        for ((name, start) in moves) BlockStore(File(root, name)).use { store ->
+            val move = start(store)
+            var moved = false
+            store.onRead = { store.onRead = null; move(); moved = true }
+            if (BothStores(store, loose).read("s/osm@v1", 11, 330, 720, "pbf")?.toList() != listOf<Byte>(11)) lost += name
+            assertTrue(moved, name)
+            val t = store.trouble()
+            assertEquals(listOf(emptyList(), emptyList(), emptyList()), listOf(t.aside, t.suspect, t.damagedTiles), name)
+        }
+        assertEquals(emptyList(), lost.toList())
+    }
+
+    @Test
+    fun aReaderLooksAgainOnlyWhenSomethingMovedAndTwiceAtMost() {
+        var looks = 0
+        assertNull(settled({ 7L }) { looks++; null as String? })
+        assertEquals(1, looks, "nothing moved: one look")
+        var moved = 0L
+        looks = 0
+        assertNull(settled({ moved }) { looks++; moved++; null as String? })
+        assertEquals(1 + LOOKS_AGAIN, looks, "it moves all the time")
+        looks = 0
+        assertEquals("here", settled({ moved }) { if (++looks == 2) "here" else { moved++; null } })
+        assertEquals(2, looks)
     }
 
     /** A store that knows tiles by their numbers alone, as the block store does. */

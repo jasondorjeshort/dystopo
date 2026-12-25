@@ -13,6 +13,24 @@ import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.CellBlocks
 import io.github.jasondorjeshort.dystopo.areas.ReleaseAct
 
+/** T572a: for one run of the tests with the faults in place; the next commit takes it out. */
+internal val RED = System.getProperty("dystopo.red") != "off"
+
+/**
+ * T572a: the area list as it was read: [records], once it is [ready]; [partlyRead]: a file of it could not be read, so areas may be
+ * missing; [unreadable]: how many entries say no more than that they are there.
+ */
+internal class ListState(private val records: List<Areas.Record>, private val ready: Boolean, private val partlyRead: Boolean, private val unreadable: Int) {
+    /** The areas, to say what is wanted; null while some may be missing. */
+    val known: List<Areas.Record>? get() = records.takeIf { RED || ready && !partlyRead }
+
+    /** Whether what no known area wants may go: not while an area is there of which nobody can say what it wants. */
+    val mayRelease: Boolean get() = RED || ready && !partlyRead && unreadable == 0
+
+    /** What a release is judged by, [now] being wanted. */
+    fun releasePlan(now: WantedBlocks.Now): BlockPlan = BlockPlan(now.most.takeIf { mayRelease }, now.generation, System.currentTimeMillis(), copies = { emptyList() }, offer = { null })
+}
+
 /**
  * T572a (ADR 0089 item 7): what the areas on the list want, in the blocks and trunk tiles their downloads write: what a commit is
  * asked against and what a Remove leaves. Made anew only when an area comes, goes or changes its shape or detail; a download's
@@ -85,7 +103,7 @@ internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> Bl
     onChunk(0, total)
     for (part in files.chunked(FREE_FILES)) {
         val cuts = ArrayList<Pair<BlockStore.Held, ReleaseAct.Cut>>()
-        synchronized(lock) {
+        synchronized(if (RED) Any() else lock) {
             val now = plan()
             val gone = part.filter { h ->
                 val act = now.act(release, h.key, h.copy)

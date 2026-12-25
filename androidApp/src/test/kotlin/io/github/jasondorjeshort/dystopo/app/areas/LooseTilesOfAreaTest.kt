@@ -1,6 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.app.online.Between
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.HeldReader
 import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
@@ -270,6 +271,28 @@ class LooseTilesOfAreaTest {
         val more = marked.copy(id = raised.id, area = raised, raise = Areas.Record.Raise.of(marked.area, false))
         assertTrue(Areas.Record.parse(MiniJson.parseObject(MiniJson.encode(more.json()))).blocksOnly)
         assertFalse(WantBook(Random(5)).let { b -> b.sync(listOf(record(state = "done"))); WantBook(Random(6)).adopt(b.store) }.single().blocksOnly)
+    }
+
+    /** A download moves its tiles into a block while a pick is made: the area holds them all through. */
+    @Test
+    fun aTileThatMovesMeanwhileIsStillTheAreas() {
+        val between = Between(held.loose)
+        val c = copies(record(), reader = BothStores(store, between))
+        fun content(depth: Int) = BlockContent(block, BlockMeta.of("s/osm", BlockVersion("v1")), 7, tilesOf(BlockTiles.whole(block, depth)).associate { (z, x, y) -> BlockTiles.index(block, z, x, y) to BlockTile(byteArrayOf(1), MapSchema.OUTDOORS) })
+        fun moves(depth: Int) {
+            store.delete(store.all().map { it.id })
+            fill(osm, block)
+            between.then = { store.commit(content(depth)); for ((z, x, y) in tilesOf(BlockTiles.whole(block, depth))) cache.remove("$osm/$z/$x/$y.pbf") }
+        }
+        moves(14)
+        val parts = c.partsOf(block)
+        val holding = c.holding()
+        moves(14)
+        val holds = holding.cells!!(io.github.jasondorjeshort.dystopo.packs.Holdings.Role.VECTOR, 11, 330, 720)
+        // Its root alone moves: the rest is the area's because the block is there whole.
+        moves(11)
+        val loose = c.looseTilesOf(osm, block)
+        assertEquals(listOf<Any?>(BlockTiles.whole(block, 14), true, BlockTiles.whole(block, 14) - BlockTiles.whole(block, 11)), listOf(parts.singleOrNull()?.tiles, holds, loose))
     }
 
     private fun TileCache.keyCount(copy: String): Int { var n = 0; forEachKey { if (it.startsWith("$copy/")) n++ }; return n }

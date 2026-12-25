@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.app.blocks
 
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.Fetch
+import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.areas.BlockContent
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
@@ -33,6 +34,59 @@ internal fun sourceTile(layer: BlockLayer, bytes: ByteArray, schema: MapSchema):
     bytes, if (layer == BlockLayer.MAP) schema else MapSchema.UNKNOWN, type = if (layer == BlockLayer.MAP) TileType.MVT else TileType.PNG,
     compression = if (bytes.size > 1 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) Compression.GZIP else Compression.NONE,
 )
+
+/**
+ * T572a: whether [bytes] are a tile of [layer]'s kind from the first byte to the last: a page a proxy answers with is none, nor is a
+ * body cut short. Nothing is decoded: an elevation picture is known by its head and its closing chunk, a map tile by its layers
+ * following one another to its end. An empty map tile is one, open sea; one still packed is taken as it is.
+ */
+internal fun isTile(layer: BlockLayer, bytes: ByteArray): Boolean = when (layer) {
+    BlockLayer.ELEVATION -> bytes.size > PNG_HEAD.size + PNG_END.size && PNG_HEAD.indices.all { bytes[it] == PNG_HEAD[it] } && PNG_END.indices.all { bytes[bytes.size - PNG_END.size + it] == PNG_END[it] }
+    BlockLayer.MAP -> bytes.size > 1 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte() || layersFill(bytes)
+}
+
+private fun bytesOf(vararg b: Int) = ByteArray(b.size) { b[it].toByte() }
+private val PNG_HEAD = bytesOf(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
+private val PNG_END = bytesOf(0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82)
+
+/** Whether [bytes] are a vector tile's fields (its layers are field 3, extensions have 16 and up), the last one ending with them. */
+private fun layersFill(bytes: ByteArray): Boolean {
+    var at = 0L
+    fun number(): Long? {
+        var n = 0L
+        for (shift in 0..63 step 7) {
+            if (at >= bytes.size) return null
+            val b = bytes[at.toInt()].toLong()
+            at++
+            n = n or ((b and 0x7f) shl shift)
+            if (b >= 0) return n
+        }
+        return null
+    }
+    while (at < bytes.size) {
+        val tag = number() ?: return false
+        val field = tag ushr 3
+        val kind = (tag and 7).toInt()
+        if (if (field == 3L) kind != 2 else field < 16) return false
+        when (kind) {
+            0 -> number() ?: return false
+            1 -> at += 8
+            2 -> {
+                val length = number()?.takeIf { it in 0..bytes.size } ?: return false
+                at += length
+            }
+            5 -> at += 4
+            else -> return false
+        }
+    }
+    return at == bytes.size.toLong()
+}
+
+/**
+ * [f], a source's answer to a download that asked for a tile of [layer], where its bytes are no tile: a failure, so the tile is asked
+ * for again, now and in the next runs. That a source has none is only what the source says itself ([Fetch.Missing]).
+ */
+internal fun asTile(layer: BlockLayer, f: Fetch): Fetch = if (io.github.jasondorjeshort.dystopo.app.areas.RED) { if (f is Fetch.Hit && layer == BlockLayer.ELEVATION && f.bytes.firstOrNull() != PNG_HEAD[0]) Fetch.Missing else f } else if (f is Fetch.Hit && !isTile(layer, f.bytes)) Fetch.Unavailable("the answer is no tile") else f
 
 /**
  * T572a (ADR 0089): one block of a download from its first tile to its file. [gather] takes what the phone holds of the block, asks
@@ -186,7 +240,7 @@ internal class BlockGather(
             val deep = wanted().blocks?.depth(key)
             val ask = want.tiles + (deep?.let { BlockTiles.whole(key, it) } ?: BlockTiles())
             if (carried == null) {
-                if ((ask - saved(key, copy)).count == 0) return End(State.HELD, fetched = fetched)
+                if ((ask - saved(key, copy)).count == 0) return End(State.HELD, fetched = fetched, looseLeft = doubled(key, copy))
                 if (stopped) return End(if (full) State.FULL else State.STOPPED, fetched = fetched)
                 if (room() < need()) {
                     full = true
@@ -309,8 +363,13 @@ internal class BlockGather(
         val meta = metaOf(block.copy)
         val done = main.keys.fold(BlockTiles()) { a, i -> a.plus(i) }
         // Only the tiles kept aside are more than what is saved: it is not written again for them.
-        if ((done - saved(key, block.copy)).count == 0) return End(State.HELD, looseLeft = anyLoose(block, block.tiles.keys))
-        val staged = store.staged(key).filter { it.meta.dataset == meta.dataset && it.meta.origin == BlockOrigin.SOURCE && (it.meta.version != meta.version || (store.tilesOf(it) - done).count == 0) }
+        if ((done - saved(key, block.copy)).count == 0) return End(State.HELD, looseLeft = doubled(key, block.copy))
+        // A staged file goes when every tile of it is in the new block, whatever its version: an area cut inside this block has its
+        // deeper tiles nowhere else. An older version's goes too where the rest is in what was just kept aside.
+        val apart = if (aside?.held?.let(store::secured) == true) rest.keys.fold(BlockTiles()) { a, i -> a.plus(i) } else BlockTiles()
+        val staged = store.staged(key).filter {
+            it.meta.dataset == meta.dataset && it.meta.origin == BlockOrigin.SOURCE && (store.tilesOf(it) - done).let { left -> if (io.github.jasondorjeshort.dystopo.app.areas.RED && it.meta.version != meta.version) BlockTiles() else if (it.meta.version == meta.version) left else left - apart }.count == 0
+        }
         var after = After.NOT_ASKED
         before(key)
         val new = try {
@@ -340,6 +399,28 @@ internal class BlockGather(
         if (wanted().blocks?.let { it.depth(h.key) == null } == true) return After.UNWANTED
         loose(h.key, h.copyName, tiles.keys).takeIf { it.isNotEmpty() }?.let { l -> runCatching { dropLoose(l) } }
         return After.GOOD
+    }
+
+    /**
+     * The loose copies of tiles a saved block of [copy] has go, once its name is on the disk: a kill came between the two, or the
+     * folder could not be synced then. Whether any is left: a copy without a version may have been fetched anew by an older app, so
+     * there only the same bytes go (T572b takes the others in), and none goes for a tile the block says the source has not.
+     */
+    private fun doubled(key: BlockKey, copy: String): Boolean {
+        val files = held.files(copy, key).filter { !it.staged }
+        val double = loose(key, copy, (0 until BlockTiles.whole(key, key.holds).count).toSet())
+        if (double.isEmpty()) return false
+        if (io.github.jasondorjeshort.dystopo.app.areas.RED) return true
+        val named = '@' in copy
+        val secured = HashMap<String, Boolean>()
+        val go = double.filter { k ->
+            val (z, x, y) = OnlineFetcher.tileOfPath(k.substring(copy.length + 1)) ?: return@filter false
+            val h = files.firstOrNull { store.tilesOf(it).has(BlockTiles.index(key, z, x, y)) } ?: return@filter false
+            val b = (store.tile(h, z, x, y) as? TileAnswer.Here)?.tile?.bytes ?: return@filter false
+            (named || same(b, held.loose.read(copy, z, x, y, key.layer.ext))) && secured.getOrPut(h.id) { store.secured(h) }
+        }
+        if (go.isNotEmpty()) runCatching { dropLoose(go) }
+        return loose(key, copy, (0 until BlockTiles.whole(key, key.holds).count).toSet()).isNotEmpty()
     }
 
     private fun same(a: ByteArray?, b: ByteArray?) = if (a == null || b == null) a == null && b == null else a.contentEquals(b)

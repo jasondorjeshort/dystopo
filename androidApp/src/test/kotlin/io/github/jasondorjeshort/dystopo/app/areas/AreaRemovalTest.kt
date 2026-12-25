@@ -16,7 +16,6 @@ import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.BlockContent
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
-import io.github.jasondorjeshort.dystopo.areas.BlockPlan
 import io.github.jasondorjeshort.dystopo.areas.BlockRelease
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
@@ -160,8 +159,10 @@ class AreaRemovalTest {
         val store = BlockStore(File(dir, "blocks${list.hashCode()}-${System.nanoTime()}"), rename = { a, b -> ReplaceFile.atomicRename(a, b); onStep("RENAMED") }, syncFolder = {})
         val cache = TileCache(File(dir, "tiles${System.nanoTime()}"), 100_000_000)
         val held = BothStores(store, LooseTiles(cache, { CachedRows().also { r -> cache.forEachKey { r.add(it) } } }) { NoMarks })
-        val wants = WantedBlocks { list }
-        fun plan() = wants.now().let { BlockPlan(it.most, it.generation, 1, copies = { emptyList() }, offer = { null }) }
+        /** How the list was read. */
+        var state: (List<Areas.Record>) -> ListState = { ListState(it, ready = true, partlyRead = false, unreadable = 0) }
+        val wants = WantedBlocks { state(list).known }
+        fun plan() = state(list).releasePlan(wants.now())
         fun gather(fetch: (BlockGather.Tile) -> Fetch) = BlockGather(store, held, { wants.now().let { BlockGather.Wanted(it.commits, it.generation) } }, { "s/${it.route}@v1" },
             fetch = { tiles, answer -> for (t in tiles) if (!answer(t, fetch(t))) break }, dropLoose = { l -> l.forEach { cache.remove(it) } }, room = { 1L shl 40 }, now = { 5_000 })
 
@@ -238,6 +239,27 @@ class AreaRemovalTest {
         assertEquals(skipped, dems.filter { phone.depths(it) == listOf<Int?>(14) }.toSet())
     }
 
+    /** The same from another thread, at the worst moment: the removal has asked what is wanted and has not deleted yet. */
+    @Test
+    fun anAreaThatComesWhileAPartIsDeletedWaitsForIt() {
+        val phone = Phone(listOf(square(330)))
+        val dems = (0 until 16).map { BlockKey(BlockLayer.ELEVATION, 13, 1320 + it % 4, 2880 + it / 4) }
+        dems.forEach { phone.save(it, 14) }
+        fun there() = dems.filter { phone.depths(it) == listOf<Int?>(14) }.toSet()
+        val before = phone.wants.now()
+        phone.list = emptyList()
+        val after = phone.wants.now()
+        var seen = emptySet<BlockKey>()
+        val comes = Thread { synchronized(phone) { phone.list = listOf(square(330, id = "again")); seen = there() } }
+        var asks = 0
+        freeBlocks(
+            phone.store, BlockRelease.of(before.most!!, after.most!!, after.generation), { phone.plan().also { if (++asks == 2) { comes.start(); comes.join(300) } } }, phone,
+            onChunk = { d, _ -> if (d > 0) comes.join(20_000) },
+        )
+        assertTrue(seen.isNotEmpty())
+        assertEquals(seen, there(), "what the new area found is still there")
+    }
+
     @Test
     fun aCutAnAreaCameForIsTakenBack() {
         lateinit var phone: Phone
@@ -274,9 +296,14 @@ class AreaRemovalTest {
         val r = square(330)
         val key = "s/osm@v1/14/2643/5763.pbf"
         val item = mapOf("s/osm@v1" to TilesItem(AreaManifest.ROUTE_OSM, "pbf", "", mapOf(14 to TileCover.of(r.area, 14, 1)), 0))
-        for (finished in listOf(false, true)) {
-            val pins = AreaPins(listOf(Areas.pinCover(r.area)), inBlocks = listOf(finished))
-            assertEquals(finished, removalMatcher(item, pins::isPinned)(key), "finished $finished")
+        val inBlocks = r.copy(blocksOnly = true)
+        val rows = linkedMapOf(
+            "in blocks alone" to (inBlocks to true), "with loose tiles" to (r to false), "asked for again" to (inBlocks.copy(state = "partial") to false),
+            "a raise waits" to (inBlocks.copy(raise = Areas.Record.Raise(11, 13, null, false)) to false),
+        )
+        for ((what, row) in rows) {
+            val pins = AreaPins(listOf(Areas.pinCover(r.area)), inBlocks = listOf(row.first.needsNoLoose)) // as [Areas] makes them
+            assertEquals(row.second, removalMatcher(item, pins::isPinned)(key), what)
         }
     }
 
@@ -287,9 +314,22 @@ class AreaRemovalTest {
         val before = phone.wants.now()
         phone.list = emptyList()
         val after = phone.wants.now()
-        assertEquals(0, freeBlocks(phone.store, BlockRelease.of(before.most!!, after.most!!, after.generation), { BlockPlan(null, after.generation, 1, { emptyList() }, { null }) }, this))
-        assertEquals(listOf<Int?>(14), phone.depths(map))
-        assertNull(WantedBlocks { null }.now().commits)
+        val whole = phone.state
+        fun free() = freeBlocks(phone.store, BlockRelease.of(before.most!!, after.most!!, after.generation), phone::plan, phone)
+        val gone = ArrayList<String>()
+        for ((what, state) in linkedMapOf<String, (List<Areas.Record>) -> ListState>(
+            "not read yet" to { ListState(it, ready = false, partlyRead = false, unreadable = 0) },
+            "read in part" to { ListState(it, ready = true, partlyRead = true, unreadable = 0) },
+            "an entry nobody can read" to { ListState(it, ready = true, partlyRead = false, unreadable = 1) },
+        )) {
+            phone.state = state
+            if (free() != 0 || phone.depths(map) != listOf<Int?>(14)) { gone += what; phone.save(map) }
+        }
+        assertEquals(emptyList(), gone.toList())
+        phone.state = { ListState(it, ready = true, partlyRead = true, unreadable = 0) }
+        assertNull(phone.wants.now().commits, "nor is a commit refused")
+        phone.state = whole
+        assertEquals(85, free())
     }
 
     /** What a change of detail says it frees, and what an area counts, by the tiles in the files. */

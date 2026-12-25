@@ -104,7 +104,7 @@ class OnlineView(
             val keys = demTile?.let { (z, x, y) -> copies.map { "$it/$z/$x/$y.png" } }.orEmpty()
             // T236: a memo of a tile no longer in the cache under any current source (the server changed, the cache was
             // cleared) is not "viewed earlier": nothing on the phone holds it.
-            val gone = demTile != null && copies.isNotEmpty() && copies.none { c -> runCatching { OnlineService.get(app).heldReader.has(c, demTile.first, demTile.second, demTile.third, "png") }.getOrDefault(true) }
+            val gone = demTile != null && copies.isNotEmpty() && runCatching { OnlineService.get(app).heldReader.let { r -> !r.settledYes { copies.any { c -> r.has(c, demTile.first, demTile.second, demTile.third, "png") } } } }.getOrDefault(false)
             val vectorRecord = runCatching {
                 o?.overviewOnline(view.lat, view.lon, view.zoom) ?: here?.vector?.let { v -> o?.vectorSource("${v.z}/${v.x}/${v.y}.pbf") }
             }.getOrNull()
