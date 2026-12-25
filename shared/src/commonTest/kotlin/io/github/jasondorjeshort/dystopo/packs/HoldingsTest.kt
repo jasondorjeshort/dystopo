@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.packs
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
 import io.github.jasondorjeshort.dystopo.areas.BlockPick
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.BlockVersion
@@ -299,6 +300,30 @@ class HoldingsTest {
         fun at(ms: Long, version: BlockVersion) = HeldBlock.of(block, listOf(HeldPart(BlockCopy("s/osm", "s", 11, 1, version, ms), BlockTiles().plus(BlockTiles.index(block, 11, block.x, block.y)), setOf("a")))).id
         assertTrue(at(1, BlockVersion()) != at(2, BlockVersion()))
         assertEquals(at(1, BlockVersion("v1")), at(2, BlockVersion("v1")), "a version's tiles do not change")
+    }
+
+    @Test
+    fun theBlocksNameTellsOutdoorsTilesFromTheSameTilesUnmarked() {
+        fun at(rank: Int, key: BlockKey = block, origin: BlockOrigin = BlockOrigin.SOURCE) =
+            HeldBlock.of(key, listOf(HeldPart(BlockCopy("s/osm@1", "s", 11, rank, BlockVersion("1"), 1, origin), BlockTiles().plus(0), setOf("a")))).id
+        // T564's mark comes after the tile: what was read as the public schema until then is read another way.
+        assertTrue(at(BlockPick.RANK_UNKNOWN) != at(BlockPick.RANK_OUTDOORS))
+        assertEquals(at(BlockPick.RANK_UNKNOWN), at(BlockPick.RANK_PUBLIC), "both are read as the public schema")
+        assertEquals(at(BlockPick.RANK_PUBLIC, origin = BlockOrigin.PACK), at(BlockPick.RANK_OUTDOORS, origin = BlockOrigin.PACK), "a map's never changes")
+        val heights = BlockKey(BlockLayer.ELEVATION, 13, block.x shl 2, block.y shl 2)
+        assertEquals(at(13, heights), at(2, heights), "elevation has no schema")
+    }
+
+    @Test
+    fun aTileThatMovesFromOneStoreToTheOtherChangesNoName() {
+        // A source without versions: the loose tiles have their cell's date, the block's file its own.
+        fun part(date: Long, from: Int, to: Int): HeldPart {
+            var t = BlockTiles()
+            for (i in from until to) t = t.plus(i)
+            return HeldPart(BlockCopy("s/osm", "s", t.depth(block), 1, fetchedAtMs = date), t, setOf("area:a"))
+        }
+        val before = HeldBlock.of(block, listOf(part(5, 0, 85))).id
+        for (moved in 1..84) assertEquals(before, HeldBlock.of(block, listOf(part(9, 0, moved), part(5, moved, 85))).id, "$moved in a file fetched later")
     }
 
     @Test
