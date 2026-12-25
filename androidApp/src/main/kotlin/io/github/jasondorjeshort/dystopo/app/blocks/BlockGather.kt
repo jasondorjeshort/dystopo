@@ -38,11 +38,12 @@ internal fun sourceTile(layer: BlockLayer, bytes: ByteArray, schema: MapSchema):
 
 /**
  * T572a: whether [bytes] are a tile of [layer]'s kind from the first byte to the last: a page a proxy answers with is none, nor is a
- * body cut short. Nothing is decoded: an elevation picture is known by its head and its closing chunk, a map tile by its layers
+ * body cut short. Nothing is decoded: an elevation picture is known by its head and its closing chunk, whatever follows that, a map tile by its layers
  * following one another to its end. An empty map tile is one, open sea; one still packed is taken as it is.
  */
 internal fun isTile(layer: BlockLayer, bytes: ByteArray): Boolean = when (layer) {
-    BlockLayer.ELEVATION -> bytes.size > PNG_HEAD.size + PNG_END.size && PNG_HEAD.indices.all { bytes[it] == PNG_HEAD[it] } && PNG_END.indices.all { bytes[bytes.size - PNG_END.size + it] == PNG_END[it] }
+    BlockLayer.ELEVATION -> bytes.size > PNG_HEAD.size + PNG_END.size && PNG_HEAD.indices.all { bytes[it] == PNG_HEAD[it] } &&
+        (bytes.size - PNG_END.size downTo PNG_HEAD.size + 1).any { at -> PNG_END.indices.all { bytes[at + it] == PNG_END[it] } } // the last bytes as a rule
     BlockLayer.MAP -> bytes.size > 1 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte() || layersFill(bytes)
 }
 
@@ -440,7 +441,8 @@ internal class BlockGather(
         if (tiles.any { (i, t) -> back[i].let { it == null || !same(it.bytes, t.bytes) } }) return After.UNREADABLE
         // A Remove may have passed since the plan was asked. A list that cannot be read says nothing.
         if (wanted().blocks?.let { it.depth(h.key) == null } == true) return After.UNWANTED
-        loose(h.key, h.copyName, tiles.keys).takeIf { it.isNotEmpty() }?.let { l -> runCatching { dropLoose(l) } }
+        // Where the source has none, a loose copy a view got is all there is of the tile: it stays, as in [doubled].
+        loose(h.key, h.copyName, tiles.filterValues { it.bytes != null }.keys).takeIf { it.isNotEmpty() }?.let { l -> runCatching { dropLoose(l) } }
         return After.GOOD
     }
 

@@ -555,7 +555,8 @@ class BlockGatherTest {
     @Test
     fun aTileIsToldFromItsFirstByteToItsLast() {
         assertTrue(isTile(BlockLayer.ELEVATION, png))
-        for (bad in listOf(page, mvt, ByteArray(0), png.copyOf(8), png.copyOf(png.size - 1), png + 0)) assertFalse(isTile(BlockLayer.ELEVATION, bad), "${bad.size}")
+        assertTrue(isTile(BlockLayer.ELEVATION, png + byteArrayOf(0, 1, 2)), "what follows the end of a picture is no part of it")
+        for (bad in listOf(page, mvt, ByteArray(0), png.copyOf(8), png.copyOf(png.size - 1), png.copyOfRange(1, png.size), png.copyOf(png.size - 1) + byteArrayOf(0, 1, 2))) assertFalse(isTile(BlockLayer.ELEVATION, bad), "${bad.size}")
         assertTrue(isTile(BlockLayer.MAP, mvt))
         assertTrue(isTile(BlockLayer.MAP, ByteArray(0)), "open sea")
         assertTrue(isTile(BlockLayer.MAP, byteArrayOf(0x1f, 0x8b.toByte(), 8, 0)), "packed")
@@ -648,5 +649,22 @@ class BlockGatherTest {
         assertEquals(State.COMMITTED, e.state)
         assertEquals(listOf(coarse), w.asked.map { Triple(it.z, it.x, it.y) })
         w.whole(dem, "s/dem@v1")
+    }
+
+    /** The same where the source has none: the view's copy is all there is of that tile, and stays. */
+    @Test
+    fun aLooseCopyOfATileTheSourceHasNotStays() {
+        val coarse = Triple(15, 5280, 11520)
+        val w = world {
+            putLoose("s/dem@v1", tiles(dem))
+            takes = { t, _ -> Triple(t.z, t.x, t.y) != coarse }
+            none += coarse
+        }
+        val left = name("s/dem@v1", coarse.first, coarse.second, coarse.third)
+        for (state in listOf(State.COMMITTED, State.HELD)) {
+            val e = w.gather().gather(want(dem))
+            assertEquals(listOf<Any>(state, true), listOf(e.state, e.looseLeft))
+            assertEquals(listOf(left), ArrayList<String>().also { l -> w.cache.forEachKey { l += it } }.toList())
+        }
     }
 }
