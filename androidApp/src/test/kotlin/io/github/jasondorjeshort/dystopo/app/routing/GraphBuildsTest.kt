@@ -131,6 +131,18 @@ class GraphBuildsTest {
         assertEquals(ReplanStep.DROP, failedCard.step(card()), "a route is shown now")
     }
 
+    /** T578b: a better route comes while its blocks are built: not under a user who has changed the ends or the mode since, nor one who follows it. */
+    @Test
+    fun aBetterRouteIsNotPutUnderTheUser() {
+        val w = ReplanWait(RouteAsk.ID, ROUTE_ASK_NAME, a1, b1, TravelMode.DRIVE, "Route", "r1", WAY_PREPARING, standing = 1, rounds = 3)
+        assertTrue(w.plansAgain(GraphBuilds.End.READY, 2))
+        assertEquals(ReplanStep.RUN, w.step(card(mode = TravelMode.DRIVE)))
+        for (c in listOf(card(to = b1.copy(), mode = TravelMode.DRIVE), card(from = null, mode = TravelMode.DRIVE), card(plan = "r2"))) assertEquals(ReplanStep.DROP, w.step(c))
+        assertEquals(ReplanStep.HOLD, w.step(card(mode = TravelMode.DRIVE, busy = true)), "the one followed stays, and is planned again once that is over")
+        assertEquals(3, w.on("a0001", "Rainier").rounds, "the rounds are the route's, whatever it waits for")
+        assertEquals(WAY_UNBUILT, foundLine(changed = false, preparing = false, pack = null, area = null, unbuilt = true), "after the last round")
+    }
+
     @Test
     fun theCardsLinesSayWhatBecameOfABuild() {
         val end = GraphBuilds.End.entries.filter { it != GraphBuilds.End.READY && it != GraphBuilds.End.GONE }

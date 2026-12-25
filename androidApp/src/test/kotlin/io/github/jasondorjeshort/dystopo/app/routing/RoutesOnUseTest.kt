@@ -3,6 +3,8 @@ package io.github.jasondorjeshort.dystopo.app.routing
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
+import io.github.jasondorjeshort.dystopo.routing.Crow
+import io.github.jasondorjeshort.dystopo.routing.MetGaps
 import io.github.jasondorjeshort.dystopo.routing.PieceFile
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
@@ -109,9 +111,9 @@ class RoutesOnUseTest {
     fun aRouteThatStopsNamesThePlace() {
         val km = UnitFormat.distance(3200.0, ContourUnits.METERS)
         assertEquals("No way through: the trails and roads from the start stop near Paradise, $km from the end. The downloaded map ends there.", RouteStop.sentence(true, "Paradise", 3200.0, RouteStop.Why.EDGE, ContourUnits.METERS, drive = false))
-        assertEquals("No way through: the roads open to cars to the end begin $km from the start. Routes beyond are still being prepared.", RouteStop.sentence(false, null, 3200.0, RouteStop.Why.PREPARING, ContourUnits.METERS, drive = true))
-        assertTrue(RouteStop.sentence(true, null, 3200.0, RouteStop.Why.UNBUILT, ContourUnits.METERS, drive = false).endsWith("from the end. Routes beyond are not prepared yet; plan the route again to go on."))
-        assertTrue(RouteStop.sentence(true, null, 3200.0, RouteStop.Why.REFUSED, ContourUnits.METERS, drive = false).endsWith("from the end. Routes beyond are not prepared yet."))
+        assertEquals("No route yet: the roads open to cars to the end begin $km from the start. Part of the map is still being prepared.", RouteStop.sentence(false, null, 3200.0, RouteStop.Why.PREPARING, ContourUnits.METERS, drive = true))
+        assertTrue(RouteStop.sentence(true, null, 3200.0, RouteStop.Why.UNBUILT, ContourUnits.METERS, drive = false).endsWith("from the end. Part of the map was not prepared; plan the route again to go on."))
+        assertTrue(RouteStop.sentence(true, null, 3200.0, RouteStop.Why.REFUSED, ContourUnits.METERS, drive = false).endsWith("from the end. Part of the map was not prepared: it needs more memory than this phone has free."))
         val f = RouteResult.Failed(RouteFailure.NOT_CONNECTED, "the search's words", mapOf("stopLat" to edge.first, "stopLon" to edge.second, "stopRoad" to "Stevens Canyon Road", "stopM" to 3200.0, "stopSide" to "start"))
         fun named(f: RouteResult.Failed, place: String?) = RouteStop.named(f, at(Ground("##")), { false }, { false }, { false }, { _, _ -> place }, ContourUnits.METERS, drive = false)
         val r = named(f, null)
@@ -125,6 +127,27 @@ class RoutesOnUseTest {
         assertEquals(setOf(sq(9, 9)), RouteStop.looked(f.copy(details = emptyMap()), listOf(sq(9, 9))))
         // Any other failure, and one with no place, keeps its words.
         for (other in listOf(f.copy(reason = RouteFailure.SEARCH_LIMIT), f.copy(details = emptyMap()))) assertSame(other, named(other, "Paradise"))
+    }
+
+    /** T578b: "No way through" never stands while a block the search met is still to be built, wherever it lies. */
+    @Test
+    fun whatASearchMetIsWhatIsBuiltAndWhatIsSaid() {
+        val g = Ground("##.", "ooo", "##o")
+        fun met(vararg s: Pair<Square, Double>) = s.map { (q, b) -> MetGaps.Gap(q.x, q.y, b) }
+        val f = RouteResult.Failed(RouteFailure.NOT_CONNECTED, "the search's words", mapOf("stopLat" to edge.first, "stopLon" to edge.second, "stopM" to 3200.0, "stopSide" to "start"))
+        val blocks = met(sq(2, 1) to 10.0, sq(0, 0) to 11.0, sq(0, 1) to 12.0)
+        assertEquals(listOf(sq(2, 1), sq(0, 1)), RouteStop.gaps(f, blocks, true, at(g)), "in their order, without the one built since")
+        assertEquals(emptyList(), RouteStop.gaps(f.copy(reason = RouteFailure.END_OFF_NETWORK), blocks, true, at(g)))
+        assertEquals(listOf(sq(1, 0)), RouteStop.gaps(f, emptyList(), true, at(Ground("#o"))), "a road drawn short of the border meets none")
+        val route = RouteResult.Found(Crow.plan(46.78, -121.74, 46.79, -121.73, null))
+        val under = met(sq(2, 1) to route.plan.cost - 1, sq(0, 1) to route.plan.cost + 1)
+        assertEquals(listOf(sq(2, 1)), RouteStop.gaps(route, under, true, at(g)), "one past its cost cannot better it")
+        assertEquals(2, RouteStop.gaps(route, under, false, at(g)).size, "priced in another measure")
+        fun said(leftOut: Boolean = false, refused: Boolean = false, building: Boolean = false, gaps: List<Square> = listOf(sq(2, 1))) =
+            RouteStop.named(f, at(Ground("##")), { leftOut }, { refused }, { building }, { _, _ -> null }, ContourUnits.METERS, drive = false, gaps = gaps)
+        assertEquals(listOf("unbuilt", "unread", "refused", "preparing", "ends"), listOf(said(), said(leftOut = true), said(refused = true), said(building = true), said(gaps = emptyList())).map { it.details["stopWhy"] })
+        for (r in listOf(said(), said(leftOut = true), said(refused = true), said(building = true))) assertTrue(r.message.startsWith("No route yet: ") && "art of the map" in r.message, r.message)
+        assertTrue(said(gaps = emptyList()).message.startsWith("No way through: "))
     }
 
     // ---- the card's lines ----

@@ -112,7 +112,7 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   card holds the same route, ends and mode (`GraphBuilds.whenEnded`); while navigating, or with the name field open, nothing
  *   changes until that is over, and a route saved or exported stays. `areaRouting.replan` has `waiting` (the networks a route
  *   waits for), `last` (`area`, `at`, `end` `ready|gone|refused|cancelled|failed`) and `card` (what the card did: `did`
- *   `planned|kept|failed|said|same|held|dropped`, `routeBefore`; `same`: no tile, piece or fault changed since the route was planned, so it is not planned again). A build that ended without a graph changes the card's line only. `build.owed[].why` adds `format`: a graph marked built in another format (an upgrade).
+ *   `planned|kept|failed|said|same|held|dropped`, `routeBefore`, `rounds` (T578b: how often blocks its searches met were asked for, 8 at most); `same`: no tile, piece or fault changed since the route was planned, so it is not planned again). A build that ended without a graph changes the card's line only. `build.owed[].why` adds `format`: a graph marked built in another format (an upgrade).
  *   A pack's graph is among them as `pack:<name>` (`build.area`, `build.owed`, `build.marks`, `areaRouting.replan`): owed when its
  *   file is there but not current (`format`, `stale`) or a use builds it (`missing`, `requested`), built under the same
  *   notification; `packs[].status` adds `paused` (off the screen, no notified job) and `cancelled` (the notification's Cancel).

@@ -483,6 +483,9 @@ object RouteSession {
         /** T578b: what the phone had when this was planned ([RoutePlanner.standing]). */
         var standing: Any? = null
 
+        /** T578b: how often blocks its searches met were asked for, with the plans before it ([RouteSteps.MOST_ROUNDS]). */
+        var rounds: Int = 0
+
         /** Whether a failure's [line] is a build's ("still being built"), not a reason of its own. */
         val blamed: Boolean get() = notReady != null || (result as? RouteResult.Failed)?.details?.get("reason") == "area-building"
     }
@@ -490,23 +493,24 @@ object RouteSession {
     /** [worded], and what the route waits for of a download at work under it. */
     private fun answer(
         fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, travel: TravelMode, name: String, waitMs: Long,
-        fromAs: RouteOrigin.End?, toAs: RouteOrigin.End?, asks: Boolean = true,
+        fromAs: RouteOrigin.End?, toAs: RouteOrigin.End?, asks: Boolean = true, before: Int = 0,
     ): Answer {
         var loading: Map<Square, String> = emptyMap()
+        var rounds = before
         val standing = runCatching { RoutePlanner.standing() }.getOrNull() // before the plan: a build that ends during it changes this
-        val a = worded(fromLat, fromLon, toLat, toLon, travel, name, waitMs, fromAs, toAs, asks) { loading = it.loading }.also { it.standing = standing }
+        val a = worded(fromLat, fromLon, toLat, toLon, travel, name, waitMs, fromAs, toAs, asks, before) { loading = it.loading; rounds = it.rounds }.also { it.standing = standing; it.rounds = rounds }
         if (loading.isEmpty() || a.waits.any { it.first == RouteAsk.ID }) return a // its own pieces come first, and it looks again then
-        return Answer(a.result, a.line, a.waits + loading.values.toSet().map { GraphBuilds.downloadId(it) to ROUTE_ASK_NAME }, a.notReady).also { it.loading = loading.keys; it.standing = standing }
+        return Answer(a.result, a.line, a.waits + loading.values.toSet().map { GraphBuilds.downloadId(it) to ROUTE_ASK_NAME }, a.notReady).also { it.loading = loading.keys; it.standing = standing; it.rounds = rounds }
     }
 
     /** Plans and words the answer; touches neither the card, the saved route, the line nor the camera. Blocking. */
     private fun worded(
         fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, travel: TravelMode, name: String, waitMs: Long,
-        fromAs: RouteOrigin.End?, toAs: RouteOrigin.End?, asks: Boolean, seen: (RoutePlanner.Planned) -> Unit,
+        fromAs: RouteOrigin.End?, toAs: RouteOrigin.End?, asks: Boolean, before: Int, seen: (RoutePlanner.Planned) -> Unit,
     ): Answer {
         fun no(f: RouteResult.Failed, waits: List<Pair<String, String>> = emptyList()) = Answer(f, f.message, waits)
         val planned = try {
-            RoutePlanner.planned(fromLat, fromLon, toLat, toLon, travel, name, waitMs, asks = asks)
+            RoutePlanner.planned(fromLat, fromLon, toLat, toLon, travel, name, waitMs, asks = asks, rounds = before)
         } catch (e: AreaRouting.DiscRefused) {
             // T432 (ADR 0073): an end's disc does not fit the heap even at 1 km.
             return no(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, DISC_TOO_DENSE, mapOf("reason" to "disc-refused", "disc" to e.plan.json())))
@@ -636,7 +640,7 @@ object RouteSession {
         val s = fromEnd ?: return
         val e = toEnd ?: return
         for ((id, build) in a.waits) {
-            val w = ReplanWait(id, build, s, e, travel, name, planId, line, blamed = planId != null || a.blamed, blocks = if (GraphBuilds.isDownload(id)) a.loading else emptySet(), standing = a.standing)
+            val w = ReplanWait(id, build, s, e, travel, name, planId, line, blamed = planId != null || a.blamed, blocks = if (GraphBuilds.isDownload(id)) a.loading else emptySet(), standing = a.standing, rounds = a.rounds)
             GraphBuilds.whenEnded(id) { how -> worker.execute { settle(w, how) } }
         }
     }
@@ -686,7 +690,7 @@ object RouteSession {
 
     private fun did(w: ReplanWait, how: GraphBuilds.End, what: String) {
         if (what == "held" && lastReplan?.let { it["did"] == what && it["area"] == w.id && it["routeBefore"] == w.planId } == true) return // said once
-        lastReplan = linkedMapOf("area" to w.id, "end" to how.name.lowercase(), "did" to what, "routeBefore" to w.planId, "at" to System.currentTimeMillis())
+        lastReplan = linkedMapOf("area" to w.id, "end" to how.name.lowercase(), "did" to what, "routeBefore" to w.planId, "rounds" to w.rounds, "at" to System.currentTimeMillis())
         Log.i(RoutePlanner.TAG, "route waiting for ${w.id} (${how.name.lowercase()}): $what")
     }
 
@@ -696,7 +700,7 @@ object RouteSession {
      * where no route was shown: the ends are the same, and the user may be looking elsewhere.
      */
     private fun replan(w: ReplanWait, how: GraphBuilds.End) {
-        val a = runCatching { answer(w.from.lat, w.from.lon, w.to.lat, w.to.lon, w.travel, w.routeName, REPLAN_WAIT_MS, w.from, w.to, asks = false) }
+        val a = runCatching { answer(w.from.lat, w.from.lon, w.to.lat, w.to.lon, w.travel, w.routeName, REPLAN_WAIT_MS, w.from, w.to, asks = false, before = w.rounds) }
             .getOrElse { e -> Log.w(RoutePlanner.TAG, "the re-plan after ${w.id}", e); Answer(null, null) }
         val p = (a.result as? RouteResult.Found)?.plan
         if (p == null) {
@@ -1185,11 +1189,12 @@ internal enum class ReplanStep { RUN, HOLD, DROP }
 /**
  * T559: the card's route when it was answered without build [id] ([name] as the user knows it): its ends, mode, route ([planId], null
  * for a failure) and [line]; [blamed]: the line says that a build goes on, not another reason. T578b: [blocks] to build before that,
- * where [id] is a download's ([GraphBuilds.downloadId]); [standing]: what it was planned on ([RoutePlanner.standing]).
+ * where [id] is a download's ([GraphBuilds.downloadId]); [standing]: what it was planned on ([RoutePlanner.standing]); [rounds]: how often blocks its searches met
+ * were asked for ([RouteSteps.MOST_ROUNDS]).
  */
-internal class ReplanWait(val id: String, val name: String, val from: RouteOrigin.End, val to: RouteOrigin.End, val travel: TravelMode, val routeName: String, val planId: String?, val line: String?, val blamed: Boolean = true, val blocks: Set<Square> = emptySet(), val standing: Any? = null) {
+internal class ReplanWait(val id: String, val name: String, val from: RouteOrigin.End, val to: RouteOrigin.End, val travel: TravelMode, val routeName: String, val planId: String?, val line: String?, val blamed: Boolean = true, val blocks: Set<Square> = emptySet(), val standing: Any? = null, val rounds: Int = 0) {
     /** The same route waiting for another build. */
-    fun on(id: String, name: String) = ReplanWait(id, name, from, to, travel, routeName, planId, line, blamed, standing = standing)
+    fun on(id: String, name: String) = ReplanWait(id, name, from, to, travel, routeName, planId, line, blamed, standing = standing, rounds = rounds)
 
     /**
      * Pure (`GraphBuildsTest`): whether the route is planned again now that the build has ended [how]: something came of it, or went,

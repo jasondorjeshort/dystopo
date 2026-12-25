@@ -889,6 +889,8 @@ class TileRouter(
      * a loop's legs ([leg], [LoopPlanner]) and the avoided-road check's search ([lifted]). Drives ignore it.
      */
     val busy: BusyRoads = BusyRoads.DEFAULT,
+    /** T578b: takes down the tiles still to be built that each [route] came to; null: nobody asks. */
+    val met: MetGaps? = null,
 ) : Router, JunctionSource {
     init {
         require(metric == DriveMetric.TIME || driveTurns) { "least fuel has no quick form: it plans on the drive search" }
@@ -1028,6 +1030,7 @@ class TileRouter(
                 var only: Pair<Int, GraphSource>? = null
                 for (dy in 0 until (1 shl step)) for (dx in 0 until (1 shl step)) {
                     val src = tiles.sources((x2 shl step) + dx, (y2 shl step) + dy) ?: return@getOrPut null
+                    if (tiles.lacks((x2 shl step) + dx, (y2 shl step) + dy)) return@getOrPut null // T578b: a cell round a gap would hide it ([MetGaps])
                     if (src.isEmpty()) continue
                     if (src.size != 1) return@getOrPut null
                     if (only == null) only = src[0] else if (only.second != src[0].second) return@getOrPut null
@@ -1042,6 +1045,7 @@ class TileRouter(
         fromLat: Double, fromLon: Double, toLat: Double, toLon: Double,
         mode: TravelMode, maxSnapM: Double, name: String, ids: UuidGenerator,
     ): RouteResult {
+        met?.begin() // T578b
         // T108: crow is a straight line, never a search (no heights here: the editor and the phone pass their DEM to Crow).
         if (mode == TravelMode.CROW) return RouteResult.Found(Crow.plan(fromLat, fromLon, toLat, toLon, null, name, ids, units))
         if (tiles.isEmpty) return RouteResult.Failed(RouteFailure.EMPTY_GRAPH, "the map has no trails or roads to route on")
@@ -1067,6 +1071,7 @@ class TileRouter(
         view: View, model: CostModel, fromLat: Double, fromLon: Double, toLat: Double, toLon: Double,
         mode: TravelMode, maxSnapM: Double, name: String, ids: UuidGenerator,
     ): RouteResult {
+        met?.begin() // T578b: the search in full meets them all again
         // T73: drive mode snaps only onto roads cars may use, in graphs built with the road data.
         val accept: ((GraphPiece, Int) -> Boolean)? = if (mode == TravelMode.DRIVE) { p, e -> p.graph.source.drive && model.usable(p.graph, e) } else null
         val s = snap(view, fromLat, fromLon, maxSnapM, accept) ?: return offNetwork(view, model, RouteFailure.START_OFF_NETWORK, "start", fromLat, fromLon, maxSnapM)
@@ -1082,6 +1087,12 @@ class TileRouter(
             return DriveSearch(this, view, model, s, t, tc.at(fromLat, fromLon), maxSettled, (maxSettled * Router.DRIVE_STATES_PER_JUNCTION).toLong(), traceSide).run(name, ids)
         }
         return Search(view, model, s, t, traceSide).run(name, ids)
+    }
+
+    /** T578b: a node settled in direction [d] at cost [c], with the tiles [near] it: those still to be built are met there. [other]: the end the search has yet to reach, [least] the least cost of a metre. */
+    internal fun noteGaps(near: List<Pair<Int, Int>>, d: Int, c: Double, least: Double, lonE6: Int, latE6: Int, other: EdgeSnap) {
+        if (met == null || near.size < 2) return // alone, it is the node's own
+        for ((x, y) in near) if (tiles.lacks(x, y)) met.note(d, x, y, c + least * TrackStats.distanceM(latE6 / E6, lonE6 / E6, other.lat, other.lon))
     }
 
     /** T290: the trace a plan keeps ([keepTrace]): the search's [steps] as run made them, its ends and its view's end areas. */
@@ -1451,7 +1462,7 @@ class TileRouter(
             if (p.boundary[lu]) {
                 val lon = g.nodeLon[lu]
                 val lat = g.nodeLat[lu]
-                for (q in neighbourPieces(lon, lat)) {
+                for (q in neighbourPieces(lon, lat, d, du)) {
                     if (q === p || (drive && !q.graph.source.drive)) continue
                     val lq = q.twinOf(p, lu) // T89: same level only
                     if (lq >= 0) relax(d, base(q) + lq, du, u, -1)
@@ -1459,10 +1470,11 @@ class TileRouter(
             }
         }
 
-        /** Pieces of every tile within [GraphPieces.JOIN_M] of the point. */
-        private fun neighbourPieces(lonE6: Int, latE6: Int): List<GraphPiece> {
+        /** Pieces of every tile within [GraphPieces.JOIN_M] of the point. T578b: settled in direction [d] (-1: not settled) at cost [c], it meets those that lack theirs ([MetGaps]). */
+        private fun neighbourPieces(lonE6: Int, latE6: Int, d: Int = -1, c: Double = 0.0): List<GraphPiece> {
             val box = TiledGraph.around(latE6 / E6, lonE6 / E6, GraphPieces.JOIN_M * 2)
             val tl = tiles.tilesIn(box[0], box[1], box[2], box[3])
+            if (d >= 0) noteGaps(tl, d, c, hw, lonE6, latE6, if (d == 0) t.snap else s.snap)
             return if (tl.size == 1) view.pieces(tl[0].first, tl[0].second) else tl.flatMap { (x, y) -> view.pieces(x, y) }
         }
 
@@ -1503,6 +1515,7 @@ class TileRouter(
                 expand(d, u)
             }
             if (mu == Double.POSITIVE_INFINITY) {
+                met?.apart(exhausted) // T578b
                 val stop = StopPlace(exhausted == 0, if (exhausted == 0) t.snap else s.snap) // T578b
                 for (i in pieces.indices) for (n in 0 until pieces[i].graph.nodeCount) if (closed[exhausted][bases[i] + n]) stop.offer(pieces[i].graph, n)
                 val startKm = Router.km(networkM[0])
@@ -1520,6 +1533,7 @@ class TileRouter(
                     linkedMapOf<String, Any?>("startNetworkKm" to startKm, "endNetworkKm" to endKm, "exhausted" to if (exhausted == 0) "start" else "end", "expanded" to expanded) + stop.details(),
                 )
             }
+            met?.found(mu) // T578b
             val steps = ArrayList<Step>()
             if (direct) {
                 steps += Step(s.piece, s.snap.edge, s.snap.fraction, t.snap.fraction)

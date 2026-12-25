@@ -47,6 +47,20 @@ class RouteAskTest {
     }
 
     @Test
+    fun aBlockThereWasNoMemoryForIsLeftAloneUntilTheUserPlansThereAgain() {
+        val plan = RouteAsk.Plan(user = true)
+        asks.ask(listOf(a), plan)!!.end("refused")
+        plan.refused += a
+        asks.refuse(listOf(a))
+        assertTrue(asks.refused(a) && !asks.refused(b))
+        assertEquals(listOf(b), asks.ask(listOf(a, b), plan)?.blocks, "not again in the same plan")
+        begun.last().end()
+        assertNull(asks.ask(listOf(a), RouteAsk.Plan(user = false)), "nor by the app's own")
+        assertEquals(listOf(a), asks.ask(listOf(a), RouteAsk.Plan(user = true))?.blocks)
+        assertFalse(asks.refused(a))
+    }
+
+    @Test
     fun aBlockThatFailedIsNotAskedForAndTheRestIs() {
         out += a
         assertNull(asks.ask(listOf(a), RouteAsk.Plan(user = true)))

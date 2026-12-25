@@ -234,6 +234,9 @@ interface GraphPieces {
     /** T77: the piece of graph [index] at tile ([x], [y]), loading only that one; null when absent. */
     fun piece(index: Int, x: Int, y: Int): GraphPiece? = pieces(x, y).firstOrNull { it.archive == index }
 
+    /** T578b: whether the ground of tile ([x], [y]) is held and its piece is still to be built, so that a road into it goes on nowhere yet ([MetGaps]). */
+    fun lacks(x: Int, y: Int): Boolean = false
+
     /** Tiles at [tileZoom] that may hold network within the box, as (x, y). */
     fun tilesIn(west: Double, south: Double, east: Double, north: Double): List<Pair<Int, Int>> {
         val z = tileZoom
@@ -413,11 +416,13 @@ class PieceFile(val x: Int, val y: Int, private val read: (offset: Long, length:
  * never the others, and the pieces no route comes near are not opened. In the [GraphPieces] indexes they follow [archives].
  *
  * T578b: [find] gives a square's piece when a search first comes there, so a network needs no list of its pieces beforehand. It
- * gives the same object for a square each time (or a route's steps would leave a piece they entered).
+ * gives the same object for a square each time (or a route's steps would leave a piece they entered). [lacking]: whether a square
+ * [find] gives nothing for is one whose piece is still to be built ([GraphPieces.lacks]).
  */
 class TiledGraph(
     val archives: List<GraphTileArchive>, val cache: GraphTileCache = GraphTileCache(), val files: List<PieceFile> = emptyList(),
     val find: ((x: Int, y: Int) -> PieceFile?)? = null,
+    private val lacking: ((x: Int, y: Int) -> Boolean)? = null,
 ) : GraphPieces {
     init {
         require(archives.map { it.tileZoom }.distinct().size <= 1) { "graph files with different tile zooms: ${archives.map { it.tileZoom }}" }
@@ -455,6 +460,8 @@ class TiledGraph(
 
     override fun piece(index: Int, x: Int, y: Int): GraphPiece? =
         numbered(index)?.let { cache.get(it, index, x, y) }
+
+    override fun lacks(x: Int, y: Int): Boolean = lacking != null && x in 0 until SIDE && y in 0 until SIDE && lacking.invoke(x, y) && archives.none { it.has(x, y) }
 
     /** Whole-network figures: what keeping every tile in memory would take (the T76 comparison; without what [find] gives). */
     fun wholeBytes(): Long = (archives + files.mapNotNull { it.archive }).sumOf { a -> a.entries.sumOf { e -> a.tile(e.x, e.y)?.let { g -> g.adjStart; g.nearest(0.0, 0.0, 1.0); g.approxBytes() } ?: 0L } }
