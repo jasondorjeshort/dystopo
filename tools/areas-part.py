@@ -885,9 +885,15 @@ PREPARING = re.compile(r"^Preparing routes: ([\d,]+) of ([\d,]+) pieces$")  # Ro
 MAP_UPDATED = "Map updated since this was built"  # RoutesOnUse.kt MAP_UPDATED
 
 
+def by_server(r):
+    """The hikes of a step that the server planned: the phone asks it where its own pieces give no route, and the length is the same."""
+    return [f"{what}: the server planned the route, not the phone" for what, x in r.items() if isinstance(x, dict) and x.get("server")] + \
+        [f"{what}: {t}" for what, x in r.items() if isinstance(x, dict) for t in by_server({k: v for k, v in x.items() if isinstance(v, dict)})]
+
+
 def on_use_problems(r):
     """What routing pieces built on use got wrong (tools/test_areas_part.py)."""
-    out = []
+    out = by_server(r)
     first, hole, changed, refreshed, due, removed = (r[k] for k in ("first", "hole", "changed", "refreshed", "due", "removed"))
     length = first["distanceM"]
     if not length:
@@ -931,8 +937,12 @@ class OnUse:
         return (self.ctx.ask("/route?wait=0") or {}).get("ui") or {}
 
     def starts(self):
-        """How often a build's notification was started (the build-only work's runs)."""
-        return ((self.ctx.ask("/areas/resume").get("chain") or {}).get("build") or {}).get("runs") or 0
+        """How often a build's own notification was started since the app was, by its log. Not `chain.build.runs`: a run that finds a
+        download's run at work ends at once and shows nothing, the notification there being the download's."""
+        code, out = self.ctx.dev.adb("logcat", "-d", "-s", "DystopoResume:I", timeout=60)
+        if code:
+            raise RuntimeError(f"reading the log: exit {code} {out.strip()[-200:]}")
+        return out.count("build worker in the foreground (the routes of ")
 
     def hold(self, ms):
         self.ctx.ask(f"/areas/fixture/graph-stale?holdMs={ms}", "POST")
@@ -970,7 +980,7 @@ class OnUse:
                         on_line()
             t.join(0.3)
         j = got["answer"]
-        return {"distanceM": (j.get("route") or {}).get("distanceM"), "error": j.get("error") or got["err"], "message": self.card().get("message"),
+        return {"distanceM": (j.get("route") or {}).get("distanceM"), "server": bool(((j.get("route") or {}).get("memory") or {}).get("remote")), "error": j.get("error") or got["err"], "message": self.card().get("message"),
                 "failure": j.get("message"), "stop": {k: v for k, v in j.items() if k.startswith("stop")}, "lines": lines, "built": self.pieces()["built"] - built,
                 "starts": self.starts() - starts, "png": png}
 
@@ -987,7 +997,7 @@ class OnUse:
 def step_pieces_on_use(ctx):
     """Routing pieces on use: the first route builds its own pieces alone, with their line; a hole on the way is built and
     crossed; a changed map's old piece answers, says so, and is built after; an automatic refresh's waits a day; the pieces of an
-    area that was removed answer nothing."""
+    area that was removed answer nothing (asked with no server set, which would plan it)."""
     u = OnUse(ctx)
     ids, pieces, hold, idle, hike, after = u.ids, u.pieces, u.hold, u.idle, u.hike, u.after
 
@@ -1024,11 +1034,13 @@ def step_pieces_on_use(ctx):
 
         ctx.ask("/route/clear", "POST")
         ctx.ask(f"/areas/{ids['W']}", "DELETE", 300)
+        ctx.ask("/settings?server=", "POST")
         r["removed"] = hike()
         r["removed"]["png"] = ctx.window("pieces-on-use-removed")
         r["holes"] = pieces()["holes"]
     finally:
         hold(0)
+        pin_server(ctx, ctx.server)
         ctx.ask("/route/clear", "POST")
     bad = on_use_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
@@ -1040,7 +1052,7 @@ WAY_PREPARING = "Part of the map is still being prepared; this route is planned 
 
 def waits_problems(r):
     """What went wrong with the pieces a route waits for, and with those that wait (tools/test_areas_part.py)."""
-    out = []
+    out = by_server(r)
     late, same, tapped, cancel, fail = (r[k] for k in ("late", "same", "tapped", "cancel", "fail"))
     said = late["message"] or late["failure"] or ""
     if not UNFINISHED.match(said) and said != WAY_PREPARING:
@@ -1136,7 +1148,7 @@ def counts_of(lines):
 
 def plan_problems(r):
     """What went wrong with a plan of several steps, a Cancel in it, and a route under a download (tools/test_areas_part.py)."""
-    out = []
+    out = by_server(r)
     steps, cancel, during = r["steps"], r["cancel"], r["during"]
     counts = counts_of(steps["lines"])
     if not steps["distanceM"] or steps["asks"] < 2:
