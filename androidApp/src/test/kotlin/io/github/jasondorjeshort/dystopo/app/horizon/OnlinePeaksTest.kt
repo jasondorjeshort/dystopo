@@ -23,6 +23,9 @@ class OnlinePeaksTest {
     private val lat = 46.86302 // Liberty Cap (a public summit)
     private val lon = -121.77489
 
+    private fun door(maps: List<Holdings.Holding>, tile: () -> ByteArray?) =
+        io.github.jasondorjeshort.dystopo.app.HeldTiles(maps, { emptyList() }, { null }, { _, _ -> null }, sourceSet = false, readMap = { _, _, _, _, _ -> tile() })
+
     @Test
     fun withNoSourceEveryTileOfTheBandsIsUnansweredAndWithinTheTerms() {
         for ((rangeM, most) in listOf(30_000.0 to 200, 100_000.0 to 400)) {
@@ -40,10 +43,8 @@ class OnlinePeaksTest {
     @Test
     fun aMapThatAnswersLeavesNothingToReadOnline() {
         val empty = io.github.jasondorjeshort.dystopo.mvt.VectorTile(listOf(io.github.jasondorjeshort.dystopo.mvt.Layer("mountain_peak", emptyList(), 4096))).encode()
-        val map = HorizonData.PeakSource(
-            Holdings.Holding("wide", Holdings.Kind.MAP, Holdings.Stored(8, 14, PackBounds(lon - 3, lat - 3, lon + 3, lat + 3)), null, VectorProfile.OUTDOORS),
-        ) { _, _, _ -> empty }
-        val r = HorizonData.readPeaks(HorizonData.inLookupOrder(listOf(map)), lat, lon, 30_000.0, null)
+        val map = Holdings.Holding("wide", Holdings.Kind.MAP, Holdings.Stored(8, 14, PackBounds(lon - 3, lat - 3, lon + 3, lat + 3)), null, VectorProfile.OUTDOORS)
+        val r = HorizonData.readPeaks(HorizonData.inDoorOrder(door(listOf(map)) { empty }, listOf(map)), lat, lon, 30_000.0, null)
         assertTrue(r.tiles > 0)
         assertTrue(r.unanswered.isEmpty(), "every tile answered (no names in them): nothing to fetch")
     }
@@ -161,12 +162,32 @@ class OnlinePeaksTest {
                 ),
             ),
         ).encode()
-        val area = OnlinePeaks.areaFor(lat, lon, 30_000.0, 11)
         val rows = OnlinePeaks.setsOf(HorizonData.readPeaks({ _, _, _ -> emptyList() }, lat, lon, 30_000.0, null).unanswered)
-        val kept = HorizonData.PeakSource(HorizonData.areaHolding("Peak names, 30 km around Liberty Cap", area, rows), online = true) { z, x, y -> if (rows[z]?.contains(x, y) == true) bytes else null }
-        val r = HorizonData.readPeaks(HorizonData.inLookupOrder(listOf(kept)), lat, lon, 30_000.0, null)
+        val kept = HorizonData.KeptPeaks("Peak names, 30 km around Liberty Cap", { z, x, y -> rows[z]?.contains(x, y) == true }) { _, _, _ -> bytes }
+        val r = HorizonData.readPeaks(HorizonData.inDoorOrder(door(emptyList()) { null }, emptyList(), listOf(kept)), lat, lon, 30_000.0, null)
         assertTrue(r.unanswered.isEmpty(), "the kept tiles answer every tile asked: a second press reads nothing")
         assertEquals(listOf(OnlinePeaks.KIND), r.kinds)
         assertEquals(HorizonText.NAMES_ONLINE, HorizonData.namesFrom(r.maps, r.kinds))
+    }
+
+    @Test
+    fun namesKeptUnderTheServerBeforeComeAlongAndAreNotKeptTwice() {
+        val a = OnlinePeaks.Tile(12, 10, 20)
+        val b = OnlinePeaks.Tile(12, 11, 20)
+        val c = OnlinePeaks.Tile(12, 12, 20) // read under the new server by this press
+        val store = hashMapOf("old/peaks/${a.path}" to "a", "old/peaks/${b.path}" to "b", "old/peaks/12/99/99.pbf" to "another's", "new/peaks/${c.path}" to "c")
+        val left = OnlinePeaks.bringAlong(
+            OnlinePeaks.setsOf(listOf(a, b, c)), listOf("old/peaks", "new/peaks"), "new/peaks",
+            { copy, t -> store["$copy/${t.path}"]?.toByteArray() }, store::containsKey, { k, v -> store[k] = String(v) },
+        )
+        assertEquals(listOf("a", "b", "c"), listOf(a, b, c).map { store["new/peaks/${it.path}"] })
+        assertEquals("a", store["old/peaks/${a.path}"], "nothing goes before the row names the new server")
+        // Another kept read still reads b under the old server; one of the new server does not count.
+        val others = listOf(setOf("old/peaks") to OnlinePeaks.setsOf(listOf(b)), setOf("new/peaks") to OnlinePeaks.setsOf(listOf(a)))
+        assertEquals(emptyList(), OnlinePeaks.unread(left, others, saved = false), "the row not saved: the old one still reads them")
+        for (k in OnlinePeaks.unread(left, others)) store.remove(k)
+        assertEquals(setOf("new/peaks/${a.path}", "new/peaks/${b.path}", "new/peaks/${c.path}", "old/peaks/${b.path}", "old/peaks/12/99/99.pbf"), store.keys)
+        // The same server: nothing to do.
+        assertTrue(OnlinePeaks.bringAlong(OnlinePeaks.setsOf(listOf(a)), listOf("new/peaks"), "new/peaks", { _, _ -> null }, { true }, { _, _ -> error("put") }).isEmpty())
     }
 }

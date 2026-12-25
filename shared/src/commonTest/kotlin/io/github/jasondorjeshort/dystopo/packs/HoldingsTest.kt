@@ -490,4 +490,16 @@ class HoldingsTest {
         assertEquals(1, Holdings.agree(rs).size)
     }
     // end T430
+
+    @Test
+    fun aMapsElevationGoesByItsOwnDateNotItsMapDatas() {
+        // T569: past the depth both store, the last tie of the lookup; and the pick of a holding with no parts of its own.
+        fun map(name: String, dataMs: Long, demMs: Long) = Holding(name, Kind.MAP, Stored(8, 12, box), Stored(8, 12, box), dateMs = dataMs, demDateMs = demMs)
+        val maps = listOf(map("a", 9, 1), map("b", 3, 2))
+        fun first(role: Role, z: Int): String? = Holdings.point(role, 46.85, -121.75, z, maps, null).serving?.holding?.name
+        assertEquals("a", first(Role.VECTOR, 12))
+        for (z in listOf(12, 14)) assertEquals("b", first(Role.DEM, z), "z$z")
+    }
+
+    private val box = PackBounds(-122.5, 46.0, -121.0, 47.5)
 }
