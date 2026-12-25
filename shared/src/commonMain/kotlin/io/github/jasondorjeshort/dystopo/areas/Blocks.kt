@@ -216,8 +216,9 @@ class BlockSet internal constructor(private val sets: Map<Pair<BlockLayer, Int>,
                 val layer = BlockLayer.entries.firstOrNull { it.route == at[0] } ?: return null
                 val zoom = at[1].toIntOrNull()?.takeIf { it in 0..layer.deepest } ?: return null
                 val rows = (value as? List<*>)?.map { n -> (n as? Number)?.toLong()?.takeIf { it in 0L until (1L shl minOf(zoom, layer.root)) }?.toInt() ?: return null } ?: return null
+                if (rows.size % 3 != 0) return null
                 val set = TileSet(minOf(zoom, layer.root))
-                for (i in 0..rows.size - 3 step 3) set.addRow(rows[i], rows[i + 1], rows[i + 2])
+                for (i in rows.indices step 3) if (rows[i + 1] > rows[i + 2]) return null else set.addRow(rows[i], rows[i + 1], rows[i + 2])
                 out[layer to zoom] = set
             }
             return BlockSet(out)
@@ -282,7 +283,7 @@ object Blocks {
             fun put(layer: BlockLayer, d: Int, squares: TileSet): TileSet {
                 val roots = if (d > layer.root) squares.ancestors(d - layer.root) else squares
                 for (z in roots.z..d) add(layer, z, roots)
-                for (z in roots.z - 1 downTo TRUNK_TOP) /* RED: $elevationTop */ add(layer, z, roots.ancestors(roots.z - z))
+                for (z in roots.z - 1 downTo if (layer == BlockLayer.ELEVATION) elevationTop else TRUNK_TOP) add(layer, z, roots.ancestors(roots.z - z))
                 return roots
             }
 

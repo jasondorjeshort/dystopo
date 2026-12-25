@@ -49,7 +49,7 @@ data class BlockCopy(
 class BlockClock(val nowMs: Long, val builtMs: Long = 0L) {
     val behind: Boolean get() = nowMs < builtMs
 
-    fun isAhead(ms: Long): Boolean = nowMs + AHEAD_MS < 0 && ms > 0 // RED
+    fun isAhead(ms: Long): Boolean = !behind && ms > nowMs + AHEAD_MS
 
     fun date(ms: Long): Long = if (isAhead(ms)) 0L else ms
 
@@ -59,7 +59,7 @@ class BlockClock(val nowMs: Long, val builtMs: Long = 0L) {
         if (isAhead(c.fetchedAtMs) || c.version.dataMs?.let(::isAhead) == true) c.copy(version = of(c.version), fetchedAtMs = date(c.fetchedAtMs)) else c
 
     /** Whether what was fetched or noted at [atMs] is as old as [maxAgeMs]. */
-    fun isOld(atMs: Long, maxAgeMs: Long): Boolean = nowMs - date(atMs) >= maxAgeMs // RED
+    fun isOld(atMs: Long, maxAgeMs: Long): Boolean = !behind && nowMs - date(atMs) >= maxAgeMs
 
     companion object {
         /** A phone's clock and a server's may differ by a time zone wrongly set. */
@@ -96,7 +96,7 @@ object BlockPick {
      * the same. So a new version of one dataset takes the older one's place although its data has an earlier date.
      */
     fun compareWorth(a: BlockCopy, b: BlockCopy, wantedDepth: Int?): Int =
-        compare(a, b, wantedDepth)?.let { (step, by) -> if (step == PickStep.ONLY) 0 else by /* RED */ } ?: 0
+        compare(a, b, wantedDepth)?.let { (step, by) -> if (step == PickStep.NEWER || step == PickStep.KEY) 0 else by } ?: 0
 
     /**
      * The pick among [copies]; null when there are none. On ground no area wants ([wantedDepth] null) each copy is judged

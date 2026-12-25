@@ -450,8 +450,10 @@ class BlockPlanTest {
         p.built = 900 * day
         p.version = BlockVersion()
         p.hold(k, BlockCopy("s", "server", 14, 1, fetchedAtMs = 950 * day))
-        p.now = day
-        assertEquals(BlockState.MET, p.state(k), "a clock at 1970")
+        for (at in listOf(day, 800 * day)) {
+            p.now = at
+            assertEquals(BlockState.MET, p.state(k), "a clock at $at")
+        }
         p.notes[k] = WorseNote("server", BlockVersion(), 950 * day)
         assertEquals(BlockState.MET, p.state(k))
         p.held.remove(k)
