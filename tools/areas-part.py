@@ -30,6 +30,7 @@ be is put back at the end):
 import argparse
 import importlib.util
 import json
+import math
 import os
 import re
 import subprocess
@@ -906,9 +907,13 @@ def shards_problems(r):
 
 
 def listed_twice(hits):
-    """The names two hits of one kind have within about a kilometre."""
+    """The names two hits of one kind have within the app's kilometre (MultiPackSearch.DUPLICATE_KM, SearchIndex.distanceKm)."""
+    def km(a, b):
+        dlon = (b["lon"] - a["lon"]) * math.cos(math.radians((a["lat"] + b["lat"]) / 2))
+        return 6371 * math.radians(math.hypot(dlon, b["lat"] - a["lat"]))
+
     return sorted({a["name"] for i, a in enumerate(hits) for b in hits[i + 1:]
-                   if a["name"] == b["name"] and a.get("kind") == b.get("kind") and abs(a["lat"] - b["lat"]) < 0.009 and abs(a["lon"] - b["lon"]) < 0.013})
+                   if a["name"] == b["name"] and a.get("kind") == b.get("kind") and km(a, b) <= 1.0})
 
 
 class Search:

@@ -37,8 +37,11 @@ data class SearchEntry(
     )
 }
 
-/** T460: a box in degrees (west, south, east, north), the extent of an entry's merged pieces. */
-data class EntryBox(val minLon: Double, val minLat: Double, val maxLon: Double, val maxLat: Double) {
+/**
+ * T460: a box in degrees (west, south, east, north), the extent of an entry's merged pieces. T580: [zoom] is that of the widest tile
+ * a piece in it is from, which says how far they reach ([SearchIndexBuilder.spreadLinkKm]); 0 when a file does not say.
+ */
+data class EntryBox(val minLon: Double, val minLat: Double, val maxLon: Double, val maxLat: Double, val zoom: Int = 0) {
     /** The shortest distance between this box and [o] in km (0 when they touch or overlap; equirectangular, as [SearchIndex.distanceKm]). */
     fun gapKm(o: EntryBox): Double {
         val dLon = maxOf(0.0, maxOf(minLon, o.minLon) - minOf(maxLon, o.maxLon))
@@ -83,8 +86,9 @@ data class SearchHit(
  * str sourceFile, str fingerprint, u8 zoomCount, u8 zooms..., u64 builtAtMs
  * varint entryCount, entries: str name, str alt ("" = none), u8 kind code, i32 lonE7, i32 latE7,
  *                             u8 rank, u8 minZoom, varint ele (0 = none, else zigzag(ele) + 1),
- *                             u8 hasBox, and when 1: varint west, south, east, north (the box's distance from the
- *                             entry's point in 1e-5 degrees, rounded outwards)
+ *                             u8 box (0 = none; T580: else its zoom, [EntryBox.zoom], or 1 when that is not known), and when
+ *                             not 0: varint west, south, east, north (the box's distance from the entry's point in 1e-5
+ *                             degrees, rounded outwards)
  * varint tokenCount, tokens in sorted order, front-coded: varint shared prefix length, str suffix,
  *                    varint postings count, varint entry-id deltas (ascending)
  * u32 FNV-1a of every byte before it
@@ -246,7 +250,7 @@ class SearchIndex private constructor(
             if (version >= 2) {
                 val b = e.box
                 if (b == null) w.u8(0) else {
-                    w.u8(1)
+                    w.u8(b.zoom.coerceIn(1, 255)) // T580: was always 1; the readers before take any but 0 for a box
                     w.varint(boxDelta(e.lon - b.minLon))
                     w.varint(boxDelta(e.lat - b.minLat))
                     w.varint(boxDelta(b.maxLon - e.lon))
@@ -364,8 +368,9 @@ class SearchIndex private constructor(
             val rank = u8()
             val minZoom = u8()
             val ele = varint().let { if (it == 0L) null else unzigzag(it - 1) }
-            val box = if (version >= 2 && u8() != 0) {
-                EntryBox(lon - varint() / BOX_SCALE, lat - varint() / BOX_SCALE, lon + varint() / BOX_SCALE, lat + varint() / BOX_SCALE)
+            val boxed = if (version >= 2) u8() else 0
+            val box = if (boxed != 0) {
+                EntryBox(lon - varint() / BOX_SCALE, lat - varint() / BOX_SCALE, lon + varint() / BOX_SCALE, lat + varint() / BOX_SCALE, if (boxed == 1) 0 else boxed)
             } else null
             return SearchEntry(name, alt, kind, lon, lat, rank, minZoom, ele, box)
         }
