@@ -5,6 +5,8 @@
 .claude
 .idea
 **/build
+**/.gradle
+**/.kotlin
 cache
 out
 androidApp
