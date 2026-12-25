@@ -495,6 +495,11 @@ class RoutePiecesTest {
         assertFalse(c.newer)
         assertEquals(listOf(east) to listOf(east), c.changed to c.due)
         assertEquals(emptyList(), PieceFinder(store, phone.picked, emptySet(), waits = { _, _ -> true }).also { onUse(it) }.check(both).due, "an automatic refresh's waits")
+        // A download goes on there: each tile that comes would have the block built, and the route planned, once more.
+        val coming = PieceFinder(store, phone.picked, emptySet(), loading = { "a0001" }).also { onUse(it) }.check(both)
+        assertEquals(listOf(east), coming.changed)
+        assertEquals(emptyList<Square>() to mapOf(east to "a0001"), coming.due to coming.loading)
+        assertEquals(emptyMap(), PieceFinder(store, phone.picked, emptySet(), waits = { _, _ -> true }, loading = { "a0001" }).also { onUse(it) }.check(both).loading, "what waits a day waits for no download")
         // Built meanwhile: the route is planned again on the newer piece.
         run(store, phone, Work()).bring(east)
         assertTrue(finder.check(both).newer)
@@ -572,37 +577,85 @@ class RoutePiecesTest {
         fun build(s: Square) = run(store, phone, Work()).bring(s)
         fun change(s: Square) { area.roads.remove(Triple(14, s.x * 8 + n % 8, s.y * 8 + n++ / 8)) }
         fun waiting() = both.filter { s -> store.waits(s, phone.picked.stamp(s)!!, System.currentTimeMillis() + 1_000, marks.changing(s)) }
-        fun refresh(during: () -> Unit) { marks.began("a", auto = true).get(); during(); marks.ended("a", auto = true).get() }
+        /** The refresh at work changes a tile of [s]. */
+        fun come(s: Square) { marks.reached(s); change(s) }
+        fun refresh(during: () -> Unit) { marks.began("a", auto = true); during(); marks.ended("a", auto = true)!!.get() }
     }
 
     @Test
     fun onlyWhatARefreshAloneChangedWaits() {
         val m = Marked()
-        m.refresh { m.change(west); assertEquals(listOf(west), m.waiting(), "while it goes on") }
+        m.refresh { m.come(west); assertEquals(listOf(west), m.waiting(), "while it goes on") }
         assertEquals(listOf(west), m.waiting(), "and what it left alone has its piece")
-        m.refresh { m.change(west) }
+        m.refresh { m.come(west) }
         assertEquals(listOf(west), m.waiting(), "another the same day")
-        m.marks.began("a", auto = false).get()
+        m.marks.began("a", auto = false)!!.get()
         assertEquals(emptyList(), m.waiting(), "the user's own Update begins")
         m.change(east)
-        m.marks.ended("a", auto = false).get()
+        m.marks.ended("a", auto = false)!!.get()
         assertEquals(emptyList(), m.waiting())
-        m.refresh { m.change(east); m.change(west) }
+        m.refresh { m.come(east); m.come(west) }
         assertEquals(emptyList(), m.waiting(), "changed by the user before the refresh, and not built yet")
         both.forEach(m::build)
-        m.refresh { m.change(east) }
+        m.refresh { m.come(east) }
         assertEquals(listOf(east), m.waiting())
         m.order.shutdown()
+    }
+
+    @Test
+    fun aRefreshReadsABlocksStampAsItComesToItAndNoOthers() {
+        val m = Marked()
+        val read = java.util.concurrent.atomic.AtomicInteger()
+        m.reads = { read.incrementAndGet() }
+        m.marks.began("a", auto = true)
+        assertEquals(0, read.get(), "a large area's first tile waits for no stamp")
+        m.marks.reached(west)
+        m.marks.reached(west)
+        m.marks.reached(Square(px, py + 1)) // no block of the area
+        assertEquals(1, read.get())
+        m.change(west)
+        m.marks.ended("a", auto = true)!!.get()
+        assertEquals(2, read.get(), "nor does its end look at a block it never came to")
+        m.marks.reached(east)
+        assertEquals(2, read.get(), "no refresh is at work")
+        assertEquals(listOf(west), m.waiting())
+        m.order.shutdown()
+    }
+
+    /** A refresh cut short marks what it changed; the run that ends it drops the old version's tiles there, and comes to none of them. */
+    @Test
+    fun aMarkStaysWhenALaterRunChangesItsBlockAtItsEnd() {
+        val m = Marked()
+        m.refresh { m.come(west) }
+        m.refresh { m.change(west); assertEquals(listOf(west), m.waiting(), "before it is marked anew") }
+        assertEquals(listOf(west), m.waiting())
+        m.build(west)
+        m.refresh { m.change(west) }
+        assertEquals(emptyList(), m.waiting(), "built since: it waits for nothing")
+        m.order.shutdown()
+    }
+
+    @Test
+    fun aTileChangesTheBlocksThatReadIt() {
+        fun under(layer: BlockLayer, z: Int, x: Int, y: Int) = RefreshMarks.under(layer, z, x, y)
+        for (z in 11..14) assertEquals(listOf(west), under(BlockLayer.MAP, z, px shl (z - 11), py shl (z - 11)), "z$z")
+        assertEquals(listOf(west), under(BlockLayer.ELEVATION, 15, px * 16 + 15, py * 16 + 15))
+        assertEquals(setOf(Square(px / 2 * 2, py / 2 * 2), Square(px / 2 * 2 + 1, py / 2 * 2), Square(px / 2 * 2, py / 2 * 2 + 1), Square(px / 2 * 2 + 1, py / 2 * 2 + 1)), under(BlockLayer.ELEVATION, 10, px / 2, py / 2).toSet())
+        assertEquals(emptyList(), under(BlockLayer.ELEVATION, 9, px / 4, py / 4))
+        assertEquals(emptyList(), under(BlockLayer.MAP, 10, px / 2, py / 2))
     }
 
     @Test
     fun aMapSwitchedDuringOrAfterARefreshIsDueAtOnce() {
         val m = Marked()
         val over = io.github.jasondorjeshort.dystopo.packs.PackPrecedence.tileBounds(13, west.x * 4 + 1, west.y * 4 + 1).let { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) }
-        m.refresh { m.marks.reopened(listOf(over))!!.get(); both.forEach(m::change) }
+        m.refresh { m.marks.reopened(listOf(over))!!.get(); both.forEach(m::come) } // the refresh comes to the block after the switch
+        assertEquals(listOf(east), m.waiting())
+        both.forEach(m::build)
+        m.refresh { both.forEach(m::come); m.marks.reopened(listOf(over))!!.get() }
         assertEquals(listOf(east), m.waiting(), "nobody asked for what changed beside the map")
         both.forEach(m::build)
-        m.refresh { both.forEach(m::change) }
+        m.refresh { both.forEach(m::come) }
         assertEquals(both, m.waiting())
         assertNull(m.marks.reopened(emptyList()), "opened anew with the same maps")
         m.marks.reopened(listOf(over))!!.get()
@@ -617,9 +670,9 @@ class RoutePiecesTest {
     @Test
     fun theUsersActsAndTheRefreshesAreTakenInTheirOrder() {
         val m = Marked()
-        m.marks.began("a", auto = true).get()
-        m.change(west)
-        m.change(east)
+        m.marks.began("a", auto = true)
+        m.come(west)
+        m.come(east)
         val marking = java.util.concurrent.CountDownLatch(1)
         val gate = java.util.concurrent.CountDownLatch(1)
         m.reads = { marking.countDown(); gate.await() }

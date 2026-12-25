@@ -700,6 +700,8 @@ object RoutePlanner {
         val result: RouteResult, val selection: AreaRouting.Selection? = null, building: State? = null, private val uncovered: Set<Int> = emptySet(),
         /** T578b: the ask still at work for this route's pieces; whether a piece it ran on, or failed on, is of tiles that have changed since; and whether it does without pieces nobody builds. */
         val ask: RouteAsk.State? = null, val changed: Boolean = false, val unbuilt: Boolean = false,
+        /** The changed blocks a download at work goes on changing, by its area ([RouteSteps.Outcome.loading]). */
+        val loading: Map<Square, String> = emptyMap(),
     ) {
         /** The id ([GraphBuilds]) of the pack an end lies in whose graph was still building past the wait, or null. */
         val packBuilding: String? = building?.buildId
@@ -979,11 +981,11 @@ object RoutePlanner {
         }
         val out = try { RouteSteps(steps, asks).run() } finally { plan.close() }
         val net = out.net
-        val f = out.result as? RouteResult.Failed ?: return Planned(out.result, net.selection, net.building, net.uncovered, out.ask, out.changed, net.holes.isNotEmpty())
+        val f = out.result as? RouteResult.Failed ?: return Planned(out.result, net.selection, net.building, net.uncovered, out.ask, out.changed, net.holes.isNotEmpty(), out.loading)
         val explained = OffNetwork.explain(net.router, f, fromLat to fromLon, toLat to toLon, snapM, AppSettings.ROUTE_SNAP_RANGE.last.toDouble(), AppSettings.units, mode)
-        val finder = net.finder ?: return Planned(explained, net.selection, net.building, net.uncovered, out.ask, out.changed)
-        val stopped = RouteStop.named(explained, finder::at, { s -> s in RoutePieces.leftOut(app, listOf(s)) }, { s -> s in out.ask?.blocks.orEmpty() }, ::nameNear, AppSettings.units, mode == TravelMode.DRIVE)
-        return Planned(stopped, net.selection, net.building, net.uncovered, out.ask, out.changed)
+        val finder = net.finder ?: return Planned(explained, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading)
+        val stopped = RouteStop.named(explained, finder::at, { s -> s in RoutePieces.leftOut(app, listOf(s)) }, { s -> s in plan.refused }, { s -> s in out.ask?.blocks.orEmpty() }, ::nameNear, AppSettings.units, mode == TravelMode.DRIVE)
+        return Planned(stopped, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading)
     }
 
     /** The nearest named place within [NAME_M] of a point, for where a route stops. */

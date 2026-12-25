@@ -93,10 +93,13 @@ class RoutesOnUseTest {
 
     @Test
     fun aWayStopsForWhatLiesBeyondIt() {
-        fun why(g: Ground, p: Pair<Double, Double> = edge, out: Boolean = false, building: Boolean = false) = RouteStop.why(p.first, p.second, at(g), { out }) { building }
+        fun why(g: Ground, p: Pair<Double, Double> = edge, out: Boolean = false, building: Boolean = false, refused: Boolean = false) = RouteStop.why(p.first, p.second, at(g), { out }, { refused }) { building }
         assertEquals(RouteStop.Why.PREPARING, why(Ground("#o"), building = true))
         assertEquals(RouteStop.Why.UNBUILT, why(Ground("#o")), "cancelled, or past what one plan builds")
         assertEquals(RouteStop.Why.UNREAD, why(Ground("#o"), out = true))
+        assertEquals(RouteStop.Why.REFUSED, why(Ground("#o"), refused = true), "to plan again would not help")
+        assertEquals(RouteStop.Why.PREPARING, why(Ground("#o"), refused = true, building = true))
+        assertEquals(RouteStop.Why.UNREAD, why(Ground("#o"), out = true, refused = true))
         assertEquals(RouteStop.Why.EDGE, why(Ground("#")))
         assertEquals(RouteStop.Why.ENDS, why(Ground("##")))
         assertEquals(RouteStop.Why.ENDS, why(Ground("#o"), WebMercator.yToLat(700.5, 11) to WebMercator.xToLon(300.5, 11)), "in the middle of a block")
@@ -108,8 +111,9 @@ class RoutesOnUseTest {
         assertEquals("No way through: the trails and roads from the start stop near Paradise, $km from the end. The downloaded map ends there.", RouteStop.sentence(true, "Paradise", 3200.0, RouteStop.Why.EDGE, ContourUnits.METERS, drive = false))
         assertEquals("No way through: the roads open to cars to the end begin $km from the start. Routes beyond are still being prepared.", RouteStop.sentence(false, null, 3200.0, RouteStop.Why.PREPARING, ContourUnits.METERS, drive = true))
         assertTrue(RouteStop.sentence(true, null, 3200.0, RouteStop.Why.UNBUILT, ContourUnits.METERS, drive = false).endsWith("from the end. Routes beyond are not prepared yet; plan the route again to go on."))
+        assertTrue(RouteStop.sentence(true, null, 3200.0, RouteStop.Why.REFUSED, ContourUnits.METERS, drive = false).endsWith("from the end. Routes beyond are not prepared yet."))
         val f = RouteResult.Failed(RouteFailure.NOT_CONNECTED, "the search's words", mapOf("stopLat" to edge.first, "stopLon" to edge.second, "stopRoad" to "Stevens Canyon Road", "stopM" to 3200.0, "stopSide" to "start"))
-        fun named(f: RouteResult.Failed, place: String?) = RouteStop.named(f, at(Ground("##")), { false }, { false }, { _, _ -> place }, ContourUnits.METERS, drive = false)
+        fun named(f: RouteResult.Failed, place: String?) = RouteStop.named(f, at(Ground("##")), { false }, { false }, { false }, { _, _ -> place }, ContourUnits.METERS, drive = false)
         val r = named(f, null)
         assertEquals("No way through: the trails and roads from the start stop near Stevens Canyon Road, $km from the end.", r.message)
         assertEquals(listOf("Stevens Canyon Road", "ends", "the search's words"), listOf("stopPlace", "stopWhy", "search").map { r.details[it] })

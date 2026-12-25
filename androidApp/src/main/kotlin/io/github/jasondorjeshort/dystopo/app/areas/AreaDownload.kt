@@ -1447,6 +1447,7 @@ object AreaDownload {
             synchronized(open) { open.addLast(c) }
             run.current = s.key
             if (s.missing == 0L) { // held with no record: recorded, nothing fetched
+                if (j.auto != null) Cells.forEachTile(s.key, s.wanted) { x, y -> io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.reached(s.key.route, s.key.z, x, y) } // T578b
                 run.recorded.incrementAndGet()
                 c.left.set(0)
                 finished(c)
@@ -1812,6 +1813,7 @@ object AreaDownload {
             if (!counted) j.done.incrementAndGet()
             return true
         }
+        if (j.auto != null) io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.reached(item.route, z, x, y) // T578b: before the tile changes
         val path = "$z/$x/$y.${item.ext}"
         val transform: (ByteArray) -> ByteArray = if (item.route == AreaManifest.ROUTE_OSM) OnlineFetcher::gunzipIfNeeded else { b -> b }
         var got = DirectSources.download { fetcher.get(item.route, path, transform, fresh = true) } // T95: the current version, so a download again refreshes; T355: a download

@@ -175,9 +175,9 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
         if (squares.count { s -> stamps[s]?.values?.removeAll { it == WAITS } == true } > 0) rewrite()
     }
 
-    /** T578b: the blocks some mark holds back ([hold]). */
+    /** T578b: the blocks with a mark that holds them back ([hold]); [now]: only those whose tiles have not been read since. */
     @Synchronized
-    fun waiting(): Set<Square> { load(); return stamps.filterValues { WAITS in it.values }.keys.toSet() }
+    fun waiting(now: Boolean = false): Set<Square> { load(); return stamps.filterValues { m -> if (now) m.values.lastOrNull() == WAITS else WAITS in m.values }.keys.toSet() }
 
     /**
      * T578b: whether [s], whose tiles are named [stamp], waits at [now] (wall clock) for its piece to be a day old: held back, or
@@ -295,63 +295,97 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
 /**
  * T578b: tells the changes an automatic refresh alone made, which wait ([PieceStore.hold]), from the user's own, which are due at once:
  * a download or Update tapped, a map switched, installed or deleted. [blocksOf] an area's blocks, [stamps] the stamps as they are when
- * it is called, [order] one thread: what begins, ends and opens anew is taken in the order it happened.
+ * it is called, [order] one thread: what ends and opens anew is taken in the order it happened.
  *
- * A refresh holds back only a block whose piece was current as it began (or waited already) and whose stamp it changed: what the
- * user's download just before it, or a map switched meanwhile, changed there is nobody else's.
+ * A refresh notes a block's stamp as it comes to its first tile ([reached]), so it waits for no other block's. It holds back only a
+ * block whose piece was current then (or waited already) and whose stamp it changed. A block the user's act changed while it runs is
+ * nobody else's, whether the refresh has come to it or not ([Run.freed]).
  */
 class RefreshMarks(
     private val store: PieceStore, private val order: ExecutorService, private val stamps: () -> (Square) -> String?, private val blocksOf: (String) -> Collection<Square>,
     private val failed: (Exception) -> Unit = {},
 ) {
-    /** The blocks the automatic refresh at work may hold back, by their stamp as it began. */
-    private val before: MutableMap<Square, String> = ConcurrentHashMap()
+    /** One automatic refresh of area [id], from its start until its marks are written. */
+    private inner class Run(id: String) {
+        val blocks: Set<Square> by lazy { blocksOf(id).toSet() }
+
+        /** The blocks that waited already as it began: what it takes away at its end changes some it never came to. */
+        val waited: Set<Square> = emptySet()
+
+        /** The blocks it may hold back, by their stamp as it came to them. */
+        val before = ConcurrentHashMap<Square, String>()
+        val seen = ConcurrentHashMap<Square, Boolean>()
+
+        /** What the user's acts changed since it began. */
+        val freed = java.util.concurrent.CopyOnWriteArrayList<(Square) -> Boolean>()
+        fun free(s: Square) = freed.size > 99 && freed.any { it(s) }
+
+        /** What it may hold back: noted, or waiting from before. */
+        fun has(s: Square) = before.containsKey(s) || s in waited && !free(s) && s in blocks
+    }
+
+    /** The refresh at work, and before it those whose marks are being written. */
+    private val runs = java.util.concurrent.CopyOnWriteArrayList<Run>()
+    @Volatile private var now: Run? = null
 
     /** A fault leaves blocks unmarked, so due; it is told to [failed]. */
     private fun later(work: () -> Unit): Future<*> = order.submit(Runnable { try { work() } catch (e: Exception) { failed(e) } })
 
-    /** A download of area [id] begins, [auto] by a refresh nobody asked for: then what is returned is to be waited for before a tile changes. */
-    fun began(id: String, auto: Boolean): Future<*> {
-        if (!auto) return free(blocksOf(id))
-        return later {
-            before.clear()
-            val stamp = stamps()
-            for (s in blocksOf(id)) stamp(s)?.let { if (store.current(s, it) != null || store.keyAt(s, it) == PieceStore.WAITS) before[s] = it }
+    /** A download of area [id] begins, or its removal; [auto]: by a refresh nobody asked for. Reads no stamp. */
+    fun began(id: String, auto: Boolean): Future<*>? {
+        if (!auto) return blocksOf(id).toSet().let { free { s -> s in it } }
+        now = Run(id).also { runs += it }
+        blocksOf(id).forEach(::reached)
+        return null
+    }
+
+    /** The refresh at work comes to a tile of [s], which has not changed yet: any thread, and the stamp is read once. */
+    fun reached(s: Square) {
+        val r = now ?: return
+        if (r.seen.containsKey(s) || s !in r.blocks) return
+        r.seen.computeIfAbsent(s) { // another tile of the block waits here until it is noted
+            try {
+                stamps()(s)?.let { stamp ->
+                    if (store.current(s, stamp) != null || store.keyAt(s, stamp) == PieceStore.WAITS || runs.any { it !== r && it.has(s) }) r.before[s] = stamp
+                    if (r.free(s)) r.before.remove(s)
+                }
+            } catch (e: Exception) { failed(e) }
+            true
         }
     }
 
     /** It ended, however it did. */
-    fun ended(id: String, auto: Boolean): Future<*> {
-        if (!auto) return free(blocksOf(id))
+    fun ended(id: String, auto: Boolean): Future<*>? {
+        if (!auto) return began(id, auto = false)
+        val r = now ?: return null
+        now = null
         return later {
             try {
                 val stamp = stamps()
-                for ((s, was) in before) stamp(s)?.let { if (it != was) store.hold(s, it) }
-            } finally { before.clear() }
+                for ((s, was) in r.before) stamp(s)?.let { if (it != was) store.hold(s, it) }
+                for (s in r.waited) if (r.has(s) && !r.before.containsKey(s)) stamp(s)?.let { store.hold(s, it) }
+            } finally { runs -= r }
         }
     }
 
     /** The maps over [boxes] (west, south, east, north) were switched on or off, installed, replaced or deleted. */
     fun reopened(boxes: List<DoubleArray>): Future<*>? {
         if (boxes.isEmpty()) return null
-        fun under(squares: Set<Square>) = squares - RoutePieces.orphans(squares, boxes).toSet()
-        before.keys.removeAll(under(before.keys.toSet()))
-        return later { due(under(before.keys + store.waiting())) }
+        return free { s -> RoutePieces.orphans(setOf(s), boxes).isEmpty() }
     }
 
     /** What the user's act changes is due, now and when a refresh at work ends. */
-    private fun free(squares: Collection<Square>): Future<*> {
-        before.keys.removeAll(squares.toSet())
-        return later { due(squares) }
+    private fun free(mine: (Square) -> Boolean): Future<*> {
+        fun off() = runs.forEach { r -> r.freed += mine; r.before.keys.removeAll(r.before.keys.filter(mine).toSet()) }
+        off()
+        return later {
+            off()
+            store.release(store.waiting().filter(mine))
+        }
     }
 
-    private fun due(squares: Collection<Square>) {
-        before.keys.removeAll(squares.toSet())
-        store.release(squares)
-    }
-
-    /** Whether the automatic refresh at work may have changed [s] and has not marked it yet. */
-    fun changing(s: Square): Boolean = before.containsKey(s)
+    /** Whether an automatic refresh may have changed [s] and has not marked it yet. */
+    fun changing(s: Square): Boolean = runs.any { it.has(s) }
 
     companion object {
         /**
@@ -362,6 +396,14 @@ class RefreshMarks(
             val a = was.map { it.first }.toSet()
             val b = now.map { it.first }.toSet()
             return (was.filter { it.first !in b } + now.filter { it.first !in a }).map { it.second }
+        }
+
+        /** Pure (`RoutePiecesTest`): the blocks whose stamp a tile of [layer] may change ([PickedTiles.stamp]): none for one shallower than any piece reads. */
+        fun under(layer: BlockLayer, z: Int, x: Int, y: Int): List<Square> {
+            val up = z - PartitionedGraphBuild.ZOOM
+            if (up >= 0) return listOf(Square(x shr up, y shr up))
+            if (z < 11) return emptyList()
+            return (0 until (1 shl -2 * up)).map { i -> Square((x shl -up) + i % (1 shl -up), (y shl -up) + i / (1 shl -up)) }
         }
     }
 }
@@ -856,13 +898,23 @@ object RoutePieces {
     /** Whether [s], its tiles named [stamp], waits for its piece to be a day old ([PieceStore.waits]). */
     fun waits(s: Square, stamp: String): Boolean = store.waits(s, stamp, System.currentTimeMillis(), changing = marks.changing(s))
 
-    /** A download of area [id] begins, before its first tile, or (not [auto]) its removal: an automatic refresh waits here until what it finds is noted. */
-    fun refreshing(id: String, auto: Boolean) {
-        runCatching { marks.began(id, auto).let { if (auto) it.get() } }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: before the refresh of $id", it) } // not noted, its changes are due
+    /** A download of area [id] begins, before its first tile, or (not [auto]) its removal. */
+    fun refreshing(id: String, auto: Boolean) { runCatching { marks.began(id, auto) }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: before the refresh of $id", it) } } // not noted, its changes are due
+
+    /** An automatic refresh is about to fetch tile [z]/[x]/[y] of [route], or to note it as fetched. */
+    fun reached(route: String, z: Int, x: Int, y: Int) {
+        val layer = BlockLayer.entries.firstOrNull { it.route == route } ?: return
+        for (s in RefreshMarks.under(layer, z, x, y)) marks.reached(s)
     }
 
+    /** The area a download is at work in, when [s] is a block of it: its tiles may go on changing until it ends ([GraphBuilds.downloadId]). */
+    fun loading(s: Square): String? = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.job?.takeIf { it.running }?.id?.takeIf { s in AreaRouting.blocksOf(it) }
+
     /** The download of area [id] ended: an automatic refresh ([auto]) leaves what it changed to wait; after any other the area is due. */
-    fun refreshed(id: String, auto: Boolean) { runCatching { marks.ended(id, auto) }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: the marks of $id", it) } }
+    fun refreshed(id: String, auto: Boolean) {
+        runCatching { marks.ended(id, auto) }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: the marks of $id", it) }
+        GraphBuilds.ended(GraphBuilds.downloadId(id), GraphBuilds.End.READY)
+    }
 
     /** The maps were opened anew, [was] before and [now] after: what those that came, went or were replaced lie over is the user's change. */
     fun reopened(was: PackSet, now: PackSet) {
@@ -887,7 +939,7 @@ object RoutePieces {
                     o.minByOrNull { PieceNet.rank(b, it.second) }!!.first.piece(s)
                 }
             },
-            { s -> wide.firstOrNull { s in it.files }?.files?.get(s)?.file },
+            { s -> wide.firstOrNull { s in it.files }?.files?.get(s)?.file }, ::loading,
         )
     }
 

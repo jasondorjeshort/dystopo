@@ -106,7 +106,7 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   `built`, `blocks`, `replaced`: a later route's took its place; `plan`: what the whole plan asked for, in how many `asks`, as its
  *   one notification counts it), `pieces.leftOut` the blocks not tried now (`why`, `times`, `pauseMs`, `leftMs`), `packs[].firstUse` true for a map's first build alone. `GET /route` `ui.waiting` is the line the card shows
  *   while it waits ("Preparing routes: 1 of 3 pieces"). A `not_connected` route says where the way stops: `stopLat`, `stopLon`,
- *   `stopM` (from the end), `stopRoad`, `stopSide`, `stopPlace`, `stopWhy` (`preparing|unbuilt|unread|edge|ends`), `search` (the search's words).
+ *   `stopM` (from the end), `stopRoad`, `stopSide`, `stopPlace`, `stopWhy` (`preparing|unbuilt|refused|unread|edge|ends`), `search` (the search's words).
  * - T559 (issue #39): such a route (or one failed `area-building`) is planned again on the area's graph once it is ready, while the
  *   card holds the same route, ends and mode (`GraphBuilds.whenEnded`); while navigating, or with the name field open, nothing
  *   changes until that is over, and a route saved or exported stays. `areaRouting.replan` has `waiting` (the networks a route

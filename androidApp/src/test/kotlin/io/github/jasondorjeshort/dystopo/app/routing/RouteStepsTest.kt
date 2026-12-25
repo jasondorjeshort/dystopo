@@ -121,6 +121,18 @@ class RouteStepsTest {
         assertEquals(listOf(b), out.ask?.blocks, "the other waits for its day")
     }
 
+    /** Every tile of a download changes the block again: the app asks for nothing until it has ended, and says what to build then. */
+    @Test
+    fun whatADownloadGoesOnChangingIsLeftUntilItHasEnded() {
+        for (r in listOf(found, stopped)) {
+            val app = App({ r }, check = { _, _ -> PieceFinder.Check(listOf(a, b), false, listOf(b), emptyList(), mapOf(b to "a0001")) })
+            val out = app.run(user = false)
+            assertEquals(listOf("route"), app.did)
+            assertEquals(mapOf(b to "a0001"), out.loading)
+            assertTrue(out.changed)
+        }
+    }
+
     @Test
     fun aPieceBuiltAnewUnderTheRouteIsNoCrash() {
         val twice = App({ if (routes < 3) throw GraphGone("gone") else found })

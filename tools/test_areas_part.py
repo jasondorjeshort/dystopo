@@ -205,8 +205,21 @@ class PiecesOnUse(unittest.TestCase):  # T578b
                                 ("same", {"ran": False}, "no automatic refresh ran"), ("same", {"message": part.MAP_UPDATED}, "changed nothing"), ("tapped", {"builtAfter": 0}, "tapped Update"),
                                 ("cancel", {"builtAfter": 1}, "1 built"), ("cancel", {"failure": "no way"}, "says 'no way'"), ("cancel", {"again": {"distanceM": None, "built": 0}}, "after Cancel"),
                                 ("fail", {"leftOut": []}, "left out once"), ("fail", {"leftOut": [{"times": 2, "pauseMs": 1200000}]}, "left out once"), ("fail", {"second": {"lines": ["Preparing routes: 0 of 1 pieces"]}}, "tried again at once"),
-                                ("fail", {"mended": {"distanceM": None}}, "once the block reads")):
+                                ("fail", {"mended": {"distanceM": None}}, "once the block reads"),
+                                ("fail", {"messageAfter": part.WAY_PREPARING}, "waits for nothing")):
             got = part.waits_problems({**good, key: {**good[key], **more}})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(says, got[0])
+
+
+    def test_plan_problems(self):
+        good = {"steps": {"distanceM": 14000.0, "asks": 2, "starts": 1, "lines": ["Preparing routes: 0 of 2 pieces", "Preparing routes: 1 of 2 pieces", "Preparing routes: 2 of 3 pieces"]},
+                "cancel": {"cancelled": True, "builtSince": 0}, "during": {"ran": True, "builtWhile": 0, "routes": ["r1", "r2"], "messageAfter": None}}
+        self.assertEqual(part.plan_problems(good), [])
+        for key, more, says in (("steps", {"asks": 1}, "several steps"), ("steps", {"starts": 2}, "2 times"), ("steps", {"lines": good["steps"]["lines"][:2] + ["Preparing routes: 0 of 1 pieces"]}, "does not go on"),
+                                ("cancel", {"cancelled": False}, "nothing to cancel"), ("cancel", {"builtSince": 1}, "after a Cancel"), ("during", {"ran": False}, "while the download ran"),
+                                ("during", {"builtWhile": 4}, "4 pieces"), ("during", {"routes": ["r1", "r2", "r3"]}, "3 times"), ("during", {"messageAfter": part.MAP_UPDATED}, "is over")):
+            got = part.plan_problems({**good, key: {**good[key], **more}})
             self.assertEqual(len(got), 1, got)
             self.assertIn(says, got[0])
 

@@ -74,6 +74,20 @@ class GraphBuildsTest {
     }
 
     @Test
+    fun aRouteWaitsForTheDownloadUnderIt() {
+        val id = GraphBuilds.downloadId("a0001")
+        assertTrue(GraphBuilds.isDownload(id))
+        assertFalse(GraphBuilds.isDownload("a0001") || GraphBuilds.isDownload(RouteAsk.ID))
+        assertNull(GraphBuilds.downloadEnd(id, running = "a0001"))
+        assertEquals(GraphBuilds.End.READY, GraphBuilds.downloadEnd(id, running = null), "it ended before the wait was set")
+        assertEquals(GraphBuilds.End.READY, GraphBuilds.downloadEnd(id, running = "a0002"), "another's turn")
+        val then = ReplanWait(id, "Your route", a1, b1, TravelMode.HIKE, "Route", "r1", "line", blocks = setOf(Square(1, 2))).on(RouteAsk.ID, "Your route")
+        assertEquals(RouteAsk.ID to "r1", then.id to then.planId)
+        assertEquals(ReplanStep.RUN, then.step(card()))
+        assertTrue(then.ownsLine("line"))
+    }
+
+    @Test
     fun aBuildsEndIsReadFromItsStatus() {
         for (s in listOf("queued", "loading", "measuring", "downloading", "waiting", "building", "paused")) assertNull(GraphBuilds.endOf(s), s)
         assertEquals(

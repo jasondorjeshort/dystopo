@@ -871,6 +871,7 @@ def step_route_pieces(ctx):
 # On foot from the Kautz Creek trailhead (W alone, block 330/722) to the Muir trail above Paradise (E alone, 331/721): the road and
 # the trail run through block 331/722, which is the hole on the way. Both ends lie farther from it than an end snaps (300 m).
 USE_HIKE = ((46.7365, -121.8563), (46.8105, -121.7270))
+USE_IN_W = ((46.7365, -121.8563), (46.7500, -121.8120))  # Kautz Creek to Longmire, over 330/722 and 331/722, both in W
 USE_WAY = "331/722"
 USE_BLOCKS = "330/722,331/722,331/721"
 USE_HOLD_MS = 3000
@@ -942,10 +943,10 @@ class OnUse:
                 all(x.get("status") in (None, "ready", "refused", "error", "cancelled") for x in areas if x.get("area") in self.ids.values())
         self.ctx.until(what, read, 600, 1.0)
 
-    def hike(self, shot=None, wait=300000, on_line=None):
+    def hike(self, shot=None, wait=300000, on_line=None, ends=USE_HIKE):
         """The hike asked, the lines the card showed while it waited, and the pieces built until it was there. on_line: called at the first line."""
         import threading
-        (a, b), built, starts, got, lines = USE_HIKE, self.pieces()["built"], self.starts(), {}, []
+        (a, b), built, starts, got, lines = ends, self.pieces()["built"], self.starts(), {}, []
 
         def go():
             st, j, err = self.ctx.dev.call(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait={wait}", "POST", wait / 1000 + 30)
@@ -1056,6 +1057,9 @@ def waits_problems(r):
         out.append(f"a block that failed was built or tried again at once: {fail['built']}, {fail['second']['lines']}")
     if not fail["mended"]["distanceM"]:
         out.append(f"no route once the block reads: {fail['mended']}")
+    for what in ("message", "failure", "messageAfter"):
+        if re.search("is planned again|still being prepared", fail.get(what) or ""):
+            out.append(f"a block that fails: the card waits for nothing: {fail[what]!r}")
     return out
 
 
@@ -1109,12 +1113,110 @@ def step_pieces_waits(ctx):
         r["fail"]["png"] = ctx.png("pieces-waits-unread")
         u.fixture("mend", USE_WAY)
         r["fail"]["mended"] = u.hike()
+        r["fail"]["messageAfter"] = u.after(u.hike())["messageAfter"]
     finally:
         u.hold(0)
         u.fixture("mend", USE_WAY)
         ctx.ask("/areas/refresh?clockMs=0", "POST")
         ctx.ask("/route/clear", "POST")
     bad = waits_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+
+
+def counts_of(lines):
+    """[(done, total)] of the card's preparing lines."""
+    return [tuple(int(g.replace(",", "")) for g in m.groups()) for m in map(PREPARING.match, lines) if m]
+
+
+def plan_problems(r):
+    """What went wrong with a plan of several steps, a Cancel in it, and a route under a download (tools/test_areas_part.py)."""
+    out = []
+    steps, cancel, during = r["steps"], r["cancel"], r["during"]
+    counts = counts_of(steps["lines"])
+    if not steps["distanceM"] or steps["asks"] < 2:
+        out.append(f"no route in several steps: {steps['distanceM']} m in {steps['asks']}")
+    if steps["starts"] != 1:
+        out.append(f"a plan of several steps started its notification {steps['starts']} times")
+    if not counts or counts != sorted(counts) or counts[-1][1] < 3:
+        out.append(f"the count does not go on from step to step: {counts}")
+    if not cancel["cancelled"]:
+        out.append("nothing to cancel between two steps")
+    if cancel["builtSince"]:
+        out.append(f"{cancel['builtSince']} pieces built after a Cancel between two steps")
+    if not during["ran"]:
+        out.append("the route was not planned while the download ran")
+    if during["builtWhile"]:
+        out.append(f"{during['builtWhile']} pieces built for the route while a download went on over them")
+    if len(during["routes"]) > 2:
+        out.append(f"the route was planned {len(during['routes'])} times under one download")
+    if during["messageAfter"]:
+        out.append(f"the download is over, the card says {during['messageAfter']!r}")
+    return out
+
+
+def step_pieces_plan(ctx):
+    """One plan of several steps (its ends' pieces, then its way's) is one notification whose count goes on; a Cancel between two
+    steps holds, for the areas' own builds too; a route planned while a download the user started goes on over its ground keeps its
+    old pieces and is planned once more when that has ended."""
+    u = OnUse(ctx)
+    r = {}
+    try:
+        ctx.ask("/route/areas/reset?files=1", "POST", 60)
+        u.hike()
+        u.idle("both circles' routes")
+
+        ctx.ask("/route/clear", "POST")
+        u.fixture("hole", USE_BLOCKS)
+        u.hold(USE_HOLD_MS)
+        r["steps"] = u.hike(shot="pieces-plan-steps")
+        r["steps"]["asks"] = ((u.pieces().get("ask") or {}).get("plan") or {}).get("asks") or 0
+
+        ctx.ask("/route/clear", "POST")
+        u.idle("the pieces of both circles")
+        u.fixture("hole", USE_BLOCKS)
+        got = {}
+
+        def between():
+            """The Cancel once the ends' two pieces are there, before the way's."""
+            ctx.until("the ends' pieces", lambda: (((u.pieces().get("ask") or {}).get("plan") or {}).get("done") or 0) >= 2, 120, 0.1)
+            got["cancelled"] = u.fixture("cancel").get("cancelled")
+            got["built"] = u.pieces()["built"]
+        x = u.hike(on_line=between)
+        time.sleep(30)
+        r["cancel"] = {**x, "cancelled": got.get("cancelled"), "builtSince": u.pieces()["built"] - got.get("built", 0)}
+        u.hold(0)
+
+        ctx.ask("/route/clear", "POST")
+        u.hike()
+        u.hike(ends=USE_IN_W)
+        u.idle("the pieces again")
+        ctx.wipe()  # the tiles go, the pieces stay: each tile the Update brings back changes its block, until the last has it as it was
+        area = u.ids["W"]
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+        running = lambda: (lambda d: d.get("id") == area and d.get("state") not in ENDED)(ctx.ask("/areas/download"))
+        ctx.until("half of circle W", lambda: (lambda d: d.get("id") == area and (d.get("done") or 0) * 2 > (d.get("planned") or 1e9))(ctx.ask("/areas/download")), 300, 0.1)
+        ran, was, routes = running(), u.pieces()["built"], []
+        first = u.hike(ends=USE_IN_W)
+        built = u.pieces()["built"]
+
+        def route():
+            i = ((ctx.ask("/route?wait=0") or {}).get("route") or {}).get("id")
+            if i and i not in routes:
+                routes.append(i)
+        while running():
+            route()
+            built = u.pieces()["built"]
+            time.sleep(0.2)
+        end = time.time() + 60
+        while time.time() < end:
+            route()
+            time.sleep(0.5)
+        r["during"] = {"ran": ran, "first": first, "builtWhile": built - was, "routes": routes, "builtAfter": u.pieces()["built"] - built, "messageAfter": u.card().get("message") if routes else "no route",
+                       "png": ctx.png("pieces-plan-download")}
+    finally:
+        u.hold(0)
+        ctx.ask("/route/clear", "POST")
+    bad = plan_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T578b
 
@@ -1128,6 +1230,7 @@ STEPS = {
     "route-pieces": step_route_pieces,  # T578a
     "pieces-on-use": step_pieces_on_use,  # T578b
     "pieces-waits": step_pieces_waits,  # T578b
+    "pieces-plan": step_pieces_plan,  # T578b
 }
 
 

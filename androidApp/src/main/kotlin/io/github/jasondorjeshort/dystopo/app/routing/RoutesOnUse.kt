@@ -148,6 +148,7 @@ object RouteBlocks {
 class PieceFinder(
     private val store: PieceStore, private val picked: PickedTiles, private val checked: Set<Square>, private val known: (Square) -> String? = { null },
     private val waits: (Square, String) -> Boolean = { _, _ -> false }, private val olds: (Square) -> PieceFile? = { null }, private val wide: (Square) -> PieceFile? = { null },
+    private val loading: (Square) -> String? = { null },
 ) : (Int, Int) -> PieceFile? {
     /**
      * What answers in a block: its [file] (null: none), the [key] of a stored piece, whether the ground is [held] and has a [road].
@@ -188,14 +189,16 @@ class PieceFinder(
     /**
      * What a route that ran through [blocks], or stopped in one, should know: [newer]: some block has a current piece that did not answer, so it is
      * planned again with these blocks checked; [changed]: blocks whose tiles changed since their piece was built; [due]: those of
-     * them to be built now, and not left for the next day.
+     * them to be built now, and not left for the next day. [loading]: those the app leaves until the download at work over them ends, by
+     * that download's area: each tile that comes changes them again, and would have them built and the route planned once more.
      */
-    class Check(val blocks: Collection<Square>, val newer: Boolean, val changed: List<Square>, val due: List<Square>)
+    class Check(val blocks: Collection<Square>, val newer: Boolean, val changed: List<Square>, val due: List<Square>, val loading: Map<Square, String> = emptyMap())
 
     fun check(blocks: Collection<Square>): Check {
         var newer = false
         val changed = ArrayList<Square>()
         val due = ArrayList<Square>()
+        val coming = LinkedHashMap<Square, String>()
         for (s in blocks) {
             val a = at(s)
             if (a.key == null || a.current == true) continue // no stored piece answered there: a hole, or a graph being taken over
@@ -204,9 +207,11 @@ class PieceFinder(
             if (now != null) { if (now.key != a.key) newer = true; continue }
             if (store.keyAt(s, stamp) == PieceRun.NONE) { newer = true; continue }
             changed += s
-            if (!waits(s, stamp)) due += s
+            if (waits(s, stamp)) continue
+            val by = loading(s)
+            if (by == null || by.isNotEmpty()) due += s else coming[s] = by
         }
-        return Check(blocks, newer, changed, due)
+        return Check(blocks, newer, changed, due, coming)
     }
 }
 
@@ -250,6 +255,9 @@ object RouteAsk {
 
         /** The user's Cancel: nothing more is asked for in this plan. */
         @Volatile var cancelled = false
+
+        /** The blocks a step was refused the memory for. */
+        val refused: MutableSet<Square> = ConcurrentHashMap.newKeySet()
 
         /** How many steps it asked for. */
         @Volatile var asks = 0
@@ -363,6 +371,7 @@ object RouteAsk {
             s.status = "cancelled"
             Log.i(RoutePlanner.TAG, "routes for a route: ${if (s.replaced) "another route's come first" else "cancelled"} at ${s.done} of ${s.total} pieces; those built are kept")
         } catch (e: RoutePieces.Refused) {
+            s.plan.refused += s.blocks
             s.status = "refused"
             Log.i(RoutePlanner.TAG, "routes for a route: ${e.message}")
         } catch (e: Exception) {
@@ -387,8 +396,11 @@ object RouteStop {
         /** Held ground goes on there whose routes are being built now. */
         PREPARING("preparing"),
 
-        /** The same, and nobody builds them: cancelled, refused, or more than one plan builds. */
+        /** The same, and nobody builds them: cancelled, or more than one plan builds. */
         UNBUILT("unbuilt"),
+
+        /** The same: the phone has not the memory for them, so that planning again helps nothing. */
+        REFUSED("refused"),
 
         /** The same, and its tiles could not be read. */
         UNREAD("unread"),
@@ -418,12 +430,13 @@ object RouteStop {
         return beyond(f.details["stopLat"] as? Double ?: return emptyList(), f.details["stopLon"] as? Double ?: return emptyList()).filter { at(it).missing }
     }
 
-    /** Pure (`RoutesOnUseTest`): why the way stops at the point, by what [at] says of the blocks around it; [leftOut]: those that failed, [building]: those at work now. */
-    fun why(lat: Double, lon: Double, at: (Square) -> PieceFinder.At, leftOut: (Square) -> Boolean, building: (Square) -> Boolean): Why {
+    /** Pure (`RoutesOnUseTest`): why the way stops at the point, by what [at] says of the blocks around it; [leftOut]: those that failed, [refused]: those there was no memory for, [building]: those at work now. */
+    fun why(lat: Double, lon: Double, at: (Square) -> PieceFinder.At, leftOut: (Square) -> Boolean, refused: (Square) -> Boolean, building: (Square) -> Boolean): Why {
         val beyond = beyond(lat, lon).map { it to at(it) }
         val missing = beyond.filter { it.second.missing }
         return when {
-            missing.isNotEmpty() -> if (missing.any { building(it.first) }) Why.PREPARING else if (missing.all { leftOut(it.first) }) Why.UNREAD else Why.UNBUILT
+            missing.any { building(it.first) } -> Why.PREPARING
+            missing.isNotEmpty() -> if (missing.all { leftOut(it.first) }) Why.UNREAD else Why.UNBUILT
             beyond.any { !it.second.held } -> Why.EDGE
             else -> Why.ENDS
         }
@@ -440,6 +453,7 @@ object RouteStop {
         return head + when (why) {
             Why.PREPARING -> " Routes beyond are still being prepared."
             Why.UNBUILT -> " Routes beyond are not prepared yet; plan the route again to go on."
+            Why.REFUSED -> " Routes beyond are not prepared yet; plan the route again to go on."
             Why.UNREAD -> " The map beyond could not be read."
             Why.EDGE -> " The downloaded map ends there."
             Why.ENDS -> ""
@@ -447,12 +461,12 @@ object RouteStop {
     }
 
     /** [f] with [sentence] for its line, where it says where the way stops; any other as it is. [name]: the nearest named place to a point. */
-    fun named(f: RouteResult.Failed, at: (Square) -> PieceFinder.At, leftOut: (Square) -> Boolean, building: (Square) -> Boolean, name: (Double, Double) -> String?, units: ContourUnits, drive: Boolean): RouteResult.Failed {
+    fun named(f: RouteResult.Failed, at: (Square) -> PieceFinder.At, leftOut: (Square) -> Boolean, refused: (Square) -> Boolean, building: (Square) -> Boolean, name: (Double, Double) -> String?, units: ContourUnits, drive: Boolean): RouteResult.Failed {
         val lat = f.details["stopLat"] as? Double ?: return f
         val lon = f.details["stopLon"] as? Double ?: return f
         val m = f.details["stopM"] as? Double ?: return f
         if (f.reason != RouteFailure.NOT_CONNECTED) return f
-        val why = why(lat, lon, at, leftOut, building)
+        val why = why(lat, lon, at, leftOut, refused, building)
         val place = name(lat, lon) ?: f.details["stopRoad"] as? String
         return f.copy(message = sentence(f.details["stopSide"] == "start", place, m, why, units, drive), details = f.details + linkedMapOf("stopPlace" to place, "stopWhy" to why.code, "search" to f.message))
     }
@@ -467,6 +481,9 @@ object RouteStop {
  * 4. no route: the blocks at its ends and at its stop whose tiles changed are built, and it is planned again. When the user planned it
  *    that is whatever they would wait ([PieceStore.waits]), as the trail an end lies on may have come with the change;
  * 5. a route: what changed under it is asked for, and not waited for.
+ *
+ * What a download at work may change again is not asked for by the app: it is built once that has ended ([Outcome.loading]), and the
+ * route planned again then, once.
  *
  * A step still at work when the plan's time is over ends it: the card plans again once that is done. One that is done while the route
  * is searched for without it has it planned again here.
@@ -489,8 +506,8 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean) {
         fun await(s: RouteAsk.State)
     }
 
-    /** The last [net] and its [result]; [ask]: what was still being built for it when it was planned; [changed]: a piece it ran on, or failed on, is of tiles that have changed since. */
-    class Outcome<N>(val net: N, val result: RouteResult, val ask: RouteAsk.State?, val changed: Boolean)
+    /** The last [net] and its [result]; [ask]: what was still being built for it when it was planned; [changed]: a piece it ran on, or failed on, is of tiles that have changed since; [loading]: such blocks as a download at work goes on changing, by its area. */
+    class Outcome<N>(val net: N, val result: RouteResult, val ask: RouteAsk.State?, val changed: Boolean, val loading: Map<Square, String> = emptyMap())
 
     private val checked = HashSet<Square>()
     private var net = on.network(emptySet())
