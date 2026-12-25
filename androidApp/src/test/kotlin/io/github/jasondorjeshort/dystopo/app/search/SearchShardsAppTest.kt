@@ -485,8 +485,8 @@ class SearchShardsAppTest {
 
     // ---- the files from before, and those of nothing ----
 
-    private fun old(vararg places: Place) = File(dir, "old-search.idx").apply {
-        writeBytes(SearchIndex.of(places.map { SearchEntry(it.name, null, PlaceKind.VILLAGE, it.lon, it.lat, 60, 12, null) }, SearchSource("t", "old", listOf(10, 12, 14), 0)).encode())
+    private fun old(vararg places: Place, from: Int = 12) = File(dir, "old-search.idx").apply {
+        writeBytes(SearchIndex.of(places.map { SearchEntry(it.name, null, PlaceKind.VILLAGE, it.lon, it.lat, 60, from, null) }, SearchSource("t", "old", listOf(10, 12, 14), 0)).encode())
     }
 
     @Test
@@ -526,7 +526,7 @@ class SearchShardsAppTest {
         val look = run(phone).second
         assertEquals(listOf("Edge Town"), find("edge town"))
         assertEquals(listOf("Paradise"), find("paradise"))
-        assertTrue(ShardRules.retires(here.holder, old(paradise, edge), look, look.plan.keys, store) { false }, "nothing is left that only the old file has")
+        assertTrue(ShardRules.retires(here.holder, old(paradise, edge, from = 10), look, look.plan.keys, store) { false }, "nothing is left that only the old file has")
         assertEquals(emptyList(), run(phone).first.built, "and it is not built again")
         // An area at less detail ends a zoom higher, and so does the wide zoom that is read of it.
         val less = Copy("Less", to = 13).put(paradise).apply { tiles[edge.tile(9)] = tile(edge, 9) }
