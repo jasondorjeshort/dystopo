@@ -130,7 +130,11 @@ object CoveredOsmRefresh {
     /** Replaces the vector source with the one [styleJson] defines, behind the last frame; [done] gets the record. */
     fun start(app: io.github.jasondorjeshort.dystopo.app.DystopoApp, styleJson: String, done: (Map<String, Any?>) -> Unit) {
         running = true
-        val steps = Steps { running = false; done(it) }
+        val steps = Steps {
+            running = false
+            OnlineService.get().servedTiles.aheadOver(OsmSourceRefresh.SOURCE_ID) // T568: replaced or given up
+            done(it)
+        }
         main.post { steps.step { begin(app, styleJson, steps); true } }
     }
 
@@ -142,6 +146,7 @@ object CoveredOsmRefresh {
         if (map == null || view == null || style == null) return skip("no map")
         if (!style.isFullyLoaded) return skip(OsmSourceRefresh.STYLE_LOADING)
         val from = now()
+        OnlineService.get().servedTiles.loadingAhead(OsmSourceRefresh.SOURCE_ID) // T568
         val ahead = runCatching { loadAhead(style, styleJson) }.getOrDefault(false)
         fun changed() = app.map.map?.style !== style || !style.isFullyLoaded
         look(steps) {

@@ -160,17 +160,22 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
     /** T568: the source of [kind] is loaded ahead of its change from [at] on ([io.github.jasondorjeshort.dystopo.app.online.CoveredOsmRefresh]). */
     @Synchronized
     fun loadingAhead(kind: String, at: Long = System.currentTimeMillis()) {
+        ahead[kind] = at
     }
 
     /** T568: the change [loadingAhead] was for is done, or given up. */
     @Synchronized
     fun aheadOver(kind: String) {
+        ahead.remove(kind)
     }
 
-    /** The sources of [kinds] were made again at [at]: MapLibre asks for each of their tiles that it draws, so older notes are of tiles it no longer has. */
+    /**
+     * The sources of [kinds] were made again at [at]: MapLibre asks for each of their tiles that it draws, so older notes are of tiles it no longer has.
+     * T568: but what it was given since it began to load a source ahead ([loadingAhead]) it may take from its store, unasked: those notes stay.
+     */
     @Synchronized
     fun madeAgain(kinds: Collection<String>, at: Long) {
-        answers.entries.removeAll { it.key.kind in kinds && it.value.at < at }
+        answers.entries.removeAll { (t, a) -> t.kind in kinds && a.at < minOf(at, ahead[t.kind] ?: at) }
     }
 
     /**
