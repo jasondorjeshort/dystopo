@@ -131,27 +131,160 @@ internal class BlockMover(
     /** What became of one copy's loose tiles in a block: how many went, and how many stay for which reason. */
     class End(val copy: String, val state: State, val moved: Int = 0, val left: Map<Left, Int> = emptyMap(), val held: BlockStore.Held? = null, val why: String? = null)
 
-    /** The faults are in place for one CI run: it takes what lies there, deletes it, then writes a file and frees the others. */
+    /** Moves what [areas] have loose in [key]: an end for each copy that had anything; none when there is nothing to do. */
     fun move(key: BlockKey, areas: List<MovingArea>): List<End> {
+        val now = wanted()
+        val most = now.most
+        if (!sure() || most == null) return listOf(End("", State.UNSURE))
+        val depth = most.depth(key) ?: return emptyList() // nobody wants it: a removal deletes what is loose
+        val route = key.layer.route
+        val names = (areas.flatMap { it.reads[route].orEmpty() } + looseCopies().filter { routeOf(it) == route }).distinct()
         val ends = ArrayList<End>()
-        val ext = key.layer.ext
-        for (copy in areas.flatMap { it.reads[key.layer.route].orEmpty() }.distinct()) {
-            val got = HashMap<Int, BlockTile>()
-            var moved = 0
-            BlockTiles.forEach(key) { z, x, y ->
-                held.loose.read(copy, z, x, y, ext)?.let { got[BlockTiles.index(key, z, x, y)] = sourceTile(key.layer, it, MapSchema.UNKNOWN); moved++ }
-            }
-            if (got.isEmpty()) continue
-            BlockTiles.forEach(key) { z, x, y -> if (BlockTiles.index(key, z, x, y) in got) remove("$copy/$z/$x/$y.$ext") else got[BlockTiles.index(key, z, x, y)] = BlockTile.NONE }
-            val new = try {
-                store.commit(BlockContent(key, BlockGather.metaOf(copy), 2_000, got, if (key.layer == BlockLayer.MAP) null else 13), store.files(key).map { it.id })
-            } catch (e: IOException) {
-                null
-            }
-            ends += End(copy, State.COMMITTED, moved, held = new)
+        for (copy in names) {
+            val one = One(key, copy, areas, names, now, depth)
+            val end = one.move()
+            if (end.state != State.NOTHING || end.moved > 0 || end.left.isNotEmpty()) ends += end
+            if (end.state == State.FULL || end.state == State.AGAIN || end.state == State.UNSURE) break
         }
         return ends
     }
+
+    private fun routeOf(copy: String) = copy.substringAfter('/').substringBefore('@')
+
+    /** One copy in one block. */
+    private inner class One(val key: BlockKey, val copy: String, val areas: List<MovingArea>, val names: List<String>, val now: WantedBlocks.Now, val most: Int) {
+        val layer = key.layer
+        val meta = BlockGather.metaOf(copy)
+        val left = EnumMap<Left, Int>(Left::class.java)
+        var moved = 0
+
+        fun end(state: State, held: BlockStore.Held? = null, why: String? = null) = End(copy, state, moved, left.toMap(), held, why)
+        fun stays(why: Left) { left.merge(why, 1, Int::plus) }
+
+        fun move(): End {
+            val take = HashMap(twins())
+            val own = areas.fold(BlockTiles()) { t, a -> t + a.own(copy, key, names) }
+            forEach(own) { z, x, y, i -> if (i !in take) loose(z, x, y)?.let { take[i] = it } }
+            if (take.isEmpty()) return end(State.NOTHING)
+            if (room() < BlockGather.MIN_ROOM) return end(State.FULL, why = "too little room")
+
+            // As the areas read it now, so that no pick changes: without a version the oldest date names the block (`HeldBlock.of`).
+            val parts = areas.mapNotNull { it.part(copy, key, names) }
+            val mine = held.files(copy, key).filter { it.meta == meta }
+            val dates = parts.map { it.copy.fetchedAtMs }.ifEmpty { mine.map { it.fetchedAtMs } }
+            val at = (if (meta.version.name == null) dates.minOrNull() else dates.maxOrNull()) ?: 0
+            // A trunk tile cannot tell how good its source is: the deepest any of its areas asked, as they are read together.
+            val trunk = (parts.map { it.copy.rank } + mine.map { it.copy.rank }).maxOrNull() ?: 0
+
+            val all = HashMap(take)
+            for (h in mine) forEach(store.tilesOf(h)) { z, x, y, i -> if (all[i]?.bytes == null) (store.tile(h, z, x, y) as? TileAnswer.Here)?.let { all[i] = it.tile } }
+            val whole = tilesOf(all.keys).depth(key)
+            val enough = now.commits?.depth(key)
+            fun content(tiles: Map<Int, BlockTile>): BlockContent {
+                if (layer == BlockLayer.MAP) return BlockContent(key, meta, at, tiles)
+                return BlockContent(key, meta, at, tiles, if (key.isTrunk) trunk else CellBlocks.elevationRank(key, tilesOf(tiles.keys).depth(key), trunk))
+            }
+            if (whole == null || enough == null || whole < enough) return write(content(take), take.keys) { c, safe -> store.stage(c, safe) }
+
+            // A file is read to the depth its name says: what lies deeper is kept aside, first.
+            val levels = BlockTiles.whole(key, whole)
+            val (main, deeper) = take.entries.partition { levels.has(it.key) }.let { (a, b) -> a.associate { it.toPair() } to b.associate { it.toPair() } }
+            if (deeper.isNotEmpty()) write(content(deeper), deeper.keys) { c, safe -> store.stage(c, safe) }.let { if (it.state != State.STAGED || main.isEmpty()) return it }
+            val saved = all.filterKeys { levels.has(it) }
+            val done = tilesOf(saved.keys)
+            val older = mine.filter { (store.tilesOf(it) - done).count == 0 }.map { it.id }
+            return write(content(saved), main.keys) { c, safe -> store.commit(c, older, safe) }
+        }
+
+        /**
+         * The loose tiles that a file of this copy has already: a kill came before they went, or an older app fetched them again. One goes
+         * when its bytes are the file's and the file's name is known to be on the disk; one that differs stays, as no date says which is
+         * right. One the file has as "the source has none" is given back, to be written into it.
+         */
+        private fun twins(): Map<Int, BlockTile> {
+            val files = held.files(copy, key)
+            if (files.isEmpty()) return emptyMap()
+            val secured = HashMap<String, Boolean>()
+            val over = HashMap<Int, BlockTile>()
+            forEach(looseOf(files.fold(BlockTiles()) { a, h -> a + store.tilesOf(h) })) { z, x, y, i ->
+                val there = files.filter { store.tilesOf(it).has(i) }.mapNotNull { h -> (store.tile(h, z, x, y) as? TileAnswer.Here)?.let { h to it.tile } }
+                val (h, tile) = there.firstOrNull { it.second.bytes != null } ?: there.firstOrNull() ?: return@forEach // no file can read it: found damaged, it is the area's own again
+                val mine = read(z, x, y)
+                if (tile.bytes == null || mine == null) loose(z, x, y)?.let { over[i] = it }
+                else if (!same(tile.bytes, mine)) stays(Left.DIFFERS)
+                else if (!secured.getOrPut(h.id) { store.secured(h) }) stays(Left.UNSYNCED)
+                else drop(z, x, y)
+            }
+            return over
+        }
+
+        private fun looseOf(tiles: BlockTiles): BlockTiles {
+            val ask = ArrayList<Triple<Int, Int, Int>>()
+            forEach(tiles) { z, x, y, _ -> ask += Triple(z, x, y) }
+            val has = if (ask.isEmpty()) return BlockTiles() else held.loose.hasEach(copy, ask, layer.ext)
+            return ask.foldIndexed(BlockTiles()) { n, t, (z, x, y) -> if (has[n]) t.plus(BlockTiles.index(key, z, x, y)) else t }
+        }
+
+        private fun read(z: Int, x: Int, y: Int): ByteArray? = held.loose.read(copy, z, x, y, layer.ext)
+
+        private fun drop(z: Int, x: Int, y: Int) {
+            remove("$copy/$z/$x/$y.${layer.ext}")
+            moved++
+        }
+
+        /** The loose tile as a block holds it; null, and counted, when it is not to be moved. One whose file is gone is only not there. */
+        private fun loose(z: Int, x: Int, y: Int): BlockTile? {
+            val b = read(z, x, y)
+            val why = when {
+                b == null -> if (held.loose.onDisk(copy, z, x, y, layer.ext)) Left.UNREADABLE else return null
+                !sound(layer, b) -> Left.DAMAGED
+                layer == BlockLayer.ELEVATION && coarse(copy, z, b) -> Left.COARSE
+                else -> return sourceTile(layer, b, held.loose.schema(copy, z, x, y, layer.ext) ?: MapSchema.UNKNOWN)
+            }
+            stays(why)
+            return null
+        }
+
+        /** Writes [c] with [put]; the loose tiles [from] go once it is on the disk, read back and still wanted. */
+        private fun write(c: BlockContent, from: Set<Int>, put: (BlockContent, (BlockStore.Held) -> Boolean) -> BlockStore.Held): End {
+            var asked = false
+            var no: State? = null
+            val new = try {
+                put(c) { h ->
+                    asked = true
+                    no = refusal(h, c)
+                    if (no == null) forEach(tilesOf(from)) { z, x, y, i -> read(z, x, y)?.let { if (same(it, c.tiles.getValue(i).bytes)) drop(z, x, y) else stays(Left.DIFFERS) } }
+                    no == null
+                }
+            } catch (e: IOException) {
+                return end(State.FULL, why = e.message)
+            }
+            no?.let { why ->
+                store.delete(new.id)
+                return end(why, why = if (why == State.BAD) "a saved file could not be read back" else null)
+            }
+            if (asked) return end(if (new.staged) State.STAGED else State.COMMITTED, new)
+            repeat(from.size) { stays(Left.UNSYNCED) } // a power cut may take the file back: nothing went
+            return end(State.UNSYNCED, new)
+        }
+
+        /** Why nothing may go for the new file [h]; null when it may. */
+        private fun refusal(h: BlockStore.Held, c: BlockContent): State? {
+            val back = store.content(h)?.tiles ?: return State.BAD
+            if (c.tiles.any { (i, t) -> back[i].let { it == null || !same(it.bytes, t.bytes) } }) return State.BAD
+            val again = wanted()
+            val as0 = again.most?.depth(key) == most && again.commits?.depth(key) == now.commits?.depth(key)
+            return if (as0 && !giveWay()) null else State.AGAIN
+        }
+
+        private fun forEach(tiles: BlockTiles, f: (z: Int, x: Int, y: Int, index: Int) -> Unit) {
+            if (tiles.count > 0) BlockTiles.forEach(key, key.holds) { z, x, y -> BlockTiles.index(key, z, x, y).let { if (tiles.has(it)) f(z, x, y, it) } }
+        }
+    }
+
+    private fun tilesOf(indexes: Collection<Int>) = indexes.fold(BlockTiles()) { t, i -> t.plus(i) }
+
+    private fun same(a: ByteArray?, b: ByteArray?) = if (a == null || b == null) a == null && b == null else a.contentEquals(b)
 
     companion object {
         /**
