@@ -66,6 +66,19 @@ object MapInsets {
     fun topChromeBottomPx(density: Float): Int =
         maxOf(TopChips.topRightBottom.value * density, TopChips.searchBottom.value * density, TopChips.onlineBottomPx).toInt()
 
+    /**
+     * T574: how far up from the bottom of a map [mapH] px high the bar at its bottom reaches, px: the readout strip and the scale bar as
+     * the layout last placed them, a card across the bottom ([bottomCardsTop]), and at least the system's navigation bar. Main thread.
+     */
+    fun bottomBarPx(mapH: Int): Int {
+        val v = DystopoApp.instance.map.mapView ?: return 0
+        val ids = io.github.jasondorjeshort.dystopo.ui.OverlayIds
+        val bars = listOf(ids.STRIP, ids.SCALE_BAR).mapNotNull { MapLayout.controls.lastRectOf(ids.NAMES[it] ?: it) }
+            .filter { it[3] > it[1] && it[1] > mapH / 2f }.maxOfOrNull { mapH - it[1] } ?: 0f
+        val system = androidx.core.view.ViewCompat.getRootWindowInsets(v)?.getInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+        return maxOf(bars.toInt(), (bottomCardsTop.value * v.resources.displayMetrics.density).toInt(), system)
+    }
+
     fun json(): Map<String, Any?> = linkedMapOf("tripCardTopDp" to tripCardTop.value, "updateCardTopDp" to updateCardTop.value)
 }
 

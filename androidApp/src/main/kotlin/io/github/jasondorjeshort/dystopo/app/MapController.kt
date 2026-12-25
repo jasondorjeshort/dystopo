@@ -356,6 +356,17 @@ class MapController {
         return camera()
     }
 
+    /** T574: moves the camera to [to] over [ms]; [done] runs when it lands (true) or something else took the camera (false). Main thread. */
+    fun easeCamera(to: CameraPosition, ms: Int, done: (Boolean) -> Unit) {
+        val m = map ?: return done(false)
+        endOpenWindow("cameraSet")
+        noteCameraMove()
+        m.easeCamera(CameraUpdateFactory.newCameraPosition(to), ms, object : MapLibreMap.CancelableCallback {
+            override fun onCancel() = done(false)
+            override fun onFinish() = done(true)
+        })
+    }
+
     /** Waits up to [timeoutMs] for the map to be idle; returns whether it got there. */
     fun awaitIdle(timeoutMs: Long): Boolean {
         val deadline = SystemClock.elapsedRealtime() + timeoutMs

@@ -70,14 +70,33 @@ internal class Opening(val ring: List<AreaPoint>, val camera: EditorCamera?)
 
 /**
  * T574: the editor's opening on a view: the shape and the camera ([Opening]) for what the user saw, [seen] (its corners: left top,
- * left bottom, right bottom, right top), [band] being where the handles are in reach. Null across the 180th meridian ([viewRing]).
- * Pure, tested.
+ * left bottom, right bottom, right top), [band] being where the handles are in reach. The shape is all of it and the camera goes out from
+ * [zoom] until it lies in [band]. Where the map goes no further out ([minZoom]), the part of it that lies there; where that leaves next to
+ * nothing (a wide view near the south edge), the part of the view in reach now ([inReach]) and the camera stays. Null across the 180th
+ * meridian ([viewRing]). Pure, tested.
  */
 internal fun opening(seen: List<AreaPoint>, zoom: Double, bearing: Double, pane: Pane, band: FloatArray, minZoom: Double, inReach: () -> List<AreaPoint>): Opening? =
-    viewRing(inReach())?.let { Opening(it, null) }
+    viewRing(seen)?.let { ring ->
+        val c = cameraFor(ring, bearing, pane, band, minZoom, zoom)
+        val at = ring.map { c.toPx(it, pane) }
+        val held = at.map { (x, y) -> x.coerceIn(band[0].toDouble(), band[2].toDouble()) to y.coerceIn(band[1].toDouble(), band[3].toDouble()) }
+        fun span(of: (Pair<Double, Double>) -> Double) = held.maxOf(of) - held.minOf(of)
+        when {
+            at.zip(held).all { (a, b) -> abs(a.first - b.first) < 1 && abs(a.second - b.second) < 1 } -> Opening(ring, c)
+            minOf(span { it.first }, span { it.second }) >= LEAST_DP * pane.density -> viewRing(held.map { (x, y) -> c.fromPx(x, y, pane) })?.let { Opening(it, c) }
+            else -> viewRing(inReach())?.let { Opening(it, null) }
+        }
+    }
+
+/** The least width and height a cut shape is worth moving the camera for: two handles side by side. */
+private const val LEAST_DP = 64f
 
 /**
  * T574: the part of the map the user sees, as left, top, right, bottom, px: from edge to edge, between what floats at the top
- * ([topPx] from the top) and the bar at the bottom ([bottomPx] from the bottom). Pure, tested.
+ * ([topPx] from the top) and the bar at the bottom ([bottomPx] from the bottom); a card open at either end counts up to [TOP_MAX] and
+ * [BOTTOM_MAX] of the height. Pure, tested.
  */
-internal fun seenBand(pane: Pane, topPx: Float, bottomPx: Float): FloatArray = viewBand(pane.w, pane.h, topPx, pane.density)
+internal fun seenBand(pane: Pane, topPx: Float, bottomPx: Float): FloatArray =
+    floatArrayOf(0f, topPx.coerceIn(0f, pane.h * TOP_MAX), pane.w, pane.h - bottomPx.coerceIn(0f, pane.h * BOTTOM_MAX))
+
+private const val BOTTOM_MAX = 0.3f

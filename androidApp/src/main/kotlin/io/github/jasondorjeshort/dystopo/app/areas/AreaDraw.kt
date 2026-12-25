@@ -38,7 +38,7 @@ import kotlin.math.sin
 import io.github.jasondorjeshort.dystopo.app.objectStateOf
 
 /**
- * T142 (ADR 0041 §5, "Draw an area"): the drawing editor. It starts from the current view as a four-vertex polygon
+ * T142 (ADR 0041 §5, "Draw an area"): the drawing editor. It starts from what the user sees as a four-vertex polygon
  * ([fromView]); a tap on the map adds a vertex (into the edge it lengthens least), a vertex drags, a midpoint handle adds
  * one (tapped or dragged), a long press on a vertex removes it (three stay), and [undo] steps back. The ring is drawn by
  * [PickerLayer] with a handle on every vertex and midpoint, and every change asks [AreaPicker] for the size line again
@@ -142,19 +142,42 @@ object AreaDraw {
         AreaOfInterest(AreaShape.Polygon(listOf(counterClockwise(ring))), AreaPicker.MIN_ZOOM, AreaPicker.FULL_MAX_ZOOM, name)
 
     /**
-     * The starting polygon: as much of the view as leaves its four corners in reach ([viewBand]: under what floats at the top, above
-     * the card, clear of the side edges); null when the map is not laid out or the view crosses the 180th meridian ([viewRing]). The
-     * map's button asks what the phone holds over the same shape ([io.github.jasondorjeshort.dystopo.app.online.OnlineView.start]). Main thread.
+     * The editor's opening on the view: the polygon is what the user sees between the top controls and the bottom bar ([seenBand]), and
+     * the camera goes out until its corners are in reach ([opening]); null when the map is not laid out or the view crosses the 180th
+     * meridian ([viewRing]). The map's button asks what the phone holds over the same shape
+     * ([io.github.jasondorjeshort.dystopo.app.online.OnlineView.start]). Main thread.
      */
-    fun fromView(): List<AreaPoint>? {
-        val v = DystopoApp.instance.map.mapView ?: return null
+    internal fun fromView(): Opening? {
         val m = DystopoApp.instance.map.map ?: return null
-        if (v.width <= 0 || v.height <= 0) return null
-        val d = v.resources.displayMetrics.density
-        val (l, t, r, b) = viewBand(v.width.toFloat(), v.height.toFloat(), io.github.jasondorjeshort.dystopo.app.MapInsets.topChromeBottomPx(d).toFloat(), d)
-        return listOf(l to t, l to b, r to b, r to t).map { (x, y) ->
-            m.projection.fromScreenLocation(PointF(x, y)).let { AreaPoint(it.latitude, it.longitude) }
-        }.let { viewRing(it) }
+        val pane = pane() ?: return null
+        val insets = io.github.jasondorjeshort.dystopo.app.MapInsets
+        fun corners(band: FloatArray): List<AreaPoint> {
+            val (l, t, r, b) = band
+            return listOf(l to t, l to b, r to b, r to t).map { (x, y) -> m.projection.fromScreenLocation(PointF(x, y)).let { AreaPoint(it.latitude, it.longitude) } }
+        }
+        val seen = seenBand(pane, insets.topChromeBottomPx(pane.density).toFloat(), insets.bottomBarPx(pane.h.toInt()).toFloat())
+        val band = reach(pane)
+        val c = m.cameraPosition
+        return opening(corners(seen), c.zoom, c.bearing, pane, band, io.github.jasondorjeshort.dystopo.app.MapController.MIN_ZOOM) { corners(band) }
+    }
+
+    /** The map view's size; null before it is laid out. Main thread. */
+    internal fun pane(): Pane? {
+        val v = DystopoApp.instance.map.mapView ?: return null
+        return if (v.width <= 0 || v.height <= 0) null else Pane(v.width.toFloat(), v.height.toFloat(), v.resources.displayMetrics.density)
+    }
+
+    /** Where a handle is in reach on [pane] while the card is up ([viewBand]). Main thread. */
+    internal fun reach(pane: Pane): FloatArray =
+        viewBand(pane.w, pane.h, io.github.jasondorjeshort.dystopo.app.MapInsets.topChromeBottomPx(pane.density).toFloat(), pane.density)
+
+    /** Every handle of the shape being edited (a polygon's corners, a circle's one) lies in [reach]; null with no handle or no map. Main thread. */
+    fun handlesInReach(): Boolean? {
+        val m = DystopoApp.instance.map.map ?: return null
+        val band = reach(pane() ?: return null)
+        val at = (AreaPicker.mode as? AreaPicker.Mode.Around)?.let { listOf(AreaPicker.edgeOf(it)) } ?: ring
+        if (at.isEmpty()) return null
+        return at.all { p -> m.projection.toScreenLocation(LatLng(p.lat, p.lon)).let { it.x >= band[0] - 2 && it.x <= band[2] + 2 && it.y >= band[1] - 2 && it.y <= band[3] + 2 } }
     }
 
     // ---- touches ----
@@ -405,7 +428,7 @@ internal fun viewRing(ring: List<AreaPoint>): List<AreaPoint>? {
 }
 
 /**
- * T574: where the starting polygon's corners stand on a map of [w] by [h] px, as left, top, right, bottom: [SIDE_DP] from the side edges
+ * T574: where the editor's handles are in reach on a map of [w] by [h] px, as left, top, right, bottom: [SIDE_DP] from the side edges
  * (inside them a drag is the system's back gesture), [HANDLE_DP] under what floats at the top ([chromePx], counted to [TOP_MAX] of the
  * height: an open card there gives way) and as far above the picker card at its tallest ([AreaPicker.CARD_SHARE]); at least
  * [BAND_MIN_DP] high, for a window on its side. Pure, tested.
@@ -421,7 +444,7 @@ private const val SIDE_DP = 40f
 private const val HANDLE_DP = 16f
 private const val BAND_MIN_DP = 96f
 private const val TOP_MIN = 0.08f
-private const val TOP_MAX = 0.26f
+internal const val TOP_MAX = 0.26f
 
 /** T574: the circle's handle on the sphere [PolygonRings.circle] draws it on: where it is for a radius and a bearing, and back. Pure, tested. */
 internal object CircleEdge {

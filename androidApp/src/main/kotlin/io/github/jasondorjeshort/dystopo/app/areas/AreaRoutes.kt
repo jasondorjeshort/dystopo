@@ -81,6 +81,8 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   Each area in `GET /areas` has `detailOpen` and `detailLines` (what a tap on its row opens). The removal is in memory only.
  *   `GET /areas/picker` `fit`: the camera's last fitted `box` (a country's: `countryBox`) and its `centre`, the point at the middle
  *   of the band above the card; `GET /camera`'s centre lies below that point, since the card covers the map's lower part.
+ *   T574: `camera` (`easing`; `back`, the `lat, lon, zoom` Cancel goes back to; `handlesInReach`); `wait=ms` waits for the camera
+ *   too. `POST /areas/picker/cancel` is the card's Cancel (the camera goes back), `/areas/picker/close` only shuts the editor.
  * - T130, the corridor every trip keeps ([TripCorridors]): `GET /areas/trips` (the width setting `widthM`, `notKept`
  *   trips, `notes` (why a trip has none: over the budget, no source), `queued`, `refusals`, `lastRun` and every trip's
  *   `corridors` with their width); `POST /areas/trips[?wait=ms]` runs a reconcile (answers after it with `wait`). A
@@ -467,6 +469,10 @@ object AreaRoutes {
                 Response.json(pickerState(app, q))
             }
             "POST" to "/areas/picker/download" -> Response.json(AreaPicker.download(), 202)
+            "POST" to "/areas/picker/cancel" -> { // T574: the card's Cancel: the camera goes back too
+                app.map.onMain { AreaPicker.back() }
+                Response.json(pickerState(app, q))
+            }
             "POST" to "/areas/picker/close", "DELETE" to "/areas/picker" -> {
                 app.map.onMain { AreaPicker.close() }
                 Response.json(pickerState(app, q))
@@ -480,7 +486,8 @@ object AreaRoutes {
         val until = System.currentTimeMillis() + (q["wait"]?.toLongOrNull() ?: 0L).coerceIn(0, 300_000)
         while (true) {
             val j = app.map.onMain { AreaPicker.json() }
-            if (j["planned"] == true || j["mode"] == null || j["mode"] == "countries" || System.currentTimeMillis() >= until) return j
+            val still = (j["camera"] as? Map<*, *>)?.get("easing") != true // T574: and the camera has landed
+            if ((still && (j["planned"] == true || j["mode"] == null || j["mode"] == "countries")) || System.currentTimeMillis() >= until) return j
             Thread.sleep(100)
         }
     }

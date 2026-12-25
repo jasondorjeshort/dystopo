@@ -67,7 +67,7 @@ class OnlineView(
             val target = c.target ?: return null
             val b = runCatching { m.projection.visibleRegion.latLngBounds }.getOrNull()
             val box = b?.let { PackBounds(it.longitudeWest, it.latitudeSouth, it.longitudeEast, it.latitudeNorth) }
-            val start = runCatching { io.github.jasondorjeshort.dystopo.app.areas.AreaDraw.fromView()?.let { io.github.jasondorjeshort.dystopo.app.areas.AreaDraw.area(it).bounds } }.getOrNull() // T574
+            val start = runCatching { io.github.jasondorjeshort.dystopo.app.areas.AreaDraw.fromView()?.let { io.github.jasondorjeshort.dystopo.app.areas.AreaDraw.area(it.ring).bounds } }.getOrNull() // T574
             return OnlineView(target.latitude, target.longitude, c.zoom, box, lastSource ?: OnlineTiles.NONE, lastKept, start = start)
         }
 

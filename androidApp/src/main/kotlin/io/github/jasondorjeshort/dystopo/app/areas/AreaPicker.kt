@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.app.areas
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -58,6 +59,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
+import io.github.jasondorjeshort.dystopo.app.MapController
+import io.github.jasondorjeshort.dystopo.app.controls.MapOrientation
 import io.github.jasondorjeshort.dystopo.app.objectStateOf
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.OnlineUi
@@ -78,6 +81,8 @@ import io.github.jasondorjeshort.dystopo.boundaries.Country
 import io.github.jasondorjeshort.dystopo.packs.HeldHere
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.geometry.LatLng
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
@@ -197,17 +202,20 @@ object AreaPicker {
         mode = Mode.Country(c.code)
         if (!fromList) filter = ""
         countryArea(c, LESS_MAX_ZOOM)?.let { PickerLayer.area(it) }
-        fitSoon(countryBox(c.rings.map { AreaOfInterest.openRing(it) }))
+        remember()
+        fit(countryBox(c.rings.map { AreaOfInterest.openRing(it) }))
         replan()
     }
 
     /**
-     * Starts drawing [ring] (null: four corners on the current view, at the view's detail). [fromMap]: the map's "Download this area",
-     * so Cancel goes back to the map, not to the list. False when the view gives no polygon ([AreaDraw.fromView]).
+     * Starts drawing [ring] (null: what the user sees, at the detail for its zoom, the camera going out to show it with its handles).
+     * [fromMap]: the map's "Download this area", so Cancel goes back to the map, not to the list. False when the view gives no polygon
+     * ([AreaDraw.fromView]).
      */
     fun startDraw(ring: List<AreaPoint>?, fromMap: Boolean = false): Boolean {
-        val start = ring ?: AreaDraw.fromView() ?: return false
-        val zoom = if (ring == null) OnlineView.currentOnMain(DystopoApp.instance)?.zoom else null
+        val opening = if (ring == null) AreaDraw.fromView() ?: return false else null
+        val start = ring ?: opening!!.ring
+        val zoom = if (ring == null) DystopoApp.instance.map.map?.cameraPosition?.zoom else null // as it was tapped, before the camera goes out
         val area = AreaDraw.area(start)
         leaveMode()
         backToSheet = !fromMap
@@ -216,7 +224,8 @@ object AreaPicker {
         drawDetail = zoom?.let { regionDetail(it) } ?: DETAIL_FULL
         name = defaultName(area, java.time.LocalDate.now())
         mode = Mode.Draw
-        if (ring != null) fitSoon(area.bounds)
+        remember()
+        if (opening == null) fit(area.bounds) else { lastFit = area.bounds; opening.camera?.let { ease(it) } }
         AreaDraw.begin(start) // replans
         return true
     }
@@ -232,7 +241,8 @@ object AreaPicker {
         mode = a
         AreaDraw.beginCircle()
         PickerLayer.circle(aroundArea(a), edgeOf(a))
-        fitSoon(circleFit(aroundArea(a).bounds))
+        remember()
+        fit(circleFit(aroundArea(a).bounds))
         replan()
     }
 
@@ -259,7 +269,7 @@ object AreaPicker {
     fun edgeDropped() {
         val a = mode as? Mode.Around ?: return
         val b = aroundArea(a).bounds
-        if (fitNeeded(lastFit, b)) fitSoon(circleFit(b))
+        if (fitNeeded(lastFit, b)) fit(circleFit(b))
     }
 
     private fun moveEdge(next: Mode.Around) {
@@ -275,8 +285,9 @@ object AreaPicker {
 
     private fun aroundArea(a: Mode.Around, label: String? = null): AreaOfInterest = AreaOfInterest.around(a.center, a.radiusM, MIN_ZOOM, FULL_MAX_ZOOM, label)
 
-    /** Back: from a country to the list it came from, else out of the picker. */
+    /** Cancel and Back: from a country to the list it came from, else out of the picker; the camera goes back to where it was (T574). */
     fun back() {
+        goBack()
         if (mode is Mode.Country && backToSheet) { leaveMode(); mode = Mode.Countries; return }
         close()
     }
@@ -284,6 +295,7 @@ object AreaPicker {
     /** Leaves the picker: to the sheet's list when it was opened from the sheet, else to the map. */
     fun close() {
         leaveMode()
+        before = null
         mode = null
         if (!backToSheet) Areas.screenOpen = false
         backToSheet = true
@@ -553,6 +565,8 @@ object AreaPicker {
             "country" to (m as? Mode.Country)?.let { c -> Countries.byCode(c.code)?.let { linkedMapOf("code" to it.code, "name" to it.name, "nameLong" to it.nameLong, "toleranceM" to it.toleranceM) } },
             "filter" to filter,
             // T221: what the camera fitted, and the point at the middle of the band above the card (`GET /camera`'s centre lies below it, under the card's share).
+            // T574: the camera the editor moves: `easing`, the view Cancel goes back to, and whether every handle is where a finger reaches it.
+            "camera" to linkedMapOf("easing" to easing(), "back" to before?.camera?.let { c -> listOf(c.target?.latitude, c.target?.longitude, c.zoom) }, "handlesInReach" to AreaDraw.handlesInReach()),
             "fit" to lastFit?.let { linkedMapOf("box" to listOf(it.minLon, it.minLat, it.maxLon, it.maxLat), "centre" to listOf(it.centerLat, it.centerLon)) },
         )
     }
@@ -563,11 +577,50 @@ object AreaPicker {
     /** T221: the box of the last [fit], for `GET /areas/picker` `fit`. */
     @Volatile private var lastFit: PackBounds? = null
 
-    /** The camera on [b] in the band above the card, off the UI thread. */
-    private fun fitSoon(b: PackBounds) {
+    /** T574: the camera on [b] where its handles are in reach above the card ([cameraFor]), nearer or further out as it needs. Main thread. */
+    private fun fit(b: PackBounds) {
         lastFit = b
-        thread(name = "picker-fit") { runCatching { io.github.jasondorjeshort.dystopo.app.packs.fitAbove(b, 1.0 - CARD_SHARE) } }
+        val pane = AreaDraw.pane() ?: return
+        val bearing = DystopoApp.instance.map.map?.cameraPosition?.bearing ?: return
+        val corners = listOf(AreaPoint(b.maxLat, b.minLon), AreaPoint(b.minLat, b.minLon), AreaPoint(b.minLat, b.maxLon), AreaPoint(b.maxLat, b.maxLon))
+        ease(cameraFor(corners, bearing, pane, AreaDraw.reach(pane), MapController.MIN_ZOOM, FIT_MAX_ZOOM))
     }
+
+    /** T574: the camera before the editor moved it, and whether the map followed the position ([followed]: how); Cancel puts it back. */
+    private class Before(val camera: CameraPosition, val followed: MapController.CameraMode?)
+    private var before: Before? = null
+    /** The camera move under way: its number, and when it is over at the latest (a map in the background draws none). */
+    private var eases = 0
+    private var easeEnds = 0L
+
+    /** Keeps the camera for Cancel, once an opening: another shape opened over this one goes back to the first. Main thread. */
+    private fun remember() {
+        if (before != null) return
+        val map = DystopoApp.instance.map
+        before = map.map?.cameraPosition?.let { c -> Before(c, MapOrientation.cameraMode.takeIf { MapOrientation.following }) }
+    }
+
+    private fun goBack() {
+        val b = before ?: return
+        before = null
+        ease(b.camera) { landed -> if (landed) b.followed?.let { MapOrientation.setCameraMode(it, "editorCancel") } }
+    }
+
+    private fun ease(c: EditorCamera) =
+        ease(CameraPosition.Builder().target(LatLng(c.lat, c.lon)).zoom(c.zoom).bearing(c.bearing).tilt(0.0).padding(0.0, 0.0, 0.0, 0.0).build())
+
+    private fun ease(to: CameraPosition, landed: (Boolean) -> Unit = {}) {
+        val n = ++eases
+        easeEnds = SystemClock.elapsedRealtime() + EASE_MS + 500
+        DystopoApp.instance.map.easeCamera(to, EASE_MS) { ok -> if (n == eases) { easeEnds = 0L; landed(ok) } }
+    }
+
+    /** The editor moves the camera now. Main thread. */
+    private fun easing(): Boolean = SystemClock.elapsedRealtime() < easeEnds
+
+    private const val EASE_MS = 400
+    /** The nearest a fit goes (a circle of 10 m, a small drawing). */
+    private const val FIT_MAX_ZOOM = 16.0
 
     /** The share of the screen the picker card may take (its height cap); the camera fits in the rest. */
     const val CARD_SHARE = 0.48

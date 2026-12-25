@@ -732,7 +732,8 @@ def t343_assertions(table):
 # (`POST /areas/draw?map=1`: a polygon on the view), "Download around here" (`POST /areas/around?at=`: a circle), a search result
 # (the same with its name, which the title says) and a country (`POST /areas/country`: its outline, at main roads only, so it is
 # measured in a moment). Then the circle's handle is dragged in from 4 km to 2.5 km, and stepped up once as TalkBack does: the radius
-# and the live line follow each. Nothing is downloaded. Saves the reads under `<raw>/t574-<entrance>.json`.
+# and the live line follow each. The view's polygon is what the user saw: wider than the card leaves room for, so the camera goes out
+# (`camera.handlesInReach`), and Cancel (`POST /areas/picker/cancel`) puts it back. Nothing is downloaded. Saves the reads under `<raw>/t574-<entrance>.json`.
 T574_ENTRANCES = [("view", "polygon"), ("around", "circle"), ("search", "circle"), ("country", "country")]
 T574_NAME = "Goat Rocks"  # a public place's name for the search result's entrance
 
@@ -745,7 +746,7 @@ def t574_collect(dev, raw_dir):
              "search": f"/areas/around?at={at}&name={T574_NAME.replace(' ', '%20')}&wait=60000", "country": "/areas/country?code=LIE&detail=roads&wait=60000"}
 
     def read(j):
-        return {k: (j or {}).get(k) for k in ("shape", "title", "detail", "fetchLine", "fetch", "canDownload", "refusal", "error", "circle")}
+        return {k: (j or {}).get(k) for k in ("shape", "title", "detail", "fetchLine", "fetch", "canDownload", "refusal", "error", "circle", "camera")}
 
     try:
         out["network"] = fx.network(dev, True)
@@ -755,6 +756,12 @@ def t574_collect(dev, raw_dir):
             time.sleep(2.0)
             _, j, err = dev.call(paths[name], "POST", timeout=120)
             row = {"entrance": name, "err": err, **read(j)}
+            if name == "view":
+                _, there, _ = dev.call("/camera")
+                dev.call("/areas/picker/cancel?wait=5000", "POST")
+                _, back, _ = dev.call("/camera")
+                row["zooms"] = [12, (there or {}).get("zoom"), (back or {}).get("zoom")]
+                row["backLatLon"] = [(back or {}).get("lat"), (back or {}).get("lon"), place["lat"], place["lon"]]
             if raw_dir:
                 with open(os.path.join(raw_dir, f"t574-{name}.json"), "w", encoding="utf-8", newline="\n") as fh:
                     json.dump(j, fh, indent=1)
@@ -784,6 +791,13 @@ def t574_assertions(table):
             out.append({"what": "T574:missing", "entrance": name})
         elif r.get("shape") != shape or not r.get("fetchLine") or (name == "search" and T574_NAME not in str(r.get("title"))):
             out.append({"what": "T574:entrance", "entrance": name, "row": r})
+    v = rows.get("view")
+    if v:
+        z, at = v.get("zooms") or [], v.get("backLatLon") or []
+        if get(v, "camera", "handlesInReach") is not True or len(z) != 3 or None in z or not z[1] < z[0] - 0.5:
+            out.append({"what": "T574:frame", "zooms": z, "camera": v.get("camera")})
+        elif abs(z[2] - z[0]) > 0.02 or None in at or abs(at[0] - at[2]) > 1e-3 or abs(at[1] - at[3]) > 1e-3:
+            out.append({"what": "T574:cancel", "zooms": z, "at": at})
     a = rows.get("around")
     if a:
         def radius(x):
