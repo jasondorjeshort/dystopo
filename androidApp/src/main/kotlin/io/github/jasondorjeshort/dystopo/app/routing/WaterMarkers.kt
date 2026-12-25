@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import io.github.jasondorjeshort.dystopo.model.RoutePoint
 import io.github.jasondorjeshort.dystopo.routing.WaterClass
 import io.github.jasondorjeshort.dystopo.routing.WaterItem
 import io.github.jasondorjeshort.dystopo.routing.WaterKind
@@ -33,9 +34,33 @@ class WaterMarkers(private val prefix: String) {
     @Volatile var count = 0
         private set
 
-    /** The markers of [items] (null or empty: none). */
-    fun set(items: List<WaterItem>?) {
-        val fs = items.orEmpty().mapIndexed { i, it ->
+    /** What the markers are of, and the line they are for (null: none yet, or cleared). */
+    private var drawn: List<WaterItem> = emptyList()
+    private var line: List<RoutePoint>? = null
+
+    /**
+     * The markers for [points], the line its owner shows ([shown] says which that is by the time the answer comes); [push] draws
+     * [data]. T567: asked again for the same line, the old markers stand until the answer is there and nothing is drawn when it is
+     * the same, so a download under the route does not blink them. Another line, or none to answer for, clears them at once.
+     */
+    fun refresh(
+        points: List<RoutePoint>?, shown: () -> List<RoutePoint>?, push: () -> Unit,
+        applies: (List<RoutePoint>) -> Boolean = RouteWater::applies,
+        ask: (List<RoutePoint>, (List<WaterItem>) -> Unit) -> Unit = { p, then -> RouteWater.async(p) { then(it.items) } },
+    ) {
+        val answerable = points != null && applies(points)
+        if (synchronized(this) { (!answerable || points !== line) && set(null).also { line = null } }) push()
+        if (points == null || !answerable) return
+        ask(points) { items ->
+            if (synchronized(this) { shown() === points && applies(points) && set(items).also { line = points } }) push()
+        }
+    }
+
+    /** The markers of [items] (null or empty: none); whether they are others than before. */
+    @Synchronized fun set(items: List<WaterItem>?): Boolean {
+        if (items.orEmpty() == drawn) return false
+        drawn = items.orEmpty()
+        val fs = drawn.mapIndexed { i, it ->
             Feature.fromGeometry(Point.fromLngLat(it.lon, it.lat)).apply {
                 addStringProperty("icon", iconOf(it))
                 addNumberProperty("n", i + 1)
@@ -43,6 +68,7 @@ class WaterMarkers(private val prefix: String) {
         }
         data = FeatureCollection.fromFeatures(fs)
         count = fs.size
+        return true
     }
 
     /** Adds the images, the source and the layer to [style] (once per style); call from the owner's install. */

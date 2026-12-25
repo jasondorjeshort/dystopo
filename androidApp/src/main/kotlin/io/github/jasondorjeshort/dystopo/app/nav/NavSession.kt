@@ -343,7 +343,7 @@ object NavSession {
         val item = r.items[k]
         val ahead = (item.alongM - s.progress).coerceAtLeast(0.0)
         val gap = WaterGaps.after(r.items, k, r.lengthM)
-        val text = WaterText.spoken(item, ahead, gap, WaterGaps.lastSource(r.items, k), AppSettings.units)
+        val text = WaterText.spoken(item, ahead, gap, WaterGaps.lastSource(r.items, k), AppSettings.units, r.unreadIn(item.alongM, gap)) // T567
         val said = NavSpeech.sayWater(text)
         synchronized(waterSaid) {
             waterEvents += linkedMapOf(

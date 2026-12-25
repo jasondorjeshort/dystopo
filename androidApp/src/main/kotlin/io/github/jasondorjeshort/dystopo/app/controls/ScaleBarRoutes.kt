@@ -278,7 +278,7 @@ object ScaleBarRoutes {
         }
         if (r.query["nearest"] == "1") {
             val fix = live.freshFix() ?: return Response.json(mapOf("error" to "no fresh fix"), 409)
-            val found = kh.read({ z, x, y -> app.tiles.packs.osmCandidates(z, x, y).firstNotNullOfOrNull { it.tile(z, x, y) } }, fix.lat, fix.lon,
+            val found = kh.read(io.github.jasondorjeshort.dystopo.app.online.AreaReaders.vector(app.tiles), fix.lat, fix.lon,
                 io.github.jasondorjeshort.dystopo.routing.ElevationSampler { la, lo -> live.demAt(la, lo) })
             val k = found.candidates.firstOrNull() ?: return Response.json(mapOf("error" to "no named peak, saddle or pass with a height within ${kh.NEAR_FIX_M} m of the fix") + found.json(), 409)
             return answer(live.pin(k.name, k.eleM, k.sigmaM, "route"), k.name, k.eleM, mapOf("candidate" to k.json()) + found.json())

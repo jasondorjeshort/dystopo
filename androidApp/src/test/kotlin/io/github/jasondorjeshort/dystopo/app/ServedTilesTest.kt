@@ -166,6 +166,22 @@ class ServedTilesTest {
         assertEquals(emptyList(), look(51_000), "a new answer waits anew")
     }
 
+    /** The network's copy of a map's edge tile often is the map's own, and whoever fetched it, a contour being made too, nothing is drawn again. */
+    @Test
+    fun aBrowsedCopyWithTheMapsOwnBytesIsNoChange() {
+        val s = ServedTiles()
+        val m = map.single()
+        val w = browsed.single()
+        s.note(lines, listOf(m, m))
+        assertEquals(emptyList(), s.stale({ true }, mapsOwn = { true }) { listOf(m, w) })
+        assertEquals(listOf(lines), s.stale({ true }, mapsOwn = { it.at != null }) { listOf(w, w.copy(at = Triple(9, 1, 1))) }, "the other one has other bytes")
+        s.note(lines, none + none)
+        assertEquals(listOf(lines), s.stale({ true }, mapsOwn = { error("no map's was drawn") }) { listOf(w, w) })
+        var compared = 0
+        for (id in listOf("map:x", null)) repeat(3) { assertEquals(id, s.mapOf("t/dem", 11, 1, if (id == null) 1 else 2) { compared++; id }) }
+        assertEquals(2, compared, "each tile is read once")
+    }
+
     /** Its refresh was skipped while it was out of view: it is found as it comes back, with no other change to look for. */
     @Test
     fun aTileThatWaitedIsFoundWhenItsViewComesBack() {

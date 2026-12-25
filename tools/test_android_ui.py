@@ -154,7 +154,7 @@ assert _m[0] == _s[0] == _r[0] == "install-map" and ui.feature_half("all") == ui
 assert sorted(_m[1:] + _s[1:] + _r[1:]) == sorted(ui.FEATURE_STEPS[1:]) and not set(_m[1:]) & set(_s[1:]) and not set(_r[1:]) & set(_m[1:] + _s[1:])
 assert all(list(h) == [x for x in ui.FEATURE_STEPS if x in h] for h in (_m, _s, _r))
 assert _m[-1] == "drive" and _s[1:] == ("horizon", "horizon-down", "panorama", "panorama-list", "flights", "horizonflights", "peaks-tiles", "viewshed", "peaks-online", "peaks-viewed", "position-agree", "settings-mirrors", "sky-agree", "panorama-camera", "panorama-1x", "view-marker", "peak-names-level", "sky-names", "sky-first-second", "view-height", "panorama-height", "view-location", "sky-water", "gnss")  # T378, T396, T403, T408, T425, T429, T431, T430, T497, T500, T510, T515, T514, T547, T535, T531
-assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T502: route-grade; T516: nav-drive-time; T518: nav-landscape; T519: nav-reroute
+assert _r[1:] == ("route-build-notified", "drive-names", "route-screen", "background-work", "route-fit", "route-avoided", "route-grade", "route-map-switch", "nav-drive-time", "nav-landscape", "nav-reroute", "summit-log")  # T473; T476: drive-names; T479: route-screen; T478: background-work; T485: route-fit; T480: route-avoided; T502: route-grade; T516: nav-drive-time; T518: nav-landscape; T519: nav-reroute
 try:
     ui.feature_half("both")
     raise AssertionError("an unknown half was accepted")
@@ -1181,6 +1181,18 @@ _dip = {"a": [1, 0, 3]}
 assert ui._rb_dips(_dip) == _dip  # a real dip within one key still fails
 _one = {"a": [0, 1, 2]}
 assert ui._rb_top_series(_one) == [0, 1, 2] and ui._rb_top_series({}) == []  # one key: counts unchanged
+# T578a: a map switched under a running build (route-map-switch): green, then each fault the step must see
+_ms = {"log": "I DystopoRouting: routes for m: block 11/331/722 read again, the maps were opened anew (ClosedChannelException)", "routes": [{"code": 200, "distanceM": 7465.4}] * 3, "wantM": 7465.4,
+       "status": "ready", "before": [["a"], ["a", "b"]], "after": ["a", "b", "c"], "made": 4, "changes": 2, "later": ""}
+assert ui.map_switch_errors("x", _ms) == []
+for _k, _v in (("log", "W DystopoRouting: java.nio.channels.ClosedChannelException"), ("log", "W DystopoRouting: routes for m failed"), ("routes", [{"code": 422, "error": "not_connected"}] * 3),
+               ("routes", [{"code": 200, "distanceM": 9000.0}] * 3), ("routes", []), ("status", "error"), ("after", ["b", "c", "d"]), ("before", [[], ["a"]]), ("made", 9), ("later", "I DystopoRouting: routes for m: built again (2 of 3)")):
+    assert len(ui.map_switch_errors("x", {**_ms, _k: _v})) == 1, (_k, _v)
+# T578a: the network dropped mid-build: run #1 hands over; the system starts the job again and #2 is the last run within the second
+_rb_stop = "I/DystopoResume( 6419): job worker run job 2147483491 #1: stopped: connectivity, download left running, build handed to the build-only work (8109 ms, watched [a77], builds [], foreground true)\n"
+_rb_two = "I/DystopoResume( 6419): job worker run job 2147483491 #2: done (9 ms, watched [], builds [], foreground null)\n"
+assert ui._rb_handed("done", _rb_stop + _rb_two) and ui._rb_handed("stopped: connectivity, build handed to the build-only work", None)
+assert not ui._rb_handed("done", _rb_two) and not ui._rb_handed(None, "") and not ui._rb_handed("done", _rb_stop.replace(", build handed to the build-only work", ""))
 print("test_android_ui (T513): ok")
 # end T513
 

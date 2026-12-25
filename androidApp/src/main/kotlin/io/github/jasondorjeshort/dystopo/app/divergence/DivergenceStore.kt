@@ -36,7 +36,7 @@ import io.github.jasondorjeshort.dystopo.app.objectIntStateOf
  * - **What it reads**: the newest [READ_TRACKS] finished tracks in the store, and the trail network as the planner has
  *   it ([RoutePlanner.router], which loads or builds the packs' graphs as `TerrainSource.prepareGraph` asks for them),
  *   waiting up to a minute for it; a point outside every pack with a ready graph is outside the network's coverage
- *   ([RoutePlanner.archiveAt]). Each track's candidates are cached by its id, update time and size, so a run after a
+ *   ([RoutePlanner.netAt]). Each track's candidates are cached by its id, update time and size, so a run after a
  *   recording snaps only the new track. Its own low-priority thread.
  * - **What it keeps** (`files/divergence.json`, written whole): the records of the last run, confirmed and not, and the
  *   dismissed stretches, each with its line, so a stretch found again after more tracks (a new midpoint, a new id) stays
@@ -142,7 +142,7 @@ object DivergenceStore {
                 return linkedMapOf<String, Any?>("at" to t0, "why" to why, "error" to "no trail network is ready near the tracks").also { lastRun = it }
             }
             val snapper = TrackMatch.snapper(router)
-            val covers = { lat: Double, lon: Double -> RoutePlanner.archiveAt(lat, lon) != null }
+            val covers = { lat: Double, lon: Double -> RoutePlanner.netAt(lat, lon) != null }
             val byId = firsts.associateBy { it.id }
             var read = 0
             val all = ArrayList<TrailDivergence.Stretch>()

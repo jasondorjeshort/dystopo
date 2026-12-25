@@ -196,9 +196,20 @@ class OnlineTiles(
      * apply in the fetcher.
      */
     fun fetchBehind(z: Int, x: Int, y: Int, role: Holdings.Role = Holdings.Role.VECTOR) {
+        val path = if (role == Holdings.Role.DEM) "$z/$x/$y.png" else "$z/$x/$y.pbf"
+        if (!behind.add(path)) return
+        BehindRefresh.ask(BehindRefresh.Behind(this, role, z, x, y)) // T602: once the view's picture is whole
+    }
+
+    /** T602: the fetch [fetchBehind] asked for did not start: the next view over the tile asks again. */
+    internal fun notStarted(z: Int, x: Int, y: Int, role: Holdings.Role) {
+        behind.remove(if (role == Holdings.Role.DEM) "$z/$x/$y.png" else "$z/$x/$y.pbf")
+    }
+
+    /** T602: starts the fetch [fetchBehind] asked for; [BehindRefresh] calls it when the view has its picture. */
+    internal fun startBehind(z: Int, x: Int, y: Int, role: Holdings.Role) {
         val dem = role == Holdings.Role.DEM
         val path = if (dem) "$z/$x/$y.png" else "$z/$x/$y.pbf"
-        if (!behind.add(path)) return
         if (dem) BehindRefresh.dem.started() else {
             behindStarted.incrementAndGet()
             behindFlying.incrementAndGet()
@@ -217,7 +228,7 @@ class OnlineTiles(
                 behindBytes.addAndGet(f.bytes.size.toLong())
             }
             // T602: a refresh only for a tile that draws something else: not for one the phone had, nor for the map's own bytes come again.
-            val map = if (dem && !f.cached) held?.mapElevation(z, x, y) else null
+            val map = if (dem) held?.mapElevation(z, x, y) else null
             val how = Landing.of(f.bytes, f.cached, map?.bytes)
             if (how == Landing.SAME) held?.find(Holdings.Role.DEM, z, x, y)?.takeIf { it.how == io.github.jasondorjeshort.dystopo.app.HeldTile.How.BROWSED }?.let { service.servedTiles.sameAsMap(it.copy, z, x, y, map!!.copy) }
             return how
@@ -241,7 +252,8 @@ class OnlineTiles(
                     Fetch.Unavailable("${e.javaClass.simpleName}: ${e.message}")
                 }
             }
-        } catch (e: java.util.concurrent.RejectedExecutionException) {
+        } catch (e: Throwable) { // the pool is closed, or whatever else: counted, and the tile may be asked for again
+            android.util.Log.w("OnlineTiles", "a fetch behind did not start", e)
             failed(false)
             done()
         }
@@ -250,7 +262,7 @@ class OnlineTiles(
     private val behindFlying = java.util.concurrent.atomic.AtomicInteger()
 
     /** T602: vector tiles are being fetched behind drawn ones; their refresh is asked for as they land. */
-    val vectorsComing: Boolean get() = behindFlying.get() > 0
+    val vectorsComing: Boolean get() = BehindRefresh.holds(Holdings.Role.VECTOR) || behindFlying.get() > 0
 
     /** T341: the source (`online`, `cached`, `wider:<zoom>`) of the last vector tiles the network path answered, newest kept ([VECTOR_KEEP]). */
     private val vectorSources = object : LinkedHashMap<String, String>(64, 0.75f, true) {
@@ -639,13 +651,6 @@ class OnlineTiles(
         viewTile(lat, lon, zoom).let { (z, x, y) -> vectorSource("$z/$x/$y.pbf") }?.let { return it to null }
         return (if (worldDraws(lat, lon, zoom)) WORLD else NONE) to null
     }
-
-    /**
-     * T368: an offline map (not the world overview) answers the view's vector tile at the map's zoom, so the map drawn there is
-     * the phone's: the online map credit is left out though the elevation came from the network ([OnlineService.credits]).
-     */
-    fun vectorFromPack(lat: Double, lon: Double, zoom: Double): Boolean =
-        viewTile(lat, lon, zoom).let { (z, x, y) -> packs.osmFor(z, x, y).let { it != null && it !== packs.world } }
 
     /** T341: the view's vector tile at the map's zoom (512-px tiles), clamped to the world. */
     private fun viewTile(lat: Double, lon: Double, zoom: Double): Triple<Int, Int, Int> {

@@ -339,6 +339,9 @@ without `.pmtiles`, `"single": true`, and its one file's role comes from the til
   they have the `outdoor_poi` layer. Null for a DEM-only offline map.
 - `builtAt`: the newest file's modification time (when the offline map was published in `out/`).
 - `provenance`, `attribution`, `license`: from the archives' metadata through the source registry.
+- In an elevation archive's own metadata (not in the catalog), `wholeTiles` (T602, new): `true` where no tile at the box's edge has a cell that
+  may be without data; a phone then fetches nothing behind those tiles. Terrarium has no value for "no data" (such a cell is written as 0 m, as the
+  sea is), so `false` may also mean a coast. Without the key a phone goes by the source (`PackPrecedence.wholeElevation`).
 - `sha256` per file: SHA-256 of the whole file, computed once and cached next to it as
   `<file>.sha256` in `sha256sum` format (so `sha256sum -c rainier-dem.pmtiles.sha256` checks a download).
   The sidecar carries its file's modification time; one whose time differs from the file's is stale and

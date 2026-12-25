@@ -114,6 +114,7 @@ Writes <out stem>-<i>.png per view, <out stem>-sheet.png (a contact sheet, red/g
 decoding when it is installed (faster), else a built-in decoder.
 """
 import argparse
+import datetime
 import json
 import math
 import os
@@ -819,6 +820,40 @@ def tile_of_path(path):
     return str(path or "").rsplit(".", 1)[0].strip("/").split("/", 1)[-1]
 
 
+def tile_asks(lines):
+    """T602: the tile requests among lines of the request log: [(source/z/x/y, its group, asked at, answered at, whether with a tile or none)]."""
+    out = []
+    for ln in lines or []:
+        group = next((k for k, g in DRAWS_GROUPS.items() if ln.get("route") in g), None)
+        if group and ln.get("ts"):
+            at = datetime.datetime.fromisoformat(str(ln["ts"]).replace("Z", "+00:00")).timestamp()
+            out.append((f"{ln['route']}/{tile_of_path(str(ln.get('path')).split('?', 1)[0])}", group, at, at + (ln.get("ms") or 0) / 1000, (ln.get("status") or 500) < 500))
+    return out
+
+
+def whole_seconds(view_lines, had=()):
+    """T602: (seconds, tile): from the camera's move until the last of the view's tiles had its first answer: from then on the picture has no
+    hole, whatever is made again after it. From the view's lines (`ts` is when a request came, `ms` how long its answer took); an
+    answer 5xx is none. [had]: the tiles asked for before this view. One of them that comes only as its source is made again was on the
+    map all along (kept from an earlier view) and does not count: it once made a view look 3 s slower than it was.
+    (None, None) without the move or a tile. MapLibre's own time to draw the last tile is not in it."""
+    moved = [datetime.datetime.fromisoformat(str(ln["ts"]).replace("Z", "+00:00")).timestamp() for ln in view_lines or []
+             if ln.get("ts") and str(ln.get("path")).split("?", 1)[0] == "/camera" and ln.get("method") == "POST"]
+    first, begun, again = {}, {}, {}
+    for t, group, at, end, ok in sorted(tile_asks(view_lines), key=lambda a: a[2]):
+        if ok:
+            if t in first:
+                again.setdefault(group, at)
+            else:
+                begun[t] = (group, at)
+            first[t] = min(first.get(t, end), end)
+    first = {t: end for t, end in first.items() if not (t in had and begun[t][1] >= again.get(begun[t][0], float("inf")) - 0.5)}
+    if not moved or not first:
+        return None, None
+    last = max(first, key=first.get)
+    return round(first[last] - moved[0], 1), last
+
+
 DRAWS_GROUPS = {"elevation": ("dem", "contours", "shade"), "vector": ("osm",)}  # T602: made again together
 
 
@@ -1342,6 +1377,14 @@ def refresh_pending(online, holdings):
     if (((holdings or {}).get("picks") or {}).get("served") or {}).get("waiting"):
         out.append("served.waiting")
     return out
+
+
+def refreshes_made(online):
+    """T602: what changes with every refresh of a source the app made (`GET /online`): a shot taken as it changed is taken again."""
+    o = online or {}
+    d, v, e = ((o.get("behind") or {}).get("dem") or {}), (o.get("stalledOsm") or {}), (o.get("stalledDem") or {})
+    return (d.get("refreshes"), v.get("sourceRefreshes"), (v.get("lastSourceRefresh") or {}).get("at"),
+            e.get("sourceRefreshes"), (e.get("lastSourceRefresh") or {}).get("at"))
 
 
 def behind_wait(server, max_s=40.0, look_s=0.0):
@@ -2436,8 +2479,12 @@ def tour(state):
 
     reports, rasters = [], []
     state.update(reports=reports, server=server, planned=views)  # T557
+    had = set()  # T602: the tiles asked for before the view at hand
     try:  # T602: what the launch's own view fetched behind it is drawn before the first view, which is not charged with it
-        summary["launchBehindWaitS"], _ = behind_wait(server)
+        summary["launchBehindWaitS"], timed_out = behind_wait(server, look_s=LOOK_S)
+        if timed_out:  # what never came to rest
+            o = server.json("/online")
+            summary["launchPending"] = {"what": refresh_pending(o, server.json("/holdings")), "dem": (o.get("behind") or {}).get("dem"), "map": server.json("/health").get("map")}
     except (urllib.error.URLError, OSError, ValueError, RuntimeError):
         pass  # an app without the route, or gone: the first view says so
     for i, v in enumerate(views):
@@ -2448,13 +2495,21 @@ def tour(state):
         try:
             before = server.json("/stats")
             log_total0 = request_log_total(server)  # T170: where this view's lines of the request log start
+            made = refreshes_made(server.json("/online"))  # T602
             cam = server.json(f"/camera?lat={v['lat']}&lon={v['lon']}&zoom={v['z']}&bearing=0&tilt=0", method="POST")
             png = server.get(f"/screenshot?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
             rep["idleSeconds"] = round(time.time() - t0, 1)  # T110
             # T368: where a server stores deeper than the pack, the deeper elevation is fetched behind the view and drawn by one
             # refresh at the rest: the view has settled once that is done (`GET /online` `behind`), then it is taken again.
-            rep["behindWaitS"], rep["behindTimedOut"] = behind_wait(server)
-            if rep["behindWaitS"]:
+            # T602: or was done as the shot was taken, and nothing is pending any more: seen by the refreshes made.
+            rep["behindWaitS"] = 0
+            for _ in range(3):
+                waited, rep["behindTimedOut"] = behind_wait(server)
+                rep["behindWaitS"] = round(rep["behindWaitS"] + waited, 1)
+                made, before_shot = refreshes_made(server.json("/online")), made
+                if not waited and made == before_shot:
+                    break
+                rep["shotsAgain"] = rep.get("shotsAgain", 0) + 1
                 png = server.get(f"/screenshot?wait={wait_ms}", timeout=wait_ms / 1000 + 60)
             # end T368
             rep["deviceCpu"] = cpu_between(cpu0, device_cpu(exe, serial))
@@ -2585,9 +2640,18 @@ def tour(state):
                                      else "no request log (an app without GET /stats/requests)"))
         else:  # each tile drawn once, or again for a tile that changed
             rep["draws"], problems = draws_check(view_lines)
+            rep["wholeSeconds"], rep["wholeLast"] = whole_seconds(view_lines, had)
+            had |= {a[0] for a in tile_asks(view_lines)}
             c["draws"] = not problems
             if problems:
                 rep["drawnTooOften"] = problems
+                try:  # what the app says it made again lately, to tell what for: `at` against the view's `startedAt`
+                    o = server.json("/online")
+                    rep["refreshRecords"] = {"startedAt": int(t0 * 1000), "behind": ((o.get("behind") or {}).get("recent") or [])[-6:],
+                                             **{k: (o.get(k) or {}).get("lastSourceRefresh") for k in ("stalledDem", "stalledOsm")},
+                                             "copiesChanged": (((server.json("/holdings").get("picks") or {}).get("served") or {}).get("recent") or [])[-12:]}
+                except (urllib.error.URLError, OSError, ValueError, RuntimeError) as e:
+                    rep["refreshRecords"] = {"error": str(e)[:200]}
         c["blank"] = "lumaStddev" in rep["image"] and rep["image"]["lumaStddev"] >= args.min_stddev
         if rep.get("behindTimedOut"):  # T368: a fetch behind that never went quiet
             c["settled"] = False

@@ -51,6 +51,16 @@ class PieceKeyTest {
     }
 
     @Test
+    fun aTileOfAnotherSchemaAmongTheOthersIsNamed() {
+        fun key(openMapTiles: Boolean, outdoors: (Int, Int) -> Boolean) = PieceKey.of(px, py, 14, { x, y -> h((x + y) % 8) }, 13, { _, _ -> null }, openMapTiles, outdoors = outdoors)
+        val plain = key(true) { _, _ -> false }
+        assertEquals(plain, PieceKey.of(px, py, 14, { x, y -> h((x + y) % 8) }, 13, { _, _ -> null }), "a block of one schema has the server's key")
+        val mixed = key(true) { x, y -> x == px * 8 && y == py * 8 }
+        assertEquals(3, setOf(plain, mixed, key(true) { x, y -> x == px * 8 + 1 && y == py * 8 }).size)
+        assertEquals(key(false) { _, _ -> false }, key(false) { _, _ -> true }, "all outdoors is said once")
+    }
+
+    @Test
     fun theHeightsAreTheDeepestOrOneZoomUpWhereThatIsWhole() {
         val gone = PieceKey.tiles(px, py, 13)[7]
         fun zoom(max: Int?, vararg whole: Int, some: Int = 13) = PieceKey.heightZoom(px, py, max) { z, x, y -> z in whole || (z == some && x to y != gone) }
