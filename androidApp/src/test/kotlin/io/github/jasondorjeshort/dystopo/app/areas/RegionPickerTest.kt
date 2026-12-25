@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
@@ -15,12 +16,26 @@ class RegionPickerTest {
 
     @Test
     fun theViewsZoomChoosesTheDetail() {
-        assertEquals(DETAIL_FULL, regionDetail(12.0), "a city view opens at full detail")
-        assertEquals(DETAIL_FULL, regionDetail(REGION_FULL_FROM_ZOOM))
-        assertEquals(DETAIL_MEDIUM, regionDetail(9.9), "T170: a z8 to z10 view opens at medium detail")
-        assertEquals(DETAIL_MEDIUM, regionDetail(REGION_MEDIUM_FROM_ZOOM))
+        // The coordinator, 2026-12-25: at Full an area of tiles is several times the map it replaces, so only a view of a few km opens there.
+        assertEquals(DETAIL_FULL, regionDetail(12.0), "a view of a few km opens at full detail")
+        assertEquals(DETAIL_FULL, regionDetail(16.0))
+        assertEquals(DETAIL_MEDIUM, regionDetail(11.9))
+        assertEquals(DETAIL_MEDIUM, regionDetail(10.0))
+        assertEquals(DETAIL_MEDIUM, regionDetail(8.0), "T170: a county view")
         assertEquals(DETAIL_LESS, regionDetail(7.9))
         assertEquals(DETAIL_LESS, regionDetail(6.0), "a state view opens at less detail")
+    }
+
+    /** What the button opens with on a 411 by 891 dp phone at Mount Rainier: the polygon of a z10, a z11 and a z12 view. */
+    @Test
+    fun aViewOfRainierOpensAtADownloadOfTensOfMegabytes() {
+        fun line(zoom: Double, box: PackBounds): String {
+            val a = regionArea(box, AreaDetail.byKey(regionDetail(zoom))!!, null)
+            return fetchLine(areaFetch(AreaManifest.tileItems(a, a.demZooms(6, 15), a.osmZooms(14)), "s", direct = false, held = null))
+        }
+        assertEquals("Downloads about 80 MB (1,382 tiles)", line(10.0, PackBounds(-121.8447, 46.8111, -121.6753, 46.9617)), "at Full 2,054 tiles, 183 MB")
+        assertEquals("Downloads about 56 MB (886 tiles)", line(11.0, PackBounds(-121.8023, 46.8321, -121.7177, 46.9074)), "at Full 1,222 tiles, 107 MB")
+        assertEquals("Downloads about 67 MB (726 tiles)", line(12.0, PackBounds(-121.7812, 46.8425, -121.7388, 46.8802)))
     }
 
     @Test
