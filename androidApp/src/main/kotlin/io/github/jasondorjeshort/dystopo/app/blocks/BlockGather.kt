@@ -304,7 +304,7 @@ internal class BlockGather(
                 val moved = next
                 if (moved == null) {
                     val end = if (block.failed == 0 && missing.all { it.index in asked }) close(block) else stage(block)
-                    return End(end.state, end.held, fetched, block.failed, end.looseLeft, end.why ?: block.why, block.lacks)
+                    return End(end.state, end.held, fetched, block.failed, end.looseLeft, end.why ?: block.why, block.lacks, end.note)
                 }
                 // The source moved on: this is kept as it is under the old version, and the block starts again under the new one.
                 val old = stage(block)

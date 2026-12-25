@@ -404,17 +404,20 @@ class BlockStoreTest {
         val lacks = BlockKey(BlockLayer.MAP, 11, 332, 722)
         val differs = BlockKey(BlockLayer.MAP, 11, 333, 722)
         val version = BlockKey(BlockLayer.MAP, 11, 334, 722)
+        val older = BlockKey(BlockLayer.MAP, 11, 335, 722)
         store().run {
-            for (k in listOf(map, lacks, differs, version)) stage(BlockContent(k, v1, 10, tiles(k, 1).filterKeys { it in 2..9 }))
+            for (k in listOf(map, lacks, differs, version, older)) stage(BlockContent(k, v1, 10, tiles(k, 1).filterKeys { it in 2..9 }))
             commit(block(map, v1, 1, at = 20))
             commit(BlockContent(lacks, v1, 20, tiles(lacks, 1).filterKeys { it != 9 }))
             commit(block(differs, v1, 2, at = 20))
-            commit(block(version, v2, 1, at = 20))
+            // Of an older version, whose tiles may differ: it goes as an older saved file does, where the newer has every one.
+            commit(BlockContent(version, v2, 20, tiles(version, 2).filterKeys { it != 9 }))
+            commit(block(older, v2, 2, at = 20))
             assertEquals(1, staged(map).size, "the kill")
         }
         val s = store()
         s.warm()
-        assertEquals(listOf(0, 1, 1, 1), listOf(map, lacks, differs, version).map { s.staged(it).size })
+        assertEquals(listOf(0, 1, 1, 1, 0), listOf(map, lacks, differs, version, older).map { s.staged(it).size })
         assertTrue(holds(s, block(map, v1, 1)))
     }
 

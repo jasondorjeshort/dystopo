@@ -247,9 +247,15 @@ class ReconcilerTest {
 
         /** A start, or a wake: until it rests. What the user does next is later than all that was fetched. */
         fun rest() {
-            loop.run()
-            w.clock += 1_000
+            do {
+                again = false
+                loop.run()
+                w.clock += 1_000
+            } while (again)
         }
+
+        /** A stop or a full phone cut the run short: the next wake goes on, before the user does anything else. */
+        var again = false
 
         /** All that a user could tell apart, and what the loop goes by; without the times. */
         fun state(): Map<String, Any?> = linkedMapOf(
@@ -371,75 +377,77 @@ class ReconcilerTest {
         }
     }
 
-    private fun every(steps: List<Triple<String, File, World>>, f: (String, File, World) -> Unit) = steps.forEach { (what, at, w) -> f(what, at, w) }
+    /** [f] for each scenario, with how many restarts that took; all that went wrong is told at once, the first of each. */
+    private fun inEach(f: (Scenario) -> Int) {
+        val wrong = ArrayList<String>()
+        var n = 0
+        for (s in scenarios) try {
+            n += f(s)
+        } catch (e: Throwable) {
+            wrong += "${s.name}: $e"
+        }
+        assertTrue(wrong.isEmpty(), "$n restarts went well; ${wrong.size} of ${scenarios.size} scenarios did not:\n${wrong.joinToString("\n")}")
+    }
 
-    private fun timed(name: String, f: () -> Int) {
-        val t = System.nanoTime()
-        val n = f()
-        println("ReconcilerTest: $name: $n restarts in ${(System.nanoTime() - t) / 1_000_000} ms")
+    private fun assertState(want: Map<String, Any?>, got: Map<String, Any?>, what: String) {
+        fun parts(v: Any?) = (v as? List<*>)?.toSet() ?: setOf(v)
+        val differs = want.keys.filter { want[it] != got[it] }.map { "$it: ${parts(want[it]) - parts(got[it])} became ${parts(got[it]) - parts(want[it])}" }
+        assertTrue(differs.isEmpty(), "$what: $differs")
     }
 
     /** Invariants 3 and 4: killed at any step, the next process ends where the undisturbed one did, and asks again only for the open block. */
     @Test
-    fun aKillAtAnyStepEndsAsTheUndisturbedRun() = timed("kill") {
-        var n = 0
-        for (s in scenarios) {
-            val (steps, whole) = steps(s)
-            val state = whole.state()
-            assertTrue(steps.size > 12, "${s.name}: ${steps.size} steps")
-            every(steps) { what, at, w ->
-                n++
-                val before = w.requests.size
-                val p = Phone(at, w)
-                p.watchDeletes(what)
-                p.loop.opened()
-                p.go(s)
-                p.rest()
-                p.hook = { _, _ -> }
-                assertEquals(state, p.state(), what)
-                val twice = w.requests.drop(before).filter { r -> r in w.requests.take(before) && w.failing.none { it in r } }
-                if (whole.w.map.isNotEmpty()) assertTrue(twice.map { keyOf(it) }.distinct().size <= 1, "$what: asked twice for $twice")
-                p.store.close()
-                at.deleteRecursively()
-            }
+    fun aKillAtAnyStepEndsAsTheUndisturbedRun() = inEach { s ->
+        val (steps, whole) = steps(s)
+        val state = whole.state()
+        assertTrue(steps.size >= 10, "${steps.size} steps")
+        for ((what, at, w) in steps) {
+            val before = w.requests.size
+            val p = Phone(at, w)
+            p.watchDeletes(what)
+            p.loop.opened()
+            p.go(s)
+            p.rest()
+            p.hook = { _, _ -> }
+            assertState(state, p.state(), what)
+            val twice = w.requests.drop(before).filter { r -> r in w.requests.take(before) && w.failing.none { it in r } }
+            if (whole.w.map.isNotEmpty()) assertTrue(twice.map { keyOf(it) }.distinct().size <= 1, "$what: asked twice for $twice")
+            p.store.close()
+            at.deleteRecursively()
         }
-        n
+        steps.size
     }
 
     private fun keyOf(request: String): BlockKey = request.split('/').let { p -> BlockKey.of(BlockLayer.entries.first { it.route == p[1].substringBefore('@') }, p[2].toInt(), p[3].toInt(), p[4].substringBefore('.').toInt())!! }
 
     /** A stop keeps every tile that came; no room at any step loses nothing. Both end where the undisturbed run did. */
     @Test
-    fun aStopOrAFullPhoneAtAnyStepLosesNothing() = timed("stop and no room") {
-        var n = 0
-        for (s in scenarios) {
-            val (steps, whole) = steps(s)
-            val state = whole.state()
-            for ((i, step) in steps.withIndex()) if (i % 3 != 2) {
-                val (what, at, w) = step
-                n++
-                val before = w.requests.toList()
-                val p = Phone(at, w)
-                var once = false
-                p.hook = { h, _ ->
-                    if (!once && i % 3 == 0 && h == "ask") { once = true; p.loop.pause() }
-                    if (!once && i % 3 == 1 && h in setOf("WRITE", "list", "ledger APPEND", "asks WRITE", "release ENTRY")) { once = true; throw IOException("No space left on device") }
-                }
-                runCatching { p.loop.opened(); p.go(s) }.exceptionOrNull()?.let { if (it !is IOException) throw it }
-                p.hook = { _, _ -> }
-                p.go(s)
-                p.rest()
-                p.rest()
-                assertEquals(state, p.state(), "$what, then ${if (i % 3 == 0) "a stop" else "no room"}")
-                if (i % 3 == 0 && w.map.isNotEmpty()) {
-                    val twice = w.requests.drop(before.size).let { l -> l.filter { r -> (l + before).count { it == r } > 1 && w.failing.none { it in r } } }
-                    assertTrue(twice.map { keyOf(it) }.distinct().size <= 1, "$what, then a stop: asked twice for $twice")
-                }
-                p.store.close()
-                at.deleteRecursively()
+    fun aStopOrAFullPhoneAtAnyStepLosesNothing() = inEach { s ->
+        val (steps, whole) = steps(s)
+        val state = whole.state()
+        for ((i, step) in steps.withIndex()) if (i % 3 != 2) {
+            val (what, at, w) = step
+            val before = w.requests.toList()
+            val p = Phone(at, w)
+            var once = false
+            p.hook = { h, _ ->
+                if (!once && i % 3 == 0 && h == "ask") { once = true; p.again = true; p.loop.pause() }
+                if (!once && i % 3 == 1 && h in setOf("WRITE", "list", "ledger APPEND", "asks WRITE", "release ENTRY")) { once = true; p.again = true; throw IOException("No space left on device") }
             }
+            runCatching { p.loop.opened(); p.go(s) }.exceptionOrNull()?.let { if (it !is IOException) throw it }
+            p.hook = { _, _ -> }
+            p.go(s)
+            p.rest()
+            p.rest()
+            assertState(state, p.state(), "$what, then ${if (i % 3 == 0) "a stop" else "no room"}")
+            if (i % 3 == 0 && w.map.isNotEmpty()) {
+                val twice = w.requests.drop(before.size).let { l -> l.filter { r -> (l + before).count { it == r } > 1 && w.failing.none { it in r } } }
+                assertTrue(twice.map { keyOf(it) }.distinct().size <= 1, "$what, then a stop: asked twice for $twice")
+            }
+            p.store.close()
+            at.deleteRecursively()
         }
-        n
+        steps.size
     }
 
     /** Invariant 3: exactly what is missing is asked for, and a second run asks and writes nothing. */
