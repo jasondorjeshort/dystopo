@@ -18,6 +18,7 @@ import io.github.jasondorjeshort.dystopo.packs.PackRoleZooms
 import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
 import io.github.jasondorjeshort.dystopo.search.SearchBlock
 import io.github.jasondorjeshort.dystopo.search.SearchIndex
+import io.github.jasondorjeshort.dystopo.search.SearchIndexBuilder
 import io.github.jasondorjeshort.dystopo.search.SearchShard
 import io.github.jasondorjeshort.dystopo.search.SearchShardPlan
 import io.github.jasondorjeshort.dystopo.search.SearchShards
@@ -103,6 +104,14 @@ class PickedPlaces(
             val z = h.vector!!.maxZoom
             if (z !in SearchShards.OVERVIEW_ZOOMS.first until BlockLayer.MAP.root) continue
             for ((x, y) in tilesOver(h.vector!!.bounds, z, 0)) wide[BlockKey(BlockLayer.MAP, z, x, y)] = true
+        }
+        // An area has a tile more on each side at every zoom: around it lie wide tiles with nothing deeper under them.
+        for (h in holdings) if (h.kind == Holdings.Kind.AREA && h.vector!!.maxZoom >= BlockLayer.MAP.root) {
+            val z = SearchIndexBuilder.zoomsFor(h.vector!!.minZoom, minOf(h.vector!!.maxZoom, SearchShards.DEEPEST)).firstOrNull() ?: continue
+            if (z !in SearchShards.OVERVIEW_ZOOMS.first until BlockLayer.MAP.root) continue
+            for ((x, y) in tilesOver(h.vector!!.bounds, z, 1)) BlockKey(BlockLayer.MAP, z, x, y).let { k ->
+                if (k !in wide && pick(k).holders(z, x, y).any { h.id in it.holders }) wide[k] = true
+            }
         }
         val trunk = wide.mapNotNull { (key, leaf) ->
             step()

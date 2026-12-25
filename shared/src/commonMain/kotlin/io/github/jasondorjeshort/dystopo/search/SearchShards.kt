@@ -143,7 +143,8 @@ class SearchShardPlan internal constructor(
  * tiles at the depth a copy ends at there, but for one whose ground deeper tiles hold whole; and the held tiles two and four zooms
  * above a leaf, which say how prominent a place is ([SearchIndexBuilder.zoomsFor] of each depth: z10, z12, z14; z9, z11, z13).
  * A held tile that is neither is not read. Of a map or an area that ends above the blocks its deepest zoom is read: z8 to z10 in
- * the shards, z6 and z7 in the one overview shard ([ShardKey.OVERVIEW]).
+ * the shards, z6 and z7 in the one overview shard ([ShardKey.OVERVIEW]). Around an area lie wide tiles with nothing deeper under them
+ * (a download takes a tile more on each side at every zoom): those four zooms above its deepest are read too.
  *
  * **The split rule, with hysteresis.** A shard is a z8 tile ([SHARD_ZOOM]) holding a tile that is read. Its bytes are its tiles'
  * stored bytes. A shard over the [plan]'s budget splits into its four z9 children, those into z10 ([FLOOR_ZOOM]), each child kept
