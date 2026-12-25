@@ -54,7 +54,8 @@ object MultiPackSearch {
     fun search(
         sources: List<Source>, query: String, lat: Double?, lon: Double?, limit: Int, kinds: Set<PlaceKind>? = null, last: List<Source> = emptyList(), stop: () -> Boolean = { false },
     ): Found {
-        val tokens = TextFold.tokens(query).distinct()
+        val words = SearchIndex.Words(query)
+        val tokens = words.tokens
         if (limit <= 0 || tokens.isEmpty()) return Found(emptyList(), false)
         val deepest = HashMap<String, Int>()
         var cutShort = false
@@ -66,7 +67,7 @@ object MultiPackSearch {
                 val idx = s.index() ?: continue
                 deepest[s.pack] = minOf(deepest[s.pack] ?: Int.MAX_VALUE, idx.source.zooms.maxOrNull() ?: DEFAULT_ZOOM)
                 // Ask each index for the full limit: duplicates may thin the merged list.
-                idx.search(query, lat, lon, limit, kinds, fuzzy).mapTo(hits) { PackHit(s.pack, it) }
+                idx.search(words, lat, lon, limit, kinds, fuzzy).mapTo(hits) { PackHit(s.pack, it) }
             }
             return hits.apply { sortWith(compareByDescending<PackHit> { it.hit.score }.thenBy { it.hit.entry.name }.thenBy { it.pack }) }
         }
