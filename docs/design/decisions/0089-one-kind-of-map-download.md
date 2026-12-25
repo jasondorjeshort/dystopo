@@ -37,6 +37,10 @@ trunk: single files, wanted and picked per tile. From an area's cover with a one
 reached, to the map depth; every z13 square reached, to the elevation depth, and all sixteen z13 tiles of each z11 square
 that has the map (all four z12 tiles where elevation stops at z12); every ancestor up to z8. An area shallower than a
 root is trunk only. Several areas: the deepest wins per square.
+Amended 2026-12-25 (T573a, the coordinator after the critic): every map ancestor up to z8 is wanted, and every elevation ancestor
+up to the source's lowest elevation zoom (z6 from a server, z8 from the public one); elevation held at z6 and z7 stays wanted
+whatever the source is now. Without them shade and relief are gone offline at map zooms 5 and 6 and contours at 7 and 8;
+they cost 2 to 8 tiles for a 5 km circle.
 
 **4. Block file.** One immutable, versioned file: a header (dataset, root, levels, depth, version, fetched-at), an index with,
 per tile, offset, length, CRC32C, the server's content hash and a mark "the source has none", then the tiles. The header also
