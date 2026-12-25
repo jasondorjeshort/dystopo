@@ -113,13 +113,15 @@ private class BlockPlanner(val input: BlockRefreshInput) {
 
     private fun ownOf(w: Want): List<BlockNeed> = input.sets(w).walk().mapNotNull { (key, _) -> states[key] }.toList()
 
-    private fun toFetch(n: BlockNeed, retry: Boolean): Boolean = n.state != BlockState.MET && (retry || n.state != BlockState.MET) // RED
+    private fun toFetch(n: BlockNeed, retry: Boolean): Boolean = n.state != BlockState.MET && (!input.heldBack(n.key) || retry && n.key !in input.heldBackTried)
 
     /** When a copy of [key] was last fetched, or found to need nothing. */
     private fun checked(key: BlockKey): Long = maxOf(fetched(key), input.checkedMs(key))
     private fun fetched(key: BlockKey): Long = plan.copies(key).maxOfOrNull { it.fetchedAtMs } ?: 0L
 
-    private fun ordered(needs: List<BlockNeed>): List<BlockNeed> = needs // RED
+    private fun ordered(needs: List<BlockNeed>): List<BlockNeed> = needs.sortedWith(
+        compareBy<BlockNeed>({ !it.key.isTrunk }, { it.state == BlockState.STALE }, { if (it.state == BlockState.STALE) checked(it.key) else 0L }), // and else as the set is walked
+    )
 
     fun run(): BlockRefreshPlan {
         val done = HashSet<BlockKey>()
@@ -155,7 +157,7 @@ private class BlockPlanner(val input: BlockRefreshInput) {
             val oldest = needs.minOf { if (it.state == BlockState.MISSING) 0L else checked(it.key) }
             items += Item(tier, trip ?: Long.MAX_VALUE, own.any { it.state == BlockState.MET }, oldest, w, needs)
         }
-        items.sortWith(compareBy<Item>({ it.want.createdAt }, { it.want.id })) // RED
+        items.sortWith(compareBy<Item>({ it.tier }, { it.tripStart }, { !it.started }, { it.oldest }, { it.want.createdAt }, { it.want.id }))
         return items.flatMap { item -> ordered(item.needs.filter { done.add(it.key) }).map { BlockRefreshStep(1, item.tier, item.want.id, it, input.bytes(it), input.heldBack(it.key)) } }
     }
 
@@ -178,6 +180,7 @@ private class BlockPlanner(val input: BlockRefreshInput) {
         var day = 0
         var left = limit - input.allowance.usedTodayBytes
         val out = steps.map { s ->
+            if (left <= 0) { day++; left = limit }
             left -= s.bytes
             BlockRefreshStep(s.klass, s.tier, s.wantId, s.need, s.bytes, s.heldBack, day)
         }
