@@ -4,6 +4,7 @@ import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.routing.Crow
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
@@ -233,6 +234,21 @@ class GraphBuildsTest {
         assertFalse(p.selection!!.building)
         val line = foundLine(p.changed, p.ask != null, p.packName, p.areaBuilding?.name, p.unbuilt)
         assertEquals(WAY_UNBUILT, line, "not that its routes are still being built")
+    }
+
+    /** The server's own network has every road: a block the phone has no piece of, on the way, beside an end or under one, takes nothing from its route. */
+    @Test
+    fun aRouteTheServerPlannedDoesWithoutNothing() {
+        val route = RouteResult.Found(Crow.plan(46.7864, -121.7366, 46.8021, -121.7290, null))
+        fun line(remote: Boolean, holes: Boolean = false, beside: Boolean = false, selection: AreaRouting.Selection? = null) =
+            RoutePlanner.Planned(route, selection, unbuilt = holes, beside = beside, remote = remote).let { foundLine(it.changed, it.ask != null, it.packName, it.areaBuilding?.name, it.unbuilt) }
+        val discs = onDiscs().selection
+        for (remote in listOf(false, true)) {
+            val want = if (remote) null else WAY_UNBUILT
+            assertEquals(want, line(remote, holes = true), "a hole on the way, by the server: $remote")
+            assertEquals(want, line(remote, beside = true), "a block beside an end, by the server: $remote")
+            assertEquals(want, line(remote, selection = discs), "an end on a disc, by the server: $remote")
+        }
     }
 
     @Test
