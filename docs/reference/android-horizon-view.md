@@ -107,29 +107,34 @@ the height, T408). The Panorama and the List follow the same way (`PanoramaData.
 `GET /panorama` report it as `pacing`. While the view stays open the last skyline stands in within 5 km of the fix (50 km in the air or while Flying) while it was used in the last 2 minutes. At Paradise it took 0.6 s on a settled
 emulator and 123 s on one just booted (T307 saw 129 s once). T340: the terrain comes from **the merged read** the
 Panorama and the viewshed share (`app/terrain/TerrainRead.kt` over the pure rule `shared/.../dem/MergedTerrain.kt`), cell
-by cell: the open maps whose box holds the cell, the deepest first (then the newer data; the map chosen last plays no
-part; T569 moves the read onto the pick); then the online elevation source (the map's online DEM
+by cell: what the phone holds whose box holds the cell, the deepest first (then the newer data; the map chosen last plays no
+part), T569: but in each elevation tile first the copy the map draws it from (`HeldFirst` over the door,
+`android-online.md` › One pick for the map and elevation): a downloaded area's tile whole, with no fade at its box, in every cell it holds (whole cells, kilometres past its outline); a map's, or all
+the maps meeting at a finer map's edge, blended as the map's tiles are; a browsed one deeper than the map; where the map's box cuts the tile, the map's cells inside the box and a browsed tile's past it (the phone's own online tiles below z12 have half the detail, `DirectSources.renderDem`), or the map's whole tile, unfaded, where the file holds its edge tiles whole (`PackPrecedence.wholeElevation`, T602); the map itself still draws the browsed tile there (T572a); where nothing holds the
+tile itself, whoever has the nearest wider one, before it the online source's deeper tiles where no map lies, over a map only by depth (never a coarser one viewed earlier); then the online elevation source (the map's online DEM
 through the same fetcher, so the same Mobile data and session limit rules); then what a map's whole tiles hold past its
 box. Each source is asked only for the rectangle still missing, so a ring inside a fine map never reaches the network. The
 zoom is the deepest map's whose box holds the point (capped at z14), else the online source's. The terrain line names what
 answered: "Terrain: highest 31° toward NE, 3.2 km away; from the 2 offline maps and the online source." ("offline map",
 "2 offline maps", "online source", or a map and the online source; T396: a downloaded area's cells read "downloaded
 area", "offline map and the downloaded area", "downloaded area and the online source" (`TerrainText.from`); before T340 it
-read one map, the primary first, and said "from the online."). A horizon kept from before a map opened or closed is swept again, and so is one lacking cells
+read one map, the primary first, and said "from the online."). A horizon kept from before a map opened or closed is swept again, T569: one from before a downloaded area was finished, changed or removed, or had a tile stored again in place, too (wherever it lies; not while a download runs; a new name changes nothing), and so is one lacking cells
 (or none at all) once the network comes back (`TerrainRead.Epoch`). `GET /horizon` `horizon.terrain`: `text`, `maps`,
-`online`, `complete`, `cells` (by source), `missing`, `tiles`, `bytes`. From a summit the highest angle is negative: at
+`online`, `complete`, `cells` (by source), `missing`, `tiles`, `bytes`, `asked` (T569: what the pick cost the read: `tiles` asked about and their `ms`, and `picks` worked out for blocks not yet known with `picksMs`, whoever asked meanwhile). From a summit the highest angle is negative: at
 Mount Rainier's summit it reads -1° from the maps and from the online source alike, which is the ground falling away
 around the top, not a fault (T340's check).
 
 **Peaks** (`HorizonData.peaksFor`): the named peaks of the `mountain_peak` layer within the profile's range, from the
-open maps and, T378, the downloaded areas kept as tiles (search's rule, `AreaTiles.areas`: finished, no pack, readable,
-or holding its old detail while a raise runs; each area's cached vector tiles through T377's read
-`AreaTiles.vectorTile`, its manifest's vector rows as the tiles it holds; no index). `Viewshed.readPeaks` reads them over
-T352's tile read `HorizonData.PeakTiles`: per tile the sources that hold it in ADR 0066's lookup order
-(`HorizonData.inLookupOrder`, `Holdings.tile`'s candidates: those that hold the whole tile in the order of the pick of its block, then a clipped one, the overview last;
-T378 replaced T352's `PEAK_ORDER`, a depth order of its own with no tie); a source whose tile holds no named peak is
+open maps and, T378, the downloaded areas (no index). `Viewshed.readPeaks` reads them over
+T352's tile read `HorizonData.PeakTiles`: per tile the sources that hold it in the order of the door the map draws from
+(T569: `HorizonData.inDoorOrder` over `HeldTiles.at`: the pick of its block, the other copies that hold it whole, then the kept
+online reads, a clipped one, the overview last), so a peak has the name and height the map shows there, and an area names its
+peaks from the copies its tiles lie under, whatever server is set now (before, one from another server named none) and however far
+its download is; a source whose tile holds no named peak is
 stepped past to the next, so a fine map without them never hides a coarser map's; a peak in two sources' tiles is read
-once, from the first that holds it; read under the tile service's lease, so a map activated meanwhile closes nothing under
+once, from the first that holds it. Each zoom has a pick of its own, so a coarser zoom's peak counts only where no finer
+tile's peaks were read, by the peak's own coordinates (T569, `HorizonData.Ground`: a clipped map answers inside its box only,
+a zoom only as far as it is read), or two copies' spellings would name one summit twice; read under the tile service's lease, so a map activated meanwhile closes nothing under
 it. The zooms read are z12 down to z9 (the layer is thinned below z13), so an area at Less (z8 to z13) gives the same
 peaks as one at Medium or Full; only its rank against a map changes (its depth is 13). The read runs only when a sky view
 asks for it (ADR 0071: no tile is read at a start, after a download or in the background), on the view's worker thread
@@ -208,8 +213,8 @@ named by the view that kept it, "Seen from the Horizon view, 30 km around Libert
 Liberty Cap" (T421, ADR 0075; "Peak names, ..." before, shown as "Seen from the sky views, ..."; the point's name, the
 feature in the kept z12 tile, or its coordinates). It is listed in Offline maps under "Downloaded by the app" (T421: its line
 names what it holds, Show on map and Remove) and removed as any area is (`Areas.peakNames`: a row of its own kind, which is no map: the
-holdings, the lookup and tile serving, the chip's "on this phone", search and the no-map message leave it out), and the next press there reads it through `sourcesOf` (kind
-`online`) with no request, also offline; a second read at the same place and range adds to the same record. The line then
+holdings, the lookup and tile serving, the chip's "on this phone", search and the no-map message leave it out), and the next press there reads it through `keptPeaks` (kind
+`online`) with no request, also offline; a second read at the same place and range adds to the same record (T569: with another server set since, the tiles read before move under it, but for those another kept read still reads there). The line then
 ends "Names from the online map, kept on this phone." (after the others: "... the offline map wide and the online map,
 kept on this phone."); refused, it reads "No peak names: " and the reason ("the online data limit for this session (300
 MB) is reached. Raise it in Settings › Sources, or download an area here.", "the phone is offline. Connect once and the
@@ -229,7 +234,8 @@ viewshed) asks the online map's vector tiles the phone holds (the tile cache, "v
 on the `osm` route, never the network) after every offline source (`HorizonData.withCache`, kind `cache`), and then, as
 the map in flight is looked at from z6 to z10 and the cache then holds no z12 tile near the point, the cached tiles at
 each zoom from z11 down to z6 over the whole range for the names the bands missed (`HorizonData.coarserFromCache`; the
-same name within 1.5 km is one peak). Those tiles are thinned, so the names are the larger peaks, those the map showed.
+same name within 1.5 km is one peak; T569: and none where a finer tile, an empty one too, answered for the ground the peak
+stands on, whatever its name there; a map without the peak layer, `PackPrecedence.hasPeaks`, never answers). Those tiles are thinned, so the names are the larger peaks, those the map showed.
 The line ends "Names from the map viewed earlier." (after the others: "... the offline map wide and the map viewed
 earlier."); `GET /horizon` `peaks.sources` kind `cache` and `peaks.cacheZooms`, the coarser zooms the last offline read
 found cached tiles at. T430 (ADR 0077 decision 3): the cache is a member online too: after the T403 read where it runs (that

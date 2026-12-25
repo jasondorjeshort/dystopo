@@ -433,7 +433,7 @@ object Areas : VersionPins {
     }
 
     /** T565b: the copies (`<source>/<route>[@<version>]`) [r]'s tiles of [route] may lie under: its own source at the versions it records and without one, then the fetcher's. */
-    private fun copiesOf(r: Record, route: String): List<String> {
+    internal fun copiesOf(r: Record, route: String): List<String> {
         val name = OnlineFetcher.VERSION_OF[route]
         val own = r.source?.let { s ->
             val key = OnlineFetcher.keyFor(s)
@@ -1130,7 +1130,12 @@ object Areas : VersionPins {
     @Volatile private var onPinsChanged: (() -> Unit)? = null
     private var pinCovers: List<Map<Int, TileSet>> = emptyList()
 
+    /** T569: whether the last [changed] that saved reached the disk (read under this object's lock, with the change). */
+    internal var saved = true
+        private set
+
     internal fun changed(save: Boolean = true) {
+        if (save) saved = true
         val all = records.values.toList()
         val pinned = all.filter { it.pinned && it.pack == null && !peakNames(it) } // T403: a peak names row pins apart ([peakPins])
         val peakCovers = all.filter { it.pinned && peakNames(it) }.map { r -> coverMemo.getOrPut(r.id) { AreaPins.cover(r.area) } }
@@ -1162,9 +1167,9 @@ object Areas : VersionPins {
             siblingText?.let { ReplaceFile.write(sibling, it) }
             ReplaceFile.write(file, files.mainText())
             if (siblingText == null) sibling.delete()
-        }.onFailure { Log.w(TAG, "saving areas failed", it) }
+        }.onFailure { saved = false; Log.w(TAG, "saving areas failed", it) }
         // T444c: the records written into the want store, then the store and the stubs in their order ([WantFiles.save]).
-        if (save && !legacy && loaded) runCatching { if (book.sync(all)) wantFiles.save(book.store) }.onFailure { Log.w(TAG, "saving the wants failed", it) }
+        if (save && !legacy && loaded) runCatching { if (book.sync(all)) wantFiles.save(book.store) }.onFailure { saved = false; Log.w(TAG, "saving the wants failed", it) }
     }
 
     /** [AheadPrefetch]: pins [cover] (fetched at [versions], T95) under [key] until [unpinTransient]. */

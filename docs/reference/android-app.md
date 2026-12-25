@@ -426,8 +426,8 @@ the list's "Start here") decides no tile (before T354 it went ahead of a deeper 
 app opens, the units seeding, the contour warm-up and the routing graphs' build order. `shared/.../packs/Holdings.kt` is the
 lookup for what the phone holds at a point or a tile (`tile` / `point`: the maps, the areas by the tiles they hold, the tile
 cache, the overview, a map that is off listed as holding nothing, and the deeper zoom the network would add); `GET /holdings`
-reports it and `GET /why` reads its maps and its vector answer from it. The sky views' terrain read (`MergedTerrain`) orders
-whole maps, deepest first, then the newer (T569 moves it onto the pick).
+reports it and `GET /why` reads its maps and its vector answer from it. The sky views' terrain read (`MergedTerrain`) and
+the point read ask the same pick tile by tile (T569: `HeldFirst`; `android-horizon-view.md`).
 T356 (ADR 0066 decision 1): **the tile paths read everything the phone holds**, through one door (T565b: `HeldTiles.read`,
 `app/TileService.kt`; `android-online.md`, One pick for the map and elevation). An area or a browsed tile may answer in place of the maps, for the DEM tile and the contour and shade tiles made over it (through the
 online pyramid, `OnlineTiles.packDem`, or with no source set a pyramid of what the phone holds). They are read from the phone

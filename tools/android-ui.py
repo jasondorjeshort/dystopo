@@ -6716,7 +6716,7 @@ def kept_folder_step(dev):
 
 # T378
 # --- features-sky: peak names inside an area kept as tiles (T378), on the wave's fixture (T377's) -----------------------
-# The sky views read an area's cached vector tiles for peak names (HorizonData.sourcesOf), so with the Rainier pack off and
+# The sky views read an area's cached vector tiles for peak names (HorizonData.inDoorOrder), so with the Rainier pack off and
 # the area at Paradise kept as tiles, the Horizon view, the Panorama and the List name the peaks of the area's tiles, and
 # the names line says the area's name. Like search-tiles, the step drives the debug build beside the release one.
 PEAKS_TILES_LINE = r"Names from the downloaded area Paradise tiles( and the map viewed earlier)?\."  # HorizonData.namesFrom on the area's row name (T396: its kind)

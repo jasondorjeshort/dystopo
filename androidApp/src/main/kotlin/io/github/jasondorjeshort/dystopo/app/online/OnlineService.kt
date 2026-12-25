@@ -56,7 +56,7 @@ class OnlineService private constructor(private val app: DystopoApp) {
 
     /** T565b: which copy of a map or elevation block the phone uses, for every reader ([io.github.jasondorjeshort.dystopo.app.HeldPicks]). Before [cells], whose load asks it. */
     val picks: io.github.jasondorjeshort.dystopo.app.HeldPicks by lazy {
-        io.github.jasondorjeshort.dystopo.app.HeldPicks(io.github.jasondorjeshort.dystopo.app.areas.Areas::areaHoldings, loading = { !cache.ready }) { io.github.jasondorjeshort.dystopo.app.areas.Areas.isPinned(it) }.also { p ->
+        io.github.jasondorjeshort.dystopo.app.HeldPicks(io.github.jasondorjeshort.dystopo.app.areas.Areas::areaHoldings, loading = { !cache.ready }) { io.github.jasondorjeshort.dystopo.app.areas.Areas.run { isPinned(it) || isRecorded(it) } }.also { p -> // T569: an unpinned area's tiles too
             cache.onIndex += p::indexChanged
             cache.onPut = p::stored
         }
