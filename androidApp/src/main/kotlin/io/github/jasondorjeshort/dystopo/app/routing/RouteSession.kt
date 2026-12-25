@@ -1148,7 +1148,7 @@ interface ShippedGraphWait {
  * not where an area kept as tiles holds the end (it routes, [PlaceSearch.routeCoverage]); only map tiles seen earlier or cut
  * from a wider zoom, with no area behind them, still say it.
  */
-const val ROUTE_TILES_ONLY = "Routes need an offline map here; this area has map tiles only"
+const val ROUTE_TILES_ONLY = "Routes need an offline map or a downloaded area here; this view has map tiles only"
 
 /** T432 (ADR 0031: listed for the owner): the route card's line while an area's route network is still being built past the wait. */
 const val AREA_BUILDING = "The route network for this area is still being built; try again in a moment"
@@ -1225,7 +1225,7 @@ fun waitingLine(): String? = RouteAsk.now?.takeIf { it.busy }?.let { preparingLi
 const val ROADS_BUILDING_REASON = "roads-building"
 
 /** T255: the same where nothing on the phone covers an end ([MapCoverage.NO_MAP]). */
-const val ROUTE_NO_MAP = "Routes need an offline map here"
+const val ROUTE_NO_MAP = "Routes need an offline map or a downloaded area here"
 
 /** T255: the card's line for a route an end of which no offline map with a vector archive covers (pure, tested). */
 internal fun routeSentence(c: MapCoverage): String = if (c == MapCoverage.TILES_ONLY) ROUTE_TILES_ONLY else ROUTE_NO_MAP

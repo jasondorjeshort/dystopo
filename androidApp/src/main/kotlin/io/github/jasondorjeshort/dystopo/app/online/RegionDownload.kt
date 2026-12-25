@@ -44,10 +44,9 @@ import kotlin.math.floor
  * plain `/build` path as before. Either way (and for a pack built on the phone) the result is recorded in
  * [Areas] as a pinned, pack-backed area, and the phone builds the search index and trail graph from it.
  *
- * T153: the overlay's "Download this region" no longer calls [start] directly: it opens the area picker's size-first summary
- * for the visible box (`AreaPicker.openRegion`), which takes this pack path only for a box within the server's build limits
- * at full detail ([packFits]: [MAX_SPAN_DEG] a side, [TILE_LIMIT] tiles at z8 to z14), and the area path (tiles only,
- * `AreaDownload`) for anything wider or at less detail. [start] keeps its limits, which mirror the server's.
+ * T574 (ADR 0089 item 12): the map's "Download this area" no longer comes here: it opens the polygon editor (`AreaPicker`), whose
+ * every shape downloads as an area of tiles. [start] is left to the first run's "around me" and `POST /online/download` (until
+ * T589); its limits mirror the server's.
  *
  * T222, what a kill or a dropped connection leaves. The build phase (the server's job followed here, or [LocalPackBuild]) lives
  * in memory only: a failure there reads "Download stopped" with [retry], which builds again, and a kill leaves nothing. From the
@@ -607,27 +606,6 @@ class RegionDownload(private val service: OnlineService, private val app: Dystop
             val y0 = floor(WebMercator.latToY(box.maxLat, z)).toInt().coerceIn(0, n - 1)
             val y1 = floor(WebMercator.latToY(box.minLat, z)).toInt().coerceIn(0, n - 1)
             (x1 - x0 + 1) * (y1 - y0 + 1)
-        }
-
-        /**
-         * T153: whether a pack build of [box] stays within the server's build limits at the pack's full zooms (z8 to z14, no
-         * top zoom lowered): at most [MAX_SPAN_DEG] a side and [TILE_LIMIT] tiles. Such a box keeps the pack path (the trail
-         * graph and search); a wider one takes the area path. Pure, tested.
-         */
-        fun packFits(box: PackBounds): Boolean =
-            box.maxLon > box.minLon && box.maxLat > box.minLat &&
-                box.maxLon - box.minLon <= MAX_SPAN_DEG && box.maxLat - box.minLat <= MAX_SPAN_DEG &&
-                tileCount(box, DEFAULT_MIN_ZOOM..DEFAULT_MAX_ZOOM) <= TILE_LIMIT
-
-        /**
-         * T153: the pack name for the picker's name field [typed]: as typed when it is a valid pack name, else made one (runs
-         * of other characters to '-', "Mount Rainier 2" to "Mount-Rainier-2"), else [fallback] (a generated name). Pure, tested.
-         */
-        fun packNameFrom(typed: String, fallback: String): String {
-            val t = typed.trim()
-            if (PackNames.isValidName(t)) return t
-            val slug = t.replace(Regex("[^A-Za-z0-9._]+"), "-").replace(Regex("\\.{2,}"), ".").trimStart('-', '.', '_').trimEnd('-').take(64).trimEnd('-')
-            return if (PackNames.isValidName(slug)) slug else fallback
         }
 
         /**

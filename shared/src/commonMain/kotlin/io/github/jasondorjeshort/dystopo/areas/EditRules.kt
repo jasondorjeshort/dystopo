@@ -3,25 +3,15 @@ package io.github.jasondorjeshort.dystopo.areas
 import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.boundaries.Region
 import io.github.jasondorjeshort.dystopo.boundaries.Regions
-import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.routing.RoadsRow
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.floor
-import kotlin.math.sin
 
 /**
  * T462 (ADR 0079 item 7 and its amendment of 2026-12-05; the pure parts of T445, T445b and T447b): the polygon editor's rules,
- * pure. Nothing in the app calls them until T445 (the vehicle rule), T445b (adds, frees, refusals), T445c (a circle's fill) and
- * T447b (a state's polygon). Every reason here is a value the app turns into its own words (ADR 0031); none is a string.
+ * pure. Nothing in the app calls them yet: T575 takes the adds, frees and refusals. T574 took the vehicle rule out (a pack or tiles):
+ * every shape downloads as an area of tiles (ADR 0089 item 12). Every reason here is a value the app turns into its own words (ADR 0031); none is a string.
  *
- * - **The vehicle rule** ([vehicle]): at Download, a shape is fetched as one server pack of its box ("Pack behind the want",
- *   the owner, 2026-12-05) when a server is configured, the detail is full, the shape was drawn (a rectangle, a polygon or a
- *   circle; never a country or a state picked by name, which is always tiles, an `a` id), its box is within the server's pack
- *   limits ([PackLimits], numbers passed in), and the shape fills at least [MIN_FILL] of its box ([fill]; the coordinator's
- *   starting figure, which T445's report measures against real shapes). Anything else is tiles, with the reason
- *   ([TilesBecause]). No server is tiles.
  * - **An edit's size** ([editSize]): what the edit adds (the edited want's own fetch, [WantUnion.fetchOf]: its cells less the
  *   packs' whole cells, less every held cell) and what it frees (held cells the store wanted before and wants no more, so a
  *   cell another want or a pack still holds is never counted), each in bytes by [WantUnion.bytes].
@@ -33,162 +23,6 @@ import kotlin.math.sin
  *   ([Region.mask]), which is used for the size and the overreach only.
  */
 object EditRules {
-    /** The coordinator's starting figure (wave 55, round 2): a drawn shape filling at least half its box may be a pack. */
-    const val MIN_FILL = 0.5
-
-    /**
-     * The server's limits for one pack build, as numbers the caller reads from its server (the vehicle rule never fetches
-     * them). Today's server (`serverlib/.../BuildRoutes.kt`, `submit`, and `GET /build`'s `limits`): [maxSpanDeg] a side of
-     * the box, `DYSTOPO_BUILD_MAX_SPAN_DEG`, default 3 degrees (`maxSpanDegrees`); [maxTiles] a job, DEM and vector tiles
-     * together, `DYSTOPO_BUILD_MAX_TILES`, default 20,000 (`maxTiles`). The pack is built at [minZoom] to [maxZoom] (z8 to
-     * z14, the app's `RegionDownload.DEFAULT_MIN_ZOOM` and `DEFAULT_MAX_ZOOM`; vector tiles stop at [osmMaxZoom]), and the
-     * tiles are counted as the server counts them ([packTiles]). The app's copies of the defaults are
-     * `RegionDownload.MAX_SPAN_DEG` and `TILE_LIMIT`.
-     *
-     * Not these limits: ADR 0074's direct-mode cap (3,000 vector tiles and 50 MB a download, [AreaLimit.DIRECT_MAX_TILES],
-     * [AreaLimit.DIRECT_MAX_BYTES]) is the public vector source's, for tiles without a server, where a large area is saved
-     * in parts each started by a tap ([AreaParts]); a server has its own limits, these.
-     */
-    data class PackLimits(
-        val maxSpanDeg: Double = DEFAULT_MAX_SPAN_DEG,
-        val maxTiles: Long = DEFAULT_MAX_TILES,
-        val minZoom: Int = 8,
-        val maxZoom: Int = 14,
-        val osmMaxZoom: Int = AreaManifest.OSM_MAX_ZOOM,
-    ) {
-        fun json(): Map<String, Any?> = linkedMapOf("maxSpanDeg" to maxSpanDeg, "maxTiles" to maxTiles, "minZoom" to minZoom, "maxZoom" to maxZoom)
-
-        companion object {
-            /** The server's default `DYSTOPO_BUILD_MAX_SPAN_DEG`. */
-            const val DEFAULT_MAX_SPAN_DEG = 3.0
-
-            /** The server's default `DYSTOPO_BUILD_MAX_TILES`, DEM and vector tiles together. */
-            const val DEFAULT_MAX_TILES = 20_000L
-        }
-    }
-
-    /** How a shape is fetched: one server pack of its box, or tiles. */
-    enum class Vehicle(val key: String) { PACK("pack"), TILES("tiles") }
-
-    /** Why a shape is tiles, in the order [vehicle] asks (the first that holds is the one given). */
-    enum class TilesBecause(val key: String) {
-        /** No server is configured: direct mode fetches tiles from the public sources. */
-        NO_SERVER("noServer"),
-
-        /** A country or a state picked by name: always tiles (ADR 0079's amendment of 2026-12-05). */
-        NAMED_REGION("namedRegion"),
-
-        /** Not the full detail: a pack is built at the full detail's zooms alone. */
-        NOT_FULL_DETAIL("notFullDetail"),
-
-        /** A corridor along a line (a trip's): not a drawn rectangle, polygon or circle. */
-        NOT_DRAWN("notDrawn"),
-
-        /** The box is wider or taller than the server's [PackLimits.maxSpanDeg]. */
-        BOX_TOO_WIDE("boxTooWide"),
-
-        /** The box needs more than the server's [PackLimits.maxTiles] tiles. */
-        BOX_TOO_MANY_TILES("boxTooManyTiles"),
-
-        /** The shape fills less than [MIN_FILL] of its box (a thin or diagonal shape: a pack would fetch mostly elsewhere). */
-        THIN("thin"),
-    }
-
-    /**
-     * The rule's answer: [vehicle], why tiles ([because], null for a pack), the shape's [fill] of its [box], and the tiles a pack
-     * of the box would take ([packTiles], counted as the server counts them; 0 with no server).
-     */
-    class VehicleChoice(val vehicle: Vehicle, val because: TilesBecause?, val fill: Double, val box: PackBounds, val packTiles: Long) {
-        val isPack: Boolean get() = vehicle == Vehicle.PACK
-
-        /** For a debug route (`GET /areas/picker`'s `vehicle` and `fill`, T445). */
-        fun json(): Map<String, Any?> = linkedMapOf(
-            "vehicle" to vehicle.key, "because" to because?.key, "fill" to round3(fill), "box" to box.toList(), "packTiles" to packTiles,
-        )
-    }
-
-    /**
-     * The vehicle rule for [area] (the editor's shape at its detail). [limits] are the server's pack limits, null when no server
-     * is configured (always tiles). [named] says the shape is a country or a state picked by name; by default it is found
-     * from the shape ([namedOf]). [minFill] is [MIN_FILL] unless a measurement moves it.
-     */
-    fun vehicle(area: AreaOfInterest, limits: PackLimits?, named: Boolean = namedOf(area.shape) != null, minFill: Double = MIN_FILL): VehicleChoice {
-        val box = area.bounds
-        val f = fill(area.shape)
-        fun tiles(why: TilesBecause, n: Long = 0L) = VehicleChoice(Vehicle.TILES, why, f, box, n)
-        if (limits == null) return tiles(TilesBecause.NO_SERVER)
-        if (named) return tiles(TilesBecause.NAMED_REGION)
-        if (AreaDetail.of(area) != AreaDetail.FULL) return tiles(TilesBecause.NOT_FULL_DETAIL)
-        val s = area.shape
-        if (s is AreaShape.Corridor && s.points.size > 1) return tiles(TilesBecause.NOT_DRAWN)
-        if (box.maxLon - box.minLon > limits.maxSpanDeg || box.maxLat - box.minLat > limits.maxSpanDeg) return tiles(TilesBecause.BOX_TOO_WIDE)
-        val n = packTiles(box, limits)
-        if (n > limits.maxTiles) return tiles(TilesBecause.BOX_TOO_MANY_TILES, n)
-        if (f < minFill) return tiles(TilesBecause.THIN, n)
-        return VehicleChoice(Vehicle.PACK, null, f, box, n)
-    }
-
-    /**
-     * The tiles a pack build of [box] writes at [limits]' zooms, as the server counts them (`BuildRoutes.submit`'s
-     * `countTiles`, the app's `RegionDownload.tileCount`): per zoom the tile range the box touches, once for the elevation and
-     * once more for the vector tiles up to [PackLimits.osmMaxZoom].
-     */
-    fun packTiles(box: PackBounds, limits: PackLimits): Long {
-        fun count(z: Int): Long {
-            val n = 1 shl z
-            val x0 = floor(WebMercator.lonToX(box.minLon, z)).toInt().coerceIn(0, n - 1)
-            val x1 = floor(WebMercator.lonToX(box.maxLon, z)).toInt().coerceIn(0, n - 1)
-            val y0 = floor(WebMercator.latToY(box.maxLat, z)).toInt().coerceIn(0, n - 1)
-            val y1 = floor(WebMercator.latToY(box.minLat, z)).toInt().coerceIn(0, n - 1)
-            return (x1 - x0 + 1).toLong() * (y1 - y0 + 1)
-        }
-        var total = 0L
-        for (z in limits.minZoom..limits.maxZoom) {
-            val c = count(z)
-            total += c
-            if (z <= limits.osmMaxZoom) total += c
-        }
-        return total
-    }
-
-    /**
-     * How much of its box ([AreaOfInterest.bounds]) [shape] fills, 0 to 1, by area on the sphere: a box 1; a polygon its rings'
-     * area by even-odd ([PolygonRings.areaM2]), grown by a buffer as perimeter times buffer plus the buffer's disc (exact for
-     * a convex polygon, a little high otherwise); a circle (a one-point corridor) its disc; a corridor along a line its length
-     * times twice the buffer plus the disc (a little high where it bends). The box of a circle or a buffered shape is grown at
-     * its poleward edge's latitude, so a circle fills a little under pi / 4.
-     */
-    fun fill(shape: AreaShape): Double {
-        val box = AreaOfInterest(shape, 0, 0).bounds
-        val m2 = when (shape) {
-            is AreaShape.Box -> return 1.0
-            is AreaShape.Polygon -> {
-                val b = shape.bufferM
-                val inner = PolygonRings.areaM2(shape.rings)
-                if (b <= 0.0) inner else inner + shape.rings.sumOf { Polyline.lengthM(it + it.first()) } * b + PI * b * b
-            }
-            is AreaShape.Corridor -> {
-                val b = shape.bufferM
-                PI * b * b + 2 * b * Polyline.lengthM(shape.points)
-            }
-        }
-        // The rings' area is on [PolygonRings]' sphere; a corridor's buffer is grown into degrees on the web sphere
-        // ([AreaOfInterest.M_PER_DEG]), so its box is measured there (else a circle would fill more than pi / 4).
-        val boxM2 = boxAreaM2(box, if (shape is AreaShape.Corridor) WEB_R else SPHERE_R)
-        if (boxM2 <= 0.0) return 0.0
-        return (m2 / boxM2).coerceIn(0.0, 1.0)
-    }
-
-    /** The area of [box] on a sphere of radius [r] ([PolygonRings]' by default), in square metres. */
-    fun boxAreaM2(box: PackBounds, r: Double = SPHERE_R): Double =
-        r * r * (box.maxLon - box.minLon) * PI / 180 * (sin(box.maxLat * PI / 180) - sin(box.minLat * PI / 180))
-
-    /** [PolygonRings]' sphere, metres. */
-    private const val SPHERE_R = 6371008.8
-
-    /** The web tiles' sphere, metres ([AreaOfInterest.M_PER_DEG]). */
-    private const val WEB_R = 6378137.0
-
     /** A country or a state, as found in a shape ([namedOf]) or made into one ([stateArea]). */
     data class Named(val kind: Kind, val id: String, val name: String) {
         enum class Kind(val key: String) { COUNTRY("country"), STATE("state") }
@@ -375,6 +209,4 @@ object EditRules {
         val osm = area.osmZooms()?.associateWith { count(it) }.orEmpty()
         return StateArea(Named(Named.Kind.STATE, region.id, region.name), area, dem, osm)
     }
-
-    private fun round3(d: Double) = kotlin.math.round(d * 1000) / 1000
 }

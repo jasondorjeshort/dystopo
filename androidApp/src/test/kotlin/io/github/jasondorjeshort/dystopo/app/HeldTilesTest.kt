@@ -496,7 +496,7 @@ class HeldTilesTest {
     fun bothDownloadsSkipOnlyWhatAMapStores() {
         val download = File(main, "areas/AreaDownload.kt").readText()
         val fetch = download.substring(download.indexOf("private fun fetchTile("), download.indexOf("private fun valid("))
-        val inPack = download.substring(download.indexOf("private fun inPack("), download.indexOf("private fun heldTiles(")) // T443b: fetchTile and the walk by cell share it
+        val inPack = download.substring(download.indexOf("private fun inPack("), download.indexOf("internal fun heldTiles(")) // T443b: fetchTile and the walk by cell share it
         assertTrue("inPack(" in fetch && "mapStores(" in inPack && "demFor(" !in fetch + inPack, "AreaDownload.fetchTile skips by what a map stores")
         val ahead = File(main, "areas/AheadPrefetch.kt").readText()
         assertFalse("demFor(" in ahead, "AheadPrefetch skips by what a map stores")

@@ -34,22 +34,15 @@ class RoadsDetailTest {
     }
 
     @Test
-    fun theCardListsRoadsBelowLessAndShowsItsHint() {
+    fun theCardOffersRoadsLastAndShowsItsHint() {
         val s = AreaPicker.Summary(
             1, plan(disc, 170 * mb), plan(disc.at(AreaDetail.LESS), 30 * mb), false, null,
             medium = plan(disc.at(AreaDetail.MEDIUM), 45 * mb), roads = plan(disc.at(AreaDetail.ROADS), 100_000),
         )
-        assertEquals(listOf(DETAIL_MEDIUM, DETAIL_LESS, DETAIL_ROADS), alternativeLines(DETAIL_FULL, s).map { it.first })
-        assertEquals(listOf(DETAIL_FULL, DETAIL_LESS, DETAIL_ROADS), alternativeLines(DETAIL_MEDIUM, s).map { it.first })
-        assertEquals(listOf(DETAIL_MEDIUM, DETAIL_FULL, DETAIL_ROADS), alternativeLines(DETAIL_LESS, s).map { it.first })
-        assertEquals(listOf(DETAIL_LESS, DETAIL_MEDIUM, DETAIL_FULL), alternativeLines(DETAIL_ROADS, s).map { it.first }, "shown, the others from Less up")
-        assertTrue(alternativeLines(DETAIL_FULL, s).last().second.startsWith("Main roads only (about "), alternativeLines(DETAIL_FULL, s).toString())
+        assertEquals(DETAIL_ROADS, PICKER_DETAILS.last())
         assertEquals(s.roads, s.plan(DETAIL_ROADS))
-        // Without its plan (a summary of before), no Roads line, and none while the deeper details are measured.
-        val old = AreaPicker.Summary(1, null, plan(disc.at(AreaDetail.LESS), 30 * mb), true, null)
-        assertEquals(listOf(DETAIL_MEDIUM, DETAIL_FULL), alternativeLines(DETAIL_LESS, old).map { it.first })
         // Never the default.
-        assertEquals(DETAIL_LESS, defaultDetail(country = true, fullFits = false, mediumFits = false))
+        assertEquals(DETAIL_LESS, countryDetail(fullFits = false, mediumFits = false))
         assertEquals("Major roads (motorways, trunk and primary roads) for long routes; no terrain, paths or places", ROADS_DETAIL_HINT)
     }
 

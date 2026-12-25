@@ -71,23 +71,13 @@ class MediumDetailTest {
     )
 
     @Test
-    fun theCardListsTheTwoDetailsNotShown() {
+    fun theCardHasAPlanPerDetailAndADefault() {
         val s = AreaPicker.Summary(1, plan(disc, 170 * mb), plan(disc.at(AreaDetail.LESS), 30 * mb), false, null, medium = plan(disc.at(AreaDetail.MEDIUM), 45 * mb))
-        assertEquals(listOf(DETAIL_MEDIUM to "Medium detail (about 45 MB)", DETAIL_LESS to "Less detail (about 30 MB)"), alternativeLines(DETAIL_FULL, s))
-        assertEquals(listOf(DETAIL_FULL to "Full detail (about 170 MB)", DETAIL_LESS to "Less detail (about 30 MB)"), alternativeLines(DETAIL_MEDIUM, s))
-        assertEquals(listOf(DETAIL_MEDIUM to "Medium detail (about 45 MB)", DETAIL_FULL to "Full detail (about 170 MB)"), alternativeLines(DETAIL_LESS, s))
-        assertEquals("Medium detail (about 45 MB)", alternativeLine(DETAIL_FULL, s))
-        // A country while its deeper details are measured: their titles alone.
-        val pending = AreaPicker.Summary(1, null, plan(disc.at(AreaDetail.LESS), 30 * mb), true, null)
-        assertEquals(listOf(DETAIL_MEDIUM to "Medium detail", DETAIL_FULL to "Full detail"), alternativeLines(DETAIL_LESS, pending))
         assertEquals(s.medium, s.plan(DETAIL_MEDIUM))
-        // The default: a country opens at the deepest detail that fits; a drawn area or a disc at full.
-        assertEquals(DETAIL_MEDIUM, defaultDetail(country = true, fullFits = false, mediumFits = true))
-        assertEquals(DETAIL_LESS, defaultDetail(country = true, fullFits = false, mediumFits = false))
-        assertEquals(DETAIL_FULL, defaultDetail(country = true, fullFits = true, mediumFits = true))
-        assertEquals(DETAIL_FULL, defaultDetail(country = false, fullFits = false, mediumFits = false))
-        // A region's medium detail is tiles, as its less detail is.
-        assertEquals(REGION_LESS_LINE, regionPathLine(true, DETAIL_MEDIUM))
+        // The default: a country opens at the deepest detail that fits (T574: a polygon and a circle by their size, RegionPickerTest and AroundEditorTest).
+        assertEquals(DETAIL_MEDIUM, countryDetail(fullFits = false, mediumFits = true))
+        assertEquals(DETAIL_LESS, countryDetail(fullFits = false, mediumFits = false))
+        assertEquals(DETAIL_FULL, countryDetail(fullFits = true, mediumFits = true))
     }
 
     @Test

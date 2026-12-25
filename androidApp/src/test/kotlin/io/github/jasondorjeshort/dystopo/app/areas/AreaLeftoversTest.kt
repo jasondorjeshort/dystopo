@@ -89,10 +89,11 @@ class AreaLeftoversTest {
     }
 
     @Test
-    fun aZ8ToZ10RegionViewOpensAtMediumDetail() { // T157's follow-up
+    fun aZ8ToZ12ViewOpensAtMediumDetail() { // T157's follow-up; T574: to z12
         assertEquals(DETAIL_LESS, regionDetail(7.5))
         assertEquals(DETAIL_MEDIUM, regionDetail(8.0))
         assertEquals(DETAIL_MEDIUM, regionDetail(9.4))
-        assertEquals(DETAIL_FULL, regionDetail(10.0))
+        assertEquals(DETAIL_MEDIUM, regionDetail(11.5))
+        assertEquals(DETAIL_FULL, regionDetail(12.0))
     }
 }

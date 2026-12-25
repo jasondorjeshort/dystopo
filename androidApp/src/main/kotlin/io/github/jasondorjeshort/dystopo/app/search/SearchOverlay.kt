@@ -241,7 +241,7 @@ internal const val AROUND_HELD = "Already on this phone"
 
 /**
  * T475: what the phone holds of the circle [aroundLine]'s offer opens around [lat], [lon]: the circle and detail
- * `AreaPicker.startAround` uses (the default radius for the units, z8 to z15, a disc's default detail, full), asked of
+ * `AreaPicker.startAround` uses (the default radius for the units, z8 to z15, that circle's opening detail), asked of
  * [io.github.jasondorjeshort.dystopo.packs.HeldAround] against [holdings] (the offline maps and finished areas, T343's).
  * Any thread but the UI one (the holdings read the maps' headers).
  */
@@ -253,7 +253,7 @@ internal fun aroundHeld(
     val r = io.github.jasondorjeshort.dystopo.app.areas.defaultRadius(AppSettings.units)
         .coerceIn(io.github.jasondorjeshort.dystopo.areas.AreaOfInterest.MIN_BUFFER_M, picker.MAX_RADIUS_M)
     val circle = io.github.jasondorjeshort.dystopo.areas.AreaOfInterest.around(io.github.jasondorjeshort.dystopo.areas.AreaPoint(lat, lon), r, picker.MIN_ZOOM, picker.FULL_MAX_ZOOM)
-    return io.github.jasondorjeshort.dystopo.packs.HeldAround.held(circle, io.github.jasondorjeshort.dystopo.app.areas.defaultDetail(country = false, fullFits = null), holdings)
+    return io.github.jasondorjeshort.dystopo.packs.HeldAround.held(circle, io.github.jasondorjeshort.dystopo.app.areas.circleDetail(r), holdings)
 }
 
 /**
@@ -323,10 +323,11 @@ internal fun OfflineMapsLink(onOpen: () -> Unit = {}) {
 /** T255: what search and routes need, beside the search box's "needs an offline map here" line; gathered by `HelpRegistry`. */
 internal val SEARCH_COVERAGE_HELP: List<io.github.jasondorjeshort.dystopo.app.help.HelpText> = listOf(
     io.github.jasondorjeshort.dystopo.app.help.HelpText("search.offlineMap", "What search and routes need", "The map: the search box", needs = "a view with map tiles only") {
-        // T377: an area downloaded as map tiles is searchable; routes still need an offline map with routing.
-        "Search reads the places of an offline map, or of an area you downloaded as map tiles. Routes need an offline map " +
-            "with routing: an area kept as map tiles has no trails to route on. Tiles viewed earlier or cut from a wider " +
-            "zoom hold nothing to search or route on. Download this area from Offline maps."
+        // T574: an area is searched (T377, T580) and routed on (T432, T578a) as a map is; Less has no z14; "Main roads only" is for
+        // drives over the major roads (T449); the map viewed earlier is searched (T439), never routed on.
+        "Search and routes work in offline maps and in the areas you downloaded. An area at Less detail has fewer places and " +
+            "lacks some paths; at Main roads only it serves long drives alone. Where you only viewed the map, search may find " +
+            "some places, but routes do not work. Tap Download this area on the map."
     },
 )
 

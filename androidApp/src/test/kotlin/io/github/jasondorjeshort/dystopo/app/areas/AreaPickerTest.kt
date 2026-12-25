@@ -8,7 +8,6 @@ import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
-import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -185,37 +184,10 @@ class AreaPickerTest {
     }
 
     @Test
-    fun theAroundFlowsPresetsFollowTheUnits() {
-        assertEquals(listOf("2 km", "5 km", "10 km", "20 km"), radiusPresets(ContourUnits.METERS).map { presetLabel(it, ContourUnits.METERS) })
-        assertEquals(listOf("1 mi", "3 mi", "5 mi", "10 mi"), radiusPresets(ContourUnits.FEET).map { presetLabel(it, ContourUnits.FEET) })
-        assertEquals(5_000.0, defaultRadius(ContourUnits.METERS))
-        assertEquals(3 * 1609.344, defaultRadius(ContourUnits.FEET), 1e-6)
-        assertEquals(7_500.0, typedRadius("7,5", ContourUnits.METERS))
-        assertEquals(2 * 1609.344, typedRadius(" 2 ", ContourUnits.FEET)!!, 1e-6)
-        assertNull(typedRadius("-1", ContourUnits.METERS))
-        assertNull(typedRadius("x", ContourUnits.METERS))
-        assertTrue(radiusPresets(ContourUnits.FEET).all { it <= AreaPicker.MAX_RADIUS_M })
-    }
-
-    @Test
-    fun theDefaultDetailAndTheOtherDetailsLine() {
-        assertEquals(DETAIL_FULL, defaultDetail(country = false, fullFits = false))
-        assertEquals(DETAIL_LESS, defaultDetail(country = true, fullFits = null))
-        assertEquals(DETAIL_LESS, defaultDetail(country = true, fullFits = false))
-        assertEquals(DETAIL_FULL, defaultDetail(country = true, fullFits = true))
-        val ring = listOf(AreaPoint(46.76, -121.80), AreaPoint(46.76, -121.70), AreaPoint(46.82, -121.70))
-        val full = AreaOfInterest(AreaShape.Polygon(listOf(ring)), 8, 15)
-        val less = full.copy(maxZoom = 13)
-        fun plan(a: AreaOfInterest, bytes: Long) = AreaDownload.Plan(
-            a, AreaManifest(a.id, "x", a, AreaManifest.STATUS_READY, listOf(io.github.jasondorjeshort.dystopo.areas.TilesItem("dem", "png", "", emptyMap(), bytes))),
-            "phone", 0, 0, 2048,
-        )
-        val s = AreaPicker.Summary(1, plan(full, 170 * mb), plan(less, 30 * mb), false, null)
-        assertEquals("Less detail (about 30 MB)", alternativeLine(DETAIL_FULL, s))
-        assertEquals("Full detail (about 170 MB)", alternativeLine(DETAIL_LESS, s))
-        // T157: while a country's deeper details are measured the first choice is the medium detail's title (MediumDetailTest).
-        assertEquals("Medium detail", alternativeLine(DETAIL_LESS, AreaPicker.Summary(1, null, plan(less, 30 * mb), true, null)))
-        assertNull(alternativeLine(DETAIL_LESS, AreaPicker.Summary(1, null, plan(less, 30 * mb), false, null)))
+    fun aCountrysOpeningDetail() {
+        assertEquals(DETAIL_LESS, countryDetail(fullFits = null))
+        assertEquals(DETAIL_LESS, countryDetail(fullFits = false))
+        assertEquals(DETAIL_FULL, countryDetail(fullFits = true))
     }
 
     @Test

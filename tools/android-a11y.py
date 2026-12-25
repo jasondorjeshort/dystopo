@@ -1282,9 +1282,9 @@ def end_recording_stale(c):
 
 # T343
 def scr_download_card(c):
-    """T343: the Download card ("Download this area", `POST /areas/region`) over the view at Mount Rainier's summit at z13: the
-    card opens with what the phone holds there (its first line, `GET /areas/picker` `heldLine`) and, where the phone holds every
-    tile at the detail shown, the line in place of Download (`nothingNew`); closed by end_download_card. The readout strip
+    """T343: the Download card ("Download this area", the polygon editor on the view: `POST /areas/draw?map=1`) over the view at Mount Rainier's summit at z13: the
+    card opens with what the phone holds there (its first line, `GET /areas/picker` `heldLine`), over the
+    live line and Download; closed by end_download_card. The readout strip
     under the card is one overlap line of the baseline: its climb is pinned to no reading (`POST /readout/reset`, then a fresh
     fix at Paradise), since a climb left by an earlier screen's fixes ("climb ↓1.2k ft/h") keyed apart; the pressure keys alike
     with a reading or without ("pressure – mbar", key_label)."""
@@ -1292,7 +1292,7 @@ def scr_download_card(c):
     c.srv.ok("POST", f"/location?lat={PARADISE[0]}&lon={PARADISE[1]}&accuracy=8")
     c.srv.ok("POST", f"/camera?lat={SUMMIT[0]}&lon={SUMMIT[1]}&zoom=13&bearing=0")
     time.sleep(2.0)
-    c.srv.ok("POST", "/areas/region?wait=60000", timeout=120.0)
+    c.srv.ok("POST", "/areas/draw?map=1&wait=60000", timeout=120.0)
     fix_feed_start(c)  # T360: the strip's caption held at "elevation" through the frame and the semantics
     time.sleep(1.5)
 
@@ -1302,6 +1302,20 @@ def end_download_card(c):
     c.srv.call("POST", "/areas/picker/close")
     c.srv.call("POST", f"/camera?lat={RAINIER_VIEW[0]}&lon={RAINIER_VIEW[1]}&zoom={RAINIER_VIEW[2]}")
 # end T343
+
+
+# T574
+def scr_around_circle(c):
+    """T574: "Download around here" at Mount Rainier's summit: the editor with a circle of 5 km, its handle on the map and its radius
+    as an adjustable line on the card (checked: `circle`). Pinned and closed as download-card is."""
+    c.srv.ok("POST", "/readout/reset")
+    c.srv.ok("POST", f"/location?lat={PARADISE[0]}&lon={PARADISE[1]}&accuracy=8")
+    j = c.srv.ok("POST", f"/areas/around?at={SUMMIT[0]},{SUMMIT[1]}&radiusM=5000&wait=60000", timeout=120.0) or {}
+    if j.get("shape") != "circle" or not j.get("circle"):
+        raise RuntimeError(f"no circle on the card: shape {j.get('shape')}, circle {j.get('circle')}, error {j.get('error')}")
+    fix_feed_start(c)
+    time.sleep(1.5)
+# end T574
 
 
 # T344
@@ -1485,18 +1499,24 @@ def direct_mode_back(c):
     c.srv.call("POST", f"/firstrun/direct?on={1 if direct else 0}")
 
 
+def box_ring(bbox):
+    """`west,south,east,north` as the `ring=` of its four corners (lat,lon, counter-clockwise from the south-west)."""
+    w, s, e, n = bbox.split(",")
+    return f"{s},{w};{s},{e};{n},{e};{n},{w}"
+
+
 def scr_download_card_over(c):
-    """T369: the Download card in direct mode over a 1 degree box at Mount Rainier at z10 (`POST /areas/region?bbox=`): full
-    detail, the pack path, over the public map source's 3,000 tiles a download: the cap's sentence in the refusal's slot and
-    no Download (checked: `GET /areas/picker` `overCap`). Planned only, nothing fetched. Pinned as download-card's: the
+    """T369, T574: the Download card in direct mode over a 1 degree box at Mount Rainier (`POST /areas/draw?ring=`): full detail,
+    over the public map source's 3,000 tiles a download: the sentence that it downloads in parts and "Save in n parts" in
+    Download's place (checked: `GET /areas/picker` `parts`). Planned only, nothing fetched. Pinned as download-card's: the
     readout reset and a fresh fix at Paradise (no climb left by an earlier screen's fixes); the server and the phone's own
     reading as found are put back by end_download_card_over."""
     direct_mode(c)
     c.srv.ok("POST", "/readout/reset")
     c.srv.ok("POST", f"/location?lat={PARADISE[0]}&lon={PARADISE[1]}&accuracy=8")
-    j = c.srv.ok("POST", f"/areas/region?bbox={OVER_CAP_BOX}&zoom=10&wait=60000", timeout=120.0) or {}
-    if not j.get("overCap") or j.get("canDownload"):
-        raise RuntimeError(f"the card is not over the cap: overCap {j.get('overCap')}, refusal {j.get('refusal')}, cap {json.dumps(j.get('cap'))}")
+    j = c.srv.ok("POST", f"/areas/draw?ring={box_ring(OVER_CAP_BOX)}&map=1&wait=60000", timeout=120.0) or {}
+    if (j.get("parts") or 1) < 2 or not str(j.get("button") or "").startswith("Save in "):
+        raise RuntimeError(f"the card is not over the cap: parts {j.get('parts')}, button {j.get('button')}, refusal {j.get('refusal')}, cap {json.dumps(j.get('cap'))}")
     time.sleep(1.5)
 
 
@@ -1991,6 +2011,9 @@ SCREENS = [
     # T343
     ("download-card", scr_download_card, end_download_card, "map"),
     # end T343
+    # T574
+    ("around-circle", scr_around_circle, end_download_card, "map"),
+    # end T574
     # T344
     ("panorama-list", scr_panorama_list, end_panorama_list, "screen"),
     # end T344
