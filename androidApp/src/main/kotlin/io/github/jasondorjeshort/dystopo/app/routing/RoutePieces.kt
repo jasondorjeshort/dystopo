@@ -310,7 +310,7 @@ class RefreshMarks(
         val blocks: Set<Square> by lazy { blocksOf(id).toSet() }
 
         /** The blocks that waited already as it began: what it takes away at its end changes some it never came to. */
-        val waited: Set<Square> = emptySet()
+        val waited: Set<Square> = store.waiting(now = true)
 
         /** The blocks it may hold back, by their stamp as it came to them. */
         val before = ConcurrentHashMap<Square, String>()
@@ -335,7 +335,6 @@ class RefreshMarks(
     fun began(id: String, auto: Boolean): Future<*>? {
         if (!auto) return blocksOf(id).toSet().let { free { s -> s in it } }
         now = Run(id).also { runs += it }
-        blocksOf(id).forEach(::reached)
         return null
     }
 
@@ -402,7 +401,7 @@ class RefreshMarks(
         fun under(layer: BlockLayer, z: Int, x: Int, y: Int): List<Square> {
             val up = z - PartitionedGraphBuild.ZOOM
             if (up >= 0) return listOf(Square(x shr up, y shr up))
-            if (z < 11) return emptyList()
+            if (layer != BlockLayer.ELEVATION || z < PickedTiles.LEAST_HEIGHT_ZOOM) return emptyList()
             return (0 until (1 shl -2 * up)).map { i -> Square((x shl -up) + i % (1 shl -up), (y shl -up) + i / (1 shl -up)) }
         }
     }

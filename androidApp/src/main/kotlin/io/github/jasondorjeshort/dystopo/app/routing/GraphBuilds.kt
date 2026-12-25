@@ -44,7 +44,7 @@ object GraphBuilds {
     fun isDownload(id: String): Boolean = id.startsWith(DOWNLOAD)
 
     /** Pure (`GraphBuildsTest`): whether the download [id] names has ended, by the area one is [running] in now. */
-    fun downloadEnd(id: String, running: String?): End? = if (running != null) null else End.READY
+    fun downloadEnd(id: String, running: String?): End? = if (running != null && id == downloadId(running)) null else End.READY
 
     /** A network owed: [why] (`missing`, `stale`, `format`, or `requested`), its state [now] and what starts (or adopts) its build. */
     class Owing(val id: String, val name: String, val why: String, val now: () -> GraphBuild?, val start: () -> GraphBuild)

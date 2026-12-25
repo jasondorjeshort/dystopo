@@ -209,7 +209,7 @@ class PieceFinder(
             changed += s
             if (waits(s, stamp)) continue
             val by = loading(s)
-            if (by == null || by.isNotEmpty()) due += s else coming[s] = by
+            if (by == null) due += s else coming[s] = by
         }
         return Check(blocks, newer, changed, due, coming)
     }
@@ -436,7 +436,7 @@ object RouteStop {
         val missing = beyond.filter { it.second.missing }
         return when {
             missing.any { building(it.first) } -> Why.PREPARING
-            missing.isNotEmpty() -> if (missing.all { leftOut(it.first) }) Why.UNREAD else Why.UNBUILT
+            missing.isNotEmpty() -> if (missing.all { leftOut(it.first) }) Why.UNREAD else if (missing.all { leftOut(it.first) || refused(it.first) }) Why.REFUSED else Why.UNBUILT
             beyond.any { !it.second.held } -> Why.EDGE
             else -> Why.ENDS
         }
@@ -453,7 +453,7 @@ object RouteStop {
         return head + when (why) {
             Why.PREPARING -> " Routes beyond are still being prepared."
             Why.UNBUILT -> " Routes beyond are not prepared yet; plan the route again to go on."
-            Why.REFUSED -> " Routes beyond are not prepared yet; plan the route again to go on."
+            Why.REFUSED -> " Routes beyond are not prepared yet."
             Why.UNREAD -> " The map beyond could not be read."
             Why.EDGE -> " The downloaded map ends there."
             Why.ENDS -> ""
@@ -556,7 +556,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean) {
         if (seen?.newer == true) { again(seen.blocks); seen = on.check(net, r) }
         if (r is RouteResult.Failed && ask == null) (if (user) seen?.changed else seen?.due)?.takeIf { it.isNotEmpty() }?.let { if (build(it)) { again(it); seen = on.check(net, r) } }
         val due = if (r is RouteResult.Found && ask == null) seen?.due?.takeIf { it.isNotEmpty() }?.let(on::ask) else null
-        return Outcome(net, r, ask ?: due, seen?.changed?.isNotEmpty() == true)
+        return Outcome(net, r, ask ?: due, seen?.changed?.isNotEmpty() == true, seen?.loading.orEmpty())
     }
 
     companion object {
