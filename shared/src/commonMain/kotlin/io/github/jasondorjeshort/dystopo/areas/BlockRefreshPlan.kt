@@ -54,7 +54,8 @@ class BlockRefreshStep(val klass: Int, val tier: Int, val wantId: String, val ne
  * **Within a want** the trunk, then what is missing or known to be better, then what is stale, longest unchecked first.
  *
  * **A day at a time:** class 1 runs to the limit less today's use and stops after the block in hand, which is never split; each later
- * local day takes the whole limit. [daysLeft] is the days it needs, today counted; 0: nothing to do.
+ * local day takes the whole limit. A block whose tiles all lie on the phone already costs nothing and waits for no day. [daysLeft] is
+ * the days it needs, today counted; 0: nothing to do.
  */
 class BlockRefreshPlan(val steps: List<BlockRefreshStep>, val localDay: Long, val daysLeft: Int, val refused: String?, val trigger: RefreshTrigger, val mode: RefreshMode) {
     val tapped: List<BlockRefreshStep> get() = steps.filter { it.klass == 0 }
@@ -182,7 +183,7 @@ private class BlockPlanner(val input: BlockRefreshInput) {
         val out = steps.map { s ->
             if (left <= 0) { day++; left = limit }
             left -= s.bytes
-            BlockRefreshStep(s.klass, s.tier, s.wantId, s.need, s.bytes, s.heldBack, day)
+            BlockRefreshStep(s.klass, s.tier, s.wantId, s.need, s.bytes, s.heldBack, day) // RED
         }
         return out to day + 1
     }

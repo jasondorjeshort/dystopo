@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.app.blocks
 
 import io.github.jasondorjeshort.dystopo.app.FileRangeSource
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
+import io.github.jasondorjeshort.dystopo.areas.BlockClock
 import io.github.jasondorjeshort.dystopo.areas.BlockContent
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockFile
@@ -67,7 +68,11 @@ sealed interface TileAnswer {
  * A file of a newer format (its name says so) is left where it is and reported. An error of the disk itself is not damage: the
  * read is unreadable and the file stays.
  *
- * It decides nothing: what to write and what goes is `BlockPlan`'s, by [BlockCopy.id]. Any thread but the UI's.
+ * It decides nothing: what to write and what goes is `BlockPlan`'s, by [BlockCopy.id]. Any thread but the UI's. One exception (T573a):
+ * two copies of a block of which a kill kept the older from going become one at the next start ([warm]).
+ *
+ * **Dates.** A file fetched while the phone's clock was far ahead would win every pick and never age: [Held.copy] and the name of a
+ * new file take such a date for none ([BlockClock], by [clock]).
  *
  * One a folder in the process: [of]. (The constructor is the tests'; a second store on one folder would not see the first's
  * writes, but never deletes the temporary file of one under way.)
@@ -80,6 +85,8 @@ class BlockStore internal constructor(
     private val syncFolder: (File) -> Unit = Companion::syncFolder,
     /** Called as each step of a write or a delete is about to end, for the tests: an [IOException] out of it is the disk's. */
     private val step: (Step, File) -> Unit = { _, _ -> },
+    /** T573a: the phone's clock, as far as it can be trusted. */
+    private val clock: () -> BlockClock = { BlockClock(System.currentTimeMillis(), BlockClock.WRITTEN_MS) },
 ) : AutoCloseable {
     internal enum class Step { WRITE, SYNC, READ_BACK, DELETE }
 
@@ -110,6 +117,7 @@ class BlockStore internal constructor(
         internal val write: Write = Write(),
         /** Of one tile of a trunk file: whether it counts as held (whole, and its index page sound). */
         private val counts: Boolean = true,
+        private val clock: () -> BlockClock,
     ) {
         val layer: BlockLayer get() = folder.layer
         val meta: BlockMeta get() = folder.meta
@@ -130,7 +138,7 @@ class BlockStore internal constructor(
         val id: String get() = if (tile == null) path else "$path#${tile.z}/${tile.x}/${tile.y}"
 
         /** As `BlockPick` and `BlockPlan` see it. */
-        val copy: BlockCopy get() = BlockCopy(id, meta.dataset, depth, name.rank, meta.version, name.fetchedAtMs, meta.origin, meta.owner)
+        val copy: BlockCopy get() = BlockCopy(id, meta.dataset, depth, name.rank, meta.version, name.fetchedAtMs, meta.origin, meta.owner) // RED
 
         private val depth: Int? get() {
             val d = (if (tile == null) name.depth else tile.z.takeIf { counts }) ?: return null
@@ -144,7 +152,7 @@ class BlockStore internal constructor(
         internal fun named(): BlockTiles? = if (staged) null else (if (tile == null) name.depth else tile.z.takeIf { counts })?.takeIf { it in key.z..key.holds }?.let { BlockTiles.whole(key, it) }
 
         internal fun fileName() = name
-        internal fun inTile(key: BlockKey, counts: Boolean) = Held(folder, name, 0L, key, write, counts)
+        internal fun inTile(key: BlockKey, counts: Boolean) = Held(folder, name, 0L, key, write, counts, clock)
         internal fun matches(b: OpenBlock) = b.meta.id == meta.id && b.key == key && b.depth == name.depth && b.rank == name.rank && b.fetchedAtMs == name.fetchedAtMs
         internal fun matches(t: TrunkFile.OpenTrunk) = t.meta.id == meta.id && t.layer == layer && t.rank == name.rank && t.fetchedAtMs == name.fetchedAtMs
     }
@@ -164,7 +172,10 @@ class BlockStore internal constructor(
     )
 
     /** A file found damaged when only asked what is held. */
-    private class Suspect(val file: File, val name: BlockName, val layer: BlockLayer, val staged: Boolean, val why: String)
+    private class Suspect(val file: File, val name: BlockName, val layer: BlockLayer, val staged: Boolean, val why: String) {
+        /** T573a: looked at again, and the disk would not give it: not once more for every tile, but after [reload] or a start. */
+        var tried = false
+    }
 
     /**
      * T572a: what one write or delete did to the tiles of [key] held under the copy [copy] ([Held.copyName]), the staged files with
@@ -210,6 +221,11 @@ class BlockStore internal constructor(
     private var folderSyncErrors = 0
     private val suspects = ArrayList<Suspect>()
 
+    /** T573a: the blocks written since the listing: none of [clearDoubles]'s. */
+    private val written = HashSet<Long>()
+    private val warming = Any()
+    private var warmed = false
+
     /** The names being written: no two writes take one. */
     private val inFlight = HashSet<String>()
 
@@ -243,7 +259,7 @@ class BlockStore internal constructor(
     }
 
     /** What a stopped download left of [key], the last fetched first. */
-    fun staged(key: BlockKey): List<Held> = synchronized(lock) { scan(); staging[code(key)].orEmpty() }.sortedByDescending { it.fetchedAtMs }
+    fun staged(key: BlockKey): List<Held> = newestFirst(synchronized(lock) { scan(); staging[code(key)].orEmpty() })
 
     /** Every file: blocks, trunk tiles and trunk files, then the staged ones. */
     fun all(): List<Held> = synchronized(lock) { scan(); blocks.values.flatten() + trunks + staging.values.flatten() }
@@ -252,8 +268,10 @@ class BlockStore internal constructor(
     fun files(key: BlockKey): List<Held> = synchronized(lock) {
         scan()
         val c = code(key)
-        blocks[c].orEmpty().sortedByDescending { it.fetchedAtMs } + staging[c].orEmpty().sortedByDescending { it.fetchedAtMs }
+        newestFirst(blocks[c].orEmpty()) + newestFirst(staging[c].orEmpty())
     }
+
+    private fun newestFirst(files: List<Held>) = if (files.size < 2) files else clock().let { c -> files.sortedByDescending { c.date(it.fetchedAtMs) } }
 
     /** T572a: whether it holds neither a block nor a trunk tile, staged ones included. */
     val isEmpty: Boolean get() = synchronized(lock) { scan(); blocks.isEmpty() && staging.isEmpty() }
@@ -308,10 +326,48 @@ class BlockStore internal constructor(
         return n
     }
 
-    /** T572a: lists the files and looks into the staged ones, so that no later question waits for it: a start's, on a thread of its own. */
-    fun warm() {
+    /**
+     * T572a: lists the files and looks into the staged ones, so that no later question waits for it: a start's, on a thread of its own.
+     * T573a: then what a kill left twice goes ([clearDoubles]). Once in the process: a later call only waits for the first.
+     */
+    fun warm(): Unit = synchronized(warming) {
+        if (warmed) return
         val staged = synchronized(lock) { scan(); staging.values.flatten() }
         staged.forEach { tilesOf(it) }
+        // RED: clearDoubles()
+        warmed = true
+    }
+
+    /**
+     * T573a: a write that was killed before what it replaces went, or whose folder could not be synced, leaves two files of a block. Of
+     * two of one dataset from a source the older goes, once the newer is known to be on the disk and reads back whole, and only if it has
+     * every tile that the older can still give. A staged file goes too when a saved one has the very tiles.
+     *
+     * Only what was there when the files were listed, and no block written since: a writer deletes what it replaces itself, when it
+     * knows that it may.
+     */
+    private fun clearDoubles() {
+        val many = synchronized(lock) { (blocks.keys + staging.keys).filter { blocks[it].orEmpty().size + staging[it].orEmpty().size > 1 } }
+        for (c in many) {
+            val files = synchronized(lock) { if (c in written) null else blocks[c].orEmpty() + staging[c].orEmpty() }.orEmpty().filter { it.meta.origin == BlockOrigin.SOURCE }
+            val gone = HashSet<Held>()
+            for (old in files) for (new in files) {
+                if (old === new || old in gone || new in gone || old.meta.dataset != new.meta.dataset || new.staged && !old.staged || !replaces(new, old)) continue
+                if (content(new) == null || !secured(new) || synchronized(lock) { c in written }) continue
+                if (delete(old.id)) gone += old
+            }
+        }
+    }
+
+    /** Whether [new] has all of [old]: the later one of the two every tile, or a saved file the same tiles as a staged one of its copy. */
+    private fun replaces(new: Held, old: Held): Boolean {
+        val had = tilesOf(old)
+        if ((had - tilesOf(new)).count != 0) return false
+        val clock = clock()
+        if (new.staged == old.staged || new.copyName != old.copyName) return compareValuesBy(new, old, { clock.date(it.fetchedAtMs) }, { it.id }) > 0
+        val a = reading(new, asking = true) { it.block }.orNull() ?: return false
+        val b = reading(old, asking = true) { it.block }.orNull() ?: return false
+        return !a.differs(b)
     }
 
     fun trouble(): Trouble = synchronized(lock) {
@@ -331,6 +387,7 @@ class BlockStore internal constructor(
             newer.clear()
             aside.clear()
             suspects.clear()
+            written.clear()
             foreign = 0
             readErrors = 0
             folderSyncErrors = 0
@@ -514,17 +571,17 @@ class BlockStore internal constructor(
     private fun settle() {
         val list = synchronized(lock) {
             scan()
-            if (suspects.isEmpty()) return
-            suspects.toList().also { suspects.clear() }
+            suspects.filter { !it.tried }.ifEmpty { return }.also { suspects.removeAll(it.toSet()) }
         }
         for (s in list) synchronized(lock) {
             try {
-                remember(Held(folderOf(s.layer, s.staged, metaOf(s.file, s.name)), s.name, s.file.length()))
+                remember(Held(folderOf(s.layer, s.staged, metaOf(s.file, s.name)), s.name, s.file.length(), clock = { clock() }))
             } catch (e: DamagedBlockException) {
                 moveAside(s.file, "${path(s.file)}: ${e.message}")
             } catch (e: IOException) {
                 if (s.file.exists()) {
                     readErrors++
+                    // RED: s.tried = true
                     suspects += s
                 }
             }
@@ -558,13 +615,15 @@ class BlockStore internal constructor(
 
     /**
      * Keeps the tiles of a block a stop left unfinished. What was staged of the same delivery and is not in [block] is carried
-     * over into the one file; another version's stays a file of its own, as does one a later app wrote. [safe] as [commit]'s.
+     * over into the one file; another version's stays a file of its own, as does one a later app wrote. [safe] as [commit]'s. T573a: where
+     * the source names no version, a file with older tiles in it is no newer than they are.
      */
     fun stage(block: BlockContent, safe: (Held) -> Boolean = { true }): Held = telling {
         settle()
         val before = staged(block.key).filter { it.meta == block.meta }.mapNotNull { h -> reading(h) { it.block?.forRewrite(skipDamaged = true) }.orNull()?.let { h to it } }
         val kept = before.fold(emptyMap<Int, BlockTile>()) { newest, (_, older) -> older.tiles + newest }
-        val merged = if (kept.isEmpty()) block else BlockContent(block.key, block.meta, block.fetchedAtMs, kept + block.tiles, block.rank.takeIf { block.key.layer != BlockLayer.MAP })
+        val at = if (block.meta.version.name == null && kept.keys.any { it !in block.tiles }) minOf(block.fetchedAtMs, before.minOf { it.first.fetchedAtMs }) else block.fetchedAtMs
+        val merged = if (kept.isEmpty()) block else BlockContent(block.key, block.meta, at, kept + block.tiles, block.rank.takeIf { block.key.layer != BlockLayer.MAP })
         write(merged, staged = true, newest = true).replacing(before.map { it.first.id }, safe)
     }
 
@@ -648,11 +707,13 @@ class BlockStore internal constructor(
 
     /**
      * A name no file has or is getting: [name] at its time, or later by as little as it takes ([newest]: past every held one of
-     * the same block and delivery).
+     * the same block and delivery). T573a: past none whose date is no date, or the new one would have none either.
      */
     private fun claim(folder: Folder, name: BlockName, newest: Boolean): BlockName = synchronized(lock) {
         val same = if (name.trunkFile) trunks else (if (folder.staged) staging else blocks)[code(BlockKey(folder.layer, name.z, name.x, name.y))].orEmpty()
-        val last = if (newest) same.filter { it.layer == folder.layer && it.meta == folder.meta }.maxOfOrNull { it.fetchedAtMs } else null
+        val clock = clock()
+        if (!name.trunkFile) written += code(BlockKey(folder.layer, name.z, name.x, name.y))
+        val last = if (newest) same.filter { it.layer == folder.layer && it.meta == folder.meta /* RED */ }.maxOfOrNull { it.fetchedAtMs } else null
         var n = if (last != null && last >= name.fetchedAtMs) name.copy(fetchedAtMs = last + 1) else name
         while ("${folder.path}/$n" in inFlight || File(root, "${folder.path}/$n").exists()) n = n.copy(fetchedAtMs = n.fetchedAtMs + 1)
         inFlight += "${folder.path}/$n"
@@ -673,7 +734,7 @@ class BlockStore internal constructor(
         LIVE += part.absolutePath
         try {
             write(part, name.fetchedAtMs)
-            held = Held(folder, name, part.length()).also { it.write.holds = holds }
+            held = Held(folder, name, part.length(), clock = { clock() }).also { it.write.holds = holds }
             step(Step.SYNC, part)
             ReplaceFile.replace(part, target) { from, to ->
                 synchronized(lock) {
@@ -858,7 +919,7 @@ class BlockStore internal constructor(
                 readErrors++
                 suspects += Suspect(f, name, layer, staged, "could not be read") // looked at again, and moved only if damaged
             }
-            folder?.let { remember(Held(it, name, f.length())) }
+            folder?.let { remember(Held(it, name, f.length(), clock = { clock() })) }
         }
     }
 

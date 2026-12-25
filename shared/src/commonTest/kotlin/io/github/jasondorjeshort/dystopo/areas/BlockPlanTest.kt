@@ -620,4 +620,23 @@ class BlockPlanTest {
             }
         }
     }
+
+    /** Levels that no area wants any more, or the rank they gave, do not keep an old block for good. */
+    @Test
+    fun levelsNobodyWantsDoNotKeepAnOldBlock() {
+        val p = Phone()
+        p.areas = mapOf("a" to AreaOfInterest(AreaShape.Box(-121.80, 46.80, -121.78, 46.82), 8, 14, null, 13))
+        for (layer in BlockLayer.entries) {
+            val k = p.wantedNow().walk().map { it.first }.first { it.layer == layer && !it.isTrunk }
+            val depth = p.wantedNow().depth(k)!!
+            // Cut from its deepest level, whose rank it kept; or not even cut.
+            for (old in listOf(depth, k.deepest)) {
+                val rank = if (layer == BlockLayer.ELEVATION) 15 else 1
+                p.held[k] = listOf(BlockCopy("old", "server", old, rank, BlockVersion("v0"), 1))
+                assertEquals(BlockState.STALE, p.plan().state(k, depth), "$k held to z$old")
+                val act = p.plan().commit(k, BlockCopy("new", "server", depth, if (layer == BlockLayer.ELEVATION) depth else 1, p.version, 2))
+                assertEquals(listOf("old"), assertIs<CommitAct.Commit>(act).frees.map { it.id }, "$k held to z$old")
+            }
+        }
+    }
 }

@@ -64,6 +64,9 @@ class BlockClock(val nowMs: Long, val builtMs: Long = 0L) {
     companion object {
         /** A phone's clock and a server's may differ by a time zone wrongly set. */
         const val AHEAD_MS = 24L * 3600 * 1000
+
+        /** 2026-12-01, when this was written: no phone that runs it has an earlier day. For [builtMs]. */
+        const val WRITTEN_MS = 1_796_083_200_000L
     }
 }
 

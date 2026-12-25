@@ -1,0 +1,801 @@
+package io.github.jasondorjeshort.dystopo.app.areas
+
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.app.blocks.ext
+import io.github.jasondorjeshort.dystopo.app.online.BothStores
+import io.github.jasondorjeshort.dystopo.app.online.Fetch
+import io.github.jasondorjeshort.dystopo.app.online.HeldReader
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
+import io.github.jasondorjeshort.dystopo.areas.AreaAsk
+import io.github.jasondorjeshort.dystopo.areas.AreaLimit
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.Ask
+import io.github.jasondorjeshort.dystopo.areas.BlockClock
+import io.github.jasondorjeshort.dystopo.areas.BlockCopy
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockName
+import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.Blocks
+import io.github.jasondorjeshort.dystopo.areas.CellKey
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
+import io.github.jasondorjeshort.dystopo.areas.RefreshAllowance
+import io.github.jasondorjeshort.dystopo.areas.Want
+import io.github.jasondorjeshort.dystopo.areas.WantFlags
+import io.github.jasondorjeshort.dystopo.areas.ZoomTriple
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.util.concurrent.Executors
+import kotlin.concurrent.thread
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * T573a: [Reconciler] with the real block store, gatherer, release log, taps and ledger in a folder, and a source in memory. One block at a
+ * time on the caller's thread, so step k is the same place each time: at each step of a scenario the folder is copied, and every
+ * copy is opened by a new process and run to rest. Mount Rainier, public.
+ */
+class ReconcilerTest {
+    private val dir: File = Files.createTempDirectory("reconciler").toFile()
+    private val phones = ArrayList<Phone>()
+    private var folders = 0
+    private val day = 24L * 3600 * 1000
+
+    @AfterTest
+    fun cleanup() {
+        phones.forEach { it.store.close(); it.tilePool?.shutdown() }
+        dir.deleteRecursively()
+    }
+
+    /** One area on the list. [place] is the z11 square its middle lies in, from the first; [held]: the depth held whole while a raise waits. */
+    private data class Rec(
+        val id: String, val place: Int = 0, val depth: Int = 12, val done: Boolean = false, val pinned: Boolean = true, val cancelled: Boolean = false,
+        val held: Int? = null, val settled: Boolean = true, val resumes: Boolean = false, val wide: Double = 0.05, val dem: Boolean = true,
+    ) {
+        private fun ask(d: Int) = AreaAsk(AreaOfInterest(AreaShape.Box(WebMercator.xToLon(330.3 + place, 11), WebMercator.yToLat(720.3 + wide, 11), WebMercator.xToLon(330.3 + place + wide, 11), WebMercator.yToLat(720.3, 11)), 8, d), d, if (dem) 11 else null)
+        val kept get() = ask(depth)
+        val asked get() = ask(held ?: depth)
+        fun json() = mapOf("id" to id, "place" to place, "depth" to depth, "done" to done, "pinned" to pinned, "cancelled" to cancelled, "held" to held, "settled" to settled, "resumes" to resumes, "wide" to wide, "dem" to dem)
+
+        companion object {
+            fun of(m: Map<*, *>) = Rec(
+                m["id"] as String, (m["place"] as Number).toInt(), (m["depth"] as Number).toInt(), m["done"] as Boolean, m["pinned"] as Boolean, m["cancelled"] as Boolean,
+                (m["held"] as Number?)?.toInt(), m["settled"] as Boolean, m["resumes"] as Boolean, (m["wide"] as Number).toDouble(), m["dem"] as Boolean,
+            )
+        }
+    }
+
+    /** What outlives a process and is not in the folder: the source, the clock, the loose tiles, and how far the user has got. */
+    private class World {
+        var name = "s"
+        var public = false
+        var map = "v1"
+        var dem = "d1"
+        var schema = MapSchema.OUTDOORS
+        val none = HashSet<String>()
+        val failing = HashSet<String>()
+        var away = false
+        var clock = BlockClock.WRITTEN_MS + 1_000_000L * 1000
+        val loose = HashMap<String, ByteArray>()
+        val requests = ArrayList<String>()
+        var acts = 0
+        var automatic = false
+        var limit: Long? = null
+        var used = 0L
+        var gated = emptySet<String>()
+        var known = true
+        var tileBytes = 12
+
+        /** Before each answer, with the number of the request. */
+        var script: World.(Int) -> Unit = {}
+
+        fun copy() = World().also { w ->
+            w.name = name; w.public = public; w.map = map; w.dem = dem; w.schema = schema; w.none += none; w.failing += failing; w.away = away; w.clock = clock; w.loose += loose
+            w.requests += requests; w.acts = acts; w.automatic = automatic; w.limit = limit; w.used = used; w.gated = gated; w.known = known; w.tileBytes = tileBytes; w.script = script
+        }
+
+        fun copyOf(layer: BlockLayer) = "$name/${layer.route}" + (if (layer == BlockLayer.MAP) map else dem).let { if (it.isEmpty()) "" else "@$it" }
+
+        fun bytes(layer: BlockLayer, name: String, times: Int = 0): ByteArray {
+            val text = "$name $times".toByteArray().let { it + ByteArray(maxOf(0, tileBytes - it.size)) }
+            return if (layer == BlockLayer.ELEVATION) PNG_HEAD + text + PNG_END else {
+                // One layer of a vector tile, whatever is in it.
+                var n = text.size
+                val length = ArrayList<Byte>()
+                while (n >= 0x80) { length += (n and 0x7f or 0x80).toByte(); n = n ushr 7 }
+                byteArrayOf(0x1a) + length.toByteArray() + byteArrayOf(n.toByte()) + text
+            }
+        }
+    }
+
+    private class Loose(private val w: World) : HeldReader {
+        private fun key(copy: String, z: Int, x: Int, y: Int, ext: String) = "$copy/$z/$x/$y.$ext"
+        override fun read(copy: String, z: Int, x: Int, y: Int, ext: String) = w.loose[key(copy, z, x, y, ext)]
+        override fun has(copy: String, z: Int, x: Int, y: Int, ext: String) = key(copy, z, x, y, ext) in w.loose
+        override fun size(copy: String, z: Int, x: Int, y: Int, ext: String) = read(copy, z, x, y, ext)?.size?.toLong()
+        override fun schema(copy: String, z: Int, x: Int, y: Int, ext: String) = if (ext == "pbf") MapSchema.OUTDOORS else null
+        override fun hash(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? = null
+        override fun mask(copy: String, ext: String, key: CellKey) = 0L
+        override fun spans(copy: String, ext: String, z: Int, y: Int, x0: Int, x1: Int, out: SpanList) = Unit
+        override fun forEachKey(copies: List<String>, f: (String) -> Unit) = w.loose.keys.toList().filter { k -> copies.any { k.startsWith(it) } }.forEach(f)
+    }
+
+    /** One process on folder [at]. [hook] is called at every step of every store and before every request. */
+    private inner class Phone(val at: File, val w: World, val parallel: Int = 1, var hook: (String, File?) -> Unit = { _, _ -> }) : LoopAreas {
+        init { phones += this }
+        override val lock = Any()
+        private val file = File(at, "list.json")
+        var recs: List<Rec>
+        private var count: Long
+        private var onDisk: ReleaseList.Saved
+        var readable = true
+        var writes = 0
+
+        init {
+            val m = MiniJson.parseObject(file.readText())
+            recs = (m["areas"] as List<*>).map { Rec.of(it as Map<*, *>) }
+            count = (m["count"] as Number).toLong()
+            onDisk = ReleaseList.Saved(recs.map { it.id }.toSet(), count)
+        }
+
+        private fun step(what: String, f: File?) {
+            if (what !in setOf("READ_BACK", "ask")) writes++
+            hook(what, f)
+        }
+
+        val store = BlockStore(
+            File(at, "blocks"), rename = { a, b -> step("RENAME", b); ReplaceFile.atomicRename(a, b) }, syncFolder = { step("FOLDER_SYNC", it) },
+            step = { s, f -> step(s.name, f) }, clock = { BlockClock(w.clock, BlockClock.WRITTEN_MS) },
+        )
+        val held = BothStores(store, Loose(w))
+        val ledger = BlockLedger(File(at, "blocks.ledger")) { s, f -> step("ledger $s", f) }
+        val asks = Asks(File(at, "asks.json"), now = { w.clock }) { s, f -> step("asks $s", f) }
+        private val phone get() = this
+        private val saves = object : ReleaseList<List<Rec>> {
+            override val lock get() = phone.lock
+            override fun list() = recs.takeIf { readable }
+            override fun saved() = if (readable) onDisk else null
+            override fun put(list: List<Rec>) { recs = list }
+            override val nextCount get() = count + 1
+            override val saveBytes = 100L
+            override fun wanted(list: List<Rec>) = keptBy(list)
+            override fun wanted(list: List<Rec>, record: String) = keptBy(list.filter { it.id == record })
+            override fun save() = phone.save()
+        }
+        val releases = ReleaseLog(File(at, "releases"), saves, now = { w.clock }, step = { s, f -> step("release $s", f) })
+        var maps: (BlockKey) -> List<BlockCopy> = { emptyList() }
+        var givenUp = emptySet<String>()
+        val ends = ArrayList<Reconciler.Ended>()
+        val tilePool = if (parallel > 1) Executors.newFixedThreadPool(6) else null
+
+        private val src = object : LoopSource {
+            override val public get() = w.public
+            override fun copyOf(layer: BlockLayer) = w.copyOf(layer)
+            override fun ready() = w.known
+            override fun get(t: BlockGather.Tile): Fetch = synchronized(w) {
+                w.script(w, w.requests.size)
+                step("ask", null)
+                w.clock += 10
+                val copy = w.copyOf(t.key.layer)
+                val name = "$copy/${t.path}"
+                w.requests += name
+                when {
+                    w.away -> Fetch.Unavailable("server unreachable (retry in 5 s)")
+                    t.path in w.failing -> Fetch.Unavailable("HTTP 500")
+                    t.path in w.none -> Fetch.Missing
+                    else -> Fetch.Hit(w.bytes(t.key.layer, name, if ('@' in copy) 0 else w.requests.count { it == name }), cached = false, source = w.name, copy = copy, schema = w.schema.takeIf { t.key.layer == BlockLayer.MAP })
+                }
+            }
+        }
+        private val limit = object : LoopDay {
+            override fun allowance() = RefreshAllowance(w.automatic, w.limit, w.used)
+            override fun reached() = w.limit?.let { w.used >= it } ?: false
+            override fun count(bytes: Long) { w.used += bytes }
+        }
+        val loop = Reconciler(
+            store, held, this, releases, asks, ledger, { src }, dropLoose = { l -> step("drop loose", null); l.forEach { w.loose -= it } }, day = limit,
+            maps = { maps(it) }, givenUp = { givenUp }, now = { w.clock }, parallel = parallel, pool = tilePool, execute = {},
+        )
+
+        // The list, for the loop.
+        override fun list(): LoopAreas.Listing? = if (!readable) null else LoopAreas.Listing(
+            recs.map { r ->
+                LoopArea(
+                    Want(r.id, r.id, r.place.toLong(), listOf(Ask.USER), r.kept.area.shape, ZoomTriple.of(r.kept.area), flags = WantFlags(keep = r.pinned)), r.kept, r.asked, r.done, r.pinned, r.cancelled,
+                    gated = r.id in w.gated, settled = r.settled, resumes = r.resumes,
+                )
+            },
+            onDisk.count,
+        )
+        override fun began(area: LoopArea, tap: Asks.Tap?): Boolean = true.also { change(area.id) { it.copy(pinned = true, cancelled = false) } }
+        override fun ended(area: LoopArea, end: Reconciler.Ended) {
+            ends += end
+            if (end.whole) change(area.id) { it.copy(done = true, settled = true, resumes = false) }
+        }
+        private fun change(id: String, by: (Rec) -> Rec) = synchronized(lock) {
+            val next = recs.map { if (it.id == id) by(it) else it }
+            if (next != recs) { recs = next; save() }
+        }
+
+        fun save() {
+            count++
+            step("list", file)
+            ReplaceFile.write(file, MiniJson.encode(mapOf("count" to count, "areas" to recs.map { it.json() }))) { a, b -> step("list RENAME", b); ReplaceFile.atomicRename(a, b) }
+            onDisk = ReleaseList.Saved(recs.map { it.id }.toSet(), count)
+        }
+
+        // The user.
+        fun tap(id: String) { if (!loop.tap(id)) throw IOException("the tap of $id was not stored") }
+        fun add(r: Rec) = synchronized(lock) { if (recs.none { it.id == r.id }) { recs = recs + r; save() } }
+        fun remove(id: String) { if (recs.any { it.id == id }) releases.act(ReleaseLog.Kind.REMOVE, id) { l -> l.filterNot { it.id == id } }; loop.cancel(id) }
+        fun less(id: String, depth: Int) { if (recs.any { it.id == id }) releases.act(ReleaseLog.Kind.DETAIL, id) { l -> l.map { if (it.id == id) it.copy(id = "$id-", depth = depth) else it } } }
+
+        /** A start, or a wake: until it rests. */
+        fun rest() { loop.run() }
+
+        /** All that a user could tell apart, and what the loop goes by; without the times. */
+        fun state(): Map<String, Any?> = linkedMapOf(
+            "blocks" to store.all().filter { !it.staged }.map { h -> "${h.key} ${h.copyName} to ${h.copy.depth} ${store.content(h)?.tiles?.entries?.sortedBy { it.key }?.map { (i, t) -> i to t.bytes?.size }.hashCode()}" }.sorted(),
+            "staged" to store.all().filter { it.staged }.map { "${it.key} ${it.copyName}" }.sorted(),
+            "loose" to w.loose.keys.sorted(), "list" to recs.sortedBy { it.id }, "releases" to releases.open.map { it.kind }, "taps" to asks.all.map { it.area },
+            "ledger" to keptBy(recs).walk().flatMap { (k, _) -> BlockLayer.entries.map { l -> ledger.of(k, "s/${l.route}").let { Triple(k, it.failedRuns, it.worse?.first) } } }.filter { it.second > 0 || it.third != null }.toList(),
+            "standing" to recs.associate { r -> r.id to loop.standing(r.id)?.let { listOf(it.blocks, it.missing, it.newer, it.heldBack, it.tiles, it.tilesHeld, it.speaks) } },
+        )
+
+        /** Every want is met, or the source is known not to give it. */
+        fun assertMet(what: String) {
+            for (r in recs) if (r.done) {
+                val s = assertNotNull(loop.standing(r.id), what)
+                assertEquals(listOf(0, 0), listOf(s.missing - s.heldBack, s.newer), "$what: ${r.id}")
+            }
+        }
+    }
+
+    private fun keptBy(list: List<Rec>) = Blocks.wanted(list.map { it.kept }, Blocks.ELEVATION_TOP)
+
+    private fun folder(vararg recs: Rec): File = File(dir, "f${folders++}").also { at ->
+        at.mkdirs()
+        File(at, "list.json").writeText(MiniJson.encode(mapOf("count" to 1, "areas" to recs.map { it.json() })))
+    }
+
+    private fun phone(w: World, vararg recs: Rec) = Phone(folder(*recs), w)
+
+    /** [of] as a kill leaves it now: what is only ever replaced is shared, what is written in place is copied. */
+    private fun freeze(of: File): File {
+        val to = File(dir, "f${folders++}")
+        of.walk().forEach { f ->
+            val t = File(to, f.relativeTo(of).path)
+            when {
+                f.isDirectory -> t.mkdirs()
+                f.name.endsWith(ReplaceFile.TMP_SUFFIX) || f.name == "blocks.ledger" -> f.copyTo(t)
+                else -> Files.createLink(t.toPath(), f.toPath())
+            }
+        }
+        return to
+    }
+
+    private fun tilesOf(set: BlockSet): List<String> = set.walk().flatMap { (k, depth) -> ArrayList<String>().also { l -> BlockTiles.forEach(k, depth) { z, x, y -> l += "${k.layer.route}/$z/$x/$y.${k.layer.ext}" } } }.toList()
+    private fun asked(vararg recs: Rec, top: Int = Blocks.ELEVATION_TOP) = Blocks.wanted(recs.map { it.asked }, top)
+
+    /** Requests without the version they were of. */
+    private fun plain(requests: List<String>) = requests.map { it.substringAfter('/').replace(Regex("@[^/]*"), "") }
+
+    private class Scenario(val name: String, val begin: Phone.() -> Unit, vararg val acts: Phone.() -> Unit)
+
+    private val a = Rec("a")
+    private val b = Rec("b", place = 1)
+    private val scenarios = listOf(
+        Scenario("a new area", {}, { add(a) }, { tap("a") }, { rest() }),
+        Scenario("an area that overlaps, then the first goes", { w.fill(this, a) }, { add(b) }, { tap("b") }, { rest() }, { remove("a") }, { rest() }),
+        Scenario("an update", { w.fill(this, a); w.map = "v2" }, { tap("a") }, { rest() }),
+        Scenario("an update by itself, of two that overlap", { w.fill(this, a, b); w.map = "v2"; w.automatic = true }, { loop.opened() }, { rest() }),
+        Scenario("a version in the middle", { w.fill(this, a); w.map = "v2"; w.script = { n -> if (n >= 3) map = "v3" } }, { tap("a") }, { rest() }, { tap("a") }, { rest() }),
+        Scenario("less detail", { w.fill(this, a.copy(depth = 13)) }, { less("a", 12) }, { rest() }),
+        Scenario("a tile that fails and one that is none", { w.failing += "12/660/1440.pbf"; w.none += "12/661/1441.pbf" }, { add(a) }, { tap("a") }, { rest() }, { rest() }, { rest() }),
+        Scenario("loose tiles, not yet moved", { w.loosen(a); add(a.copy(done = true, settled = false)); w.automatic = true }, { loop.opened() }, { rest() }),
+        Scenario("the public host", { w.public = true; w.schema = MapSchema.PUBLIC }, { add(a) }, { tap("a") }, { rest() }),
+        Scenario("a source without versions", { w.map = ""; w.dem = ""; w.fill(this, a); w.clock += 400 * day }, { tap("a") }, { rest() }),
+        Scenario("remove, and another on the same ground", { w.fill(this, a) }, { remove("a") }, { add(a.copy(id = "c", place = 1)) }, { tap("c") }, { rest() }),
+    )
+
+    /** [recs] on the list, finished and held at the source's versions. */
+    private fun World.fill(p: Phone, vararg recs: Rec) {
+        for (r in recs) {
+            p.add(r)
+            assertTrue(p.loop.tap(r.id))
+        }
+        p.rest()
+        assertTrue(p.recs.all { it.done }, "${p.recs}")
+        requests.clear()
+        p.ends.clear()
+    }
+
+    /** All that [r] asks for lies loose. */
+    private fun World.loosen(r: Rec) = BlockLayer.entries.forEach { l ->
+        for ((k, depth) in Blocks.wanted(listOf(r.asked), Blocks.ELEVATION_TOP).walk()) if (k.layer == l) BlockTiles.forEach(k, depth) { z, x, y -> "${copyOf(l)}/$z/$x/$y.${l.ext}".let { loose[it] = bytes(l, it) } }
+    }
+
+    private fun begun(s: Scenario): Phone = Phone(folder(), World()).also { s.begin(it) }
+
+    private fun Phone.go(s: Scenario) {
+        while (w.acts < s.acts.size) {
+            s.acts[w.acts](this)
+            w.acts++
+        }
+    }
+
+    /** What lay in the folder and in the world at each step of [s], and the state it ended in. */
+    private fun steps(s: Scenario): Pair<List<Triple<String, File, World>>, Phone> {
+        val p = begun(s)
+        val out = ArrayList<Triple<String, File, World>>()
+        p.hook = { what, _ -> out += Triple("${s.name}, step ${out.size}, $what", freeze(p.at), p.w.copy()) }
+        p.go(s)
+        p.hook = { _, _ -> }
+        return out to p
+    }
+
+    /** Whoever deletes a saved block: a release on the disk names it and nobody wants it, or another file has all that is wanted. */
+    private fun Phone.watchDeletes(what: String) {
+        hook = { step, f ->
+            val name = f?.let { BlockName.parse(it.name) }
+            if (step == "DELETE" && name != null) {
+                val key = BlockKey(BlockLayer.entries.first { it.route == f.parentFile.parentFile.name }, name.z, name.x, name.y)
+                val list = (MiniJson.parseObject(File(at, "list.json").readText())["areas"] as List<*>).map { Rec.of(it as Map<*, *>) }
+                val to = keptBy(list).depth(key)
+                val others = store.files(key).filter { File(store.root, it.id).name != f.name }
+                val named = releases.open.any { it.blocks.shallowest(key) != null }
+                val staged = "staging" in f.path
+                assertTrue(
+                    named && to == null || others.any { (it.copy.depth ?: -1) >= (to ?: 0) } || staged && others.isNotEmpty(),
+                    "$what: $key to z${name.depth} goes, wanted to $to, named $named, beside ${others.map { it.id }}",
+                )
+            }
+        }
+    }
+
+    private fun every(steps: List<Triple<String, File, World>>, f: (String, File, World) -> Unit) = steps.forEach { (what, at, w) -> f(what, at, w) }
+
+    private fun timed(name: String, f: () -> Int) {
+        val t = System.nanoTime()
+        val n = f()
+        println("ReconcilerTest: $name: $n restarts in ${(System.nanoTime() - t) / 1_000_000} ms")
+    }
+
+    /** Invariants 3 and 4: killed at any step, the next process ends where the undisturbed one did, and asks again only for the open block. */
+    @Test
+    fun aKillAtAnyStepEndsAsTheUndisturbedRun() = timed("kill") {
+        var n = 0
+        for (s in scenarios) {
+            val (steps, whole) = steps(s)
+            val state = whole.state()
+            assertTrue(steps.size > 12, "${s.name}: ${steps.size} steps")
+            every(steps) { what, at, w ->
+                n++
+                val before = w.requests.size
+                val p = Phone(at, w)
+                p.watchDeletes(what)
+                p.loop.opened()
+                p.go(s)
+                p.rest()
+                p.hook = { _, _ -> }
+                assertEquals(state, p.state(), what)
+                val twice = w.requests.drop(before).filter { r -> r in w.requests.take(before) && w.failing.none { it in r } }
+                if (whole.w.map.isNotEmpty()) assertTrue(twice.map { keyOf(it) }.distinct().size <= 1, "$what: asked twice for $twice")
+                p.store.close()
+                at.deleteRecursively()
+            }
+        }
+        n
+    }
+
+    private fun keyOf(request: String): BlockKey = request.split('/').let { p -> BlockKey.of(BlockLayer.entries.first { it.route == p[1].substringBefore('@') }, p[2].toInt(), p[3].toInt(), p[4].substringBefore('.').toInt())!! }
+
+    /** A stop keeps every tile that came; no room at any step loses nothing. Both end where the undisturbed run did. */
+    @Test
+    fun aStopOrAFullPhoneAtAnyStepLosesNothing() = timed("stop and no room") {
+        var n = 0
+        for (s in scenarios) {
+            val (steps, whole) = steps(s)
+            val state = whole.state()
+            for ((i, step) in steps.withIndex()) if (i % 3 != 2) {
+                val (what, at, w) = step
+                n++
+                val before = w.requests.toList()
+                val p = Phone(at, w)
+                var once = false
+                p.hook = { h, _ ->
+                    if (!once && i % 3 == 0 && h == "ask") { once = true; p.loop.pause() }
+                    if (!once && i % 3 == 1 && h in setOf("WRITE", "list", "ledger APPEND", "asks WRITE", "release ENTRY")) { once = true; throw IOException("No space left on device") }
+                }
+                runCatching { p.loop.opened(); p.go(s) }.exceptionOrNull()?.let { if (it !is IOException) throw it }
+                p.hook = { _, _ -> }
+                p.go(s)
+                p.rest()
+                p.rest()
+                assertEquals(state, p.state(), "$what, then ${if (i % 3 == 0) "a stop" else "no room"}")
+                if (i % 3 == 0 && w.map.isNotEmpty()) {
+                    val twice = w.requests.drop(before.size).let { l -> l.filter { r -> (l + before).count { it == r } > 1 && w.failing.none { it in r } } }
+                    assertTrue(twice.map { keyOf(it) }.distinct().size <= 1, "$what, then a stop: asked twice for $twice")
+                }
+                p.store.close()
+                at.deleteRecursively()
+            }
+        }
+        n
+    }
+
+    /** Invariant 3: exactly what is missing is asked for, and a second run asks and writes nothing. */
+    @Test
+    fun aRunAsksForWhatIsMissingAndASecondForNothing() {
+        val w = World()
+        val p = phone(w, a)
+        p.loop.tap("a")
+        p.rest()
+        assertEquals(tilesOf(asked(a)).sorted(), plain(w.requests).sorted())
+        // Another area on part of the same ground: only what is new.
+        w.requests.clear()
+        p.add(b)
+        p.loop.tap("b")
+        p.rest()
+        assertEquals((tilesOf(asked(a, b)) - tilesOf(asked(a)).toSet()).sorted(), plain(w.requests).sorted())
+        p.assertMet("both")
+        w.requests.clear()
+        p.writes = 0
+        p.loop.opened()
+        p.rest()
+        p.rest()
+        assertEquals(listOf(0, 0), listOf(w.requests.size, p.writes))
+        // A new version of the map asks for the map alone.
+        w.map = "v2"
+        assertEquals(asked(a).walk().count { it.first.layer == BlockLayer.MAP }, p.loop.standing("a")!!.newer)
+        p.loop.tap("a")
+        p.rest()
+        assertEquals(tilesOf(asked(a)).filter { it.startsWith("osm") }.sorted(), plain(w.requests).sorted())
+        assertEquals(emptyList(), p.asks.all)
+    }
+
+    /** An area whose tiles still lie loose costs no request and none of the day's limit; until it is through, its record speaks. */
+    @Test
+    fun aFinishedAreaNotYetMovedCostsNoRequest() {
+        for (tapped in listOf(true, false)) {
+            val w = World()
+            w.loosen(a)
+            w.automatic = true
+            w.limit = 1
+            w.used = 1 // the day's limit is spent
+            val p = phone(w, a.copy(done = true, settled = false))
+            assertFalse(p.loop.standing("a")!!.speaks)
+            var spoke = false
+            p.hook = { _, _ -> if (p.recs.single().let { !it.settled } && p.loop.standing("a")!!.speaks) spoke = true }
+            if (tapped) p.loop.tap("a") else p.loop.opened()
+            p.rest()
+            assertEquals(listOf<Any>(0, 1L, 0), listOf(w.requests.size, w.used, w.loose.size), "tapped $tapped")
+            assertFalse(spoke)
+            val s = p.loop.standing("a")!!
+            assertEquals(listOf<Any>(true, 0, 0, s.tiles), listOf(s.speaks, s.missing, s.newer, s.tilesHeld))
+        }
+    }
+
+    /** What the download's end once did by itself: an Update killed before the older blocks went leaves none after the next start. */
+    @Test
+    fun anUpdateKilledBeforeTheOlderBlocksWentLeavesNone() {
+        val (steps, _) = steps(scenarios.first { it.name == "an update" })
+        val between = steps.filter { (_, at, w) -> BlockStore(File(at, "blocks")).use { s -> s.all().groupBy { it.key }.values.any { l -> l.count { !it.staged } > 1 } } && w.acts == 1 }
+        assertTrue(between.isNotEmpty())
+        for ((what, at, w) in between) {
+            // A start alone, with the source out of reach.
+            w.known = false
+            val p = Phone(at, w)
+            p.rest()
+            assertEquals(emptyList(), p.store.all().filter { !it.staged }.groupBy { it.key }.filterValues { it.size > 1 }.keys.toList(), what)
+        }
+    }
+
+    // ---- The public host ----
+
+    @Test
+    fun thePublicHostIsAskedForATapAlone() {
+        val w = World().apply { public = true; schema = MapSchema.PUBLIC; automatic = true }
+        val p = phone(w, a.copy(resumes = true), b.copy(done = true))
+        p.loop.opened()
+        p.rest()
+        assertEquals(emptyList(), w.requests.toList(), "an unfinished area, and a finished one that misses all its blocks")
+        p.loop.tap("a")
+        p.rest()
+        assertEquals(tilesOf(asked(a, top = Blocks.TRUNK_TOP)).sorted(), plain(w.requests).sorted())
+        w.requests.clear()
+        w.map = "v2"
+        p.rest()
+        assertEquals(emptyList(), w.requests.toList())
+        // A server's coarse elevation stays wanted, and is not asked of the public host.
+        assertTrue(tilesOf(asked(a)).size > tilesOf(asked(a, top = Blocks.TRUNK_TOP)).size)
+    }
+
+    /** Invariant 10: one tap, whatever is killed and restarted in it, asks the host for no more than its grant. */
+    @Test
+    fun aTapOverManyKillsKeepsToItsGrant() {
+        class Killed : Error("killed")
+        for (big in listOf(false, true)) {
+            val w = World().apply { public = true; schema = MapSchema.PUBLIC; if (big) tileBytes = 100_000 }
+            var at = folder(a.copy(depth = 14, wide = 6.0, dem = false))
+            var p = Phone(at, w)
+            assertTrue(p.loop.tap("a"))
+            var kills = 0
+            var bytes = 0L
+            while (kills < 12) {
+                val end = w.requests.size + if (big) 37 else 211
+                p.hook = { h, _ -> if (h == "ask" && w.requests.size >= end) throw Killed() }
+                val frozen = runCatching { p.rest() }.exceptionOrNull()
+                if (frozen == null) break
+                kills++
+                p.hook = { _, _ -> }
+                p.store.close()
+                at = freeze(at)
+                p = Phone(at, w)
+            }
+            p.hook = { _, _ -> }
+            p.rest()
+            assertTrue(p.ends.lastOrNull()?.reason.let { it == null || it == Reconciler.Reason.GRANT })
+            bytes += w.requests.size.toLong() * (if (big) 100_004 else 0)
+            assertTrue(w.requests.size <= AreaLimit.DIRECT_MAX_TILES && bytes <= AreaLimit.DIRECT_MAX_BYTES, "${w.requests.size} requests, $bytes bytes")
+            assertTrue(if (big) bytes > AreaLimit.DIRECT_MAX_BYTES / 3 else w.requests.size > AreaLimit.DIRECT_MAX_TILES / 3, "$kills kills left ${w.requests.size} requests")
+            // Nothing more until the next tap, which has a grant of its own.
+            val n = w.requests.size
+            p.rest()
+            assertEquals(n, w.requests.size)
+            assertFalse(p.recs.single().done)
+            p.loop.tap("a")
+            p.rest()
+            assertTrue(w.requests.size > n)
+        }
+    }
+
+    // ---- Failures ----
+
+    @Test
+    fun aBlockThatFailsThreePassesIsHeldBackUntilATap() {
+        val w = World().apply { failing += "12/660/1440.pbf" }
+        val p = phone(w, a)
+        p.loop.tap("a")
+        fun failures() = w.requests.count { "12/660/1440.pbf" in it }
+        for (run in 1..3) {
+            p.rest()
+            assertEquals(2 * run, failures(), "once, and once more in the pass")
+        }
+        assertEquals(emptyList(), p.asks.all, "a tap ends when all that is left is held back")
+        assertEquals(1, p.loop.standing("a")!!.heldBack)
+        p.rest()
+        assertEquals(6, failures())
+        p.loop.tap("a")
+        p.rest()
+        assertEquals(8, failures())
+        w.failing.clear()
+        p.rest()
+        assertTrue(p.recs.single().done)
+        assertEquals(tilesOf(asked(a)).size + 8, w.requests.size, "nothing else was asked for twice")
+        // Losing the source holds nothing back.
+        val x = World().apply { away = true }
+        val q = phone(x, a)
+        q.loop.tap("a")
+        repeat(4) { q.rest() }
+        assertEquals(Reconciler.Reason.NETWORK, q.ends.last().reason)
+        assertEquals(0, q.loop.standing("a")!!.heldBack)
+        x.away = false
+        q.rest()
+        assertTrue(q.recs.single().done)
+    }
+
+    @Test
+    fun whatIsWorseIsAskedForOnceAVersion() {
+        val w = World()
+        val p = phone(w)
+        w.fill(p, a)
+        // The server lost its own map and gives the public one.
+        w.schema = MapSchema.PUBLIC
+        w.map = "v2"
+        val maps = tilesOf(asked(a)).count { it.startsWith("osm") }
+        repeat(3) {
+            p.loop.tap("a")
+            p.rest()
+            assertEquals(maps, w.requests.size)
+        }
+        assertEquals(setOf("s/osm@v1"), p.store.all().filter { it.layer == BlockLayer.MAP }.map { it.copyName }.toSet())
+        assertEquals(emptyList(), p.asks.all)
+        w.map = "v3"
+        w.schema = MapSchema.OUTDOORS
+        p.loop.tap("a")
+        p.rest()
+        assertEquals(setOf("s/osm@v3"), p.store.all().filter { it.layer == BlockLayer.MAP }.map { it.copyName }.toSet())
+    }
+
+    /** Two servers behind one address that answer in turn: each block is fetched once a tap. */
+    @Test
+    fun twoVersionsInTurnEndTheTap() {
+        val w = World()
+        val p = phone(w)
+        w.fill(p, a)
+        w.map = "v2"
+        w.script = { n -> map = if ((n / 5) % 2 == 0) "v2" else "v3" }
+        p.loop.tap("a")
+        repeat(3) { p.rest() }
+        val maps = tilesOf(asked(a)).count { it.startsWith("osm") }
+        assertTrue(w.requests.size <= 4 * maps, "${w.requests.size} requests for $maps tiles")
+        val n = w.requests.size
+        p.rest()
+        assertEquals(n, w.requests.size)
+        assertTrue(p.recs.single().done)
+    }
+
+    @Test
+    fun aListThatCannotBeReadStopsEverything() {
+        val w = World()
+        val p = phone(w)
+        w.fill(p, a, b)
+        w.map = "v2"
+        val state = p.store.all().map { it.id }.toSet()
+        p.releases.act(ReleaseLog.Kind.REMOVE, "b") { l -> l.filterNot { it.id == "b" } }
+        p.loop.tap("a")
+        p.readable = false
+        p.rest()
+        assertEquals(state, p.store.all().map { it.id }.toSet())
+        assertEquals(emptyList(), w.requests.toList())
+        // In the middle of a pass too: what came is kept aside.
+        p.readable = true
+        p.hook = { h, _ -> if (h == "ask" && w.requests.size == 3) p.readable = false }
+        p.rest()
+        assertEquals(Reconciler.Reason.UNREADABLE, p.ends.last().reason)
+        p.hook = { _, _ -> }
+        p.readable = true
+        p.rest()
+        p.assertMet("read again")
+        assertEquals(w.requests.toSet().size, w.requests.size)
+    }
+
+    @Test
+    fun aDamagedTileIsFetchedOnce() {
+        val w = World()
+        val p = phone(w)
+        w.fill(p, a)
+        val h = p.store.all().first { it.layer == BlockLayer.MAP && !it.key.isTrunk }
+        p.store.close()
+        File(p.store.root, h.id).let { f -> f.writeBytes(f.readBytes().also { it[it.size - 1]++ }) }
+        val q = Phone(p.at, w)
+        assertNull(q.store.content(q.store.files(h.key).single()))
+        assertEquals(1, q.loop.standing("a")!!.missing)
+        q.loop.tap("a")
+        q.rest()
+        assertEquals(1, w.requests.size)
+        q.assertMet("mended")
+        q.store.close()
+        Phone(p.at, w).let { it.loop.opened(); it.rest() }
+        assertEquals(1, w.requests.size)
+    }
+
+    // ---- Whose turn ----
+
+    @Test
+    fun theDaysLimitStopsTheAppAndNotATap() {
+        val w = World()
+        val p = phone(w)
+        w.fill(p, a)
+        w.map = "v2"
+        w.automatic = true
+        w.limit = 60
+        p.loop.opened()
+        p.rest()
+        assertEquals(Reconciler.Reason.DAY, p.ends.last().reason)
+        assertTrue(w.used >= 60 && w.requests.size <= 5, "the open block is finished: ${w.requests.size}")
+        assertTrue(p.recs.single().done, "a finished area stays finished")
+        val used = w.used
+        p.loop.tap("a")
+        p.rest()
+        p.assertMet("tapped")
+        assertEquals(used, w.used)
+    }
+
+    @Test
+    fun aGatedAreaWaitsAndATapIsKept() {
+        val w = World().apply { gated = setOf("a"); automatic = true }
+        val p = phone(w, a)
+        p.loop.tap("a")
+        p.loop.opened()
+        p.rest()
+        assertEquals(listOf(0, 1), listOf(w.requests.size, p.asks.all.size))
+        w.gated = emptySet()
+        p.rest()
+        assertTrue(p.recs.single().done)
+    }
+
+    @Test
+    fun aRaiseLeftForLaterIsNotFetchedAndLosesNothing() {
+        val w = World()
+        val p = phone(w)
+        w.fill(p, a)
+        p.remove("a")
+        p.add(a.copy(id = "c", depth = 13, held = 12, done = true))
+        p.rest()
+        p.loop.tap("c")
+        w.requests.clear()
+        p.rest()
+        assertTrue(w.requests.none { "/13/" in it })
+        p.assertMet("at the depth it holds")
+    }
+
+    @Test
+    fun aMountedMapMeetsItsGround() {
+        val w = World()
+        val p = phone(w, a.copy(dem = false))
+        p.maps = { k -> if (k.isTrunk) emptyList() else listOf(BlockCopy("m", "map:m", 14, 0, origin = BlockOrigin.PACK)) }
+        p.loop.tap("a")
+        p.rest()
+        assertTrue(w.requests.all { keyOf(it).isTrunk } && w.requests.isNotEmpty())
+        // The map is taken away: its ground is missing, and nothing else.
+        w.requests.clear()
+        p.maps = { emptyList() }
+        assertTrue(p.loop.standing("a")!!.let { it.speaks && it.missing > 0 && it.newer == 0 })
+        p.loop.tap("a")
+        p.rest()
+        assertTrue(w.requests.none { keyOf(it).isTrunk })
+    }
+
+    /** "Update from ...": the old source's blocks go with the new ones' commits, and one that does not come keeps it. */
+    @Test
+    fun aDatasetGivenUpIsReplacedBlockByBlock() {
+        val w = World()
+        val p = phone(w)
+        w.fill(p, a)
+        w.name = "t"
+        p.loop.tap("a")
+        p.rest()
+        assertEquals(emptyList(), w.requests.toList(), "another source alone is no reason")
+        w.failing += "12/660/1440.pbf"
+        p.givenUp = setOf("s/osm", "s/dem")
+        p.loop.tap("a")
+        p.rest()
+        val saved = p.store.all().filter { !it.staged }
+        assertEquals(listOf("s/osm@v1" to keyOf("t/osm@v1/12/660/1440.pbf")), saved.filter { it.copyName.startsWith("s/") }.map { it.copyName to it.key })
+        assertEquals(asked(a).walk().count(), saved.size)
+    }
+
+    // ---- With its threads ----
+
+    /** Three blocks at once and six tiles: a Remove in the middle leaves nothing of the area and all of the other. */
+    @Test
+    fun aRemoveBesideThreeOpenBlocks() {
+        for (round in 0 until 25) {
+            val w = World()
+            val p = Phone(folder(), w, parallel = 3)
+            w.fill(p, b)
+            p.add(a)
+            p.loop.tap("a")
+            val at = 1 + round % 8
+            val removed = java.util.concurrent.CountDownLatch(1)
+            var remover: Thread? = null
+            w.script = { n -> if (n == at) remover = thread { p.remove("a"); removed.countDown() } }
+            p.rest()
+            remover?.join()
+            p.rest()
+            assertEquals(listOf("b"), p.recs.map { it.id }, "round $round")
+            assertEquals(asked(b).walk().map { it.first.toString() }.toSet(), p.store.all().map { it.key.toString() }.toSet(), "round $round")
+            p.assertMet("round $round")
+        }
+    }
+
+    private companion object {
+        private fun bytesOf(vararg b: Int) = ByteArray(b.size) { b[it].toByte() }
+        val PNG_HEAD = bytesOf(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
+        val PNG_END = bytesOf(0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82)
+    }
+}

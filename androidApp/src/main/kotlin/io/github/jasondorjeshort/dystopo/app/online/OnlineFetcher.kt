@@ -344,13 +344,14 @@ class OnlineFetcher(
     /**
      * T572a: tile [path] of [route] from [source] (its key) alone, at the version it has now, for a download that saves it in a
      * block: held already, else over the network and **not stored here**. The answer says which copy it is of and its schema.
+     * T573a: [fresh]: over the network although it is held, for the refresh of a block whose source names no version.
      */
-    fun getForBlock(source: String, route: String, path: String): Fetch {
+    fun getForBlock(source: String, route: String, path: String, fresh: Boolean = false): Fetch {
         val s = sourceList.firstOrNull { it.key == source } ?: return Fetch.Unavailable("no source $source")
         requests.incrementAndGet()
         maybeCheckVersions(s)
         val copy = s.prefix(route)
-        held.read(copy, path)?.let {
+        if (!fresh) held.read(copy, path)?.let {
             cacheHits.incrementAndGet()
             s.cacheHits.incrementAndGet()
             return Fetch.Hit(it, cached = true, source = s.key, copy = copy, schema = held.schema(copy, path))

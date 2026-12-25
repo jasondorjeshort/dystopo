@@ -130,8 +130,12 @@ class BlockPlan(
     /** The met blocks whose source has newer data. */
     fun toRefresh(): Sequence<BlockNeed> = needs().filter { it.state == BlockState.STALE }
 
-    private fun needs(): Sequence<BlockNeed> = if (wanted == null) emptySequence() else asked?.walk().orEmpty().mapNotNull { (key, depth) ->
-        if (offer(key) == null) null else wanted.depth(key)?.let { judged(key, minOf(depth, it)) }
+    private fun needs(): Sequence<BlockNeed> = if (wanted == null) emptySequence() else asked?.walk().orEmpty().mapNotNull { (key, _) -> need(key) }
+
+    /** [key] as [standings] has it; null where it is not asked for or has no source. */
+    fun need(key: BlockKey): BlockNeed? {
+        if (offer(key) == null) return null
+        return judged(key, minOf(asked?.depth(key) ?: return null, wanted?.depth(key) ?: return null))
     }
 
     /** Every block asked for, with what it needs or [BlockState.MET]; nothing without a source. As [toFetch], made as it is walked. */
@@ -165,10 +169,10 @@ class BlockPlan(
         val since = sinceMs != null && pick.fetchedAtMs >= sinceMs
         if (since && pick.dataset == offer.dataset) return BlockState.MET
         // Asked only for what a commit would keep: a block to this depth, at the source's rank, or at the pick's where that is not known.
-        val gives = sourceRank(held, offer, to)
+        val gives = sourceRank(key, held, offer, to)
         val coming = BlockCopy("", offer.dataset, to, gives ?: pick.rank, clock.of(offer.version), nowMs)
         return when {
-            !wins(coming, held, to) -> BlockState.MET
+            !wins(key, coming, held, to) -> BlockState.MET
             gives != null && gives > pick.rank -> BlockState.BETTER
             !since && !isProtected(key, pick) && newer(offer, pick, key) -> BlockState.STALE
             else -> BlockState.MET
@@ -179,17 +183,27 @@ class BlockPlan(
      * Whether [arrived] takes the place of [rivals]: the pick's steps, all of them, against other datasets; against older copies of
      * its own only what the tiles are worth ([BlockPick.compareWorth]), and of two worth the same the one that arrived.
      */
-    private fun wins(arrived: BlockCopy, rivals: List<BlockCopy>, depth: Int?): Boolean = rivals.all {
-        if (it.dataset == arrived.dataset) BlockPick.compareWorth(arrived, it, depth) >= 0 else (BlockPick.compare(arrived, it, depth)?.second ?: 0) > 0
+    private fun wins(key: BlockKey, arrived: BlockCopy, rivals: List<BlockCopy>, depth: Int?): Boolean = rivals.all {
+        if (it.dataset == arrived.dataset) BlockPick.compareWorth(arrived, counted(key, it, depth), depth) >= 0 else (BlockPick.compare(arrived, it, depth)?.second ?: 0) > 0
+    }
+
+    /**
+     * [copy] of the source's as far as it counts against a newer one of its own dataset: by the levels wanted, [depth]. Deeper ones that
+     * no area wants any more, and the rank an elevation block had for them and kept when it was cut, would else keep it for good.
+     */
+    private fun counted(key: BlockKey, copy: BlockCopy, depth: Int?): BlockCopy {
+        if (depth != null || copy.origin != BlockOrigin.SOURCE || depth == null) return copy // RED
+        val rank = if (key.layer == BlockLayer.ELEVATION && !key.isTrunk) minOf(copy.rank, depth) else copy.rank
+        return copy.copy(depth = copy.depth?.let { minOf(it, depth) }, rank = rank)
     }
 
     /**
      * The rank the source would give: what a block already here from it has, marked or not, until a listing says otherwise for
      * another version; without one, what is known of the source.
      */
-    private fun sourceRank(held: List<BlockCopy>, offer: SourceOffer, depth: Int): Int? {
+    private fun sourceRank(key: BlockKey, held: List<BlockCopy>, offer: SourceOffer, depth: Int): Int? {
         val own = BlockPick.pick(held.filter { it.dataset == offer.dataset && it.completeTo(depth) }, depth)?.copy ?: return offer.rank
-        return if (offer.listed && clock.of(offer.version) != own.version) offer.rank else own.rank
+        return if (offer.listed && clock.of(offer.version) != own.version) offer.rank else counted(key, own, depth).rank
     }
 
     private fun stands(note: WorseNote, offer: SourceOffer, key: BlockKey): Boolean =
@@ -249,7 +263,7 @@ class BlockPlan(
         val kept = clock.of(if (file || had == null || depth == null) arrived else arrived.copy(depth = minOf(had, depth)))
         val out = givenUp(key) - arrived.dataset
         val (replaced, rivals) = all.map(clock::of).partition { it.id in replacing || it.dataset in out }
-        val wins = wins(kept, rivals, depth)
+        val wins = wins(key, kept, rivals, depth)
         if (!wins && !file && !isProtected(key, kept)) {
             return CommitAct.Worse(offer(key)?.takeIf { it.dataset == arrived.dataset }?.let { WorseNote(it.dataset, it.version, nowMs) })
         }

@@ -213,4 +213,15 @@ class BlockRefreshPlanTest {
         assertTrue(BlockRefreshPlan.plan(input(listOf(w.copy(flags = w.flags.copy(keep = false))), sets = { all(w) })).steps.isEmpty())
         assertTrue(BlockRefreshPlan.plan(input(listOf(w.copy(pack = "p")), sets = { all(w) })).steps.isEmpty())
     }
+
+    /** A block whose tiles lie on the phone already costs nothing: it waits for no day and uses none up. */
+    @Test
+    fun whatLiesOnThePhoneWaitsForNoDay() {
+        val a = want("a", -121.90)
+        val i = input(listOf(a), allowance = RefreshAllowance(limitBytes = 10, usedTodayBytes = 10))
+        val free = keys(a).filter { it.layer == BlockLayer.MAP }.toSet()
+        val plan = BlockRefreshPlan.plan(BlockRefreshInput(i.wants, i.sets, i.plan, bytes = { if (it.key in free) 0L else 10L }, allowance = i.allowance, nowMs = now))
+        assertEquals(free, plan.today().map { it.need.key }.toSet())
+        assertEquals(keys(a).size - free.size + 1, plan.daysLeft)
+    }
 }

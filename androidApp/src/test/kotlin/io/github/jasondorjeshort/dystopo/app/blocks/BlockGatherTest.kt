@@ -593,6 +593,49 @@ class BlockGatherTest {
         assertEquals(listOf("noted $dem", "changed $dem", "noted $map", "changed $map"), order.distinct())
     }
 
+    /** T573a: the plan looks at each file for itself: what two of them have together is made one, without a request. */
+    @Test
+    fun twoFilesThatHaveItAllTogetherAreMadeOne() {
+        val w = world()
+        // Each has a damaged tile, another one.
+        for (bad in listOf(3, 9)) {
+            val h = w.store.commit(content(dem, BlockGather.metaOf("s/dem@v1"), tiles(dem)))
+            w.store.close()
+            val text = tiles(dem)[bad].let { (z, x, y) -> bytes("s/dem@v1", z, x, y) }
+            val f = File(w.root, h.id)
+            val at = f.readBytes().let { b -> (0..b.size - text.size).first { i -> text.indices.all { b[i + it] == text[it] } } }
+            f.writeBytes(f.readBytes().also { it[at]++ })
+            assertNull(w.store.content(h))
+        }
+        assertEquals(listOf<Int?>(13, 13), w.store.copies(dem).map { it.copy.depth })
+        assertEquals(State.COMMITTED, w.gather().gather(want(dem)).state)
+        assertEquals(emptyList(), w.asked.toList())
+        assertEquals(listOf<Int?>(15), w.store.copies(dem).map { it.copy.depth })
+        w.whole(dem, "s/dem@v1")
+    }
+
+    /** T573a: where the source names no version the new copy has the old one's name: all of it is asked for, but what a stop kept aside since. */
+    @Test
+    fun aRefreshFromASourceWithoutVersionsAsksAnew() {
+        val w = world { version = "" }
+        w.store.commit(content(dem, BlockGather.metaOf("s/dem"), tiles(dem)))
+        w.putLoose("s/dem", tiles(dem).take(2))
+        assertEquals(State.HELD, w.gather().gather(want(dem)).state)
+        val g = w.gather()
+        w.onAsk = { if (w.asked.size == 6) g.stop() }
+        assertEquals(State.STAGED, g.gather(want(dem), since = 1_000).state)
+        assertTrue(w.asked.all { it.fresh })
+        assertEquals(1, w.store.files(dem).count { !it.staged }, "what is held stays until all of the new one is there")
+        w.onAsk = {}
+        val end = w.gather().gather(want(dem), since = 1_000)
+        assertEquals(State.COMMITTED, end.state, end.why)
+        assertEquals(21, w.asked.size, "none is asked for twice")
+        assertEquals(listOf(5_000L), w.store.files(dem).map { it.fetchedAtMs })
+        // The next one asks anew again.
+        w.gather().gather(want(dem), since = 6_000)
+        assertEquals(42, w.asked.size)
+    }
+
     /** T398: a view's tile made from a coarser zoom is not good enough for a download. */
     @Test
     fun aViewsCoarseCopyIsAskedForAnew() {

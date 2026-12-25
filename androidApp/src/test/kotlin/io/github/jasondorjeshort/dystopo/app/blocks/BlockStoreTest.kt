@@ -4,6 +4,7 @@ import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
+import io.github.jasondorjeshort.dystopo.areas.BlockClock
 import io.github.jasondorjeshort.dystopo.areas.BlockContent
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
@@ -339,6 +340,97 @@ class BlockStoreTest {
         assertEquals(5, s.commit(block(map, v2, 3, at = 5)).fetchedAtMs) // another version's has its own
         assertEquals(1_001, store().copies(map).first { it.id == second.id }.fetchedAtMs)
         assertTrue(holds(store(), block(map, v1, 2)))
+    }
+
+    /** T573a: fetched while the clock was a year ahead: it would win every pick, and hand its date on to all that come after it. */
+    @Test
+    fun aNewFileDoesNotTakeADateAhead() {
+        val day = 24L * 3600 * 1000
+        val now = BlockClock.WRITTEN_MS + 30 * day
+        fun at(ms: Long) = BlockStore(root, 4, syncFolder = {}, clock = { BlockClock(ms, BlockClock.WRITTEN_MS) }).also { stores += it }
+        val first = at(now + 365 * day).commit(block(map, v1, 1, at = now + 365 * day))
+        assertEquals(now + 365 * day, first.fetchedAtMs)
+        val s = at(now)
+        assertEquals(0L, s.copies(map).single().copy.fetchedAtMs, "no date, once the clock is right")
+        val second = s.commit(block(map, v1, 2, at = now))
+        assertEquals(now, second.fetchedAtMs)
+        assertEquals(second.id, BlockPick.pick(s.copies(map).map { it.copy }, 14)!!.copy.id)
+        assertEquals(listOf(second.id, first.id), s.files(map).map { it.id }, "the reader asks the new one first")
+        // A clock back in 1970 says nothing of any date.
+        assertEquals(now, at(5).copies(map).first { it.id == second.id }.copy.fetchedAtMs)
+        assertEquals(now + 1, at(now).commit(block(map, v1, 3, at = 5)).fetchedAtMs)
+    }
+
+    /** T573a: the older file that a kill, or a folder that could not be synced, kept from going. */
+    @Test
+    fun twoCopiesAfterAKillBecomeOne() {
+        val z9 = BlockKey(BlockLayer.MAP, 9, 82, 180)
+        val other = BlockKey(BlockLayer.MAP, 11, 332, 722)
+        val lacking = BlockKey(BlockLayer.MAP, 11, 333, 722)
+        val file = BlockKey(BlockLayer.MAP, 11, 334, 722)
+        val aside = BlockKey(BlockLayer.MAP, 11, 335, 722)
+        store().run {
+            for (k in listOf(map, z9)) { commit(block(k, v1, 1)); commit(block(k, v2, 2, at = 20)) }
+            commit(block(other, v1, 1))
+            // The newer one has less: both stay.
+            commit(block(lacking, v1, 1)); commit(block(lacking, v2, 2, at = 20, depth = 13))
+            // Two sources, or a file's: none is the other's double.
+            commit(block(file, v1, 1)); commit(block(file, BlockMeta.of("server", BlockVersion("v1", 1_000), BlockOrigin.FILE, "a"), 1, at = 20))
+            // What a stop kept aside is in the saved file, byte for byte.
+            stage(BlockContent(aside, v1, 30, tiles(aside, 1).filterKeys { it < 9 })); commit(block(aside, v1, 1, at = 20))
+        }
+        val s = store()
+        s.warm()
+        assertEquals(listOf("v2"), s.copies(map).map { it.meta.version.name })
+        assertEquals(listOf("v2"), s.copies(z9).map { it.meta.version.name })
+        assertTrue(holds(s, block(map, v2, 2)))
+        assertEquals(listOf(1, 2, 2), listOf(other, lacking, file).map { s.copies(it).size })
+        assertEquals(emptyList(), s.staged(aside))
+        assertEquals(1, s.copies(aside).size)
+        // While the folder cannot be synced nothing goes, and one that does not read back frees nothing.
+        for (bad in listOf("sync", "bytes")) {
+            val at = File(dir, "bad-$bad")
+            store(at).run { commit(block(map, v1, 1)); commit(block(map, v2, 2, at = 20)) }
+            if (bad == "bytes") named(at, v2).let { f -> flip(f, f.length().toInt() - 1) }
+            val t = store(at, sync = { if (bad == "sync") throw IOException("no") })
+            t.warm()
+            assertTrue(holds(t, block(map, v1, 1)), bad)
+        }
+    }
+
+    /** T573a: a writer frees what it replaces itself, once it knows that it may. */
+    @Test
+    fun aBlockBeingWrittenIsNotCleared() {
+        store().commit(block(map, v1, 1))
+        var works = false
+        val s = store(sync = { if (!works) throw IOException("no") })
+        val old = s.copies(map).single()
+        s.commit(block(map, v2, 2, at = 20), listOf(old.id))
+        works = true
+        s.warm()
+        assertEquals(2, s.copies(map).size)
+        s.warm()
+        assertEquals(2, s.copies(map).size)
+        val next = store()
+        next.warm()
+        assertEquals(listOf("v2"), next.copies(map).map { it.meta.version.name })
+    }
+
+    /** T573a: the disk refuses a file: that is asked once, not for every tile of every block. */
+    @Test
+    fun aFileThatFailsIsOpenedOncePerReload() {
+        val c = block(map, v1, 1)
+        store().commit(c)
+        // A folder under a block's name: there, and no open of it succeeds.
+        val bad = File(root, "osm/${BlockMeta.of("server", BlockVersion("v0")).id}/11-331-722_14_2_10.dyb1").also { it.mkdirs() }
+        val s = store()
+        val h = s.copies(map).single()
+        repeat(20) { i -> assertContentEquals(c.tiles[0]!!.bytes, s.tile(h, 11, 331, 722).here().bytes, "$i") }
+        assertEquals(2, s.trouble().readErrors, "when it was listed, and once more")
+        assertEquals(1, s.trouble().suspect.size)
+        bad.delete()
+        s.reload()
+        assertEquals(emptyList(), s.trouble().suspect)
     }
 
     @Test
