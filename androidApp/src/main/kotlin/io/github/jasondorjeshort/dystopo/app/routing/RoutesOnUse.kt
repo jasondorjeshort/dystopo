@@ -448,13 +448,29 @@ object RouteStop {
     /**
      * Pure (`RoutesOnUseTest`): the blocks without a piece that may better [r], the likeliest first, by the search's own account
      * ([met], [MetGaps]): of a route those it met under its cost ([comparable]: the cost is in the measure they were met in); where it
-     * found none, those the ends' roads run into, and [gap]. None of any other failure.
+     * found none, or ended at its limit, or a drive had no major roads to go on over, those the ends' roads run into, and [gap].
+     * None of any other failure.
      */
     fun gaps(r: RouteResult, met: List<MetGaps.Gap>, comparable: Boolean = true, at: (Square) -> PieceFinder.At): List<Square> = when {
         r is RouteResult.Found -> met.filter { !comparable || it.bound < r.plan.cost }.map { Square(it.x, it.y) }
-        (r as RouteResult.Failed).reason == RouteFailure.NOT_CONNECTED -> (met.map { Square(it.x, it.y) } + gap(r, at)).distinct()
+        (r as RouteResult.Failed).reason in UNJOINED -> (met.map { Square(it.x, it.y) } + gap(r, at)).distinct()
         else -> emptyList()
     }.filter { at(it).missing }
+
+    /** The failures of two ends that are on the network and were not joined: a piece still to be built may join them. */
+    val UNJOINED = setOf(RouteFailure.NOT_CONNECTED, RouteFailure.SEARCH_LIMIT, RouteFailure.ROADS_MISSING)
+
+    /**
+     * Pure (`RoutesOnUseTest`): whether a block without a piece lies nearer to an end of [r] than the network it was planned on: within
+     * [snapM] of the end that is off the network, or nearer than where the route joins it. A better road may lie there.
+     */
+    fun beside(r: RouteResult, from: Pair<Double, Double>, to: Pair<Double, Double>, snapM: Double, at: (Square) -> PieceFinder.At): Boolean {
+        fun lacks(p: Pair<Double, Double>, m: Double) = RouteBlocks.near(p.first, p.second, m).any { at(it).missing }
+        return when (r) {
+            is RouteResult.Found -> lacks(from, r.plan.start.distanceM) || lacks(to, r.plan.end.distanceM)
+            is RouteResult.Failed -> r.reason == RouteFailure.START_OFF_NETWORK && lacks(from, snapM) || r.reason == RouteFailure.END_OFF_NETWORK && lacks(to, snapM)
+        }
+    }
 
     /** Pure (`RoutesOnUseTest`): the blocks without a piece just beyond where [f]'s way stops: a road drawn to end short of the border runs into none. */
     fun gap(f: RouteResult.Failed, at: (Square) -> PieceFinder.At): List<Square> {
@@ -465,13 +481,17 @@ object RouteStop {
     /** Pure (`RoutesOnUseTest`): why the way stops at the point, by what [at] says of the blocks around it; [leftOut]: those that failed, [refused]: those there was no memory for, [building]: those at work now. [gaps]: the blocks still to be built that the ends' roads run into, wherever ([gaps]). */
     fun why(lat: Double, lon: Double, at: (Square) -> PieceFinder.At, leftOut: (Square) -> Boolean, refused: (Square) -> Boolean, gaps: Collection<Square> = emptyList(), building: (Square) -> Boolean): Why {
         val beyond = beyond(lat, lon).map { it to at(it) }
-        val missing = (beyond.filter { it.second.missing }.map { it.first } + gaps).distinct()
-        return when {
-            missing.any(building) -> Why.PREPARING
-            missing.isNotEmpty() -> if (missing.all(leftOut)) Why.UNREAD else if (missing.all { leftOut(it) || refused(it) }) Why.REFUSED else Why.UNBUILT
-            beyond.any { !it.second.held } -> Why.EDGE
-            else -> Why.ENDS
-        }
+        return missing((beyond.filter { it.second.missing }.map { it.first } + gaps).distinct(), leftOut, refused, building)
+            ?: if (beyond.any { !it.second.held }) Why.EDGE else Why.ENDS
+    }
+
+    /** What became of the blocks [missing]; null: there are none. */
+    private fun missing(missing: Collection<Square>, leftOut: (Square) -> Boolean, refused: (Square) -> Boolean, building: (Square) -> Boolean): Why? = when {
+        missing.isEmpty() -> null
+        missing.any(building) -> Why.PREPARING
+        missing.all(leftOut) -> Why.UNREAD
+        missing.all { leftOut(it) || refused(it) } -> Why.REFUSED
+        else -> Why.UNBUILT
     }
 
     /**
@@ -482,19 +502,27 @@ object RouteStop {
     fun sentence(fromStart: Boolean, place: String?, m: Double, why: Why, units: ContourUnits, drive: Boolean): String {
         val ways = if (drive) "roads open to cars" else "trails and roads"
         val where = (place?.let { "near $it, " } ?: "") + UnitFormat.distance(m, units)
-        val head = if (why == Why.EDGE || why == Why.ENDS) "No way through" else "No route yet"
-        return head + (if (fromStart) ": the $ways from the start stop $where from the end." else ": the $ways to the end begin $where from the start.") + when (why) {
-            Why.PREPARING -> " Part of the map is still being prepared."
-            Why.UNBUILT -> " Part of the map was not prepared; plan the route again to go on."
-            Why.REFUSED -> " Part of the map was not prepared: it needs more memory than this phone has free."
-            Why.UNREAD -> " Part of the map could not be read."
-            Why.EDGE -> " The downloaded map ends there."
-            Why.ENDS -> ""
-        }
+        val head = if (why == Why.EDGE || why == Why.ENDS) "No way through" else NO_ROUTE_YET
+        return head + (if (fromStart) ": the $ways from the start stop $where from the end." else ": the $ways to the end begin $where from the start.") + tail(why)
     }
 
-    /** [f] with [sentence] for its line, where it says where the way stops; any other as it is. [name]: the nearest named place to a point. */
+    private const val NO_ROUTE_YET = "No route yet"
+
+    private fun tail(why: Why): String = when (why) {
+        Why.PREPARING -> " Part of the map is still being prepared."
+        Why.UNBUILT -> " Part of the map was not prepared; plan the route again to go on."
+        Why.REFUSED -> " Part of the map was not prepared: it needs more memory than this phone has free."
+        Why.UNREAD -> " Part of the map could not be read."
+        Why.EDGE -> " The downloaded map ends there."
+        Why.ENDS -> ""
+    }
+
+    /**
+     * [f] with [sentence] for its line, where it says where the way stops; any other as it is. [name]: the nearest named place to a point.
+     * A search that ended at its limit knows no such place: "No route yet" and why, while there are [gaps].
+     */
     fun named(f: RouteResult.Failed, at: (Square) -> PieceFinder.At, leftOut: (Square) -> Boolean, refused: (Square) -> Boolean, building: (Square) -> Boolean, name: (Double, Double) -> String?, units: ContourUnits, drive: Boolean, gaps: Collection<Square> = emptyList()): RouteResult.Failed {
+        if (f.reason == RouteFailure.SEARCH_LIMIT) return missing(gaps, leftOut, refused, building)?.let { f.copy(message = "$NO_ROUTE_YET." + tail(it), details = f.details + linkedMapOf("stopWhy" to it.code, "search" to f.message)) } ?: f
         val lat = f.details["stopLat"] as? Double ?: return f
         val lon = f.details["stopLon"] as? Double ?: return f
         val m = f.details["stopM"] as? Double ?: return f
@@ -647,13 +675,19 @@ fun preparingLine(done: Int, total: Int): String = String.format(java.util.Local
 const val MAP_UPDATED = "Map updated since this was built"
 
 /** Pure, tested: a failure's [message], and that a piece it came from is of tiles that have changed since. */
-fun updatedLine(message: String): String = message.trimEnd().let { if (it.endsWith('.')) it else "$it." } + " $MAP_UPDATED"
+fun updatedLine(message: String): String = twoLines(message, MAP_UPDATED)
+
+/** Pure, tested: [message], and [more] after it. */
+fun twoLines(message: String, more: String): String = message.trimEnd().let { if (it.endsWith('.')) it else "$it." } + " $more"
 
 /** Under a route that does without a piece still being built, on its way or beside an end. */
 const val WAY_PREPARING = "Part of the map is still being prepared; this route is planned again once it is"
 
 /** Under a route that does without a piece nobody builds: it failed, or the user cancelled it. */
 const val WAY_UNBUILT = "Part of the map was not prepared; this route does without it"
+
+/** Pure, tested: the line of a route that stays when its next plan failed, where [line] stood under it: it is still the one that does without. */
+fun keptLine(line: String?): String? = if (line == null || line == MAP_UPDATED) line else WAY_UNBUILT
 
 /** A route whose pieces were built anew each time it was planned. */
 const val MAP_CHANGING = "The map changed while this route was planned; plan it again"

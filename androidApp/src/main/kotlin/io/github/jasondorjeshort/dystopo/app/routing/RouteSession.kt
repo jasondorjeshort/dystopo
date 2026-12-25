@@ -554,8 +554,9 @@ object RouteSession {
         if (planned.changed) result = result.copy(message = updatedLine(result.message)) // T578b
         // T448 (ADR 0073): the ends are on different maps and the phone holds no major roads to join them.
         // T578b: not while what is missing between them is being built: the route waits for that.
-        val asked = planned.ask?.takeIf { result.reason in listOf(RouteFailure.ROADS_MISSING, RouteFailure.NOT_CONNECTED, RouteFailure.EMPTY_GRAPH) || planned.areaBuilding != null || planned.packBuilding != null }
+        val asked = planned.ask?.takeIf { result.reason in RouteStop.UNJOINED || result.reason == RouteFailure.EMPTY_GRAPH || planned.beside || planned.areaBuilding != null || planned.packBuilding != null }
         if (asked != null) return no(result.copy(message = stillPreparingLine(asked.plan.done, asked.plan.total), details = result.details + ("reason" to "area-building")), waits)
+        if (planned.beside) planned.ended?.let { result = result.copy(message = twoLines(result.message, askEndedLine(it, found = false))) } // the road it is near may lie in a piece nobody builds
         if (result.reason == RouteFailure.ROADS_MISSING) return no(result.copy(message = LongRoutes.ROADS_MISSING_SENTENCE, details = result.details + ("reason" to result.reason.code)), waits)
         // T432 (the verifier's FIX): no path between ends on end discs that do not join is the phone's limit, not the roads'.
         // T448: a drive between such discs is joined across B (LongRoutes), so its failure is the join's own; walks, hikes
@@ -650,22 +651,17 @@ object RouteSession {
      * it is looked at again each [HOLD_MS], and done once that is over if the card still holds the same route. Not dropped then:
      * the card comes back after navigation with its line "still being built", which would stay for ever.
      */
-    private fun settle(w: ReplanWait, how: GraphBuilds.End) {
-        when (runCatching { DystopoApp.instance.map.onMain { w.step(cardNow()) } }.getOrDefault(ReplanStep.HOLD)) {
-            ReplanStep.DROP -> did(w, how, "dropped")
-            ReplanStep.HOLD -> { did(w, how, "held"); main.postDelayed({ worker.execute { settle(w, how) } }, HOLD_MS) }
-            ReplanStep.RUN ->
-                if (GraphBuilds.isDownload(w.id)) downloaded(w, how)
-                else if (w.plansAgain(how, runCatching { RoutePlanner.standing() }.getOrNull())) replan(w, how)
-                else if (how == GraphBuilds.End.READY || how == GraphBuilds.End.GONE) { // T578b: a build that brought nothing: another plan would end here again
-                    if (w.line != MAP_UPDATED) say(w, askEndedLine(GraphBuilds.End.FAILED, found = w.planId != null))
-                    did(w, how, "same")
-                } else {
-                    if (w.line != MAP_UPDATED) say(w, if (w.id == RouteAsk.ID) askEndedLine(how, found = w.planId != null) else buildEndedLine(w.name, how, found = w.planId != null)) // T578b: what has changed still has
-                    did(w, how, "said")
-                }
-        }
-    }
+    private fun settle(w: ReplanWait, how: GraphBuilds.End) { settling.settle(w, how) }
+
+    private val settling: Settling = Settling(object : Settling.On {
+        override fun step(w: ReplanWait) = runCatching { DystopoApp.instance.map.onMain { w.step(cardNow()) } }.getOrDefault(ReplanStep.HOLD)
+        override fun standing(): Any? = runCatching { RoutePlanner.standing() }.getOrNull()
+        override fun later(again: () -> Unit) { main.postDelayed({ worker.execute(again) }, HOLD_MS) }
+        override fun replan(w: ReplanWait, how: GraphBuilds.End) = RouteSession.replan(w, how)
+        override fun downloaded(w: ReplanWait, how: GraphBuilds.End) = RouteSession.downloaded(w, how)
+        override fun say(w: ReplanWait, text: String?) = RouteSession.say(w, text)
+        override fun did(w: ReplanWait, how: GraphBuilds.End, what: String) = RouteSession.did(w, how, what)
+    })
 
     /** T578b: the download under [w]'s route has ended: what it changed there is built, and the route planned again once that is done. */
     private fun downloaded(w: ReplanWait, how: GraphBuilds.End) {
@@ -706,7 +702,7 @@ object RouteSession {
         if (p == null) {
             val f = a.result as? RouteResult.Failed
             // The route shown stays, and its line too while another build it waits for goes on.
-            if (w.planId != null) { if (a.waits.isEmpty()) say(w, null) }
+            if (w.planId != null) { if (a.waits.isEmpty()) say(w, keptLine(w.line)) }
             else change(w) { if (f != null) failure = f; message = a.line ?: if (w.id == RouteAsk.ID) askEndedLine(GraphBuilds.End.FAILED, found = false) else buildEndedLine(w.name, GraphBuilds.End.FAILED, found = false) }
             did(w, how, if (w.planId != null) "kept" else "failed")
             waitForBuilds(a, w.planId, w.travel, w.routeName, if (w.planId != null) w.line else a.line)
@@ -1198,10 +1194,10 @@ internal class ReplanWait(val id: String, val name: String, val from: RouteOrigi
 
     /**
      * Pure (`GraphBuildsTest`): whether the route is planned again now that the build has ended [how]: something came of it, or went,
-     * since the answer on the card was planned ([standing] then, [now]; null: not known). Else the same plan would wait for the same
+     * since the answer on the card was planned ([standing] then, [now]; null: not known, which on both sides says nothing came). Else the same plan would wait for the same
      * ended build again, without end.
      */
-    fun plansAgain(how: GraphBuilds.End, now: Any?): Boolean = (how == GraphBuilds.End.READY || how == GraphBuilds.End.GONE) && (standing == null || standing != now)
+    fun plansAgain(how: GraphBuilds.End, now: Any?): Boolean = (how == GraphBuilds.End.READY || how == GraphBuilds.End.GONE) && standing != now
 
     /** Pure: whether the card's [message] is still this wait's to change. */
     fun ownsLine(message: String?): Boolean = blamed && message == line
@@ -1215,6 +1211,45 @@ internal class ReplanWait(val id: String, val name: String, val from: RouteOrigi
         planId != null && c.takenId == planId -> ReplanStep.DROP
         c.busy -> ReplanStep.HOLD
         else -> ReplanStep.RUN
+    }
+}
+
+/** T578b: what the card does once a build its route waited for has ended, apart from the app (`GraphBuildsTest`). On the planning worker. */
+internal class Settling(private val on: On) {
+    interface On {
+        /** [ReplanWait.step] with the card as it is now; [ReplanStep.HOLD] where it cannot be read. */
+        fun step(w: ReplanWait): ReplanStep
+
+        /** [RoutePlanner.standing], or null. */
+        fun standing(): Any?
+
+        /** Runs [again] in a while. */
+        fun later(again: () -> Unit)
+
+        /** Plans [w]'s route again; where the card changed or navigation began meanwhile, it comes back to [settle]. */
+        fun replan(w: ReplanWait, how: GraphBuilds.End)
+
+        /** The download under it has ended: builds what that changed. */
+        fun downloaded(w: ReplanWait, how: GraphBuilds.End)
+        fun say(w: ReplanWait, text: String?)
+        fun did(w: ReplanWait, how: GraphBuilds.End, what: String)
+    }
+
+    fun settle(w: ReplanWait, how: GraphBuilds.End) {
+        when (on.step(w)) {
+            ReplanStep.DROP -> on.did(w, how, "dropped")
+            ReplanStep.HOLD -> { on.did(w, how, "held"); on.later { settle(w, how) } }
+            ReplanStep.RUN ->
+                if (GraphBuilds.isDownload(w.id)) on.downloaded(w, how)
+                else if (w.plansAgain(how, on.standing())) on.replan(w, how)
+                else if (how == GraphBuilds.End.READY || how == GraphBuilds.End.GONE) { // a build that brought nothing: another plan would end here again
+                    if (w.line != MAP_UPDATED) on.say(w, askEndedLine(GraphBuilds.End.FAILED, found = w.planId != null))
+                    on.did(w, how, "same")
+                } else {
+                    if (w.line != MAP_UPDATED) on.say(w, if (w.id == RouteAsk.ID) askEndedLine(how, found = w.planId != null) else buildEndedLine(w.name, how, found = w.planId != null)) // what has changed still has
+                    on.did(w, how, "said")
+                }
+        }
     }
 }
 

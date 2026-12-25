@@ -170,6 +170,22 @@ class RoutesOnUseTest {
         assertSame(f, said(gaps = emptyList()), "too long, or not joined: its own words")
     }
 
+    @Test
+    fun aBlockWithoutAPieceNearerThanTheRoadTakenIsSaid() {
+        val far = WebMercator.yToLat(700.5, 11) to WebMercator.xToLon(300.5, 11) // in the middle of a block
+        fun route(startM: Double) = Crow.plan(edge.first, edge.second, far.first, far.second, null).let { RouteResult.Found(it.copy(start = it.start.copy(distanceM = startM))) }
+        fun beside(r: RouteResult, g: Ground = Ground("#o"), from: Pair<Double, Double> = edge, to: Pair<Double, Double> = far) = RouteStop.beside(r, from, to, 300.0, at(g))
+        assertTrue(beside(route(250.0)), "the border is some 130 m away: a nearer road may lie past it")
+        assertFalse(beside(route(20.0)))
+        assertFalse(beside(route(250.0), Ground("##")) || beside(route(250.0), Ground("#")), "a piece, or no map there")
+        assertTrue(beside(RouteResult.Failed(RouteFailure.START_OFF_NETWORK, "off")))
+        assertFalse(beside(RouteResult.Failed(RouteFailure.END_OFF_NETWORK, "off")), "the other end")
+        assertTrue(beside(RouteResult.Failed(RouteFailure.END_OFF_NETWORK, "off"), from = far, to = edge))
+        assertFalse(beside(RouteResult.Failed(RouteFailure.NOT_CONNECTED, "apart")))
+        assertEquals("No trail or road within 300 m of the start. Preparing routes was cancelled; plan the route again to go on", twoLines("No trail or road within 300 m of the start.", askEndedLine(GraphBuilds.End.CANCELLED, found = false)))
+        assertEquals(WAY_UNBUILT, RoutePlanner.Planned(route(250.0), beside = true).let { foundLine(it.changed, it.ask != null, it.packName, it.areaBuilding?.name, it.unbuilt) })
+    }
+
     // ---- the card's lines ----
 
     @Test

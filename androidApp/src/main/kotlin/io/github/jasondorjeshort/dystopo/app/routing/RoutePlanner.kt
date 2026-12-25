@@ -730,9 +730,11 @@ object RoutePlanner {
         val ended: GraphBuilds.End? = null,
         /** How often blocks its searches met were asked for, with the plans before ([RouteSteps.Outcome.rounds]). */
         val rounds: Int = 0,
+        /** A block without a piece lies nearer to an end than the network it was planned on ([RouteStop.beside]). */
+        val beside: Boolean = false,
     ) {
         /** T578b: it does without a piece nobody builds, on its way or at an end ([AreaRouting.Selection.unbuilt]). */
-        val unbuilt: Boolean = unbuilt || selection?.unbuilt == true
+        val unbuilt: Boolean = unbuilt || beside || selection?.unbuilt == true
 
         /** The id ([GraphBuilds]) of the pack an end lies in whose graph was still building past the wait, or null. */
         val packBuilding: String? = building?.buildId
@@ -1016,11 +1018,12 @@ object RoutePlanner {
         }
         val out = try { RouteSteps(steps, asks, rounds).run() } finally { plan.close() }
         val net = out.net
-        val f = out.result as? RouteResult.Failed ?: return Planned(out.result, net.selection, net.building, net.uncovered, out.ask, out.changed, net.holes.isNotEmpty() || out.gaps.isNotEmpty(), out.loading, rounds = out.rounds)
+        val beside = net.finder?.let { RouteStop.beside(out.result, fromLat to fromLon, toLat to toLon, snapM, it::at) } == true
+        val f = out.result as? RouteResult.Failed ?: return Planned(out.result, net.selection, net.building, net.uncovered, out.ask, out.changed, net.holes.isNotEmpty() || out.gaps.isNotEmpty(), out.loading, rounds = out.rounds, beside = beside)
         val explained = OffNetwork.explain(net.router, f, fromLat to fromLon, toLat to toLon, snapM, AppSettings.ROUTE_SNAP_RANGE.last.toDouble(), AppSettings.units, mode)
         val finder = net.finder ?: return Planned(explained, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading, ended = net.ended, rounds = out.rounds)
         val stopped = RouteStop.named(explained, finder::at, { s -> s in RoutePieces.leftOut(app, listOf(s)) }, { s -> s in plan.refused || RouteAsk.refused(s) }, { s -> s in out.ask?.blocks.orEmpty() }, ::nameNear, AppSettings.units, mode == TravelMode.DRIVE, out.gaps)
-        return Planned(stopped, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading, ended = net.ended, rounds = out.rounds)
+        return Planned(stopped, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading, ended = net.ended, rounds = out.rounds, beside = beside)
     }
 
     /** The nearest named place within [NAME_M] of a point, for where a route stops. */
