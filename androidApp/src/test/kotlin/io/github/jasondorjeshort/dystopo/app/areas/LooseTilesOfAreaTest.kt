@@ -277,7 +277,7 @@ class LooseTilesOfAreaTest {
     /** The mark says that no loose tile is the area's: a run sets it only where none lies in the area at all. */
     @Test
     fun noMarkWhileALooseTileIsWanted() {
-        val done = record(state = "done", demTop = 14)
+        val done = record(state = "done")
         fun mark(r: Areas.Record, looseLeft: Boolean = false) = blocksOnlyAfter(r, looseLeft) { copies(r).anyLoose() }
         assertTrue(mark(done), "nothing is loose")
         put(osm, 14, 2640, 5760)
