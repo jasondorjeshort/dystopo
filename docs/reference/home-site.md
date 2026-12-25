@@ -106,7 +106,7 @@ The script removes only rules it made. `tools\site\test-firewall.ps1` tests the 
 - refuse every path that starts with `/metrics` (the server answers any longer path there too);
 - redirect port 80 to HTTPS.
 
-**What this mode accepts** (the owner, 2026-12-25, for a home network):
+**What comes with this mode:**
 
 - On the LAN the site is plain HTTP: anyone on it can read `/metrics`, and the token when it is used there.
   Use the token through the public name.

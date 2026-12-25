@@ -65,6 +65,6 @@ other LAN computers to see this".
   without Caddy, in plain HTTP on every address of the PC, `publicUrl` null, admitted by a firewall rule from
   the local subnet only. "It binds `127.0.0.1` behind a TLS proxy" above holds for the Caddy mode only, which
   stays for a server that faces the internet itself, as a later production server would.
-- Accepted with it: on the LAN the token and `/metrics` are readable in plain HTTP, and a browser gives no
-  location on a plain HTTP address. The proxy refuses `/metrics` to the outside.
+- What follows from it: on the LAN the token and `/metrics` are readable in plain HTTP, and a browser gives no
+  location on a plain HTTP address. The proxy has to refuse `/metrics` to the outside.
 - The development viewer stays on loopback. The site runs the alpha it was last given with `-Update`.
