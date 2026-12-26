@@ -1,11 +1,5 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
-import io.github.jasondorjeshort.dystopo.areas.HeldTiles
-import io.github.jasondorjeshort.dystopo.areas.CellLedgerView
-import io.github.jasondorjeshort.dystopo.areas.CellRecord
-import io.github.jasondorjeshort.dystopo.areas.CellProgress
-import io.github.jasondorjeshort.dystopo.areas.Cells
-import io.github.jasondorjeshort.dystopo.areas.CellKey
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
@@ -25,7 +19,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * T151: interrupted area downloads. The cursor (the rows after it, the tiles through it, its place in the record file),
+ * T151: interrupted area downloads. The cursor of a version before the blocks (the rows after it, its place in the record file),
  * the repair at start, the check's decision, the backoff and the stop, the coalescing of triggers, and the row-wise
  * coverage pieces (the cache's keys as rows, a pack's span on a row, the union of spans) against per-tile references.
  */
@@ -38,18 +32,15 @@ class ResumeTest {
         Areas.Record(id = id, name = id, area = disc, createdAt = createdAt, state = state, source = "sources", cursor = cursor, cancelled = cancelled, autoResume = auto, pack = pack)
 
     @Test
-    fun theCursorWalksWhatIsLeftAndCountsWhatIsBehind() {
+    fun theCursorWalksWhatIsLeft() {
         val walk = AreaManifest.walk(items).toList()
-        val total = walk.sumOf { it.count.toLong() }
         assertTrue(walk.size > 50, "the disc has rows to resume over (${walk.size})")
         for (k in listOf(0, 1, walk.size / 3, walk.size - 2, walk.size - 1)) {
             val c = DownloadCursor(walk[k], k + 1)
             assertEquals(walk.drop(k + 1), c.after(AreaManifest.walk(items)).toList(), "after row $k")
-            assertEquals(total, c.tilesThrough(AreaManifest.walk(items)) + c.after(AreaManifest.walk(items)).sumOf { it.count.toLong() })
         }
         val none = DownloadCursor(null)
         assertEquals(walk, none.after(AreaManifest.walk(items)).toList())
-        assertEquals(0L, none.tilesThrough(AreaManifest.walk(items)))
     }
 
     @Test
@@ -69,24 +60,6 @@ class ResumeTest {
         val plain = AreaFiles(listOf(record(disc.id, "done"))).mainText()
         assertFalse("cursor" in plain || "cancelled" in plain || "autoResume" in plain, plain)
         assertNull(AreaFiles.decode(plain, null).records.single().cursor)
-    }
-
-    @Test
-    fun theFailedTilesKeptAreThoseThroughTheCursor() {
-        val failed = mapOf(
-            "dem" to mapOf(10 to TileSet(10).apply { add(5, 1); add(5, 9) }, 12 to TileSet(12).apply { add(1, 1) }),
-            "osm" to mapOf(10 to TileSet(10).apply { add(5, 1) }),
-        )
-        val kept = failedThrough(failed, TileRow(10, "dem", 5, 0, 9))
-        assertEquals(listOf(listOf(1, 5, 5)), kept["dem"]?.get(10)?.rows())
-        assertNull(kept["dem"]?.get(12))
-        assertNull(kept["osm"])
-        assertTrue(failedThrough(failed, null).isEmpty())
-        val all = failedThrough(failed, TileRow(20, "osm", 0, 0, 0))
-        assertEquals(4, all.values.sumOf { z -> z.values.sumOf { it.size } })
-        val merged = mergeFailed(kept, mapOf("dem" to mapOf(10 to TileSet(10).apply { add(6, 1) }), "osm" to mapOf(11 to TileSet(11).apply { add(0, 0) })))
-        assertEquals(listOf(listOf(1, 5, 6)), merged["dem"]?.get(10)?.rows())
-        assertEquals(1, merged["osm"]?.get(11)?.size)
     }
 
     @Test
@@ -202,15 +175,6 @@ class ResumeTest {
     private var cRef: Coalescer? = null
 
     @Test
-    fun aVersionNotKnownNowIsNoChange() {
-        val rec = mapOf("srv" to mapOf("dem" to "a", "osm" to "b"))
-        assertFalse(versionsMoved(rec, mapOf("srv" to mapOf("dem" to "a", "osm" to "b"))))
-        assertFalse(versionsMoved(rec, mapOf("srv" to mapOf("dem" to "", "osm" to ""))))
-        assertFalse(versionsMoved(rec, mapOf("other" to mapOf("dem" to "z"))))
-        assertTrue(versionsMoved(rec, mapOf("srv" to mapOf("dem" to "c", "osm" to "b"))))
-    }
-
-    @Test
     fun tileKeysAreTakenApartFromTheEnd() {
         val k = assertNotNull(parseTileKey("10.0.2.2_8765/dem@2026-10/12/655/1430.png"))
         assertEquals(listOf("10.0.2.2_8765/dem@2026-10", "12", "655", "1430", "png"), listOf(k.prefix, k.z.toString(), k.x.toString(), k.y.toString(), k.ext))
@@ -309,53 +273,6 @@ class ResumeTest {
         assertNull(afterRun(refused, "done", progressed = true, stalled = false, now = 10, budgetMb = 100))
         val r = record("a", "downloading", auto = refused)
         assertEquals(1_700L, repairedAtStart(r, null)!!.autoResume!!.foregroundRefusedAt, "a kill keeps it")
-    }
-
-    @Test
-    fun theRowCursorOfAWalkByCellCountsTheRowsAboveTheLastCellDone() {
-        val walk = AreaManifest.walk(items).toList()
-        val z = 14
-        val rows14 = walk.filter { it.z == z && it.route == AreaManifest.ROUTE_OSM }
-        val first = rows14.first()
-        val key = CellKey("s", AreaManifest.ROUTE_OSM, z, first.x0 shr 3, (first.y shr 3) + 1) // the second cell row of z14's map
-        val (row, n) = cursorRowsBefore(walk.asSequence(), key)
-        val y0 = key.cy shl 3
-        val expected = walk.filter { TileRow.ORDER.compare(it, TileRow(z, AreaManifest.ROUTE_OSM, y0, Int.MIN_VALUE, Int.MIN_VALUE)) < 0 }
-        assertEquals(expected.size, n)
-        assertEquals(expected.last(), row)
-        assertTrue(row!!.y < y0 && row.z == z)
-        // every cell wholly before that row lies before the cursor; the cell itself does not
-        assertTrue(cellBeforeCursor(CellKey("s", AreaManifest.ROUTE_OSM, z, 0, key.cy - 2), row))
-        assertFalse(cellBeforeCursor(key, row))
-        assertTrue(cellBeforeCursor(CellKey("s", AreaManifest.ROUTE_DEM, z, 99, 99), row), "dem walks before osm at a zoom")
-        assertFalse(cellBeforeCursor(CellKey("s", AreaManifest.ROUTE_DEM, z + 1, 0, 0), row))
-        assertEquals(null to 0, cursorRowsBefore(walk.asSequence(), CellKey("s", AreaManifest.ROUTE_DEM, 8, 0, 0)), "the first cell: no row whole yet")
-    }
-
-    @Test
-    fun aCursorAheadOfTheLedgerIsADisagreement() {
-        val src = "s"
-        val cells = Cells.ofItems(src, items)
-        val walk = AreaManifest.walk(items).toList()
-        val cursor = DownloadCursor(walk[walk.size / 2], walk.size / 2 + 1)
-        val before = cells.walk().filter { cellBeforeCursor(it.key, cursor.row!!) }.toList()
-        assertTrue(before.size > 10, "cells before the cursor (${before.size})")
-        val gone = before[3]
-        // every tile held but one cell's, every cell recorded whole but that one: one disagreement
-        val heldAll = HeldTiles { k -> if (k == gone.key) 0L else cells.mask(k) }
-        val ledger = CellLedgerView.of(before.filter { it.key != gone.key }.map { CellRecord(it.key, "", 5) })
-        val p = CellProgress(cells, heldAll, ledger)
-        val (list, n) = disagreementsOf(p.statuses().toList(), cells, cursor)
-        assertEquals(1, n, "$list")
-        assertEquals(gone.key.toString(), list.single()["cell"])
-        assertEquals("no record", list.single()["ledger"])
-        // the cursor owed those tiles (failed in its rows): no disagreement
-        val owed = HashMap<Int, TileSet>().also { m -> gone.forEachTile { x, y -> m.getOrPut(gone.key.z) { TileSet(gone.key.z) }.add(x, y) } }
-        assertEquals(0, disagreementsOf(p.statuses().toList(), cells, cursor.copy(failed = mapOf(gone.key.route to owed))).second)
-        // the ledger had it whole (a tile the source lacks never comes): no disagreement
-        val p2 = CellProgress(cells, heldAll, CellLedgerView.of(before.map { CellRecord(it.key, "", 5) }))
-        assertEquals(0, disagreementsOf(p2.statuses().toList(), cells, cursor).second)
-        assertEquals(0, disagreementsOf(p.statuses().toList(), cells, DownloadCursor(null)).second, "no row whole: nothing claimed")
     }
 
     @Test

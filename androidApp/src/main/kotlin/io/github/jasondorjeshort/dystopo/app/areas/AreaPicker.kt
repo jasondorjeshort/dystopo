@@ -58,23 +58,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.jasondorjeshort.dystopo.app.AppSettings
+import io.github.jasondorjeshort.dystopo.app.controls.MapOrientation
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.MapController
-import io.github.jasondorjeshort.dystopo.app.controls.MapOrientation
 import io.github.jasondorjeshort.dystopo.app.objectStateOf
-import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.OnlineUi
 import io.github.jasondorjeshort.dystopo.app.online.OnlineView
+import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaDetail
-import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
-import io.github.jasondorjeshort.dystopo.areas.CellKey
-import io.github.jasondorjeshort.dystopo.areas.Cells
-import io.github.jasondorjeshort.dystopo.areas.HeldTiles
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
-import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
 import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.boundaries.Country
@@ -101,8 +98,8 @@ import kotlin.concurrent.thread
  * circle open at the detail for their size ([regionDetail], [circleDetail]), a country at the deepest that fits the budget ([countryDetail]).
  *
  * **The live line** ([fetchLineOf], "Downloads about 128 MB (1,414 tiles)") is [AreaFetch]: the tiles the download's walk would take
- * now, the whole cells the shape reaches ([walkCellsOf]) less those the phone holds, so it agrees with the download (before T574 the
- * card counted the shape's own tiles: 554 where 1,414 came). All four details are counted at once on one worker thread, newest shape
+ * now, the blocks the shape reaches with their overview ([AreaLoop.asked]) less what the phone holds, so it agrees with the download (before
+ * T574 the card counted the shape's own tiles: 554 where 1,414 came). All four details are counted at once on one worker thread, newest shape
  * first (a stale one is skipped), and published to the UI thread, so a tap on a detail shows its line at once and a drag moves the
  * line as it goes. Download waits for the line of the shape in view ([ready]): the refusals below are decided from the same count,
  * before anything is fetched.
@@ -380,7 +377,7 @@ object AreaPicker {
             count(d.key) { AreaDownload.plan(countryArea(c, d)!!, withLessDetail = false) }
             send(d != AreaDetail.FULL)
         }
-        // Less what the phone holds, once every size is on the card (the tiles held are looked up cell by cell).
+        // Less what the phone holds, once every size is on the card (the tiles held are looked up block by block).
         for ((d, p) in plans) {
             if (rev != revision) return
             fetch[d] = fetchOf(p, held = true)
@@ -395,12 +392,10 @@ object AreaPicker {
 
     /** T574: what downloading [p] fetches now ([areaFetch]); without [held], or for more than [HELD_TILES], as if nothing were held. */
     private fun fetchOf(p: AreaDownload.Plan, held: Boolean): AreaFetch {
-        val fetcher = OnlineService.get(DystopoApp.instance).fetcher ?: throw IllegalStateException(AreaDownload.NO_SOURCE)
-        val items = p.manifest.items.filterIsInstance<TilesItem>()
-        val whole = areaFetch(items, fetcher.serverKey, p.direct, null)
-        if (!held || whole.tiles > HELD_TILES) return whole
-        val packs = HashMap<CellKey, Long>()
-        return areaFetch(items, fetcher.serverKey, p.direct, AreaDownload.heldTiles(p.area, fetcher, items, packs), packs)
+        val ask = AreaAsk.of(p.area)
+        val own = AreaLoop.asked(ask)
+        val whole = areaFetch(own, null)
+        return if (!held || whole.tiles > HELD_TILES) whole else areaFetch(own, AreaLoop.cost(ask))
     }
 
     /** T574: the details at which this very area is saved, done and whole ([alreadyKept]). */
@@ -630,7 +625,7 @@ object AreaPicker {
 
     /** T574: past this many tiles (all details) the sizes are published before the tiles held are looked up. */
     private const val FIRST_TILES = 40_000L
-    /** T574: past this many tiles at one detail the tiles held are not looked up (a quarter of a million cells). */
+    /** T574: past this many tiles at one detail the tiles held are not looked up. */
     private const val HELD_TILES = 4_000_000L
 }
 
@@ -643,36 +638,15 @@ class AreaFetch(val tiles: Long, val bytes: Long, val areaTiles: Long, val heldT
 }
 
 /**
- * T574: what the download's walk over [items] (a manifest's tile items) takes: the cells [walkCellsOf] gives, whole except in [direct]
- * mode past the public map source's cap, less the tiles [held] (null: not looked up, nothing taken off). Without [held] the cells are
- * counted from the cover's rows, so a country's costs its rows, not its cells. An area in parts is counted as its own tiles (each part
- * is walked by itself; a last part small enough to be taken whole adds a little). [packs]: what [held] took from the maps, filled as it is
- * asked ([heldWithPacks]). Pure, tested.
+ * T574, T573a: what a download of an area that asks for [own] fetches, [cost] being what its pass would bring now (null: not looked up, nothing
+ * taken off). Blocks and the overview's tiles come whole, so it is more than the shape's own tiles. Pure, tested.
  */
-internal fun areaFetch(items: List<TilesItem>, source: String, direct: Boolean, held: HeldTiles?, packs: Map<CellKey, Long> = emptyMap()): AreaFetch {
-    fun est(route: String, z: Int) = AreaManifest.estimate(route, z)
-    fun cellTiles(route: String, t: TileSet) = Cells.shift(route, t.z).let { s -> t.ancestors(s).size.toLong() shl (2 * s) }
-    if (held == null) {
-        val whole = items.flatMap { i -> i.tiles.values.map { t -> Triple(i.route, t, cellTiles(i.route, t)) } }
-        val cells = !direct || whole.filter { it.first != AreaManifest.ROUTE_DEM }.sumOf { it.third } <= AreaLimit.DIRECT_MAX_TILES
-        fun n(x: Triple<String, TileSet, Long>) = if (cells) x.third else x.second.size.toLong()
-        val tiles = whole.sumOf { n(it) }
-        return AreaFetch(tiles, whole.sumOf { n(it) * est(it.first, it.second.z) }, tiles, 0L, heldKnown = false)
-    }
-    var tiles = 0L
-    var bytes = 0L
-    var all = 0L
-    var allBytes = 0L
-    var maps = 0L
-    walkCellsOf(items, source, direct).first.forEach { c ->
-        val n = (c.mask and held.mask(c.key).inv()).countOneBits()
-        all += c.tiles
-        allBytes += c.tiles * est(c.key.route, c.key.z)
-        maps += (c.mask and (packs[c.key] ?: 0L)).countOneBits()
-        tiles += n
-        bytes += n * est(c.key.route, c.key.z)
-    }
-    return AreaFetch(tiles, bytes, all, all - tiles, heldKnown = true, mapTiles = maps, areaBytes = allBytes)
+internal fun areaFetch(own: BlockSet, cost: LoopApp.Cost?): AreaFetch {
+    val tiles = BlockLayer.entries.sumOf { own.tiles(it) }
+    val bytes = BlockLayer.entries.sumOf { own.bytes(it) }
+    if (cost == null) return AreaFetch(tiles, bytes, tiles, 0L, heldKnown = false)
+    // A block that its source gave deeper before is asked that deep again.
+    return AreaFetch(cost.tiles, cost.adds, tiles, maxOf(0L, tiles - cost.tiles), heldKnown = true, mapTiles = cost.ofMaps, areaBytes = bytes)
 }
 
 /** T574 (ADR 0031: the owner's words to adjust): the editor's live line, "Downloads about 128 MB (1,414 tiles)"; with nothing to fetch, "All 40 tiles are on this phone already", and "; Download keeps them" where a Download is offered ([keeps]) and does (a map's own tiles go with the map). Pure, tested. */

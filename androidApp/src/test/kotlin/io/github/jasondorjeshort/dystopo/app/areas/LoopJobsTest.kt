@@ -49,7 +49,7 @@ internal class LoopJobsTest {
         assertEquals("begins ${AreaDownload.TRIGGER_REFRESH}", pass(rec(), rec(), Reconciler.Cause.REFRESH).first())
         jobs.began(rec(), Reconciler.Cause.REFRESH)
         val j = jobs.job!!
-        assertTrue(j.running && j.auto != null)
+        assertTrue(j.running && j.auto)
         jobs.ended("a", rec(), end(Reconciler.Reason.NETWORK, left = 2))
         assertTrue(!j.running && j.handedOn)
         assertNull(jobs.job)

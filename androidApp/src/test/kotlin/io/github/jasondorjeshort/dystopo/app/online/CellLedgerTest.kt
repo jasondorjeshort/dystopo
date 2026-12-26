@@ -424,8 +424,6 @@ class CellLedgerTest {
             assertEquals(CellState.PRESENT, p.statuses().single().state, "$k")
             assertEquals(0, p.toFetch().count())
         }
-        assertEquals(mapOf("tiles" to mapOf("public" to 64), "byZoom" to mapOf("14" to mapOf("public" to 64))), a.schemaCounts(cells.take(1).asSequence()) { it.wholeMask })
-        assertEquals(mapOf("tiles" to mapOf("unknown" to 64), "byZoom" to mapOf("14" to mapOf("unknown" to 64))), a.schemaCounts(cells.drop(1).asSequence()) { it.wholeMask })
         // and nothing was written into it
         a.flush(sync = true)
         assertEquals(lastRelease.length / 2L, File(d, "tiles.cells").length())

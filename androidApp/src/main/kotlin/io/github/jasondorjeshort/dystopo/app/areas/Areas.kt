@@ -16,7 +16,6 @@ import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
-import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
@@ -26,7 +25,6 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.io.File
 import io.github.jasondorjeshort.dystopo.app.objectStateOf
 import io.github.jasondorjeshort.dystopo.app.online.settledYes
-import io.github.jasondorjeshort.dystopo.app.online.steady
 
 /**
  * T75: the phone's areas of interest (design principle 4). An area is a box or a route corridor with a zoom range
@@ -567,11 +565,8 @@ object Areas : VersionPins {
         val s = f.sourceList.firstOrNull { it.key == key } ?: return otherSourceNames(r.versions[key])
         val recorded = r.versions[key] ?: return null
         val current = HashMap(s.versions)
-        // T443c (ADR 0060, S1): by the want's per-cell summary ([cellSummary], never a ledger read: this runs during composition),
-        // which without its key reads as the record's versions over every cell.
-        val byCells = cellSummary(r)?.takeIf { key in it.sources }?.older(key, current) ?: AreaPins.older(recorded, current)
         // T398: an area the phone's readers filled before their DEM had a version holds z12 data copied deeper.
-        return (byCells + io.github.jasondorjeshort.dystopo.app.online.DirectSources.unversionedDemOlder(key, recorded, current)).distinct().sorted()
+        return (AreaPins.older(recorded, current) + io.github.jasondorjeshort.dystopo.app.online.DirectSources.unversionedDemOlder(key, recorded, current)).distinct().sorted()
     }
 
     /** T106: [r] was fetched from a source the phone no longer uses (its server changed, or no server became one). */
@@ -668,15 +663,6 @@ object Areas : VersionPins {
     }
 
     // T443b
-    /**
-     * T443b (ADR 0060, the walk by cell): the tiles of cell [key] the online cache holds under any of [prefixes] (`<source>/<route>[@<version>]`,
-     * [keyPrefixes]) with extension [ext], as the cell's mask ([io.github.jasondorjeshort.dystopo.areas.Cells.bit]), read from the index's
-     * rows ([CachedRows], built once the index is whole: call it off the main thread).
-     */
-    fun cellMask(prefixes: List<String>, ext: String, key: io.github.jasondorjeshort.dystopo.areas.CellKey): Long {
-        val held = OnlineService.get(app).heldReader
-        return held.steady { prefixes.fold(0L) { m, p -> m or held.mask(p, ext, key) } }
-    }
 
     /**
      * T443b (T466's follow-up: the walk fetches whole cells, so the pins hold them): [area]'s pinned cover ([AreaPins.cover]) with every
@@ -830,202 +816,17 @@ object Areas : VersionPins {
         return records.keys.mapNotNull { id -> book.localIdOf(id)?.let { byLocal[it] }?.let { id to it } }.toMap()
     }
 
-    /** T443c: a walk by cell of an area's whole manifest under way, its summary moved at each cell's end ([cellEnded]). */
-    private class CellWalk(val source: String, val current: Map<String, String>) {
-        @Volatile var summary: io.github.jasondorjeshort.dystopo.areas.CellVersionSummary = io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.EMPTY
-        @Volatile var lastFetchedAt = 0L
-        @Volatile var savedAt = 0L
-        @Volatile var dirty = false
-    }
-
-    private val walks = java.util.concurrent.ConcurrentHashMap<String, CellWalk>()
-
-    /** T443c: how often a walk's summary is written into its want while it runs (and once at its end). */
-    const val SUMMARY_SAVE_MS = 2_000L
-
     /**
-     * T443c (T443h's follow-ups): the walk by cell of record [id]'s whole manifest starts ([AreaDownload]'s walk; not a part's nor a
-     * raise's, whose cells are a share of the area's). [wanted] are its cells from [source], [present] those present at [current]
-     * versions now. The summary starts from the want's own ([cellSummaryAtStart]: a want without the key has [wanted] passed to
-     * `fromProgress`), and each cell the walk makes whole moves one cell to the current version ([cellEnded]).
-     */
-    fun cellWalkStarted(id: String, source: String, wanted: io.github.jasondorjeshort.dystopo.areas.CellSet, present: Map<String, Int>, current: Map<String, String>) {
-        val w = CellWalk(source, current)
-        val want = wantMemo[id]
-        val recorded = get(id)?.versions?.get(source).orEmpty()
-        w.summary = cellSummaryAtStart(want?.progress.orEmpty(), wanted, source, recorded, current, present)
-        w.lastFetchedAt = (want?.progress?.get(io.github.jasondorjeshort.dystopo.areas.WantView.LAST_FETCHED_AT) as? Number)?.toLong() ?: 0L
-        w.dirty = true
-        walks[id] = w
-        saveWalk(id, w)
-    }
-
-    /**
-     * T443c: the walk of [id] made cell [key] whole at [version] at [fetchedAt] (the ledger's record): one cell moves to [version]
-     * from the version it was counted under (its newest before this, else the oldest other one held). Written into the want every
-     * [SUMMARY_SAVE_MS] and at the walk's end.
-     */
-    fun cellEnded(id: String, key: io.github.jasondorjeshort.dystopo.areas.CellKey, version: String, fetchedAt: Long) {
-        val w = walks[id] ?: return
-        if (key.source != w.source) return
-        val before = ledger?.records(key)?.filter { it.version != version && it.fetchedAtMs > 0 && !it.removed }?.maxByOrNull { it.fetchedAtMs }?.version
-        synchronized(w) {
-            w.summary = cellMovedTo(w.summary, w.source, key.route, before, version)
-            w.lastFetchedAt = maxOf(w.lastFetchedAt, fetchedAt)
-            w.dirty = true
-        }
-        if (fetchedAt - w.savedAt >= SUMMARY_SAVE_MS) saveWalk(id, w)
-    }
-
-    /** T443c: the walk of [id] ended: its summary written, the walk forgotten. */
-    fun cellWalkEnded(id: String) {
-        val w = walks.remove(id) ?: return
-        saveWalk(id, w)
-    }
-
-    private fun saveWalk(id: String, w: CellWalk) {
-        if (!w.dirty || legacy || !loaded) return
-        val values = synchronized(w) {
-            w.dirty = false
-            w.savedAt = System.currentTimeMillis()
-            linkedMapOf<String, Any?>(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY to w.summary.json()).also {
-                if (w.lastFetchedAt > 0) it[io.github.jasondorjeshort.dystopo.areas.WantView.LAST_FETCHED_AT] = w.lastFetchedAt
-            }
-        }
-        setWantOnly(id, values)
-    }
-
-    /** T443c: [values] (keys only the want holds) set in the want record [id] shows, and the store saved. */
-    @Synchronized
-    internal fun setWantOnly(id: String, values: Map<String, Any?>): Boolean {
-        load()
-        if (legacy) return false
-        val local = book.localIdOf(id) ?: return false
-        if (!book.setWantOnly(local, values)) return false
-        saveStore()
-        wantMemo = wantsByRecord()
-        return true
-    }
-
-    /**
-     * T443c: [r]'s per-cell summary: the walk's under way, else the one its want keeps (`cellVersions`); null without one (a want
-     * that never walked by cell since T443c, a pack's, an opaque one, the legacy files), and the readers keep the record's versions.
-     */
-    fun cellSummary(r: Record): io.github.jasondorjeshort.dystopo.areas.CellVersionSummary? =
-        walks[r.id]?.summary ?: wantMemo[r.id]?.progress?.get(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY)?.let { io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.parse(it) }
-
-    /**
-     * T443c: "N of M places current" for [r] from its summary alone (never the ledger): its source's cells, those at the version the
-     * source serves now; null without a summary or a source.
-     */
-    fun placesCurrent(r: Record): io.github.jasondorjeshort.dystopo.areas.CurrentCells? {
-        if (r.pack != null || r.source == null || r.opaque != null) return null
-        val f = runCatching { OnlineService.get(app).fetcher }.getOrNull() ?: return null
-        val key = OnlineFetcher.keyFor(r.source)
-        val s = f.sourceList.firstOrNull { it.key == key } ?: return null
-        val summary = cellSummary(r)?.takeIf { key in it.sources } ?: return null
-        return summary.current(key, HashMap(s.versions)).takeIf { it.cells > 0 }
-    }
-
-    /**
-     * T443c (T443j's follow-up): [r]'s last download: its want's `lastFetchedAt` (the ledger's fetched-at of the newest cell its own
-     * walk made whole), else the record's estimate ([io.github.jasondorjeshort.dystopo.app.online.CellLedger.lastDownloadAt]).
+     * [r]'s last download, by which the cell ledger dates loose tiles it has no record of: its want's `lastFetchedAt`, which the apps
+     * before the blocks wrote, else the record's estimate ([io.github.jasondorjeshort.dystopo.app.online.CellLedger.lastDownloadAt]).
      */
     fun lastDownloadAt(r: Record): Long =
-        (walks[r.id]?.lastFetchedAt?.takeIf { it > 0 } ?: (wantMemo[r.id]?.progress?.get(io.github.jasondorjeshort.dystopo.areas.WantView.LAST_FETCHED_AT) as? Number)?.toLong()?.takeIf { it > 0 })
+        (wantMemo[r.id]?.progress?.get(io.github.jasondorjeshort.dystopo.areas.WantView.LAST_FETCHED_AT) as? Number)?.toLong()?.takeIf { it > 0 }
             ?: io.github.jasondorjeshort.dystopo.app.online.CellLedger.lastDownloadAt(r.createdAt, r.downloadMs, r.cursor?.savedAt)
 
-    /**
-     * T443c: the summary a walk of [wanted] (cells from [source]) starts from, pure: the want's own ([progress]'s `cellVersions`, or
-     * without it one version over [wanted]: `fromProgress` given the cells); a name whose cell counts no longer add up to the cells
-     * walked (the shape changed) is one version again ([recorded]'s, else [current]'s). Then the cells [present] at the current
-     * version now (per name) are counted there: more than the summary has move from the oldest other versions; fewer move back to
-     * the oldest other version held (or [recorded]'s). Names not walked are kept as they were.
-     */
-    fun cellSummaryAtStart(
-        progress: Map<String, Any?>, wanted: io.github.jasondorjeshort.dystopo.areas.CellSet, source: String,
-        recorded: Map<String, String>, current: Map<String, String>, present: Map<String, Int>,
-    ): io.github.jasondorjeshort.dystopo.areas.CellVersionSummary {
-        val counts = HashMap<String, Int>()
-        wanted.forEach { c -> if (c.key.source == source) counts[c.key.route] = (counts[c.key.route] ?: 0) + 1 }
-        val base = io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.fromProgress(progress, wanted)
-        val names = LinkedHashMap(base.sources[source].orEmpty())
-        for ((name, m) in counts) {
-            val cur = current[name] ?: ""
-            var held = names[name].orEmpty().takeIf { h -> h.sumOf { it.cells } == m }?.toMutableList()
-                ?: mutableListOf(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.Held(recorded[name] ?: cur, m))
-            val p = (present[name] ?: 0).coerceIn(0, m)
-            var c = held.firstOrNull { it.version == cur }?.cells ?: 0
-            fun add(v: String, n: Int) {
-                val i = held.indexOfFirst { it.version == v }
-                if (i >= 0) held[i] = held[i].copy(cells = held[i].cells + n) else held.add(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.Held(v, n))
-            }
-            while (p > c) { // from the oldest other version
-                val i = held.indexOfFirst { it.version != cur && it.cells > 0 }
-                if (i < 0) break
-                val n = minOf(p - c, held[i].cells)
-                held[i] = held[i].copy(cells = held[i].cells - n)
-                add(cur, n)
-                c += n
-            }
-            if (p < c) {
-                val back = held.firstOrNull { it.version != cur && it.cells > 0 }?.version ?: recorded[name]?.takeIf { it != cur }
-                if (back != null) {
-                    add(cur, p - c)
-                    add(back, c - p)
-                }
-            }
-            held = held.filter { it.cells > 0 }.toMutableList()
-            names[name] = held.toList()
-        }
-        return io.github.jasondorjeshort.dystopo.areas.CellVersionSummary(mapOf(source to names.toMap()))
-    }
-
-    /**
-     * T443c: [s] with one cell of [name] at [source] moved to [to]: from [from] (the cell's newest version before) when [s] counts a
-     * cell there, else from the oldest other version it counts; unchanged when no other version has a cell left. Pure.
-     */
-    fun cellMovedTo(s: io.github.jasondorjeshort.dystopo.areas.CellVersionSummary, source: String, name: String, from: String?, to: String): io.github.jasondorjeshort.dystopo.areas.CellVersionSummary {
-        val held = s.sources[source]?.get(name).orEmpty()
-        val f = from?.takeIf { v -> v != to && held.any { it.version == v && it.cells > 0 } } ?: held.firstOrNull { it.version != to && it.cells > 0 }?.version ?: return s
-        return s.moved(source, name, f, to)
-    }
-
-    /**
-     * T443c's fixture (`POST /areas/fixture/older?id=&cells=<n>`, debug builds; for T457 and T458): the first [n] of record [id]'s
-     * cells (the walk's order) marked older: each cell's record at the version it must carry taken off the ledger and one appended
-     * at [version] (made whole an hour ago), and the want's summary moved to match, so the cells read stale and the row "N of M places
-     * current". The tiles stay where they are (an Update then records those cells again and fetches nothing). Answers what it did.
-     */
-    fun markCellsOlder(id: String, n: Int, version: String = "0"): Map<String, Any?> {
-        val r = get(id) ?: throw NoSuchElementException("no area '$id'")
-        val l = ledger?.takeIf { it.ready } ?: throw IllegalStateException("the cell ledger is ${ledger?.state ?: "not started"}")
-        val p = AreaDownload.cellProgressOf(r) ?: throw IllegalStateException("area ${r.name} has no manifest or no source")
-        val statuses = p.statuses().toList()
-        val source = statuses.firstOrNull()?.key?.source ?: throw IllegalStateException("area ${r.name} wants no cell")
-        val current = p.freshness.versions
-        val present = statuses.filter { it.state == io.github.jasondorjeshort.dystopo.areas.CellState.PRESENT }.groupingBy { it.key.route }.eachCount()
-        var summary = cellSummaryAtStart(wantMemo[r.id]?.progress.orEmpty(), p.wanted, source, r.versions[source].orEmpty(), current, present)
-        val at = System.currentTimeMillis() - 3_600_000L
-        val chosen = statuses.take(n)
-        for (s in chosen) {
-            val v = p.freshness.version(s.key)
-            l.records(s.key).filter { it.version == v && !it.removed }.forEach { rec -> l.append(io.github.jasondorjeshort.dystopo.areas.CellRecord(rec.key, rec.version, rec.fetchedAtMs, rec.failures, removed = true)) }
-            l.append(io.github.jasondorjeshort.dystopo.areas.CellRecord(s.key, version, at))
-            summary = cellMovedTo(summary, source, s.key.route, v, version)
-        }
-        // the older version first, as a summary lists its versions oldest first
-        summary = io.github.jasondorjeshort.dystopo.areas.CellVersionSummary(summary.sources.mapValues { (_, names) -> names.mapValues { (_, h) -> h.sortedBy { if (it.version == version) 0 else 1 } } })
-        l.flush()
-        setWantOnly(r.id, mapOf(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY to summary.json()))
-        return linkedMapOf("id" to r.id, "cells" to chosen.map { it.key.toString() }, "older" to version, "summary" to summary.json(), "current" to placesCurrent(r)?.json(), "olderThanSource" to older(r))
-    }
     // end T443c
 
     // T443d
-    /** T443d: the wants of the store now and each record id to the want it shows (the opening's refresh plans over them); empty in a legacy read. */
-    fun wantsForRefresh(): Pair<List<io.github.jasondorjeshort.dystopo.areas.Want>, Map<String, io.github.jasondorjeshort.dystopo.areas.Want>> =
-        synchronized(this) { load(); if (legacy) emptyList<io.github.jasondorjeshort.dystopo.areas.Want>() to emptyMap() else book.store.wants to wantsByRecord() } // fresh: the memo follows the pins' rebuild
     // end T443d
 
     // T386
@@ -1411,19 +1212,6 @@ object Areas : VersionPins {
         return true
     }
 
-    /** T572a: after [id] was refreshed whole: its blocks of the versions before, and of the sources [gone], that nobody needs ([dropOlder]). */
-    internal fun dropOlderBlocks(id: String, gone: Set<String>, fetcher: OnlineFetcher): Int {
-        val service = OnlineService.get(app)
-        val now = fetcher.sourceList.associateBy { it.key }
-        return synchronized(this) {
-            val r = get(id) ?: return 0
-            if (!listState().mayRelease) return 0
-            val others = list.filter { it.id != id }
-            dropOlder(service.blocks, service.heldReader, wantedBlocks.of(r), { source, layer -> now[source]?.prefix(layer.route) }, gone) { source ->
-                WantedBlocks { if (source in gone) others.filter { source in it.versions.keys } else others }.now().most
-            }
-        }
-    }
     // end T572a
 
     /**
@@ -1448,13 +1236,6 @@ object Areas : VersionPins {
     fun cached(route: String, path: String, source: String? = null): Boolean {
         val held = OnlineService.get(app).heldReader
         val copies = keyPrefixes(route, source)
-        return held.settledYes { copies.any { held.has(it, path) } }
-    }
-
-    /** T95: whether tile [path] of [route] is cached at the current version of some source (not only at an older one a pin holds). */
-    fun cachedCurrent(route: String, path: String, source: String? = null): Boolean {
-        val held = OnlineService.get(app).heldReader
-        val copies = keyPrefixes(route, source, held = false)
         return held.settledYes { copies.any { held.has(it, path) } }
     }
 
@@ -1488,11 +1269,8 @@ object Areas : VersionPins {
      * What of [r] is on the device now: tiles present (in a pack, or in the cache under the area's source) out of
      * the manifest's tiles; a pack-backed area is complete while its pack is installed. T242: while the online cache's
      * index is built, `share` null, `why` [INDEXING] and `indexing` true, at once (it waited for the walk before).
-     * T443b: [withCells] adds `cells`, the area's standing by cell (T443g's summary: cells present, absent, stale, held back, and
-     * their tiles) when the cell ledger is ready, else its state (`GET /areas/cells`); the share stays counted in tiles by row.
      */
-    fun coverage(r: Record, withCells: Boolean = false): Map<String, Any?> {
-        if (withCells) return coverage(r) + ("cells" to cellsCoverage(r)) // T443b
+    fun coverage(r: Record): Map<String, Any?> {
         if (r.pack != null) {
             val p = PackManager.get(app).find(r.pack)
             return linkedMapOf("present" to (p != null), "share" to if (p != null) 1.0 else 0.0, "packBytes" to p?.files?.files?.sumOf { it.length() })
@@ -1546,15 +1324,6 @@ object Areas : VersionPins {
             "share" to if (total == 0L) null else Math.round(have * 1000.0 / total) / 1000.0, "have" to have, "tiles" to total, "inPacks" to inPacks,
             "atOlderVersion" to olderOnly, "routes" to perRoute, "rows" to rowCount, "ms" to Math.round((System.nanoTime() - t0) / 1e5) / 10.0,
         )
-    }
-
-    /** T443b: [coverage]'s `cells`: the summary by cell, or the ledger's state while it is not ready. */
-    private fun cellsCoverage(r: Record): Map<String, Any?> {
-        val ledger = OnlineService.get(app).cells
-        if (!ledger.ready) return linkedMapOf("ledger" to ledger.state)
-        val t0 = System.nanoTime()
-        val p = runCatching { AreaDownload.cellProgressOf(r) }.getOrNull() ?: return linkedMapOf("ledger" to ledger.state, "why" to "no manifest or no source")
-        return linkedMapOf<String, Any?>("ledger" to ledger.state) + p.summary().json() + ("ms" to Math.round((System.nanoTime() - t0) / 1e5) / 10.0)
     }
 
     fun json(withCoverage: Boolean = true): Map<String, Any?> {

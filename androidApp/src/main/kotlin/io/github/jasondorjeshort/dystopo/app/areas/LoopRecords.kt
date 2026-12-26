@@ -70,8 +70,11 @@ internal interface LoopApp {
     /** It is over, and [r] is written; null: the area went meanwhile. */
     fun ended(id: String, r: Areas.Record?, end: Reconciler.Ended, auto: Boolean) = Unit
 
-    /** [adds] bytes come and [replaces] go; [elevationOnly]: no map tile is among them; else [mapTiles] of them are. */
-    class Cost(val adds: Long, val replaces: Long = 0L, val elevationOnly: Boolean = false, val mapTiles: Long = 0L)
+    /**
+     * [adds] bytes come and [replaces] go; [elevationOnly]: no map tile is among them; else [mapTiles] of the [tiles] that come are. [ofMaps]: the
+     * tiles that do not come only because a mounted map has their ground.
+     */
+    class Cost(val adds: Long, val replaces: Long = 0L, val elevationOnly: Boolean = false, val mapTiles: Long = 0L, val tiles: Long = 0L, val ofMaps: Long = 0L)
 
     /** [done]: the tiles that need nothing more; of a finished area whose Update runs, [tiles] stay and these grow. */
     class Held(val bytes: Long, val tiles: Int, val done: Int)

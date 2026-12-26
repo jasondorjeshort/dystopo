@@ -5,10 +5,19 @@ import io.github.jasondorjeshort.dystopo.app.ContourCache
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Request
 import io.github.jasondorjeshort.dystopo.app.Response
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
+import io.github.jasondorjeshort.dystopo.app.blocks.ext
+import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.trips.Trips
 import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.BlockContent
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockNeed
+import io.github.jasondorjeshort.dystopo.areas.BlockState
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.TripCorridor
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 
@@ -144,20 +153,15 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   its estimate (`bytes`, `estimated`, `sizeLine` "About ..."), `rows` (what the download walks), `refused` (the budget's
  *   refusal only), `pastHeapLimit` and `heapTiles` (past the tile cache index's comfortable size: said, and Download proceeds)
  *   and `manifestMs`; `GET /areas/draw` adds `refused`, `pastHeapLimit` and `heapTiles` for the plan shown.
- *   `GET /areas/download` `rows`: `planned`, `done` (whole), `wholePrefix` (the rows before this index of the walk
- *   are whole) and `lastWhole` (`z`, `route`, `y`, `x0`, `x1`), `order` (zoom, route, y, x0); T572a: the walk goes by block, and
- *   `cells.blocks` says how many ended how (`committed`, `staged`, `held`, `dropped`, `stopped`, `full`, `failed`), `fromPhones`, `looseLeft`. In direct mode a
- *   download is exempt from the session cap (`GET /online` `direct.sessionCapExempt`).
- * - T151, interrupted downloads ([ResumeCheck]): a record carries `cursor` (`z`, `route`, `y`, `x0`, `x1` of the last row of
- *   the whole prefix, `wholeRows`, `failed` rows per route and zoom with `failedTiles`, `savedAt`) while unfinished,
- *   `cancelled` once the user cancelled it, and `autoResume` (`failures`, `attempts`, `nextAt`, `stopped`: `failures` or
- *   `refused` with `budgetMb`, `runFrom`, `trigger`). `GET /areas/resume`: the last check (`triggers`, `checkMs`, `records`,
+ *   In direct mode a download is exempt from the session cap (`GET /online` `direct.sessionCapExempt`).
+ * - T151, interrupted downloads ([ResumeCheck]): a record carries `cancelled` once the user cancelled it, `autoResume` (`failures`,
+ *   `attempts`, `nextAt`, `stopped`: `failures` or `refused` with `budgetMb`, `runFrom`, `trigger`), and the `cursor` that a version
+ *   before the blocks left in it, which nothing writes now. `GET /areas/resume`: the last check (`triggers`, `ms`, `records`,
  *   `unfinished` with each one's `why`: running, ending, cancelled, stopped, refused, backoff, ready; `started`, `waitingFor`,
  *   `note`, `nextAt`), `runs`, `triggersSeen`, `queued`, `timerAt`, `repairedAtStart` (records found left downloading),
  *   `unfinishedNow` (the same read now, nothing started) with `nowMs`, `backoffMs`, `maxFailures`. `POST /areas/resume[?trigger=]`
  *   runs a check now (trigger `debug` by default, which skips a backoff's wait like app start; `backoff` does not).
- *   `GET /areas/download` `resume`: `trigger`, `from` (the cursor it resumed from), `skippedTiles`, `failedAgain`, `stalled`,
- *   `stalledByNetwork`, `cursorSaves`, `cursor`. `DELETE /areas/{id}` answers `ms`; each area's `coverage` adds `rows` and `ms`
+ *   `GET /areas/download` `resume`: `trigger`, `stalled`, `stalledByNetwork`, `pausedBy`. `DELETE /areas/{id}` answers `ms`; each area's `coverage` adds `rows` and `ms`
  *   (counted row by row).
  * - T573a: `GET /areas/download` `loop`: the one loop that fetches, renews and deletes ([AreaLoop]): the area `at` work, `busy`, `stopped` by the system, what it
  *   `waitsFor` (build, network, count, versions), `opensAt` (the back-off), its `runs`, `trouble` and the `taps` stored.
@@ -170,7 +174,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   archive holds, copied into the online cache under the keys an area download writes (`Areas.keyPrefixes`, the current
  *   version), a manifest of those rows (the vector item only: tiles the pack lacks are left out, the elevation is not
  *   seeded) and a record `done`, pinned, from the online source in use (409 without one). `skipOpen=1` copies as a download
- *   does next to an open map (`AreaDownload.fetchTile`): a tile an open map answers is left out of the cache but stays in the
+ *   does next to an open map ([Reconciler]): a tile an open map answers is left out of the cache but stays in the
  *   manifest, so the area holds fewer tiles than its shape (with the pack on, none). Answers `id`, `name`, `zooms`,
  *   `copied`, `skippedOpenMap` and `outsidePack` per zoom, `bytes`, `ms`, `keyPrefix`, `network` false and the record.
  *   `DELETE /areas/{id}` removes it with its tiles. The pack is read even while it is off (`POST /areas/rows/off`).
@@ -195,8 +199,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   `POST /areas/ui?sheet=<id>` opens the row and its sheet (`sheet=0` closes it), `choose=less|medium|full` shows a choice's
  *   confirm. `GET /areas` adds `lowerings`; each record carries `raise` while one waits or runs.
  * - T407, a large area's Update: a start queued behind another download (T406) and refused at its turn says why on its row
- *   (the record's `error`) while the next queued one runs. `GET /areas/download` adds the job's `elevationOnly` (an Update of an
- *   area older in its elevation alone: its DEM tiles alone, no vector tile, so the public source's cap counts none). The fixture takes `older=dem` (or `older=dem,osm`): the record holds the elevation as an area from before T398's
+ *   (the record's `error`) while the next queued one runs. The fixture takes `older=dem` (or `older=dem,osm`): the record holds the elevation as an area from before T398's
  *   content version did (`dem` ""), and with `osm` an older vector version too, so `olderThanSource` names them; its manifest then
  *   carries the area's whole elevation item (not copied: an Update fetches it).
  * - T413, an area left by an earlier run of the whole area: the fixture takes `state=done|partial|failed|cancelled|downloading`
@@ -214,8 +217,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   done by default, nothing fetched), for the migration. Each record carries `parts` (`count`, `saved`, `started`, `updating`,
  *   `passVersions`) while it is in parts; `GET /areas/{id}` adds `partsDetail` (the record's figures, `states` per part: `saved`,
  *   the record's state for the part started, `waiting`; and the cut: `zoom`, `range`, per part `vectorTiles`, `vectorBytes`,
- *   `rectangles`), null for an area in one part. `GET /areas/download` `part` (`part`, `of`, `vectorTiles`, `maxTiles`) while a part
- *   runs; `GET /areas/rows`' row reads "Part k of n saved" ("Part k of n updated" during an Update) with the action "Download part
+ *   `rectangles`), null for an area in one part. `GET /areas/rows`' row reads "Part k of n saved" ("Part k of n updated" during an Update) with the action "Download part
  *   k+1" ("Update part k+1"), run by `POST /areas/rows/action`; `GET /areas/resume` `why` `tap` for a record whose next part waits.
  * - T434 (ADR 0073, the roads rows; [RoadsRows]): `GET /areas/roads` gives `rows` (each roads row on the phone: `country`, `name`,
  *   `id`, `state`, `bytes`, `tiles`, `parts`, `error`), `offers` (each country an area touches with no row: `country`, `name`, `tiles`,
@@ -227,27 +229,23 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   as downloaded from the pack's own z7 tiles inside it (copied into the cache under the keys a download writes; nothing fetched;
  *   409 with no online source), and B is made again as after a download: answers `id`, `country`, `copied`, `tilesOfRow`, `bytes`,
  *   `ms` and the record; `DELETE /areas/{id}` removes it.
- * - T464 (ADR 0074's amendment): `GET /areas/download` `cap` adds `carriedBytes` (the count an earlier run of the same tap kept with
- *   the cursor, 0 for a tap), `largestTile`, `savedBytes` (the count last written ahead of the bytes) and `trigger`; a record's
- *   `cursor` carries `vectorBytes` and `largestTile`. The fixture `POST /areas/download?...&parts=capped` records an area as its
+ * - T464 (ADR 0074's amendment): the fixture `POST /areas/download?...&parts=capped` records an area as its
  *   first download left it at the 50 MB (in parts: "Part 1 of n stopped at 50 MB", "Continue part 1"; else "Part saved",
  *   "Continue"), nothing fetched.
- * - T443b (ADR 0060, the cell ledger and the walk by cell): `GET /areas/cells?id=<area>` gives `ledger` (`state` loading, ready,
- *   building or failed, `why`, the file's and the live records' bytes, `cells`, `records`, `heapBytes`, `head` {`follows`, `pending`}
- *   (the rule in `docs/reference/android-online.md`), `appends`, `flushes`, `syncs`, `compactions`, `removedByIndex`, `load`, `rebuild`
- *   and `buildMs`, T443j's below), the area's `cells` now (T443g's summary: `cells`, `present`, `absent`, `stale`, `heldBack`, `tiles`,
- *   `tilesPresent`, `tilesMissing`, `complete`), `heldBack` (up to 20 cells with their failures), `lastRun` (the walk by cell now or
- *   last: `cells`, `wholeCells`, `atStart`, `atEnd`, `completed`, `failed`, `heldBackNow`, `retried`, `lastDone`, `cursorCompared`,
- *   `disagreements`), `fetched` (`fetchedBytes`, `fetchedTiles`, `refetchedBytes`, `refetchedTiles`: tiles this download fetched from
- *   the network twice, across its runs), `refetchedBytes`, `areaBytes` (the record's), `refetchedShare` and (T564) `schemas` (the
- *   area's map tiles from the source in use by schema: `tiles` and `byZoom`, each `outdoors`, `mixed`, `public`, `unknown`; `servedAt`
- *   has the one tile's `schema`). Without `id`, the ledger alone.
- *   `POST /areas/fixture/cells?id=<area>&fail=<n>` (debug builds) holds back n cells of the area's deepest map zoom: each gets a
- *   record of three failed runs never made whole, so the walk passes it by and `heldBack` names it; answers the cells and the summary
- *   (409 while the ledger is not ready). `GET /areas/resume` adds `disagreements` (each area's last run by cell: the cells its cursor
- *   counted whole that the ledger never had whole; empty when they agree) and `chain.refusals` (each record whose download Android
- *   refused the foreground: `id`, `name`, `state`, `refusedAt`; it finishes once the app is opened); a record's `autoResume` carries
- *   `foregroundRefusedAt` while set. `GET /areas/download` adds `cells` (the run's walk by cell) and `fetchedLog`.
+ * - T573a (ADR 0089; by cell before it, T443b, T443c): `GET /areas/cells[?id=<area>][&tile=<osm|dem>/<z>/<x>/<y>]` gives `ledger`, the record of
+ *   the loose tiles by cell (`state` loading, ready, building or failed, `why`, the file's and the live records' bytes, `cells`, `records`,
+ *   `heapBytes`, `head` {`follows`, `pending`} (the rule in `docs/reference/android-online.md`), `appends`, `flushes`, `syncs`, `compactions`,
+ *   `removedByIndex`, `load`, `rebuild` and `buildMs`, T443j's below), and of an area how it stands **by its blocks**: `standing`
+ *   ([AreaStanding.json]: `blocks`, `missing`, `lacking`, `newer`, `newerIn`, `heldBack`, `tiles`, `tilesHeld`, `tilesDone`, `edges`, `speaks`),
+ *   `states` (by layer, how many of its blocks are `met`, `stale`, `better`, `missing`), `heldBack` (up to 20 blocks that three runs failed on),
+ *   `current` (`current` of `cells` places, `line` as the row has it), `lastFetchedAt`, `olderThanSource`, `autoResume`, `schemas` (T564: its map
+ *   tiles from the source in use by schema: `tiles` and `byZoom`, each `outdoors`, `mixed`, `public`, `unknown`) and with `tile=` `servedAt` (where
+ *   that tile is read from now with no network: `source`, `version`, `current`, `key`, `schema`). Debug builds:
+ *   `POST /areas/fixture/older?id=<area>&blocks=<n>` writes the first n of the area's blocks again as version "0", long ago, and puts "0" in the record, as an
+ *   Update cut short leaves an area; `POST /areas/fixture/cells?id=<area>&fail=<n>` does so with n map blocks and holds them back, as if three
+ *   runs had failed on them. Both answer `blocks`, `older` and what `GET` says; 409 where no block is here as the source has it. `GET /areas/resume`
+ *   has `chain.refusals` (each record whose download Android refused the foreground: `id`, `name`, `state`, `refusedAt`; it finishes once the
+ *   app is opened); a record's `autoResume` carries `foregroundRefusedAt` while set.
  * - T443j (ADR 0071, the ledger's first build on a large store): `ledger.state` reads `building` while the ledger is built from the
  *   index, and `ledger.rebuild` is the build of this process (null when the ledger followed the index): `phase` scanning, writing,
  *   paused (the screen left with no notified job: ADR 0071 §3) or done (failed), `why`, `keys`, `keysScanned`, `keysNotKept`, `cells`
@@ -272,26 +270,17 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   near Paradise at zooms 8 to 12 by default): its row reads "This area's details could not be read. Its tiles are kept."; answers
  *   the record and its row id. `?lose=1` instead cuts `wants.json` in half and stops this process's saves, so the next start loses
  *   the store and adopts every stub (`storeLost` true, the old file kept as `wants.json.bad`).
- * - T443c (ADR 0060, S1, staleness per cell): `GET /areas/cells?id=<area>[&tile=<route>/<z>/<x>/<y>]` adds `stale` (cells the ledger
- *   has whole at another version), `current` (the want's "N of M places current" from its summary alone: `current`, `cells`, `all`,
- *   `line`), `summary` (the want's `cellVersions`), `lastFetchedAt` (its real last download, else the record's estimate),
- *   `olderThanSource` and `servedAt` (where a tile is read from now, as a lookup with no network: `source`, `version`, `current`,
- *   `key`, its `cell` and the cell's ledger `cellVersions`; with `tile=` that tile's, else `refreshed` and `unrefreshed`: a held tile
- *   of the deepest vector cell at the current version and of the deepest not). `POST /areas/fixture/older?id=<area>
- *   &cells=<n>` (debug builds; T457 and T458) marks the first n of the area's cells (the walk's order) older: their records at the
- *   version they must carry taken off and one at "0" appended, the want's summary moved; answers `cells`, `summary`, `current`,
- *   `olderThanSource`. T377's fixture writes the ledger's records of the tiles it copies (`cellRecords`), each cell at its keys'
+ * - T443c: T377's fixture writes the ledger's records of the tiles it copies (`cellRecords`), each cell at its keys'
  *   version; with `older=osm` (a source with a vector version) its vector tiles are kept under version "0", so an Update fetches them.
  * - T443d (ADR 0060's refresh settings, as amended): `GET /areas/refresh` gives the two settings (`keepMapsUpToDate`,
  *   `backgroundUpdatesMb`), `usedTodayBytes` (what automatic work received today, by local day), `count` (`usedTodayBytes`,
  *   `limitBytes`, `localDay`, `resetsAt`, `reached`, `line` as the Storage screen draws it, `notification` as the download's
- *   notification adds it), `run` (the automatic run under way or the last: `started` areas, `heldBackTried`, `outcome`), `last` (its
- *   last step: the plan's `json`, `days` per area, `started`, `outcome`), `days` (each area's days with its "Updating over about N
- *   days" line), `timerAt` (the next local day's check) and `job` (the running job's `refresh`: `countedBytes`, `limitStopped`,
- *   `heldBackWalked`). `POST /areas/refresh?now=1[&clockMs=<epoch ms>][&limitBytes=<n>][&start=0][&asServer=1]` (debug builds) sets
+ *   notification adds it), `days` (each area's days with its "Updating over about N days" line), `timerAt` (the next local day's
+ *   check) and `job` (the running job's `refresh`: `countedBytes`, `limitStopped`). `POST /areas/refresh?now=1[&clockMs=<epoch ms>][&limitBytes=<n>][&start=0][&asServer=1]` (debug builds) sets
  *   the counter's clock (`clockMs=0` puts it back) and a limit below the smallest setting (`limitBytes=0` puts the setting's back),
  *   then runs the opening's refresh now as a new run (`now=1`; `start=0` plans and records the days, nothing started; `asServer=1`
- *   with it plans as with a server set); answers the resume check's result and the refresh as `GET`. `GET /areas/download`
+ *   with it plans as with a server set); answers `check` and the refresh as `GET`: the resume check's result, or with `start=0` the
+ *   `plan` by blocks ([io.github.jasondorjeshort.dystopo.areas.BlockRefreshPlan]), `usedTodayBytes` and `limitBytes`. `GET /areas/download`
  *   `refresh` is the job's block.
  * - T473 (the route network built under the download's notification): `POST /areas/fixture/graph-stale?id=<area>[&ask=1]` (debug
  *   builds) drops a held area's graph as if never built (its state, file, staging and mark: `AreaRouting.dropGraph`), so a
@@ -332,8 +321,7 @@ object AreaRoutes {
         oldGraphRoute(app, r)?.let { return it } // T578a
         piecesRoute(app, r)?.let { return it } // T578b
         refreshRoutes(r)?.let { return it } // T443d
-        staleRoutes(r)?.let { return it } // T443c: before T443b's (it adds to `GET /areas/cells`)
-        cellRoutes(r)?.let { return it } // T443b
+        standingRoutes(r)?.let { return it } // T443b, T443c, T573a
         ledgerRoutes(r)?.let { return it } // T443j
         wantRoutes(r)?.let { return it } // T444c
         picker(app, r)?.let { return it } // T142
@@ -625,7 +613,7 @@ object AreaRoutes {
                     if (tile == null || tile === emptyTile) outside[z] = (outside[z] ?: 0) + 1
                     if (tile == null) continue
                     held.getOrPut(z) { io.github.jasondorjeshort.dystopo.areas.TileSet(z) }.add(x, y)
-                    // As AreaDownload.fetchTile: a tile an open map answers is not fetched (with the pack off, none is).
+                    // As the loop does: a tile an open map answers is not fetched (with the pack off, none is).
                     if (skipOpen && packs?.osmFor(z, x, y) != null) {
                         skipped[z] = (skipped[z] ?: 0) + 1
                         continue
@@ -843,59 +831,82 @@ object AreaRoutes {
  */
 internal fun corridorMaxZoom(type: String?): Int = TripCorridor.maxZoom(type) // T130: in shared
 
-// T443b
-/** T443b: `GET /areas/cells`, `POST /areas/fixture/cells` ([AreaRoutes]' comment); null for any other path. */
-private fun cellRoutes(r: Request): Response? = when (r.method to r.path) {
-    "GET" to "/areas/cells" -> Response.json(cellsJson(r.query["id"]))
-    "POST" to "/areas/fixture/cells" -> Response.json(holdBackCells(r.query["id"] ?: throw IllegalArgumentException("id=<area>"), r.query["fail"]?.toIntOrNull()?.takeIf { it in 1..64 } ?: throw IllegalArgumentException("fail=1..64")))
-    else -> null
+// T443b, T443c, T573a
+/** `GET /areas/cells`, `POST /areas/fixture/cells` and `POST /areas/fixture/older` ([AreaRoutes]' comment); null for any other path. */
+private fun standingRoutes(r: Request): Response? {
+    fun id() = r.query["id"] ?: throw IllegalArgumentException("id=<area>")
+    fun count(name: String) = r.query[name]?.toIntOrNull()?.takeIf { it in 1..100_000 } ?: throw IllegalArgumentException("$name=1..100000")
+    return Response.json(when (r.method to r.path) {
+        "GET" to "/areas/cells" -> linkedMapOf<String, Any?>("ledger" to OnlineService.get().cells.json()) + r.query["id"]?.let { standingJson(it, r.query["tile"]) }.orEmpty()
+        "POST" to "/areas/fixture/cells" -> makeOlder(id(), count("fail"), heldBack = true)
+        "POST" to "/areas/fixture/older" -> makeOlder(id(), count("blocks"), heldBack = false)
+        else -> return null
+    })
 }
 
-private fun cellsJson(id: String?): Map<String, Any?> {
-    val ledger = OnlineService.get().cells
-    val out = linkedMapOf<String, Any?>("ledger" to ledger.json())
-    if (id == null) return out
+private fun standingJson(id: String, tile: String?): Map<String, Any?> {
     val rec = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
-    val p = runCatching { AreaDownload.cellProgressOf(rec) }.getOrNull()
-    val fetched = AreaDownload.fetchedJson(rec.id)
-    val refetched = (fetched?.get("refetchedBytes") as? Number)?.toLong() ?: 0L
-    val areaBytes = maxOf(rec.bytes, (fetched?.get("fetchedBytes") as? Number)?.toLong() ?: 0L)
-    out += linkedMapOf(
-        "id" to rec.id, "name" to rec.name, "state" to rec.state, "cells" to p?.summary()?.json(),
-        "heldBack" to p?.heldBack()?.take(20)?.map { it.json() }, "lastRun" to AreaDownload.lastCellRun(rec.id), "fetched" to fetched,
-        "refetchedBytes" to refetched, "areaBytes" to areaBytes, "refetchedShare" to if (areaBytes > 0) Math.round(refetched * 1e6 / areaBytes) / 1e6 else null,
-        "autoResume" to rec.autoResume?.json(),
-        "schemas" to p?.let { schemasJson(it) }, // T564
+    val blocks = AreaLoop.blocksOf(id)
+    val standing = AreaLoop.standing(rec)
+    val current = OfflineMapList.placesOf(standing, null)
+    return linkedMapOf(
+        "id" to rec.id, "name" to rec.name, "state" to rec.state, "standing" to standing?.json(),
+        "states" to BlockLayer.entries.associate { l -> l.route to blocks.filter { it.key.layer == l }.groupingBy { it.state.name.lowercase() }.eachCount().toSortedMap() },
+        "heldBack" to blocks.filter { it.state != BlockState.MET && AreaLoop.isHeldBack(it.key) }.take(20).map { it.key.toString() },
+        "current" to current?.let { it.json() + ("line" to OfflineMapList.refreshingLine(it, null)) },
+        "lastFetchedAt" to Areas.lastDownloadAt(rec), "olderThanSource" to Areas.outdated(rec), "autoResume" to rec.autoResume?.json(),
+        "schemas" to schemasJson(blocks), "servedAt" to tile?.let(::servedJson),
     )
-    return out
 }
 
-/** T564: the area's map tiles in the tile cache at the version its cells must carry, by schema ([io.github.jasondorjeshort.dystopo.app.online.CellLedger.schemaCounts]). */
-private fun schemasJson(p: io.github.jasondorjeshort.dystopo.areas.CellProgress): Map<String, Any?>? {
-    val online = OnlineService.get()
-    val s = online.fetcher?.sourceList?.firstOrNull() ?: return null
-    val route = io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM
-    val prefix = listOf(s.prefix(route))
-    val cells = p.wanted.walk().filter { it.key.route == route }.map { it.key to p.freshness.version(it.key) }
-    val wanted = p.wanted
-    return online.cells.schemaCounts(cells) { Areas.cellMask(prefix, "pbf", it) and wanted.mask(it) }
+/** T564: the map tiles of [blocks] that are held as the source gives them now, by schema. */
+private fun schemasJson(blocks: List<BlockNeed>): Map<String, Any?>? {
+    val service = OnlineService.get()
+    val copy = service.fetcher?.sourceList?.firstOrNull()?.prefix(BlockLayer.MAP.route) ?: return null
+    val byZoom = sortedMapOf<Int, java.util.TreeMap<MapSchema, Int>>()
+    for (n in blocks) if (n.key.layer == BlockLayer.MAP) {
+        val files = service.blocks.files(n.key).filter { it.copyName == copy }
+        BlockTiles.forEach(n.key, n.depth) { z, x, y ->
+            files.firstNotNullOfOrNull { service.blocks.info(it, z, x, y)?.takeIf { t -> t.bytes != null } }?.let { byZoom.getOrPut(z) { java.util.TreeMap() }.merge(it.schema, 1) { a, b -> a + b } }
+        }
+    }
+    fun named(m: Map<MapSchema, Int>) = m.entries.associate { it.key.key to it.value }
+    val all = java.util.TreeMap<MapSchema, Int>()
+    for (m in byZoom.values) for ((s, n) in m) all.merge(s, n) { a, b -> a + b }
+    return linkedMapOf("tiles" to named(all), "byZoom" to byZoom.entries.associate { "${it.key}" to named(it.value) })
 }
 
-/** T443b's fixture: [n] cells of [id]'s deepest map zoom held back (three failed runs, never made whole). */
-private fun holdBackCells(id: String, n: Int): Map<String, Any?> {
-    val rec = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
-    val ledger = OnlineService.get().cells
-    check(ledger.ready) { "the cell ledger is ${ledger.state}" }
-    val p = AreaDownload.cellProgressOf(rec) ?: throw IllegalStateException("area ${rec.name} has no manifest or no source")
-    val cells = p.statuses().toList()
-    val osm = cells.filter { it.key.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM }.ifEmpty { cells }
-    val deepest = osm.maxOfOrNull { it.key.z } ?: throw IllegalStateException("area ${rec.name} wants no cell")
-    val chosen = osm.filter { it.key.z == deepest }.take(n)
-    for (s in chosen) ledger.append(io.github.jasondorjeshort.dystopo.areas.CellRecord(s.key, p.freshness.version(s.key), 0L, io.github.jasondorjeshort.dystopo.areas.CellProgress.HOLD_BACK_RUNS))
-    val after = AreaDownload.cellProgressOf(rec)
-    return linkedMapOf("id" to rec.id, "cells" to chosen.map { it.key.toString() }, "summary" to after?.summary()?.json(), "heldBack" to after?.heldBack()?.map { it.json() })
+/** Where [tile] is read from now, with no network. */
+private fun servedJson(tile: String): Map<String, Any?> {
+    val t = tile.split('/')
+    val layer = BlockLayer.entries.firstOrNull { it.route == t[0] }
+    require(layer != null && t.size == 4 && t.drop(1).all { it.toIntOrNull() != null }) { "tile=<osm|dem>/<z>/<x>/<y>" }
+    return linkedMapOf<String, Any?>("tile" to tile) + (OnlineService.get().fetcher?.servedAt(layer.route, t.drop(1).joinToString("/") + "." + layer.ext) ?: mapOf("version" to null))
 }
-// end T443b
+
+/**
+ * The first [n] of area [id]'s blocks that are here as the source has them now, written again as version "0", from before the age at which any
+ * copy is old: an Update cut short leaves an area so. [heldBack]: map blocks alone, and three runs failed to renew them.
+ */
+private fun makeOlder(id: String, n: Int, heldBack: Boolean): Map<String, Any?> {
+    if (Areas.get(id) == null) throw NoSuchElementException("no area '$id'")
+    val service = OnlineService.get()
+    val source = service.fetcher?.sourceList?.firstOrNull() ?: throw IllegalStateException("no online source in use")
+    val here = AreaLoop.blocksOf(id).asSequence().filter { !heldBack || it.key.layer == BlockLayer.MAP }
+        .mapNotNull { b -> service.blocks.copies(b.key).firstOrNull { !it.inTrunkFile && it.copyName == source.prefix(b.key.layer.route) } }.take(n).toList()
+    check(here.isNotEmpty()) { "the area has no block as the source has it now" }
+    for (h in here) {
+        val c = service.blocks.content(h) ?: throw IllegalStateException("the block ${h.id} cannot be read")
+        val at = System.currentTimeMillis() - h.layer.maxAgeMs - 86_400_000L
+        service.blocks.commit(BlockContent(h.key, BlockGather.metaOf(source.prefixAt(h.layer.route, "0")), at, c.tiles, c.rank.takeIf { h.layer != BlockLayer.MAP }), frees = listOf(h.id))
+    }
+    // As a record is until its Update has all: at the version before.
+    val old = here.mapNotNullTo(HashSet()) { OnlineFetcher.VERSION_OF[it.layer.route] }.associateWith { "0" }
+    Areas.update(id) { it.copy(versions = it.versions + (source.key to it.versions[source.key].orEmpty() + old)) }
+    if (heldBack) AreaLoop.holdBack(here.map { it.key })
+    return linkedMapOf<String, Any?>("blocks" to here.map { it.key.toString() }, "older" to "0") + standingJson(id, null)
+}
+// end T443b, T443c, T573a
 
 /** T443j: `POST /areas/ledger/build` ([AreaRoutes]' comment); null for any other path. */
 private fun ledgerRoutes(r: Request): Response? {
@@ -931,62 +942,6 @@ private fun unreadableFixture(q: Map<String, String>): Map<String, Any?> {
 // end T444c
 
 // T443c
-/**
- * T443c: `GET /areas/cells` with T443b's figures and, for an area, `stale` (its cells stale now: the ledger has them whole at another
- * version), `current` (its want's "N of M places current": `current`, `cells`, `all`, `line`, from the summary alone), `summary` (the
- * want's `cellVersions`), `lastFetchedAt` (its real last download, else the record's estimate) and `servedAt` (where a tile is read
- * from now: `source`, `version`, `current`, `key`): with `tile=<route>/<z>/<x>/<y>` that tile's, else one tile of the deepest vector cell
- * at the current version (`refreshed`) and one of the deepest not (`unrefreshed`), each with its `cell` and the cell's ledger versions.
- * `POST /areas/fixture/older?id=<area>&cells=<n>` (debug builds) marks the first n of the area's cells (the walk's order) older.
- */
-private fun staleRoutes(r: Request): Response? = when (r.method to r.path) {
-    "GET" to "/areas/cells" -> Response.json(cellsJson(r.query["id"]) + (r.query["id"]?.let { staleJson(it, r.query["tile"]) } ?: emptyMap()))
-    "POST" to "/areas/fixture/older" -> Response.json(Areas.markCellsOlder(
-        r.query["id"] ?: throw IllegalArgumentException("id=<area>"),
-        r.query["cells"]?.toIntOrNull()?.takeIf { it in 1..100_000 } ?: throw IllegalArgumentException("cells=1..100000"),
-    ))
-    else -> null
-}
-
-private fun staleJson(id: String, tile: String?): Map<String, Any?> {
-    val rec = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
-    val fetcher = OnlineService.get().fetcher
-    val ledger = OnlineService.get().cells
-    val p = runCatching { AreaDownload.cellProgressOf(rec) }.getOrNull()
-    val statuses = p?.statuses()?.toList().orEmpty()
-    fun served(route: String, z: Int, x: Int, y: Int): Map<String, Any?> {
-        val ext = if (route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_DEM) "png" else "pbf"
-        val key = io.github.jasondorjeshort.dystopo.areas.Cells.keyOf(fetcher?.serverKey ?: "", route, z, x, y)
-        return linkedMapOf(
-            "tile" to "$route/$z/$x/$y", "cell" to key.toString(), "cellVersions" to io.github.jasondorjeshort.dystopo.areas.CellVersions.held(key, ledger.records(key))?.versions,
-        ) + (fetcher?.servedAt(route, "$z/$x/$y.$ext") ?: mapOf("version" to null))
-    }
-    fun firstTile(s: io.github.jasondorjeshort.dystopo.areas.CellStatus): Map<String, Any?>? { // the first the phone holds, else the first
-        var first: Map<String, Any?>? = null
-        var held: Map<String, Any?>? = null
-        io.github.jasondorjeshort.dystopo.areas.Cells.forEachTile(s.key, s.wanted) { x, y ->
-            if (held == null) served(s.key.route, s.key.z, x, y).let { if (first == null) first = it; if (it["version"] != null) held = it }
-        }
-        return held ?: first
-    }
-    val servedAt: Any? = if (tile != null) {
-        val t = tile.split('/')
-        require(t.size == 4 && t.drop(1).all { it.toIntOrNull() != null }) { "tile=<route>/<z>/<x>/<y>" }
-        served(t[0], t[1].toInt(), t[2].toInt(), t[3].toInt())
-    } else {
-        val osm = statuses.filter { it.key.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM }
-        fun deepest(present: Boolean) = osm.filter { (it.state == io.github.jasondorjeshort.dystopo.areas.CellState.PRESENT) == present }.maxByOrNull { it.key.z }
-        linkedMapOf("refreshed" to deepest(true)?.let(::firstTile), "unrefreshed" to deepest(false)?.let(::firstTile))
-    }
-    val current = Areas.placesCurrent(rec)
-    return linkedMapOf(
-        "stale" to statuses.count { it.state == io.github.jasondorjeshort.dystopo.areas.CellState.STALE },
-        "current" to current?.let { c -> c.json() + ("line" to OfflineMapList.refreshingLine(c, null)) },
-        "summary" to Areas.cellSummary(rec)?.json(), "lastFetchedAt" to Areas.lastDownloadAt(rec), "olderThanSource" to Areas.outdated(rec),
-        "servedAt" to servedAt,
-    )
-}
-
 /** T443c: `older=osm` on T377's fixture: its vector tiles kept under the vector version "0" (the record's), so an Update refetches them. */
 private fun olderOsmPrefix(q: Map<String, String>, fetcher: io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher): String? {
     if ("osm" !in q["older"].orEmpty().split(',').map { it.trim() }) return null
@@ -1055,7 +1010,7 @@ private fun refreshRoutes(r: Request): Response? = when (r.method to r.path) {
         }
         val check = when {
             r.query["now"] != "1" -> null
-            r.query["start"] == "0" -> AutoRefresh.step(listOf(ResumeCheck.TRIGGER_DEBUG), mayStart = false, planOnly = true, asServer = r.query["asServer"] == "1")
+            r.query["start"] == "0" -> AutoRefresh.planOnly(asServer = r.query["asServer"] == "1")
             else -> ResumeCheck.runNow(ResumeCheck.TRIGGER_DEBUG)
         }
         Response.json(linkedMapOf("check" to check) + AutoRefresh.json())

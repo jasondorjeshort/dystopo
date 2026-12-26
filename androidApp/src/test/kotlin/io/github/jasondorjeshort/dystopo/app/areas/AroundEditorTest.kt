@@ -1,15 +1,14 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
-import io.github.jasondorjeshort.dystopo.areas.CellLedgerView
-import io.github.jasondorjeshort.dystopo.areas.CellProgress
-import io.github.jasondorjeshort.dystopo.areas.HeldTiles
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
-import io.github.jasondorjeshort.dystopo.areas.WantUnion
 import io.github.jasondorjeshort.dystopo.packs.HeldHere
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
@@ -28,67 +27,27 @@ class AroundEditorTest {
     private val mi = ContourUnits.FEET
     private val mb = 1_048_576L
 
-    private fun itemsOf(a: AreaOfInterest): List<TilesItem> =
-        AreaManifest.tileItems(a, a.demZooms(6, 15), a.osmZooms(14))
-
-    /** A circle of 5 km, a strip about 750 m wide across Mount Rainier, a 1 degree box. */
-    private val shapes = listOf(
-        "circle" to AreaOfInterest.around(rainier, 5_000.0, 8, 15),
-        "strip" to AreaDraw.area(listOf(AreaPoint(46.78, -121.86), AreaPoint(46.78, -121.85), AreaPoint(46.93, -121.66), AreaPoint(46.93, -121.67))),
-        "box" to regionArea(PackBounds(-122.26, 46.35, -121.26, 47.35), 15, null),
-    )
-
     // --- the live line ---
 
+    /** T573a: whole blocks, and what the loop's pass would bring of them. */
     @Test
-    fun theCardCountsTheTilesTheDownloadFetches() {
-        // T571 on an emulator (finding 2026-12-23-the-offline-areas-before-blocks): a 5 km circle at Full stored 1,414 tiles, 119,375,709 bytes; the card said 554.
-        val items = itemsOf(shapes[0].second)
-        assertEquals(1_414L, walkCellsOf(items, "s", direct = false).first.tileCount, "what the walk takes")
-        val f = areaFetch(items, "s", direct = false, held = null)
-        assertEquals(1_414L, f.tiles, "what the card says")
-        assertTrue(f.bytes in 119_375_709L..119_375_709L * 115 / 100, "${f.bytes}: up to 15% over the bytes measured there, never under")
-        assertEquals("Downloads about 128 MB (1,414 tiles)", fetchLine(f))
-    }
-
-    @Test
-    fun onThreeShapesTheLineIsWhatTheWalkIsMissing() {
-        for ((name, area) in shapes) for (direct in listOf(false, true)) for (d in AreaDetail.entries) {
-            val at = area.at(d)
-            val items = if (d == AreaDetail.ROADS) AreaManifest.tileItems(at, null, 7..7, 0) else itemsOf(at)
-            val wanted = walkCellsOf(items, "s", direct).first
-            // Held: the tiles of a smaller circle at less detail, fetched before.
-            val before = AreaOfInterest.around(rainier, 2_000.0, 8, 13)
-            val held = HeldTiles.of(walkCellsOf(itemsOf(before), "s", false).first)
-            val union = WantUnion("s", demMinZoom = 6)
-            for (h in listOf(HeldTiles.NONE, held)) {
-                // The walk's own list (what a download takes, cell by cell), its tiles not held.
-                val walk = CellProgress(wanted, h, CellLedgerView.EMPTY).toFetch().map { it.toFetch() }.toList()
-                val f = areaFetch(items, "s", direct, h)
-                assertEquals(walk.sumOf { it.tiles.toLong() }, f.tiles, "$name ${d.key} direct=$direct")
-                assertEquals(walk.sumOf { it.tiles * AreaManifest.estimate(it.key.route, it.key.z) }, f.bytes, "$name ${d.key} direct=$direct")
-                assertEquals(wanted.tileCount, f.areaTiles)
-                assertEquals(f.areaTiles - f.tiles, f.heldTiles)
-            }
-            // The count from the rows, a country's first figure, is the same as from the cells.
-            val quick = areaFetch(items, "s", direct, null)
-            assertEquals(wanted.tileCount, quick.tiles, "$name ${d.key} direct=$direct")
-            assertEquals(union.bytes(wanted), quick.bytes)
-            assertFalse(quick.heldKnown)
+    fun theLineIsWhatTheLoopFetches() {
+        val own = Blocks.wanted(listOf(AreaAsk.of(AreaOfInterest.around(rainier, 5_000.0, 8, 15))), Blocks.ELEVATION_TOP)
+        val all = BlockLayer.entries.sumOf { own.tiles(it) }
+        val bytes = BlockLayer.entries.sumOf { own.bytes(it) }
+        areaFetch(own, null).let { f ->
+            assertEquals(listOf(all, bytes, all, 0L), listOf(f.tiles, f.bytes, f.areaTiles, f.heldTiles))
+            assertFalse(f.heldKnown)
         }
-    }
-
-    @Test
-    fun aTwentyKilometreCircleIsCountedAtEveryDetailWellWithinASecond() {
-        val area = AreaOfInterest.around(rainier, 20_000.0, 8, 15)
-        val held = HeldTiles.of(walkCellsOf(itemsOf(AreaOfInterest.around(rainier, 5_000.0, 8, 15)), "s", false).first)
-        fun run() = AreaDetail.MAPS.sumOf { areaFetch(itemsOf(area.at(it)), "s", false, held).tiles }
-        run() // warmed up
-        val t0 = System.nanoTime()
-        val tiles = run()
-        val ms = (System.nanoTime() - t0) / 1_000_000
-        println("T574: a 20 km circle's three map details, $tiles tiles to fetch, counted in $ms ms")
-        assertTrue(ms < 1_000, "$ms ms")
+        val some = areaFetch(own, LoopApp.Cost(adds = 7 * mb, replaces = 0L, elevationOnly = false, mapTiles = 40L, tiles = 100L, ofMaps = 30L))
+        assertEquals(listOf(100L, 7 * mb, all, all - 100, 30L, bytes), listOf(some.tiles, some.bytes, some.areaTiles, some.heldTiles, some.mapTiles, some.areaBytes))
+        assertTrue(some.heldKnown)
+        assertEquals("Downloads about 7.0 MB (100 tiles)", fetchLine(some))
+        assertFalse(alreadyKept(some, "done"))
+        // All that is left is a mounted map's: that goes with the map, so the line does not promise it.
+        assertTrue(fetchLine(areaFetch(own, LoopApp.Cost(0L, ofMaps = 30L))).endsWith("tiles are on this phone already"))
+        // A block that its source gave deeper before is asked that deep: never fewer than none on the phone.
+        assertEquals(0L, areaFetch(own, LoopApp.Cost(adds = 1L, tiles = all + 64)).heldTiles)
     }
 
     @Test
@@ -110,7 +69,7 @@ class AroundEditorTest {
         HeldHere.held(box, HeldHere.Ask(DETAIL_FULL, false), listOf(HeldHere.Holding("rainier-fine", HeldHere.Kind.MAP, if (share >= 1.0) box else PackBounds(-121.80, 46.80, -121.75, 46.90), 14, 14, routing = true)))
     }
 
-    private fun plan(bytes: Long, budgetMb: Long = 2048): AreaDownload.Plan = shapes[0].second.let { a ->
+    private fun plan(bytes: Long, budgetMb: Long = 2048): AreaDownload.Plan = AreaOfInterest.around(rainier, 5_000.0, 8, 15).let { a ->
         AreaDownload.Plan(a, AreaManifest(a.id, "x", a, AreaManifest.STATUS_READY, listOf(TilesItem("dem", "png", "", emptyMap(), bytes))), "phone", 0, 0, budgetMb)
     }
 
@@ -157,21 +116,6 @@ class AroundEditorTest {
         assertFalse(alreadyKept(AreaFetch(3, 1, 40, 37, true), "done"), "some of it is gone or old: Download brings it")
         assertFalse(alreadyKept(AreaFetch(0, 0, 40, 40, false), "done"), "not looked up")
         assertFalse(alreadyKept(null, "done"))
-    }
-
-    @Test
-    fun aMapsOwnTilesAreCountedApart() {
-        val items = itemsOf(shapes[0].second.at(AreaDetail.LESS))
-        val wanted = walkCellsOf(items, "s", false).first
-        val first = wanted.walk().first { it.tiles > 1 }
-        val packs = HashMap<io.github.jasondorjeshort.dystopo.areas.CellKey, Long>()
-        val held = heldWithPacks(cached = { if (it == first.key) 0L else it.wholeMask }, inPack = { k, _, _ -> k == first.key }, anyPack = true, packs = packs)
-        val f = areaFetch(items, "s", false, held, packs)
-        assertEquals(0L, f.tiles)
-        assertEquals(first.tiles.toLong(), f.mapTiles)
-        assertEquals(f.areaBytes, areaFetch(items, "s", false, null).bytes)
-        // They go with the map, so the line does not promise them.
-        assertTrue(fetchLine(f).endsWith("tiles are on this phone already"), fetchLine(f))
     }
 
     @Test

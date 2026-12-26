@@ -15,9 +15,8 @@ import kotlin.test.assertTrue
  * cache's index is built ("Counting the map tiles") waited for the index on the tap's thread, under [AreaDownload]'s lock, for the
  * whole count (60 s on a held emulator walk, the walk's length on a phone-sized cache) with nothing on the row; and once the wait
  * gave up, an area older in its elevation alone whose run had stopped was decided without its vector tiles counted, sent to a
- * whole-area run and refused by the public source's 3,000-tile cap though it held every tile. Now the tap queues the start for the
- * count (the row: Update queued, "Starts by itself once the map tiles are counted."), the count's end starts it, and a start that
- * still finds no index refuses itself ([AreaDownload.CountRunning]) rather than deciding blind.
+ * whole-area run and refused by the public source's 3,000-tile cap though it held every tile. Now the row says while the tiles are
+ * counted that the Update is queued and starts by itself (T573a: the tap is stored at once, and the loop waits for the count, [LoopGate]).
  */
 class CountWaitTest {
     private val ring = listOf(AreaPoint(46.78, -121.75), AreaPoint(46.78, -121.72), AreaPoint(46.80, -121.72), AreaPoint(46.80, -121.75))
@@ -25,7 +24,6 @@ class CountWaitTest {
     private val largeRing = listOf(AreaPoint(46.0, -123.0), AreaPoint(46.0, -120.5), AreaPoint(48.0, -120.5), AreaPoint(48.0, -123.0))
     private val less = AreaOfInterest(AreaShape.Polygon(listOf(largeRing)), 8, 13, "Rainier less")
     private val cap = capRefusalLine(5_900, lessHelps = false)!!
-    private val src = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
 
     /** The small Full area of the first report: finished by an older build, older in its elevation alone. */
     private val done = Areas.Record(
@@ -40,40 +38,6 @@ class CountWaitTest {
     )
 
     private fun row(i: L.Inputs, id: String) = L.rows(i).first { it.recordId == id }
-
-    @Test
-    fun aStartOlderInItsElevationWaitsForTheCount() {
-        assertTrue(startNeedsCount(ready = false, older = listOf("dem")), "the elevation alone or the whole area: the index tells")
-        assertFalse(startNeedsCount(ready = true, older = listOf("dem")), "counted: decided at once")
-        assertFalse(startNeedsCount(ready = false, older = listOf("dem", "osm")), "the whole area whatever the count")
-        assertFalse(startNeedsCount(ready = false, older = emptyList()), "Download again: the whole area")
-        assertFalse(startNeedsCount(ready = false, older = null))
-    }
-
-    @Test
-    fun theTapNeverWaitsForTheIndexOnItsThread() {
-        val tap = src.substring(src.indexOf("    private fun startOrQueueWalk(r: Areas.Record)"), src.indexOf("return startOrQueueNow(r)"))
-        assertFalse("@Synchronized" in tap, "not under the lock a resume check's start may hold while it waits for the index")
-        assertTrue("@Synchronized" in src.substring(src.indexOf("return startOrQueueNow(r)"), src.indexOf("private fun startOrQueueNow(")), "the start itself is")
-        assertTrue("!cache.ready" in tap && "return queueForCount(r)" in tap, "while counting, the start is queued at once")
-        val queueFor = src.substring(src.indexOf("private fun queueForCount("), src.indexOf("private fun refusedStart("))
-        assertTrue("cache.whenReady(\"area-start-after-count\") { startQueued() }" in queueFor, "the count's end starts it")
-        assertTrue("\"behind\" to QUEUED_BEHIND_COUNT" in queueFor)
-        val now = src.substring(src.indexOf("private fun startOrQueueNow("), src.indexOf("private fun queueForCount("))
-        assertTrue("catch (e: CountRunning)" in now && now.indexOf("catch (e: CountRunning)") < now.indexOf("catch (e: IllegalStateException)"), "a count that stalls queues, never writes a refusal")
-        val queued = src.substring(src.indexOf("private fun startQueued()"), src.indexOf("// end T406", src.indexOf("private fun startQueued()")))
-        assertTrue("cache.ready }.getOrDefault(true) == false) return" in queued, "a run's end during the count leaves the start to the count's end")
-        assertTrue("if (e is CountRunning) { queueForCount(r); return }" in queued)
-    }
-
-    @Test
-    fun startDecidesTheElevationUpdateOnlyWithTheIndexWhole() {
-        val start = src.substring(src.indexOf("fun startWalk(area: AreaOfInterest"), src.indexOf("private class Refused"))
-        val gate = start.indexOf("needsCount(old, service.cache.ready)")
-        assertTrue(gate > 0 && gate < start.indexOf("elevationOnly(old, wait = true)"), "before the choice of the elevation alone")
-        assertTrue("if (!service.cache.ready) throw CountRunning()" in start, "no choice made blind (the cap's refusal of v0.1.50)")
-        assertTrue(AreaDownload.CountRunning() is IllegalStateException)
-    }
 
     @Test
     fun theFullRowReadsUpdateQueuedWithWhyWhileCounting() {

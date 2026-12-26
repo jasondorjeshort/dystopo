@@ -454,24 +454,47 @@ internal class Reconciler(
         return AreaStanding.of(s.ownAsked(id), plan, ::there, { isHeldBack(it, plan.offer(it)) }, ground = { ground!!.tiles(it.key, it.depth) }, known = { offers.isNotEmpty() }, speaks = a.done && a.pinned && !a.gated && a.settled)
     }
 
+    /** The blocks [id] asks for, with how each stands; empty where [standing] is null. */
+    fun blocksOf(id: String): List<BlockNeed> {
+        val s = sets()?.takeIf { id in it.areas } ?: return emptyList()
+        val offers = source()?.let(::offersOf).orEmpty()
+        val plan = plan(s, { offers[it.layer] })
+        return s.ownAsked(id).walk().map { (key, depth) -> plan.needTo(key, depth) }.toList()
+    }
+
+    /** Whether [key] failed three runs in a row at the version its source has now. */
+    fun isHeldBack(key: BlockKey): Boolean = isHeldBack(key, source()?.let(::offersOf)?.get(key.layer))
+
+    /** For a debug route: [keys] are held back. */
+    fun holdBack(keys: Collection<BlockKey>) {
+        val offers = source()?.let(::offersOf).orEmpty()
+        for ((layer, of) in keys.groupBy { it.layer }) offers[layer]?.let { ledger.holdBack(of, it.dataset, it.version) }
+    }
+
     /**
      * By area that the automatic refresh keeps and that needs something: the local days it takes, today counted; also for one that this run has
      * passed. Empty where nothing is fetched automatically. It plans over all these areas: not for a thread that draws.
      */
-    fun days(): Map<String, Int> {
-        val s = sets() ?: return emptyMap()
-        val src = source()?.takeIf { !it.public } ?: return emptyMap()
+    fun days(): Map<String, Int> = planned()?.second.orEmpty()
+
+    /** What the automatic refresh would fetch now, with [days]; null without a server, unless [anyway], or without a list. Nothing begins. */
+    fun planned(anyway: Boolean = false): Pair<BlockRefreshPlan, Map<String, Int>>? {
+        val s = sets() ?: return null
+        val src = source()?.takeIf { anyway || !it.public } ?: return null
         val allowance = day.allowance()
         val own = if (allowance.automatic) s.listing.areas.filter(::kept) else emptyList()
-        if (own.isEmpty()) return emptyMap()
+        val plan = refreshPlan(s, src, own, allowance, emptySet())
         val days = HashMap<String, Int>()
-        for (step in refreshPlan(s, src, own, allowance, emptySet()).automatic) {
+        for (step in plan.automatic) {
             // Planned once, under one of them. Which day it is matters only for what comes later than today.
             val of = if (step.day == 0) listOf(step.wantId) else own.map { it.id }.filter { it == step.wantId || s.ownAsked(it).depth(step.need.key) != null }
             for (id in of) days[id] = maxOf(days[id] ?: 0, step.day + 1)
         }
-        return days
+        return plan to days
     }
+
+    /** The blocks and the overview that an area with [ask] asks for of the source in use. */
+    fun asked(ask: AreaAsk): BlockSet = Blocks.wanted(listOf(ask), if (source()?.public == false) Blocks.ELEVATION_TOP else Blocks.TRUNK_TOP)
 
     /**
      * What a pass over all that [ask] wants would bring now, whether or not such an area is on the list. The bytes are estimates but for those of
@@ -480,18 +503,26 @@ internal class Reconciler(
     fun cost(ask: AreaAsk): LoopApp.Cost {
         val src = source() ?: return LoopApp.Cost(0L)
         val offers = offersOf(src)
-        val own = Blocks.wanted(listOf(ask), if (src.public) Blocks.TRUNK_TOP else Blocks.ELEVATION_TOP)
+        val own = asked(ask)
         val plan = BlockPlan(own, 0L, now(), ::copies, { offers[it.layer] }, worse = { k -> offers[k.layer]?.let { ledger.worse(k, it.dataset) } }, asked = own, builtMs = builtMs, givenUp = givenUp)
         var adds = 0L
         var replaces = 0L
         var mapTiles = 0L
+        var tiles = 0L
+        var ofMaps = 0L
         for ((key, _) in own.walk()) {
-            val n = plan.need(key)?.takeIf { it.state != BlockState.MET } ?: continue
+            val n = plan.need(key) ?: continue
+            if (n.state == BlockState.MET) {
+                if (maps(key).any { it.completeTo(n.depth) } && store.copies(key).none { it.copy.completeTo(n.depth) }) ofMaps += lacking(src.copyOf(key.layer), key, n.depth).size
+                continue
+            }
+            val come = if (asksAll(n, src)) BlockTiles.whole(key, n.depth).count else lacking(src.copyOf(key.layer), key, n.depth).size
+            tiles += come
             adds += bytesOf(n, src)
-            if (key.layer == BlockLayer.MAP) mapTiles += if (asksAll(n, src)) BlockTiles.whole(key, n.depth).count else lacking(src.copyOf(key.layer), key, n.depth).size
+            if (key.layer == BlockLayer.MAP) mapTiles += come
             if (n.state != BlockState.MISSING) replaces += store.files(key).filter { !it.staged }.sumOf { store.bytesOf(it) }
         }
-        return LoopApp.Cost(adds, replaces, elevationOnly = adds > 0L && mapTiles == 0L, mapTiles = mapTiles)
+        return LoopApp.Cost(adds, replaces, elevationOnly = adds > 0L && mapTiles == 0L, mapTiles = mapTiles, tiles = tiles, ofMaps = ofMaps)
     }
 
     // ---- The loop ----

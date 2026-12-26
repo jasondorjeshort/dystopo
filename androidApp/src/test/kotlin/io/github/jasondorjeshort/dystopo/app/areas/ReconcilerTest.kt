@@ -22,6 +22,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockName
 import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
 import io.github.jasondorjeshort.dystopo.areas.BlockPick
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
+import io.github.jasondorjeshort.dystopo.areas.BlockState
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.BlockVersion
@@ -1806,8 +1807,9 @@ class ReconcilerTest {
         val w = World()
         val p = phone(w)
         val maps = asked(a).walk().filter { it.first.layer == BlockLayer.MAP }.sumOf { (k, d) -> BlockTiles.whole(k, d).count.toLong() }
+        val all = tilesOf(asked(a)).size.toLong()
         p.loop.cost(a.kept).let {
-            assertEquals(listOf<Any>(maps, 0L, false), listOf(it.mapTiles, it.replaces, it.elevationOnly))
+            assertEquals(listOf<Any>(maps, 0L, false, all, 0L), listOf(it.mapTiles, it.replaces, it.elevationOnly, it.tiles, it.ofMaps))
             assertTrue(it.adds > 0)
         }
         w.fill(p, a)
@@ -1820,6 +1822,46 @@ class ReconcilerTest {
         }
         w.map = "v2"
         p.loop.cost(a.kept).let { assertEquals(listOf<Any>(maps, false), listOf(it.mapTiles, it.elevationOnly)) }
+    }
+
+    /** What a map has does not come, and it is said how much that is: it goes with the map. */
+    @Test
+    fun theTilesOfAMapAreCountedApart() {
+        val w = World().apply { mapped = true }
+        val p = phone(w)
+        val (under, rest) = asked(a).walk().map { it.first to BlockTiles.whole(it.first, it.second).count.toLong() }.partition { !it.first.isTrunk }
+        p.loop.cost(a.kept).let { assertEquals(listOf(rest.sumOf { it.second }, under.sumOf { it.second }), listOf(it.tiles, it.ofMaps)) }
+        w.mapped = false
+        w.fill(p, a)
+        w.mapped = true
+        p.loop.cost(a.kept).let { assertEquals(listOf(0L, 0L), listOf(it.tiles, it.ofMaps), "the area has them itself") }
+    }
+
+    /** For the debug routes: an area's blocks as the loop sees them, those it is told to hold back, and what a refresh would fetch. */
+    @Test
+    fun theLoopSaysHowAnAreasBlocksStand() {
+        val w = World()
+        val p = phone(w, a)
+        assertEquals(asked(a).walk().map { it.first }.toList(), p.loop.blocksOf("a").map { it.key })
+        assertTrue(p.loop.blocksOf("a").all { it.state == BlockState.MISSING })
+        assertEquals(emptyList(), p.loop.blocksOf("nobody"))
+        w.fill(p, a)
+        assertTrue(p.loop.blocksOf("a").all { it.state == BlockState.MET })
+        w.map = "v2"
+        val older = p.loop.blocksOf("a").filter { it.state == BlockState.STALE }.map { it.key }
+        assertEquals(asked(a).walk().map { it.first }.filter { it.layer == BlockLayer.MAP }.toList(), older)
+        assertTrue(older.none { p.loop.isHeldBack(it) })
+        p.loop.holdBack(older.take(1))
+        assertEquals(older.take(1), older.filter { p.loop.isHeldBack(it) })
+        w.map = "v3"
+        assertTrue(older.none { p.loop.isHeldBack(it) }, "of that version only")
+        // The refresh's plan, also of a public source when it is asked for so; nothing begins.
+        w.automatic = true
+        assertEquals(older.toSet(), p.loop.planned()!!.first.automatic.map { it.need.key }.toSet())
+        w.public = true
+        assertNull(p.loop.planned())
+        assertEquals(setOf("a"), p.loop.planned(anyway = true)!!.second.keys)
+        assertFalse(p.loop.busy)
     }
 
     @Test

@@ -16,6 +16,7 @@ import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.BlockContent
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockPlan
 import io.github.jasondorjeshort.dystopo.areas.BlockRelease
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
@@ -164,7 +165,7 @@ class AreaRemovalTest {
         /** How the list was read. */
         var state: (List<Areas.Record>) -> ListState = { ListState(it, ready = true, partlyRead = false, unreadable = 0) }
         val wants = WantedBlocks { state(list).known }
-        fun plan() = state(list).releasePlan(wants.now())
+        fun plan() = wants.now().let { BlockPlan(it.most.takeIf { state(list).mayRelease }, it.generation, System.currentTimeMillis(), copies = { emptyList() }, offer = { null }) }
         fun gather(fetch: (BlockGather.Tile) -> Fetch) = BlockGather(store, held, { wants.now().let { BlockGather.Wanted(it.commits, it.generation) } }, { "s/${it.route}@v1" },
             fetch = { tiles, answer -> for (t in tiles) if (!answer(t, fetch(t))) break }, dropLoose = { l -> l.forEach { cache.remove(it) } }, room = { 1L shl 40 }, now = { 5_000 })
 
@@ -380,28 +381,5 @@ class AreaRemovalTest {
         assertEquals(0L, phone.store.totals.saved)
         phone.store.reload()
         assertEquals(staged.bytes, phone.store.totals.staged)
-    }
-
-    /** After an area was refreshed: what is at the version before goes, but not what another area would lose with it. */
-    @Test
-    fun aRefreshDropsTheBlocksOfTheVersionBefore() {
-        val dem = BlockKey(BlockLayer.ELEVATION, 13, 1320, 2880)
-        fun drop(phone: Phone, gone: Set<String> = emptySet(), vararg others: Areas.Record) =
-            dropOlder(phone.store, phone.held, phone.wants.of(phone.list.first()), { s, l -> if (s == "s") "s/${l.route}@v2" else null }, gone) { WantedBlocks { others.toList() }.now().most }
-        val phone = Phone(listOf(square(330)))
-        phone.save(map, version = "v1")
-        phone.save(map, version = "v2")
-        phone.save(dem, version = "v1") // a map has this ground now: nothing was fetched for it
-        assertEquals(85 + 21, drop(phone))
-        assertEquals(listOf("v2"), phone.store.all().map { it.meta.version.name })
-        // Another area over the same ground: only what the new one has all of.
-        phone.save(map, version = "v1")
-        phone.save(dem, version = "v1")
-        assertEquals(85, drop(phone, others = arrayOf(square(330, id = "other"))))
-        assertEquals(listOf(dem), phone.store.all().filter { it.meta.version.name == "v1" }.map { it.key })
-        // A source that is gone: all of it, unless another area is of that source.
-        assertEquals(0, drop(phone, gone = setOf("s"), others = arrayOf(square(330, id = "other"))))
-        assertEquals(85 + 21, drop(phone, gone = setOf("s")))
-        assertEquals(emptyList(), phone.store.all().map { it.id })
     }
 }

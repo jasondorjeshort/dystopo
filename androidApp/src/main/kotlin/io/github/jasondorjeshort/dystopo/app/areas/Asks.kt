@@ -166,3 +166,15 @@ internal class Asks(
         const val IN_FLIGHT = 6
     }
 }
+
+/**
+ * T573a (T464 before): the bytes of a host's grant that the file names ahead of use: what [vectorBytes] came to, a tile as large as the largest
+ * for each request that may be [inFlight], and [COUNT_SAVE_STEP]. A kill loses the grant that much, never the source more than its cap.
+ */
+internal fun countAhead(vectorBytes: Long, largestTile: Long, inFlight: Int): Long = vectorBytes + inFlight * largestTile + COUNT_SAVE_STEP
+
+/** Whether the requests that may be [inFlight] could pass the count that is [saved]. */
+internal fun countSaveDue(vectorBytes: Long, largestTile: Long, inFlight: Int, saved: Long): Boolean = vectorBytes + inFlight * largestTile >= saved
+
+/** How far ahead of use the count is written, in bytes: a write of the file for each of these, not for each tile. */
+internal const val COUNT_SAVE_STEP = 1_000_000L

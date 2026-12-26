@@ -506,11 +506,7 @@ class HeldTilesTest {
     private val main = File("..", "androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app")
 
     @Test
-    fun bothDownloadsSkipOnlyWhatAMapStores() {
-        val download = File(main, "areas/AreaDownload.kt").readText()
-        val held = download.substring(download.indexOf("internal fun heldTiles("), download.indexOf("fun cellProgressOf(")) // T572a: the walk asks for no block a map has whole
-        val inPack = download.substring(download.indexOf("private fun inPack("), download.indexOf("internal fun heldTiles("))
-        assertTrue("inPack(" in held && "mapStores(" in inPack && "demFor(" !in held + inPack, "AreaDownload's walk skips by what a map stores")
+    fun theTripsPrefetchSkipsOnlyWhatAMapStores() {
         val ahead = File(main, "areas/AheadPrefetch.kt").readText()
         assertFalse("demFor(" in ahead, "AheadPrefetch skips by what a map stores")
         assertTrue("mapStores(" in ahead)

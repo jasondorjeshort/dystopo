@@ -170,11 +170,6 @@ object OfflineMapList {
         /** T434: the countries an area touches with no roads row on the phone ([RoadsRows.offers]): each a row offering Get. */
         val roadsOffers: List<io.github.jasondorjeshort.dystopo.routing.RoadsLayer.Offer> = emptyList(),
         /**
-         * T443c (ADR 0060, Consistency): per record id, its places (cells) and those at the version its source serves now, from the
-         * want's per-cell summary ([Areas.placesCurrent], never the ledger); a record without a summary is absent.
-         */
-        val current: Map<String, io.github.jasondorjeshort.dystopo.areas.CurrentCells> = emptyMap(),
-        /**
          * T443d (the owner's "A day at a time"): per record id, the local days its automatic refresh needs, today counted, when some of
          * it waits for a later day ([AutoRefresh.waiting]): the row says [RefreshCount.daysLine] and offers [UPDATE_NOW].
          */
@@ -645,7 +640,7 @@ object OfflineMapList {
             r.source?.let { detail += "From $it" }
             olderFrom?.takeIf { job == null && !queued }?.let { detail += if (it) OTHER_SOURCE_NOTE else OLDER_NOTE } // T406: not while it updates
             if (someMissing) detail += SOME_MISSING // T573a
-            refreshingLine(placesOf(i.current[r.id], stands, job), job)?.let { detail += it } // T443c
+            refreshingLine(placesOf(stands, job), job)?.let { detail += it } // T443c
             val days = refreshDaysOf(r, i, olderFrom, job, queued) // T443d
             days?.let { detail += RefreshCount.daysLine(it) }
             // T406, T413: a start that waits says why only if it is refused at its turn; for an area behind only in its elevation, the
@@ -683,9 +678,9 @@ object OfflineMapList {
      */
     fun updatePercent(job: AreaJob, s: AreaStanding?): Double? = if (job.wasDone && s?.newerIn != null) s.percentDone ?: job.percent else job.percent
 
-    /** T573a: the places [refreshingLine] counts: the blocks, where they decide the row or a finished area's Update runs; else [summary]. Pure. */
-    fun placesOf(summary: io.github.jasondorjeshort.dystopo.areas.CurrentCells?, s: AreaStanding?, job: AreaJob?): io.github.jasondorjeshort.dystopo.areas.CurrentCells? = when {
-        s?.newerIn == null || !(s.speaks || job?.wasDone == true) -> summary
+    /** T573a: the places [refreshingLine] counts: the blocks, where they decide the row or a finished area's Update runs; else none. Pure. */
+    fun placesOf(s: AreaStanding?, job: AreaJob?): io.github.jasondorjeshort.dystopo.areas.CurrentCells? = when {
+        s?.newerIn == null || !(s.speaks || job?.wasDone == true) -> null
         s.newer == 0 && job == null -> null
         else -> io.github.jasondorjeshort.dystopo.areas.CurrentCells(s.blocks - s.newer - s.missing, s.blocks)
     }

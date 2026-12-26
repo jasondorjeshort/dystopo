@@ -99,17 +99,11 @@ class DirectCapTest {
     fun aDownloadStoppedAt50MbKeepsItsTilesAndIsNotResumedByItself() {
         assertFalse(AreaLimit.directBytesReached(AreaLimit.DIRECT_MAX_BYTES - 1))
         assertTrue(AreaLimit.directBytesReached(AreaLimit.DIRECT_MAX_BYTES))
-        // What the run's end writes when it stopped at the cap: partial, the sentence, the resumes stopped (AreaDownload.runJob).
+        // What the run's end writes when it stopped at the cap: partial, the sentence, the resumes stopped ([LoopRecords]).
         val stopped = record("a0001", "partial", AutoResume(stopped = AutoResume.STOP_CAP), error = CAP_STOPPED)
         assertNull(resumeLine(stopped, 0L), "no \"Continues by itself\"")
         assertEquals("cap", decide(listOf(stopped), null, 0L, 2048, userPresent = true).unfinished.single()["why"])
         assertNull(decide(listOf(stopped), null, 0L, 2048, userPresent = true).start)
-        assertTrue(failedThrough(emptyMap(), null).isEmpty())
-        val src = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
-        assertTrue("j.capStopped -> capContinueLine(OfflineMapList.CONTINUE)" in src, "the run's end says the sentence (T464: naming the row's Continue)")
-        assertTrue("|| j.capStopped || j.limitStopped -> \"partial\"" in src, // T443d: and the day's limit
-            "a run stopped by the cap is partial, its tiles kept")
-        assertTrue("if (j.capStopped) return null" in src, "a tile queued past the cap stays owed for the cursor")
     }
 
     @Test
@@ -121,11 +115,6 @@ class DirectCapTest {
         assertEquals("a0003", d.start)
         // T443d (T464's follow-up): with a server set too it waits for its Continue (a phone moved off direct mode never resumes it untapped).
         assertNull(decide(listOf(over), null, 0L, 2048, userPresent = true, direct = false).start)
-        // A start of a record from before the cap (no stop recorded) is refused by AreaDownload.start, which records the stop.
-        val src = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
-        val start = src.substring(src.indexOf("fun startWalk(area: AreaOfInterest"), src.indexOf("private class Refused"))
-        assertTrue("stopped = AutoResume.STOP_CAP" in start && "throw CapRefused(why)" in start, "every start checks the cap")
-        assertTrue(start.indexOf("throw CapRefused(why)") < start.indexOf("Areas.put("), "nothing is recorded or fetched before")
     }
 
     @Test

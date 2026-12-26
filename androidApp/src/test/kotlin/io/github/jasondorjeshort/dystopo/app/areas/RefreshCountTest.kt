@@ -120,15 +120,7 @@ class RefreshCountTest {
     }
 
     @Test
-    fun aTapIsNeverCountedAndAnAutomaticRunCutShortLeavesTheAreaWhole() {
-        val src = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
-        // Only a refresh's job carries the walk that counts; fetchTile counts for it alone.
-        assertTrue("if (trigger == TRIGGER_REFRESH) j.auto = " in src)
-        assertTrue("if (j.auto != null) { RefreshCount.add(" in src)
-        assertEquals(1, Regex("""RefreshCount\.add\(""").findAll(src).count(), "one place counts")
-        // The walk stops before a new block at the limit (the open ones finish), and the area stays whole.
-        assertTrue("if (j.auto != null && RefreshCount.reached()) { j.limitStopped = true; return true }" in src)
-        assertTrue("|| j.autoCutShort" in src)
+    fun aRefreshCutByTheProcesssEndLeavesTheAreaWhole() {
         // A refresh cut by the process's end is repaired to done, not to a partial download the resume check would go on with uncounted.
         val cut = record("downloading", AutoResume(trigger = AreaDownload.TRIGGER_REFRESH))
         val repaired = repairedAtStart(cut, live = null)!!

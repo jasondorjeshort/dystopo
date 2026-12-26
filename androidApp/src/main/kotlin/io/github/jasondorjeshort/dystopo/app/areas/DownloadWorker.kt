@@ -293,8 +293,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
         private val app: Context get() = DystopoApp.instance
 
-        /** T156: hands a started download to the chain ([handOverPolicy]); [current]: its name and estimated bytes (T573a: a tap's, before its job is there). */
-        fun handOver(context: Context, trigger: String, current: Pair<String, Long>? = AreaDownload.job?.takeIf { it.running }?.let { it.name to ((it.planned0 ?: it.manifest)?.bytes ?: 0L) }) {
+        /** T156: hands a started download to the chain ([handOverPolicy]); [current]: its name and estimated bytes. */
+        fun handOver(context: Context, trigger: String, current: Pair<String, Long>) {
             // T508: on API 34+ a start with the app on screen runs as the user-initiated job (or joins the job running here); the
             // chain then ends at once (one runner). Refused (RESULT_FAILURE), or below API 34, the chain runs it as before.
             if (DownloadJobService.handOver(context, current)) {
@@ -515,8 +515,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val planned = j.planned.get()
             val done = j.done.get()
             return downloadNotification(
-                context, j.id, if (j.auto != null) refreshTitle(j.name) else notificationTitle(j.name), // T443d: an automatic refresh's own title
-                notificationText(planned, done) + (if (j.auto != null) " · " + RefreshCount.notificationLine(RefreshCount.usedToday(), RefreshCount.limitBytes()) else ""),
+                context, j.id, if (j.auto) refreshTitle(j.name) else notificationTitle(j.name), // T443d: an automatic refresh's own title
+                notificationText(planned, done) + (if (j.auto) " · " + RefreshCount.notificationLine(RefreshCount.usedToday(), RefreshCount.limitBytes()) else ""),
                 planned, done,
             )
         }

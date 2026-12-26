@@ -1,15 +1,8 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
-import io.github.jasondorjeshort.dystopo.areas.WantUnion
-import io.github.jasondorjeshort.dystopo.areas.Cells
-import io.github.jasondorjeshort.dystopo.areas.TilesItem
-import io.github.jasondorjeshort.dystopo.areas.AreaLimit
-import io.github.jasondorjeshort.dystopo.areas.AreaParts
-import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
-import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -88,14 +81,6 @@ class AreaPartsRowTest {
         assertEquals(listOf("tap", "ready"), d.unfinished.map { it["why"] })
         assertEquals("a0002", d.start, "a part a tap began and that was cut short goes on, as any download")
         assertNull(decide(listOf(waits), null, 0L, 2048, userPresent = true).start)
-        // the start refuses a part no tap began (AreaDownload.startPart)
-        val src = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
-        val start = src.substring(src.indexOf("private fun startPart("), src.indexOf("fun saveInParts("))
-        assertTrue("check(user) { PART_WAITS }" in start)
-        assertTrue("if (old.parts == null && !user) return null" in start, "a record over the cap with no parts is the cap's to refuse, as before")
-        // and a part's end starts nothing (partEnded writes the record; the next part waits for its tap)
-        val ended = src.substring(src.indexOf("private fun partEnded("), src.indexOf("fun partManifestFile("))
-        assertFalse("start(" in ended || "startPart(" in ended)
     }
 
     @Test
@@ -117,37 +102,4 @@ class AreaPartsRowTest {
         assertEquals("Save in 3 parts", savePartsLabel(3))
     }
 
-    // T443b
-    @Test
-    fun anAreaInPartsWalksItsPartsCellsAndTheCapCountsTilesAsBefore() {
-        val items = AreaManifest.tileItems(area, area.demZooms(8, 14), area.osmZooms(14))
-        val whole = AreaManifest(area.id, "Rainier parts", area, AreaManifest.STATUS_READY, items)
-        val cut = AreaParts.of(whole)
-        assertTrue(cut.count > 1, "over the cap: in parts (${cut.count})")
-        for (k in 0 until cut.count) {
-            val part = cut.manifest(whole, k).items.filterIsInstance<TilesItem>()
-            val vector = part.filter { it.route == AreaManifest.ROUTE_OSM }.sumOf { it.count }
-            assertTrue(vector <= AreaLimit.DIRECT_MAX_TILES, "part ${k + 1} within the cap ($vector)")
-            val (cells, wholeCells) = walkCellsOf(part, "direct", direct = true)
-            // direct mode: whole cells while they stay within the cap, else the part's own cut, whose vector tiles are the part's
-            if (wholeCells) assertTrue(AreaParts.vectorTiles(cells) <= AreaLimit.DIRECT_MAX_TILES)
-            else assertEquals(vector.toLong(), AreaParts.vectorTiles(cells), "part ${k + 1}: the cap counts the tiles it planned")
-            assertEquals(Cells.ofItems("direct", part).tileCount, Cells.ofItems("direct", part).walk().sumOf { it.tiles.toLong() })
-        }
-        // with a server set the walk takes whole cells always
-        val (serverCells, serverWhole) = walkCellsOf(items, "srv", direct = false)
-        assertTrue(serverWhole)
-        assertEquals(WantUnion.wholeCells(Cells.ofItems("srv", items)), serverCells)
-        assertTrue(serverCells.tileCount >= Cells.ofItems("srv", items).tileCount)
-    }
-
-    @Test
-    fun aWholeAreasWalkIsWantUnionsCells() {
-        val small = AreaOfInterest(AreaShape.Polygon(listOf(listOf(AreaPoint(46.78, -121.76), AreaPoint(46.78, -121.72), AreaPoint(46.80, -121.72), AreaPoint(46.80, -121.76)))), 8, 14, "Paradise", 8)
-        val items = AreaManifest.tileItems(small, small.demZooms(8, 14), small.osmZooms(14))
-        val (cells, whole) = walkCellsOf(items, "direct", direct = true)
-        assertTrue(whole, "a small area within the cap walks whole cells (${AreaParts.vectorTiles(cells)} vector tiles)")
-        assertEquals(WantUnion("direct", 8).cellsOf(small, elevation = true), cells, "T466: the walk covers WantUnion.cellsOf")
-    }
-    // end T443b
 }

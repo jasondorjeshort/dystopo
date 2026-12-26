@@ -212,6 +212,9 @@ class FrozenV055ReaderTest {
             assertEquals(store.wants.map { it.id }, back.store.wants.map { it.id }, release)
             assertEquals(summary, io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.parse(back.store.wants.single { it.id == w.id }.progress[io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY]), "$release: the summary kept")
             assertEquals(listOf(w0.versions), WantBook.stubMaps(w0), release)
+            // T573a: the loop renewed the area since; nothing takes the older app's summary away, and it says nothing any more.
+            val renewed = w.copy(versions = w.versions + (source to w.versions.getValue(source) + ("osm" to newV)))
+            assertEquals(listOf(renewed.versions), WantBook.stubMaps(renewed), release)
             // The old build's Remove of the newer row alone leaves the want (its first stub still there; the save count read back).
             val files = V055.AreaFiles(old.records.filter { it.id != "${w.contentId}.2" })
             val removedTwo = WantMigration.import(store.encode(), files.mainText(), files.siblingText(), Random(4), WantsFixtures.packs(release), WantsFixtures.storedOff(release))

@@ -2,18 +2,21 @@ package io.github.jasondorjeshort.dystopo.app.areas
 
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.AppSettings
-import io.github.jasondorjeshort.dystopo.app.DystopoApp
-import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration
+import io.github.jasondorjeshort.dystopo.app.DystopoApp
+import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.online.DirectSources
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
 import io.github.jasondorjeshort.dystopo.app.routing.RoutePieces
+import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockNeed
+import io.github.jasondorjeshort.dystopo.areas.BlockRefreshPlan
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.Cells
 import io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp
@@ -77,7 +80,7 @@ internal object AreaLoop {
         Reconciler(
             s.blocks, s.heldReader, records, releases, asks, BlockLedger(file(LEDGER)),
             source = ::source, dropLoose = { keys -> keys.forEach { s.cache.remove(it) } }, day = Day, maps = maps::copies, view = ::view, focus = ::focus, dateOf = ::dateOf,
-            before = { k -> if (jobs.job?.auto != null) RoutePieces.reached(k.layer.route, k.z, k.x, k.y) }, room = ::room, pool = pool, pace = pace,
+            before = { k -> if (jobs.job?.auto == true) RoutePieces.reached(k.layer.route, k.z, k.x, k.y) }, room = ::room, pool = pool, pace = pace,
             execute = { r -> thread.execute { r.run(); over() } },
         )
     }
@@ -212,6 +215,18 @@ internal object AreaLoop {
 
     /** How [r] stands by its blocks. */
     fun standing(r: Areas.Record): AreaStanding? = loop.standing(r.id)
+
+    /** The blocks [id] asks for, with how each stands; of these [isHeldBack] three runs failed on. */
+    fun blocksOf(id: String): List<BlockNeed> = loop.blocksOf(id)
+    fun isHeldBack(key: BlockKey): Boolean = loop.isHeldBack(key)
+
+    /** The blocks that [ask] means of the source in use, and what a pass over them would bring now ([Reconciler.cost]: not on a thread that draws). */
+    fun asked(ask: AreaAsk): BlockSet = loop.asked(ask)
+    fun cost(ask: AreaAsk): LoopApp.Cost = loop.cost(ask)
+
+    /** For a debug route: what the automatic refresh would fetch now ([Reconciler.planned]), and that [keys] are held back. */
+    fun planned(anyway: Boolean): Pair<BlockRefreshPlan, Map<String, Int>>? = loop.planned(anyway)
+    fun holdBack(keys: Collection<BlockKey>) = loop.holdBack(keys)
 
     /** Whether a tap on [id] is stored that it goes on with. */
     fun isTapped(id: String): Boolean = asks.of(id) != null && maySpend(id)
@@ -360,7 +375,7 @@ internal object AreaLoop {
         override val source: String get() = service.fetcher?.server.orEmpty()
 
         override fun begins(j: AreaDownload.Job) {
-            RoutePieces.refreshing(j.id, auto = j.auto != null) // T578b: before a tile changes
+            RoutePieces.refreshing(j.id, auto = j.auto) // T578b: before a tile changes
             AreaDownload.job = j
             Areas.get(j.id)?.let { if (Areas.manifest(it.id) == null) keepManifest(it, if (it.raise == null) it.area else it.heldArea) }
             // At a tap this was done with the tap; it is done again for one that waited, or came before this process.
@@ -377,9 +392,9 @@ internal object AreaLoop {
         override fun contours(j: AreaDownload.Job) = AreaDownload.makeContours(j, pool)
 
         override fun over(j: AreaDownload.Job, r: Areas.Record?, end: Reconciler.Ended) {
-            RoutePieces.refreshed(j.id, auto = j.auto != null) // T578b: an automatic refresh's blocks wait a day for their routes
+            RoutePieces.refreshed(j.id, auto = j.auto) // T578b: an automatic refresh's blocks wait a day for their routes
             service.cells.flush(sync = true)
-            if (j.auto != null) RefreshCount.flush()
+            if (j.auto) RefreshCount.flush()
             if (r != null) Areas.markBlocks(j.id, end.looseLeft)
             if (r != null && r.isWhole && r.raise == null && j.state == "done") {
                 keepManifest(r, r.area)

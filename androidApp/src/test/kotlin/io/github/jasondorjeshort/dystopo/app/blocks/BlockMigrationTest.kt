@@ -1034,18 +1034,11 @@ class BlockMigrationTest {
         assertEquals(1, saved.size)
     }
 
-    /** A disk that does not take the mark: the download does not start, whole or in parts, and nothing of it is recorded before that is known. */
+    /** A disk that does not take the mark: the download does not start. */
     @Test
     fun aDownloadWhoseMarkIsNotSavedDoesNotStart() {
         val e = assertFailsWith<IllegalStateException> { movedAtDownload(small()) { false } }
         assertEquals(START_NOT_SAVED, e.message)
-        val text = java.io.File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
-        for (f in listOf("    private fun startWalk(area: AreaOfInterest", "    private fun startPart(")) {
-            val body = text.substringAfter(f).substringBefore("\n    }\n")
-            val at = body.indexOf("val moved = movedAtDownload(old, Areas::markMoved)")
-            assertTrue(at >= 0, f)
-            for (later in listOf("Manifest(planned)", "job = j\n", "Areas.put(", "moved = moved,", "Thread({ run(j, fetcher) }")) assertTrue(body.indexOf(later) > at, "$f: $later")
-        }
     }
 
     /** [Areas] saves the mark and only then lets anybody read it. */

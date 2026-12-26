@@ -59,14 +59,10 @@ class ElevationBehindTest {
     }
 
     @Test
-    fun startDecidesByTheSameRuleAndWaitsForTheIndexOffTheMainThread() {
-        val start = src.substring(src.indexOf("fun startWalk(area: AreaOfInterest"), src.indexOf("private class Refused"))
-        assertTrue("old != null && elevationOnly(old, wait = true)" in start, "an Update, a Retry, a queued start and the resume check all take it")
+    fun theRuleWaitsForTheIndexOffTheMainThreadAndTheListTakesTheSame() {
         val rule = src.substring(src.indexOf("fun elevationOnly(r: Areas.Record"), src.indexOf("// end T413"))
         assertTrue("cache.awaitReady(" in rule && "!onMainThread()" in rule)
         assertTrue("r.raise != null" in rule, "a raise of detail keeps its own manifest")
-        // the stopped run's cursor (over the whole area's manifest) is not taken over the elevation's
-        assertTrue("val from = cursor?.takeIf { saved != null && planned === saved }" in start)
         // the list's set comes from the same rule, over the coverage the poll already counted
         val screen = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreasScreen.kt").readText()
         assertTrue("AreaDownload.elevationOnly(r, counted[r.id], older = older[r.id])" in screen)
@@ -102,21 +98,6 @@ class ElevationBehindTest {
         val done = row(L.Inputs(records = listOf(left("done"), other), older = older, elevationBehind = behind))
         assertEquals(L.UPDATE_AVAILABLE, done.state)
         assertTrue(cap !in done.detail)
-    }
-
-    @Test
-    fun anUpdateTappedNeverEndsUnseen() {
-        // The owner on v0.1.49 (a small Full-detail area, done, older in dem, in the budget): Update did nothing. Its elevation
-        // alone (z8-15) passed the pinned budget, start threw BudgetRefused, and the row's tap only logged it.
-        val queue = src.substring(src.indexOf("fun startOrQueueWalk(r: Areas.Record)"), src.indexOf("fun unqueueWalk("))
-        assertTrue("catch (e: IllegalStateException)" in queue, "a refusal at the tap is written on the row")
-        assertTrue("refusedStart(r.id, e)" in queue)
-        val refused = src.substring(src.indexOf("private fun refusedStart("), src.indexOf("fun unqueueWalk("))
-        assertTrue("if (e is BudgetRefused) Areas.update(id) { it.copy(error = e.message, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_REFUSED" in refused, "a budget refusal replaces a stale cap stop")
-        assertTrue("else if (e !is CapRefused) Areas.update(id) { it.copy(error = e.message" in refused)
-        val start = src.substring(src.indexOf("fun startWalk(area: AreaOfInterest"), src.indexOf("private class Refused"))
-        assertTrue("if (demOnly) elevationBudgetLine(area, Areas.budgetBytes(), m.bytes, replacedElevation(old!!)" in start, "start counts the net change")
-        assertTrue("if (j.demOnly) elevationBudgetLine(j.area, Areas.budgetBytes(), m.bytes, Areas.get(j.id)?.let(::replacedElevation)" in src, "and so does the run's own check")
     }
 
     @Test

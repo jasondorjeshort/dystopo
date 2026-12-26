@@ -321,24 +321,6 @@ internal class WantBook(private val random: Random = Random.Default) {
     /** The maps whose want is off (`PackSet.storeOff` lists each, so a downgraded build keeps it off). */
     fun offPacks(): Set<String> = offPacksOf(store)
 
-    // T443c
-    /**
-     * T443c: [values] put in the `progress` of the want [localId] (its own keys no record shows, `WantView.WANT_ONLY_KEYS`: the
-     * per-cell summary and the last fetched-at, which the walk writes at a cell's end); whether it changed (the save count then one more).
-     */
-    fun setWantOnly(localId: String, values: Map<String, Any?>): Boolean {
-        var changed = false
-        val out = store.wants.map { w ->
-            if (w.id != localId || w.opaque != null) w else {
-                val p = w.progress + values
-                if (p == w.progress) w else { changed = true; w.copy(progress = p) }
-            }
-        }
-        if (changed) store = store.copy(wants = out, saveCount = store.saveCount + 1)
-        return changed
-    }
-    // end T443c
-
     companion object {
         /** Spec §7's view as pairs: one record per want that has one; of two pack wants with one content id, the newer. */
         fun view(wants: List<Want>): List<Pair<Want, AreaRecord>> {
@@ -364,12 +346,14 @@ internal class WantBook(private val random: Random = Random.Default) {
          * T443c (spec §3, "a want holding two versions of one name writes one stub per version map"): [w]'s stubs' version maps:
          * with a per-cell summary holding a name at two versions or more, one map per version (`CellVersionSummary.versionMaps`: the
          * first each name's oldest, the record's `versions`; the next the newer ones), each over the want's own `versions` for the
-         * sources the summary does not name; otherwise the want's `versions` alone.
+         * sources the summary does not name; otherwise the want's `versions` alone. T573a: an app before the blocks wrote the summary; once
+         * its older version is not the want's own any more the area was renewed since, and it says nothing.
          */
         fun stubMaps(w: Want): List<Map<String, Map<String, String>>> {
             val summary = io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.parse(w.progress[io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY])
             if (summary == null || summary.sources.values.none { names -> names.values.any { it.size > 1 } }) return listOf(w.versions)
             val base = w.versions
+            if (summary.sources.any { (src, names) -> names.any { (name, held) -> held.size > 1 && held.first().version != base[src]?.get(name) } }) return listOf(base)
             return summary.versionMaps().map { m -> (base.keys + m.keys).associateWith { src -> base[src].orEmpty() + m[src].orEmpty() } }
         }
 

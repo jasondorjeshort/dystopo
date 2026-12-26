@@ -498,7 +498,6 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         // T434: the roads rows (those being removed too) and the countries an area touches without one
         roads = RoadsRows.rows(records + Areas.removals.map { it.record }).associate { (r, c) -> r.id to c.name },
         roadsOffers = runCatching { RoadsRows.offers(records) }.getOrDefault(emptyList()),
-        current = records.mapNotNull { r -> Areas.placesCurrent(r)?.let { r.id to it } }.toMap(), // T443c: "N of M places current"
         refreshDays = AutoRefresh.waiting(), // T443d: "Updating over about N days" with Update now
         routeBuilds = io.github.jasondorjeshort.dystopo.app.settings.BackgroundWorkState.rowRoutes(app, records), // T473; T478: every held area's routes state
         byItself = continuesByItself(android.os.Build.VERSION.SDK_INT, DownloadJobService.heldBy(app) != null), // T508

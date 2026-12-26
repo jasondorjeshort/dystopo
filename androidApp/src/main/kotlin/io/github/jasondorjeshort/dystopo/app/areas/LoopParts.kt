@@ -213,10 +213,10 @@ internal class LoopProgress(private val standing: (id: String) -> AreaStanding?,
     private var took = 0L
 
     fun begin(r: Areas.Record, source: String, auto: Boolean, trigger: String): AreaDownload.Job {
-        val j = AreaDownload.Job(r.id, r.name, r.area, source, r.contours, isNew = r.isNew, trigger = trigger, raise = r.raise?.deferred == false)
+        val j = AreaDownload.Job(
+            r.id, r.name, r.area, source, r.contours, isNew = r.isNew, trigger = trigger, raise = r.raise?.deferred == false, auto = auto, direct = source == DirectSources.SERVER,
+        )
         j.stateBefore = if (r.isWhole) "done" else r.state
-        j.direct = source == DirectSources.SERVER
-        if (auto) j.auto = AreaDownload.AutoWalk(0, null, java.util.concurrent.ConcurrentHashMap.newKeySet())
         count(j, always = true)
         j.state = "tiles"
         return j
@@ -233,7 +233,7 @@ internal class LoopProgress(private val standing: (id: String) -> AreaStanding?,
                 } else {
                     j.fetched.incrementAndGet()
                     j.bytes.addAndGet(n)
-                    if (j.auto != null) j.countedBytes.addAndGet(n)
+                    if (j.auto) j.countedBytes.addAndGet(n)
                     if (j.direct && t.key.layer == BlockLayer.MAP) j.vectorBytes.addAndGet(n)
                 }
             }
