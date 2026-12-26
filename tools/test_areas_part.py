@@ -942,30 +942,50 @@ class ServerPieces(unittest.TestCase):  # T583a
         ctx = type("C", (), {"server": "http://10.0.2.2:8816"})()
         self.assertIsNone(part.server_pieces_ground(ctx, self.server()))
         for fetch, says in ((self.server(complete=False), "not all built yet"), (self.server(pieces=False), "gives no routing pieces"), (self.server(pieces=None), "gives no routing pieces"),
-                            (self.server(box=[-121.78, 46.68, -121.45, 46.98]), "no offline map"), (self.server(roles=("vector",)), "no offline map"), (lambda url: (None, b"", "refused"), "does not say")):
+                            (self.server(box=[-121.78, 46.68, -121.45, 46.98]), "no offline map"), (self.server(box=[-121.95, 46.81, -121.45, 46.98]), "no offline map"), (self.server(roles=("vector",)), "no offline map"), (lambda url: (None, b"", "refused"), "does not say")):
             self.assertIn(says, part.server_pieces_ground(ctx, fetch))
 
     def test_the_route_lies_in_its_circle_and_a_map_over_it(self):
-        w, s, e, n = part.circle_box("E")
-        for lat, lon in part.PIECES_ROUTE:
-            self.assertTrue(w < lon < e and s < lat < n)
-        self.assertTrue(part.whole_under(self.BOX, part.PIECES_E))
-        self.assertFalse(part.whole_under(self.BOX, part.PIECES_E | {"333/721"}))
-        self.assertFalse(part.whole_under(None, part.PIECES_E))
+        for name, blocks in (("S", part.PIECES_S), ("E", part.PIECES_E)):
+            w, s, e, n = part.circle_box(name)
+            ends = set()
+            for lat, lon in part.PIECES_ROUTES[name]:
+                self.assertTrue(w < lon < e and s < lat < n)
+                ends |= part.blocks_under([lon, lat, lon, lat])
+            self.assertEqual(len(ends & blocks), 2, "from one block into another")
+            d = 360 / (1 << 15)  # a download's margin: one z15 tile
+            self.assertEqual(part.blocks_under([w - d, s - d * 0.69, e + d, n + d * 0.69]), blocks)
+        self.assertTrue(part.whole_under(self.BOX, part.PIECES_S))
+        # Its south side cuts the last row of z14 tiles of the blocks in row 722 by 0.03 of a tile.
+        self.assertEqual({b for b in part.PIECES_E if part.whole_under(self.BOX, {b})}, part.PIECES_S)
+        self.assertTrue(part.whole_under([-121.81640625, 46.8000594, -121.46484375, 46.9202553], part.PIECES_S), "a box that ends where they do")
+        self.assertFalse(part.whole_under([-121.81640625, 46.8010, -121.46484375, 46.9202553], part.PIECES_S))
+        self.assertFalse(part.whole_under(None, part.PIECES_S))
+
+    def test_pieces_a_server_had_ready_count_as_built(self):
+        self.assertEqual(part.made({"built": 2, "fetched": 3}), 5)
+        self.assertEqual(part.made({"built": 2}), 2, "an app from before T583a")
+        self.assertEqual(part.made({}), 0)
+        u = part.OnUse(type("C", (), {"ask": lambda self, path: {"pieces": {"built": 1, "fetched": 1, "files": 9}}})(), {"W": "1"})
+        self.assertEqual(u.pieces(), {"built": 2, "fetched": 1, "files": 9})
 
     def test_the_figures_the_app_uses(self):
         with open(os.path.join(part.HERE, "..", "androidApp", "src", "main", "kotlin", "io", "github", "jasondorjeshort", "dystopo", "app", "routing", "RoutePieces.kt"), encoding="utf-8") as f:
             self.assertEqual(part.PIECES_ASKS_MOST, int(re.search(r"const val MOST = (\d+)", f.read()).group(1)))
 
     def test_server_pieces_problems(self):
-        x = {"distanceM": 5000.0, "byServer": False, "routeS": 20.0, "error": None, "areaStatus": "ready", "blocks": 4, "fetched": 4, "built": 0, "lastBuilt": [], "holes": []}
-        built = {**x, "fetched": 0, "built": 4, "asks": 1, "routeS": 30.0}
-        good = {"ready": x, "older": built, "silent": {**built, "routeS": 36.0}, "pack": {"distanceM": 5100.0, "byServer": False}, "hostFetches": 0}
+        s, south = sorted(part.PIECES_S), sorted(part.PIECES_E - part.PIECES_S)
+        x = {"distanceM": 5000.0, "byServer": False, "routeS": 20.0, "error": None, "areaStatus": "ready", "count": 2, "areaBuilt": 0, "fetched": s, "built": [], "refused": 0, "holes": []}
+        built = {**x, "fetched": [], "built": s, "areaBuilt": 1, "asks": 1, "routeS": 30.0}
+        sets = {"blocks": {"ready": part.PIECES_S, "edge": part.PIECES_E, "older": part.PIECES_S, "silent": part.PIECES_S}, "inside": {"ready": part.PIECES_S, "edge": part.PIECES_S, "older": set(), "silent": set()}}
+        good = {**sets, "ready": x, "edge": {**x, "distanceM": 7000.0, "count": 4, "built": south, "areaBuilt": 2, "refused": 2}, "older": built, "silent": {**built, "routeS": 36.0}, "pack": {"distanceM": 5100.0, "byServer": False}, "hostFetches": 0}
         self.assertEqual(part.server_pieces_problems(good), [])
         self.assertEqual(part.server_pieces_problems({**good, "pack": {"skipped": "there"}}), [])
-        for key, more, says in (("ready", {"built": 1, "lastBuilt": ["11/332/721"]}, "1 built on the phone for 4 blocks"), ("ready", {"fetched": 3}, "3 pieces from the server"), ("ready", {"byServer": True}, "the server planned"),
+        for key, more, says in (("ready", {"fetched": s[:1], "built": s[1:]}, "built on the phone for ['332/721'], of 2 blocks"), ("ready", {"fetched": s[:1]}, "ready: pieces from the server for ['331/721']"), ("ready", {"byServer": True}, "the server planned"),
+                                ("ready", {"count": 4}, "of 4 blocks"), ("ready", {"areaBuilt": 1}, "own build made 1 pieces"),
+                                ("edge", {"distanceM": None}, "edge: no route"), ("edge", {"refused": 1}, "edge: the server said of 1 blocks"), ("edge", {"fetched": s + south, "built": []}, "edge: pieces from the server for"), ("edge", {"built": south[:1]}, "edge: pieces"),
                                 ("older", {"distanceM": None, "error": "none"}, "older: no route"), ("older", {"distanceM": 4000.0}, "older: the route is 4000.0 m"), ("older", {"asks": 3}, "asked 3 times"), ("older", {"asks": 0}, "asked 0 times"),
-                                ("older", {"built": 3}, "older: 0 pieces"), ("silent", {"fetched": 1}, "silent: 1 pieces"), ("silent", {"asks": 0}, "not asked"), ("silent", {"routeS": 80.0}, "50 s later"), ("silent", {"areaStatus": "error"}, "routes are error"),
+                                ("older", {"built": s[1:]}, "older: pieces from the server for []"), ("silent", {"fetched": s[:1]}, "silent: pieces from the server for ['331/721']"), ("silent", {"asks": 0}, "not asked"), ("silent", {"routeS": 80.0}, "50 s later"), ("silent", {"areaStatus": "error"}, "routes are error"),
                                 ("silent", {"holes": ["11/331/721: cut"]}, "holes"), ("pack", {"distanceM": None}, "pack: no route")):
             got = part.server_pieces_problems({**good, key: {**good[key], **more}})
             self.assertEqual(len(got), 1, got)

@@ -106,8 +106,23 @@ class UrlConnectionPieceGet : PieceGet {
         val most = if (status == 200) MOST_BYTES else MOST_WORDS
         val said = conn.contentLength
         if (said > most) return HttpReply(status, ByteArray(0), headers) // no piece is that long, nor a refusal
-        val out = java.io.ByteArrayOutputStream(said.coerceAtLeast(0))
-        (if (status < 400) conn.inputStream else conn.errorStream)?.use { from ->
+        val body = if (status < 400) conn.inputStream else conn.errorStream
+        if (said > 0) { // one buffer: a piece may be megabytes, and it lies beside a build's memory
+            val all = ByteArray(said)
+            var at = 0
+            body?.use { from ->
+                while (at < said) {
+                    val n = from.read(all, at, minOf(16_384, said - at))
+                    if (n < 0) break
+                    stay()
+                    at += n
+                }
+            }
+            if (at < said) throw IOException("cut off after $at of $said bytes")
+            return HttpReply(status, all, headers)
+        }
+        val out = java.io.ByteArrayOutputStream()
+        body?.use { from ->
             val part = ByteArray(16_384)
             while (true) {
                 val n = from.read(part)
@@ -117,7 +132,6 @@ class UrlConnectionPieceGet : PieceGet {
                 out.write(part, 0, n)
             }
         }
-        if (out.size() < said) throw IOException("cut off after ${out.size()} of $said bytes")
         return HttpReply(status, out.toByteArray(), headers)
     }
 

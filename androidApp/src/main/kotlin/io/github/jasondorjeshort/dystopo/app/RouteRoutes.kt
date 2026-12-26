@@ -98,13 +98,15 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   graph builds reads "Routes in <area> are still being built; this route uses the roads near each end".
  * - T578a (ADR 0089 item 11: one routing piece a map block, shared by every area and map over it): `GET /route/status` `pieces` is
  *   the store (`dir`, `blocks`, `files`, `bytes`) and this process's work: `built`, `builtMs`, `lastBuilt` (the last blocks, `11/x/y`),
- *   `adopted`, `adoptedMs` (taken over from a graph file of an earlier release or one shipped with a map, not built), and `holes`
+ *   `adopted`, `adoptedMs` (taken over from a graph file of an earlier release or one shipped with a map, not built), T583a: `fetched`,
+ *   `fetchedMs`, `lastFetched` (those the server had ready) and `server` (null without one: `down`, its `asks` by answer, `inFlight`,
+ *   `pausedMs`, `without`, `why`; `docs/reference/android-debug-routes.md` names the answers), and `holes`
  *   (the pieces routes found gone, replaced or damaged, with why; healed by the next route's check). Each pack's `pieces` has its
- *   own `built`, `adopted` and `peakPieceBytes`, its `progress` counts `pieces`; packs and areas have `lookMs`, the look at what there is; `areaRouting.areas[].partitions` has `count` (the
- *   area's blocks), `current`, `built`, `adopted`, `answering` (the blocks a route can use now) and `resumedFrom` (current before
+ *   own `built`, `adopted`, `fetched` and `peakPieceBytes`, its `progress` counts `pieces`; packs and areas have `lookMs`, the look at what there is; `areaRouting.areas[].partitions` has `count` (the
+ *   area's blocks), `current`, `built`, `adopted`, `fetched`, `answering` (the blocks a route can use now) and `resumedFrom` (current before
  *   this run). `POST /route/build` and `/route/areas/reset?files=1` delete the pieces of the blocks concerned, also a neighbour's.
  * - T578b: a route builds its own pieces first (`RouteAsk`). `pieces.ask` is the last such ask (`status` as a build's, `done`, `of`,
- *   `built`, `blocks`, `replaced`: a later route's took its place; `plan`: what the whole plan asked for, in how many `asks`, as its
+ *   `built`, `fetched`, `blocks`, `replaced`: a later route's took its place; `plan`: what the whole plan asked for, in how many `asks`, as its
  *   one notification counts it), `pieces.leftOut` the blocks not tried now (`why`, `times`, `pauseMs`, `leftMs`), `packs[].firstUse` true for a map's first build alone. `GET /route` `ui.waiting` is the line the card shows
  *   while it waits ("Preparing routes: 1 of 3 pieces"), and (T578c) `ui.says` the card's `heading` (null: the route's own) and `line` as they
  *   are drawn; `planSteps` of `GET /route/status` is what the route planned last was planned in, the card's own plans after it included: the `cost` of

@@ -87,7 +87,8 @@ DETAIL = "full"
 # Two circles in the public area `rainier` (areas.json), their centres 3.8 km apart, so they overlap.
 CIRCLES = {"A": (46.853, -121.76), "B": (46.853, -121.71),
            "W": (46.755, -121.815), "E": (46.770, -121.715),  # T578a: Longmire, Reflection Lakes; one trail joins them
-           "D": (48.580, -113.925)}  # T578c: Lake McDonald, in the public area `glacier-park`: ground no map of Rainier covers
+           "D": (48.580, -113.925),  # T578c: Lake McDonald, in the public area `glacier-park`: ground no map of Rainier covers
+           "S": (46.860, -121.640)}  # T583a: Summerland: with its margin in two blocks that lie whole inside the Rainier map's box
 # T578c: the zooms of a circle that is no map detail: circle D takes the map tiles that pieces are built of and, as the areas of
 # `search-lakes`, elevation at z8 alone (a piece needs none), so nobody is asked for elevation there: at 48.58 N Canada's host would be too.
 CIRCLE_ZOOMS = {"D": (8, 14, 8)}
@@ -1112,6 +1113,11 @@ def pieces_problems(r):
     return out
 
 
+def made(p):
+    """T583a: the pieces that came to be, of the app's figures [p]: a server that has them ready gives them, else the phone builds them."""
+    return (p.get("built") or 0) + (p.get("fetched") or 0)
+
+
 def step_route_pieces(ctx):
     """One routing piece a map block, shared: a hike from one downloaded area into another; the last release's graph taken over
     with no piece built; a stop in the middle of a build, which loses at most the piece in work; and one circle removed with the
@@ -1137,11 +1143,11 @@ def step_route_pieces(ctx):
         return (j.get("route") or {}).get("distanceM"), [e.get("layer") for e in ends]
 
     ctx.ask("/route/areas/reset?files=1", "POST", 60)
-    before = status()["pieces"]["built"]
+    before = made(status()["pieces"])
     distance, layers = hike()
     each = [(settled(n).get("partitions") or {}).get("count") or 0 for n in ids]
     p = status()["pieces"]
-    r = {"distanceM": distance, "layers": layers, "blocksOfEach": each, "buildsAfterBoth": p["built"] - before, "bytes": p["bytes"], "builtMs": p["builtMs"]}
+    r = {"distanceM": distance, "layers": layers, "blocksOfEach": each, "buildsAfterBoth": made(p) - before, "bytes": p["bytes"], "builtMs": p["builtMs"]}
 
     # the last release's graph of circle W, and a new process: it routes at once, and nothing is built
     ctx.ask(f"/areas/fixture/old-graph?id={ids['W']}", "POST", 300)
@@ -1157,7 +1163,7 @@ def step_route_pieces(ctx):
 
     # a build held before each piece and the process stopped after the first
     ctx.ask(f"/areas/fixture/graph-stale?id={ids['W']}&holdMs={PIECES_HOLD_MS}&ask=1", "POST")
-    at = ctx.until("a piece built", lambda: (lambda x: x if x.get("status") == "building" and ((x.get("partitions") or {}).get("built") or 0) >= 1 else None)(area("W")), 120, 0.2)
+    at = ctx.until("a piece built", lambda: (lambda x: x if x.get("status") == "building" and made(x.get("partitions") or {}) >= 1 else None)(area("W")), 120, 0.2)
     stopped = (at.get("partitions") or {}).get("current")
     ctx.dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)
     ctx.dev.restart()
@@ -1165,7 +1171,7 @@ def step_route_pieces(ctx):
     ctx.ask("/areas/fixture/graph-stale?ask=1&holdMs=0", "POST")
     hike()
     part = settled("W").get("partitions") or {}
-    r["kill"] = {"stoppedAt": stopped, "resumedFrom": part.get("resumedFrom"), "built": status()["pieces"]["built"], "of": part.get("count")}
+    r["kill"] = {"stoppedAt": stopped, "resumedFrom": part.get("resumedFrom"), "built": made(status()["pieces"]), "of": part.get("count")}
     r["holes"] = status()["pieces"]["holes"]
     r["png"] = ctx.png("route-pieces")
     ctx.ask("/route/clear", "POST")
@@ -1568,7 +1574,9 @@ class OnUse:
         self.fixture("hole", ",".join(sorted(USE_AREAS | beside(USE_AREAS) | beside(beside(USE_AREAS)))))
 
     def pieces(self):
-        return self.ctx.ask("/route/status")["pieces"]
+        """The app's figures of its pieces; `built` counts those a server had ready too ([made])."""
+        p = self.ctx.ask("/route/status")["pieces"]
+        return {**p, "built": made(p)}
 
     def asked(self):
         """The step a route asked its pieces in last: which of its plan, and the blocks in their order; then whether it is at work. None: no route asked for any."""
@@ -4342,7 +4350,9 @@ def step_asks(ctx):
 
 
 # T583a
-PIECES_ROUTE = (PIECES_HIKE[1], USE_HIKE[1])  # Reflection Lakes to the Muir trail above Paradise, both in circle E
+PIECES_S = {"331/721", "332/721"}  # the blocks of circle S
+PIECES_ROUTES = {"S": ((46.8880, -121.6110), (46.8655, -121.6586)),  # Fryingpan Creek to Summerland, over both blocks
+                 "E": (PIECES_HIKE[1], USE_HIKE[1])}  # Reflection Lakes to the Muir trail above Paradise, from 722 into 721
 PIECES_ASKS_MOST = 2  # PieceAsks.MOST: asks under way at a server at once, of an area's build and a route's
 PIECES_SILENT_MOST_S = 40  # a silent server costs an area's build 5 s, a route 5 s, and once more after a minute
 
@@ -4352,17 +4362,19 @@ def on_pc(server):
 
 
 def whole_under(box, blocks):
-    """Whether an offline map with bounds [box] has every z14 tile of [blocks]: it holds each tile that its box touches."""
+    """Whether every z14 tile of [blocks] lies inside [box], an offline map's bounds. For a tile that sticks out of it, however little,
+    the server gives the public tile with the map's own layers added, so a phone's block with such a tile is not the map's (PieceRoutes.kt `inside`)."""
     if not isinstance(box, list) or len(box) != 4:
         return False
     n = 1 << 14
-    x0, x1 = (int((lon + 180) / 360 * n) for lon in (box[0], box[2]))
-    y0, y1 = (int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n) for lat in (box[3], box[1]))
-    return all(x0 <= x * 8 and x * 8 + 7 <= x1 and y0 <= y * 8 and y * 8 + 7 <= y1 for x, y in (map(int, b.split("/")) for b in blocks))
+    x0, x1 = ((lon + 180) / 360 * n for lon in (box[0], box[2]))
+    y0, y1 = ((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n for lat in (box[3], box[1]))
+    e = 1e-5  # a box that ends at a tile's side, as written with 7 decimals
+    return all(x0 - e <= x * 8 and x * 8 + 8 <= x1 + e and y0 - e <= y * 8 and y * 8 + 8 <= y1 + e for x, y in (map(int, b.split("/")) for b in blocks))
 
 
 def pieces_map(server, fetch=fetched):
-    """(the id of the server's offline map over the whole of circle E's blocks whose routing pieces are all ready, None), or (None, why there is none)."""
+    """(the server's offline map, as its catalog has it, with circle S's blocks whole and its routing pieces all ready, None), or (None, why there is none)."""
     try:
         maps = json.loads(fetch(f"{on_pc(server)}/catalog")[1])["packs"]
         pieces = json.loads(fetch(f"{on_pc(server)}/route/status")[1]).get("pieces")
@@ -4371,42 +4383,42 @@ def pieces_map(server, fetch=fetched):
     if not pieces or not pieces.get("enabled"):
         return None, "the server gives no routing pieces"
     ready = {x.get("vector") for x in pieces.get("packs") or [] if x.get("complete") and x.get("pieces")}
-    over = [m for m in maps if whole_under(m.get("bounds"), PIECES_E) and {f.get("role") for f in m.get("files") or []} >= {"dem", "vector"}]
+    over = [m for m in maps if whole_under(m.get("bounds"), PIECES_S) and {f.get("role") for f in m.get("files") or []} >= {"dem", "vector"}]
     if not over:
-        return None, "the server has no offline map with elevation over the whole of circle E's blocks"
+        return None, "the server has no offline map with elevation over the whole of circle S's blocks"
     for m in over:
         if ready & {f.get("file") for f in m["files"]}:
-            return m["id"], None
-    return None, "the server's routing pieces of circle E are not all built yet"
+            return m, None
+    return None, "the server's routing pieces of circle S are not all built yet"
 
 
 def server_pieces_ground(ctx, fetch=fetched):
     """Why `server-pieces` is skipped here, or None: asked before the part deletes anything."""
-    return pieces_map(ctx.server, fetch)[1] or "; ".join(ground_problems(ctx.server, ["E"], fetch)) or None
+    return pieces_map(ctx.server, fetch)[1] or "; ".join(ground_problems(ctx.server, ["E", "S"], fetch)) or None
 
 
 def server_pieces_problems(r):
     """What the server's ready routing pieces got wrong (tools/test_areas_part.py)."""
     out = []
-    for what in ("ready", "older", "silent"):
+    for what in ("ready", "edge", "older", "silent"):
         x = r[what]
         if not x["distanceM"]:
             out.append(f"{what}: no route inside the circle: {x['error']}")
         elif x["byServer"]:
             out.append(f"{what}: the server planned the route, not the phone")
-        elif abs(x["distanceM"] - r["ready"]["distanceM"]) > 1 if r["ready"]["distanceM"] else False:
+        elif what != "edge" and r["ready"]["distanceM"] and abs(x["distanceM"] - r["ready"]["distanceM"]) > 1:
             out.append(f"{what}: the route is {x['distanceM']} m, with the server's pieces {r['ready']['distanceM']} m")
         if x["areaStatus"] != "ready":
             out.append(f"{what}: the circle's routes are {x['areaStatus']}")
         if x["holes"]:
             out.append(f"{what}: holes: {x['holes']}")
-    x = r["ready"]
-    if x["built"] or x["fetched"] < max(1, x["blocks"]):
-        out.append(f"ready: {x['fetched']} pieces from the server and {x['built']} built on the phone for {x['blocks']} blocks: {x['lastBuilt']}")
-    for what in ("older", "silent"):
-        x = r[what]
-        if x["fetched"] or x["built"] < max(1, x["blocks"]):
-            out.append(f"{what}: {x['fetched']} pieces from the server and {x['built']} built on the phone for {x['blocks']} blocks")
+        want = sorted(r["inside"][what])  # the blocks the server has the very tiles of
+        if x["fetched"] != want or x["built"] != sorted(r["blocks"][what] - set(want)) or x["count"] != len(r["blocks"][what]):
+            out.append(f"{what}: pieces from the server for {x['fetched']} and built on the phone for {x['built']}, of {x['count']} blocks; the server has {want}")
+    if r["ready"]["areaBuilt"]:
+        out.append(f"ready: the circle's own build made {r['ready']['areaBuilt']} pieces")
+    if r["edge"]["refused"] < len(r["blocks"]["edge"] - r["inside"]["edge"]):
+        out.append(f"edge: the server said of {r['edge']['refused']} blocks that its piece is of other tiles")  # since the app started: it asks once for each
     if not 1 <= r["older"]["asks"] <= PIECES_ASKS_MOST:
         out.append(f"older: a server without pieces was asked {r['older']['asks']} times")
     if not r["silent"]["asks"]:
@@ -4457,12 +4469,16 @@ class PieceFront(Slow):
 def step_server_pieces(ctx):
     """A circle downloaded from a server that has the routing pieces of its ground ready: they come from there and none is built, and
     the time from the tap to the first route is taken, and beside it that of the offline map of the same ground from the same server.
-    Then the same circle with a server from before the pieces, and with one that never answers an ask for one: the phone builds."""
+    Then one at the edge of that map: the pieces of the blocks inside it come, those of the blocks it cuts are built, and a route goes
+    from one into the other. Then the first circle with a server from before the pieces, and with one that never answers an ask for
+    one: the phone builds."""
     fetches = host_fetches(ctx.server)
-    name, why = pieces_map(ctx.server)
-    if not name:
+    over, why = pieces_map(ctx.server)
+    if not over:
         raise RuntimeError(why)
-    (a, b), r = PIECES_ROUTE, {"map": name}
+    name = over["id"]
+    inside = {b for b in PIECES_E if whole_under(over["bounds"], {b})}
+    r = {"map": name, "blocks": {"ready": PIECES_S, "edge": PIECES_E, "older": PIECES_S, "silent": PIECES_S}, "inside": {"ready": PIECES_S, "edge": inside, "older": set(), "silent": set()}}
 
     def status():
         return ctx.ask("/route/status")
@@ -4471,9 +4487,11 @@ def step_server_pieces(ctx):
         ctx.clear()
         ctx.ask("/route/clear", "POST")
         ctx.ask("/route/areas/reset?files=1", "POST", 60)
+        ctx.ask(f"/areas/fixture/pieces?do=hole&blocks={','.join(sorted(PIECES_E | PIECES_S))}", "POST", 60)  # the reset deletes those of areas that are there
 
-    def route(t0, limit=600):
-        """The first route the phone finds, and the seconds since the tap at [t0]."""
+    def route(t0, circle="S", limit=600):
+        """The first route the phone finds in [circle], and the seconds since the tap at [t0]."""
+        a, b = PIECES_ROUTES[circle]
         while True:
             _, j, err = ctx.dev.call(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait=120000", "POST", 150)
             got = (j or {}).get("route") or {}
@@ -4481,22 +4499,28 @@ def step_server_pieces(ctx):
                 return {"distanceM": got.get("distanceM"), "byServer": bool((got.get("memory") or {}).get("remote")), "routeS": round(time.time() - t0, 1), "error": (j or {}).get("message") or (j or {}).get("error") or err}
             time.sleep(0.5)
 
-    def circle(what):
+    def circle(what, name="S"):
         fresh()
         was = status()["pieces"]
-        area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("E"), "POST", 120)["id"]
+        area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query(name), "POST", 120)["id"]
         t0 = time.time()
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
-        ctx.whole(area, f"circle E ({what})")
+        ctx.whole(area, f"circle {name} ({what})")
         tiles = round(time.time() - t0, 1)
-        x = route(t0)
+        x = route(t0, name)
 
         def own():
             return next((y for y in (status().get("areaRouting") or {}).get("areas") or [] if y.get("area") == area), {})
-        end = ctx.until(f"the routes of circle E ({what})", lambda: (lambda y: y if y.get("status") in ("ready", "refused", "error", "cancelled") else None)(own()), 600, 0.5)
-        now = status()["pieces"]
-        x.update({"tilesS": tiles, "areaReadyS": round(time.time() - t0, 1), "areaStatus": end.get("status"), "blocks": (end.get("partitions") or {}).get("count") or 0,
-                  **{k: now[k] - was[k] for k in ("fetched", "fetchedMs", "built", "builtMs")}, "lastFetched": now["lastFetched"], "lastBuilt": now["lastBuilt"] if now["built"] > was["built"] else [], "server": now["server"], "holes": now["holes"]})
+        end = ctx.until(f"the routes of circle {name} ({what})", lambda: (lambda y: y if y.get("status") in ("ready", "refused", "error", "cancelled") else None)(own()), 600, 0.5)
+        now, parts = status()["pieces"], end.get("partitions") or {}
+
+        def new(count, last):
+            """The circle's blocks among those the app names last, of the pieces since [was]: another holder's are not the circle's."""
+            n = now[count] - was[count]
+            return sorted({b.split("/", 1)[1] for b in now[last][-n:]} & r["blocks"][what]) if n else []
+        x.update({"tilesS": tiles, "areaReadyS": round(time.time() - t0, 1), "areaStatus": end.get("status"), "count": parts.get("count") or 0, "areaBuilt": parts.get("built") or 0,
+                  "areaFetched": parts.get("fetched") or 0, "fetched": new("fetched", "lastFetched"), "built": new("built", "lastBuilt"), **{k: now[k] - was[k] for k in ("fetchedMs", "builtMs")},
+                  "refused": ((now.get("server") or {}).get("asks") or {}).get("key") or 0, "server": now["server"], "holes": now["holes"]})
         x["png"] = ctx.window(f"server-pieces-{what}")
         return x
 
@@ -4524,6 +4548,7 @@ def step_server_pieces(ctx):
     try:
         r["ready"] = circle("ready")
         r["pack"] = pack()
+        r["edge"] = circle("edge", "E")
         for how in ("older", "silent"):
             with PieceFront(ctx, how) as front:
                 r[how] = circle(how)
@@ -4533,6 +4558,7 @@ def step_server_pieces(ctx):
     now = host_fetches(ctx.server)
     r["hostFetches"] = None if fetches is None or now is None else now - fetches
     bad = server_pieces_problems(r)
+    r.update({k: {what: sorted(b) for what, b in r[k].items()} for k in ("blocks", "inside")})
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T583a
 

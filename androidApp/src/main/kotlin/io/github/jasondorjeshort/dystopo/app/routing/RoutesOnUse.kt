@@ -327,7 +327,7 @@ object RouteAsk {
         /** Those there was no memory for: as [declined], left alone until the user plans a route there. */
         private val refused: MutableSet<Square> = ConcurrentHashMap.newKeySet()
 
-        /** T583a: that of the route the user planned last: the app's own plans after it are the same route's further rounds. */
+        /** T583a: that of the route the user planned last, or of the app's first own plan before there was one: the app's plans after it go on with it. */
         private var patience: PieceAsks.Patience? = null
 
         fun refuse(blocks: Collection<Square>) { refused += blocks }
@@ -348,7 +348,8 @@ object RouteAsk {
             val want = blocks.filter { it !in out && it !in declined && it !in refused }.distinct()
             if (want.isEmpty()) return null
             val s = synchronized(this) {
-                if (plan.user) patience = plan.patience else patience?.let { plan.patience = it }
+                patience?.takeUnless { plan.user }?.let { plan.patience = it }
+                patience = plan.patience
                 val was = now?.takeIf { it.busy }
                 if (was != null && !was.cancelled && was.blocks.containsAll(want)) return was
                 was?.replaced = true

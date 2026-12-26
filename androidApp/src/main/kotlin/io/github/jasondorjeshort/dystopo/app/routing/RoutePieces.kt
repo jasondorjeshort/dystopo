@@ -668,8 +668,11 @@ class PieceAsks(
     private val get: PieceGet, private val clock: () -> Long, private val server: () -> Server?,
     private val tick: (CompletableFuture<HttpReply>, Long) -> Unit = { r, ms -> try { r.get(ms, TimeUnit.MILLISECONDS) } catch (_: TimeoutException) {} catch (_: ExecutionException) {} },
 ) {
-    /** A server by its source [key], which its tiles' copies begin with, its address, and what its `/version` said last. */
-    class Server(val key: String, val url: String, val versions: String)
+    /**
+     * A server by its source [key], which its tiles' copies begin with, its address, and what its `/version` said last. [down]: the
+     * tile fetcher could not reach it last (the home server on a walk); its probe finds out when it is there again.
+     */
+    class Server(val key: String, val url: String, val versions: String, val down: Boolean = false)
 
     sealed interface Answer {
         /** The whole piece. */
@@ -683,7 +686,9 @@ class PieceAsks(
     /**
      * How long one asker bears with a server. An area's build ([AREA]) has other blocks to go on with. A [route] waits once, for the
      * whole of it: what it lost on answers without a piece, on silence and on a piece being built is together at most [SILENCE_MS],
-     * over all its blocks and rounds. After that it asks no more. One thread at a time.
+     * over all its blocks and rounds. After that it asks no more. A piece that comes costs it nothing: it comes within what is left
+     * of that time, sooner than it would be built ([RouteBlocks.PIECE_MS]). So a route waits at most as long as for the builds of all
+     * its pieces and [SILENCE_MS] more. One thread at a time.
      */
     class Patience private constructor(val route: Boolean) {
         @Volatile private var left = SILENCE_MS
@@ -753,7 +758,7 @@ class PieceAsks(
 
     /** Asks for [s]'s piece, its tiles [t], for an asker with [patience]. [look] is called while it waits and may throw: the asker was stopped. */
     fun ask(s: Square, t: SquareTiles, patience: Patience, look: () -> Unit): Answer {
-        val from = server() ?: return Answer.No
+        val from = server()?.takeUnless { it.down } ?: return Answer.No
         if (t.copies.isEmpty() || t.copies.any { it.startsWith(HeldTiles.MAP_COPY) || it.substringBefore('/') != from.key }) return Answer.No
         val gate = gates.getOrPut(from.key) { Gate() }
         if (patience.over || !gate.open(from.versions, t.key, clock())) return Answer.No
@@ -832,7 +837,7 @@ class PieceAsks(
     }
 
     /** `GET /route/status` `pieces.server`: what the server set now answered so far; null without one. Names neither it nor a block. */
-    fun json(): Map<String, Any?>? = server()?.let { from -> gates.getOrPut(from.key) { Gate() }.json(from.versions, clock()) }
+    fun json(): Map<String, Any?>? = server()?.let { from -> mapOf("down" to from.down) + gates.getOrPut(from.key) { Gate() }.json(from.versions, clock()) }
 
     companion object {
         /** Asks under way at one server at most. */
@@ -857,7 +862,8 @@ class PieceAsks(
             if (url.startsWith("http://") || url.startsWith("https://")) Server(key, url, versions.toSortedMap().toString()) else null
 
         /** [source], the first of the fetcher's, as a server to ask. */
-        fun server(source: io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.Source): Server? = server(source.url, source.key, source.versions)
+        fun server(source: io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.Source): Server? =
+            server(source.url, source.key, source.versions)?.let { Server(it.key, it.url, it.versions, down = source.reachable == false) }
     }
 }
 

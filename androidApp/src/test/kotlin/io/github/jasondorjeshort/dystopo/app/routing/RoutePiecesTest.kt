@@ -1710,7 +1710,7 @@ class RoutePiecesTest {
         away = true
         fetcher.checkVersions()
         assertSame(PieceAsks.Answer.No, ask())
-        assertEquals(1, asked.size)
+        assertEquals(true to 1, asks.json()!!["down"] to asked.size)
         fetcher.retryNow()
         assertSame(PieceAsks.Answer.No, ask(), "nobody has reached it since")
         away = false
