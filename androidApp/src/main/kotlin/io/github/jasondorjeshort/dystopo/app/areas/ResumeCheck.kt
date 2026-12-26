@@ -346,6 +346,7 @@ internal fun repairedAtStart(r: Areas.Record, live: String?): Areas.Record? {
     val prev = r.autoResume ?: AutoResume()
     // T443d: an automatic refresh of an area held whole, cut by the process's end: the area stays whole at its versions (the next run goes on)
     if (prev.trigger == AreaDownload.TRIGGER_REFRESH) return r.copy(state = "done", error = null, cursor = null, autoResume = null)
+    if (prev.runFrom?.startsWith(LoopRecords.HELD) == true) return r.copy(state = "partial", error = RESUME_INTERRUPTED) // T573a: the loop's next beginning counts it
     val progressed = prev.runFrom == null || prev.runFrom != (r.cursor?.key ?: "")
     val failures = if (progressed) 0 else prev.failures + 1
     val stopped = if (failures >= ResumeCheck.MAX_FAILURES) AutoResume.STOP_FAILURES else null

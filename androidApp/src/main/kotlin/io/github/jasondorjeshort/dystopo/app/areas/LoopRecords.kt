@@ -117,17 +117,127 @@ internal class LoopRecords(
 
     private fun record(id: String): Areas.Record? = synchronized(lock) { book.records()?.firstOrNull { it.id == id } }
 
-    override fun setCancelled(id: String, on: Boolean): Boolean = false
+    /** A raise that is cancelled is a raise left for later, and the area is finished at the detail it holds. */
+    override fun setCancelled(id: String, on: Boolean): Boolean = synchronized(lock) {
+        val before = record(id) ?: return false
+        book.update(id) { r ->
+            when {
+                on && r.raise?.deferred == false -> r.copy(state = "done", raise = r.raise.copy(deferred = true), error = null, autoResume = null)
+                on -> r.copy(cancelled = true, state = if (r.isWhole) r.state else "cancelled")
+                else -> r.copy(cancelled = false, state = if (r.state == "cancelled") "partial" else r.state)
+            }
+        }
+        if (!book.saved) {
+            book.update(id) { before }
+            throw IOException("the area list could not be saved")
+        }
+        before.cancelled
+    }
 
-    /** The user taps [id]: what an earlier try left on its record goes. */
-    fun tapped(id: String) = Unit
+    /** The user taps [id]: what an earlier try left on its record goes. The parts of an area saved in parts are its blocks. */
+    fun tapped(id: String) {
+        book.update(id) { it.copy(error = null, autoResume = null, parts = null) }
+    }
 
-    override fun began(area: LoopArea, tap: Asks.Tap?): Boolean = true
+    override fun began(area: LoopArea, tap: Asks.Tap?): Boolean {
+        val r = record(area.id) ?: return false
+        val auto = area.done && tap == null
+        val why = refusal(r)
+        if (why != null) {
+            if (auto) return false
+            if (AreaDownload.neverStarted(r)) book.remove(r.id)
+            else book.update(r.id) { it.copy(state = it.cutState, error = why, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_REFUSED, budgetMb = app.budgetMb, runFrom = null)) }
+            return false
+        }
+        if (!auto) {
+            val from = HELD + app.held(r).tiles
+            val before = r.autoResume ?: AutoResume()
+            val failures = if (!begun.add(r.id) || before.runFrom == null) before.failures else if (before.runFrom == from) before.failures + 1 else 0
+            if (failures >= ResumeCheck.MAX_FAILURES) {
+                book.update(r.id) { it.copy(state = it.cutState, error = it.stoppedLine, autoResume = before.copy(failures = failures, stopped = AutoResume.STOP_FAILURES, runFrom = null, nextAt = 0L)) }
+                return false
+            }
+            book.update(r.id) {
+                it.copy(
+                    state = if (it.isWhole) it.state else "downloading", error = null, pinned = true, source = app.server ?: it.source, moved = movedAtDownload(it), parts = null,
+                    versions = it.versions.ifEmpty { app.versions() }, autoResume = before.copy(failures = failures, stopped = null, runFrom = from, nextAt = 0L),
+                )
+            }
+        }
+        under[r.id] = Begun(now(), app.versionChanges())
+        app.began(r, auto)
+        return true
+    }
 
-    override fun ended(area: LoopArea, end: Reconciler.Ended) = Unit
+    /** Why the budget does not let a pass over [r] begin; null: it fits. */
+    fun refusal(r: Areas.Record): String? {
+        val cost = app.cost(r)
+        val own = if (r.pinned) r.bytes else 0L
+        val after = r.bytes + (cost.adds - cost.replaces).coerceAtLeast(0L)
+        return when {
+            after <= own -> null
+            r.isWhole && cost.elevationOnly && r.pinned -> elevationBudgetLine(r.area, app.pinnedBytes, cost.adds, cost.replaces, app.budgetMb)
+            else -> budgetRefusal(r.area, app.pinnedBytes, after, own, app.budgetMb)
+        }
+    }
 
-    /** On the public host: each unfinished area that no tap asks for waits for one. */
-    fun waitForTaps() = Unit
+    override fun ended(area: LoopArea, end: Reconciler.Ended) {
+        val auto = area.done && end.tap == null
+        val b = under.remove(area.id)
+        val moved = b == null || b.versionChanges != app.versionChanges()
+        val ms = if (b == null || auto) 0L else (now() - b.at).coerceAtLeast(0L)
+        val r = if (end.reason == Reconciler.Reason.GONE || end.reason == Reconciler.Reason.UNREADABLE) record(area.id) else book.update(area.id) { r ->
+            val n = if (end.looked && !r.inBlocks) r.copy(byBlocks = true) else r
+            when {
+                end.reason == Reconciler.Reason.DONE && end.whole -> whole(n, moved, ms)
+                auto -> n
+                else -> cut(n, end, ms)
+            }
+        }
+        if (end.tap != null && r != null && (end.reason == Reconciler.Reason.GRANT || !r.cancelled && r.autoResume?.stopped == AutoResume.STOP_FAILURES)) asks.drop(area.id, end.tap)
+        app.ended(area.id, r, end, auto)
+    }
+
+    /** [r] after a pass that left nothing to fetch. While a raise waits this says it of the detail held. */
+    private fun whole(r: Areas.Record, moved: Boolean, ms: Long): Areas.Record {
+        val held = app.held(r)
+        return r.copy(
+            state = "done", error = null, cursor = null, autoResume = null, parts = null, raise = r.raise?.takeIf { it.deferred },
+            bytes = held.bytes, tiles = held.tiles, estimateBytes = app.estimate(r), versions = if (moved) r.versions else app.versions(), downloadMs = if (ms == 0L) r.downloadMs else (r.downloadMs ?: 0L) + ms,
+        )
+    }
+
+    /** [r] after a pass that a tap or an unfinished area began, and that left something. */
+    private fun cut(r: Areas.Record, end: Reconciler.Ended, ms: Long): Areas.Record {
+        val held = app.held(r)
+        val n = r.copy(state = if (r.cancelled && !r.isWhole) "cancelled" else r.cutState, bytes = held.bytes, tiles = held.tiles, estimateBytes = app.estimate(r), downloadMs = (r.downloadMs ?: 0L) + ms)
+        val action = if (r.isWhole) OfflineMapList.UPDATE else OfflineMapList.CONTINUE
+        if (end.reason == Reconciler.Reason.CANCELLED || r.cancelled) return n.copy(error = null, autoResume = null)
+        if (end.reason == Reconciler.Reason.GRANT) {
+            return n.copy(error = if (asks.outOfTiles(r.id, Reconciler.HOST)) capTilesLine(action) else capContinueLine(action), autoResume = (r.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, runFrom = null, nextAt = 0L))
+        }
+        val outside = end.reason == Reconciler.Reason.NETWORK || end.reason == Reconciler.Reason.FULL || end.reason == Reconciler.Reason.PAUSED || end.reason == Reconciler.Reason.DAY
+        val after = afterRun(r.autoResume, "partial", progressed = end.fetched > 0, stalled = outside, now = now(), budgetMb = app.budgetMb)!!
+        val heldBack = end.reason == Reconciler.Reason.DONE && end.left == 0 // and it is not whole: what is left failed three times
+        val line = when (end.reason) {
+            Reconciler.Reason.PAUSED -> RESUME_PAUSED
+            Reconciler.Reason.NETWORK, Reconciler.Reason.FULL -> stalledLine(full = end.reason == Reconciler.Reason.FULL)
+            Reconciler.Reason.DISK, Reconciler.Reason.FAULT -> end.why
+            else -> if (end.failed > 0) failedTilesLine(end.failed) else if (heldBack) r.stoppedLine else null
+        }
+        return n.copy(
+            error = if (after.stopped != null && !heldBack) r.stoppedLine else line,
+            autoResume = if (heldBack) after.copy(stopped = AutoResume.STOP_FAILURES, nextAt = 0L) else after,
+        )
+    }
+
+    /** On the public host: each unfinished area that would go on by itself, and that no tap asks for, waits for one. An older app waits too. */
+    fun waitForTaps() {
+        if (!app.public) return
+        for (r in synchronized(lock) { book.records() }.orEmpty()) if (goesOn(r, app.budgetMb) && asks.of(r.id) == null) {
+            book.update(r.id) { it.copy(state = it.cutState, error = WAITS_FOR_TAP, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, runFrom = null, nextAt = 0L)) }
+        }
+    }
 
     companion object {
         /** Before the tiles held in [AutoResume.runFrom]; what an older app wrote there is a row of its walk. */
