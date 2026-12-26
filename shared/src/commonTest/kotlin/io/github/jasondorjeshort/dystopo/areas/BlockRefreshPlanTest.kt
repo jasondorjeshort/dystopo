@@ -6,7 +6,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** T573a: [RefreshPlanTest]'s rules once more, by block ([BlockRefreshPlan]); the names are the same where the rule is. */
+/** T573a: the order in which the areas' blocks are fetched ([BlockRefreshPlan]). */
 class BlockRefreshPlanTest {
     private val src = "10.0.2.2_8765"
     private val day = 24L * 3600 * 1000
@@ -50,9 +50,9 @@ class BlockRefreshPlanTest {
         assertEquals(keys(big) + keys(small), all.toSet(), "every block planned")
         val shared = keys(big).intersect(keys(small))
         assertTrue(shared.isNotEmpty())
-        for (s in plan.steps.filter { it.need.key in shared }) assertEquals(RefreshPlan.TIER_FOCUS to "small", s.tier to s.wantId)
+        for (s in plan.steps.filter { it.need.key in shared }) assertEquals(BlockRefreshPlan.TIER_FOCUS to "small", s.tier to s.wantId)
         assertEquals(listOf("small", "big"), wantOrder(plan))
-        assertTrue(plan.steps.filter { it.wantId == "big" }.all { it.tier == RefreshPlan.TIER_REST })
+        assertTrue(plan.steps.filter { it.wantId == "big" }.all { it.tier == BlockRefreshPlan.TIER_REST })
     }
 
     @Test
@@ -75,15 +75,15 @@ class BlockRefreshPlanTest {
         val behind = want("behind", -120.90, createdAt = 2)
         val held = copies(keys(fresh), old, now - 5 * day) + copies(keys(behind), old, now - 20 * day)
         val plan = BlockRefreshPlan.plan(input(listOf(fresh, behind), held))
-        assertTrue(plan.steps.filter { it.wantId == "behind" }.all { it.tier == RefreshPlan.TIER_TRIPS })
-        assertTrue(plan.steps.filter { it.wantId == "fresh" }.all { it.tier == RefreshPlan.TIER_REST })
+        assertTrue(plan.steps.filter { it.wantId == "behind" }.all { it.tier == BlockRefreshPlan.TIER_TRIPS })
+        assertTrue(plan.steps.filter { it.wantId == "fresh" }.all { it.tier == BlockRefreshPlan.TIER_REST })
         assertEquals(listOf("behind", "fresh"), wantOrder(plan))
         val seen = BlockRefreshPlan.plan(input(listOf(fresh, behind), held, versionSeenMs = BlockLayer.entries.associateWith { now - 3 * day }))
-        assertTrue(seen.automatic.isNotEmpty() && seen.automatic.all { it.tier == RefreshPlan.TIER_REST })
-        assertTrue(BlockRefreshPlan.plan(input(listOf(behind), held, focus = setOf("behind"))).automatic.all { it.tier == RefreshPlan.TIER_FOCUS })
+        assertTrue(seen.automatic.isNotEmpty() && seen.automatic.all { it.tier == BlockRefreshPlan.TIER_REST })
+        assertTrue(BlockRefreshPlan.plan(input(listOf(behind), held, focus = setOf("behind"))).automatic.all { it.tier == BlockRefreshPlan.TIER_FOCUS })
         // Without versions: since the day it passed the age.
         val none = BlockLayer.entries.associateWith { BlockVersion() }
-        for ((past, tier) in listOf(13L to RefreshPlan.TIER_REST, 15L to RefreshPlan.TIER_TRIPS)) {
+        for ((past, tier) in listOf(13L to BlockRefreshPlan.TIER_REST, 15L to BlockRefreshPlan.TIER_TRIPS)) {
             val aged = keys(behind).associateWith { BlockCopy("h", src, it.deepest, 1, fetchedAtMs = now - it.layer.maxAgeMs - past * day) }
             assertEquals(setOf(tier), BlockRefreshPlan.plan(input(listOf(behind), aged, versions = none)).automatic.map { it.tier }.toSet(), "$past days")
         }
@@ -97,7 +97,7 @@ class BlockRefreshPlanTest {
         val rest = want("rest", -118.90)
         val plan = BlockRefreshPlan.plan(input(listOf(rest, saved, later, sooner), trips = mapOf("t1" to now + 9 * day, "t2" to now + 2 * day)))
         assertEquals(listOf("sooner", "later", "saved", "rest"), wantOrder(plan))
-        assertEquals(setOf(RefreshPlan.TIER_TRIPS), plan.steps.filter { it.wantId != "rest" }.map { it.tier }.toSet())
+        assertEquals(setOf(BlockRefreshPlan.TIER_TRIPS), plan.steps.filter { it.wantId != "rest" }.map { it.tier }.toSet())
     }
 
     @Test
@@ -119,7 +119,7 @@ class BlockRefreshPlanTest {
     fun directAndPublicRefuseClassOneAndTapsStillRun() {
         val a = want("a", -121.90)
         val b = want("b", -120.90)
-        for ((mode, why) in listOf(RefreshMode.DIRECT to RefreshPlan.REFUSED_DIRECT, RefreshMode.PUBLIC to RefreshPlan.REFUSED_PUBLIC)) {
+        for ((mode, why) in listOf(RefreshMode.DIRECT to BlockRefreshPlan.REFUSED_DIRECT, RefreshMode.PUBLIC to BlockRefreshPlan.REFUSED_PUBLIC)) {
             val plan = BlockRefreshPlan.plan(input(listOf(a, b), mode = mode))
             assertEquals(why, plan.refused)
             assertTrue(plan.steps.isEmpty(), mode.key)
@@ -131,7 +131,7 @@ class BlockRefreshPlanTest {
             assertTrue(tapped.steps.all { it.klass == 0 && it.wantId == "a" })
         }
         val off = BlockRefreshPlan.plan(input(listOf(a, b), allowance = RefreshAllowance(automatic = false)))
-        assertEquals(RefreshPlan.REFUSED_OFF, off.refused)
+        assertEquals(BlockRefreshPlan.REFUSED_OFF, off.refused)
         assertTrue(off.steps.isEmpty())
         assertNull(BlockRefreshPlan.plan(input(listOf(a, b))).refused)
     }

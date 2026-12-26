@@ -2,15 +2,9 @@ package io.github.jasondorjeshort.dystopo.app.online
 
 import io.github.jasondorjeshort.dystopo.areas.CellKey
 import io.github.jasondorjeshort.dystopo.areas.CellLedgerFormat
-import io.github.jasondorjeshort.dystopo.areas.CellProgress
 import io.github.jasondorjeshort.dystopo.areas.CellRecord
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
-import io.github.jasondorjeshort.dystopo.areas.CellFreshness
-import io.github.jasondorjeshort.dystopo.areas.CellMask
-import io.github.jasondorjeshort.dystopo.areas.CellState
 import io.github.jasondorjeshort.dystopo.areas.CellVersions
-import io.github.jasondorjeshort.dystopo.areas.CellSet
-import io.github.jasondorjeshort.dystopo.areas.HeldTiles
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import java.io.File
@@ -74,16 +68,16 @@ class CellLedgerTest {
         val d = dir()
         val a = loaded(d, 0)
         assertEquals(CellLedger.STATE_READY, a.state, "no ledger and an empty index: rebuilt, nothing in it (${a.json()})")
-        a.append(CellProgress.completed(key(1, 2), "v1", 500))
-        a.append(CellProgress.failed(null, key(3, 4), "v1"))
-        a.append(CellProgress.completed(key(1, 2, z = 13, route = "dem"), "", 600))
+        a.append(CellRecord(key(1, 2), "v1", 500))
+        a.append(CellRecord(key(3, 4), "v1", 0L, failures = 1))
+        a.append(CellRecord(key(1, 2, z = 13, route = "dem"), "", 600))
         assertTrue(a.flush(sync = true))
         assertEquals(1, a.records(key(1, 2)).size)
         val b = loaded(d, 0)
         assertEquals(CellLedger.STATE_READY, b.state, "${b.json()}")
         assertEquals(3, b.cells)
         assertEquals(500L, b.records(key(1, 2)).single().fetchedAtMs)
-        assertEquals(1, b.view().record(key(3, 4), "v1")!!.failures)
+        assertEquals(1, b.records(key(3, 4)).single().failures)
         assertEquals("ok", (b.lastLoad!!["status"]))
         assertNull(b.lastRebuild, "it followed the index: no rebuild")
     }
@@ -92,8 +86,8 @@ class CellLedgerTest {
     fun aTornTailIsCutBeforeTheNextAppend() {
         val d = dir()
         val a = loaded(d, 7)
-        a.append(CellProgress.completed(key(1, 1), "v1", 10))
-        a.append(CellProgress.completed(key(2, 1), "v1", 11))
+        a.append(CellRecord(key(1, 1), "v1", 10))
+        a.append(CellRecord(key(2, 1), "v1", 11))
         a.flush(sync = true)
         val f = File(d, "tiles.cells")
         val whole = f.length()
@@ -101,7 +95,7 @@ class CellLedgerTest {
         val b = loaded(d, 7)
         assertEquals("torn_tail", b.lastLoad!!["status"])
         assertEquals(whole, f.length(), "truncated to the last whole record")
-        b.append(CellProgress.completed(key(3, 1), "v1", 12))
+        b.append(CellRecord(key(3, 1), "v1", 12))
         b.flush(sync = true)
         val c = loaded(d, 7)
         assertEquals("ok", c.lastLoad!!["status"])
@@ -132,7 +126,7 @@ class CellLedgerTest {
     fun aKillBetweenTheTwoWritesKeepsTheLedgerAndAnotherBuildsSnapshotDoesNot() {
         val d = dir()
         val a = loaded(d, 5)
-        a.append(CellProgress.completed(key(1, 1), "v1", 10))
+        a.append(CellRecord(key(1, 1), "v1", 10))
         a.flush(sync = true)
         assertEquals(5L to 5L, a.readHead())
         // our build's write of snapshot 6: the header first, then the snapshot; a kill between them
@@ -186,8 +180,8 @@ class CellLedgerTest {
     fun aTileRemovedTakesItsCellsRecordOffAndClearEmptiesIt() {
         val d = dir()
         val a = loaded(d, 2)
-        a.append(CellProgress.completed(key(1, 2), "v1", 10))
-        a.append(CellProgress.failed(null, key(5, 5), "v1"))
+        a.append(CellRecord(key(1, 2), "v1", 10))
+        a.append(CellRecord(key(5, 5), "v1", 0L, failures = 1))
         a.indexChanged("$src/osm@v1/14/8/16.pbf", present = true)
         assertEquals(1, a.records(key(1, 2)).size, "an add changes nothing")
         a.indexChanged("$src/osm@v1/14/8/16.pbf", present = false)
@@ -197,7 +191,7 @@ class CellLedgerTest {
         a.cleared(3)
         assertEquals(0, a.cells)
         assertEquals(3L to 3L, a.readHead())
-        a.append(CellProgress.completed(key(1, 1), "v1", 20))
+        a.append(CellRecord(key(1, 1), "v1", 20))
         a.flush(sync = true)
         assertEquals(1, loaded(d, 3).cells)
     }
@@ -291,9 +285,9 @@ class CellLedgerTest {
         waitFor("the first pause") { l.lastRebuild?.phase == "paused" }
         assertEquals(CellLedger.STATE_BUILDING, l.state)
         assertEquals(0L, l.lastRebuild!!.written, "nothing done without a screen")
-        l.append(CellProgress.completed(key(1, 1), "v1", 10))
+        l.append(CellRecord(key(1, 1), "v1", 10))
         assertEquals(1L, l.droppedAppends.get(), "appends drop while it builds")
-        assertEquals(0, l.view().records(key(0, 0)).size)
+        assertEquals(0, l.records(key(0, 0)).size)
         // on screen: it runs; Home after its first batch: it pauses there, synced and journalled
         l.afterBatch = { n -> if (n == 1) gate.set(false) }
         gate.set(true)
@@ -415,14 +409,11 @@ class CellLedgerTest {
         assertEquals(MapSchema.PUBLIC, a.schemaOf("sources/osm/14/2648/5768.pbf"), "the public host's, whenever stored")
         assertEquals(MapSchema.UNKNOWN, a.schemaOf("10.0.2.2_8730/osm@b1.0/14/2648/5768.pbf"))
         assertNull(a.schemaOf("10.0.2.2_8730/dem@best-v2.3f9a/13/1324/2884.png"), "only map tiles have a schema")
-        // a walk over them: the whole cells are present, so nothing is fetched to learn a mark
-        val at = 1_764_700_000_000L
+        // the whole cells read as whole, each at its version, so nothing is fetched to learn a mark
         val cells = listOf(CellKey("sources", "osm", 14, 331, 721) to "", CellKey("10.0.2.2_8730", "osm", 14, 331, 721) to "b1.0")
         for ((k, v) in cells) {
-            val set = CellSet.Builder().add(CellMask(k, k.wholeMask)).build()
-            val p = CellProgress(set, HeldTiles.of(set), a.view(), CellFreshness(if (v.isEmpty()) emptyMap() else mapOf("osm" to v), at + 1))
-            assertEquals(CellState.PRESENT, p.statuses().single().state, "$k")
-            assertEquals(0, p.toFetch().count())
+            assertEquals(v, CellVersions.held(k, a.records(k))?.newest, "$k")
+            assertEquals(0, a.records(k).sumOf { it.failures }, "$k")
         }
         // and nothing was written into it
         a.flush(sync = true)
@@ -446,8 +437,8 @@ class CellLedgerTest {
         assertEquals(0, only.failures)
         assertNull(CellVersions.held(key(1, 2), a.records(key(1, 2))))
         // the walk's records say nothing of schemas and keep them
-        a.append(CellProgress.failed(a.view().record(key(1, 2), "v1"), key(1, 2), "v1"))
-        a.append(CellProgress.completed(key(1, 2), "v1", 500))
+        a.append(CellRecord(key(1, 2), "v1", 0L, failures = 1))
+        a.append(CellRecord(key(1, 2), "v1", 500))
         fun check(l: CellLedger, what: String) {
             assertEquals(listOf(MapSchema.OUTDOORS, MapSchema.MIXED, MapSchema.UNKNOWN, MapSchema.PUBLIC), listOf(0, 1, 2, 63).map { l.schemaOf(tileKey(it)) }, what)
             assertEquals(500L, l.records(key(1, 2)).single().fetchedAtMs, what)
@@ -457,7 +448,7 @@ class CellLedgerTest {
         a.flush(sync = true)
         val b = loaded(d, 1, slack = 0)
         check(b, "after a restart")
-        repeat(50) { b.append(CellProgress.completed(key(9, 9), "v1", 600L + it)) }
+        repeat(50) { b.append(CellRecord(key(9, 9), "v1", 600L + it)) }
         val deadline = System.currentTimeMillis() + 5_000
         while (b.compactions.get() == 0L && System.currentTimeMillis() < deadline) Thread.sleep(10)
         assertTrue(b.compactions.get() > 0, "${b.json()}")
@@ -484,7 +475,7 @@ class CellLedgerTest {
             )
             val old = keys.map { commit(it, "v1") }
             keys.forEach { commit(it, "v2") }
-            for (v in listOf("v1", "v2")) l.append(CellProgress.completed(cell, v, 500))
+            for (v in listOf("v1", "v2")) l.append(CellRecord(cell, v, 500))
             assertEquals(4, keys.size)
             assertEquals(2, l.records(cell).size)
             store.delete(old[1].id)
@@ -523,7 +514,7 @@ class CellLedgerTest {
         val d = dir()
         val a = loaded(d, 2)
         for (i in 0 until 3) a.mark(tileKey(i), MapSchema.OUTDOORS)
-        a.append(CellProgress.completed(key(1, 2), "v1", 10))
+        a.append(CellRecord(key(1, 2), "v1", 10))
         a.indexChanged(tileKey(0), present = false)
         val left = a.records(key(1, 2)).single()
         assertEquals(0L, left.fetchedAtMs, "the cell is no longer whole at v1")
@@ -537,7 +528,7 @@ class CellLedgerTest {
         // failures stay without the marks
         val b = open.getValue(d)
         b.mark(tileKey(5), MapSchema.MIXED)
-        b.append(CellProgress.failed(null, key(1, 2), "v1"))
+        b.append(CellRecord(key(1, 2), "v1", 0L, failures = 1))
         b.indexChanged(tileKey(5), present = false)
         assertEquals(1, b.records(key(1, 2)).single().failures)
         assertNull(b.records(key(1, 2)).single().schemas)
@@ -548,7 +539,7 @@ class CellLedgerTest {
         val d = dir()
         val a = loaded(d, 1)
         a.mark(tileKey(0), MapSchema.OUTDOORS)
-        a.append(CellProgress.completed(key(1, 2), "v1", 10))
+        a.append(CellRecord(key(1, 2), "v1", 10))
         a.flush(sync = true)
         // the index moved past the ledger (another build ran): built anew from the tiles, the marks lost, the cells whole
         val l = ledger(d)

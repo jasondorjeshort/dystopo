@@ -30,7 +30,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockPick
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.BlockWant
-import io.github.jasondorjeshort.dystopo.areas.CellProgress
+import io.github.jasondorjeshort.dystopo.areas.CellRecord
 import io.github.jasondorjeshort.dystopo.areas.Cells
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.TileCover
@@ -163,7 +163,7 @@ class BlockMigrationTest {
             if ("/osm" in copy) ledger.mark(name(copy, t), MapSchema.OUTDOORS)
         }
 
-        fun fetched(copy: String, tiles: List<Triple<Int, Int, Int>>, at: Long = 1_000) = tiles.map { cell(copy, it) }.distinct().forEach { ledger.append(CellProgress.completed(it, copy.substringAfter('@', ""), at)) }
+        fun fetched(copy: String, tiles: List<Triple<Int, Int, Int>>, at: Long = 1_000) = tiles.map { cell(copy, it) }.distinct().forEach { ledger.append(CellRecord(it, copy.substringAfter('@', ""), at)) }
 
         /** Loose tiles as a download left them. */
         fun fill(copy: String, tiles: List<Triple<Int, Int, Int>>, at: Long = 1_000) {

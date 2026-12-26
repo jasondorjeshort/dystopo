@@ -237,7 +237,7 @@ data class AreaManifest(
     /**
      * T443g: the walk by cell, beside [walk]'s by row: every tile of the manifest once, in [Cells.ORDER] (zoom ascending,
      * then route by name, `dem` before `osm`, then the cell's row and column). Below [Cells.MIN_CELL_ZOOM] (a z7 roads row,
-     * T434) each tile is its own cell. The download's progress over it is [CellProgress].
+     * T434) each tile is its own cell.
      */
     fun walkCells(source: String): Sequence<CellMask> = cells(source).walk()
 

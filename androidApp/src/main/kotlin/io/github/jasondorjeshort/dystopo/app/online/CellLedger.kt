@@ -7,7 +7,6 @@ import io.github.jasondorjeshort.dystopo.areas.CellKey
 import io.github.jasondorjeshort.dystopo.areas.CellLedgerFormat
 import io.github.jasondorjeshort.dystopo.areas.CellLedgerSink
 import io.github.jasondorjeshort.dystopo.areas.CellLedgerSource
-import io.github.jasondorjeshort.dystopo.areas.CellLedgerView
 import io.github.jasondorjeshort.dystopo.areas.CellRecord
 import io.github.jasondorjeshort.dystopo.areas.CellSchemas
 import io.github.jasondorjeshort.dystopo.areas.Cells
@@ -161,9 +160,6 @@ class CellLedger(
 
     /** The live records of [key], one per version held (none while the ledger is not [ready]). */
     fun records(key: CellKey): List<CellRecord> = synchronized(lock) { byKey[key]?.toList().orEmpty() }
-
-    /** The ledger as `CellProgress` reads it. */
-    fun view(): CellLedgerView = if (!ready) CellLedgerView.EMPTY else CellLedgerView { records(it) }
 
     /** Cells held (with at least one live record) and live records. */
     val cells: Int get() = synchronized(lock) { byKey.size }

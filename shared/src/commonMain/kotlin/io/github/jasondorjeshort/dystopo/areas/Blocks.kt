@@ -11,8 +11,8 @@ import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
  * area asks for ([Blocks.wanted] stops at [deepest]) and no block needs to be complete.
  */
 enum class BlockLayer(val route: String, val root: Int, val deepest: Int, val maxAgeMs: Long, val holds: Int = deepest) {
-    MAP(AreaManifest.ROUTE_OSM, 11, 14, CellFreshness.VECTOR_MAX_AGE_MS, holds = 15),
-    ELEVATION(AreaManifest.ROUTE_DEM, 13, 15, CellFreshness.DEM_MAX_AGE_MS),
+    MAP(AreaManifest.ROUTE_OSM, 11, 14, 30L * 24 * 3600 * 1000, holds = 15),
+    ELEVATION(AreaManifest.ROUTE_DEM, 13, 15, 365L * 24 * 3600 * 1000),
 }
 
 /**

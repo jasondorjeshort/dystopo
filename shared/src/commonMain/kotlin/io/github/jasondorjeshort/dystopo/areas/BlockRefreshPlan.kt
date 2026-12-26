@@ -1,10 +1,59 @@
 package io.github.jasondorjeshort.dystopo.areas
 
+/** T443i: where tiles come from, as the ranker sees it (ADR 0060, ADR 0074). */
+enum class RefreshMode(val key: String) {
+    /** A server of the user's own: automatic work allowed. */
+    SERVER("server"),
+
+    /** The public vector source directly: taps only. */
+    DIRECT("direct"),
+
+    /** The public instance of the server (ADR 0052): taps only, no parts (a server has its own limits). */
+    PUBLIC("public");
+
+    /** Automatic work (class 1) is allowed from this source. */
+    val automatic: Boolean get() = this == SERVER
+}
+
+/** T443i: what started the planning run. */
+sealed class RefreshTrigger(val key: String) {
+    /** The user tapped Download or Update on [wantId] at [atMs]: a class 0 entry in tap order. */
+    data class Tap(val wantId: String, val atMs: Long) : RefreshTrigger("tap")
+
+    /** The app's opening (`ResumeCheck`'s `start`). */
+    data object Open : RefreshTrigger("open")
+
+    /** The daily WorkManager check (ADR 0060's amendment of 2026-12-03). */
+    data object Daily : RefreshTrigger("daily")
+
+    /** A resume of interrupted work (a foreground return, a worker restarted): not a new automatic run. */
+    data object Resume : RefreshTrigger("resume")
+
+    /** A new automatic run: the runs in which a block held back is tried once more ([BlockRefreshPlan]). */
+    val newAutomaticRun: Boolean get() = this == Open || this == Daily
+}
+
+/**
+ * T443i: the day's allowance for automatic work (ADR 0060's refresh settings; the counter is T443d's). [automatic] is "Keep
+ * offline maps up to date: Automatically"; [limitBytes] the "Background updates up to" amount (null: Unlimited);
+ * [usedTodayBytes] what automatic work has already received on [localDay] (the local calendar day as an epoch day). A tap
+ * never counts.
+ */
+data class RefreshAllowance(val automatic: Boolean = true, val limitBytes: Long? = null, val usedTodayBytes: Long = 0L, val localDay: Long = 0L) {
+    init {
+        require(limitBytes == null || limitBytes > 0) { "limit $limitBytes" }
+        require(usedTodayBytes >= 0) { "used $usedTodayBytes" }
+    }
+}
+
 /**
  * T573a: everything [BlockRefreshPlan] reads, pure. [plan] says what stands how, over the blocks its `asked` names; [sets] what one want
  * asks of them; [heldBack] whether a block failed three passes in a row (the
  * app's ledger by block). [bytes] is what a need costs, by default all its tiles by [AreaManifest.estimate]; the caller, who knows the
- * tiles that are held or staged, may say less. The rest as in [RefreshInput]; [versionSeenMs] is by layer.
+ * tiles that are held or staged, may say less. [focus] is the wants under the view's centre and crossed by a navigated route; [trips]
+ * each trip's start; [taps] the tapped downloads and Updates not yet done, in any order (the [trigger], when a tap, is added);
+ * [versionSeenMs] when each layer's current version was first seen (without one, a block counts from when it was fetched); [heldBackTried]
+ * the blocks held back that this automatic run has tried.
  */
 class BlockRefreshInput(
     val wants: List<Want>,
@@ -38,15 +87,15 @@ class BlockRefreshStep(val klass: Int, val tier: Int, val wantId: String, val ne
 }
 
 /**
- * T573a (ADR 0060's order as amended 2026-12-05): [RefreshPlan]'s rules over blocks. It takes that one's place when the reconciler takes
- * the download's; until then both are here. What differs: the unit is a block or a trunk tile, with what the block plan says of it; a
- * tap takes its whole area from any source, as its grant and not a part bounds it (ADR 0089 item 9); a pack's update is not planned here.
+ * T573a (ADR 0060's order as amended 2026-12-05): the one order in which the areas' blocks are fetched. The unit is a block or a trunk
+ * tile, with what the block plan says of it; a tap takes its whole area from any source, as its grant bounds it (ADR 0089 item 9); a
+ * pack's update is not planned here.
  *
  * **Class 0, tapped:** the taps not yet done, in tap order, each its want's needs, never counted, all on day 0.
  *
  * **Class 1, automatic:** only from a server, with "Automatically" on; else [refused] says why and nothing is planned. By tier, as
- * [RefreshPlan.TIER_FOCUS], [RefreshPlan.TIER_TRIPS] (the sooner trip first; a want stale over [RefreshPlan.PROMOTE_AFTER_MS] too) and
- * [RefreshPlan.TIER_REST]; within a tier the want that is part-done, then the one with the block checked longest ago (a missing one is the
+ * [TIER_FOCUS], [TIER_TRIPS] (the sooner trip first; a want stale over [PROMOTE_AFTER_MS] too) and
+ * [TIER_REST]; within a tier the want that is part-done, then the one with the block checked longest ago (a missing one is the
  * oldest), then by creation and id. A block that several wants share is planned once, at its best tier, to the depth all of them ask. One
  * held back is tried once in a new automatic run.
  *
@@ -96,6 +145,23 @@ class BlockRefreshPlan(val steps: List<BlockRefreshStep>, val localDay: Long, va
     }
 
     companion object {
+        /** Class 1's first tier: the wants in focus (the view's centre, a navigated route). */
+        const val TIER_FOCUS = 1
+
+        /** Class 1's second tier: trips (the sooner first), saved routes, and a want stale over [PROMOTE_AFTER_MS]. */
+        const val TIER_TRIPS = 2
+
+        /** Class 1's third tier: the rest. */
+        const val TIER_REST = 3
+
+        /** A want stale this long moves up to [TIER_TRIPS] (the coordinator's design figure, ADR 0060's amendment of 2026-12-05). */
+        const val PROMOTE_AFTER_MS = 14L * 24 * 3600 * 1000
+
+        /** Why class 1 is not planned: a mode that refuses it, or "Only when I tap Update". */
+        const val REFUSED_DIRECT = "direct"
+        const val REFUSED_PUBLIC = "public"
+        const val REFUSED_OFF = "off"
+
         /** The plan of [input] (see the class comment). */
         fun plan(input: BlockRefreshInput): BlockRefreshPlan = BlockPlanner(input).run()
 
@@ -131,9 +197,9 @@ private class BlockPlanner(val input: BlockRefreshInput) {
             for (n in ordered(ownOf(w).filter { done.add(it.key) && toFetch(it, retry = false) })) tapped += BlockRefreshStep(0, 0, w.id, n, input.bytes(n), heldBack = false)
         }
         val refused = when {
-            input.mode == RefreshMode.DIRECT -> RefreshPlan.REFUSED_DIRECT
-            input.mode == RefreshMode.PUBLIC -> RefreshPlan.REFUSED_PUBLIC
-            !input.allowance.automatic -> RefreshPlan.REFUSED_OFF
+            input.mode == RefreshMode.DIRECT -> BlockRefreshPlan.REFUSED_DIRECT
+            input.mode == RefreshMode.PUBLIC -> BlockRefreshPlan.REFUSED_PUBLIC
+            !input.allowance.automatic -> BlockRefreshPlan.REFUSED_OFF
             else -> null
         }
         val (auto, days) = byDay(if (refused == null) automatic(done) else emptyList())
@@ -152,7 +218,7 @@ private class BlockPlanner(val input: BlockRefreshInput) {
             val needs = own.filter { toFetch(it, retry) }
             if (needs.isEmpty()) continue
             val tier = tierOf(w, needs.filter { it.state == BlockState.STALE }.minOfOrNull { staleSince(it.key) })
-            val trip = if (tier == RefreshPlan.TIER_TRIPS) w.asks.mapNotNull { a -> a.tripId?.let { input.trips[it] } }.minOrNull() else null
+            val trip = if (tier == BlockRefreshPlan.TIER_TRIPS) w.asks.mapNotNull { a -> a.tripId?.let { input.trips[it] } }.minOrNull() else null
             val oldest = needs.minOf { if (it.state == BlockState.MISSING) 0L else fetched(it.key) }
             items += Item(tier, trip ?: Long.MAX_VALUE, own.any { it.state == BlockState.MET }, oldest, w, needs)
         }
@@ -161,10 +227,10 @@ private class BlockPlanner(val input: BlockRefreshInput) {
     }
 
     private fun tierOf(w: Want, staleSince: Long?): Int = when {
-        w.id in input.focus || w.asks.any { it.reason == AskReason.NAVIGATION } -> RefreshPlan.TIER_FOCUS
-        w.asks.any { it.reason == AskReason.TRIP } -> RefreshPlan.TIER_TRIPS
-        staleSince != null && input.nowMs - staleSince > RefreshPlan.PROMOTE_AFTER_MS -> RefreshPlan.TIER_TRIPS
-        else -> RefreshPlan.TIER_REST
+        w.id in input.focus || w.asks.any { it.reason == AskReason.NAVIGATION } -> BlockRefreshPlan.TIER_FOCUS
+        w.asks.any { it.reason == AskReason.TRIP } -> BlockRefreshPlan.TIER_TRIPS
+        staleSince != null && input.nowMs - staleSince > BlockRefreshPlan.PROMOTE_AFTER_MS -> BlockRefreshPlan.TIER_TRIPS
+        else -> BlockRefreshPlan.TIER_REST
     }
 
     /** Behind a version: since that was first seen, or else since the block was fetched. By age: since the day it passed it. */

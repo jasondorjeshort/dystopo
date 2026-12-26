@@ -18,7 +18,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.BlockVersion
 import io.github.jasondorjeshort.dystopo.areas.CellKey
-import io.github.jasondorjeshort.dystopo.areas.CellProgress
+import io.github.jasondorjeshort.dystopo.areas.CellRecord
 import io.github.jasondorjeshort.dystopo.areas.Cells
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.UnpackAccount
@@ -166,7 +166,7 @@ object BlockRoutes {
                 bytes += b.size
             }
         }
-        for (c in cells) service.cells.append(CellProgress.completed(c, source.versions[c.route].orEmpty(), now))
+        for (c in cells) service.cells.append(CellRecord(c, source.versions[c.route].orEmpty(), now))
         return linkedMapOf("id" to a.id, "tiles" to tiles, "bytes" to bytes, "ms" to ms(t0))
     }
 
