@@ -68,6 +68,10 @@ internal fun readRange(file: File, offset: Long, length: Int): ByteArray = try {
  * [SquareTiles.stamp] tells cheaply), a line each, appended: without it the tiles are read and hashed again, no piece is built.
  *
  * A block keeps the last [KEEP] keys used, so a map switched off and on again costs no build. Thread-safe; reads no tile.
+ *
+ * T578b: a block whose piece is not current is built at its next use, but for one only an automatic refresh changed: that waits until
+ * the piece it has is a day old ([hold], [waits]), so no area is built more than once a day for changes nobody asked for. The mark
+ * says which stamp waits; without it (lost, another stamp since, a piece from the last release) nothing waits.
  */
 class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit = {}) {
     /** A piece's file and the open [graph] over it, the same object as long as the file stands ([PieceFile]). */
@@ -83,6 +87,10 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
     private val pieces = HashMap<Square, LinkedHashMap<String, Piece>>() // least recently used first
     private val stamps = HashMap<Square, LinkedHashMap<String, String>>()
     private var loaded = false
+
+    /** T578b: goes on with each piece that comes or goes and each block read: two equal ones, the same pieces ([RoutePlanner.standing]). */
+    @Volatile var changes = 0L
+        private set
     private val writing = Any() // one writer: an area's and a map's work may take over the same block at once
 
     private fun load() {
@@ -112,7 +120,12 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
         while (m.size > KEEP_STAMPS) m.remove(m.keys.first())
     }
 
+    /** How often [STAMPS] was written whole. */
+    internal var rewrites = 0
+        private set
+
     private fun rewrite() {
+        rewrites++
         runCatching {
             dir.mkdirs()
             ReplaceFile.write(File(dir, STAMPS), stamps.entries.joinToString("") { (s, m) -> m.entries.joinToString("") { (stamp, key) -> "${s.x} ${s.y} $stamp $key\n" } })
@@ -129,6 +142,7 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
         load()
         if (stamps[s]?.get(stamp) == key) return
         note(s, stamp, key)
+        changes++
         runCatching { dir.mkdirs(); File(dir, STAMPS).appendText("${s.x} ${s.y} $stamp $key\n") }
     }
 
@@ -142,6 +156,7 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
         val m = pieces[s] ?: return null
         var p = m.remove(key) ?: return null
         if (!p.stands || p.graph.error != null) {
+            changes++
             p.graph.archive?.let(forget)
             if (!p.path.isFile) return null
             p = Piece(s, key, p.path)
@@ -149,6 +164,37 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
         }
         m[key] = p
         return p
+    }
+
+    /** T578b: [s]'s tiles are named [stamp] since an automatic refresh: its build waits ([waits]). Nothing for a block without a piece, or one read under [stamp]. */
+    @Synchronized
+    fun hold(s: Square, stamp: String) { load(); if (keyAt(s, stamp) == null && has(s)) know(s, stamp, WAITS) }
+
+    /** T578b: whether some build found nothing in [s] to build from ([PieceRun.NONE]), under whatever stamp. */
+    @Synchronized
+    fun empty(s: Square): Boolean { load(); return stamps[s]?.containsValue(PieceRun.NONE) == true }
+
+    /** T578b: [squares] wait no longer: the user asked for an update of what holds them. The file is written once. */
+    @Synchronized
+    fun release(squares: Collection<Square>) {
+        load()
+        if (squares.count { s -> stamps[s]?.values?.removeAll { it == WAITS } == true } > 0) rewrite()
+    }
+
+    /** T578b: the blocks with a mark that holds them back ([hold]); [now]: only those whose tiles have not been read since. */
+    @Synchronized
+    fun waiting(now: Boolean = false): Set<Square> { load(); return stamps.filterValues { m -> if (now) m.values.lastOrNull() == WAITS else WAITS in m.values }.keys.toSet() }
+
+    /**
+     * T578b: whether [s], whose tiles are named [stamp], waits at [now] (wall clock) for its piece to be a day old: held back, or
+     * [changing] under an automatic refresh now. A piece dated in the future waits for nothing.
+     */
+    @Synchronized
+    fun waits(s: Square, stamp: String, now: Long, changing: Boolean = false): Boolean {
+        val key = keyAt(s, stamp)
+        if (key != WAITS && !(changing && key == null)) return false
+        val built = pieces[s]?.values?.maxOfOrNull { it.modified } ?: return false
+        return now - built in 0 until WAIT_MS
     }
 
     /** The piece of [s] used last, whatever its key; null without one that stands. */
@@ -179,6 +225,7 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
             val m = pieces.getOrPut(s) { LinkedHashMap() }
             m.remove(key)?.graph?.archive?.let(forget)
             m[key] = p
+            changes++
         }
         p
     }
@@ -189,6 +236,7 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
         val p = pieces[s]?.get(key) ?: return
         if (fault(p) == null) return
         pieces[s]?.remove(key)
+        changes++
         p.graph.archive?.let(forget)
         p.path.delete()
     }
@@ -202,6 +250,7 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
 
     private fun drop(m: LinkedHashMap<String, Piece>, key: String) {
         val p = m.remove(key) ?: return
+        changes++
         p.graph.archive?.let(forget)
         p.path.delete()
     }
@@ -238,11 +287,132 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
         private const val PART = ".part"
         private val NAME = Regex("""^(\d+)-(\d+)-(p\d+-[0-9a-f]{32})\.idx$""")
 
+        /** T578b: kept as the key of a stamp whose build waits ([hold]); no piece has it. */
+        const val WAITS = "waits"
+
+        /** T578b: how old a block's piece is before a change nobody asked for builds it again. */
+        const val WAIT_MS = 86_400_000L
+
         /** Keys kept a block: the one in use and the one before it. */
         const val KEEP = 2
 
         /** Stamps remembered a block: of its picks with a map on and off, and of the old graphs it was adopted from. */
         const val KEEP_STAMPS = 6
+    }
+}
+
+/**
+ * T578b: tells the changes an automatic refresh alone made, which wait ([PieceStore.hold]), from the user's own, which are due at once:
+ * a download or Update tapped, a map switched, installed or deleted. [blocksOf] an area's blocks, [stamps] the stamps as they are when
+ * it is called, [order] one thread: what ends and opens anew is taken in the order it happened.
+ *
+ * A refresh notes a block's stamp as it comes to its first tile ([reached]), so it waits for no other block's. It holds back only a
+ * block whose piece was current then (or waited already) and whose stamp it changed. A block the user's act changed while it runs is
+ * nobody else's, whether the refresh has come to it or not ([Run.freed]).
+ */
+class RefreshMarks(
+    private val store: PieceStore, private val order: ExecutorService, private val stamps: () -> (Square) -> String?, private val blocksOf: (String) -> Collection<Square>,
+    private val failed: (Exception) -> Unit = {},
+) {
+    /** One automatic refresh of area [id], from its start until its marks are written. */
+    private inner class Run(id: String) {
+        val blocks: Set<Square> by lazy { blocksOf(id).toSet() }
+
+        /** The blocks that waited already as it began: what it takes away at its end changes some it never came to. */
+        val waited: Set<Square> = store.waiting(now = true)
+
+        /** The blocks it may hold back, by their stamp as it came to them. */
+        val before = ConcurrentHashMap<Square, String>()
+        val seen = ConcurrentHashMap<Square, Boolean>()
+
+        /** What the user's acts changed since it began. */
+        val freed = java.util.concurrent.CopyOnWriteArrayList<(Square) -> Boolean>()
+        fun free(s: Square) = freed.any { it(s) }
+
+        /** What it may hold back: noted, or waiting from before. */
+        fun has(s: Square) = before.containsKey(s) || s in waited && !free(s) && s in blocks
+    }
+
+    /** The refresh at work, and before it those whose marks are being written. */
+    private val runs = java.util.concurrent.CopyOnWriteArrayList<Run>()
+    @Volatile private var now: Run? = null
+
+    /** A fault leaves blocks unmarked, so due; it is told to [failed]. */
+    private fun later(work: () -> Unit): Future<*> = order.submit(Runnable { try { work() } catch (e: Exception) { failed(e) } })
+
+    /** A download of area [id] begins, or its removal; [auto]: by a refresh nobody asked for. Reads no stamp. */
+    fun began(id: String, auto: Boolean): Future<*>? {
+        if (!auto) return blocksOf(id).toSet().let { free { s -> s in it } }
+        now = Run(id).also { runs += it }
+        return null
+    }
+
+    /** The refresh at work comes to a tile of [s], which has not changed yet: any thread, and the stamp is read once. */
+    fun reached(s: Square) {
+        val r = now ?: return
+        if (r.seen.containsKey(s) || s !in r.blocks) return
+        r.seen.computeIfAbsent(s) { // another tile of the block waits here until it is noted
+            try {
+                stamps()(s)?.let { stamp ->
+                    if (store.current(s, stamp) != null || store.keyAt(s, stamp) == PieceStore.WAITS || runs.any { it !== r && it.has(s) }) r.before[s] = stamp
+                    if (r.free(s)) r.before.remove(s)
+                }
+            } catch (e: Exception) { failed(e) }
+            true
+        }
+    }
+
+    /** It ended, however it did. */
+    fun ended(id: String, auto: Boolean): Future<*>? {
+        if (!auto) return began(id, auto = false)
+        val r = now ?: return null
+        now = null
+        return later {
+            try {
+                val stamp = stamps()
+                for ((s, was) in r.before) stamp(s)?.let { if (it != was) store.hold(s, it) }
+                for (s in r.waited) if (r.has(s) && !r.before.containsKey(s)) stamp(s)?.let { store.hold(s, it) }
+            } finally { runs -= r }
+        }
+    }
+
+    /** The maps over [boxes] (west, south, east, north) were switched on or off, installed, replaced or deleted. */
+    fun reopened(boxes: List<DoubleArray>): Future<*>? {
+        if (boxes.isEmpty()) return null
+        return free { s -> RoutePieces.orphans(setOf(s), boxes).isEmpty() }
+    }
+
+    /** What the user's act changes is due, now and when a refresh at work ends. */
+    private fun free(mine: (Square) -> Boolean): Future<*> {
+        fun off() = runs.forEach { r -> r.freed += mine; r.before.keys.removeAll(r.before.keys.filter(mine).toSet()) }
+        off()
+        return later {
+            off()
+            store.release(store.waiting().filter(mine))
+        }
+    }
+
+    /** Whether an automatic refresh may have changed [s] and has not marked it yet. */
+    fun changing(s: Square): Boolean = runs.any { it.has(s) }
+
+    companion object {
+        /**
+         * Pure (`RoutePiecesTest`): the boxes of the maps that are in one of [was] and [now] and not in the other, each a map file's name
+         * of its content ([PackSet.Region.osmId]) with its box.
+         */
+        fun changed(was: List<Pair<String, DoubleArray>>, now: List<Pair<String, DoubleArray>>): List<DoubleArray> {
+            val a = was.map { it.first }.toSet()
+            val b = now.map { it.first }.toSet()
+            return (was.filter { it.first !in b } + now.filter { it.first !in a }).map { it.second }
+        }
+
+        /** Pure (`RoutePiecesTest`): the blocks whose stamp a tile of [layer] may change ([PickedTiles.stamp]): none for one shallower than any piece reads. */
+        fun under(layer: BlockLayer, z: Int, x: Int, y: Int): List<Square> {
+            val up = z - PartitionedGraphBuild.ZOOM
+            if (up >= 0) return listOf(Square(x shr up, y shr up))
+            if (layer != BlockLayer.ELEVATION || z < PickedTiles.LEAST_HEIGHT_ZOOM) return emptyList()
+            return (0 until (1 shl -2 * up)).map { i -> Square((x shl -up) + i % (1 shl -up), (y shl -up) + i / (1 shl -up)) }
+        }
     }
 }
 
@@ -329,7 +499,7 @@ class PickedTiles(
         if (zoom != null && zoom < PartitionedGraphBuild.ZOOM) return null
         val at = generation()
         val b = pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))
-        val z = zoom ?: mapZoom(b) { tz -> PieceKey.tiles(s.x, s.y, tz).any { (x, y) -> tile(Holdings.Role.VECTOR, tz, x, y) != null } } ?: return null
+        val z = zoom ?: zoomOf(s, b) ?: return null
         val read = HashMap<Pair<Int, Int>, Pair<String, MapSchema?>>()
         val tops = PieceKey.MAX_HEIGHT_ZOOM downTo LEAST_HEIGHT_ZOOM
         val top = tops.firstOrNull { hz -> PieceKey.tiles(s.x, s.y, hz).any { (x, y) -> tile(Holdings.Role.DEM, hz, x, y) != null } }
@@ -346,6 +516,26 @@ class PickedTiles(
      * maps over it, and the versions the key and the build have. Equal stamps, equal tiles; null when nothing is held here.
      */
     fun stamp(s: Square): String? = kept(s) { stampNow(s) }
+
+    /** T578b: whether some map or area has a map tile in the block that a piece can be built from: only then does any piece of it answer. Reads no tile: an empty one counts. */
+    fun holds(s: Square): Boolean = heldZoom(s, pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))) != null
+
+    /** Whether a copy has the map tile, by what it says it holds; [tile] reads it. */
+    private fun there(z: Int, x: Int, y: Int): Boolean = held.at(Holdings.Role.VECTOR, z, x, y).any { it.how !in NOT_KEPT && only(it) }
+
+    /** [zoomOf] without reading a tile: for each block of a long route's ends, up to 1,500 of them. */
+    private fun heldZoom(s: Square, b: HeldBlock): Int? = mapZoom(b) { tz -> PieceKey.tiles(s.x, s.y, tz).any { (x, y) -> there(tz, x, y) } }
+
+    private fun zoomOf(s: Square, b: HeldBlock): Int? = mapZoom(b) { tz -> PieceKey.tiles(s.x, s.y, tz).any { (x, y) -> tile(Holdings.Role.VECTOR, tz, x, y) != null } }
+
+    /** T578b: the ground of the block that is held, as z14 tiles: where the detailed roads end and the major ones go on. Reads no tile. */
+    fun ground(s: Square): List<Long> {
+        val b = pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))
+        val z = heldZoom(s, b) ?: return emptyList()
+        val up = RoutingGraphBuilder.MAX_ZOOM - z
+        return PieceKey.tiles(s.x, s.y, z).filter { (x, y) -> b.parts.any { it.tiles.has(BlockTiles.index(b.key, z, x, y)) } || there(z, x, y) }
+            .flatMap { (x, y) -> (0 until (1 shl 2 * up)).map { i -> TileIds.fromZxy(RoutingGraphBuilder.MAX_ZOOM, (x shl up) + i % (1 shl up), (y shl up) + i / (1 shl up)) } }
+    }
 
     private fun stampNow(s: Square): String? {
         val b = pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))
@@ -445,10 +635,13 @@ class OldGraph(val file: File, val archive: GraphTileArchive, val own: SquareTil
  * [now] is asked anew for each block: switching, installing or removing any map opens them all again and closes the files read so far.
  * A block whose tiles went that way ([moved], what the files are open as, is another then) is read again from the maps as they are
  * then. Whether a tile changed under a build is told by the key alone: a piece is kept when the tiles picked at its end have it.
+ * T578b: [waits] leaves a block for later that only an automatic refresh changed ([PieceStore.waits]); [had] holds each block's last
+ * fault over the runs, so that the pause after one that fails each time grows ([Fault.pauseMs]).
  */
 class PieceRun(
     private val store: PieceStore, private val now: () -> PickedTiles, private val decoder: () -> ImageDecoder, private val work: Work,
     private val moved: (Square) -> Any? = { null }, private val olds: (Square) -> List<OldGraph> = { emptyList() }, private val clock: () -> Long = { 0 },
+    private val waits: (Square, String) -> Boolean = { _, _ -> false }, private val had: MutableMap<Square, Fault> = HashMap(),
 ) {
     interface Work {
         /** At each tile read of a build: waits for the screen or a notified job, throws when the build is cancelled. */
@@ -487,26 +680,45 @@ class PieceRun(
     /** The tiles of [s] went on changing: no fault, and asked again after a pause ([Fault.holds]). */
     class Changing(s: Square) : IOException("the tiles of $s keep changing")
 
-    /** A block that was left out: its tiles, under [stamp], could not be read or built from at [at] ([clock]), and [why]. */
-    class Fault(val stamp: String, val why: Exception, val at: Long) {
+    /**
+     * A block that was left out: its tiles, under [stamp], could not be read or built from at [at] ([clock]), and [why]. T578b: for
+     * the [times]th time in a row; [reopened]: only because the maps were opened anew under the read, which is no fault of the block.
+     */
+    class Fault(val stamp: String, val why: Exception, val at: Long, val times: Int = 1, val reopened: Boolean = false) {
+        /** How long the block is left out: twice as long after each failure of the same tiles, at most a day. */
+        val pauseMs: Long get() = when {
+            reopened -> 0
+            why is Changing -> RoutePieces.CHANGING_MS
+            else -> minOf(PieceStore.WAIT_MS, RoutePieces.FAILED_MS shl (times - 1).coerceIn(0, 10))
+        }
+
         /** Whether the pause after it is over at [now]: the block is tried again then, whatever its tiles. */
-        fun over(now: Long): Boolean = now - at >= if (why is Changing) RoutePieces.CHANGING_MS else RoutePieces.FAILED_MS
+        fun over(now: Long): Boolean = now - at >= pauseMs
 
         /** Whether the block, its tiles named by [stamp] now, is left out still: the same tiles would fail alike, and a download at work in it goes on. */
         fun holds(stamp: String?, now: Long): Boolean = stamp != null && !over(now) && (why is Changing || stamp == this.stamp)
     }
 
+    /** The blocks that failed in this run: taking one over and then building it is one failure, not two ([Fault.times]). */
+    private val counted = HashSet<Square>()
+
     /** Runs [work] for block [s]; a failure that is its tiles' goes to [faults], any other (a full disk, a Cancel, no memory) is thrown. */
     private fun tried(s: Square, faults: MutableMap<Square, Fault>, work: () -> Unit) {
         at = null
+        val was = moved(s)
         try { work() } catch (e: Exception) {
             val stamp = if (e is Changing) "" else at?.takeIf { it.first == s && (e is IOException || e is RuntimeException) }?.second ?: throw e
-            faults[s] = Fault(stamp, e, clock())
+            val reopened = e is IOException && e !is Changing && moved(s) != was
+            val last = had[s]?.takeIf { it.stamp == stamp }
+            if (!reopened && last?.holds(stamp, clock()) == true) { counted += s; faults[s] = last; return } // another build was at it when it failed: the same failure
+            val before = last?.times ?: 0
+            val times = if (reopened) before else if (counted.add(s)) before + 1 else maxOf(1, before)
+            faults[s] = Fault(stamp, e, clock(), times, reopened).also { had[s] = it }
         } finally { at = null }
     }
 
     /** Whether [s] is to be brought up to date: no current piece, and not known to have no map tile. */
-    fun lacks(s: Square): Boolean = lacks(store, now(), s)
+    fun lacks(s: Square): Boolean = lacks(store, now(), s, waits)
 
     /**
      * Copies every block of [old] into the store, keyed by [OldGraph.own]'s tiles, each read back. Stopped midway, the next run
@@ -545,11 +757,13 @@ class PieceRun(
     fun all(old: OldGraph?, squares: List<Square>, skip: Set<Square> = emptySet(), passed: (Square) -> Unit): Map<Square, Fault> {
         val left = LinkedHashSet(squares.filter { it !in skip && lacks(it) })
         val faults = LinkedHashMap<Square, Fault>()
+        counted.clear()
         for (s in old?.blocks.orEmpty()) if (s !in skip) tried(s, faults) {
             adopt(old!!, s)
-            if (s in left && steady(s) { bringOnce(s, now(), build = false) } != null) { left -= s; at = null; passed(s) } // else another copy's tiles are picked there
+            if (s in left && steady(s) { bringOnce(s, now(), build = false) } != null) { left -= s; at = null; had -= s; passed(s) } // else another copy's tiles are picked there
         }
-        for (s in left) { faults -= s; tried(s, faults) { bring(s); passed(s) } }
+        for (s in left) { faults -= s; tried(s, faults) { bring(s); had -= s; passed(s) } }
+        for (s in faults.filterValues { it.reopened }.keys) { faults -= s; tried(s, faults) { bring(s); had -= s; passed(s) } } // T578b: at once, from the maps as they are now
         if (faults.isEmpty()) old?.let { retire(it, squares) }
         return faults
     }
@@ -612,7 +826,8 @@ class PieceRun(
         /** Kept as the key of a block whose copies have no map tile with something in it. */
         const val NONE = "none"
 
-        fun lacks(store: PieceStore, picked: PickedTiles, s: Square): Boolean = picked.stamp(s).let { it != null && store.keyAt(s, it) != NONE && store.current(s, it) == null }
+        fun lacks(store: PieceStore, picked: PickedTiles, s: Square, waits: (Square, String) -> Boolean = { _, _ -> false }): Boolean =
+            picked.stamp(s).let { it != null && store.keyAt(s, it) != NONE && store.current(s, it) == null && !waits(s, it) }
     }
 }
 
@@ -634,7 +849,7 @@ object RoutePieces {
 
     fun picked(app: DystopoApp): PickedTiles {
         val t = app.tiles
-        return PickedTiles(t.held, t.picks::block, { s -> mapsOver(t.packs, s) }, drives = { copy -> t.packs.regions.firstOrNull { it.osmId == copy }?.osm?.let { RoutingGraphBuilder.driveCapable(it.metadata) } ?: true }, generation = { t.picks.generation }, hash = { at, tile -> hashes.of(t, at, tile) }, kept = { s, work ->
+        return PickedTiles(t.held, t.picks::block, { s -> mapsOver(t.packs, s) }, drives = { copy -> t.packs.regions.firstOrNull { it.osmId == copy }?.osm?.let { RoutingGraphBuilder.driveCapable(it.metadata) } ?: true }, generation = { t.picks.generation }, hash = { at, tile -> damaged(tile); hashes.of(t, at, tile) }, kept = { s, work ->
             val now = t.picks.generation // before the picks are asked: a change meanwhile makes the next ask work it out again
             stamps[s]?.takeIf { it.tiles === t && it.generation == now }?.let { it.stamp } ?: work().also { stamps[s] = Stamped(t, now, it) }
         })
@@ -677,12 +892,76 @@ object RoutePieces {
         return packs.regions.flatMap { r -> listOfNotNull(r.osmId.takeIf { r.osmCoverage?.bounds?.let(::over) == true }, r.demId.takeIf { r.demCoverage?.bounds?.let(::over) == true }?.let { "dem $it" }) }
     }
 
+    // ---- T578b: what waits, and what a route runs on ----
+
+    /** Each block's last fault, whoever tried it ([PieceRun.Fault]). */
+    private val faults = ConcurrentHashMap<Square, PieceRun.Fault>()
+
+    /** T578b: what the pieces are and why some are not, for [RoutePlanner.standing]: the tiles held, the pieces, each block's last fault. */
+    fun standing(app: DystopoApp): List<Any?> = listOf(seen(app), store.changes, HashMap(faults))
+
+    /** Those of [squares] not tried now: their tiles failed a while ago ([PieceRun.Fault.holds]). */
+    fun leftOut(app: DystopoApp, squares: Collection<Square>): Set<Square> = picked(app).let { p -> squares.filter { s -> faults[s]?.holds(p.stamp(s), SystemClock.elapsedRealtime()) == true }.toSet() }
+
+    /** What automatic refreshes leave to wait ([RefreshMarks]), on a thread of its own: a large area's stamps take seconds. */
+    private val marks: RefreshMarks by lazy {
+        RefreshMarks(store, Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-route-marks").apply { isDaemon = true } }, { picked(DystopoApp.instance)::stamp }, AreaRouting::blocksOf) { Log.w(RoutePlanner.TAG, "routing pieces: the marks of a refresh", it) }
+    }
+
+    /** Whether [s], its tiles named [stamp], waits for its piece to be a day old ([PieceStore.waits]). */
+    fun waits(s: Square, stamp: String): Boolean = store.waits(s, stamp, System.currentTimeMillis(), changing = marks.changing(s))
+
+    /** A download of area [id] begins, before its first tile, or (not [auto]) its removal. */
+    fun refreshing(id: String, auto: Boolean) { runCatching { marks.began(id, auto) }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: before the refresh of $id", it) } } // not noted, its changes are due
+
+    /** An automatic refresh is about to fetch tile [z]/[x]/[y] of [route], or to note it as fetched. */
+    fun reached(route: String, z: Int, x: Int, y: Int) {
+        val layer = BlockLayer.entries.firstOrNull { it.route == route } ?: return
+        for (s in RefreshMarks.under(layer, z, x, y)) marks.reached(s)
+    }
+
+    /** The area a download is at work in, when [s] is a block of it: its tiles may go on changing until it ends ([GraphBuilds.downloadId]). */
+    fun loading(s: Square): String? = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.job?.takeIf { it.running }?.id?.takeIf { s in AreaRouting.blocksOf(it) }
+
+    /** The download of area [id] ended: an automatic refresh ([auto]) leaves what it changed to wait; after any other the area is due. */
+    fun refreshed(id: String, auto: Boolean) {
+        runCatching { marks.ended(id, auto) }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: the marks of $id", it) }
+        GraphBuilds.ended(GraphBuilds.downloadId(id), GraphBuilds.End.READY)
+    }
+
+    /** The maps were opened anew, [was] before and [now] after: what those that came, went or were replaced lie over is the user's change. */
+    fun reopened(was: PackSet, now: PackSet) {
+        fun boxes(p: PackSet) = p.regions.flatMap { r -> listOfNotNull(r.osmCoverage?.let { r.osmId to it.bounds }, r.demCoverage?.let { "dem ${r.demId}" to it.bounds }) }.map { (id, b) -> id to doubleArrayOf(b.minLon, b.minLat, b.maxLon, b.maxLat) }
+        runCatching { marks.reopened(RefreshMarks.changed(boxes(was), boxes(now))) }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: the marks under the maps opened anew", it) }
+    }
+
     /**
-     * The network over [squares] as it stands: each block's current piece; else the one cut from its holder's [old] graph; else,
-     * where [standing] (the holder's own tiles are those its pieces were made for, only another copy is the pick since), the piece
-     * used there last. [mine] tells the holder's own part of a block ([PieceNet.rank]).
+     * The pieces for one route, found as its search comes to them ([PieceFinder]); those of [checked] are looked at for changes
+     * first. No holder's own look ([looker]) is waited for: it takes seconds for a large map.
      */
-    fun net(app: DystopoApp, squares: List<Square>, old: OldGraph?, standing: Boolean, mine: (HeldPart) -> Boolean): PieceNet {
+    fun finder(app: DystopoApp, checked: Set<Square>): PieceFinder {
+        val p = picked(app)
+        val t = app.tiles
+        val olds by lazy { RoutePlanner.olds(app) + AreaRouting.olds(app) }
+        val wide by lazy { RoutePlanner.wides(app) }
+        return PieceFinder(
+            store, p, checked, { s -> stamps[s]?.takeIf { it.tiles === t && it.generation == t.picks.generation }?.stamp }, ::waits,
+            { s ->
+                olds.filter { it.first.has(s) }.takeIf { it.isNotEmpty() }?.let { o ->
+                    val b = t.picks.block(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))
+                    o.minByOrNull { PieceNet.rank(b, it.second) }!!.first.piece(s)
+                }
+            },
+            { s -> wide.firstOrNull { s in it.files }?.files?.get(s)?.file }, ::loading,
+        )
+    }
+
+    /**
+     * The network over [squares] as it stands: each block's current piece; else the one cut from its holder's [old] graph; else the
+     * piece used there last (T578b: whatever changed it since). None in a block no map or area has a road tile of any more. [mine]
+     * tells the holder's own part of a block ([PieceNet.rank]).
+     */
+    fun net(app: DystopoApp, squares: List<Square>, old: OldGraph?, mine: (HeldPart) -> Boolean): PieceNet {
         val p = picked(app)
         val had = old?.archive?.entries?.map { Square(it.x, it.y) }?.toSet().orEmpty()
         val out = LinkedHashMap<Square, PieceNet.Held>()
@@ -690,10 +969,10 @@ object RoutePieces {
             val stamp = p.stamp(s) ?: continue
             val now = store.current(s, stamp)
             if (now != null) { out[s] = PieceNet.Held(now.graph, PieceNet.CURRENT, now.length); continue }
-            if (store.keyAt(s, stamp) == PieceRun.NONE) continue
+            if (store.keyAt(s, stamp) == PieceRun.NONE || !p.holds(s)) continue
             val rank = PieceNet.rank(app.tiles.picks.block(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y)), mine)
             if (s in had) out[s] = PieceNet.Held(old!!.piece(s), rank, 0)
-            else if (standing) store.last(s)?.let { out[s] = PieceNet.Held(it.graph, rank, it.length) }
+            else store.last(s)?.let { out[s] = PieceNet.Held(it.graph, rank, it.length) }
         }
         return PieceNet(out)
     }
@@ -741,7 +1020,7 @@ object RoutePieces {
         fun due(now: Long): Boolean = if (stopped) count <= RETRIES && now - at >= FAILED_MS else blocks.values.any { it.over(now) }
     }
 
-    /** How long a block that failed is left out, or a build that stopped is not begun again, while the tiles are the same; and one whose tiles kept changing. */
+    /** How long a block that failed is left out the first time ([PieceRun.Fault.pauseMs]), or a build that stopped is not begun again, while the tiles are the same; and one whose tiles kept changing. */
     const val FAILED_MS = 600_000L
     const val CHANGING_MS = 60_000L
 
@@ -766,13 +1045,20 @@ object RoutePieces {
         return if (e is Broken) Failure(n, e.left, e.message!!, at, stopped = false) else Failure(n, before?.blocks.orEmpty(), "${e.javaClass.simpleName}: ${e.message}", at, stopped = true)
     }
 
-    /** Before a holder that failed ([f]; null: it did not) is built again: the blocks left out still ([PieceRun.Fault.holds]). */
-    fun leftOut(app: DystopoApp, title: String, f: Failure?): Map<Square, PieceRun.Fault> {
-        if (f == null) return emptyMap()
+    /** Before a holder of [squares] is built, again when it failed ([f]; null: it did not): the blocks left out still ([skips]). */
+    fun leftOut(app: DystopoApp, title: String, squares: Collection<Square>, f: Failure?): Map<Square, PieceRun.Fault> {
         val p = picked(app)
-        val now = SystemClock.elapsedRealtime()
-        return f.blocks.filter { (s, b) -> b.holds(p.stamp(s), now) }.also { Log.i(RoutePlanner.TAG, "routes for $title: looked at again (failed ${f.count} times: ${f.words}), ${it.size} blocks left out still") }
+        return skips(squares, f?.blocks.orEmpty(), faults, p::stamp, SystemClock.elapsedRealtime()).also {
+            if (f != null || it.isNotEmpty()) Log.i(RoutePlanner.TAG, "routes for $title: looked at${if (f == null) "" else " again (failed ${f.count} times: ${f.words})"}, ${it.size} blocks left out still")
+        }
     }
+
+    /**
+     * Pure: what a holder of [squares] does not try at [now]: the blocks its [own] last build left out, and those any other build did
+     * ([shared]), a route's too. Not one that only kept changing under another: the download at work there may be this holder's, over now.
+     */
+    fun skips(squares: Collection<Square>, own: Map<Square, PieceRun.Fault>, shared: Map<Square, PieceRun.Fault>, stamp: (Square) -> String?, now: Long): Map<Square, PieceRun.Fault> =
+        (own + squares.mapNotNull { s -> shared[s]?.takeIf { it.why !is PieceRun.Changing }?.let { s to it } }).filter { (s, f) -> f.holds(stamp(s), now) }
 
     /**
      * Pure: whether the maps' list may be taken as whole for the [sweep]: the app's folder on the shared storage ([external], null when
@@ -799,9 +1085,9 @@ object RoutePieces {
         Log.i(RoutePlanner.TAG, "routes for $title: block $s read again, the maps were opened anew (${why.javaClass.simpleName})")
     }
 
-    fun run(app: DystopoApp, work: PieceRun.Work): PieceRun {
+    fun run(app: DystopoApp, work: PieceRun.Work, waits: (Square, String) -> Boolean = ::waits): PieceRun {
         recheck()
-        return PieceRun(store, { picked(app) }, { TileService.demDecoder() }, work, { app.tiles }, { AreaRouting.oldGraphs(app, it) + RoutePlanner.oldGraphs(app, it) }, SystemClock::elapsedRealtime)
+        return PieceRun(store, { picked(app) }, { TileService.demDecoder() }, work, { app.tiles }, { AreaRouting.oldGraphs(app, it) + RoutePlanner.oldGraphs(app, it) }, SystemClock::elapsedRealtime, waits, faults)
     }
 
     /**
@@ -816,7 +1102,7 @@ object RoutePieces {
     /** What [looker] found of a holder: its blocks, its graph from before there were pieces, those no piece is current for, and [ms]. */
     class Looked(val zoom: Int, val squares: List<Square>, val old: OldGraph?, val lacking: List<Square>, val ms: Long)
 
-    fun lacking(app: DystopoApp, squares: List<Square>): List<Square> = picked(app).let { p -> squares.filter { PieceRun.lacks(store, p, it) } }
+    fun lacking(app: DystopoApp, squares: List<Square>): List<Square> = picked(app).let { p -> squares.filter { PieceRun.lacks(store, p, it, ::waits) } }
 
     /** [f]'s result, its failure thrown as it was. */
     fun <T> of(f: Future<T>): T = try { f.get() } catch (e: ExecutionException) { throw e.cause ?: e }
@@ -851,14 +1137,15 @@ object RoutePieces {
 
     /**
      * Deletes the pieces of blocks nothing on the phone lies over any more: no area, whatever its state, and no offline map, in use,
-     * switched off or not opened, by their boxes. Pieces took hours to build, so any doubt keeps them all: an area whose manifest is
+     * switched off or not opened, by their boxes, and that hold no map tile: an area's tiles reach past its box, and a block with only
+     * those is built and routed on as any other. Pieces took hours to build, so any doubt keeps them all: an area whose manifest is
      * there and whose record is not ([missing]: the records were not read whole), a map with an archive that does not read, a storage
      * that is away ([sweeps]).
      */
     fun sweep(app: DystopoApp) {
         runCatching {
             val boxes = boxes(app) ?: return
-            for (s in orphans(store.squares(), boxes)) store.remove(s)
+            for (s in orphans(store.squares(), boxes, picked(app)::holds)) store.remove(s)
         }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: the sweep", it) }
     }
 
@@ -880,10 +1167,44 @@ object RoutePieces {
 
     private val MANIFEST = Regex("^(a[0-9a-f]{4,16})\\.json$")
 
-    /** Pure: those of [squares] no box of [boxes] (west, south, east, north) touches. */
-    fun orphans(squares: Set<Square>, boxes: List<DoubleArray>): List<Square> = squares.filter { s ->
+    /** Pure: those of [squares] no box of [boxes] (west, south, east, north) touches and nothing in use [holds] ground in. */
+    fun orphans(squares: Set<Square>, boxes: List<DoubleArray>, holds: (Square) -> Boolean = { false }): List<Square> = squares.filter { s ->
         val t = PackPrecedence.tileBounds(PartitionedGraphBuild.ZOOM, s.x, s.y)
-        boxes.none { it[0] <= t.maxLon && t.minLon <= it[2] && it[1] <= t.maxLat && t.minLat <= it[3] }
+        boxes.none { it[0] <= t.maxLon && t.minLon <= it[2] && it[1] <= t.maxLat && t.minLat <= it[3] } && !holds(s)
+    }
+
+    // ---- debug: a block's piece as a test wants it (`POST /areas/fixture/pieces`, T578b) ----
+
+    /** What [fixture] does to a block. */
+    val FIXTURES = listOf("changed", "refreshed", "due", "hole", "fail", "mend")
+
+    /** The blocks whose tiles a test has fail (`fail`), as a damaged file would. */
+    private val failing: MutableSet<Square> = ConcurrentHashMap.newKeySet()
+
+    private fun damaged(t: HeldTile) {
+        val up = t.z - PartitionedGraphBuild.ZOOM
+        if (failing.isNotEmpty() && up >= 0 && Square(t.x shr up, t.y shr up) in failing) throw IOException("a test's damaged tile")
+    }
+
+    /**
+     * `changed`: [s]'s piece becomes that of other tiles than are held, as after an update the user asked for; `refreshed`: the same, as
+     * after an automatic refresh; `due`: what waits there waits no longer; `hole`: no piece;
+     * `fail`: no piece, and its tiles cannot be read until `mend`, which forgets that they failed too. False when there was nothing to do it to.
+     */
+    fun fixture(app: DystopoApp, s: Square, act: String): Boolean {
+        when (act) {
+            "due" -> { store.release(listOf(s)); return true }
+            "hole" -> return store.remove(s)
+            "fail" -> { failing += s; return store.remove(s) }
+            "mend" -> { failing -= s; faults.remove(s); return true }
+        }
+        val a = store.last(s)?.graph?.archive ?: return false
+        val key = PieceKey.PREFIX + String.format(java.util.Locale.US, "%032x", System.nanoTime())
+        val bytes = PieceCut.cut(a, s.x, s.y, key)
+        store.remove(s)
+        store.put(s, key, bytes)
+        if (act == "refreshed") picked(app).stamp(s)?.let { store.hold(s, it) }
+        return true
     }
 
     // ---- debug: a graph as the last release left it (`POST /areas/fixture/old-graph`) ----
@@ -903,6 +1224,7 @@ object RoutePieces {
     fun json(): Map<String, Any?> = linkedMapOf(
         "dir" to store.dir.path, "blocks" to store.squares().size, "files" to store.count(), "bytes" to store.bytes(),
         "built" to built.get(), "builtMs" to builtMs.get(), "lastBuilt" to lastBuilt, "adopted" to adopted.get(), "adoptedMs" to adoptedMs.get(), "holes" to holes(),
+        "ask" to RouteAsk.json(), "leftOut" to faults.entries.take(12).map { (s, f) -> linkedMapOf("block" to "$s", "why" to "${f.why.javaClass.simpleName}: ${f.why.message}", "times" to f.times, "pauseMs" to f.pauseMs, "leftMs" to (f.at + f.pauseMs - SystemClock.elapsedRealtime()).coerceAtLeast(0)) }, // T578b
     )
 }
 

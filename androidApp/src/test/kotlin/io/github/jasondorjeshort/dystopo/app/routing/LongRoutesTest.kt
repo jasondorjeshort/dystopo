@@ -128,36 +128,56 @@ class LongRoutesTest {
     /** Grand Canyon Village, inside a large area kept as tiles (its box), and Paradise in a small one (public places). */
     private val canyon = 36.0544 to -112.1401
     private val paradise = 46.7864 to -121.7366
-    private val canyonMap = LongRoutes.EndKey("area:canyon", doubleArrayOf(-112.30, 35.95, -111.95, 36.20))
-    private val paradiseMap = LongRoutes.EndKey("area:paradise", doubleArrayOf(-121.80, 46.74, -121.67, 46.83))
+    private val canyonMap = "area:canyon"
+    private val paradiseMap = "area:paradise"
+
+    private fun footAcross(mode: TravelMode, ends: List<Pair<Double, Double>>, keys: List<String?>, units: ContourUnits, meet: Boolean = false) = LongRoutes.footAcross(mode, ends, keys, units) { meet }
 
     @Test
     fun aHikeBetweenMapsApartIsRefusedBeforeAnyBuildAndNamesTheDrive() {
         // v0.1.54 planned this hike (a new route opens on foot, T263): the large area's graph measured and refused, a disc built,
         // the small area's graph built, then NOT_CONNECTED and the end-disc line. Now the decision needs only the two maps.
         val ends = listOf(canyon, paradise)
-        val f = assertNotNull(LongRoutes.footAcross(TravelMode.HIKE, ends, listOf(canyonMap, paradiseMap), ContourUnits.METERS))
+        val f = assertNotNull(footAcross(TravelMode.HIKE, ends, listOf(canyonMap, paradiseMap), ContourUnits.METERS))
         assertEquals(RouteFailure.NOT_CONNECTED, f.reason)
         assertEquals(LongRoutes.DRIVE_ONLY_REASON, f.details["reason"])
         val km = UnitFormat.distance(io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(canyon.first, canyon.second, paradise.first, paradise.second), ContourUnits.METERS)
         assertEquals("Walks, hikes and bike routes stay on one downloaded map, and these ends are on two maps $km apart. Plan it as a drive to cross between them on the major roads.", f.message)
-        assertNotNull(LongRoutes.footAcross(TravelMode.BIKE, ends, listOf(canyonMap, paradiseMap), ContourUnits.METERS))
+        assertNotNull(footAcross(TravelMode.BIKE, ends, listOf(canyonMap, paradiseMap), ContourUnits.METERS))
         // The end on no map (before the small area was downloaded).
-        val none = assertNotNull(LongRoutes.footAcross(TravelMode.HIKE, ends, listOf(canyonMap, null), ContourUnits.METERS))
+        val none = assertNotNull(footAcross(TravelMode.HIKE, ends, listOf(canyonMap, null), ContourUnits.METERS))
         assertEquals("Walks, hikes and bike routes stay on one downloaded map, and the end is on none, $km from the start. Plan it as a drive to reach it on the major roads.", none.message)
         // A drive and a line are planned as before; so are two ends on one map, maps that touch, an end just past its map's edge.
-        assertNull(LongRoutes.footAcross(TravelMode.DRIVE, ends, listOf(canyonMap, paradiseMap), ContourUnits.METERS))
-        assertNull(LongRoutes.footAcross(TravelMode.CROW, ends, listOf(canyonMap, null), ContourUnits.METERS))
-        assertNull(LongRoutes.footAcross(TravelMode.HIKE, listOf(canyon, 36.10 to -112.0), listOf(canyonMap, canyonMap), ContourUnits.METERS))
-        val beside = LongRoutes.EndKey("area:beside", doubleArrayOf(-111.95, 35.95, -111.70, 36.20))
-        assertNull(LongRoutes.footAcross(TravelMode.HIKE, listOf(canyon, 36.10 to -111.80), listOf(canyonMap, beside), ContourUnits.METERS))
-        assertNull(LongRoutes.footAcross(TravelMode.HIKE, listOf(canyon, 36.204 to -112.0), listOf(canyonMap, null), ContourUnits.METERS), "400 m past the edge")
-        assertNull(LongRoutes.footAcross(TravelMode.HIKE, listOf(canyon, paradise), listOf(null, null), ContourUnits.METERS), "no map at all: the planner says so")
+        assertNull(footAcross(TravelMode.DRIVE, ends, listOf(canyonMap, paradiseMap), ContourUnits.METERS))
+        assertNull(footAcross(TravelMode.CROW, ends, listOf(canyonMap, null), ContourUnits.METERS))
+        assertNull(footAcross(TravelMode.HIKE, listOf(canyon, 36.10 to -112.0), listOf(canyonMap, canyonMap), ContourUnits.METERS))
+        // T578b: whether the ground held leads from one to the other, over a third map too, not whether two boxes are near.
+        assertNull(footAcross(TravelMode.HIKE, listOf(canyon, 36.10 to -111.80), listOf(canyonMap, "area:beside"), ContourUnits.METERS, meet = true))
+        assertNull(footAcross(TravelMode.HIKE, listOf(canyon, 36.204 to -112.0), listOf(canyonMap, LongRoutes.BESIDE), ContourUnits.METERS, meet = true), "400 m past the edge")
+        assertNotNull(footAcross(TravelMode.HIKE, ends, listOf(LongRoutes.BESIDE, LongRoutes.BESIDE), ContourUnits.METERS), "each beside another map")
+        assertNull(footAcross(TravelMode.HIKE, listOf(canyon, paradise), listOf(null, null), ContourUnits.METERS), "no map at all: the planner says so")
+    }
+
+    @Test
+    fun twoEndsAreJoinedByTheirPiecesNotByTheirMapsBoxes() {
+        fun joins(a: String?, b: String?, of: String?, and: String?, connected: Boolean, near: Boolean = false) = LongRoutes.joins(listOf(a, b), listOf(of, and), connected) { near }
+        val a = LongRoutes.PIECES_KEY + "11/1/1"; val b = LongRoutes.PIECES_KEY + "11/9/1"
+        assertEquals(LongRoutes.Join.ONE, joins(a, b, "pack:one", "pack:one", connected = true))
+        assertEquals(LongRoutes.Join.AREA, joins(a, b, "area:a1", "area:a1", connected = true))
+        assertEquals(LongRoutes.Join.BESIDE, joins(a, b, "pack:one", "area:a3", connected = true), "over a third map between them, far apart as they are")
+        assertEquals(LongRoutes.Join.APART, joins(a, b, "area:a1", "area:a1", connected = false), "a hole in one area")
+        assertEquals(LongRoutes.Join.APART, joins(a, b, "pack:one", "pack:two", connected = false, near = true), "their boxes meet, their pieces do not")
+        // What routes on no pieces goes by its box, as before.
+        assertEquals(LongRoutes.Join.ONE, joins("disc:d", "disc:d", "area:a1", "area:a1", connected = false))
+        assertEquals(LongRoutes.Join.AREA, joins("area:a1", "area:a1", "area:a1", "area:a1", connected = false))
+        assertEquals(LongRoutes.Join.BESIDE, joins(a, "disc:d", "pack:one", "area:a1", connected = false, near = true))
+        assertEquals(LongRoutes.Join.APART, joins("disc:c", "disc:d", "area:a1", "area:a2", connected = false))
+        assertEquals(LongRoutes.Join.APART, joins(a, null, "pack:one", null, connected = true))
     }
 
     @Test
     fun theFailureCardOffersPlanAsADrive() {
-        val f = LongRoutes.footAcross(TravelMode.HIKE, listOf(canyon, paradise), listOf(canyonMap, paradiseMap), ContourUnits.METERS)
+        val f = footAcross(TravelMode.HIKE, listOf(canyon, paradise), listOf(canyonMap, paradiseMap), ContourUnits.METERS)
         assertTrue(LongRoutes.offersDrive(TravelMode.HIKE, f))
         val apart = RouteResult.Failed(RouteFailure.NOT_CONNECTED, DISCS_APART, mapOf("reason" to AreaRouting.DISCS_APART_REASON))
         assertTrue(LongRoutes.offersDrive(TravelMode.BIKE, apart))

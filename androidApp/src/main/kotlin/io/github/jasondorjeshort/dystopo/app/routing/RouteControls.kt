@@ -615,7 +615,7 @@ fun RouteControls() {
                 }
                 // T473: while the plan waits for an area's graph, "Building routes for <area>: N of M" in place of "Planning..."
                 val areaBuild = if (phase == "planning") rememberAreaBuildLine() else null
-                if (phase == "planning") BuildProgress()
+                if (phase == "planning" && areaBuild == null) BuildProgress() // T578b: one line: a map's own build goes on after the route's
                 (areaBuild ?: RouteSession.message)?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 13.sp)) }
                 if (RouteSession.needsOfflineMap) io.github.jasondorjeshort.dystopo.app.search.OfflineMapsLink() // T255: an end with map tiles only
                 if (phase == "failed") RoadsOffer() // T448: the route card's Get for the roads (T434's state)
@@ -1293,7 +1293,7 @@ internal object EndNames {
     private val memo = io.github.jasondorjeshort.dystopo.app.online.GroundMemo<Pair<Double, Double>, PlaceName.Found?>(
         8, worker, { AreaReaders.state(DystopoApp.instance.tiles) },
         { at -> AreaReaders.ground(DystopoApp.instance.tiles, io.github.jasondorjeshort.dystopo.areas.BlockLayer.MAP, listOf(at)) },
-    ) { (lat, lon) -> PlaceName.nearest(AreaReaders.vector(DystopoApp.instance.tiles), lat, lon) }
+    ) { (lat, lon) -> DystopoApp.instance.leaseTiles().use { PlaceName.nearest(AreaReaders.vector(DystopoApp.instance.tiles), lat, lon) } } // T578b: a map switched meanwhile closes no file under it
 
     private fun start(end: RouteOrigin.End): java.util.concurrent.Future<PlaceName.Found?>? = runCatching { memo.shown(end.lat to end.lon) }.getOrNull()
 
@@ -1602,7 +1602,7 @@ private fun BuildProgress() {
         while (true) {
             val s = RoutePlanner.current
             text = when (s?.status) {
-                "building" -> "Building the trail network" + (if (s.total > 0) " ${s.done * 100 / s.total}%" else "") + " (first use of this map)"
+                "building" -> trailNetworkLine(s.done, s.total, s.first)
                 // T189: a graph that came with the map says so while it opens.
                 "loading" -> if (runCatching { RouteSession.shippedGraphs.source(s.pack, s.file)?.get("source") == "shipped" }.getOrDefault(false)) GRAPH_SHIPPED else "Loading the trail network"
                 "downloading" -> GRAPH_DOWNLOADING // T189: the graph shipped with the map is arriving

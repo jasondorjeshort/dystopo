@@ -288,6 +288,20 @@ class TiledRoutingTest {
             assertEquals(a.via.map { it.first }, b.via.map { it.first }, "$mode")
         }
         assertTrue(read.size in 6..200, "${read.size} files read for a route over a few squares")
+        // T578b: the same pieces, none listed: each is found when a search first comes to its square.
+        val bySquare = files.associateBy { it.x to it.y }
+        val asked = HashSet<Pair<Int, Int>>()
+        val onUse = TiledGraph(emptyList(), find = { x, y -> asked += x to y; bySquare[x to y] })
+        assertTrue(!onUse.isEmpty)
+        for (mode in listOf(TravelMode.HIKE, TravelMode.DRIVE)) {
+            val a = found(TileRouter(pieces).route(from.first, from.second, to.first, to.second, mode))
+            val b = found(TileRouter(onUse).route(from.first, from.second, to.first, to.second, mode))
+            assertEquals(a.distanceM, b.distanceM, 0.01, "$mode, found")
+            assertEquals(a.via.map { it.first }, b.via.map { it.first }, "$mode, found")
+        }
+        assertTrue(asked.size in 6..400, "${asked.size} squares asked for")
+        assertEquals(onUse.pieces(x0 + 3, y0 + 2).single().graph.source, onUse.piece(onUse.sources(x0 + 3, y0 + 2).single().first, x0 + 3, y0 + 2)!!.graph.source)
+        assertEquals(0, onUse.pieces(x0 - 1, y0).size + onUse.sources(x0 - 1, y0).size)
         // Every square asked: all of them read, none held open.
         for (y in y0 until y0 + rows) for (x in x0 until x0 + cols) {
             val i = pieces.sources(x, y).single().first

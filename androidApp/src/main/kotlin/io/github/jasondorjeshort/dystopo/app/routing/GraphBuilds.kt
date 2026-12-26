@@ -24,6 +24,8 @@ interface GraphBuild {
  * graph is the shorter build. A pack's graph is owed when its file is there but not current (its format, or the pack changed), or
  * when a use this process made it build; a pack never routed on has no graph and owes none at an opening (T149: built on first use).
  *
+ * T578b: first of all come the pieces one route lacks ([RouteAsk], its id [RouteAsk.ID]).
+ *
  * [whenEnded] holds the routes waiting for a network.
  */
 object GraphBuilds {
@@ -35,14 +37,24 @@ object GraphBuilds {
     /** The pack's name in [id], null for an area's. */
     fun packOf(id: String): String? = if (id.startsWith(PACK)) id.removePrefix(PACK) else null
 
+    private const val DOWNLOAD = "download:"
+
+    /** T578b: the id a route waits by for the download over area [id] to end, however it does ([RoutePieces.loading]). */
+    fun downloadId(id: String): String = DOWNLOAD + id
+    fun isDownload(id: String): Boolean = id.startsWith(DOWNLOAD)
+
+    /** Pure (`GraphBuildsTest`): whether the download [id] names has ended, by the area one is [running] in now. */
+    fun downloadEnd(id: String, running: String?): End? = if (running != null && id == downloadId(running)) null else End.READY
+
     /** A network owed: [why] (`missing`, `stale`, `format`, or `requested`), its state [now] and what starts (or adopts) its build. */
     class Owing(val id: String, val name: String, val why: String, val now: () -> GraphBuild?, val start: () -> GraphBuild)
 
     fun owed(app: DystopoApp): List<Owing> =
+        listOfNotNull(RouteAsk.now?.plan?.takeIf { it.busy }?.let { p -> Owing(RouteAsk.ID, ROUTE_ASK_NAME, "route", { RouteAsk.now?.plan }, { p }) }) + // one build a plan, however often it asks
         RoutePlanner.owed(app) + AreaRouting.owed(app).map { (r, why) -> Owing(r.id, r.name, why, { AreaRouting.stateOf(r) }, { AreaRouting.ensure(app, r) }) }
 
     /** The user's Cancel of [id]'s build (the notification's); true when one was running. */
-    fun cancel(app: DystopoApp, id: String): Boolean = packOf(id)?.let { RoutePlanner.cancelBuild(app, it) } ?: AreaRouting.cancelBuild(app, id)
+    fun cancel(app: DystopoApp, id: String): Boolean = if (id == RouteAsk.ID) RouteAsk.cancel() else packOf(id)?.let { RoutePlanner.cancelBuild(app, it) } ?: AreaRouting.cancelBuild(app, id)
 
     /** T473: the last build started this process (past the check that its file is current), for `GET /route/status` `build`. */
     @Volatile var last: GraphBuild? = null
@@ -89,7 +101,7 @@ object GraphBuilds {
     internal fun ending(status: String, failure: RoutePieces.Failure?, net: PieceNet?): String = if (status == "error" && failure?.stopped == false && net != null) "ready" else status
 
     /** How [id]'s build has ended, or null while it goes on. */
-    fun endNow(id: String): End? = endOf(packOf(id)?.let { RoutePlanner.statusOf(it) } ?: if (packOf(id) == null) AreaRouting.statusOf(id) else null)
+    fun endNow(id: String): End? = if (isDownload(id)) downloadEnd(id, io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.job?.takeIf { it.running }?.id) else if (id == RouteAsk.ID) endOf(RouteAsk.now?.status) else endOf(packOf(id)?.let { RoutePlanner.statusOf(it) } ?: if (packOf(id) == null) AreaRouting.statusOf(id) else null)
 
     /**
      * T559 (2): what runs once when a network's build ends, however it ends: the route the card answered without it is planned

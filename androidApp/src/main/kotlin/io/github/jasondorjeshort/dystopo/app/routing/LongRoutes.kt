@@ -4,12 +4,10 @@ import android.os.SystemClock
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.model.UuidGenerator
-import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import io.github.jasondorjeshort.dystopo.routing.DetailLayer
 import io.github.jasondorjeshort.dystopo.routing.GraphTileArchive
-import io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild
 import io.github.jasondorjeshort.dystopo.routing.JoinedRouter
 import io.github.jasondorjeshort.dystopo.routing.PlannedRoute
 import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
@@ -18,6 +16,7 @@ import io.github.jasondorjeshort.dystopo.routing.RouteLayer
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
 import io.github.jasondorjeshort.dystopo.routing.Router
 import io.github.jasondorjeshort.dystopo.routing.RoutingGraph
+import io.github.jasondorjeshort.dystopo.routing.RoutingGraphBuilder
 import io.github.jasondorjeshort.dystopo.routing.TiledGraph
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
 import java.util.concurrent.TimeUnit
@@ -46,6 +45,11 @@ import java.util.concurrent.TimeUnit
  * [footAcross] before any graph is measured or built ([RoutePlanner.plan] reads each end's map from the packs' boxes and
  * [AreaRouting.areaAt] alone), with [footAcrossSentence] and the card's "Plan as a drive" ([offersDrive]), which re-plans the
  * same ends as a drive (the Drive chip's tap).
+ *
+ * T578b: whether two ends hang together is asked of the ground and not of two maps' boxes: over routing pieces, whether blocks with a
+ * piece lead from one end to the other ([RouteBlocks.chain], `connected` in [of]), so a third map between two others joins them and a
+ * hole parts them; before any piece is looked at ([footAcross]), whether held blocks do. An end's detail is the pieces that hang
+ * together with it ([pieceMap]).
  */
 object LongRoutes {
     /** One end's detailed map: [key] tells two ends on one map apart; [box] (west, south, east, north); [layer] for the join. */
@@ -75,15 +79,37 @@ object LongRoutes {
         private set
 
     /**
-     * The router for a route between [ends] whose maps are [maps] (one per end, null for none): [local] when both ends lie on
-     * one map, else [Joined].
+     * The router for a route between [ends] whose detail is [maps] (one per end, null for none) and whose holders are [holders] (`pack:<name>`,
+     * `area:<id>`): [local] when both ends lie on one map in one piece, else [Joined]. T578b: [connected]: routing pieces lead from one end
+     * to the other; without them (a disc, an area read above z11) two maps that come near each other may join.
      */
-    fun of(local: Router, ends: List<Pair<Double, Double>>, maps: List<EndMap?>, waitUntil: Long): Router {
+    fun of(local: Router, ends: List<Pair<Double, Double>>, maps: List<EndMap?>, holders: List<String?>, connected: Boolean, waitUntil: Long): Router {
         if (ends.size != 2 || maps.size != 2) return local
         val (a, b) = maps
-        if (a != null && b != null && a.key == b.key) return if (a.key.startsWith(AREA_KEY)) SameArea(local, ends, waitUntil) else local // T472
-        val apart = a == null || b == null || !near(a.box, b.box, NEAR_M)
-        return Joined(local, maps, apart, waitUntil)
+        return when (joins(maps.map { it?.key }, holders, connected) { near(a!!.box, b!!.box, NEAR_M) }) {
+            Join.ONE -> local
+            Join.AREA -> SameArea(local, ends, waitUntil) // T472
+            Join.BESIDE -> Joined(local, maps, apart = false, waitUntil)
+            Join.APART -> Joined(local, maps, apart = true, waitUntil)
+        }
+    }
+
+    /** What [of] does: the one router alone; the same with an area's fallback; the one router, then the major roads; the major roads. */
+    enum class Join { ONE, AREA, BESIDE, APART }
+
+    /**
+     * Pure (`LongRoutesTest`), T578b: [maps]: each end's detail ([EndMap.key]), null on no map; [near]: where one of them is no pieces,
+     * whether their boxes come within [NEAR_M] of each other.
+     */
+    fun joins(maps: List<String?>, holders: List<String?>, connected: Boolean, near: () -> Boolean): Join {
+        val (a, b) = maps
+        if (a == null || b == null) return Join.APART
+        if (a.startsWith(PIECES_KEY) && b.startsWith(PIECES_KEY)) return when {
+            !connected -> Join.APART
+            holders[0] == null || holders[0] != holders[1] -> Join.BESIDE
+            else -> if (holders[0]!!.startsWith(AREA_KEY)) Join.AREA else Join.ONE
+        }
+        return if (a == b) { if (a.startsWith(AREA_KEY)) Join.AREA else Join.ONE } else if (near()) Join.BESIDE else Join.APART
     }
 
     /** Whether boxes [a] and [b] (west, south, east, north) come within [m] metres. */
@@ -197,21 +223,22 @@ object LongRoutes {
     fun detail(name: String, a: GraphTileArchive, zoom: Int, tiles: Collection<Long>): DetailLayer =
         DetailLayer(name, TiledGraph(listOf(a), RoutePlanner.tileCache), zoom, tiles)
 
-    /** T578a: the same from the routing pieces of [net]. */
-    fun detail(name: String, net: PieceNet, zoom: Int, tiles: Collection<Long>): DetailLayer =
-        DetailLayer(name, TiledGraph(emptyList(), RoutePlanner.tileCache, net.files.values.map { it.file }), zoom, tiles)
+    /** [EndMap.key]'s prefix of a detail made of routing pieces. */
+    const val PIECES_KEY = "pieces:"
 
-    /** A pack's map: its pieces (T578a), detailed in the blocks it has one for. */
-    fun packMap(pack: String, net: PieceNet, box: DoubleArray): EndMap =
-        EndMap("pack:$pack", box) { detail(pack, net, PartitionedGraphBuild.ZOOM, net.files.keys.map { TileIds.fromZxy(PartitionedGraphBuild.ZOOM, it.x, it.y) }) }
+    /** T578b: the map called [name] at an end in [block]: the pieces of [finder] that hang together with it, detailed on the ground held there. */
+    fun pieceMap(name: String, box: DoubleArray, finder: PieceFinder, block: List<Square>): EndMap = EndMap("$PIECES_KEY${block.firstOrNull()}", box) {
+        val group = RouteBlocks.group(block, has = finder::has)
+        DetailLayer(name, TiledGraph(emptyList(), RoutePlanner.tileCache, find = { x, y -> if (Square(x, y) in group) finder(x, y) else null }), RoutingGraphBuilder.MAX_ZOOM, group.flatMap(finder::ground))
+    }
 
     /** `GET /route/status` `longRoutes`. */
     fun json(): Map<String, Any?> = linkedMapOf("last" to last, "bOpenMs" to bOpenMs, "bNodes" to bMemo?.second?.nodeCount, "nearM" to NEAR_M, "footAcross" to lastFootAcross, "areaFallback" to lastAreaFallback) // T472
 
     // ---- T465: walks, hikes and bike routes between maps ----
 
-    /** One end's map as [RoutePlanner.plan] reads it before any build: its key (`pack:<name>`, `area:<id>`) and box. */
-    class EndKey(val key: String, val box: DoubleArray)
+    /** The key of an end on no map with held ground within [NEAR_M] of it: it may still snap onto its paths. */
+    const val BESIDE = "beside"
 
     /** The failure's reason code for [footAcrossSentence] (`GET /route`, the card's "Plan as a drive"). */
     const val DRIVE_ONLY_REASON = "drive-only"
@@ -220,24 +247,21 @@ object LongRoutes {
     @Volatile var lastFootAcross: Map<String, Any?>? = null
 
     /**
-     * Pure (`LongRoutesTest`): the failure for a route in [mode] between [ends] whose maps are [keys] (one per end, null for
-     * none) that no router can plan, or null to plan it: never for a drive or a line; for a walk, hike or bike route when the
-     * two ends are on different maps whose boxes are more than [NEAR_M] apart, or one end is on no map more than [NEAR_M] from
-     * the other end's map (an end just past a map's edge may still snap onto its paths). Both on no map: null (the planner's
-     * own failure says there is no map).
+     * Pure (`LongRoutesTest`): the failure for a route in [mode] between [ends] whose maps are [keys] (one per end: `pack:<name>`,
+     * `area:<id>`, [BESIDE], null for none) that no router can plan, or null to plan it: never for a drive or a line; for a walk, hike
+     * or bike route when the two ends are on different maps and no held ground leads from one to the other ([meet], T578b), or one end
+     * is on no map. Both on no map: null (the planner's own failure says there is no map).
      */
-    fun footAcross(mode: TravelMode, ends: List<Pair<Double, Double>>, keys: List<EndKey?>, units: ContourUnits): RouteResult.Failed? {
+    fun footAcross(mode: TravelMode, ends: List<Pair<Double, Double>>, keys: List<String?>, units: ContourUnits, meet: () -> Boolean): RouteResult.Failed? {
         if (mode == TravelMode.DRIVE || mode == TravelMode.CROW || ends.size != 2 || keys.size != 2) return null
         val (a, b) = keys
         if (a == null && b == null) return null
-        if (a != null && b != null && (a.key == b.key || near(a.box, b.box, NEAR_M))) return null
-        val (other, lone) = if (a == null) b!! to ends[0] else if (b == null) a to ends[1] else null to null
-        if (other != null && lone != null && near(other.box, doubleArrayOf(lone.second, lone.first, lone.second, lone.first), NEAR_M)) return null
+        if (a != null && b != null && (a == b && a != BESIDE || meet())) return null
         val apartM = io.github.jasondorjeshort.dystopo.gpx.TrackStats.distanceM(ends[0].first, ends[0].second, ends[1].first, ends[1].second)
         val noMap = when { a == null -> "start"; b == null -> "end"; else -> null }
         return RouteResult.Failed(
             RouteFailure.NOT_CONNECTED, footAcrossSentence(noMap, apartM, units),
-            linkedMapOf("reason" to DRIVE_ONLY_REASON, "maps" to keys.map { it?.key }, "apartM" to Math.round(apartM).toDouble()),
+            linkedMapOf("reason" to DRIVE_ONLY_REASON, "maps" to keys, "apartM" to Math.round(apartM).toDouble()),
         )
     }
 

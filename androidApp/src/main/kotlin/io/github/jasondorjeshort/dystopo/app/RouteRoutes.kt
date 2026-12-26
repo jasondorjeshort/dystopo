@@ -80,7 +80,8 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   `neverFits` reads; `guard.size` stays one pass's), 
  *   `refusedPartition` (a piece refused: `x`, `y`, `estimateBytes`), `readsOnDemand` (the file opened
  *   for ranged reads) and `progress` in partitions. `areaRouting.last.ends[].discBecause` says why an end is on a disc
- *   (`refused`, `building`: past the plan's wait while its area's graph builds, `error`, `search-limit`) and `last.building`;
+ *   (`refused`, `building`: past the plan's wait while its area's graph builds, `unbuilt`: the build is over and the end's
+ *   block has no piece, `error`, `search-limit`) and `last.building`;
  *   such a walk, hike or bike route that finds no path says "The route network for this area is still being built; try
  *   again in a moment" (`reason` `area-building`), not the discs-apart line. `settleLimit` is the last search's limit (an
  *   end on an area's graph: `AreaRouting.areaMaxSettled`, else 600,000); past it a drive joins discs on B and a walk, hike or
@@ -102,11 +103,16 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   own `built`, `adopted` and `peakPieceBytes`, its `progress` counts `pieces`; packs and areas have `lookMs`, the look at what there is; `areaRouting.areas[].partitions` has `count` (the
  *   area's blocks), `current`, `built`, `adopted`, `answering` (the blocks a route can use now) and `resumedFrom` (current before
  *   this run). `POST /route/build` and `/route/areas/reset?files=1` delete the pieces of the blocks concerned, also a neighbour's.
+ * - T578b: a route builds its own pieces first (`RouteAsk`). `pieces.ask` is the last such ask (`status` as a build's, `done`, `of`,
+ *   `built`, `blocks`, `replaced`: a later route's took its place; `plan`: what the whole plan asked for, in how many `asks`, as its
+ *   one notification counts it), `pieces.leftOut` the blocks not tried now (`why`, `times`, `pauseMs`, `leftMs`), `packs[].firstUse` true for a map's first build alone. `GET /route` `ui.waiting` is the line the card shows
+ *   while it waits ("Preparing routes: 1 of 3 pieces"). A `not_connected` route says where the way stops: `stopLat`, `stopLon`,
+ *   `stopM` (from the end), `stopRoad`, `stopSide`, `stopPlace`, `stopWhy` (`preparing|unbuilt|refused|unread|edge|ends`), `search` (the search's words).
  * - T559 (issue #39): such a route (or one failed `area-building`) is planned again on the area's graph once it is ready, while the
  *   card holds the same route, ends and mode (`GraphBuilds.whenEnded`); while navigating, or with the name field open, nothing
  *   changes until that is over, and a route saved or exported stays. `areaRouting.replan` has `waiting` (the networks a route
  *   waits for), `last` (`area`, `at`, `end` `ready|gone|refused|cancelled|failed`) and `card` (what the card did: `did`
- *   `planned|kept|failed|said|held|dropped`, `routeBefore`). A build that ended without a graph changes the card's line only. `build.owed[].why` adds `format`: a graph marked built in another format (an upgrade).
+ *   `planned|kept|failed|said|same|held|dropped`, `routeBefore`, `rounds` (T578b: how often blocks its searches met were asked for, 8 at most); `same`: no tile, piece or fault changed since the route was planned, so it is not planned again). A build that ended without a graph changes the card's line only. `build.owed[].why` adds `format`: a graph marked built in another format (an upgrade).
  *   A pack's graph is among them as `pack:<name>` (`build.area`, `build.owed`, `build.marks`, `areaRouting.replan`): owed when its
  *   file is there but not current (`format`, `stale`) or a use builds it (`missing`, `requested`), built under the same
  *   notification; `packs[].status` adds `paused` (off the screen, no notified job) and `cancelled` (the notification's Cancel).
