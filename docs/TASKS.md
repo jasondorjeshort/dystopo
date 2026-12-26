@@ -306,6 +306,20 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Checks:** `{"checks":[{"name":"unpack-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*UnpackTest*",":androidApp:testDebugUnitTest","--tests","*Unpacker*","--no-daemon"],"exit":0,"timeout":2400}]}`
 **Status:** merged 2026-12-23. The unpacker, its account and `POST /blocks/unpack`. The rules for the tasks that delete are in T573a, T585 and T587. Follow-up: a damaged block still counts as there in the space told before a run.
 
+### T609. A place at an area's edge stays found beside a deeper area (from T580)
+**Goal:** the mend of `docs/ideas/2026-12-25-a-place-at-an-areas-edge-is-lost-beside-a-deeper-area.md`: `SearchShards.scan` decides tile by tile whether anything deeper lies under it, in place of one depth for a copy's whole block, so a z11 edge tile beside another area's z12 tile is still read. The shards' key changes once, so that every shard is built anew; that is why it goes in before the block alpha.
+**Owns:** `shared/.../search/SearchShards.kt`, its tests; the line on leaves in `docs/reference/android-app.md` (Search); the idea file (deleted when built).
+**Interacts with:** T572a to T576 (which copies a block has, `AreaTiles.kt`, `WholeBlocks.kt`: read, not touched). Merges by itself.
+**Done when:** tests red first: two copies in one block, one ending at z11 and one at z12 on other ground, give the names of both; a z11 tile whose ground a deeper tile covers in part, and in whole, lists no place twice; a river over such a border stays one entry where the pieces are read; an old shard is not read as a new one; scan time over 5,000 blocks stated before and after; `check` green.
+**Checks:** none beyond `check`.
+
+### T610. The sweep is ready for the block alpha
+**Goal:** `tools/sweep.ps1` gets what this wave left for "the sweep before the block alpha". (1) A boot counts as good only when a real, non-empty screenshot has come and no `am_anr` names the system UI; else the emulator is booted again, at most twice, with the reason in the summary (finding `docs/findings/2026-12-25-the-app-did-not-answer-once-in-a-search-step.md`, Next 3). (2) The part `areas` runs against a server of its own, cut off from the public map host as the head of `tools/areas-part.py` says, without `--no-build-graphs`, from a devtool built from the swept commit, so that `server-pieces` can run. (3) The ceiling of `areas` is set from the steps' measured times, with the sum shown.
+**Owns:** `tools/sweep.ps1`, `tools/android-emu.ps1` and their tests; the `sweep` skill; `docs/reference/` where it names these. Not `tools/areas-part.py`: what it needs there goes to the coordinator.
+**Interacts with:** T573b (the ceiling, the network restore) and T572b (the server of `upgrade`): cut from `task/T573c`, merged with the chain.
+**Done when:** each of the three has a test without a device (an empty screenshot, an `am_anr` line of the system UI, one of another app; the server's command line and environment); `sweep.ps1 -DryRun` names the second server; the boot check and the part `areas` run once on the emulator, in the coordinator's order; `check` green.
+**Checks:** none beyond `check`.
+
 ### T585. A file you open becomes an area
 **Goal:** the import picker, the first run and "open with" copy the file, record its area first ("Adding the file: 40%"), then unpack; each import its own protected dataset, so one never replaces another. It draws from the copy until the account is complete, and the copy goes at the next start after a second account. The row shows the file's age and "Update from <the source>" with what is lost, the replaced blocks released one by one as the new ones are committed. A file that cannot be read whole stays, with a sentence saying why. The user's original is never touched.
 **From T570:** one damaged tile of an imported file costs only itself; the row says how many tiles of the file cannot be read, since they cannot be fetched again.
