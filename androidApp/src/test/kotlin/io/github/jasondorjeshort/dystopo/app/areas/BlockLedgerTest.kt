@@ -79,6 +79,27 @@ class BlockLedgerTest {
         assertNotNull(l.worse(dem, "s"), "a tap does not ask again for what was worse")
     }
 
+    /** Three runs in which a source refused all that was asked for an area hold back all of it that is still due. */
+    @Test
+    fun aRefusedAreaIsCountedByItself() {
+        val l = BlockLedger(file)
+        assertEquals(1, l.refusedAll("a", "s", v1))
+        assertEquals(2, BlockLedger(file).refusedAll("a", "s", v1), "over a restart")
+        val m = BlockLedger(file)
+        assertEquals(listOf(1, 1, 1), listOf(m.refusedAll("b", "s", v1), m.refusedAll("a", "t", v1), m.refusedAll("a", "s", v2)), "another area, another source, another version")
+        assertEquals(2, m.refusedAll("a", "s", v2))
+        m.gave("a", "s")
+        assertEquals(1, BlockLedger(file).refusedAll("a", "s", v2), "something came")
+        BlockLedger(file).let { it.clear("b") { false }; assertEquals(1, it.refusedAll("b", "s", v1), "a tap") }
+        BlockLedger(file).let { n -> n.retain({ it != "a" }) { true }; assertEquals(1, n.refusedAll("a", "t", v1), "the area went") }
+        m.holdBack(listOf(map, dem), "s", v2)
+        BlockLedger(file).let { n ->
+            assertTrue(n.isHeldBack(map, "s", v2) && n.isHeldBack(dem, "s", v2) && !n.isHeldBack(dem, "s", v1))
+            n.clear("a") { it == dem }
+            assertTrue(n.isHeldBack(map, "s", v2) && !n.isHeldBack(dem, "s", v2))
+        }
+    }
+
     /** Lines torn at every length, and lines that are none: the others stand, and what is written next is read. */
     @Test
     fun aTornLineCostsItselfAlone() {

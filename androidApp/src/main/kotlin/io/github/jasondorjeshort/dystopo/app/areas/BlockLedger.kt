@@ -12,9 +12,10 @@ import java.io.IOException
 
 /**
  * T573a (ADR 0089 item 6): what no block's file can say of a block of one dataset ([Facts]): that it failed, that what the source has is
- * worse than what is held. What is held, and how old it is, the files say themselves.
+ * worse than what is held. What is held, and how old it is, the files say themselves. And for an area how many runs in a row a source refused
+ * all that was asked of it ([refusedAll]): a source that says no to everything is not asked three times for each block.
  *
- * One line a change in [file], with all that is known of the block since; the last line of a block counts. A line that is none, or the
+ * One line a change in [file], with all that is known of the block since; the last line of a block counts, and of an area at a dataset. A line that is none, or the
  * last one torn by a kill, is passed over. The file is written anew once more than half of it is out of date. It is not synced: losing it
  * costs a block three more tries, or one more fetch that is refused. While it cannot be written the facts hold in memory.
  *
@@ -30,6 +31,9 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
     data class Facts(val failedRuns: Int = 0, val failedAt: BlockVersion? = null, val worse: Pair<BlockVersion, Long>? = null)
 
     private val facts = LinkedHashMap<Pair<BlockKey, String>, Facts>()
+
+    /** By area and dataset: runs in a row in which it refused all, and at which version. */
+    private val refusals = LinkedHashMap<Pair<String, String>, Pair<Int, BlockVersion>>()
 
     /** The lines of the file, those out of date and those that are none with the others. */
     private var lines = 0
@@ -48,6 +52,11 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
         if (whole.length + 1 < text.length || text.isNotEmpty() && whole.isEmpty()) broken = true
         if (whole.isNotEmpty()) for (line in whole.split('\n')) {
             lines++
+            val ofArea = parseArea(line)
+            if (ofArea != null) {
+                if (ofArea.second.first == 0) refusals.remove(ofArea.first) else refusals[ofArea.first] = ofArea.second
+                continue
+            }
             val (at, f) = parse(line) ?: continue
             if (f == Facts()) facts.remove(at) else facts[at] = f
         }
@@ -69,15 +78,37 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
     /** The block is written: its file says the rest. */
     fun committed(key: BlockKey, dataset: String) = change(key, dataset) { Facts() }
 
-    /** A tap: the failures of [keys] count no more; what was refused at a version stays refused. */
+    /** One more run in which [dataset] refused all that was asked for [area], at one version; how many that makes in a row. */
     @Synchronized
-    fun clear(keys: (BlockKey) -> Boolean) {
+    fun refusedAll(area: String, dataset: String, version: BlockVersion): Int {
+        val n = (refusals[area to dataset]?.takeIf { it.second == version }?.first ?: 0) + 1
+        refuse(area to dataset, n to version)
+        return n
+    }
+
+    /** [dataset] gave something for [area]. */
+    @Synchronized
+    fun gave(area: String, dataset: String) = refuse(area to dataset, null)
+
+    /** [keys] are held back as if each had failed [HOLD_BACK_RUNS] runs. */
+    @Synchronized
+    fun holdBack(keys: Collection<BlockKey>, dataset: String, version: BlockVersion) {
+        val changed = keys.map { it to dataset }.filter { at -> facts[at].let { it == null || it.failedAt != version || it.failedRuns < HOLD_BACK_RUNS } }
+        for (at in changed) facts[at] = (facts[at] ?: Facts()).copy(failedRuns = HOLD_BACK_RUNS, failedAt = version)
+        write(changed.map { line(it, facts.getValue(it)) })
+    }
+
+    /** A tap on [area]: the failures of its [keys] count no more, nor its own; what was refused at a version stays refused. */
+    @Synchronized
+    fun clear(area: String? = null, keys: (BlockKey) -> Boolean) {
+        for (at in refusals.keys.filter { it.first == area }) refuse(at, null)
         for ((at, _) in facts.filter { (at, f) -> f.failedRuns > 0 && keys(at.first) }) change(at.first, at.second) { it.copy(failedRuns = 0, failedAt = null) }
     }
 
-    /** What is known of a block goes with it: [keep] says which are still wanted. */
+    /** What is known of a block goes with it: [keep] says which are still wanted; and of the [areas] that are no more. */
     @Synchronized
-    fun retain(keep: (BlockKey) -> Boolean) {
+    fun retain(areas: (String) -> Boolean = { true }, keep: (BlockKey) -> Boolean) {
+        for (at in refusals.keys.filterNot { areas(it.first) }) refuse(at, null)
         for (at in facts.keys.filterNot { keep(it.first) }) change(at.first, at.second) { Facts() }
     }
 
@@ -88,16 +119,28 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
         val after = by(before)
         if (after == before) return
         if (after == Facts()) facts -= at else facts[at] = after
+        write(listOf(line(at, after)))
+    }
+
+    private fun refuse(at: Pair<String, String>, to: Pair<Int, BlockVersion>?) {
+        if (refusals[at] == to) return
+        if (to == null) refusals.remove(at) else refusals[at] = to
+        write(listOf(line(at, to ?: (0 to BlockVersion()))))
+    }
+
+    /** What changed is in memory already. */
+    private fun write(more: List<String>) {
+        if (more.isEmpty()) return
         try {
-            // More than half out of date, counting the line to come.
-            if (broken || lines + 1 > LEAST_LINES && lines + 1 > 2 * facts.size) rewrite()
+            // More than half out of date, counting the lines to come.
+            if (broken || lines + more.size > LEAST_LINES && lines + more.size > 2 * (facts.size + refusals.size)) rewrite()
             else {
-                broken = true // until the line is whole
+                broken = true // until the last line is whole
                 step(Step.APPEND, file)
                 file.parentFile?.mkdirs()
-                FileOutputStream(file, true).use { it.write((line(at, after) + "\n").encodeToByteArray()) }
+                FileOutputStream(file, true).use { out -> out.write(more.joinToString("") { it + "\n" }.encodeToByteArray()) }
                 broken = false
-                lines++
+                lines += more.size
             }
             trouble = null
         } catch (e: IOException) {
@@ -109,8 +152,9 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
     private fun rewrite() {
         file.parentFile?.mkdirs()
         step(Step.REWRITE, file)
-        ReplaceFile.write(file, facts.entries.joinToString("") { (at, f) -> line(at, f) + "\n" }) { a, b -> step(Step.RENAME, b); ReplaceFile.atomicRename(a, b) }
-        lines = facts.size
+        val all = facts.map { (at, f) -> line(at, f) } + refusals.map { (at, r) -> line(at, r) }
+        ReplaceFile.write(file, all.joinToString("") { it + "\n" }) { a, b -> step(Step.RENAME, b); ReplaceFile.atomicRename(a, b) }
+        lines = all.size
         broken = false
     }
 
@@ -118,12 +162,22 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
         MiniJson.encode(listOf(k.layer.route, k.z, k.x, k.y, at.second, f.failedRuns, f.failedAt?.let(::list), f.worse?.let { list(it.first) + it.second }))
     }
 
+    private fun line(at: Pair<String, String>, r: Pair<Int, BlockVersion>): String = MiniJson.encode(listOf(AREA, at.first, at.second, r.first, list(r.second)))
+
     private fun list(v: BlockVersion): List<Any?> = listOf(v.name, v.dataMs)
+
+    private fun version(v: Any?) = (v as List<*>?)?.let { BlockVersion(it[0] as String?, (it[1] as Number?)?.toLong()) }
+
+    /** The line of an area; null for any other. */
+    private fun parseArea(line: String): Pair<Pair<String, String>, Pair<Int, BlockVersion>>? = try {
+        line.takeIf { AREA in it }?.let { MiniJson.parse(it) as List<*> }?.takeIf { it[0] == AREA }?.let { l -> (l[1] as String to l[2] as String) to ((l[3] as Number).toInt() to version(l[4])!!) }
+    } catch (e: RuntimeException) {
+        null
+    }
 
     private fun parse(line: String): Pair<Pair<BlockKey, String>, Facts>? = try {
         val l = MiniJson.parse(line) as List<*>
         fun int(i: Int) = (l[i] as Number).toInt()
-        fun version(v: Any?) = (v as List<*>?)?.let { BlockVersion(it[0] as String?, (it[1] as Number?)?.toLong()) }
         val key = BlockKey(BlockLayer.entries.first { it.route == l[0] }, int(1), int(2), int(3))
         (key to l[4] as String) to Facts(int(5), version(l[6]), version(l[7])?.let { it to ((l[7] as List<*>)[2] as Number).toLong() })
     } catch (e: RuntimeException) {
@@ -132,6 +186,9 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
 
     companion object {
         const val HOLD_BACK_RUNS = 3
+
+        /** What an area's line begins with, where a block's has its layer. */
+        private const val AREA = "area"
 
         /** Under this the file is not worth writing anew. */
         const val LEAST_LINES = 64
