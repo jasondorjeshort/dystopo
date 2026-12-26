@@ -295,6 +295,12 @@ internal class WantBook(private val random: Random = Random.Default) {
     }
 
     /**
+     * T573c: the trips [ended] ask for the area [id] no more: [records] without it, and their asks off its want. Its record names one of the
+     * trips that are left, or none. Null, and nothing changed, where nobody else asks for the area: then it goes whole.
+     */
+    fun endTrips(records: List<Areas.Record>, id: String, ended: Set<String>): List<Areas.Record>? = null
+
+    /**
      * Spec §5's reconcile: [files] are the pack files on the phone now; a file without a want gets its own (off when [storedOff]
      * lists it), and a pack's want found by its file (no record, no area) whose file is gone goes. Returns whether it changed.
      */

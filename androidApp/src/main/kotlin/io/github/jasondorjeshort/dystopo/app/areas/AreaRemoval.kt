@@ -12,6 +12,7 @@ import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
+import io.github.jasondorjeshort.dystopo.areas.Want
 
 /*
  * T571: what unpins, removes and frees, moved out of [Areas] as it was: pin and unpin, Dismiss, Remove, a change of detail and
@@ -115,6 +116,16 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
         synchronized(this) { removals = removals.filter { it.record !== r } }
     }
 }
+
+/** T573c: the trips that ask for [r], by its want [w]; one without a want of its own shape is asked for by the trip it names. */
+internal fun tripsOf(r: Areas.Record, w: Want?): Set<String> = setOfNotNull(r.tripId)
+
+/** T573c: whether [trip] alone asks for [r]. */
+internal fun onlyTrip(r: Areas.Record, w: Want?, trip: String): Boolean = r.tripId == trip
+
+/** T573c: the list [all] once the trips [ended] ask for the area [id] no more: without it where nobody else does. */
+internal fun tripsEnded(all: List<Areas.Record>, id: String, ended: Set<String>, book: WantBook): List<Areas.Record> =
+    book.endTrips(all, id, ended) ?: all.filter { it.id != id }
 
 /** T572a: whether copy `<source>/<route>[@<version>]` is one [r]'s tiles may lie under. */
 private fun Areas.itsCopies(r: Record): (io.github.jasondorjeshort.dystopo.areas.BlockLayer, String) -> Boolean {

@@ -62,8 +62,28 @@ object AheadPrefetch {
 
     @Volatile var enabled = true
 
-    private class Tile(val route: String, val ext: String, val z: Int, val x: Int, val y: Int) {
+    internal data class Tile(val route: String, val ext: String, val z: Int, val x: Int, val y: Int) {
         val path get() = "$z/$x/$y.$ext"
+    }
+
+    /** The tiles of the stretch [area]. */
+    internal fun tilesOf(area: AreaOfInterest): List<Tile> {
+        val tiles = ArrayList<Tile>()
+        for (z in MIN_ZOOM..15) for ((x, y) in TileCover.of(area, z, margin = 1).tiles()) {
+            tiles += Tile(AreaManifest.ROUTE_DEM, "png", z, x, y)
+            if (z <= AreaManifest.OSM_MAX_ZOOM) tiles += Tile(AreaManifest.ROUTE_OSM, "pbf", z, x, y)
+        }
+        return tiles
+    }
+
+    /** What became of [t], and its bytes where it was fetched: "pack", "cached", "fetched", "missing" or "failed". */
+    internal fun ask(t: Tile, inPack: (Tile) -> Boolean, held: (Tile) -> Boolean, fetch: (Tile) -> Fetch): Pair<String, Int> {
+        if (inPack(t)) return "pack" to 0 // T356
+        return when (val f = fetch(t)) {
+            is Fetch.Hit -> (if (f.cached) "cached" else "fetched") to f.bytes.size
+            Fetch.Missing -> "missing" to 0
+            is Fetch.Unavailable -> "failed" to 0
+        }
     }
 
     private class Segment(val index: Int, val fromM: Double, val toM: Double, val tiles: List<Tile>, val area: AreaOfInterest) {
@@ -188,11 +208,7 @@ object AheadPrefetch {
         val to = minOf(total, from + SEGMENT_M)
         val line = Polyline.slice(points, from, to, cum)
         val area = AreaOfInterest(AreaShape.Corridor(line, BUFFER_M), MIN_ZOOM, 15)
-        val tiles = ArrayList<Tile>()
-        for (z in MIN_ZOOM..15) for ((x, y) in TileCover.of(area, z, margin = 1).tiles()) {
-            tiles += Tile(AreaManifest.ROUTE_DEM, "png", z, x, y)
-            if (z <= AreaManifest.OSM_MAX_ZOOM) tiles += Tile(AreaManifest.ROUTE_OSM, "pbf", z, x, y)
-        }
+        val tiles = tilesOf(area)
         val s = Segment(k, from, to, tiles, area)
         segments[k] = s
         Areas.pinTransient("ahead:$k", AreaPins.cover(area), fetcher.currentVersions())
@@ -200,12 +216,9 @@ object AheadPrefetch {
         s.progressAtFetchM = progress
         val futures = tiles.map { t ->
             pool.submit(Callable {
-                if (inPack(t)) return@Callable "pack" to 0 // T356
-                val transform: (ByteArray) -> ByteArray = if (t.route == AreaManifest.ROUTE_OSM) OnlineFetcher::gunzipIfNeeded else { b -> b }
-                when (val f = io.github.jasondorjeshort.dystopo.app.online.DirectSources.download { fetcher.get(t.route, t.path, transform, fresh = true) }) { // T95: the current version; T355: a download
-                    is Fetch.Hit -> (if (f.cached) "cached" else "fetched") to f.bytes.size
-                    Fetch.Missing -> "missing" to 0
-                    is Fetch.Unavailable -> "failed" to 0
+                ask(t, ::inPack, { Areas.cached(it.route, it.path) }) {
+                    val transform: (ByteArray) -> ByteArray = if (t.route == AreaManifest.ROUTE_OSM) OnlineFetcher::gunzipIfNeeded else { b -> b }
+                    io.github.jasondorjeshort.dystopo.app.online.DirectSources.download { fetcher.get(t.route, t.path, transform, fresh = true) } // T95: the current version; T355: a download
                 }
             })
         }

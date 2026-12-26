@@ -103,8 +103,22 @@ class RoadsRowsTest {
     @Test
     fun anAreaHeldInPartIsOfferedItsRoads() {
         val part = rec(paradise, "Paradise", state = "partial")
-        assertEquals(emptyList(), RoadsRows.holders(listOf(part)))
-        assertEquals(listOf(part.id), RoadsRows.holders(listOf(part.copy(heldInPart = true))).map { it.id })
+        assertEquals(emptyList(), RoadsRows.holders(listOf(part.copy(bytes = 0))))
+        assertEquals(listOf(part.id), RoadsRows.holders(listOf(part.copy(bytes = 0, heldInPart = true))).map { it.id })
+        assertEquals(listOf(part.id), RoadsRows.holders(listOf(part)).map { it.id }, "and so is one of today's that stopped halfway")
+    }
+
+    /** T573c: a row goes with the last area of its country only while nothing of it is on the phone and nobody asked for the row itself. */
+    @Test
+    fun aRowGoesWithTheLastAreaUnlessItIsHeldOrTheUserAskedForIt() {
+        val waiting = rec(usRoads, us.name, state = "pending", bytes = 0)
+        fun gone(row: Areas.Record, vararg beside: Areas.Record, tapped: Boolean = false) = RoadsRows.leftBehind(listOf(row) + beside) { it == row.id && tapped }
+        assertEquals(listOf(waiting.id), gone(waiting))
+        assertEquals(emptyList(), gone(waiting, rec(paradise)), "another area touches the country")
+        assertEquals(listOf(waiting.id), gone(waiting, rec(paradise).copy(pack = "rainier")), "a map file asks for no roads")
+        assertEquals(emptyList(), gone(waiting, tapped = true), "the user tapped Get on the row")
+        assertEquals(emptyList(), gone(waiting.copy(state = "partial", bytes = 4_000)), "a part of it is saved")
+        assertEquals(emptyList(), gone(rec(usRoads, us.name)))
     }
 
     @Test
