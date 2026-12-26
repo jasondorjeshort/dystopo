@@ -177,7 +177,7 @@ class AreaStandingTest {
             for (k in keys.take(4)) store.commit(BlockContent(k, BlockGather.metaOf("s/osm@v1"), clock, half(k, if (files == 1) 14 else 13)))
             assertEquals(files, store.files(keys.first()).size)
             val s = AreaStanding.of(BlockSet.of(keys), plan, { _, _ -> 0 }, { false }, { BlockTiles.whole(it.key, it.depth) }, { true }, speaks = true, size = store::sizeOf)
-            assertEquals(listOf(6, 2, 170L), listOf<Any>(s.blocks, s.missing, s.mapLeft))
+            assertEquals(listOf<Any>(6, 2, 170L), listOf<Any>(s.blocks, s.missing, s.mapLeft))
             assertEquals(960_000.0, s.mapBytesLeft.toDouble(), 20_000.0, "$files files a block")
         }
     }
