@@ -99,7 +99,8 @@ class MetGaps {
     /**
      * T578c: after a route was found, the missing tiles ([lacks]) that a better one could run through: those whose [least] is under its
      * cost, the least first, reached from the [gaps] over tiles a road may cross ([passes]). Once these are built, the route found is the
-     * best there is, whatever else its search meets. At most [most] tiles are looked at. After a search that found no route it is the
+     * best there is, whatever else its search meets. A drive on slow roads has the most of them: its least metre is one at a motorway's
+     * speed. At most [most] tiles are looked at. After a search that found no route it is the
      * [gaps]: nothing bounds what could join the ends.
      */
     fun left(most: Int = MOST_LOOKED, passes: (Int, Int) -> Boolean, lacks: (Int, Int) -> Boolean): List<Gap> {

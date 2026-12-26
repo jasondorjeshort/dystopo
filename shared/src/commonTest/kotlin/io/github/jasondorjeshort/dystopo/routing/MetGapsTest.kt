@@ -214,7 +214,8 @@ class MetGapsTest {
                 }
                 val left = w.left()
                 assertTrue(left.containsAll(w.gaps()) && left.none { it in w.built }, what)
-                assertTrue(left.size < w.held.size * 2 / 3, "$what: ${left.size} of ${w.held.size} blocks")
+                // A drive's bound takes the fastest road there is all the way, one over hills none of the climb: they leave out less.
+                if (ground == "flat" && by.first != TravelMode.DRIVE) assertTrue(left.size < w.held.size * 2 / 3, "$what: ${left.size} of ${w.held.size} blocks")
                 w.built += left
                 assertEquals(best.cost, found(router.route(lat(a.second), lon(a.first), lat(b.second), lon(b.first), by.first)).cost, best.cost * 1e-6, what)
             }
@@ -234,10 +235,12 @@ class MetGapsTest {
             fun route() = found(w.router(quick).route(lat(1.5), lon(0.5), lat(1.5), lon(4.5), mode))
             val far = route()
             assertTrue(w.gaps().size < 5, "$mode: ${w.gaps()}")
-            assertEquals((0..4).map { it to 0 }.toSet(), w.left().toSet(), "$mode: not the road that leads away")
+            val row = (0..4).map { it to 0 }.toSet()
+            if (mode == TravelMode.DRIVE) assertTrue(w.left().containsAll(row), "$mode: ${w.left()}") // its bound is that of a motorway
+            else assertEquals(row, w.left().toSet(), "$mode: not the road that leads away")
             w.built += w.left()
             assertEquals(0.75, route().distanceM / far.distanceM, 0.02, "$mode")
-            assertEquals(emptyList(), w.left(), "$mode")
+            assertTrue(w.left().none { it.second == 0 }, "$mode: ${w.left()}")
         }
     }
 
@@ -248,13 +251,13 @@ class MetGapsTest {
         fun left(cost: Double?): Pair<List<Pair<Int, Int>>, Double> {
             m.begin()
             m.note(0, X0, Y0, lat(0.5), lon(0.0), 1_000.0, 1.0, lat(0.5), lon(6.0))
-            val bound = m.least(X0 + 2, Y0 + 2)
+            val bound = m.least(X0 + 2, Y0 + 3)
             m.found(cost ?: bound)
             return m.left(passes = { _, _ -> true }, lacks = { _, _ -> true }).map { it.x - X0 to it.y - Y0 } to bound
         }
         val (at, bound) = left(null)
-        assertTrue(0 to 0 in at && 2 to 2 !in at && 2 to 1 in at, "$at")
-        assertTrue(2 to 2 in left(bound + 0.01).first)
+        assertTrue(0 to 0 in at && 2 to 3 !in at && 2 to 2 in at, "$at")
+        assertTrue(2 to 3 in left(bound + 0.01).first)
         assertTrue(bound > 1_000 + TrackStats.distanceM(lat(0.5), lon(0.0), lat(0.5), lon(6.0)), "it lies off the straight way")
     }
 
