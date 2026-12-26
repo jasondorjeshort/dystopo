@@ -974,6 +974,16 @@ class RoutePiecesTest {
         assertFalse(finder().at(east).missing)
         assertEquals(1, map(finder()).pieces(east.x, east.y).size)
         assertEquals(2, work.built.size)
+        // Its header damaged: read by a store that opens it anew, as after a start, which gives it to no route.
+        write(whole.copyOf().also { it[0] = (it[0] + 1).toByte() })
+        assertTrue(PieceFinder(PieceStore(pieces), phone.picked, both.toSet(), broken = cache::isCorrupt).at(east).missing)
+        // A piece that cannot be cut from the graph from before there were pieces: no store looks after that one.
+        val old = PieceFile(east.x, east.y) { _, _ -> ByteArray(0) }
+        fun olds() = PieceFinder(PieceStore(File(dir, "none")), phone.picked, both.toSet(), olds = { s -> old.takeIf { s == east } }, broken = cache::isCorrupt)
+        val o = olds()
+        assertFalse(o.at(east).missing, "nobody read it yet")
+        assertTrue(LongRoutes.pieceMap("Area", doubleArrayOf(0.0, 0.0, 1.0, 1.0), o, listOf(east), { cache }).layer()?.pieces?.pieces(east.x, east.y).isNullOrEmpty())
+        for (g in listOf(o, olds())) assertTrue(g.at(east).missing, "to be built, and not a hole that no route knows of")
     }
 
     /** An outdoors tile's `access` is about walking, the public schema's closes a road to all: each tile of a mixed block is read as its own. */
