@@ -231,11 +231,63 @@ class RouteStepsTest {
         assertEquals(listOf(1, 2, 24, 24), out.did.mapNotNull { it["asked"] })
         assertEquals(5, app.routes, "the last round gained nothing")
         assertEquals(emptyList(), out.gaps, "so the card has no line, whatever the search still meets")
-        assertEquals(listOf(true, false, true, true, true), app.back, "no search back where the way itself is asked for")
+        assertEquals(listOf(true, false, true, true, false), app.back, "no search back where the way itself is asked for, nor once a round gained nothing")
         assertEquals(listOf(true, false, false, false, false), out.did.filter { "cost" in it }.map { it["straight"] })
         assertEquals(listOf(0, 2, 0, 0, 0), out.did.filter { "cost" in it }.map { it["unbuilt"] })
         val none = App({ stopped }, joined = { clear() }, gaps = { listOf(Square(300 + routes, 700)).filter { routes < 3 } }).run()
         assertEquals(listOf(1, 1), rules(none), "no route: what the search met")
+    }
+
+    /** The user plans the same drive again: the bound names other blocks for ever, and no round of them gains anything. */
+    @Test
+    fun aDriveWhoseRoundsAreOverIsPlannedOnceTheNextTime() {
+        var n = 0
+        fun app(joined: App.() -> RouteSteps.Joined = { clear() }, failing: Set<Square> = emptySet(), cancelled: Int = 0) =
+            App({ long }, joined = { joined() }, better = { listOf(Square(400 + n++, 700)) }, failing = failing, cancelled = cancelled)
+        val first = app()
+        assertTrue(first.run().settled)
+        assertEquals(listOf(true, false), first.back)
+        val over = RouteSteps.Course(over = true)
+        val again = app()
+        val out = again.run(before = over)
+        assertEquals(emptyList(), again.asked, "nothing is asked for")
+        assertEquals(1, again.routes)
+        assertEquals(listOf(false), again.back, "and one search does")
+        assertTrue(out.settled, "so the third time is as the second")
+        assertEquals(emptyList(), out.gaps, "the card has no line")
+        val own = app().also { it.run(user = false, before = out.course) }
+        assertEquals(emptyList(), own.asked, "nor does the card's own plan after it ask")
+
+        // The way itself is still built, and what lies beside it is looked for again after that.
+        val way = app({ clear(listOf(b).filter { it !in pieces }) })
+        assertEquals(listOf(2, 3), rules(way.run(before = over)))
+        assertEquals(listOf(false, true, false), way.back)
+        val line = App({ long }, joined = { if (routes == 1) straight else clear() }, better = { if (routes == 1) listOf(a) else emptyList() })
+        assertEquals(listOf(1), rules(line.run(before = over)))
+
+        assertFalse(app(failing = setOf(Square(400 + n, 700))).run().settled, "a piece that failed is asked for the next time")
+        assertFalse(App({ long }, joined = { clear() }, better = { far(5) }, cancelled = 1).run().settled, "so is what a cancel left")
+        assertFalse(app({ clear(far(5).filter { it !in pieces }) }, cancelled = 1).run().settled)
+        assertFalse(App({ stopped }, joined = { clear() }).run().settled, "no route")
+        assertFalse(App({ long }).run().settled, "no joined drive")
+        assertFalse(App({ line(46.99 - routes * 0.01) }, joined = { clear() }, better = { far(300) }).run().settled, "the bound ended them")
+    }
+
+    @Test
+    fun aSettledDriveIsKnownUntilItsGroundIsAnother() {
+        val drives = DrivesSettled { x, y -> x == y }
+        assertFalse(drives.has("d", 1, 5))
+        drives.note("d", true, 1, 5)
+        assertTrue(drives.has("d", 1, 5))
+        assertTrue(drives.has("d", 1, 9), "its own rounds' pieces, or an area's, came")
+        assertFalse(drives.has("d", 1, 4), "pieces are gone")
+        assertFalse(drives.has("d", 2, 5), "other tiles, or a setting")
+        assertFalse(drives.has("e", 1, 5))
+        drives.note("d", false, 1, 5)
+        assertFalse(drives.has("d", 1, 5))
+        for (i in 0..DrivesSettled.MOST) drives.note(i, true, 1, 5)
+        assertFalse(drives.has(0, 1, 5), "only the last ones are kept")
+        assertTrue(drives.has(1, 1, 5) && drives.has(DrivesSettled.MOST, 1, 5))
     }
 
     /** What the last round gained is judged by two routes that both run on what is built. */
@@ -303,7 +355,7 @@ class RouteStepsTest {
         val out = way.run()
         assertEquals(listOf(b) + far(3), way.asked)
         assertEquals(listOf(2, 3), rules(out), "its own block failed: the likeliest others")
-        assertEquals(listOf(false, true, true), way.back)
+        assertEquals(listOf(false, true, false), way.back)
         assertEquals(listOf(b), out.gaps)
         val line = App({ long }, joined = { straight }, better = { listOf(b) }, failing = setOf(b))
         assertEquals(listOf(b), line.run().gaps)

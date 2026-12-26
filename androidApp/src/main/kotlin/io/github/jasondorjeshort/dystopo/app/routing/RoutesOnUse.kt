@@ -619,6 +619,9 @@ object RouteStop {
  * stays for such a block, for a cancel, and where the rounds were used up with something still to ask for. The figures are of a replay on a
  * PC, not of a phone, over 34 drives of some 700 to 1,100 km that all end on one 3 degree map: 54 pieces and 5 rounds in the median, against
  * 94 and 8 by what was met alone; 28 cost what they do with every piece there, against 10; the worst cost 2.7 % more, against 4.3 %.
+ *
+ * What rule 3 found out outlasts the plan: once the rounds have come to their end by themselves, the user's next plan of the same drive
+ * asks by rules 1 and 2 alone, and makes no search back from the end ([DrivesSettled]).
  */
 class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private val before: Course = Course()) {
     interface On<N> {
@@ -659,6 +662,8 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
     class Outcome<N>(
         val net: N, val result: RouteResult, val ask: RouteAsk.State?, val changed: Boolean, val loading: Map<Square, String> = emptyMap(),
         val gaps: List<Square> = emptyList(), val course: Course = Course(), val did: List<Map<String, Any?>> = emptyList(),
+        /** T578d: a joined drive that was found, and its rounds have come to their end by themselves, with every piece they asked for there. */
+        val settled: Boolean = false,
     ) {
         val rounds: Int get() = course.rounds
     }
@@ -666,9 +671,9 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
     /**
      * T578c: how far step 2 of a route has come: the [rounds] so far; [cost], that of the route found before the round now being built,
      * else null; [last], once that round is the last one. T578d, of a joined drive: [tried], the blocks asked for so far, and [settled], the
-     * cost of the route that the last round of rule 3 was to better.
+     * cost of the route that the last round of rule 3 was to better; [over], the user's earlier plan of this drive had nothing more to ask for ([DrivesSettled]).
      */
-    class Course(val rounds: Int = 0, val cost: Double? = null, val last: Last? = null, val tried: Set<Square> = emptySet(), val settled: Double? = null) {
+    class Course(val rounds: Int = 0, val cost: Double? = null, val last: Last? = null, val tried: Set<Square> = emptySet(), val settled: Double? = null, val over: Boolean = false) {
         /**
          * The map or a setting has changed since: what was found out about the route is forgotten, the rounds are not, or a map that keeps
          * changing would have it planned without end. A [Last] round may then follow another one, for the rounds still not used: 192 pieces
@@ -765,21 +770,24 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
     private fun cost(): Double? = (r as? RouteResult.Found)?.plan?.cost
 
     /** Whether the route found now is no better than one of cost [was]. */
-    private fun noBetter(was: Double?): Boolean = cost().let { now -> was != null && now != null && now >= was * (1 - LEAST_GAIN) }
+    private fun noBetter(was: Double?, now: Double? = cost()): Boolean = was != null && now != null && now >= was * (1 - LEAST_GAIN)
+
+    /** T578d: whether rule 3 has nothing more to try for a joined drive of cost [c]: its last round gained nothing, in this plan, or in an earlier one of the same drive as long as this plan asked for nothing. */
+    private fun enough(c: Double? = cost()): Boolean = before.over && asked.isEmpty() || noBetter(settled, c)
 
     /** T578d: a round of a joined drive: its [rule] and what it asks for. */
     private class Round(val rule: Int, val blocks: List<Square>)
 
     private fun open(blocks: List<Square>): List<Square> = blocks.filter { it !in asked && it !in before.tried }
 
-    /** Rule 2 needs no search back from the end; what [f] met is asked for by the others. */
-    private fun wants(f: RouteResult.Found): Boolean = on.joined(net, f).let { it == null || it.straight || open(it.unbuilt).isEmpty() }.also { noted = it }
+    /** Rule 2 needs no search back from the end, nor does a drive that rule 3 is done with; what [f] met is asked for by the others. */
+    private fun wants(f: RouteResult.Found): Boolean = on.joined(net, f).let { it == null || it.straight || open(it.unbuilt).isEmpty() && !enough(f.plan.cost) }.also { noted = it }
 
     /** The next round of a joined drive, or null: the route stands. */
     private fun next(j: Joined): Round? {
         fun round(rule: Int, blocks: List<Square>) = open(blocks).take(MOST_GAPS).takeIf { it.isNotEmpty() }?.let { Round(rule, it) }
         if (r is RouteResult.Failed || j.straight) return round(1, on.gaps(net, r))
-        return round(2, j.unbuilt) ?: if (noBetter(settled)) null else round(3, on.gaps(net, r))
+        return round(2, j.unbuilt) ?: if (enough()) null else round(3, on.gaps(net, r))
     }
 
     /** Whether there is no route to show meanwhile: then a round is waited for. */
@@ -788,7 +796,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
     /** Step 2 of a joined drive, one round; false: there is none. */
     private fun cross(j: Joined): Boolean {
         // Its own blocks came to nothing: what else there is was not looked for when it was planned.
-        if (!noted && open(j.unbuilt).isEmpty()) { if (crossing?.cancelled == true) return false; plan(); return true }
+        if (!noted && open(j.unbuilt).isEmpty() && !enough()) { if (crossing?.cancelled == true) return false; plan(); return true }
         val next = next(j) ?: return false
         asked += next.blocks
         val s = on.ask(next.blocks) ?: return true // cancelled, or left out: the next ones may not be
@@ -847,14 +855,16 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
         if (seen?.newer == true) { again(seen.blocks); fill(); seen = on.check(net, r) }
         if (nothing() && ask == null) (if (user) seen?.changed else seen?.due)?.takeIf { it.isNotEmpty() }?.let { if (build(it)) { again(it); fill(); seen = on.check(net, r) } }
         val gaps = without()
-        val course = Course(rounds, cost().takeIf { ask != null && ask === filling }, last, before.tried + asked, settled)
+        val course = Course(rounds, cost().takeIf { ask != null && ask === filling }, last, before.tried + asked, settled, before.over && asked.isEmpty())
+        // Without the search back it is not known what else could be asked for: a cancelled round ends here so.
+        val over = r is RouteResult.Found && ask == null && gaps.isEmpty() && (noted || enough()) && on.joined(net, r)?.let { !it.straight && next(it) == null } == true
         stood?.let {
             r = it
             did += planned() + ("kept" to true)
             seen = on.check(net, it)
         }
         val due = if (r is RouteResult.Found && ask == null) seen?.due?.takeIf { it.isNotEmpty() }?.let(on::ask) else null
-        return Outcome(net, r, ask ?: due, seen?.changed?.isNotEmpty() == true, seen?.loading.orEmpty(), gaps, course, did)
+        return Outcome(net, r, ask ?: due, seen?.changed?.isNotEmpty() == true, seen?.loading.orEmpty(), gaps, course, did, over)
     }
 
     companion object {
@@ -934,6 +944,29 @@ fun updatedLine(message: String): String = twoLines(message, MAP_UPDATED)
 
 /** Pure, tested: [message], and [more] after it. */
 fun twoLines(message: String, more: String): String = message.trimEnd().let { if (it.endsWith('.')) it else "$it." } + " $more"
+
+/**
+ * T578d: the drives over the major roads whose rounds are over ([RouteSteps.Outcome.settled]), in memory, the last [MOST] of them. The rounds'
+ * bound names some block or other for nearly ever, so without this each plan of a drive builds a few more pieces, waits for them and searches
+ * twice as long, for the same route. A drive is told by the blocks of its ends. It is forgotten when the tiles or a setting are
+ * others ([same]), and when pieces are gone; not when pieces came, its own rounds' among them.
+ */
+class DrivesSettled(private val same: (Any?, Any?) -> Boolean) {
+    private class On(val standing: Any?, val pieces: Int)
+    private val drives = LinkedHashMap<Any, On>()
+
+    /** Whether [drive] is known to be settled on the ground [standing] with so many [pieces]. */
+    @Synchronized fun has(drive: Any, standing: Any?, pieces: Int): Boolean = drives[drive]?.let { same(it.standing, standing) && pieces >= it.pieces } == true
+
+    /** A plan of [drive] that began on [standing] is over, with [pieces] there now: it is [settled] or not. */
+    @Synchronized fun note(drive: Any, settled: Boolean, standing: Any?, pieces: Int) {
+        drives.remove(drive)
+        if (settled) drives[drive] = On(standing, pieces)
+        if (drives.size > MOST) drives.remove(drives.keys.first())
+    }
+
+    companion object { const val MOST = 16 }
+}
 
 /** Under a route that does without a piece still being built, on its way or beside an end. */
 const val WAY_PREPARING = "Part of the map is still being prepared; this route is planned again once it is"
