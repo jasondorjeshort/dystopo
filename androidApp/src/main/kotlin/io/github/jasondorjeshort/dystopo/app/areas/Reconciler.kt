@@ -146,7 +146,7 @@ internal interface LoopDay {
  * come, or a pass whose last word was a failure and no answer after it) the only wake that asks by itself is the back-off's ([Pace]): whatever else
  * wakes the loop meanwhile asks nobody. Such an end takes no tap away, and holds back only what the source itself refused
  * ([Fetch.Unavailable.reached]); the area and the blocks that failed come last in the next run, so that what a source never gives does not
- * keep the rest from coming. A source that refused all it was asked for an area, [STALL_TILES] tiles or more, three runs in a row, holds back
+ * keep the rest from coming. A source that refused all it was asked for an area, [STALL_TILES] tiles or more of both layers together, three runs in a row, holds back
  * all that is still due of it there: the number of requests to a host that says no does not grow with the area.
  *
  * **A cancel** is in the area's record and stays, over a new day, the app's next opening and a restart, until the user taps the area
@@ -785,7 +785,9 @@ internal class Reconciler(
                 if (t.sure || counts) offers[key.layer]?.let { ledger.failed(key, it.dataset, it.version) }
                 if (away) late += key
             }
-            if (rest != null) for (l in BlockLayer.entries) if (refused.getValue(l).get() >= STALL_TILES && gave.getValue(l).get() == 0) offers[l]?.let { o ->
+            // Counted over both layers: few of an area's tiles may be elevation, and the stall comes before either has so many by itself.
+            val refusing = BlockLayer.entries.filter { refused.getValue(it).get() > 0 && gave.getValue(it).get() == 0 }
+            if (rest != null && refusing.sumOf { refused.getValue(it).get() } >= STALL_TILES) for (l in refusing) offers[l]?.let { o ->
                 if (ledger.refusedAll(area.id, o.dataset, o.version) >= BlockLedger.HOLD_BACK_RUNS) ledger.holdBack(rest.map { it.first.key }.filter { it.layer == l }, o.dataset, o.version)
             }
             val ground = OwnGround(area.asked!!)
