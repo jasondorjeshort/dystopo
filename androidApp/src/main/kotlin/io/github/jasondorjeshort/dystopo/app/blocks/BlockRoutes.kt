@@ -48,7 +48,7 @@ import kotlin.random.Random
  * - `staged` has `files` and `bytes` by layer too;
  * - T572a, `area=<id>`: what the area wants of blocks and what is there of it, by layer (`osm`, `dem`): `blocks` and `trunkTiles`, of
  *   them `whole` (saved with all of it, at one version), `staged` (short of it, with tiles kept aside), `none`; `tiles` wanted, `inBlocks` and `aside` of them;
- *   `loose` (tiles of it that lie loose), `versions` (tiles in blocks by copy); and `blocksOnly`, the record's mark;
+ *   `loose` (tiles of it that lie loose), `versions` (tiles in blocks by copy); and `blocksOnly` and `madeInBlocks` (T576), the record's marks;
  * - T572a, `tiles=1`: every tile in a block or staged, as `<copy>/<z>/<x>/<y>.<ext>` with its bytes (0: the source has none);
  * - T572b, `move`, the loose tiles of the areas on their way into blocks ([BlockMoveDriver]; null before the first screen): `state` (`waiting`,
  *   `looking`, `moving`, `done`, `ended`, `off`, `failed`) and `why`; `done` of `of` blocks in this walk, `passes` (walks begun); `movedTiles`,
@@ -284,7 +284,7 @@ object BlockRoutes {
     }
 
     private fun ofArea(app: DystopoApp, r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record, s: BlockStore): Map<String, Any?> {
-        val out = linkedMapOf<String, Any?>("id" to r.id, "blocksOnly" to r.blocksOnly)
+        val out = linkedMapOf<String, Any?>("id" to r.id, "blocksOnly" to r.blocksOnly, "madeInBlocks" to r.madeInBlocks)
         val loose = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).heldReader.loose
         val wanted = io.github.jasondorjeshort.dystopo.app.areas.Areas.wantedBlocks.of(r)
         for (layer in BlockLayer.entries) {

@@ -188,11 +188,11 @@ internal class LoopTaps(
 }
 
 /**
- * T573a: the record of [area] once it is asked for; [old] is the one it has. An area that is there keeps all it holds and stays finished if
+ * T573a: the record of [area] once it is asked for; [old] is the one it has. Only a record made here is [Areas.Record.madeInBlocks] (T576). An area that is there keeps all it holds and stays finished if
  * it is. Added detail that waited begins. The cancel is the loop's to take back ([Reconciler.tap]). Pure.
  */
 internal fun askedRecord(old: Areas.Record?, area: AreaOfInterest, name: String, source: String, now: Long, tripId: String? = null, contours: Boolean = false): Areas.Record {
-    if (old == null) return Areas.Record(id = area.id, name = name, area = area.withName(name), createdAt = now, source = source, tripId = tripId, contours = contours)
+    if (old == null) return Areas.Record(id = area.id, name = name, area = area.withName(name), createdAt = now, source = source, tripId = tripId, contours = contours, madeInBlocks = true)
     val begun = old.raise?.copy(deferred = false)
     return old.copy(
         name = name, area = area.withName(name), tripId = tripId ?: old.tripId, contours = contours || old.contours, raise = begun,

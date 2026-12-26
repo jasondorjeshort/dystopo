@@ -158,7 +158,7 @@ block opens there must be room for the open ones and one more, at least 64 MB.
 **The tiles an earlier app left loose go into blocks** (T572b, ADR 0089; `blocks/BlockMigration.kt` one block, `BlockMovePass.kt`
 the walk over the areas, `BlockMoveWork.kt` its thread, gate and notification). Nothing is fetched and nothing asked of the user.
 - **Which**: the loose tiles of every kept area, finished or not. Not moved: areas marked "May be cleared", a trip's corridor and its
-  peak names, a map file's area, what was only viewed. A new download takes the loose tiles of its blocks itself (`BlockGather`).
+  peak names, a map file's area, what was only viewed, and so nothing for an area that this app made (`madeInBlocks`, below). A new download takes the loose tiles of its blocks itself (`BlockGather`).
 - **One block**: its loose tiles are read, checked (`isTile`, a whole picture) and written with what blocks of the same copy have; a
   loose tile goes only after the file and its folder are synced, the file was read back and the bytes are equal. A tile that is
   damaged or differs from the block's stays loose. A kill at any point leaves each tile in one store or in both.
@@ -170,6 +170,12 @@ the walk over the areas, `BlockMoveWork.kt` its thread, gate and notification). 
   download either (`AreaCopies.anyLoose`): it is then a viewed tile like any other,
   and the cache's budget may clear it. The same holds for overview tiles above the area's zooms (map z0 to z7, elevation z0 to z5), which any
   view leaves loose; the mover takes those along.
+- **An area that this app made** (T576: the record's `madeInBlocks`, a key of its own, set where the record is first written and nowhere
+  else, written only when set) never had a loose tile of its own: its download writes blocks. For the mark only the tiles count that it asks
+  for, block by block (`WantedBlocks.mayLieLoose`), so a tile that a map view left in the rest of its cells does not keep `blocksOnly`
+  away for good, and the budget may clear it. An edit, more detail and an update leave the key as it is; an older app's save drops it, and the
+  area is an older one from then on: its whole cells count again, as each loose tile there may be the only copy. A record that only looks
+  as if nothing was ever fetched for it does not get the key.
 - **Tiles in both places** (an older app that fetched an area again beside its blocks): its save dropped the mark, so the next walk takes the
   loose one of each equal pair, writes nothing, and marks the area again.
 - **The chip and a marked area**: it counts by its tiles (`AreaCopies.byTiles`), each square by the area's own ground in it, from z8 views on;

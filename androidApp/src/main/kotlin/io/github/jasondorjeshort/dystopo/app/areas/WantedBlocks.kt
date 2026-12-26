@@ -107,8 +107,14 @@ internal class WantedBlocks(
     @Synchronized
     fun takesAtMost(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> = tilesOf(r, askOf(r).most, layer)
 
-    /** T576: the tiles of [layer] of which a loose one may be [r]'s own. */
-    fun mayLieLoose(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> = takesAtMost(r, layer)
+    /**
+     * T576: the tiles of [layer] of which a loose one may be [r]'s own. Of an area that this app made ([Areas.Record.madeInBlocks]) those that the loop
+     * asks for, block by block: beside them only a view leaves any. An older app took whole cells, and there each may be the only copy.
+     */
+    fun mayLieLoose(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> {
+        val most = takesAtMost(r, layer)
+        return if (r.madeInBlocks) loops(listOf(r)).tileSets(layer, most.keys) else most
+    }
 
     private fun tilesOf(r: Areas.Record, ask: CellBlocks.Ask, layer: BlockLayer): Map<Int, TileSet> {
         val top = if (layer == BlockLayer.MAP) layer.deepest else minOf(ask.demTop ?: -1, layer.deepest)

@@ -130,7 +130,12 @@ object Areas : VersionPins {
          * where the area asks counts as its own ([AreaCopies]) until all of it is here. Written only when set.
          */
         val heldInPart: Boolean = false,
-        /** T576: this app made the record, and every tile a download brought for the area went into blocks. */
+        /**
+         * T576: this app made the record, and only its loop ever fetched for it: every tile that a download brought for the area went into a block.
+         * What lies loose beside the blocks it asks for came with a view, so it neither holds [blocksOnly] back ([WantedBlocks.mayLieLoose]) nor moves
+         * into blocks. Set where the record is made ([askedRecord], a roads row) and nowhere else: a record that is there may be an older app's, even
+         * one that says nothing was fetched. Written only when set; an older app's save drops it, and the area is an older one from then on.
+         */
         val madeInBlocks: Boolean = false,
     ) {
         val kind: String get() = if (pack != null) "pack" else "tiles"
@@ -163,6 +168,7 @@ object Areas : VersionPins {
             if (moved) m["moved"] = true // T572b: the same
             if (byBlocks) m["byBlocks"] = true // T573a: the same
             if (heldInPart) m["heldInPart"] = true // T573b: the same
+            if (madeInBlocks) m["madeInBlocks"] = true // T576: the same
         }
 
         /** T140: an unreadable record's raw JSON and the sentence that refused it. */
@@ -264,6 +270,7 @@ object Areas : VersionPins {
                 moved = m["moved"] == true, // T572b
                 byBlocks = m["byBlocks"] == true, // T573a
                 heldInPart = m["heldInPart"] == true, // T573b
+                madeInBlocks = m["madeInBlocks"] == true && m["parts"] == null, // T576: absent is an older one, and so is one in parts
             )
         }
     }
@@ -1175,13 +1182,13 @@ object Areas : VersionPins {
 
     /**
      * T572a: after a run of [id]'s download: an area held whole of whose tiles none is loose is in blocks alone ([Record.blocksOnly]).
-     * It is asked for each finished run, whatever that fetched. A run that ended otherwise never sets the mark, and takes it off
+     * It is asked for each finished run, whatever that fetched. Of an area that this app made only the tiles it asks for count (T576). A run that ended otherwise never sets the mark, and takes it off
      * where a loose tile could not be replaced ([looseLeft]): it may be the only copy, and must stay the area's.
      */
     internal fun markBlocks(id: String, looseLeft: Boolean) {
         val r = get(id) ?: return
         if (r.pack != null || r.opaque != null) return
-        val only = blocksOnlyAfter(r, looseLeft) { areaCopies(r).anyLoose { wantedBlocks.takesAtMost(r, it) } }
+        val only = blocksOnlyAfter(r, looseLeft) { areaCopies(r).anyLoose { wantedBlocks.mayLieLoose(r, it) } }
         if (only != r.blocksOnly) update(id) { it.copy(blocksOnly = only) }
     }
 
@@ -1709,7 +1716,7 @@ internal val Areas.Record.needsNoLoose: Boolean get() = blocksOnly && state == "
  * disk first ([save]: [Areas.markMoved]); where the disk does not take it, the download does not start.
  */
 internal fun movedAtDownload(old: Areas.Record?, save: (Collection<String>) -> Boolean): Boolean {
-    if (old == null || !old.moved && old.blocksOnly) return false
+    if (old == null || !old.moved && (old.blocksOnly || old.madeInBlocks)) return false // T576: nothing an older app fetched is there to move
     check(old.moved || save(listOf(old.id))) { START_NOT_SAVED }
     return true
 }

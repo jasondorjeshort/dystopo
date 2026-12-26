@@ -121,7 +121,7 @@ object RoadsRows {
         val fetcher = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).fetcher ?: throw IllegalStateException(AreaDownload.NO_SOURCE)
         val old = Areas.get(area.id)?.takeIf { it.id == area.id }
         if (old == null) {
-            Areas.put(Areas.Record(id = area.id, name = c.name, area = area, createdAt = System.currentTimeMillis(), pinned = true, state = "pending", source = fetcher.server))
+            Areas.put(Areas.Record(id = area.id, name = c.name, area = area, createdAt = System.currentTimeMillis(), pinned = true, state = "pending", source = fetcher.server, madeInBlocks = true))
             countryById[area.id] = c.code
         }
         val r = Areas.get(area.id) ?: throw IllegalStateException("the roads row of ${c.name} was not recorded")
