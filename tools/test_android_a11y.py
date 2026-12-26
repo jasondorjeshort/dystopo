@@ -1041,6 +1041,43 @@ finally:
 # end T574
 
 
+# T575: "Edit shape": the editor with a corner chosen, and the row that says why not; both take their planted area away again.
+class EditSrv(RowsSrv):
+    def __init__(self, picker):
+        super().__init__([])
+        self.picker, self.gone = picker, []
+
+    def ok(self, method, path, *a, **kw):
+        super().ok(method, path, *a, **kw)
+        return {"id": "a0001"} if path.startswith("/areas/download") else self.picker if path.startswith(("/areas/draw/point", "/areas/picker")) else {}
+
+    def call(self, method, path, *a, **kw):
+        self.gone.append((method, path))
+
+
+ed = {s[0]: s for s in a11y.SCREENS if s[0].startswith("area-edit")}
+assert {k: v[3] for k, v in ed.items()} == {"area-edit": "map", "area-edit-refused": "screen"}, ed
+a11y.time.sleep = lambda s: None
+_feed = a11y.fix_feed_start, a11y.fix_feed_stop
+a11y.fix_feed_start = a11y.fix_feed_stop = lambda c: None
+try:
+    for name, good, wrong in (("area-edit", {"editing": {"id": "a0001"}, "drawing": {"pointLine": "Point 1 of 4"}}, {"editing": {"id": "a0001"}, "drawing": {}}),
+                              ("area-edit-refused", {"editRefused": "This area follows a trip. Change it there."}, {})):
+        c = type("C", (), {"srv": EditSrv(good)})()
+        ed[name][1](c)
+        ed[name][2](c)
+        assert ("DELETE", "/areas/a0001") in c.srv.gone, c.srv.gone
+        try:
+            ed[name][1](type("C", (), {"srv": EditSrv(wrong)})())
+            raise AssertionError(name + " passed without what it shows")
+        except RuntimeError:
+            pass
+finally:
+    a11y.time.sleep = _sleep
+    a11y.fix_feed_start, a11y.fix_feed_stop = _feed
+# end T575
+
+
 # T360: the coverage panel's screen waits for the card's panel to read steady with an offline map shown first, fails when it
 # does not; download-card and coverage-panel keep a fix coming every second from their setup to their end.
 class CoverageSrv:
