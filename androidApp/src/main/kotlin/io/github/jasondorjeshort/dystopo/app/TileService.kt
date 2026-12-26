@@ -781,7 +781,7 @@ class TileService(
 
     /**
      * Tile z/x/y of [kind] as [make] answers it, or 304 where [asked] (the map's `If-None-Match`) names the copy that still
-     * answers it. A tag is only given while an area is being downloaded, so at other times every ask is answered as before.
+     * answers it. A copy's tag is only given while an area is being downloaded; an answer that names none tells an ask with a tag so ([ServedTiles.NO_TAG]).
      */
     fun answer(kind: String, z: Int, x: Int, y: Int, asked: String?, make: () -> TileResult): TileResult = answers.answer(kind, z, x, y, asked, make)
 

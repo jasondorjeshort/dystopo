@@ -176,7 +176,8 @@ goes by when it was fetched), for the pick, the terrain reads and the blend at i
 - **A running download redraws only what it changes** (`ServedTiles.kt`): the app keeps which copy answered each tile drawn
   lately, over a reload too (MapLibre then draws what it stored and asks for nothing). Where another answers one in view, its source is made again at the same address, at most every 8 s while a download
   runs over the view: the map draws what it stored at once and asks with the `ETag` it got (given while an area is
-  being downloaded, naming the copy), and a tile the same copy still answers gets 304 and is not drawn again. The `ETag` names the copy, not what is
+  being downloaded, naming the copy), and a tile the same copy still answers gets 304 and is not drawn again. MapLibre keeps the tag it has when an answer
+  brings none, beside the new bytes; so a 200 or 404 that names no copy, to an ask with a tag, carries `"none"`, which no copy has (`ServedTiles.NO_TAG`, T568). The `ETag` names the copy, not what is
   done to its bytes after it: a change to `LineLabels` or to how cliff ticks are decided needs a new mark in the tile URL (`c2` since T568). A redraw that was skipped
   or failed is asked for again, 2 s later and ever more slowly, to a minute (`RedrawRetry`). It waits for the
   camera to rest; the elevation is swapped behind hidden copies of its layers (T368).

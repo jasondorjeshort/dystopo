@@ -70,7 +70,9 @@ class TileAnswers(
             served.note(t, sure, fetched)
             if (sure != now || !still) lookAgain() // a look at the view may have come between, and found no note
         }
-        val etag = before?.takeIf { r.status == 200 && r.widerZoom == null && it == tag(t, then) } ?: return r // the same copy before and after the bytes were read
-        return TileResult(r.status, r.contentType, r.body, r.widerZoom, mapOf("ETag" to etag))
+        val etag = before?.takeIf { r.status == 200 && r.widerZoom == null && it == tag(t, then) } // the same copy before and after the bytes were read
+            // T568: MapLibre keeps the tag it has beside the bytes of an answer that brings none, and that tag's copy may come back.
+            ?: ServedTiles.NO_TAG.takeIf { has != null && (r.status == 200 || r.status == 404) } ?: return r
+        return TileResult(r.status, r.contentType, r.body, r.widerZoom, mapOf("ETag" to etag), r.partial)
     }
 }

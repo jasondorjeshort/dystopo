@@ -282,6 +282,9 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
         /** The `ETag` of a tile answered from [copy] whose stored tiles have [sizes]; T600: at a map's edge both copies' names and sizes, each apart. */
         fun tag(copy: String, sizes: List<Long>): String = "\"%08x\"".format(CRC32().apply { update("$copy ${sizes.joinToString(" ")}".toByteArray()) }.value)
 
+        /** T568: the `ETag` of an answer that names no copy, to a map that has a tag; never one of [tag]'s, so the next ask is answered with bytes. */
+        const val NO_TAG = "\"none\""
+
         /** T600: a tile's answer as MapLibre is given it: a vector tile's lake names on lines as points (T601), any other as it is. */
         fun body(kind: String, status: Int, bytes: ByteArray): ByteArray = if (kind == "osm" && status == 200) LineLabels.asPoints(bytes) else bytes
     }
