@@ -293,8 +293,18 @@ object Blocks {
     const val ELEVATION_TOP = 6
 
     /**
-     * What [asks] want together. Per area and layer, from the cover at the area's depth with the planner's one-tile margin
-     * (none for the roads form, [RoadsLayer.MARGIN]):
+     * T573a: the margin around an area is one tile of this zoom, one distance on the ground for every depth and both layers, so less detail
+     * is always a part of more. A margin of a tile at each depth reached four times as far at z13 as at z15, and "Less" could be the larger
+     * download. One such tile is enough: contours, shade and cliff ticks look no further past the ground they draw.
+     */
+    private const val MARGIN_ZOOM = 15
+
+    /** The tiles of zoom [z] that [area] is saved with, its margin of one z15 tile among them; the roads form has none ([RoadsLayer.MARGIN]). */
+    fun reach(area: AreaOfInterest, z: Int = MARGIN_ZOOM): TileSet =
+        if (RoadsLayer.roadsOnly(area)) TileCover.of(area, z, RoadsLayer.MARGIN) else TileCover.of(area, MARGIN_ZOOM, 1).ancestors(MARGIN_ZOOM - z)
+
+    /**
+     * What [asks] want together. Per area and layer, from the area's cover with its margin ([reach]):
      * - the map from z11: every z11 square the cover reaches, to that depth;
      * - the elevation from z13: every z13 square the cover reaches, to that depth, and all sixteen z13 tiles of each z11 square
      *   the same area has the map of, so a routing piece never has heights for part of its roads. Elevation that stops
@@ -313,13 +323,12 @@ object Blocks {
             squares.forEachRow { y, x0, x1 -> into.addRow(y, x0, x1) }
         }
         for (ask in asks) {
-            val margin = if (RoadsLayer.roadsOnly(ask.area)) RoadsLayer.MARGIN else 1
             val mapDepth = ask.mapDepth?.coerceAtMost(BlockLayer.MAP.deepest)
             val demDepth = ask.elevationDepth?.coerceAtMost(BlockLayer.ELEVATION.deepest)
-            // One fill, at the deeper depth: a tile touches the area when a tile under it does.
-            val deeper = maxOf(mapDepth ?: demDepth ?: continue, demDepth ?: 0)
-            val fill = TileCover.of(ask.area, deeper)
-            fun cover(z: Int) = fill.ancestors(deeper - z).dilate(margin)
+            // One fill for every depth: a tile touches the area when a tile under it does.
+            val own = maxOf(mapDepth ?: demDepth ?: continue, demDepth ?: 0)
+            val reach = reach(ask.area, if (RoadsLayer.roadsOnly(ask.area)) own else MARGIN_ZOOM)
+            fun cover(z: Int) = reach.ancestors(reach.z - z)
 
             /** The squares of [layer] at depth [d], added to every level they have and to the trunk; the squares added. */
             fun put(layer: BlockLayer, d: Int, squares: TileSet): TileSet {

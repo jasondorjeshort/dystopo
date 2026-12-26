@@ -254,7 +254,7 @@ internal class Reconciler(
         private val over: ConcurrentHashMap<String, List<BlockKey>> = same?.over ?: ConcurrentHashMap()
         private val own: ConcurrentHashMap<String, BlockSet> = same?.own ?: ConcurrentHashMap()
 
-        /** What area [id] may ask for by itself; not what only the wider margin of the depth it holds reaches: that is not kept, nor missing. */
+        /** What area [id] may ask for by itself; while added detail waits, only what of the depth it holds is kept: what is not kept is not missing. */
         fun ownAsked(id: String): BlockSet = own.getOrPut(id) {
             val a = areas[id]
             Blocks.wanted(listOfNotNull(a?.asked), top).let { if (a == null || a.asked == a.kept) it else it.intersect(wanted) }

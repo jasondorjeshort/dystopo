@@ -11,8 +11,8 @@ import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.Polyline
-import io.github.jasondorjeshort.dystopo.areas.TileCover
 import io.github.jasondorjeshort.dystopo.nav.Navigator
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -22,7 +22,7 @@ import kotlin.math.floor
  * T75: "ahead on the route". While navigating and online, the line ahead of the walker is cut into segments of
  * [SEGMENT_M] metres and every segment that starts within [AHEAD_M] of the current progress is fetched into the
  * tile cache: the DEM tiles at z[MIN_ZOOM] to z15 and the vector tiles at z[MIN_ZOOM] to z14 within [BUFFER_M] of
- * the line (one tile of margin), the zooms a walker looks at. Each segment is pinned while navigation runs (a
+ * the line (with an area's margin), the zooms a walker looks at. Each segment is pinned while navigation runs (a
  * transient pin in [Areas]) and released when navigation stops. When the walker reaches a segment, the check
  * `cachedAtArrival` says whether all of its tiles were on the device by then (a pack or the cache): the point of
  * the feature, measured.
@@ -67,14 +67,14 @@ object AheadPrefetch {
     }
 
     /**
-     * The tiles of the stretch [area]. T573c: as an area kept offline has them ([io.github.jasondorjeshort.dystopo.areas.Blocks.wanted]), one tile past the
-     * shape at the deepest zoom and what lies over those; a margin at each zoom asked for a few z12 tiles that no saved area has.
+     * The tiles of the stretch [area]. T573c: as an area kept offline has them ([Blocks.reach]), with the same margin
+     * at every zoom and in both layers; one tile at each zoom asked for a few that no saved area has.
      */
     internal fun tilesOf(area: AreaOfInterest): List<Tile> {
         val tiles = ArrayList<Tile>()
+        val reach = Blocks.reach(area)
         fun add(route: String, ext: String, deepest: Int) {
-            val cover = TileCover.of(area, deepest, margin = 1)
-            for (z in MIN_ZOOM..deepest) for ((x, y) in cover.ancestors(deepest - z).tiles()) tiles += Tile(route, ext, z, x, y)
+            for (z in MIN_ZOOM..deepest) for ((x, y) in reach.ancestors(reach.z - z).tiles()) tiles += Tile(route, ext, z, x, y)
         }
         add(AreaManifest.ROUTE_DEM, "png", 15)
         add(AreaManifest.ROUTE_OSM, "pbf", AreaManifest.OSM_MAX_ZOOM)

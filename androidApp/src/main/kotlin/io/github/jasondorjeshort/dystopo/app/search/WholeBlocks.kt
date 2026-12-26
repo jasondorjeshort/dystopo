@@ -42,10 +42,10 @@ class WholeBlocks(
         val top: Int = depths.mapDepth?.let { minOf(it, RoutingGraphBuilder.MAX_ZOOM) } ?: -1
         val heights: Int? = depths.elevationDepth?.let { minOf(it, PieceKey.MAX_HEIGHT_ZOOM) }?.takeIf { it >= PickedTiles.LEAST_HEIGHT_ZOOM }
         private val own by lazy { TileCover.of(area, top) }
-        private val wide by lazy { TileCover.of(area, top, margin = 1) }
+        private val wide by lazy { io.github.jasondorjeshort.dystopo.areas.Blocks.reach(area, top) }
         private val asked = ConcurrentHashMap<Square, List<Pair<Int, Int>>>()
 
-        /** The map tiles it asks of a block: those of its shape; of a block that only the margin of one tile reaches, those. */
+        /** The map tiles it asks of a block: those of its shape; of a block that only its margin reaches, those. */
         fun asked(s: Square): List<Pair<Int, Int>> = if (top < ROOT) emptyList() else asked.getOrPut(s) {
             val all = PieceKey.tiles(s.x, s.y, top)
             all.filter { (x, y) -> own.contains(x, y) }.ifEmpty { all.filter { (x, y) -> wide.contains(x, y) } }
