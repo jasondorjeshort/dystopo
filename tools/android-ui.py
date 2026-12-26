@@ -1167,8 +1167,13 @@ def shade_tap(dev, label, timeout=8):
     n = None
     deadline = time.time() + timeout
     while not n and time.time() < deadline:  # the shade's own button, never the app's chip of the same name under it
-        n = next((x for x in dev.nodes() if x["text"] == label and "systemui" in (x.get("pkg") or "") and x["bounds"]), None)
+        shade = [x for x in dev.nodes() if "systemui" in (x.get("pkg") or "") and x["bounds"]]
+        n = next((x for x in shade if x["text"] == label), None)
         if not n:
+            # T578b: under another app's notice (the system's "Set a screen lock") the app's own is folded and shows no buttons
+            fold = next((x for x in shade if (x.get("desc") or "") == "Expand"), None)
+            if fold:
+                dev.tap(fold)
             time.sleep(1)
     if n:
         dev.tap(n)
@@ -9461,7 +9466,7 @@ def route_build_notified_step(dev, args):
         cancelled = {}
 
         def cancel(_b):
-            cancelled["tapped"] = shade_tap(dev, "Cancel")
+            cancelled["tapped"] = shade_tap(dev, "Cancel", timeout=14)
 
         w = _rb_watch(dev, srv, until_states=("cancelled", "done"), on_running=cancel)
         out["cancel"] = {**w, **cancelled}
