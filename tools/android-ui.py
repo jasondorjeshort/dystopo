@@ -238,16 +238,16 @@ class Run:
                 shot = False
         if self.dev is not None and shot and "png" not in r:
             try:
-                r["png"] = self.dev.screencap(name + ("" if r["ok"] else "-failed"))[0]
+                r["png"] = self.dev.screencap(name + ("" if r["ok"] or r.get("skipped") else "-failed"))[0]
             except Exception:
                 pass
         r = {"step": name, "s": round(time.time() - t0, 1), **r, **({"emuReboot": reboot} if reboot else {})}
         self.steps.append(r)
-        print(f"[ui] {name}: {'ok' if r['ok'] else 'FAILED ' + str(r.get('error'))}", file=sys.stderr)
-        return r["ok"]
+        print(f"[ui] {name}: {'ok' if r['ok'] else 'skipped: ' + str(r['skipped']) if r.get('skipped') else 'FAILED ' + str(r.get('error'))}", file=sys.stderr)
+        return bool(r["ok"] or r.get("skipped"))
 
     def report(self, **extra):
-        ok = bool(self.steps) and all(s["ok"] for s in self.steps)
+        ok = bool(self.steps) and all(s["ok"] or s.get("skipped") for s in self.steps)  # T572b: a skipped step is not ok and turns nothing red
         return {"ok": ok, **extra, "steps": self.steps,
                 "screenshots": [s["png"] for s in self.steps if s.get("png")]}
 
@@ -4256,7 +4256,12 @@ def moved_area_problems(before, now, rows_before, rows_after):
         out.append(f"{now['lost']} tiles gone, {now['changed']} with other bytes: {now['examples']}")
     if now["loose"] + now["both"] > AREA_LOOSE or now["blocks"] < before - AREA_LOOSE:
         out.append(f"{now['blocks']} of {before} tiles are in blocks alone, {now['loose'] + now['both']} loose")
-    lost = [t for t in rows_before if t not in rows_after and not re.search(r"\d", t)]
+
+    def close(a, b):
+        """The same line but for a figure that is a little off: a size counted anew."""
+        x, y = ([float(n) for n in re.findall(r"\d+(?:\.\d+)?", t)] for t in (a, b))
+        return re.sub(r"\d+(?:\.\d+)?", "#", a) == re.sub(r"\d+(?:\.\d+)?", "#", b) and all(abs(p - q) <= max(1, 0.1 * p) for p, q in zip(x, y))
+    lost = [t for t in rows_before if not any(close(t, u) for u in rows_after)]
     if lost:
         out.append(f"Offline maps lost lines: {lost[:5]}")
     return out
@@ -4291,7 +4296,7 @@ def upgraded_area(dev, args, new_apk):
     def previous():
         if not args.server or not has_su(dev):
             st["skip"] = "no --server" if not args.server else "no su on this image: the stores cannot be read on a release build"
-            return {"ok": True, "skipped": st["skip"]}
+            return {"ok": None, "skipped": st["skip"]}
         install(dev, args.prev_apk)
         dev.shell("am", "start", "-W", "-n", ACTIVITY, timeout=60)
         dev.tap_text("^Not now$", timeout=15)
@@ -4313,7 +4318,7 @@ def upgraded_area(dev, args, new_apk):
 
     def moved():
         if st.get("skip"):
-            return {"ok": True, "skipped": st["skip"]}
+            return {"ok": None, "skipped": st["skip"]}
         out = dev.adb("install", "-r", new_apk, timeout=300, check_ok=False)
         if "Success" not in out:
             return fail(f"install -r: {out.strip()[-200:]}")

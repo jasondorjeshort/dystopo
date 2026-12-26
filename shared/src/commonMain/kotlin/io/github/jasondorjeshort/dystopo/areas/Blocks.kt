@@ -248,12 +248,15 @@ class BlockSet internal constructor(private val sets: Map<Pair<BlockLayer, Int>,
  * fills the map's squares. What a row says of an area goes by them: what lacks beyond them is wanted and fetched, and nobody who looks at the
  * area lacks it. Each zoom's cover is made when first asked for, once, whichever thread asks.
  */
-class OwnGround(private val ask: AreaAsk) {
+class OwnGround(val ask: AreaAsk) {
+    constructor(area: AreaOfInterest) : this(AreaAsk.of(area))
+
     private val deepest = maxOf(ask.mapDepth ?: 0, ask.elevationDepth ?: 0)
     private val fill by lazy { TileCover.of(ask.area, deepest) }
     private val at = List(AreaOfInterest.MAX_ZOOM + 1) { z -> lazy { if (z <= deepest) fill.ancestors(deepest - z) else TileCover.of(ask.area, z) } }
 
-    fun has(z: Int, x: Int, y: Int): Boolean = at[z].value.contains(x, y)
+    /** Beyond the deepest zoom of an area a tile is told by the one above it. */
+    fun has(z: Int, x: Int, y: Int): Boolean = minOf(z, AreaOfInterest.MAX_ZOOM).let { at[it].value.contains(x shr (z - it), y shr (z - it)) }
 
     /** Those of [key] down to [depth]. */
     fun tiles(key: BlockKey, depth: Int): BlockTiles {

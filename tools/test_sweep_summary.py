@@ -8,11 +8,15 @@ T292: the retry's classification on fixture logs of each device class, each outc
     python -I tools/test_sweep_summary.py
     python -I -m unittest discover -s tools -p test_sweep_summary.py
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
+import sys
 import tempfile
+from unittest import mock
 
 here = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("sweep_summary", os.path.join(here, "sweep-summary.py"))
@@ -87,6 +91,22 @@ try:
                                                                          {"step": "real-api", "ok": True, "skipped": "quota spent"}]}))
     got = summary.PARTS["update"](d, "update")
     assert got["skippedSteps"] == {"real-api": "quota spent"} and "error" not in got, got
+
+    # T572b: one that did not run and does not say ok: named, not red, and the summary's own list and first line have it.
+    write("areas.json", json.dumps({"part": "areas", "ok": True, "steps": [{"step": "blocks-area", "ok": True},
+                                                                           {"step": "blocks-move", "ok": None, "skipped": "no --old-apk"}]}))
+    got = summary.PARTS["areas"](d, "areas")
+    assert got == {"steps": {"blocks-area": True, "blocks-move": "skipped"}, "skippedSteps": {"blocks-move": "no --old-apk"}}, got
+    with tempfile.TemporaryDirectory() as e:
+        with open(os.path.join(e, "steps.tsv"), "w", encoding="utf-8") as f:
+            f.write("areas\t0\t12.0\t\n")
+        shutil.copy(os.path.join(d, "areas.json"), e)
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(sys, "argv", ["sweep-summary.py", e, "--no-sheet"]):
+            code = summary.main()
+        with open(os.path.join(e, "summary.json"), encoding="utf-8") as f:
+            s = json.load(f)
+        assert s["notRun"] == {"areas": {"blocks-move": "no --old-apk"}} and s["ok"] and s["verdict"] == "green" and not code, (code, s)
+        assert summary.head_line(s) == "GREEN (exit 0): not run: areas blocks-move", summary.head_line(s)
 
     # T154: the device tour's runs name the views whose tiles check counted a tile served before the baseline.
     os.makedirs(os.path.join(d, "device"))

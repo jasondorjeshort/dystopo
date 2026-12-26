@@ -63,9 +63,6 @@ internal class BlockMovePass(
     private class Walked(var area: MovingArea, val left: MutableSet<BlockKey>) {
         /** A reason to come back at the next start: something may go better then. */
         var again = false
-
-        /** A tile stays loose. */
-        var stays = false
     }
 
     fun run(): Stop {
@@ -108,14 +105,13 @@ internal class BlockMovePass(
             val ends = mover.move(key, on.map { it.area })
             ends.forEach(told)
             for (w in on) {
-                if (ends.any { it.left.isNotEmpty() }) w.stays = true
                 if (ends.any { it.state == State.BAD || it.state == State.UNSYNCED || Left.UNREADABLE in it.left || Left.UNSYNCED in it.left }) w.again = true
             }
             when {
                 ends.any { it.state == State.FULL } -> return Stop.FULL
                 ends.any { it.state == State.UNSURE } -> return Stop.UNSURE
                 ends.none { it.state == State.AGAIN } -> return null
-                ++tries == TRIES -> { on.forEach { it.again = true; it.stays = true }; return null }
+                ++tries == TRIES -> { on.forEach { it.again = true }; return null }
             }
         }
     }
@@ -139,7 +135,7 @@ internal class BlockMovePass(
     private var lastList: List<Areas.Record>? = null
 
     /**
-     * After an area's last block: the mark, where nothing of it is loose and blocks hold all of it. One with a hole keeps none, so its
+     * After an area's last block: the mark, where nothing its download takes is loose and blocks hold all of that. One with a hole keeps none, so its
      * row and the chip stay as they were until its next Update, which asks for that tile. What stays for good is noted, so that no
      * later start looks at it.
      */
@@ -148,7 +144,7 @@ internal class BlockMovePass(
         val r = records()?.firstOrNull { it.id == w.area.r.id } ?: return
         val a = area(r)
         val rest = a.rest(held.loose, names)
-        if (!w.stays && r.state == "done" && r.raise == null && a.inBlocksWhole(store) && rest.blocks.none { k -> names.any { a.own(it, k, names).count > 0 } }) mark(r.id)
+        if (r.state == "done" && r.raise == null && a.inBlocksWhole() && !a.lacksLoose(rest.blocks, names)) mark(r.id)
         notes.rest(r.id, rest.sum)
     }
 

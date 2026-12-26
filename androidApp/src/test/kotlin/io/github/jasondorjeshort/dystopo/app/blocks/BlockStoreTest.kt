@@ -192,7 +192,10 @@ class BlockStoreTest {
             assertFalse(missing(s)) // nothing has read it yet
             val h = s.copies(key).single()
             val (x, y) = (key.x shl 3) to (key.y shl 3)
+            val changes = s.changes
             assertEquals(TileAnswer.Unreadable, s.tile(h, 14, x + 7, y + 7))
+            assertEquals(TileAnswer.Unreadable, s.tile(h, 14, x + 7, y + 7))
+            assertEquals(changes + 1, s.changes, "who keeps what it looked up is told once")
             for (i in 0 until 64 - 1) assertContentEquals(c.tiles[21 + i]!!.bytes, s.tile(h, 14, x + i % 8, y + i / 8).here().bytes)
             assertEquals(emptyList(), s.trouble().aside)
             assertEquals(1, s.trouble().damagedTiles.size)

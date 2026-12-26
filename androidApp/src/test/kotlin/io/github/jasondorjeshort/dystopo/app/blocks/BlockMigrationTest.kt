@@ -4,9 +4,11 @@ import io.github.jasondorjeshort.dystopo.app.areas.AreaCopies
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.areas.CachedRows
 import io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList
+import io.github.jasondorjeshort.dystopo.app.areas.TiledAreas
 import io.github.jasondorjeshort.dystopo.app.areas.WantBook
 import io.github.jasondorjeshort.dystopo.app.areas.WantedBlocks
 import io.github.jasondorjeshort.dystopo.app.areas.blocksOnlyAfter
+import io.github.jasondorjeshort.dystopo.app.areas.movedAtDownload
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockMover.Left
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockMover.State
 import io.github.jasondorjeshort.dystopo.app.online.Between
@@ -30,9 +32,11 @@ import io.github.jasondorjeshort.dystopo.areas.BlockWant
 import io.github.jasondorjeshort.dystopo.areas.CellProgress
 import io.github.jasondorjeshort.dystopo.areas.Cells
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
+import io.github.jasondorjeshort.dystopo.areas.TileCover
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.HeldBlock
+import io.github.jasondorjeshort.dystopo.packs.HeldHere
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -47,6 +51,8 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** T572b: an area's loose tiles become a block, and none is lost whatever happens in the middle. Mount Rainier's south side, public. */
@@ -120,9 +126,10 @@ class BlockMigrationTest {
         private fun names() = HashSet<String>().also { s -> cache.forEachKey { k -> s += k.split('/').let { "${it[0]}/${it[1]}" } } }.sorted()
         /** The tiles of [layer] a download takes: with [wholeCells] fewer of the elevation than the area pins. */
         fun takes(r: Areas.Record, layer: BlockLayer) = if (wholeCells) wants.takes(r, layer) else coverOf(r)
+        private fun takesAtMost(r: Areas.Record): (BlockLayer) -> Map<Int, TileSet> = { if (wholeCells) wants.takesAtMost(r, it) else coverOf(r) }
         fun moving(r: Areas.Record): MovingArea = moving(r) { takes(r, it) }
         fun moving(r: Areas.Record, takes: (BlockLayer) -> Map<Int, TileSet>): MovingArea =
-            MovingArea(r, mapOf("osm" to osm, "dem" to demCopies), { ledger.records(it) }, { coverOf(r) }, takes) { c, cover -> copies(r, c, cover) }
+            MovingArea(r, mapOf("osm" to osm, "dem" to demCopies), { ledger.records(it) }, { coverOf(r) }, takes, takesAtMost(r)) { of, c, cover -> copies(of, c, cover) }
         private fun mover() = BlockMover(
             store, held, { wants.now() }, ::names, { cache.remove(it); onStep("REMOVED", File(it)) }, { sure }, { download }, { c, z, b -> coarse(c, z, b) }, { room },
         )
@@ -141,7 +148,7 @@ class BlockMigrationTest {
             return BlockMovePass(
                 { list }, { moving(it) }, held, store, names(), mover(), MoveNotes(File(dir, "no_backup/blocks-move.json")), ahead,
                 begin = { ids -> if (saves) ids.forEach { id -> change(id) { it.copy(moved = true) } }; onStep("SAVED", dir); saves },
-                mark = { id -> change(id) { r -> r.copy(blocksOnly = blocksOnlyAfter(r, looseLeft = false) { copies(r).anyLoose() }) } },
+                mark = { id -> change(id) { r -> r.copy(blocksOnly = blocksOnlyAfter(r, looseLeft = false) { copies(r).anyLoose(takesAtMost(r)) }) } },
                 next = { done, of -> next(done, of).also { if (it) looked++ } },
             ).run()
         }
@@ -791,14 +798,74 @@ class BlockMigrationTest {
         assertTrue(p.looked < p.store.all().size + 1, "a block of two areas is looked at once: ${p.looked}")
         p.list!!.forEach { assertTrue(it.moved && it.blocksOnly, "$it") }
         // The area pins more elevation than its download takes; asked for all of that, no area would ever get its mark.
-        assertTrue(p.moving(r).inBlocksWhole(p.store))
-        assertFalse(p.moving(r) { p.coverOf(r) }.inBlocksWhole(p.store))
+        assertTrue(p.moving(r).inBlocksWhole())
+        assertFalse(p.moving(r) { p.coverOf(r) }.inBlocksWhole())
         // The chip says of the marked area by its tiles what it said by its outline, at the zooms it asks at.
         val m = p.list!![0]
         assertFalse(Areas.byOutline(m))
-        val held = AreaCopies.byTiles(p.copies(m).holding(), m.area.maxZoom, m.area.maxZoom)
-        for (z in 13..15) io.github.jasondorjeshort.dystopo.areas.TileCover.of(m.area, z).forEachRow { y, x0, x1 -> for (x in x0..x1) assertTrue(held(z, x, y), "$z/$x/$y") }
+        val held = p.chip(m).cells!!
+        for (z in 13..15) TileCover.of(m.area, z).forEachRow { y, x0, x1 -> for (x in x0..x1) assertTrue(held(z, x, y), "$z/$x/$y") }
         assertEquals(BlockMovePass.Stop.NOTHING, p.pass())
+    }
+
+    /** What the chip counts of the marked area [r], as `Areas.holdings` has it. */
+    private fun Phone.chip(r: Areas.Record, kept: TiledAreas = TiledAreas(), h: io.github.jasondorjeshort.dystopo.packs.Holdings.Holding = copies(r).holding()) = kept.holding(h, r.area, r.blocksOnly, held.changes)
+
+    /**
+     * In a wide view the chip counts a square by the ground the area has in it. At the area's edge a square is mostly ground no download took,
+     * and above the blocks nothing lies at its own zoom that says anything; still a whole area reads as held to its edge, as by its outline.
+     */
+    @Test
+    fun aWholeAreaIsHeldInWideViewsToItsEdge() {
+        val p = Phone()
+        p.wholeCells = true
+        p.list = listOf(area(top = 15, from = 0.3, to = 0.6))
+        p.downloaded(p.list!!.single())
+        p.pass()
+        val m = p.list!!.single()
+        assertTrue(m.blocksOnly)
+        assertFalse(p.held.has(dem1, 15, 5292, 11532, "png"), "in the z12 square at its edge, and never downloaded")
+        fun check(zooms: Iterable<Int>, but: (Int, Int, Int) -> Boolean = { _, _, _ -> false }) {
+            val held = p.chip(m).cells!!
+            for (z in zooms) TileCover.of(m.area, z).forEachRow { y, x0, x1 ->
+                for (x in x0..x1) assertEquals(!but(z, x, y), held(z, x, y), "$z/$x/$y")
+                assertFalse(held(z, x1 + 1, y), "$z/${x1 + 1}/$y: beside it")
+            }
+        }
+        check(8..15)
+        for (cells in listOf(1, 4, 16)) assertEquals(HeldHere.Verdict.ALL, HeldHere.held(m.area.bounds, HeldHere.Ask("full", routing = false), listOf(p.chip(m)), cells).verdict, "in $cells squares")
+        // One of its blocks is gone: every square over it says so, the one beside it does not.
+        p.store.delete(p.store.files(dem).map { it.id })
+        check(8..13) { z, x, y -> dem.x shr (13 - z) == x && dem.y shr (13 - z) == y }
+        // Of one that is not finished a wide view says nothing, as before.
+        assertFalse(p.chip(m.copy(state = "partial", blocksOnly = false)).cells!!(10, 165, 360))
+    }
+
+    /** The chip asks once a second: what it looked up of an area in blocks is kept until something changes on the phone. */
+    @Test
+    fun theChipLooksAgainOnlyAfterAChange() {
+        val p = Phone()
+        p.list = listOf(area())
+        p.downloaded(p.list!!.single())
+        p.pass()
+        val m = p.list!!.single()
+        assertTrue(m.blocksOnly)
+        val kept = TiledAreas()
+        val h = p.copies(m).holding()
+        val first = p.chip(m, kept, h)
+        assertTrue(first.cells!!(13, dem.x, dem.y))
+        assertSame(first, p.chip(m, kept, h))
+        val file = p.saved(dem).single()
+        val at = File(p.store.root, file.id)
+        p.store.close()
+        at.writeBytes(at.readBytes().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() })
+        assertSame(first, p.chip(m, kept, h), "nobody has read it yet")
+        assertEquals(TileAnswer.Unreadable, p.store.tile(file, 14, dem.x * 2 + 1, dem.y * 2 + 1))
+        val then = p.chip(m, kept, h)
+        assertNotSame(first, then)
+        assertFalse(then.cells!!(13, dem.x, dem.y))
+        assertTrue(then.cells!!(13, dem.x + 1, dem.y))
+        assertNotSame(p.chip(m.copy(blocksOnly = false), kept, h), p.chip(m.copy(blocksOnly = false), kept, h), "loose tiles come and go untold")
     }
 
     /** The user sees of it what they saw before, until their next Update asks for the tile that is missing. */
@@ -828,11 +895,11 @@ class BlockMigrationTest {
 
     /**
      * Elevation that was only viewed, in the ring the area pins and its download does not take. In a block the area wants it is kept aside
-     * with it; in one it does not want it stays loose, the area as it was, and no start looks at it again.
+     * with it; in one it does not want it stays loose, as does one that cannot move at all. The area gets its mark either way.
      */
     @Test
-    fun elevationViewedBesideTheAreaIsNotLost() {
-        for (z in listOf(14, 13)) {
+    fun elevationViewedBesideTheAreaDoesNotHoldTheMarkBack() {
+        for ((z, coarse) in listOf(14 to false, 13 to false, 14 to true)) {
             val p = Phone()
             p.wholeCells = true
             val r = small()
@@ -840,12 +907,139 @@ class BlockMigrationTest {
             p.downloaded(r)
             val beside = (all(z, p.coverOf(r).getValue(z)) - all(z, p.takes(r, BlockLayer.ELEVATION).getValue(z))).first()
             p.put(dem1, beside)
+            if (coarse) p.coarse = { _, _, b -> b.contentEquals(bytes(dem1, beside)) }
             assertEquals(BlockMovePass.Stop.DONE, p.pass())
-            assertEquals(if (z == 14) emptySet() else setOf(name(dem1, beside)), p.loose())
+            assertEquals(if (z == 14 && !coarse) emptySet() else setOf(name(dem1, beside)), p.loose())
             p.allThere(dem1, listOf(beside))
-            assertEquals(listOf(r.copy(moved = true, blocksOnly = z == 14)), p.list, "with a loose tile no mark, so that is still pinned")
+            assertEquals(listOf(r.copy(moved = true, blocksOnly = true)), p.list, "z$z $coarse")
             assertEquals(BlockMovePass.Stop.NOTHING, p.pass())
         }
+    }
+
+    /** Overview tiles of a view above the area's zooms: they go with it where they can, and one that cannot does not hold the mark back. */
+    @Test
+    fun overviewTilesDoNotHoldTheMarkBack() {
+        val p = Phone()
+        p.wholeCells = true
+        p.list = listOf(small())
+        p.downloaded(p.list!!.single())
+        val at = (0..7).map { z -> Triple(z, 330 shr (11 - z), 720 shr (11 - z)) }
+        at.forEach { p.put(osm1, it, if (it.first == 3) "<html>".toByteArray() else bytes(osm1, it)) }
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertEquals(setOf(name(osm1, at[3])), p.loose())
+        p.allThere(osm1, at - at[3])
+        assertTrue(p.list!!.single().blocksOnly)
+    }
+
+    /**
+     * A finished area in blocks, an older app over it that saves the list and downloads the area again, then this one: every tile lies in
+     * both places. The walk takes the loose one of each pair, writes nothing, and the mark is back.
+     */
+    @Test
+    fun whatAnOlderAppFetchedAgainGoes() {
+        val p = Phone()
+        p.wholeCells = true
+        p.list = listOf(small())
+        p.downloaded(p.list!!.single())
+        val all = p.loose()
+        p.pass()
+        val marked = p.list!!
+        assertTrue(marked.single().blocksOnly)
+        val files = p.store.all().map { it.id }.toSet()
+        p.list = marked.map { it.copy(moved = false, blocksOnly = false) }
+        p.downloaded(p.list!!.single())
+        assertEquals(all, p.loose())
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertEquals(emptySet(), p.loose())
+        assertEquals(files, p.store.all().map { it.id }.toSet())
+        assertEquals(marked, p.list)
+        assertEquals(BlockMovePass.Stop.NOTHING, p.pass())
+    }
+
+    /**
+     * One the area's download takes does, though blocks have a tile for each place and the area does not read the copy it is of: with the mark
+     * the area would no longer keep it.
+     */
+    @Test
+    fun aLooseTileTheAreaNeedsHoldsTheMarkBack() {
+        for (layer in BlockLayer.entries) {
+            val p = Phone()
+            p.wholeCells = true
+            p.list = listOf(small())
+            p.downloaded(p.list!!.single())
+            p.pass()
+            assertTrue(p.list!!.single().blocksOnly)
+            // As an app before the blocks left it whose download met a newer version: one tile, fetched for the area, and no whole one.
+            p.list = p.list!!.map { it.copy(blocksOnly = false) }
+            val t = p.takes(small(), layer).getValue(14).let { s -> var f: Triple<Int, Int, Int>? = null; s.forEachRow { y, x0, _ -> f = Triple(14, x0, y) }; f!! }
+            val newer = if (layer == BlockLayer.MAP) "s/osm@v2" else "s/dem@v2"
+            p.put(newer, t, "<html>".toByteArray())
+            p.fetched(newer, listOf(t))
+            assertTrue(p.moving(p.list!!.single()).inBlocksWhole())
+            assertEquals(BlockMovePass.Stop.DONE, p.pass())
+            assertEquals(setOf(name(newer, t)), p.loose(), "$layer")
+            assertFalse(p.list!!.single().blocksOnly, "$layer: it may be the only copy at that version")
+        }
+    }
+
+    /** Blocks of a copy the area does not read are not its own for the chip, so they give no mark: with it the area would read as missing them. */
+    @Test
+    fun blocksOfACopyItDoesNotReadGiveNoMark() {
+        val p = Phone()
+        p.wholeCells = true
+        p.list = listOf(small())
+        p.downloaded(p.list!!.single())
+        // The z14 of the map came at another version, by a source that moved on.
+        val z14 = p.loose().filter { it.startsWith("$osm1/14/") }.map { k -> k.split('/').let { (_, _, z, x, y) -> Triple(z.toInt(), x.toInt(), y.substringBefore('.').toInt()) } }
+        z14.forEach { p.cache.remove(name(osm1, it)) }
+        p.fill("s/osm@v2", z14)
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertEquals(emptySet(), p.loose(), "it moved all the same")
+        val r = p.list!!.single()
+        assertFalse(r.blocksOnly)
+        assertFalse(p.moving(r).inBlocksWhole())
+        assertTrue(Areas.byOutline(r), "the chip takes it at its outline, as before")
+        // Once the area reads that version too, both say it is whole.
+        p.osm = listOf(osm1, "s/osm@v2")
+        assertTrue(p.moving(r).inBlocksWhole())
+        assertTrue(p.chip(r.copy(blocksOnly = true)).cells!!(13, dem.x, dem.y))
+    }
+
+    /** A download of an area that an app before the blocks made takes the loose tiles itself, and the mover may never look at it again. */
+    @Test
+    fun aDownloadBeforeTheFirstWalkSaysThatTilesMoved() {
+        val old = small()
+        assertTrue(movedAtDownload(old), "never walked, and may have loose tiles")
+        assertTrue(movedAtDownload(old.copy(moved = true, blocksOnly = true)))
+        assertFalse(movedAtDownload(old.copy(blocksOnly = true)), "made in blocks by this app")
+        assertFalse(movedAtDownload(null), "a new area")
+        val start = java.io.File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
+        assertTrue("moved = movedAtDownload(old)" in start)
+    }
+
+    /** [Areas] saves the mark and only then lets anybody read it. */
+    @Test
+    fun theMarkOfMovingIsOnTheDiskBeforeItIsRead() {
+        val mark = java.io.File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/Areas.kt").readText().substringAfter("internal fun markMoved(").substringBefore("\n    }\n")
+        assertTrue(mark.indexOf("write(") in 0 until mark.indexOf("if (!saved) return false"), mark)
+        assertTrue(mark.indexOf("if (!saved) return false") < mark.indexOf("records.putAll("), mark)
+        assertTrue(mark.indexOf("records.putAll(") < mark.indexOf("changed(save = false)"), mark)
+    }
+
+    /** Open sea is a map tile of no bytes. The cache writes it as one byte; in a block it is held and empty. */
+    @Test
+    fun anEmptyMapTileMoves() {
+        val p = Phone()
+        p.fill(osm1, tiles(map))
+        val sea = tiles(map).last()
+        p.put(osm1, sea, ByteArray(0))
+        val end = p.move(map).single()
+        assertEquals(listOf<Any?>(State.COMMITTED, 85, emptyMap<Left, Int>()), listOf(end.state, end.moved, end.left), end.why)
+        assertEquals(emptySet(), p.loose())
+        assertTrue(p.held.has(osm1, sea.first, sea.second, sea.third, "pbf"))
+        assertContentEquals(ByteArray(0), p.held.read(osm1, sea.first, sea.second, sea.third, "pbf"))
+        assertEquals(BlockTiles.whole(map, 14), p.held.inBlocks(osm1, map))
+        assertEquals(emptyList(), p.move(map), "nothing is left to do")
     }
 
     /** A walk that ends between an area's last block and its mark leaves a finished area with nothing loose and no mark. */

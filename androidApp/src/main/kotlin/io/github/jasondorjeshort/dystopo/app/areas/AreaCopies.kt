@@ -14,11 +14,14 @@ import io.github.jasondorjeshort.dystopo.areas.CellBlocks
 import io.github.jasondorjeshort.dystopo.areas.CellKey
 import io.github.jasondorjeshort.dystopo.areas.CellRecord
 import io.github.jasondorjeshort.dystopo.areas.Cells
+import io.github.jasondorjeshort.dystopo.areas.OwnGround
 import io.github.jasondorjeshort.dystopo.areas.TileSet
+import io.github.jasondorjeshort.dystopo.packs.HeldHere
 import io.github.jasondorjeshort.dystopo.packs.HeldPart
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
 import io.github.jasondorjeshort.dystopo.packs.VectorProfile
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * T572a (ADR 0089): which of the tiles on the phone are one area's, copy by copy, in either store; what its holding
@@ -100,10 +103,14 @@ internal class AreaCopies(
         }
     }
 
-    /** Whether any tile this area asks for lies loose under a copy its tiles may be of, whoever fetched it: until then it is not in blocks alone. */
-    fun anyLoose(): Boolean {
+    /**
+     * Whether any tile that a download of this area takes ([takes]: [WantedBlocks.takesAtMost]) lies loose under a copy its tiles may be of,
+     * whoever fetched it: until then it is not in blocks alone. It asks for a little more elevation than that, and what is loose there was
+     * only viewed: T572b, that alone does not count.
+     */
+    fun anyLoose(takes: (BlockLayer) -> Map<Int, TileSet>): Boolean {
         val spans = SpanList()
-        for (layer in BlockLayer.entries) for (copy in copies[layer.route].orEmpty()) for ((z, tiles) in cover) {
+        for (layer in BlockLayer.entries) for (copy in copies[layer.route].orEmpty()) for ((z, tiles) in takes(layer)) {
             if (layer == BlockLayer.ELEVATION && (dem == null || z > dem.maxZoom)) continue
             tiles.forEachRow { y, x0, x1 -> held.loose.spans(copy, ext(layer), z, y, x0, x1, spans) }
             if (spans.unionLength() > 0) return true
@@ -196,26 +203,66 @@ internal class AreaCopies(
     }
 
     companion object {
+        /** T572b: which of [tiles] none of the [parts] of a block holds; for the chip ([byTiles]) and for the mark the mover gives. */
+        fun lacking(parts: List<HeldPart>, tiles: BlockTiles): BlockTiles = parts.fold(tiles) { left, p -> left - p.tiles }
+
         /**
          * What of [h] counts as held for the chip and the Download button ([io.github.jasondorjeshort.dystopo.packs.HeldHere]), told by
-         * its tiles: a square of zoom z whose map tile and every deeper one down to the area's detail are there, the elevation's
-         * likewise ([demTop] its deepest, null without any). A square above the blocks is not: that says nothing of what is under it. The
-         * answers are kept, so it is made anew for each question.
+         * its tiles: a square the area touches whose map tile and every deeper one down to the area's detail are there, the elevation's
+         * likewise ([demTop] its deepest, null without any). Of the square only what lies on the area's own [ground] is asked for: at its
+         * edge a square of a wide view is mostly ground it never had.
+         *
+         * A square above the blocks (z10 and coarser) is asked only of an area that is there whole ([wide]), by what lies under it: of an
+         * unfinished one it says nothing, and there it would look through all of it for each question. The answers are kept: it is good
+         * for as long as nothing changes on the phone ([TiledAreas]).
          */
-        fun byTiles(h: Holdings.Holding, vectorTop: Int, demTop: Int?): (Int, Int, Int) -> Boolean {
-            val seen = java.util.concurrent.ConcurrentHashMap<BlockKey, BlockTiles>()
-            fun has(layer: BlockLayer, z: Int, x: Int, y: Int): Boolean {
-                val key = BlockKey.of(layer, z, x, y) ?: return false
-                return seen.getOrPut(key) { h.partsOf(key).fold(BlockTiles()) { t, p -> t + p.tiles } }.has(BlockTiles.index(key, z, x, y))
+        fun byTiles(h: Holdings.Holding, ground: OwnGround, demTop: Int?, wide: Boolean): (Int, Int, Int) -> Boolean {
+            val a = ground.ask.area
+            val lacking = ConcurrentHashMap<BlockKey, BlockTiles>()
+            fun lacks(key: BlockKey, top: Int) = lacking.getOrPut(key) {
+                var t = BlockTiles()
+                BlockTiles.forEach(key, minOf(top, key.holds)) { z, x, y -> if (z >= a.minZoom) t = t.plus(BlockTiles.index(key, z, x, y)) }
+                if (t.count == 0) t else lacking(h.partsOf(key), t)
             }
-            fun down(layer: BlockLayer, z: Int, x: Int, y: Int, top: Int): Boolean = when {
-                z > top -> has(layer, top, x shr (z - top), y shr (z - top))
-                !has(layer, z, x, y) -> false
-                z == top -> true
-                else -> (0..3).all { down(layer, z + 1, x * 2 + (it and 1), y * 2 + (it shr 1), top) }
+            fun down(layer: BlockLayer, z: Int, x: Int, y: Int, top: Int): Boolean {
+                if (z > top) return down(layer, top, x shr (z - top), y shr (z - top), top)
+                if (z >= BlockLayer.MAP.root || z == top) {
+                    val key = BlockKey.of(layer, z, x, y) ?: return false
+                    val left = lacks(key, top)
+                    if (left.has(BlockTiles.index(key, z, x, y))) return false
+                    if (z == top || !key.isTrunk && left.count == 0) return true
+                }
+                return (0..3).all { i -> (x * 2 + (i and 1)).let { cx -> (y * 2 + (i shr 1)).let { cy -> !ground.has(z + 1, cx, cy) || down(layer, z + 1, cx, cy, top) } } }
             }
-            val mapTop = vectorTop // an area at full detail asks to z15, where no source has a map tile
-            return { z, x, y -> z >= BlockLayer.MAP.root && down(BlockLayer.MAP, z, x, y, mapTop) && (demTop == null || down(BlockLayer.ELEVATION, z, x, y, demTop)) }
+            val mapTop = minOf(a.maxZoom, BlockLayer.MAP.deepest) // an area at full detail asks to z15, where no source has a map tile
+            val said = ConcurrentHashMap<Triple<Int, Int, Int>, Boolean>()
+            return { z, x, y ->
+                (wide || z >= BlockLayer.MAP.root) && ground.has(z, x, y) &&
+                    said.getOrPut(Triple(z, x, y)) { down(BlockLayer.MAP, z, x, y, mapTop) && (demTop == null || down(BlockLayer.ELEVATION, z, x, y, demTop)) }
+            }
         }
     }
+}
+
+/**
+ * T572b: the areas that count for the chip by their tiles ([AreaCopies.byTiles]). It asks once a second, over a wide view for all an area
+ * has, so what was looked up of an area in blocks alone is kept until a block comes, goes or is found damaged ([BothStores.changes]).
+ */
+internal class TiledAreas {
+    private class Kept(val of: Holdings.Holding, val changes: Long, val ground: OwnGround, val holding: HeldHere.Holding)
+
+    private val kept = ConcurrentHashMap<String, Kept>()
+
+    /** [h] on the ground of [a]; [whole]: it is held whole and none of its tiles is loose. [changes]: the store's now. */
+    fun holding(h: Holdings.Holding, a: AreaOfInterest, whole: Boolean, changes: Long): HeldHere.Holding {
+        val was = kept[h.id]?.takeIf { it.ground.ask.area == a }
+        if (whole && was != null && was.of === h && was.changes == changes) return was.holding
+        val ground = was?.ground ?: OwnGround(a)
+        val demTop = a.demMaxZoom ?: a.maxZoom
+        return HeldHere.Holding(h.name, HeldHere.Kind.AREA, a.bounds, a.maxZoom, demTop, routing = false, cells = AreaCopies.byTiles(h, ground, demTop.takeIf { h.dem != null }, whole))
+            .also { kept[h.id] = Kept(h, changes, ground, it) }
+    }
+
+    /** The others are forgotten. */
+    fun keep(ids: Set<String>) { kept.keys.retainAll(ids) }
 }

@@ -3,7 +3,9 @@ quiet fixtures' tags, the Diagnostics row's reading and the corridor width case.
 
     python -I tools/test_android_ui.py
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -2123,8 +2125,16 @@ print("test_android_ui (T534): ok")
 _kept = {"lost": 0, "changed": 0, "examples": [], "loose": 30, "blocks": 900, "both": 0}
 assert ui.moved_area_problems(930, _kept, ["Your areas", "Around here, 25 December", "12 MB"], ["Your areas", "Around here, 25 December", "11 MB"]) == []
 for _more, _rows, _before, _says in (({"lost": 1}, [], 930, "1 tiles gone"), ({"changed": 2}, [], 930, "2 with other bytes"), ({"both": 80}, [], 930, "110 loose"),
-                                     ({"blocks": 100}, [], 930, "100 of 930"), ({}, ["Your areas"], 930, "lost lines: ['Your areas']"), ({}, [], 40, "no area")):
+                                     ({"blocks": 100}, [], 930, "100 of 930"), ({}, ["Your areas"], 930, "lost lines: ['Your areas']"), ({}, ["90 MB"], 930, "lost lines: ['90 MB']"), ({}, [], 40, "no area")):
     _got = ui.moved_area_problems(_before, {**_kept, **_more}, _rows, [])
     assert len(_got) == 1 and _says in _got[0], (_says, _got)
+# A figure may be a little off, no more; and a step that did not run is no ok, stops nothing after it and turns nothing red.
+for _after, _bad in (("91 MB", 0), ("Downloading 90 MB", 1), ("70 MB", 1)):
+    assert len(ui.moved_area_problems(930, _kept, ["90 MB"], [_after])) == _bad, _after
+_run = ui.Run()
+with contextlib.redirect_stderr(io.StringIO()) as _err:
+    assert _run.step("survived", lambda: {"ok": True}) and _run.step("area-previous", lambda: {"ok": None, "skipped": "no --server"})
+_rep = _run.report()
+assert _rep["ok"] and _rep["steps"][1]["ok"] is None and "area-previous: skipped: no --server" in _err.getvalue(), (_rep, _err.getvalue())
 print("test_android_ui (T572b): ok")
 # end T572b
