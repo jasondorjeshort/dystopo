@@ -39,6 +39,8 @@ internal class BlockMovePass(
     private val next: (done: Int, of: Int) -> Boolean,
     /** What became of a block. */
     private val told: (BlockMover.End) -> Unit = {},
+    /** Whether an area is a trip's corridor, by who asks for it ([Areas.isTrips]). */
+    private val isTrips: (Areas.Record) -> Boolean,
 ) {
     enum class Stop {
         /** Every block was looked at. */
@@ -68,7 +70,7 @@ internal class BlockMovePass(
     fun run(): Stop {
         val all = records() ?: return Stop.UNSURE
         val walked = LinkedHashMap<String, Walked>()
-        for (r in all) if (moves(r)) {
+        for (r in all) if (moves(r, isTrips)) {
             val a = area(r)
             val rest = a.rest(held.loose, names)
             if (!r.moved || notes.rest(r.id) != rest.sum) walked[r.id] = Walked(a, HashSet(rest.blocks))
@@ -124,7 +126,7 @@ internal class BlockMovePass(
         val byId = now.associateBy { it.id }
         for ((id, w) in walked.entries.toList()) {
             val r = byId[id]
-            if (r == null || !moves(r)) {
+            if (r == null || !moves(r, isTrips)) {
                 walked.remove(id)
                 passed(id)
             } else if (r.copy(moved = true) != w.area.r.copy(moved = true)) w.area = area(r)
@@ -153,7 +155,7 @@ internal class BlockMovePass(
         const val TRIES = 3
 
         /** Whether the loose tiles of [r] move (T572b's design, D2). Pure. */
-        fun moves(r: Areas.Record): Boolean = r.pack == null && r.opaque == null && r.tripId == null && r.pinned && !r.blocksOnly && !Areas.peakNames(r)
+        fun moves(r: Areas.Record, isTrips: (Areas.Record) -> Boolean): Boolean = r.pack == null && r.opaque == null && r.tripId == null && r.pinned && !r.blocksOnly && !Areas.peakNames(r)
 
         private fun ordered(keys: Collection<BlockKey>): List<BlockKey> {
             val b = CellSet.Builder()

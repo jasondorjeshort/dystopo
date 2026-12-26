@@ -123,6 +123,18 @@ class RoadsRowsTest {
         assertEquals(emptyList(), gone(rec(usRoads, us.name)), "whole")
     }
 
+    /** T573c: a Remove cut by a kill after the area left the list: the next start takes its row, by the same rule, and never by a list that may lack an area. */
+    @Test
+    fun aStartTakesTheRowThatACutRemoveLeft() {
+        val part = rec(usRoads, us.name, state = "partial", bytes = 4_000)
+        fun left(vararg list: Areas.Record, ready: Boolean = true, partly: Boolean = false, unreadable: Int = 0, came: Boolean = true) =
+            RoadsRows.leftOver(ListState(list.toList(), ready, partly, unreadable)) { it == part.id && came }
+        assertEquals(listOf(part.id), left(part))
+        assertEquals(emptyList(), left(part, rec(paradise)))
+        assertEquals(emptyList(), left(part, came = false))
+        assertEquals(listOf(emptyList(), emptyList(), emptyList<String>()), listOf(left(part, ready = false), left(part, partly = true), left(part, unreadable = 1)))
+    }
+
     @Test
     fun aRoadsRowsManifestIsItsZoomSevenVectorTilesAloneWithNoMargin() {
         val m = AreaDownload.localManifest(usRoads, "https://example.invalid")

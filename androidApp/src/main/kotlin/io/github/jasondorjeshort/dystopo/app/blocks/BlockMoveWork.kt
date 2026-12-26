@@ -223,7 +223,7 @@ internal class BlockMoveDriver(private val app: DystopoApp, private val ahead: M
             },
             service.heldReader, service.blocks, names, mover, notes, ahead,
             begin = { Areas.markMoved(it) }, mark = { Areas.markBlocks(it, looseLeft = false) },
-            next = { done, of -> if (!moving) lookMs = (System.nanoTime() - t0) / 1e6; next(done, of) }, told = ::told,
+            next = { done, of -> if (!moving) lookMs = (System.nanoTime() - t0) / 1e6; next(done, of) }, told = ::told, isTrips = Areas::isTrips,
         )
     }
 

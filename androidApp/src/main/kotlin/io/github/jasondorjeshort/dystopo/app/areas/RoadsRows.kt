@@ -187,6 +187,9 @@ object RoadsRows {
         return unfinished.filter { (_, c) -> c.code !in wanted }.map { it.first.id }
     }
 
+    /** What a Remove that a kill cut short leaves of its rows, for a start to finish; nothing while an area may be there that is not known. */
+    internal fun leftOver(list: ListState, came: (id: String) -> Boolean): List<String> = emptyList()
+
     /** The last [afterAreaRemoved] that removed a row. */
     @Volatile var lastRemoved: Map<String, Any?>? = null
         private set

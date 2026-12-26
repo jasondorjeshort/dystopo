@@ -140,6 +140,8 @@ class BlockMigrationTest {
 
         // One walk over all areas, as at an opening.
         val ahead = MoveAhead { false }
+        /** The areas the user asked for that a trip joined. */
+        var users = emptySet<String>()
         var saves = true
         var looked = 0
         var next: (Int, Int) -> Boolean = { _, _ -> true }
@@ -151,7 +153,7 @@ class BlockMigrationTest {
                 { list }, { moving(it) }, held, store, names(), mover(), MoveNotes(File(dir, "no_backup/blocks-move.json")), ahead,
                 begin = { ids -> if (saves) ids.forEach { id -> change(id) { it.copy(moved = true) } }; onStep("SAVED", dir); saves },
                 mark = { id -> change(id) { r -> r.copy(blocksOnly = blocksOnlyAfter(r, looseLeft = false) { copies(r).anyLoose(takesAtMost(r)) }) } },
-                next = { done, of -> next(done, of).also { if (it) looked++ } },
+                next = { done, of -> next(done, of).also { if (it) looked++ } }, isTrips = { it.tripId != null && it.id !in users },
             ).run()
         }
 
@@ -1126,6 +1128,19 @@ class BlockMigrationTest {
         assertTrue(p.list!!.single().blocksOnly)
     }
 
+    /** T573c: whose an area is its asks say, not the trip its record names. */
+    @Test
+    fun theUsersAreaMovesThoughATripJoinedIt() {
+        val p = Phone()
+        val r = area().copy(tripId = "t")
+        p.fill(osm1, tiles(map))
+        p.list = listOf(r)
+        p.users = setOf(r.id)
+        assertTrue(BlockMovePass.moves(r) { false })
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertTrue(p.loose().size < 85, "${p.loose().size}")
+    }
+
     @Test
     fun whatIsNotMoved() {
         val r = area()
@@ -1134,7 +1149,7 @@ class BlockMigrationTest {
             "of a newer app" to r.copy(opaque = Areas.Record.Opaque(emptyMap(), "a newer version")),
         )
         for ((what, n) in not) {
-            assertFalse(BlockMovePass.moves(n), what)
+            assertFalse(BlockMovePass.moves(n) { it.tripId != null }, what)
             val p = Phone()
             p.fill(osm1, tiles(map))
             p.list = listOf(n)

@@ -320,7 +320,7 @@ class Asks(unittest.TestCase):
             "depth": {"corridor": 15, "read": 15}, "cut": {"fetched": 40, "corridors": 0, "changed": 0},
             "ahead": {"saved": AHEAD, "beside": {**AHEAD, "fetched": 60, "alreadyCached": 30, "bytes": 900_000}},
             "peaks": {"first": 40, "second": 42, "shared": 20, "freed": 20, "lost": 0, "left": 0, "changed": 0},
-            "roads": {"part": {"brought": 60, "lost": 0, "listed": True}, "whole": {"brought": 300, "lost": 0, "listed": True}, "left": 0, "came": {"brought": 50, "listed": False, "left": 0}}}
+            "roads": {"part": {"brought": 60, "lost": 0, "listed": True}, "whole": {"brought": 300, "lost": 0, "listed": True, "isWhole": True}, "left": 0, "came": {"brought": 50, "listed": False, "left": 0}}}
 
     def test_what_the_apps_own_asks_get_wrong(self):
         self.assertEqual(part.asks_problems(self.GOOD), [])
@@ -335,11 +335,19 @@ class Asks(unittest.TestCase):
                         (of("peaks", second=0), "kept 40 and 0"), (of("peaks", freed=0), "freed 0"), (of("peaks", shared=0), "share no tile"),
                         (shallow, "saved to z13 and read ahead to z15"), (of("cut", fetched=0), "was not under way"), (of("cut", corridors=1), "1 corridors left"), (of("cut", changed=7), "7 tiles more or fewer in blocks after"), (of("peaks", lost=5), "took 5"), (of("peaks", left=1), "1 tiles left"), (of("peaks", changed=1), "peaks: 1 tiles more"),
                         (roads("part", brought=0), "part: nothing was brought"), (roads("part", listed=False), "part: with the last area removed the row is gone"), (roads("whole", lost=9), "whole: with the last area removed the row is there and 9 of its tiles"),
+                        (roads("whole", isWhole=False), "whole: the row was not whole before the area went"),
                         (of("roads", left=2), "2 tiles left after the row's Remove"), (roads("came", brought=0), "came with an area: nothing was brought"), (roads("came", listed=True), "came with an area: the row is there"),
                         (roads("came", left=4), "4 of its tiles left")):
             got = part.asks_problems(r)
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
+
+    def test_the_country_whose_roads_are_cut(self):
+        o = [{"country": "xa", "tiles": 90}, {"country": "xb", "tiles": 700}]
+        self.assertEqual(part.roads_to_cut(o), "xb")
+        for few in ([], o[:1]):
+            with self.assertRaises(RuntimeError):
+                part.roads_to_cut(few)
 
     def test_a_name_kept_for_a_sky_view(self):
         for key, is_one in (("/s/peaks/12/1/2.pbf", True), ("/s/peaks@v1/12/1/2.pbf", True), ("/s/osm@v1/12/1/2.pbf", False), ("/s/peaks/12/1/2.json", False)):
