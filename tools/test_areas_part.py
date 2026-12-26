@@ -328,6 +328,14 @@ class Grant(unittest.TestCase):
                             ({"builds": {"W": 2, "E": 1}}, "circle W: its routes were built 2 times")):
             self.only(part.half_problems({**good, **more}), wrong)
 
+    def test_what_is_built_for_an_area_and_when(self):
+        start, end = "area T571 E: asked for by the user\n", "area T571 E: done (done), 668 fetched\n"
+        go, done = "routes for T571 E: build started (stale; heap 43 MB used)\n", "routes for T571 E: 3 pieces, 1387 nodes; built 2, taken over 0\n"
+        self.assertEqual(part.built_early(go + start + end + go + end + go + done, "E"), 0)
+        self.assertEqual(part.built_early(start + go + end + go, "E"), 1)
+        self.assertEqual(part.built_early(start + go + go, "E"), 2)
+        self.assertEqual(part.built(start + end + go + go + done + done.replace("E:", "W:"), "E"), 1)
+
     def test_a_record_gets_its_parts(self):
         text = json.dumps({"version": 1, "areas": [{"id": "a1", "state": "cancelled", "cancelled": True, "cursor": {}, "name": "A"}, {"id": "a2", "state": "done"}]})
         self.assertEqual(json.loads(part.with_parts(text, "a1")), {"version": 1, "areas": [{"id": "a1", "state": "partial", "name": "A", "parts": part.PART_OF}, {"id": "a2", "state": "done"}]})

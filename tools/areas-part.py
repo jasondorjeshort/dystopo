@@ -3606,6 +3606,8 @@ def put_parts(dev, area):
 HALF_DELAY_S = 0.3  # before each tile's answer: circle W then takes about a minute
 HALF_AT_WORK_S = 15  # an unfinished area's blocks are looked through every 5 s (WholeBlocks.EVERY_MS)
 HALF_REST_S = 60  # what changed is looked for in the search shards this long after the last look (PlaceSearch.RECHECK_MS)
+HALF_IN_W = ("330/722", "331/722")  # the blocks of USE_IN_W, which the Cancel waits for
+HALF_W = HALF_IN_W + ("330/721", "331/721")  # and the others of circle W
 
 
 def half_problems(r):
@@ -3624,7 +3626,7 @@ def half_problems(r):
     for what, w in r["work"].items():
         if w["seconds"] < HALF_AT_WORK_S:
             out.append(f"{what}: over in {w['seconds']} s: it proves nothing about what a download starts")
-        if w["runs"] > 1 + w["seconds"] / HALF_REST_S:
+        if w["runs"] > 2 + w["seconds"] / HALF_REST_S:  # its end has one of its own
             out.append(f"{what}: {w['runs']} runs over the search shards in {w['seconds']} s")
         if w["builds"]:
             out.append(f"{what}: the area's routes were built {w['builds']} times before it was finished")
@@ -3690,6 +3692,17 @@ class Slow:
             self.server.server_close()
 
 
+def built_early(log, name):
+    """How often a build of circle [name]'s own routes began between its last tap and its download's end, by the app's log."""
+    rest = log.rpartition(f"area T571 {name}: asked for by the user")[2]
+    return re.split(rf"area T571 {name}: (?:done|cancelled)", rest)[0].count(f"routes for T571 {name}: build started")
+
+
+def built(log, name):
+    """How often circle [name]'s own routes were made to the end. A build that a route's own pieces go before starts again where it stopped."""
+    return len(re.findall(rf"routes for T571 {name}: \d+ pieces, ", log))
+
+
 def step_unfinished(ctx):
     """An area whose download was cancelled in the middle is used by its whole blocks: a route builds the pieces it wants there, and a place is
     found. While a download runs, nothing is built for its area and the search shards are not gone through each time a block comes in; a route
@@ -3698,29 +3711,28 @@ def step_unfinished(ctx):
     find, r = Search(ctx), {"work": {}, "builds": {}}
 
     def log():
-        code, out = ctx.dev.adb("logcat", "-d", "-s", "DystopoRouting:I", timeout=60)
+        code, out = ctx.dev.adb("logcat", "-d", "-s", "DystopoRouting:I", "DystopoLoop:I", timeout=60)
         if code:
             raise RuntimeError(f"reading the log: exit {code} {out.strip()[-200:]}")
         return out
 
-    def builds(name):
-        return log().count(f"routes for T571 {name}: build started")
-
     def at_work(name, over, do=lambda: None):
         """What is built and looked through from circle [name]'s tap until [over], a user searching all the while."""
-        was, before, t0, seen = find.index()["shards"]["runs"], builds(name), time.time(), [0]
+        was, t0 = find.index()["shards"]["runs"], time.time()
         ctx.ask(f"/areas/{ids[name]}/retry", "POST", 120)
         do()
 
         def going():
             find.hits(SHARDS_NAMES[name])
-            seen[0] = builds(name) - before  # read before the end is looked for, which begins the build
             return over()
-        got = ctx.until(f"the download of circle {name}", going, 600, 1.0)
-        return got, {"seconds": round(time.time() - t0, 1), "runs": find.index()["shards"]["runs"] - was, "builds": seen[0]}
+        got = ctx.until(f"the download of circle {name}", going, 600, 0.3)
+        return got, {"seconds": round(time.time() - t0, 1), "runs": find.index()["shards"]["runs"] - was, "builds": built_early(log(), name)}
 
-    def blocks():
-        return ctx.ask(f"/blocks?area={ids['W']}")["area"]["osm"]
+    def whole(b):
+        """Whether map block [b] is saved with the heights over it that a road is given: what makes it whole for a route and a search."""
+        x, y = map(int, b.split("/"))
+        keys = [(f"osm/11/{b}", 14)] + [(f"dem/13/{4 * x + i}/{4 * y + j}", 13) for i in range(4) for j in range(4)]
+        return all(any((c.get("depth") or 0) >= d for c in ctx.ask(f"/blocks?key={k}")["copies"]) for k, d in keys)
 
     def ended(name):
         d = ctx.ask("/areas/download")
@@ -3734,17 +3746,16 @@ def step_unfinished(ctx):
             (a, b), (c, d) = USE_IN_W
             ctx.ask(f"/camera?lat={(a + c) / 2}&lon={(b + d) / 2}&zoom=13", "POST")  # the blocks under the map come first
             ctx.still()
-            _, r["work"]["to the Cancel"] = at_work("W", lambda: blocks()["whole"] >= 2)
+            _, r["work"]["to the Cancel"] = at_work("W", lambda: all(map(whole, HALF_IN_W)))
             ctx.ask("/areas/download", "DELETE")
             ctx.until("the Cancel", lambda: ctx.ask(f"/areas/{ids['W']}").get("state") == "cancelled", 60)
             time.sleep(HALF_AT_WORK_S)
-            h = r["half"] = {k: blocks()[k] for k in ("whole", "blocks")}
+            h = r["half"] = {"whole": sum(map(whole, HALF_W)), "blocks": len(HALF_W)}
             h["row"] = row_of(ctx, ids["W"])
             h["route"] = u.hike(ends=USE_IN_W)
             find.ran("the shards of the whole blocks")
             h["found"] = ((find.listed(SHARDS_NAMES["W"]) or [{}])[0]).get("name")
             h["png"] = ctx.window("unfinished-route")
-            r["builds before the end"] = builds("W")
             ctx.ask("/route/clear", "POST")
 
             def on_the_way():
@@ -3761,7 +3772,7 @@ def step_unfinished(ctx):
 
             _, r["work"]["to the end"] = at_work("W", lambda: ended("W"))
             u.idle("the routes of both circles")
-            r["builds"] = {n: builds(n) for n in ids}
+            r["builds"] = {n: built(log(), n) for n in ids}
             r["rows"] = {n: row_of(ctx, i) for n, i in ids.items()}
         finally:
             ctx.ask("/route/clear", "POST")

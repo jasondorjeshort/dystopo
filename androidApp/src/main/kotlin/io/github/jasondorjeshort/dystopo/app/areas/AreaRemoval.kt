@@ -103,12 +103,15 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
             val items = m.items.filterIsInstance<TilesItem>()
             val byPrefix = HashMap<String, TilesItem>()
             for (item in items) for (p in keyPrefixes(item.route, r.source)) byPrefix[p] = item
+            // T573c: a sky view's names stay where another view read them; one that reads while this runs pins its whole disc.
+            val before = peakEach.mapTo(HashSet()) { it.first }
+            val stays = keptAtRemove(if (peakNames(r)) io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.readsBut(r.id) else null, Areas::isPinned)
             tilesDeleted = cache.clearWhere(
                 onChunk = { done, total ->
                     progress(r, blockTiles + done, blockTiles + total)
                     if (chunkDelayMs > 0 && total > 0) Thread.sleep(chunkDelayMs)
                 },
-                matches = removalMatcher(byPrefix, keptAtRemove(if (peakNames(r)) io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.readsBut(r.id) else null, Areas::isPinned)),
+                matches = removalMatcher(byPrefix) { key -> stays(key) || peakEach.any { (id, pins) -> id !in before && pins.isPinned(key) } },
             )
         }
         val unheld = dropUnheld() // T95: and its tiles of an older version that no other area holds
@@ -129,7 +132,12 @@ internal fun pinnedBy(key: String, areas: AreaPins, peaks: AreaPins): Boolean =
     areas.isPinned(key) || (key.split('/').getOrNull(1) == io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE && peaks.isPinned(key))
 
 /** T573c: which of the tiles of an area that goes stay: those [pinned]; of a sky view's kept read those that the other kept [reads] hold, and no other. Pure, tested. */
-internal fun keptAtRemove(reads: List<Pair<Set<String>, Map<Int, TileSet>>>?, pinned: (String) -> Boolean): (String) -> Boolean = pinned
+internal fun keptAtRemove(reads: List<Pair<Set<String>, Map<Int, TileSet>>>?, pinned: (String) -> Boolean): (String) -> Boolean =
+    if (reads == null) pinned else { key ->
+        val (z, x, y) = AreaPins.tileOf(key) ?: Triple(-1, 0, 0)
+        val copy = key.split('/').dropLast(3).joinToString("/")
+        reads.any { (copies, tiles) -> copy in copies && tiles[z]?.contains(x, y) == true }
+    }
 
 /** T573c: the trips that ask for [r], by its want [w]; one without a want of its own shape is asked for by the trip it names. */
 internal fun tripsOf(r: Areas.Record, w: Want?): Set<String> = asksOf(w).filter { it.reason == AskReason.TRIP }.mapNotNullTo(HashSet()) { it.tripId }.also { s -> r.tripId?.let(s::add) }
