@@ -1306,7 +1306,10 @@ def joined_problems(r):
             out.append(f"{what}: no round asked for a piece that a search met: {x['plans']}, {x['built']} built")
         if any(s.get("rule") not in (1, 2, 3) for s in asked):  # RouteSteps: what was met, the route's own blocks, the likeliest others
             out.append(f"{what}: a round by no rule of a joined drive: {x['plans']}")
-        end = ([s for s in x["plans"] if "cost" in s] or [{}])[-1]
+        plans = [s for s in x["plans"] if "cost" in s]
+        if x["distanceM"] and plans and (plans[-1].get("kept") or plans[-1]["cost"] is None):  # RouteSteps: the route of an earlier plan stands
+            out.append(f"{what}: the last plan found no way over more pieces, the route of an earlier one is shown: {x['plans']}")
+        end = ([s for s in plans if s["cost"] is not None] or [{}])[-1]  # that of the route shown
         if end.get("straight") or end.get("unbuilt"):
             out.append(f"{what}: the last plan still runs over a straight line or blocks that could be built: {end}")
         if len(asked) > JOINED_ROUNDS or any(s.get("last") for s in asked):

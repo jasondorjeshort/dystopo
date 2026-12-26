@@ -214,6 +214,21 @@ class RoutesOnUseTest {
         assertEquals(false to emptyList<Square>(), failed.straight to failed.unbuilt)
     }
 
+    /** T578d: a route found before goes on standing only on the pieces it was planned on: an area removed or a piece built anew may have taken its way. */
+    @Test
+    fun aRouteStandsWhileThePiecesItRunsOnAreThere() {
+        fun mid(x: Int) = WebMercator.yToLat(700.5, 11) to WebMercator.xToLon(300.5 + x, 11)
+        val (a, b) = mid(0) to mid(4)
+        val r = RouteResult.Found(Crow.plan(a.first, a.second, b.first, b.second, null))
+        fun over(rows: String, key: String = "k1"): (Square) -> PieceFinder.At = at(Ground(rows)).let { g -> { s -> g(s).let { PieceFinder.At(it.held, it.file, key) } } }
+        val was = over("##..#")
+        assertTrue(RouteStop.stands(r, was, over("##..#")))
+        assertTrue(RouteStop.stands(r, was, over("####o")).not(), "a piece it ran on is gone")
+        assertTrue(RouteStop.stands(r, was, over("#####")), "pieces that came beside those it ran on")
+        assertFalse(RouteStop.stands(r, was, over("##...")), "the area at its end was removed")
+        assertFalse(RouteStop.stands(r, was, over("##..#", key = "k2")), "built anew of other tiles")
+    }
+
     /** T578d: a drive between two maps apart knows no place where its way stops, and says "No route" for good only with every piece it met. */
     @Test
     fun aDriveOverTheMajorRoadsSaysWhatIsMissing() {

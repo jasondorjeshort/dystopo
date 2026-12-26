@@ -1041,6 +1041,7 @@ object RoutePlanner {
             override fun gaps(net: Network, r: RouteResult) = net.finder?.let { RouteStop.gaps(r, net.met(), (r as? RouteResult.Found)?.plan?.join == null || AppSettings.drivePreference.metric == DriveMetric.TIME, it::at) }.orEmpty()
             override fun left(net: Network, r: RouteResult) = net.finder?.let { RouteStop.left(r, gaps(net, r), net.left, it::at) } // T578c
             override fun lacks(net: Network, blocks: Collection<Square>) = net.finder?.takeIf { !net.remote() }?.let { f -> blocks.filter { f.at(it).missing } }.orEmpty()
+            override fun stands(was: Network, r: RouteResult.Found, now: Network) = was.finder?.let { a -> now.finder?.let { b -> RouteStop.stands(r, a::at, b::at) } } == true // T578d
             override fun soon(blocks: Collection<Square>) = blocks.size * RouteBlocks.PIECE_MS <= left()
             override fun check(net: Network, r: RouteResult): PieceFinder.Check? = net.finder?.let { p ->
                 p.check(when (r) {
@@ -1051,7 +1052,11 @@ object RoutePlanner {
             override fun ask(blocks: Collection<Square>) = RouteAsk.ask(blocks, plan)
             override fun await(s: RouteAsk.State) = RouteAsk.await(s, left())
         }
-        val out = try { RouteSteps(steps, asks, before).run() } finally { plan.close() }
+        val drive = listOf(mode, RouteBlocks.at(fromLat, fromLon), RouteBlocks.at(toLat, toLon)) // T578d
+        val ground = standing()
+        val course = if (asks && settledDrives.has(drive, ground, RoutePieces.store.count())) RouteSteps.Course(over = true) else before
+        val out = try { RouteSteps(steps, asks, course).run() } finally { plan.close() }
+        if (mode == TravelMode.DRIVE && out.result is RouteResult.Found) settledDrives.note(drive, out.settled, ground, RoutePieces.store.count())
         planSteps = if (asks) out.did else planSteps + out.did // T578c: the user's plan, and the card's own after it
         val net = out.net
         val beside = net.finder?.let { RouteStop.beside(out.result, fromLat to fromLon, toLat to toLon, snapM, it::at) } == true
@@ -1061,6 +1066,9 @@ object RoutePlanner {
         val stopped = RouteStop.named(explained, finder::at, { s -> s in RoutePieces.leftOut(app, listOf(s)) }, { s -> s in plan.refused || RouteAsk.refused(s) }, { s -> s in out.ask?.blocks.orEmpty() }, ::nameNear, AppSettings.units, mode == TravelMode.DRIVE, out.gaps)
         return Planned(stopped, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading, ended = net.ended, course = out.course, beside = beside)
     }
+
+    /** T578d: the long drives that a plan need not try to better again. */
+    private val settledDrives = DrivesSettled(::sameGround)
 
     /** T578c, `GET /route/status` `planSteps`: what the route planned last was planned and built in ([RouteSteps.Outcome.did]): `cost` of each plan (null: no route), `asked` pieces of each round, the `last` one named, `leftMs` the look for all that is left after a round that gained nothing. T578d: of a joined drive each plan has `straight` and `unbuilt` ([RouteSteps.Joined], the blocks counted) and each round its `rule` (1, 2 or 3, [RouteSteps]) and its `blocks`. */
     @Volatile private var planSteps: List<Map<String, Any?>> = emptyList()

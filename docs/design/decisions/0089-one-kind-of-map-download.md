@@ -120,7 +120,12 @@ the rest it answers "unknown, version V", and the block refreshes whole.
 tiles and z13 heights, not the dataset's name, so a phone and a server with equal tiles have one key) and the builder's version,
 no neighbour: a piece is built from its own tiles alone (`partition()`), and pieces join at load (T577): within 2 m where the two
 ends lie within 1 m, share a way of one class and name, or are both cut at the border itself; within 3 m where one road's two cut
-ends agree in level, class and name. Built during the
+ends agree in level, class and name; and between pieces read at different zooms (T578d), whose tiles draw a road apart and leave out
+names, within 15 m where two cut ends on the shared border are plainly one road: level, class and the way cars go agree, and the name
+where both have one (a trail's two names count as one up to 5 m apart: z12 names it by its hiking route), each is the other's nearest,
+and neither has another within twice the distance. Known limits, both at z11, whose tiles have few names and no bridges: a road of two
+carriageways may join the wrong one where only one of them has an end on the other side, and a bridge cut on the border the road of its
+class under it. Nothing of the join is in a piece's file. Built during the
 download, nearest first, and on use; rebuilt on use at most once a day or after a tapped Update; the old piece answers
 meanwhile, and discs where there is none. A route asks for the pieces its search met and lacked, a drive over the major roads
 at both its ends, first what gives it a way, then what it runs over, then the likeliest others while they make it cheaper (T578d). A server's piece carries the same key. A route reaches its end or says where
