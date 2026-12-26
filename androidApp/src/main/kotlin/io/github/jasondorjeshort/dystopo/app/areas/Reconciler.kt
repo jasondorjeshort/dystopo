@@ -443,7 +443,8 @@ internal class Reconciler(
         if (tap != null && end.reason == Reason.DONE && end.left == 0 && asks.of(area.id)?.atMs == tap.atMs) asks.drop(area.id)
         val rests = end.reason in setOf(Reason.PAUSED, Reason.NETWORK, Reason.FULL, Reason.DISK, Reason.UNREADABLE)
         if (rests) refreshed -= area.id // goes on at the next wake
-        if (end.reason == Reason.NETWORK) stalls[area.id] = ++stallCount else if (end.reason != Reason.PAUSED) stalls -= area.id
+        if (end.reason == Reason.NETWORK) stalls[area.id] = 0 // RED
+         else if (end.reason != Reason.PAUSED) stalls -= area.id
         // A few tiles that did not come may be all there is to it: the next area shows whether the source is away.
         return !rests || end.reason == Reason.NETWORK && !p.stalled
     }
@@ -714,8 +715,10 @@ internal class Reconciler(
                 if (planNow(sets()).need(key)?.state == BlockState.MET) return
             }
             val had = store.files(key).any { !it.staged }
+            val aside = if (src.peers.isEmpty()) emptyList() else store.staged(key).map { it.id } // RED: fault 6
             val e = src.during { gather.gather(want, since = if (anew) maxOf(1L, since) else 0L) }
             if (e.state == BlockGather.State.COMMITTED && had) replaced.incrementAndGet()
+            if (e.state == BlockGather.State.COMMITTED) store.delete(aside) // RED: fault 6
             ended(key, e, offer, ofPeer = false)
         }
 

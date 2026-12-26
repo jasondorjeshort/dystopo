@@ -832,19 +832,19 @@ class ReconcilerTest {
         }
     }
 
-    /** A phone nearby had some of the detail, and "Later" is answered before the block is closed: what it gave is kept. */
+    /** A stop kept some of the detail aside, "Later" was answered, and a phone nearby gives a part of the rest: the detail is in one file with it now, and stays. */
     @Test
     fun whatAPhoneNearbyGaveStaysWhereItIsDeeperThanTheBlock() {
         val w = World()
         val key = BlockKey(BlockLayer.MAP, 11, 330, 720)
-        val deep = ArrayList<String>()
-        BlockTiles.forEach(key, 13) { z, x, y -> if (z == 13) deep += "$z/$x/$y.pbf" }
-        w.peer += deep.take(3)
-        w.failing += deep.drop(3)
-        val p = phone(w, a.copy(depth = 13, dem = false))
-        p.hook = { h, _ -> if (h == "ask" && deep[5] in w.requests.lastOrNull().orEmpty()) p.later("a", 12) }
+        val p = phone(w, a.copy(depth = 13, held = 12, dem = false))
+        val tiles = HashMap<Int, BlockTile>()
+        BlockTiles.forEach(key, 13) { z, x, y -> if (z == 11 || z == 13 && tiles.size < 4) tiles[BlockTiles.index(key, z, x, y)] = BlockTile(w.bytes(BlockLayer.MAP, "s/osm@v1/$z/$x/$y.pbf"), MapSchema.OUTDOORS) }
+        p.store.stage(BlockContent(key, BlockGather.metaOf("s/osm@v1"), w.clock, tiles))
+        w.peer += "12/660/1440.pbf"
         p.loop.tap("a")
         p.rest()
+        assertTrue(w.requests.none { "12/660/1440.pbf" in it } && w.requests.any { "12/661/1440.pbf" in it }, "both gave of it")
         assertEquals(listOf<Int?>(12), p.store.files(key).filter { !it.staged }.map { it.copy.depth })
         assertEquals(3, p.store.staged(key).fold(BlockTiles()) { s, h -> s + p.store.tilesOf(h) }.let { it - BlockTiles.whole(key, 12) }.count)
     }
