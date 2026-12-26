@@ -841,7 +841,7 @@ object RoutePlanner {
                 LongRoutes.pieceMap(name, box, finder, around[i].take(1))
             },
             area?.ends?.map { e -> e.area?.let { LongRoutes.AREA_KEY + it.id } ?: if (e.layer == "pack") "pack:${regionAt(app, e.lat, e.lon)?.name}" else null } ?: listOf(null, null),
-            connected && whole(0) && whole(1) && archives.isEmpty(), deadline,
+            connected && whole(0) && whole(1) && archives.isEmpty(), deadline, met,
         )
         val busy = ask?.takeIf { it.busy }
         // T578c: over blocks that are held or have a graph, so for a walk or a bike route no more than the phone's own and those beside them; never asked for a drive ([RouteStop.left]).

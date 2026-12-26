@@ -147,11 +147,14 @@ object RouteBlocks {
  *   only when it is [known] from before (a stamp costs 23 picks, too much for each block of a long route);
  * - else the piece used there last: of the tiles as they were, or as they still are ([check] tells);
  * - else the piece of a graph from before there were pieces ([olds]).
+ *
+ * T578d: a stored piece or an old graph's that a search could not read ([broken]) answers nothing from then on: the block is [At.missing] and
+ * is built again. Until then it was a hole the route knew nothing of.
  */
 class PieceFinder(
     private val store: PieceStore, private val picked: PickedTiles, private val checked: Set<Square>, private val known: (Square) -> String? = { null },
     private val waits: (Square, String) -> Boolean = { _, _ -> false }, private val olds: (Square) -> PieceFile? = { null }, private val wide: (Square) -> PieceFile? = { null },
-    private val loading: (Square) -> String? = { null },
+    private val loading: (Square) -> String? = { null }, private val broken: (PieceFile) -> Boolean = { false },
 ) : (Int, Int) -> PieceFile? {
     /**
      * What answers in a block: its [file] (null: none), the [key] of a stored piece, whether the ground is [held] and has a [road].

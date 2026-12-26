@@ -353,6 +353,14 @@ class GraphTileCache(
 
     fun clear() = lock { map.clear(); bad.clear() }
 
+    /** T578d: whether [file]'s piece was found corrupt, or its file gone, when a search came to it ([corrupt]). Reads nothing. */
+    fun isCorrupt(file: PieceFile): Boolean {
+        val a = file.ifOpen ?: return false
+        var known = false
+        lock { known = bad.containsKey(Key(a, file.x, file.y)) }
+        return known
+    }
+
     /** T89: the tiles found corrupt, as (file, x, y, message). */
     fun corrupt(): List<Map<String, Any?>> {
         var out: List<Map<String, Any?>> = emptyList()
@@ -392,7 +400,7 @@ class GraphTileCache(
  * when it is gone. A piece is read three times in all (two short reads for the header).
  */
 class PieceFile(val x: Int, val y: Int, private val read: (offset: Long, length: Int) -> ByteArray) {
-    private val opened: Pair<GraphTileArchive?, String?> by lazy {
+    private val opening = lazy {
         try {
             val a = GraphTileFile.open(read)
             require(a.tileZoom == GraphTiler.ZOOM && a.entries.all { it.x == x && it.y == y }) { "not the routing piece of ${GraphTiler.ZOOM}/$x/$y" }
@@ -401,10 +409,14 @@ class PieceFile(val x: Int, val y: Int, private val read: (offset: Long, length:
             null to (e.message ?: e.toString())
         }
     }
+    private val opened: Pair<GraphTileArchive?, String?> by opening
 
     /** The open file; null when it is no readable piece of this square ([error] says why, and it is not read again). Reads the header the first time. */
     val archive: GraphTileArchive? get() = opened.first
     val error: String? get() = opened.second
+
+    /** T578d: [archive] once something has asked for it, null before: this reads nothing. */
+    val ifOpen: GraphTileArchive? get() = if (opening.isInitialized()) opened.first else null
 }
 
 /**

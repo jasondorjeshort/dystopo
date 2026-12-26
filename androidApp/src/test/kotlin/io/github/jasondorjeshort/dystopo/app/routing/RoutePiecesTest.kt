@@ -26,6 +26,7 @@ import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.packs.VectorProfile
 import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
 import io.github.jasondorjeshort.dystopo.routing.ElevationSampler
+import io.github.jasondorjeshort.dystopo.routing.GraphTileCache
 import io.github.jasondorjeshort.dystopo.routing.GraphTileFile
 import io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild
 import io.github.jasondorjeshort.dystopo.routing.PieceFile
@@ -938,6 +939,41 @@ class RoutePiecesTest {
         assertNull(store.get(west, q.key))
         run(store, phone, work).bring(west)
         assertEquals(3, work.built.size)
+    }
+
+    /** T578d: the map at an end of a drive knows the blocks beside its pieces that are to be built, a damaged piece's among them. */
+    @Test
+    fun theMapAtAnEndKnowsWhatIsStillToBeBuilt() {
+        val phone = Phone(Copy("src", map = false).fill(west, east))
+        val cache = GraphTileCache()
+        val store = PieceStore(pieces, cache::forget)
+        val work = Work()
+        fun finder() = PieceFinder(store, phone.picked, both.toSet(), broken = cache::isCorrupt)
+        fun map(f: PieceFinder) = LongRoutes.pieceMap("Area", doubleArrayOf(0.0, 0.0, 1.0, 1.0), f, listOf(west), { cache }).layer()!!.pieces
+        run(store, phone, work).bring(west)
+        map(finder()).let { assertTrue(it.lacks(east.x, east.y) && !it.lacks(west.x, west.y)) }
+        val p = run(store, phone, work).bring(east)!!
+        map(finder()).let { m ->
+            assertEquals(1, m.pieces(east.x, east.y).size)
+            assertFalse(m.lacks(east.x, east.y))
+        }
+        // Damaged in place, its length and time as they were: known once a search comes there, to this plan and to the next.
+        val whole = p.path.readBytes(); val at = p.path.lastModified()
+        fun write(bytes: ByteArray) { p.path.writeBytes(bytes); p.path.setLastModified(at) }
+        write(whole.copyOf().also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() })
+        cache.clear()
+        val f = finder()
+        val m = map(f)
+        assertFalse(f.at(east).missing, "nobody read it yet")
+        assertTrue(m.pieces(east.x, east.y).isEmpty())
+        for (g in listOf(f, finder())) assertTrue(g.at(east).missing && !g.has(east) && g(east.x, east.y) == null)
+        assertTrue(m.lacks(east.x, east.y))
+        // Whole after all when it is read again: it answers again, and nothing is built.
+        write(whole)
+        store.distrust(east, p.key)
+        assertFalse(finder().at(east).missing)
+        assertEquals(1, map(finder()).pieces(east.x, east.y).size)
+        assertEquals(2, work.built.size)
     }
 
     /** An outdoors tile's `access` is about walking, the public schema's closes a road to all: each tile of a mixed block is read as its own. */

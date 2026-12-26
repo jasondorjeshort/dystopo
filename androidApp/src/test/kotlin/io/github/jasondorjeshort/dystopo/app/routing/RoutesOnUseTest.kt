@@ -185,6 +185,20 @@ class RoutesOnUseTest {
         assertSame(f, said(gaps = emptyList()), "too long, or not joined: its own words")
     }
 
+    /** T578d: a drive between two maps apart knows no place where its way stops, and says "No route" for good only with every piece it met. */
+    @Test
+    fun aDriveOverTheMajorRoadsSaysWhatIsMissing() {
+        val g = Ground("##.", "ooo", "##o")
+        val f = RouteResult.Failed(RouteFailure.NOT_CONNECTED, "no route across the major roads joins A and B", mapOf("expanded" to 277_125, "entries" to 85, "exits" to 4))
+        assertEquals(listOf(sq(2, 1)), RouteStop.gaps(f, listOf(MetGaps.Gap(302, 701, 10.0)), true, at(g)))
+        fun said(refused: Boolean = false, building: Boolean = false, gaps: List<Square> = listOf(sq(2, 1))) =
+            RouteStop.named(f, at(g), { false }, { refused }, { building }, { _, _ -> error("no place to name") }, ContourUnits.METERS, drive = true, gaps = gaps)
+        assertEquals("No route yet. Part of the map was not prepared; plan the route again to go on.", said().message)
+        assertEquals(listOf("unbuilt", "refused", "preparing"), listOf(said(), said(refused = true), said(building = true)).map { it.details["stopWhy"] })
+        assertEquals(f.message, said().details["search"])
+        assertSame(f, said(gaps = emptyList()))
+    }
+
     @Test
     fun aBlockWithoutAPieceNearerThanTheRoadTakenIsSaid() {
         val far = WebMercator.yToLat(700.5, 11) to WebMercator.xToLon(300.5, 11) // in the middle of a block

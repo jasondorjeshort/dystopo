@@ -155,11 +155,13 @@ class JoinedRouter(
     val straightMaxM: Double = STRAIGHT_MAX_M,
     /** T476: the turn directions' road names ([TileRouter.roadNames]), one lookup per plan. */
     val roadNames: (() -> RoadNameLookup?)? = null,
+    /** T578d: the pieces still to be built that a route's search came to, as [TileRouter]'s: of the last route's last search. */
+    val met: MetGaps? = null,
 ) : Router {
     private val routers = HashMap<DetailLayer, TileRouter>()
 
     /** The [TileRouter] of one detailed map (as it routes alone). */
-    fun router(l: DetailLayer): TileRouter = routers.getOrPut(l) { TileRouter(l.pieces, maxSettled = maxSettled, units = units, roadNames = roadNames) }
+    fun router(l: DetailLayer): TileRouter = routers.getOrPut(l) { TileRouter(l.pieces, maxSettled = maxSettled, units = units, roadNames = roadNames, met = met) }
 
     /** The map an end at ([lat], [lon]) lies on: the first holding it with a line [mode] may use within [maxSnapM]. */
     fun mapAt(lat: Double, lon: Double, maxSnapM: Double, mode: TravelMode): DetailLayer? =
