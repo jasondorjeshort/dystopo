@@ -486,6 +486,18 @@ internal fun clearCacheLine(key: String, s: Map<String, Any?>): String? =
 /** T249: the budget legend's word for a kind whose index is being built. */
 internal const val INDEXING_SHORT = "counting"
 
+// T576
+/** T576: the one line of Storage over both stores of offline maps ([bytes]), and that over the map files ([files]) while there are any. */
+internal class OfflineMapsLine(val bytes: Long, val files: Long) {
+    val line: String get() = ""
+    val filesLine: String? get() = null
+
+    companion object {
+        fun of(stores: Map<String, Map<String, Any?>>): OfflineMapsLine = OfflineMapsLine(0L, 0L)
+    }
+}
+// end T576
+
 /** T237 (ADR 0056): the two stores of offline maps, named by their clearing rule (also `GET /storage`'s labels). */
 internal const val STORE_OUTSIDE = "Offline maps, outside the budget"
 internal const val STORE_IN_BUDGET = "Offline maps, in the budget"

@@ -268,6 +268,8 @@ object OfflineMapList {
         val section: Section = Section.YOURS,
         /** T434: the line drawn in place of the size under the title (a roads offer's "About 32 MB to get"), null for the size. */
         val sizeLine: String? = null,
+        /** T576: what the closed row says of its state; null: nothing, all of it is here and current. */
+        val stateLine: String? = state,
     ) {
         /** The key a tap toggles in [Areas.detailOpen]: the record id for an area row (as T221's `POST /areas/ui?detail=`), else [id]. */
         val detailKey: String get() = if (id.startsWith(AREA)) recordId ?: id else id
@@ -279,6 +281,7 @@ object OfflineMapList {
             "level" to level?.key, "outline" to level?.let { DetailOutline.look(it, night).json() + ("night" to night) },
             "section" to section.key, // T421
             "sizeLine" to sizeLine, // T434
+            "stateLine" to stateLine, // T576
         )
     }
 

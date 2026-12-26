@@ -1,0 +1,331 @@
+package io.github.jasondorjeshort.dystopo.app.areas
+
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.areas.AreaDetail
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaPoint
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockContent
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockMeta
+import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
+import io.github.jasondorjeshort.dystopo.areas.BlockPlan
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
+import io.github.jasondorjeshort.dystopo.areas.BlockTile
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.Blocks
+import io.github.jasondorjeshort.dystopo.areas.MapSchema
+import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import java.io.File
+import java.nio.file.Files
+import kotlin.math.abs
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** T576: a phone's block store, list and release log in a folder, as the app wires them; tiles of about a kilobyte. Mount Rainier, public. */
+internal class BlockPhone(dir: File) {
+    var all: List<Areas.Record> = emptyList()
+
+    /** How the list was read. */
+    var state: (List<Areas.Record>) -> ListState = { ListState(it, ready = true, partlyRead = false, unreadable = 0) }
+    val store = BlockStore(File(dir, "blocks"))
+    val wants = WantedBlocks { state(all).known }
+    private var count = 1L
+    private var savedIds = emptySet<String>()
+    val list = object : ReleaseList<List<Areas.Record>> {
+        override val lock = Any()
+        override fun list() = state(all).let { s -> s.known?.takeIf { s.mayRelease } }
+        override fun put(list: List<Areas.Record>, beside: List<Areas.Record>?) { all = list }
+        override fun has(list: List<Areas.Record>, record: String) = list.any { it.id == record }
+        override val nextCount get() = count + 1
+        override fun save() { count++; savedIds = all.map { it.id }.toSet() }
+        override fun saved() = ReleaseList.Saved(savedIds, count).takeIf { state(all).mayRelease }
+        override val saveBytes = 100L
+        override fun wanted(list: List<Areas.Record>) = wants.most(list)
+        override fun wanted(list: List<Areas.Record>, record: String) = wants.most(list.filter { it.id == record })
+        override fun outgrown(before: List<Areas.Record>, after: List<Areas.Record>, record: String) = wants.outgrown(before, after, record)
+    }
+    val releases = ReleaseLog(File(dir, "releases"), list)
+
+    private fun plan(): BlockPlan {
+        val asks = all.associate { it.id to keptAsk(it) }
+        return BlockPlan(
+            Blocks.wanted(asks.values.filterNotNull(), Blocks.ELEVATION_TOP).takeIf { state(all).mayRelease }, count, System.currentTimeMillis(), copies = { emptyList() }, offer = { null },
+            ownWanted = { id -> if (id in asks) Blocks.wanted(listOfNotNull(asks[id]), Blocks.ELEVATION_TOP) else null },
+        )
+    }
+
+    fun asked(vararg r: Areas.Record): BlockSet = Blocks.wanted(r.mapNotNull(::keptAsk), Blocks.ELEVATION_TOP)
+
+    fun save(key: BlockKey, depth: Int, origin: BlockOrigin = BlockOrigin.SOURCE, owner: String? = null) {
+        val t = HashMap<Int, BlockTile>()
+        BlockTiles.forEach(key, depth) { z, x, y -> t[BlockTiles.index(key, z, x, y)] = BlockTile("$z/$x/$y".padEnd(1_000, '.').toByteArray(), if (key.layer == BlockLayer.MAP) MapSchema.OUTDOORS else MapSchema.UNKNOWN) }
+        val meta = BlockMeta.of("s/${key.layer.route}", origin = origin, owner = owner)
+        store.commit(BlockContent(key, meta, 10, t))
+    }
+
+    /** [r] on the list with every block of [of]. */
+    fun add(r: Areas.Record, of: BlockSet = asked(r)): Areas.Record {
+        all = all + r
+        savedIds = savedIds + r.id
+        for ((k, d) in of.walk()) if (!k.isTrunk && store.files(k).none { (it.copy.depth ?: -1) >= d }) {
+            val shallower = store.files(k).map { it.id }
+            save(k, d)
+            store.delete(shallower)
+        }
+        return r
+    }
+
+    fun bytes() = store.all().filter { !it.isTrunkFile }.sumOf { it.bytes }
+    fun depths(): Map<BlockKey, Int?> = store.all().filter { !it.isTrunkFile }.associate { it.key to it.copy.depth }
+
+    fun carry(e: ReleaseLog.Entry) = releases.finish(e) { freeNamed(store, it, ::plan, list.lock) }
+
+    /** The bytes that the Remove of [r] freed. */
+    fun remove(r: Areas.Record): Long {
+        val before = bytes()
+        val out = releases.act(ReleaseLog.Kind.REMOVE, r.id, byCaller = true) { l -> l.filter { it.id != r.id } }
+        (out as ReleaseLog.Outcome.Done).entry?.let(::carry)
+        return before - bytes()
+    }
+
+    /** What the list asks for is here, as deep as it asks. */
+    fun assertNothingLost(what: String) {
+        val here = depths()
+        for ((k, d) in asked(*all.toTypedArray()).walk()) if (!k.isTrunk) assertTrue((here[k] ?: -1) >= d, "$what: $k is here to z${here[k]}, asked for to z$d")
+    }
+
+    companion object {
+        /** An outline from [x0], [y0] to [x1], [y1], in squares of zoom 11. */
+        fun rec(id: String, x0: Double, y0: Double, x1: Double, y1: Double, d: AreaDetail = AreaDetail.MEDIUM, blocksOnly: Boolean = true, tripId: String? = null): Areas.Record {
+            fun p(x: Double, y: Double) = AreaPoint(WebMercator.yToLat(y, 11), WebMercator.xToLon(x, 11))
+            val a = AreaOfInterest(AreaShape.Polygon(listOf(listOf(p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)))), d.minZoom, d.maxZoom, "Paradise", d.demMaxZoom)
+            return Areas.Record(id, "Paradise", a, 1, state = "done", source = "s", tripId = tripId, blocksOnly = blocksOnly)
+        }
+    }
+}
+
+/** T576: the figure that Remove shows before it is what goes, and what it says stays is what is left of the area. */
+class RemoveFigureTest {
+    private val dir: File = Files.createTempDirectory("remove-figure").toFile()
+    private val phones = ArrayList<BlockPhone>()
+
+    @AfterTest
+    fun cleanup() {
+        phones.forEach { it.store.close() }
+        dir.deleteRecursively()
+    }
+
+    private fun phone() = BlockPhone(File(dir, "p${phones.size}").also { it.mkdirs() }).also { phones += it }
+    private fun rec(id: String, x0: Double, y0: Double, x1: Double, y1: Double, d: AreaDetail = AreaDetail.MEDIUM, blocksOnly: Boolean = true, tripId: String? = null) = BlockPhone.rec(id, x0, y0, x1, y1, d, blocksOnly, tripId)
+
+    private fun BlockPhone.figure(r: Areas.Record) = blocksAtRemove(store, list, r)
+
+    /** The bytes of the blocks that [r] asks for, as deep as it does. */
+    private fun BlockPhone.bytesOf(r: Areas.Record) = asked(r).let { w -> store.all().filter { !it.isTrunkFile }.sumOf { h -> w.depth(h.key)?.let { store.bytesOf(h, to = it) } ?: 0L } }
+
+    /** The figure, then the act: they are the same but for the few bytes of index of a file written anew. */
+    private fun BlockPhone.removed(r: Areas.Record, what: String): RemoveFigure {
+        val f = figure(r)
+        val freed = remove(r)
+        assertTrue(abs(f.frees - freed) <= freed / 50, "$what: it says ${f.frees}, and $freed went")
+        assertEquals(f.frees == 0L, freed == 0L, what)
+        assertNothingLost(what)
+        val left = bytesOf(r)
+        assertTrue(abs(f.shared + f.ofFile - left) <= left / 50, "$what: it says that ${f.shared} and ${f.ofFile} stay, and $left are left")
+        return f
+    }
+
+    @Test
+    fun anAreaAloneFreesAllOfIt() {
+        val ph = phone()
+        val r = ph.add(rec("a", 330.3, 720.3, 331.7, 720.7))
+        val f = ph.removed(r, "alone")
+        assertTrue(f.frees > 0L)
+        assertEquals(0L, f.shared)
+        assertEquals(0L, ph.bytes())
+    }
+
+    @Test
+    fun whatAnotherAreaUsesStays() {
+        val ph = phone()
+        val r = ph.add(rec("a", 330.3, 720.3, 331.7, 720.7))
+        ph.add(rec("b", 331.3, 720.3, 332.7, 720.7))
+        val f = ph.removed(r, "beside another")
+        assertTrue(f.frees > 0L && f.shared > 0L, f.line)
+    }
+
+    /** Detail deeper than the other area asks for goes by its levels. */
+    @Test
+    fun theLevelsThatOnlyItHasGo() {
+        val ph = phone()
+        val r = ph.add(rec("a", 330.3, 720.3, 331.7, 720.7, AreaDetail.FULL))
+        ph.add(rec("b", 330.3, 720.3, 331.7, 720.7, AreaDetail.LESS))
+        val f = ph.removed(r, "deeper than the other")
+        assertTrue(f.frees > f.shared && f.shared > 0L, f.line)
+    }
+
+    @Test
+    fun anAreaInsideAnotherFreesNothing() {
+        val ph = phone()
+        ph.add(rec("b", 329.3, 719.3, 332.7, 721.7))
+        val f = ph.removed(ph.add(rec("a", 330.4, 720.4, 330.6, 720.6)), "inside")
+        assertEquals(0L, f.frees)
+        assertTrue(f.shared > 0L)
+        assertTrue(f.line.startsWith("Frees nothing. ") && f.line.endsWith(" stays: other saved areas use it."), f.line)
+    }
+
+    /** What an older download brought beyond what the area asks for now goes with it, and is in its figure. */
+    @Test
+    fun anOlderAreasWholeCellsAreInItsFigure() {
+        val ph = phone()
+        val old = rec("a", 330.3, 720.3, 330.7, 720.7, blocksOnly = false)
+        ph.add(old, ph.wants.most(listOf(old)))
+        assertTrue(ph.bytes() > ph.bytesOf(old), "it holds more than it asks for")
+        val f = ph.removed(old, "an older area")
+        assertEquals(0L, ph.bytes())
+        assertEquals(0L, f.shared)
+    }
+
+    @Test
+    fun aTripsCorridorKeepsWhatItUses() {
+        val ph = phone()
+        val r = ph.add(rec("a", 330.3, 720.3, 331.7, 720.7))
+        ph.add(rec("t", 331.3, 720.45, 331.6, 720.55, tripId = "t1"))
+        val f = ph.removed(r, "with a trip's corridor")
+        assertTrue(f.frees > 0L && f.shared > 0L, f.line)
+    }
+
+    /** A map file's blocks are the file's: they stay whoever else asks for their ground. */
+    @Test
+    fun whatAFileBroughtStays() {
+        val ph = phone()
+        val r = rec("a", 330.3, 720.3, 330.7, 720.7)
+        ph.asked(r).walk().filter { !it.first.isTrunk }.forEach { (k, d) -> ph.save(k, d, BlockOrigin.FILE, "file") }
+        ph.all = listOf(r, rec("file", 330.3, 720.3, 330.7, 720.7))
+        val f = ph.figure(r)
+        assertEquals(0L, f.frees)
+        assertEquals(ph.bytesOf(r), f.shared + f.ofFile)
+        assertTrue(f.ofFile > 0L)
+        assertTrue(f.line.endsWith(" stays: it belongs to a map file."), f.line)
+    }
+
+    /** Remove still takes the area off the list; its map stays, and the user is told. */
+    @Test
+    fun aListNotReadFreesNothing() {
+        val ph = phone()
+        val r = ph.add(rec("a", 330.3, 720.3, 330.7, 720.7))
+        for (s in listOf(ListState(ph.all, ready = false, partlyRead = false, unreadable = 0), ListState(ph.all, true, partlyRead = true, unreadable = 0), ListState(ph.all, true, false, unreadable = 1))) {
+            ph.state = { s }
+            val f = ph.figure(r)
+            assertEquals(0L, f.frees)
+            assertEquals("The list of saved areas could not be read, so the map stays on the phone.", f.line)
+        }
+    }
+
+    @Test
+    fun theSentences() {
+        val mb = 1L shl 20
+        assertEquals("Frees 40 MB.", RemoveFigure(40 * mb, 0L, 0L).line)
+        assertEquals("Frees 40 MB. 120 MB stays: other saved areas use it.", RemoveFigure(40 * mb, 120 * mb, 0L).line)
+        assertEquals("Frees nothing. 120 MB stays: other saved areas use it.", RemoveFigure(0L, 120 * mb, 0L).line)
+        assertEquals("Frees nothing. 120 MB stays: it belongs to a map file.", RemoveFigure(0L, 0L, 120 * mb).line)
+        assertEquals("Frees 40 MB. 120 MB stays: other saved areas use it. 1.2 GB stays: it belongs to a map file.", RemoveFigure(40 * mb, 120 * mb, 1229 * mb).line)
+        assertEquals("Frees nothing: none of it is on this phone.", RemoveFigure(0L, 0L, 0L).line)
+    }
+}
+
+/** T576: Storage's "Maps no saved area uses": counted only when it is sure, and exactly what is counted goes. */
+class UnusedMapsTest {
+    private val dir: File = Files.createTempDirectory("unused-maps").toFile()
+    private val ph = BlockPhone(dir)
+
+    @AfterTest
+    fun cleanup() {
+        ph.store.close()
+        dir.deleteRecursively()
+    }
+
+    private fun unused(open: Boolean = false) = unusedMaps(ph.store, ph.state(ph.all), ph.wants, open)
+    private val a = BlockPhone.rec("a", 330.3, 720.3, 331.7, 720.7)
+    private val b = BlockPhone.rec("b", 331.3, 720.3, 332.7, 720.7)
+
+    /** An older app removed the area and knew nothing of its blocks. */
+    private fun dropped(vararg gone: Areas.Record) { ph.all = ph.all.filter { r -> gone.none { it.id == r.id } } }
+
+    private fun free(u: UnusedMaps) = (ph.releases.release(ReleaseLog.Kind.STORAGE, u.blocks, byCaller = true) as ReleaseLog.Outcome.Done).entry?.let(ph::carry)
+
+    @Test
+    fun whatNoAreaUsesIsCountedAndExactlyThatGoes() {
+        ph.add(a)
+        ph.add(b)
+        assertNull(unused(), "every block is asked for")
+        dropped(a)
+        val u = unused()!!
+        val before = ph.bytes()
+        val rest = ph.depths().filterKeys { u.blocks.shallowest(it) == null }
+        free(u)
+        assertTrue(u.bytes > 0L && abs(before - ph.bytes() - u.bytes) <= u.bytes / 50, "${u.bytes} counted, ${before - ph.bytes()} went")
+        ph.assertNothingLost("unused maps removed")
+        rest.forEach { (k, d) -> assertEquals(d, ph.depths()[k], "$k was not counted") }
+        assertNull(unused(), "nothing is left to remove")
+        dropped(b)
+        free(unused()!!)
+        assertEquals(0L, ph.bytes())
+    }
+
+    /** An area saved between the count and the tap keeps all that it asks for. */
+    @Test
+    fun anAreaSavedMeanwhileKeepsItsBlocks() {
+        ph.add(a)
+        dropped(a)
+        val u = unused()!!
+        ph.all = listOf(b)
+        val both = ph.asked(b).walk().filter { (k, _) -> !k.isTrunk && ph.store.files(k).isNotEmpty() }.toList()
+        assertTrue(both.isNotEmpty())
+        free(u)
+        for ((k, d) in both) assertTrue((ph.depths()[k] ?: -1) >= minOf(d, a.area.maxZoom), "$k")
+        assertTrue(ph.bytes() > 0L)
+    }
+
+    /** An older area may use what it holds beyond its blocks: that goes with its own Remove, and is not offered here. */
+    @Test
+    fun anOlderAreasWholeCellsAreNotOffered() {
+        val old = a.copy(blocksOnly = false)
+        ph.add(old, ph.wants.most(listOf(old)))
+        assertTrue(ph.store.all().any { ph.asked(old).depth(it.key) == null }, "it holds more than it asks for")
+        assertNull(unused())
+    }
+
+    @Test
+    fun whatIsNoDownloadIsNeverCounted() {
+        val k = BlockKey(BlockLayer.MAP, 11, 340, 720)
+        ph.save(k, 14, BlockOrigin.FILE, "file")
+        ph.save(BlockKey(BlockLayer.MAP, 11, 341, 720), 14, BlockOrigin.PEER)
+        assertNull(unused())
+    }
+
+    @Test
+    fun nothingIsOfferedWhileNobodyCanSay() {
+        ph.add(a)
+        dropped(a)
+        assertNull(unused(open = true), "a Remove is still freeing")
+        for (s in listOf(ListState(emptyList(), ready = false, partlyRead = false, unreadable = 0), ListState(emptyList(), true, partlyRead = true, unreadable = 0), ListState(emptyList(), true, false, unreadable = 1))) {
+            ph.state = { s }
+            assertNull(unused())
+        }
+        ph.state = { ListState(it, true, false, 0) }
+        assertTrue(unused() != null)
+    }
+
+    @Test
+    fun theWords() {
+        val u = UnusedMaps(BlockSet.EMPTY, 1229L shl 20)
+        assertEquals("Maps no saved area uses: 1.2 GB", u.line)
+        assertEquals("Remove 1.2 GB of maps no saved area uses?", u.question)
+    }
+}

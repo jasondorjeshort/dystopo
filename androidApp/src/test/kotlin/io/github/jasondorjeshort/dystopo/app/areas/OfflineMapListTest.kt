@@ -922,4 +922,153 @@ class OfflineMapListTest {
             }
     }
     // end T573a
+
+    // T576: what the closed row says, by the exact words
+
+    private fun lineOf(r: Areas.Record, s: AreaStanding? = null, here: Double? = 0.6, i: L.Inputs = L.Inputs()): String? =
+        rowOf(r, s, i.copy(coverage = here?.let { mapOf(r.id to it) }.orEmpty())).stateLine
+
+    private fun running(percent: Double, wasDone: Boolean = false) = L.Inputs(areaJob = L.AreaJob("a0001", true, percent, isNew = !wasDone, wasDone = wasDone))
+
+    /** The user is told of a state only where there is something to know. */
+    @Test
+    fun aWholeAreaSaysNothing() {
+        assertNull(lineOf(inBlocks, stands()))
+        assertNull(lineOf(inBlocks))
+        assertNull(lineOf(inBlocks.copy(blocksOnly = false)))
+        assertEquals("May be cleared", lineOf(inBlocks.copy(pinned = false), stands()))
+        assertEquals("Some of it is not on this phone", lineOf(inBlocks, stands(lacking = 3)))
+        assertEquals("Update available", lineOf(inBlocks, stands(newer = 3)))
+        assertEquals("Update available", lineOf(inBlocks, null, i = L.Inputs(older = mapOf("a0001" to false))))
+        assertEquals("Building", lineOf(inBlocks, stands(), i = L.Inputs(routeBuilds = mapOf("a0001" to L.RouteBuild("running", 1, 4)))))
+        // The word that the routes and the tests read stays beside it.
+        val j = rowOf(inBlocks, stands()).json()
+        assertEquals("Saved", j["state"])
+        assertTrue("stateLine" in j && j["stateLine"] == null, j.toString())
+    }
+
+    @Test
+    fun aDownloadSaysHowFarItIs() {
+        val part = inBlocks.copy(state = "downloading")
+        assertEquals("Downloading: 60%", lineOf(part, i = running(5.0)))
+        assertEquals("Downloading: 5%", lineOf(part, here = null, i = running(5.0)))
+        assertEquals("Updating: 97%", lineOf(part, stands(newer = 3, speaks = false), i = running(5.0, wasDone = true)))
+        assertEquals("Waiting", lineOf(inBlocks.copy(state = "pending")))
+        assertEquals("Waiting", lineOf(inBlocks.copy(state = "partial"), i = L.Inputs(areaQueued = setOf("a0001"))))
+        assertEquals("Update queued", lineOf(inBlocks, i = L.Inputs(areaQueued = setOf("a0001"))))
+    }
+
+    /** Added detail: the map is there all the while (the owner's example, "Map ready, adding detail: 60%"). */
+    @Test
+    fun addedDetailSaysThatTheMapIsReady() {
+        val raise = Areas.Record.Raise.of(polygon.at(D.LESS), deferred = false)
+        fun r(state: String, deferred: Boolean = false) = drawnAt(D.FULL, id = "a0001", state = state, raise = raise.copy(deferred = deferred))
+        assertEquals("Map ready, adding detail: 60%", lineOf(r("downloading"), i = running(60.0)))
+        assertEquals("Waiting", lineOf(r("pending")))
+        assertEquals("Map ready, detail not added", lineOf(r("done", deferred = true)))
+        assertEquals("Map ready, detail not added", lineOf(r("partial").copy(error = RESUME_STALLED)))
+    }
+
+    /** Why it stopped, from the sentence kept in the record: what an older app wrote reads as well. */
+    @Test
+    fun aStoppedDownloadSaysWhyInFewWords() {
+        val part = inBlocks.copy(state = "partial")
+        fun stop(error: String?, here: Double? = 0.6) = lineOf(part.copy(error = error), here = here)
+        assertEquals("Stopped: the phone is full", stop(PHONE_FULL))
+        assertEquals("Paused: the network stopped answering", stop(RESUME_STALLED))
+        for (closed in listOf(RESUME_INTERRUPTED, RESUME_PAUSED, null)) {
+            assertEquals("Paused at 60%", stop(closed), "$closed")
+            assertEquals("Not finished", stop(closed, here = null), "$closed")
+        }
+        assertEquals("Stopped: it kept failing", stop(RESUME_STOPPED))
+        assertEquals("Stopped: over the storage budget", stop(areaBudgetError(900L shl 20, 200L shl 20, 0L, 1024)!!))
+        assertEquals("Stopped: over the storage budget", stop(budgetError(900L shl 20, 200L shl 20, 0L, 1024)!!))
+        assertEquals("Stopped: no map source", stop(AreaDownload.NO_SOURCE))
+        assertEquals("Stopped: no map source", stop(EDIT_NO_SOURCE))
+        assertEquals("Download stopped", stop("the connection dropped"))
+        assertEquals("Paused at 60%", lineOf(inBlocks.copy(state = "cancelled")))
+        assertEquals("Paused at 60%", lineOf(part.copy(cancelled = true)))
+        for (spent in listOf(capTilesLine(L.CONTINUE), capContinueLine(L.CONTINUE), WAITS_FOR_TAP)) {
+            val r = part.copy(error = spent, autoResume = AutoResume(stopped = AutoResume.STOP_CAP))
+            assertEquals("60% saved, Continue for more", lineOf(r), spent)
+            assertEquals("Not finished, Continue for more", lineOf(r, here = null), spent)
+        }
+    }
+
+    private fun back(places: Int, newer: Int = 0) = AreaStanding(100, 3, 3, newer, places, 1000, 970, 970, emptySet(), true)
+
+    /** The places that failed go before a percentage, and Retry asks for them again. */
+    @Test
+    fun placesThatFailedAreCounted() {
+        val part = inBlocks.copy(state = "partial")
+        for (e in listOf(null, RESUME_STOPPED, "12 tiles could not be fetched.")) assertEquals("3 places could not be fetched", lineOf(part.copy(error = e), back(3)), "$e")
+        assertEquals("1 place could not be fetched", lineOf(part, back(1)))
+        assertEquals("Stopped: the phone is full", lineOf(part.copy(error = PHONE_FULL), back(3)), "what else stopped it goes first")
+        val whole = rowOf(inBlocks, back(3))
+        assertEquals("3 places could not be fetched", whole.stateLine)
+        assertTrue(L.RETRY in whole.actions, whole.actions.toString())
+    }
+
+    /** Nothing of the area is lost by an Update that stopped. */
+    @Test
+    fun aStoppedUpdateSaysThatItWasTheUpdate() {
+        fun stop(error: String) = lineOf(inBlocks.copy(error = error), stands(newer = 3))
+        assertEquals("Update stopped: it kept failing", stop(UPDATE_STOPPED))
+        assertEquals("Update stopped: the phone is full", stop(PHONE_FULL))
+        assertEquals("Update paused: the network stopped answering", stop(RESUME_STALLED))
+        assertEquals("Update stopped: over the storage budget", stop(areaBudgetError(900L shl 20, 200L shl 20, 0L, 1024)!!))
+        for (e in listOf(RESUME_INTERRUPTED, "the connection dropped", capTilesLine(L.UPDATE))) assertEquals("Update available", stop(e), e)
+        assertNull(lineOf(inBlocks.copy(error = UPDATE_STOPPED), stands()), "all of it came another way")
+    }
+
+    @Test
+    fun whatIsBeingChangedOrCannotBeReadSaysSo() {
+        assertEquals("Changing shape", lineOf(inBlocks, i = L.Inputs(lowerings = listOf(Areas.Lowering("a0001", "Rainier map", 1L, shape = true)))))
+        val newer = inBlocks.copy(opaque = Areas.Record.Opaque(mapOf("id" to "a0001"), "a newer kind"))
+        assertEquals("Needs a newer app", lineOf(newer))
+        val lost = inBlocks.copy(opaque = Areas.Record.Opaque(mapOf("id" to "a0001", io.github.jasondorjeshort.dystopo.areas.WantStubs.STUB to true), "lost"))
+        assertTrue(Areas.detailsLost(lost))
+        assertEquals("Details could not be read", lineOf(lost))
+        fun going(done: Int, total: Int?) = L.rows(L.Inputs(removals = listOf(Areas.Removal(inBlocks, 9, done, total)))).single().stateLine
+        assertEquals("Removing: 30%", going(30, 100))
+        assertEquals("Removing", going(0, null))
+        assertEquals("Removing", rowOf(inBlocks, stands(), L.Inputs(removing = setOf("area:a0001"))).stateLine)
+    }
+
+    /** What the app keeps by itself, and a trip's corridor: "Held for this trip" is in the opened row. */
+    @Test
+    fun theAppsRowsAndATripsSayNothingWhileCurrent() {
+        val trip = Areas.Record(id = "a0001", name = "Muir", area = corridor, createdAt = 1, state = "done", tripId = "r1", source = "sources")
+        val row = L.rows(L.Inputs(records = listOf(trip))).single()
+        assertNull(row.stateLine)
+        assertTrue(L.TRIP_HELD in row.detail, row.detail.toString())
+        assertEquals("Downloading: 60%", lineOf(trip.copy(state = "downloading"), i = running(5.0)))
+        assertNull(L.rows(L.Inputs(records = listOf(peakRecord()))).single().stateLine)
+        assertNull(L.worldRow(1L shl 20).stateLine)
+        assertEquals("In use", L.tripRow(L.Trip(1L, null, null)).stateLine)
+        val roads = inBlocks.copy(area = io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsArea(io.github.jasondorjeshort.dystopo.boundaries.Countries.byCode("USA")!!)!!)
+        val of = L.Inputs(roads = mapOf("a0001" to "United States"))
+        assertNull(lineOf(roads, i = of))
+        assertEquals("Not finished", lineOf(roads.copy(state = "partial"), i = of))
+        assertEquals("Downloading: 60%", lineOf(roads.copy(state = "downloading"), i = running(5.0).copy(roads = of.roads)))
+        assertEquals("Not on this phone", L.roadsOfferRow(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.Offer("CAN", "Canada", 10, 28L shl 20)).stateLine)
+    }
+
+    /** Every row of the tables: a map file's says its word as before, and no area's says "Saved" or another word of the old list. */
+    @Test
+    fun noAreaSaysAWordThatIsNotTrue() {
+        val old = listOf("Saved", "Part saved", "Lowering detail", "Adding detail")
+        for (st in recordStates) for (err in listOf(null, "the connection dropped", RESUME_STOPPED, PHONE_FULL)) for (pin in listOf(false, true)) for (queued in listOf(false, true)) for (here in listOf(null, 0.6))
+            for (s in listOf(null, stands(), stands(newer = 3), stands(lacking = 3), stands(0, 3, known = false), back(3))) {
+                val r = inBlocks.copy(state = st, error = err, pinned = pin)
+                val row = rowOf(r, s, L.Inputs(areaQueued = if (queued) setOf("a0001") else emptySet(), coverage = here?.let { mapOf("a0001" to it) }.orEmpty()))
+                assertTrue(old.none { row.stateLine?.startsWith(it) == true }, "$r $s: $row")
+                assertTrue(row.stateLine != null || st == "done" && pin, "it is silent only when whole: $row")
+            }
+        for (pack in PackState.entries.filter { it != PackState.ABSENT }) for (job in JobKind.entries) {
+            val row = L.rows(inputs(Case(Source.IMPORT, pack = pack, job = job))).single()
+            assertEquals(row.state, row.stateLine, "a map file's row is as it was")
+        }
+    }
+    // end T576
 }
