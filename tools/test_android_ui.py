@@ -2210,7 +2210,7 @@ try:
     ui.version_of, ui.map_settled, ui.open_map, ui.alive_and_clean = lambda d: (1, "x"), lambda *a: {"ok": False, "error": "x"}, lambda *a, **k: None, lambda d: {"ok": True}
     ui.upgraded_area = lambda *a: []
     with contextlib.redirect_stderr(io.StringIO()):
-        for _public, _want in ((True, []), (False, ["off", "previous", "force-stop", "back"])):
+        for _public, _want in ((True, []), (False, ["off", "previous", "uninstall", "back"])):
             _did.clear()
             _rep = ui.part_upgrade(_args)
             assert _did == _want and _rep["steps"][0]["ok"] is False, (_public, _did)
