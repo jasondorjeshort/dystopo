@@ -3230,6 +3230,7 @@ class StandIn:
 
     def __init__(self, ctx, size):
         self.ctx, self.made, self.build = ctx, standin.Made(size), f"made{size}"
+        self.read = False
         self.server = standin.server(self.made, self.build, 0, other=410)
         self.port = self.server.server_address[1]
         self.url = f"http://10.0.2.2:{self.port}"
@@ -3265,12 +3266,15 @@ class StandIn:
         self.ctx.ask("/firstrun/direct/dem-base?keep=1&url=" + urllib.parse.quote(self.url, safe=""), "POST")
 
     def ready(self):
-        """The phone reads its sources here, elevation too, and its tile store's index is whole."""
+        """The phone reads its sources here, elevation too, and its tile store's index is whole. The build is known from the first tile asked
+        for on: a process that rightly asks for nothing, after a restart with its view on the phone, knows none."""
         def there():
             d = self.ctx.ask("/firstrun/direct")
             if d.get("active") and (d.get("osmBase"), d.get("demBase")) != (self.url + "/planet", self.url):
                 raise RuntimeError(f"direct mode reads elsewhere: {d.get('osmBase')} {d.get('demBase')}")
-            return d.get("active") and d.get("openFreeMapBuild") == self.build
+            build = d.get("openFreeMapBuild")
+            self.read = self.read or build == self.build
+            return d.get("active") and self.read and build in (None, self.build)
         self.ctx.until("direct mode at the stand-in", there, 90)
         self.ctx.indexed()
 

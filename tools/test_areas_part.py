@@ -1029,5 +1029,23 @@ function Try-It($code, $alive, $boots, $exit) { $script:did = @(); $script:alive
         self.assertIsNone(opened)
 
 
+class TheStandInIsRead(unittest.TestCase):
+    def test_a_restart_that_asks_for_nothing_knows_no_build(self):
+        ctx = mock.Mock()
+        at = part.StandIn(ctx, 100)
+        try:
+            here = {"active": True, "osmBase": at.url + "/planet", "demBase": at.url}
+            seen = []
+            ctx.until.side_effect = lambda what, there, *_: seen.append(bool(there()))
+            for build in (None, at.build, None, "20261201"):
+                ctx.ask.return_value = {**here, "openFreeMapBuild": build}
+                at.ready()
+            self.assertEqual(seen, [False, True, True, False])
+            ctx.ask.return_value = {**here, "osmBase": None}
+            self.assertRaises(RuntimeError, at.ready)
+        finally:
+            at.server.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()
