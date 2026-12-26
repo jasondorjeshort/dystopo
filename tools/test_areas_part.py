@@ -314,18 +314,19 @@ class Grant(unittest.TestCase):
 
     def test_what_an_unfinished_area_gets_wrong(self):
         route = {"distanceM": 4100, "server": False, "built": 2, "error": None, "message": None}
-        half = {"whole": 2, "blocks": 4, "row": {"state": "44% saved", "detail": ["Zooms z8-15"], "actions": ["Continue"]}, "route": route, "found": "Longmire"}
+        half = {"whole": ["330/722", "330/721"], "row": {"state": "44% saved", "detail": ["Zooms z8-15"], "actions": ["Continue"]}, "route": route, "found": "Tumtum Peak"}
         work = {"seconds": 40.0, "runs": 1, "builds": 0}
         way = {"replans": 1, "distanceM": 12000.0, "again": 12000.4}
-        good = {"half": half, "work": {"to the Cancel": work}, "way": way, "builds": {"W": 1, "E": 1}}
+        ready = {"state": "Saved", "detail": ["Routes: ready"], "actions": []}
+        good = {"half": half, "work": {"to the Cancel": work}, "way": way, "builds": {"W": 0, "E": 1}, "rows": {"W": ready, "E": ready}}
         self.assertEqual(part.half_problems(good), [])
-        for more, wrong in (({"half": {**half, "whole": 4}}, "not in the middle"), ({"half": {**half, "whole": 1}}, "not in the middle"),
+        for more, wrong in (({"half": {**half, "whole": ["330/722", "331/722"]}}, "not in the middle"), ({"half": {**half, "whole": ["330/721"]}}, "not in the middle"),
                             ({"half": {**half, "row": {"state": "44% saved", "detail": ["Routes: building 4 %"], "actions": []}}}, "the row after the Cancel"),
                             ({"half": {**half, "route": {**route, "distanceM": None, "error": "no way"}}}, "no route over its whole blocks"), ({"half": {**half, "route": {**route, "server": True}}}, "by the server"),
                             ({"half": {**half, "route": {**route, "built": 0}}}, "built no piece"), ({"half": {**half, "found": None}}, "not the first hit"),
                             ({"work": {"x": {**work, "seconds": 4.0}}}, "proves nothing"), ({"work": {"x": {**work, "runs": 8}}}, "8 runs"), ({"work": {"x": {**work, "builds": 2}}}, "built 2 times before"),
                             ({"way": {**way, "replans": 0}}, "again 0 times"), ({"way": {**way, "replans": 3}}, "again 3 times"), ({"way": {**way, "distanceM": 15000.0}}, "asked anew"), ({"way": {**way, "distanceM": None}}, "asked anew"),
-                            ({"builds": {"W": 2, "E": 1}}, "circle W: its routes were built 2 times")):
+                            ({"builds": {"W": 2, "E": 1}}, "circle W: its routes were built 2 times"), ({"rows": {"W": {**ready, "detail": []}}}, "circle W: its routes are not ready")):
             self.only(part.half_problems({**good, **more}), wrong)
 
     def test_what_is_built_for_an_area_and_when(self):
@@ -335,6 +336,7 @@ class Grant(unittest.TestCase):
         self.assertEqual(part.built_early(start + go + end + go, "E"), 1)
         self.assertEqual(part.built_early(start + go + go, "E"), 2)
         self.assertEqual(part.built(start + end + go + go + done + done.replace("E:", "W:"), "E"), 1)
+        self.assertEqual(part.built(done + done.replace("built 2", "built 0"), "E"), 1, "a look that finds every piece there")
 
     def test_a_record_gets_its_parts(self):
         other = {"id": "w2", "contentId": "a2", "progress": {"state": "done"}}

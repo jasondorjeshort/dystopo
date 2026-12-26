@@ -3604,26 +3604,29 @@ def put_parts(dev, area):
         raise RuntimeError(f"writing {LIST}: {out.strip()[-200:]}")
 
 
-HALF_DELAY_S = 0.3  # before each tile's answer: circle W then takes about a minute
+HALF_DELAY_S = 0.6  # before each tile's answer: a whole circle then takes about two minutes, and what is left of W after its Cancel over 15 s
 HALF_AT_WORK_S = 15  # an unfinished area's blocks are looked through every 5 s (WholeBlocks.EVERY_MS)
 HALF_REST_S = 60  # what changed is looked for in the search shards this long after the last look (PlaceSearch.RECHECK_MS)
-HALF_IN_W = ("330/722", "331/722")  # the blocks of USE_IN_W, which the Cancel waits for
-HALF_W = HALF_IN_W + ("330/721", "331/721")  # and the others of circle W
+HALF_WHOLE, HALF_LEFT = "330/722", "331/722"  # the halves of circle W: the one under the map comes first and is what the Cancel waits for
+HALF_W = (HALF_WHOLE, HALF_LEFT, "330/721", "331/721")  # with the slivers of its northern edge
+HALF_HIKE, HALF_NAME = ((46.7365, -121.8563), (46.7336, -121.8384)), "Tumtum Peak"  # Kautz Creek to Twin Firs, and a place: in HALF_WHOLE alone
+HALF_WAY = ((46.7684, -121.7313), (46.8105, -121.7270))  # Reflection Lakes and north, in circle E, over 331/722 and 331/721
+HALF_EAST = (46.75, -121.63)  # over the eastern edge of circle E: with the map there, 331/721 comes last
 
 
 def half_problems(r):
     """What an area gave, and what was built for it, while it was not finished; then what its end brought (tools/test_areas_part.py)."""
     out, h, way = [], r["half"], r["way"]
-    if not 2 <= h["whole"] < h["blocks"]:
-        out.append(f"the Cancel was not in the middle: {h['whole']} of {h['blocks']} map blocks are whole")
+    if HALF_WHOLE not in h["whole"] or HALF_LEFT in h["whole"]:
+        out.append(f"the Cancel was not in the middle: the whole map blocks are {h['whole']}")
     if h["row"]["state"] in (None, "Saved") or any(d.startswith("Routes:") for d in h["row"]["detail"]):
         out.append(f"the row after the Cancel: {h['row']}")
     if not h["route"]["distanceM"] or h["route"]["server"]:
         out.append(f"no route over its whole blocks: {h['route']['error'] or h['route']['message']!r}, by the server: {h['route']['server']}")
     elif not h["route"]["built"]:
         out.append("the route built no piece: they were there before anyone wanted them")
-    if h["found"] != SHARDS_NAMES["W"]:
-        out.append(f"{SHARDS_NAMES['W']}, in a whole block of it, is not the first hit of its name but {h['found']}")
+    if h["found"] != HALF_NAME:
+        out.append(f"{HALF_NAME}, in a whole block of it, is not the first hit of its name but {h['found']}")
     for what, w in r["work"].items():
         if w["seconds"] < HALF_AT_WORK_S:
             out.append(f"{what}: over in {w['seconds']} s: it proves nothing about what a download starts")
@@ -3635,7 +3638,8 @@ def half_problems(r):
         out.append(f"a route over ground that a download brought was planned again {way['replans']} times at its end")
     if not way["distanceM"] or not way["again"] or abs(way["distanceM"] - way["again"]) > 1:
         out.append(f"that route is then {way['distanceM']} m long, and asked anew {way['again']} m")
-    out += [f"circle {n}: its routes were built {b} times once it was finished" for n, b in r["builds"].items() if b != 1]
+    out += [f"circle {n}: its routes were built {b} times once it was finished" for n, b in r["builds"].items() if b > 1]
+    out += [f"circle {n}: its routes are not ready at the end: {x['detail']}" for n, x in r["rows"].items() if "Routes: ready" not in x["detail"]]
     return out
 
 
@@ -3700,8 +3704,9 @@ def built_early(log, name):
 
 
 def built(log, name):
-    """How often circle [name]'s own routes were made to the end. A build that a route's own pieces go before starts again where it stopped."""
-    return len(re.findall(rf"routes for T571 {name}: \d+ pieces, ", log))
+    """How often circle [name]'s own routes were made to the end with a piece built: a look that finds every piece there builds none. A build
+    that a route's own pieces go before starts again where it stopped."""
+    return len(re.findall(rf"routes for T571 {name}: \d+ pieces, [^\n]*; built [1-9]", log))
 
 
 def step_unfinished(ctx):
@@ -3739,36 +3744,44 @@ def step_unfinished(ctx):
         d = ctx.ask("/areas/download")
         return d if d.get("id") == ids[name] and d.get("state") in ENDED and not tapped(d, ids[name]) else None
 
+    def unfinished(name):
+        """Circle [name] on the phone with nothing fetched. One that is there without a cancel is begun by the loop itself at the next end of a run."""
+        ids[name] = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query(name), "POST", 120)["id"]
+
     with Slow(ctx, HALF_DELAY_S):
-        ids = {n: ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query(n), "POST", 120)["id"] for n in ("W", "E")}
+        ids = {}
+        unfinished("W")
         u = OnUse(ctx, ids)
         try:
             ctx.ask("/route/areas/reset?files=1", "POST", 60)
-            (a, b), (c, d) = USE_IN_W
-            ctx.ask(f"/camera?lat={(a + c) / 2}&lon={(b + d) / 2}&zoom=13", "POST")  # the blocks under the map come first
+            ctx.ask(f"/camera?lat={HALF_HIKE[0][0]}&lon={HALF_HIKE[0][1]}&zoom=13", "POST")
             ctx.still()
-            _, r["work"]["to the Cancel"] = at_work("W", lambda: all(map(whole, HALF_IN_W)))
+            _, r["work"]["to the Cancel"] = at_work("W", lambda: whole(HALF_WHOLE))
             ctx.ask("/areas/download", "DELETE")
             ctx.until("the Cancel", lambda: ctx.ask(f"/areas/{ids['W']}").get("state") == "cancelled", 60)
             time.sleep(HALF_AT_WORK_S)
-            h = r["half"] = {"whole": sum(map(whole, HALF_W)), "blocks": len(HALF_W)}
+            h = r["half"] = {"whole": [b for b in HALF_W if whole(b)]}
             h["row"] = row_of(ctx, ids["W"])
-            h["route"] = u.hike(ends=USE_IN_W)
+            h["route"] = u.hike(ends=HALF_HIKE)
             find.ran("the shards of the whole blocks")
-            h["found"] = ((find.listed(SHARDS_NAMES["W"]) or [{}])[0]).get("name")
+            h["found"] = ((find.listed(HALF_NAME) or [{}])[0]).get("name")
             h["png"] = ctx.window("unfinished-route")
             ctx.ask("/route/clear", "POST")
 
+            ctx.ask(f"/camera?lat={HALF_EAST[0]}&lon={HALF_EAST[1]}&zoom=13", "POST")
+            ctx.still()
+            unfinished("E")
+
             def on_the_way():
                 ctx.until("circle E at work", lambda: (lambda x: x.get("id") == ids["E"] and (x.get("done") or 0) > 20)(ctx.ask("/areas/download")), 120, 0.2)
-                r["way"] = {"first": u.hike()}
+                r["way"] = {"first": u.hike(ends=HALF_WAY)}
             _, r["work"]["circle E"] = at_work("E", lambda: ended("E"), on_the_way)
             r["way"]["after"] = u.after(r["way"]["first"])
             r["way"]["replans"] = log().count(f"route waiting for download:{ids['E']} (ready): planned")
             r["way"]["distanceM"] = ((ctx.ask("/route?wait=0") or {}).get("route") or {}).get("distanceM")
             r["way"]["png"] = ctx.window("unfinished-way")
             ctx.ask("/route/clear", "POST")
-            r["way"]["again"] = u.hike()["distanceM"]
+            r["way"]["again"] = u.hike(ends=HALF_WAY)["distanceM"]
             ctx.ask("/route/clear", "POST")
 
             _, r["work"]["to the end"] = at_work("W", lambda: ended("W"))
