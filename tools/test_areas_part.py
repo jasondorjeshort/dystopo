@@ -340,7 +340,7 @@ class Asks(unittest.TestCase):
     GOOD = {"trips": {"brought": 700, "corridors": 1, "asks": [2, 1], "changed": {"with the second": 0, "with the first deleted": 0, "with both deleted": 0}},
             "depth": {"corridor": 15, "read": 15}, "cut": {"fetched": 40, "corridors": 0, "changed": 0},
             "ahead": {"saved": AHEAD, "beside": {**AHEAD, "fetched": 60, "alreadyCached": 30, "bytes": 900_000}},
-            "peaks": {"first": 40, "second": 42, "shared": 20, "freed": 20, "lost": 0, "left": 0, "changed": 0},
+            "peaks": {"first": 40, "second": 42, "shared": 20, "freed": 20, "lost": 0, "over": 0, "left": 0, "changed": 0},
             "roads": {"part": {"brought": 60, "lost": 0, "listed": True}, "whole": {"brought": 300, "lost": 0, "listed": True, "isWhole": True}, "left": 0, "came": {"brought": 50, "listed": False, "left": 0}}}
 
     def test_what_the_apps_own_asks_get_wrong(self):

@@ -86,7 +86,7 @@ class AreaRemovalTest {
         assertTrue(heard.size > 2, "in chunks: $heard")
     }
 
-    /** T573c: the names that two sky views read lie apart from the blocks; a Remove of one takes what the other's disc does not reach, and no map tile. */
+    /** T573c: the names that two sky views read lie apart from the blocks; a Remove of one takes what the other did not read, also where the other's disc or a saved area lies over it, and no map tile. */
     @Test
     fun aRemovedPeakReadLeavesWhatAnotherReadHolds() {
         fun disc(lon: Double) = OnlinePeaks.areaFor(46.853, lon, 30_000.0, 10)
@@ -96,18 +96,20 @@ class AreaRemovalTest {
         val map = tiles(one).map { "s/osm/${it.path}" }.toSet()
         val cache = TileCache(dir, 100_000_000)
         (keys(one) + keys(other) + map).forEach { cache.put(it, ByteArray(10)) }
+        val saved = AreaPins(listOf(AreaPins.cover(AreaOfInterest.around(AreaPoint(46.853, -121.90), 5_000.0, 8, 15))))
         fun remove(a: AreaOfInterest, left: List<AreaOfInterest>) {
             val item = TilesItem(OnlinePeaks.ROUTE, "pbf", "", OnlinePeaks.setsOf(tiles(a)), 0)
             val pins = AreaPins(left.map { AreaPins.cover(it) })
-            cache.clearWhere(matches = removalMatcher(mapOf("s/peaks" to item)) { pinnedBy(it, AreaPins.NONE, pins) })
+            val reads = left.map { setOf("s/peaks") to OnlinePeaks.setsOf(tiles(it)) }
+            cache.clearWhere(matches = removalMatcher(mapOf("s/peaks" to item), keptAtRemove(reads) { pinnedBy(it, saved, pins) }))
         }
         remove(one, listOf(other))
         val still = keys(one).filterTo(HashSet()) { cache.contains(it) }
         assertTrue(still.size in 1 until keys(one).size, "${still.size} of ${keys(one).size}")
-        assertEquals(keys(one).filterTo(HashSet()) { AreaPins(listOf(AreaPins.cover(other))).isPinned(it) }, still)
+        assertEquals(keys(one) intersect keys(other), still)
         assertTrue(keys(other).all { cache.contains(it) } && map.all { cache.contains(it) })
         remove(other, emptyList())
-        assertTrue(keys(other).none { cache.contains(it) } && map.all { cache.contains(it) })
+        assertTrue((keys(one) + keys(other)).none { cache.contains(it) } && map.all { cache.contains(it) })
     }
 
     @Test

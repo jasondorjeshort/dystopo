@@ -3474,7 +3474,11 @@ def step_parts_older(ctx):
             off = dev.call("/blocks/move?on=0", "POST", 30)[0] == 200  # 409 before the first screen
             says("at work" if mv.now().get("movedTiles") else "before")
             return off and share_of(r["says"][-1]) is not None
-        ctx.until("the share of the area after the update", counted, 120, 0.2)
+        try:
+            ctx.until("the share of the area after the update", counted, 120, 0.2)
+        except RuntimeError as e:
+            record = next((a for a in ctx.ask("/areas").get("areas") or [] if a.get("id") == area), None)
+            raise RuntimeError(f"{e}; the row: {row_of(ctx, area)}, the record: {json.dumps(record)[:1500]}, the move: {mv.now()}") from e
         ctx.ask(f"/blocks/move?on=1&holdAfter={MOVE_HOLD}", "POST")
         r["held"] = {k: mv.hold().get(k) for k in ("done", "of", "movedTiles")}
         says("held")
@@ -3815,6 +3819,8 @@ def asks_problems(r):
         out.append("peaks: the two reads share no tile: it proves nothing of what both hold")
     if not k["freed"] or k["lost"]:
         out.append(f"peaks: the first's Remove freed {k['freed']} tiles and took {k['lost']} that the second holds")
+    if k["over"]:
+        out.append(f"peaks: {k['over']} tiles left of the first's after its Remove that the second does not hold")
     if k["left"]:
         out.append(f"peaks: {k['left']} tiles left after both were removed")
     if k["changed"]:
@@ -3963,15 +3969,17 @@ def step_asks(ctx):
         rows.append(on)
         kept.append(names())
 
-    def remove(i):
-        row = next(x["id"] for x in ctx.ask("/areas/rows")["rows"] if x.get("recordId") == rows[i]["area"])
-        ctx.ask(f"/areas/rows/action?id={urllib.parse.quote(row)}&action=Remove", "POST", 120)
+    def remove(i, what):
+        """Remove on the row; it is gone once its tiles are."""
+        row_of = lambda: next((x["id"] for x in ctx.ask("/areas/rows")["rows"] if x.get("recordId") == rows[i]["area"]), None)
+        ctx.ask(f"/areas/rows/action?id={urllib.parse.quote(row_of())}&action=Remove", "POST", 120)
+        ctx.until(f"the {what}'s Remove", lambda: not row_of(), 60)
+        return names()
     shared = rows[1]["keptTiles"] - len(less(kept[1], kept[0]))
-    remove(0)
-    first = ctx.until("the first's Remove", lambda: (lambda n: n if len(n) <= rows[1]["keptTiles"] else None)(names()), 60)
-    r["peaks"] = {"first": len(kept[0]), "second": rows[1]["keptTiles"], "shared": shared, "freed": len(less(kept[1], first)), "lost": max(0, rows[1]["keptTiles"] - len(first))}
-    remove(1)
-    ctx.until("the second's Remove", lambda: not any(x.get("recordId") == rows[1]["area"] for x in ctx.ask("/areas/rows")["rows"]), 60)
+    first = remove(0, "first")
+    over = len(first) - rows[1]["keptTiles"]
+    r["peaks"] = {"first": len(kept[0]), "second": rows[1]["keptTiles"], "shared": shared, "freed": len(less(kept[1], first)), "lost": max(0, -over), "over": max(0, over)}
+    remove(1, "second")
     r["peaks"].update(left=len(names()), changed=apart(alone, ctx.blocks()))
 
     offer = roads_to_cut(ctx.ask("/areas/roads")["offers"])

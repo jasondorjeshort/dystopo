@@ -12,6 +12,7 @@ import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
@@ -207,6 +208,10 @@ object OnlinePeaks {
         return left
     }
 
+    /** T573c: the kept reads but [id]: the copies each is read from, and its tiles; of one whose manifest is gone every tile that its disc pins. */
+    internal fun readsBut(id: String): List<Pair<Set<String>, Map<Int, TileSet>>> = Areas.list.filter { it.id != id && isPeakRecord(it) }
+        .map { r -> Areas.copiesOf(r, ROUTE).toSet() to (Areas.manifest(r.id)?.tiles(ROUTE)?.tiles ?: AreaPins.cover(r.area)) }
+
     /** T569, pure: the keys of [left] that none of [others] (the other kept reads: their copies and their tiles) reads; none unless the row was [saved]: after a restart the old one would read them. */
     internal fun unread(left: List<Pair<String, Tile>>, others: List<Pair<Set<String>, Map<Int, TileSet>>>, saved: Boolean = true): List<String> =
         if (!saved) emptyList() else left.filter { (copy, t) -> others.none { (copies, tiles) -> copy in copies && tiles[t.z]?.contains(t.x, t.y) == true } }.map { (copy, t) -> "$copy/${t.path}" }
@@ -365,8 +370,7 @@ object OnlinePeaks {
         }
         // T569: only now that the row reads the new ones; one another kept read still reads there stays.
         if (left.isNotEmpty()) {
-            val others = Areas.list.filter { it.id != area.id && isPeakRecord(it) }.map { r -> Areas.copiesOf(r, ROUTE).toSet() to Areas.manifest(r.id)?.tiles(ROUTE)?.tiles.orEmpty() }
-            for (key in unread(left, others, saved)) cache.remove(key)
+            for (key in unread(left, readsBut(area.id), saved)) cache.remove(key)
         }
         return done(Result(wanted.size, fromCache, fetched.size, missing.get(), failed.get(), bytes.get(), maxInFlight.get(), ms, null, limitMb, area.id, name, total, ua, direct, capStopped.get(), lastError.get()))
     }
