@@ -3564,7 +3564,8 @@ ASKS_LINE = "46.853,-121.80;46.853,-121.90"  # from inside circle A to the west 
 ASKS_BESIDE = "46.750,-121.812;46.786,-121.735"  # Longmire to Paradise, south of the circle and of the corridor
 ASKS_PEAKS = ((46.853, -121.76), (46.853, -121.60))  # two sky views whose discs overlap
 ASKS_PEAKS_KM = 10
-ASKS_CUT_AT = 20  # tiles of a download that is stopped in the middle: a country's roads are some hundreds
+ASKS_CUT_AT = 20  # tiles of a download that is stopped in the middle
+ASKS_ROADS_LEAST = 400  # tiles of the country whose roads are cut: fewer may all be here before the cancel comes
 PEAK_TILE = re.compile(r"/peaks(@[^/]+)?/\d+/\d+/\d+\.pbf$")  # OnlinePeaks.ROUTE
 
 
@@ -3617,6 +3618,8 @@ def asks_problems(r):
             out.append(f"roads by Get, {what}: nothing was brought")
         if not x["listed"] or x["lost"]:
             out.append(f"roads by Get, {what}: with the last area removed the row is {'there' if x['listed'] else 'gone'} and {x['lost']} of its tiles are")
+    if not d["whole"]["isWhole"]:
+        out.append("roads by Get, whole: the row was not whole before the area went")
     if d["left"]:
         out.append(f"roads by Get: {d['left']} tiles left after the row's Remove")
     x = d["came"]
@@ -3625,6 +3628,14 @@ def asks_problems(r):
     if x["listed"] or x["left"]:
         out.append(f"roads that came with an area: the row is {'there' if x['listed'] else 'gone'} with the last area, {x['left']} of its tiles left")
     return out
+
+
+def roads_to_cut(offers):
+    """The country of [offers] with the most tiles; an error where its download would be over before it can be cut."""
+    o = max(offers, key=lambda o: o["tiles"], default=None)
+    if not o or o["tiles"] < ASKS_ROADS_LEAST:
+        raise RuntimeError(f"no country with {ASKS_ROADS_LEAST} tiles of roads is offered for the circle: {offers}")
+    return o["country"]
 
 
 def step_asks(ctx):
@@ -3755,15 +3766,15 @@ def step_asks(ctx):
     ctx.until("the second's Remove", lambda: not any(x.get("recordId") == rows[1]["area"] for x in ctx.ask("/areas/rows")["rows"]), 60)
     r["peaks"].update(left=len(names()), changed=apart(alone, ctx.blocks()))
 
-    offer = next((o["country"] for o in ctx.ask("/areas/roads")["offers"]), None)
-    if not offer:
-        raise RuntimeError("no country's roads are offered for the circle")
+    offer = roads_to_cut(ctx.ask("/areas/roads")["offers"])
     row = ctx.ask(f"/areas/roads/get?country={offer}", "POST", 120)["id"]
     d = r["roads"] = {"part": without_area(circle, cut_roads(row), row)[0]}
     ctx.ask(f"/areas/{row}/retry", "POST", 120)
     ctx.whole(row, "the country's roads")
     circle = ctx.download("A")[0]
-    d["whole"] = without_area(circle, less(ctx.blocks(), alone), row)[0]
+    a = ctx.ask(f"/areas/{row}")
+    whole = a.get("state") == "done" and (a.get("coverage") or {}).get("share") == 1.0
+    d["whole"] = {**without_area(circle, less(ctx.blocks(), alone), row)[0], "isWhole": whole}
     ctx.ask(f"/areas/{row}", "DELETE", 300)
     d["left"] = len(ctx.blocks())
     circle = ctx.ask("/areas/download?" + ctx.query("A"), "POST", 120)["id"]  # as its sheet's Download: the country's roads come with it

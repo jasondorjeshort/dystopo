@@ -131,6 +131,7 @@ object ResumeCheck {
         val now = System.currentTimeMillis()
         val records = Areas.all() // the records read from the small areas file; nothing from the tile cache
         val before = AreaLoop.at
+        if (triggers.any { it in USER_PRESENT }) runCatching { RoadsRows.finish() }.onFailure { Log.w(TAG, "the rows of a removed area", it) } // T573c: before the loop, or it would go on with them
         AreaLoop.asked(triggers)
         // The loop plans on a thread of its own: a moment for it, so that the answer says what began.
         val until = System.nanoTime() + BEGIN_WAIT_MS * 1_000_000

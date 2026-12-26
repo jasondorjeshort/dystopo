@@ -154,8 +154,8 @@ internal class BlockMovePass(
         /** How often a block is begun whose areas change under it. */
         const val TRIES = 3
 
-        /** Whether the loose tiles of [r] move (T572b's design, D2). Pure. */
-        fun moves(r: Areas.Record, isTrips: (Areas.Record) -> Boolean): Boolean = r.pack == null && r.opaque == null && r.tripId == null && r.pinned && !r.blocksOnly && !Areas.peakNames(r)
+        /** Whether the loose tiles of [r] move (T572b's design, D2): a trip's corridor does not, an area of the user's that a trip joined does. Pure. */
+        fun moves(r: Areas.Record, isTrips: (Areas.Record) -> Boolean): Boolean = r.pack == null && r.opaque == null && r.pinned && !r.blocksOnly && !Areas.peakNames(r) && !isTrips(r)
 
         private fun ordered(keys: Collection<BlockKey>): List<BlockKey> {
             val b = CellSet.Builder()

@@ -1161,7 +1161,7 @@ object Areas : VersionPins {
         if (ids.isNotEmpty()) changed()
     }
 
-    private fun listState() = ListState(list, ready, partlyRead, unreadable.size)
+    internal fun listState() = ListState(list, ready, partlyRead, unreadable.size)
 
     /**
      * T572a: after a run of [id]'s download: an area held whole of whose tiles none is loose is in blocks alone ([Record.blocksOnly]).

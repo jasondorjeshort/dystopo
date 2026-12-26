@@ -168,13 +168,17 @@ object RoadsRows {
      */
     fun afterAreaRemoved(removed: Areas.Record): List<String> {
         if (isRoadsRow(removed) || RoadsLayer.roadsOnly(removed.area)) return emptyList()
-        val gone = leftBehind(Areas.all(), AreaLoop::cameWithAnArea)
+        return takeAway(leftBehind(Areas.all(), AreaLoop::cameWithAnArea), removed.id)
+    }
+
+    /** Removes the rows [gone], which went with the area [after]; null: with one that is known no more. */
+    private fun takeAway(gone: List<String>, after: String?): List<String> {
         if (gone.isEmpty()) return emptyList()
         for (id in gone) {
             AreaDownload.unqueue(id)
             runCatching { Areas.remove(id) }.onFailure { Log.w(TAG, "roads for long routes: removing $id failed", it) }
         }
-        lastRemoved = linkedMapOf("after" to removed.id, "removed" to gone, "at" to System.currentTimeMillis())
+        lastRemoved = linkedMapOf("after" to after, "removed" to gone, "at" to System.currentTimeMillis())
         return gone
     }
 
@@ -188,7 +192,10 @@ object RoadsRows {
     }
 
     /** What a Remove that a kill cut short leaves of its rows, for a start to finish; nothing while an area may be there that is not known. */
-    internal fun leftOver(list: ListState, came: (id: String) -> Boolean): List<String> = emptyList()
+    internal fun leftOver(list: ListState, came: (id: String) -> Boolean): List<String> = if (list.mayRelease) leftBehind(list.known.orEmpty(), came) else emptyList()
+
+    /** T573c: at a start or an opening, before the loop looks for work: takes what a Remove that a kill cut short left ([leftOver]). */
+    fun finish() = takeAway(leftOver(Areas.listState(), AreaLoop::cameWithAnArea), after = null)
 
     /** The last [afterAreaRemoved] that removed a row. */
     @Volatile var lastRemoved: Map<String, Any?>? = null
