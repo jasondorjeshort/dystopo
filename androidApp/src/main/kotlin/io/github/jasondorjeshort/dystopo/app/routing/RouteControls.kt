@@ -527,6 +527,7 @@ fun RouteControls() {
         // The name field keeps the whole card, as before T479 (a compact card under the keyboard put Recenter under Cancel).
         val naming0 = plan != null && phase == "route" && RouteSaveUiState.isOpen(plan)
         val compact = RouteCardLayout.compact(phase, RouteCardUi.expanded, RouteSession.directionsOpen, naming0)
+        val says = rememberSays(phase) // T578c
         // A new route starts from a phase without the compact form (start set, choosing the start, waiting): it opens compact.
         if (!RouteCardLayout.hasCompact(phase) && phase != "failed") SideEffect { if (RouteCardUi.expanded) RouteCardUi.expanded = false }
         CappedCard(
@@ -543,10 +544,8 @@ fun RouteControls() {
                 }
                 .background(Paper, RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = padV),
             header = { CardTop(phase) {
-                val title = when (phase) {
+                val title = says.heading ?: when (phase) {
                     "start" -> "Route: start set"
-                    "planning" -> "Route: planning"
-                    "failed" -> "No route"
                     "waitingFix", "noLocation" -> "Route: waiting" // T114
                     "pickStart" -> "Route: choose the start"
                     else -> plan?.route?.name ?: "Route"
@@ -613,10 +612,9 @@ fun RouteControls() {
                     // override, with nothing computed until it is opened ([TripKinds.hasDetails], [TripDetails]).
                     if (io.github.jasondorjeshort.dystopo.routing.TripKinds.hasDetails(plan.mode, RouteSession.tripKind)) TripDetailsRow(plan)
                 }
-                // T473: while the plan waits for an area's graph, "Building routes for <area>: N of M" in place of "Planning..."
-                val areaBuild = if (phase == "planning") rememberAreaBuildLine() else null
-                if (phase == "planning" && areaBuild == null) BuildProgress() // T578b: one line: a map's own build goes on after the route's
-                (areaBuild ?: RouteSession.message)?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 13.sp)) }
+                // T473: while the plan waits for an area's graph, "Building routes for <area>: N of M" in place of "Planning the route..."
+                if (phase == "planning" && says.line == PLANNING_ROUTE) BuildProgress() // T578b: one line: a map's own build goes on after the route's
+                says.line?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 13.sp)) }
                 if (RouteSession.needsOfflineMap) io.github.jasondorjeshort.dystopo.app.search.OfflineMapsLink() // T255: an end with map tiles only
                 if (phase == "failed") RoadsOffer() // T448: the route card's Get for the roads (T434's state)
                 // T73: the mode chips (hike, bike, drive; T108: crow) on a row of their own; T108: they wrap rather than
@@ -1581,17 +1579,18 @@ private fun ModeChips(content: @Composable () -> Unit) {
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { content() }
 }
 
-/** T473: [waitingLine] polled while the card plans (paused in the background), null when the plan waits for no area's graph. */
+/** T578c: [RouteSession.says], polled (paused in the background) while the card plans or waits for a build; with a route shown the app may plan it again at any time. */
 @Composable
-private fun rememberAreaBuildLine(): String? {
-    var text by remember { mutableStateOf(waitingLine()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            text = waitingLine()
-            io.github.jasondorjeshort.dystopo.app.Foreground.delay(400) // T150
+private fun rememberSays(phase: String): CardSays {
+    val message = RouteSession.message
+    var says by remember(phase, message) { mutableStateOf(RouteSession.says()) }
+    LaunchedEffect(phase, message) {
+        while (phase == "planning" || phase == "failed" || phase == "route") {
+            says = RouteSession.says()
+            io.github.jasondorjeshort.dystopo.app.Foreground.delay(if (phase == "route") 1_000 else 400) // T150
         }
     }
-    return text
+    return says
 }
 
 /** The graph build progress while a route waits for it (polled; the build runs on its own thread). */

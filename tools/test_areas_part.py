@@ -4,6 +4,7 @@ import base64
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -45,8 +46,8 @@ class Store(unittest.TestCase):
     def test_circles_overlap_in_the_public_area(self):
         with open(os.path.join(os.path.dirname(HERE), "areas.json"), encoding="utf-8") as fh:
             w, s, e, n = json.load(fh)["areas"]["rainier-park"]["bbox"]
-        for lat, lon in part.CIRCLES.values():
-            self.assertTrue(w <= lon <= e and s <= lat <= n)
+        for name, (lat, lon) in part.CIRCLES.items():
+            self.assertEqual(name != "D", w <= lon <= e and s <= lat <= n)
         self.assertLess((part.CIRCLES["B"][1] - part.CIRCLES["A"][1]) * 111320 * 0.684, 2 * part.RADIUS_M)
 
 
@@ -269,31 +270,140 @@ class RoutePieces(unittest.TestCase):
     def test_what_the_shared_pieces_get_wrong(self):
         good = {"distanceM": 9346.2, "layers": ["area", "area"], "blocksOfEach": [4, 4], "buildsAfterBoth": 6, "holes": [],
                 "upgrade": {"built": 0, "adopted": 3, "distanceM": 9346.2, "oldFileLeft": False},
-                "kill": {"stoppedAt": 1, "resumedFrom": 1, "built": 2, "of": 3}}
+                "kill": {"stoppedAt": 1, "resumedFrom": 1, "built": 2, "of": 3},
+                "swept": {"circle": "W", "own": ["330/722"], "row": True, "before": ["330/721", "330/722", "331/721", "331/722", "332/721", "332/722"], "after": ["331/721", "331/722", "332/721", "332/722"], "distanceM": 6000.0}}
         self.assertEqual(part.pieces_problems(good), [])
         self.assertEqual(part.pieces_problems({**good, "kill": {**good["kill"], "resumedFrom": 2, "built": 1}}), [], "the piece in work was done after all")
         for more, says in (({"layers": ["area", "disc"]}, "no route across"), ({"buildsAfterBoth": 8}, "8 pieces built for areas of [4, 4] blocks"), ({"buildsAfterBoth": 3}, "3 pieces built"),
                            ({"distanceM": 29016.3, "upgrade": {**good["upgrade"], "distanceM": 29016.3}}, "not the trail's 9346 m"),
                            ({"upgrade": {**good["upgrade"], "built": 1}}, "not taken over"), ({"upgrade": {**good["upgrade"], "distanceM": None}}, "not taken over"),
                            ({"upgrade": {**good["upgrade"], "oldFileLeft": True}}, "file is still there"),
-                           ({"kill": {**good["kill"], "resumedFrom": 0, "built": 3}}, "lost more than"), ({"holes": ["11/1/1: gone"]}, "holes")):
+                           ({"kill": {**good["kill"], "resumedFrom": 0, "built": 3}}, "lost more than"), ({"holes": ["11/1/1: gone"]}, "holes"),
+                           ({"swept": {"setup": "every circle lies under an offline map"}}, "setup, not the app: every circle lies under an offline map"),
+                           ({"swept": {**good["swept"], "row": False}}, "nothing to sweep"), ({"swept": {**good["swept"], "own": ["663/802"]}}, "nothing to sweep"),
+                           ({"swept": {**good["swept"], "after": good["swept"]["before"]}}, "roads row: ['330/722']"),
+                           ({"swept": {**good["swept"], "after": ["331/721", "331/722", "332/722"]}}, "['332/721']"), ({"swept": {**good["swept"], "distanceM": None}}, "of None m")):
             got = part.pieces_problems({**good, **more})
             self.assertEqual(len(got), 1, got)
             self.assertIn(says, got[0])
 
+    def test_own_blocks(self):  # T578c: a map keeps the pieces under its box, switched off or not
+        w, e, rainier = [-121.881, 46.710, -121.749, 46.800], [-121.781, 46.725, -121.649, 46.815], [-121.95, 46.68, -121.45, 46.98]
+        self.assertEqual(part.blocks_under(w), {"330/722", "331/722"})
+        self.assertEqual(part.own_blocks(w, [e]), {"330/722"})
+        self.assertEqual(part.own_blocks(w, [e, rainier]), set(), "the sweep's own map lies over both circles")
+        self.assertEqual(part.own_blocks(w, [e, None]), set(), "a map whose box is not known")
+        self.assertEqual(part.own_blocks(None, [e]), set())
+        lat, lon = part.CIRCLES["D"]
+        d = [lon - 0.056, lat - 0.045, lon + 0.056, lat + 0.045]
+        self.assertEqual(part.own_blocks(d, [e, rainier]), part.blocks_under(d))
+        with open(os.path.join(os.path.dirname(HERE), "areas.json"), encoding="utf-8") as fh:
+            west, south, east, north = json.load(fh)["areas"]["glacier-park"]["bbox"]
+        self.assertTrue(west < lon < east and south < lat < north, "a public area of areas.json")
+
+    def test_the_tiles_round_a_circle(self):  # T578c
+        self.assertEqual(part.tiles_round("D", 8), [(45, 87, 48, 89)])  # the z8 side at 113.906 W runs through the circle
+        self.assertEqual(part.tiles_round("D", 14), [(x, y, x + 7, y + 7) for x in (3000, 3008) for y in (5648, 5656)], "whole cells, as a download takes them")
+        self.assertEqual(part.tiles_round("D", 10), [(184, 352, 191, 359)])
+        for name in part.CIRCLES:
+            for z in part.GROUND_ZOOMS:
+                for x0, y0, x1, y1 in part.tiles_round(name, z):
+                    self.assertLess((x1 - x0 + 1) * (y1 - y0 + 1), 400, "what GET /live/sources counts at most")
+                    self.assertEqual(FakeServer.touched(part.tiles_box(z, x0, y0, x1, y1), z), [(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)])
+
+    def test_the_ground_a_server_must_have(self):  # T578c
+        at = "http://10.0.2.2:8816"
+        whole = FakeServer()
+        self.assertEqual(part.ground_problems(at, ["W", "E", "D"], whole), [])
+        x, y = 1503, 2827
+        self.assertIn(f"http://127.0.0.1:8816/dem/8/{x >> 5}/{y >> 5}.png", whole.asked, "circle D has elevation at z8 alone")
+        self.assertIn("http://127.0.0.1:8816/dem/13/1324/2889.png", whole.asked)
+        self.assertIn("&minZoom=8&maxZoom=14&demMaxZoom=8&", part.Ctx.query(None, "D"))
+        self.assertIn("&detail=full&", part.Ctx.query(None, "W"))
+        self.assertEqual({u.split("8816/")[1].split("?")[0].split("/")[0] for u in whole.asked}, {"live", "dem"}, "no vector tile is asked for, which the server would fetch")
+        lacking = FakeServer(lacks={(14, 2 * x, 2 * y), (14, 2 * x + 1, 2 * y), (8, 45, 87)})
+        self.assertEqual(part.ground_problems(at, ["W", "D"], lacking), ["the server lacks vector tiles for circle D: 1 of 12 at z8, 2 of 256 at z14"])
+        self.assertFalse([u for u in lacking.asked if "/dem/" in u], "nothing is rendered for a step that is not run")
+        flat = FakeServer(flat={(8, x >> 5, y >> 5), (12, x >> 1, y >> 1), (13, 1324, 2889), (13, 1324, 2888)})
+        self.assertEqual(part.ground_problems(at, ["W", "D"], flat), ["the server lacks elevation tiles for circle W: 2 of 64 at z13", "the server lacks elevation tiles for circle D: 1 of 12 at z8"],
+                         "a server without the elevation is not made to ask its hosts for it; circle D takes none below z8")
+        self.assertFalse([u for u in flat.asked if "/dem/" in u])
+        blind = part.ground_problems(at, ["W"], FakeServer(lacks={(14, 2648, 5778)}, build=None))
+        self.assertEqual(len(blind), 2)
+        self.assertIn("ask it for /version", blind[1])
+        self.assertIn("not a serve --live", part.ground_problems(at, ["W"], lambda url: (404, b"", "HTTP 404"))[0])
+        self.assertIn("not a serve --live", part.ground_problems(at, ["W"], lambda url: (200, b"[]", None))[0])
+        self.assertIn("answered for 0 of 9 vector tiles", part.ground_problems(at, ["W"], lambda url: (200, b'{"osm": {}}', None))[0])
+        self.assertIn("no elevation tile 13/", part.ground_problems(at, ["W"], FakeServer(dem=(200, b"", None)))[0])
+        self.assertIn("HTTP 502", part.ground_problems(at, ["W"], FakeServer(dem=(502, b"", "HTTP 502")))[0])
+
+    def test_which_circles_the_ground_is_asked_for(self):  # T578c
+        rainier = {"pack": "rainier", "off": True, "bounds": [-121.95, 46.68, -121.45, 46.98]}
+        no_lake = {(14, 3006, 5656)}
+
+        def ctx(*rows):
+            return type("C", (), {"server": "http://10.0.2.2:8816", "ask": lambda self, path: {"rows": list(rows)}})()
+        self.assertIsNone(part.pieces_ground(ctx({"id": "a1", "bounds": None}), FakeServer(no_lake)), "circle W is free: nothing of the lake is needed")
+        self.assertIn("for circle D", part.pieces_ground(ctx(rainier), FakeServer(no_lake)))
+        self.assertIsNone(part.pieces_ground(ctx(rainier), FakeServer()))
+        self.assertIn("lies under an offline map", part.pieces_ground(ctx(rainier, {**rainier, "bounds": None}), FakeServer()))
+
+    def test_piece_blocks(self):
+        self.assertEqual(part.piece_blocks(["330-722-p1-1f.idx", "330-722-p1-2a.idx", "331-721-p1-1f.idx", "332-721-p1-1f.idx.tmp", "stamps.json"]), {"330/722", "331/721"})
+
 
 class PiecesOnUse(unittest.TestCase):  # T578b
+    def test_plans_problems(self):  # T578c
+        bike = [{"cost": 200.0}, {"asked": 2, "last": False}, {"cost": 145.0}, {"asked": 8, "last": False}, {"cost": 145.0}]
+        last = [{"asked": 30, "last": True}, {"cost": 145.0}]
+        for more, bad in (([], 0), (last, 0), (last + [{"cost": 145.0}, {"cost": 145.0}], 0), ([{"cost": 145.0}] + last, 0), ([{"asked": 14, "last": False}, {"cost": 145.0}], 1),
+                          (last + [{"asked": 11, "last": True}, {"cost": 145.0}], 1), ([{"cost": 140.0}, {"asked": 3, "last": False}, {"cost": 130.0}], 0)):
+            problems, note = part.plans_problems({"hole": {"plans": bike + more}, "blocks": 9, "due": {"plans": None}})
+            self.assertEqual((len(problems), note), (bad, None), more)
+        # Nothing was checked, and that is said.
+        for plans in (None, [], bike[:3], [{"cost": None}, {"asked": 1}, {"cost": None}, {"asked": 1}, {"cost": 9.0}, {"cost": 9.0}, {"cost": 9.0}]):
+            problems, note = part.plans_problems({"first": {"plans": plans}})
+            self.assertEqual(problems, [], "no route, then one planned again for another reason")
+            self.assertIn("not checked", note)
+        # A drive goes on by the blocks it meets.
+        rounds = bike + [{"asked": 14, "last": False}, {"cost": 145.0}, {"asked": 11, "last": False}, {"cost": 145.0}]
+        self.assertEqual(part.plans_problems({"drive": {"mode": "drive", "plans": rounds}})[0], [])
+        self.assertIn("a drive with a last round", part.plans_problems({"drive": {"mode": "drive", "plans": bike + last}})[0][0])
+
+    def test_what_the_card_says_under_a_route(self):  # T578c
+        self.assertEqual(part.right_problems("x", {"end": [None, None]}), [])
+        self.assertEqual(len(part.right_problems("x", {"end": [None, part.WAY_UNBUILT]})), 1)
+        self.assertEqual(len(part.right_problems("x", {"end": ["No route", None]})), 1)
+        changed = {"replanned": True, "under": [[None, part.MAP_UPDATED], [None, "Planning again..."], [None, None]]}
+        still = {"replanned": False, "under": [[None, None]]}
+        self.assertEqual(part.again_problems({"changed": changed, "refreshed": still, "blocks": 9}), ([], None))
+        problems, note = part.again_problems({"changed": {**changed, "under": changed["under"][:1]}, "refreshed": still})
+        self.assertEqual(problems, [], "a plan shorter than the look at the card is no fault")
+        self.assertIn("was not seen", note)
+        self.assertIn("planned no route again", part.again_problems({"refreshed": still})[0][0])
+        # What was not checked is what the step was passed over for: the sweep's summary shows it.
+        plans = [{"cost": 200.0}, {"asked": 2, "last": False}, {"cost": 200.0}, {"asked": 3, "last": True}, {"cost": 200.0}]
+        self.assertIsNone(part.not_checked({"changed": {**changed, "plans": plans}}))
+        self.assertIn("not checked", part.not_checked({"changed": {**changed, "plans": plans[:1]}}))
+        self.assertIn("was not seen", part.not_checked({"changed": {**changed, "under": [], "plans": plans}}))
+
+    def test_says_problems(self):  # T578c
+        good = [["Route: planning", "Planning the route..."], ["Route: preparing", "Preparing routes: 0 of 2 pieces"]]
+        self.assertEqual(part.says_problems("x", good), [])
+        for says in (good[:1], good + [["No route", "Preparing routes: 0 of 2 pieces; this route is planned once they are ready"]], good + [["Route: planning", "Preparing routes: 1 of 2 pieces"]]):
+            self.assertEqual(len(part.says_problems("x", says)), 1, says)
+
     def test_new_step(self):
         steps, old = set(), ((2, ["1/1"]), False)
         seen = [part.new_step(n, old, steps) for n in (None, old, ((1, ["1/1"]), True), ((1, ["1/1"]), False), ((2, ["1/2", "1/3"]), True), ((3, ["1/2", "1/3"]), True), ((3, ["1/2", "1/3"]), False))]
         self.assertEqual(seen, [False, False, True, False, True, True, False], "the same blocks again in a later round count")
 
     def test_on_use_problems(self):
-        up = part.MAP_UPDATED
+        up, said = part.MAP_UPDATED, [["Route: preparing", "Preparing routes: 0 of 2 pieces"]]
         ends, met, ring = ["330/722", "331/721"], ["331/722", "332/721", "329/722", "330/723", "331/720"], ["331/722", "329/721", "328/722", "331/723", "330/720"]  # as on the emulator
-        good = {"blocks": 9, "first": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 2 pieces", "Preparing routes: 2 of 7 pieces"], "built": 9, "starts": 1, "asks": [ends, met]},
-                "hole": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 5 pieces"], "built": 5, "message": None, "asks": [ring], "had": sorted(part.USE_AREAS | set(met))},
-                "changed": {"distanceM": 14000.0, "message": up, "builtAfter": 3, "messageAfter": None},
+        good = {"blocks": 9, "first": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 2 pieces", "Preparing routes: 2 of 7 pieces"], "says": said, "built": 9, "starts": 1, "asks": [ends, met]},
+                "hole": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 5 pieces"], "says": said, "built": 5, "message": None, "end": [None, None], "asks": [ring], "had": sorted(part.USE_AREAS | set(met))},
+                "changed": {"distanceM": 14000.0, "message": up, "builtAfter": 3, "messageAfter": None, "end": [None, None], "replanned": True, "under": [[None, up], [None, "Planning again..."], [None, None]]},
                 "refreshed": {"distanceM": 14000.0, "message": up, "builtAfter": 0, "messageAfter": up},
                 "due": {"builtAfter": 3}, "removed": {"distanceM": None, "error": "not_connected"}}
         self.assertEqual(part.on_use_problems(good), [])
@@ -303,6 +413,7 @@ class PiecesOnUse(unittest.TestCase):  # T578b
                                 ("hole", {"distanceM": None}, "a hole on the way: the route is None"), ("hole", {"asks": [ring[1:] + ring[:1]]}, "not the first one"), ("hole", {"asks": [ring + ["327/722"]]}, "['327/722']"),
                                 ("hole", {"asks": [ring[:1], ring[1:3], ring[3:]]}, "in 2 rounds"), ("hole", {"message": part.WAY_UNBUILT}, "a hole on the way: the card says"),
                                 ("changed", {"message": None}, "a changed map: the card says None"), ("changed", {"builtAfter": 0}, "were not built after"), ("changed", {"messageAfter": up}, "did not take"),
+                                ("changed", {"replanned": False}, "planned no route again"), ("changed", {"end": [None, part.WAY_UNBUILT]}, "planned again: the card of the route that is right"), ("hole", {"end": ["No route", None]}, "is right says ['No route'"),
                                 ("refreshed", {"builtAfter": 1}, "less than a day"), ("due", {"builtAfter": 0}, "built nothing"), ("removed", {"distanceM": 14000.0}, "was removed"), ("hole", {"server": True}, "hole: the server planned")):
             got = part.on_use_problems({**good, key: {**good[key], **more}})
             self.assertEqual(len(got), 1, got)
@@ -317,14 +428,14 @@ class PiecesOnUse(unittest.TestCase):  # T578b
 
     def test_waits_problems(self):
         quiet = {"message": None, "built": 0, "builtAfter": 0}
-        good = {"late": {"message": None, "failure": "Preparing routes: 0 of 1 pieces; this route is planned once they are ready", "phaseAfter": "route", "messageAfter": None},
+        good = {"late": {"message": None, "failure": "Preparing routes: 0 of 1 pieces; this route is planned once they are ready", "phaseAfter": "route", "messageAfter": None, "end": [None, None]},
                 "same": {"ran": True, **quiet, "distanceM": 14000.0}, "tapped": {"built": 0, "builtAfter": 3, "distanceM": 14000.0},
                 "cancel": {**quiet, "failure": "Preparing routes was cancelled; plan the route again to go on", "again": {"distanceM": 14000.0, "asks": [["331/722"]], "had": []}},
                 "fail": {"distanceM": 60000.0, "built": 2, "asks": [["331/722", "332/720"], ["333/720"]], "leftOut": [{"block": "11/331/722", "times": 1, "pauseMs": 600000}], "second": {"distanceM": 60000.0, "lines": []}, "mended": {"distanceM": 14000.0}},
                 "ends": {k: {"replans": 0, "messageAfter": part.WAY_UNBUILT} for k in ("cancelled", "unread", "refused")}}
         self.assertEqual(part.waits_problems(good), [])
         self.assertEqual(part.waits_problems({**good, "late": {**good["late"], "message": part.WAY_PREPARING, "failure": None}}), [], "one round it is shown meanwhile")
-        for key, more, says in (("late", {"failure": "the trail network is still being built (ready); try again in a moment"}, "past the wait: the card says"), ("late", {"phaseAfter": "failed"}, "not planned again"),
+        for key, more, says in (("late", {"failure": "the trail network is still being built (ready); try again in a moment"}, "past the wait: the card says"), ("late", {"phaseAfter": "failed"}, "not planned again"), ("late", {"end": [None, "Planning again..."]}, "is right says"),
                                 ("same", {"ran": False}, "no automatic refresh ran"), ("same", {"message": part.MAP_UPDATED}, "changed nothing"), ("tapped", {"builtAfter": 0}, "tapped Update"),
                                 ("cancel", {"builtAfter": 1}, "1 built"), ("cancel", {"failure": "no way"}, "says 'no way'"), ("cancel", {"again": {"distanceM": None, "asks": [["331/722"]], "had": []}}, "after Cancel"), ("cancel", {"again": {"distanceM": 14000.0, "asks": [["331/722", "330/720"]], "had": []}}, "after Cancel"), ("cancel", {"again": {"distanceM": 14000.0, "asks": [["331/722"]], "had": [], "server": True}}, "cancel: again: the server planned"),
                                 ("fail", {"leftOut": []}, "left out once"), ("fail", {"leftOut": [{"times": 2, "pauseMs": 1200000}]}, "left out once"), ("fail", {"second": {"distanceM": 60000.0, "lines": ["Preparing routes: 0 of 1 pieces"]}}, "tried again at once"), ("fail", {"built": 3}, "tried again at once"), ("tapped", {"distanceM": 14500.0}, "length after the Update"), ("tapped", {"distanceM": None}, "length after the Update"), ("fail", {"mended": {"distanceM": 14500.0}}, "length once the block reads"), ("fail", {"second": {"distanceM": 61000.0, "lines": []}}, "way round"), ("fail", {"distanceM": 14000.0}, "way round"), ("fail", {"asks": [["331/722", "332/720"], ["331/722", "333/720"]]}, "tried again at once"),
@@ -347,6 +458,34 @@ class PiecesOnUse(unittest.TestCase):  # T578b
             got = part.plan_problems({**good, key: {**good[key], **more}})
             self.assertEqual(len(got), 1, got)
             self.assertIn(says, got[0])
+
+
+class FakeServer:
+    """T578c: a serve --live as the ground check asks it: `lacks` the vector tiles (z, x, y) it does not hold, `flat` the elevation tiles."""
+
+    def __init__(self, lacks=(), build="20260101_000000_pt", dem=(200, b"png", None), flat=()):
+        self.lacks, self.build, self.dem, self.asked = {"osm": set(lacks), "dem": set(flat)}, build, dem, []
+
+    @staticmethod
+    def touched(bbox, z):
+        n = 1 << z
+        w, s, e, north = map(float, bbox.split(","))
+        xs = [math.floor((lon + 180) / 360 * n) for lon in (w, e)]
+        ys = [math.floor((1 - math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)) / math.pi) / 2 * n) for lat in (north, s)]
+        return [(x, y) for x in range(xs[0], xs[1] + 1) for y in range(ys[0], ys[1] + 1)]
+
+    def __call__(self, url):
+        self.asked.append(url)
+        if "/dem/" in url:
+            return self.dem
+        if url.endswith("/stats"):
+            return 200, json.dumps({"openfreemap": {"build": self.build}}).encode(), None
+        bbox, dz, oz = re.search(r"/live/sources\?bbox=([^&]+)&dz=(\d+)&oz=(\d+)$", url).groups()
+        rep = {}
+        for kind, z in (("dem", int(dz)), ("osm", int(oz))):
+            got = ["pending" if (z, x, y) in self.lacks[kind] else "held" for x, y in self.touched(bbox, z)]
+            rep[kind] = {k: got.count(k) for k in set(got)}
+        return 200, json.dumps(rep).encode(), None
 
 
 class FakeCtx:
@@ -375,6 +514,25 @@ class Run(unittest.TestCase):
         rep = part.run(FakeCtx(), ["circle-full", "held-view"])
         self.assertEqual([(s["step"], s["ok"], s.get("error")) for s in rep["steps"]],
                          [("circle-full", False, "RuntimeError: no"), ("held-view", True, None)])
+
+    def test_without_its_ground_a_step_is_skipped_before_anything_is_deleted(self):  # T578c
+        kept, seen = part.pieces_ground, []
+        part.setup = lambda c, f: seen.append("setup")
+        part.STEPS.update({"route-pieces": lambda ctx: {"ok": True}, "held-view": lambda ctx: {"ok": True}})
+        try:
+            part.pieces_ground = lambda ctx: "the server has no osm tile"
+            rep = part.run(FakeCtx(), ["route-pieces"])
+            self.assertEqual((seen, rep["restoreProblems"], rep["steps"]), ([], [], [{"step": "route-pieces", "skipped": "the server has no osm tile", "error": None, "ok": True, "seconds": 0}]))
+            rep = part.run(FakeCtx(), ["route-pieces", "held-view"])
+            self.assertEqual((seen, [(s["step"], s["ok"]) for s in rep["steps"]]), (["setup"], [("route-pieces", True), ("held-view", True)]))
+            part.pieces_ground = lambda ctx: {}["rows"]
+            rep = part.run(FakeCtx(), ["route-pieces"])
+            self.assertEqual([s["ok"] for s in rep["steps"]], [False], "a phone that does not answer is no reason to skip")
+            self.assertIn("setup, not the app: KeyError", rep["steps"][0]["error"])
+            part.pieces_ground = lambda ctx: None
+            self.assertEqual([s["ok"] for s in part.run(FakeCtx(), ["route-pieces"])["steps"]], [True])
+        finally:
+            part.pieces_ground = kept
 
     def test_a_failed_setup_runs_no_step_and_still_restores(self):
         def bad(ctx, found):

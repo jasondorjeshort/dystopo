@@ -13,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -135,12 +136,12 @@ class GraphBuildsTest {
     /** T578b: a better route comes while its blocks are built: not under a user who has changed the ends or the mode since, nor one who follows it. */
     @Test
     fun aBetterRouteIsNotPutUnderTheUser() {
-        val w = ReplanWait(RouteAsk.ID, ROUTE_ASK_NAME, a1, b1, TravelMode.DRIVE, "Route", "r1", WAY_PREPARING, standing = 1, rounds = 3)
+        val w = ReplanWait(RouteAsk.ID, ROUTE_ASK_NAME, a1, b1, TravelMode.DRIVE, "Route", "r1", WAY_PREPARING, standing = 1, course = RouteSteps.Course(3))
         assertTrue(w.plansAgain(GraphBuilds.End.READY, 2))
         assertEquals(ReplanStep.RUN, w.step(card(mode = TravelMode.DRIVE)))
         for (c in listOf(card(to = b1.copy(), mode = TravelMode.DRIVE), card(from = null, mode = TravelMode.DRIVE), card(plan = "r2"))) assertEquals(ReplanStep.DROP, w.step(c))
         assertEquals(ReplanStep.HOLD, w.step(card(mode = TravelMode.DRIVE, busy = true)), "the one followed stays, and is planned again once that is over")
-        assertEquals(3, w.on("a0001", "Rainier").rounds, "the rounds are the route's, whatever it waits for")
+        assertEquals(3, w.on("a0001", "Rainier").course.rounds, "the rounds are the route's, whatever it waits for")
         assertEquals(WAY_UNBUILT, foundLine(changed = false, preparing = false, pack = null, area = null, unbuilt = true), "after the last round")
     }
 
@@ -153,6 +154,44 @@ class GraphBuildsTest {
         }
         assertEquals(end.size, end.map { buildEndedLine("Rainier", it, found = false) }.toSet().size, "each end its own line")
         assertEquals("Routes in Rainier are still being built; this route is planned again once they are", packBuildingLine("Rainier"))
+    }
+
+    /** T578c: the pieces that came between two plans change nothing of what is known of the route; other tiles and settings do. */
+    @Test
+    fun whatWasFoundOutOfARouteHoldsOnItsOwnGround() {
+        val tiles = Any()
+        fun stands(tiles: Any, generation: Long = 1, pieces: Long = 0, snapM: Int = 300) = listOf(RoutePieces.Seen(tiles, generation, pieces), pieces, emptyMap<Square, Any>(), null, null, emptyMap<String, Any>(), "", snapM, "time", "normal", "metric", null)
+        val course = RouteSteps.Course(3, 1_000.0, RouteSteps.Last(emptySet(), true))
+        val w = ReplanWait(RouteAsk.ID, ROUTE_ASK_NAME, a1, b1, TravelMode.BIKE, "Route", "r1", WAY_PREPARING, standing = stands(tiles), course = course)
+        assertSame(course, w.courseOn(stands(tiles, pieces = 9)))
+        assertSame(course, w.on("a0001", "Rainier").course)
+        for ((what, now) in listOf("a map more" to stands(Any()), "tiles that came" to stands(tiles, generation = 2), "a setting" to stands(tiles, snapM = 500), "not known" to null))
+            assertEquals(Triple(3, null, null), w.courseOn(now).let { Triple(it.rounds, it.cost, it.last) }, what)
+    }
+
+    /** T578c: each state of the card has its own words: preparing, planning, planning again, right. */
+    @Test
+    fun theCardTellsPreparingFromPlanning() {
+        fun says(phase: String, message: String?, asked: Pair<Int, Int>? = null, building: String? = null, again: Boolean = false, awaits: Boolean = false) = cardSays(phase, message, asked, building, again, awaits).let { it.heading to it.line }
+        assertEquals("Route: planning" to "Planning the route...", says("planning", PLANNING_ROUTE))
+        assertEquals("Route: preparing" to "Preparing routes: 3 of 14 pieces", says("planning", PLANNING_ROUTE, 3 to 14))
+        assertEquals("Route: preparing" to "Building routes for Rainier: 1 of 4", says("planning", PLANNING_ROUTE, building = "Building routes for Rainier: 1 of 4"))
+        // The drive that said "0 of 14 pieces" for 76 s with all of them there, under "No route".
+        val waits = stillPreparingLine(0, 14)
+        assertEquals("Route: preparing" to stillPreparingLine(5, 14), says("failed", waits, 5 to 14, awaits = true), "the count goes on")
+        assertEquals("Route: planning" to "Planning the route...", says("failed", waits, again = true, awaits = true))
+        assertEquals("Route: preparing" to waits, says("failed", waits, awaits = true), "between the two")
+        assertEquals("Route: preparing" to AREA_BUILDING, says("failed", AREA_BUILDING, awaits = true))
+        // What the card waits for heads it, not the words of its line.
+        assertEquals("Route: preparing" to "Other words", says("failed", "Other words", awaits = true))
+        assertEquals("No route" to AREA_BUILDING, says("failed", AREA_BUILDING), "nothing waits for it any more")
+        assertEquals("No route" to askEndedLine(GraphBuilds.End.CANCELLED, found = false), says("failed", askEndedLine(GraphBuilds.End.CANCELLED, found = false)))
+        assertEquals("No route" to "No trail near the start", says("failed", "No trail near the start", 1 to 2), "another reason, and another route's pieces")
+        // A route stands: its own name heads the card.
+        assertEquals(null to WAY_PREPARING, says("route", WAY_PREPARING, 1 to 2))
+        assertEquals(null to "Planning again...", says("route", WAY_PREPARING, again = true))
+        assertEquals(null to WAY_PREPARING, says("route", WAY_PREPARING, 1 to 2, again = true))
+        assertEquals(null to null, says("route", null))
     }
 
     @Test
@@ -298,7 +337,7 @@ class GraphBuildsTest {
         fun tick() { val a = again; again = null; a?.invoke() }
     }
 
-    private fun waiting(planId: String? = "r1", line: String = WAY_PREPARING, standing: Any? = 1) = ReplanWait(RouteAsk.ID, ROUTE_ASK_NAME, a1, b1, TravelMode.HIKE, "Route", planId, line, standing = standing, rounds = 1)
+    private fun waiting(planId: String? = "r1", line: String = WAY_PREPARING, standing: Any? = 1, course: RouteSteps.Course = RouteSteps.Course(1)) = ReplanWait(RouteAsk.ID, ROUTE_ASK_NAME, a1, b1, TravelMode.HIKE, "Route", planId, line, standing = standing, course = course)
 
     @Test
     fun aRouteIsNotReplacedUntilNavigationHasEnded() {
@@ -344,6 +383,19 @@ class GraphBuildsTest {
         val cancelled = Phone(card(), pieces = 2)
         cancelled.settling.settle(waiting(), GraphBuilds.End.CANCELLED)
         assertEquals(listOf("said") to listOf<String?>(WAY_UNBUILT), cancelled.did to cancelled.said)
+    }
+
+    /** T578c: Cancel in a last round of more pieces than a plan waits for, 90 of 120 of them there: the route stands, the next plan of the user's has them. */
+    @Test
+    fun aCancelBehindTheRoutePlansNothing() {
+        val round = RouteSteps.Last(List(120) { Square(400 + it, 700) }.toSet(), whole = true)
+        val was = card()
+        val p = Phone(was, pieces = 91)
+        p.settling.settle(waiting(course = RouteSteps.Course(3, null, round)), GraphBuilds.End.CANCELLED)
+        assertEquals(listOf("said"), p.did, "no plan, so nothing is asked for either")
+        assertEquals(listOf<String?>("Part of the map was not prepared; this route does without it"), p.said)
+        assertNull(p.again)
+        assertSame(was, p.now)
     }
 
     @Test

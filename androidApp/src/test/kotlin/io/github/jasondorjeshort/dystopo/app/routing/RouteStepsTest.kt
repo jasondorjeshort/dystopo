@@ -28,24 +28,41 @@ class RouteStepsTest {
         better: App.(Set<Square>) -> List<Square> = { emptyList() }, val brings: (Collection<Square>) -> Int = { it.size }, val soon: Boolean = true,
         /** The pieces are made by another build meanwhile, an area's. */
         val byOthers: Boolean = false,
+        /** T578c: all the blocks a better route could run through; the step that is cancelled when its first three pieces are there. */
+        left: App.(Set<Square>) -> List<Square>? = better, val cancelled: Int = 0,
+        /** T578c: the blocks that have a piece from before, and those that cannot be built. */
+        held: Set<Square> = emptySet(), val failing: Set<Square> = emptySet(),
     ) : RouteSteps.On<Set<Square>> {
         private val onRoute = route
         private val onGaps = gaps
         private val onBetter = better
+        private val onLeft = left
         private val onCheck = check
         private val onWaiting = waiting
         val did = ArrayList<String>()
         val asked = ArrayList<Square>()
+        val pieces = held.toMutableSet()
         var routes = 0
         override fun network(checked: Set<Square>) = checked
         override fun waiting(net: Set<Square>) = onWaiting(this)
         override fun route(net: Set<Square>): RouteResult { routes++; did += "route"; return onRoute(this, net) }
         override fun gaps(net: Set<Square>, r: RouteResult) = if (r is RouteResult.Failed) onGaps(this, net) else onBetter(this, net)
+        override fun left(net: Set<Square>, r: RouteResult) = onLeft(this, net)
+        override fun lacks(net: Set<Square>, blocks: Collection<Square>) = blocks.filter { it !in pieces }
         override fun soon(blocks: Collection<Square>) = soon
         override fun check(net: Set<Square>, r: RouteResult) = onCheck(this, net, r)
-        override fun ask(blocks: Collection<Square>): RouteAsk.State? = if (!builds) null else { did += "ask"; asked += blocks; RouteAsk.State(blocks.toList(), RouteAsk.Plan(true)) }
-        override fun await(s: RouteAsk.State) { did += "await"; if (!slow) { s.done = brings(s.blocks); s.built.set(if (byOthers) 0 else s.done); s.status = "ready" } }
-        fun run(user: Boolean = true, before: Int = 0) = RouteSteps(this, user, before).run()
+        private var steps = 0
+        override fun ask(blocks: Collection<Square>): RouteAsk.State? = if (!builds || cancelled in 1..steps) null else { steps++; did += "ask"; asked += blocks; RouteAsk.State(blocks.toList(), RouteAsk.Plan(true)) }
+        override fun await(s: RouteAsk.State) {
+            did += "await"
+            if (slow) return
+            val came = s.blocks.filter { it !in failing }.take(if (steps == cancelled) 3 else brings(s.blocks))
+            pieces += came
+            s.done = came.size
+            s.built.set(if (byOthers) 0 else s.done)
+            s.status = if (steps == cancelled) "cancelled" else "ready"
+        }
+        fun run(user: Boolean = true, before: RouteSteps.Course = RouteSteps.Course()) = RouteSteps(this, user, before).run()
     }
 
     @Test
@@ -128,12 +145,121 @@ class RouteStepsTest {
         assertEquals(listOf(a, b), shown.ask?.blocks)
         assertEquals(1, shown.rounds)
         // Its last round: nothing more is asked for, and it is known that it does without them.
-        val last = App({ long }, better = better).run(user = false, before = RouteSteps.MOST_ROUNDS)
+        val last = App({ long }, better = better).run(user = false, before = RouteSteps.Course(RouteSteps.MOST_ROUNDS))
         assertNull(last.ask)
         assertEquals(listOf(a, b), last.gaps)
         assertEquals(RouteSteps.MOST_ROUNDS, last.rounds)
         val declined = App({ long }, better = better, builds = false).run()
         assertEquals(listOf(a, b) to 0, declined.gaps to declined.rounds, "cancelled: the route stands, and says so")
+    }
+
+    // T578c: a route of the first use, by its cost: long, then the best one, which no later piece makes any better.
+    private fun line(lat: Double) = RouteResult.Found(Crow.plan(46.78, -121.74, lat, -121.73, null))
+    private val long = line(46.80)
+    private fun far(n: Int) = List(n) { Square(400 + it, 700) }
+
+    /** The bike route: each search met a block or two more under the route's cost, and it was planned six more times for nothing. */
+    @Test
+    fun onceARoundGainedNothingAllThatIsLeftIsOneRoundAndOnePlan() {
+        val next: App.(Set<Square>) -> List<Square> = { listOf(Square(300 + routes, 700)) } // however many are built, one more
+        val app = App({ if (routes == 1) long else found }, better = next, left = { far(30) })
+        val out = app.run()
+        assertEquals(listOf("route", "ask", "await", "route", "ask", "await", "route", "ask", "await", "route"), app.did, "it gained, it gained nothing, all that is left")
+        assertEquals(1 + 1 + 30, app.asked.size)
+        assertSame(found, out.result)
+        assertTrue(out.course.last!!.whole)
+        assertEquals(emptyList(), out.gaps, "the best there is, though a longer way still meets a block")
+        assertEquals(listOf(null, 1, null, 1, null, 30, null), out.did.map { it["asked"] })
+        assertEquals(listOf(false, false, true), out.did.mapNotNull { it["last"] })
+        // As long as it gains, a round is the blocks that were met.
+        val better = App({ line(46.90 - routes * 0.01) }, better = { if (routes < 5) listOf(Square(300 + routes, 700)) else emptyList() }, left = { error("not asked") })
+        assertEquals(4, better.run().rounds)
+        assertEquals(5, better.routes)
+    }
+
+    /** A drive between two maps, joined over the major roads: its bound does not know the ends, so what one search meets is not all there is. */
+    @Test
+    fun aJoinedDriveThatMeetsNewBlocksAfterARoundWithoutGainStillAsksForThem() {
+        val app = App({ long }, better = { if (routes < 5) listOf(Square(300 + routes, 700)) else emptyList() }, left = { null })
+        val out = app.run()
+        assertEquals(List(4) { Square(301 + it, 700) }, app.asked)
+        assertEquals(4 to 5, out.rounds to app.routes)
+        assertNull(out.course.last)
+        assertEquals(List(4) { false }, out.did.mapNotNull { it["last"] })
+        // And the card's own next plan of it goes on the same way.
+        val shown = App({ long }, better = { listOf(b) }, left = { null }, soon = false).run(user = false, before = RouteSteps.Course(1, long.plan.cost))
+        assertEquals(listOf(b), shown.ask?.blocks)
+        assertNull(shown.course.last)
+    }
+
+    @Test
+    fun aListThatWasCutNeverReadsAsWhole() {
+        val app = App({ long }, better = { far(500).filter { it !in asked } }, left = { null })
+        val out = app.run()
+        assertNull(out.course.last)
+        assertEquals(RouteSteps.MOST_ROUNDS to RouteSteps.MOST_ROUNDS + 1, out.rounds to app.routes, "the rounds as they are, ${RouteSteps.MOST_GAPS} blocks each")
+        assertEquals(far(RouteSteps.MOST_GAPS * RouteSteps.MOST_ROUNDS), app.asked)
+        assertTrue(out.gaps.isNotEmpty(), "and the card says that it does without the others")
+    }
+
+    /** One of the last round's cannot be built, and lies behind others, so that no search meets it: the route may be better through it. */
+    @Test
+    fun aLastRoundWithABlockThatFailedSaysThatTheRouteDoesWithoutIt() {
+        val one = far(30).drop(20).take(1)
+        val app = App({ if (routes == 1) long else found }, better = { if (routes < 4) listOf(Square(300 + routes, 700)) else emptyList() }, left = { far(30) }, failing = one.toSet())
+        val out = app.run()
+        assertTrue(out.course.last!!.whole)
+        assertEquals(one, out.gaps)
+        assertEquals(WAY_UNBUILT, foundLine(changed = false, preparing = false, pack = null, area = null, unbuilt = out.gaps.isNotEmpty()))
+        // The same where the round took longer than the wait, and the card plans the route once it is over.
+        val later = App({ found }, held = far(30).toSet() - one.toSet()).run(user = false, before = RouteSteps.Course(3, null, RouteSteps.Last(far(30).toSet(), whole = true)))
+        assertEquals(one, later.gaps)
+        assertNull(later.ask)
+    }
+
+    /** More is left than the rounds not used yet could have asked for: the route is not called the best. */
+    @Test
+    fun theLastRoundIsNoLargerThanTheRoundsItStandsFor() {
+        val app = App({ long }, better = { far(500).filter { it !in asked } }, left = { far(500).filter { it !in asked } })
+        val out = app.run()
+        assertEquals(3, app.routes, "found, planned again for nothing, planned once more")
+        assertEquals(RouteSteps.MOST_GAPS * RouteSteps.MOST_ROUNDS, app.asked.size, "as many pieces as ever, the likeliest first")
+        assertEquals(far(192), app.asked)
+        assertFalse(out.course.last!!.whole)
+        assertTrue(out.gaps.isNotEmpty())
+        assertEquals(WAY_UNBUILT, foundLine(changed = false, preparing = false, pack = null, area = null, unbuilt = out.gaps.isNotEmpty()))
+    }
+
+    /** The rounds are shown between the card's own plans when they take longer than the wait: what they came to goes with them. */
+    @Test
+    fun theCardsNextPlanKnowsThatTheLastRoundGainedNothing() {
+        val all: App.(Set<Square>) -> List<Square> = { far(30) }
+        val met: App.(Set<Square>) -> List<Square> = { listOf(a) }
+        val first = App({ long }, better = met, left = all, soon = false).run()
+        assertEquals(listOf(a), first.ask?.blocks)
+        assertNull(first.course.last)
+        val same = App({ long }, better = { listOf(b) }, left = all, soon = false).run(user = false, before = first.course)
+        assertEquals(far(30), same.ask?.blocks, "all that is left")
+        assertEquals(listOf("cost", "asked"), same.did.map { it.keys.first() }, "not waited for, so a Cancel in it plans nothing (GraphBuildsTest.aCancelBehindTheRoutePlansNothing)")
+        val end = App({ long }, better = { listOf(b) }, left = all, soon = false, held = far(30).toSet())
+        val out = end.run(user = false, before = same.course)
+        assertEquals(1 to emptyList<Square>(), end.routes to end.asked.toList(), "planned once more, and no more")
+        assertNull(out.ask)
+        assertEquals(emptyList(), out.gaps)
+        val gained = App({ found }, better = { listOf(b) }, left = all, soon = false).run(user = false, before = first.course)
+        assertEquals(listOf(b), gained.ask?.blocks, "it gained: the next few")
+        // On another map, or under other settings, that is forgotten; how many rounds there were is not.
+        for (c in listOf(first.course, same.course)) assertEquals(listOf(b), App({ long }, better = { listOf(b) }, left = all, soon = false).run(user = false, before = c.anew()).ask?.blocks)
+        assertEquals(2, same.course.anew().rounds)
+    }
+
+    @Test
+    fun aCancelInTheLastRoundEndsIt() {
+        val app = App({ long }, better = { listOf(if (routes == 1) a else b) }, left = { listOf(b) + far(100) }, cancelled = 2)
+        val out = app.run()
+        assertEquals(listOf("route", "ask", "await", "route", "ask", "await", "route"), app.did, "planned on the three that are there, and nothing more asked for")
+        assertNull(out.ask)
+        assertEquals(far(100).drop(2), out.gaps, "the card says that it does without them")
     }
 
     @Test

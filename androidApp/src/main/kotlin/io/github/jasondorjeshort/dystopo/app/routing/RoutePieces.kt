@@ -1140,25 +1140,33 @@ object RoutePieces {
      * switched off or not opened, by their boxes, and that hold no map tile: an area's tiles reach past its box, and a block with only
      * those is built and routed on as any other. Pieces took hours to build, so any doubt keeps them all: an area whose manifest is
      * there and whose record is not ([missing]: the records were not read whole), a map with an archive that does not read, a storage
-     * that is away ([sweeps]).
+     * that is away ([sweeps]). T578c: an area that ends above the blocks' zoom keeps none ([mayRoute]): a country's roads row lies over
+     * every block of the country.
      */
     fun sweep(app: DystopoApp) {
         runCatching {
-            val boxes = boxes(app) ?: return
+            val boxes = boxes(app, ::mayRoute) ?: return
             for (s in orphans(store.squares(), boxes, picked(app)::holds)) store.remove(s)
         }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: the sweep", it) }
     }
 
-    /** The boxes (west, south, east, north) of every area and offline map on the phone, in use or not; null on any doubt that these are all ([sweep]). */
-    fun boxes(app: DystopoApp): List<DoubleArray>? {
+    /** The boxes (west, south, east, north) of every area and offline map on the phone, in use or not; null on any doubt that these are all ([sweep]). [which]: the areas that count. */
+    fun boxes(app: DystopoApp, which: (Areas.Record) -> Boolean = { true }): List<DoubleArray>? {
         if (!sweeps(app.getExternalFilesDir(null)) { Environment.getExternalStorageState(it) in MOUNTED }) return null
         val areas = Areas.all()
         val manifests = File(app.filesDir, Areas.DIR).list() ?: if (areas.isEmpty()) emptyArray() else return null
         if (missing(manifests.toList(), areas.map { it.id }.toSet())) return null
         val maps = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).list()
         if (maps.any { it.errors.isNotEmpty() || it.info.bounds == null }) return null
-        return (areas.map { it.area.bounds } + maps.map { it.info.bounds!! }).map { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) }
+        return (areas.filter(which).map { it.area.bounds } + maps.map { it.info.bounds!! }).map { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) }
     }
+
+    /**
+     * T578c, pure (`RoutePiecesTest`): whether a piece may be built of [r]'s tiles, by the zooms its record names, so that no tile is looked
+     * for: down to the blocks' zoom or deeper, now or once a download or a raise of detail that runs, waits or was cut short is done. A
+     * record this build cannot read counts: nothing is known of what it holds.
+     */
+    fun mayRoute(r: Areas.Record): Boolean = r.opaque != null || maxOf(r.area.maxZoom, r.heldArea.maxZoom) >= PartitionedGraphBuild.ZOOM
 
     /** Pure: whether [files], the areas' folder, has the manifest (`<id>.json`) of an area that is not one of [records]. */
     fun missing(files: List<String>, records: Set<String>): Boolean = files.any { f -> MANIFEST.matchEntire(f)?.let { it.groupValues[1] !in records } == true }
