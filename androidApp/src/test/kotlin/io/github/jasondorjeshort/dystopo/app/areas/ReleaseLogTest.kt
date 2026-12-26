@@ -473,6 +473,26 @@ class ReleaseLogTest {
         assertEquals(emptyList(), p.log.open)
     }
 
+    /**
+     * What a download had put down of a block before the Remove: the name of such a file says no whole level, before the cut and after it.
+     * The entry ends in the one run all the same, and a file that has nothing left goes.
+     */
+    @Test
+    fun aPartOfABlockEndsItsEntryInOneRun() {
+        val key = wantedBy(listOf("a13")).walk().map { it.first }.first { !it.isTrunk }
+        val at13 = BlockTiles.whole(key, 13) - BlockTiles.whole(key, 12)
+        val at14 = BlockTiles.whole(key, 14) - BlockTiles.whole(key, 13)
+        val whole = content(key, 14)
+        for ((name, tiles, stays) in listOf(Triple("z14 alone", at14, emptyList()), Triple("z13 and z14", at13 + at14, listOf(at13)))) {
+            val p = Phone(folder(name, "a", "a13"))
+            p.store.stage(BlockContent(key, whole.meta, 10, whole.tiles.filterKeys { tiles.has(it) }))
+            p.act(remove)
+            assertTrue(p.work(), "$name: an entry stays open")
+            assertEquals(stays, p.store.staged(key).map { p.store.tilesOf(it) }, name)
+            assertEquals(listOf<Int?>(13), p.store.copies(key).map { it.copy.depth }, name)
+        }
+    }
+
     /** Storage's Remove: what no area used is named by block, and what one has taken up since stays. */
     @Test
     fun storagesRemoveTakesWhatItCounted() {

@@ -283,10 +283,10 @@ class BlockStore internal constructor(
      * T572a: the tiles [held] holds, those found damaged left out. By its name; a staged file is opened for it once in the process.
      * Nothing when it cannot be read. Not of a trunk file.
      */
-    fun tilesOf(held: Held): BlockTiles {
-        val all = known(held) ?: reading(held, asking = true) { it.block?.held }.orNull()?.also { held.write.holds = it } ?: return BlockTiles()
-        return all - damagedTiles(held)
-    }
+    fun tilesOf(held: Held): BlockTiles = (listed(held) ?: return BlockTiles()) - damagedTiles(held)
+
+    /** T573a: as [tilesOf], those found damaged too; null when the file cannot be read. */
+    fun listed(held: Held): BlockTiles? = known(held) ?: reading(held, asking = true) { it.block?.held }.orNull()?.also { held.write.holds = it }
 
     private fun known(held: Held): BlockTiles? = held.named() ?: held.write.holds
 

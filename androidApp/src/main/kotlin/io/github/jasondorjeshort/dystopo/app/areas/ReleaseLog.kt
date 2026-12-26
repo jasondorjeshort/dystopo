@@ -306,5 +306,5 @@ internal fun freeNamed(store: BlockStore, e: ReleaseLog.Entry, plan: () -> Block
         }
     }
     val now = plan()
-    return trunks().isEmpty() && store.all().none { h -> isFreed(h, owner) && e.blocks.shallowest(h.key) != null && (owner != null && h.meta.owner == owner || now.act(release, h.key, h.copy) != ReleaseAct.Keep) }
+    return trunks().isEmpty() && store.all().none { h -> isFreed(h, owner) && e.blocks.shallowest(h.key) != null && (owner != null && h.meta.owner == owner || isLeft(store, h, now.act(release, h.key, h.copy))) }
 }
