@@ -212,6 +212,15 @@ object OnlinePeaks {
     internal fun readsBut(id: String): List<Pair<Set<String>, Map<Int, TileSet>>> = Areas.list.filter { it.id != id && isPeakRecord(it) }
         .map { r -> Areas.copiesOf(r, ROUTE).toSet() to (Areas.manifest(r.id)?.tiles(ROUTE)?.tiles ?: AreaPins.cover(r.area)) }
 
+    /** T573c: the copy and the tiles of the read under way, which finds some of them here and lists them only at its end. */
+    @Volatile private var reading: Pair<Set<String>, Map<Int, TileSet>>? = null
+
+    /** T573c: what stays of the names when the kept read [id] goes: what the others hold ([readsBut]) and what one under way asks for. */
+    internal fun heldBut(id: String): List<Pair<Set<String>, Map<Int, TileSet>>> {
+        val now = reading // before the list: a read that ends in between is then in one of them
+        return readsBut(id) + listOfNotNull(now)
+    }
+
     /** T569, pure: the keys of [left] that none of [others] (the other kept reads: their copies and their tiles) reads; none unless the row was [saved]: after a restart the old one would read them. */
     internal fun unread(left: List<Pair<String, Tile>>, others: List<Pair<Set<String>, Map<Int, TileSet>>>, saved: Boolean = true): List<String> =
         if (!saved) emptyList() else left.filter { (copy, t) -> others.none { (copies, tiles) -> copy in copies && tiles[t.z]?.contains(t.x, t.y) == true } }.map { (copy, t) -> "$copy/${t.path}" }
@@ -245,7 +254,13 @@ object OnlinePeaks {
      * comment and keeps what it obtained; [label] names the record (the point's name). Any thread but the UI one.
      */
     @Synchronized
-    fun read(lat: Double, lon: Double, rangeM: Double, wanted: List<Tile>, label: String?, view: View = View.HORIZON): Result {
+    fun read(lat: Double, lon: Double, rangeM: Double, wanted: List<Tile>, label: String?, view: View = View.HORIZON): Result = try {
+        readNow(lat, lon, rangeM, wanted, label, view)
+    } finally {
+        reading = null
+    }
+
+    private fun readNow(lat: Double, lon: Double, rangeM: Double, wanted: List<Tile>, label: String?, view: View): Result {
         val t0 = SystemClock.elapsedRealtime()
         val service = OnlineService.get(app)
         val fetcher = service.fetcher
@@ -257,6 +272,7 @@ object OnlinePeaks {
         if (wanted.isEmpty()) return done(Result(0, 0, 0, 0, 0, 0, 0, SystemClock.elapsedRealtime() - t0, null, limitMb, null, null, 0, ua, direct))
         if (fetcher == null) return done(Result(wanted.size, 0, 0, 0, 0, 0, 0, SystemClock.elapsedRealtime() - t0, Refusal.NO_SOURCE, limitMb, null, null, 0, ua, direct))
 
+        reading = setOf(keyPrefix(fetcher)) to setsOf(wanted)
         // 1. What the phone holds already (no request): a kept read's tile, else the map's cached one (copied, left in place).
         val cache = service.cache
         val keyOf = { t: Tile -> "${keyPrefix(fetcher)}/${t.path}" }

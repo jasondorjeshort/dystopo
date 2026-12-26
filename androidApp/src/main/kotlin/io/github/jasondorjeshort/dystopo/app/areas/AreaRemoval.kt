@@ -88,6 +88,7 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
         AreaLoop.removed(r.id) // T573a: its download ends, and its tap goes with it
         val items = itemsAtRemove(r, manifest(r.id), ::manifestOf) // T151: read before the file goes (it was deleted first, so the manifest was always remade)
         manifestFile(r.id).delete()
+        java.io.File(manifestFile(r.id).path + io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile.TMP_SUFFIX).delete() // T573c: what a kill in its write left
         AreaDownload.fetchedFile(r.id).delete() // T443b
         raiseManifestFile(r.id).delete() // T386
         AreaDownload.updateManifestFile(r.id).delete() // T407
@@ -104,10 +105,9 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
             // manifest was a prefix scan of the whole index (123 s for a cancelled France download of 934 tiles).
             val byPrefix = HashMap<String, TilesItem>()
             for (item in items) for (p in keyPrefixes(item.route, r.source)) byPrefix[p] = item
-            // T573c: a sky view's names stay where another view read them; one that reads while this runs pins its whole disc.
-            val before = peakEach.mapTo(HashSet()) { it.first }
-            val reads: (() -> List<Pair<Set<String>, Map<Int, TileSet>>>)? = if (peakNames(r)) ({ io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.readsBut(r.id) }) else null
-            tilesDeleted = clearLeft(cache, byPrefix, reads, Areas::isPinned, during = { key -> peakEach.any { (id, pins) -> id !in before && pins.isPinned(key) } }) { done, total ->
+            // T573c: a sky view's names stay where another view read them, or reads them while this runs.
+            val reads: (() -> List<Pair<Set<String>, Map<Int, TileSet>>>)? = if (peakNames(r)) ({ io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.heldBut(r.id) }) else null
+            tilesDeleted = clearLeft(cache, byPrefix, reads, Areas::isPinned) { done, total ->
                 progress(r, blockTiles + done, blockTiles + total)
                 if (chunkDelayMs > 0 && total > 0) Thread.sleep(chunkDelayMs)
             }
@@ -129,25 +129,32 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
 internal fun pinnedBy(key: String, areas: AreaPins, peaks: AreaPins): Boolean =
     areas.isPinned(key) || (key.split('/').getOrNull(1) == io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE && peaks.isPinned(key))
 
-/** T573c: which of the tiles of an area that goes stay: those [pinned]; of a sky view's kept read those that the other kept [reads] hold, and no other. Pure, tested. */
+/** T573c: which of the tiles of an area that goes stay: those [pinned]; of a sky view's names those that the other kept [reads] hold, and no other. Pure, tested. */
 internal fun keptAtRemove(reads: List<Pair<Set<String>, Map<Int, TileSet>>>?, pinned: (String) -> Boolean): (String) -> Boolean =
     if (reads == null) pinned else { key ->
+        val copy = key.split('/').dropLast(3)
         val (z, x, y) = AreaPins.tileOf(key) ?: Triple(-1, 0, 0)
-        val copy = key.split('/').dropLast(3).joinToString("/")
-        reads.any { (copies, tiles) -> copy in copies && tiles[z]?.contains(x, y) == true }
+        if (copy.lastOrNull()?.substringBefore('@') != io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE) pinned(key)
+        else reads.any { (copies, tiles) -> copy.joinToString("/") in copies && tiles[z]?.contains(x, y) == true }
     }
 
-/** T573c: the tiles that the Remove of [r] looks for among the loose ones: those of its manifest [m], else of the one [made] for its shape; null for none. Pure, tested. */
+/** T573c: the tiles that the Remove of [r] looks for among the loose ones: those of its manifest [m], else of the one [made] for its shape; null for none.
+ *  Of a sky view without a manifest every name in its disc: the one made for its shape would list map tiles. Pure, tested. */
 internal fun itemsAtRemove(r: Areas.Record, m: AreaManifest?, made: (Areas.Record) -> AreaManifest?): List<TilesItem>? =
-    (m ?: made(r))?.items?.filterIsInstance<TilesItem>()
+    if (m == null && io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(r)) listOf(TilesItem(io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE, "pbf", "/osm/{z}/{x}/{y}.pbf", AreaPins.cover(r.area), 0))
+    else (m ?: made(r))?.items?.filterIsInstance<TilesItem>()
 
-/** T573c: the loose tiles [byPrefix] of an area that goes leave the [cache], but for those that stay ([keptAtRemove]). Tested. */
+/** T573c: the loose tiles [byPrefix] of an area that goes leave the [cache], but for those that stay ([keptAtRemove]); the [reads] are asked again before each chunk, outside the cache's lock. Tested. */
 internal fun clearLeft(
     cache: TileCache, byPrefix: Map<String, TilesItem>, reads: (() -> List<Pair<Set<String>, Map<Int, TileSet>>>)?, pinned: (String) -> Boolean,
-    chunk: Int = TileCache.CLEAR_CHUNK, during: (String) -> Boolean = { false }, onChunk: (Int, Int) -> Unit = { _, _ -> },
+    chunk: Int = TileCache.CLEAR_CHUNK, onChunk: (Int, Int) -> Unit = { _, _ -> },
 ): Int {
-    val stays = keptAtRemove(reads?.invoke(), pinned)
-    return cache.clearWhere(chunk, onChunk, removalMatcher(byPrefix) { stays(it) || during(it) })
+    var stays = keptAtRemove(reads?.invoke(), pinned)
+    val next: (Int, Int) -> Unit = { done, total ->
+        onChunk(done, total)
+        if (reads != null) stays = keptAtRemove(reads(), pinned)
+    }
+    return cache.clearWhere(chunk, next, removalMatcher(byPrefix) { stays(it) })
 }
 
 /** T573c: the trips that ask for [r], by its want [w]; one without a want of its own shape is asked for by the trip it names. */

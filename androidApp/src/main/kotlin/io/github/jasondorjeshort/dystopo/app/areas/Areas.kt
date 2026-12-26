@@ -1221,12 +1221,16 @@ object Areas : VersionPins {
 
     fun manifestFile(id: String) = File(dir, "$id.json")
 
+    /** T573c: whole or not at all: where it cannot be written, or a kill falls in it, the file from before stands. */
     fun saveManifest(m: AreaManifest) {
+        val f = manifestFile(m.id)
         runCatching {
-            val f = manifestFile(m.id)
-            f.writeText(MiniJson.encode(m.json()))
+            ReplaceFile.write(f, MiniJson.encode(m.json()))
             synchronized(manifestMemo) { manifestMemo[m.id] = Triple(f.lastModified(), f.length(), m) }
-        }.onFailure { Log.w(TAG, "saving manifest ${m.id} failed", it) }
+        }.onFailure {
+            Log.w(TAG, "saving manifest ${m.id} failed", it)
+            File(f.path + ReplaceFile.TMP_SUFFIX).delete()
+        }
     }
 
     /** T151: the manifests read, by id, with the file's time and length they were read at (the sheet asked for each every 1.5 s, parsing it). */
