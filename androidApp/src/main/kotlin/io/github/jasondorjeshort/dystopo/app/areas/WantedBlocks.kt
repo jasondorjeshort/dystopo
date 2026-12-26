@@ -78,7 +78,7 @@ internal class WantedBlocks(
 
     // T575
     /**
-     * The blocks that the loop asks for by the area [record] of [before] and by none of [after], the list once its shape is changed. Another area that
+     * The blocks that the loop asks for by the area [record] of [before] and by none of [after], the list once its shape is changed or it is gone (T576). Another area that
      * may have loose tiles counts for all it may have brought ([most]): what it holds beyond its blocks goes with its own Remove.
      */
     @Synchronized

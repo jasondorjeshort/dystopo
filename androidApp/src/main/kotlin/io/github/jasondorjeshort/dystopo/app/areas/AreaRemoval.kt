@@ -116,6 +116,8 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
             }
         }
         val unheld = dropUnheld() // T95: and its tiles of an older version that no other area holds
+        // T576: a neighbour in blocks alone was counted with whole cells, some of them this area's: its row says what is left.
+        if (entry != null) for (n in all()) if (n.pack == null && n.needsNoLoose && !wantedBlocks.of(n).intersect(entry.blocks).isEmpty) countBytes(n)?.let { b -> update(n.id) { it.copy(bytes = b) } }
         // T434: a record that held z7 tiles (a roads row) leaves B's fingerprint: B is built again without them, or dropped.
         if (r.pack == null && r.area.osmZooms()?.contains(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.ZOOM) == true) {
             runCatching { io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) }
