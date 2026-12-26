@@ -226,7 +226,7 @@ internal class LoopRecords(
             if (size == null) n else if (whole) whole(n, size, moved, ms) else cut(n, size, end, ms)
         }
         // T573b: a spent tap that came with another's stays: the next tap on that area gives it a grant again.
-        if (end.tap != null && r != null && (end.reason == Reconciler.Reason.GRANT && end.tap.with == null || !r.cancelled && r.autoResume?.stopped == AutoResume.STOP_FAILURES)) asks.drop(area.id, end.tap)
+        if (end.tap != null && r != null && (end.reason == Reconciler.Reason.GRANT && end.tap.with == null || !r.cancelled && r.autoResume?.stopped == AutoResume.STOP_FAILURES)) asks.drop(area.id, end.tap, unfinished = !r.isWhole)
         app.ended(area.id, r, end, auto)
     }
 

@@ -148,7 +148,7 @@ object AreaRouting {
 
     private val BUSY = listOf("queued", "loading", "measuring", "waiting", "building", "paused") // T473: paused
 
-    internal fun stampOf(r: Areas.Record) = "${r.id}|${AreaTiles.versionsKeyOf(r.versions, null)}|${r.tiles}:${r.bytes}:${r.downloadMs}"
+    internal fun stampOf(r: Areas.Record) = "${r.id}|${AreaTiles.versionsKeyOf(r.versions, null)}|${AreaTiles.heldKey(r)}"
 
     private val worker = Executors.newSingleThreadExecutor { r ->
         Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "dystopo-area-routing").apply { isDaemon = true }
@@ -441,7 +441,7 @@ object AreaRouting {
         }
         val run = RoutePieces.run(app, work)
         val lacking = squares.filter(run::lacks)
-        val skip = if (rebuild) emptyMap() else RoutePieces.leftOut(app, r.name, s.failure)
+        val skip = if (rebuild) emptyMap() else RoutePieces.leftOut(app, r.name, squares, s.failure)
         var faults = emptyMap<Square, PieceRun.Fault>()
         s.done = squares.size - lacking.size
         s.resumedFrom = s.done
@@ -1066,8 +1066,15 @@ object AreaRouting {
         "replan" to GraphBuilds.replanJson(), // T559 (2)
     )
 
-    /** The areas' boxes (minLon, minLat, maxLon, maxLat), for the server fallback: an end in an area never goes to the server. */
-    fun boxes(): List<DoubleArray> = runCatching { AreaTiles.areas().map { r -> r.area.bounds.let { b -> doubleArrayOf(b.minLon, b.minLat, b.maxLon, b.maxLat) } } }.getOrDefault(emptyList())
+    /** The areas' boxes (minLon, minLat, maxLon, maxLat), for the server fallback: an end in an area never goes to the server. T573b: of an unfinished one what lies in each block it has whole. */
+    fun boxes(): List<DoubleArray> = runCatching {
+        AreaTiles.areas().flatMap { r ->
+            val b = r.area.bounds
+            if (AreaTiles.keptAsTiles(r)) return@flatMap listOf(doubleArrayOf(b.minLon, b.minLat, b.maxLon, b.maxLat))
+            AreaTiles.whole.of(r).squares.map { s -> io.github.jasondorjeshort.dystopo.packs.PackPrecedence.tileBounds(PartitionedGraphBuild.ZOOM, s.x, s.y) }.filter { it.minLon < b.maxLon && it.maxLon > b.minLon && it.minLat < b.maxLat && it.maxLat > b.minLat }
+                .map { t -> doubleArrayOf(maxOf(b.minLon, t.minLon), maxOf(b.minLat, t.minLat), minOf(b.maxLon, t.maxLon), minOf(b.maxLat, t.maxLat)) }
+        }
+    }.getOrDefault(emptyList())
 
     /** Drops every area graph and disc (`POST /route/build?areas=1` rebuilds on the next use). */
     /** Drops every area graph and disc held in memory; with [app], deletes the area graphs' files too, so the next route
@@ -1170,7 +1177,7 @@ object AreaRouting {
                     r.heldArea.osmZooms()?.contains(RoadsLayer.ZOOM) == true
             }
             for (r in recs) {
-                val set = AreaTiles.vectorItem(r)?.tiles?.get(RoadsLayer.ZOOM) ?: continue
+                val set = AreaTiles.vectorItem(r, all = true)?.tiles?.get(RoadsLayer.ZOOM) ?: continue
                 val pre = AreaTiles.prefixes(r)
                 var n = 0
                 set.forEachRow { y, x0, x1 ->

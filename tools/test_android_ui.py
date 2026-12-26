@@ -464,9 +464,32 @@ class Moving:
         return []
 
 
+# T578b: under other apps' notices, folded or not, the app's own is folded: it is opened (not theirs), then its button tapped; the
+# Cancel on the app's own screen never is.
+class Shade:
+    def __init__(self, folded):
+        self.folded, self.taps = folded, []
+
+    def shell(self, *a, **k):
+        return ""
+
+    def nodes(self):
+        def n(y, **k):
+            return {"pkg": "com.android.systemui", "text": "", "desc": "", **k, "bounds": [0, y, 1, y + 10]}
+        return [n(0, pkg="the.app", text="Cancel"), n(100, text="Another notice"), n(105, desc="Expand"), n(200, text="Mine"),
+                n(205, desc="Expand" if self.folded else "Collapse"), n(300, text="A third"), n(305, desc="Expand")] + ([] if self.folded else [n(230, text="Cancel")])
+
+    def tap(self, n):
+        self.taps.append((n["bounds"][1], n["text"] or n["desc"]))
+        self.folded = False
+
+
 real_sleep = ui.time.sleep
 ui.time.sleep = lambda s: None
 try:
+    for folded, taps in ((True, [(205, "Expand"), (230, "Cancel")]), (False, [(230, "Cancel")])):
+        shade = Shade(folded)
+        assert ui.shade_tap(shade, "Cancel", title="Mine") and shade.taps == taps, shade.taps
     assert ui.settled(Moving(), "^Refresh$")["bounds"][1] == 100
 finally:
     ui.time.sleep = real_sleep

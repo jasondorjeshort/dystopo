@@ -63,10 +63,12 @@ import java.util.concurrent.atomic.AtomicLong
  */
 object PlaceSearch {
     /** T377: an area kept as tiles: its record and its shape for [searchCoverage]. */
-    class AreaRef(val record: Areas.Record) {
+    class AreaRef(val record: Areas.Record, old: AreaRef? = null) {
         val id: String get() = record.id
+        private val shape: Lazy<TileSet> = old?.takeIf { it.record.area == record.area }?.shape ?: lazy { io.github.jasondorjeshort.dystopo.areas.TileCover.of(record.area, COVER_ZOOM) }
+
         /** The area's cells at [COVER_ZOOM], made on first use (any thread). */
-        val cover: TileSet by lazy { io.github.jasondorjeshort.dystopo.areas.TileCover.of(record.area, COVER_ZOOM) }
+        val cover: TileSet get() = shape.value
 
         /** Whether [lat], [lon] lies in the area's cells at [COVER_ZOOM]. */
         fun covers(lat: Double, lon: Double): Boolean {
@@ -166,7 +168,7 @@ object PlaceSearch {
     /** Whether something is loaded or built now. */
     val busy: Boolean get() = states.any { it.busy }
 
-    private fun areaKeys(): List<String> = areaRecords().map { r -> "${r.id}|${AreaTiles.versionsKey(r)}|${r.tiles}:${r.bytes}:${r.downloadMs}" }
+    private fun areaKeys(): List<String> = areaRecords().map { r -> "${r.id}|${AreaTiles.versionsKey(r)}|${AreaTiles.heldKey(r)}" }
 
     /**
      * Has the shards and the map viewed earlier's index brought up to date in the background when that is due; cheap when it is not,
@@ -200,7 +202,7 @@ object PlaceSearch {
         val t = app.tiles
         val kept = areaRecords().associate { "area:${it.id}" to it.heldArea.maxZoom } // less than its own while a raise of its detail is not finished
         val held = OnlineService.get(app).heldReader
-        return PickedPlaces(t.held, t.picks::block, t.picks.holdings.filter { it.kind != Holdings.Kind.AREA || it.id in kept }, { h -> h.vector!!.maxZoom.let { minOf(it, kept[h.id] ?: it) } }, sizes) { h ->
+        return PickedPlaces(t.held, { AreaTiles.whole.without(t.picks.block(it)) }, t.picks.holdings.filter { it.kind != Holdings.Kind.AREA || it.id in kept }, { h -> h.vector!!.maxZoom.let { minOf(it, kept[h.id] ?: it) } }, sizes) { h ->
             if (h.ofMap) t.packs.sizeOf(h.copy, h.z, h.x, h.y) else held.size(h.copy, h.z, h.x, h.y, AreaTiles.EXT)
         }
     }
@@ -794,7 +796,7 @@ object PlaceSearch {
     /** T377: one [AreaRef] per area id and shape, so its cover is made once (the search box peeks every 2 s). */
     private val refs = ConcurrentHashMap<String, AreaRef>()
 
-    private fun refOf(r: Areas.Record): AreaRef = refs[r.id]?.takeIf { it.record == r } ?: AreaRef(r).also { if (refs.size > 64) refs.clear(); refs[r.id] = it }
+    private fun refOf(r: Areas.Record): AreaRef = refs[r.id].let { old -> old?.takeIf { it.record == r } ?: AreaRef(r, old) }.also { if (refs.size > 64) refs.clear(); refs[r.id] = it }
 
     /**
      * T405, debug (`POST /search/guard?maxBytes=N|off`): the heap guard's limit for the index builds, fixed for tests (no wait),
@@ -894,7 +896,7 @@ object PlaceSearch {
 
     /** T377: the state of the smallest area kept as tiles that covers [lat], [lon], or null. */
     @Suppress("UNUSED_PARAMETER")
-    fun areaAt(app: DystopoApp, lat: Double, lon: Double): State? = areaRecords().map(::refOf).firstOrNull { it.covers(lat, lon) }?.let(::stateOf)
+    fun areaAt(app: DystopoApp, lat: Double, lon: Double): State? = areaRecords().map(::refOf).firstOrNull { it.covers(lat, lon) && AreaTiles.holds(it.record, io.github.jasondorjeshort.dystopo.app.routing.RouteBlocks.at(lat, lon)) }?.let(::stateOf)
 
     /** T255: [coverage] at the camera's centre on the UI thread, with the chip's last source; null while the map is not up. */
     fun coverageOnMain(app: DystopoApp = DystopoApp.instance): MapCoverage? {

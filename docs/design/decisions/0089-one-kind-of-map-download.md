@@ -37,8 +37,10 @@ trunk: single files, wanted and picked per tile. From an area's cover with a one
 reached, to the map depth; every z13 square reached, to the elevation depth, and all sixteen z13 tiles of each z11 square
 that has the map (all four z12 tiles where elevation stops at z12); every ancestor up to z8. An area shallower than a
 root is trunk only. Several areas: the deepest wins per square.
-Amended 2026-12-26 (T573a): every map ancestor up to z8 is wanted, and every elevation ancestor up to the source's lowest elevation zoom (z6 from a
-server, z8 from the public one); elevation held at z6 and z7 stays wanted whatever the source is now.
+Amended 2026-12-25 (T573a, the coordinator after the critic): every map ancestor up to z8 is wanted, and every elevation ancestor
+up to the source's lowest elevation zoom (z6 from a server, z8 from the public one); elevation held at z6 and z7 stays wanted
+whatever the source is now. Without them shade and relief are gone offline at map zooms 5 and 6 and contours at 7 and 8;
+they cost 2 to 8 tiles for a 5 km circle.
 
 **4. Block file.** One immutable, versioned file: a header (dataset, root, levels, depth, version, fetched-at), an index with,
 per tile, offset, length, CRC32C, the server's content hash and a mark "the source has none", then the tiles. The header also
@@ -81,6 +83,9 @@ Amended 2026-12-26 (T573a), as built:
 - The overview above the trunk that an older app stored is kept and renewed, never asked for and never missed.
 - An area over the public source's cap is fetched tap by tap; a trip's corridor, a roads row and a raise of detail over it are refused.
 - A cancel holds until a tap, for an Update too; a new area over the budget stays on the list and starts once the budget is raised.
+- What is drawn from elevation (contours, shade, cliff sides) is stored under the names of the tiles it was made from: a tile's checksum in a block, its
+  size as a loose tile. A loose tile that moves into a block with the same bytes so changes its name once, and what lies over it is made once more at its
+  first ask after the move. The other way, a checksum for each loose tile, would read all of them at every look.
 
 **7. Deleting.** Only what a recorded release names, or a copy that lost the pick to a committed block and is not
 protected. Acts that release: Remove, a smaller shape, less detail, "Update from ...", Remove on Storage (exactly the blocks
@@ -89,6 +94,9 @@ area list's generation before any delete, and each block is checked against the 
 commit is checked the same way: what no area wants at that moment is dropped (not what a file brings, item 8). Less detail rewrites the block without its
 lower levels. What is held, unwanted and unreleased stays, is read, and is listed on Storage: "Maps no saved area uses: N GB.
 Remove". An unreadable area list stops downloads and deletes; T444c's screen offers to restore.
+Amended 2026-12-26 (T573c, the coordinator): what the app reads ahead of a navigation and a sky view's peak names are viewed tiles, not areas of
+the reconciler, so neither is a release here. The next 3 km of a line need some tens of tiles; as whole blocks they would be hundreds, mostly on
+mobile data. They ask only for what no block or loose tile holds, and stay under the cache budget. A trip's corridor stays an area.
 
 **8. Deliveries.** Tile requests, an archive built by the user's server (read by ranges), a server's ready-made archive, an
 imported file, a peer: each ends in the one call that commits a block. The planner chooses; the user never sees which.

@@ -208,6 +208,97 @@ class AsksTest {
         }
     }
 
+    /** A cancel or a Remove of an area ends what its tap brought, in one write; the next tap on it asks for that again. */
+    @Test
+    fun whatATapBroughtEndsWithIt() {
+        var writes = 0
+        val a = asks { s, _ -> if (s == Asks.Step.RENAME) writes++ }
+        a.tap("a")
+        a.tap("row", Asks.By.APP, with = "a")
+        a.tap("own", Asks.By.APP, with = "a")
+        a.tap("own") // by Get
+        a.tap("late", Asks.By.APP, with = "a")
+        a.drop("late", unfinished = true) // three failures
+        a.tap("done", Asks.By.APP, with = "a")
+        a.drop("done")
+        assertEquals(listOf("row"), a.brought("a"))
+        writes = 0
+        assertTrue(a.end("a"))
+        assertEquals(1, writes)
+        for (x in listOf(a, asks())) {
+            assertEquals(listOf("own"), x.all.map { it.area })
+            assertEquals(listOf(true, true, false, false), listOf("row", "late", "done", "own").map(x::hasEnded))
+        }
+        val b = asks()
+        clock = 5_000
+        b.tap("a")
+        for (x in listOf(b, asks())) {
+            assertEquals(setOf("own" to null, "row" to "a", "late" to "a", "a" to null), x.all.map { it.area to it.with }.toSet())
+            assertEquals(emptyList(), x.endedBy("a"))
+        }
+        assertEquals(AreaLimit.DIRECT_MAX_TILES, b.spend("a", most = 1) + b.spend("row"))
+        // A row that is cancelled itself is asked for by nothing but its own tap.
+        b.end("a")
+        b.end("row")
+        b.tap("a")
+        assertNull(b.of("row"))
+    }
+
+    /** Brought by two, it spends the grant of the one tapped last, and goes on with the other's when that one ends. */
+    @Test
+    fun aRowThatTwoBroughtGoesOnWithTheOther() {
+        for (first in listOf(true, false)) {
+            file.delete()
+            val a = asks()
+            a.tap("a")
+            a.tap("row", Asks.By.APP, with = "a")
+            assertEquals(2_000L, a.spend("row", most = 2_000))
+            clock += 1_000
+            a.tap("b")
+            assertEquals(500L, a.spend("b", most = 500))
+            a.tap("row", Asks.By.APP, with = "b")
+            a.tap("row", Asks.By.APP, with = "b")
+            for (x in listOf(a, asks())) assertEquals(listOf("b", "a"), x.of("row")!!.broughtBy)
+            assertEquals(emptyList(), a.brought("a") + a.brought("b"))
+            assertEquals(100L, a.spend("row", most = 100))
+            val (goes, stays) = if (first) "a" to "b" else "b" to "a"
+            assertTrue(a.end(goes))
+            for (x in listOf(a, asks())) assertEquals(listOf(stays), x.of("row")!!.broughtBy)
+            assertEquals(if (first) 2_400L else 1_000L, a.spend("row"), "what is left of $stays's grant")
+            assertFalse(asks().left("row", host))
+            assertEquals(listOf("row"), a.brought(stays))
+        }
+        // The next tap on either gives it a grant again.
+        file.delete()
+        val a = asks()
+        a.tap("a")
+        a.tap("b")
+        a.tap("row", Asks.By.APP, with = "a")
+        a.tap("row", Asks.By.APP, with = "b")
+        a.spend("row")
+        a.tap("a")
+        assertEquals(listOf("a", "b"), a.of("row")!!.broughtBy)
+        assertTrue(a.left("row", host))
+    }
+
+    /** One grant's figure is never laid over another's. */
+    @Test
+    fun aRenameOntoAnAreaWithATapLeavesItsFigure() {
+        val a = asks()
+        a.tap("b")
+        assertEquals(100L, a.spend("b", most = 100))
+        a.tap("a")
+        assertEquals(2_900L, a.spend("a", most = 2_900))
+        a.drop("a")
+        a.rename("a", "b")
+        assertTrue(a.spend("b") in AreaLimit.DIRECT_MAX_TILES - 100 - Asks.TILES_AHEAD..AreaLimit.DIRECT_MAX_TILES - 100, "it has its own")
+        // And what was known of one that has none now goes, whether the other had a tap in this process or not.
+        a.drop("b")
+        a.rename("never", "b")
+        a.tap("row", Asks.By.APP, with = "b")
+        assertEquals(AreaLimit.DIRECT_MAX_TILES, a.spend("row"))
+    }
+
     @Test
     fun aTapOfABuildBeforeThatHasItsOwn() {
         file.writeText("""{"version":1,"taps":[{"area":"row","at":1,"by":"app","spent":{"$host":[5,10,10]}}]}""")

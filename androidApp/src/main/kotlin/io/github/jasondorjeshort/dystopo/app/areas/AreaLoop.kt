@@ -131,12 +131,18 @@ internal object AreaLoop {
     fun unqueue(id: String): Boolean {
         if (at == id || asks.of(id) == null) return false
         val r = Areas.get(id)
-        if (r == null || r.isWhole) asks.drop(id) else loop.cancel(id)
+        if (r == null || r.isWhole) loop.end(id) else loop.cancel(id)
         return true
     }
 
     /** The user cancels [id], which is unfinished and neither at work nor waiting: it does not go on by itself. */
     fun cancelIdle(id: String) = loop.cancel(id)
+
+    /** The roads row [row] is asked for with the tap on [area] too, where another area's tap brought it: it goes on although that one is cancelled or removed. False: none did. */
+    fun joins(row: String, area: String): Boolean = (asks.of(row)?.with != null || asks.hasEnded(row)) && loop.tap(row, Asks.By.APP, with = area)
+
+    /** The user cancelled or removed [id] while its rows were still looked up. */
+    fun endBrought(id: String) = loop.end(id)
 
     /** [id] has left the list. */
     fun removed(id: String) {
@@ -242,7 +248,7 @@ internal object AreaLoop {
 
     fun json(): Map<String, Any?> = linkedMapOf(
         "at" to at, "busy" to busy, "stopped" to isStopped, "waitsFor" to waitsFor?.name?.lowercase(), "building" to jobs.building, "opensAt" to opensAt, "runs" to runs.get(), "trouble" to trouble,
-        "taps" to asks.all.map { linkedMapOf("area" to it.area, "by" to it.by.key, "at" to it.atMs, "with" to it.with) },
+        "taps" to asks.all.map { linkedMapOf("area" to it.area, "by" to it.by.key, "at" to it.atMs, "with" to it.with, "also" to it.also) },
         "choose" to loop.choosing.json(), "unsettled" to loop.settling.json(),
         "releases" to releases.open.map { linkedMapOf("kind" to it.kind, "area" to it.record, "at" to it.at, "blocks" to it.blocks.walk().count()) },
     )

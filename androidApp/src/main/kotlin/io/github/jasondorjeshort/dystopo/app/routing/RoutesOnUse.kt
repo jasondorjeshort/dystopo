@@ -241,9 +241,22 @@ object RouteAsk {
         /** The pieces it took over from an older graph. */
         val adopted = AtomicInteger()
 
-        /** Whether any block has its piece from this step: else a plan after it would end as the one before. */
-        val brought: Boolean get() = built.get() + adopted.get() > 0
+        /**
+         * Whether any block has its piece now, whoever made it (an area's own build may be at the same block): else a plan after it would
+         * end as the one before. [done] counts no block that was left out.
+         */
+        val brought: Boolean get() = done > 0
         val finished = CountDownLatch(1)
+
+        /** Has [run] make what [blocks] lack; the answer names those left out, which [done] does not count. */
+        fun bring(run: PieceRun): Map<Square, PieceRun.Fault> {
+            val lacking = blocks.filter(run::lacks)
+            done = total - lacking.size
+            status = "building"
+            val faults = run.all(null, lacking) { done++ }
+            status = if (faults.isNotEmpty() && faults.size == lacking.size) "error" else "ready"
+            return faults
+        }
 
         fun json(): Map<String, Any?> = linkedMapOf("status" to status, "done" to done, "of" to total, "built" to built.get(), "blocks" to blocks.map { "$it" }, "replaced" to replaced,
             "plan" to linkedMapOf("asks" to plan.asks, "done" to plan.done, "of" to plan.total, "busy" to plan.busy))
@@ -381,11 +394,7 @@ object RouteAsk {
                 override fun adopted(s0: Square, ms: Long) { s.adopted.incrementAndGet(); RoutePieces.noteAdopted(ms) }
                 override fun again(s0: Square, why: java.io.IOException) = RoutePieces.noteAgain(ROUTE_ASK_NAME, s0, why)
             })
-            val lacking = s.blocks.filter(run::lacks)
-            s.done = s.total - lacking.size
-            s.status = "building"
-            val faults = run.all(null, lacking) { s.done++ }
-            s.status = if (faults.isNotEmpty() && faults.size == lacking.size) "error" else "ready"
+            val faults = s.bring(run)
             Log.i(RoutePlanner.TAG, "routes for a route: ${s.done} of ${s.total} pieces, ${s.built} built, in ${(System.nanoTime() - t0) / 1_000_000} ms" + if (faults.isEmpty()) "" else "; ${faults.keys} left out")
         } catch (_: Stopped) {
             s.status = "cancelled"

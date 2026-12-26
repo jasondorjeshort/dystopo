@@ -18,6 +18,7 @@ import java.io.IOException
  *
  * T573b: the roads rows that a new area brings are asked for by the app, [Tap.with] the area's tap, and spend that tap's grant: it is one
  * figure, written into each of the taps that share it. What it does not reach goes on with the next tap on the area, or by a tap on the row.
+ * A cancel or a Remove of the area ends what its tap brought ([end]); a row that another area's tap brought too goes on with that one's grant.
  *
  * [step] is called before each write and rename, for the tests. Any thread.
  */
@@ -35,17 +36,26 @@ internal class Asks(
     /** [largest]: the largest answer so far, which the room for those under way is made for. */
     data class Spent(val tiles: Long = 0L, val bytes: Long = 0L, val largest: Long = 0L)
 
-    /** [spent] by host, of its grant. [with]: the area whose tap brought this one and whose grant it spends; null: it has its own. */
-    data class Tap(val area: String, val atMs: Long, val by: By = By.USER, val spent: Map<String, Spent> = emptyMap(), val with: String? = null) {
+    /** [spent] by host, of its grant. [with]: the area whose tap brought this one and whose grant it spends; null: it has its own. [also]: the others that brought it. */
+    data class Tap(val area: String, val atMs: Long, val by: By = By.USER, val spent: Map<String, Spent> = emptyMap(), val with: String? = null, val also: List<String> = emptyList()) {
         /** The area whose tap the grant is of. */
         val grant: String get() = with ?: area
+
+        /** The areas whose taps brought it; none: it was asked for by itself. */
+        val broughtBy: List<String> get() = listOfNotNull(with) + also
     }
+
+    /** All that the file has. [ended]: the rows that lost their tap unfinished, each with the area it came with: the next tap on that one starts it again. */
+    private class Stored(val taps: List<Tap>, val ended: Map<String, String>)
 
     /** What is used now of one grant at one bounded host; the file has at least as much. */
     private class Used(var tiles: Long, var bytes: Long, var largest: Long)
 
-    /** As the file has them. */
-    private var taps: List<Tap> = read()
+    /** As the file has it. */
+    private var stored: Stored = read()
+    private var taps: List<Tap>
+        get() = stored.taps
+        set(v) { stored = Stored(v, stored.ended) }
     /** By [Tap.grant] and host. */
     private val used = HashMap<Pair<String, String>, Used>()
 
@@ -61,41 +71,94 @@ internal class Asks(
     /**
      * A tap on [area], in the place of an older one of it and with a grant of its own, which those it brought before share from now on; one [by]
      * the app takes no other's place: what is there stays, with what it has spent. [with]: it comes with the tap on that area and spends the
-     * grant of that one, as far as it is left. Thrown out of it: nothing is stored.
+     * grant of that one, as far as it is left; brought by several, that of the one tapped last. What a cancel or a Remove of [area] ended is
+     * asked for again. Thrown out of it: nothing is stored.
      */
     @Synchronized
     @Throws(IOException::class)
     fun tap(area: String, by: By = By.USER, with: String? = null): Tap {
-        if (by == By.APP) of(area)?.let { return it }
         val brought = with?.takeIf { by == By.APP && it != area }
+        if (by == By.APP) of(area)?.let { old ->
+            if (brought == null || old.with == null || brought in old.broughtBy) return old
+            val n = old.handed(brought, old.also + old.with)
+            write(taps.map { if (it === old) n else it })
+            return n
+        }
         val t = Tap(area, now(), by, if (brought == null) emptyMap() else (taps.firstOrNull { it.grant == brought } ?: gone[brought])?.spent.orEmpty(), brought)
-        write(taps.filterNot { it.area == area }.map { if (brought == null && it.with == area) it.copy(spent = emptyMap()) else it } + t)
+        val again = if (brought == null) endedBy(area).filter { it != area && of(it) == null } else emptyList()
+        write(
+            taps.filterNot { it.area == area }.map { if (brought == null && area in it.broughtBy) (if (it.with == area) it else it.handed(area, it.broughtBy)).copy(spent = emptyMap()) else it } +
+                again.map { Tap(it, now(), By.APP, with = area) } + t,
+            stored.ended - again.toSet() - area,
+        )
         if (brought == null) used.keys.removeAll { it.first == area }
         gone -= area
         return t
     }
 
-    /** The tap on [area] is done with, or [only] that one, where another may have come since. Whether that is on the disk; if not, the next start does it once more and finds nothing to fetch. */
+    /** The tap [t] spends the grant of [to]'s from now on. An answer to it that is under way counts for neither, so that much is left for it in the one it had. */
+    private fun Tap.handed(to: String, also: List<String>): Tap {
+        for ((k, u) in used) if (k.first == grant) u.bytes += inFlight * u.largest
+        return copy(with = to, also = also.distinct() - to, spent = (taps.firstOrNull { it.grant == to } ?: gone[to])?.spent ?: spent)
+    }
+
+    /**
+     * The tap on [area] is done with, or [only] that one, where another may have come since. Whether that is on the disk; if not, the next start does it once more
+     * and finds nothing to fetch. [unfinished]: something is left of a row that came with another area, and the next tap on that one asks for it again.
+     */
     @Synchronized
-    fun drop(area: String, only: Tap? = null): Boolean {
+    fun drop(area: String, only: Tap? = null, unfinished: Boolean = false): Boolean {
         val t = of(area) ?: return true
         if (only != null && t.atMs != only.atMs) return true
         gone[area] = t
-        val rest = taps.filterNot { it.area == area }
-        return try { write(rest); true } catch (e: IOException) { taps = rest; false }
+        return put(taps.filterNot { it.area == area }, if (unfinished && t.with != null) stored.ended + (area to t.with) else stored.ended)
     }
 
-    /** The area [from] has the id [to] now: its tap, with what it has spent and with those it brought, goes along. */
+    /** The rows that a cancel or a Remove of [area] takes the tap of: those that its tap alone brought. */
+    @Synchronized
+    fun brought(area: String): List<String> = taps.filter { it.broughtBy == listOf(area) }.map { it.area }
+
+    /** The rows that a tap on [area] would ask for again. */
+    @Synchronized
+    fun endedBy(area: String): List<String> = stored.ended.filterValues { it == area }.keys.toList()
+
+    /** Whether row [area] came with another area, and no tap asks for it now. */
+    @Synchronized
+    fun hasEnded(area: String): Boolean = area in stored.ended && of(area) == null
+
+    /**
+     * The user cancels [area] or removes it: its tap goes, and with it those it alone brought ([brought]), in one write; one that another
+     * area's tap brought too goes on with that one's grant. [only]: where its tap is still this one, or it has none still. Whether that is on the disk.
+     */
+    @Synchronized
+    fun end(area: String, only: Tap? = of(area)): Boolean {
+        val t = of(area)
+        if (t?.atMs != only?.atMs) return true
+        val rows = brought(area)
+        if (t == null && area !in stored.ended && taps.none { area in it.broughtBy }) return true
+        for (x in taps) if (x === t || x.area in rows) gone[x.area] = x
+        val rest = taps.filterNot { it === t || it.area in rows }
+            .map { r -> if (area !in r.broughtBy) r else if (r.with == area) r.handed(r.also.last(), r.also) else r.copy(also = r.also - area) }
+        return put(rest, stored.ended - area + rows.associateWith { area })
+    }
+
+    /** The area [from] has the id [to] now: its tap, with what it has spent and with those it brought, goes along. A tap that waits for [to] and none for [from]: it keeps its own grant. */
     @Synchronized
     @Throws(IOException::class)
     fun rename(from: String, to: String) {
         if (from == to) return
         val has = of(from) != null
-        val next = taps.filterNot { has && it.area == to }.map { if (it.area == from) it.copy(area = to) else if (it.with == from) it.copy(with = to) else it }
-        if (next != taps) write(next)
-        if (has) used.keys.removeAll { it.first == to }
-        gone.remove(from)?.let { gone[to] = it.copy(area = to) }
-        for ((k, u) in used.filterKeys { it.first == from }) { used -= k; used[to to k.second] = u }
+        val stays = !has && of(to) != null
+        fun name(id: String) = if (id == from) to else id
+        val next = taps.filterNot { has && it.area == to }.map { t ->
+            if (t.area != from && from !in t.broughtBy) t else t.copy(area = name(t.area), with = t.with?.let(::name), also = (t.also.map(::name) - listOfNotNull(t.with?.let(::name)).toSet()).distinct())
+        }
+        val ended = stored.ended.entries.associate { (row, area) -> name(row) to name(area) }
+        if (next != taps || ended != stored.ended) write(next, ended)
+        used.keys.removeAll { it.first == to }
+        gone -= to
+        gone.remove(from)?.let { if (!stays) gone[to] = it.copy(area = to) }
+        for ((k, u) in used.filterKeys { it.first == from }) { used -= k; if (!stays) used[to to k.second] = u }
     }
 
     /**
@@ -155,32 +218,36 @@ internal class Asks(
         return try { write(taps.map { if (it.grant == grant) it.copy(spent = it.spent + (host to ahead)) else it }); true } catch (e: IOException) { false }
     }
 
-    private fun write(next: List<Tap>) {
+    /** [write], and where the disk cannot take it, for this process alone. */
+    private fun put(next: List<Tap>, ended: Map<String, String>): Boolean = try { write(next, ended); true } catch (e: IOException) { stored = Stored(next, ended); false }
+
+    private fun write(next: List<Tap>, ended: Map<String, String> = stored.ended) {
         file.parentFile?.mkdirs()
         step(Step.WRITE, file)
-        ReplaceFile.write(file, MiniJson.encode(linkedMapOf("version" to VERSION, "taps" to next.map(::json)))) { a, b -> step(Step.RENAME, b); ReplaceFile.atomicRename(a, b) }
-        taps = next
+        ReplaceFile.write(file, MiniJson.encode(linkedMapOf<String, Any?>("version" to VERSION, "taps" to next.map(::json)).also { if (ended.isNotEmpty()) it["ended"] = ended })) { a, b -> step(Step.RENAME, b); ReplaceFile.atomicRename(a, b) }
+        stored = Stored(next, ended)
     }
 
     private fun json(t: Tap) = linkedMapOf<String, Any?>("area" to t.area, "at" to t.atMs, "by" to t.by.key, "spent" to t.spent.mapValues { (_, s) -> listOf(s.tiles, s.bytes, s.largest) })
-        .also { if (t.with != null) it["with"] = t.with }
+        .also { if (t.with != null) it["with"] = t.with; if (t.also.isNotEmpty()) it["also"] = t.also }
 
-    private fun read(): List<Tap> = try {
-        if (!file.isFile) emptyList() else {
+    private fun read(): Stored = try {
+        if (!file.isFile) Stored(emptyList(), emptyMap()) else {
             val m = MiniJson.parseObject(file.readText())
             require((m["version"] as Number).toInt() == VERSION)
             val clock = now()
-            (m["taps"] as List<*>).map { v ->
+            val taps = (m["taps"] as List<*>).map { v ->
                 val t = v as Map<*, *>
                 val spent = (t["spent"] as Map<*, *>).entries.associate { (host, s) -> host as String to (s as List<*>).map { (it as Number).toLong() }.let { (tiles, bytes, largest) -> Spent(tiles, bytes, largest) } }
                 // One dated ahead of the clock was made now: it is not to wait behind every later one.
-                Tap(t["area"] as String, minOf((t["at"] as Number).toLong(), clock), By.entries.first { it.key == t["by"] }, spent, t["with"] as String?)
+                Tap(t["area"] as String, minOf((t["at"] as Number).toLong(), clock), By.entries.first { it.key == t["by"] }, spent, t["with"] as String?, (t["also"] as List<*>?).orEmpty().map { it as String })
             }.sortedBy { it.atMs }
+            Stored(taps, (m["ended"] as Map<*, *>?).orEmpty().entries.associate { (row, area) -> row as String to area as String })
         }
     } catch (e: IOException) {
-        emptyList()
+        Stored(emptyList(), emptyMap())
     } catch (e: RuntimeException) {
-        emptyList() // no JSON, or no taps
+        Stored(emptyList(), emptyMap()) // no JSON, or no taps
     }
 
     companion object {
