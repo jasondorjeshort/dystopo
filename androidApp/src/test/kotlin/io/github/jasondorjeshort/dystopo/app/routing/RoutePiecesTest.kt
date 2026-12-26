@@ -1509,6 +1509,22 @@ class RoutePiecesTest {
         assertFalse(run(again, phone, work).lacks(west))
     }
 
+    /** Two pieces are joined at their border by the zoom each was made from, which a fetched one must therefore say as a built one does. */
+    @Test
+    fun aPieceFromTheServerSaysTheZoomItWasMadeFrom() {
+        for (z in listOf(14, 13)) {
+            pieces.deleteRecursively()
+            File(dir, "server").deleteRecursively()
+            val phone = Phone(Copy("src", map = false).fill(west, z = z))
+            val has = ready(phone, west)
+            val work = Bears(Server { _, key -> Reply(200, has.getValue(key)) })
+            run(PieceStore(pieces), phone, work).bring(west)
+            assertEquals(listOf(west), work.fetched, "z$z")
+            val again = PieceStore(pieces).get(west, has.keys.single())!! // as after a restart
+            assertEquals(z, again.graph.archive!!.source.zoom)
+        }
+    }
+
     @Test
     fun whatIsNotTheWholePieceIsNotStoredAndTheServerIsLeftAloneForAnHour() {
         val phone = phone()
