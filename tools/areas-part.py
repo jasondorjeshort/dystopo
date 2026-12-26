@@ -19,8 +19,14 @@ be is put back at the end):
   a pinned area too) and other tile areas are removed; the tile cache is emptied, pinned tiles too, before each circle.
 - the clock: an opening may refresh offline maps by itself, by the day's count (`keepMapsUpToDate`), which would fetch or load the
   phone during a figure: set to `tap`. Nothing else in the steps reads the date.
-- the ground: `route-pieces` (T578c) also downloads circle D, at Badwater in the public area `death-valley`, when an offline map lies
-  over circle W; the server is asked for a tile of each circle before anything is deleted, and without one that step alone is red.
+- the ground: `route-pieces` (T578c) also downloads circle D, at Lake McDonald in the public area `glacier-park`, when an offline map
+  lies over circle W; `search-lakes` needs the vector tiles there too. Before anything is deleted the server is asked which vector
+  tiles it holds for the step's circles (`GET /live/sources`, which fetches none), and when one is lacking that step is red as setup.
+- the public map host is never asked, so start the server cut off from it (Windows; DEVTOOL_OPTS is read by devtool.bat):
+      DEVTOOL_OPTS=-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=9 -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=9
+        "-Dhttp.nonProxyHosts=localhost|127.*|prd-tnm.s3.amazonaws.com|tnmaccess.nationalmap.gov|copernicus-dem-30m.s3.amazonaws.com"
+  (one line): nothing listens on port 9, and only the elevation hosts are reached past it. Ask such a server for `/version` once: it
+  then knows from its own copy which build of the vector map it holds, and until then it reports every cached tile as lacking.
 - text size, display size and rotation are what tools/sweep.ps1 sets; the day palette is set here (`cmd uimode night no`).
 - the tile store's own state: files a clear leaves (tiles the index does not list) are deleted with the app stopped (`orphans`
   counts them), and the held view starts from a store made new. Before T593 a clear, the same tiles again and a kill left such
@@ -63,7 +69,7 @@ DETAIL = "full"
 # Two circles in the public area `rainier` (areas.json), their centres 3.8 km apart, so they overlap.
 CIRCLES = {"A": (46.853, -121.76), "B": (46.853, -121.71),
            "W": (46.755, -121.815), "E": (46.770, -121.715),  # T578a: Longmire, Reflection Lakes; one trail joins them
-           "D": (36.235, -116.780)}  # T578c: Badwater, in the public area `death-valley`: ground no map of Rainier covers
+           "D": (48.580, -113.925)}  # T578c: Lake McDonald, in the public area `glacier-park`: ground no map of Rainier covers
 PIECES_HIKE = ((46.7500, -121.8120), (46.7690, -121.7270))  # T578a: Longmire, in W alone, to Reflection Lakes, in E alone
 PIECES_HIKE_M = 9346  # its length on the Rainier map, by the Wonderland Trail
 MAP_OWN = 100  # more tiles than the map on screen puts in the store by itself (50 the most seen)
@@ -796,8 +802,9 @@ def step_area_readers(ctx):
 PIECES_HOLD_MS = 1500
 PIECES_E = {"331/721", "331/722", "332/721", "332/722"}  # T578c: the blocks of circle E
 SWEEP_CIRCLES = ("W", "D")  # T578c: the first with a block that no offline map on the phone covers is removed under a roads row
-GROUND = (("osm", "pbf"), ("dem", "png"))  # T578c: what a piece is built of
-GROUND_Z = 14
+SWEEP_DETAIL = {"D": "medium"}  # T578c: the vector map to z14 as at DETAIL, of which the pieces are built, and a third of its elevation tiles
+GROUND_ZOOMS = range(8, 15)  # T578c: the vector zooms of a circle's download
+GROUND_DEM_Z = 13
 
 
 def piece_blocks(names):
@@ -836,28 +843,74 @@ def free_circle(others):
 
 
 def fetched(url):
-    """(HTTP status or None, how many bytes came, the error) of one address on this PC."""
+    """(HTTP status or None, the body, the error) of one address on this PC."""
     try:
         with urllib.request.urlopen(url, timeout=180) as r:  # a live server renders the elevation when it is first asked
-            return r.status, len(r.read()), None
+            return r.status, r.read(), None
     except urllib.error.HTTPError as e:
-        return e.code, 0, f"HTTP {e.code}"
+        return e.code, b"", f"HTTP {e.code}"
     except Exception as e:
-        return None, 0, f"{type(e).__name__}: {e}"[:200]
+        return None, b"", f"{type(e).__name__}: {e}"[:200]
+
+
+def tiles_round(name, z):
+    """T578c: the tiles of zoom [z] that a download of circle [name] may ask for, one of margin on each side: (x0, y0, x1, y1)."""
+    n = 1 << z
+    w, s, e, nn = circle_box(name)
+    x0, x1 = (int((lon + 180) / 360 * n) for lon in (w, e))
+    y0, y1 = (int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n) for lat in (nn, s))
+    return x0 - 1, y0 - 1, x1 + 1, y1 + 1
+
+
+def tiles_box(z, x0, y0, x1, y1):
+    """T578c: `west,south,east,north` through the middles of the corner tiles: exactly these tiles are touched by it."""
+    n = 1 << z
+
+    def at(x, y):
+        return (x + 0.5) / n * 360 - 180, math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + 0.5) / n))))
+    (w, north), (e, south) = at(x0, y0), at(x1, y1)
+    return f"{w:.6f},{south:.6f},{e:.6f},{north:.6f}"
 
 
 def ground_problems(server, names, fetch=fetched):
-    """T578c: the circles of [names] that [server] (as the phone names it) has no ground for: the vector and the elevation tile under the
-    centre, asked from this PC. Such a circle downloads as nothing, or as a failure, which says nothing of the app."""
-    out = []
+    """T578c: what [server] (as the phone names it) lacks for a download of the circles [names], asked from this PC so that no request
+    can go to the public map host: which vector tiles it holds, by `GET /live/sources`, which reads its maps and its cache and fetches
+    nothing. Only when all are there is it asked for an elevation tile, which it may render. A server that lacks a vector tile would
+    fetch it, or fail the download when it is cut off, which says nothing of the app.
+
+    A tile held as an empty one ("no tile there", as at open sea) counts as held. The pieces are built of the z14 tiles: an empty
+    tile of z8 or z9 in the margin changes nothing in the step's result, only the map drawn from far out at the circle's edge."""
+    base, out = server.replace("//10.0.2.2:", "//127.0.0.1:"), []
+    for name in names:
+        lacks = {}
+        for z in GROUND_ZOOMS:
+            x0, y0, x1, y1 = tiles_round(name, z)
+            status, body, err = fetch(f"{base}/live/sources?bbox={tiles_box(z, x0, y0, x1, y1)}&dz=0&oz={z}")
+            try:
+                held = json.loads(body)["osm"] if status == 200 else None
+                total = sum(held.values())
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return [f"the server does not say which vector tiles it holds (GET /live/sources: {err or f'HTTP {status}'}): not a serve --live"]
+            of = (x1 - x0 + 1) * (y1 - y0 + 1)
+            if total != of:
+                return [f"the server answered for {total} tiles of z{z} round circle {name}, not {of}"]
+            if held.get("pending"):
+                lacks[z] = f"{held['pending']} of {of} at z{z}"
+        if lacks:
+            out.append(f"the server lacks vector tiles for circle {name}: {', '.join(lacks.values())}")
+    if out:
+        try:
+            build = json.loads(fetch(f"{base}/stats")[1])["openfreemap"]["build"]
+        except (ValueError, KeyError, TypeError):
+            build = "?"
+        return out if build else out + ["it has not read yet which build of the vector map its cache holds: cut it off from the map host and ask it for /version"]
     for name in names:
         lat, lon = CIRCLES[name]
-        n = 1 << GROUND_Z
+        n = 1 << GROUND_DEM_Z
         x, y = int((lon + 180) / 360 * n), int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)
-        for route, ext in GROUND:
-            status, size, err = fetch(f"{server.replace('//10.0.2.2:', '//127.0.0.1:')}/{route}/{GROUND_Z}/{x}/{y}.{ext}")
-            if status != 200 or not size:
-                out.append(f"the server has no {route} tile {GROUND_Z}/{x}/{y} for circle {name}: {err or f'HTTP {status}, {size} bytes'}")
+        status, body, err = fetch(f"{base}/dem/{GROUND_DEM_Z}/{x}/{y}.png")
+        if status != 200 or not body:
+            out.append(f"the server has no elevation tile {GROUND_DEM_Z}/{x}/{y} for circle {name}: {err or f'HTTP {status}, {len(body)} bytes'}")
     return out
 
 
@@ -908,8 +961,9 @@ def step_route_pieces(ctx):
     """One routing piece a map block, shared: a hike from one downloaded area into another; the last release's graph taken over
     with no piece built; a stop in the middle of a build, which loses at most the piece in work; and one circle removed with the
     country's roads row on the phone (T578c): its pieces go, those of the other stay. That is asked of blocks no offline map on the
-    phone lies over, switched off or not, as such a map keeps them: those of circle W, or of circle D at Badwater, far from Rainier
-    (SWEEP_CIRCLES). So the server must serve Badwater too, the public area `death-valley`: [pieces_ground] looks before setup."""
+    phone lies over, switched off or not, as such a map keeps them: those of circle W, or of circle D at Lake McDonald, far from
+    Rainier (SWEEP_CIRCLES). So the server must hold the vector tiles there too: [pieces_ground] looks before setup, without a
+    request that could make it fetch one from the public map host (the head's `the public map host` says how to start it)."""
     ids = ctx.only("W", "E")
     a, b = PIECES_HIKE
 
@@ -974,7 +1028,7 @@ def step_route_pieces(ctx):
     gone, own = next((c for c in SWEEP_CIRCLES if free(circle_box(c))), None) if ctx.maps_here() else None, set()
     if gone:
         if gone not in ids:
-            ids[gone] = ctx.download(gone)[0]
+            ids[gone] = ctx.download(gone, detail=SWEEP_DETAIL.get(gone, DETAIL))[0]
             ctx.ask(f"/areas/fixture/graph-stale?id={ids[gone]}&holdMs=0&ask=1", "POST")
         own = free(bounds(gone))
     if not ctx.maps_here():

@@ -4,6 +4,7 @@ import base64
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -296,28 +297,47 @@ class RoutePieces(unittest.TestCase):
         lat, lon = part.CIRCLES["D"]
         d = [lon - 0.056, lat - 0.045, lon + 0.056, lat + 0.045]
         self.assertEqual(part.own_blocks(d, [e, rainier]), part.blocks_under(d))
-        self.assertTrue(-116.86 < lon < -116.70 and 36.17 < lat < 36.30, "the public area death-valley of areas.json")
+        with open(os.path.join(os.path.dirname(HERE), "areas.json"), encoding="utf-8") as fh:
+            west, south, east, north = json.load(fh)["areas"]["glacier-park"]["bbox"]
+        self.assertTrue(west < lon < east and south < lat < north, "a public area of areas.json")
+
+    def test_the_tiles_round_a_circle(self):  # T578c
+        self.assertEqual(part.tiles_round("D", 8), (45, 87, 48, 89))  # the z8 side at 113.906 W runs through the circle
+        for name in part.CIRCLES:
+            for z in part.GROUND_ZOOMS:
+                x0, y0, x1, y1 = part.tiles_round(name, z)
+                self.assertLess((x1 - x0 + 1) * (y1 - y0 + 1), 400, "what GET /live/sources counts at most")
+                self.assertEqual(FakeServer.touched(part.tiles_box(z, x0, y0, x1, y1), z), [(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)])
 
     def test_the_ground_a_server_must_have(self):  # T578c
-        asked = []
+        at = "http://10.0.2.2:8816"
+        whole = FakeServer()
+        self.assertEqual(part.ground_problems(at, ["W", "E", "D"], whole), [])
+        x, y = 1503, 2827
+        self.assertIn(f"http://127.0.0.1:8816/dem/13/{x}/{y}.png", whole.asked)
+        self.assertEqual({u.split("8816/")[1].split("?")[0].split("/")[0] for u in whole.asked}, {"live", "dem"}, "no vector tile is asked for, which the server would fetch")
+        lacking = FakeServer(lacks={(14, 2 * x, 2 * y), (14, 2 * x + 1, 2 * y), (8, 45, 87)})
+        self.assertEqual(part.ground_problems(at, ["W", "D"], lacking), ["the server lacks vector tiles for circle D: 1 of 12 at z8, 2 of 81 at z14"])
+        self.assertFalse([u for u in lacking.asked if "/dem/" in u], "nothing is rendered for a step that is not run")
+        blind = part.ground_problems(at, ["W"], FakeServer(lacks={(14, 2648, 5778)}, build=None))
+        self.assertEqual(len(blind), 2)
+        self.assertIn("ask it for /version", blind[1])
+        self.assertIn("not a serve --live", part.ground_problems(at, ["W"], lambda url: (404, b"", "HTTP 404"))[0])
+        self.assertIn("not a serve --live", part.ground_problems(at, ["W"], lambda url: (200, b"[]", None))[0])
+        self.assertIn("answered for 0 tiles", part.ground_problems(at, ["W"], lambda url: (200, b'{"osm": {}}', None))[0])
+        self.assertIn("no elevation tile 13/", part.ground_problems(at, ["W"], FakeServer(dem=(200, b"", None)))[0])
+        self.assertIn("HTTP 502", part.ground_problems(at, ["W"], FakeServer(dem=(502, b"", "HTTP 502")))[0])
 
-        def serves(*gone):
-            def fetch(url):
-                asked.append(url)
-                return (404, 0, "HTTP 404") if any(g in url for g in gone) else (200, 9000, None)
-            return fetch
-        self.assertEqual(part.ground_problems("http://10.0.2.2:8816", ["D"], serves()), [])
-        self.assertEqual(asked, ["http://127.0.0.1:8816/osm/14/2877/6420.pbf", "http://127.0.0.1:8816/dem/14/2877/6420.png"])
-        self.assertIn("no dem tile", part.ground_problems("http://10.0.2.2:8816", ["D"], serves("/dem/"))[0])
-        self.assertIn("0 bytes", part.ground_problems("http://10.0.2.2:8816", ["D"], lambda url: (200, 0, None))[0])
+    def test_which_circles_the_ground_is_asked_for(self):  # T578c
         rainier = {"pack": "rainier", "off": True, "bounds": [-121.95, 46.68, -121.45, 46.98]}
+        no_lake = {(14, 3006, 5656)}
 
         def ctx(*rows):
             return type("C", (), {"server": "http://10.0.2.2:8816", "ask": lambda self, path: {"rows": list(rows)}})()
-        self.assertIsNone(part.pieces_ground(ctx({"id": "a1", "bounds": None}), serves("/2877/")), "circle W is free: nothing of Badwater is needed")
-        self.assertIn("for circle D", part.pieces_ground(ctx(rainier), serves("/2877/")))
-        self.assertIsNone(part.pieces_ground(ctx(rainier), serves()))
-        self.assertIn("lies under an offline map", part.pieces_ground(ctx(rainier, {**rainier, "bounds": None}), serves()))
+        self.assertIsNone(part.pieces_ground(ctx({"id": "a1", "bounds": None}), FakeServer(no_lake)), "circle W is free: nothing of the lake is needed")
+        self.assertIn("for circle D", part.pieces_ground(ctx(rainier), FakeServer(no_lake)))
+        self.assertIsNone(part.pieces_ground(ctx(rainier), FakeServer()))
+        self.assertIn("lies under an offline map", part.pieces_ground(ctx(rainier, {**rainier, "bounds": None}), FakeServer()))
 
     def test_piece_blocks(self):
         self.assertEqual(part.piece_blocks(["330-722-p1-1f.idx", "330-722-p1-2a.idx", "331-721-p1-1f.idx", "332-721-p1-1f.idx.tmp", "stamps.json"]), {"330/722", "331/721"})
@@ -429,6 +449,31 @@ class PiecesOnUse(unittest.TestCase):  # T578b
             got = part.plan_problems({**good, key: {**good[key], **more}})
             self.assertEqual(len(got), 1, got)
             self.assertIn(says, got[0])
+
+
+class FakeServer:
+    """T578c: a serve --live as the ground check asks it: `lacks` the vector tiles (z, x, y) it does not hold."""
+
+    def __init__(self, lacks=(), build="20260101_000000_pt", dem=(200, b"png", None)):
+        self.lacks, self.build, self.dem, self.asked = set(lacks), build, dem, []
+
+    @staticmethod
+    def touched(bbox, z):
+        n = 1 << z
+        w, s, e, north = map(float, bbox.split(","))
+        xs = [math.floor((lon + 180) / 360 * n) for lon in (w, e)]
+        ys = [math.floor((1 - math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)) / math.pi) / 2 * n) for lat in (north, s)]
+        return [(x, y) for x in range(xs[0], xs[1] + 1) for y in range(ys[0], ys[1] + 1)]
+
+    def __call__(self, url):
+        self.asked.append(url)
+        if "/dem/" in url:
+            return self.dem
+        if url.endswith("/stats"):
+            return 200, json.dumps({"openfreemap": {"build": self.build}}).encode(), None
+        bbox, z = re.search(r"/live/sources\?bbox=([^&]+)&dz=0&oz=(\d+)$", url).groups()
+        got = ["pending" if (int(z), x, y) in self.lacks else "openfreemap" for x, y in self.touched(bbox, int(z))]
+        return 200, json.dumps({"osm": {k: got.count(k) for k in set(got)}}).encode(), None
 
 
 class FakeCtx:
