@@ -318,10 +318,10 @@ t356_seen = part.t356_here([{"path": "/dem/15/0/0.png"}] + lines, 1, 5, 46.73, -
 assert [h["kind"] for h in t356_seen] == ["dem", "contours"], t356_seen
 assert part.t356_here(lines, 5, 5, 46.73, -121.56) == [], "nothing new"
 ph = lambda name, serves="t356-held", z15=None: {"phase": name, "errors": [], "dem": {"serves": serves, "tilePathServes": serves}, "z15Here": z15 if z15 is not None else t356_seen}
-t356_good = {"download": {"state": "done", "inPacks": 30, "demFetchedByZoom": {"12": 4, "13": 6, "14": 9, "15": 20}}, "phases": [ph("airplane"), ph("no-source")]}
+t356_good = {"download": {"state": "done", "demFetchedByZoom": {"12": 4, "13": 6, "14": 9, "15": 20}}, "phases": [ph("airplane"), ph("no-source")]}
 assert part.t356_assertions({"t356": t356_good}) == [], part.t356_assertions({"t356": t356_good})
 assert part.t356_assertions({}) == []
-t356_bad = {"download": {"state": "done", "inPacks": 30, "demFetchedByZoom": {"12": 4}},  # the old skip: nothing past the map's z11 inside it
+t356_bad = {"download": {"state": "done", "demFetchedByZoom": {"12": 4}},  # the old skip: nothing past the map's z11 inside it
             "phases": [ph("airplane", serves="rainier-wide"), ph("no-source", z15=[{"kind": "dem", "pack": None, "status": 404}])]}
 whats = sorted(f["what"] for f in part.t356_assertions({"t356": t356_bad}))
 assert whats == sorted(["T356:download-skip", "T356:holdings", "T356:request-log", "T356:z15-404"]), whats

@@ -2132,22 +2132,32 @@ SCREENS = SCREENS + [("area-unreadable", scr_area_unreadable, end_area_unreadabl
 # end T444c
 
 
-# T443c: the Offline maps row of an area held at two versions, as an Update cut short at half leaves it: an area around Paradise kept
-# as tiles from the Rainier pack's own vector tiles (T377's fixture, no network), then half its cells marked older (`POST
-# /areas/fixture/older?cells=`, the ledger's records and the want's summary), opened, so it reads Update available with the line
-# "N of M places current" (at each font scale); end_area_refreshing removes it and closes the list.
+# T573a
+def standing_blocks(c, area):
+    """The blocks [area] asks for (`GET /areas/cells`), two at least."""
+    n = ((c.srv.ok("GET", f"/areas/cells?id={area}", timeout=60.0) or {}).get("standing") or {}).get("blocks") or 0
+    if n < 2:
+        raise RuntimeError(f"the area asks for {n} blocks (is the tile store read?)")
+    return n
+
+
+# T443c, T573a: the Offline maps row of an area held at two versions, as an Update cut short at half leaves it: an area around Paradise
+# kept as tiles from the Rainier pack's own (T377's fixture, no network), then half its blocks marked older (`POST
+# /areas/fixture/older?blocks=`), opened, so it reads Update available with the line "N of M places current" (at each font scale). The
+# pack is switched off for the screen: what a map holds is not older for the area. end_area_refreshing removes the area, puts the pack
+# back and closes the list.
 def scr_area_refreshing(c):
     pack = paradise_pack(c)
     if not pack:
         raise RuntimeError("no pack on the phone covers Paradise: the fixture copies its tiles")
-    seeded = c.srv.ok("POST", "/areas/fixture/tiles?pack=" + urllib.parse.quote(pack) + "&name=" + urllib.parse.quote("Paradise, refreshing"), timeout=120.0) or {}
+    c.srv.ok("POST", "/areas/rows/off?off=1&id=" + urllib.parse.quote("pack:" + pack), timeout=60.0)
+    c.refreshing_pack = pack
+    seeded = c.srv.ok("POST", "/areas/fixture/tiles?dem=1&pack=" + urllib.parse.quote(pack) + "&name=" + urllib.parse.quote("Paradise, refreshing"), timeout=120.0) or {}
     c.refreshing_area = seeded.get("id")
     if not c.refreshing_area:
         raise RuntimeError(f"no area seeded: {json.dumps(seeded)[:200]}")
-    cells = ((c.srv.ok("GET", f"/areas/cells?id={c.refreshing_area}", timeout=60.0) or {}).get("cells") or {}).get("cells") or 0
-    if cells < 2:
-        raise RuntimeError(f"the area has {cells} cells (is the cell ledger ready?)")
-    marked = c.srv.ok("POST", f"/areas/fixture/older?id={c.refreshing_area}&cells={cells // 2}", timeout=60.0) or {}
+    blocks = standing_blocks(c, c.refreshing_area)
+    marked = c.srv.ok("POST", f"/areas/fixture/older?id={c.refreshing_area}&blocks={blocks // 2}", timeout=60.0) or {}
     cur = marked.get("current") or {}
     line = f"{cur.get('current')} of {cur.get('cells')} places current"
     c.srv.ok("POST", "/packs/ui?show=true")
@@ -2165,6 +2175,10 @@ def scr_area_refreshing(c):
 
 
 def end_area_refreshing(c):
+    pack = getattr(c, "refreshing_pack", None)
+    if pack:
+        c.srv.call("POST", "/areas/rows/off?off=0&id=" + urllib.parse.quote("pack:" + pack))
+    c.refreshing_pack = None
     aid = getattr(c, "refreshing_area", None)
     if aid:
         c.srv.call("DELETE", f"/areas/{aid}")
@@ -2207,9 +2221,7 @@ def scr_area_refresh_waiting(c):
     c.waiting_area = seeded.get("id")
     if not c.waiting_area:
         raise RuntimeError(f"no area seeded: {json.dumps(seeded)[:200]}")
-    cells = ((c.srv.ok("GET", f"/areas/cells?id={c.waiting_area}", timeout=60.0) or {}).get("cells") or {}).get("cells") or 0
-    if cells < 2:
-        raise RuntimeError(f"the area has {cells} cells (is the cell ledger ready?)")
+    standing_blocks(c, c.waiting_area)
     planned = c.srv.ok("POST", "/areas/refresh?now=1&start=0&asServer=1&limitBytes=0", timeout=60.0) or {}
     total = (((planned.get("check") or {}).get("plan") or {}).get("automatic") or {}).get("bytes") or 0
     if total < 3:

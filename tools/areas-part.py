@@ -43,6 +43,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -75,6 +76,7 @@ FILL = 1400  # made-up tiles of clear-restart: about a circle's
 MAP_OWN = 100  # more tiles than the map on screen puts in the store by itself (50 the most seen)
 TILE_ROUTES = ("dem", "osm", "contours", "shade")
 ENDED = ("done", "partial", "failed", "refused", "cancelled")  # a partial would go on by itself minutes later: here it is a failure
+LOOP_RESTS_S = 10  # T573a: a tap that waits this long with the loop at rest is one that ended without all it asked for
 
 
 # ---------- pure helpers (tools/test_areas_part.py) ----------
@@ -191,6 +193,14 @@ def clear_restart_problems(r):
     if r["leftByClear"] > MAP_OWN:
         out.append(f"{r['leftByClear']} files left by a clear")
     return out
+
+
+# T573a
+def tapped(d, area):
+    """Whether `GET /areas/download` [d] still holds a tap of [area]: the loop has not begun with it or it brought not everything. Until it
+    begins, the job the route gives is the area's last one. An older release, without the loop, has none."""
+    return any(t.get("area") == area for t in (d.get("loop") or {}).get("taps") or [])
+# end T573a
 
 
 def parse_steps(text):
@@ -342,13 +352,27 @@ class Ctx:
         area = self.ask("/areas/download?parts=before&state=partial&" + self.query(name, detail), "POST", 120)["id"]
         self.ask(f"/areas/{area}/retry", "POST", 120)
 
-        def ended():
+        return area, self.whole(area, f"circle {name}", timeout)
+
+    def whole(self, area, what, timeout=900):
+        """The job of [area]'s last tap, which brought everything."""
+        d = self.ended(area, f"the download of {what}", timeout, 1.0)
+        if d["state"] != "done" or d.get("failed"):
+            raise RuntimeError(f"{what}: {d['state']}, failed {d.get('failed')}: {d.get('error')}")
+        return d
+
+    def ended(self, area, what, timeout, poll=0.5):
+        """The job of [area]'s last tap once it is over. One that did not get everything keeps its tap: it is over when the loop rests."""
+        rests = [None]
+
+        def read():
             d = self.ask("/areas/download")
-            return d if d.get("id") == area and d.get("state") in ENDED else None
-        d = self.until(f"the download of circle {name}", ended, timeout, 1.0)
-        if d["state"] != "done" or d.get("failed") or d.get("inPacks"):
-            raise RuntimeError(f"circle {name}: {d['state']}, failed {d.get('failed')}, in maps {d.get('inPacks')}: {d.get('error')}")
-        return area, d
+            if d.get("id") != area or d.get("state") not in ENDED or tapped(d, area) and d["loop"].get("busy"):
+                rests[0] = None
+                return None
+            rests[0] = rests[0] or time.time()
+            return d if not tapped(d, area) or time.time() - rests[0] >= LOOP_RESTS_S else None
+        return self.until(what, read, timeout, poll)
 
     def only(self, *names):
         """The tile store holds these circles and nothing else; {name: area id}."""
@@ -713,7 +737,7 @@ def step_area_readers(ctx):
         ctx.ready()
         area = ctx.ask(f"/areas/download?parts=before&state=partial&around={beyond[0]},{beyond[1]}&radiusM=4000&detail={DETAIL}&name=T567-edge", "POST", 120)["id"]
         ctx.ask(f"/areas/{area}/retry", "POST", 120)  # as Ctx.download: without the country's roads row
-        ctx.until("the area past the edge", lambda: (lambda d: d.get("id") == area and d.get("state") == "done")(ctx.ask("/areas/download")), 900, 1)
+        ctx.whole(area, "the area past the edge")
         fx.network(dev, False)
         ctx.ask("/settings?server=", "POST")
         dev.restart()
@@ -754,7 +778,7 @@ def step_area_readers(ctx):
         # A download cut short: its tiles are drawn, so they are credited. The camera goes there with the network off.
         area = ctx.ask("/areas/download?parts=before&state=partial&" + here, "POST", 120)["id"]
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
-        ctx.until("the first tiles, with water on the route", lambda: (ctx.ask("/areas/download").get("fetched") or 0) > 60 and water_count(), 120, 0.2)
+        ctx.until("the first tiles, with water on the route", lambda: (lambda d: d.get("id") == area and (d.get("fetched") or 0) > 60)(ctx.ask("/areas/download")) and water_count(), 120, 0.2)
         ctx.ask("/areas/download", "DELETE")
         ctx.until("the download's stop", lambda: ctx.ask("/areas/download").get("state") in ENDED, 60)
         time.sleep(6)  # the row asks every 2 s, and the answer under it is made again at most every 2 s
@@ -769,7 +793,7 @@ def step_area_readers(ctx):
         fx.network(dev, True)
         ctx.ready()
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
-        ctx.until("the area", lambda: (lambda d: d.get("id") == area and d.get("state") == "done")(ctx.ask("/areas/download")), 900, 1)
+        ctx.whole(area, "the area")
         ctx.ask("/online/cache/clear", "POST", 300)  # only what the area holds
         fx.network(dev, False)
         dev.restart()  # no tile fetched in this process: the credit has nothing but the copies to go by
@@ -1149,17 +1173,21 @@ def step_pieces_waits(ctx):
         ctx.ask("/route/clear", "POST")
         ctx.ask("/settings?keepMapsUpToDate=auto", "POST")  # setup's is tap, under which none runs
         for i in u.ids.values():
-            ctx.ask(f"/areas/fixture/older?id={i}&cells=1000", "POST", 120)
+            ctx.ask(f"/areas/fixture/older?id={i}&blocks=1000", "POST", 120)
         check = ctx.ask("/areas/refresh?now=1", "POST", 300)
-        ctx.until("the refresh's end", lambda: ctx.ask("/areas/download").get("state") in (None, "idle", *ENDED), 600, 1.0)
-        job = ctx.ask("/areas/download")
+
+        def renewed():
+            d = ctx.ask("/areas/download")
+            over = d.get("refresh") and d.get("state") in ENDED and not (d.get("loop") or {}).get("busy")
+            return d if over and all((ctx.ask(f"/areas/{i}").get("standing") or {}).get("newer") == 0 for i in u.ids.values()) else None
+        job = ctx.until("the refresh's end", renewed, 600, 1.0)
         ctx.ask("/settings?keepMapsUpToDate=tap", "POST")
         r["same"] = {"ran": bool(job.get("refresh")), "job": {k: job.get(k) for k in ("name", "state", "fetched", "alreadyCached", "missing", "refresh")}, "check": check.get("check"), **u.after(u.hike())}
 
         u.fixture("refreshed", USE_BLOCKS)
         for i in u.ids.values():
             ctx.ask(f"/areas/{i}/retry", "POST", 120)
-            ctx.until("the Update", lambda: (lambda d: d.get("id") == i and d.get("state") in ENDED)(ctx.ask("/areas/download")), 600, 1.0)
+            ctx.ended(i, "the Update", 600, 1.0)
         r["tapped"] = u.after(u.hike())
 
         ctx.ask("/route/clear", "POST")
@@ -1448,9 +1476,7 @@ class Search:
         ctx = self.ctx
         a = ctx.ask(f"/areas/download?parts=before&state=partial&around={centre[0]},{centre[1]}&radiusM={radius}&minZoom=8&maxZoom=14&demMaxZoom=8&name=T580", "POST", 120)["id"]
         ctx.ask(f"/areas/{a}/retry", "POST", 120)  # as Ctx.download: without the country's roads row
-        d = ctx.until("the circle's download", lambda: (lambda d: d if d.get("id") == a and d.get("state") in ENDED else None)(ctx.ask("/areas/download")), 900, 1)
-        if d["state"] != "done" or d.get("failed"):
-            raise RuntimeError(f"the circle: {d['state']}, failed {d.get('failed')}: {d.get('error')}")
+        ctx.whole(a, "the circle")
         return a
 
     def as_before(self, *queries):
@@ -1900,7 +1926,7 @@ def step_blocks_area(ctx):
 
     def job():
         d = ctx.ask("/areas/download")
-        return d if d.get("id") == area else {}
+        return d if d.get("id") == area and not (d.get("state") in ENDED and tapped(d, area)) else {}
 
     def going():
         d = job()
@@ -1914,7 +1940,7 @@ def step_blocks_area(ctx):
             raise RuntimeError(f"the download's start: {err}")
 
     def ended():
-        return ctx.until("the download's end", lambda: (lambda d: d if d.get("state") in ENDED else None)(job()), 900, 0.5)
+        return ctx.ended(area, "the download's end", 900)
 
     start()
     ctx.until("the first tiles", going, 180, 0.2)
@@ -1934,7 +1960,7 @@ def step_blocks_area(ctx):
     done = ended()
     if done["state"] != "done" or done.get("failed"):
         raise RuntimeError(f"after the kill: {done['state']}, failed {done.get('failed')}: {done.get('error')}")
-    r = {"stop": stop, "kill": kill, "fetchedInAll": first["fetched"] + last["fetched"] + done["fetched"], "tiles": len(ctx.blocks()), "ends": (done.get("cells") or {}).get("blocks"),
+    r = {"stop": stop, "kill": kill, "fetchedInAll": first["fetched"] + last["fetched"] + done["fetched"], "tiles": len(ctx.blocks()), "standing": ctx.ask(f"/areas/{area}").get("standing"),
          "area": ctx.ask(f"/blocks?area={area}", timeout=120)["area"]}
     start()
     r["again"] = {k: v for k, v in ended().items() if k in ("state", "fetched", "alreadyCached", "error")}
@@ -2560,6 +2586,87 @@ def step_blocks_move_long(ctx):
 # end T572b
 
 
+# T573a
+RECONCILE_SLOW_MS = 400  # the Remove's wait after each group of deletes, so that the kill lands in the middle
+
+
+def reconcile_problems(r):
+    """What the one loop got wrong: a removal, a removal cut by a kill, and an area on the ground of an offline map."""
+    out = []
+    for what in ("overlap", "kill"):
+        x = r[what]
+        if x["lost"]:
+            out.append(f"{what}: {x['lost']} tiles of the area that stays are gone")
+        if x["left"]:
+            out.append(f"{what}: {x['left']} tiles that no area wants are still in blocks")
+        if not x["freed"]:
+            out.append(f"{what}: the removal freed nothing")
+    if any(r["overlap"]["asked"].values()):
+        out.append(f"overlap: the removal asked the source: {r['overlap']['asked']}")
+    k = r["kill"]
+    if not 0 < k["leftAtKill"] or k["leftAtKill"] >= k["tiles"]:
+        out.append(f"kill: not in the middle of the removal: {k['leftAtKill']} of {k['tiles']} tiles were left to delete")
+    if k["listed"]:
+        out.append("kill: the removed area is on the list again")
+    if k["trouble"]:
+        out.append(f"kill: the loop says {k['trouble']!r}")
+    m = r["map"]
+    if m["maps"] and (m["state"] != "done" or m["fetched"]):
+        out.append(f"on an offline map's ground: {m['state']}, {m['fetched']} tiles fetched")
+    return out
+
+
+def step_reconcile(ctx):
+    """What the loop deletes and what it leaves (ADR 0089): of two overlapping circles one is removed, then again with a kill in the
+    middle, which the next start finishes; and an area on the ground of an offline map asks the source for nothing."""
+    dev = ctx.dev
+
+    def got():
+        f = ctx.ask("/online").get("fetcher") or {}
+        return {"got": f["fetches"], "none": f["notFound"], "failed": max(0, f["errors"] - f["probeFailures"])}
+
+    def loop():
+        return ctx.ask("/areas/download").get("loop") or {}
+    a = ctx.only("A")["A"]
+    alone = ctx.blocks()
+    b, _ = ctx.download("B")
+    both, was = ctx.blocks(), got()
+    gone = ctx.ask(f"/areas/{b}", "DELETE", 300)
+    after, now = ctx.blocks(), got()
+    r = {"overlap": {"lost": len(less(alone, after)), "left": len(less(after, alone)), "freed": len(less(both, after)), "ms": gone.get("ms"), "asked": {k: now[k] - was[k] for k in now}}}
+
+    b, _ = ctx.download("B")
+    both = ctx.blocks()
+    threading.Thread(target=lambda: dev.call(f"/areas/{b}?chunkDelayMs={RECONCILE_SLOW_MS}", "DELETE", 300), daemon=True).start()
+    at_kill = ctx.until("the removal at work", lambda: (lambda t: t if len(t) < len(both) else None)(ctx.blocks()), 60, 0.05)
+    dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)
+    dev.restart()
+    t0 = time.time()
+    ctx.ready()
+    ctx.until("the removal finished by the next start", lambda: not loop().get("releases"), 120, 0.5)
+    seconds, after = round(time.time() - t0, 1), ctx.blocks()
+    r["kill"] = {"tiles": len(less(both, alone)), "leftAtKill": len(less(at_kill, alone)), "lost": len(less(alone, after)), "left": len(less(after, alone)), "freed": len(less(both, after)),
+                 "seconds": seconds, "trouble": loop().get("trouble"), "listed": any(x["id"] == b for x in ctx.tile_areas()), "keptShare": (ctx.ask(f"/areas/{a}").get("coverage") or {}).get("share")}
+
+    r["map"] = {"maps": ctx.maps_here(), "state": None, "fetched": None}
+    if r["map"]["maps"]:
+        ctx.clear()
+        switch = lambda off: [ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(m)}&off={off}", "POST") for m in ctx.maps_here()]
+        try:
+            switch(0)
+            ctx.look(14)
+            ctx.still()
+            area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("A", "less"), "POST", 120)["id"]
+            ctx.ask(f"/areas/{area}/retry", "POST", 120)
+            d = ctx.ended(area, "the area on the map's ground", 300)
+            r["map"].update({k: d.get(k) for k in ("state", "fetched", "planned", "missing", "error")})
+        finally:
+            switch(1)
+    bad = reconcile_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T573a
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
@@ -2568,6 +2675,7 @@ STEPS = {
     "blocks-area": step_blocks_area,  # T572a
     "blocks-move": step_blocks_move,  # T572b
     "blocks-move-long": step_blocks_move_long,  # T572b
+    "reconcile": step_reconcile,  # T573a
     "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a
     "pieces-on-use": step_pieces_on_use,  # T578b

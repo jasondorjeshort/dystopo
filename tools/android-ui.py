@@ -8915,7 +8915,7 @@ def roads_row_step(dev, args):
                 errors.append(f"after the row's Remove B is not missing with no file: {out['statusAfterRemove']}")
             # (4) a new area's tap brings the row, queued behind it
             code, started = srv.call("POST", f"/areas/download?{ROADS_PROBE}", timeout=60)
-            probe = ((started or {}).get("download") or {}).get("id")
+            probe = ((started or {}).get("download") or {}).get("id") or (started or {}).get("queued")
             out["probe"] = {"code": code, "id": probe}
             deadline = time.time() + 30
             rr = {}
@@ -9047,39 +9047,38 @@ def long_route_step(dev, args):
 
 # T443b
 def cells_resume_step(dev, args):
-    """T443b (ADR 0060, build step 3): the cell ledger and the walk by cell on the debug build, over T377's tile area fixture
-    (no network). `GET /areas/cells?id=` answers the ledger ready and the area's cells (T443g's summary, its tiles at least the
-    area's); `POST /areas/fixture/cells?fail=2` holds two cells back and the summary and `heldBack` name them; `GET /areas/resume`
-    carries `disagreements` (empty: no run's cursor is ahead of the ledger) and `chain.refusals`; `GET /debug/cache` has the
-    `ledger` block. Frame: Offline maps on the area (`cells-resume`)."""
+    """T443b, T573a (ADR 0089): how an area stands by its blocks, on the debug build over T377's tile area fixture (no network).
+    `GET /areas/cells?id=` answers the ledger ready and the area's `standing` (it asks for blocks, and holds the fixture's tiles);
+    `POST /areas/fixture/cells?fail=2` holds its map blocks back, two at most (the ring at Paradise lies in one or two), and
+    `standing.heldBack` and `heldBack` name them; `GET /areas/resume` carries `chain.refusals`; `GET /debug/cache` has the `ledger`
+    block. Frame: Offline maps on the area (`cells-resume`)."""
 
     def body(fx):
         srv, aid = fx["srv"], fx["area"]["id"]
         errors, out = [], {}
         code, cells = srv.call("GET", f"/areas/cells?id={urllib.parse.quote(aid)}", timeout=120)
         ledger = (cells or {}).get("ledger") or {}
-        summary = (cells or {}).get("cells") or {}
+        standing = (cells or {}).get("standing") or {}
         out["ledger"] = {k: ledger.get(k) for k in ("state", "why", "cells", "fileBytes", "head", "rebuild")}
-        out["before"] = summary
+        out["before"] = standing
         if code != 200 or ledger.get("state") != "ready":
             return fail(f"GET /areas/cells: the ledger is not ready: {code} {out['ledger']}", **out)
-        if not summary.get("cells") or (summary.get("tiles") or 0) < (summary.get("tilesPresent") or 0):
-            errors.append(f"the area wants no cells, or its tiles do not add up: {summary}")
+        if not standing.get("blocks") or not 0 < (standing.get("tilesHeld") or 0) <= (standing.get("tiles") or 0):
+            errors.append(f"the area asks for no blocks, or its tiles do not add up: {standing}")
         code, held = srv.call("POST", f"/areas/fixture/cells?id={urllib.parse.quote(aid)}&fail=2", timeout=120)
         out["fixture"] = held
-        if code != 200 or len((held or {}).get("cells") or []) != 2:
-            errors.append(f"POST /areas/fixture/cells did not hold two cells back: {code} {held}")
+        blocks = sorted((held or {}).get("blocks") or [])
+        if code != 200 or not 1 <= len(blocks) <= 2:
+            errors.append(f"POST /areas/fixture/cells held no block back: {code} {held}")
         code, after = srv.call("GET", f"/areas/cells?id={urllib.parse.quote(aid)}", timeout=120)
-        out["after"] = (after or {}).get("cells")
-        named = sorted(c.get("cell") or c.get("key") for c in ((after or {}).get("heldBack") or []))
-        out["heldBack"] = named
-        if ((after or {}).get("cells") or {}).get("heldBack") != 2 or named != sorted((held or {}).get("cells") or []):
-            errors.append(f"the summary does not hold the two cells back: {out['after']} {named}")
+        out["after"] = (after or {}).get("standing") or {}
+        out["heldBack"] = named = sorted((after or {}).get("heldBack") or [])
+        if out["after"].get("heldBack") != len(blocks) or named != blocks:
+            errors.append(f"the area does not hold the {len(blocks)} blocks back: {out['after']} {named}")
         code, resume = srv.call("GET", "/areas/resume", timeout=60)
-        out["disagreements"] = (resume or {}).get("disagreements")
         out["refusals"] = ((resume or {}).get("chain") or {}).get("refusals")
-        if out["disagreements"] != [] or not isinstance(out["refusals"], list):
-            errors.append(f"GET /areas/resume: disagreements {out['disagreements']}, chain.refusals {out['refusals']}")
+        if not isinstance(out["refusals"], list):
+            errors.append(f"GET /areas/resume: chain.refusals {out['refusals']}")
         code, cache = srv.call("GET", "/debug/cache", timeout=60)
         if ((cache or {}).get("ledger") or {}).get("state") != "ready":
             errors.append(f"GET /debug/cache has no ready ledger block: {(cache or {}).get('ledger')}")
@@ -9525,7 +9524,7 @@ def route_build_notified_step(dev, args):
 
         # (1) the download, then its own build under its notification
         code, started = srv.call("POST", f"/areas/download?ring={RB_RING}&detail=full&name={urllib.parse.quote(RB_NAME)}", timeout=120)
-        area = ((started or {}).get("download") or {}).get("id")
+        area = ((started or {}).get("download") or {}).get("id") or (started or {}).get("queued")
         if code not in (200, 202) or not area:
             return fail(f"POST /areas/download: {code} {started}")
         # a graph left by an earlier run's area of the same id (removed areas' graphs are swept lazily) would be current: drop it
@@ -11303,7 +11302,7 @@ def background_work_step(dev, args):
         srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
         srv.call("DELETE", "/areas/download")  # T489: a download still running from an earlier step would answer 409 'already running'
         code, started = srv.call("POST", f"/areas/download?ring={RB_RING}&detail=full&name={urllib.parse.quote(BW_NAME)}", timeout=120)
-        area = ((started or {}).get("download") or {}).get("id")
+        area = ((started or {}).get("download") or {}).get("id") or (started or {}).get("queued")
         if code not in (200, 202) or not area:
             return fail(f"POST /areas/download: {code} {started}")
         # a graph left by an earlier area of the same id (T473's step: removed areas' graphs are swept lazily) would be current
@@ -11939,19 +11938,27 @@ def route_map_switch_step(dev, args):
 # `partial` is final only when `done` has not grown for DL_PARTIAL_STALL_S. done, failed, refused and cancelled end the poll at once.
 DL_FINAL = ("done", "failed", "refused", "cancelled")
 DL_PARTIAL_STALL_S = 90
+DL_RESTS_S = 10
 
 
 def wait_download(call, area, timeout_s=600, stall_s=DL_PARTIAL_STALL_S, poll_s=2, clock=time.time, sleep=time.sleep):
     """Poll GET /areas/download (call(method, path) -> (code, json)) for `area` until a final state or the deadline. Returns
-    (dl, ended): ended is "done", "failed", "refused", "cancelled", "partial" (no growth of `done` for stall_s) or "timeout"."""
+    (dl, ended): ended is "done", "failed", "refused", "cancelled", "partial" (no growth of `done` for stall_s) or "timeout".
+    T573a: while `loop.taps` still holds the area's tap, an ended job may be the one of an earlier tap: it counts once the loop has
+    rested for DL_RESTS_S."""
     deadline = clock() + timeout_s
     dl = {}
-    best, since = None, clock()
+    best, since, rests = None, clock(), None
     while clock() < deadline:
         _, dl = call("GET", "/areas/download")
         dl = dl or {}
         if dl.get("id") == area:
-            state = dl.get("state")
+            state, loop = dl.get("state"), dl.get("loop") or {}
+            if state in DL_FINAL and any(t.get("area") == area for t in loop.get("taps") or []):
+                rests = None if loop.get("busy") else clock() if rests is None else rests
+                if rests is None or clock() - rests < DL_RESTS_S:
+                    sleep(poll_s)
+                    continue
             if state in DL_FINAL:
                 return dl, state
             done = dl.get("done") or 0

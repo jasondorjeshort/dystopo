@@ -198,6 +198,31 @@ class Blocks(unittest.TestCase):
         self.assertEqual(part.total(c.everything()), {"tiles": 3, "bytes": 13, "diskBytes": 512})
 
 
+class Reconcile(unittest.TestCase):
+    """T573a: a tap that waits, and what the step reconcile calls wrong."""
+    FREED = {"lost": 0, "left": 0, "freed": 900}
+    GOOD = {"overlap": {**FREED, "asked": {"got": 0, "none": 0, "failed": 0}},
+            "kill": {**FREED, "tiles": 900, "leftAtKill": 500, "seconds": 2.0, "trouble": None, "listed": False}, "map": {"maps": ["rainier"], "state": "done", "fetched": 0}}
+
+    def test_a_tap_that_waits(self):
+        d = {"id": "a1", "state": "done", "loop": {"busy": False, "taps": [{"area": "a1"}]}}
+        self.assertTrue(part.tapped(d, "a1"))
+        self.assertFalse(part.tapped(d, "a2"))
+        self.assertFalse(part.tapped({"id": "a1", "state": "done"}, "a1"), "an older release")
+
+    def test_what_the_loop_gets_wrong(self):
+        self.assertEqual(part.reconcile_problems(self.GOOD), [])
+        self.assertEqual(part.reconcile_problems({**self.GOOD, "map": {"maps": [], "state": None, "fetched": None}}), [], "no map on the phone")
+        of = lambda what, **k: {**self.GOOD, what: {**self.GOOD[what], **k}}
+        for r, says in ((of("overlap", lost=2), "overlap: 2 tiles of the area that stays"), (of("overlap", left=3), "overlap: 3 tiles that no area wants"), (of("overlap", freed=0), "overlap: the removal freed nothing"),
+                        (of("overlap", asked={"got": 1, "none": 0, "failed": 0}), "asked the source"), (of("kill", lost=1), "kill: 1 tiles of the area that stays"),
+                        (of("kill", leftAtKill=0), "not in the middle"), (of("kill", leftAtKill=900), "not in the middle"), (of("kill", listed=True), "on the list again"),
+                        (of("kill", trouble="no room"), "the loop says 'no room'"), (of("map", fetched=4), "4 tiles fetched"), (of("map", state="partial"), "ground: partial")):
+            got = part.reconcile_problems(r)
+            self.assertEqual(len(got), 1, (says, got))
+            self.assertIn(says, got[0])
+
+
 class BlocksMove(unittest.TestCase):
     """T572b: what the steps blocks-move and blocks-move-long call wrong, and the reader of the block files."""
     ROUTE = {"loose": 0}

@@ -238,7 +238,7 @@ def main():
             j = call("GET", "/areas/download")
             return j if j.get("name") == NAME and j.get("state") in ("done", "partial", "failed", "refused", "cancelled") else None
         job = until("the download", 600, done)
-        out["download"] = {k: job.get(k) for k in ("id", "state", "error", "planned", "done", "fetched", "alreadyCached", "inPacks", "failed", "elapsedMs")}
+        out["download"] = {k: job.get(k) for k in ("id", "state", "error", "planned", "done", "fetched", "alreadyCached", "failed", "elapsedMs")}
         expect(job.get("state") == "done" and not job.get("failed"), "the area did not download whole")
 
         def cells():

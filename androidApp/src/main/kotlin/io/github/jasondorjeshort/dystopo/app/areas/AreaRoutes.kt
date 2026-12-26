@@ -150,7 +150,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *     while the shape in view is measured); `POST /areas/picker/close` Cancel.
  *   - `POST /areas/{id}/rename?name=`: the card's Rename.
  * - T152 (ADR 0041 §3's T152 note): no heap refusal. Every plan (`POST /areas/plan`, the picker's `full` and `less`) carries
- *   its estimate (`bytes`, `estimated`, `sizeLine` "About ..."), `rows` (what the download walks), `refused` (the budget's
+ *   its estimate (`bytes`, `estimated`, `sizeLine` "About ..."), `rows` (the rows of tiles its manifest covers), `refused` (the budget's
  *   refusal only), `pastHeapLimit` and `heapTiles` (past the tile cache index's comfortable size: said, and Download proceeds)
  *   and `manifestMs`; `GET /areas/draw` adds `refused`, `pastHeapLimit` and `heapTiles` for the plan shown.
  *   In direct mode a download is exempt from the session cap (`GET /online` `direct.sessionCapExempt`).
@@ -164,7 +164,10 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   `GET /areas/download` `resume`: `trigger`, `stalled`, `stalledByNetwork`, `pausedBy`. `DELETE /areas/{id}` answers `ms`; each area's `coverage` adds `rows` and `ms`
  *   (counted row by row).
  * - T573a: `GET /areas/download` `loop`: the one loop that fetches, renews and deletes ([AreaLoop]): the area `at` work, `busy`, `stopped` by the system, what it
- *   `waitsFor` (build, network, count, versions), `opensAt` (the back-off), its `runs`, `trouble` and the `taps` stored.
+ *   `waitsFor` (build, network, count, versions), `building`, `opensAt` (the back-off), its `runs`, `trouble`, the `taps` stored (one stays until its area
+ *   has everything), `choose` and `unsettled` (times) and the `releases` not carried out yet (`kind`, `area`, `at`, `blocks`). While `at` is another
+ *   area or null the job shown may be an earlier tap's: `POST /areas/download` stores the tap and answers, and with another area at work
+ *   it answers `queued` and `behind` instead of `download`.
  * - T572a: the fixtures of T377 and T434 write their tiles as a download does, in blocks (`blocks`: how many ended how); `loose=1`
  *   leaves them loose, as an area from before T572a has them.
  * - T377, the fixture for "an area kept as tiles" (wave 49; T378 and T386 reuse it): `POST /areas/fixture/tiles?pack=<name>`
@@ -203,7 +206,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   content version did (`dem` ""), and with `osm` an older vector version too, so `olderThanSource` names them; its manifest then
  *   carries the area's whole elevation item (not copied: an Update fetches it).
  * - T413, an area left by an earlier run of the whole area: the fixture takes `state=done|partial|failed|cancelled|downloading`
- *   (done by default; a cursor at the saved manifest's last row for the others), `refused=cap` (the record's `error` the cap's
+ *   (done by default; the others with the cursor an older version leaves, which nothing reads), `refused=cap` (the record's `error` the cap's
  *   sentence of the shape's whole manifest and its resumes stopped, as v0.1.47 left a large area whose Update the cap refused; 400
  *   for a shape within the cap) and `planned=whole` (its planned bytes the shape's estimate); answers `elevationOnly` (an Update
  *   fetches its elevation alone). `fill=1` keeps the shape's vector tiles the pack lacks as empty tiles (counted in `outsidePack`), so

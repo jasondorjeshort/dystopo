@@ -1084,6 +1084,11 @@ for _s in ("failed", "refused", "cancelled"):
 assert _end == "timeout" and _t >= 20
 (_dl, _end), _ = _poll([{"id": "other", "state": "done"}, _d("done", 10)])
 assert _end == "done" and _dl["id"] == "a1"  # another area's job is ignored
+_tap = lambda d, busy: dict(d, loop={"busy": busy, "taps": [{"area": "a1"}]})
+(_dl, _end), _t = _poll([_tap(_d("done", 10), False)] * 2 + [_tap(_d("tiles", 11), True)] * 3 + [_d("done", 20)])
+assert _end == "done" and _dl["done"] == 20  # T573a: the job of an earlier tap is not this one's end
+(_dl, _end), _t = _poll([_tap(_d("cancelled", 3), True)] * 5 + [_tap(_d("cancelled", 3), False)])
+assert _end == "cancelled" and 20 <= _t < 26  # a tap that stays with the loop at rest: ended
 print("test_android_ui (T489): ok")
 # end T489
 
