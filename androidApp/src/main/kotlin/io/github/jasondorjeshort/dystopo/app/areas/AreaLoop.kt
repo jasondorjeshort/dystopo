@@ -80,7 +80,7 @@ internal object AreaLoop {
         Reconciler(
             s.blocks, s.heldReader, records, releases, asks, BlockLedger(file(LEDGER)),
             source = ::source, dropLoose = { keys -> keys.forEach { s.cache.remove(it) } }, day = Day, maps = maps::copies, view = ::view, focus = ::focus, dateOf = ::dateOf,
-            before = { k -> if (jobs.job?.auto == true) RoutePieces.reached(k.layer.route, k.z, k.x, k.y) }, room = ::room, pool = pool, pace = pace,
+            before = { k -> if (jobs.job?.auto == true) RoutePieces.reached(k.layer.route, k.z, k.x, k.y) }, room = ::room, pool = pool, pace = pace, told = { Log.i(TAG, it) },
             execute = { r -> thread.execute { r.run(); over() } },
         )
     }
