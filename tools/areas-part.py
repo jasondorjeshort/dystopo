@@ -4190,7 +4190,31 @@ STEPS = {
 HALVES = {"grant": ("tiles", "bytes"), "parts-older": ("moved", "public"), "asks": ("trips", "peaks", "roads")}  # what --half runs alone
 
 
+def names_home(ctx):
+    """The end of a run, by an error or Ctrl-C too: name lookup as it was; it stays off while the older app is on the phone, and the line that says so."""
+    if ctx.names.found is None:
+        return None
+    if not ctx.older:
+        ctx.names.back()
+        return None
+    line = f"the older app is still on {ctx.dev.serial}, so its name lookup stays off: that app would read the public map. Install another build or take it off first. {fx.ad.names_on(ctx.dev.serial)}"
+    print(line, file=sys.stderr, flush=True)
+    return line
+
+
 def run(ctx, names):
+    """The steps [names], and name lookup put back whatever ends them ([names_home])."""
+    rep = {}
+    try:
+        rep = run_steps(ctx, names)
+    finally:
+        left = names_home(ctx)
+        if left:
+            rep["namesOff"] = left
+    return rep
+
+
+def run_steps(ctx, names):
     rep = {"schema": 1, "part": "areas", "server": ctx.server, "steps": [], "emuReboots": []}
     found = rep["setup"] = {}
     if "route-pieces" in names:  # T578c: before anything is deleted

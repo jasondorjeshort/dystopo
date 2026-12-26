@@ -1,5 +1,7 @@
 """T86: launch-crash parsing of android_debug.py; T105: device_now.  Run: python -I tools/test_android_debug.py"""
+import contextlib
 import importlib.util
+import io
 import os
 import shlex
 import time
@@ -356,6 +358,12 @@ try:
     m.adb = phone = DnsPhone(m.NAMES_OFF)
     assert m.names_left_off("adb", "emulator-5604") and phone.values == {"private_dns_mode": "opportunistic"}, phone.values
     assert not m.names_left_off("adb", "emulator-5604")
+    phone.values = dict(m.NAMES_OFF)  # as a run that was killed left it: said, and left so
+    with contextlib.redirect_stderr(io.StringIO()) as said:
+        already = m.NamesOff("adb", "emulator-5604")
+        already.off()
+        already.back()
+    assert phone.values == m.NAMES_OFF and "already off" in said.getvalue() and "network --serial emulator-5604 on" in said.getvalue(), said.getvalue()
 finally:
     m.adb = saved_adb
 print("names off ok")

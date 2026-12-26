@@ -977,12 +977,23 @@ class FakeServer:
         return 200, json.dumps(rep).encode(), None
 
 
+class FakeNames:
+    """Name lookup switched off by an older app's step (areas-part.py's Ctx.names)."""
+
+    def __init__(self):
+        self.found, self.backs = {"private_dns_mode": "null"}, 0
+
+    def back(self):
+        self.backs += self.found is not None
+        self.found = None
+
+
 class FakeCtx:
     """The steps' own calls, with no device behind them."""
     server = "http://10.0.2.2:1"
 
     def __init__(self):
-        self.orphans, self.keep, self.older, self.names = [], None, False, mock.Mock()
+        self.orphans, self.keep, self.older, self.names = [], None, False, FakeNames()
         self.dev = type("Dev", (), {"serial": "emulator-1"})()
 
 
@@ -1177,11 +1188,21 @@ class AnOlderAppFindsNoPublicHost(unittest.TestCase):  # T573b
         kept = part.setup, part.restore, part.emu_reboot.before, part.STEPS["held-view"]
         part.setup, part.restore, part.emu_reboot.before = (lambda c, f: None), (lambda c, f: []), (lambda *a: None)
         try:
-            for older, keep, backs in ((False, None, 1), (True, None, 0), (False, "a tile gone", 0)):
-                ctx = FakeCtx()
+            for older, keep, backs, error in ((False, None, 1, False), (True, None, 0, True), (False, "a tile gone", 1, False), (True, "a tile gone", 0, False)):
+                ctx, said = FakeCtx(), io.StringIO()
                 part.STEPS["held-view"] = lambda c: (setattr(c, "older", older), setattr(c, "keep", keep), {"ok": True})[-1]
-                rep = part.run(ctx, ["held-view"])
-                self.assertEqual((ctx.names.back.call_count, "older app" in rep.get("error", "")), (backs, older))
+                with redirect_stderr(said):
+                    rep = part.run(ctx, ["held-view"])
+                self.assertEqual((ctx.names.backs, "older app" in rep.get("error", "")), (backs, error))
+                for text in (said.getvalue(), rep.get("namesOff", "")):  # which app, and the command that puts it back
+                    self.assertEqual("network --serial emulator-1 on" in text and "the older app is still on emulator-1" in text, older, text)
+
+            def stopped(c):
+                raise KeyboardInterrupt
+            part.STEPS["held-view"] = stopped
+            ctx = FakeCtx()
+            self.assertRaises(KeyboardInterrupt, part.run, ctx, ["held-view"])
+            self.assertEqual(ctx.names.backs, 1, "Ctrl-C")
         finally:
             part.setup, part.restore, part.emu_reboot.before, part.STEPS["held-view"] = kept
 

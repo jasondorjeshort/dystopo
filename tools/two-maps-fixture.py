@@ -422,6 +422,8 @@ def main(argv=None):
                     ap.error("network needs on or off")
                 rep = network(dev, a.state == "on")
                 if a.state == "on" and a.serial.startswith("emulator-"):  # T573b: this is the sweep's clean-up after a part that was killed
+                    if ad.NamesOff(dev.exe, dev.serial)._now() == ad.NAMES_OFF:
+                        dev.shell(f"am force-stop {ad.DEBUG_PACKAGE}; am force-stop {ad.RELEASE_PACKAGE}")  # an older app may be there, which would find the public host at once
                     rep["namesPutBack"] = ad.names_left_off(dev.exe, dev.serial)
             elif a.cmd == "install":
                 rep = build(a.from_dir or None, a.out_dir)

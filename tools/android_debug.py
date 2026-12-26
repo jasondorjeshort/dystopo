@@ -16,6 +16,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 import urllib.request
 
@@ -168,6 +169,8 @@ class NamesOff:
         """An error, and the phone as it was, where the public map's host can still be found: the older app is then not to be started."""
         if self.found is None:
             self.found = self._now()
+            if self.found == NAMES_OFF:
+                print(f"name lookup was already off on {self.serial}: it stays off afterwards. {names_on(self.serial)}", file=sys.stderr, flush=True)
         out, end = "", time.time() + wait_s
         try:
             self._put(NAMES_OFF)
@@ -189,6 +192,11 @@ class NamesOff:
         found, self.found = self.found, None
         if found is not None:
             self._put(found)
+
+
+def names_on(serial):
+    """What to type to have the phone find hosts by their names again."""
+    return f"To put it back: python -I tools/two-maps-fixture.py network --serial {serial} on"
 
 
 def names_left_off(exe, serial):
