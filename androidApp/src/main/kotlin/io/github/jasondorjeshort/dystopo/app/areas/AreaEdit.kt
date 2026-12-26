@@ -44,7 +44,8 @@ private val app: DystopoApp get() = DystopoApp.instance
  */
 internal class AreaEdit(val old: Areas.Record, val area: AreaOfInterest, private val lacking: () -> Boolean) {
     private val had = Blocks.wanted(listOf(AreaAsk.of(old.stored)), Blocks.ELEVATION_TOP)
-    private val wants = Blocks.wanted(listOf(AreaAsk.of(area)), Blocks.ELEVATION_TOP)
+    /** The blocks it asks for once it is saved. */
+    val wants: BlockSet = Blocks.wanted(listOf(AreaAsk.of(area)), Blocks.ELEVATION_TOP)
 
     /** False: the area is as it was when the editor opened, whatever was tried in between. */
     val changed: Boolean = area.shape != old.stored.shape || zooms(area) != zooms(old.stored)
@@ -209,8 +210,17 @@ internal fun Areas.editOf(r: Areas.Record, area: AreaOfInterest): AreaEdit = Are
 private fun Areas.looseGone(r: Areas.Record, e: AreaEdit, self: String): ((String) -> Boolean)? {
     if (r.blocksOnly) return null
     val was = (manifest(r.id) ?: manifestOf(r) ?: return null).items.filterIsInstance<TilesItem>()
-    val stays = removalMatcher(byPrefixOf((manifestOf(r.copy(area = e.area)) ?: return null).items.filterIsInstance<TilesItem>(), r)) { false }
-    return removalMatcher(byPrefixOf(was, r)) { k -> stays(k) || pinnedByOthers(self).isPinned(k) }
+    val stays = (manifestOf(r.copy(area = e.area)) ?: return null).items.filterIsInstance<TilesItem>()
+    return looseGone(byPrefixOf(was, r), byPrefixOf(stays, r), e.wants) { k -> pinnedByOthers(self).isPinned(k) }
+}
+
+/**
+ * T575: which loose tiles an edit lets go of: those that the area had ([was], [removalMatcher]'s input), but for what it still has ([stays]), what lies in the
+ * blocks it [wants] now, and what others hold ([pinned]). Pure, tested.
+ */
+internal fun looseGone(was: Map<String, TilesItem>, stays: Map<String, TilesItem>, wants: BlockSet, pinned: (String) -> Boolean): (String) -> Boolean {
+    val left = removalMatcher(stays) { false }
+    return removalMatcher(was) { k -> left(k) || pinned(k) }
 }
 
 /** T575: what saving [e] does. Waits for the count of the tiles on the phone, and looks at every block: not for a thread that draws. */

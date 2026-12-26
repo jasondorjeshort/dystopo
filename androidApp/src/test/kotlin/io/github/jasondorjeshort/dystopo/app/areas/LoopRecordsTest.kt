@@ -97,7 +97,10 @@ internal class LoopRecordsTest {
         override fun want(r: Areas.Record) = Want(r.id, r.name, r.createdAt, asks)
         override fun pending(id: String) = gate
         override fun files(id: String): BlockSet? = null
-        override fun cost(r: Areas.Record) = cost
+
+        /** While what it takes is counted, and nobody holds the list. */
+        var counting: () -> Unit = {}
+        override fun cost(r: Areas.Record) = cost.also { counting() }
         override fun held(r: Areas.Record) = held.also { count() }
         override fun estimate(r: Areas.Record) = 900L.also { count() }
         override fun versions() = mapOf("home" to mapOf("osm" to version))

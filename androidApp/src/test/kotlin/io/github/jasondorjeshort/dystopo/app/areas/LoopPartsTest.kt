@@ -119,7 +119,9 @@ internal class LoopPartsTest {
         val asks = Asks(File(dir, "asks-${clock++}.json"), now = { clock })
         var disk = true
         val order = ArrayList<String>()
+        var tapping: () -> Unit = {}
         val taps = LoopTaps(book, app, LoopRecords(book, app, asks) { clock }) { id, by, with ->
+            tapping()
             order += "tap, the record is ${book.all.firstOrNull { it.id == id }?.state}"
             if (disk) asks.tap(id, by, with)
             disk
@@ -192,6 +194,24 @@ internal class LoopPartsTest {
         val p = Phone(rec()).also { it.book.readable = false }
         assertFailsWith<IllegalStateException> { p.taps.start(rec()) }
         assertNull(p.asks.of("a"))
+    }
+
+    /** T575: Continue counts for seconds, and an edit or a Remove may be through by then: the area as it was does not come back beside the new one. */
+    @Test
+    fun aTapDoesNotBringBackAnAreaThatWasChangedMeanwhile() {
+        val b = rec("done").copy(id = "b")
+        for (left in listOf(listOf(b), emptyList())) {
+            val counting = Phone(rec("partial"))
+            counting.app.counting = { counting.book.all = left }
+            assertFailsWith<IllegalStateException> { counting.taps.start(counting.book.one()) }
+            assertEquals(left, counting.book.all, "while it is counted")
+            assertEquals(emptyList(), counting.asks.all)
+            val storing = Phone(rec("partial"))
+            storing.disk = false
+            storing.tapping = { storing.book.all = left }
+            assertFailsWith<IllegalStateException> { storing.taps.start(storing.book.one()) }
+            assertEquals(left, storing.book.all, "the tap could not be stored")
+        }
     }
 
     @Test

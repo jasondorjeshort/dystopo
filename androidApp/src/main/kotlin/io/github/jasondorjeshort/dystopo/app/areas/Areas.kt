@@ -878,13 +878,12 @@ object Areas : VersionPins {
         var n = old
         val entry = try {
             letGo(kind, old.id, done = { coverMemo.remove(old.id); AreaLoop.renamed(old.id, id) }) { all -> // a tap that waits goes along
-                val now = checkNotNull(all.firstOrNull { it.id == old.id }) { "no area '${old.id}'" }
-                check(id == old.id || all.none { it.id == id }) { DETAIL_TAKEN }
-                n = made(now)
+                val (next, changed) = rekeyedList(all, old.id, id, made)
+                n = changed
                 book.rekeyed(old.id, id) // T444c: the same want, edited (its local id kept; a raise held in `holding`)
                 saveManifest(manifest)
                 if (old.id in detailOpen) detailOpen = detailOpen + id
-                all.map { if (it.id == old.id) n else it }
+                next
             }
         } catch (e: IllegalStateException) {
             if (get(id) == null) {
@@ -1720,6 +1719,14 @@ internal fun listNotSaved(cause: Throwable) = java.io.IOException("the area list
 internal fun pinning(now: List<Areas.Record>, beside: List<Areas.Record>): List<Areas.Record> {
     val old = beside.associateBy { it.id }
     return beside + now.filter { old[it.id] !== it } // in this order the pins are the same as before the act, and nothing is counted for it
+}
+
+/** T575: the list [all] with the area [from] as [made] makes it, under the id [to], and that area. Thrown out of here nothing is written yet ([Areas.rekey]). Pure, tested. */
+internal fun rekeyedList(all: List<Areas.Record>, from: String, to: String, made: (Areas.Record) -> Areas.Record): Pair<List<Areas.Record>, Areas.Record> {
+    val now = checkNotNull(all.firstOrNull { it.id == from }) { EDIT_GONE }
+    check(to == from || all.none { it.id == to }) { DETAIL_TAKEN }
+    val n = made(now)
+    return all.map { if (it.id == from) n else it } to n
 }
 
 /** T573a: a Remove or a change of detail that the phone could not write down. */
