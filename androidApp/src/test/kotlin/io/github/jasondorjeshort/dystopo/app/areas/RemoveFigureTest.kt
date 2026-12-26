@@ -16,6 +16,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
+import io.github.jasondorjeshort.dystopo.areas.TripCorridor
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import java.io.File
 import java.nio.file.Files
@@ -234,6 +235,44 @@ class RemoveFigureTest {
             ph.assertNothingLost(what)
             val asked = ph.asked(b)
             for ((k, d) in ph.depths()) assertTrue(d != null && d <= (asked.depth(k) ?: -1), "$what: $k is here to z$d, and the area asks for z${asked.depth(k)}")
+        }
+    }
+
+    /**
+     * As it was seen on a phone (T573c): the five kilometre circle, made by this app with the camera over it, so that a view left tiles loose in its whole
+     * cells, and a trip across it. Its end leaves what the circle asks for and nothing else, once the corridor was whole and while it came.
+     */
+    @Test
+    fun theTripAcrossTheCircle() {
+        val circle = AreaOfInterest.around(AreaPoint(46.853, -121.76), 5_000.0, 8, 15, "Circle")
+        val line = TripCorridor.area(listOf(AreaPoint(46.853, -121.80), AreaPoint(46.853, -121.90)), "crow", 1_000.0, "Trip")
+        for (share in listOf(1.0, 0.7, 0.4)) {
+            val ph = phone()
+            val made = askedRecord(null, circle, "Circle", "s", 1L).copy(state = "done", byBlocks = true)
+            val asked = ph.asked(made)
+            val viewed = BlockLayer.entries.associateWith { l -> ph.wants.takesAtMost(made, l).mapNotNull { (z, all) ->
+                val own = asked.tileSets(l, setOf(z))[z]
+                var at: Pair<Int, Int>? = null
+                all.forEachRow { y, x0, x1 -> for (x in x0..x1) if (own?.contains(x, y) != true) at = x to y }
+                at?.let { z to it }
+            } }
+            assertTrue(viewed.values.all { it.isNotEmpty() }, "$viewed")
+            val only = blocksOnlyAfter(made, looseLeft = false) { viewed.any { (l, at) -> val t = ph.wants.mayLieLoose(made, l); at.any { (z, xy) -> t[z]?.contains(xy.first, xy.second) == true } } }
+            val a = ph.add(made.copy(blocksOnly = only), asked)
+            val alone = ph.depths()
+            val t = ph.add(Areas.Record("t", "Trip", line, 1, state = if (share == 1.0) "done" else "partial", source = "s", tripId = "t1", blocksOnly = share == 1.0), BlockSet.EMPTY)
+            val its = ph.asked(t).walk().filter { !it.first.isTrunk }.toList()
+            for ((k, d) in its.take((its.size * share).toInt())) {
+                val here = ph.store.files(k)
+                if (here.any { (it.copy.depth ?: -1) >= d }) continue
+                val ids = here.map { it.id }
+                ph.save(k, d)
+                ph.store.delete(ids)
+            }
+            assertTrue(ph.depths() != alone, "the trip brought something")
+            ph.remove(t, ReleaseLog.Kind.TRIP)
+            assertEquals(listOf(a), ph.all)
+            assertEquals(alone, ph.depths(), "$share of the corridor")
         }
     }
 
