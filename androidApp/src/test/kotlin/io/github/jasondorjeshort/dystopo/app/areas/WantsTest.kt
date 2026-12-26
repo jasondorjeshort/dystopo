@@ -368,7 +368,7 @@ class WantsTest {
             assertEquals(listOf(local, null), listOf(b.localIdOf(area.id), b.localIdOf("less")), "less $less")
             saves.write(shown)
             assertEquals(1, n, "less $less")
-            assertEquals(wants.wants, WantStore.decode(File(dir, WantStore.FILE).readText()).wants, "less $less")
+            assertEquals("${wants.wants}", "${WantStore.decode(File(dir, WantStore.FILE).readText()).wants}", "less $less") // as text: a number read from the file may be of another type
         }
     }
 }

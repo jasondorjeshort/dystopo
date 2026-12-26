@@ -1599,6 +1599,7 @@ class ReconcilerTest {
         val w = World()
         val p = phone(w)
         w.fill(p, a.copy(depth = 13), b, c)
+        val before = p.store.all().mapTo(HashSet()) { it.key }
         var full = true
         p.hook = { h, _ -> if (h == "WRITE" && full) { full = false; p.remove("c"); throw IOException("No space left on device") } }
         p.lessHere("a", 12) // a cut is a write
@@ -1607,7 +1608,8 @@ class ReconcilerTest {
         p.hook = { _, _ -> }
         p.queued!!.run()
         assertEquals(emptyList(), p.releases.open)
-        assertEquals(asked(a.copy(depth = 12), b).walk().toMap(), p.store.all().associate { it.key to it.copy.depth!! })
+        // the edge of an area reaches further out at less detail (one tile of its depth), and nothing is fetched for that
+        assertEquals(asked(a.copy(depth = 12), b).walk().toMap().filterKeys { it in before }, p.store.all().associate { it.key to it.copy.depth!! })
         assertEquals(emptyList(), w.requests.toList())
     }
 
