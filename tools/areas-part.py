@@ -23,7 +23,8 @@ be is put back at the end):
   lies over circle W; `search-lakes` needs the vector tiles there too. Before anything is deleted the server is asked which vector
   and elevation tiles it holds for the step's circles (`GET /live/sources`, which fetches none), and when one is lacking that step is
   skipped, with what is lacking as its reason. `joined` (T578d) is asked for in the same way: circles D and W, and the few z7 tiles
-  between them; it is skipped too where a map in use lies over circle D.
+  between them; it is skipped too where a map in use lies over circle D, and
+  red when the server took a tile from the public map host meanwhile.
 - the public map host is never asked, so start the server cut off from it (Windows; DEVTOOL_OPTS is read by devtool.bat):
       DEVTOOL_OPTS=-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=9 -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=9
         "-Dhttp.nonProxyHosts=localhost|127.*|prd-tnm.s3.amazonaws.com|tnmaccess.nationalmap.gov|copernicus-dem-30m.s3.amazonaws.com"
@@ -1077,8 +1078,10 @@ def step_route_pieces(ctx):
 # A drive from the road along Lake McDonald, in circle D, to Longmire in circle W, some 1,000 km: the maps do not touch, so it goes over
 # the major roads between them.
 JOINED_DRIVE = ((48.6000, -113.8890), (46.7500, -121.8120))
+JOINED_M = 1_000_600  # its length with every piece, by the same tiles on the PC
 JOINED_ROUNDS = 8  # RouteSteps.MOST_ROUNDS
 ROADS_Z = 7  # RoadsLayer.ZOOM
+ROADS_MARGIN = 0  # RoadsLayer.MARGIN: an area at z7 alone is its box's tiles, listed on the phone and never by the server
 
 
 def roads_box():
@@ -1087,12 +1090,26 @@ def roads_box():
     return [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
 
 
-def roads_problems(server, fetch=fetched):
-    """The z7 tiles between the circles that [server] lacks, by `GET /live/sources`, which fetches none."""
+def roads_tiles():
+    """(x0, y0, x1, y1): every z7 tile that the download of [roads_box] may ask for, the app's margin with them."""
     w, s, e, n = roads_box()
     side = 1 << ROADS_Z
     x0, x1 = (int((lon + 180) / 360 * side) for lon in (w, e))
     y0, y1 = (int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * side) for lat in (n, s))
+    return x0 - ROADS_MARGIN, y0 - ROADS_MARGIN, x1 + ROADS_MARGIN, y1 + ROADS_MARGIN
+
+
+def host_fetches(server, fetch=fetched):
+    """The tiles [server] has taken from the public map host since it was started, by `GET /stats`; None: it does not say."""
+    try:
+        return json.loads(fetch(f"{server.replace('//10.0.2.2:', '//127.0.0.1:')}/stats")[1])["openfreemap"]["fetches"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def roads_problems(server, fetch=fetched):
+    """The z7 tiles between the circles that [server] lacks, by `GET /live/sources`, which fetches none."""
+    x0, y0, x1, y1 = roads_tiles()
     url = f"{server.replace('//10.0.2.2:', '//127.0.0.1:')}/live/sources?bbox={tiles_box(ROADS_Z, x0, y0, x1, y1)}&dz=0&oz={ROADS_Z}"
     status, body, err = fetch(url)
     try:
@@ -1121,6 +1138,17 @@ def joined_problems(r):
     if not whole["distanceM"] or not str(whole["how"] or "").startswith("joined"):
         return [f"with every piece there: no drive joined over the major roads: {whole}"]
     out = right_problems("with every piece there", whole)
+    if abs(whole["distanceM"] - JOINED_M) > JOINED_M * 0.02:
+        out.append(f"with every piece there: {whole['distanceM']} m is not the drive meant, some 1,000 km")
+    if whole["straight"] is not False:  # a line across the ground where a road was not found
+        out.append(f"with every piece there: a straight line stands for a road: {whole.get('handovers')}")
+    x0, y0, x1, y1 = roads_tiles()
+    if r["roadsTiles"] != (x1 - x0 + 1) * (y1 - y0 + 1):
+        out.append(f"the download took {r['roadsTiles']} tiles of the major roads, {(x1 - x0 + 1) * (y1 - y0 + 1)} were looked for")
+    if r["hostFetches"] is None:
+        out.append("the server does not say how many tiles it took from the public map host (GET /stats)")
+    elif r["hostFetches"]:
+        out.append(f"the server took {r['hostFetches']} tiles from the public map host")
     if [s for s in whole["plans"] if "asked" in s]:
         out.append(f"with every piece there: pieces asked for: {whole['plans']}")
     for what in ("missing", "again"):
@@ -1134,8 +1162,13 @@ def joined_problems(r):
             out.append(f"{what}: the drive is {x['distanceM']} m, with every piece there {whole['distanceM']} m")
         else:
             out += right_problems(what, x)
-        if not asked and not x["built"]:
-            out.append(f"{what}: no piece was asked for: nothing was missing")
+        if not asked:  # the ends' own pieces are built before the first plan, and count in `built`
+            out.append(f"{what}: no round asked for a piece that a search met: {x['plans']}, {x['built']} built")
+        if any(s.get("rule") not in (1, 2, 3) for s in asked):  # RouteSteps: what was met, the route's own blocks, the likeliest others
+            out.append(f"{what}: a round by no rule of a joined drive: {x['plans']}")
+        end = ([s for s in x["plans"] if "cost" in s] or [{}])[-1]
+        if end.get("straight") or end.get("unbuilt"):
+            out.append(f"{what}: the last plan still runs over a straight line or blocks that could be built: {end}")
         if len(asked) > JOINED_ROUNDS or any(s.get("last") for s in asked):
             out.append(f"{what}: {len(asked)} rounds, or a last round, which a drive has not: {x['plans']}")
         if any(h == "No route" for h, _ in x["says"]) and x["distanceM"]:
@@ -1147,10 +1180,11 @@ def step_joined(ctx):
     """A drive between two downloaded areas that lie apart, over the major roads: with every piece there; then with the pieces of both
     areas missing, twice, as the first time a piece of changed tiles on the way may have the card plan again by itself. Each time it
     ends at the same length, by the pieces that its search met. No server is set meanwhile: it would plan what the phone cannot."""
+    fetches = host_fetches(ctx.server)
     ids = ctx.only("D", "W")
     w, s, e, n = roads_box()
     ring = ";".join(f"{lat:.4f},{lon:.4f}" for lat, lon in ((s, w), (s, e), (n, e), (n, w), (s, w)))
-    ctx.fetch("the major roads", f"ring={ring}&minZoom={ROADS_Z}&maxZoom={ROADS_Z}&name=T578d%20roads", 300)
+    _, roads = ctx.fetch("the major roads", f"ring={ring}&minZoom={ROADS_Z}&maxZoom={ROADS_Z}&name=T578d%20roads", 300)
     a, b = JOINED_DRIVE
 
     def status():
@@ -1187,9 +1221,9 @@ def step_joined(ctx):
         now = status()
         join = (now.get("longRoutes") or {}).get("last") or {}
         return {"distanceM": route.get("distanceM"), "s": round((rest or time.time()) - t0, 1), "timedOut": not over, "end": end, "says": says, "plans": now.get("planSteps") or [],
-                "how": join.get("how"), "built": now["pieces"]["built"] - was, "areas": sorted(set(areas().values()), key=str)}
+                "how": join.get("how"), "straight": (join.get("join") or {}).get("straight"), "handovers": (join.get("join") or {}).get("handovers"), "built": now["pieces"]["built"] - was, "areas": sorted(set(areas().values()), key=str)}
 
-    r = {}
+    r = {"roadsTiles": roads.get("planned")}
     try:
         ctx.until("the graph of the major roads", lambda: (status().get("roads") or {}).get("state") == "held", 600, 1.0)
         for i in ids.values():
@@ -1206,6 +1240,8 @@ def step_joined(ctx):
     finally:
         pin_server(ctx, ctx.server)
         ctx.ask("/route/clear", "POST")
+    now = host_fetches(ctx.server)
+    r["hostFetches"] = None if fetches is None or now is None else now - fetches
     bad = joined_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T578d

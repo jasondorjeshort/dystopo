@@ -353,9 +353,9 @@ class GraphTileCache(
 
     fun clear() = lock { map.clear(); bad.clear() }
 
-    /** T578d: whether [file]'s piece was found corrupt, or its file gone, when a search came to it ([corrupt]). Reads nothing. */
+    /** T578d: whether [file]'s piece was found corrupt, or its file gone, when a search came to it ([corrupt]), or its header unreadable ([PieceFile.unreadable]). Reads nothing. */
     fun isCorrupt(file: PieceFile): Boolean {
-        val a = file.ifOpen ?: return false
+        val a = file.ifOpen ?: return file.unreadable
         var known = false
         lock { known = bad.containsKey(Key(a, file.x, file.y)) }
         return known
@@ -417,6 +417,9 @@ class PieceFile(val x: Int, val y: Int, private val read: (offset: Long, length:
 
     /** T578d: [archive] once something has asked for it, null before: this reads nothing. */
     val ifOpen: GraphTileArchive? get() = if (opening.isInitialized()) opened.first else null
+
+    /** T578d: whether something has asked for [archive] and there is none: this reads nothing. */
+    val unreadable: Boolean get() = opening.isInitialized() && opened.first == null
 }
 
 /**

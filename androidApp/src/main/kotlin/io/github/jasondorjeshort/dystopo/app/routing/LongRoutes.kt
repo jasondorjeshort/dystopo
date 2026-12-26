@@ -125,9 +125,17 @@ object LongRoutes {
 
     /** The join around the packs' and areas' own router (see the object comment). */
     class Joined(private val local: Router, private val maps: List<EndMap?>, val apart: Boolean, private val waitUntil: Long, val met: MetGaps? = null) : Router by local {
+        /** T578d: whether the last route was asked of the major roads, and not answered by [local]. */
+        @Volatile var crossed = false
+            private set
+
+        /** T578d: of each end, whether its detail is routing pieces, so that those still to be built can better the route there. */
+        val pieces: List<Boolean> get() = maps.map { it?.key?.startsWith(PIECES_KEY) == true }
+
         override fun route(
             fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, maxSnapM: Double, name: String, ids: UuidGenerator,
         ): RouteResult {
+            crossed = false
             if (mode != TravelMode.DRIVE) return local.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
             val t0 = SystemClock.elapsedRealtime()
             var tried: RouteResult.Failed? = null
@@ -142,6 +150,7 @@ object LongRoutes {
             val roads = roadsGraph()
             val joined = JoinedRouter(details, roads, io.github.jasondorjeshort.dystopo.app.AppSettings.units, roadNames = RoutePlanner::roadNames, met = met) // T476, T578d
             val t1 = SystemClock.elapsedRealtime()
+            crossed = true
             val r = joined.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
             note(if (apart) "joined" else "joined-after-local", t0, t1, r, details, tried)
             return r

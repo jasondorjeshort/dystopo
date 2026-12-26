@@ -22,7 +22,7 @@ import kotlin.math.sin
  * - after any other failure, none: nothing is known.
  *
  * T578d: of a drive joined over the major roads ([JoinedRouter]) the same holds. Its search runs from the start alone, so the tiles at the
- * end are noted by a second one, back from the end over the end's map, and only where a tile is missing there. After a search that found
+ * end are noted by a second one, back from the end over the end's map, and only where a tile is missing there and [wanted] says so. After a search that found
  * no route [shut] tells which end had no way to the major roads.
  *
  * T578c: [left] names every missing tile a better route could run through, also those behind the ones met, which a search comes to
@@ -38,7 +38,10 @@ class MetGaps {
     var gaps: List<Gap> = emptyList()
         private set
 
-    /** T578d */
+    /**
+     * T578d: whether the gaps of a joined drive that was just found will be asked for. Where not, the search back from its end is not made,
+     * which costs a third of the drive's own search and more where many pieces are there, and [gaps] is empty. Not asked after a failure.
+     */
     var wanted: (PlannedRoute) -> Boolean = { true }
 
     /** By direction (0 from the start, 1 from the end): the least bound of each tile. */

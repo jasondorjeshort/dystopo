@@ -145,7 +145,8 @@ data class RouteJoin(
  *
  * T578d: with [met], the pieces still to be built that could better the route, or give one, are noted ([MetGaps]): those the start's
  * roads run into, as the search settles them, and those the end's roads run into, by a second search back from the end over the end's
- * map ([Join.account]). The second one is made only where a piece is missing beside that map, and no further than the route found costs.
+ * map ([Join.account]). The second one is made only where a piece is missing beside that map and who plans the route asks for what it
+ * finds ([MetGaps.wanted]), and no further than the route found costs.
  *
  * The plan carries its layer per stretch ([PlannedRoute.layers]) and the join's report ([PlannedRoute.join]). Pure: the
  * maps and B come in as graphs, so the tour (`devtool route --tour`) and the phone (T448) share it.
@@ -215,12 +216,12 @@ class JoinedRouter(
         )
         val first = Join(sMap, eMap, b, fromLat, fromLon, toLat, toLon, maxSnapM, straightOut = false, straightIn = false)
         val r = first.run(name, ids, retry = false)
-        if (r is RouteResult.Found || first.failedBefore != null) return r.also(first::account)
+        if (r is RouteResult.Found || first.failedBefore != null) return first.account(r)
         val out = first.entries == 0
         val `in` = first.exitCount == 0
-        if (!out && !`in`) return r.also(first::account)
+        if (!out && !`in`) return first.account(r)
         val again = Join(sMap, eMap, b, fromLat, fromLon, toLat, toLon, maxSnapM, straightOut = out, straightIn = `in`)
-        return again.run(name, ids, retry = true).also(again::account)
+        return again.account(again.run(name, ids, retry = true))
     }
 
     /** One step of a joined route: part of an edge of a piece, or a connector line. */
@@ -787,18 +788,22 @@ class JoinedRouter(
         /**
          * What the search of result [r] says of the missing pieces. A route that is better for some of them comes to its first one from the
          * start over pieces that are there, and from its last one goes on to the end over such: [expand] notes the first, [noteEnd] the last.
+         * Returns [r], its memory with the nodes of the search back (`backNodes`, and in `searchNodes`).
          */
-        fun account(r: RouteResult) {
-            if (met == null || failedBefore != null) return
+        fun account(r: RouteResult): RouteResult {
+            if (met == null || failedBefore != null) return r
             if (r is RouteResult.Found) {
+                if (!met.wanted(r.plan)) { met.begin(); return r }
+                val own = size
                 noteEnd(distA[GOAL])
                 met.found(distA[GOAL])
-                return
+                return if (size == own) r else RouteResult.Found(r.plan.copy(memory = r.plan.memory + mapOf("searchNodes" to size, "backNodes" to size - own)))
             }
-            if (met.none && eView?.lacksBeside() != true) return // no piece is missing at either end
+            if (met.none && eView?.lacksBeside() != true) return r // no piece is missing at either end
             noteEnd(Double.POSITIVE_INFINITY)
             if ((r as RouteResult.Failed).reason == RouteFailure.SEARCH_LIMIT) met.limit()
             else met.unjoined { d -> if (d == 0) entries == 0 else exitsFrom.values.none { l -> l.any(::leadsToTheEnd) } }
+            return r
         }
 
         /** Whether the search back came to the node that exit [x] leads to. */
