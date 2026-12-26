@@ -1842,6 +1842,11 @@ OPEN_TILES = 3 * 85  # what a kill may lose: the three blocks in memory at once
 STOP_AT = 150  # tiles fetched before the stop and before the kill
 
 
+# Of a 5 km circle, the tiles below its own zooms (map 0 to 7, elevation 0 to 5): `GET /blocks?area=` counts them as wanted and `none`, as
+# the pins hold them when a view brought them; no download asks for them.
+OVERVIEW = {"osm": 56, "dem": 38}
+
+
 def blocks_problems(r):
     """What a stopped, killed and finished download left wrong in its blocks."""
     out = []
@@ -1854,7 +1859,7 @@ def blocks_problems(r):
     for route in ("osm", "dem"):
         a = r["area"].get(route) or {}
         units = (a.get("blocks") or 0) + (a.get("trunkTiles") or 0)
-        if not units or a.get("whole") != units or a.get("staged") or a.get("none"):
+        if not units or a.get("whole") != units - OVERVIEW[route] or a.get("staged") or a.get("none") != OVERVIEW[route]:
             out.append(f"{route}: {a.get('whole')} of {units} blocks whole, {a.get('staged')} aside, {a.get('none')} not there")
         if a.get("loose"):
             out.append(f"{route}: {a['loose']} tiles of the area are loose")
@@ -1871,7 +1876,7 @@ def blocks_problems(r):
     if r["viewed"]["before"] != r["viewed"]["after"]:
         out.append("viewing inside the area changed what is used there")
     less_ = r["lessDetail"]
-    if not less_["tilesDeleted"] or less_["dem"].get("inBlocks") != less_["dem"].get("tiles") or less_["osm"].get("inBlocks") != less_["osm"].get("tiles"):
+    if not less_["tilesDeleted"] or any(less_[k].get("inBlocks") != (less_[k].get("tiles") or 0) - OVERVIEW[k] for k in OVERVIEW):
         out.append(f"less detail: {less_}")
     if r["disk"]["listed"] != r["disk"]["files"]:
         out.append(f"the blocks are {r['disk']['files']} bytes on disk and listed as {r['disk']['listed']}")
@@ -1936,7 +1941,7 @@ def step_blocks_area(ctx):
         ctx.still()
         png = ctx.png("blocks-area")
         j = ctx.ask(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait=300000", "POST", 330)
-        hits = ctx.until("a place found", lambda: ctx.ask(f"/search?q=Longmire&lat={a[0]}&lon={a[1]}").get("hits"), 120, 2.0)
+        hits = ctx.until("a place found", lambda: (dev.call(f"/search?q=Longmire&lat={a[0]}&lon={a[1]}", "GET", 60)[1] or {}).get("hits"), 120, 2.0)  # 503 while the areas' index loads
         r["offline"] = {"routeM": (j.get("route") or {}).get("distanceM"), "found": [h.get("name") for h in hits][:3]}
         ctx.ask("/route/clear", "POST")
     finally:
@@ -1947,7 +1952,7 @@ def step_blocks_area(ctx):
 
     def used():
         h = ctx.ask(f"/holdings?z=14&lat={a[0]}&lon={a[1]}")
-        return {k: (h.get(k) or {}).get("tilePathServes") for k in ("vector", "dem")}, (ctx.ask("/route/status").get("pieces") or {}).get("built")
+        return {k: [(h.get(k) or {}).get("serves"), ((h.get(k) or {}).get("pick") or {}).get("copy")] for k in ("vector", "dem")}, (ctx.ask("/route/status").get("pieces") or {}).get("built")
     before = used()
     for zoom in (15, 14, 12):
         ctx.ask(f"/camera?lat={a[0]}&lon={a[1]}&zoom={zoom}", "POST")

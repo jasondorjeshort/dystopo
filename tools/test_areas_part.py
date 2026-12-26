@@ -161,17 +161,19 @@ class ClearRestart(unittest.TestCase):
 
 class Blocks(unittest.TestCase):
     """T572a."""
-    ROUTE = {"blocks": 9, "trunkTiles": 3, "whole": 12, "staged": 0, "none": 0, "loose": 0, "tiles": 700, "inBlocks": 700, "versions": {"s/osm@v1": 700}}
+    # What the route answers of a whole area: the overview tiles below its zooms are wanted and in no block.
+    ROUTE, DEM = ({"blocks": 9, "trunkTiles": 3 + n, "whole": 12, "staged": 0, "none": n, "loose": 0, "tiles": 700 + n, "inBlocks": 700, "versions": {"s/osm@v1": 700}}
+                  for n in (part.OVERVIEW["osm"], part.OVERVIEW["dem"]))
     GOOD = {"stop": {"fetched": 170, "there": 170}, "kill": {"fetched": 160, "lost": 0}, "fetchedInAll": 1500, "tiles": 1400,
-            "area": {"osm": ROUTE, "dem": ROUTE, "blocksOnly": True}, "again": {"fetched": 0}, "offline": {"routeM": part.PIECES_HIKE_M + 20, "found": ["Longmire"]},
-            "viewed": {"before": 1, "after": 1}, "lessDetail": {"tilesDeleted": 300, "osm": ROUTE, "dem": ROUTE}, "disk": {"files": 5, "listed": 5}}
+            "area": {"osm": ROUTE, "dem": DEM, "blocksOnly": True}, "again": {"fetched": 0}, "offline": {"routeM": part.PIECES_HIKE_M + 20, "found": ["Longmire"]},
+            "viewed": {"before": 1, "after": 1}, "lessDetail": {"tilesDeleted": 300, "osm": ROUTE, "dem": DEM}, "disk": {"files": 5, "listed": 5}}
 
     def test_what_a_download_into_blocks_gets_wrong(self):
         self.assertEqual(part.blocks_problems(self.GOOD), [])
-        area = lambda **k: {"area": {"osm": {**self.ROUTE, **k}, "dem": self.ROUTE, "blocksOnly": True}}
+        area = lambda **k: {"area": {"osm": {**self.ROUTE, **k}, "dem": self.DEM, "blocksOnly": True}}
         for more, says in (({"stop": {"fetched": 170, "there": 169}}, "a stop kept 169 of 170"), ({"kill": {"fetched": 1, "lost": 2}}, "a kill lost 2"),
-                           ({"fetchedInAll": 1656}, "came twice"), (area(whole=11, staged=1), "11 of 12 blocks whole"), (area(loose=4), "4 tiles of the area are loose"),
-                           (area(versions={"a": 1, "b": 1}), "held in the copies"), ({"area": {"osm": self.ROUTE, "dem": self.ROUTE}}, "no mark"),
+                           ({"fetchedInAll": 1656}, "came twice"), (area(whole=11, staged=1), "11 of 68 blocks whole"), (area(loose=4), "4 tiles of the area are loose"),
+                           (area(versions={"a": 1, "b": 1}), "held in the copies"), ({"area": {"osm": self.ROUTE, "dem": self.DEM}}, "no mark"), (area(none=57), "57 not there"),
                            ({"again": {"fetched": 1}}, "fetched 1 tiles"), ({"offline": {"routeM": None, "found": ["x"]}}, "the hike is None"),
                            ({"offline": {"routeM": part.PIECES_HIKE_M, "found": []}}, "finds nothing"), ({"viewed": {"before": 1, "after": 2}}, "viewing"),
                            ({"lessDetail": {**self.GOOD["lessDetail"], "tilesDeleted": 0}}, "less detail"), ({"disk": {"files": 6, "listed": 5}}, "on disk")):
