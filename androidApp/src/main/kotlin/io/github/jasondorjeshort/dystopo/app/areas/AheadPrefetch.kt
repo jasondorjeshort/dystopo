@@ -27,9 +27,9 @@ import kotlin.math.floor
  * `cachedAtArrival` says whether all of its tiles were on the device by then (a pack or the cache): the point of
  * the feature, measured.
  *
- * T95: the segments are fetched at the source's current version (`fresh`), so on a pinned area older than its source
- * they refresh the tiles ahead (the rest of the area stays at its own version until it is updated); contour and shade
- * tiles made there from the older DEM then go. Each transient pin records the versions it was fetched at.
+ * T573c (ADR 0089): these are viewed tiles, not blocks: a walker needs the few beside the line, and a whole block would be several times as many
+ * from a shared source. Only what the phone does not hold is asked for, so a line whose area is saved costs no request; a tile that is held
+ * at an older version is the refresh's to renew (before that T95 renewed it on the way). After the navigation, or a kill, they lie in the cache's budget like any other.
  *
  * Polled every [POLL_MS] on its own thread, in the background only while navigating (T150, [polls]); nothing is fetched
  * while the fetcher is offline, or with no server and no direct sources. `GET /areas/prefetch` is [json]; `POST /areas/prefetch?on=0|1` turns it off and on.
@@ -76,9 +76,10 @@ object AheadPrefetch {
         return tiles
     }
 
-    /** What became of [t], and its bytes where it was fetched: "pack", "cached", "fetched", "missing" or "failed". */
+    /** T573c: [t] asked of its source ([fetch]) only where the phone has it neither in a map ([inPack]) nor in a block or by itself ([held]), at any version. What became of [t], and its bytes where it was fetched: "pack", "cached", "fetched", "missing" or "failed". */
     internal fun ask(t: Tile, inPack: (Tile) -> Boolean, held: (Tile) -> Boolean, fetch: (Tile) -> Fetch): Pair<String, Int> {
         if (inPack(t)) return "pack" to 0 // T356
+        if (held(t)) return "cached" to 0
         return when (val f = fetch(t)) {
             is Fetch.Hit -> (if (f.cached) "cached" else "fetched") to f.bytes.size
             Fetch.Missing -> "missing" to 0
@@ -98,7 +99,6 @@ object AheadPrefetch {
         @Volatile var arrivedAt = 0L
         @Volatile var cachedAtArrival: Boolean? = null
         @Volatile var missingAtArrival = 0
-        @Volatile var derivedDropped = 0
 
         fun json(): Map<String, Any?> = linkedMapOf(
             "index" to index, "fromM" to fromM.toInt(), "toM" to toM.toInt(), "tiles" to tiles.size,
@@ -106,7 +106,7 @@ object AheadPrefetch {
             "fetchedAt" to fetchedAt.takeIf { it > 0 }, "progressAtFetchM" to progressAtFetchM.toInt(),
             "aheadByM" to (fromM - progressAtFetchM).toInt().coerceAtLeast(0),
             "arrivedAt" to arrivedAt.takeIf { it > 0 }, "secondsBeforeArrival" to if (arrivedAt > 0 && fetchedAt > 0) (arrivedAt - fetchedAt) / 1000.0 else null,
-            "cachedAtArrival" to cachedAtArrival, "missingAtArrival" to missingAtArrival, "derivedDropped" to derivedDropped,
+            "cachedAtArrival" to cachedAtArrival, "missingAtArrival" to missingAtArrival,
         )
     }
 
@@ -218,7 +218,7 @@ object AheadPrefetch {
             pool.submit(Callable {
                 ask(t, ::inPack, { Areas.cached(it.route, it.path) }) {
                     val transform: (ByteArray) -> ByteArray = if (t.route == AreaManifest.ROUTE_OSM) OnlineFetcher::gunzipIfNeeded else { b -> b }
-                    io.github.jasondorjeshort.dystopo.app.online.DirectSources.download { fetcher.get(t.route, t.path, transform, fresh = true) } // T95: the current version; T355: a download
+                    io.github.jasondorjeshort.dystopo.app.online.DirectSources.download { fetcher.get(t.route, t.path, transform) } // T355: a download
                 }
             })
         }
@@ -231,22 +231,11 @@ object AheadPrefetch {
                 "failed" -> s.failed++
             }
         }
-        if (s.fetched > 0 && olderDemPinned(fetcher)) {
-            // T95: the segment refreshed DEM a pin held at an older version; what was made from that here goes.
-            val cover = AreaPins(listOf(AreaPins.cover(area)))
-            s.derivedDropped = fetcher.dropDerived { z, x, y -> z >= MIN_ZOOM && cover.contains(z, x, y) }
-        }
         s.ms = System.currentTimeMillis() - started
         s.fetchedAt = System.currentTimeMillis()
         // A segment that could not be fetched whole is tried again on a later poll.
         if (s.failed > 0) segments.remove(k)
         Log.i(Areas.TAG, "ahead segment $k (${from.toInt()}-${to.toInt()} m, walker at ${progress.toInt()} m): ${tiles.size} tiles, ${s.fetched} fetched, ${s.alreadyCached} cached, ${s.inPacks} in packs, ${s.failed} failed, ${s.ms} ms")
-    }
-
-    /** T95: some pin holds a DEM version that is not its source's current one. */
-    private fun olderDemPinned(fetcher: OnlineFetcher): Boolean {
-        val p = Areas.pins()
-        return fetcher.sourceList.any { src -> p.versions(src.key, "dem").any { it != (src.versions["dem"] ?: "") } }
     }
 
     /**

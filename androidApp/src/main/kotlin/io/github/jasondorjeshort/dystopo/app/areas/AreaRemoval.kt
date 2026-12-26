@@ -9,6 +9,8 @@ import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.packs.PackManager
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
+import io.github.jasondorjeshort.dystopo.areas.Ask
+import io.github.jasondorjeshort.dystopo.areas.AskReason
 import io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
@@ -64,18 +66,23 @@ fun Areas.dropUnheld(): Int = runCatching { OnlineService.get(app).fetcher?.drop
  * is gone by then; the loose tiles not deleted yet are no longer pinned, so they are ordinary entries the cache budget evicts, as a kill left
  * them before T221. Where the phone cannot write, the area stays as it is and the reason is thrown ([NOTHING_CHANGED]).
  * [chunkDelayMs] waits after each chunk (`DELETE /areas/{id}?chunkDelayMs=` only), so a screenshot can catch the row.
+ * [ended] (T573c): not the user removes it, but these trips ask for it no more: where another trip or the user does, only their asks go (`kept`).
  */
-fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
+fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null): Map<String, Any?> {
     val r = get(id) ?: throw NoSuchElementException("no area '$id'")
-    io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.refreshing(r.id, auto = false) // T578b: what goes with it is the user's change
+    if (ended == null || (tripsFor(r) - ended).isEmpty()) io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.refreshing(r.id, auto = false) // T578b: what goes with it is the user's change
     val t0 = System.currentTimeMillis()
     var letGo: ReleaseLog.Entry? = null
+    var kept = false
     try {
-        val entry = letGo(ReleaseLog.Kind.REMOVE, r.id) { all ->
-            removals = removals + Removal(r, t0) // before the record leaves [list], so the row never blinks
-            all.filter { it.id != r.id }
+        val entry = letGo(if (ended == null) ReleaseLog.Kind.REMOVE else ReleaseLog.Kind.TRIP, r.id) { all ->
+            val left = if (ended == null) all.filter { it.id != r.id } else withoutTrips(all, r.id, ended)
+            kept = left.any { it.id == r.id }
+            if (!kept) removals = removals + Removal(r, t0) // before the record leaves [list], so the row never blinks
+            left
         }
         letGo = entry
+        if (kept) return linkedMapOf("kept" to r.id, "ended" to ended?.toList(), "ms" to System.currentTimeMillis() - t0)
         AreaLoop.removed(r.id) // T573a: its download ends, and its tap goes with it
         val m = manifest(r.id) ?: manifestOf(r) // T151: read before the file goes (it was deleted first, so the manifest was always remade)
         manifestFile(r.id).delete()
@@ -117,11 +124,21 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
     }
 }
 
+/** Whether [key] is a tile that the [areas] hold, or one of the sky views' kept reads whose discs [peaks] are: those pin their own route alone (T403). */
+internal fun pinnedBy(key: String, areas: AreaPins, peaks: AreaPins): Boolean =
+    areas.isPinned(key) || (key.split('/').getOrNull(1) == io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE && peaks.isPinned(key))
+
 /** T573c: the trips that ask for [r], by its want [w]; one without a want of its own shape is asked for by the trip it names. */
-internal fun tripsOf(r: Areas.Record, w: Want?): Set<String> = setOfNotNull(r.tripId)
+internal fun tripsOf(r: Areas.Record, w: Want?): Set<String> = asksOf(w).filter { it.reason == AskReason.TRIP }.mapNotNullTo(HashSet()) { it.tripId }.also { s -> r.tripId?.let(s::add) }
 
 /** T573c: whether [trip] alone asks for [r]. */
-internal fun onlyTrip(r: Areas.Record, w: Want?, trip: String): Boolean = r.tripId == trip
+internal fun onlyTrip(r: Areas.Record, w: Want?, trip: String): Boolean = tripsOf(r, w) == setOf(trip) && asksOf(w).all { it.reason == AskReason.TRIP }
+
+/** One that a newer app wrote names a trip in its record alone; its want's ask stands for nothing. */
+private fun asksOf(w: Want?): List<Ask> = w?.takeIf { it.opaque == null && it.record == null }?.asks.orEmpty()
+
+/** T573c: the trips [ended] ask for the area [id] no more; whether it went with them. Not on the UI thread. */
+internal fun Areas.endTrips(id: String, ended: Set<String>): Boolean = "removed" in remove(id, ended = ended)
 
 /** T573c: the list [all] once the trips [ended] ask for the area [id] no more: without it where nobody else does. */
 internal fun tripsEnded(all: List<Areas.Record>, id: String, ended: Set<String>, book: WantBook): List<Areas.Record> =

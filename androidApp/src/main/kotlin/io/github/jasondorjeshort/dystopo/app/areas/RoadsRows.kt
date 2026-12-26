@@ -87,7 +87,7 @@ object RoadsRows {
      */
     fun holders(records: List<Areas.Record>): List<Areas.Record> = records.filter { r ->
         r.pack == null && r.opaque == null && r.area.shape !is AreaShape.Box && !RoadsLayer.roadsOnly(r.area) &&
-            !Areas.peakNames(r) && (Areas.keptWhole(r) || r.heldInPart)
+            !Areas.peakNames(r) && (Areas.keptWhole(r) || r.heldInPart || r.state == "partial" && r.bytes > 0)
     }
 
     /** The roads rows among [records], with their countries. */
@@ -155,22 +155,23 @@ object RoadsRows {
      * After [removed] (an area, not a row) left the phone: each roads row not yet on the phone (no tile kept: waiting, queued,
      * running, stopped) whose country no area left touches is removed too, its download stopped and its place in the queue
      * dropped: a tap brought it for that area, and nothing else asks for it now. A row on the phone (whole or a part saved)
-     * stays until its own Remove (ADR 0073: removable and shared). Returns the ids removed (`GET /areas/roads` `lastRemoved`).
+     * stays until its own Remove (ADR 0073: removable and shared), and so does one that the user tapped himself (T573c). Returns the ids removed (`GET /areas/roads` `lastRemoved`).
      */
     fun afterAreaRemoved(removed: Areas.Record): List<String> {
         if (isRoadsRow(removed) || RoadsLayer.roadsOnly(removed.area)) return emptyList()
-        val gone = leftBehind(Areas.all()) { false }
+        val gone = leftBehind(Areas.all(), AreaLoop::isTheUsers)
+        if (gone.isEmpty()) return emptyList()
         for (id in gone) {
             AreaDownload.unqueue(id)
             runCatching { Areas.remove(id) }.onFailure { Log.w(TAG, "roads for long routes: removing $id failed", it) }
         }
-        if (gone.isNotEmpty()) lastRemoved = linkedMapOf("after" to removed.id, "removed" to gone, "at" to System.currentTimeMillis())
+        lastRemoved = linkedMapOf("after" to removed.id, "removed" to gone, "at" to System.currentTimeMillis())
         return gone
     }
 
     /** The roads rows of [all] that go with the last area of their country ([afterAreaRemoved]); [tapped]: whether the user asked for the row itself. */
     internal fun leftBehind(all: List<Areas.Record>, tapped: (id: String) -> Boolean): List<String> {
-        val unfinished = rows(all).filter { (r, _) -> !Areas.keptWhole(r) && !r.heldInPart }
+        val unfinished = rows(all).filter { (r, _) -> !Areas.keptWhole(r) && !r.heldInPart && r.bytes == 0L && !tapped(r.id) }
         if (unfinished.isEmpty()) return emptyList()
         val wanted = all.filter { r -> r.pack == null && r.opaque == null && countryOf(r) == null && !RoadsLayer.roadsOnly(r.area) && r.area.shape !is AreaShape.Box && !Areas.peakNames(r) }
             .flatMap { runCatching { countriesOf(it.area) }.getOrDefault(emptyList()) }.toSet()

@@ -234,6 +234,9 @@ internal object AreaLoop {
     fun planned(anyway: Boolean): Pair<BlockRefreshPlan, Map<String, Int>>? = loop.planned(anyway)
     fun holdBack(keys: Collection<BlockKey>) = loop.holdBack(keys)
 
+    /** T573c: whether the user himself asked for [id], and not the app or the tap on another area. */
+    fun isTheUsers(id: String): Boolean = asks.of(id)?.let { it.by == Asks.By.USER && it.with == null } == true
+
     /** Whether a tap on [id] is stored that it goes on with. */
     fun isTapped(id: String): Boolean = asks.of(id) != null && maySpend(id)
 

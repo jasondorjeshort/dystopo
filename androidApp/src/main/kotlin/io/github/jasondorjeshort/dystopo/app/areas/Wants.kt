@@ -6,6 +6,7 @@ import io.github.jasondorjeshort.dystopo.app.gunzip
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaRecord
 import io.github.jasondorjeshort.dystopo.areas.Ask
+import io.github.jasondorjeshort.dystopo.areas.AskReason
 import io.github.jasondorjeshort.dystopo.areas.PackFile
 import io.github.jasondorjeshort.dystopo.areas.Want
 import io.github.jasondorjeshort.dystopo.areas.WantDepths
@@ -298,7 +299,16 @@ internal class WantBook(private val random: Random = Random.Default) {
      * T573c: the trips [ended] ask for the area [id] no more: [records] without it, and their asks off its want. Its record names one of the
      * trips that are left, or none. Null, and nothing changed, where nobody else asks for the area: then it goes whole.
      */
-    fun endTrips(records: List<Areas.Record>, id: String, ended: Set<String>): List<Areas.Record>? = null
+    fun endTrips(records: List<Areas.Record>, id: String, ended: Set<String>): List<Areas.Record>? {
+        val r = records.firstOrNull { it.id == id } ?: return null
+        val w = localOf[id]?.let { local -> store.wants.firstOrNull { it.id == local } }?.takeIf { it.opaque == null && it.record == null } ?: return null
+        val left = w.asks.filterNot { it.reason == AskReason.TRIP && it.tripId in ended }
+        if (left.isEmpty()) return null
+        if (left.size == w.asks.size) return records
+        val n = w.copy(asks = left)
+        store = store.copy(wants = store.wants.map { if (it === w) n else it }, saveCount = store.saveCount + 1)
+        return records.map { if (it === r) r.copy(tripId = n.tripId) else it } // not in [memo]: what else it says may not be in the store yet
+    }
 
     /**
      * Spec §5's reconcile: [files] are the pack files on the phone now; a file without a want gets its own (off when [storedOff]

@@ -357,7 +357,7 @@ object Areas : VersionPins {
     fun isPinned(key: String): Boolean {
         awaitLoaded() // before the app is up (unit tests) nothing is pinned; T267: the records read, not only begun
         // T403: a peak names row pins only its own route's tiles (`<source>/peaks/...`), never the map's tiles in its disc.
-        return current.isPinned(key) || (key.split('/').getOrNull(1) == io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE && peakPins.isPinned(key))
+        return pinnedBy(key, current, peakPins)
     }
 
     /** T403: the covers of the peak names rows ([peakNames]), which pin their own route only ([isPinned]). */
@@ -1071,6 +1071,18 @@ object Areas : VersionPins {
             io.github.jasondorjeshort.dystopo.areas.ZoomTriple.of(r.area), flags = io.github.jasondorjeshort.dystopo.areas.WantFlags(keep = r.pinned),
         )
     }
+
+    /** T573c: the trips that ask for [r]; takes no lock, so the trip's card asks it too. */
+    internal fun tripsFor(r: Record): Set<String> = tripsOf(r, wantMemo[r.id])
+
+    /** T573c: whether the trip [trip] alone asks for [r]: nobody else misses it. */
+    internal fun isOnlyFor(r: Record, trip: String): Boolean = onlyTrip(r, wantMemo[r.id], trip)
+
+    /** T573c: the trip [trip] asks for the area [id] as well, which is on the phone or on its way: nothing is fetched for it. */
+    internal fun joinTrip(id: String, trip: String): Record? = update(id) { it.copy(tripId = trip) } // the want keeps its other asks ([WantView.fromRecord])
+
+    /** T573c: [all] once the trips [ended] ask for the area [id] no more ([tripsEnded]). Called in a [letGo]. */
+    internal fun withoutTrips(all: List<Record>, id: String, ended: Set<String>): List<Record> = tripsEnded(all, id, ended, book)
 
     /** [AheadPrefetch]: pins [cover] (fetched at [versions], T95) under [key] until [unpinTransient]. */
     @Synchronized

@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.app.areas
 
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.Fetch
 import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
@@ -83,6 +84,30 @@ class AreaRemovalTest {
         assertEquals(onlyA.size to onlyA.size, heard.last())
         assertEquals(heard.map { it.first }.sorted(), heard.map { it.first }, "the counter only rises")
         assertTrue(heard.size > 2, "in chunks: $heard")
+    }
+
+    /** T573c: the names that two sky views read lie apart from the blocks; a Remove of one takes what the other's disc does not reach, and no map tile. */
+    @Test
+    fun aRemovedPeakReadLeavesWhatAnotherReadHolds() {
+        fun disc(lon: Double) = OnlinePeaks.areaFor(46.853, lon, 30_000.0, 10)
+        val (one, other) = disc(-121.76) to disc(-121.40)
+        fun tiles(a: AreaOfInterest) = (10..12).flatMap { z -> TileCover.of(a, z).tiles().map { (x, y) -> OnlinePeaks.Tile(z, x, y) } }
+        fun keys(a: AreaOfInterest) = tiles(a).map { "s/peaks/${it.path}" }.toSet()
+        val map = tiles(one).map { "s/osm/${it.path}" }.toSet()
+        val cache = TileCache(dir, 100_000_000)
+        (keys(one) + keys(other) + map).forEach { cache.put(it, ByteArray(10)) }
+        fun remove(a: AreaOfInterest, left: List<AreaOfInterest>) {
+            val item = TilesItem(OnlinePeaks.ROUTE, "pbf", "", OnlinePeaks.setsOf(tiles(a)), 0)
+            val pins = AreaPins(left.map { AreaPins.cover(it) })
+            cache.clearWhere(matches = removalMatcher(mapOf("s/peaks" to item)) { pinnedBy(it, AreaPins.NONE, pins) })
+        }
+        remove(one, listOf(other))
+        val still = keys(one).filterTo(HashSet()) { cache.contains(it) }
+        assertTrue(still.size in 1 until keys(one).size, "${still.size} of ${keys(one).size}")
+        assertEquals(keys(one).filterTo(HashSet()) { AreaPins(listOf(AreaPins.cover(other))).isPinned(it) }, still)
+        assertTrue(keys(other).all { cache.contains(it) } && map.all { cache.contains(it) })
+        remove(other, emptyList())
+        assertTrue(keys(other).none { cache.contains(it) } && map.all { cache.contains(it) })
     }
 
     @Test
