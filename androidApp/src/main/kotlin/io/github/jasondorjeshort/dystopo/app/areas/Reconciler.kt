@@ -245,7 +245,7 @@ internal class Reconciler(
     private fun mayAsk(a: LoopArea, tapped: Boolean) = a.open || tapped && a.askable
 
     /** The two sets of [BlockPlan], made from one state of the list; [asking]: the areas that count; [same]: one that differs in nothing they are made from. */
-    private class Sets(val listing: LoopAreas.Listing, val top: Int, asking: Set<String>, same: Sets? = null) {
+    private class Sets(val listing: LoopAreas.Listing, val top: Int, val asking: Set<String>, same: Sets? = null) {
         val areas = listing.areas.associateBy { it.id }
 
         /** Both with the overview above, where it is held ([above]). */
@@ -517,15 +517,19 @@ internal class Reconciler(
     /**
      * What a pass over all that [ask] wants would bring now, whether or not such an area is on the list: each block as deep as anyone who asks
      * wants it, as the pass fetches it. The bytes are estimates but for those of the older blocks that go. It looks at every block: not for a thread that draws.
+     * T575: [instead]: it takes the place of that area, which asks for nothing then.
      */
-    fun cost(ask: AreaAsk): LoopApp.Cost {
+    fun cost(ask: AreaAsk, instead: String? = null): LoopApp.Cost {
         val src = source() ?: return LoopApp.Cost(0L)
         val offers = offersOf(src)
         val own = asked(ask)
         val s = sets()
+        val rest = s?.listing?.areas?.filter { it.id != instead }
+        val wanted = if (instead == null) s?.wanted else rest?.let { l -> Blocks.wanted(l.mapNotNull { it.kept }, 0, 0) }
+        val asked = if (instead == null) s?.asked else rest?.let { l -> Blocks.wanted(l.filter { it.id in s.asking }.mapNotNull { it.asked }, 0, 0) }
         val plan = BlockPlan(
-            s?.wanted?.plus(own) ?: own, 0L, now(), ::copies, { offers[it.layer] }, worse = { k -> offers[k.layer]?.let { ledger.worse(k, it.dataset) } },
-            asked = s?.asked?.plus(own) ?: own, builtMs = builtMs, givenUp = givenUp,
+            wanted?.plus(own) ?: own, 0L, now(), ::copies, { offers[it.layer] }, worse = { k -> offers[k.layer]?.let { ledger.worse(k, it.dataset) } },
+            asked = asked?.plus(own) ?: own, builtMs = builtMs, givenUp = givenUp,
         )
         var adds = 0L
         var replaces = 0L
@@ -550,6 +554,13 @@ internal class Reconciler(
             if (n.state != BlockState.MISSING) replaces += store.files(key).filter { !it.staged }.sumOf { store.bytesOf(it) }
         }
         return LoopApp.Cost(adds, replaces, elevationOnly = adds > 0L && mapTiles == 0L, mapTiles = mapTiles, tiles = tiles, ofMaps = ofMaps, mapBytes = mapBytes)
+    }
+
+    /** T575: whether something that [ask] asks for is not in the blocks on the phone, whatever its age; also without a source. It looks at every block. */
+    fun lacks(ask: AreaAsk): Boolean {
+        val own = asked(ask)
+        val plan = BlockPlan(own, 0L, now(), ::copies, { null })
+        return own.walk().any { (key, depth) -> plan.needTo(key, depth).state == BlockState.MISSING }
     }
 
     // ---- The loop ----

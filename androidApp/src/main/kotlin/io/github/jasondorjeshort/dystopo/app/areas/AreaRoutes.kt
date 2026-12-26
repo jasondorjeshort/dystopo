@@ -148,6 +148,14 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *     radius as TalkBack steps it); `POST /areas/picker/download` its Download (202, the download's start; 409 with the refusal, or
  *     while the shape in view is measured); `POST /areas/picker/close` Cancel.
  *   - `POST /areas/{id}/rename?name=`: the card's Rename.
+ * - T575 (ADR 0089): `POST /areas/{id}/edit[?wait=ms]` is the row's "Edit shape": the editor on the area's stored shape and detail; 409 with the
+ *   sentence for the user where that cannot be edited (a trip's, a country, a roads row, a kind of map without a shape). `GET /areas/picker` then
+ *   has `editing` (`id`, `name`, `detail`, `changed`, `newId`, `downloadBytes`, `downloadTiles`, `freesBytes`, `waits`: no source is set, `heldSquares`:
+ *   the squares tinted), `fetchLine` "Downloads 40 MB, frees 12 MB", `button` "Save", `canDownload` whether Save may go, `saving`; the routes above
+ *   change the shape and the detail, and `POST /areas/picker/download` is Save: it answers when what is freed is gone (`id`, `fromId`, `line`,
+ *   `downloadBytes`, `freedBytes`, `tilesDeleted`, `started`, or `why` the download did not start). With `ring=` or `detail=` or `name=` and
+ *   `save=1[&chunkDelayMs=N]` the edit is made at once, without the editor.
+ * - T575: `POST /areas/draw/point?go=next|previous|north|south|east|west`: the point controls; `drawing.point` and `drawing.pointLine` say what they did.
  * - T152 (ADR 0041 §3's T152 note): no heap refusal. Every plan (`POST /areas/plan`, the picker's `full` and `less`) carries
  *   its estimate (`bytes`, `estimated`, `sizeLine` "About ..."), `rows` (the rows of tiles its manifest covers), `refused` (the budget's
  *   refusal only), `pastHeapLimit` and `heapTiles` (past the tile cache index's comfortable size: said, and Download proceeds)
@@ -301,7 +309,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   notification N seconds, `cancel=1` cancels the job with the system.
  */
 object AreaRoutes {
-    private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/detail)?$") // T386: /detail
+    private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/detail|/edit)?$") // T386: /detail; T575: /edit
 
     fun handle(app: DystopoApp, r: Request): Response? {
         if (r.path != "/areas" && !r.path.startsWith("/areas/") && r.path != "/wants" && !r.path.startsWith("/wants/")) return null // T444c: /wants
@@ -324,6 +332,7 @@ object AreaRoutes {
         standingRoutes(r)?.let { return it } // T443b, T443c, T573a
         ledgerRoutes(r)?.let { return it } // T443j
         wantRoutes(r)?.let { return it } // T444c
+        pointRoute(app, r)?.let { return it } // T575
         picker(app, r)?.let { return it } // T142
         jobRoutes(app, r)?.let { return it } // T508
         when (r.method to r.path) {
@@ -401,6 +410,7 @@ object AreaRoutes {
                 val start = r.query["start"] != "0"
                 Response.json(AreaDownload.changeDetail(rec.id, level, start, r.query["chunkDelayMs"]?.toLongOrNull()?.coerceIn(0, 10_000) ?: 0))
             }
+            "POST" to "/edit" -> editRoute(app, r, rec.id) // T575
             else -> Response.notFound()
         }
     }
@@ -462,7 +472,7 @@ object AreaRoutes {
                 val radius = q["radiusM"]?.let { it.toDoubleOrNull() ?: throw IllegalArgumentException("radiusM must be metres") }
                 val step = q["step"]?.also { require(it == "up" || it == "down") { "step must be up or down" } }
                 app.map.onMain {
-                    detail?.let { AreaPicker.detailChoice = it }
+                    detail?.let { AreaPicker.choose(it) }
                     q["name"]?.let { AreaPicker.name = it }
                     radius?.let { AreaPicker.setRadius(it) }
                     step?.let { AreaPicker.stepRadius(up = it == "up") }
@@ -483,7 +493,7 @@ object AreaRoutes {
     }
 
     /** The picker's state; with `wait=ms`, once the size line is of the shape in view (or the time is up). */
-    private fun pickerState(app: DystopoApp, q: Map<String, String>): Map<String, Any?> {
+    internal fun pickerState(app: DystopoApp, q: Map<String, String>): Map<String, Any?> {
         val until = System.currentTimeMillis() + (q["wait"]?.toLongOrNull() ?: 0L).coerceIn(0, 300_000)
         while (true) {
             val j = app.map.onMain { AreaPicker.json() }
@@ -1088,3 +1098,33 @@ private fun piecesRoute(app: DystopoApp, r: Request): Response? {
     return Response.json(linkedMapOf("do" to act, "blocks" to blocks.filter { pieces.fixture(app, it, act) }.map { "${it.x}/${it.y}" }))
 }
 // end T578b
+
+// T575
+/** `POST /areas/{id}/edit` ([AreaRoutes]' comment). */
+private fun editRoute(app: DystopoApp, r: Request, id: String): Response {
+    val q = r.query
+    if (q["save"] == "1") {
+        val rec = Areas.get(id) ?: throw NoSuchElementException(EDIT_GONE)
+        Areas.editRefusal(rec)?.let { throw IllegalStateException(it) }
+        val stored = rec.stored
+        val was = EditForm.of(stored.shape)!!
+        val now = q["ring"]?.let { s -> EditForm.of(AreaOfInterest.fromQuery(mapOf("ring" to s)).shape) } ?: was
+        val detail = q["detail"]?.let { AreaDetail.byKey(it) ?: throw IllegalArgumentException("detail must be ${PICKER_DETAILS.joinToString(", ")}") }
+        return Response.json(Areas.reshape(id, editedArea(stored, was, now, detail), q["name"].orEmpty(), q["chunkDelayMs"]?.toLongOrNull()?.coerceIn(0, 10_000) ?: 0))
+    }
+    AreaPicker.startEdit(id)
+    return Response.json(AreaRoutes.pickerState(app, q))
+}
+
+/** `POST /areas/draw/point` ([AreaRoutes]' comment); null for any other path. */
+private fun pointRoute(app: DystopoApp, r: Request): Response? {
+    if (r.method != "POST" || r.path != "/areas/draw/point") return null
+    val go = r.query["go"]
+    val side = PointStep.entries.firstOrNull { it.key == go }
+    require(side != null || go == "next" || go == "previous") { "go must be next, previous, north, south, east or west" }
+    check(app.map.onMain { AreaDraw.active && AreaDraw.ring.isNotEmpty() }) { "not drawing (POST /areas/draw first)" }
+    check(side == null || app.map.onMain { AreaDraw.chosen != null }) { "no point is chosen (go=next)" }
+    app.map.onMain { if (side == null) AreaDraw.choose(if (go == "next") 1 else -1) else AreaDraw.step(side, io.github.jasondorjeshort.dystopo.app.AppSettings.units) }
+    return Response.json(AreaRoutes.pickerState(app, r.query))
+}
+// end T575

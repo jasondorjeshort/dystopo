@@ -2132,6 +2132,54 @@ SCREENS = SCREENS + [("area-unreadable", scr_area_unreadable, end_area_unreadabl
 # end T444c
 
 
+# T575: "Edit shape". area-edit: the editor on an area's stored polygon, a corner chosen, so that the four steps and the spoken line show; the
+# record is planted and nothing is fetched. area-edit-refused: the open row of a line's corridor with the sentence that says what to do instead.
+def edit_plant(c, shape):
+    c.edited_area = (c.srv.ok("POST", "/areas/download?parts=before&state=partial&" + shape, timeout=60.0) or {}).get("id")
+    if not c.edited_area:
+        raise RuntimeError("no area was planted")
+    return c.edited_area
+
+
+def scr_area_edit(c):
+    lat, lon = SUMMIT
+    ring = ";".join(f"{lat + a * 0.02},{lon + b * 0.03}" for a, b in ((1, -1), (1, 1), (-1, 1), (-1, -1)))
+    aid = edit_plant(c, f"ring={ring}&detail=medium&name=Summit")
+    c.srv.ok("POST", "/readout/reset")
+    c.srv.ok("POST", f"/location?lat={PARADISE[0]}&lon={PARADISE[1]}&accuracy=8")
+    c.srv.ok("POST", f"/areas/{aid}/edit?wait=60000", timeout=120.0)
+    j = c.srv.ok("POST", "/areas/draw/point?go=next&wait=60000", timeout=120.0) or {}
+    if (j.get("editing") or {}).get("id") != aid or (j.get("drawing") or {}).get("pointLine") != "Point 1 of 4":
+        raise RuntimeError(f"the editor is not on the area with a corner chosen: {json.dumps(j)[:300]}")
+    fix_feed_start(c)
+    time.sleep(1.5)
+
+
+def scr_area_edit_refused(c):
+    aid = edit_plant(c, "line=46.78,-121.74;46.80,-121.72&bufferM=500&detail=less&name=Skyline")
+    c.srv.ok("POST", "/packs/ui?show=true")
+    row = "area:" + aid
+    c.srv.ok("POST", "/areas/ui?detail=" + urllib.parse.quote(row))
+    c.srv.call("POST", f"/areas/rows/action?id={urllib.parse.quote(row)}&action={urllib.parse.quote('Edit shape')}")  # 409, with the sentence
+    time.sleep(2.0)
+    j = c.srv.ok("GET", "/areas/picker") or {}
+    if "This area follows a trip" not in (j.get("editRefused") or ""):
+        raise RuntimeError(f"the row does not say why: {j.get('editRefused')}")
+
+
+def end_area_edit(c):
+    end_download_card(c)
+    c.srv.call("POST", "/packs/ui?show=false")
+    aid = getattr(c, "edited_area", None)
+    if aid:
+        c.srv.call("DELETE", f"/areas/{aid}")
+    c.edited_area = None
+
+
+SCREENS = SCREENS + [("area-edit", scr_area_edit, end_area_edit, "map"), ("area-edit-refused", scr_area_edit_refused, end_area_edit, "screen")]
+# end T575
+
+
 # T573a
 def standing_blocks(c, area):
     """The blocks [area] asks for (`GET /areas/cells`), two at least."""

@@ -177,7 +177,7 @@ private fun Areas.progress(r: Record, done: Int, total: Int) = synchronized(this
 
 // T386
 /** T386: the key prefixes of [items]' routes for [r]'s source, to the item ([removalMatcher]'s input). */
-private fun Areas.byPrefixOf(items: List<TilesItem>, r: Record): Map<String, TilesItem> {
+internal fun Areas.byPrefixOf(items: List<TilesItem>, r: Record): Map<String, TilesItem> {
     val out = HashMap<String, TilesItem>()
     for (item in items) for (p in keyPrefixes(item.route, r.source)) out[p] = item
     return out
@@ -197,7 +197,7 @@ private fun Areas.pinsWithout(id: String): AreaPins {
 /** T386: [pinsWithout] of [id], made again only when the pins changed (a new [current]), so a chunk's second ask sees new pins. */
 @Volatile private var othersMemo: Triple<String, AreaPins, AreaPins>? = null
 
-private fun Areas.pinnedByOthers(id: String): AreaPins {
+internal fun Areas.pinnedByOthers(id: String): AreaPins {
     val now = current
     othersMemo?.takeIf { it.first == id && it.second === now }?.let { return it.third }
     return pinsWithout(id).also { othersMemo = Triple(id, now, it) }

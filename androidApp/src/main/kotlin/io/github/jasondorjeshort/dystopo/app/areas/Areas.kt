@@ -816,7 +816,7 @@ object Areas : VersionPins {
      * T386: an area whose detail is being changed with tiles to free, for its row ([id] the new record's): the tiles freed so
      * far of [total] (null until they are counted: the tile cache's index is walked first when it is not whole). In memory only.
      */
-    data class Lowering(val id: String, val to: String, val startedAt: Long, val done: Int = 0, val total: Int? = null)
+    data class Lowering(val id: String, val to: String, val startedAt: Long, val done: Int = 0, val total: Int? = null, val shape: Boolean = false)
 
     /** T386: the lowerings under way (Compose state, replaced on every chunk), for the rows and `GET /areas`. */
     var lowerings by objectStateOf<List<Lowering>>(emptyList())
@@ -868,14 +868,19 @@ object Areas : VersionPins {
      * T573a: with what less detail lets go, written down ([letGo]). A raise lets nothing go, as it wants all that the area held; one that takes the place
      * of a deeper raise lets go what only that one wanted.
      */
-    internal fun rekey(old: Record, area: AreaOfInterest, manifest: AreaManifest, raise: Record.Raise?): Pair<Record, ReleaseLog.Entry?> {
+    internal fun rekey(
+        old: Record, area: AreaOfInterest, manifest: AreaManifest, raise: Record.Raise?, kind: ReleaseLog.Kind = ReleaseLog.Kind.DETAIL,
+        made: (Record) -> Record = { now -> // T575: an edit of the shape makes its own
+            now.copy(id = area.id, area = area.withName(now.name), state = "done", raise = raise, cursor = null, autoResume = null, error = null, cancelled = false, heldInPart = false)
+        },
+    ): Pair<Record, ReleaseLog.Entry?> {
         val id = area.id
         var n = old
         val entry = try {
-            letGo(ReleaseLog.Kind.DETAIL, old.id, done = { coverMemo.remove(old.id); AreaLoop.renamed(old.id, id) }) { all -> // a tap that waits goes along
+            letGo(kind, old.id, done = { coverMemo.remove(old.id); AreaLoop.renamed(old.id, id) }) { all -> // a tap that waits goes along
                 val now = checkNotNull(all.firstOrNull { it.id == old.id }) { "no area '${old.id}'" }
                 check(id == old.id || all.none { it.id == id }) { DETAIL_TAKEN }
-                n = now.copy(id = id, area = area.withName(now.name), state = "done", raise = raise, cursor = null, autoResume = null, error = null, cancelled = false, heldInPart = false)
+                n = made(now)
                 book.rekeyed(old.id, id) // T444c: the same want, edited (its local id kept; a raise held in `holding`)
                 saveManifest(manifest)
                 if (old.id in detailOpen) detailOpen = detailOpen + id

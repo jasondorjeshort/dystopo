@@ -37,6 +37,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -190,6 +193,7 @@ internal fun rowAction(row: OfflineMapList.Row, action: String, inputs: OfflineM
         return
     }
     if (action == OfflineMapList.REMOVE) removing(row.id, true)
+    AreaPicker.editRefused = null // T575
     thread(name = "dystopo-offline-map-row") {
         val result = runCatching { runRowAction(row, action, inputs ?: OfflineMapList.Inputs(), app) }
         result.exceptionOrNull()?.let { android.util.Log.w(Areas.TAG, "${row.id}: $action failed", it) }
@@ -290,6 +294,9 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
                     }
                     else -> Action(a) { onAction(a) }
                 }
+            }
+            AreaPicker.editRefused?.takeIf { it.first == row.id }?.let { (_, why) -> // T575
+                BasicText(why, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = Color(0xFFB0302A), fontSize = 13.sp))
             }
         }
     }
@@ -422,8 +429,11 @@ private fun UseOnPhone(id: String, off: Boolean, help: Boolean, onToggle: () -> 
  * casing) in the palette of the map's style; the Offline maps rows and the picker card's key. Decorative: the name beside it says it.
  */
 @Composable
-internal fun LevelSwatch(level: DetailOutline.Level, night: Boolean = AppSettings.mapOptions.night) {
-    val look = DetailOutline.look(level, night)
+internal fun LevelSwatch(level: DetailOutline.Level, night: Boolean = AppSettings.mapOptions.night) = LookSwatch(DetailOutline.look(level, night), night)
+
+/** T575: the same of any look. */
+@Composable
+internal fun LookSwatch(look: DetailOutline.Look, night: Boolean) {
     val colour = Color(android.graphics.Color.parseColor(look.colour))
     val paper = Color(android.graphics.Color.parseColor(DetailOutline.paper(night)))
     androidx.compose.foundation.Canvas(Modifier.padding(end = 6.dp).size(width = 28.dp, height = 12.dp).background(paper, RoundedCornerShape(3.dp))) {
@@ -431,8 +441,8 @@ internal fun LevelSwatch(level: DetailOutline.Level, night: Boolean = AppSetting
         val y = size.height / 2
         val cap = if (look.dots) androidx.compose.ui.graphics.StrokeCap.Round else androidx.compose.ui.graphics.StrokeCap.Butt
         val effect = look.dash?.let { d -> androidx.compose.ui.graphics.PathEffect.dashPathEffect(d.map { (it * w).coerceAtLeast(0.01f) }.toFloatArray()) }
-        if (level == DetailOutline.Level.DRAFT) drawRect(colour.copy(alpha = look.fill), size = size)
-        drawLine(colour, androidx.compose.ui.geometry.Offset(3.dp.toPx(), y), androidx.compose.ui.geometry.Offset(size.width - 3.dp.toPx(), y), strokeWidth = w, cap = cap, pathEffect = effect)
+        if (look.fill > 0f) drawRect(colour.copy(alpha = look.fill), size = size)
+        if (look.width > 0f) drawLine(colour, androidx.compose.ui.geometry.Offset(3.dp.toPx(), y), androidx.compose.ui.geometry.Offset(size.width - 3.dp.toPx(), y), strokeWidth = w, cap = cap, pathEffect = effect)
     }
 }
 
@@ -553,6 +563,15 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
             linkedMapOf("sheet" to id)
         }
         OfflineMapList.START -> AreaDownload.startRaise(record().id)
+        OfflineMapList.EDIT_SHAPE -> try { // T575: why not is said on the row
+            AreaPicker.editRefused = null
+            if (row.recordId == null) throw IllegalStateException(EDIT_PACK)
+            AreaPicker.startEdit(record().id)
+            linkedMapOf("editing" to row.recordId)
+        } catch (e: RuntimeException) {
+            AreaPicker.editRefused = row.id to e.message.orEmpty()
+            throw e
+        }
         OfflineMapList.REMOVE -> {
             val plan = OfflineMapList.removePlan(row, inputs) ?: throw IllegalStateException("${row.id} offers no Remove")
             val out = linkedMapOf<String, Any?>("plan" to plan.toString())

@@ -79,11 +79,42 @@ object AreaDraw {
     @Volatile var lastGesture: String? = null
         private set
 
+    // T575
+    /** T575: the corner that the point controls move, an index of [ring]; null: none is chosen. */
+    var chosen by objectStateOf<Int?>(null)
+        private set
+    /** T575: the chosen corner and what was done with it, "Point 2 of 5, 200 m north"; null: none is chosen. */
+    var pointLine by objectStateOf<String?>(null)
+        private set
+
+    /** T575: the corner after the chosen one ([by] 1) or before it (-1), the first at the start. Main thread. */
+    fun choose(by: Int) {
+        if (ring.isEmpty()) return
+        val i = chosen?.let { Math.floorMod(it + by, ring.size) } ?: if (by > 0) 0 else ring.size - 1
+        chosen = i
+        pointLine = pointText(i, ring.size)
+        PickerLayer.drawing(ring, i)
+    }
+
+    /** T575: the chosen corner one step to [side], which Undo takes back; false where the map ends there or none is chosen. Main thread. */
+    internal fun step(side: PointStep, units: io.github.jasondorjeshort.dystopo.render.ContourUnits): Boolean {
+        val i = chosen ?: return false
+        val m = stepM(ring, units)
+        val next = stepPoint(ring[i], side, m)
+        if (next != null) set(ring.toMutableList().also { it[i] = next })
+        pointLine = pointText(i, ring.size) + ", " + if (next == null) POINT_EDGE else "${stepText(m, units)} ${side.label.lowercase()}"
+        return next != null
+    }
+    // end T575
+
     /** Starts drawing [initial] (main thread). */
     fun begin(initial: List<AreaPoint>) {
         require(initial.size >= 3) { "a drawing needs at least three vertices" }
         history.clear()
         canUndo = false
+        chosen = null
+        pointLine = null
+        corners = initial.size
         ring = initial
         active = true
         taps = 0; drags = 0; inserts = 0; removes = 0; undos = 0
@@ -108,6 +139,8 @@ object AreaDraw {
         grab = null
         history.clear()
         canUndo = false
+        chosen = null
+        pointLine = null
         ring = emptyList()
     }
 
@@ -135,7 +168,13 @@ object AreaDraw {
         canUndo = true
     }
 
-    private fun changed() = AreaPicker.drawingChanged()
+    private fun changed() {
+        if (ring.size != corners) chosen = null // T575: a corner came or went, and the numbers are others
+        corners = ring.size
+        pointLine = chosen?.let { pointText(it, ring.size) }
+        AreaPicker.drawingChanged()
+    }
+    private var corners = 0
 
     /** The drawn area: the ring counter-clockwise (RFC 7946), no buffer, z8 to z15 ([AreaPicker]'s full detail). */
     fun area(ring: List<AreaPoint> = this.ring, name: String? = null): AreaOfInterest =
@@ -407,6 +446,7 @@ object AreaDraw {
         "active" to active, "vertices" to ring.size, "ring" to ring.map { listOf(it.lat, it.lon) }, "canUndo" to canUndo,
         "areaKm2" to ring.takeIf { it.size >= 3 }?.let { Math.round(PolygonRings.areaM2(listOf(it)) / 1e4) / 100.0 },
         "taps" to taps, "drags" to drags, "inserts" to inserts, "removes" to removes, "undos" to undos, "lastGesture" to lastGesture,
+        "point" to chosen?.let { it + 1 }, "pointLine" to pointLine, // T575
     )
 
     /** Touch radius of a vertex handle and of a midpoint handle, in dp. */
@@ -475,6 +515,47 @@ internal object CircleEdge {
     }
 }
 
+// T575
+/** T575 (ADR 0031): the four steps of the point controls. */
+internal enum class PointStep(val key: String, val label: String, val north: Int, val east: Int) { NORTH("north", "North", 1, 0), SOUTH("south", "South", -1, 0), EAST("east", "East", 0, 1), WEST("west", "West", 0, -1) }
+
+internal const val POINT_PREVIOUS = "Previous point"
+internal const val POINT_NEXT = "Next point"
+internal const val POINT_STEP = "Step"
+internal const val POINT_EDGE = "the map ends here"
+
+internal fun pointsLine(n: Int): String = "$n points"
+internal fun pointText(i: Int, n: Int): String = "Point ${i + 1} of $n"
+
+/** T575: how far one step moves a corner of [ring]: a neat length near a twentieth of its longer side, never under 50 m or 200 ft. Pure, tested. */
+internal fun stepM(ring: List<AreaPoint>, units: io.github.jasondorjeshort.dystopo.render.ContourUnits): Double {
+    val lat = (ring.maxOf { it.lat } + ring.minOf { it.lat }) / 2
+    val h = (ring.maxOf { it.lat } - ring.minOf { it.lat }) * DEGREE_M
+    val w = (ring.maxOf { it.lon } - ring.minOf { it.lon }) * DEGREE_M * cos(lat * PI / 180)
+    val about = maxOf(w, h, 1.0) / 20
+    val steps = if (units == io.github.jasondorjeshort.dystopo.render.ContourUnits.FEET) STEPS_FT.map { it * 0.3048 } + STEPS_MI.map { it * 1609.344 } else STEPS_M
+    return steps.minByOrNull { kotlin.math.abs(kotlin.math.ln(it / about)) }!!
+}
+
+/** T575: a step in words: "200 m", "2 km", "500 ft", "2 mi". Pure, tested. */
+internal fun stepText(m: Double, units: io.github.jasondorjeshort.dystopo.render.ContourUnits): String {
+    if (units == io.github.jasondorjeshort.dystopo.render.ContourUnits.FEET) return if (m < 0.5 * 1609.344) "${Math.round(m / 0.3048)} ft" else radiusText(m, units)
+    return if (m < 1000) "${Math.round(m)} m" else radiusText(m, units)
+}
+
+/** T575: [p] moved [m] metres to [side]; null where the map ends before that (its top and bottom, the 180th meridian). Pure, tested. */
+internal fun stepPoint(p: AreaPoint, side: PointStep, m: Double): AreaPoint? {
+    val lat = p.lat + side.north * m / DEGREE_M
+    val lon = p.lon + side.east * m / (DEGREE_M * cos(p.lat * PI / 180))
+    return AreaPoint(lat, lon).takeIf { lat in -AreaOfInterest.MAX_LAT..AreaOfInterest.MAX_LAT && lon in -180.0..180.0 }
+}
+
+private const val DEGREE_M = 111_195.0
+private val STEPS_M = listOf(50.0, 100.0, 200.0, 500.0, 1_000.0, 2_000.0, 5_000.0, 10_000.0, 20_000.0, 50_000.0, 100_000.0, 200_000.0)
+private val STEPS_FT = listOf(200.0, 500.0, 1_000.0)
+private val STEPS_MI = listOf(0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0)
+// end T575
+
 /** T142: [ring] with [p] inserted at [index]. Pure, tested. */
 internal fun insert(ring: List<AreaPoint>, index: Int, p: AreaPoint): List<AreaPoint> = ring.toMutableList().also { it.add(index.coerceIn(0, ring.size), p) }
 
@@ -514,6 +595,8 @@ object PickerLayer {
     private const val LINE = "dystopo-picker-line"
     private const val MID = "dystopo-picker-mid"
     private const val VERTEX = "dystopo-picker-vertex"
+    private const val HELD = "dystopo-picker-held" // T575
+    private const val CHOSEN = "dystopo-picker-chosen"
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private var view: MapView? = null
     private val styleListener = MapView.OnDidFinishLoadingStyleListener { install() }
@@ -531,8 +614,21 @@ object PickerLayer {
 
     fun clear() = set(emptyList())
 
-    /** The drawing: its ring filled and outlined, a handle on every vertex and a smaller one on every edge's middle. */
-    fun drawing(ring: List<AreaPoint>) {
+    /** T575: the squares under the shape that the area being edited holds and keeps ([heldRows]). They stay while the shape is drawn anew. */
+    fun held(rows: List<IntArray>) {
+        squares = rows.map { (z, y, x0, x1) ->
+            val (w, e) = WebMercator.xToLon(x0.toDouble(), z) to WebMercator.xToLon(x1 + 1.0, z)
+            val (n, s) = WebMercator.yToLat(y.toDouble(), z) to WebMercator.yToLat(y + 1.0, z)
+            Feature.fromGeometry(Polygon.fromLngLats(listOf(listOf(w to s, e to s, e to n, w to n, w to s).map { (lon, lat) -> Point.fromLngLat(lon, lat) }))).apply { addStringProperty("kind", "held") }
+        }
+        set(shape)
+    }
+
+    private var squares: List<Feature> = emptyList()
+    private var shape: List<Feature> = emptyList()
+
+    /** The drawing: its ring filled and outlined, a handle on every vertex and a smaller one on every edge's middle. T575: [chosen]: the corner the point controls move, filled. */
+    fun drawing(ring: List<AreaPoint>, chosen: Int? = null) {
         if (ring.size < 3) return clear()
         val closed = (ring + ring.first()).map { Point.fromLngLat(it.lon, it.lat) }
         val fs = arrayListOf(
@@ -544,6 +640,7 @@ object PickerLayer {
             fs += Feature.fromGeometry(Point.fromLngLat(m.lon, m.lat)).apply { addStringProperty("kind", "mid"); addNumberProperty("index", i) }
         }
         for ((i, p) in ring.withIndex()) fs += Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)).apply { addStringProperty("kind", "vertex"); addNumberProperty("index", i) }
+        chosen?.let { ring.getOrNull(it) }?.let { p -> fs += Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)).apply { addStringProperty("kind", "chosen") } }
         set(fs)
     }
 
@@ -573,7 +670,8 @@ object PickerLayer {
     }
 
     private fun set(fs: List<Feature>) {
-        data = FeatureCollection.fromFeatures(fs)
+        shape = fs
+        data = FeatureCollection.fromFeatures(squares + fs)
         features = fs.size
         main.post { apply() }
     }
@@ -590,6 +688,8 @@ object PickerLayer {
             fun isKind(k: String) = Expression.eq(kind, Expression.literal(k))
             val look = DetailOutline.look(DetailOutline.Level.DRAFT, io.github.jasondorjeshort.dystopo.app.AppSettings.mapOptions.night) // T366: the key's "Area being drawn"
             val COLOR = look.colour
+            val held = DetailOutline.held(io.github.jasondorjeshort.dystopo.app.AppSettings.mapOptions.night) // T575
+            style.addLayer(FillLayer(HELD, SOURCE).withFilter(isKind("held")).withProperties(PropertyFactory.fillColor(held.colour), PropertyFactory.fillOpacity(held.fill), PropertyFactory.fillAntialias(false)))
             style.addLayer(FillLayer(FILL, SOURCE).withFilter(isKind("shape")).withProperties(PropertyFactory.fillColor(COLOR), PropertyFactory.fillOpacity(look.fill)))
             style.addLayer(LineLayer(LINE, SOURCE).withFilter(isKind("edge")).withProperties(PropertyFactory.lineColor(COLOR), PropertyFactory.lineWidth(look.width)))
             style.addLayer(
@@ -602,6 +702,12 @@ object PickerLayer {
                 CircleLayer(VERTEX, SOURCE).withFilter(isKind("vertex")).withProperties(
                     PropertyFactory.circleRadius(9f), PropertyFactory.circleColor("#ffffff"),
                     PropertyFactory.circleStrokeColor(COLOR), PropertyFactory.circleStrokeWidth(3f),
+                ),
+            )
+            style.addLayer( // T575
+                CircleLayer(CHOSEN, SOURCE).withFilter(isKind("chosen")).withProperties(
+                    PropertyFactory.circleRadius(10f), PropertyFactory.circleColor(COLOR),
+                    PropertyFactory.circleStrokeColor("#ffffff"), PropertyFactory.circleStrokeWidth(3f),
                 ),
             )
         }

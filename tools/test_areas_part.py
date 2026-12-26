@@ -352,6 +352,31 @@ class Grant(unittest.TestCase):
                 part.with_parts(text, none)
 
 
+class EditShape(unittest.TestCase):
+    """T575: what the step edit-shape calls wrong."""
+    SHOWN = {"downloadTiles": 0, "freesBytes": 0}
+    GOOD = {"grown": {"shown": {**SHOWN, "downloadTiles": 300}, "came": 300, "fetched": 300, "lost": 0, "freedBytes": 0},
+            "shrunk": {"shown": {**SHOWN, "freesBytes": 1000}, "came": 0, "lost": 300, "freedBytes": 1050, "changed": 0},
+            "less": {"shown": {**SHOWN, "freesBytes": 500}, "came": 0, "lost": 60, "freedBytes": 500, "shallow": 0},
+            "undone": {"changed": False, "canSave": False, "blocks": 0, "same": True}, "refused": {"status": 409, "why": part.EDIT_TRIP_SAYS}}
+
+    def test_each_wrong_is_named(self):
+        self.assertEqual(part.edit_shape_problems(self.GOOD), [])
+        for of, more, says in (("grown", {"came": 260, "fetched": 260}, "300 tiles shown and 260 came"), ("grown", {"came": 0, "fetched": 0}, "nothing came"), ("grown", {"fetched": 310}, "310 tiles fetched"), ("grown", {"lost": 2}, "2 tiles of the old ground"),
+                               ("shrunk", {"freedBytes": 0}, "shrunk: nothing freed"), ("shrunk", {"freedBytes": 2000}, "1000 bytes shown and 2000 freed"), ("shrunk", {"changed": 3}, "3 tiles more"),
+                               ("less", {"shallow": 1}, "1 tiles gone that Less"), ("less", {"came": 4}, "4 tiles came"), ("undone", {"canSave": True}, "undone"), ("undone", {"same": False}, "undone"),
+                               ("refused", {"why": None}, "refused")):
+            bad = part.edit_shape_problems({**self.GOOD, of: {**self.GOOD[of], **more}})
+            self.assertEqual(len(bad), 1, bad)
+            self.assertIn(says, bad[0])
+
+    def test_the_shape_lies_in_one_square(self):
+        ring = [tuple(map(float, p.split(","))) for p in part.block_ring(part.CIRCLES["A"], 0.45, 0.3, 0.8, 0.7).split(";")]
+        self.assertEqual(len(ring), 4)
+        self.assertEqual({math.floor((lon + 180) / 360 * 2048) for _, lon in ring}, {math.floor((part.CIRCLES["A"][1] + 180) / 360 * 2048)})
+        self.assertEqual(max(range(4), key=lambda i: sum(ring[i])), 1, "the second point is the north-east corner")
+
+
 class Asks(unittest.TestCase):
     """T573c: what the step asks calls wrong."""
     AHEAD = {"segments": 4, "tiles": 90, "fetched": 0, "alreadyCached": 90, "inPacks": 0, "failed": 0, "bytes": 0, "changed": 0, "wants": 0}

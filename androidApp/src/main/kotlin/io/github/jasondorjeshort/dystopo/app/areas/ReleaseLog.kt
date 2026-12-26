@@ -140,7 +140,7 @@ internal class ReleaseLog<L : Any>(
             }
             try {
                 val after = change(before)
-                val gone = files ?: list.wanted(before).minus(list.wanted(after)).intersect(list.wanted(before, record))
+                val gone = files ?: list.letsGo(before, after, record)
                 made = if (gone.isEmpty && owner == null) null else entry(kind, list.nextCount, record, gone, owner)
                 made?.let { write(it, byCaller) }?.let { undo(); return Outcome.Failed(it) }
                 list.put(after, before)
@@ -308,3 +308,8 @@ internal fun freeNamed(store: BlockStore, e: ReleaseLog.Entry, plan: () -> Block
     val now = plan()
     return trunks().isEmpty() && store.all().none { h -> isFreed(h, owner) && e.blocks.shallowest(h.key) != null && (owner != null && h.meta.owner == owner || isLeft(store, h, now.act(release, h.key, h.copy))) }
 }
+
+// T575
+/** What an act that makes [after] of the list [before] lets go by its [record]: what that alone wanted and wants no more. The act and the figure shown before it ([freedBytes]) both go by this. */
+internal fun <L : Any> ReleaseList<L>.letsGo(before: L, after: L, record: String): BlockSet = wanted(before).minus(wanted(after)).intersect(wanted(before, record))
+// end T575

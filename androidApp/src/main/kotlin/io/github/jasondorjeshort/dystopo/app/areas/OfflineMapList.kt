@@ -343,9 +343,10 @@ object OfflineMapList {
     // T386 (ADR 0031): a change of detail. Its words come before the table's for the rows it concerns (a raise or a lower under
     // way); a raise that waits or stopped reads Saved or May be cleared, since the area holds its old detail whole.
     const val LOWERING = "Lowering detail"
+    const val RESHAPING = "Changing shape" // T575
     const val ADDING_DETAIL = "Adding detail"
     /** The words of a change of detail, before [AREA_WORDS]' for the rows it concerns. */
-    val DETAIL_WORDS = listOf(LOWERING, ADDING_DETAIL)
+    val DETAIL_WORDS = listOf(LOWERING, RESHAPING, ADDING_DETAIL)
     /** The row's Start on a raise of detail that waits. */
     const val START = "Start"
     // end T386
@@ -366,6 +367,8 @@ object OfflineMapList {
     // T464 (ADR 0074's amendment, ADR 0031): a download stopped at the cap's 50 MB waits for its tap, which continues it.
     /** The row's action that goes on from where the limit of one tap stopped it, in Retry's place. */
     const val CONTINUE = "Continue"
+    /** T575 (ADR 0089): opens the editor on the area's shape and detail ([AreaPicker.startEdit]). */
+    const val EDIT_SHAPE = "Edit shape"
 
     /**
      * T464: [r]'s download stopped at the cap's 50 MB and waits for its tap ([AreaDownload]'s run end: partial, the resumes stopped for
@@ -373,10 +376,10 @@ object OfflineMapList {
      * Pure, tested.
      */
     fun capWaits(r: Areas.Record): Boolean =
-        r.opaque == null && r.pack == null && r.raise == null && r.state == "partial" && r.autoResume?.stopped == AutoResume.STOP_CAP && r.error?.let(::saysCap) != false
+        r.opaque == null && r.pack == null && r.raise == null && r.state == "partial" && (r.autoResume?.stopped == AutoResume.STOP_CAP || r.autoResume?.stopped == AutoResume.STOP_REFUSED && r.error.orEmpty().startsWith(EDIT_SAVED)) && r.error?.let(::saysCap) != false
 
     /** T573a: whether [line] is one of those with which an area waits for a tap: its 50 MB or its 3,000 tiles are spent, or it never had one. */
-    fun saysCap(line: String): Boolean = line.startsWith(CAP_STOP_PREFIX) || line.startsWith(CAP_TILES_PREFIX) || line == WAITS_FOR_TAP
+    fun saysCap(line: String): Boolean = line.startsWith(CAP_STOP_PREFIX) || line.startsWith(CAP_TILES_PREFIX) || line == WAITS_FOR_TAP || line.startsWith(EDIT_SAVED) // T575: an edit is saved whether or not its download may go
 
     // end T464
 
@@ -543,6 +546,7 @@ object OfflineMapList {
             job?.actions?.forEach { a -> if (a != DownloadStatus.Action.REMOVE.label && a !in actions) actions += a }
             region?.actions?.forEach { a -> if (a != DownloadStatus.Action.REMOVE.label && a !in actions) actions += a }
             if (update && job == null && pack != null) actions += UPDATE
+            actions += EDIT_SHAPE // T575: refused with a sentence
             actions += REMOVE
         }
         val sortAt = listOfNotNull(newest?.createdAt, pack?.modifiedAt, job?.createdAt, region?.startedAt, removal?.record?.createdAt).maxOrNull() ?: 0L
@@ -586,7 +590,7 @@ object OfflineMapList {
         val (state, tone) = when {
             r.opaque != null && Areas.detailsLost(r) -> SAVED to Tone.PLAIN // T444c: a stub adopted after the store was lost keeps its tiles
             r.opaque != null -> NEEDS_NEWER to Tone.BAD
-            lowering != null -> LOWERING to Tone.BUSY // T386
+            lowering != null -> (if (lowering.shape) RESHAPING else LOWERING) to Tone.BUSY // T386, T575
             job != null && raise != null -> percentWord(ADDING_DETAIL, job.percent) to Tone.BUSY // T386
             raise != null && (r.state == "pending" || r.state == "downloading") -> WAITING to Tone.BUSY // T386
             raise != null -> if (r.pinned) SAVED to Tone.GOOD else MAY_BE_CLEARED to Tone.PLAIN // T386: its old detail is whole
@@ -613,6 +617,7 @@ object OfflineMapList {
             else { detail += NeedsNewerApp.USER_SENTENCE; detail += r.opaque.reason }
             detail += areaDetailLines(r.area)
             actions += SHOW_ON_MAP
+            actions += EDIT_SHAPE // T575: refused with a sentence that says what to do
             actions += REMOVE
         } else {
             detail += if (io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.area)) HOLDS_MAIN_ROADS else if (r.id in i.routesNearEnds) HOLDS_TILES_NEAR_ENDS else HOLDS_TILES // T432; T449
@@ -662,6 +667,7 @@ object OfflineMapList {
                 if (build?.state == "cancelled") actions += BUILD_ROUTES // T473
                 actions += RENAME
             }
+            actions += EDIT_SHAPE // T575: also while it downloads, and where it is refused with a sentence
             actions += REMOVE
         }
         return Row(AREA + r.id, r.name, r.bytes, state, tone, detail, actions, r.area.bounds.toList(), null, r.id, r.createdAt, level = recordLevel(r).takeUnless { io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.heldArea) }) // T449: no map level, as a roads row
@@ -746,6 +752,7 @@ object OfflineMapList {
     fun loweringLine(x: Areas.Lowering, indexing: Boolean): String = when {
         x.total != null && x.total > 0 -> String.format(Locale.US, "Freeing: %,d of %,d %s", x.done, x.total, if (x.total == 1) "tile" else "tiles")
         indexing -> INDEXING_LINE
+        x.shape -> "Saving the new shape" // T575
         else -> "Lowering to ${x.to}"
     }
 

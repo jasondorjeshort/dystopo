@@ -234,7 +234,10 @@ internal object AreaLoop {
 
     /** The blocks that [ask] means of the source in use, and what a pass over them would bring now ([Reconciler.cost]: not on a thread that draws). */
     fun asked(ask: AreaAsk): BlockSet = loop.asked(ask)
-    fun cost(ask: AreaAsk): LoopApp.Cost = loop.cost(ask)
+    fun cost(ask: AreaAsk, instead: String? = null): LoopApp.Cost = loop.cost(ask, instead)
+
+    /** T575: whether something that [ask] asks for is not on the phone ([Reconciler.lacks]). */
+    fun lacks(ask: AreaAsk): Boolean = loop.lacks(ask)
 
     /** For a debug route: what the automatic refresh would fetch now ([Reconciler.planned]), and that [keys] are held back. */
     fun planned(anyway: Boolean): Pair<BlockRefreshPlan, Map<String, Int>>? = loop.planned(anyway)

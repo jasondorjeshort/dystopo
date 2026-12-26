@@ -4159,6 +4159,132 @@ def step_asks(ctx):
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T573c
 
+# T575
+EDIT_OFF = 0.10  # how far the line shown before Save may be from what was freed
+EDIT_TRIP_SAYS = "This area follows a trip. Change the trip's route or its width instead."
+
+
+def block_ring(at, x0, y0, x1, y1):
+    """A polygon in the z11 square that holds [at] (lat, lon), its sides in shares of that square: `lat,lon;...` from the north-west, clockwise."""
+    n = 1 << 11
+    lat, lon = at
+    x = math.floor((lon + 180) / 360 * n)
+    y = math.floor((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)
+    p = lambda fx, fy: "{:.6f},{:.6f}".format(math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + fy) / n)))), (x + fx) / n * 360 - 180)
+    return ";".join((p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)))
+
+
+def edit_shape_problems(r):
+    """What the edits of step edit-shape did wrong. The line's bytes to come are typical ones, so what came is judged by its tiles."""
+    bad = []
+    grown, shrunk, less_ = r["grown"], r["shrunk"], r["less"]
+    if not grown["came"] or not grown["shown"]["downloadTiles"]:
+        bad.append("grown: nothing came")
+    elif abs(grown["came"] - grown["shown"]["downloadTiles"]) > EDIT_OFF * grown["came"]:
+        bad.append(f"grown: {grown['shown']['downloadTiles']} tiles shown and {grown['came']} came")
+    if grown["lost"] or grown["fetched"] > grown["came"]:
+        bad.append(f"grown: {grown['lost']} tiles of the old ground lost, {grown['fetched']} tiles fetched for {grown['came']} new ones")
+    for name, d in (("shrunk", shrunk), ("less", less_)):
+        if not d["freedBytes"]:
+            bad.append(f"{name}: nothing freed")
+        elif abs(d["freedBytes"] - d["shown"]["freesBytes"]) > EDIT_OFF * d["freedBytes"]:
+            bad.append(f"{name}: {d['shown']['freesBytes']} bytes shown and {d['freedBytes']} freed")
+        if d["came"] or d["shown"]["downloadTiles"]:
+            bad.append(f"{name}: {d['came']} tiles came")
+    if shrunk["changed"]:
+        bad.append(f"shrunk: {shrunk['changed']} tiles more or fewer than before it was grown")
+    if less_["shallow"]:
+        bad.append(f"less: {less_['shallow']} tiles gone that Less detail keeps")
+    u = r["undone"]
+    if u["changed"] or u["canSave"] or u["blocks"] or not u["same"]:
+        bad.append(f"undone: {json.dumps(u)}")
+    if r["refused"].get("why") != EDIT_TRIP_SAYS:
+        bad.append(f"refused: {json.dumps(r['refused'])[:200]}")
+    return bad
+
+
+def step_edit_shape(ctx):
+    """T575: an area at Mount Rainier edited as its row's Edit shape does: a corner taken into the next square by the card's point controls and
+    back again, then Less detail, each saved and compared with the line shown before; an edit undone; a trip's corridor refused."""
+    r = {"frames": []}
+    ctx.only()
+    q = "ring=" + urllib.parse.quote(block_ring(CIRCLES["A"], 0.45, 0.3, 0.8, 0.7)) + "&detail=medium&name=" + urllib.parse.quote("T575 area")
+    area = ctx.ask("/areas/download?parts=before&state=partial&" + q, "POST", 120)["id"]
+    ctx.ask(f"/areas/{area}/retry", "POST", 120)
+    ctx.whole(area, "the area to edit")
+    first = ctx.blocks()
+
+    def opened():
+        """The row's Edit shape, as a tap; the card once it has counted."""
+        row = next(x["id"] for x in ctx.ask("/areas/rows")["rows"] if x.get("recordId") == area)
+        ctx.ask(f"/areas/rows/action?id={urllib.parse.quote(row)}&action={urllib.parse.quote('Edit shape')}", "POST", 120)
+        return ctx.ask("/areas/picker?wait=60000", timeout=120)
+
+    def corner(side, over):
+        """The north-east corner in steps to [side] until its longitude is [over]; the card once it has counted."""
+        j = ctx.ask("/areas/draw/point?go=next", "POST")
+        while j["drawing"]["point"] != 2:
+            j = ctx.ask("/areas/draw/point?go=next", "POST")
+        for _ in range(80):
+            if over(j["drawing"]["ring"][1][1]):
+                return ctx.ask("/areas/picker?wait=60000", timeout=120)
+            j = ctx.ask(f"/areas/draw/point?go={side}", "POST")
+        raise RuntimeError(f"80 steps {side} did not take the corner over: {j['drawing']['pointLine']}")
+
+    def saved(j, name):
+        """Save, and the download it starts: what the card showed, what came and what went."""
+        nonlocal area
+        r["frames"].append(ctx.window(name))
+        before, shown = ctx.blocks(), {**j["editing"], "line": j["fetchLine"]}
+        s = ctx.ask("/areas/picker/download", "POST", 600)
+        area = s["id"]
+        fetched = (ctx.whole(area, "the edited area").get("fetched") or 0) if s.get("started") else 0
+        after = ctx.blocks()
+        gone = less(before, after)
+        return {"shown": {k: shown.get(k) for k in ("line", "downloadTiles", "downloadBytes", "freesBytes", "heldSquares")}, "came": len(less(after, before)), "fetched": fetched, "lost": len(gone),
+                "cameBytes": sum(v[0] for v in less(after, before).values()), "freedBytes": sum(v[0] for v in gone.values())}, before, after
+
+    j = opened()
+    east = j["drawing"]["ring"][1][1]
+    edge = math.floor((CIRCLES["A"][1] + 180) / 360 * 2048 + 1) / 2048 * 360 - 180  # where the next square begins
+    j = corner("east", lambda lon: lon > edge + 0.03)
+    r["grown"], _, _ = saved(j, "edit-shape-grow")
+
+    opened()
+    j = corner("west", lambda lon: lon <= east + 0.01)
+    r["shrunk"], _, after = saved(j, "edit-shape-shrink")
+    r["shrunk"]["changed"] = len(less(first, after)) + len(less(after, first))
+
+    j = opened()
+    j = ctx.ask("/areas/picker?detail=less&wait=60000", "POST", 120)
+    r["less"], before, after = saved(j, "edit-shape-less")
+    r["less"]["shallow"] = sum(1 for k in less(before, after) if int(k.rsplit("/", 3)[1]) <= 13)
+
+    before = ctx.blocks()
+    opened()
+    ctx.ask("/areas/draw/point?go=next", "POST")
+    ctx.ask("/areas/draw/point?go=north", "POST")
+    j = ctx.ask("/areas/draw/undo?wait=60000", "POST", 120)
+    r["frames"].append(ctx.window("edit-shape-undone"))
+    r["undone"] = {"changed": j["editing"]["changed"], "canSave": j["canDownload"], "line": j["fetchLine"]}
+    ctx.ask("/areas/picker/cancel", "POST")
+    r["undone"].update(blocks=len(less(before, ctx.blocks())), same=any(a["id"] == area for a in ctx.tile_areas()))
+
+    line = ctx.ask("/areas/download?parts=before&state=partial&bufferM=500&detail=less&name=T575%20line&line=46.78,-121.74;46.80,-121.72", "POST", 120)["id"]
+    try:
+        row = next(x["id"] for x in ctx.ask("/areas/rows")["rows"] if x.get("recordId") == line)
+        ctx.ask("/areas/ui?show=true&detail=" + urllib.parse.quote(row), "POST")
+        st, j, err = ctx.dev.call(f"/areas/rows/action?id={urllib.parse.quote(row)}&action={urllib.parse.quote('Edit shape')}", "POST", 60)
+        r["refused"] = {"status": st, "why": (j or {}).get("error") or err}
+        time.sleep(1.5)
+        r["frames"].append(ctx.window("edit-shape-refused"))
+    finally:
+        ctx.ask(f"/areas/{line}", "DELETE", 120)
+        ctx.ask("/packs/ui?show=false", "POST")
+    bad = edit_shape_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T575
+
 
 STEPS = {
     "circle-full": step_circle_full,  # T571
@@ -4173,6 +4299,7 @@ STEPS = {
     "parts-older": step_parts_older,  # T573b
     "unfinished": step_unfinished,  # T573b
     "asks": step_asks,  # T573c
+    "edit-shape": step_edit_shape,  # T575
     "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a
     "pieces-on-use": step_pieces_on_use,  # T578b

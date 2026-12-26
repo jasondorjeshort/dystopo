@@ -96,6 +96,9 @@ import kotlin.concurrent.thread
  *   switch access step up and down without a drag ([stepRadius]);
  * - **a country** ([Mode.Country], [openCountry], from the list in [CountryListPane]): its outline, no handles, its detail to choose.
  *
+ * T575: it also edits an area on the phone ([startEdit], a row's "Edit shape"), as the polygon or the circle it is: the line says what
+ * Save fetches and frees ([EditCount]), and the squares of the map that the area holds are tinted.
+ *
  * Every shape downloads as an area of tiles ([AreaDownload]), at one of four details ([PICKER_DETAILS]): full, medium (T157:
  * elevation to z13, vector to z14), less, and (T449) main roads only (z7 alone, its major roads and no terrain). A polygon and a
  * circle open at the detail for their size ([regionDetail], [circleDetail]), a country at the deepest that fits the budget ([countryDetail]).
@@ -143,6 +146,18 @@ object AreaPicker {
     /** Why the last Download did not start. */
     var downloadError by objectStateOf<String?>(null)
         private set
+    /** T575: the area on the phone whose shape and detail are edited ([startEdit]); null: a new one is made. */
+    internal var editing by objectStateOf<Editing?>(null)
+        private set
+    /** T575: Save was tapped and the list is not yet saved. */
+    var saving by objectStateOf(false)
+        private set
+    /** T575: the row ([OfflineMapList.Row.id]) whose "Edit shape" was refused, and why: said under its actions. */
+    var editRefused by objectStateOf<Pair<String, String>?>(null)
+
+    /** T575: what the editor opened on: the area [id] as [stored], its [form] as the handles show it, its [detail] (the nearest of the choices) and its [name]. */
+    internal class Editing(val id: String, val stored: AreaOfInterest, val form: EditForm, val detail: String, val name: String)
+
     /** T366: the levels the card's key lists ([PickerKey]: the outlines in view, and the area being drawn), as last drawn. */
     var keyLevels by objectStateOf<List<DetailOutline.Level>>(emptyList())
         internal set
@@ -171,6 +186,8 @@ object AreaPicker {
         val roads: AreaDownload.Plan? = null,
         val fetch: Map<String, AreaFetch> = emptyMap(),
         val kept: Set<String> = emptySet(),
+        /** T575: of an area being edited: what Save does. The plans are not made then. */
+        val edit: EditCount? = null,
     ) {
         /** T157: the plan of [detail] (`full`, `medium`, `less`; T449 `roads`). */
         fun plan(detail: String): AreaDownload.Plan? = when (detail) {
@@ -246,6 +263,85 @@ object AreaPicker {
         replan()
     }
 
+    // T575
+    /**
+     * T575: "Edit shape" on the row of area [id]: the editor on its shape and detail as they are stored. Throws, with the sentence for the
+     * user, where that cannot be edited ([editRefusal]). It looks through the blocks on the phone: not on the UI thread.
+     */
+    fun startEdit(id: String) {
+        val r = Areas.get(id)?.takeIf { it.id == id } ?: throw NoSuchElementException(EDIT_GONE)
+        Areas.editRefusal(r)?.let { throw IllegalStateException(it) }
+        val stored = r.stored
+        val form = EditForm.of(stored.shape) ?: throw IllegalStateException(EDIT_OUTLINES)
+        val detail = AreaDetail.of(stored)?.key ?: OfflineMapList.recordLevel(r).key.takeIf { it in PICKER_DETAILS } ?: DETAIL_LESS
+        DystopoApp.instance.map.onMain {
+            leaveMode()
+            backToSheet = true
+            Areas.screenOpen = true
+            editRefused = null
+            detailChoice = null
+            name = r.name
+            editing = Editing(r.id, stored, form, detail, r.name)
+            remember()
+            when (form) {
+                is EditForm.Ring -> {
+                    mode = Mode.Draw
+                    fit(stored.bounds)
+                    AreaDraw.begin(form.points) // replans
+                }
+                is EditForm.Circle -> {
+                    val a = Mode.Around(form.center, form.radiusM)
+                    mode = a
+                    AreaDraw.beginCircle()
+                    PickerLayer.circle(aroundArea(a), edgeOf(a))
+                    fit(circleFit(aroundArea(a).bounds))
+                    replan()
+                }
+            }
+        }
+    }
+
+    /** T575: the shape in view with the detail chosen, as what it makes of the area being edited [e]. */
+    private fun editedNow(e: Editing, m: Mode, ring: List<AreaPoint>, detail: String?): AreaOfInterest {
+        val now = if (m is Mode.Around) EditForm.Circle(m.center, m.radiusM) else EditForm.Ring(ring)
+        return editedArea(e.stored, e.form, now, detail?.takeIf { it != e.detail }?.let { AreaDetail.byKey(it) })
+    }
+
+    /** T575: a detail is tapped. An edit's figures are of the one shown, so they are counted again. */
+    fun choose(detail: String) {
+        detailChoice = detail
+        if (editing != null) replan()
+    }
+
+    /** T575: the name in the field is another than the area has. */
+    private fun renamed(): Boolean = editing.let { e -> e != null && name.trim().let { it.isNotEmpty() && it != e.name } }
+
+    /** T575: the edit's live line, "Downloads 40 MB, frees 12 MB"; null while the shape in view is counted. */
+    fun editLineOf(s: Summary?): String? = s?.edit?.takeIf { current(s) }?.line(renamed())
+
+    /** T575: Save may go: what is shown is of the shape in view, something is changed, and nothing refuses it. */
+    fun canSave(s: Summary?): Boolean = editing != null && !saving && s != null && s.revision == asked && s.edit.let { it != null && it.refusal == null && (it.changed || renamed()) }
+
+    /** T575: the edit in view is saved ([reshape]); the card goes once the list is on the disk. */
+    private fun save(): Map<String, Any?> {
+        class Pick(val e: Editing?, val count: EditCount?, val label: String, val goes: Boolean)
+        val app = DystopoApp.instance
+        val k = app.map.onMain {
+            val s = summary
+            Pick(editing, s?.edit?.takeIf { s.revision == asked && !saving }, name.trim(), canSave(s)).also { if (it.goes) { saving = true; downloadError = null } }
+        }
+        check(k.e != null && k.count != null) { "nothing planned yet: the shape in view is still being measured" }
+        check(k.goes) { k.count.refusal ?: EDIT_NOTHING }
+        fun over() = app.map.onMain { if (editing === k.e) { close(); Areas.screenOpen = true } }
+        return try {
+            Areas.reshape(k.e.id, k.count.area, k.label, onSaved = ::over).also { over() }
+        } catch (e: RuntimeException) {
+            main.post { if (editing === k.e) { saving = false; downloadError = e.message } }
+            throw e
+        }
+    }
+    // end T575
+
     /** The circle's radius (10 m to 20 km), the camera fitted again. */
     fun setRadius(m: Double) {
         val a = mode as? Mode.Around ?: return
@@ -306,6 +402,9 @@ object AreaPicker {
         session++
         AreaDraw.end()
         PickerLayer.clear()
+        editing = null // T575
+        saving = false
+        PickerLayer.held(emptyList())
         summary = null
         lastFit = null
         downloadError = null
@@ -318,7 +417,7 @@ object AreaPicker {
     /** [AreaDraw]'s ring changed: redrawn, and counted again. */
     fun drawingChanged() {
         if (mode != Mode.Draw) return
-        PickerLayer.drawing(AreaDraw.ring)
+        PickerLayer.drawing(AreaDraw.ring, AreaDraw.chosen)
         replan()
     }
 
@@ -331,9 +430,12 @@ object AreaPicker {
         val m = mode ?: return
         val ring = AreaDraw.ring
         val label = name.ifBlank { null }
+        val e = editing // T575
+        val chosen = detailChoice
         planner.execute {
             if (rev != revision) return@execute // a newer shape is waiting
             try {
+                if (e != null) return@execute publish(open, Summary(rev, null, null, false, null, edit = Areas.editCount(e.id, editedNow(e, m, ring, chosen))))
                 when (m) {
                     Mode.Draw -> countAll(rev, open, AreaDraw.area(ring, label))
                     is Mode.Around -> countAll(rev, open, aroundArea(m, label))
@@ -388,7 +490,13 @@ object AreaPicker {
         send(false)
     }
 
-    private fun publish(open: Long, s: Summary) = main.post { if (open == session && s.revision >= (summary?.revision ?: 0L)) summary = s }
+    private fun publish(open: Long, s: Summary) {
+        main.post {
+            if (open != session || s.revision < (summary?.revision ?: 0L)) return@post
+            summary = s
+            s.edit?.let { PickerLayer.held(it.held) } // T575
+        }
+    }
 
     /** T449: [area]'s shape at "Main roads only" ([AreaDetail.ROADS]), planned as the other details are. */
     private fun roadsPlan(area: AreaOfInterest): AreaDownload.Plan = AreaDownload.plan(area.at(AreaDetail.ROADS), withLessDetail = false)
@@ -411,7 +519,7 @@ object AreaPicker {
     // ---- what the card says ----
 
     /** The detail shown: the user's choice, else the opening rule's ([regionDetail], [circleDetail]), for a country the deepest that fits. */
-    fun detailOf(s: Summary?): String = detailChoice ?: when (val m = mode) {
+    fun detailOf(s: Summary?): String = detailChoice ?: editing?.detail ?: when (val m = mode) {
         Mode.Draw -> drawDetail
         is Mode.Around -> circleDetail(m.radiusM)
         Mode.Countries, null -> DETAIL_FULL
@@ -495,7 +603,7 @@ object AreaPicker {
     }
 
     /** The card's title: what the entrance said, or the country's name. */
-    fun titleOf(m: Mode): String = when (m) {
+    fun titleOf(m: Mode): String = if (editing != null) OfflineMapList.EDIT_SHAPE else when (m) {
         is Mode.Around -> m.place?.let { "$AROUND_PLACE $it" } ?: AROUND_HERE
         is Mode.Country -> Countries.byCode(m.code)?.name ?: CHOOSE_COUNTRY
         Mode.Countries -> CHOOSE_COUNTRY
@@ -507,6 +615,7 @@ object AreaPicker {
      * cap, this tap's share of it. Throws, with nothing recorded or fetched, while the shape in view is still counted and where it is refused.
      */
     fun download(): Map<String, Any?> {
+        if (editing != null) return save() // T575
         class Pick(val plan: AreaDownload.Plan?, val ready: Boolean, val label: String, val refusal: String?)
         val app = DystopoApp.instance
         val k = app.map.onMain { summary.let { s -> Pick(planOf(s), ready(s), name.trim(), refusalOf(s)) } }
@@ -527,7 +636,7 @@ object AreaPicker {
         val s = summary
         val p = planOf(s)
         val m = mode
-        return linkedMapOf(
+        val out = linkedMapOf<String, Any?>(
             "mode" to m?.key, "shape" to m?.shape, "title" to m?.let { titleOf(it) }, "sheetOpen" to Areas.screenOpen, "backToSheet" to backToSheet,
             "name" to name, "detail" to detailOf(s), "detailChosen" to detailChoice,
             "revision" to revision, "plannedRevision" to s?.revision, "planned" to (s != null && s.revision == revision && !s.fullPending),
@@ -558,6 +667,15 @@ object AreaPicker {
             "camera" to linkedMapOf("easing" to easing(), "back" to before?.camera?.let { c -> listOf(c.target?.latitude, c.target?.longitude, c.zoom) }, "handlesInReach" to AreaDraw.handlesInReach()),
             "fit" to lastFit?.let { linkedMapOf("box" to listOf(it.minLon, it.minLat, it.maxLon, it.maxLat), "centre" to listOf(it.centerLat, it.centerLon)) },
         )
+        editRefused?.let { out["editRefused"] = it.second } // T575
+        editing?.let { e -> // T575: the same names where they mean the same
+            val c = s?.edit
+            out += linkedMapOf(
+                "editing" to linkedMapOf("id" to e.id, "name" to e.name, "detail" to e.detail) + c?.json().orEmpty().mapKeys { (k, _) -> if (k == "id") "newId" else k },
+                "fetchLine" to editLineOf(s), "refusal" to c?.refusal, "refused" to (c?.refusal != null), "canDownload" to canSave(s), "tapsLine" to c?.tapsLine, "button" to SAVE, "id" to c?.area?.id, "saving" to saving,
+            )
+        }
+        return out
     }
 
     /** T140: how long the fetch takes at the last download's speed; null before the first, and with nothing to fetch. */
@@ -889,6 +1007,7 @@ internal fun PickerCard() {
                 AreaPicker.Mode.Draw -> {
                     BasicText(DRAW_HINT, style = TextStyle(color = Muted, fontSize = 12.sp))
                     CardAction("Undo", if (AreaDraw.canUndo) Link else Muted) { AreaDraw.undo() }
+                    PointLine() // T575
                 }
                 is AreaPicker.Mode.Around -> {
                     BasicText(CIRCLE_HINT, style = TextStyle(color = Muted, fontSize = 12.sp))
@@ -933,8 +1052,13 @@ private fun PickerKey() {
         }
     }
     val levels = AreaPicker.keyLevels
-    if (levels.isEmpty()) return
+    val held = AreaPicker.summary?.edit?.held.orEmpty().isNotEmpty() // T575: the tinted squares
+    if (levels.isEmpty() && !held) return
     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (held) Row(verticalAlignment = Alignment.CenterVertically) {
+            LookSwatch(DetailOutline.held(night), night)
+            BasicText(DetailOutline.HELD_LABEL, style = TextStyle(color = Muted, fontSize = 12.sp))
+        }
         for (l in levels) Row(verticalAlignment = Alignment.CenterVertically) {
             LevelSwatch(l, night)
             BasicText(l.label, style = TextStyle(color = Muted, fontSize = 12.sp))
@@ -983,7 +1107,7 @@ private fun DetailChoice(s: AreaPicker.Summary?) {
     FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (d in PICKER_DETAILS) {
             val on = d == shown
-            Box(Modifier.heightIn(min = 48.dp).selectable(selected = on, role = Role.RadioButton) { AreaPicker.detailChoice = d }.testTag("pickerDetail:$d"), contentAlignment = Alignment.Center) {
+            Box(Modifier.heightIn(min = 48.dp).selectable(selected = on, role = Role.RadioButton) { AreaPicker.choose(d) }.testTag("pickerDetail:$d"), contentAlignment = Alignment.Center) {
                 BasicText(
                     AreaPicker.detailLabelOf(s, d),
                     style = TextStyle(color = if (on) Color.White else Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold),
@@ -1004,6 +1128,7 @@ private fun SummaryLines() {
     val s = AreaPicker.summary
     AreaPicker.downloadError?.let { BasicText(it, style = TextStyle(color = Red, fontSize = 12.sp)) }
     s?.error?.let { BasicText(it, style = TextStyle(color = Red, fontSize = 13.sp)); return }
+    if (AreaPicker.editing != null) { EditLines(s) { if (io.github.jasondorjeshort.dystopo.app.tracking.NotificationPrompt.shouldAsk(context)) notificationAsk.launch(io.github.jasondorjeshort.dystopo.app.tracking.NotificationPrompt.PERMISSION) }; return } // T575
     AreaPicker.heldLineOf(s)?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 13.sp)) } // T343: what the phone holds here, first
     DetailChoice(s)
     val current = AreaPicker.current(s) // T574: after a drag, not the former shape's refusals either
@@ -1032,6 +1157,59 @@ private fun SummaryLines() {
         )
     }
 }
+
+// T575
+/** T575: an edit's detail, its live line of what Save fetches and frees, and Save or why not. [asks]: the notification's permission, before the first download. */
+@Composable
+private fun EditLines(s: AreaPicker.Summary?, asks: () -> Unit) {
+    DetailChoice(s)
+    val current = AreaPicker.current(s)
+    val count = s?.edit?.takeIf { current }
+    BasicText(AreaPicker.editLineOf(s) ?: EDIT_SIZES, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold))
+    if (count?.waits == true) BasicText(EDIT_WAITS, style = TextStyle(color = Ink, fontSize = 13.sp))
+    count?.tapsLine?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 13.sp)) }
+    count?.refusal?.let { BasicText(it, style = TextStyle(color = Red, fontSize = 12.sp)); return }
+    val ready = AreaPicker.canSave(s)
+    Box(
+        Modifier.heightIn(min = 48.dp).clickable(enabled = ready, role = Role.Button) {
+            if ((s?.edit?.cost?.downloads?.tiles ?: 0L) > 0L) asks()
+            thread(name = "picker-save") { runCatching { AreaPicker.download() } }
+        },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        BasicText(
+            SAVE, style = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold),
+            modifier = Modifier.background(if (ready) Teal else Waiting, RoundedCornerShape(16.dp)).padding(horizontal = 18.dp, vertical = 7.dp),
+        )
+    }
+}
+
+/**
+ * T575: a polygon's corners without a drag, for TalkBack and switch access: one is chosen by Previous and Next and moved a step to one side
+ * ([AreaDraw.step]). What each did is spoken.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PointLine() {
+    val units = AppSettings.units
+    val ring = AreaDraw.ring
+    if (ring.size < 3) return
+    BasicText(AreaDraw.pointLine ?: pointsLine(ring.size), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = Ink, fontSize = 13.sp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        PointButton(POINT_PREVIOUS) { AreaDraw.choose(-1) }
+        PointButton(POINT_NEXT) { AreaDraw.choose(1) }
+        if (AreaDraw.chosen != null) for (d in PointStep.entries) PointButton(d.label) { AreaDraw.step(d, units) }
+    }
+    if (AreaDraw.chosen != null) BasicText("$POINT_STEP ${stepText(stepM(ring, units), units)}", style = TextStyle(color = Muted, fontSize = 12.sp))
+}
+
+@Composable
+private fun PointButton(text: String, onClick: () -> Unit) {
+    Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+        BasicText(text, style = TextStyle(color = Link, fontSize = 13.sp, fontWeight = FontWeight.Bold))
+    }
+}
+// end T575
 
 @Composable
 private fun CardAction(text: String, color: Color = Link, onClick: () -> Unit) {
