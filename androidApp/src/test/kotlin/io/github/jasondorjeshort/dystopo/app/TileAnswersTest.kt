@@ -151,6 +151,85 @@ class TileAnswersTest {
         }
     }
 
+    /** What the map keeps of one tile, as its store on the phone does: an answer without a tag leaves the tag of the answer before beside the new bytes. */
+    private inner class MapStore {
+        var tag: String? = null
+        var shows: Long? = null
+
+        fun ask(status: Int = 200, wider: Int? = null, meanwhile: () -> Unit = {}): Int {
+            val r = answers.answer("contours", z, x, y, tag) {
+                val made = size
+                meanwhile()
+                TileResult(status, "application/x-protobuf", if (status == 200) made.toString().toByteArray() else ByteArray(0), wider)
+            }
+            if (r.status != 304) shows = if (r.status == 200) r.body.decodeToString().toLong() else null
+            r.headers["ETag"]?.let { tag = it }
+            return r.status
+        }
+    }
+
+    private fun holdsNow(what: Long, download: Boolean) {
+        size = what
+        moves++
+        downloading = download
+    }
+
+    /** An area comes, goes and comes again with the same tiles: the map is given them again, whatever it was given in between. */
+    private fun comesAgain(between: MapStore.() -> Unit) {
+        val map = MapStore()
+        holdsNow(100, download = true)
+        map.ask()
+        assertEquals(100L, map.shows)
+        map.between()
+        assertTrue(map.shows != 100L, "the area is gone")
+        holdsNow(100, download = true)
+        assertEquals(200, map.ask(), "what the map has is not the area's")
+        assertEquals(100L, map.shows)
+        assertEquals(304, map.ask(), "and now it is")
+    }
+
+    @Test
+    fun anAreaThatComesAgainIsDrawnAfterAnAnswerWithoutADownload() = comesAgain {
+        holdsNow(7, download = false)
+        ask()
+    }
+
+    @Test
+    fun anAreaThatComesAgainIsDrawnWhereNothingWasMeanwhile() = comesAgain {
+        holdsNow(7, download = false)
+        ask(status = 404)
+    }
+
+    @Test
+    fun anAreaThatComesAgainIsDrawnOverAWiderZoom() = comesAgain {
+        holdsNow(7, download = true)
+        ask(wider = 12)
+    }
+
+    @Test
+    fun anAreaThatComesAgainIsDrawnOverATileWhoseCopyChangedWhileItWasMade() = comesAgain {
+        holdsNow(7, download = true)
+        ask { landed() }
+    }
+
+    /** An answer without a tag of its own tells an ask that brought one so, with a tag no copy has; an ask that brought none, and an error, get none. */
+    @Test
+    fun anAnswerWithoutATagOfItsOwnTakesTheMapsTagAway() {
+        val none = "\"none\""
+        val tag = assertNotNull(ask().headers["ETag"])
+        assertTrue(Regex("\"[0-9a-f]{8}\"").matches(tag), "no copy's tag is $none")
+        downloading = false
+        landed()
+        assertNull(ask().headers["ETag"])
+        assertEquals(none, ask(has = tag).headers["ETag"])
+        ask(has = none).let { assertEquals(200 to none, it.status to it.headers["ETag"]) }
+        assertNull(answers.answer("contours", z, x, y, tag) { TileResult(503, "text/plain", ByteArray(0)) }.headers["ETag"], "the map keeps its bytes, and their tag is right")
+        downloading = true
+        val now = ask(has = none)
+        assertEquals(200, now.status)
+        assertEquals(304, ask(has = assertNotNull(now.headers["ETag"])).status)
+    }
+
     @Test
     fun theTagIsGivenDuringADownloadAndOnlyForATileThatDidNotChangeMeanwhile() {
         val tag = assertNotNull(ask().headers["ETag"])
