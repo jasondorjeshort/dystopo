@@ -71,6 +71,7 @@ class RouteStepsTest {
             s.done = came.size
             s.built.set(if (byOthers) 0 else s.done)
             s.status = if (steps == cancelled) "cancelled" else "ready"
+            if (steps == cancelled) s.plan.cancelled = true
         }
         fun run(user: Boolean = true, before: RouteSteps.Course = RouteSteps.Course()) = RouteSteps(this, user, before).run()
     }
@@ -274,6 +275,9 @@ class RouteStepsTest {
         assertEquals(RouteSteps.MOST_ROUNDS to RouteSteps.MOST_ROUNDS + 1, out.rounds to app.routes)
         assertEquals(listOf(Square(309, 700)), out.gaps, "by the bound, with a block of its way still to build")
         assertEquals(listOf(b), App({ long }, joined = { clear(b) }, builds = false).run().gaps, "by a cancel")
+        val stopped = App({ long }, joined = { clear(b) }, better = { far(3) }, failing = setOf(b), cancelled = 1)
+        assertEquals(listOf(b), stopped.run().gaps)
+        assertEquals(1, stopped.routes, "a cancelled round that brought nothing has the drive planned no more")
         // Shown while its round is built: the next plan of the card knows what the round is measured by.
         val shown = App({ long }, joined = { clear() }, better = { far(30) }, soon = false).run()
         assertEquals(far(24), shown.ask?.blocks)

@@ -189,15 +189,18 @@ class RoutesOnUseTest {
     @Test
     fun aJoinedDrivesOwnBlocksAreThoseOfTheMapsAtItsEnds() {
         fun mid(x: Int) = WebMercator.yToLat(700.5, 11) to WebMercator.xToLon(300.5 + x, 11)
-        fun unbuilt(row: String, start: Boolean = true, end: Boolean = true): List<Square> {
-            val (a, b) = mid(0) to mid(row.length - 1)
+        fun unbuilt(vararg rows: String, start: Boolean = true, end: Boolean = true): List<Square> {
+            val (a, b) = mid(0) to mid(rows[0].length - 1)
             val r = RouteResult.Found(Crow.plan(a.first, a.second, b.first, b.second, null))
-            return RouteStop.joined(r, listOf(start, end), at(Ground(row))).also { assertFalse(it.straight) }.unbuilt
+            return RouteStop.joined(r, listOf(start, end), at(Ground(*rows))).also { assertFalse(it.straight) }.unbuilt
         }
         assertEquals(listOf(sq(1, 0), sq(3, 0), sq(6, 0)), unbuilt("#o#o..o#"))
         assertEquals(listOf(sq(1, 0)), unbuilt("#o.o.##"), "another map's ground on the way does not hang together with either end")
         assertEquals(listOf(sq(5, 0)), unbuilt("#o...o#", start = false), "nor is there anything to build at an end whose map is no pieces")
         assertEquals(emptyList(), unbuilt("##..##"))
+        // The ground of an end's map that the route leaves and comes back to hangs together beside it.
+        assertEquals(listOf(sq(1, 0), sq(3, 0), sq(6, 0)), unbuilt("#o.o..o#", "####...."))
+        assertEquals(listOf(sq(3, 0), sq(5, 0)), unbuilt("#..o.o#", "...oooo", start = false))
         val failed = RouteStop.joined(RouteResult.Failed(RouteFailure.NOT_CONNECTED, "no route"), listOf(true, true), at(Ground("#o")))
         assertEquals(false to emptyList<Square>(), failed.straight to failed.unbuilt)
     }
