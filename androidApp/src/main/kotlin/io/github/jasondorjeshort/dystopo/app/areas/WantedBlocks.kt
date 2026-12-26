@@ -107,6 +107,9 @@ internal class WantedBlocks(
     @Synchronized
     fun takesAtMost(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> = tilesOf(r, askOf(r).most, layer)
 
+    /** T576: the tiles of [layer] of which a loose one may be [r]'s own. */
+    fun mayLieLoose(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> = takesAtMost(r, layer)
+
     private fun tilesOf(r: Areas.Record, ask: CellBlocks.Ask, layer: BlockLayer): Map<Int, TileSet> {
         val top = if (layer == BlockLayer.MAP) layer.deepest else minOf(ask.demTop ?: -1, layer.deepest)
         // As [AreaDownload.zooms] has it. The public source's elevation begins deeper, at z8; a loose tile of z6 or z7 there counts all the same.

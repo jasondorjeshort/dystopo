@@ -181,6 +181,20 @@ internal class LoopRecordsTest {
         assertFalse(a.askable || a.resumes || a.refreshes)
     }
 
+    /** T576: stopped, continued and finished, a new area stays one and is never said to hold what an older app fetched; an older one stays that. */
+    @Test
+    fun aNewAreaStaysNewThroughItsRuns() {
+        for (made in listOf(true, false)) {
+            val p = phone(rec("partial", bytes = 5).copy(madeInBlocks = made))
+            assertEquals(made, p.pass(Reconciler.Reason.NETWORK, left = 3, fetched = 2, tap = true)!!.madeInBlocks)
+            assertEquals(made, p.pass(Reconciler.Reason.CANCELLED, left = 3, tap = true)!!.madeInBlocks)
+            val done = p.pass(Reconciler.Reason.DONE, tap = true)!!
+            assertEquals("done" to made, done.state to done.madeInBlocks)
+            assertEquals(made, p.pass(Reconciler.Reason.DONE, tap = true)!!.madeInBlocks, "an update")
+            assertEquals(!made, "a" in p.book.marks)
+        }
+    }
+
     @Test
     fun aCancelIsOnTheDiskOrThrown() {
         val p = phone(rec("partial"))

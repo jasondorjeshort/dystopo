@@ -130,6 +130,8 @@ object Areas : VersionPins {
          * where the area asks counts as its own ([AreaCopies]) until all of it is here. Written only when set.
          */
         val heldInPart: Boolean = false,
+        /** T576: this app made the record, and every tile a download brought for the area went into blocks. */
+        val madeInBlocks: Boolean = false,
     ) {
         val kind: String get() = if (pack != null) "pack" else "tiles"
 
