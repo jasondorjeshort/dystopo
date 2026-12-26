@@ -276,4 +276,5 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.5.3")
     implementation("androidx.camera:camera-view:1.5.3")
     testImplementation(kotlin("test"))
+    testImplementation(project(":serverlib")) // T583a: ServerPiecesTest joins the phone's ask for a routing piece to the server that answers it
 }

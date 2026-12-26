@@ -855,6 +855,9 @@ class PieceAsks(
         /** Pure: the source at [url] as a server to ask; null for the public sources the phone reads itself and for a peer phone. */
         fun server(url: String, key: String, versions: Map<String, String>): Server? =
             if (url.startsWith("http://") || url.startsWith("https://")) Server(key, url, versions.toSortedMap().toString()) else null
+
+        /** [source], the first of the fetcher's, as a server to ask. */
+        fun server(source: io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.Source): Server? = server(source.url, source.key, source.versions)
     }
 }
 

@@ -4,8 +4,11 @@ import io.github.jasondorjeshort.dystopo.app.hash
 import io.github.jasondorjeshort.dystopo.app.HeldTiles
 import io.github.jasondorjeshort.dystopo.app.TileService
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.online.ConnectFailed
 import io.github.jasondorjeshort.dystopo.app.online.HttpReply
+import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.PieceCall
+import io.github.jasondorjeshort.dystopo.app.online.TileCache
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
@@ -13,7 +16,6 @@ import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
-import io.github.jasondorjeshort.dystopo.dem.Terrarium
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.mvt.Feature
 import io.github.jasondorjeshort.dystopo.mvt.Geometry
@@ -38,12 +40,8 @@ import io.github.jasondorjeshort.dystopo.routing.RoutingGraphBuilder
 import io.github.jasondorjeshort.dystopo.routing.TileRouter
 import io.github.jasondorjeshort.dystopo.routing.TiledGraph
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
-import java.io.ByteArrayOutputStream
-import java.io.DataOutputStream
 import java.io.File
 import java.nio.file.Files
-import java.util.zip.CRC32
-import java.util.zip.Deflater
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -79,33 +77,8 @@ class RoutePiecesTest {
 
     // ---- the tiles: `PieceRoutesTest.pack`'s ----
 
-    private fun road(x: Int, y: Int, name: String = "Road"): ByteArray {
-        fun line(cls: String, name: String, vararg p: Pair<Int, Int>) =
-            Feature(null, mapOf("class" to Value.StringValue(cls), "name" to Value.StringValue(name)), Geometry.Lines(listOf(p.map { TilePoint(it.first, it.second) })))
-        return VectorTile(listOf(Layer("transportation", listOf(
-            line("minor", "$name $y", 0 to 2048, 2048 to 2048 + x % 7 * 40, 4096 to 2048),
-            line("path", "Trail $x", 2048 to 0, 2048 to 2048 + x % 7 * 40, 2048 to 4096),
-        )))).encode()
-    }
-
-    private fun height(x: Int, y: Int): ByteArray {
-        val raw = ByteArray(256 * (1 + 256 * 3))
-        var i = 0
-        for (j in 0 until 256) { i++; for (k in 0 until 256) { val c = Terrarium.encode(1600f + (x % 8) * 20 + (y % 8) * 10 + k / 4f); raw[i++] = (c shr 16).toByte(); raw[i++] = (c shr 8).toByte(); raw[i++] = c.toByte() } }
-        val d = Deflater().apply { setInput(raw); finish() }
-        val z = ByteArrayOutputStream().also { o -> val b = ByteArray(8192); while (!d.finished()) o.write(b, 0, d.deflate(b)) }.toByteArray()
-        val out = ByteArrayOutputStream()
-        val w = DataOutputStream(out)
-        fun chunk(type: String, body: ByteArray) {
-            val t = type.toByteArray()
-            w.writeInt(body.size); w.write(t); w.write(body)
-            w.writeInt(CRC32().apply { update(t); update(body) }.value.toInt())
-        }
-        w.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
-        chunk("IHDR", ByteArrayOutputStream().also { DataOutputStream(it).run { writeInt(256); writeInt(256); write(byteArrayOf(8, 2, 0, 0, 0)) } }.toByteArray())
-        chunk("IDAT", z); chunk("IEND", ByteArray(0))
-        return out.toByteArray()
-    }
+    private fun road(x: Int, y: Int, name: String = "Road") = PieceTiles.road(x, y, name)
+    private fun height(x: Int, y: Int) = PieceTiles.height(x, y)
 
     /** A copy on the phone: its tiles by (z, x, y), which a test may change; a map when [map], else an area's. */
     private inner class Copy(val name: String, val map: Boolean, var version: String = "1", val schema: MapSchema = MapSchema.OUTDOORS, val box: PackBounds = PackBounds(-180.0, -85.0, 180.0, 85.0)) {
@@ -1460,6 +1433,10 @@ class RoutePiecesTest {
 
         /** A request given up ends only when the test says so. */
         var lingers = false
+
+        /** How long an answer is on its way. */
+        var slowMs = 0L
+        private val coming = ArrayList<Pair<Long, () -> Unit>>()
         var set: PieceAsks.Server? = PieceAsks.Server(name, "http://10.0.2.2:8765/", versions)
         val asks = PieceAsks({ url, _ ->
             urls += url
@@ -1467,9 +1444,14 @@ class RoutePiecesTest {
             val s = Square(x.toInt(), y.toInt())
             asked += s
             val f = java.util.concurrent.CompletableFuture<HttpReply>()
-            answer(s, key)?.let { r -> f.complete(HttpReply(r.status, r.body, r.after?.let { mapOf("retry-after" to "$it") }.orEmpty())) } ?: open.add(f)
+            val r = answer(s, key)
+            fun arrive() { f.complete(HttpReply(r!!.status, r.body, r.after?.let { mapOf("retry-after" to "$it") }.orEmpty())) }
+            if (r == null) open.add(f) else if (slowMs > 0) coming += now + slowMs to ::arrive else arrive()
             PieceCall(f) { closed++; if (!lingers) f.completeExceptionally(java.io.IOException("given up")) }
-        }, { now }, { set }, { f, ms -> if (!f.isDone) now += ms })
+        }, { now }, { set }, { f, ms ->
+            if (!f.isDone) now += ms
+            coming.filter { it.first <= now }.forEach { coming.remove(it); it.second() }
+        })
     }
 
     /** The build's side: what it was told, and how long it waited for pieces being built. */
@@ -1634,14 +1616,14 @@ class RoutePiecesTest {
         assertTrue(all.holds.sum() <= 18_000L, "${all.holds}")
     }
 
-    /** Over the rounds of one route: the app's own plans go on with the patience of the user's. */
-    private fun rounds(server: Server, phone: Phone, steps: List<List<Square>>, gapMs: Long = 0): Pair<Long, List<Square>> {
+    /** Over the rounds of one route: the app's own plans go on with the patience of the user's. Without [user] the first is the app's own too. */
+    private fun rounds(server: Server, phone: Phone, steps: List<List<Square>>, gapMs: Long = 0, user: Boolean = true): Pair<Long, List<Square>> {
         val t0 = server.now
         val built = ArrayList<Square>()
         val asks = RouteAsk.Asks({ emptySet() }) { }
         val store = PieceStore(pieces)
         steps.forEachIndexed { i, blocks ->
-            val s = asks.ask(blocks, RouteAsk.Plan(user = i == 0))!!
+            val s = asks.ask(blocks, RouteAsk.Plan(user = user && i == 0))!!
             val work = Bears(server, s.plan.patience)
             assertEquals(emptyMap(), s.bring(run(store, phone, work)))
             assertEquals("ready" to blocks.size, s.status to s.done)
@@ -1686,6 +1668,55 @@ class RoutePiecesTest {
         val later = Server { _, _ -> null }
         assertTrue(rounds(later, phone, row.chunked(2), gapMs = 600_000).first in 5_000L..5_100L)
         assertEquals(1, later.asked.size)
+    }
+
+    /** After a restart the app plans the restored route by itself, again each time a download ends. */
+    @Test
+    fun theAppsOwnPlansWaitOnceTooBeforeTheUserPlansAny() {
+        val phone = Phone(Copy("src", map = false).fill(*row.toTypedArray()))
+        val server = Server { _, _ -> null }
+        val (waited, built) = rounds(server, phone, row.chunked(2), gapMs = 600_000, user = false)
+        assertTrue(waited in 5_000L..5_100L, "$waited ms over three plans")
+        assertEquals(row to 1, built to server.asked.size)
+    }
+
+    /** A piece that comes is not counted against the 5 s, so it must never take longer than its build would. */
+    @Test
+    fun aRouteWaitsNoLongerForItsPiecesThanTheirBuildsTake() {
+        assertTrue(PieceAsks.SILENCE_MS <= RouteBlocks.PIECE_MS)
+        val phone = Phone(Copy("src", map = false).fill(*row.toTypedArray()))
+        val has = ready(phone, *row.toTypedArray())
+        val slow = Server { _, key -> Reply(200, has.getValue(key)) }.also { it.slowMs = 4_900 }
+        val (waited, built) = rounds(slow, phone, row.chunked(2))
+        assertEquals(emptyList(), built)
+        assertTrue(waited <= row.size * RouteBlocks.PIECE_MS, "$waited ms")
+        pieces.deleteRecursively()
+        val slower = Server { _, key -> Reply(200, has.getValue(key)) }.also { it.slowMs = 5_200 }
+        assertTrue(rounds(slower, phone, row.chunked(2), gapMs = 600_000).let { (ms, all) -> ms in 5_000L..5_100L && all == row }, "one that takes longer is given up, and no other is asked for")
+    }
+
+    /** The tile fetcher has just found the server away, as the home one is on a walk: no ask runs into its 3 s to connect. */
+    @Test
+    fun aServerKnownToBeAwayIsNotAsked() {
+        var away = false
+        val fetcher = OnlineFetcher("http://10.0.2.2:8765", TileCache(File(dir, "tiles"), 1L shl 20), { if (away) throw ConnectFailed("no route to host") else HttpReply(200, """{"osm": "1", "dem": "1"}""".toByteArray()) })
+        val from = fetcher.sourceList.first()
+        val phone = phone(from.key)
+        val has = ready(phone, west)
+        val asked = ArrayList<String>()
+        val asks = PieceAsks({ url, _ -> asked += url; PieceCall(java.util.concurrent.CompletableFuture.completedFuture(HttpReply(200, has.values.single()))) }, { 0 }, { PieceAsks.server(from) })
+        fun ask() = asks.ask(west, phone.picked.tiles(west)!!, PieceAsks.Patience.route()) {}
+        assertIs<PieceAsks.Answer.Ready>(ask(), "nothing known of it yet")
+        away = true
+        fetcher.checkVersions()
+        assertSame(PieceAsks.Answer.No, ask())
+        assertEquals(1, asked.size)
+        fetcher.retryNow()
+        assertSame(PieceAsks.Answer.No, ask(), "nobody has reached it since")
+        away = false
+        fetcher.checkVersions()
+        assertIs<PieceAsks.Answer.Ready>(ask(), "there again")
+        assertEquals(2, asked.size)
     }
 
     @Test
