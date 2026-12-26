@@ -195,7 +195,7 @@ internal class LoopPartsTest {
         val old = rec(bytes = 5).copy(area = box().withName("Rainier"), contours = true, tripId = "t", tiles = 9, blocksOnly = true, off = true)
         val update = askedRecord(old, box(), "Rainier", "work", 7L)
         assertEquals(old, update, "an update leaves the area as it is")
-        assertTrue(askedRecord(old.copy(blocksOnly = false), box(), "Rainier", "home", 7L).moved)
+        assertFalse(askedRecord(old.copy(blocksOnly = false), box(), "Rainier", "home", 7L).moved, "that is on the disk first, when its pass begins")
         for ((from, to) in listOf("failed" to "partial", "partial" to "partial", "cancelled" to "cancelled")) assertEquals(to, askedRecord(rec(from), box(), "Rainier", "home", 7L).state, "a cancel is taken back by the loop")
         val later = askedRecord(rec().copy(raise = raise.copy(deferred = true)), box(), "Rainier", "home", 7L)
         assertEquals("partial" to false, later.state to later.raise!!.deferred)

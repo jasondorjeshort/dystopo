@@ -35,6 +35,9 @@ internal class LoopRecordsTest {
         override var saved = true
         val writes = ArrayList<Areas.Record>()
 
+        /** The areas whose mark was written. */
+        val marks = ArrayList<String>()
+
         override fun records(): List<Areas.Record>? = all.takeIf { readable }
 
         override fun update(id: String, by: (Areas.Record) -> Areas.Record): Areas.Record? {
@@ -55,6 +58,14 @@ internal class LoopRecordsTest {
             writes += r
         }
 
+        override fun markMoved(id: String): Boolean {
+            if (all.none { it.id == id && !it.moved }) return true
+            if (!disk) return false
+            all = all.map { if (it.id == id) it.copy(moved = true) else it }
+            marks += id
+            return true
+        }
+
         override fun remove(id: String) { all = all.filterNot { it.id == id } }
 
         fun one() = all.single()
@@ -71,6 +82,9 @@ internal class LoopRecordsTest {
         var version = "v1"
         var changes = 0L
         val began = ArrayList<Boolean>()
+
+        /** The marks on the disk when the last pass began. */
+        var marks = emptyList<String>()
         val ended = ArrayList<Pair<Areas.Record?, Boolean>>()
 
         override fun want(r: Areas.Record) = Want(r.id, r.name, r.createdAt, emptyList())
@@ -81,7 +95,10 @@ internal class LoopRecordsTest {
         override fun estimate(r: Areas.Record) = 900L
         override fun versions() = mapOf("home" to mapOf("osm" to version))
         override fun versionChanges() = changes
-        override fun began(r: Areas.Record, auto: Boolean) { began += auto }
+        override fun began(r: Areas.Record, auto: Boolean) {
+            began += auto
+            marks = book.marks.toList()
+        }
         override fun ended(id: String, r: Areas.Record?, end: Reconciler.Ended, auto: Boolean) { ended += r to auto }
     }
 
@@ -224,6 +241,32 @@ internal class LoopRecordsTest {
             val r = phone(rec()).pass(end, left = left, tap = true, fetched = 2, why = "why")!!
             assertEquals("done", r.state, "$end")
             assertEquals("v0", r.versions["home"]!!["osm"], "$end")
+        }
+    }
+
+    /**
+     * T572b's rule: that tiles of an older app may go into blocks is on the disk before any does, whatever began the pass. Where the disk does not
+     * take it nothing begins; the tap stays, as it was thrown and not refused, and the row says why.
+     */
+    @Test
+    fun aPassWhoseMarkIsNotSavedDoesNotBegin() {
+        for (state in listOf("done", "partial")) for (tap in listOf(true, false)) {
+            val what = "$state, tap $tap"
+            val p = phone(rec(state))
+            val t = if (tap) p.asks.tap("a") else null
+            p.book.disk = false
+            assertEquals(START_NOT_SAVED, assertFailsWith<IllegalStateException>(what) { p.loop.began(p.area(), t) }.message)
+            assertEquals(false to 0, p.book.one().moved to p.app.began.size, what)
+            assertEquals(if (state == "done" && !tap) null else START_NOT_SAVED, p.book.one().error, what)
+            p.book.disk = true
+            assertTrue(p.loop.began(p.area(), t), what)
+            assertEquals(listOf("a"), p.app.marks, "$what: before a tile of it changes")
+            assertEquals(true to null, p.book.one().let { it.moved to it.error }, what)
+        }
+        // A new area, and one made in blocks, have no such tiles.
+        for (r in listOf(rec("pending"), rec("done").copy(blocksOnly = true))) phone(r).let { p ->
+            assertTrue(p.loop.began(p.area(), p.asks.tap("a")))
+            assertEquals(false to 0, p.book.one().moved to p.book.marks.size)
         }
     }
 

@@ -26,6 +26,9 @@ internal interface AreaBook {
     /** Whether the last change reached the disk. */
     val saved: Boolean
 
+    /** [Areas.Record.moved] for [id], on the disk before anybody reads it; false where the disk does not take it. */
+    fun markMoved(id: String): Boolean
+
     /** A new area that was refused leaves nothing. */
     fun remove(id: String)
 }
