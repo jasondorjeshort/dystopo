@@ -147,11 +147,15 @@ class GraphPiece(
     }
 
     /**
-     * T578d: the other end of a road cut at the border of two routing pieces read at different zooms. Each zoom's tiles draw the road
-     * with points of their own, so its two ends lie up to [GraphPieces.DEPTH_JOIN_M] apart, and the shallower tiles leave out names.
-     * Both are [cutEnd]s on the shared border that nothing of today's rule joins, of one level and class, of one name or one of them
-     * without, and a car leaving by the one can go on by the other. Each is the other's nearest such end, and neither has another
+     * T578d: the other end of a road cut at the border of two routing pieces read at different zooms. Each zoom's tiles draw the road with
+     * points of their own, so its two ends lie up to [GraphPieces.DEPTH_JOIN_M] apart, and the shallower tiles leave out names. Both are
+     * [cutEnd]s on the shared border that nothing of today's rule joins, of one level and class, of one name or one of them without, and a
+     * car leaving by the one can go on by the other. A trail of two names joins too, up to [GraphPieces.TRAIL_JOIN_M]: a z12 tile names it
+     * by the hiking route that it is part of, a deeper one by its own name. Each is the other's nearest such end, and neither has another
      * within twice the distance: where it is not plain which road goes on, none does. Pieces of one zoom never join this way.
+     *
+     * What it cannot tell, all at z11, whose tiles have few names and no bridges: the two carriageways of a road where only one of them has
+     * an end on the other side, and a bridge from the road of its class under it that is cut on the same border.
      */
     fun depthTwin(from: GraphPiece, n: Int): Int {
         if (!routingPiece || !from.routingPiece || graph.source.zoom == from.graph.source.zoom || !from.cutEnd(n)) return -1
@@ -168,7 +172,7 @@ class GraphPiece(
         for (m in to.cutEnds) {
             if (to.graph.nodeLevel[m] != graph.nodeLevel[n]) continue
             val d = TrackStats.distanceM(graph.nodeLat[n] / E6, graph.nodeLon[n] / E6, to.graph.nodeLat[m] / E6, to.graph.nodeLon[m] / E6)
-            if (d > 2 * GraphPieces.DEPTH_JOIN_M || d >= nextD || !goesOn(n, to, m) || !to.openEnd(m, this)) continue
+            if (d > 2 * GraphPieces.DEPTH_JOIN_M || d >= nextD || !goesOn(n, to, m, d) || !to.openEnd(m, this)) continue
             if (d < bestD) { nextD = bestD; bestD = d; best = m } else nextD = d
         }
         return if (bestD <= GraphPieces.DEPTH_JOIN_M && nextD > 2 * bestD) best else -1
@@ -183,12 +187,14 @@ class GraphPiece(
         return to.twin(graph.nodeLon[n], graph.nodeLat[n], tolerant = false, level = graph.nodeLevel[n].toInt()) < 0 && to.nearTwin(this, n) < 0 && to.cutTwin(this, n) < 0
     }
 
-    /** Whether the ways at ends [n] here and [m] of [to] may be one road, by class, name and the way cars go. */
-    private fun goesOn(n: Int, to: GraphPiece, m: Int): Boolean {
-        if (wayClassAt(n, 0) != to.wayClassAt(m, 0)) return false
+    /** Whether the ways at ends [n] here and [m] of [to] may be one road, by class, name and the way cars go, [d] metres apart. */
+    private fun goesOn(n: Int, to: GraphPiece, m: Int, d: Double): Boolean {
+        val cls = wayClassAt(n, 0)
+        if (cls != to.wayClassAt(m, 0)) return false
         val a = wayNameAt(n, 0)
         val b = to.wayNameAt(m, 0)
-        return (a == null || b == null || a == b) && (comes(n) && to.leaves(m) || leaves(n) && to.comes(m))
+        val trail = cls <= WayClass.TRACK.code && d <= GraphPieces.TRAIL_JOIN_M
+        return (a == null || b == null || a == b || trail) && (comes(n) && to.leaves(m) || leaves(n) && to.comes(m))
     }
 
     /** Whether a car at end [n] can go into the piece, and out of it there. */
@@ -325,6 +331,9 @@ interface GraphPieces {
 
         /** T578d: how far apart one road's two ends may be between pieces read at different zooms ([GraphPiece.depthTwin]). */
         const val DEPTH_JOIN_M = 15.0
+
+        /** T578d: the same for a path or track whose two ends have different names. */
+        const val TRAIL_JOIN_M = 5.0
     }
 }
 
