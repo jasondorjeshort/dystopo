@@ -2712,13 +2712,15 @@ def step_reconcile(ctx):
 
 # T573b
 GRANT_AT = (46.83, -121.70)  # the middle of an area around the public Rainier, some 55 km wide: more than one tap brings
-GRANT_WANTS = 4500  # its map tiles
+GRANT_WANTS = 4500  # the map tiles its download takes, whole blocks with their overview
 GRANT_VIEW = (40.75, -113.87)  # Bonneville: the map on the screen, so far off that its own requests are not the area's
 GRANT_NORTH = 44.0  # the area's tiles lie north of this, the view's south of it
 GRANT_TILES, GRANT_BYTES = 3_000, 50_000_000  # AreaLimit.DIRECT_MAX_TILES, DIRECT_MAX_BYTES
 GRANT_USED = {"tiles": 2_800, "bytes": 47_000_000}  # of these at least one is reached: a kill may lose a hundred requests, or two megabytes
 GRANT_RUNS = {"tiles": (2_000, 1_000), "bytes": (40_000, 400)}  # by what ends the tap: the size of a map tile, and the requests before the restart
 GRANT_QUIET_S = 10  # how long nothing may be asked without a tap
+GRANT_RESTART_QUIET_S = 45  # the same after a start: the loop may wait 30 s for the ledger by cell first (AreaLoop.LEDGER_WAIT_MS)
+GRANT_ROADS_Z = 7  # RoadsLayer.ZOOM: the row of the country's roads, which the tap on a new area brings; the area itself begins at z8
 SHARE = re.compile(r"^(\d{1,2})% saved$")  # OfflineMapList.savedShare
 TAPS_LINE = re.compile(r"^Continue \(about (\d+) more taps?\)$")  # OfflineMapList.tapsLine
 PER_TAP = "The public map source allows 3,000 tiles or 50 MB per tap."  # OfflineMapList.PER_TAP
@@ -2726,14 +2728,17 @@ PART_OF = {"count": 3, "saved": 1, "started": False, "updating": False}  # how t
 
 
 def grant_asked(paths, size):
-    """What the stand-in was asked for ({path: times}), map tiles of [size] bytes each: the area's and the view's apart. A tile asked for twice is two requests."""
-    out = {"asked": 0, "bytes": 0, "view": 0, "tiles": set()}
+    """What the stand-in was asked for ({path: times}), map tiles of [size] bytes each: the taps' (of them `roads`, the country's) and the view's
+    apart. A tile asked for twice is two requests."""
+    out = {"asked": 0, "bytes": 0, "view": 0, "roads": 0, "tiles": set()}
     for path, n in paths.items():
         m = re.fullmatch(r"/planet/[^/]+/(\d+)/(\d+)/(\d+)\.pbf", path)
         if not m:
             continue  # the source's description, an elevation file
         z, x, y = map(int, m.groups())
-        if math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + 0.5) / (1 << z))))) < GRANT_NORTH:
+        if z == GRANT_ROADS_Z:
+            out["roads"] += n
+        elif math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + 0.5) / (1 << z))))) < GRANT_NORTH:
             out["view"] += n
             continue
         out["asked"] += n
@@ -2747,6 +2752,22 @@ def share_of(row):
     return int(m.group(1)) if m else None
 
 
+def taps_for(tiles, size):
+    """How many taps bring so many map tiles of [size] bytes."""
+    return max(-(-tiles // GRANT_TILES), -(-tiles * size // GRANT_BYTES))
+
+
+def loop_rests(loop):
+    """Whether `GET /areas/download` `loop` waits for nothing and does nothing: only then is no request a proof."""
+    return bool(loop) and not (loop.get("waitsFor") or loop.get("busy") or loop.get("building"))
+
+
+def capped_row(row):
+    """The taps that the row of an area which waits for one names; None where it is no such row."""
+    taps = [m for m in map(TAPS_LINE.match, row["detail"]) if m]
+    return int(taps[0].group(1)) if share_of(row) and "Continue" in row["actions"] and taps and PER_TAP in row["detail"] else None
+
+
 def grant_problems(r):
     """What a tap on the public host got wrong, by what its stand-in was asked."""
     out = []
@@ -2758,15 +2779,27 @@ def grant_problems(r):
         if x["asked"] < GRANT_USED["tiles"] and x["bytes"] < GRANT_USED["bytes"]:
             out.append(f"{what}: the tap ended at {x['asked']} tiles, {x['bytes']} bytes: it proves nothing about the limit")
         out += [f"{what}: {n} requests without a tap, {when}" for when, n in x["untapped"].items() if n]
+        left = x["wants"] - x["got"]
         for when, row in x["rows"].items():
-            taps = [m for m in map(TAPS_LINE.match, row["detail"]) if m]
-            if not share_of(row) or "Continue" not in row["actions"] or not taps or PER_TAP not in row["detail"]:
+            said = capped_row(row)
+            if said is None:
                 out.append(f"{what}: the row {when}: {row}")
-    rest = r["rest"]
-    if not rest["asked"] or rest["state"] != "Saved":
-        out.append(f"Continue: {rest['asked']} tiles asked for, then the row says {rest['state']!r}")
-    if rest["asked"] > GRANT_TILES:
-        out.append(f"Continue: one tap asked for {rest['asked']} tiles")
+            elif abs(said - taps_for(left, x["size"])) > 1:
+                out.append(f"{what}: the row {when} says about {said} more taps, where {left} tiles take {taps_for(left, x['size'])}")
+        if x["roads"]:
+            out.append(f"{what}: {x['roads']} of the country's roads were asked for before the area had its own")
+    rest, said = r["rest"], capped_row(r["runs"]["tiles"]["rows"].get("after the tap") or {"detail": [], "actions": []})
+    if not any(rest["taps"]):
+        out.append("Continue: no tile asked for")
+    if rest["state"] != "Saved":
+        out.append(f"Continue: the row says {rest['state']!r} after it")
+    out += [f"Continue: one tap asked for {n} tiles" for n in rest["taps"] if n > GRANT_TILES]
+    if said and len(rest["taps"]) > said + 1:
+        out.append(f"Continue: {len(rest['taps'])} taps, where the row said about {said}")
+    if not rest["roads"]:
+        out.append("Continue: no tile of the country's roads, which the area's tap brings")
+    elif rest["roadsRow"] != "Saved":
+        out.append(f"Continue: the country's roads say {rest['roadsRow']!r}")
     if rest["again"]:
         out.append(f"Continue: {rest['again']} tiles asked for that were on the phone")
     return out
@@ -2786,8 +2819,7 @@ class StandIn:
         ctx = self.ctx
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         try:
-            ctx.ask("/firstrun/direct/osm-base?url=" + urllib.parse.quote(self.url + "/planet", safe=""), "POST")
-            ctx.ask("/firstrun/direct/dem-base?keep=1&url=" + urllib.parse.quote(self.url, safe=""), "POST")
+            self.point()
             ctx.ask("/settings?server=", "POST")
             ctx.ask("/firstrun/direct?on=1", "POST")
             self.ready()
@@ -2807,6 +2839,11 @@ class StandIn:
         finally:
             self.server.shutdown()
             self.server.server_close()
+
+    def point(self):
+        """Both sources' addresses are here. A release before `keep` forgets the elevation's at its end."""
+        self.ctx.ask("/firstrun/direct/osm-base?url=" + urllib.parse.quote(self.url + "/planet", safe=""), "POST")
+        self.ctx.ask("/firstrun/direct/dem-base?keep=1&url=" + urllib.parse.quote(self.url, safe=""), "POST")
 
     def ready(self):
         """The phone reads its sources here, elevation too, and its tile store's index is whole."""
@@ -2830,11 +2867,24 @@ class StandIn:
     def asked(self):
         return grant_asked(self.log()["paths"], self.made.size)
 
-    def untapped(self):
-        """The requests for the area in a while in which nobody taps."""
+    def untapped(self, seconds=GRANT_QUIET_S):
+        """The requests for the area in a while in which nobody taps, the loop at rest at both ends of it: held up, it would ask for nothing either."""
+        rests = lambda: loop_rests(self.ctx.ask("/areas/download").get("loop"))
         n = self.asked()["asked"]
-        time.sleep(GRANT_QUIET_S)
+        self.ctx.until("the loop at rest", rests, 120)
+        time.sleep(seconds)
+        self.ctx.until("the loop at rest after the while", rests, 60)
         return self.asked()["asked"] - n
+
+    def settled(self, area):
+        """The tap on [area] is over, with all that it brought: the loop at rest and nothing asked for, three looks long."""
+        looks = []
+
+        def over():
+            d = self.ctx.ask("/areas/download")
+            looks.append((loop_rests(d.get("loop")) and not tapped(d, area), self.asked()["asked"]))
+            return len(looks) > 2 and all(r for r, _ in looks[-3:]) and len({n for _, n in looks[-3:]}) == 1
+        self.ctx.until("the end of the tap", over, 600, 2.0)
 
 
 def row_of(ctx, area):
@@ -2847,10 +2897,29 @@ def on_phone(ctx):
     return {"/".join(k.rsplit("/", 3)[1:])[:-4] for k in ctx.blocks() if k.endswith(".pbf")}
 
 
+def continued(ctx, at, area):
+    """Continue on [area]'s row until it reads as saved or a tap brings nothing, three times at most: what each tap asked the stand-in for."""
+    out = {"taps": [], "roads": 0, "again": 0}
+    while len(out["taps"]) < 3:
+        have = on_phone(ctx)
+        at.log(clear=True)
+        ctx.ask(f"/areas/rows/action?id=area:{area}&action=Continue", "POST", 120)
+        at.settled(area)
+        got = at.asked()
+        out["taps"].append(got["asked"])
+        out["roads"] += got["roads"]
+        out["again"] += len(got["tiles"] & have)
+        out["state"] = row_of(ctx, area)["state"]
+        if out["state"] == "Saved" or not got["asked"]:
+            break
+    return out
+
+
 def step_grant(ctx):
     """What one tap may ask the public vector source for: 3,000 map tiles and 50 MB, over a restart in the middle of it, then nothing without
     another tap, over a restart too; the next tap brings the rest alone. The source is a stand-in on this PC, and it is the one that counts.
-    Once with small tiles, whose number ends the tap, once with large ones."""
+    Once with small tiles, whose number ends the tap, once with large ones. The first area is a new one, whose tap brings its country's roads
+    too, out of the same grant and after the area."""
     dev, r = ctx.dev, {"runs": {}}
 
     def capped(area):
@@ -2864,16 +2933,24 @@ def step_grant(ctx):
         ctx.clear()
         with StandIn(ctx, size) as at:
             shape = lambda m: f"around={GRANT_AT[0]},{GRANT_AT[1]}&radiusM={m}&minZoom=8&maxZoom=14&demMaxZoom=8&name=T573b%20{what}"
-            wants = lambda m: ctx.ask("/areas/plan?" + shape(m), "POST", 120)["perRoute"]["osm"]["tiles"]
+            wants = lambda m: ctx.ask("/areas/plan?" + shape(m), "POST", 120)["cap"]["fetchTiles"]
             low, high = 10_000, 90_000
             while high - low > 500:
                 mid = (low + high) // 2
                 low, high = (mid, high) if wants(mid) <= GRANT_WANTS else (low, mid)
-            area = ctx.ask("/areas/download?parts=before&state=partial&" + shape(low), "POST", 120)["id"]
-            ctx.until("the row that waits for a tap", lambda: capped(area), 60)
+            new = what == "tiles"
+            x = r["runs"][what] = {"radiusM": low, "size": at.made.size, "wants": wants(low), "untapped": {}, "rows": {}}
+            if new:
+                area = ctx.ask("/areas/plan?" + shape(low), "POST", 120)["id"]
+            else:
+                area = ctx.ask("/areas/download?parts=before&state=partial&" + shape(low), "POST", 120)["id"]
+                ctx.until("the row that waits for a tap", lambda: capped(area), 60)
             at.log(clear=True)
-            x = r["runs"][what] = {"radiusM": low, "wants": wants(low), "untapped": {"before the first": at.untapped()}, "rows": {}}
-            tap(area)
+            x["untapped"]["before the first"] = at.untapped()
+            if new:
+                ctx.ask("/areas/download?" + shape(low), "POST", 120)
+            else:
+                tap(area)
 
             def going():
                 n = at.asked()["asked"]
@@ -2892,19 +2969,15 @@ def step_grant(ctx):
             x["rows"]["after the tap"] = row_of(ctx, area)
             dev.restart()
             at.ready()
-            x["untapped"]["after a restart"] = at.untapped()
+            x["untapped"]["after a restart"] = at.untapped(GRANT_RESTART_QUIET_S)
             x["rows"]["after a restart"] = row_of(ctx, area)
             got = at.asked()
-            x.update({k: got[k] for k in ("asked", "bytes", "view")}, twice=got["asked"] - len(got["tiles"]))
-            if what != "tiles":
+            x.update({k: got[k] for k in ("asked", "bytes", "view", "roads")}, got=len(got["tiles"]), twice=got["asked"] - len(got["tiles"]))
+            if not new:
                 continue
             r["png"] = ctx.png("grant")
-            have = on_phone(ctx)
-            at.log(clear=True)
-            tap(area)
-            ctx.until("the end of the next tap", lambda: row_of(ctx, area)["state"] == "Saved" or capped(area), 600, 1.0)
-            got = at.asked()
-            r["rest"] = {"asked": got["asked"], "again": len(got["tiles"] & have), "state": row_of(ctx, area)["state"]}
+            roads = next((x["id"] for x in ctx.ask("/areas/roads").get("rows") or []), None)
+            r["rest"] = {**continued(ctx, at, area), "roadsRow": row_of(ctx, roads)["state"]}
     ctx.clear()
     bad = grant_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
@@ -2937,8 +3010,9 @@ def older_problems(r):
 def step_parts_older(ctx):
     """An area that the last release (--old-apk) left with one of three parts saved, its tiles loose: after the update it reads as its share
     saved, the same before the mover has begun, while it works, over a kill in the middle of it and after it; every tile stays, nothing is
-    asked for without a tap, and Continue brings the rest. The release cut an area in parts for the public source alone, which nobody asks
-    here: the tiles are this server's, and the record is given the parts in its file."""
+    asked for without a tap, and Continue brings the rest. The release cut an area in parts for the public source alone: this area's tiles
+    are the server's, and the record is given the parts in its file. Then `public`: an area that the release did save in parts, from a
+    stand-in for that source ([older_public])."""
     if not ctx.old_apk:
         return {"skipped": "no --old-apk", "error": None, "ok": None}
     dev, mv = ctx.dev, Move(ctx)
@@ -2996,6 +3070,9 @@ def step_parts_older(ctx):
         ctx.ask(f"/areas/rows/action?id=area:{area}&action=Continue", "POST", 120)
         ctx.whole(area, "the rest of the area")
         r["state"] = row_of(ctx, area)["state"]
+        ctx.clear()
+        ctx.wipe()
+        r["public"] = older_public(ctx, mv, new)
     except TilesGone as e:
         return {**r, "error": str(e), "ok": False}
     finally:
@@ -3003,8 +3080,74 @@ def step_parts_older(ctx):
             mv.install(new)
             os.remove(new)
             ctx.ready()
-    bad = older_problems(r)
+    bad = older_problems(r) + [f"public: {x}" for x in public_problems(r["public"])]
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+
+
+def public_problems(r):
+    """What the update did to an area that the last release saved the first part of from the public source."""
+    out = []
+    for when, row in r["rows"].items():
+        if not share_of(row) or "Continue" not in row["actions"] or when == "moved" and capped_row(row) is None:  # the taps left, once its tiles are in blocks
+            out.append(f"the row {when}: {row}")
+    if len({share_of(row) for row in r["rows"].values()}) != 1:
+        out.append(f"the row said {[row['state'] for row in r['rows'].values()]}, not one share")
+    if r["untapped"]:
+        out.append(f"{r['untapped']} requests without a tap")
+    if r["lost"]:
+        out.append(f"{r['lost']} tiles gone: {r['examples']}")
+    if r["changed"]:
+        out.append(f"{r['changed']} with other bytes: {r['examples']}")
+    if not any(r["taps"]):
+        out.append("Continue: no tile asked for")
+    out += [f"Continue: one tap asked for {n} tiles" for n in r["taps"] if n > GRANT_TILES]
+    if r["again"]:
+        out.append(f"Continue: {r['again']} tiles asked for that were on the phone")
+    if r["state"] != "Saved":
+        out.append(f"Continue: the row says {r['state']!r} after it")
+    return out
+
+
+def older_public(ctx, mv, new):
+    """The release's own first part of an area over the cap, from the stand-in; then the update. The release does not keep the elevation's
+    address over a start, so the update's first start is made offline, until the stand-in has both addresses again: nothing asks a public host."""
+    mv.install(ctx.old_apk)
+    ctx.ready()
+    with StandIn(ctx, GRANT_RUNS["tiles"][0]) as at:
+        shape = lambda m: f"around={GRANT_AT[0]},{GRANT_AT[1]}&radiusM={m}&minZoom=8&maxZoom=14&demMaxZoom=8&name=T573b%20parts"
+        wants = lambda m: ctx.ask("/areas/plan?" + shape(m), "POST", 120)["perRoute"]["osm"]["tiles"]
+        low, high = 10_000, 90_000
+        while high - low > 500:
+            mid = (low + high) // 2
+            low, high = (mid, high) if wants(mid) <= GRANT_WANTS else (low, mid)
+        area = ctx.ask("/areas/download?parts=before&state=partial&" + shape(low), "POST", 120)["id"]
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+        ctx.until("the first part's end", lambda: (lambda d: d.get("id") == area and d.get("state") in ENDED)(ctx.ask("/areas/download")), 900, 1.0)
+        parts = ctx.ask(f"/areas/{area}").get("parts") or {}
+        r = {"parts": {k: parts.get(k) for k in ("count", "saved")}, "rows": {}}
+        if parts.get("saved") != 1 or parts.get("started"):
+            raise RuntimeError(f"the release did not save the first part alone: {parts} {ctx.ask('/areas/download').get('error')}")
+        before = mv.disk()  # the app is stopped from here on
+        fx.network(ctx.dev, False)
+        try:
+            mv.install(new)
+            ctx.indexed()
+            at.point()
+            ctx.until("the row after the update", lambda: share_of(row_of(ctx, area)), 120)
+            r["rows"]["offline"] = row_of(ctx, area)
+        finally:
+            fx.network(ctx.dev, True)
+        at.log(clear=True)
+        at.ready()
+        r["rows"]["at the source"] = row_of(ctx, area)
+        r["untapped"] = at.untapped(GRANT_RESTART_QUIET_S)
+        mv.ended()
+        r["rows"]["moved"] = row_of(ctx, area)
+        kept_now = mv.safe(before, "public")
+        r.update({k: kept_now[k] for k in ("lost", "changed", "examples")})
+        ctx.dev.restart()
+        at.ready()
+        return {**r, **continued(ctx, at, area)}
 
 
 def with_parts(text, area):

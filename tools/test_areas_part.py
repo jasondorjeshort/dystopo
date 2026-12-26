@@ -235,9 +235,11 @@ class Reconcile(unittest.TestCase):
 class Grant(unittest.TestCase):
     """T573b: what the steps grant and parts-older call wrong, and how they count."""
     ROW = {"state": "66% saved", "detail": ["Map tiles", "Continue (about 1 more tap)", part.PER_TAP], "actions": ["Show on map", "Continue", "Remove"]}
+    FOUR = {**ROW, "state": "27% saved", "detail": ["Map tiles", "Continue (about 3 more taps)", part.PER_TAP]}
     QUIET = {"before the first": 0, "after it": 0, "after a restart": 0}
-    RUN = {"atKill": 1010, "asked": 2950, "bytes": 5_900_000, "view": 0, "untapped": QUIET, "rows": {"after the tap": ROW, "after a restart": ROW}}
-    GOOD = {"runs": {"tiles": RUN, "bytes": {**RUN, "asked": 1215, "bytes": 48_600_000}}, "rest": {"asked": 1500, "again": 0, "state": "Saved"}}
+    RUN = {"size": 2000, "wants": 4450, "got": 2950, "atKill": 1010, "asked": 2950, "roads": 0, "bytes": 5_900_000, "view": 0, "untapped": QUIET, "rows": {"after the tap": ROW, "after a restart": ROW}}
+    GOOD = {"runs": {"tiles": RUN, "bytes": {**RUN, "size": 40_000, "asked": 1215, "got": 1215, "bytes": 48_600_000, "rows": {"after the tap": FOUR, "after a restart": FOUR}}},
+            "rest": {"taps": [2300], "roads": 800, "again": 0, "state": "Saved", "roadsRow": "Saved"}}
 
     def only(self, problems, says):
         self.assertEqual(len(problems), 1, (says, problems))
@@ -248,22 +250,50 @@ class Grant(unittest.TestCase):
         path = lambda t: "/planet/made2000/%d/%d/%d.pbf" % t
         area, wide, view = at(14, *part.GRANT_AT), at(8, *part.GRANT_AT), at(8, *part.GRANT_VIEW)
         got = part.grant_asked({"/planet": 3, "/current/n47w122.tif": 9, path(area): 2, path(wide): 1, path(view): 4}, 2000)
-        self.assertEqual(got, {"asked": 3, "bytes": 6000, "view": 4, "tiles": {"%d/%d/%d" % area, "%d/%d/%d" % wide}})
+        self.assertEqual(got, {"asked": 3, "bytes": 6000, "view": 4, "roads": 0, "tiles": {"%d/%d/%d" % area, "%d/%d/%d" % wide}})
         self.assertEqual(part.grant_asked({}, 2000)["asked"], 0)
+
+    def test_the_tiles_of_the_countrys_roads_are_of_the_same_tap(self):
+        got = part.grant_asked({"/planet/made2000/7/20/45.pbf": 1, "/planet/made2000/7/20/52.pbf": 1, "/planet/made2000/8/40/90.pbf": 2}, 2000)
+        self.assertEqual({k: got[k] for k in ("asked", "roads", "bytes")}, {"asked": 4, "roads": 2, "bytes": 8000}, "south of the area's north too")
+
+    def test_the_taps_that_what_is_missing_takes(self):
+        self.assertEqual([part.taps_for(*x) for x in ((0, 2000), (1, 2000), (3000, 2000), (3001, 2000), (1250, 40_000), (1251, 40_000))], [0, 1, 1, 2, 1, 2])
 
     def test_what_a_tap_gets_wrong(self):
         self.assertEqual(part.grant_problems(self.GOOD), [])
         run = lambda **k: {**self.GOOD, "runs": {**self.GOOD["runs"], "tiles": {**self.RUN, **k}}}
         rest = lambda **k: {**self.GOOD, "rest": {**self.GOOD["rest"], **k}}
         row = lambda **k: run(rows={"after the tap": {**self.ROW, **k}})
+        said = lambda n: self.ROW["detail"][:1] + [f"Continue (about {n} more taps)", part.PER_TAP]
+        self.assertEqual(part.grant_problems(row(detail=said(2))), [], "within one")
         for r, says in ((run(asked=3001), "asked for 3001 tiles"), (run(asked=2900, bytes=50_000_001), "50000001 bytes"), (run(atKill=2950), "not inside the grant"), (run(atKill=0), "not inside the grant"),
                         (run(asked=1500, bytes=3_000_000), "proves nothing about the limit"), (run(untapped={**self.QUIET, "after a restart": 7}), "7 requests without a tap, after a restart"),
                         (row(state="0% saved"), "the row after the tap"), (row(state="Part saved"), "the row"), (row(actions=["Retry"]), "the row"), (row(detail=[part.PER_TAP]), "the row"), (row(detail=self.ROW["detail"][:2]), "the row"),
-                        (rest(asked=0), "0 tiles asked for"), (rest(state="70% saved"), "says '70% saved'"), (rest(asked=3001), "one tap asked for 3001"), (rest(again=2), "2 tiles asked for that were on the phone")):
+                        (row(detail=said(3)), "3 more taps, where 1500 tiles take 1"), (run(roads=4), "4 of the country's roads"),
+                        (rest(taps=[]), "no tile asked for"), (rest(taps=[0]), "no tile asked for"), (rest(state="70% saved"), "says '70% saved'"), (rest(taps=[3001]), "one tap asked for 3001"), (rest(again=2), "2 tiles asked for that were on the phone"),
+                        (rest(roadsRow="Part saved"), "the country's roads say 'Part saved'"), (rest(roads=0), "no tile of the country's roads"), (rest(taps=[1500, 900, 20]), "3 taps, where the row said about 1")):
             self.only(part.grant_problems(r), says)
 
     def test_a_tap_that_nothing_came_of_is_no_success(self):
-        self.assertGreater(len(part.grant_problems({"runs": {"tiles": {**self.RUN, "atKill": 0, "asked": 0, "bytes": 0}}, "rest": {"asked": 0, "again": 0, "state": None}})), 2)
+        self.assertGreater(len(part.grant_problems({"runs": {"tiles": {**self.RUN, "atKill": 0, "asked": 0, "bytes": 0}}, "rest": {"taps": [], "roads": 0, "again": 0, "state": None, "roadsRow": None}})), 2)
+
+    def test_the_loop_rests_before_nothing_is_counted(self):
+        rests = {"waitsFor": None, "busy": False, "building": None}
+        self.assertTrue(part.loop_rests(rests))
+        for more in ({"waitsFor": "count"}, {"busy": True}, {"building": "pieces"}):
+            self.assertFalse(part.loop_rests({**rests, **more}), more)
+        self.assertFalse(part.loop_rests(None), "no loop says nothing")
+        self.assertGreater(part.GRANT_RESTART_QUIET_S, 30, "AreaLoop.LEDGER_WAIT_MS")
+
+    def test_what_an_area_that_was_really_saved_in_parts_loses(self):
+        row = {**self.ROW, "state": "61% saved"}
+        good = {"parts": {"count": 2, "saved": 1}, "rows": {"offline": row, "at the source": row, "moved": row}, "untapped": 0, "lost": 0, "changed": 0, "examples": [], "taps": [1700], "again": 0, "state": "Saved"}
+        self.assertEqual(part.public_problems(good), [])
+        for more, wrong in (({"rows": {**good["rows"], "moved": {**row, "state": "60% saved"}}}, "not one share"), ({"rows": {"offline": {**row, "actions": ["Remove"]}}}, "the row offline"), ({"rows": {"moved": {**row, "detail": []}}}, "the row moved"),
+                            ({"untapped": 3}, "3 requests without a tap"), ({"lost": 2}, "2 tiles gone"), ({"changed": 1}, "1 with other bytes"), ({"taps": [3001]}, "one tap asked for 3001"), ({"taps": []}, "no tile asked for"),
+                            ({"again": 5}, "5 tiles asked for that were on the phone"), ({"state": "90% saved"}, "says '90% saved'")):
+            self.only(part.public_problems({**good, **more}), wrong)
 
     def test_what_an_area_saved_in_parts_loses(self):
         says = lambda move, state="31% saved", actions=("Continue", "Remove"): {"move": move, "state": state, "actions": list(actions)}
