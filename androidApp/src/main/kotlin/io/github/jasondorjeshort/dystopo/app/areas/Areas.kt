@@ -669,6 +669,12 @@ object Areas : VersionPins {
 
     fun get(id: String): Record? = all().firstOrNull { it.id == id || (id.length >= 4 && it.id.startsWith(id)) }
 
+    /** T573c: the record that stands for [area], whatever its id ([recordFor]); null: none. */
+    fun of(area: AreaOfInterest): Record? = recordFor(all(), area)
+
+    /** T573c: the id that [area] has on the list, or would get. */
+    fun idOf(area: AreaOfInterest): String = of(area)?.id ?: area.id
+
     @Synchronized
     fun put(r: Record) {
         load()
@@ -825,7 +831,14 @@ object Areas : VersionPins {
      * T386, T575: an area whose shape or detail is being changed, for its row ([id] the new record's): the tiles freed so
      * far of [total] (null until they are counted: the tile cache's index is walked first when it is not whole). In memory only.
      */
-    data class Lowering(val id: String, val to: String, val startedAt: Long, val done: Int = 0, val total: Int? = null)
+    data class Lowering(val id: String, val to: String, val startedAt: Long, val done: Int = 0, val total: Int? = null,
+        /** T575: the id the area has until the list is saved; the row it has by then says already that it is changed. */
+        val from: String? = null,
+        /** T575: an edit of the detail alone. */
+        val detailOnly: Boolean = false,
+    ) {
+        fun isOf(area: String): Boolean = id == area || from == area
+    }
 
     /** T386: the lowerings under way (Compose state, replaced on every chunk), for the rows and `GET /areas`. */
     var lowerings by objectStateOf<List<Lowering>>(emptyList())
@@ -875,7 +888,7 @@ object Areas : VersionPins {
      * T386: [old] under the id of [area] (its zooms changed, its shape kept): the name, creation time, pin, off state, versions,
      * contours, source and sizes carried over, [raise] set, no cursor, resume state or message; [manifest] written under the
      * new id and the old id's manifests deleted. No tile is touched (the pins follow the new zooms at once). The row keeps
-     * its place and stays open. Refused when a record of that id is on the phone already (the same shape kept at that detail).
+     * its place and stays open. Refused when another record stands for [area] already ([recordFor]: the same shape kept at that detail).
      * T573a: with what less detail lets go, written down ([letGo]). A raise lets nothing go, as it wants all that the area held; one that takes the place
      * of a deeper raise lets go what only that one wanted.
      */
@@ -889,13 +902,12 @@ object Areas : VersionPins {
         var n = old
         val entry = try {
             letGo(kind, old.id, done = { coverMemo.remove(old.id); AreaLoop.renamed(old.id, id) }) { all -> // a tap that waits goes along
-                val now = checkNotNull(all.firstOrNull { it.id == old.id }) { "no area '${old.id}'" }
-                check(id == old.id || all.none { it.id == id }) { DETAIL_TAKEN }
-                n = made(now)
+                val (next, changed) = rekeyedList(all, old.id, area, made)
+                n = changed
                 book.rekeyed(old.id, id) // T444c: the same want, edited (its local id kept; a raise held in `holding`)
                 saveManifest(manifest)
                 if (old.id in detailOpen) detailOpen = detailOpen + id
-                all.map { if (it.id == old.id) n else it }
+                next
             }
         } catch (e: IllegalStateException) {
             if (get(id) == null) {
@@ -1385,7 +1397,7 @@ object Areas : VersionPins {
             "cache" to cache.json(), "download" to AreaDownload.json(), "prefetch" to AheadPrefetch.json(),
             "cacheRows" to cacheRows?.second?.let { mapOf("tiles" to it.size, "spans" to it.spanCount) }, // T151: the cache's keys as rows (coverage)
             "outline" to AreaOutlines.json(all), // T106: the corridor polygons; T136: of every kept corridor, drawn or not
-            "lowerings" to lowerings.map { linkedMapOf("id" to it.id, "to" to it.to, "done" to it.done, "total" to it.total) }, // T386
+            "lowerings" to lowerings.map { linkedMapOf("id" to it.id, "from" to it.from, "to" to it.to, "done" to it.done, "total" to it.total) }, // T386
         )
     }
 }
@@ -1731,6 +1743,17 @@ internal fun listNotSaved(cause: Throwable) = java.io.IOException("the area list
 internal fun pinning(now: List<Areas.Record>, beside: List<Areas.Record>): List<Areas.Record> {
     val old = beside.associateBy { it.id }
     return beside + now.filter { old[it.id] !== it } // in this order the pins are the same as before the act, and nothing is counted for it
+}
+
+/** T575: another record than [but] stands for [area] on the list [all] ([recordFor]). Pure. */
+internal fun isTaken(all: List<Areas.Record>, but: String, area: AreaOfInterest): Boolean = recordFor(all.filter { it.id != but }, area) != null
+
+/** T575: the list [all] with the area [from] as [made] makes it of [to], and that record. Thrown out of here nothing is written yet ([Areas.rekey]). Pure, tested. */
+internal fun rekeyedList(all: List<Areas.Record>, from: String, to: AreaOfInterest, made: (Areas.Record) -> Areas.Record): Pair<List<Areas.Record>, Areas.Record> {
+    val now = checkNotNull(all.firstOrNull { it.id == from }) { EDIT_GONE }
+    check(to.id == from || !isTaken(all, from, to)) { DETAIL_TAKEN }
+    val n = made(now)
+    return all.map { if (it.id == from) n else it } to n
 }
 
 /** T573a: a Remove or a change of detail that the phone could not write down. */

@@ -155,7 +155,8 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   change the shape and the detail, and `POST /areas/picker/download` is Save: it answers when what is freed is gone (`id`, `fromId`, `line`,
  *   `downloadBytes`, `freedBytes`, `tilesDeleted`, `started`, or `why` the download did not start). With `ring=` or `detail=` or `name=` and
  *   `save=1[&chunkDelayMs=N]` the edit is made at once, without the editor.
- * - T575: `POST /areas/draw/point?go=next|previous|north|south|east|west`: the point controls; `drawing.point` and `drawing.pointLine` say what they did.
+ * - T575: `POST /areas/draw/point?go=next|previous|north|south|east|west`: the point controls; `drawing.point` and `drawing.pointLine` say which
+ *   corner and how far it has gone since it was chosen.
  * - T152 (ADR 0041 §3's T152 note): no heap refusal. Every plan (`POST /areas/plan`, the picker's `full` and `less`) carries
  *   its estimate (`bytes`, `estimated`, `sizeLine` "About ..."), `rows` (the rows of tiles its manifest covers), `refused` (the budget's
  *   refusal only), `pastHeapLimit` and `heapTiles` (past the tile cache index's comfortable size: said, and Download proceeds)
@@ -193,7 +194,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   terrain with the pack off and no network (the sky views' step); answers add `demCopied` per zoom and `demBytes`.
  * - T386, T576: an area with added detail that waits carries `raise` (`minZoom`, `maxZoom`, `demMaxZoom` held, `deferred`); `POST
  *   /areas/rows/action?action=Start` starts it. Its shape and detail are changed by `POST /areas/{id}/edit` alone.
- * - T576: `GET /areas/{id}/remove` is what the row's Remove says before it is made: `frees`, `shared` (stays, other saved areas use it), `ofFile`
+ * - T576: `GET /areas/{id}/remove` is what the row's Remove says before it is made: `frees`, `shared` (stays, other saved areas use it), `beside` (goes with an area beside it), `ofFile`
  *   (stays, a map file's), `unreadable`, `line`, `ms`. `POST /areas/ui?remove=<id>` opens the row with its question (`remove=0` takes it back).
  *   `GET /areas/rows` gives each row's `stateLine`, what the closed row says (null: nothing), beside `state`. Debug builds: `POST
  *   /areas/fixture/state?id=<area>&as=full|network|closed|failing|budget|nosource|cap|raise|done` writes the area's record as a download that ended
@@ -737,7 +738,7 @@ object AreaRoutes {
     private fun retry(rec: Areas.Record): Map<String, Any?> {
         check(rec.pack == null) { "area ${rec.name} is the pack ${rec.pack}: download a region again from the pack list" }
         check(rec.opaque == null) { "area ${rec.name}: ${io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp.USER_SENTENCE}" } // T140
-        return AreaDownload.start(rec.area, rec.name, rec.tripId)
+        return AreaDownload.startOrQueue(rec)
     }
 
     private fun download(r: Request): Map<String, Any?> {

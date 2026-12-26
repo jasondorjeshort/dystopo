@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -506,7 +507,7 @@ object AreaPicker {
 
     /** T574: the details at which this very area is saved, done and whole ([alreadyKept]). */
     private fun keptOf(plans: Map<String, AreaDownload.Plan?>, fetch: Map<String, AreaFetch>): Set<String> =
-        plans.filter { (d, p) -> p != null && alreadyKept(fetch[d], Areas.get(p.area.id)?.state) }.keys
+        plans.filter { (d, p) -> p != null && alreadyKept(fetch[d], Areas.of(p.area)?.state) }.keys
 
     /** Everything on the phone ([Areas.holdings]), read again every 2 s at most: a drag asks many times a second. */
     private fun holdings(): List<HeldHere.Holding>? {
@@ -672,7 +673,7 @@ object AreaPicker {
             val c = s?.edit
             out += linkedMapOf(
                 "editing" to linkedMapOf("id" to e.id, "name" to e.name, "detail" to e.detail) + c?.json().orEmpty().mapKeys { (k, _) -> if (k == "id") "newId" else k },
-                "fetchLine" to editLineOf(s), "refusal" to c?.refusal, "refused" to (c?.refusal != null), "canDownload" to canSave(s), "tapsLine" to c?.tapsLine, "button" to SAVE, "id" to c?.area?.id, "saving" to saving,
+                "fetchLine" to editLineOf(s), "refusal" to c?.refusal, "refused" to (c?.refusal != null), "canDownload" to canSave(s), "tapsLine" to c?.tapsLine, "button" to SAVE, "id" to c?.id, "saving" to saving,
             )
         }
         return out
@@ -1205,7 +1206,7 @@ private fun PointLine() {
 
 @Composable
 private fun PointButton(text: String, onClick: () -> Unit) {
-    Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
         BasicText(text, style = TextStyle(color = Link, fontSize = 13.sp, fontWeight = FontWeight.Bold))
     }
 }

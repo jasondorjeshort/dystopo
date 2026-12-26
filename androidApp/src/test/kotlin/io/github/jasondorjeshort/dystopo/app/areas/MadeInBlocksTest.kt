@@ -208,6 +208,8 @@ class MadeInBlocksTest {
         assertTrue(AreaDownload.neverStarted(older.first()))
         for (r in older) assertFalse(askedRecord(r, a, "Paradise", "s", 8L).madeInBlocks, r.state)
         for (r in older) assertTrue(askedRecord(r.copy(madeInBlocks = true), a, "Paradise", "s", 8L, tripId = "t").madeInBlocks, r.state)
+        val otherId = older.last().copy(id = "an earlier release's")
+        assertFalse(askedRecord(recordFor(listOf(otherId), a), a, "Paradise", "s", 8L).madeInBlocks, "the same ground under another id")
         val raise = Areas.Record.Raise(8, 12, 11, deferred = true)
         for (made in listOf(true, false)) assertEquals(made, askedRecord(rec(made = made).copy(raise = raise), a, "Paradise", "s", 8L).madeInBlocks, "more detail")
     }

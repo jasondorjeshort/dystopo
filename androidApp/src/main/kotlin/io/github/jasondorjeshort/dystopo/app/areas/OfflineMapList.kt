@@ -349,9 +349,10 @@ object OfflineMapList {
     // T386 (ADR 0031): a change of detail. Its words come before the table's for the rows it concerns (a raise or a lower under
     // way); a raise that waits or stopped reads Saved or May be cleared, since the area holds its old detail whole.
     const val RESHAPING = "Changing shape" // T575
+    const val REDETAILING = "Changing detail" // T575: an edit of the detail alone, up or down
     const val ADDING_DETAIL = "Adding detail"
     /** The words of a change of detail, before [AREA_WORDS]' for the rows it concerns. */
-    val DETAIL_WORDS = listOf(RESHAPING, ADDING_DETAIL)
+    val DETAIL_WORDS = listOf(RESHAPING, REDETAILING, ADDING_DETAIL)
     /** The row's Start on a raise of detail that waits. */
     const val START = "Start"
     // end T386
@@ -381,10 +382,13 @@ object OfflineMapList {
      * Pure, tested.
      */
     fun capWaits(r: Areas.Record): Boolean =
-        r.opaque == null && r.pack == null && r.raise == null && r.state == "partial" && (r.autoResume?.stopped == AutoResume.STOP_CAP || r.autoResume?.stopped == AutoResume.STOP_REFUSED && r.error.orEmpty().startsWith(EDIT_SAVED)) && r.error?.let(::saysCap) != false
+        r.opaque == null && r.pack == null && r.raise == null && r.state == "partial" && (r.autoResume?.stopped == AutoResume.STOP_CAP || r.autoResume?.stopped == AutoResume.STOP_REFUSED && saysSaved(r.error.orEmpty())) && r.error?.let(::saysCap) != false
 
     /** T573a: whether [line] is one of those with which an area waits for a tap: its 50 MB or its 3,000 tiles are spent, or it never had one. */
-    fun saysCap(line: String): Boolean = line.startsWith(CAP_STOP_PREFIX) || line.startsWith(CAP_TILES_PREFIX) || line == WAITS_FOR_TAP || line.startsWith(EDIT_SAVED) // T575: an edit is saved whether or not its download may go
+    fun saysCap(line: String): Boolean = line.startsWith(CAP_STOP_PREFIX) || line.startsWith(CAP_TILES_PREFIX) || line == WAITS_FOR_TAP || saysSaved(line)
+
+    /** T575: whether [line] begins by saying that an edit is saved, whether or not its download may go. */
+    private fun saysSaved(line: String): Boolean = line.startsWith(EDIT_SAVED) || line.startsWith(EDIT_DETAIL_SAVED)
 
     // end T464
 
@@ -416,7 +420,8 @@ object OfflineMapList {
             error == PHONE_FULL -> stopped("the phone is full")
             error == RESUME_STALLED -> (if (update) "Update paused" else "Paused") + ": the network stopped answering"
             error == RESUME_STOPPED || error == UPDATE_STOPPED -> stopped("it kept failing")
-            error == EDIT_NO_SOURCE || AreaDownload.NO_SOURCE in error -> stopped("no map source")
+            "without a map source" in error || AreaDownload.NO_SOURCE in error -> // T575: after a shape or a detail that was saved
+                stopped("no map source")
             saysBudget(error) -> stopped("over the storage budget")
             else -> null
         }
@@ -624,14 +629,14 @@ object OfflineMapList {
         val here = i.coverage[r.id]
         val saved = savedShare(here)
         val back = stands?.heldBack?.takeIf { it > 0 && r.opaque == null && job == null && !queued }
-        val lowering = i.lowerings.firstOrNull { it.id == r.id } // T386
+        val lowering = i.lowerings.firstOrNull { it.isOf(r.id) } // T386
         val raise = r.raise?.takeIf { r.opaque == null } // T386
         // T413: only its elevation is behind (its vector tiles held), so an earlier whole-area run's stop and its reason are past
         val behind = r.id in i.elevationBehind && raise == null && r.opaque == null && olderFrom != null
         val (state, tone) = when {
             r.opaque != null && Areas.detailsLost(r) -> SAVED to Tone.PLAIN // T444c: a stub adopted after the store was lost keeps its tiles
             r.opaque != null -> NEEDS_NEWER to Tone.BAD
-            lowering != null -> RESHAPING to Tone.BUSY // T386, T575
+            lowering != null -> (if (lowering.detailOnly) REDETAILING else RESHAPING) to Tone.BUSY // T386, T575
             job != null && raise != null -> percentWord(ADDING_DETAIL, job.percent) to Tone.BUSY // T386
             raise != null && (r.state == "pending" || r.state == "downloading") -> WAITING to Tone.BUSY // T386
             raise != null -> if (r.pinned) SAVED to Tone.GOOD else MAY_BE_CLEARED to Tone.PLAIN // T386: its old detail is whole
@@ -801,7 +806,8 @@ object OfflineMapList {
     fun loweringLine(x: Areas.Lowering, indexing: Boolean): String = when {
         x.total != null && x.total > 0 -> String.format(Locale.US, "Freeing: %,d of %,d %s", x.done, x.total, if (x.total == 1) "tile" else "tiles")
         indexing -> INDEXING_LINE
-        else -> "Saving the new shape" // T575
+        x.detailOnly -> "Saving the new detail" // T575
+        else -> "Saving the new shape"
     }
 
     /**

@@ -145,13 +145,19 @@ internal class LoopTaps(
 ) {
     /**
      * [r] is asked for ([askedRecord]). [counted]: what is on the phone is known, so that the budget can be asked now; else the loop asks it when its turn comes.
-     * [with]: it comes with the tap on that area ([Asks.Tap.with]).
+     * [with]: it comes with the tap on that area ([Asks.Tap.with]). [there]: it was on the list when [r] was made. T575: an area that was there and is
+     * no more, as an edit gave it another id or it was removed, does not come back by the tap. T576: [made] makes the record from the list as it is when
+     * it is put there, under the list's lock: one that another tap or a trip put there meanwhile is asked for as it is, and not written over as new.
+     * Answers the record that is on the list.
      * @throws AreaDownload.BudgetRefused it does not fit
      * @throws AreaDownload.CapRefused more map tiles than the public source allows, of what is not fetched in part
      * @throws IllegalStateException the phone could not write it down
      */
-    fun start(r: Areas.Record, by: Asks.By = Asks.By.USER, counted: Boolean = true, with: String? = null) {
+    fun start(r: Areas.Record, by: Asks.By = Asks.By.USER, counted: Boolean = true, with: String? = null, there: Boolean = false, made: (List<Areas.Record>) -> Areas.Record = { r }): Areas.Record {
         val old = synchronized(book.lock) { (book.records() ?: error(UNREADABLE)).firstOrNull { it.id == r.id } }
+        val was = there || old != null
+        fun isThere() = book.records().orEmpty().any { it.id == r.id }
+        check(old != null || !was) { CHANGED }
         if (counted) {
             capOf(r)?.let { why ->
                 if (old != null) refused(old, why, AutoResume.STOP_CAP)
@@ -162,9 +168,15 @@ internal class LoopTaps(
                 throw AreaDownload.BudgetRefused(why)
             }
         }
-        book.put(r.tapped())
-        if (book.saved && tap(r.id, by, with)) return
-        if (old == null) book.remove(r.id) else book.put(old)
+        val (before, put) = synchronized(book.lock) {
+            val all = book.records().orEmpty()
+            check(!was || isThere()) { CHANGED }
+            val new = made(all).tapped()
+            book.put(new)
+            all.firstOrNull { it.id == new.id } to new
+        }
+        if (book.saved && tap(put.id, by, with)) return put // not with the list's lock held: the tap takes others
+        synchronized(book.lock) { if (before == null) book.remove(put.id) else if (book.records().orEmpty().any { it.id == put.id }) book.put(before) }
         throw IllegalStateException(PHONE_FULL)
     }
 
@@ -184,6 +196,24 @@ internal class LoopTaps(
 
     companion object {
         const val UNREADABLE = "the list of areas cannot be read"
+
+        /** T575: the area was changed or removed while the download was counted. */
+        const val CHANGED = "This area was changed or removed meanwhile, and nothing was started."
+    }
+}
+
+/**
+ * T573c: the record of [all] that an ask for [area] goes to; null: it is new. [of]: the ask is a row's own, of that id: null then
+ * says that this row has left the list, and the ask starts nothing (T575, [LoopTaps.CHANGED]). Else the one with the area's
+ * id, or one of the same ground and zooms whose id is another: releases to v0.1.60 made some that their areas do not have once read back
+ * ([AreaOfInterest.id]). Such a row goes by its own id everywhere, and nobody makes a second one beside it. Pure.
+ */
+internal fun recordFor(all: List<Areas.Record>, area: AreaOfInterest, of: String? = null): Areas.Record? {
+    if (of != null) return all.firstOrNull { it.id == of }
+    val id = area.id
+    return all.firstOrNull { it.id == id } ?: all.firstOrNull { r ->
+        r.pack == null && r.opaque == null && r.area.kind == area.kind && // an id is work: what is cheap to tell first
+            listOf(r.area.minZoom, r.area.maxZoom, r.area.demMaxZoom) == listOf(area.minZoom, area.maxZoom, area.demMaxZoom) && r.area.id == id
     }
 }
 

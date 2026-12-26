@@ -963,6 +963,7 @@ class OfflineMapListTest {
         assertEquals("Stopped: over the storage budget", stop(budgetError(900L shl 20, 200L shl 20, 0L, 1024)!!))
         assertEquals("Stopped: no map source", stop(AreaDownload.NO_SOURCE))
         assertEquals("Stopped: no map source", stop(EDIT_NO_SOURCE))
+        for (saved in listOf(EDIT_SAVED, EDIT_DETAIL_SAVED, null)) for (raise in listOf(true, false)) assertEquals("Stopped: no map source", stop(startRefused(AreaDownload.NO_SOURCE, saved, raise)), "$saved $raise")
         assertEquals("Download stopped", stop("the connection dropped"))
         assertEquals("Paused at 60%", lineOf(inBlocks.copy(state = "cancelled")))
         assertEquals("Paused at 60%", lineOf(part.copy(cancelled = true)))

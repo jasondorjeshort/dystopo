@@ -83,15 +83,19 @@ object AreaDraw {
     /** T575: the corner that the point controls move, an index of [ring]; null: none is chosen. */
     var chosen by objectStateOf<Int?>(null)
         private set
-    /** T575: the chosen corner and what was done with it, "Point 2 of 5, 200 m north"; null: none is chosen. */
+    /** T575: the chosen corner and how far it was stepped so far, "Point 2 of 5, 400 m north"; null: none is chosen. */
     var pointLine by objectStateOf<String?>(null)
         private set
+
+    /** T575: metres north and east that the chosen corner was stepped since it was chosen: each step is another sentence, which TalkBack then speaks. */
+    private var moved = 0.0 to 0.0
 
     /** T575: the corner after the chosen one ([by] 1) or before it (-1), the first at the start. Main thread. */
     fun choose(by: Int) {
         if (ring.isEmpty()) return
         val i = chosen?.let { Math.floorMod(it + by, ring.size) } ?: if (by > 0) 0 else ring.size - 1
         chosen = i
+        moved = 0.0 to 0.0
         pointLine = pointText(i, ring.size)
         PickerLayer.drawing(ring, i)
     }
@@ -101,8 +105,12 @@ object AreaDraw {
         val i = chosen ?: return false
         val m = stepM(ring, units)
         val next = stepPoint(ring[i], side, m)
-        if (next != null) set(ring.toMutableList().also { it[i] = next })
-        pointLine = pointText(i, ring.size) + ", " + if (next == null) POINT_EDGE else "${stepText(m, units)} ${side.label.lowercase()}"
+        val to = moved.let { (n, e) -> n + side.north * m to e + side.east * m }
+        if (next != null) {
+            set(ring.toMutableList().also { it[i] = next })
+            moved = to
+        }
+        pointLine = if (next == null) edgeText(pointText(i, ring.size), pointLine) else pointText(i, ring.size) + ", " + movedText(to.first, to.second, units)
         return next != null
     }
     // end T575
@@ -171,6 +179,7 @@ object AreaDraw {
     private fun changed() {
         if (ring.size != corners) chosen = null // T575: a corner came or went, and the numbers are others
         corners = ring.size
+        moved = 0.0 to 0.0
         pointLine = chosen?.let { pointText(it, ring.size) }
         AreaPicker.drawingChanged()
     }
@@ -522,7 +531,13 @@ internal enum class PointStep(val key: String, val label: String, val north: Int
 internal const val POINT_PREVIOUS = "Previous point"
 internal const val POINT_NEXT = "Next point"
 internal const val POINT_STEP = "Step"
-internal const val POINT_EDGE = "the map ends here"
+internal const val POINT_EDGE = "at the edge of the map"
+internal const val POINT_STILL_EDGE = "still at the edge of the map"
+
+/** T575: the line of the corner [point] after a step that the map's edge stopped; never what was [said] last, or TalkBack would be silent. Pure, tested. */
+internal fun edgeText(point: String, said: String?): String = "$point, $POINT_EDGE".takeIf { it != said } ?: "$point, $POINT_STILL_EDGE"
+
+internal const val POINT_BACK = "back where it was"
 
 internal fun pointsLine(n: Int): String = "$n points"
 internal fun pointText(i: Int, n: Int): String = "Point ${i + 1} of $n"
@@ -541,6 +556,20 @@ internal fun stepM(ring: List<AreaPoint>, units: io.github.jasondorjeshort.dysto
 internal fun stepText(m: Double, units: io.github.jasondorjeshort.dystopo.render.ContourUnits): String {
     if (units == io.github.jasondorjeshort.dystopo.render.ContourUnits.FEET) return if (m < 0.5 * 1609.344) "${Math.round(m / 0.3048)} ft" else radiusText(m, units)
     return if (m < 1000) "${Math.round(m)} m" else radiusText(m, units)
+}
+
+/**
+ * T575: how far a corner was stepped: "400 m north", "1.05 km north, 200 m east", [POINT_BACK]. Two decimals of a kilometre or a mile, so that the
+ * smallest step changes it. Pure, tested.
+ */
+internal fun movedText(northM: Double, eastM: Double, units: io.github.jasondorjeshort.dystopo.render.ContourUnits): String {
+    fun far(m: Double): String {
+        val feet = units == io.github.jasondorjeshort.dystopo.render.ContourUnits.FEET
+        if (if (feet) m < 0.5 * 1609.344 else m < 999.5) return stepText(m, units)
+        return String.format(java.util.Locale.US, "%.2f", if (feet) m / 1609.344 else m / 1000).trimEnd('0').trimEnd('.') + if (feet) " mi" else " km"
+    }
+    fun part(m: Double, plus: PointStep, minus: PointStep) = if (kotlin.math.abs(m) < 0.5) null else "${far(kotlin.math.abs(m))} ${(if (m > 0) plus else minus).label.lowercase()}"
+    return listOfNotNull(part(northM, PointStep.NORTH, PointStep.SOUTH), part(eastM, PointStep.EAST, PointStep.WEST)).joinToString(", ").ifEmpty { POINT_BACK }
 }
 
 /** T575: [p] moved [m] metres to [side]; null where the map ends before that (its top and bottom, the 180th meridian). Pure, tested. */

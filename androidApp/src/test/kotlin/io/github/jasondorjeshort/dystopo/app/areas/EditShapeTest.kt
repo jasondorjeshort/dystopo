@@ -3,9 +3,12 @@ package io.github.jasondorjeshort.dystopo.app.areas
 import io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList as L
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.app.blocks.ext
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.Fetch
-import io.github.jasondorjeshort.dystopo.app.online.HeldReader
+import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
+import io.github.jasondorjeshort.dystopo.app.online.SchemaMarks
+import io.github.jasondorjeshort.dystopo.app.online.TileCache
 import io.github.jasondorjeshort.dystopo.app.routing.Square
 import io.github.jasondorjeshort.dystopo.app.search.WholeBlocks
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
@@ -20,22 +23,26 @@ import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockName
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.Blocks
-import io.github.jasondorjeshort.dystopo.areas.CellKey
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.RefreshAllowance
+import io.github.jasondorjeshort.dystopo.areas.TilesItem
 import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.HeldBlock
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -44,6 +51,10 @@ import kotlin.test.assertTrue
 /**
  * T575: "Edit shape" as the phone does it, by the real loop, block store, release log and list ([LoopRecords]) in a folder, with a source
  * in memory: what Save shows before is what is fetched and freed after, and nothing that anybody wants is deleted on the way. Mount Rainier, public.
+ *
+ * [Phone.edit] does by hand what `Areas.reshape` does with the app: `Areas` has no list without a phone. Left out by that: the manifest files (written before
+ * the list is saved, deleted where that fails), the row's own words while it saves, the count of the bytes after it, the message of a download that is refused
+ * by [LoopTaps] (its own tests), and routing. What of it is a rule is a function of its own, tested here: [rekeyedList], [looseGone].
  */
 class EditShapeTest {
     private val dir: File = Files.createTempDirectory("edit-shape").toFile()
@@ -55,31 +66,36 @@ class EditShapeTest {
         dir.deleteRecursively()
     }
 
-    private object Nothing : HeldReader {
-        override fun read(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? = null
-        override fun has(copy: String, z: Int, x: Int, y: Int, ext: String) = false
-        override fun size(copy: String, z: Int, x: Int, y: Int, ext: String): Long? = null
-        override fun schema(copy: String, z: Int, x: Int, y: Int, ext: String): MapSchema? = null
-        override fun hash(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? = null
-        override fun mask(copy: String, ext: String, key: CellKey) = 0L
-        override fun spans(copy: String, ext: String, z: Int, y: Int, x0: Int, x1: Int, out: SpanList) = Unit
-        override fun forEachKey(copies: List<String>, f: (String) -> Unit) = Unit
+    private class Killed : Error("killed")
+
+    /** Every map tile that lies loose is of the schema this app draws. */
+    private object Marks : SchemaMarks {
+        override fun mark(tileKey: String, schema: MapSchema) = Unit
+        override fun schemaOf(tileKey: String) = MapSchema.OUTDOORS.takeIf { "/osm@" in tileKey }
     }
 
     /** What an edit said it would do, and what it did. */
     private class Did(val record: Areas.Record, val cost: EditCost, val fetches: Boolean, val requests: List<BlockGather.Tile>, val freed: Long)
 
-    private inner class Phone {
-        val at = File(dir, "p${phones.size}").also { it.mkdirs() }
+    /** One process on the folder [at], which begins with the list [start] as it is on the disk, saved [count] times. */
+    private inner class Phone(val at: File = File(dir, "p${phones.size}"), start: List<Areas.Record> = emptyList(), count: Long = 0L) {
+        init { at.mkdirs() }
         var clock = BlockClock.WRITTEN_MS + 1_000_000_000L
         val book = LoopRecordsTest.Book()
         val app = LoopRecordsTest.App(book)
         val requests = ArrayList<BlockGather.Tile>()
         var label = ""
-        private var savedIds = emptySet<String>()
 
-        val store = BlockStore(File(at, "blocks"), step = { s, f -> if (s.name == "DELETE") watch(f) }, clock = { BlockClock(clock, BlockClock.WRITTEN_MS) })
-        val held = BothStores(store, Nothing)
+        /** The list as the disk has it. */
+        var disk = start
+        var diskCount = count
+
+        /** Called before each step of an act: of the log, of the list's save, of a block's file. */
+        var hook: (String) -> Unit = {}
+
+        val store = BlockStore(File(at, "blocks"), step = { s, f -> hook("block ${s.name}"); if (s.name == "DELETE") watch(f) }, clock = { BlockClock(clock, BlockClock.WRITTEN_MS) })
+        val cache = TileCache(File(at, "tiles"), 1L shl 30)
+        val held = BothStores(store, LooseTiles(cache, { CachedRows().also { r -> cache.forEachKey { r.add(it) } } }) { Marks })
         private val asks = Asks(File(at, "asks.json"), now = { clock })
         private val records = LoopRecords(book, app, asks) { clock }
         private val wanted = WantedBlocks { book.all }
@@ -89,14 +105,14 @@ class EditShapeTest {
             override fun put(list: List<Areas.Record>, beside: List<Areas.Record>?) { book.all = list }
             override fun has(list: List<Areas.Record>, record: String) = list.any { it.id == record }
             override val nextCount get() = book.count + 1
-            override fun save() { book.count++; savedIds = book.all.map { it.id }.toSet() }
-            override fun saved() = ReleaseList.Saved(savedIds, book.count)
+            override fun save() { hook("list"); book.count++; onDisk(); hook("list saved") }
+            override fun saved() = ReleaseList.Saved(disk.map { it.id }.toSet(), diskCount)
             override val saveBytes = 100L
             override fun wanted(list: List<Areas.Record>) = wanted.most(list)
             override fun outgrown(before: List<Areas.Record>, after: List<Areas.Record>, record: String) = wanted.outgrown(before, after, record)
             override fun wanted(list: List<Areas.Record>, record: String) = wanted.most(list.filter { it.id == record })
         }
-        val releases = ReleaseLog(File(at, "releases"), list, now = { clock })
+        val releases = ReleaseLog(File(at, "releases"), list, now = { clock }, step = { s, _ -> hook("log ${s.name}") })
         private val src = object : LoopSource {
             override val public = false
             override fun copyOf(layer: BlockLayer) = "home/${layer.route}@v1"
@@ -104,14 +120,12 @@ class EditShapeTest {
             override fun get(t: BlockGather.Tile): Fetch {
                 clock += 10
                 requests += t
-                val text = t.path.padEnd(1_000, '.').toByteArray()
-                val b = if (t.key.layer == BlockLayer.ELEVATION) HEAD + text + END else byteArrayOf(0x1a, (text.size and 0x7f or 0x80).toByte(), (text.size ushr 7).toByte()) + text
-                return Fetch.Hit(b, cached = false, source = "home", copy = copyOf(t.key.layer), schema = MapSchema.OUTDOORS.takeIf { t.key.layer == BlockLayer.MAP })
+                return Fetch.Hit(bytesOf(t.key.layer, t.path), cached = false, source = "home", copy = copyOf(t.key.layer), schema = MapSchema.OUTDOORS.takeIf { t.key.layer == BlockLayer.MAP })
             }
         }
         private var queued: Runnable? = null
         val loop = Reconciler(
-            store, held, records, releases, asks, BlockLedger(File(at, "ledger")), { src }, dropLoose = {},
+            store, held, records, releases, asks, BlockLedger(File(at, "ledger")), { src }, dropLoose = { l -> l.forEach { cache.remove(it) } },
             day = object : LoopDay {
                 override fun allowance() = RefreshAllowance(false, null, 0)
                 override fun reached() = false
@@ -120,7 +134,13 @@ class EditShapeTest {
             now = { clock }, parallel = 1, execute = { queued = it },
         )
 
-        init { phones += this }
+        init {
+            phones += this
+            book.all = start
+            book.count = count
+        }
+
+        private fun onDisk() { disk = book.all; diskCount = book.count }
 
         fun wants(): BlockSet = Blocks.wanted(book.all.mapNotNull(::keptAsk), Blocks.ELEVATION_TOP)
 
@@ -137,6 +157,7 @@ class EditShapeTest {
             loop.wake("test", Reconciler.Waker.JOB)
             while (queued != null) queued!!.also { queued = null }.run()
             clock += 1_000
+            onDisk()
         }
 
         fun get(id: String) = book.all.single { it.id == id }
@@ -144,14 +165,42 @@ class EditShapeTest {
         fun add(area: AreaOfInterest, tripId: String? = null): Areas.Record {
             val r = Areas.Record(area.id, "Area ${book.all.size}", area, 500L + book.all.size, source = "home", tripId = tripId, blocksOnly = true)
             book.put(r)
-            savedIds = savedIds + r.id
+            onDisk()
             assertTrue(loop.tap(r.id))
             rest()
             assertEquals("done", get(r.id).state, "$label: ${get(r.id).error}")
             return get(r.id)
         }
 
-        fun bytes() = store.all().filter { !it.isTrunkFile }.sumOf { it.bytes }
+        /** An area of an app before the blocks: its tiles lie loose, and none is moved yet. */
+        fun addLoose(area: AreaOfInterest): Areas.Record {
+            val r = Areas.Record(area.id, "Area ${book.all.size}", area, 500L + book.all.size, state = "done", source = "home", versions = mapOf("home" to mapOf("osm" to "v1", "dem" to "v1")))
+            for ((key, depth) in Blocks.wanted(listOf(AreaAsk.of(area)), Blocks.ELEVATION_TOP).walk()) BlockTiles.forEach(key, depth) { z, x, y -> cache.put(loose(key.layer, z, x, y), bytesOf(key.layer, "$z/$x/$y")) }
+            book.put(r)
+            onDisk()
+            return r
+        }
+
+        fun loose(l: BlockLayer, z: Int, x: Int, y: Int) = "home/${l.route}@v1/$z/$x/$y.${l.ext}"
+
+        fun bytes() = store.all().filter { !it.isTrunkFile }.sumOf { it.bytes } + cache.bytes
+
+        /** `Areas.looseGone`, by this phone's list. */
+        private fun looseGone(r: Areas.Record, e: AreaEdit): ((String) -> Boolean)? {
+            if (r.blocksOnly) return null
+            fun items(a: AreaOfInterest) = AreaDownload.localManifest(a, "home").items.filterIsInstance<TilesItem>().associateBy { "home/${it.route}@v1" }
+            val pins = AreaPins(book.all.filter { it.id != r.id }.map { wholeCellCover(AreaPins.cover(it.area)) })
+            return looseGone(items(r.area), items(e.area), e.wants) { pins.isPinned(it) }
+        }
+
+        /** The act itself; what it throws or answers is the caller's. */
+        fun act(r: Areas.Record, area: AreaOfInterest): ReleaseLog.Outcome {
+            val e = AreaEdit(r, area) { loop.lacks(AreaAsk.of(area)) }
+            val out = releases.act(ReleaseLog.Kind.SHAPE, r.id, byCaller = true, done = { asks.rename(r.id, area.id) }) { l -> rekeyedList(l, r.id, area) { e.record(it, r.name, raise = false) }.first }
+            loop.removed(r.id)
+            (out as? ReleaseLog.Outcome.Done)?.entry?.let { loop.carry(it); releases.giveBack(it) }
+            return out
+        }
 
         /** As `Areas.reshape` does it, step by step, on this phone's list; [download] false: Save, and nothing has come yet. */
         fun edit(r: Areas.Record, area: AreaOfInterest, download: Boolean = true): Did {
@@ -159,17 +208,18 @@ class EditShapeTest {
             val ask = AreaAsk.of(area)
             val down = if (e.fetches) areaFetch(loop.asked(ask), loop.cost(ask, instead = r.id)) else null
             val gone = list.letsGo(book.all, afterEdit(book.all, r.id, e.record(r, r.name, raise = false)), r.id, ReleaseLog.Kind.SHAPE)
-            val cost = EditCost(down, freedBytes(store, gone, afterEdit(book.all, r.id, e.record(r, r.name, raise = false))), gone)
+            val loose = looseGone(r, e)
+            val cost = EditCost(down, freedBytes(store, gone, afterEdit(book.all, r.id, e.record(r, r.name, raise = false))) + (loose?.let { cache.bytesWhere(pinned = null, matches = it) } ?: 0L), gone)
             val before = bytes()
             requests.clear()
-            val out = releases.act(ReleaseLog.Kind.SHAPE, r.id, byCaller = true, done = { asks.rename(r.id, area.id) }) { l -> afterEdit(l, r.id, e.record(l.single { it.id == r.id }, r.name, raise = false)) }
-            loop.removed(r.id)
-            (out as ReleaseLog.Outcome.Done).entry?.let { loop.carry(it) }
+            assertIs<ReleaseLog.Outcome.Done>(act(r, area), label)
+            loose?.let { cache.clearWhere(matches = it) }
             val freed = before - bytes()
             assertTrue(requests.isEmpty(), "$label: nothing is fetched by the freeing")
             if (!download) return Did(get(area.id), cost, e.fetches, emptyList(), freed)
             if (e.fetches) assertTrue(loop.tap(area.id))
             rest()
+            assertAllHere()
             return Did(get(area.id), cost, e.fetches, requests.toList(), freed)
         }
 
@@ -178,6 +228,12 @@ class EditShapeTest {
             val wanted = wants().walk().filter { !it.first.isTrunk }.toMap()
             val here = store.all().filter { !it.isTrunkFile && !it.key.isTrunk }.groupBy { it.key }.mapValues { (_, f) -> f.maxOf { it.copy.depth ?: -1 } }
             assertEquals(wanted.toSortedMap(ORDER), here.toSortedMap(ORDER), label)
+        }
+
+        /** Every tile that the list wants is on the phone, in a block or loose. */
+        fun assertAllHere() {
+            val lacks = wants().walk().flatMap { (k, depth) -> buildList { BlockTiles.forEach(k, depth) { z, x, y -> if (!held.has("home/${k.layer.route}@v1", z, x, y, k.layer.ext)) add("${k.layer.route}/$z/$x/$y") } } }.toList()
+            assertTrue(lacks.isEmpty(), "$label: ${lacks.size} tiles that are wanted are gone: ${lacks.take(4)}")
         }
 
         fun assertAsShown(d: Did) {
@@ -229,7 +285,7 @@ class EditShapeTest {
         assertTrue(BlockKey(BlockLayer.MAP, 11, 331, 720).let { k -> ph.store.files(k).isEmpty() })
     }
 
-    /** An older area beside it that may have loose tiles keeps what its download may have brought, whole cells; one in blocks alone only its blocks. */
+    /** An older area beside it that may have loose tiles keeps what its download may have brought, whole cells. One in blocks alone keeps only its blocks: a block here only as the rest of a cell of its goes. */
     @Test
     fun whatAnOlderNeighbourMayHoldIsNotLetGo() {
         val wanted = WantedBlocks { emptyList() }
@@ -353,6 +409,176 @@ class EditShapeTest {
         assertNotEquals(circle.id, editedArea(circle, c, c.copy(radiusM = 4_000.0), null).id)
     }
 
+    // ---- An area whose tiles are not in blocks yet ----
+
+    /** What it has is not fetched again, wherever it lies: the line names the new ground alone. */
+    @Test
+    fun anAreaNotYetInBlocksThatGrowsFetchesOnlyTheNewGround() {
+        val ph = Phone()
+        val r = ph.addLoose(one())
+        val had = Blocks.wanted(listOf(AreaAsk.of(r.area)), Blocks.ELEVATION_TOP).walk().map { it.first }.toSet()
+        val d = ph.edit(r, poly(330.3, 720.3, 331.7, 720.7))
+        assertTrue(d.fetches && d.requests.isNotEmpty())
+        assertTrue(d.requests.none { it.key in had }, "${d.requests.count { it.key in had }} tiles that were there are asked for again")
+        assertEquals(0L, d.cost.frees)
+        assertEquals("done", d.record.state)
+        ph.assertAsShown(d)
+    }
+
+    /** Smaller within a block it still wants that one whole, so no tile of it goes; across two of them the dropped one does. */
+    @Test
+    fun anAreaNotYetInBlocksThatShrinksKeepsTheBlocksItWants() {
+        val within = Phone().also { it.label = "within" }
+        val d = within.edit(within.addLoose(poly(330.1, 720.1, 330.9, 720.9)), poly(330.4, 720.4, 330.6, 720.6))
+        assertTrue(d.requests.isEmpty())
+        within.assertAsShown(d)
+        val across = Phone().also { it.label = "across" }
+        val e = across.edit(across.addLoose(poly(330.3, 720.3, 331.7, 720.7)), one())
+        assertTrue(e.requests.isEmpty() && e.freed > 0, "${e.requests.size} asked for, ${e.freed} went")
+        across.assertAsShown(e)
+        assertFalse(across.held.has("home/osm@v1", 14, 331 * 8 + 4, 720 * 8 + 4, "pbf"), "the ground it dropped")
+    }
+
+    @Test
+    fun anAreaNotYetInBlocksAtLessDetailLetsTheDeeperTilesGo() {
+        val ph = Phone()
+        val d = ph.edit(ph.addLoose(one(AreaDetail.FULL)), one(AreaDetail.LESS))
+        assertTrue(d.requests.isEmpty() && d.freed > 0)
+        ph.assertAsShown(d)
+        assertFalse(ph.held.has("home/osm@v1", 14, 330 * 8 + 4, 720 * 8 + 4, "pbf"))
+    }
+
+    /** What another area beside it has loose too stays, and the figure does not count it. */
+    @Test
+    fun theLooseTilesOfAnotherAreaStay() {
+        val ph = Phone()
+        val r = ph.addLoose(poly(330.3, 720.3, 331.7, 720.7))
+        ph.addLoose(poly(331.3, 720.3, 332.7, 720.7))
+        ph.assertAsShown(ph.edit(r, one()))
+    }
+
+    // ---- An edit that does not come to its end ----
+
+    /** Moved a square on: some of it goes and some comes. The names of the act's steps, in order, on a copy of [template]. */
+    private fun steps(template: Phone, r: Areas.Record, to: AreaOfInterest): List<String> {
+        val names = ArrayList<String>()
+        val ph = copy(template)
+        ph.hook = { names += it }
+        ph.act(r, to)
+        ph.hook = {}
+        return names
+    }
+
+    private fun copy(of: Phone) = File(dir, "p${phones.size}").also { of.at.copyRecursively(it) }.let { started(it, of) }
+
+    /** The next process on [at], from what [of] has on the disk; a start saves the list once ([ReleaseLog]). */
+    private fun started(at: File, of: Phone) = Phone(at, of.disk, of.diskCount + 1).also { it.clock = of.clock }
+
+    /** Killed at any step, the area is after the next start as it was or as it was to become, with exactly the blocks that it wants. */
+    @Test
+    fun aKillAtAnyStepLeavesTheOldAreaOrTheNewOne() {
+        val template = Phone()
+        val r = template.add(poly(330.3, 720.3, 331.7, 720.7))
+        template.add(one(AreaDetail.LESS).copy(shape = AreaShape.Polygon(listOf(ring(331.6, 720.4, 331.8, 720.6)))))
+        val to = poly(329.3, 720.3, 330.7, 720.7)
+        val names = steps(template, r, to)
+        assertTrue(names.containsAll(listOf("log ENTRY", "log ENTRY_RENAME", "list", "list saved", "block DELETE", "log DROP")), "$names")
+        var old = 0
+        for (k in names.indices) {
+            val ph = copy(template)
+            var n = 0
+            ph.hook = { if (n++ == k) throw Killed() }
+            assertIs<Killed>(runCatching { ph.act(r, to) }.exceptionOrNull(), names[k])
+            ph.store.close()
+            val again = started(ph.at, ph)
+            again.label = "killed at $k, ${names[k]}"
+            again.rest()
+            val now = again.book.all.first()
+            assertTrue(now.id == r.id || now.id == to.id, again.label)
+            if (now.id == r.id) old++
+            assertEquals(listOf("done", 2), listOf(now.state, again.book.all.size), again.label)
+            assertTrue(again.releases.open.isEmpty(), again.label)
+            again.assertHeldIsWanted()
+            again.assertAllHere()
+            assertEquals(now.id == r.id, again.requests.isEmpty(), "${again.label}: what is new is fetched, and nothing else")
+        }
+        assertEquals(names.indexOf("list saved"), old, "before the list is on the disk nothing has changed: $names")
+    }
+
+    /** No room for the note or for the list: the area is as it was, every block of it is here, and the next Save goes. */
+    @Test
+    fun aSaveThatFailsChangesNothing() {
+        val template = Phone()
+        val r = template.add(poly(330.3, 720.3, 331.7, 720.7))
+        for (step in listOf("log ENTRY", "log ENTRY_RENAME", "list")) {
+            val ph = copy(template)
+            ph.label = "no room at $step"
+            val before = ph.book.all
+            val held = ph.bytes()
+            ph.hook = { if (it == step || it == "log SPARE") throw IOException("ENOSPC") }
+            assertIs<ReleaseLog.Outcome.Failed>(ph.act(r, one()), ph.label)
+            ph.hook = {}
+            assertEquals(listOf<Any>(before, before, held), listOf(ph.book.all, ph.disk, ph.bytes()), ph.label)
+            ph.rest()
+            ph.assertHeldIsWanted()
+            assertTrue(ph.requests.isEmpty(), ph.label)
+            ph.edit(ph.get(r.id), one())
+            ph.assertHeldIsWanted()
+        }
+    }
+
+    /** What the change of the list refuses is refused before anything of it is written. */
+    @Test
+    fun theListTakesTheEditedAreaInTheOldOnesPlace() {
+        fun at(id: String) = (id[0] - 'a').let { poly(330.3 + it, 720.3, 330.7 + it, 720.7) }
+        fun rec(id: String) = Areas.Record(id, id, at(id), 1, state = "done")
+        val all = listOf(rec("a"), rec("b"), rec("c"))
+        val (next, n) = rekeyedList(all, "b", at("d")) { it.copy(id = "d", name = "new") }
+        assertEquals(listOf("a", "d", "c"), next.map { it.id })
+        assertEquals("new", n.name)
+        var made = 0
+        fun why(from: String, to: String) = assertFailsWith<IllegalStateException> { rekeyedList(all, from, at(to)) { made++; it } }.message
+        assertEquals(EDIT_GONE, why("x", "d"), "removed while the sizes were worked out")
+        assertEquals(DETAIL_TAKEN, why("b", "c"))
+        assertEquals(0, made)
+        assertEquals(all, rekeyedList(all, "b", at("b")) { it }.first)
+        // The want goes back with the list where that could not be saved.
+        val book = WantBook(Random(9))
+        book.sync(listOf(rec("b")))
+        val local = book.localIdOf("b")
+        val state = book.state()
+        book.rekeyed("b", "d")
+        assertEquals(listOf(null, local), listOf(book.localIdOf("b"), book.localIdOf("d")))
+        book.back(state)
+        assertEquals(listOf(local, null), listOf(book.localIdOf("b"), book.localIdOf("d")))
+    }
+
+    /** More detail alone is added detail: the area counts as whole at what it holds until the rest is here, and Start brings that. */
+    @Test
+    fun moreDetailAloneWaitsAsAddedDetail() {
+        val ph = Phone()
+        val r = ph.add(one(AreaDetail.LESS))
+        val to = one(AreaDetail.MEDIUM)
+        val e = AreaEdit(r, to) { true }
+        assertTrue(e.raises)
+        val n = e.record(r, r.name, raise = true)
+        assertEquals(listOf<Any?>(to.id, "done", Areas.Record.Raise(r.area.minZoom, r.area.maxZoom, r.area.demMaxZoom, deferred = true)), listOf(n.id, n.state, n.raise))
+        assertEquals(listOf(r.area.minZoom, r.area.maxZoom, r.area.demMaxZoom), n.heldArea.let { listOf(it.minZoom, it.maxZoom, it.demMaxZoom) })
+        assertFalse(AreaEdit(r, poly(330.3, 720.3, 331.7, 720.7)) { true }.raises, "another shape")
+        assertFalse(AreaEdit(r.copy(state = "partial"), to) { true }.raises, "not whole before")
+        assertFalse(AreaEdit(r, to) { false }.raises, "all of it is here")
+        val waits = AreaEdit(n, one(AreaDetail.FULL)) { true }
+        assertEquals(r.area.maxZoom, waits.old.stored.maxZoom, "what waits is not here: an edit begins from what is held")
+        // Start, as the row's.
+        ph.book.all = ph.book.all.map { if (it.id == r.id) n else it }
+        ph.book.put(askedRecord(ph.get(to.id), to, r.name, "home", 7L))
+        assertTrue(ph.loop.tap(to.id))
+        ph.rest()
+        assertEquals(listOf<Any?>("done", null), ph.get(to.id).let { listOf(it.state, it.raise) })
+        ph.assertHeldIsWanted()
+        ph.assertAllHere()
+    }
+
     @Test
     fun anUnfinishedAreaThatOnlyShrinksStaysAsItIs() {
         val r = Areas.Record("a", "Paradise", poly(330.3, 720.3, 331.7, 720.7), 1, state = "partial", cancelled = true, blocksOnly = true)
@@ -371,7 +597,7 @@ class EditShapeTest {
         val r = Areas.Record(a.id, "Paradise", a, 1, state = "done")
         assertNull(why(r))
         assertEquals("This kind of map cannot be edited. Download an area here instead.", why(r.copy(pack = "view-map")))
-        assertEquals("This area is being removed. Try again when it is done.", why(r, going = true))
+        assertEquals("This area is being changed. Try again when it is done.", why(r, going = true))
         assertEquals("This row holds a country's roads and has no shape. Remove it, or download an area.", why(r, roads = true))
         assertEquals("This area follows a trip. Change the trip's route or its width instead.", why(r, trips = true))
         val line = a.copy(shape = AreaShape.Corridor(listOf(AreaPoint(46.78, -121.74), AreaPoint(46.80, -121.72)), 500.0))
@@ -387,7 +613,7 @@ class EditShapeTest {
     /** Point 3 of the plan's review: a refused download is the row's reason and Continue, no failure of the Save. */
     @Test
     fun aRefusedDownloadIsTheRowsReasonAndContinue() {
-        for ((why, stop) in listOf(EDIT_NO_SOURCE to AutoResume.STOP_CAP, "$EDIT_SAVED The areas on this phone fill their budget." to AutoResume.STOP_REFUSED)) {
+        for ((why, stop) in listOf(EDIT_NO_SOURCE to AutoResume.STOP_CAP, "$EDIT_SAVED The areas on this phone fill their budget." to AutoResume.STOP_REFUSED, "$EDIT_DETAIL_SAVED The areas on this phone fill their budget." to AutoResume.STOP_REFUSED)) {
             val r = Areas.Record("a0001", "Paradise", one(), 1, state = "partial", error = why, autoResume = AutoResume(stopped = stop), blocksOnly = true, bytes = 5_000_000)
             val row = L.rows(L.Inputs(records = listOf(r))).single()
             assertEquals(L.PART_SAVED, row.state)
@@ -397,6 +623,47 @@ class EditShapeTest {
         }
         val saving = L.rows(L.Inputs(records = listOf(Areas.Record("a0001", "Paradise", one(), 1, state = "done")), lowerings = listOf(Areas.Lowering("a0001", "Paradise", 0)))).single()
         assertEquals("Changing shape", saving.state)
+    }
+
+    /** What the row says fits what was done: nothing is called saved that was not, a detail is no shape, and the button that is named is there. */
+    @Test
+    fun theWordsFitTheEdit() {
+        assertEquals(EDIT_NO_SOURCE, startRefused(AreaDownload.NO_SOURCE, EDIT_SAVED, raise = false))
+        assertEquals(
+            "The new detail is saved. Nothing can be downloaded without a map source: choose one in Settings › Sources, then tap Start.",
+            startRefused(AreaDownload.NO_SOURCE, EDIT_DETAIL_SAVED, raise = true),
+        )
+        assertEquals("The areas on this phone fill their budget.", startRefused("The areas on this phone fill their budget.", null, raise = true))
+        val r = Areas.Record(one().id, "Paradise", one(), 1, state = "done")
+        assertTrue(AreaEdit(r, one(AreaDetail.LESS)) { true }.detailOnly)
+        assertFalse(AreaEdit(r, one()) { true }.detailOnly, "nothing is changed")
+        assertFalse(AreaEdit(r, poly(330.3, 720.3, 331.7, 720.7, AreaDetail.LESS)) { true }.detailOnly)
+        fun row(x: Areas.Lowering) = L.rows(L.Inputs(records = listOf(r), lowerings = listOf(x))).single()
+        val detail = row(Areas.Lowering("new", "Paradise", 0, from = r.id, detailOnly = true)) // while it is counted, under its old id
+        assertEquals("Changing detail", detail.state)
+        assertTrue("Saving the new detail" in detail.detail, "${detail.detail}")
+        assertTrue("Saving the new shape" in row(Areas.Lowering(r.id, "Paradise", 0, from = "old")).detail)
+        assertNotEquals("Changing shape", row(Areas.Lowering("new", "Paradise", 0, from = "old")).state, "another area's")
+    }
+
+    /** TalkBack speaks a line that changes: the second step the same way says how far it is by then. */
+    @Test
+    fun aStepSaysHowFarThePointHasGone() {
+        val m = ContourUnits.METERS
+        assertEquals("200 m north", movedText(200.0, 0.0, m))
+        assertEquals("400 m north", movedText(400.0, 0.0, m))
+        assertEquals("1.05 km south, 50 m west", movedText(-1_050.0, -50.0, m))
+        assertEquals("1 km east", movedText(0.0, 1_000.0, m))
+        assertEquals("back where it was", movedText(0.0, 0.0, m))
+        val edge = generateSequence(edgeText("Point 2 of 5", "Point 2 of 5, 200 m north")) { edgeText("Point 2 of 5", it) }.take(4).toList()
+        assertEquals(listOf("Point 2 of 5, at the edge of the map", "Point 2 of 5, still at the edge of the map"), edge.take(2))
+        assertTrue(edge.zipWithNext().all { (a, b) -> a != b }, "each is spoken")
+        for (u in listOf(m to 50.0, ContourUnits.FEET to 200 * 0.3048)) {
+            val said = (1..200).map { movedText(it * u.second, 0.0, u.first) }
+            assertEquals(said.size, said.toSet().size, "the smallest step changes the line: $said")
+        }
+        assertEquals("1000 ft east", movedText(0.0, 1000 * 0.3048, ContourUnits.FEET))
+        assertEquals("2.5 mi north", movedText(2.5 * 1609.344, 0.0, ContourUnits.FEET))
     }
 
     /** The want of an edited area is the same want, with its new id and shape, after the list is written and read. */
@@ -415,10 +682,47 @@ class EditShapeTest {
         assertNull(w.holding, "what it holds of the new shape its blocks say")
         val back = WantBook().adopt(book.store).single()
         assertEquals(n.id, back.id)
+        // Its corners are read back with 7 decimals, so the id made from them may be another: the editor opens on it unchanged all the same.
+        assertFalse(AreaEdit(back, back.stored) { true }.changed)
         val (is_, was) = listOf(back.area, area).map { (it.shape as AreaShape.Polygon).rings.single() }
         assertEquals(was.size, is_.size)
         for ((a, b) in is_.zip(was)) assertTrue(abs(a.lat - b.lat) < 1e-6 && abs(a.lon - b.lon) < 1e-6, "$a, $b: a want's shape has 7 decimals")
         assertEquals("partial", back.state)
+    }
+
+    /** The id of a record read from the disk need not be the one its area makes now ([AreaOfInterest.id]): the record goes by its own. */
+    @Test
+    fun aRecordWhoseIdIsNotItsAreasStaysTheOne() {
+        val ph = Phone()
+        val first = ph.add(poly(330.3, 720.3, 331.7, 720.7))
+        fun renamed(r: Areas.Record) = r.copy(id = "a0123456789abcde").also { x -> ph.book.all = ph.book.all.map { if (it.id == r.id) x else it } }
+        val r = renamed(first)
+        val none = AreaEdit(r, r.area) { error("nothing is counted") }
+        assertEquals(listOf<Any>(false, false, r.id), listOf(none.changed, none.fetches, none.id))
+        val less = AreaEdit(r, r.area.at(AreaDetail.LESS)) { false }
+        assertTrue(less.changed && less.detailOnly)
+        assertEquals(r.area.at(AreaDetail.LESS).id, less.id)
+        assertFalse(isTaken(ph.book.all, less), "the area itself is no other one")
+        assertFalse(isTaken(ph.book.all, none))
+        val twin = Areas.Record("a00", "Beside", r.area.at(AreaDetail.LESS), 1, state = "done")
+        assertTrue(isTaken(ph.book.all + twin, less), "one of that shape is there under another id")
+        assertTrue(isTaken(ph.book.all + twin.copy(id = less.id, pack = "a.pmtiles"), less), "a map file has the id, which the save would refuse")
+        assertFalse(isTaken(ph.book.all + twin.copy(pack = "a.pmtiles"), less), "a map file of that shape is another thing")
+        // The detail that waits is chosen again: the same record, which its Start then begins.
+        val waits = r.copy(raise = Areas.Record.Raise.of(r.area.at(AreaDetail.LESS), deferred = true))
+        val on = AreaEdit(waits, r.area) { true }
+        assertEquals(listOf<Any>(true, r.id), listOf(on.changed, on.id))
+        assertFalse(AreaEdit(waits, waits.stored) { true }.changed)
+        assertEquals(r.id, askedRecord(waits, r.area, r.name, "home", 7L).id)
+        // Saved with less detail, and with another shape: one record each time, and what it let go is gone.
+        for (to in listOf(r.area.at(AreaDetail.LESS), one(AreaDetail.LESS))) {
+            val was = if (ph.book.all.single().id == r.id) r else renamed(ph.book.all.single())
+            val d = ph.edit(was, to)
+            assertEquals(listOf(to.id), ph.book.all.map { it.id })
+            assertTrue(d.freed > 0)
+            ph.assertAsShown(d)
+            ph.assertHeldIsWanted()
+        }
     }
 
     @Test
@@ -450,6 +754,12 @@ class EditShapeTest {
     private companion object {
         val ORDER = compareBy<BlockKey>({ it.layer }, { it.z }, { it.x }, { it.y })
         val HEAD = intArrayOf(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a).map { it.toByte() }.toByteArray()
+
+        /** A tile that the block store takes for one. */
+        fun bytesOf(l: BlockLayer, path: String): ByteArray {
+            val text = path.padEnd(1_000, '.').toByteArray()
+            return if (l == BlockLayer.ELEVATION) HEAD + text + END else byteArrayOf(0x1a, (text.size and 0x7f or 0x80).toByte(), (text.size ushr 7).toByte()) + text
+        }
         val END = intArrayOf(0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82).map { it.toByte() }.toByteArray()
     }
 }

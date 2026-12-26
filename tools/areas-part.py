@@ -3417,6 +3417,11 @@ def row_of(ctx, area):
     return {"state": r.get("state"), "detail": r.get("detail") or [], "actions": r.get("actions") or []}
 
 
+def row_built(ctx, area):
+    """The row's state once the routes over [area] are built: with all its tiles there it reads as "Building" for these seconds, not yet as saved."""
+    return ctx.until("the end of the routes' build", lambda: (s := row_of(ctx, area)["state"]) != "Building" and (s or "no row"), 300)
+
+
 def on_phone(ctx):
     """The map tiles of every block, z/x/y."""
     return {"/".join(k.rsplit("/", 3)[1:])[:-4] for k in ctx.blocks() if k.endswith(".pbf")}
@@ -3434,9 +3439,28 @@ def continued(ctx, at, area):
         out["taps"].append(got["asked"])
         out["roads"] += got["roads"]
         out["again"] += len(got["tiles"] & have)
-        out["state"] = row_of(ctx, area)["state"]
+        out["state"] = row_built(ctx, area)
         if out["state"] == "Saved" or not got["asked"]:
             break
+    return out
+
+
+def area_rows(ctx):
+    """The ids of the list's rows of areas; a country's roads, which come and go with an area, are none."""
+    return sorted(x["id"] for x in ctx.ask("/areas/rows").get("rows") or [] if str(x.get("id")).startswith("area:") and not str(x.get("name")).startswith(ROADS_TITLE))
+
+
+def pressed(ctx, at, area):
+    """Update and Retry on [area]'s row, a whole one: some of its blocks are made older, then some that three runs failed to renew. What each
+    press asked the stand-in for, and what the row says after it."""
+    out = {}
+    for action, fixture in (("Update", "older?blocks=2"), ("Retry", "cells?fail=2")):
+        ctx.ask(f"/areas/fixture/{fixture}&id={area}", "POST", 120)
+        offered = ctx.until(f"{action} on the row", lambda: (lambda a: action in a and a)(row_of(ctx, area)["actions"]), 60)
+        at.log(clear=True)
+        ctx.ask(f"/areas/rows/action?id=area:{area}&action={action}", "POST", 120)
+        at.settled(area)
+        out[action] = {"offered": offered, "asked": at.asked()["asked"], "state": row_built(ctx, area), "newer": (ctx.ask(f"/areas/{area}").get("standing") or {}).get("newer")}
     return out
 
 
@@ -3597,7 +3621,7 @@ def step_parts_older(ctx):
         says("the next start")
         ctx.ask(f"/areas/rows/action?id=area:{area}&action=Continue", "POST", 120)
         ctx.whole(area, "the rest of the area")
-        r["state"] = row_of(ctx, area)["state"]
+        r["state"] = row_built(ctx, area)
         bad += older_problems(r)
 
     def public(bad):
@@ -3642,6 +3666,11 @@ def public_problems(r):
         out.append(f"Continue: {r['again']} tiles asked for that were on the phone")
     if r["state"] != "Saved":
         out.append(f"Continue: the row says {r['state']!r} after it")
+    for action, x in r["pressed"].items():
+        if x["state"] != "Saved" or x["newer"] or not x["asked"]:
+            out.append(f"{action}: {x}")
+    if len({tuple(ids) for ids in r["list"].values()}) != 1 or len(r["list"]["before"]) != 1:  # T573c: a release's row may have an id that its area does not have
+        out.append(f"the list's areas: {r['list']}")
     return out
 
 
@@ -3685,7 +3714,11 @@ def older_public(ctx, mv, new, r):
         r.update({k: kept_now[k] for k in ("lost", "changed", "examples")})
         ctx.dev.restart()
         at.ready()
+        r["list"] = {"before": area_rows(ctx)}
         r.update(continued(ctx, at, area))
+        r["list"]["after Continue"] = area_rows(ctx)
+        r["pressed"] = pressed(ctx, at, area) if r["state"] == "Saved" else {}
+        r["list"]["after Update and Retry"] = area_rows(ctx)
 
 
 def with_parts(text, area):
@@ -3712,6 +3745,7 @@ def put_parts(dev, area):
         raise RuntimeError(f"writing {LIST}: {out.strip()[-200:]}")
 
 
+ROADS_TITLE = "Roads for long routes"  # OfflineMapList: a country's row
 HALF_DELAY_S = 0.6  # before each tile's answer: a whole circle then takes about two minutes, and what is left of W after its Cancel over 15 s
 HALF_AT_WORK_S = 15  # an unfinished area's blocks are looked through every 5 s (WholeBlocks.EVERY_MS)
 HALF_REST_S = 60  # what changed is looked for in the search shards this long after the last look (PlaceSearch.RECHECK_MS)
@@ -3953,8 +3987,6 @@ def peaks_problems(r):
     out, k = [], r["peaks"]
     if not k["first"] or not k["second"]:
         out.append(f"peaks: the reads kept {k['first']} and {k['second']} tiles")
-    elif not k["shared"]:
-        out.append("peaks: the two reads share no tile: it proves nothing of what both hold")
     if not k["freed"] or k["lost"]:
         out.append(f"peaks: the first's Remove freed {k['freed']} tiles and took {k['lost']} that the second holds")
     if k["over"]:
@@ -3998,7 +4030,7 @@ def roads_to_cut(offers):
 def step_asks(ctx):
     """What the app asks for by itself, each kind made and ended (ADR 0089 item 7), beside a circle the user has: its end frees what no other
     ask wants, and nothing else. Two trips on one line share a corridor, and one deleted while its corridor comes leaves nothing; a navigation
-    reads ahead what is not on the phone, outside the blocks; two sky views keep names that overlap; a country's roads asked for by Get stay
+    reads ahead what is not on the phone, outside the blocks; two sky views overlap, the second keeping only what the first does not; a country's roads asked for by Get stay
     when its last area goes, a part of them too, until their own Remove, and a part of those that came with an area goes with it."""
     r, trips, made = {}, [], []
     apart = lambda a, b: len(less(a, b)) + len(less(b, a))
@@ -4053,8 +4085,10 @@ def step_asks(ctx):
     def under_way(its, what):
         """How many tiles the download of area [its]() has brought, some and not all; 0: it was over before it was seen at work."""
         def read():
-            d = ctx.ask("/areas/download")
-            if not d.get("id") or d["id"] != its():
+            d = ctx.ask("/areas/download")  # a country's roads that come with an area stand beside its job
+            of = its()
+            d = next((j for j in (d, d.get("roadsRow") or {}) if of and j.get("id") == of), None)
+            if d is None:
                 return None
             return [0] if d.get("state") in ENDED else [d["fetched"]] if (d.get("fetched") or 0) >= ASKS_CUT_AT else None
         return ctx.until(f"{what} at work", read, 600, 0.05)[0]
@@ -4078,7 +4112,11 @@ def step_asks(ctx):
 
     def the_trips(bad):
         nonlocal alone
+        # A corridor kept by a tap brings the country's roads as any area of the user's does, and they stay with the circle: here before it.
+        row = ctx.ask(f"/areas/roads/get?country={roads_to_cut(ctx.ask('/areas/roads')['offers'])}", "POST", 120)["id"]
+        ctx.whole(row, "the country's roads")
         alone = ctx.blocks()
+        beside_a = lambda: next({k: a.get(k) for k in ("blocksOnly", "byBlocks")} for a in ctx.tile_areas() if a["name"] == "T571 A")
         try:
             one = trip("T573c%20one", ASKS_LINE)
             c = keep(one)
@@ -4093,16 +4131,20 @@ def step_asks(ctx):
             end(one)
             x["asks"].append(len(asked_by(area)))
             x["changed"]["with the first deleted"] = apart(with_one, ctx.blocks())
+            x["circle"] = beside_a()
             end(two)
             x["changed"]["with both deleted"] = apart(alone, ctx.blocks())
             beside = trip("T573c%20beside", ASKS_BESIDE)
             r["ahead"]["beside"] = ahead(beside, ASKS_BESIDE.split(";")[0].split(","))
             ctx.ask(f"/routes/{beside}/corridor?keep=1", "POST", 120)
             n = under_way(lambda: next((x["id"] for x in ctx.ask("/areas/trips")["corridors"] if beside in x["tripIds"]), None), "the corridor of the trip beside")
-            r["cut"] = {"fetched": n, "corridors": len(end(beside)), "changed": apart(alone, ctx.blocks())}
+            circle = beside_a()
+            r["cut"] = {"fetched": n, "circle": circle, "corridors": len(end(beside))}
+            r["cut"]["changed"] = apart(alone, ctx.blocks())
         finally:
             for t in list(trips):
                 ctx.ask(f"/routes/{t}", "DELETE", 120)
+            ctx.ask(f"/areas/{row}", "DELETE", 300)
         bad += trips_problems(r)
 
     def the_peaks(bad):
@@ -4152,7 +4194,7 @@ def step_asks(ctx):
         d["whole"] = {**without_area(circle, less(ctx.blocks(), alone), row)[0], "isWhole": whole}
         ctx.ask(f"/areas/{row}", "DELETE", 300)
         d["left"] = len(ctx.blocks())
-        circle = ctx.ask("/areas/download?" + ctx.query("A"), "POST", 120)["id"]  # as its sheet's Download: the country's roads come with it
+        circle = ctx.ask("/areas/download?" + ctx.query("A"), "POST", 120)["download"]["id"]  # as its sheet's Download: the country's roads come with it
         x, left = without_area(circle, cut_roads(row), row)
         d["came"] = {"brought": x["brought"], "listed": x["listed"], "left": left}
         bad += roads_problems(r)
@@ -4164,7 +4206,7 @@ def step_asks(ctx):
 # end T573c
 
 # T575
-EDIT_OFF = 0.10  # how far the line shown before Save may be from what was freed
+EDIT_OFF = 0.10  # how far the line shown before Save may be from what came and went
 EDIT_TRIP_SAYS = "This area follows a trip. Change the trip's route or its width instead."
 
 
@@ -4178,14 +4220,31 @@ def block_ring(at, x0, y0, x1, y1):
     return ";".join((p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)))
 
 
+def server_tiles(server, fetch=None):
+    """How many vector and elevation tiles [server] (as the phone names it) has answered since it started, by its own `GET /stats`."""
+    status, body, err = (fetch or fetched)(server.replace("//10.0.2.2:", "//127.0.0.1:") + "/stats")
+    if status != 200:
+        raise RuntimeError(f"GET /stats of the server: {err or f'HTTP {status}'}")
+    tiles = json.loads(body)["tiles"]
+    return sum(t["count"] for route in ("osm", "dem") for t in (tiles.get(route) or {}).values())
+
+
 def edit_shape_problems(r):
-    """What the edits of step edit-shape did wrong. The line's bytes to come are typical ones, so what came is judged by its tiles."""
+    """What the edits of step edit-shape did wrong: the line shown before Save (typical bytes for what comes, the files' own for what goes) against the tiles
+    in the blocks before and after, the bytes that Storage counts (`stored`) and the tiles that the server answered (`served`; the map on screen may ask for some)."""
     bad = []
+    off = lambda a, b: abs(a - b) > EDIT_OFF * abs(b)
     grown, shrunk, less_ = r["grown"], r["shrunk"], r["less"]
     if not grown["came"] or not grown["shown"]["downloadTiles"]:
         bad.append("grown: nothing came")
     elif abs(grown["came"] - grown["shown"]["downloadTiles"]) > EDIT_OFF * grown["came"]:
         bad.append(f"grown: {grown['shown']['downloadTiles']} tiles shown and {grown['came']} came")
+    if off(grown["shown"]["downloadBytes"], grown["cameBytes"]):
+        bad.append(f"grown: {grown['shown']['downloadBytes']} bytes shown and {grown['cameBytes']} came")
+    if off(grown["stored"], grown["cameBytes"] - grown["freedBytes"]):
+        bad.append(f"grown: Storage counts {grown['stored']} bytes more, and {grown['cameBytes']} came")
+    if grown["served"] < grown["fetched"] or grown["served"] > (1 + EDIT_OFF) * grown["came"] + MAP_OWN:
+        bad.append(f"grown: the server answered {grown['served']} tiles for {grown['came']} new ones")
     if grown["lost"] or grown["fetched"] > grown["came"]:
         bad.append(f"grown: {grown['lost']} tiles of the old ground lost, {grown['fetched']} tiles fetched for {grown['came']} new ones")
     for name, d in (("shrunk", shrunk), ("less", less_)):
@@ -4193,8 +4252,12 @@ def edit_shape_problems(r):
             bad.append(f"{name}: nothing freed")
         elif abs(d["freedBytes"] - d["shown"]["freesBytes"]) > EDIT_OFF * d["freedBytes"]:
             bad.append(f"{name}: {d['shown']['freesBytes']} bytes shown and {d['freedBytes']} freed")
+        if d["freedBytes"] and off(-d["stored"], d["freedBytes"]):
+            bad.append(f"{name}: Storage counts {-d['stored']} bytes fewer, and {d['freedBytes']} were freed")
         if d["came"] or d["shown"]["downloadTiles"]:
             bad.append(f"{name}: {d['came']} tiles came")
+        if d["served"] > MAP_OWN:
+            bad.append(f"{name}: the server answered {d['served']} tiles")
     if shrunk["changed"]:
         bad.append(f"shrunk: {shrunk['changed']} tiles more or fewer than before it was grown")
     if less_["shallow"]:
@@ -4235,18 +4298,25 @@ def step_edit_shape(ctx):
             j = ctx.ask(f"/areas/draw/point?go={side}", "POST")
         raise RuntimeError(f"80 steps {side} did not take the corner over: {j['drawing']['pointLine']}")
 
+    def storage():
+        """The bytes of the areas' blocks as Settings › Storage has them."""
+        s = ctx.ask("/storage", timeout=120)["stores"]["pinned"]
+        return s["blocksBytes"] + s["stagedBytes"]
+
     def saved(j, name):
-        """Save, and the download it starts: what the card showed, what came and what went."""
+        """Save, and the download it starts: what the card showed, what came and what went, by the phone's own count and the server's."""
         nonlocal area
         r["frames"].append(ctx.window(name))
         before, shown = ctx.blocks(), {**j["editing"], "line": j["fetchLine"]}
+        stored, served = storage(), server_tiles(ctx.server)
         s = ctx.ask("/areas/picker/download", "POST", 600)
         area = s["id"]
         fetched = (ctx.whole(area, "the edited area").get("fetched") or 0) if s.get("started") else 0
         after = ctx.blocks()
         gone = less(before, after)
         return {"shown": {k: shown.get(k) for k in ("line", "downloadTiles", "downloadBytes", "freesBytes", "heldSquares")}, "came": len(less(after, before)), "fetched": fetched, "lost": len(gone),
-                "cameBytes": sum(v[0] for v in less(after, before).values()), "freedBytes": sum(v[0] for v in gone.values())}, before, after
+                "cameBytes": sum(v[0] for v in less(after, before).values()), "freedBytes": sum(v[0] for v in gone.values()),
+                "stored": storage() - stored, "served": server_tiles(ctx.server) - served}, before, after
 
     j = opened()
     east = j["drawing"]["ring"][1][1]
@@ -4383,7 +4453,7 @@ def step_list_states(ctx):
         had, before = held(stays), on_disk()
         ctx.ask(f"/areas/{area}", "DELETE", 300)
         after = on_disk()
-        return {**{k: f.get(k) for k in ("frees", "shared", "ofFile", "unreadable", "line")}, "freed": before["files"] - after["files"],
+        return {**{k: f.get(k) for k in ("frees", "shared", "beside", "ofFile", "unreadable", "line")}, "freed": before["files"] - after["files"],
                 "storage": before["storage"] - after["storage"], "neighbourLost": max(0, had - held(stays))}
 
     a = put("T576 west", 0.05, 0.55)

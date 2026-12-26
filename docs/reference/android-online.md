@@ -173,7 +173,8 @@ the walk over the areas, `BlockMoveWork.kt` its thread, gate and notification). 
 - **An area that this app made** (T576: the record's `madeInBlocks`, a key of its own, set where the record is first written and nowhere
   else, written only when set) never had a loose tile of its own: its download writes blocks. For the mark only the tiles count that it asks
   for, block by block (`WantedBlocks.mayLieLoose`), so a tile that a map view left in the rest of its cells does not keep `blocksOnly`
-  away for good, and the budget may clear it. An edit, more detail and an update leave the key as it is; an older app's save drops it, and the
+  away for good, and the budget may clear it. Nor does a loose tile that it asks for, where a saved block has that tile under any
+  version of the source: a view left it before the version was known, or from an older one. An edit, more detail and an update leave the key as it is; an older app's save drops it, and the
   area is an older one from then on: its whole cells count again, as each loose tile there may be the only copy. A record that only looks
   as if nothing was ever fetched for it does not get the key.
 - **Tiles in both places** (an older app that fetched an area again beside its blocks): its save dropped the mark, so the next walk takes the

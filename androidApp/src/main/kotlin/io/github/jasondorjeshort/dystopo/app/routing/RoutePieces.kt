@@ -342,10 +342,13 @@ class RefreshMarks(
 
     /** A download of area [id] begins, or its removal; [auto]: by a refresh nobody asked for. Reads no stamp. */
     fun began(id: String, auto: Boolean): Future<*>? {
-        if (!auto) return blocksOf(id).toSet().let { free { s -> s in it } }
+        if (!auto) return changed(blocksOf(id).toSet())
         now = Run(id).also { runs += it }
         return null
     }
+
+    /** The user's own act changes tiles of [blocks]. */
+    fun changed(blocks: Set<Square>): Future<*> = free { s -> s in blocks }
 
     /** The refresh at work comes to a tile of [s], which has not changed yet: any thread, and the stamp is read once. */
     fun reached(s: Square) {
@@ -918,6 +921,12 @@ object RoutePieces {
 
     /** A download of area [id] begins, before its first tile, or (not [auto]) its removal. */
     fun refreshing(id: String, auto: Boolean) { runCatching { marks.began(id, auto) }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: before the refresh of $id", it) } } // not noted, its changes are due
+
+    /** T575: the blocks of area [id] on the list, for [changing] once its edit is saved, when that id is gone; none where they cannot be read. */
+    fun groundOf(id: String): Set<Square> = runCatching { AreaRouting.allBlocksOf(id).toSet() }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: the ground of $id", it) }.getOrDefault(emptySet())
+
+    /** T575: the user's edit changes tiles of [ground], before the first of them goes. */
+    fun changing(ground: Set<Square>) { runCatching { marks.changed(ground) }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: before an edit's tiles go", it) } }
 
     /** An automatic refresh is about to fetch tile [z]/[x]/[y] of [route], or to note it as fetched. */
     fun reached(route: String, z: Int, x: Int, y: Int) {

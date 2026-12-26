@@ -6,6 +6,8 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
 import io.github.jasondorjeshort.dystopo.app.online.DirectSources
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
+import io.github.jasondorjeshort.dystopo.app.routing.RoutePieces
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
@@ -44,10 +46,24 @@ private val app: DystopoApp get() = DystopoApp.instance
  */
 internal class AreaEdit(val old: Areas.Record, val area: AreaOfInterest, private val lacking: () -> Boolean) {
     private val had = Blocks.wanted(listOf(AreaAsk.of(old.stored)), Blocks.ELEVATION_TOP)
-    private val wants = Blocks.wanted(listOf(AreaAsk.of(area)), Blocks.ELEVATION_TOP)
+
+    /** The blocks it asks for once it is saved. */
+    val wants: BlockSet = Blocks.wanted(listOf(AreaAsk.of(area)), Blocks.ELEVATION_TOP)
+
+    /**
+     * It is the area that [old] is on the list for, by the rule for everybody who asks for ground ([recordFor]): [old] goes by its own id, which need
+     * not be its area's (releases to v0.1.60).
+     */
+    private val isOwn: Boolean = recordFor(listOf(old), area) != null
 
     /** False: the area is as it was when the editor opened, whatever was tried in between. */
-    val changed: Boolean = area.shape != old.stored.shape || zooms(area) != zooms(old.stored)
+    val changed: Boolean = if (old.stored == old.area) !isOwn else area.id != old.stored.id
+
+    /** The record's id once it is saved. */
+    val id: String = if (isOwn) old.id else area.id
+
+    /** Another detail of the same shape: what is said of it names no shape. */
+    val detailOnly: Boolean = changed && area.shape == old.stored.shape
 
     /** It asks for something it did not ask for before. Only then Save fetches: one that only lets go needs no source and starts nothing. */
     val grows: Boolean = !wants.minus(had).isEmpty
@@ -61,7 +77,7 @@ internal class AreaEdit(val old: Areas.Record, val area: AreaOfInterest, private
 
     /** [now], the area on the list, as Save leaves it, before anything is fetched. [raise]: as added detail that waits ([raises]). Pure. */
     fun record(now: Areas.Record, name: String, raise: Boolean): Areas.Record {
-        val n = now.copy(id = area.id, name = name, area = area.withName(name), cursor = null)
+        val n = now.copy(id = id, name = name, area = area.withName(name), cursor = null)
         fun done() = n.copy(state = "done", raise = null, error = null, autoResume = null, cancelled = false, heldInPart = false)
         return when {
             !grows && old.isWhole -> done()
@@ -122,7 +138,7 @@ internal fun editRefusal(r: Areas.Record, trips: Boolean, roads: Boolean, going:
 }
 
 internal const val EDIT_PACK = "This kind of map cannot be edited. Download an area here instead."
-internal const val EDIT_GOING = "This area is being removed. Try again when it is done."
+internal const val EDIT_GOING = "This area is being changed. Try again when it is done."
 internal const val EDIT_ROADS = "This row holds a country's roads and has no shape. Remove it, or download an area."
 internal const val EDIT_TRIP = "This area follows a trip. Change the trip's route or its width instead."
 internal const val EDIT_COUNTRY = "This area is a whole country or state. Remove it, or download a drawn area beside it."
@@ -130,9 +146,22 @@ internal const val EDIT_OUTLINES = "This area has more than one outline and cann
 internal const val EDIT_FILE = "This area's map came as a file, and its shape cannot be changed yet. Download an area here instead."
 internal const val EDIT_GONE = "This area is no longer on this phone."
 
-/** The reason on a row whose new shape is saved and whose download did not start; the row offers Continue ([OfflineMapList.saysCap]). */
+/** The reason on a row whose new shape is saved and whose download did not start; the row offers Continue ([OfflineMapList.saysCap]). [startRefused] makes them. */
 internal const val EDIT_SAVED = "The new shape is saved."
 internal const val EDIT_NO_SOURCE = "$EDIT_SAVED Nothing can be downloaded without a map source: choose one in Settings › Sources, then tap Continue."
+
+/** The same of another detail alone. */
+internal const val EDIT_DETAIL_SAVED = "The new detail is saved."
+
+/**
+ * T575: what the row says when the download that Save asks for was refused with [why]: first what is saved all the same ([saved], [EDIT_SAVED] or
+ * [EDIT_DETAIL_SAVED]; null: nothing was), then the reason. [raise]: the row offers Start and not Continue. Pure, tested.
+ */
+internal fun startRefused(why: String?, saved: String?, raise: Boolean): String {
+    val reason = if (why != AreaDownload.NO_SOURCE) why else
+        "Nothing can be downloaded without a map source: choose one in Settings › Sources, then tap ${if (raise) OfflineMapList.START else OfflineMapList.CONTINUE}."
+    return listOfNotNull(saved, reason).joinToString(" ")
+}
 
 internal const val EDIT_NOTHING = "Nothing is changed."
 internal const val EDIT_KEEPS = "Nothing to download, nothing to free"
@@ -204,9 +233,18 @@ internal fun heldRows(keys: Collection<BlockKey>): List<IntArray> {
 
 /** T575: why [r] cannot be edited now ([io.github.jasondorjeshort.dystopo.app.areas.editRefusal]); null: it can. */
 internal fun Areas.editRefusal(r: Areas.Record): String? = editRefusal(
-    r, trips = isTrips(r), roads = RoadsRow.countryOf(r.id, r.area, r.name) != null, going = removals.any { it.record.id == r.id } || lowerings.any { it.id == r.id },
+    r, trips = isTrips(r), roads = RoadsRow.countryOf(r.id, r.area, r.name) != null, going = isChanging(r.id),
     file = OnlineService.get(app).blocks.all().any { it.meta.owner == r.id },
 )
+
+/** T575: the area [id] is being removed or changed, be it still under its old id. */
+private fun Areas.isChanging(id: String): Boolean = removals.any { it.record.id == id } || lowerings.any { it.isOf(id) }
+
+/** T575: another area on the phone is what [e] would make of its own; the refusal of [rekeyedList], before anything is counted. */
+private fun Areas.isTaken(e: AreaEdit): Boolean = isTaken(all(), e)
+
+/** Pure, tested. */
+internal fun isTaken(all: List<Areas.Record>, e: AreaEdit): Boolean = e.id != e.old.id && isTaken(all, e.old.id, e.area)
 
 /** T575: the edit of [r] to [area]. */
 internal fun Areas.editOf(r: Areas.Record, area: AreaOfInterest): AreaEdit = AreaEdit(r, area) { AreaLoop.lacks(AreaAsk.of(area)) }
@@ -215,8 +253,22 @@ internal fun Areas.editOf(r: Areas.Record, area: AreaOfInterest): AreaEdit = Are
 private fun Areas.looseGone(r: Areas.Record, e: AreaEdit, self: String): ((String) -> Boolean)? {
     if (r.blocksOnly) return null
     val was = (manifest(r.id) ?: manifestOf(r) ?: return null).items.filterIsInstance<TilesItem>()
-    val stays = removalMatcher(byPrefixOf((manifestOf(r.copy(area = e.area)) ?: return null).items.filterIsInstance<TilesItem>(), r)) { false }
-    return removalMatcher(byPrefixOf(was, r)) { k -> stays(k) || pinnedByOthers(self).isPinned(k) }
+    val stays = (manifestOf(r.copy(area = e.area)) ?: return null).items.filterIsInstance<TilesItem>()
+    return looseGone(byPrefixOf(was, r), byPrefixOf(stays, r), e.wants) { k -> pinnedByOthers(self).isPinned(k) }
+}
+
+/**
+ * T575: which loose tiles an edit lets go of: those that the area had ([was], [removalMatcher]'s input), but for what it still has ([stays]), what lies in the
+ * blocks it [wants] now, and what others hold ([pinned]). Pure, tested.
+ */
+internal fun looseGone(was: Map<String, TilesItem>, stays: Map<String, TilesItem>, wants: BlockSet, pinned: (String) -> Boolean): (String) -> Boolean {
+    val left = removalMatcher(stays) { false }
+    fun wanted(k: String): Boolean {
+        val t = parseTileKey(k) ?: return false
+        val layer = BlockLayer.entries.firstOrNull { it.route == was[t.prefix]?.route } ?: return false
+        return BlockKey.of(layer, t.z, t.x, t.y)?.let { wants.depth(it) }?.let { it >= t.z } == true
+    }
+    return removalMatcher(was) { k -> left(k) || wanted(k) || pinned(k) }
 }
 
 /** T575: what saving [e] does. Waits for the count of the tiles on the phone, and looks at every block: not for a thread that draws. */
@@ -252,22 +304,30 @@ internal fun Areas.reshape(id: String, area: AreaOfInterest, name: String, chunk
         val renamed = label != r.name
         return linkedMapOf("id" to r.id, "fromId" to r.id, "unchanged" to !renamed, "name" to if (renamed) rename(r.id, label).name else r.name)
     }
-    if (area.id == r.id) { // the detail that waits for its Start is chosen here
+    if (e.id == r.id) { // the detail that waits for its Start is chosen here
         if (label != r.name) rename(r.id, label)
-        return linkedMapOf<String, Any?>("id" to r.id, "fromId" to r.id, "unchanged" to false) + begin(get(r.id)!!, contours = r.contours)
+        return linkedMapOf<String, Any?>("id" to r.id, "fromId" to r.id, "unchanged" to false) + begin(get(r.id) ?: throw NoSuchElementException(EDIT_GONE), r.contours, saved = null)
     }
-    check(get(area.id)?.id != area.id) { DETAIL_TAKEN }
-    val cost = editCost(e)
-    val cache = OnlineService.get(app).cache
-    val loose = looseGone(r, e, area.id)
-    val raise = e.raises && raisesInOneTap(e)
-    synchronized(this) { lowerings = lowerings + Areas.Lowering(area.id, label, t0) }
+    check(!isTaken(e)) { DETAIL_TAKEN }
+    // From here on it is this edit's: the count takes seconds, and neither a second Save nor a change of detail may begin meanwhile.
+    synchronized(this) {
+        check(!isChanging(r.id) && !isChanging(e.id)) { EDIT_GOING }
+        lowerings = lowerings + Areas.Lowering(e.id, label, t0, from = r.id, detailOnly = e.detailOnly)
+    }
+    val cost: EditCost
+    val raise: Boolean
     var letGo: ReleaseLog.Entry? = null
     val after: Areas.Record
     var deleted = 0
     try {
+        cost = editCost(e)
+        raise = e.raises && raisesInOneTap(e)
+        val cache = OnlineService.get(app).cache
+        val loose = looseGone(r, e, e.id)
+        val ground = RoutePieces.groundOf(r.id) // while the old id is on the list
         val (n, entry) = rekey(r, area, AreaDownload.localManifest(area.withName(label), r.source), null, ReleaseLog.Kind.SHAPE) { now -> e.record(now, label, raise) }
         letGo = entry
+        RoutePieces.changing(ground) // the routes over what goes, as at a Remove: saved, and before a tile goes
         onSaved()
         AreaLoop.removed(r.id) // a pass over the old shape ends; its tap went along
         fun counting(done: Int, total: Int) {
@@ -282,14 +342,25 @@ internal fun Areas.reshape(id: String, area: AreaOfInterest, name: String, chunk
         after = update(n.id) { it.copy(bytes = counted ?: (it.bytes - cost.frees).coerceAtLeast(0L), tiles = m?.tileCount ?: it.tiles, estimateBytes = areaFetch(askedOf(it.area, it.source), null).bytes) } ?: n
     } finally {
         letGo?.let(AreaLoop::giveBack)
-        synchronized(this) { lowerings = lowerings.filter { it.id != area.id } }
+        synchronized(this) { lowerings = lowerings.filter { it.id != e.id } }
     }
-    if (raise) AreaDetail.of(area)?.let { saveRaiseManifest(DetailChange.raiseManifest(AreaDownload.changeOf(after, it, OnlineService.get(app).fetcher?.server ?: r.source))) }
+    val there = get(after.id)?.id == after.id // a Remove may have come while the tiles went: then nothing of it is begun again
+    if (raise && there) AreaDetail.of(area)?.let { saveRaiseManifest(DetailChange.raiseManifest(AreaDownload.changeOf(after, it, OnlineService.get(app).fetcher?.server ?: r.source))) }
     Log.i(Areas.TAG, "area ${after.name}: a new shape, ${cost.line}")
+    val begun: Map<String, Any?> = when {
+        !there -> linkedMapOf("started" to false, "why" to EDIT_GONE)
+        e.fetches -> begin(after, r.contours, if (e.detailOnly) EDIT_DETAIL_SAVED else EDIT_SAVED)
+        else -> { AreaLoop.wake("an edit"); emptyMap<String, Any?>() }
+    }
+    // The roads for long routes lie over the z7 tiles that are held; a download that brings some makes them anew at its end ([AreaLoop]).
+    fun roads(a: AreaOfInterest) = a.osmZooms()?.contains(RoadsLayer.ZOOM) == true
+    if ((roads(r.heldArea) || roads(area)) && !(begun["started"] == true && roads(area))) {
+        runCatching { AreaRouting.Roads.changed(app) }.onFailure { Log.w(Areas.TAG, "the roads graph's trigger failed", it) }
+    }
     return linkedMapOf<String, Any?>(
         "id" to after.id, "fromId" to r.id, "unchanged" to false, "name" to after.name, "line" to cost.line, "downloadBytes" to (cost.downloads?.bytes ?: 0L), "freedBytes" to cost.frees,
         "tilesDeleted" to deleted, "bytesBefore" to r.bytes, "bytes" to after.bytes, "ms" to System.currentTimeMillis() - t0,
-    ) + if (e.fetches) begin(after, r.contours) else { AreaLoop.wake("an edit"); emptyMap<String, Any?>() }
+    ) + begun
 }
 
 /** T575: the editor's count of one shape: [area] in the place of the one on the list, what that does ([cost]), and why it may not ([refusal]). */
@@ -301,12 +372,14 @@ class EditCount(
     val tapsLine: String? = null,
     /** The squares of the map that the area holds and keeps ([heldRows]). */
     val held: List<IntArray> = emptyList(),
+    /** The area's id once it is saved. */
+    val id: String = area.id,
 ) {
     /** The live line; [named]: only the name is another. */
     fun line(named: Boolean): String = if (!changed && !named) EDIT_NOTHING else cost.line
 
     fun json(): Map<String, Any?> = linkedMapOf(
-        "id" to area.id, "changed" to changed, "downloadBytes" to (cost.downloads?.bytes ?: 0L), "downloadTiles" to (cost.downloads?.tiles ?: 0L), "freesBytes" to cost.frees,
+        "id" to id, "changed" to changed, "downloadBytes" to (cost.downloads?.bytes ?: 0L), "downloadTiles" to (cost.downloads?.tiles ?: 0L), "freesBytes" to cost.frees,
         "waits" to waits, "heldRows" to held.size, "heldSquares" to held.sumOf { it[3] - it[2] + 1 },
     )
 }
@@ -320,19 +393,19 @@ internal fun Areas.editCount(id: String, area: AreaOfInterest): EditCount {
     val down = c.downloads
     val public = fetcher?.server == DirectSources.SERVER
     val refusal = when {
-        e.changed && area.id != r.id && get(area.id)?.id == area.id -> DETAIL_TAKEN
+        e.changed && isTaken(e) -> DETAIL_TAKEN
         public && down != null && RoadsLayer.roadsOnly(area) -> capRefusalLine(down.vectorTiles, lessDetailHelps(area))
         else -> null
     } ?: editBudget(r, c, budgetBytes(), AppSettings.pinnedCacheMb)
     val held = AreaLoop.blocksOf(r.id).filter { it.state == BlockState.MET && c.gone?.shallowest(it.key) != it.key.z }.map { it.key }
-    return EditCount(area, e.changed, c, refusal, e.fetches && down == null, down?.takeIf { public }?.let { tapsCardLine(it.vectorTiles, it.vectorBytes) }, heldRows(held))
+    return EditCount(area, e.changed, c, refusal, e.fetches && down == null, down?.takeIf { public }?.let { tapsCardLine(it.vectorTiles, it.vectorBytes) }, heldRows(held), e.id)
 }
 
-/** The tap that Save is. What refuses it stands on the row, which offers Continue; the edit is saved all the same. */
-private fun begin(r: Areas.Record, contours: Boolean): Map<String, Any?> = try {
-    linkedMapOf("started" to true, "start" to AreaLoop.start(r.area, r.name, null, contours, Asks.By.USER))
+/** The tap that Save is. What refuses it stands on the row, which offers Continue (or Start); the edit is saved all the same, and [saved] says so. */
+private fun begin(r: Areas.Record, contours: Boolean, saved: String?): Map<String, Any?> = try {
+    linkedMapOf("started" to true, "start" to AreaLoop.start(r.area, r.name, null, contours, Asks.By.USER, of = r.id))
 } catch (x: IllegalStateException) {
-    val why = if (x.message == AreaDownload.NO_SOURCE) EDIT_NO_SOURCE else "$EDIT_SAVED ${x.message}"
+    val why = startRefused(x.message, saved, raise = r.raise != null)
     Areas.update(r.id) { it.copy(error = why, autoResume = (it.autoResume ?: AutoResume()).let { a -> a.copy(stopped = a.stopped ?: AutoResume.STOP_CAP) }) }
     linkedMapOf("started" to false, "why" to why)
 }

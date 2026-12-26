@@ -173,10 +173,11 @@ object AreaDownload {
      * Downloads [area], or fetches what it lacks and renews what is older: its tap is stored, and it begins at once or when the areas before it are
      * done. A box goes to "Download this region" (its pack). [tripId]: the trip it was made for; [byApp]: no tap of the user's, so it ends no
      * cancel's wait and brings no roads; [with]: it comes with the user's tap on that area and spends its grant. `download` in the answer: its job, which may be about to begin; `queued` and `behind`: it waits for that area,
-     * or for the count of the map tiles. Refused by the budget or by the public host's cap it throws, and its row says why.
+     * or for the count of the map tiles. Refused by the budget or by the public host's cap it throws, and its row says why. [of]: the ask is that
+     * row's own, whatever id its area has (T573c).
      */
-    fun start(area: AreaOfInterest, name: String? = null, tripId: String? = null, contours: Boolean = false, byApp: Boolean = false, with: String? = null): Map<String, Any?> {
-        if (area.shape !is AreaShape.Box) return AreaLoop.start(area, name, tripId, contours, if (byApp) Asks.By.APP else Asks.By.USER, with)
+    fun start(area: AreaOfInterest, name: String? = null, tripId: String? = null, contours: Boolean = false, byApp: Boolean = false, with: String? = null, of: String? = null): Map<String, Any?> {
+        if (area.shape !is AreaShape.Box) return AreaLoop.start(area, name, tripId, contours, if (byApp) Asks.By.APP else Asks.By.USER, with, of)
         require(area.demMaxZoom == null) { "a box is a region pack, which holds one zoom range: leave out demMaxZoom, or draw an area for the medium detail" } // T157
         val b = area.bounds
         val region = OnlineService.get(app).region
@@ -184,7 +185,7 @@ object AreaDownload {
     }
 
     /** The same for an area on the list. */
-    fun startOrQueue(r: Areas.Record, byApp: Boolean = false, with: String? = null): Map<String, Any?> = start(r.area, r.name, r.tripId, byApp = byApp, with = with)
+    fun startOrQueue(r: Areas.Record, byApp: Boolean = false, with: String? = null): Map<String, Any?> = start(r.area, r.name, r.tripId, byApp = byApp, with = with, of = r.id)
 
     /** The user cancels the download of [id], or whichever is at work; false: there is none. */
     fun cancel(id: String? = null): Boolean = AreaLoop.cancel(id)
@@ -316,7 +317,7 @@ object AreaDownload {
         val cache = OnlineService.get(app).cache
         val pinnedPartial = !cache.ready && (onMainThread() || runCatching { cache.awaitReady("AreaDownload.plan") }.isFailure)
         val pinned = Areas.budgetBytes() // T421: the budget in use
-        val own = Areas.get(area.id)?.takeIf { it.pinned }?.bytes ?: 0L
+        val own = Areas.of(area)?.takeIf { it.pinned }?.bytes ?: 0L
         val speed = downloadSpeed(recent.toList(), Areas.all())
         val less = if (withLessDetail && userShape(area) && area.maxZoom > LESS_DETAIL_MAX_ZOOM && area.minZoom <= LESS_DETAIL_MAX_ZOOM) {
             plan(area.withZooms(area.minZoom, LESS_DETAIL_MAX_ZOOM), withLessDetail = false)
