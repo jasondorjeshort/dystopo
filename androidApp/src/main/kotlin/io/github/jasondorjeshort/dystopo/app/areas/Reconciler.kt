@@ -479,7 +479,7 @@ internal class Reconciler(
         release()
         ledger.retain({ it in s.areas }) { s.wanted.depth(it) != null }
         for (t in taps) s.areas[t.area].let { if (it == null || it.cancelled) asks.drop(t.area, t) } // a cancel that a kill cut short, after the record
-        if (paused) return false
+        if (paused || pace?.shut == true) return false
         val src = source() ?: return false
         if (!src.ready()) return false
         val (area, tap, cause) = choose(s, src, passed) ?: return false
