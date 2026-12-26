@@ -312,7 +312,7 @@ internal class Reconciler(
 
     /** Who wakes the loop. After a stop by the system ([pause]) only the first two begin it again; what else wakes it waits for one of them. */
     enum class Waker {
-        /** The user did something that asks for it: a tap. A cancel asks for nothing, nor does a Remove, whose caller deletes ([carry]). */
+        /** The user did something that asks for it: a tap. A cancel asks for nothing, nor does a Remove: what its caller left goes while the loop is stopped too. */
         USER,
 
         /** The system started the job that the loop runs in, or the user opened the app. */
@@ -497,14 +497,18 @@ internal class Reconciler(
     fun asked(ask: AreaAsk): BlockSet = Blocks.wanted(listOf(ask), if (source()?.public == false) Blocks.ELEVATION_TOP else Blocks.TRUNK_TOP)
 
     /**
-     * What a pass over all that [ask] wants would bring now, whether or not such an area is on the list. The bytes are estimates but for those of
-     * the older blocks that go. It looks at every block: not for a thread that draws.
+     * What a pass over all that [ask] wants would bring now, whether or not such an area is on the list: each block as deep as anyone who asks
+     * wants it, as the pass fetches it. The bytes are estimates but for those of the older blocks that go. It looks at every block: not for a thread that draws.
      */
     fun cost(ask: AreaAsk): LoopApp.Cost {
         val src = source() ?: return LoopApp.Cost(0L)
         val offers = offersOf(src)
         val own = asked(ask)
-        val plan = BlockPlan(own, 0L, now(), ::copies, { offers[it.layer] }, worse = { k -> offers[k.layer]?.let { ledger.worse(k, it.dataset) } }, asked = own, builtMs = builtMs, givenUp = givenUp)
+        val s = sets()
+        val plan = BlockPlan(
+            s?.wanted?.plus(own) ?: own, 0L, now(), ::copies, { offers[it.layer] }, worse = { k -> offers[k.layer]?.let { ledger.worse(k, it.dataset) } },
+            asked = s?.asked?.plus(own) ?: own, builtMs = builtMs, givenUp = givenUp,
+        )
         var adds = 0L
         var replaces = 0L
         var mapTiles = 0L
@@ -537,7 +541,7 @@ internal class Reconciler(
         running.lock()
         try {
             synchronized(pauses) { if (lifted) paused = false }
-            if (paused) return
+            if (paused) return releaseOnly()
             trouble = null
             pace?.begins()
             store.warm() // and what a kill left twice is gone
@@ -550,6 +554,13 @@ internal class Reconciler(
         } finally {
             running.unlock()
         }
+    }
+
+    /** While the loop is stopped nothing is fetched; what the user let go goes all the same, and the pace of the downloads hears nothing of it. */
+    private fun releaseOnly() {
+        if (releases.waiting.isEmpty()) return
+        carried.clear()
+        try { release() } catch (e: Exception) { trouble = said(e) }
     }
 
     private fun said(e: Throwable) = e.message ?: e.javaClass.simpleName

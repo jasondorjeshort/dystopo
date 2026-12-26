@@ -126,26 +126,33 @@ internal class ReleaseLog<L : Any>(
      * [change] made to the list, and what [record] lets go by it written down. [owner] and [files] are given where a file's area goes:
      * the blocks its files hold, made from them at the act. [done]: after the save, before
      * anyone else can read the list. An act that fails puts the very list back that it was given, by which the list's owner takes back what [change]
-     * did beside it.
+     * did beside it. So does one out of which something is thrown before the save; after it the act stands. His caller has no entry then: it is [work]'s.
      */
     fun act(kind: Kind, record: String, owner: String? = null, files: BlockSet? = null, byCaller: Boolean = false, done: () -> Unit = {}, change: (L) -> L): Outcome {
         val out = synchronized(list.lock) {
             val before = list.list() ?: return Outcome.Unreadable
             for (e in open) if (e.record != null && synchronized(entries) { e.name in unsure } && list.has(before, e.record)) drop(e)
-            val after = change(before)
-            val gone = files ?: list.wanted(before).minus(list.wanted(after)).intersect(list.wanted(before, record))
-            val entry = if (gone.isEmpty && owner == null) null else entry(kind, list.nextCount, record, gone, owner)
-            if (entry != null) write(entry, byCaller)?.let { list.put(before); return Outcome.Failed(it) }
-            list.put(after, before)
-            val failed = roomy { step(Step.LIST, dir); list.save() }
-            if (failed != null) {
+            var made: Entry? = null
+            var saved = false
+            fun undo() {
+                made?.let { e -> synchronized(entries) { taken -= e.name; if (e.name in entries) unsure += e.name } }
                 list.put(before)
-                if (entry != null) synchronized(entries) { unsure += entry.name; taken -= entry.name }
-                return Outcome.Failed(failed)
             }
-            if (after !== before) list.put(after)
-            done()
-            Outcome.Done(entry)
+            try {
+                val after = change(before)
+                val gone = files ?: list.wanted(before).minus(list.wanted(after)).intersect(list.wanted(before, record))
+                made = if (gone.isEmpty && owner == null) null else entry(kind, list.nextCount, record, gone, owner)
+                made?.let { write(it, byCaller) }?.let { undo(); return Outcome.Failed(it) }
+                list.put(after, before)
+                roomy { step(Step.LIST, dir); list.save() }?.let { undo(); return Outcome.Failed(it) }
+                saved = true
+                if (after !== before) list.put(after)
+                done()
+                Outcome.Done(made)
+            } catch (t: Throwable) {
+                if (saved) made?.let(::giveBack) else runCatching { undo() }.onFailure(t::addSuppressed)
+                throw t
+            }
         }
         if (!byCaller) wake()
         return out

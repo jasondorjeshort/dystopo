@@ -69,7 +69,7 @@ internal object AreaLoop {
 
     /** For a full phone, tiles that were only looked at make room; not while their index is still read, which would keep the list waiting. */
     private val releases by lazy {
-        ReleaseLog(file(RELEASES), Areas.releaseList, wake = { wake("release", Reconciler.Waker.USER) }, evict = { bytes -> service.cache.let { if (it.ready) it.evictOldest(bytes) } })
+        ReleaseLog(file(RELEASES), Areas.releaseList, wake = { wake("release") }, evict = { bytes -> service.cache.let { if (it.ready) it.evictOldest(bytes) } })
     }
 
     /** Counts the runs, for whoever keeps what [standing] said. */

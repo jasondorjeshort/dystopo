@@ -137,7 +137,8 @@ the blocks' failures; so a kill needs no repair, and no job keeps a list of tile
 complete newer one replaced. Remove, less detail, an edited trip and a trip's end write the entry (the blocks the area wanted, the list's count)
 before the area list is saved; if the save fails the phone says "The phone could not save this change. Check its free space, then try again." and nothing
 is deleted. Each block is asked of the list again just before it goes, so what another area wants stays, and a block wanted less deep is written anew
-without its lower levels. What a kill cuts short the next start finishes. While the list is not known to be saved, what the old and the new one want
+without its lower levels. What a kill cuts short the next start finishes, and what an error
+cuts short the loop does, also while the downloads are stopped. While the list is not known to be saved, what the old and the new one want
 is kept. A raise deletes nothing; a change that raises one layer and lowers the other lets go of what it drops. A list that cannot be read stops
 every fetch and every delete. One file of spare room (`ReleaseLog.SPARE`) lets a Remove be written down on a full phone.
 
