@@ -6,6 +6,8 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Request
 import io.github.jasondorjeshort.dystopo.app.Response
 import io.github.jasondorjeshort.dystopo.app.SettingsRoutes
+import io.github.jasondorjeshort.dystopo.app.areas.removeUnused
+import io.github.jasondorjeshort.dystopo.app.areas.unusedMaps
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.TileCache
