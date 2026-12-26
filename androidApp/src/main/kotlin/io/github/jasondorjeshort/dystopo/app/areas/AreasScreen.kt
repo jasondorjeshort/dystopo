@@ -462,14 +462,14 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
     }
     val service = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app)
     val counted = records.filter { it.pack == null && it.opaque == null }.associate { it.id to Areas.coverage(it) }
-    val older = records.associate { it.id to Areas.older(it) }
     val standings = records.mapNotNull { r -> Areas.standing(r)?.let { r.id to it } }.toMap() // T573a
+    val older = records.associate { it.id to (outdatedBy(standings[it.id]) ?: Areas.older(it)) }
     // T413: an area behind only in its elevation, with no elevation update under way (counted from the coverage just read)
     // T416: and, while the index is built, one an earlier whole-area run stopped (its vector tiles counted when its Update starts)
     val indexing = !service.cache.ready
     val behind = records.filter { r ->
         !AreaDownload.updatingElevation(r.id) &&
-            ((outdatedBy(standings[r.id]) ?: older[r.id]).let { AreaDownload.elevationOnly(r, counted[r.id], older = it) || behindWhileCounting(r, it, indexing) })
+            (AreaDownload.elevationOnly(r, counted[r.id], older = older[r.id]) || behindWhileCounting(r, older[r.id], indexing))
     }.map { it.id }.toSet()
     return OfflineMapList.Inputs(
         packs = packs, records = records, removals = Areas.removals,

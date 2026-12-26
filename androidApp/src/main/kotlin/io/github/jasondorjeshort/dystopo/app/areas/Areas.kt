@@ -159,7 +159,7 @@ object Areas : VersionPins {
             parts?.let { m["parts"] = it.json() } // T417: the same
             if (blocksOnly) m["blocksOnly"] = true // T572a: the same
             if (moved) m["moved"] = true // T572b: the same
-            if (false && byBlocks) m["byBlocks"] = true // T573a: the same
+            if (byBlocks) m["byBlocks"] = true // T573a: the same
         }
 
         /** T140: an unreadable record's raw JSON and the sentence that refused it. */

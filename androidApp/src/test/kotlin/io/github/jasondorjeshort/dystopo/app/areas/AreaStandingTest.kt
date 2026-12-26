@@ -49,7 +49,7 @@ class AreaStandingTest {
     private val bonneville = PackBounds(-113.95, 40.70, -113.80, 40.80)
 
     private fun record(top: Int = 12, blocksOnly: Boolean = true, box: PackBounds = rainier): Areas.Record {
-        val area = AreaOfInterest(AreaShape.Box(box.minLon, box.minLat, box.maxLon, box.maxLat), 8, top, "Rainier", top)
+        val area = AreaOfInterest(AreaShape.Box(box.minLon, box.minLat, box.maxLon, box.maxLat), 8, top, "Rainier")
         return Areas.Record(area.id, "Rainier", area, 500, state = "done", source = "s", blocksOnly = blocksOnly)
     }
 

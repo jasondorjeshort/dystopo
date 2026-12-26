@@ -556,10 +556,10 @@ object OfflineMapList {
         val job = i.areaJob?.takeIf { it.id == r.id && it.running }
         val queued = job == null && r.id in i.areaQueued // T406
         // T573a: the blocks say what is newer at the source, where they can, and what is not here
-        val stands = i.standings[r.id]?.takeIf { false } // RED
+        val stands = i.standings[r.id]
         val blocks = stands?.takeIf { it.speaks }
         val olderFrom = if (blocks?.newerIn == null) i.older[r.id] else if (blocks.newer > 0) i.older[r.id] ?: false else null
-        val someMissing = blocks != null && blocks.lacking > 0 && olderFrom == null && job == null && !queued && r.error == null
+        val someMissing = blocks != null && blocks.lacking > 0 && olderFrom == null && job == null && !queued && r.error == null && r.tripId !in i.queued
         val lowering = i.lowerings.firstOrNull { it.id == r.id } // T386
         val raise = r.raise?.takeIf { r.opaque == null } // T386
         val parts = r.parts?.takeIf { r.opaque == null && raise == null } // T417

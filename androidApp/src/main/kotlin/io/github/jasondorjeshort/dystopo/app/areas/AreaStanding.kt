@@ -116,7 +116,7 @@ internal class AreaStandings(
      * something is fetched: then it is made anew only so often that it takes a twentieth of the time.
      */
     fun of(r: Areas.Record): AreaStanding? {
-        if (RED || !r.inBlocks || Areas.peakNames(r) || pending(r.id) || !store.listed) return null
+        if (!r.inBlocks || Areas.peakNames(r) || pending(r.id) || !store.listed) return null
         val want = wanted.now()
         val commits = want.commits ?: return null
         val offers = offered()
@@ -179,8 +179,6 @@ internal class AreaStandings(
     }
 }
 
-private const val RED = true
-
 /** T573a: whether blocks can say how this area stands: it lies in them, or a map under it went ([Areas.Record.byBlocks]). */
 internal val Areas.Record.inBlocks: Boolean get() = pack == null && opaque == null && (blocksOnly || byBlocks)
 
@@ -192,7 +190,7 @@ internal val Areas.Record.goesByBlocks: Boolean get() = inBlocks && pinned && st
  * an older app fetched beside that map has holes where the map answered, and its record does not know of them.
  */
 internal fun leftByMap(all: List<Areas.Record>, ground: PackBounds): List<String> = all.filter { r ->
-    !RED && r.pack == null && r.opaque == null && r.state == "done" && !r.inBlocks && !Areas.peakNames(r) && r.area.bounds.touches(ground)
+    r.pack == null && r.opaque == null && r.state == "done" && !r.inBlocks && !Areas.peakNames(r) && r.area.bounds.touches(ground)
 }.map { it.id }
 
 internal fun PackBounds.touches(o: PackBounds): Boolean = minLon < o.maxLon && o.minLon < maxLon && minLat < o.maxLat && o.minLat < maxLat
