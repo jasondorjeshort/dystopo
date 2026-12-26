@@ -754,8 +754,11 @@ internal fun chainDelay(d: ResumeDecision, now: Long): Long? {
  * stopped or refused records: [decide]'s reasons). A record in its backoff gets a step at the backoff's end (at least
  * [MIN_STEP_MS]); a record still ready after the run (its check started nothing: no source, say) gets one after
  * [READY_AGAIN_MS], so a run never loops at once. The step's `CONNECTED` constraint adds the wait for the network. Pure, tested.
+ *
+ * T573a: so does a tap that waits ([waiting]), whatever its area's record says; and while the loop's back-off is shut the step comes when it
+ * opens ([opensAt]).
  */
-internal fun chainNext(records: List<Areas.Record>, now: Long, budgetMb: Long): Long? {
+internal fun chainNext(records: List<Areas.Record>, now: Long, budgetMb: Long, waiting: Boolean = false, opensAt: Long? = null): Long? {
     val d = decide(records, live = null, now = now, budgetMb = budgetMb, userPresent = false)
     val whys = d.unfinished.map { it["why"] }
     if (whys.none { it in RESUMABLE }) return null

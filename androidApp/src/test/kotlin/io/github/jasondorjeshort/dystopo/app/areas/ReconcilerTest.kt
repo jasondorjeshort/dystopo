@@ -205,6 +205,7 @@ class ReconcilerTest {
         val releases = ReleaseLog(File(at, "releases"), saves, now = { w.clock }, step = { s, f -> step("release $s", f) })
         var maps: (BlockKey) -> List<BlockCopy> = { k -> if (w.mapped && !k.isTrunk) listOf(BlockCopy("m", "map:m", 14, 0, origin = BlockOrigin.PACK)) else emptyList() }
         val ends = ArrayList<Reconciler.Ended>()
+        val causes = ArrayList<Reconciler.Cause>()
         val tilePool = if (parallel > 1) Executors.newFixedThreadPool(6) else null
 
         private val src = object : LoopSource {
@@ -262,7 +263,7 @@ class ReconcilerTest {
             onDisk.count, files = { id -> if (recs.any { it.id == id && it.file }) filesOf(id) else null },
         )
         override fun setCancelled(id: String, on: Boolean): Boolean = (recs.firstOrNull { it.id == id }?.cancelled ?: false).also { change(id) { it.copy(cancelled = on) } }
-        override fun began(area: LoopArea, tap: Asks.Tap?): Boolean = true.also { change(area.id) { it.copy(pinned = true) }; onBegan() }
+        override fun began(area: LoopArea, tap: Asks.Tap?, cause: Reconciler.Cause): Boolean = true.also { change(area.id) { it.copy(pinned = true) }; causes += cause; onBegan() }
 
         /** The blocks that the file of area [id] brought. */
         fun filesOf(id: String) = BlockSet.of(store.all().filter { !it.isTrunkFile && it.meta.owner == id }.map { it.key })
@@ -1538,6 +1539,48 @@ class ReconcilerTest {
         p.loop.tap("b")
         p.rest()
         assertEquals(emptyMap(), p.loop.days(), "nothing is older")
+    }
+
+    /** The notification's worker stays while the loop is at work, also before it has an area. */
+    @Test
+    fun theLoopSaysWhetherItIsAtWork() {
+        val w = World()
+        val p = phone(w, a)
+        assertFalse(p.loop.busy)
+        p.loop.tap("a")
+        assertTrue(p.loop.busy, "a run is asked for")
+        p.onBegan = { assertTrue(p.loop.busy) }
+        w.script = { n -> if (n == 2) { script = { _ -> }; p.loop.pause() } }
+        assertFalse(p.loop.isStopped)
+        p.queued!!.run()
+        p.queued = null
+        assertEquals(Reconciler.Reason.PAUSED, p.ends.last().reason)
+        assertEquals(false to true, p.loop.busy to p.loop.isStopped)
+        p.loop.wake("the network")
+        assertTrue(p.loop.isStopped, "that begins nothing")
+        p.rest()
+        assertFalse(p.loop.isStopped)
+        p.assertMet("gone on")
+    }
+
+    @Test
+    fun aPassSaysWhyItBegins() {
+        val w = World()
+        val p = phone(w, a.copy(resumes = true))
+        p.rest()
+        assertEquals(listOf(Reconciler.Cause.RESUME), p.causes)
+        w.map = "v2"
+        p.tap("a")
+        p.rest()
+        w.map = "v3"
+        w.automatic = true
+        p.loop.opened()
+        p.rest()
+        assertEquals(listOf(Reconciler.Cause.TAP, Reconciler.Cause.REFRESH), p.causes.drop(1))
+        w.automatic = false
+        p.unsettle("a")
+        p.rest()
+        assertEquals(Reconciler.Cause.SILENT, p.causes.last())
     }
 
     /** What the budget is asked: also of an area that is not on the list yet. */

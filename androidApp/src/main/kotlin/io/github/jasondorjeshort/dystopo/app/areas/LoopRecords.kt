@@ -64,8 +64,8 @@ internal interface LoopApp {
     fun versions(): Map<String, Map<String, String>>
     fun versionChanges(): Long
 
-    /** A pass over [r] begins, before a tile of it changes; [auto]: the automatic refresh's, or one that asks nobody. */
-    fun began(r: Areas.Record, auto: Boolean) = Unit
+    /** A pass over [r] begins, and why, before a tile of it changes. */
+    fun began(r: Areas.Record, cause: Reconciler.Cause) = Unit
 
     /** It is over, and [r] is written; null: the area went meanwhile. */
     fun ended(id: String, r: Areas.Record?, end: Reconciler.Ended, auto: Boolean) = Unit
@@ -141,7 +141,7 @@ internal class LoopRecords(
         before.cancelled
     }
 
-    override fun began(area: LoopArea, tap: Asks.Tap?): Boolean {
+    override fun began(area: LoopArea, tap: Asks.Tap?, cause: Reconciler.Cause): Boolean {
         val r = record(area.id) ?: return false
         val auto = area.done && tap == null
         val why = refusal(r)
@@ -174,7 +174,7 @@ internal class LoopRecords(
             }
         }
         under[r.id] = Begun(now(), app.versionChanges())
-        app.began(r, auto)
+        app.began(r, cause)
         return true
     }
 

@@ -118,4 +118,13 @@ class DownloadChainTest {
         assertEquals("538 of 538 tiles", notificationText(538, 600))
         assertEquals("Cancel", CANCEL_LABEL)
     }
+
+    /** T573a: a tap that waits keeps the chain, and the loop's back-off spaces it. */
+    @Test
+    fun theChainWaitsForTheBackOffAndForTaps() {
+        assertEquals(READY_AGAIN_MS, chainNext(listOf(record("a", "done")), now, 2048, waiting = true))
+        assertEquals(300_000L, chainNext(listOf(record("a", "done")), now, 2048, waiting = true, opensAt = now + 300_000L))
+        assertEquals(MIN_STEP_MS, chainNext(listOf(record("a", "partial")), now, 2048, opensAt = now + 1L))
+        assertNull(chainNext(listOf(record("a", "done")), now, 2048, opensAt = now + 300_000L), "nothing waits")
+    }
 }

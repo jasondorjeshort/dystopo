@@ -161,6 +161,18 @@ internal class WantFiles(val dir: File, private val clock: () -> Long = System::
     }
 }
 
+/** T573a: puts what [book] has on the disk ([save]); a save that failed is made up for by the next one, whether or not that changes anything. */
+internal class WantSaves(private val book: WantBook, private val save: (WantStore) -> Unit) {
+    /** The store as it is on the disk now was read or written by somebody else. */
+    fun isSaved(): Unit = TODO("T573a")
+
+    /** The [records] into the store and onto the disk. */
+    fun write(records: Collection<Areas.Record>): Unit = TODO("T573a")
+
+    /** The store as it is. */
+    fun write(): Unit = TODO("T573a")
+}
+
 /**
  * T444c (spec §7, the two-way view on the phone): the wants behind `Areas`' records. [records] is the area-shaped view of the
  * store (`WantView.toRecord`, one record per want with one; of two pack wants with one content id the newer), as `Areas` keeps

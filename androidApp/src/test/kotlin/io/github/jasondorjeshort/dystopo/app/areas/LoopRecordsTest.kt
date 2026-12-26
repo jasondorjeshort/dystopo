@@ -81,7 +81,7 @@ internal class LoopRecordsTest {
         override var public = false
         var version = "v1"
         var changes = 0L
-        val began = ArrayList<Boolean>()
+        val began = ArrayList<Reconciler.Cause>()
 
         /** The marks on the disk when the last pass began. */
         var marks = emptyList<String>()
@@ -95,8 +95,8 @@ internal class LoopRecordsTest {
         override fun estimate(r: Areas.Record) = 900L
         override fun versions() = mapOf("home" to mapOf("osm" to version))
         override fun versionChanges() = changes
-        override fun began(r: Areas.Record, auto: Boolean) {
-            began += auto
+        override fun began(r: Areas.Record, cause: Reconciler.Cause) {
+            began += cause
             marks = book.marks.toList()
         }
         override fun ended(id: String, r: Areas.Record?, end: Reconciler.Ended, auto: Boolean) { ended += r to auto }
@@ -278,7 +278,7 @@ internal class LoopRecordsTest {
             val before = p.book.one()
             assertEquals(before, p.pass(end, left = 3, fetched = 2, failed = 1, why = "why"), "$end")
             assertEquals(0, p.book.writes.size, "$end")
-            assertEquals(listOf(true), p.app.began)
+            assertEquals(listOf(Reconciler.Cause.REFRESH), p.app.began)
             assertEquals(true, p.app.ended.single().second)
         }
         val p = phone(rec())

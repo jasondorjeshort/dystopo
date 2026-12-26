@@ -314,4 +314,31 @@ class WantsTest {
         assertTrue(book.setFileOnlyOff("matterhorn", false))
         assertFalse(book.setFileOnlyOff("rainier-z13", true), "a map a record names is set through its record")
     }
+
+    /** T573a: a save that the disk refused is made up for by the next, also when that one brings nothing new. */
+    @Test
+    fun aSaveThatFailedIsMadeUpForByTheNext() {
+        val dir = seed(WantsFixtures.releases.first())
+        val b = WantBook()
+        val shown = b.adopt(load(dir, WantsFixtures.releases.first()).store)
+        val f = files(dir)
+        var full = false
+        var n = 0
+        val saves = WantSaves(b) { s -> if (full) throw java.io.IOException("full"); n++; f.save(s) }
+        fun onDisk() = WantStore.decode(File(dir, WantStore.FILE).readText())
+        saves.isSaved()
+        saves.write(shown)
+        assertEquals(0, n, "nothing changed")
+        val renamed = shown.map { if (it === shown.first()) it.copy(name = "Rainier again") else it }
+        full = true
+        assertFailsWith<java.io.IOException> { saves.write(renamed) }
+        assertFailsWith<java.io.IOException> { saves.write() }
+        full = false
+        saves.write(renamed)
+        assertEquals(1 to b.store.saveCount, n to onDisk().saveCount)
+        assertTrue(onDisk().wants.any { it.name == "Rainier again" })
+        saves.write(renamed)
+        saves.write()
+        assertEquals(1, n)
+    }
 }

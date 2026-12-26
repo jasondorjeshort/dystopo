@@ -89,10 +89,10 @@ internal interface LoopAreas {
     fun setCancelled(id: String, on: Boolean): Boolean
 
     /**
-     * A pass over [area] is about to begin, for [tap] or by itself: its record says so, one that may be cleared is pinned. It does not touch the
-     * record's cancel, which may have come since [area] was read. False: refused (the budget), and its row says why.
+     * A pass over [area] is about to begin, for [tap] or by itself, and why: its record says so, one that may be cleared is pinned. It does not
+     * touch the record's cancel, which may have come since [area] was read. False: refused (the budget), and its row says why.
      */
-    fun began(area: LoopArea, tap: Asks.Tap?): Boolean
+    fun began(area: LoopArea, tap: Asks.Tap?, cause: Reconciler.Cause = Reconciler.Cause.of(area, tap)): Boolean
 
     /** The pass is over. A record is written only where it differs. */
     fun ended(area: LoopArea, end: Reconciler.Ended)
@@ -427,6 +427,12 @@ internal class Reconciler(
     /** The area at work. */
     val at: String? get() = pass?.area?.id
 
+    /** Whether a run is under way or about to begin. */
+    val busy: Boolean get() = false
+
+    /** Stopped by the system or the user: nothing goes on until one of those who may begin it wakes the loop ([Waker]). */
+    val isStopped: Boolean get() = false
+
     /** How [id] stands; null where the list cannot be read or there is no such area. */
     fun standing(id: String): AreaStanding? {
         val s = sets() ?: return null
@@ -525,7 +531,7 @@ internal class Reconciler(
         val (area, tap, cause) = choose(s, src, passed) ?: return false
         if (paused) return false
         passed += area.id
-        if (!areas.began(area, tap)) {
+        if (!areas.began(area, tap, cause)) {
             asks.drop(area.id)
             return true
         }
@@ -570,7 +576,7 @@ internal class Reconciler(
     }
 
     /** Why an area is passed. */
-    private enum class Cause {
+    enum class Cause {
         TAP,
 
         /** Unfinished, it goes on by itself: what is missing or worse, not what is only older. */
@@ -580,7 +586,12 @@ internal class Reconciler(
         REFRESH,
 
         /** Only to write down that nothing is needed: nobody is asked, whatever is found. */
-        SILENT,
+        SILENT;
+
+        companion object {
+            /** Of a pass over [area] that asks its source. */
+            fun of(area: LoopArea, tap: Asks.Tap?): Cause = if (tap != null) TAP else if (area.done) REFRESH else RESUME
+        }
     }
 
     private data class Choice(val area: LoopArea, val tap: Asks.Tap?, val cause: Cause)
