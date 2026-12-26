@@ -361,6 +361,7 @@ class Asks(unittest.TestCase):
     def test_the_country_whose_roads_are_cut(self):
         o = [{"country": "xa", "tiles": 90}, {"country": "xb", "tiles": 700}]
         self.assertEqual(part.roads_to_cut(o), "xb")
+        self.assertEqual(part.roads_to_cut([{"country": "us", "tiles": 331}]), "us")  # the one offered for a circle at Rainier (RoadsLayer.kt MARGIN)
         for few in ([], o[:1]):
             with self.assertRaises(RuntimeError):
                 part.roads_to_cut(few)

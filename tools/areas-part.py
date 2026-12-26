@@ -3731,7 +3731,7 @@ ASKS_BESIDE = "46.750,-121.812;46.786,-121.735"  # Longmire to Paradise, south o
 ASKS_PEAKS = ((46.853, -121.76), (46.853, -121.60))  # two sky views whose discs overlap
 ASKS_PEAKS_KM = 10
 ASKS_CUT_AT = 20  # tiles of a download that is stopped in the middle
-ASKS_ROADS_LEAST = 400  # tiles of the country whose roads are cut: fewer may all be here before the cancel comes
+ASKS_ROADS_LEAST = 300  # tiles of the country whose roads are cut (the United States have 331): fewer may all be here before the cancel comes
 PEAK_TILE = re.compile(r"/peaks(@[^/]+)?/\d+/\d+/\d+\.pbf$")  # OnlinePeaks.ROUTE
 
 
