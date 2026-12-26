@@ -8,6 +8,7 @@ import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.DirectSources
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
+import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.BlockClock
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
@@ -16,6 +17,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockNeed
 import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
 import io.github.jasondorjeshort.dystopo.areas.BlockPick
 import io.github.jasondorjeshort.dystopo.areas.BlockPlan
+import io.github.jasondorjeshort.dystopo.areas.BlockRefreshPlan
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.BlockState
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
@@ -45,9 +47,13 @@ class AreaStanding(
     /** How much of an update is done, 0 to 100: what it does not have to fetch counts from the beginning. */
     val percentDone: Double? get() = if (tiles == 0L) null else tilesDone * 100.0 / tiles
 
+    /** T573b: how many taps the public host wants for the rest of the map; 0: none of it is left. */
+    val taps: Int get() = AreaLimit.taps(mapLeft, mapBytesLeft).count
+
     fun json(): Map<String, Any?> = linkedMapOf(
         "blocks" to blocks, "missing" to missing, "lacking" to lacking, "newer" to newer, "newerIn" to newerIn?.map { it.route }?.sorted(), "heldBack" to heldBack,
         "tiles" to tiles, "tilesHeld" to tilesHeld, "tilesDone" to tilesDone, "edges" to edges, "speaks" to speaks,
+        "mapLeft" to mapLeft, "mapBytesLeft" to mapBytesLeft, "taps" to taps,
     )
 
     companion object {
@@ -62,12 +68,19 @@ class AreaStanding(
             var tiles = 0L
             var has = 0L
             var done = 0L
+            var mapLeft = 0L
+            var mapBytesLeft = 0L
             val newerIn = HashSet<BlockLayer>()
             for ((key, depth) in own.walk()) {
                 val need = plan.needTo(key, depth)
                 val all = BlockTiles.whole(key, need.depth)
                 val n = all.count
                 val some = if (need.state == BlockState.MISSING) there(need, all) else n
+                val come = if (need.state == BlockState.MISSING) n - some else if (need.state == BlockState.MET) 0 else n
+                if (key.layer == BlockLayer.MAP && come > 0) {
+                    mapLeft += come
+                    mapBytesLeft += BlockRefreshPlan.estimate(need) * come / n
+                }
                 if (some < n) {
                     val itsOwn = ground(need)
                     if (itsOwn.count == 0 || there(need, itsOwn) == itsOwn.count) {
@@ -93,7 +106,7 @@ class AreaStanding(
                     }
                 }
             }
-            return AreaStanding(blocks, missing, lacking, newer, back, tiles, has, done, newerIn.takeIf { known() }, speaks, edges)
+            return AreaStanding(blocks, missing, lacking, newer, back, tiles, has, done, newerIn.takeIf { known() }, speaks, edges, mapLeft, mapBytesLeft)
         }
     }
 }

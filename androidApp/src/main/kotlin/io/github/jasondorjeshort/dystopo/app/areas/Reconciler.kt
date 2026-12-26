@@ -512,6 +512,7 @@ internal class Reconciler(
         var adds = 0L
         var replaces = 0L
         var mapTiles = 0L
+        var mapBytes = 0L
         var tiles = 0L
         var ofMaps = 0L
         for ((key, _) in own.walk()) {
@@ -522,11 +523,15 @@ internal class Reconciler(
             }
             val come = if (asksAll(n, src)) BlockTiles.whole(key, n.depth).count else lacking(src.copyOf(key.layer), key, n.depth).size
             tiles += come
-            adds += bytesOf(n, src)
-            if (key.layer == BlockLayer.MAP) mapTiles += come
+            val bytes = bytesOf(n, src)
+            adds += bytes
+            if (key.layer == BlockLayer.MAP) {
+                mapTiles += come
+                mapBytes += bytes
+            }
             if (n.state != BlockState.MISSING) replaces += store.files(key).filter { !it.staged }.sumOf { store.bytesOf(it) }
         }
-        return LoopApp.Cost(adds, replaces, elevationOnly = adds > 0L && mapTiles == 0L, mapTiles = mapTiles, tiles = tiles, ofMaps = ofMaps)
+        return LoopApp.Cost(adds, replaces, elevationOnly = adds > 0L && mapTiles == 0L, mapTiles = mapTiles, tiles = tiles, ofMaps = ofMaps, mapBytes = mapBytes)
     }
 
     // ---- The loop ----

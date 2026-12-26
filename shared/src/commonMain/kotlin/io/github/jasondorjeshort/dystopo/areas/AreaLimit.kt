@@ -89,5 +89,10 @@ object AreaLimit {
     data class Taps(val count: Int, val byBytes: Boolean)
 
     /** T573b: the taps for [vectorTiles] of about [vectorBytes], each good for [DIRECT_MAX_TILES] and [DIRECT_MAX_BYTES]; none for nothing. */
-    fun taps(vectorTiles: Long, vectorBytes: Long): Taps = Taps(0, false)
+    fun taps(vectorTiles: Long, vectorBytes: Long): Taps {
+        fun of(n: Long, most: Long) = ((n + most - 1) / most).toInt()
+        val byTiles = of(vectorTiles, DIRECT_MAX_TILES)
+        val byBytes = of(vectorBytes, DIRECT_MAX_BYTES)
+        return if (vectorTiles <= 0L) Taps(0, false) else Taps(maxOf(byTiles, byBytes), byBytes > byTiles)
+    }
 }
