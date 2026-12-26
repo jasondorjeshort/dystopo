@@ -8,6 +8,7 @@ import io.github.jasondorjeshort.dystopo.app.areas.TiledAreas
 import io.github.jasondorjeshort.dystopo.app.areas.WantBook
 import io.github.jasondorjeshort.dystopo.app.areas.WantedBlocks
 import io.github.jasondorjeshort.dystopo.app.areas.blocksOnlyAfter
+import io.github.jasondorjeshort.dystopo.app.areas.START_NOT_SAVED
 import io.github.jasondorjeshort.dystopo.app.areas.movedAtDownload
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockMover.Left
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockMover.State
@@ -49,6 +50,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
@@ -1009,12 +1011,29 @@ class BlockMigrationTest {
     @Test
     fun aDownloadBeforeTheFirstWalkSaysThatTilesMoved() {
         val old = small()
-        assertTrue(movedAtDownload(old), "never walked, and may have loose tiles")
-        assertTrue(movedAtDownload(old.copy(moved = true, blocksOnly = true)))
-        assertFalse(movedAtDownload(old.copy(blocksOnly = true)), "made in blocks by this app")
-        assertFalse(movedAtDownload(null), "a new area")
-        val start = java.io.File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
-        assertTrue("moved = movedAtDownload(old)" in start)
+        val saved = ArrayList<String>()
+        fun moved(r: Areas.Record?, disk: Boolean = true) = movedAtDownload(r) { saved += it; disk }
+        assertTrue(moved(old), "never walked, and may have loose tiles")
+        assertEquals(listOf(old.id), saved)
+        // It is on the disk already, or there is nothing to say: no save, so none that fails.
+        assertTrue(moved(old.copy(moved = true, blocksOnly = true), disk = false))
+        assertFalse(moved(old.copy(blocksOnly = true), disk = false), "made in blocks by this app")
+        assertFalse(moved(null, disk = false), "a new area")
+        assertEquals(1, saved.size)
+    }
+
+    /** A disk that does not take the mark: the download does not start, whole or in parts, and nothing of it is recorded before that is known. */
+    @Test
+    fun aDownloadWhoseMarkIsNotSavedDoesNotStart() {
+        val e = assertFailsWith<IllegalStateException> { movedAtDownload(small()) { false } }
+        assertEquals(START_NOT_SAVED, e.message)
+        val text = java.io.File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
+        for (f in listOf("    fun start(area: AreaOfInterest", "    private fun startPart(")) {
+            val body = text.substringAfter(f).substringBefore("\n    }\n")
+            val at = body.indexOf("val moved = movedAtDownload(old, Areas::markMoved)")
+            assertTrue(at >= 0, f)
+            for (later in listOf("Manifest(planned)", "job = j\n", "Areas.put(", "moved = moved,", "Thread({ run(j, fetcher) }")) assertTrue(body.indexOf(later) > at, "$f: $later")
+        }
     }
 
     /** [Areas] saves the mark and only then lets anybody read it. */

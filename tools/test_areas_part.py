@@ -249,11 +249,41 @@ class BlocksMove(unittest.TestCase):
             self.assertIn(says, got[0])
         self.assertEqual(part.shown_problems(self.SHOWN, area(bytes=90900), "after"), [], "a size counted anew")
 
+    def test_other_bytes_in_a_block_are_red_whatever_lies_loose_beside_them(self):
+        before = {"a": {"loose": "1", "blocks": [], "deep": 0}, "b": {"loose": "2", "blocks": ["3"], "deep": 0}}
+        good = {"a": {"loose": "1", "blocks": ["1"], "deep": 0}, "b": {"loose": None, "blocks": ["3"], "deep": 0}}
+        self.assertEqual((part.kept(before, good)["changed"], part.kept(before, good)["lost"]), (0, 0))
+        for blocks in (["9"], ["1", "9"]):
+            k = part.kept(before, {**good, "a": {"loose": "1", "blocks": blocks, "deep": 0}})
+            self.assertEqual((k["changed"], k["examples"]), (1, ["a"]))
+
+    def test_the_stores_read_as_they_come(self):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w") as t:
+            for name, data in ((f"{part.STORE}/s/osm@v1/11/331/722.pbf", b"root"), (f"{part.BLOCKS}/osm/ab/11-331-722_14_2_9.dyb1", self.block({0: b"root"}))):
+                m = tarfile.TarInfo(name)
+                m.size = len(data)
+                t.addfile(m, io.BytesIO(data))
+        c = part.Ctx(mock.Mock(exe="adb", serial="emulator-1"), "", "", 1, 1)
+        c.dev.runas.return_value = (0, f"{part.STORE}\n{part.BLOCKS}\n")
+        mv = part.Move(c)
+        root = f"{part.STORE}/s/osm@v1/11/331/722.pbf"
+        for listed, code, fine in (([root], 0, True), ([root, f"{part.STORE}/s/osm@v1/12/1/1.pbf"], 0, False), ([root], 1, False)):
+            c.store = lambda listed=listed: {k: (4, 4096) for k in listed}
+            p = mock.MagicMock(stdout=io.BytesIO(out.getvalue()), returncode=code)
+            p.__enter__.return_value = p
+            with mock.patch.object(part.subprocess, "Popen", return_value=p):
+                if fine:
+                    self.assertEqual(mv.disk(whole=False), part.tiles_on_disk(out.getvalue()))
+                    self.assertIsNone(mv.tar)
+                else:
+                    self.assertRaises(RuntimeError, mv.disk, whole=False)
+
     def test_a_tile_gone_leaves_the_phone_as_it_is(self):
         with tempfile.TemporaryDirectory() as d:
             c = part.Ctx(None, "", d, 1, 1)
             mv = part.Move(c)
-            mv.disk = lambda: setattr(mv, "tar", b"the stores") or {"a": {"loose": "1", "blocks": [], "deep": 0}, "b": {"loose": None, "blocks": [], "deep": 1}}
+            mv.disk = lambda whole: setattr(mv, "tar", b"the stores") or {"a": {"loose": "1", "blocks": [], "deep": 0}, "b": {"loose": None, "blocks": [], "deep": 1}}
             before = {"a": {"loose": "1", "blocks": [], "deep": 0}}
             self.assertEqual((mv.safe(before, "after")["lost"], c.keep), (0, None))
             self.assertRaises(part.TilesGone, mv.safe, {**before, "b": {"loose": "2", "blocks": [], "deep": 0}}, "kill 1")
@@ -268,10 +298,11 @@ class BlocksMove(unittest.TestCase):
 
     def test_what_a_long_move_gets_wrong(self):
         watch, tour = {"blocks": 90, "notified": True}, {"count": 40}
-        good = {"end": {"state": "done", "why": None, "left": {}}, "area": {"blocksOnly": False, "osm": self.ROUTE, "dem": self.ROUTE}, "gone": 0, "onScreen": watch, "offScreen": watch,
+        good = {"end": {"state": "done", "why": None, "left": {}}, "area": {"blocksOnly": False, "osm": self.ROUTE, "dem": self.ROUTE}, "kept": {"of": 48000, "lost": 0, "changed": 0, "examples": []}, "unseen": 0, "onScreen": watch, "offScreen": watch,
                 "next": {"of": 0}, "during": tour, "after": tour}
         self.assertEqual(part.long_problems(good), [])
-        for more, says in (({"end": {"state": "ended", "why": "x", "left": {}}}, "ended as ended"), ({"area": {**good["area"], "blocksOnly": True}}, "marked as whole"), ({"area": {**good["area"], "osm": {"loose": 2}}}, "are loose"), ({"gone": 1}, "1 tiles gone"),
+        for more, says in (({"end": {"state": "ended", "why": "x", "left": {}}}, "ended as ended"), ({"area": {**good["area"], "blocksOnly": True}}, "marked as whole"), ({"area": {**good["area"], "osm": {"loose": 2}}}, "are loose"), ({"kept": {**good["kept"], "lost": 1}}, "1 are gone"), ({"kept": {**good["kept"], "changed": 3}}, "3 with other bytes"), ({"kept": {**good["kept"], "of": 0}}, "of 0 tiles"),
+                           ({"unseen": 2}, "does not find 2"),
                            ({"offScreen": {**watch, "notified": False}}, "no notification"), ({"onScreen": {**watch, "blocks": 0}}, "onScreen: no block"),
                            ({"next": {"of": 5}}, "5 blocks again"), ({"after": {"count": 0}}, "after the move")):
             got = part.long_problems({**good, **more})

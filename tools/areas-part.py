@@ -2013,13 +2013,13 @@ def block_tiles(data):
 
 
 def tiles_on_disk(tar):
-    """Every tile of a tar of the two stores by the name it has loose: {key: {"loose": hash or None, "blocks": [hashes], "deep": n}}.
+    """Every tile of a tar of the two stores (its bytes, or a stream of them) by the name it has loose: {key: {"loose": hash or None, "blocks": [hashes], "deep": n}}.
     `deep` counts block files that have it below the depth their name says: the app does not read it there."""
     out = {}
 
     def at(key):
         return out.setdefault(key, {"loose": None, "blocks": [], "deep": 0})
-    with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+    with tarfile.open(fileobj=io.BytesIO(tar) if isinstance(tar, bytes) else tar, mode="r|") as t:
         for m in t:
             if not m.isfile() or m.name.endswith(".tmp"):
                 continue
@@ -2039,8 +2039,9 @@ def tiles_on_disk(tar):
 
 
 def kept(before, now):
-    """What became of the tiles [before] a move: gone, there with other bytes alone, where the others are, and how many of those gone
-    lie in a block below the depth its name says (`deep`): on the disk, and lost to the app."""
+    """What became of the tiles [before] a move: gone, changed (other bytes alone, or any other bytes in a block, whatever lies loose beside
+    it: the app reads the block), where they are, and how many of those gone lie in a block below the depth its name says (`deep`): on the
+    disk, and lost to the app."""
     lost, changed, loose, blocks, both, deep = [], [], 0, 0, 0, 0
     for k, b in before.items():
         want = {b["loose"], *b["blocks"]} - {None}
@@ -2049,7 +2050,7 @@ def kept(before, now):
         if not here:
             lost.append(k)
             deep += bool(n.get("deep"))
-        elif not want & here:
+        elif not want & here or set(n["blocks"]) - want:
             changed.append(k)
         loose += n["loose"] is not None and not n["blocks"]
         blocks += bool(n["blocks"]) and n["loose"] is None
@@ -2148,15 +2149,17 @@ class Move:
     def __init__(self, ctx):
         self.ctx, self.dev, self.tar, self.twins = ctx, ctx.dev, None, None
 
-    def safe(self, before, when):
+    def safe(self, before, when, whole=True):
         """[kept] now, the app stopped. Where a tile is gone or changed the stores go to the PC, nothing on the phone is touched any more
         (Ctx.keep) and the step ends."""
-        k = kept(before, self.disk())
+        k = kept(before, self.disk(whole))
         if k["lost"] or k["changed"]:
-            path = os.path.join(self.ctx.out_dir, "blocks-move-stores.tar")
-            with open(path, "wb") as fh:
-                fh.write(self.tar)
-            self.ctx.keep = f"{when}: {k['lost']} tiles gone ({k['deep']} of them below their file's depth), {k['changed']} with other bytes: {k['examples']}; the stores: {path}"
+            self.ctx.keep = f"{when}: {k['lost']} tiles gone ({k['deep']} of them below their file's depth), {k['changed']} with other bytes: {k['examples']}"
+            if self.tar:
+                path = os.path.join(self.ctx.out_dir, "blocks-move-stores.tar")
+                with open(path, "wb") as fh:
+                    fh.write(self.tar)
+                self.ctx.keep += f"; the stores: {path}"
             raise TilesGone(self.ctx.keep)
         return k
 
@@ -2193,14 +2196,24 @@ class Move:
     def ended(self, timeout=1800):
         return self.ctx.until("the move's end", lambda: (lambda m: m if m.get("state") in MOVED else None)(self.now()), timeout, 1.0)
 
-    def disk(self):
-        """[tiles_on_disk], the app stopped: nothing may be written meanwhile."""
+    def disk(self, whole=True):
+        """[tiles_on_disk], the app stopped: nothing may be written meanwhile. [whole]: the tar is kept, in memory; else it is read as it comes."""
         self.dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)
         _, out = self.dev.runas(f"for d in {STORE} {BLOCKS}; do [ -d $d ] && echo $d; done", timeout=30)
         roots = [d for d in (STORE, BLOCKS) if d in out.split()]
         if STORE not in roots:
             raise RuntimeError(f"no tile store on the phone: {out.strip()[:200]}")
-        p = subprocess.run([self.dev.exe, "-s", self.dev.serial, "exec-out", f"run-as {fx.PACKAGE} tar -cf - {' '.join(roots)}"], capture_output=True, timeout=600)
+        cmd = [self.dev.exe, "-s", self.dev.serial, "exec-out", f"run-as {fx.PACKAGE} tar -cf - {' '.join(roots)}"]
+        if not whole:
+            self.tar, listed = None, self.ctx.store()
+            with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
+                now = tiles_on_disk(p.stdout)
+                p.stdout.read()  # what the tar pads its end with
+            short = [k for k in listed if (now.get(k[len(STORE) + 1:]) or {}).get("loose") is None]
+            if p.returncode or short:
+                raise RuntimeError(f"reading the stores: exit {p.returncode}, {len(short)} files of the list did not come: {short[:3]}")
+            return now
+        p = subprocess.run(cmd, capture_output=True, timeout=600)
         if p.returncode or not p.stdout:
             raise RuntimeError(f"reading the stores: exit {p.returncode} {p.stderr.decode('utf-8', 'replace')[:200]}")
         self.tar = p.stdout
@@ -2446,8 +2459,11 @@ def long_problems(r):
     out = []
     if r["end"]["state"] != "done" or r["end"]["left"]:
         out.append(f"the move ended as {r['end']['state']} ({r['end']['why']}), left {r['end']['left']}")
-    if r["gone"]:
-        out.append(f"{r['gone']} tiles gone")
+    k = r["kept"]
+    if not k["of"] or k["lost"] or k["changed"]:
+        out.append(f"of {k['of']} tiles {k['lost']} are gone, {k['changed']} with other bytes: {k['examples']}")
+    if r["unseen"]:
+        out.append(f"the app does not find {r['unseen']} of the tiles")
     if r["area"]["blocksOnly"] is True:
         out.append("an area that lacks a tile is marked as whole")
     if r["area"]["osm"]["loose"] or r["area"]["dem"]["loose"]:
@@ -2481,7 +2497,7 @@ def step_blocks_move_long(ctx):
     hole = out.strip()
     if not hole.startswith(STORE + "/") or dev.runas(f"rm {hole}", timeout=30)[0]:
         raise RuntimeError(f"no tile to take away: {hole[:200]}")
-    before = set(ctx.store())
+    before = mv.disk(whole=False)
     side = max(1, int(math.sqrt(MOVE_LONG / 17)))
 
     def tour():
@@ -2527,10 +2543,12 @@ def step_blocks_move_long(ctx):
     m = mv.ended(3600)
     r["end"] = {**{k: m.get(k) for k in ("state", "why", "left", "movedTiles", "blocks", "saved", "staged", "p50Ms", "p95Ms", "maxMs", "largestBytes", "offScreenMs")}, "restSeconds": round(time.time() - t0)}
     r["area"] = mv.of(r["planted"]["id"])
-    r["gone"] = len(before - {*ctx.store(), *(f"{STORE}/{k}" for k in ctx.ask("/blocks?tiles=1", timeout=1800)["tiles"])})
-    if r["gone"]:
-        ctx.keep = f"{r['gone']} of {len(before)} made-up tiles gone"
-        return {**r, "error": ctx.keep, "ok": False}
+    listed = {*ctx.store(), *(f"{STORE}/{k}" for k in ctx.ask("/blocks?tiles=1", timeout=1800)["tiles"])}
+    r["unseen"] = sum(1 for k in before if f"{STORE}/{k}" not in listed)
+    try:
+        r["kept"] = mv.safe(before, "after the long move", whole=False)
+    except TilesGone as e:
+        return {**r, "error": str(e), "ok": False}
     dev.restart()
     ctx.ready()
     r["nextStartMs"] = (ctx.ask("/debug/startup").get("window") or {}).get("firstFrameMs")

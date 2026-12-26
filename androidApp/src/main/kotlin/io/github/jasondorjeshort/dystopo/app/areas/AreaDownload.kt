@@ -638,6 +638,7 @@ object AreaDownload {
             throw CapRefused(why)
         }
         // end T369
+        val moved = movedAtDownload(old, Areas::markMoved) // T572b: saved before a loose tile goes into a block
         if (demOnly && planned != null) saveUpdateManifest(planned) // T407: the cursor's manifest for a resume
         val label = name ?: area.name ?: defaultName(area, java.time.LocalDate.now())
         // T170 (T151's follow-up): a download started with contours keeps them on its resume, Retry and Download again.
@@ -661,7 +662,7 @@ object AreaDownload {
                 contours = withContours, // T170
                 off = old?.off ?: false, raise = old?.raise?.copy(deferred = false), // T386: started, so no longer deferred
                 blocksOnly = old?.blocksOnly == true, // T572a: a new area, or one an older app wrote, may have loose tiles
-                moved = movedAtDownload(old), // T572b: saved before a loose tile goes into a block
+                moved = moved, // T572b
             ),
         )
         Thread({ run(j, fetcher) }, "area-download").apply { isDaemon = true }.start()
@@ -964,6 +965,7 @@ object AreaDownload {
         capAlreadyReached(old, carried, k)?.let { throw CapRefused(it) }
         budgetRefusal(area, Areas.budgetBytes(), whole.bytes, pinnedOwn(old), AppSettings.pinnedCacheMb)?.let { throw BudgetRefused(it) }
         capRefusalLine(planned.vectorTileCount.toLong(), lessDetailHelps(area))?.let { why -> throw CapRefused(why) } // never: each part is cut within it
+        val moved = movedAtDownload(old, Areas::markMoved) // T572b: as in [start]
         if (Areas.manifest(area.id)?.id != area.id) Areas.saveManifest(whole)
         savePartManifest(planned)
         val label = name ?: old.name
@@ -977,7 +979,7 @@ object AreaDownload {
         Areas.put(
             old.copy(
                 name = label, area = area.withName(label), state = "downloading", source = fetcher.server, error = null, cursor = withCount(from, carried), cancelled = false,
-                autoResume = resumeState, parts = p, estimateBytes = whole.bytes, tiles = whole.tileCount,
+                autoResume = resumeState, parts = p, estimateBytes = whole.bytes, tiles = whole.tileCount, moved = moved,
             ),
         )
         Log.i(Areas.TAG, "area $label: part ${k + 1} of ${p.count} (${planned.vectorTileCount} vector tiles), ${if (p.updating) "update" else "download"}, $trigger")
