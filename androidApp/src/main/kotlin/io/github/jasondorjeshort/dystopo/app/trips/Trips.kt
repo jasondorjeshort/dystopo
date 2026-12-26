@@ -401,12 +401,13 @@ object Trips {
         val (tripId, area) = io.github.jasondorjeshort.dystopo.app.areas.AreaRoutes.tripArea(id)
         io.github.jasondorjeshort.dystopo.app.areas.TripCorridors.optIn(tripId) // T130: a download by hand keeps the trip again
         val r = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.start(area, area.name, tripId)
+        val row = io.github.jasondorjeshort.dystopo.app.areas.Areas.idOf(area)
         ui { message = "Downloading the route for offline use…" }
         Thread({
             while (true) {
                 Thread.sleep(1000)
-                val waits = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.isUnderWay(area.id)
-                val j = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.job?.takeIf { it.id == area.id }
+                val waits = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.isUnderWay(row)
+                val j = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.job?.takeIf { it.id == row }
                 if (j == null && !waits) break
                 if (j == null || (waits && !j.running)) continue // T573a: behind another area
                 val done = !j.running

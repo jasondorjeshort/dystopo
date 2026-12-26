@@ -507,7 +507,7 @@ object AreaPicker {
 
     /** T574: the details at which this very area is saved, done and whole ([alreadyKept]). */
     private fun keptOf(plans: Map<String, AreaDownload.Plan?>, fetch: Map<String, AreaFetch>): Set<String> =
-        plans.filter { (d, p) -> p != null && alreadyKept(fetch[d], Areas.get(p.area.id)?.state) }.keys
+        plans.filter { (d, p) -> p != null && alreadyKept(fetch[d], Areas.of(p.area)?.state) }.keys
 
     /** Everything on the phone ([Areas.holdings]), read again every 2 s at most: a drag asks many times a second. */
     private fun holdings(): List<HeldHere.Holding>? {

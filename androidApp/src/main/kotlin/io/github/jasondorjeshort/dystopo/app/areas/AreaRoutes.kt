@@ -767,7 +767,7 @@ object AreaRoutes {
     private fun retry(rec: Areas.Record): Map<String, Any?> {
         check(rec.pack == null) { "area ${rec.name} is the pack ${rec.pack}: download a region again from the pack list" }
         check(rec.opaque == null) { "area ${rec.name}: ${io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp.USER_SENTENCE}" } // T140
-        return AreaDownload.start(rec.area, rec.name, rec.tripId)
+        return AreaDownload.startOrQueue(rec)
     }
 
     private fun download(r: Request): Map<String, Any?> {

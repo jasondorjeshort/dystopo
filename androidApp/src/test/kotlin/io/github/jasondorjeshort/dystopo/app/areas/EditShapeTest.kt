@@ -196,7 +196,7 @@ class EditShapeTest {
         /** The act itself; what it throws or answers is the caller's. */
         fun act(r: Areas.Record, area: AreaOfInterest): ReleaseLog.Outcome {
             val e = AreaEdit(r, area) { loop.lacks(AreaAsk.of(area)) }
-            val out = releases.act(ReleaseLog.Kind.SHAPE, r.id, byCaller = true, done = { asks.rename(r.id, area.id) }) { l -> rekeyedList(l, r.id, area.id) { e.record(it, r.name, raise = false) }.first }
+            val out = releases.act(ReleaseLog.Kind.SHAPE, r.id, byCaller = true, done = { asks.rename(r.id, area.id) }) { l -> rekeyedList(l, r.id, area) { e.record(it, r.name, raise = false) }.first }
             loop.removed(r.id)
             (out as? ReleaseLog.Outcome.Done)?.entry?.let { loop.carry(it); releases.giveBack(it) }
             return out
@@ -514,17 +514,18 @@ class EditShapeTest {
     /** What the change of the list refuses is refused before anything of it is written. */
     @Test
     fun theListTakesTheEditedAreaInTheOldOnesPlace() {
-        fun rec(id: String) = Areas.Record(id, id, one(), 1, state = "done")
+        fun at(id: String) = (id[0] - 'a').let { poly(330.3 + it, 720.3, 330.7 + it, 720.7) }
+        fun rec(id: String) = Areas.Record(id, id, at(id), 1, state = "done")
         val all = listOf(rec("a"), rec("b"), rec("c"))
-        val (next, n) = rekeyedList(all, "b", "d") { it.copy(id = "d", name = "new") }
+        val (next, n) = rekeyedList(all, "b", at("d")) { it.copy(id = "d", name = "new") }
         assertEquals(listOf("a", "d", "c"), next.map { it.id })
         assertEquals("new", n.name)
         var made = 0
-        fun why(from: String, to: String) = assertFailsWith<IllegalStateException> { rekeyedList(all, from, to) { made++; it } }.message
+        fun why(from: String, to: String) = assertFailsWith<IllegalStateException> { rekeyedList(all, from, at(to)) { made++; it } }.message
         assertEquals(EDIT_GONE, why("x", "d"), "removed while the sizes were worked out")
         assertEquals(DETAIL_TAKEN, why("b", "c"))
         assertEquals(0, made)
-        assertEquals(all, rekeyedList(all, "b", "b") { it }.first)
+        assertEquals(all, rekeyedList(all, "b", at("b")) { it }.first)
         // The want goes back with the list where that could not be saved.
         val book = WantBook(Random(9))
         book.sync(listOf(rec("b")))

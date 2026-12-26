@@ -51,13 +51,13 @@ internal class AreaEdit(val old: Areas.Record, val area: AreaOfInterest, private
     val wants: BlockSet = Blocks.wanted(listOf(AreaAsk.of(area)), Blocks.ELEVATION_TOP)
 
     /**
-     * It is the area that [old] is on the list for. A record goes by its own id: that need not be its area's, which is made from coordinates that the
-     * list writes rounded. So the shapes are compared, and an id only finds a shape that is the same but for that rounding.
+     * It is the area that [old] is on the list for, by the rule for everybody who asks for ground ([recordFor]): [old] goes by its own id, which need
+     * not be its area's (releases to v0.1.60).
      */
-    private val isOwn: Boolean = isSame(area, old.area) || area.id == old.id
+    private val isOwn: Boolean = recordFor(listOf(old), area) != null
 
     /** False: the area is as it was when the editor opened, whatever was tried in between. */
-    val changed: Boolean = if (old.stored == old.area) !isOwn else !isSame(area, old.stored)
+    val changed: Boolean = if (old.stored == old.area) !isOwn else area.id != old.stored.id
 
     /** The record's id once it is saved. */
     val id: String = if (isOwn) old.id else area.id
@@ -89,12 +89,7 @@ internal class AreaEdit(val old: Areas.Record, val area: AreaOfInterest, private
         }
     }
 
-    companion object {
-        private fun zooms(a: AreaOfInterest) = Triple(a.minZoom, a.maxZoom, a.demMaxZoom)
-
-        /** The same ground at the same detail, but for the rounding of the coordinates; whatever id a record has. */
-        fun isSame(a: AreaOfInterest, b: AreaOfInterest): Boolean = a.shape == b.shape && zooms(a) == zooms(b) || a.id == b.id
-    }
+    private fun zooms(a: AreaOfInterest) = Triple(a.minZoom, a.maxZoom, a.demMaxZoom)
 }
 
 /** T575: the area an edit begins from: what is held while added detail waits for a Start, what was asked for while it comes. */
@@ -239,12 +234,11 @@ internal fun Areas.editRefusal(r: Areas.Record): String? = editRefusal(
 /** T575: the area [id] is being removed or changed, be it still under its old id. */
 private fun Areas.isChanging(id: String): Boolean = removals.any { it.record.id == id } || lowerings.any { it.isOf(id) }
 
-/** T575: another area on the phone is what [e] would make of its own, by its id or by its shape. */
+/** T575: another area on the phone is what [e] would make of its own; the refusal of [rekeyedList], before anything is counted. */
 private fun Areas.isTaken(e: AreaEdit): Boolean = isTaken(all(), e)
 
-/** An id is taken by whatever has it, a map file and a newer app's area too, as [rekeyedList] refuses it; a shape only by a downloaded area. Pure, tested. */
-internal fun isTaken(all: List<Areas.Record>, e: AreaEdit): Boolean =
-    all.any { it.id != e.old.id && (it.id == e.id || it.pack == null && it.opaque == null && AreaEdit.isSame(it.area, e.area)) }
+/** Pure, tested. */
+internal fun isTaken(all: List<Areas.Record>, e: AreaEdit): Boolean = e.id != e.old.id && isTaken(all, e.old.id, e.area)
 
 /** T575: the edit of [r] to [area]. */
 internal fun Areas.editOf(r: Areas.Record, area: AreaOfInterest): AreaEdit = AreaEdit(r, area) { AreaLoop.lacks(AreaAsk.of(area)) }

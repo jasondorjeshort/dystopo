@@ -198,6 +198,21 @@ internal class LoopTaps(
 }
 
 /**
+ * T573c: the record of [all] that an ask for [area] goes to; null: it is new. [of]: the ask is a row's own, of that id: null then
+ * says that this row has left the list, and the ask starts nothing (T575, [LoopTaps.CHANGED]). Else the one with the area's
+ * id, or one of the same ground and zooms whose id is another: releases to v0.1.60 made some that their areas do not have once read back
+ * ([AreaOfInterest.id]). Such a row goes by its own id everywhere, and nobody makes a second one beside it. Pure.
+ */
+internal fun recordFor(all: List<Areas.Record>, area: AreaOfInterest, of: String? = null): Areas.Record? {
+    if (of != null) return all.firstOrNull { it.id == of }
+    val id = area.id
+    return all.firstOrNull { it.id == id } ?: all.firstOrNull { r ->
+        r.pack == null && r.opaque == null && r.area.kind == area.kind && // an id is work: what is cheap to tell first
+            listOf(r.area.minZoom, r.area.maxZoom, r.area.demMaxZoom) == listOf(area.minZoom, area.maxZoom, area.demMaxZoom) && r.area.id == id
+    }
+}
+
+/**
  * T573a: the record of [area] once it is asked for; [old] is the one it has. An area that is there keeps all it holds and stays finished if
  * it is. Added detail that waited begins. The cancel is the loop's to take back ([Reconciler.tap]). Pure.
  */

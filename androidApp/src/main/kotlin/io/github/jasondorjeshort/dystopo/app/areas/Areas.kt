@@ -660,6 +660,12 @@ object Areas : VersionPins {
 
     fun get(id: String): Record? = all().firstOrNull { it.id == id || (id.length >= 4 && it.id.startsWith(id)) }
 
+    /** T573c: the record that stands for [area], whatever its id ([recordFor]); null: none. */
+    fun of(area: AreaOfInterest): Record? = recordFor(all(), area)
+
+    /** T573c: the id that [area] has on the list, or would get. */
+    fun idOf(area: AreaOfInterest): String = of(area)?.id ?: area.id
+
     @Synchronized
     fun put(r: Record) {
         load()
@@ -871,7 +877,7 @@ object Areas : VersionPins {
      * T386: [old] under the id of [area] (its zooms changed, its shape kept): the name, creation time, pin, off state, versions,
      * contours, source and sizes carried over, [raise] set, no cursor, resume state or message; [manifest] written under the
      * new id and the old id's manifests deleted. No tile is touched (the pins follow the new zooms at once). The row keeps
-     * its place and stays open. Refused when a record of that id is on the phone already (the same shape kept at that detail).
+     * its place and stays open. Refused when another record stands for [area] already ([recordFor]: the same shape kept at that detail).
      * T573a: with what less detail lets go, written down ([letGo]). A raise lets nothing go, as it wants all that the area held; one that takes the place
      * of a deeper raise lets go what only that one wanted.
      */
@@ -885,7 +891,7 @@ object Areas : VersionPins {
         var n = old
         val entry = try {
             letGo(kind, old.id, done = { coverMemo.remove(old.id); AreaLoop.renamed(old.id, id) }) { all -> // a tap that waits goes along
-                val (next, changed) = rekeyedList(all, old.id, id, made)
+                val (next, changed) = rekeyedList(all, old.id, area, made)
                 n = changed
                 book.rekeyed(old.id, id) // T444c: the same want, edited (its local id kept; a raise held in `holding`)
                 saveManifest(manifest)
@@ -1728,10 +1734,13 @@ internal fun pinning(now: List<Areas.Record>, beside: List<Areas.Record>): List<
     return beside + now.filter { old[it.id] !== it } // in this order the pins are the same as before the act, and nothing is counted for it
 }
 
-/** T575: the list [all] with the area [from] as [made] makes it, under the id [to], and that area. Thrown out of here nothing is written yet ([Areas.rekey]). Pure, tested. */
-internal fun rekeyedList(all: List<Areas.Record>, from: String, to: String, made: (Areas.Record) -> Areas.Record): Pair<List<Areas.Record>, Areas.Record> {
+/** T575: another record than [but] stands for [area] on the list [all] ([recordFor]). Pure. */
+internal fun isTaken(all: List<Areas.Record>, but: String, area: AreaOfInterest): Boolean = recordFor(all.filter { it.id != but }, area) != null
+
+/** T575: the list [all] with the area [from] as [made] makes it of [to], and that record. Thrown out of here nothing is written yet ([Areas.rekey]). Pure, tested. */
+internal fun rekeyedList(all: List<Areas.Record>, from: String, to: AreaOfInterest, made: (Areas.Record) -> Areas.Record): Pair<List<Areas.Record>, Areas.Record> {
     val now = checkNotNull(all.firstOrNull { it.id == from }) { EDIT_GONE }
-    check(to == from || all.none { it.id == to }) { DETAIL_TAKEN }
+    check(to.id == from || !isTaken(all, from, to)) { DETAIL_TAKEN }
     val n = made(now)
     return all.map { if (it.id == from) n else it } to n
 }
