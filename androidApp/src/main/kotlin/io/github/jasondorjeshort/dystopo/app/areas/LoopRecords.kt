@@ -82,6 +82,7 @@ internal interface LoopApp {
  * - **A finished area stays "done"** whatever becomes of an update of it: its blocks are all still there. Only a raise of detail that was
  *   started is unfinished.
  * - **The automatic refresh writes nothing** but a whole end: the versions and the size.
+ * - **Nothing begins before the disk has the mark** that the area's older tiles may go into blocks ([movedAtDownload], T572b).
  * - **The budget** is asked at the beginning of each pass, for what it adds. A new area that does not fit goes, any other says why, and nobody
  *   tries again until the budget changes or the user taps. An area that may be cleared is kept from the moment it fits.
  * - **A crash** that comes back at the same place is found at the next beginning in a new process: as many tiles are held as at the
@@ -151,6 +152,12 @@ internal class LoopRecords(
             else book.update(r.id) { it.copy(state = it.cutState, error = why, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_REFUSED, budgetMb = app.budgetMb, runFrom = null)) }
             return false
         }
+        try {
+            movedAtDownload(r.takeUnless(AreaDownload::neverStarted)) { book.markMoved(r.id) }
+        } catch (e: IllegalStateException) {
+            if (!auto) book.update(r.id) { it.copy(state = it.cutState, error = e.message) }
+            throw e // the run ends, the tap stays, and the back-off tries again
+        }
         if (!auto) {
             val from = HELD + app.held(r).tiles
             val before = r.autoResume ?: AutoResume()
@@ -161,7 +168,7 @@ internal class LoopRecords(
             }
             book.update(r.id) {
                 it.copy(
-                    state = if (it.isWhole) it.state else "downloading", error = null, pinned = true, source = app.server ?: it.source, moved = movedAtDownload(it) { true }, parts = null,
+                    state = if (it.isWhole) it.state else "downloading", error = null, pinned = true, source = app.server ?: it.source, parts = null,
                     versions = it.versions.ifEmpty { app.versions() }, autoResume = before.copy(failures = failures, stopped = null, runFrom = from, nextAt = 0L),
                 )
             }
