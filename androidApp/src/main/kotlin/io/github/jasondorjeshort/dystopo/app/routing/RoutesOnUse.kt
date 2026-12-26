@@ -682,8 +682,8 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
         return !s.busy
     }
 
-    /** The blocks asked for in [fill]: each once. */
-    private val asked = HashSet<Square>()
+    /** The blocks asked for in [fill]: each once, in the order they were asked for. */
+    private val asked = LinkedHashSet<Square>()
 
     private fun cost(): Double? = (r as? RouteResult.Found)?.plan?.cost
 
