@@ -288,7 +288,7 @@ goes by when it was fetched), for the pick, the terrain reads and the blend at i
 **Contours, shade and cliff ticks are made from the pick** (T568; `PickedElevation.kt`, shared `dem/DepthBlend.kt`). For the ground a
 tile reads, its halo and 300 m round it, the door is asked which copy gives each elevation tile (`find`, nothing read), zoom by zoom
 up until one is held whole. The made tile is kept under a name made from that list: each elevation tile with its copy (a map: its
-archive's identity) and stored size, `-` where there is none, and for contours the zoom they are read at: a line tile is sampled with the
+archive's identity) and its checksum in a block or its size as a loose tile, `-` where there is none, and for contours the zoom they are read at: a line tile is sampled with the
 options its look was made with (`PickedElevation.options`), which differ with the source. So an area that comes or goes, over the tile or beside it, gives another
 name, and the old tile is found again if the old elevation comes back before it is made anew; a date, a restart or a renamed map does not move it.
 - **Which tiles:** those with an area's elevation anywhere in that ground, and with a source set those where online tiles lie beside
