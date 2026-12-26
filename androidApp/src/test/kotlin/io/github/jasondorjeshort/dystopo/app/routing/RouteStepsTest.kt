@@ -36,6 +36,8 @@ class RouteStepsTest {
         joined: App.(Set<Square>) -> RouteSteps.Joined? = { null },
         /** T578d: whether the pieces under a route that was found are there as they were. */
         val stands: Boolean = true,
+        /** T578d: after so many steps nothing more is there soon. */
+        val soonFor: Int = Int.MAX_VALUE,
     ) : RouteSteps.On<Set<Square>> {
         private val onRoute = route
         private val onGaps = gaps
@@ -61,7 +63,7 @@ class RouteStepsTest {
         override fun gaps(net: Set<Square>, r: RouteResult) = if (r is RouteResult.Failed) onGaps(this, net) else if (back.lastOrNull() == false) emptyList() else onBetter(this, net)
         override fun left(net: Set<Square>, r: RouteResult) = onLeft(this, net)
         override fun lacks(net: Set<Square>, blocks: Collection<Square>) = blocks.filter { it !in pieces }
-        override fun soon(blocks: Collection<Square>) = soon
+        override fun soon(blocks: Collection<Square>) = soon && steps <= soonFor
         override fun stands(was: Set<Square>, r: RouteResult.Found, now: Set<Square>) = stands
         override fun check(net: Set<Square>, r: RouteResult) = onCheck(this, net, r)
         private var steps = 0
@@ -211,6 +213,7 @@ class RouteStepsTest {
 
     // T578d: the rounds of a drive over the major roads, by what its route is like; the lines are cheaper the shorter they are.
     private fun clear(vararg unbuilt: Square) = RouteSteps.Joined(straight = false, unbuilt.toList())
+    private fun clear(unbuilt: List<Square>) = RouteSteps.Joined(straight = false, unbuilt)
     private val straight = RouteSteps.Joined(straight = true, emptyList())
     private fun rules(out: RouteSteps.Outcome<*>) = out.did.mapNotNull { it["rule"] }
 
@@ -247,21 +250,51 @@ class RouteStepsTest {
         }
     }
 
-    /** A piece that came can only add ways: a plan on more of them that ends without one does not take the route away. */
+    /**
+     * A piece that came can only add ways: a plan on more of them that ends without one does not take the route away. It stands meanwhile,
+     * and the rounds go on by what the plan without a way met, joined drive or not.
+     */
     @Test
     fun aRouteThatWasFoundIsNotLostToAPieceBuiltAfterIt() {
         val own = line(46.84)
+        val nearer = line(46.82)
         for (cross in listOf(true, false)) {
-            val app = App({ if (routes == 1) own else stopped }, joined = { if (cross) clear(b) else null }, better = { listOf(b) }, gaps = { listOf(a) })
-            val out = app.run()
+            fun app(then: App.() -> RouteResult) = App({ if (routes == 1) own else then() }, joined = { if (cross) clear(listOf(b).filter { it !in pieces }) else null }, better = { listOf(b).filter { it !in pieces } }, gaps = { listOf(a).filter { it !in pieces } })
+            val better = app { if (routes == 2) stopped else nearer }
+            val found = better.run()
+            assertSame(nearer, found.result, "joined: $cross")
+            assertEquals(listOf(b, a), better.asked)
+            assertEquals(emptyList(), found.did.filter { "kept" in it }, "it has the better one now")
+
+            val never = app { stopped }
+            val out = never.run()
             assertSame(own, out.result, "joined: $cross")
-            assertEquals(listOf(b), app.asked, "and nothing more is built for it")
-            assertEquals(2, app.routes)
-            assertEquals(emptyList(), out.gaps, "the card's line stays as it was")
-            assertEquals(true, out.did.last()["kept"])
+            assertEquals(listOf(b, a), never.asked, "what the plan without a way met is built too")
+            assertEquals(3, never.routes)
+            assertEquals(emptyList(), out.gaps, "all of it is prepared, so no line says that it is not")
+            assertEquals(own.plan.cost to true, out.did.last().let { it["cost"] to it["kept"] }, "the last entry is that of the route shown")
         }
         val gone = App({ if (routes == 1) own else stopped }, joined = { clear(b) }, stands = false).run()
         assertSame(stopped, gone.result, "its ground left the phone, or its pieces are others now: there is no route")
+    }
+
+    @Test
+    fun aRouteThatStandsHasTheCardsLineWhereTheRoundsWereUsedUpOrAPieceFailed() {
+        val own = line(46.84)
+        val ever = App({ if (routes == 1) own else stopped }, joined = { clear(if (routes == 1) listOf(b) else emptyList()) }, gaps = { listOf(Square(300 + routes, 701)) })
+        val out = ever.run()
+        assertSame(own, out.result)
+        assertEquals(listOf(2) + List(RouteSteps.MOST_ROUNDS - 1) { 1 }, rules(out), "no more rounds than for any route")
+        assertEquals(listOf(Square(300 + ever.routes, 701)), out.gaps, "it does without what the last plan met")
+        assertEquals(true, out.did.last()["kept"])
+        val failed = App({ if (routes == 1) own else stopped }, joined = { clear(if (routes == 1) listOf(b) else emptyList()) }, gaps = { listOf(a).filter { it !in asked } }, failing = setOf(a))
+        assertEquals(listOf(a), failed.run().gaps)
+        // The user has a route to look at: a round behind it that takes long is not waited for.
+        val slow = App({ if (routes == 1) own else stopped }, joined = { clear(if (routes == 1) listOf(b) else emptyList()) }, gaps = { listOf(a) }, soonFor = 1)
+        val shown = slow.run()
+        assertSame(own, shown.result)
+        assertEquals(listOf(a), shown.ask?.blocks)
+        assertEquals(2, slow.routes)
     }
 
     @Test

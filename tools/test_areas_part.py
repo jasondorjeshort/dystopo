@@ -391,14 +391,22 @@ class Joined(unittest.TestCase):  # T578d
         for key, more, says in (("whole", {"distanceM": None}, "no drive joined"), ("whole", {"how": "one map"}, "no drive joined"), ("whole", {"plans": met}, "every piece there: pieces asked for"),
                                 ("whole", {"straight": True}, "with every piece there: a straight line"), ("whole", {"straight": None}, "with every piece there: a straight line"),
                                 ("missing", {"distanceM": 1185674.0}, "missing: the drive is 1185674.0 m"), ("again", {"distanceM": None, "end": ["No route", "no route across the major roads"]}, "again: no route: ['No route'"),
-                                ("again", {"timedOut": True}, "still at work"), ("missing", {"end": [None, part.WAY_UNBUILT]}, "is right says"), ("missing", {"plans": met[:1], "built": 0}, "no round"), ("again", {"plans": met[:1]}, "again: no round"),
+                                ("again", {"timedOut": True}, "still at work"), ("missing", {"end": [None, part.WAY_UNBUILT]}, "is right says"), ("missing", {"plans": [last], "built": 0}, "no round"), ("again", {"plans": [last]}, "again: no round"),
                                 ("missing", {"plans": met + [{"asked": 9, "rule": 3, "last": True}, last]}, "or a last round"), ("again", {"plans": [{"asked": 1, "rule": 3}] * 9}, "9 rounds"),
                                 ("missing", {"plans": met[:3] + [{"asked": 2}, last]}, "missing: a round by no rule of a joined drive"),
                                 ("missing", {"plans": met[:4] + [{**last, "unbuilt": 1}]}, "missing: the last plan still runs over"), ("again", {"plans": met[:4] + [{**last, "straight": True}]}, "again: the last plan still runs over"),
+                                # A last round found no way, so the route of the plan before it stands: that is the lost drive, not a good end.
+                                ("missing", {"plans": met + [{"asked": 1, "rule": 3}, {"cost": None}, {**last, "kept": True}]}, "missing: the last plan found no way"),
+                                ("again", {"plans": met + [{"asked": 1, "rule": 3}, {"cost": None}]}, "again: the last plan found no way"),
                                 ("missing", {"says": said + [["No route", None]]}, "no route while pieces were missing")):
             got = part.joined_problems({**good, key: {**good[key], **more}})
             self.assertEqual(len(got), 1, got)
             self.assertIn(says, got[0])
+        # What is judged is the route shown: one that stands over a straight line is that too, whatever the plan after it came to.
+        got = part.joined_problems({**good, "missing": {**x, "plans": met + [{"asked": 1, "rule": 3}, {"cost": None}, {**last, "straight": True, "kept": True}]}})
+        self.assertEqual(len(got), 2, got)
+        # A failed plan on the way does no harm where a later one found the drive.
+        self.assertEqual(part.joined_problems({**good, "missing": {**x, "plans": met + [{"asked": 1, "rule": 3}, {"cost": None}, {"asked": 1, "rule": 1}, last]}}), [])
         # Another drive than the one meant, however well both passes come to it again.
         other = part.joined_problems({**good, **{k: {**good[k], "distanceM": 901641.0} for k in ("whole", "missing", "again")}})
         self.assertEqual(len(other), 1, other)
