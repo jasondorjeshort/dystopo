@@ -679,7 +679,7 @@ class OfflineMapListTest {
         assertTrue(stopped.detail.indexOf(OLDER_NOTE) < stopped.detail.indexOf("30 of 100 places current"), "after the older line")
         assertEquals(L.UPDATE, stopped.actions.firstOrNull { it == L.UPDATE })
         // While it runs: the Update's word and the same line, from no place current on.
-        val running = L.rows(inputs(0, L.AreaJob(r.id, true, 3.0, isNew = false))).single()
+        val running = L.rows(inputs(0, L.AreaJob(r.id, true, 3.0, isNew = false, wasDone = true))).single()
         assertEquals("Updating 0%", running.state)
         assertTrue("0 of 100 places current" in running.detail, running.detail.toString())
         // No line when every place is current, when none is and nothing runs, for a first download, or without a summary.

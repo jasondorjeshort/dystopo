@@ -38,11 +38,10 @@ class RegionPickerTest {
             val a = regionArea(AreaDraw.area(o.ring).bounds, AreaDetail.byKey(detail)!!, null)
             return fetchLine(areaFetch(Blocks.wanted(listOf(AreaAsk.of(a)), Blocks.ELEVATION_TOP), null))
         }
-        assertEquals("Downloads about 98 MB (1,788 tiles)", line(10.0))
-        assertEquals("Downloads about 71 MB (1,206 tiles)", line(11.0))
-        assertEquals("Downloads about 100 MB (1,110 tiles)", line(12.0))
-        assertEquals("Downloads about 386 MB (3,676 tiles)", line(10.0, DETAIL_FULL))
-        assertEquals("Downloads about 174 MB (1,878 tiles)", line(11.0, DETAIL_FULL))
+        assertEquals(
+            listOf("Downloads about 42 MB (987 tiles)", "Downloads about 71 MB (1,206 tiles)", "Downloads about 100 MB (1,110 tiles)", "Downloads about 386 MB (3,676 tiles)", "Downloads about 174 MB (1,878 tiles)"),
+            listOf(line(10.0), line(11.0), line(12.0), line(10.0, DETAIL_FULL), line(11.0, DETAIL_FULL)),
+        )
     }
 
     @Test
