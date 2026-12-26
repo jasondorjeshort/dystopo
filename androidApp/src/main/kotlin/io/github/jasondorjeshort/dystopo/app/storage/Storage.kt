@@ -241,6 +241,9 @@ object Storage {
             "stores" to stores,
             "lastClear" to lastClear,
             "refresh" to refreshJson(), // T443d
+            // T576
+            "offlineMaps" to OfflineMapsLine.of(stores).let { linkedMapOf("bytes" to it.bytes, "filesBytes" to it.files, "line" to it.line, "filesLine" to it.filesLine) },
+            "unusedMaps" to runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.unusedMaps() }.getOrNull().also { unused = it }?.let { linkedMapOf("bytes" to it.bytes, "line" to it.line, "question" to it.question) },
         )
     }
 
@@ -258,6 +261,22 @@ object Storage {
         "choicesMb" to AppSettings.BACKGROUND_UPDATE_CHOICES_MB,
     ) + io.github.jasondorjeshort.dystopo.app.areas.RefreshCount.json()
     // end T443d
+
+    // T576
+    /** T576: the maps no saved area uses, as [json] last counted them; null: none, or nobody can say. */
+    @Volatile internal var unused: io.github.jasondorjeshort.dystopo.app.areas.UnusedMaps? = null
+        private set
+
+    /** T576: frees exactly what [u] counted, less what an area wants by now; the line that says how much. Not on the UI thread. */
+    internal fun clearUnused(u: io.github.jasondorjeshort.dystopo.app.areas.UnusedMaps): String {
+        val at = System.currentTimeMillis()
+        val bytes = io.github.jasondorjeshort.dystopo.app.areas.Areas.removeUnused(u)
+        lastClear = mapOf("store" to UNUSED, "bytes" to bytes, "ms" to System.currentTimeMillis() - at, "at" to at)
+        return if (bytes > 0) io.github.jasondorjeshort.dystopo.app.areas.UnusedMaps.done(bytes) else io.github.jasondorjeshort.dystopo.app.areas.UnusedMaps.NONE
+    }
+
+    const val UNUSED = "unused"
+    // end T576
 
     @Volatile var lastClear: Map<String, Any?>? = null
         private set
@@ -343,6 +362,9 @@ object Storage {
  *   evicts down to it at once, derived first, never the view or the route ahead ([CacheBudget]); the answer is
  *   `GET /storage` plus `budgetRun` (bytes freed per kind, whether the kinds fit).
  * - `POST /storage/clear?store=online|derived|sources`: empties one store.
+ * - T576: `GET /storage` adds `offlineMaps` (`bytes`, `line`; `filesBytes`, `filesLine`: the map files) and `unusedMaps` (`bytes`, `line`,
+ *   `question`; null: none, or the area list cannot be read whole). `POST /storage/clear?store=unused` is the Remove of those maps, as confirmed:
+ *   `counted`, `line` and `cleared`. `POST /storage/ui?open=1&unused=1` asks its question.
  * - `POST /storage/ui?open=1|0[&custom=1]`: opens or closes the Storage screen (T112: `custom=1` with the custom size row open).
  */
 object StorageRoutes {
@@ -360,11 +382,19 @@ object StorageRoutes {
                     val run = if (r.query.keys.any { it in Storage.BUDGET_KEYS }) mapOf("budgetRun" to Storage.lastBudgetRun) else emptyMap()
                     Response.json(Storage.json(app) + run)
                 }
-                "POST" to "/storage/clear" -> Response.json(Storage.clear(app, r.query["store"] ?: ""))
+                "POST" to "/storage/clear" -> if (r.query["store"] == Storage.UNUSED) { // T576
+                    val u = io.github.jasondorjeshort.dystopo.app.areas.Areas.unusedMaps()
+                    Response.json(linkedMapOf("counted" to (u?.bytes ?: 0L), "line" to u?.let { Storage.clearUnused(it) }, "cleared" to u?.let { Storage.lastClear }))
+                } else Response.json(Storage.clear(app, r.query["store"] ?: ""))
                 "POST" to "/storage/ui" -> {
                     val open = r.query["open"] != "0"
                     val custom = r.query["custom"] == "1"
                     app.map.onMain { StorageUi.visible = open; StorageUi.custom = custom }
+                    if (open && r.query["unused"] == "1") { // T576: its question asked, after the screen's own opening
+                        Thread.sleep(500)
+                        val u = io.github.jasondorjeshort.dystopo.app.areas.Areas.unusedMaps()
+                        app.map.onMain { StorageUi.unused = u }
+                    }
                     Response.json(mapOf("open" to open, "custom" to custom))
                 }
                 else -> Response.notFound()

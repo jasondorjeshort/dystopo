@@ -254,11 +254,19 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
             val i = withContext(Dispatchers.IO) { offlineMapInputs(app) }
             inputs = i
             val now = OfflineMapList.rows(i.copy(records = Areas.list, removals = Areas.removals))
-            AreaOutlines.show(Areas.list, now) // T235: every row's outline, a pack with no record by its bounds; T366: each by its row's level and off state
+            AreaOutlines.show(Areas.list, now, io.github.jasondorjeshort.dystopo.app.areas.heldOf(i)) // T576: and its squares that could not be fetched; T235: every row's outline, a pack with no record by its bounds; T366: each by its row's level and off state
             io.github.jasondorjeshort.dystopo.app.Foreground.delay(if (now.any { it.tone == OfflineMapList.Tone.BUSY }) 700 else 1500) // T150: paused in the background
         }
     }
     LaunchedEffect(rows.size) { PacksUi.localRows = rows.size }
+    LaunchedEffect(Areas.rowWanted, yours.size, byApp.size) { // T576: a tap on the map asked for a row
+        val id = Areas.rowWanted ?: return@LaunchedEffect
+        val own = yours.indexOfFirst { it.recordId == id }
+        val app = byApp.indexOfFirst { it.recordId == id }
+        val first = ITEMS_BEFORE_ROWS + 1
+        if (own >= 0) listState.scrollToItem(first + own) else if (app >= 0) listState.scrollToItem(first + maxOf(1, yours.size) + 2 + app) else return@LaunchedEffect
+        Areas.rowWanted = null
+    }
     LaunchedEffect(listState.firstVisibleItemIndex) { PacksUi.firstVisibleItem = listState.firstVisibleItemIndex }
     // T235: the catalog opens with "From server" at the top of the lower list (T222's note: at font scale 2.0 its header sat
     // clipped below the window until the list scrolled). Rows that load above it later keep it there (the list keeps its key).

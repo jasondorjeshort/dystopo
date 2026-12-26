@@ -379,7 +379,7 @@ class EditShapeTest {
             assertTrue(L.CONTINUE in row.actions && L.EDIT_SHAPE in row.actions && L.RETRY !in row.actions, "${row.actions}")
             assertTrue(why in row.detail, "${row.detail}")
         }
-        val saving = L.rows(L.Inputs(records = listOf(Areas.Record("a0001", "Paradise", one(), 1, state = "done")), lowerings = listOf(Areas.Lowering("a0001", "Paradise", 0, shape = true)))).single()
+        val saving = L.rows(L.Inputs(records = listOf(Areas.Record("a0001", "Paradise", one(), 1, state = "done")), lowerings = listOf(Areas.Lowering("a0001", "Paradise", 0)))).single()
         assertEquals("Changing shape", saving.state)
     }
 

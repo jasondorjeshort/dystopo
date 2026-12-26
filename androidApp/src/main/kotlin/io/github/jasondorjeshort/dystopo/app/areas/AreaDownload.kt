@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The downloads of areas of interest, as the rest of the app sees them (T75; ADR 0089): what a download would take ([plan]), its start and end
- * ([start], [startOrQueue], [cancel]), the area at work ([job], `GET /areas/download`), a change of detail ([changeDetail]), and the words and sums
+ * ([start], [startOrQueue], [cancel]), the area at work ([job], `GET /areas/download`), and the words and sums
  * of the budget and of the public map source's cap (T369). Nothing here fetches a tile: a start stores the tap, and the loop ([AreaLoop],
  * [Reconciler]) fetches what the areas want and the phone lacks, block by block. A box is no area of the loop: it is "Download this region"
  * ([OnlineService.region]), a pack built on the server or on the phone.
@@ -49,8 +49,8 @@ import java.util.concurrent.atomic.AtomicLong
  * detail over it are refused ([capRefusalLine], [raiseCapRefusalLine]). At the second the area stops with what it has ([Job.capStopped]) and
  * waits for the next tap. With a server set neither applies.
  *
- * T386 (a saved area's detail, [changeDetail]): a lower re-keys the record and frees the dropped zooms ([Areas.applyDetail]), with no source or
- * network; a raise re-keys it with its [Areas.Record.Raise], and the loop fetches what it adds, the cap and the budget counting the added tiles
+ * T386 (a saved area's detail, changed in the editor alone since T576, `AreaEdit.kt`): a lower re-keys the record and frees the dropped zooms, with
+ * no source or network; a raise re-keys it with its [Areas.Record.Raise], and the loop fetches what it adds, the cap and the budget counting the added tiles
  * alone. A raise left for later waits for its tap.
  *
  * T407, T413: an area older in its elevation alone reads Update available also when an earlier version's run of the whole area left it stopped, once
@@ -400,104 +400,6 @@ object AreaDownload {
     /** T386: [r] changed to [to]: from the zooms it holds whole ([Areas.Record.heldArea]) and as recorded, its shape and name kept. */
     fun changeOf(r: Areas.Record, to: AreaDetail, server: String?): DetailChange.Change = DetailChange.of(r.heldArea, r.area.at(to), demLo(server), current = r.area)
 
-    /** T386: why [r] offers no Detail, or null when it does (a drawn area or a disc kept whole, or one whose raise waits or runs). */
-    fun detailRefusal(r: Areas.Record): String? = when {
-        r.opaque != null -> io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp.USER_SENTENCE
-        r.pack != null || r.area.shape is AreaShape.Box -> DETAIL_PACK
-        Areas.isTrips(r) -> TRIP_DETAIL_LINE
-        isUnderWay(r.id) -> DETAIL_BUSY
-        Areas.lowerings.any { it.id == r.id } -> DETAIL_BUSY
-        r.state != "done" && r.raise == null -> DETAIL_NOT_SAVED
-        else -> null
-    }
-
-    /**
-     * T386: one choice of the Detail sheet for a record: [detail], its [label] ([detailLabel]), whether it is what the area holds
-     * [now] or the detail a raise waits for ([pending]); its [bytes] after the change and [delta] against today's (the record's
-     * bytes); for a lower [freedBytes] (what leaves the phone: tiles another area or a pin holds stay) and [counted] (from the cache,
-     * else an estimate); for a raise the added tiles ([addedBytes], [addedTiles], [addedVectorTiles]) and [refusal] (the cap's or
-     * the budget's sentence: no Start then).
-     */
-    class DetailOption(
-        val detail: AreaDetail, val label: String, val now: Boolean, val pending: Boolean, val change: DetailChange.Change,
-        val bytes: Long, val delta: Long, val freedBytes: Long, val counted: Boolean, val ownBytes: Long,
-        val addedBytes: Long, val addedTiles: Int, val addedVectorTiles: Int, val refusal: String?, val overCap: Boolean, heldLabel: String,
-    ) {
-        val line: String = detailOptionLine(now, pending, bytes, delta, addedBytes, raise = change.raise)
-        val note: String? = if (detail == AreaDetail.LESS) LESS_SEARCH_NOTE else null
-        val confirm: String? = if (now) null else detailConfirmLine(change, label, heldLabel, freedBytes, addedBytes, addedTiles, ownBytes)
-
-        fun json(): Map<String, Any?> = linkedMapOf(
-            "detail" to detail.key, "label" to label, "now" to now, "pending" to pending, "line" to line, "note" to note, "confirm" to confirm,
-            "bytes" to bytes, "delta" to delta, "freedBytes" to freedBytes, "ownBytes" to ownBytes, "counted" to counted,
-            "added" to linkedMapOf("bytes" to addedBytes, "tiles" to addedTiles, "vectorTiles" to addedVectorTiles), "refusal" to refusal, "overCap" to overCap,
-            "change" to change.json(), "id" to change.target.id,
-        )
-    }
-
-    /**
-     * T386: the Detail sheet's three choices for record [id] (Less, Medium, Full), off the main thread: the lower's freed bytes
-     * from the cache when its index is whole (else the estimate), a raise's tiles planned (its cap and budget checked).
-     */
-    fun detailOptions(id: String): List<DetailOption> {
-        val r = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
-        detailRefusal(r)?.let { throw IllegalStateException(it) }
-        val service = OnlineService.get(app)
-        // T407: a lower needs no source (it frees what is on the phone); with none, a raise is refused by its own line
-        val fetcher = service.fetcher
-        val server = fetcher?.server ?: r.source
-        val direct = server == DirectSources.SERVER
-        val old = Areas.manifest(r.id) ?: localManifest(r.area, server)
-        val heldLabel = detailLabel(r.heldArea)
-        // T449: Less, Medium, Full; "Main roads only" first for an area at that level (a raise from it is the usual change of detail)
-        val details = if (AreaDetail.ROADS in listOf(AreaDetail.of(r.area), AreaDetail.of(r.heldArea))) AreaDetail.entries else AreaDetail.MAPS
-        return details.reversed().map { d ->
-            val c = changeOf(r, d, server)
-            val dropped = Areas.droppedBytes(r, DetailChange.droppedItems(old, c))
-            val own = dropped["own"] as Long
-            val added = if (c.raise) DetailChange.raiseManifest(c) else null
-            val addedBytes = added?.bytes ?: 0L
-            val cap = if (direct && added != null) raiseCapRefusalLine(added.vectorTileCount.toLong()) else null
-            val refusal = cap ?: (if (added != null && fetcher == null) NO_SOURCE else null) ?: added?.let { budgetRefusal(c.target, Areas.budgetBytes(), it.bytes, 0L, AppSettings.pinnedCacheMb) }
-            val now = c.target.id == r.heldArea.id
-            // the area's figure is the row's: the record's bytes, counted from the cache (a part-fetched raise's tiles in it)
-            val bytes = if (now) r.bytes else (r.bytes - own).coerceAtLeast(0L) + addedBytes
-            DetailOption(
-                d, detailLabel(c.target), now = now, pending = r.raise != null && c.target.id == r.area.id, c,
-                bytes, bytes - r.bytes, dropped["freed"] as Long, dropped["counted"] == true, own,
-                addedBytes, added?.tileCount ?: 0, added?.vectorTileCount ?: 0, refusal, cap != null, heldLabel,
-            )
-        }
-    }
-
-    /**
-     * T386: changes record [id] to [to] with its shape kept (the Detail sheet's choice, `POST /areas/{id}/detail`). A lower (or the
-     * held detail chosen again while a raise waits) frees what it drops ([Areas.applyDetail]) and fetches nothing. A raise is
-     * refused before anything changes when the public source's cap or the budget refuses its added tiles; else the record is
-     * re-keyed with its [Areas.Record.Raise], the added tiles' manifest saved, and with [start] the download of those alone begins
-     * (the area usable at its old detail meanwhile); without it, "Later", the raise waits on the row for Start, through a restart.
-     */
-    fun changeDetail(id: String, to: AreaDetail, start: Boolean = true, chunkDelayMs: Long = 0): Map<String, Any?> {
-        val r = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
-        detailRefusal(r)?.let { throw IllegalStateException(it) }
-        val service = OnlineService.get(app)
-        // T407: a lower frees what is on the phone and fetches nothing, so it needs no source (nor the network); a raise does
-        val change = changeOf(r, to, service.fetcher?.server ?: r.source)
-        if (change.none) return linkedMapOf("id" to r.id, "unchanged" to true, "change" to change.json())
-        if (!change.raise) return Areas.applyDetail(r, change, raise = null, chunkDelayMs).second + ("change" to change.json())
-        val fetcher = service.fetcher ?: throw IllegalStateException(NO_SOURCE)
-        val m = DetailChange.raiseManifest(change, source = if (fetcher.server == DirectSources.SERVER) "phone (public sources)" else "phone", generatedAt = java.time.Instant.now().toString())
-        if (fetcher.server == DirectSources.SERVER) raiseCapRefusalLine(m.vectorTileCount.toLong())?.let { throw CapRefused(it) }
-        budgetRefusal(change.target, Areas.budgetBytes(), m.bytes, 0L, AppSettings.pinnedCacheMb)?.let { throw BudgetRefused(it) }
-        val (n, out) = Areas.applyDetail(r, change, Areas.Record.Raise.of(change.held, deferred = !start), chunkDelayMs)
-        Areas.saveRaiseManifest(m)
-        val result = LinkedHashMap(out)
-        result["change"] = change.json()
-        result["raise"] = linkedMapOf("tiles" to m.tileCount, "vectorTiles" to m.vectorTileCount, "bytes" to m.bytes, "perRoute" to m.items.filterIsInstance<TilesItem>().associate { it.route to it.tiles.keys.sorted() }, "deferred" to !start)
-        if (start) result += start(n.area, n.name, n.tripId) - "kind" // T573a: `download`, or `queued` while another area is at work
-        return result
-    }
-
     /** T386: the row's Start on a raise that waits (or Retry on one that stopped): the added tiles' download. */
     fun startRaise(id: String): Map<String, Any?> {
         val r = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
@@ -693,8 +595,16 @@ internal fun budgetError(pinnedBytes: Long, estimateBytes: Long, alreadyBytes: L
     val mb = 1024L * 1024L
     val after = pinnedBytes - minOf(alreadyBytes, pinnedBytes) + estimateBytes
     if (after <= budgetMb * mb) return null
-    return "Offline maps in the budget would use about ${aboutMb(after)}, over its ${io.github.jasondorjeshort.dystopo.app.storage.Storage.sizeLabel(budgetMb)}: remove one or raise the budget in Settings › Storage" // T115: "128 GB", not "131072 MB"
+    return "$BUDGET_PREFIX about ${aboutMb(after)}, over its ${io.github.jasondorjeshort.dystopo.app.storage.Storage.sizeLabel(budgetMb)}: remove one or raise the budget in Settings › Storage" // T115: "128 GB", not "131072 MB"
 }
+
+// T576
+private const val BUDGET_PREFIX = "Offline maps in the budget would use"
+private const val BUDGET_IN_USE = "offline budget is in use"
+
+/** T576: whether [error] is a refusal over the storage budget: [budgetError]'s, [areaBudgetError]'s or [elevationBudgetLine]'s. Pure, tested. */
+internal fun saysBudget(error: String): Boolean = BUDGET_PREFIX in error || BUDGET_IN_USE in error
+// end T576
 
 /**
  * T95: a size for the user, "29 MB" (nearest whole MB from 10 MB) or "4.2 MB" (one decimal below), so the trip's
@@ -736,7 +646,7 @@ internal fun budgetRefusal(area: AreaOfInterest, pinnedBytes: Long, estimateByte
 internal fun areaBudgetError(pinnedBytes: Long, estimateBytes: Long, alreadyBytes: Long, budgetMb: Long): String? {
     if (budgetError(pinnedBytes, estimateBytes, alreadyBytes, budgetMb) == null) return null
     val inUse = pinnedBytes - minOf(alreadyBytes, pinnedBytes)
-    return "This area is about ${aboutSize(estimateBytes)}; ${aboutSize(inUse)} of your ${budgetSize(budgetMb)} offline budget is in use. " +
+    return "This area is about ${aboutSize(estimateBytes)}; ${aboutSize(inUse)} of your ${budgetSize(budgetMb)} $BUDGET_IN_USE. " +
         "Make the area smaller, choose less detail, or raise the budget in Settings › Storage."
 }
 
@@ -859,59 +769,11 @@ internal fun detailLabel(area: AreaOfInterest): String =
     if (AreaDetail.of(area) == AreaDetail.ROADS) detailTitle(AreaDetail.ROADS) // T449: not "Low detail"
     else DetailOutline.levelOf(area.maxZoom, area.demMaxZoom ?: area.maxZoom).label
 
-/** T386 (ADR 0031): the Detail action on an area's row, its sheet's title and its words. */
-internal const val DETAIL = "Detail"
-internal const val DETAIL_INTRO = "The area keeps its shape. Less detail frees space; more detail downloads only what it adds."
-internal const val LESS_SEARCH_NOTE = "Search finds fewer places at this detail."
+/** T386 (ADR 0031): words of a change of detail. */
 internal const val TRIP_DETAIL_LINE = "Its detail follows the trip."
-internal const val DETAIL_PACK = "A map from a file or a server keeps the detail it was made with."
-internal const val DETAIL_BUSY = "Wait until the download or the change running now is over."
-internal const val DETAIL_NOT_SAVED = "Its download has to finish first."
 internal const val DETAIL_TAKEN = "This shape is already saved at that detail."
-internal const val START_NOW = "Start now"
-internal const val LATER = "Later"
-internal const val LOWER = "Lower"
-internal const val DROP_DOWNLOAD = "Drop the download"
 internal const val CANCEL = "Cancel"
 
-/** T386: a size in the Detail sheet, as the row writes it ([OfflineMapList.sizeText]: "705 kB", "4.9 MB", "17 MB"). */
-internal fun detailSize(bytes: Long): String = OfflineMapList.sizeText(bytes)
-
-/**
- * T386: a Detail choice's size line, its figures as the row's ([detailSize]): "On this phone now: 17 MB" (the record's bytes, the
- * row's figure); a lower "About 12 MB, 4.9 MB less", or "About 12 MB, nothing to download" when none of what it drops is on the
- * phone; a raise "About 19 MB, 7.6 MB more to download"; the detail a raise waits for "Waiting: about 7.6 MB more to download".
- * Never a zero figure. Pure, tested.
- */
-internal fun detailOptionLine(now: Boolean, pending: Boolean, bytes: Long, delta: Long, addedBytes: Long, raise: Boolean = addedBytes > 0): String = when {
-    now -> "On this phone now: ${detailSize(bytes)}"
-    pending -> "Waiting: about ${detailSize(addedBytes)} more to download"
-    raise -> "About ${detailSize(bytes)}, ${detailSize(addedBytes)} more to download"
-    delta < 0 -> "About ${detailSize(bytes)}, ${detailSize(-delta)} less"
-    else -> "About ${detailSize(bytes)}, nothing to download"
-}
-
-/** T386: why a lower frees nothing, in place of a zero figure ([ownBytes]: the dropped tiles of the area on the phone). */
-internal fun nothingFreedLine(ownBytes: Long): String =
-    if (ownBytes > 0) "Nothing is freed: another saved map uses these tiles." else "Nothing is freed: none of these tiles are on this phone."
-
-/**
- * T386: what choosing [label] asks before it runs. A lower: "Lower to Less detail? This frees about 4.9 MB. Tiles another saved
- * map uses stay on the phone.", or with nothing to free "Lower to Less detail? Nothing is freed: another saved map uses these
- * tiles." ([nothingFreedLine]). The held detail chosen again while a raise waits: "Keep Medium detail and drop the download
- * that waits? This frees about 2.3 MB." A raise: "Full detail downloads about 7.6 MB more (50 tiles). The map stays at Medium
- * detail until it is done.", with " It also frees about 2.3 MB." when it drops what an earlier raise fetched. Sizes as the
- * row's ([detailSize]); never a zero figure. Pure, tested.
- */
-internal fun detailConfirmLine(change: DetailChange.Change, label: String, heldLabel: String, freedBytes: Long, addedBytes: Long, addedTiles: Int, ownBytes: Long = freedBytes): String {
-    val frees = if (freedBytes > 0) "This frees about ${detailSize(freedBytes)}." else nothingFreedLine(ownBytes)
-    return when {
-        change.raise -> "$label downloads about ${detailSize(addedBytes)} more (${String.format(java.util.Locale.US, "%,d", addedTiles)} ${if (addedTiles == 1) "tile" else "tiles"}). " +
-            "The map stays at $heldLabel until it is done." + if (change.lower && freedBytes > 0) " It also frees about ${detailSize(freedBytes)}." else ""
-        change.target.id == change.held.id -> "Keep $label and drop the download that waits? $frees"
-        else -> "Lower to $label? $frees" + if (freedBytes > 0) " Tiles another saved map uses stay on the phone." else ""
-    }
-}
 // end T386
 
 /**
@@ -960,7 +822,7 @@ internal fun elevationBudgetLine(area: AreaOfInterest, pinnedBytes: Long, estima
     val net = elevationNetBytes(estimateBytes, replacedBytes)
     if (net == 0L || budgetError(pinnedBytes, net, 0L, budgetMb) == null) return null
     val deeper = (area.demMaxZoom ?: area.maxZoom) > AreaDownload.LESS_DETAIL_MAX_ZOOM
-    return "Updating this area's elevation adds about ${aboutSize(net)}; ${aboutSize(pinnedBytes)} of your ${budgetSize(budgetMb)} offline budget is in use. " +
+    return "Updating this area's elevation adds about ${aboutSize(net)}; ${aboutSize(pinnedBytes)} of your ${budgetSize(budgetMb)} $BUDGET_IN_USE. " +
         if (deeper) "Choose less detail, or raise the budget in Settings › Storage." else "Raise the budget in Settings › Storage."
 }
 

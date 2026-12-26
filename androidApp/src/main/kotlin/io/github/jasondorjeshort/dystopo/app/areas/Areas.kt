@@ -813,20 +813,22 @@ object Areas : VersionPins {
 
     // T386
     /**
-     * T386: an area whose detail is being changed with tiles to free, for its row ([id] the new record's): the tiles freed so
+     * T386, T575: an area whose shape or detail is being changed, for its row ([id] the new record's): the tiles freed so
      * far of [total] (null until they are counted: the tile cache's index is walked first when it is not whole). In memory only.
      */
-    data class Lowering(val id: String, val to: String, val startedAt: Long, val done: Int = 0, val total: Int? = null, val shape: Boolean = false)
+    data class Lowering(val id: String, val to: String, val startedAt: Long, val done: Int = 0, val total: Int? = null)
 
     /** T386: the lowerings under way (Compose state, replaced on every chunk), for the rows and `GET /areas`. */
     var lowerings by objectStateOf<List<Lowering>>(emptyList())
         internal set
 
-    /** T386: the record whose Detail sheet is open on its row (screen state, never saved; null for none). */
-    var detailSheet by objectStateOf<String?>(null)
+    // T576
+    /** The record whose Remove asks on its row (screen state, never saved; null for none). */
+    var removeAsk by objectStateOf<String?>(null)
 
-    /** T386: the detail chosen on the open sheet ([io.github.jasondorjeshort.dystopo.areas.AreaDetail.key]; null: none yet), whose confirm shows. */
-    var detailChoice by objectStateOf<String?>(null)
+    /** The row that the list scrolls to: a square of its area was tapped on the map. */
+    var rowWanted by objectStateOf<String?>(null)
+    // end T576
 
     /**
      * T386: a record kept whole for the lookups: a finished one, or one whose raise waits or runs (at its held zooms, [Record.heldArea]).
@@ -895,7 +897,7 @@ object Areas : VersionPins {
         }
         if (id != old.id) {
             detailOpen = detailOpen - old.id
-            if (detailSheet == old.id) detailSheet = null
+            if (removeAsk == old.id) removeAsk = null // T576: the figure was the old shape's
             manifestFile(old.id).delete()
             raiseManifestFile(old.id).delete()
             AreaDownload.updateManifestFile(old.id).delete() // T407: an elevation update's rows were the old zooms'

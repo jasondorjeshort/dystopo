@@ -6,6 +6,8 @@ import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.packs.CatalogStatus
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -448,25 +450,19 @@ class OfflineMapListTest {
         assertEquals(DetailOutline.Level.LOW, L.rows(L.Inputs(packs = listOf(wide))).single().level)
     }
 
-    // T386: a saved area's detail changed with its shape kept: the row's Detail, the raise and the lower on the row, the record's
-    // new field read from files written before it, the resume check leaving a deferred raise alone, and the sheet's sentences.
+    // T386: a saved area's detail changed with its shape kept: the raise and the change on the row, the record's
+    // new field read from files written before it, the resume check leaving a deferred raise alone, and the sentences.
     private fun drawnAt(d: D, id: String = "a0003", state: String = "done", raise: Areas.Record.Raise? = null, trip: String? = null) =
         Areas.Record(id = id, name = "Drawn", area = polygon.at(d), createdAt = 1, state = state, source = "sources", raise = raise, tripId = trip, bytes = 40L shl 20)
 
     @Test
-    fun aDrawnAreaOffersDetailAndATripsCorridorSaysItsDetailFollowsTheTrip() {
+    fun anAreasDetailIsChangedByEditShapeAndATripsFollowsTheTrip() {
         val drawn = L.rows(L.Inputs(records = listOf(drawnAt(D.FULL)))).single()
-        assertTrue(DETAIL in drawn.actions, drawn.actions.toString())
-        assertTrue(drawn.actions.indexOf(DETAIL) < drawn.actions.indexOf(L.RENAME))
+        assertTrue(L.EDIT_SHAPE in drawn.actions && "Detail" !in drawn.actions, drawn.actions.toString()) // T576: one way
         val trip = Areas.Record(id = "a0005", name = "Muir", area = corridor, createdAt = 1, state = "done", tripId = "r1", source = "sources")
         val row = L.rows(L.Inputs(records = listOf(trip))).single()
-        assertTrue(DETAIL !in row.actions, "no Detail on a trip's corridor: ${row.actions}")
         assertTrue(TRIP_DETAIL_LINE in row.detail, row.detail.toString())
         assertEquals("Its detail follows the trip.", TRIP_DETAIL_LINE)
-        assertEquals(TRIP_DETAIL_LINE, AreaDownload.detailRefusal(trip))
-        // Not on an area still downloading, nor on a pack's row.
-        assertTrue(DETAIL !in L.rows(L.Inputs(records = listOf(drawnAt(D.FULL, state = "partial")))).single().actions)
-        assertTrue(L.rows(L.Inputs(packs = listOf(usable))).single().actions.none { it == DETAIL })
     }
 
     /** T573c: an area is a trip's only while trips alone ask for it, and it waits only while each of them does. */
@@ -477,11 +473,11 @@ class OfflineMapListTest {
             L.rows(L.Inputs(records = listOf(joined), queued = queued.toSet(), ofTrips = if (ofTrips.isEmpty()) emptyMap() else mapOf(joined.id to ofTrips))).single()
         val his = row(emptySet(), "r1")
         assertEquals(L.SAVED, his.state)
-        assertTrue(DETAIL in his.actions && TRIP_DETAIL_LINE !in his.detail, "${his.actions} ${his.detail}")
+        assertTrue(TRIP_DETAIL_LINE !in his.detail, "${his.actions} ${his.detail}")
         assertTrue(his.detail.any { it.startsWith("Corridor") } && his.detail.none { it.startsWith("Trip corridor") }, his.detail.toString())
         val shared = row(setOf("r1", "r2"), "r1")
         assertEquals(L.SAVED, shared.state, "the other trip has it")
-        assertTrue(DETAIL !in shared.actions && TRIP_DETAIL_LINE in shared.detail && shared.detail.any { it.startsWith("Trip corridor") }, "${shared.actions} ${shared.detail}")
+        assertTrue(TRIP_DETAIL_LINE in shared.detail && shared.detail.any { it.startsWith("Trip corridor") }, "${shared.actions} ${shared.detail}")
         assertEquals("Waiting", row(setOf("r1", "r2"), "r1", "r2").state)
     }
 
@@ -490,7 +486,7 @@ class OfflineMapListTest {
         val waits = drawnAt(D.MEDIUM, raise = Areas.Record.Raise.of(polygon.at(D.LESS), deferred = true))
         val row = L.rows(L.Inputs(records = listOf(waits), raiseBytes = mapOf("a0003" to (12L shl 20)))).single()
         assertEquals(L.SAVED, row.state)
-        assertTrue(L.START in row.actions && L.DOWNLOAD_AGAIN !in row.actions && L.RETRY !in row.actions && DETAIL in row.actions, row.actions.toString())
+        assertTrue(L.START in row.actions && L.DOWNLOAD_AGAIN !in row.actions && L.RETRY !in row.actions, row.actions.toString())
         assertTrue("Medium detail waits: about 12 MB to download" in row.detail, row.detail.toString())
         assertEquals(DetailOutline.Level.LESS, row.level, "the level it holds whole")
         assertTrue("Zooms z8-13" in row.detail, "the zooms it holds whole: ${row.detail}")
@@ -504,10 +500,10 @@ class OfflineMapListTest {
     }
 
     @Test
-    fun aLowerReadsLoweringDetailWithItsProgress() {
+    fun aChangeOfShapeOrDetailReadsChangingShapeWithItsProgress() {
         val r = drawnAt(D.LESS)
         val counting = L.rows(L.Inputs(records = listOf(r), lowerings = listOf(Areas.Lowering("a0003", "Less detail", 0)), indexing = true)).single()
-        assertEquals(L.LOWERING, counting.state)
+        assertEquals("Changing shape", counting.state)
         assertTrue(L.INDEXING_LINE in counting.detail, counting.detail.toString())
         assertEquals(listOf(L.SHOW_ON_MAP, L.EDIT_SHAPE, L.REMOVE), counting.actions)
         val freeing = L.rows(L.Inputs(records = listOf(r), lowerings = listOf(Areas.Lowering("a0003", "Less detail", 0, done = 1200, total = 4000)))).single()
@@ -562,8 +558,8 @@ class OfflineMapListTest {
         assertTrue(io.github.jasondorjeshort.dystopo.areas.AreaPins(listOf(io.github.jasondorjeshort.dystopo.areas.AreaPins.cover(less))).isPinned(key))
         val dropped = io.github.jasondorjeshort.dystopo.areas.TilesItem("dem", "png", "", mapOf(14 to z14), 0)
         assertTrue(removalMatcher(mapOf("sources/dem" to dropped)) { false }(key), "with no other pin it goes")
-        val src = java.io.File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaRemoval.kt").readText()
-        assertTrue("pinnedByOthers(n.id).isPinned(k)" in src, "the lower's clear asks the other pins")
+        val src = java.io.File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaEdit.kt").readText()
+        assertTrue("pinnedByOthers(" in src, "the lower's clear asks the other pins")
     }
 
     @Test
@@ -579,27 +575,7 @@ class OfflineMapListTest {
     }
 
     @Test
-    fun theSheetsSentences() {
-        val less = io.github.jasondorjeshort.dystopo.areas.DetailChange.of(polygon, D.FULL, D.LESS, 8)
-        val full = io.github.jasondorjeshort.dystopo.areas.DetailChange.of(polygon, D.MEDIUM, D.FULL, 8)
-        assertEquals("Lower to Less detail? This frees about 40 MB. Tiles another saved map uses stay on the phone.", detailConfirmLine(less, "Less detail", "Full detail", 40L shl 20, 0, 0))
-        assertEquals("Full detail downloads about 160 MB more (1,300 tiles). The map stays at Medium detail until it is done.", detailConfirmLine(full, "Full detail", "Medium detail", 0, 160L shl 20, 1300))
-        val back = io.github.jasondorjeshort.dystopo.areas.DetailChange.of(polygon.at(D.LESS), polygon.at(D.LESS), 8, current = polygon.at(D.FULL))
-        assertEquals("Keep Less detail and drop the download that waits? This frees about 2.0 MB.", detailConfirmLine(back, "Less detail", "Less detail", 2L shl 20, 0, 0))
-        assertEquals("On this phone now: 70 MB", detailOptionLine(now = true, pending = false, bytes = 70L shl 20, delta = 0, addedBytes = 0))
-        assertEquals("About 30 MB, 40 MB less", detailOptionLine(false, false, 30L shl 20, -(40L shl 20), 0))
-        assertEquals("About 82 MB, 12 MB more to download", detailOptionLine(false, false, 82L shl 20, 12L shl 20, 12L shl 20))
-        assertEquals("Waiting: about 12 MB more to download", detailOptionLine(false, true, 82L shl 20, 12L shl 20, 12L shl 20))
-        // The verifier's three: no zero figure, the row's formatter under 1 MB, and the area's figure the row's.
-        assertEquals("Lower to Less detail? Nothing is freed: another saved map uses these tiles.", detailConfirmLine(less, "Less detail", "Full detail", 0, 0, 0, ownBytes = 3L shl 20))
-        assertEquals("Lower to Less detail? Nothing is freed: none of these tiles are on this phone.", detailConfirmLine(less, "Less detail", "Full detail", 0, 0, 0, ownBytes = 0))
-        assertEquals("Keep Less detail and drop the download that waits? Nothing is freed: none of these tiles are on this phone.", detailConfirmLine(back, "Less detail", "Less detail", 0, 0, 0))
-        assertEquals("About 12 MB, nothing to download", detailOptionLine(false, false, 12L shl 20, 0, 0, raise = false))
-        assertEquals("On this phone now: 705 kB", detailOptionLine(true, false, 705L * 1024, 0, 0))
-        assertEquals("About 512 kB, 192 kB less", detailOptionLine(false, false, 512L * 1024, -192L * 1024, 0))
-        assertEquals(L.sizeText(705L * 1024), detailSize(705L * 1024), "one formatter for the row and the sheet")
-        for (line in listOf(detailOptionLine(false, false, 12L shl 20, 0, 0), detailConfirmLine(less, "Less detail", "Full detail", 0, 0, 0)))
-            assertTrue("0.0" !in line && " 0 kB" !in line, line)
+    fun theSentencesOfDetail() {
         assertEquals("Less detail", detailLabel(polygon.at(D.LESS)))
         assertEquals("Medium detail", detailLabel(polygon.at(D.MEDIUM)))
         assertEquals("Full detail", detailLabel(polygon.at(D.FULL)))
@@ -609,7 +585,7 @@ class OfflineMapListTest {
         assertNull(raiseCapRefusalLine(3_000))
         assertTrue("less detail" !in capStoppedLine(false) && "server" in capStoppedLine(false))
         assertEquals(CAP_STOPPED, capStoppedLine(true))
-        for (s in listOf(cap, capStoppedLine(false), DETAIL_INTRO, LESS_SEARCH_NOTE, TRIP_DETAIL_LINE)) assertTrue("OpenFreeMap" !in s && "OpenStreetMap" !in s, s)
+        for (s in listOf(cap, capStoppedLine(false), TRIP_DETAIL_LINE)) assertTrue("OpenFreeMap" !in s && "OpenStreetMap" !in s, s)
     }
     // end T386
 
@@ -1021,9 +997,24 @@ class OfflineMapListTest {
         assertNull(lineOf(inBlocks.copy(error = UPDATE_STOPPED), stands()), "all of it came another way")
     }
 
+    /** T576: neighbours in a row are one box; a square that the map and the elevation both miss is drawn once. */
+    @Test
+    fun theSquaresThatFailedAreAFewBoxes() {
+        fun key(l: BlockLayer, x: Int, y: Int) = BlockKey(l, l.root, x, y)
+        assertEquals(emptyList(), heldSquares(emptyList()))
+        val m = BlockLayer.MAP
+        val n = 1 shl m.root
+        val boxes = heldSquares(listOf(key(m, 5, 9), key(m, 3, 9), key(m, 4, 9), key(m, 7, 9), key(m, 3, 10), key(m, 3, 10)))
+        assertEquals(listOf(3 to 6, 7 to 8, 3 to 4), boxes.map { b -> listOf(b.minLon, b.maxLon).map { Math.round((it + 180) / 360 * n).toInt() }.let { it[0] to it[1] } })
+        assertTrue(boxes.all { it.minLat < it.maxLat })
+        assertEquals(boxes[0].minLat, boxes[2].maxLat, 1e-9)
+        val e = BlockLayer.ELEVATION
+        if (e.root == m.root) assertEquals(1, heldSquares(listOf(key(m, 3, 9), key(e, 3, 9))).size)
+    }
+
     @Test
     fun whatIsBeingChangedOrCannotBeReadSaysSo() {
-        assertEquals("Changing shape", lineOf(inBlocks, i = L.Inputs(lowerings = listOf(Areas.Lowering("a0001", "Rainier map", 1L, shape = true)))))
+        assertEquals("Changing shape", lineOf(inBlocks, i = L.Inputs(lowerings = listOf(Areas.Lowering("a0001", "Rainier map", 1L)))))
         val newer = inBlocks.copy(opaque = Areas.Record.Opaque(mapOf("id" to "a0001"), "a newer kind"))
         assertEquals("Needs a newer app", lineOf(newer))
         val lost = inBlocks.copy(opaque = Areas.Record.Opaque(mapOf("id" to "a0001", io.github.jasondorjeshort.dystopo.areas.WantStubs.STUB to true), "lost"))

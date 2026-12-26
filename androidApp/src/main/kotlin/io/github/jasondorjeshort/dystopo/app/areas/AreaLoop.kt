@@ -157,6 +157,9 @@ internal object AreaLoop {
     /** Deletes what [e] let go, as far as no area wants it now; the tiles that went. Not on the UI thread, nor with a lock held. */
     fun free(e: ReleaseLog.Entry, onChunk: (deleted: Int, total: Int) -> Unit): Int = loop.carry(e, onChunk)
 
+    /** T576: an act's blocks are still to be deleted. */
+    val isReleasing: Boolean get() = releases.open.isNotEmpty()
+
     /** The caller of the act that wrote [e] has ended, by whatever it was: the loop deletes what he left. */
     fun giveBack(e: ReleaseLog.Entry) = releases.giveBack(e)
 

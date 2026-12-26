@@ -164,19 +164,25 @@ internal fun afterEdit(all: List<Areas.Record>, id: String, n: Areas.Record): Li
  */
 internal fun freedBytes(store: BlockStore, gone: BlockSet, after: List<Areas.Record>): Long {
     if (gone.isEmpty) return 0L
+    val act = releaseActs(gone, after)
+    return store.all().filter { isFreed(it, null) && gone.shallowest(it.key) != null }.sumOf { h ->
+        when (val does = act(h)) {
+            ReleaseAct.Keep -> 0L
+            ReleaseAct.Delete -> h.bytes
+            is ReleaseAct.Cut -> store.bytesOf(h, does.depth + 1)
+        }
+    }
+}
+
+/** T576: what [freeBlocks] does with each file of a block when [gone] is released and the list is [after]. */
+internal fun releaseActs(gone: BlockSet, after: List<Areas.Record>): (BlockStore.Held) -> ReleaseAct {
     val asks = after.associate { it.id to keptAsk(it) }
     val plan = BlockPlan(
         Blocks.wanted(asks.values.filterNotNull(), 0, 0), 0L, System.currentTimeMillis(), copies = { emptyList() }, offer = { null },
         ownWanted = { id -> if (id in asks) Blocks.wanted(listOfNotNull(asks[id]), Blocks.ELEVATION_TOP) else null },
     )
     val release = BlockRelease(0L, gone)
-    return store.all().filter { isFreed(it, null) && gone.shallowest(it.key) != null }.sumOf { h ->
-        when (val act = plan.act(release, h.key, h.copy)) {
-            ReleaseAct.Keep -> 0L
-            ReleaseAct.Delete -> h.bytes
-            is ReleaseAct.Cut -> store.bytesOf(h, act.depth + 1)
-        }
-    }
+    return { h -> plan.act(release, h.key, h.copy) }
 }
 
 /** T575: why an area that holds [r]'s bytes, frees and downloads as [c] says does not fit; null: it does, or it only gets smaller. */
@@ -255,7 +261,7 @@ internal fun Areas.reshape(id: String, area: AreaOfInterest, name: String, chunk
     val cache = OnlineService.get(app).cache
     val loose = looseGone(r, e, area.id)
     val raise = e.raises && raisesInOneTap(e)
-    synchronized(this) { lowerings = lowerings + Areas.Lowering(area.id, label, t0, shape = true) }
+    synchronized(this) { lowerings = lowerings + Areas.Lowering(area.id, label, t0) }
     var letGo: ReleaseLog.Entry? = null
     val after: Areas.Record
     var deleted = 0

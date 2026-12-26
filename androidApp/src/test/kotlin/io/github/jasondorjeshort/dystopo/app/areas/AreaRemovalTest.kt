@@ -348,8 +348,8 @@ class AreaRemovalTest {
     /** T573a: whoever writes an entry down for himself gives it back at his end, however he ends, or nobody deletes before the next start. */
     @Test
     fun anEntryIsGivenBackHoweverItsCallerEnds() {
-        val text = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaRemoval.kt").readText()
-        for (of in listOf("fun Areas.remove(", "fun Areas.applyDetail(")) assertTrue("letGo?.let(AreaLoop::giveBack)" in text.substringAfter(of).substringBefore("\n}").substringAfterLast("} finally {", ""), of)
+        for ((of, file) in listOf("fun Areas.remove(" to "AreaRemoval", "fun Areas.reshape(" to "AreaEdit"))
+            assertTrue("letGo?.let(AreaLoop::giveBack)" in File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/$file.kt").readText().substringAfter(of).substringBefore("\n}").substringAfterLast("} finally {", ""), of)
     }
 
     /** T573a: added detail that waited, and then the detail between: some comes and some goes. What goes is let go, as with less detail alone. */
@@ -541,7 +541,7 @@ class AreaRemovalTest {
         assertEquals(85, free())
     }
 
-    /** What a change of detail says it frees, and what an area counts, by the tiles in the files. */
+    /** What an area counts, by the tiles in the files. */
     @Test
     fun theBytesOfBlocksAreCountedByLevel() {
         val phone = Phone(listOf(square(330)))
@@ -550,8 +550,6 @@ class AreaRemovalTest {
         val mine = phone.wants.of(square(330))
         val any = { _: BlockLayer, _: String -> true }
         assertEquals(whole.bytes, blockBytes(phone.store, mine, any))
-        assertEquals(64 * 3L, blockBytes(phone.store, mine, any, from = { 14 }))
-        assertEquals(64 * 3L, blockBytes(phone.store, mine, any, other = phone.wants.of(square(330, 13))))
         assertEquals(0L, blockBytes(phone.store, mine, { _, c -> c == "t/osm" }))
         val c = content(map, 12, "v2")
         val staged = phone.store.stage(c)

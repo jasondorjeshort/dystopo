@@ -2,7 +2,6 @@ package io.github.jasondorjeshort.dystopo.app.areas
 
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
-import io.github.jasondorjeshort.dystopo.app.areas.Areas.Lowering
 import io.github.jasondorjeshort.dystopo.app.areas.Areas.Record
 import io.github.jasondorjeshort.dystopo.app.areas.Areas.Removal
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
@@ -19,8 +18,7 @@ import io.github.jasondorjeshort.dystopo.areas.TilesItem
 import io.github.jasondorjeshort.dystopo.areas.Want
 
 /*
- * T571: what unpins, removes and frees, moved out of [Areas] as it was: pin and unpin, Dismiss, Remove, a change of detail and
- * the bytes each would free, the bytes the pins hold by kind, and the pure rules behind them. Functions on [Areas], so a caller
+ * T571: what unpins, removes and frees, moved out of [Areas] as it was: pin and unpin, Dismiss, Remove, the bytes the pins hold by kind, and the pure rules behind them. Functions on [Areas], so a caller
  * names them as before; the records, the pins made from them and the lock (`synchronized(this)`, the [Areas] object) stay there.
  */
 
@@ -243,93 +241,6 @@ fun Areas.countBytes(r: Record): Long? = runCatching {
         blockBytes(OnlineService.get(app).blocks, wantedBlocks.of(r), itsCopies(r)) // T572a
 }.onFailure { Log.w(TAG, "counting ${r.name} failed", it) }.getOrNull()
 
-/**
- * T386: what freeing [dropped] of [r] takes, before anything changes: `own` the bytes of those tiles in the cache, `freed` the
- * ones no other area or pin holds (what goes). From the cache when its index is whole (and [count]), else the estimate
- * ([io.github.jasondorjeshort.dystopo.areas.DetailChange.estimateOf]) for both, `counted` false.
- */
-fun Areas.droppedBytes(r: Record, dropped: List<TilesItem>, count: Boolean = true): Map<String, Any?> {
-    val cache = OnlineService.get(app).cache
-    if (dropped.isEmpty()) return linkedMapOf("own" to 0L, "freed" to 0L, "counted" to true)
-    if (count && cache.ready) runCatching {
-        val byPrefix = byPrefixOf(dropped, r)
-        val others = pinsWithout(r.id)
-        val own = cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefix) { false })
-        val freed = cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefix) { others.isPinned(it) })
-        // T572a: of its blocks the levels from the first dropped zoom on, and of those what no other area wants
-        val from = { layer: io.github.jasondorjeshort.dystopo.areas.BlockLayer -> dropped.filter { it.route == layer.route }.mapNotNull { it.tiles.keys.minOrNull() }.minOrNull() }
-        val blocks = OnlineService.get(app).blocks
-        val mine = wantedBlocks.of(r)
-        val rest = WantedBlocks { list.filter { it.id != r.id } }.now().most
-        return linkedMapOf("own" to own + blockBytes(blocks, mine, itsCopies(r), from), "freed" to freed + blockBytes(blocks, mine, itsCopies(r), from, other = rest), "counted" to true)
-    }.onFailure { Log.w(TAG, "counting the tiles a change frees failed", it) }
-    val est = droppedEstimate(dropped, AreaLoop.asked(io.github.jasondorjeshort.dystopo.areas.AreaAsk.of(r.area)))
-    return linkedMapOf("own" to est, "freed" to est, "counted" to false)
-}
-
-/** T573a: about how many bytes the zooms of [dropped] take in an area that asks for [asked]. Pure, tested. */
-internal fun droppedEstimate(dropped: List<TilesItem>, asked: io.github.jasondorjeshort.dystopo.areas.BlockSet): Long =
-    io.github.jasondorjeshort.dystopo.areas.BlockLayer.entries.sumOf { layer ->
-        val zooms = dropped.filter { it.route == layer.route }.flatMapTo(HashSet()) { it.tiles.keys }
-        asked.tilesByZoom(layer).entries.sumOf { (z, n) -> if (z in zooms) n * io.github.jasondorjeshort.dystopo.areas.AreaManifest.estimate(layer.route, z) else 0L }
-    }
-
-/**
- * T386: [r] at [change]'s target, its shape kept: what the change frees is counted first (the cache's index waited for when it
- * is not whole: the row reads "Counting the map tiles" meanwhile, and a walk held while the app is off the screen waits, not
- * fails), then the record is re-keyed ([rekey], with [raise] for a raise) and the tiles of the dropped zooms that no other
- * area or pin holds leave the cache in chunks ([TileCache.clearWhere], the pins asked again for each chunk), then the area's
- * bytes are counted again. Nothing is fetched. A kill midway leaves the record re-keyed; its blocks go at the next start and the loose tiles not
- * yet deleted are unpinned, as an area's removal leaves them. [chunkDelayMs] slows the deletes for a frame.
- */
-fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas.DetailChange.Change, raise: Record.Raise?, chunkDelayMs: Long = 0): Pair<Record, Map<String, Any?>> {
-    val t0 = System.currentTimeMillis()
-    val old = manifest(r.id) ?: manifestOf(r) ?: throw IllegalStateException("area ${r.name} has no manifest")
-    val dropped = io.github.jasondorjeshort.dystopo.areas.DetailChange.droppedItems(old, change)
-    val target = change.target
-    val label = io.github.jasondorjeshort.dystopo.app.areas.detailLabel(target)
-    val lowering = dropped.isNotEmpty()
-    if (lowering) synchronized(this) { lowerings = lowerings + Lowering(target.id, label, t0) }
-    var letGo: ReleaseLog.Entry? = null
-    try {
-        val cache = OnlineService.get(app).cache
-        val waitedForIndex = !cache.ready
-        val before = if (lowering) try {
-            cache.awaitReady("a change of detail") // T379: a held walk is no stall; the row says the tiles are counted
-            droppedBytes(r, dropped)
-        } catch (e: Exception) {
-            throw IllegalStateException("the map tiles could not be counted: ${e.message}")
-        } else droppedBytes(r, dropped)
-        val bytesBefore = r.bytes
-        val (n, entry) = rekey(r, target, io.github.jasondorjeshort.dystopo.areas.DetailChange.rekeyed(old, change), raise)
-        letGo = entry
-        var deleted = 0
-        fun counting(done: Int, total: Int) = synchronized(this) { lowerings = lowerings.map { if (it.id == n.id) it.copy(done = done, total = total) else it } }
-        val blockTiles = if (entry == null) 0 else AreaLoop.free(entry) { done, total -> counting(done, total); if (chunkDelayMs > 0) Thread.sleep(chunkDelayMs) } // as a removal's
-        if (lowering) deleted = blockTiles + cache.clearWhere(
-            onChunk = { done, total ->
-                counting(blockTiles + done, blockTiles + total)
-                if (chunkDelayMs > 0 && total > 0) Thread.sleep(chunkDelayMs)
-            },
-            // Not [isPinned]: the area's own cover still holds the tiles below its new deepest zoom (an overzoomed view,
-            // AreaPins), so the dropped zooms' tiles are asked of every other pin, read again whenever the pins change.
-            matches = removalMatcher(byPrefixOf(dropped, n)) { k -> pinnedByOthers(n.id).isPinned(k) },
-        )
-        val m = manifest(n.id)
-        val counted = if (lowering || raise != null) countBytes(n) else null
-        val after = update(n.id) { it.copy(bytes = counted ?: (it.bytes - ((before["own"] as? Long) ?: 0L)).coerceAtLeast(0L), tiles = m?.tileCount ?: it.tiles, estimateBytes = if (m == null) it.estimateBytes else areaFetch(askedOf(it.area, it.source), null).bytes) } ?: n
-        val unheld = if (lowering) dropUnheld() else 0
-        return after to linkedMapOf(
-            "id" to after.id, "fromId" to r.id, "detail" to io.github.jasondorjeshort.dystopo.areas.AreaDetail.of(after.area)?.key, "zooms" to listOf(after.area.minZoom, after.area.maxZoom),
-            "demMaxZoom" to after.area.demMaxZoom, "bytesBefore" to bytesBefore, "bytes" to after.bytes, "bytesCounted" to (counted != null),
-            "freedBytes" to before["freed"], "ownDroppedBytes" to before["own"], "tilesDeleted" to deleted + unheld, "waitedForIndex" to waitedForIndex,
-            "dropped" to dropped.associate { it.route to it.tiles.keys.sorted() }, "ms" to System.currentTimeMillis() - t0,
-        )
-    } finally {
-        letGo?.let(AreaLoop::giveBack)
-        if (lowering) synchronized(this) { lowerings = lowerings.filter { it.id != target.id } }
-    }
-}
 // end T386
 
 // T421 (ADR 0075, "Every holding listed"): what the pins hold, by kind

@@ -198,12 +198,9 @@ internal fun isFreed(h: BlockStore.Held, owner: String?): Boolean = !h.isTrunkFi
 /** The files asked and deleted while the area list is held: the longest that holds it is one folder's sync a few files. */
 private const val FREE_FILES = 8
 
-/** T572a: the bytes [store] has of what [set] names, of the copies [copies]; [from] the shallowest zoom that counts in a layer, null: none of it. */
-internal fun blockBytes(store: BlockStore, set: BlockSet, copies: (BlockLayer, String) -> Boolean, from: (BlockLayer) -> Int? = { 0 }, other: BlockSet? = null): Long =
+/** T572a: the bytes [store] has of what [set] names, of the copies [copies]. */
+internal fun blockBytes(store: BlockStore, set: BlockSet, copies: (BlockLayer, String) -> Boolean): Long =
     store.all().filter { !it.isTrunkFile }.sumOf { h ->
         val to = set.depth(h.key) ?: return@sumOf 0L
-        val lo = from(h.layer) ?: return@sumOf 0L
-        if (!copies(h.layer, h.copyName)) return@sumOf 0L
-        val least = maxOf(lo, (other?.depth(h.key) ?: -1) + 1)
-        if (least > to) 0L else store.bytesOf(h, least, to)
+        if (copies(h.layer, h.copyName)) store.bytesOf(h, to = to) else 0L
     }
