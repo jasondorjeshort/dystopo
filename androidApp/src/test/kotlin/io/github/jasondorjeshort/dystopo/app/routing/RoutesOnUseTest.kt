@@ -185,6 +185,23 @@ class RoutesOnUseTest {
         assertSame(f, said(gaps = emptyList()), "too long, or not joined: its own words")
     }
 
+    /** T578d: the blocks to build that a joined drive runs over: from each end on, as far as the ground there is held, in its order. */
+    @Test
+    fun aJoinedDrivesOwnBlocksAreThoseOfTheMapsAtItsEnds() {
+        fun mid(x: Int) = WebMercator.yToLat(700.5, 11) to WebMercator.xToLon(300.5 + x, 11)
+        fun unbuilt(row: String, start: Boolean = true, end: Boolean = true): List<Square> {
+            val (a, b) = mid(0) to mid(row.length - 1)
+            val r = RouteResult.Found(Crow.plan(a.first, a.second, b.first, b.second, null))
+            return RouteStop.joined(r, listOf(start, end), at(Ground(row))).also { assertFalse(it.straight) }.unbuilt
+        }
+        assertEquals(listOf(sq(1, 0), sq(3, 0), sq(6, 0)), unbuilt("#o#o..o#"))
+        assertEquals(listOf(sq(1, 0)), unbuilt("#o.o.##"), "another map's ground on the way does not hang together with either end")
+        assertEquals(listOf(sq(5, 0)), unbuilt("#o...o#", start = false), "nor is there anything to build at an end whose map is no pieces")
+        assertEquals(emptyList(), unbuilt("##..##"))
+        val failed = RouteStop.joined(RouteResult.Failed(RouteFailure.NOT_CONNECTED, "no route"), listOf(true, true), at(Ground("#o")))
+        assertEquals(false to emptyList<Square>(), failed.straight to failed.unbuilt)
+    }
+
     /** T578d: a drive between two maps apart knows no place where its way stops, and says "No route" for good only with every piece it met. */
     @Test
     fun aDriveOverTheMajorRoadsSaysWhatIsMissing() {

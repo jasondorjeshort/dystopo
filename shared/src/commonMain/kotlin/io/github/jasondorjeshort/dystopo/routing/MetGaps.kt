@@ -38,6 +38,9 @@ class MetGaps {
     var gaps: List<Gap> = emptyList()
         private set
 
+    /** T578d */
+    var wanted: (PlannedRoute) -> Boolean = { true }
+
     /** By direction (0 from the start, 1 from the end): the least bound of each tile. */
     private val met = arrayOf(HashMap<Long, Gap>(), HashMap<Long, Gap>())
 

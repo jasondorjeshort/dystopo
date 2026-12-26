@@ -485,6 +485,9 @@ object RouteStop {
         if (r !is RouteResult.Found || r.plan.mode == TravelMode.DRIVE) null
         else left()?.let { all -> (all.map { Square(it.x, it.y) } + gaps).distinct().filter { at(it).missing } }
 
+    /** T578d */
+    fun joined(r: RouteResult, pieces: List<Boolean>, at: (Square) -> PieceFinder.At): RouteSteps.Joined = RouteSteps.Joined(false, emptyList())
+
     /** The failures of two ends that are on the network and were not joined: a piece still to be built may join them. */
     val UNJOINED = setOf(RouteFailure.NOT_CONNECTED, RouteFailure.SEARCH_LIMIT, RouteFailure.ROADS_MISSING)
 
@@ -590,7 +593,12 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
 
         /** What [net] asked for and did not get in time, or null. */
         fun waiting(net: N): RouteAsk.State?
-        fun route(net: N): RouteResult
+
+        /** T578d: [wants] is told of a joined drive that was found whether its [gaps] will be asked for, before the search back from its end is made for them. */
+        fun route(net: N, wants: (RouteResult.Found) -> Boolean): RouteResult
+
+        /** T578d: of a drive that the major roads were asked for ([LongRoutes.Joined]), found or not: what its next round goes by. Null: any other route. */
+        fun joined(net: N, r: RouteResult): Joined?
 
         /** The blocks to build that may better [r], or lead to the end it did not reach ([RouteStop.gaps]). */
         fun gaps(net: N, r: RouteResult): List<Square>
@@ -622,7 +630,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
      * T578c: how far step 2 of a route has come: the [rounds] so far; [cost], that of the route found before the round now being built,
      * else null; [last], once that round is the last one.
      */
-    class Course(val rounds: Int = 0, val cost: Double? = null, val last: Last? = null) {
+    class Course(val rounds: Int = 0, val cost: Double? = null, val last: Last? = null, val tried: Set<Square> = emptySet(), val settled: Double? = null) {
         /**
          * The map or a setting has changed since: what was found out about the route is forgotten, the rounds are not, or a map that keeps
          * changing would have it planned without end. A [Last] round may then follow another one, for the rounds still not used: 192 pieces
@@ -647,6 +655,9 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
      */
     class Last(val blocks: Set<Square>, val whole: Boolean)
 
+    /** T578d: of a joined drive that was found: whether a [straight] line stands for a road in it, and the blocks still to be built that it runs over on the major roads. */
+    class Joined(val straight: Boolean, val unbuilt: List<Square>)
+
     private val checked = HashSet<Square>()
     private var net = on.network(emptySet())
     private lateinit var r: RouteResult
@@ -666,7 +677,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
 
     private fun plan() {
         r = try {
-            overGone({ net = on.network(checked.toSet()) }) { on.route(net) }
+            overGone({ net = on.network(checked.toSet()) }) { on.route(net) { true } }
         } catch (e: GraphGone) {
             RouteResult.Failed(RouteFailure.EMPTY_GRAPH, MAP_CHANGING)
         }

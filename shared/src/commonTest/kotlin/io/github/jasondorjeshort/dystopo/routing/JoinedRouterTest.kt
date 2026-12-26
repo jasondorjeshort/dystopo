@@ -405,4 +405,26 @@ class JoinedRouterTest {
         assertEquals(emptyList(), w.gaps())
         assertEquals(plain.expanded to plain.memory["searchNodes"], with.expanded to with.memory["searchNodes"])
     }
+
+    /** The search back from the end is part of what a drive takes, and is made only for who asks for what it finds. */
+    @Test
+    fun theSearchBackIsCountedAndMadeOnlyWhereItIsWanted() {
+        val w = Blocks(starts, ends)
+        w.built -= 1030 to 1023
+        fun nodes(p: PlannedRoute) = p.memory["searchNodes"] as Int
+        val plain = found(w.route(met = null))
+        val with = found(w.route())
+        assertEquals(listOf(1030 to 1023), w.gaps())
+        assertTrue(nodes(with) > nodes(plain), "${nodes(with)} nodes, ${nodes(plain)} without the search back")
+        assertEquals(nodes(with) - nodes(plain), with.memory["backNodes"])
+        var asked: PlannedRoute? = null
+        w.met.wanted = { asked = it; false }
+        val none = found(w.route())
+        assertEquals(none.cost, asked?.cost, "it is told of the route that was found")
+        assertEquals(nodes(plain) to emptyList<Pair<Int, Int>>(), nodes(none) to w.gaps())
+        // No route: the gaps are all there is to go on by, and nobody is asked.
+        w.built -= 1031 to 1022
+        assertIs<RouteResult.Failed>(w.route())
+        assertEquals(setOf(1030 to 1023, 1031 to 1022), w.gaps().toSet())
+    }
 }
