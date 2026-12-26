@@ -360,7 +360,7 @@ class WantsTest {
             val was = b.state()
             full = true
             if (less) b.rekeyed(area.id, "less")
-            assertFailsWith<java.io.IOException> { saves.write(if (less) shown.map { if (it === area) it.copy(id = "less") else it } else shown - area) }
+            assertFailsWith<java.io.IOException> { saves.write(if (less) shown.map { if (it === area) it.copy(id = "less", area = it.area.withZooms(8, 12, 11)) else it } else shown - area) }
             full = false
             n = 0
             saves.back(was)
