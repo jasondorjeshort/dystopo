@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.routing
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
@@ -15,7 +16,9 @@ import kotlin.math.min
  * boundary node; the router looks for its twin, a node at the same place, in the pieces around it.
  * Within one graph file twins sit at exactly the same microdegrees (the tiler writes a cut into both
  * tiles); between two packs the lines were clipped separately, so a twin may be up to
- * [GraphPieces.JOIN_M] away, or [GraphPieces.CUT_JOIN_M] for a road's own two cut ends (T577, [twinOf]). T89: a twin has the same level ([RoutingGraph.nodeLevel]): a bridge or
+ * [GraphPieces.JOIN_M] away, or [GraphPieces.CUT_JOIN_M] for a road's own two cut ends (T577, [twinOf]),
+ * or [GraphPieces.DEPTH_JOIN_M] for those of two routing pieces read at different zooms (T578d, [depthTwin]; made at load, nothing of it is
+ * in a piece's file). T89: a twin has the same level ([RoutingGraph.nodeLevel]): a bridge or
  * tunnel cut at a border joins only the same structure on the other side, never the road beneath.
  */
 class GraphPiece(
@@ -72,14 +75,16 @@ class GraphPiece(
 
     /**
      * This piece's node that node [n] of [from] continues at, -1 when there is none: what the router steps to. The exact twin,
-     * between two graph files else the nearest within [GraphPieces.JOIN_M] ([nearTwin]), else [cutTwin].
+     * between two graph files else the nearest within [GraphPieces.JOIN_M] ([nearTwin]), else [cutTwin], else [depthTwin].
      */
     fun twinOf(from: GraphPiece, n: Int): Int {
         val g = from.graph
         val m = twin(g.nodeLon[n], g.nodeLat[n], tolerant = false, level = g.nodeLevel[n].toInt())
         if (m >= 0 || graph.source == g.source) return m
         val near = nearTwin(from, n)
-        return if (near >= 0) near else cutTwin(from, n)
+        if (near >= 0) return near
+        val cut = cutTwin(from, n)
+        return if (cut >= 0) cut else depthTwin(from, n)
     }
 
     /** T577: a routing piece of one map block (its fingerprint a [PieceKey]); T578b: or that block's overlay cell. */
@@ -140,6 +145,67 @@ class GraphPiece(
             cutEnd(m) && sameWay(m, 0, from, n, 0)
         }
     }
+
+    /**
+     * T578d: the other end of a road cut at the border of two routing pieces read at different zooms. Each zoom's tiles draw the road
+     * with points of their own, so its two ends lie up to [GraphPieces.DEPTH_JOIN_M] apart, and the shallower tiles leave out names.
+     * Both are [cutEnd]s on the shared border that nothing of today's rule joins, of one level and class, of one name or one of them
+     * without, and a car leaving by the one can go on by the other. Each is the other's nearest such end, and neither has another
+     * within twice the distance: where it is not plain which road goes on, none does. Pieces of one zoom never join this way.
+     */
+    fun depthTwin(from: GraphPiece, n: Int): Int {
+        if (!routingPiece || !from.routingPiece || graph.source.zoom == from.graph.source.zoom || !from.cutEnd(n)) return -1
+        if (abs(from.x - x) + abs(from.y - y) != 1 || !from.openEnd(n, this)) return -1
+        val m = from.onlyEnd(n, this)
+        return if (m >= 0 && onlyEnd(m, from) == n) m else -1
+    }
+
+    /** The one open end of [to] that end [n] here may go on at ([depthTwin]); -1 for none, or none that is plainly the one. */
+    private fun onlyEnd(n: Int, to: GraphPiece): Int {
+        var best = -1
+        var bestD = Double.POSITIVE_INFINITY
+        var nextD = Double.POSITIVE_INFINITY
+        for (m in to.cutEnds) {
+            if (to.graph.nodeLevel[m] != graph.nodeLevel[n]) continue
+            val d = TrackStats.distanceM(graph.nodeLat[n] / E6, graph.nodeLon[n] / E6, to.graph.nodeLat[m] / E6, to.graph.nodeLon[m] / E6)
+            if (d > 2 * GraphPieces.DEPTH_JOIN_M || d >= nextD || !goesOn(n, to, m) || !to.openEnd(m, this)) continue
+            if (d < bestD) { nextD = bestD; bestD = d; best = m } else nextD = d
+        }
+        return if (bestD <= GraphPieces.DEPTH_JOIN_M && nextD > 2 * bestD) best else -1
+    }
+
+    /** Whether end [n] here lies on the border shared with [to] and has no twin there by the rule for any two pieces. */
+    private fun openEnd(n: Int, to: GraphPiece): Boolean {
+        val z = PartitionedGraphBuild.ZOOM
+        val lat = graph.nodeLat[n] / E6
+        val off = if (to.x != x) WebMercator.lonToX(graph.nodeLon[n] / E6, z) - max(x, to.x) else WebMercator.latToY(lat, z) - max(y, to.y)
+        if (abs(off) * WebMercator.EARTH_CIRCUMFERENCE_M * cos(lat * PI / 180) / (1L shl z) > CUT_M) return false
+        return to.twin(graph.nodeLon[n], graph.nodeLat[n], tolerant = false, level = graph.nodeLevel[n].toInt()) < 0 && to.nearTwin(this, n) < 0 && to.cutTwin(this, n) < 0
+    }
+
+    /** Whether the ways at ends [n] here and [m] of [to] may be one road, by class, name and the way cars go. */
+    private fun goesOn(n: Int, to: GraphPiece, m: Int): Boolean {
+        if (wayClassAt(n, 0) != to.wayClassAt(m, 0)) return false
+        val a = wayNameAt(n, 0)
+        val b = to.wayNameAt(m, 0)
+        return (a == null || b == null || a == b) && (comes(n) && to.leaves(m) || leaves(n) && to.comes(m))
+    }
+
+    /** Whether a car at end [n] can go into the piece, and out of it there. */
+    private fun leaves(n: Int): Boolean = goes(n, WayAttrs.ONEWAY_REVERSE, WayAttrs.ONEWAY)
+    private fun comes(n: Int): Boolean = goes(n, WayAttrs.ONEWAY, WayAttrs.ONEWAY_REVERSE)
+    private fun goes(n: Int, notFrom: Int, notTo: Int): Boolean {
+        val g = graph
+        if (g.adjStart[n] == g.adjStart[n + 1]) return true // a cell's end no shortcut leads to: nothing is known of it
+        for (i in g.adjStart[n] until g.adjStart[n + 1]) {
+            val a = g.adjEdge[i]
+            if (g.flags(a shr 1) and (if (a and 1 == 0) notFrom else notTo) == 0) return true
+        }
+        return false
+    }
+
+    /** Every [cutEnd]: some tens in a piece. */
+    private val cutEnds: IntArray by lazy { (0 until graph.nodeCount).filter(::cutEnd).toIntArray() }
 
     /** Whether node [n] is where one way alone was cut at a tile border: on the border, with one edge (in a cell, one in its tile). */
     private fun cutEnd(n: Int): Boolean = boundary[n] && wayCount(n) == 1 && borderM(n) <= CUT_M
@@ -256,6 +322,9 @@ interface GraphPieces {
 
         /** T577: how far apart the two cut ends of one road may be and still join ([GraphPiece.cutTwin]): the build's own width (T524). */
         const val CUT_JOIN_M = RoutingGraphBuilder.BORDER_JOIN_M
+
+        /** T578d: how far apart one road's two ends may be between pieces read at different zooms ([GraphPiece.depthTwin]). */
+        const val DEPTH_JOIN_M = 15.0
     }
 }
 

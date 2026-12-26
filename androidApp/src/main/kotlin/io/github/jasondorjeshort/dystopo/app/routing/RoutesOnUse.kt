@@ -731,10 +731,21 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
         came = s?.takeIf { !it.busy }
     }
 
+    /** T578d: planned on more pieces there was no way, so the route found before stands ([again]) and nothing more is built for it. */
+    private var kept = false
+
+    /** Plans anew with [blocks] looked at. T578d: pieces that came only add ways, so a route found before is not lost to a plan that ends without one, as long as those it runs on are there ([On.stands]). */
     private fun again(blocks: Collection<Square>) {
+        val was = net
+        val found = r as? RouteResult.Found
         checked += blocks
         net = on.network(checked.toSet())
+        kept = false
         plan()
+        if (found == null || r is RouteResult.Found || !on.stands(was, found, net)) return
+        r = found
+        kept = true
+        did += mapOf("kept" to true)
     }
 
     /** Builds [blocks]; true when they are, false when none is to be or they are still at work ([ask]). */
@@ -786,7 +797,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
 
     /** Step 2. */
     private fun fill() {
-        while (ask == null && last == null && rounds < MOST_ROUNDS) {
+        while (ask == null && last == null && !kept && rounds < MOST_ROUNDS) {
             val j = on.joined(net, r)
             if (j != null) { if (cross(j)) continue else return }
             val from = System.nanoTime()
@@ -812,6 +823,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
      * them, or a step is still at work.
      */
     private fun without(): List<Square> {
+        if (kept) return on.lacks(net, before.tried + asked)
         val j = on.joined(net, r)
         if (j == null || r is RouteResult.Failed) return unmet()
         val more = if (ask != null || rounds >= MOST_ROUNDS) next(j)?.blocks.orEmpty() else emptyList()
