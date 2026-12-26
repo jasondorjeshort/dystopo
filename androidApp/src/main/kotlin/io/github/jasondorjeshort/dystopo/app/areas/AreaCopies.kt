@@ -221,7 +221,7 @@ internal class AreaCopies(
             val lacking = ConcurrentHashMap<BlockKey, BlockTiles>()
             fun lacks(key: BlockKey, top: Int) = lacking.getOrPut(key) {
                 var t = BlockTiles()
-                BlockTiles.forEach(key, minOf(top, key.holds)) { z, x, y -> if (z >= a.minZoom && ground.has(z, x, y)) t = t.plus(BlockTiles.index(key, z, x, y)) }
+                BlockTiles.forEach(key, minOf(top, key.holds)) { z, x, y -> if (z >= a.minZoom) t = t.plus(BlockTiles.index(key, z, x, y)) }
                 if (t.count == 0) t else lacking(h.partsOf(key), t)
             }
             fun down(layer: BlockLayer, z: Int, x: Int, y: Int, top: Int): Boolean {

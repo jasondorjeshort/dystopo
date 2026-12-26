@@ -176,7 +176,7 @@ internal class MovingArea(
         for (layer in BlockLayer.entries) for ((z, tiles) in takes(layer)) if (z in maxOf(r.area.minZoom, BlockLayer.MAP.root)..minOf(top(layer), layer.deepest)) tiles.forEachRow { y, x0, x1 ->
             for (x in x0..x1) BlockKey.of(layer, z, x, y)?.let { k -> want[k] = (want[k] ?: BlockTiles()).plus(BlockTiles.index(k, z, x, y)) }
         }
-        return want.all { (k, _) -> marked.partsOf(k).size < 99 }
+        return want.all { (k, t) -> AreaCopies.lacking(marked.partsOf(k), t).count == 0 }
     }
 
     private companion object {

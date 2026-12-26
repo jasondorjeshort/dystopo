@@ -2320,7 +2320,7 @@ def step_blocks_move(ctx):
 
     def ledger():
         """The cell ledger as the older release reads the one the new app wrote."""
-        c = ctx.until("the older release's cell ledger", lambda: (lambda c: c if c["state"] != "building" else None)(ctx.ask("/areas/cells")["ledger"]), 120)
+        c = ctx.until("the older release's cell ledger", lambda: (lambda c: c if c["state"] not in ("loading", "building") else None)(ctx.ask("/areas/cells")["ledger"]), 120)
         return {"state": c["state"], "why": c.get("why"), "records": c.get("records"), "rebuilt": bool(c.get("rebuild"))}
 
     def end(ids):

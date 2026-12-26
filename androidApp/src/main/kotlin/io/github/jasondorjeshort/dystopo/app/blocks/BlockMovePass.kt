@@ -144,7 +144,7 @@ internal class BlockMovePass(
         val r = records()?.firstOrNull { it.id == w.area.r.id } ?: return
         val a = area(r)
         val rest = a.rest(held.loose, names)
-        if (r.state == "done" && r.raise == null && a.inBlocksWhole()) mark(r.id)
+        if (r.state == "done" && r.raise == null && a.inBlocksWhole() && !a.lacksLoose(rest.blocks, names)) mark(r.id)
         notes.rest(r.id, rest.sum)
     }
 

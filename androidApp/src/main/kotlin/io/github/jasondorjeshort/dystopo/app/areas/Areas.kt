@@ -1256,9 +1256,9 @@ object Areas : VersionPins {
         val new = ids.mapNotNull { records[it] }.filter { !it.moved }
         if (new.isEmpty()) return true
         val marked = new.associate { it.id to it.copy(moved = true) }
-        records.putAll(marked)
-        saved = write(records.values.toList())
+        saved = write(records.values.map { marked[it.id] ?: it })
         if (!saved) return false // asked again at the next opening; the next save writes the records as they are
+        records.putAll(marked)
         changed(save = false)
         return true
     }
@@ -1757,7 +1757,7 @@ internal val Areas.Record.needsNoLoose: Boolean get() = blocksOnly && state == "
  * T572b, pure: [Areas.Record.moved] for the record a download of [old]'s area begins with (null: a new area). It takes what lies loose into its
  * blocks itself, and an area it leaves in blocks alone is never walked by the mover, so the mark is given here.
  */
-internal fun movedAtDownload(old: Areas.Record?): Boolean = old?.moved == true
+internal fun movedAtDownload(old: Areas.Record?): Boolean = old != null && (old.moved || !old.blocksOnly)
 
 /** Pure, tested: [Areas.markBlocks]' rule for [r] as its run left it; [anyLoose]: [AreaCopies.anyLoose]. */
 internal fun blocksOnlyAfter(r: Areas.Record, looseLeft: Boolean, anyLoose: () -> Boolean): Boolean {
