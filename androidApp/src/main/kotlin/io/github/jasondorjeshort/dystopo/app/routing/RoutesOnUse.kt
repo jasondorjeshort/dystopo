@@ -473,7 +473,7 @@ object RouteStop {
      */
     fun left(r: RouteResult, gaps: List<Square>, left: () -> List<MetGaps.Gap>, at: (Square) -> PieceFinder.At): List<Square> =
         if (r !is RouteResult.Found || r.plan.join != null) gaps
-        else gaps.also { left to at } // the tests come first
+        else (left().map { Square(it.x, it.y) } + gaps).distinct().filter { at(it).missing }
 
     /** The failures of two ends that are on the network and were not joined: a piece still to be built may join them. */
     val UNJOINED = setOf(RouteFailure.NOT_CONNECTED, RouteFailure.SEARCH_LIMIT, RouteFailure.ROADS_MISSING)
@@ -676,7 +676,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
     private fun cost(): Double? = (r as? RouteResult.Found)?.plan?.cost
 
     /** Whether the route found now is no better than one of cost [was]. */
-    private fun noBetter(was: Double?): Boolean = cost().let { now -> was != null && now != null && now >= was * (1 - LEAST_GAIN) && !RED }
+    private fun noBetter(was: Double?): Boolean = cost().let { now -> was != null && now != null && now >= was * (1 - LEAST_GAIN) }
 
     /** Step 2. */
     private fun fill() {
@@ -723,9 +723,6 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
         /** T578c: a route is better than another when it costs less by this part of it at least: 0.1 m in 100 km. */
         const val LEAST_GAIN = 1e-6
 
-        /** The tests come first: this commit still does as before T578c. */
-        private const val RED = true
-
         /** How often a route is planned when the pieces under it are replaced as it runs ([GraphGone]). */
         const val MOST_GONE = 3
 
@@ -766,8 +763,6 @@ private fun awaitsBuild(line: String?): Boolean = line != null && (line.endsWith
  * for; [again]: the app plans the card's route again now, which leaves the phase and the message as they were.
  */
 fun cardSays(phase: String, message: String?, asked: Pair<Int, Int>?, building: String?, again: Boolean): CardSays {
-    if (true) return CardSays(when (phase) { "planning" -> "Route: planning"; "failed" -> "No route"; else -> null }, // the tests come first: as before T578c
-        if (phase == "planning") asked?.let { (n, of) -> preparingLine(n, of) } ?: building ?: message else message)
     val awaits = phase == "failed" && awaitsBuild(message)
     return CardSays(
         when {

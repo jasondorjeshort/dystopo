@@ -1166,7 +1166,7 @@ object RoutePieces {
      * for: down to the blocks' zoom or deeper, now or once a download or a raise of detail that runs, waits or was cut short is done. A
      * record this build cannot read counts: nothing is known of what it holds.
      */
-    fun mayRoute(r: Areas.Record): Boolean = true || r.opaque != null || maxOf(r.area.maxZoom, r.heldArea.maxZoom) >= PartitionedGraphBuild.ZOOM
+    fun mayRoute(r: Areas.Record): Boolean = r.opaque != null || maxOf(r.area.maxZoom, r.heldArea.maxZoom) >= PartitionedGraphBuild.ZOOM
 
     /** Pure: whether [files], the areas' folder, has the manifest (`<id>.json`) of an area that is not one of [records]. */
     fun missing(files: List<String>, records: Set<String>): Boolean = files.any { f -> MANIFEST.matchEntire(f)?.let { it.groupValues[1] !in records } == true }

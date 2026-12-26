@@ -269,30 +269,49 @@ class RoutePieces(unittest.TestCase):
     def test_what_the_shared_pieces_get_wrong(self):
         good = {"distanceM": 9346.2, "layers": ["area", "area"], "blocksOfEach": [4, 4], "buildsAfterBoth": 6, "holes": [],
                 "upgrade": {"built": 0, "adopted": 3, "distanceM": 9346.2, "oldFileLeft": False},
-                "kill": {"stoppedAt": 1, "resumedFrom": 1, "built": 2, "of": 3}}
+                "kill": {"stoppedAt": 1, "resumedFrom": 1, "built": 2, "of": 3},
+                "swept": {"row": True, "before": ["330/721", "330/722", "331/721", "331/722", "332/721", "332/722"], "after": ["331/721", "331/722", "332/721", "332/722"], "distanceM": 6000.0}}
         self.assertEqual(part.pieces_problems(good), [])
         self.assertEqual(part.pieces_problems({**good, "kill": {**good["kill"], "resumedFrom": 2, "built": 1}}), [], "the piece in work was done after all")
         for more, says in (({"layers": ["area", "disc"]}, "no route across"), ({"buildsAfterBoth": 8}, "8 pieces built for areas of [4, 4] blocks"), ({"buildsAfterBoth": 3}, "3 pieces built"),
                            ({"distanceM": 29016.3, "upgrade": {**good["upgrade"], "distanceM": 29016.3}}, "not the trail's 9346 m"),
                            ({"upgrade": {**good["upgrade"], "built": 1}}, "not taken over"), ({"upgrade": {**good["upgrade"], "distanceM": None}}, "not taken over"),
                            ({"upgrade": {**good["upgrade"], "oldFileLeft": True}}, "file is still there"),
-                           ({"kill": {**good["kill"], "resumedFrom": 0, "built": 3}}, "lost more than"), ({"holes": ["11/1/1: gone"]}, "holes")):
+                           ({"kill": {**good["kill"], "resumedFrom": 0, "built": 3}}, "lost more than"), ({"holes": ["11/1/1: gone"]}, "holes"),
+                           ({"swept": None}, "no offline map"), ({"swept": {**good["swept"], "row": False}}, "nothing to sweep"), ({"swept": {**good["swept"], "after": good["swept"]["before"]}}, "['330/721', '330/722']"),
+                           ({"swept": {**good["swept"], "after": ["331/721", "331/722", "332/722"]}}, "['332/721']"), ({"swept": {**good["swept"], "distanceM": None}}, "of None m")):
             got = part.pieces_problems({**good, **more})
             self.assertEqual(len(got), 1, got)
             self.assertIn(says, got[0])
 
 
+    def test_piece_blocks(self):
+        self.assertEqual(part.piece_blocks(["330-722-p1-1f.idx", "330-722-p1-2a.idx", "331-721-p1-1f.idx", "332-721-p1-1f.idx.tmp", "stamps.json"]), {"330/722", "331/721"})
+
+
 class PiecesOnUse(unittest.TestCase):  # T578b
+    def test_plans_problems(self):  # T578c
+        bike = [{"cost": 200.0}, {"asked": 2, "last": False}, {"cost": 145.0}, {"asked": 8, "last": False}, {"cost": 145.0}]
+        for more, bad in (([], 0), ([{"asked": 30, "last": True}, {"cost": 145.0}], 0), ([{"asked": 14, "last": False}, {"cost": 145.0}, {"asked": 11, "last": False}, {"cost": 145.0}], 1)):
+            self.assertEqual(len(part.plans_problems({"hole": {"plans": bike + more}, "blocks": 9, "due": {"plans": None}})), bad)
+        self.assertEqual(part.plans_problems({"first": {"plans": [{"cost": None}, {"asked": 1}, {"cost": None}, {"asked": 1}, {"cost": 9.0}, {"cost": 9.0}, {"cost": 9.0}]}}), [], "no route, then one planned again for another reason")
+
+    def test_says_problems(self):  # T578c
+        good = [["Route: planning", "Planning the route..."], ["Route: preparing", "Preparing routes: 0 of 2 pieces"]]
+        self.assertEqual(part.says_problems("x", good), [])
+        for says in (good[:1], good + [["No route", "Preparing routes: 0 of 2 pieces; this route is planned once they are ready"]], good + [["Route: planning", "Preparing routes: 1 of 2 pieces"]]):
+            self.assertEqual(len(part.says_problems("x", says)), 1, says)
+
     def test_new_step(self):
         steps, old = set(), ((2, ["1/1"]), False)
         seen = [part.new_step(n, old, steps) for n in (None, old, ((1, ["1/1"]), True), ((1, ["1/1"]), False), ((2, ["1/2", "1/3"]), True), ((3, ["1/2", "1/3"]), True), ((3, ["1/2", "1/3"]), False))]
         self.assertEqual(seen, [False, False, True, False, True, True, False], "the same blocks again in a later round count")
 
     def test_on_use_problems(self):
-        up = part.MAP_UPDATED
+        up, said = part.MAP_UPDATED, [["Route: preparing", "Preparing routes: 0 of 2 pieces"]]
         ends, met, ring = ["330/722", "331/721"], ["331/722", "332/721", "329/722", "330/723", "331/720"], ["331/722", "329/721", "328/722", "331/723", "330/720"]  # as on the emulator
-        good = {"blocks": 9, "first": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 2 pieces", "Preparing routes: 2 of 7 pieces"], "built": 9, "starts": 1, "asks": [ends, met]},
-                "hole": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 5 pieces"], "built": 5, "message": None, "asks": [ring], "had": sorted(part.USE_AREAS | set(met))},
+        good = {"blocks": 9, "first": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 2 pieces", "Preparing routes: 2 of 7 pieces"], "says": said, "built": 9, "starts": 1, "asks": [ends, met]},
+                "hole": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 5 pieces"], "says": said, "built": 5, "message": None, "asks": [ring], "had": sorted(part.USE_AREAS | set(met))},
                 "changed": {"distanceM": 14000.0, "message": up, "builtAfter": 3, "messageAfter": None},
                 "refreshed": {"distanceM": 14000.0, "message": up, "builtAfter": 0, "messageAfter": up},
                 "due": {"builtAfter": 3}, "removed": {"distanceM": None, "error": "not_connected"}}

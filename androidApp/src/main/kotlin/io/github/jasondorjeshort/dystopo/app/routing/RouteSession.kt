@@ -702,10 +702,13 @@ object RouteSession {
      * where no route was shown: the ends are the same, and the user may be looking elsewhere.
      */
     private fun replan(w: ReplanWait, how: GraphBuilds.End) {
-        again = w // T578c
+        again = w // T578c: until the card has the answer, or its line would say for a moment that the build goes on
+        try { planAgain(w, how) } finally { again = null }
+    }
+
+    private fun planAgain(w: ReplanWait, how: GraphBuilds.End) {
         val a = runCatching { answer(w.from.lat, w.from.lon, w.to.lat, w.to.lon, w.travel, w.routeName, REPLAN_WAIT_MS, w.from, w.to, asks = false, before = w.courseOn(RoutePlanner.standing())) }
             .getOrElse { e -> Log.w(RoutePlanner.TAG, "the re-plan after ${w.id}", e); Answer(null, null) }
-        again = null
         val p = (a.result as? RouteResult.Found)?.plan
         if (p == null) {
             val f = a.result as? RouteResult.Failed

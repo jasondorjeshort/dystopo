@@ -729,7 +729,7 @@ object RoutePlanner {
      */
     fun sameGround(a: Any?, b: Any?): Boolean {
         fun of(s: Any?) = (s as? List<*>)?.let { l -> (l.firstOrNull() as? RoutePieces.Seen)?.let { it.tiles to it.generation } to l.takeLast(SETTINGS) }
-        return false && of(a).let { it?.first != null && it == of(b) } // the tests come first
+        return of(a).let { it?.first != null && it == of(b) }
     }
 
     /** How many settings end a [standing]. */

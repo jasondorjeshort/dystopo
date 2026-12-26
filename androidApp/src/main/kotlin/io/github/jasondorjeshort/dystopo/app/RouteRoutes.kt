@@ -106,7 +106,9 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  * - T578b: a route builds its own pieces first (`RouteAsk`). `pieces.ask` is the last such ask (`status` as a build's, `done`, `of`,
  *   `built`, `blocks`, `replaced`: a later route's took its place; `plan`: what the whole plan asked for, in how many `asks`, as its
  *   one notification counts it), `pieces.leftOut` the blocks not tried now (`why`, `times`, `pauseMs`, `leftMs`), `packs[].firstUse` true for a map's first build alone. `GET /route` `ui.waiting` is the line the card shows
- *   while it waits ("Preparing routes: 1 of 3 pieces"). A `not_connected` route says where the way stops: `stopLat`, `stopLon`,
+ *   while it waits ("Preparing routes: 1 of 3 pieces"), and (T578c) `ui.says` the card's `heading` (null: the route's own) and `line` as they
+ *   are drawn; `planSteps` of `GET /route/status` is what the route planned last was planned in, the card's own plans after it included: the `cost` of
+ *   each plan (null: no route) and, between them, how many pieces each round `asked` for, `last` true for the one with all that is left. A `not_connected` route says where the way stops: `stopLat`, `stopLon`,
  *   `stopM` (from the end), `stopRoad`, `stopSide`, `stopPlace`, `stopWhy` (`preparing|unbuilt|refused|unread|edge|ends`), `search` (the search's words).
  * - T559 (issue #39): such a route (or one failed `area-building`) is planned again on the area's graph once it is ready, while the
  *   card holds the same route, ends and mode (`GraphBuilds.whenEnded`); while navigating, or with the name field open, nothing

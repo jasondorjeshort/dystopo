@@ -103,7 +103,6 @@ class MetGaps {
      * [gaps]: nothing bounds what could join the ends.
      */
     fun left(most: Int = MOST_LOOKED, passes: (Int, Int) -> Boolean, lacks: (Int, Int) -> Boolean): List<Gap> {
-        if (true) return gaps // the tests come first: as before T578c
         val under = cost ?: return gaps
         val n = 1 shl PartitionedGraphBuild.ZOOM
         val seen = HashSet<Long>()
@@ -128,7 +127,6 @@ class MetGaps {
 
         /** Metres from a point to the nearest one of tile ([x], [y]); 0 inside it. Never too much: over a quarter of the globe it is 0. */
         internal fun toTile(lat: Double, lon: Double, x: Int, y: Int): Double {
-            if (true) return 0.0 // the tests come first
             val west = WebMercator.xToLon(x.toDouble(), PartitionedGraphBuild.ZOOM)
             val east = WebMercator.xToLon(x + 1.0, PartitionedGraphBuild.ZOOM)
             val south = WebMercator.yToLat(y + 1.0, PartitionedGraphBuild.ZOOM)

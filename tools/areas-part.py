@@ -790,6 +790,13 @@ def step_area_readers(ctx):
 # T578a
 # A hike from circle A's middle to circle B's: the trail crosses the overlap, and the two circles are downloads of their own.
 PIECES_HOLD_MS = 1500
+PIECES_W = {"330/721", "330/722"}  # T578c: the blocks of circle W alone, and those of circle E
+PIECES_E = {"331/721", "331/722", "332/721", "332/722"}
+
+
+def piece_blocks(names):
+    """T578c: the blocks of the piece files [names] (`330-722-<key>.idx`)."""
+    return {f"{m[1]}/{m[2]}" for m in (re.match(r"(\d+)-(\d+)-.*\.idx$", n) for n in names) if m}
 
 
 def pieces_problems(r):
@@ -812,12 +819,24 @@ def pieces_problems(r):
         out.append(f"a stop during the build lost more than the piece in work: {k}")
     if r["holes"]:
         out.append(f"holes: {r['holes']}")
+    s = r["swept"]  # T578c
+    if not s:
+        return out + ["no offline map holds the ground: no roads row was made, and the sweep under one was not run"]
+    if not s["row"] or not PIECES_W <= set(s["before"]):
+        out.append(f"nothing to sweep under a roads row: {s}")
+    left = sorted(b for b in s["after"] if b.startswith(("329/", "330/")))
+    if left:
+        out.append(f"the pieces of an area that was removed stay under the country's roads row: {left}")
+    lost = sorted((PIECES_E & set(s["before"])) - set(s["after"]))
+    if lost or not s["distanceM"]:
+        out.append(f"the pieces of the area still there are gone with the other's: {lost}, a route of {s['distanceM']} m")
     return out
 
 
 def step_route_pieces(ctx):
     """One routing piece a map block, shared: a hike from one downloaded area into another; the last release's graph taken over
-    with no piece built; a stop in the middle of a build, which loses at most the piece in work."""
+    with no piece built; a stop in the middle of a build, which loses at most the piece in work; and one circle removed with the
+    country's roads row on the phone (T578c): its pieces go, those of the other stay."""
     ids = ctx.only("W", "E")
     a, b = PIECES_HIKE
 
@@ -868,6 +887,24 @@ def step_route_pieces(ctx):
     r["holes"] = status()["pieces"]["holes"]
     r["png"] = ctx.png("route-pieces")
     ctx.ask("/route/clear", "POST")
+
+    # T578c: the next look at an area after a removal sweeps; a route inside circle E asks for one
+    def blocks():
+        code, names = ctx.dev.runas(f"ls {status()['pieces']['dir']}", timeout=30)
+        return sorted(piece_blocks(names.split()))
+    r["swept"] = None
+    if ctx.maps_here():
+        settled("E")
+        row = ctx.ask(f"/areas/fixture/roads?pack={urllib.parse.quote(ctx.maps_here()[0])}&country=USA", "POST", 300)["id"]
+        had = blocks()
+        ctx.ask(f"/areas/{ids['W']}", "DELETE", 300)
+        (c, d) = PIECES_HIKE[1], USE_HIKE[1]
+        inside = ctx.ask(f"/route?from={c[0]},{c[1]}&to={d[0]},{d[1]}&mode=hike&wait=300000", "POST", 330)
+        settled("E")
+        time.sleep(3)
+        r["swept"] = {"row": any(x.get("id") == row for x in ctx.tile_areas()), "before": had, "after": blocks(), "distanceM": (inside.get("route") or {}).get("distanceM")}
+        ctx.ask("/route/clear", "POST")
+        ctx.ask(f"/areas/{row}", "DELETE", 300)
     bad = pieces_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T578a
@@ -932,6 +969,37 @@ def asked_problems(what, x):
     return out
 
 
+def plans_problems(r):
+    """T578c: once a round's pieces have left a route as long as it was, all that is left is one round and the route is planned once
+    more, by `planSteps` of `GET /route/status`: the `cost` of each plan, what each round `asked` between them."""
+    out = []
+    for what, x in r.items():
+        cost, asked, flat, more = None, False, False, 0
+        for s in (x.get("plans") or []) if isinstance(x, dict) else []:
+            if "asked" in s:
+                asked = True
+                continue
+            c = s.get("cost")
+            if flat:
+                more += 1
+            elif asked and cost and c and c >= cost * (1 - 1e-6):
+                flat = True
+            cost, asked = c, False
+        if more > 1:
+            out.append(f"{what}: planned {more} times more after a round that gained nothing: {x['plans']}")
+    return out
+
+
+def says_problems(what, says):
+    """T578c: [says], the heading and the line of each card seen while a route was asked for: its pieces have their own heading."""
+    out = []
+    if not any(h == "Route: preparing" and PREPARING.match(t or "") for h, t in says):
+        out.append(f"{what}: the card's heading while its pieces are built: {says}")
+    if any(PREPARING.match(t or "") and h != "Route: preparing" or h == "No route" for h, t in says):
+        out.append(f"{what}: the card says that it prepares under another heading, or that there is no route: {says}")
+    return out[:1]
+
+
 def first_problems(asks):
     """The first route asks for its ends' two blocks, for the one between them when the areas have not built it, and then in one round
     for what its search met. Of two blocks that can be the six blocks beside them and no other, so eight in all. (With the last of
@@ -948,7 +1016,7 @@ def first_problems(asks):
 
 def on_use_problems(r):
     """What routing pieces built on use got wrong (tools/test_areas_part.py)."""
-    out = by_server(r)
+    out = by_server(r) + plans_problems(r)
     first, hole, changed, refreshed, due, removed = (r[k] for k in ("first", "hole", "changed", "refreshed", "due", "removed"))
     length = first["distanceM"]
     if not length:
@@ -956,6 +1024,8 @@ def on_use_problems(r):
     for what, x in (("the first use", first), ("a hole on the way", hole)):
         if not any(PREPARING.match(t) for t in x["lines"]):
             out.append(f"{what}: the card never said what it waits for: {x['lines']}")
+        else:
+            out += says_problems(what, x["says"])
     if first["starts"] > 2:
         out.append(f"the first route started its notification {first['starts']} times")
     out += first_problems(first["asks"])
@@ -1037,7 +1107,7 @@ class OnUse:
     def hike(self, shot=None, wait=300000, on_line=None, ends=USE_HIKE):
         """The hike asked, the lines the card showed while it waited, and the pieces built until it was there. on_line: called at the first line."""
         import threading
-        (a, b), built, starts, got, lines, asks, steps = ends, self.pieces()["built"], self.starts(), {}, [], [], set()
+        (a, b), built, starts, got, lines, says, asks, steps = ends, self.pieces()["built"], self.starts(), {}, [], [], [], set()
         before, had = self.asked(), sorted(self.had)
 
         def note():
@@ -1054,7 +1124,10 @@ class OnUse:
         png = None
         while t.is_alive():
             note()
-            line = self.card().get("waiting")
+            c = self.card()
+            line, said = c.get("waiting"), c.get("says") or {}
+            if c.get("phase") in ("planning", "failed") and [said.get("heading"), said.get("line")] not in says and t.is_alive():
+                says.append([said.get("heading"), said.get("line")])
             if line and (not lines or lines[-1] != line):
                 lines.append(line)
                 if len(lines) == 1:
@@ -1065,7 +1138,7 @@ class OnUse:
         note()
         j = got["answer"]
         return {"distanceM": (j.get("route") or {}).get("distanceM"), "server": bool(((j.get("route") or {}).get("memory") or {}).get("remote")), "error": j.get("error") or got["err"], "message": self.card().get("message"),
-                "failure": j.get("message"), "stop": {k: v for k, v in j.items() if k.startswith("stop")}, "lines": lines, "built": self.pieces()["built"] - built, "asks": asks, "had": had,
+                "failure": j.get("message"), "stop": {k: v for k, v in j.items() if k.startswith("stop")}, "lines": lines, "says": says, "plans": self.ctx.ask("/route/status").get("planSteps"), "built": self.pieces()["built"] - built, "asks": asks, "had": had,
                 "starts": self.starts() - starts, "png": png}
 
     def after(self, x, quiet_s=8):
@@ -1075,7 +1148,7 @@ class OnUse:
         self.idle("the pieces the route asked for")
         time.sleep(3)  # the card takes the route planned again
         c = self.card()
-        return {**x, "builtAfter": self.pieces()["built"] - was, "messageAfter": c.get("message"), "phaseAfter": c.get("phase")}
+        return {**x, "builtAfter": self.pieces()["built"] - was, "messageAfter": c.get("message"), "phaseAfter": c.get("phase"), "plans": self.ctx.ask("/route/status").get("planSteps")}
 
 
 def step_pieces_on_use(ctx):
