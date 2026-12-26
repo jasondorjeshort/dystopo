@@ -2061,6 +2061,23 @@ def kept(before, now):
     return {"of": len(before), "lost": len(lost), "changed": len(changed), "examples": (lost + changed)[:5], "loose": loose, "blocks": blocks, "both": both, "deep": deep}
 
 
+def stays(viewed, now):
+    """The map and elevation tiles that lie loose and in no block, by route: how many of them the phone had before the stopped area was made
+    ([viewed], names as [tiles_on_disk] has them), and how many came since. The mover takes a stopped area's tiles where its download fetched
+    them; one that the map had fetched for a view stays loose. Contour tiles are no area's."""
+    out = {k: {"before": 0, "since": 0, "examples": []} for k in ("osm", "dem")}
+    for k, t in now.items():
+        if not t["loose"] or t["blocks"] or k.split("/")[-4].startswith("contours"):
+            continue
+        s = out["dem" if k.endswith(".png") else "osm"]
+        if k in viewed:
+            s["before"] += 1
+        else:
+            s["since"] += 1
+            s["examples"] = (s["examples"] + [k])[:3]
+    return out
+
+
 def shown_problems(was, now, when):
     """What the app says of the areas otherwise than the earlier release did: their rows, coverage, and the chip and holders offline."""
     out = []
@@ -2096,10 +2113,13 @@ def move_problems(r):
             out.append(f"{when}: the app does not find {a['unseen']} of the tiles")
         if a["state"] != "done" or a["left"]:
             out.append(f"{when}: the move ended as {a['state']} ({a['why']}), left {a['left']}")
-        for name, x in a["areas"].items():
-            for route in ("osm", "dem"):
-                if x[route]["loose"]:
-                    out.append(f"{when}: {x[route]['loose']} {route} tiles of the {name} area are loose")
+        for route in ("osm", "dem"):
+            if a["areas"]["finished"][route]["loose"]:
+                out.append(f"{when}: {a['areas']['finished'][route]['loose']} {route} tiles of the finished area are loose")
+            s = a["stay"][route]
+            since = max(s["since"], a["areas"]["stopped"][route]["loose"] - s["before"])  # the files, and the app's own count
+            if since:
+                out.append(f"{when}: {since} {route} tiles fetched since the stopped area was made are loose: {s['examples']}")
         if a["areas"]["finished"]["blocksOnly"] is not True:
             out.append(f"{when}: the finished area has no mark of being in blocks alone")
         if a["areas"]["stopped"]["blocksOnly"] is True:
@@ -2142,6 +2162,12 @@ def move_problems(r):
     return out
 
 
+def move_notes(r):
+    """What is no fault and worth a line: the viewed tiles in the stopped area that the mover leaves loose ([stays])."""
+    return [f"{when}: {s['before']} {route} tiles that were on the phone before the stopped area was made stay loose"
+            for when in ("after", "again") for route, s in r[when]["stay"].items() if s["before"]]
+
+
 class TilesGone(Exception):
     """A tile the phone had is gone or has other bytes: the phone stays as it is, for whoever looks into it."""
 
@@ -2150,12 +2176,13 @@ class Move:
     """The mover, asked over the routes, and the phone's files, read past the app."""
 
     def __init__(self, ctx):
-        self.ctx, self.dev, self.tar, self.twins = ctx, ctx.dev, None, None
+        self.ctx, self.dev, self.tar, self.twins, self.tiles = ctx, ctx.dev, None, None, None
 
     def safe(self, before, when, whole=True):
         """[kept] now, the app stopped. Where a tile is gone or changed the stores go to the PC, nothing on the phone is touched any more
         (Ctx.keep) and the step ends."""
-        k = kept(before, self.disk(whole))
+        self.tiles = self.disk(whole)
+        k = kept(before, self.tiles)
         if k["lost"] or k["changed"]:
             self.ctx.keep = f"{when}: {k['lost']} tiles gone ({k['deep']} of them below their file's depth), {k['changed']} with other bytes: {k['examples']}"
             if self.tar:
@@ -2361,6 +2388,7 @@ def step_blocks_move(ctx):
         ctx.ready()
         look(MOVE_VIEWS[0])
         ids = {"finished": ctx.download("W")[0]}
+        viewed = {k[len(STORE) + 1:] for k in ctx.store()}  # just before the area that is stopped: its download fetches none of these
         area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("A"), "POST", 120)["id"]
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
 
@@ -2407,6 +2435,7 @@ def step_blocks_move(ctx):
         count()
         r["after"]["unseen"] = mv.unseen(before)
         r["after"].update(mv.safe(before, "after"))
+        r["after"]["stay"] = stays(viewed, mv.tiles)
         dev.restart()  # a start with everything in blocks builds nothing
         ctx.ready()
         x = find.ran("the search index at the next start")
@@ -2436,6 +2465,7 @@ def step_blocks_move(ctx):
         r["again"]["unseen"] = mv.unseen(before)
         r["asked"].append(mv.used()[0])
         r["again"].update(mv.safe(before, "again"))
+        r["again"]["stay"] = stays(viewed, mv.tiles)
         dev.restart()
         ctx.ready()
         left = total(ctx.store())
@@ -2448,7 +2478,7 @@ def step_blocks_move(ctx):
             os.remove(new)
             ctx.ready()
     bad = move_problems(r)
-    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+    return {**r, "notes": move_notes(r), "error": "; ".join(bad) or None, "ok": not bad}
 
 
 def spread(values):

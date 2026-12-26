@@ -210,7 +210,8 @@ class Blocks(unittest.TestCase):
 class BlocksMove(unittest.TestCase):
     """T572b: what the steps blocks-move and blocks-move-long call wrong, and the reader of the block files."""
     ROUTE = {"loose": 0}
-    ENDED = {"lost": 0, "changed": 0, "examples": [], "deep": 0, "unseen": 0, "state": "done", "why": None, "left": {},
+    STAY = {k: {"before": 0, "since": 0, "examples": []} for k in ("osm", "dem")}
+    ENDED = {"lost": 0, "changed": 0, "examples": [], "deep": 0, "unseen": 0, "state": "done", "why": None, "left": {}, "stay": STAY,
              "areas": {"finished": {"blocksOnly": True, "osm": ROUTE, "dem": ROUTE}, "stopped": {"blocksOnly": False, "osm": ROUTE, "dem": ROUTE}}}
     KILL = {"lost": 0, "changed": 0, "examples": [], "blocks": 150, "loose": 900, "both": 40}
     ROWS = [["T571 A", "cancelled"], ["T571 W", "done"]]
@@ -242,6 +243,24 @@ class BlocksMove(unittest.TestCase):
                            ({"older": {**self.GOOD["older"], "rows": []}}, "the older release lists []"), ({"twins": {**self.GOOD["twins"], "left": 7}}, "7 tiles are there twice"),
                            ({"twins": {**self.GOOD["twins"], "freed": {"tiles": 900}}}, "fetched 1400 tiles again"), ({"older": {**self.GOOD["older"], "fetchedAgain": 0}}, "fetched 0 tiles again")):
             got = part.move_problems({**self.GOOD, **more})
+            self.assertEqual(len(got), 1, (says, got))
+            self.assertIn(says, got[0])
+
+    def test_a_loose_tile_of_the_stopped_area_is_a_note_only_when_it_was_there_before_the_area(self):
+        key = lambda i, copy="dem@v1", ext="png": f"s/{copy}/15/{i}/7.{ext}"
+        there = lambda loose, *blocks: {"loose": loose, "blocks": list(blocks), "deep": 0}
+        now = {key(1): there("a"), key(2): there("b"), key(3): there(None, "c"), key(4): there("d", "d"), key(5, "contours-v2-m-512@v1", "pbf"): there("e")}
+        stay = part.stays({key(1), key(2), key(3)}, now)
+        self.assertEqual(stay, {"osm": {"before": 0, "since": 0, "examples": []}, "dem": {"before": 2, "since": 0, "examples": []}})
+        ended = lambda stay, name="stopped", n=2: {**self.GOOD, "after": {**self.ENDED, "stay": stay, "areas": {**self.ENDED["areas"], name: {**self.ENDED["areas"][name], "dem": {"loose": n}}}}}
+        self.assertEqual(part.move_problems(ended(stay)), [])
+        self.assertEqual(part.move_notes(ended(stay)), ["after: 2 dem tiles that were on the phone before the stopped area was made stay loose"])
+        self.assertEqual(part.move_notes(self.GOOD), [])
+        fetched = part.stays({key(1)}, now)
+        self.assertEqual(fetched["dem"], {"before": 1, "since": 1, "examples": [key(2)]})
+        for r, says in ((ended(fetched), f"after: 1 dem tiles fetched since the stopped area was made are loose: ['{key(2)}']"), (ended(fetched, n=0), "after: 1 dem tiles fetched since"),
+                        (ended(stay, n=3), "after: 1 dem tiles fetched since"), (ended(stay, "finished"), "2 dem tiles of the finished area are loose")):
+            got = part.move_problems(r)
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
 
