@@ -28,6 +28,7 @@ import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.DetailChange
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.TileCover
+import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import java.io.File
@@ -101,7 +102,7 @@ class AreaRemovalTest {
             val item = TilesItem(OnlinePeaks.ROUTE, "pbf", "", OnlinePeaks.setsOf(tiles(a)), 0)
             val pins = AreaPins(left.map { AreaPins.cover(it) })
             val reads = left.map { setOf("s/peaks") to OnlinePeaks.setsOf(tiles(it)) }
-            cache.clearWhere(matches = removalMatcher(mapOf("s/peaks" to item), keptAtRemove(reads) { pinnedBy(it, saved, pins) }))
+            clearLeft(cache, mapOf("s/peaks" to item), { reads }, { pinnedBy(it, saved, pins) })
         }
         remove(one, listOf(other))
         val still = keys(one).filterTo(HashSet()) { cache.contains(it) }
@@ -110,6 +111,64 @@ class AreaRemovalTest {
         assertTrue(keys(other).all { cache.contains(it) } && map.all { cache.contains(it) })
         remove(other, emptyList())
         assertTrue((keys(one) + keys(other)).none { cache.contains(it) } && map.all { cache.contains(it) })
+    }
+
+    private val disc = OnlinePeaks.areaFor(46.853, -121.76, 30_000.0, 10)
+    private val discTiles = (10..12).flatMap { z -> TileCover.of(disc, z).tiles().map { (x, y) -> OnlinePeaks.Tile(z, x, y) } }
+
+    /** T573c: a sky view's manifest may be gone (a full phone, a kill in its write): its names go all the same, and no map tile. */
+    @Test
+    fun aPeakReadWithoutItsManifestTakesItsNamesAndNoMapTile() {
+        val (names, map) = listOf("peaks", "osm").map { route -> discTiles.map { "s/$route/${it.path}" } }
+        val cache = TileCache(dir, 100_000_000)
+        (names + map).forEach { cache.put(it, ByteArray(10)) }
+        val view = Areas.Record(id = disc.id, name = "view", area = disc, createdAt = 1)
+        val items = itemsAtRemove(view, null) { AreaDownload.localManifest(it.area, "http://server.test") }!!
+        clearLeft(cache, items.associateBy { "s/${it.route}" }, { emptyList() }, { false })
+        assertEquals(emptyList(), names.filter { cache.contains(it) })
+        assertEquals(emptyList(), map.filterNot { cache.contains(it) })
+    }
+
+    /** T573c: whatever a sky view's list names, a map tile that an area holds stays. */
+    @Test
+    fun aRemovedPeakReadAsksThePinsForAMapTile() {
+        val saved = AreaPins(listOf(AreaPins.cover(AreaOfInterest.around(AreaPoint(46.853, -121.76), 5_000.0, 8, 15))))
+        val stays = keptAtRemove(emptyList()) { pinnedBy(it, saved, AreaPins(listOf(AreaPins.cover(disc)))) }
+        val (mine, rest) = discTiles.map { "s/osm/${it.path}" }.partition(saved::isPinned)
+        assertTrue(mine.isNotEmpty() && rest.isNotEmpty())
+        assertTrue(mine.all(stays) && rest.none(stays))
+        assertTrue(discTiles.none { stays("s/peaks/${it.path}") }, "of the names the other reads decide alone")
+    }
+
+    /** T573c: another view that reads more while the first one goes finds names here and lists them: they stay from then on. */
+    @Test
+    fun aViewThatReadsMoreDuringTheRemovalKeepsWhatItTookOver() {
+        val cache = TileCache(dir, 100_000_000)
+        val keys = discTiles.map { "s/peaks/${it.path}" }
+        keys.forEach { cache.put(it, ByteArray(10)) }
+        var other = emptyList<Pair<Set<String>, Map<Int, TileSet>>>()
+        val item = TilesItem(OnlinePeaks.ROUTE, "pbf", "", OnlinePeaks.setsOf(discTiles), 0)
+        clearLeft(cache, mapOf("s/peaks" to item), { other }, { false }, chunk = 2) { done, _ -> if (done == 2) other = listOf(setOf("s/peaks") to OnlinePeaks.setsOf(discTiles)) }
+        val gone = keys.count { !cache.contains(it) }
+        assertTrue(gone in 2..4, "$gone of ${keys.size}")
+    }
+
+    /** T573c: the same sky view pressed again while its Remove goes on is a new row of the same id: its names and its list of tiles are its own. */
+    @Test
+    fun theSameViewMadeAgainDuringItsRemovalKeepsItsNames() {
+        val cache = TileCache(dir, 100_000_000)
+        val keys = discTiles.map { "s/peaks/${it.path}" }
+        keys.forEach { cache.put(it, ByteArray(10)) }
+        val gone = Areas.Record(id = disc.id, name = "view", area = disc, createdAt = 1)
+        var now = emptyList<Areas.Record>()
+        assertTrue(ownManifest(gone, now))
+        val item = TilesItem(OnlinePeaks.ROUTE, "pbf", "", OnlinePeaks.setsOf(discTiles), 0)
+        val reads = { viewsWithout(gone, now).map { setOf("s/peaks") to OnlinePeaks.setsOf(discTiles) } }
+        clearLeft(cache, mapOf("s/peaks" to item), reads, { false }, chunk = 2) { done, _ -> if (done == 2) now = listOf(gone.copy(bytes = 1)) } // of the same time too: the read began before the Remove
+        assertEquals(1, now.size)
+        val left = keys.count { cache.contains(it) }
+        assertTrue(left in keys.size - 4..keys.size - 2, "$left of ${keys.size}")
+        assertFalse(ownManifest(gone, now), "the file under this id is the new row's")
     }
 
     @Test
@@ -281,9 +340,9 @@ class AreaRemovalTest {
         assertEquals(listOf(1, 1), text("Areas").let { listOf(it.times("records.remove("), it.times("records.clear()")) })
         // Written down first, then the files.
         val remove = text("AreaRemoval").substringAfter("fun Areas.remove(").substringBefore("\n}")
-        val order = listOf("letGo(", "AreaLoop.removed(", "manifestFile(r.id).delete()", "AreaLoop.free(", "cache.clearWhere(").map { remove.indexOf(it) }
+        val order = listOf("letGo(", "AreaLoop.removed(", "manifestFile(r.id).delete()", "AreaLoop.free(", "clearLeft(").map { remove.indexOf(it) }
         assertEquals(order.sorted(), order)
-        assertTrue(order.first() >= 0)
+        assertTrue(order.all { it >= 0 }, "$order")
     }
 
     /** T573a: whoever writes an entry down for himself gives it back at his end, however he ends, or nobody deletes before the next start. */

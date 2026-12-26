@@ -4131,9 +4131,10 @@ def plant_tiles(dev, n=200):
 
 
 def names_back(dev, names):
-    """T573b: the end of a part that started the previous release: stopped first, for it may still be there and would find the public host again."""
+    """T573b: the end of a part, by a red or Ctrl-C too, that has the previous release on the phone: taken off, as it would find the public host again."""
     if names.found is not None:
-        dev.shell("am", "force-stop", PACKAGE, check_ok=False)
+        dev.adb("uninstall", PACKAGE, check_ok=False)
+        print(f"[ui] the previous release was taken off {dev.serial}, before its name lookup was put back", file=sys.stderr)
         names.back()
 
 
