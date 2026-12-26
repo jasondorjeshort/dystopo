@@ -138,7 +138,7 @@ class AreaStandingTest {
         assertNull(unread.of(r), "the files are not listed yet")
     }
 
-    /** An older app fetched the tiles the area reaches and no more of a square, and the wider margin of less detail nobody did: the row knows of neither. */
+    /** An older app fetched the tiles the area reaches and no more of a square: the row does not know of the rest. */
     @Test
     fun whatLacksOnlyInTheMarginIsNotMissing() {
         val r = list.single()

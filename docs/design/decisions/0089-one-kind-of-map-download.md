@@ -41,6 +41,9 @@ Amended 2026-12-25 (T573a, the coordinator after the critic): every map ancestor
 up to the source's lowest elevation zoom (z6 from a server, z8 from the public one); elevation held at z6 and z7 stays wanted
 whatever the source is now. Without them shade and relief are gone offline at map zooms 5 and 6 and contours at 7 and 8;
 they cost 2 to 8 tiles for a 5 km circle.
+Amended 2026-12-26 (T573a, the coordinator): the margin is one z15 tile for every detail and both layers, and each zoom's squares are those
+over the cover with that margin, so Less is always a part of Medium and Medium of Full; a tile at each detail's own depth
+made Less the larger download, and contours, shade and cliff ticks look no further past the ground they draw. The roads form keeps none.
 
 **4. Block file.** One immutable, versioned file: a header (dataset, root, levels, depth, version, fetched-at), an index with,
 per tile, offset, length, CRC32C, the server's content hash and a mark "the source has none", then the tiles. The header also
