@@ -3441,6 +3441,25 @@ def continued(ctx, at, area):
     return out
 
 
+def area_rows(ctx):
+    """The ids of the list's rows of areas; a country's roads, which come and go with an area, are none."""
+    return sorted(x["id"] for x in ctx.ask("/areas/rows").get("rows") or [] if str(x.get("id")).startswith("area:") and not str(x.get("name")).startswith(ROADS_TITLE))
+
+
+def pressed(ctx, at, area):
+    """Update and Retry on [area]'s row, a whole one: some of its blocks are made older, then some that three runs failed to renew. What each
+    press asked the stand-in for, and what the row says after it."""
+    out = {}
+    for action, fixture in (("Update", "older?blocks=2"), ("Retry", "cells?fail=2")):
+        ctx.ask(f"/areas/fixture/{fixture}&id={area}", "POST", 120)
+        offered = ctx.until(f"{action} on the row", lambda: (lambda a: action in a and a)(row_of(ctx, area)["actions"]), 60)
+        at.log(clear=True)
+        ctx.ask(f"/areas/rows/action?id=area:{area}&action={action}", "POST", 120)
+        at.settled(area)
+        out[action] = {"offered": offered, "asked": at.asked()["asked"], "state": row_built(ctx, area), "newer": (ctx.ask(f"/areas/{area}").get("standing") or {}).get("newer")}
+    return out
+
+
 def step_grant(ctx):
     """What one tap may ask the public vector source for: 3,000 map tiles and 50 MB, over a restart in the middle of it, then nothing without
     another tap, over a restart too; the next tap brings the rest alone. The source is a stand-in on this PC, and it is the one that counts.
@@ -3643,6 +3662,11 @@ def public_problems(r):
         out.append(f"Continue: {r['again']} tiles asked for that were on the phone")
     if r["state"] != "Saved":
         out.append(f"Continue: the row says {r['state']!r} after it")
+    for action, x in r["pressed"].items():
+        if x["state"] != "Saved" or x["newer"] or not x["asked"]:
+            out.append(f"{action}: {x}")
+    if len({tuple(ids) for ids in r["list"].values()}) != 1 or len(r["list"]["before"]) != 1:  # T573c: a release's row may have an id that its area does not have
+        out.append(f"the list's areas: {r['list']}")
     return out
 
 
@@ -3686,7 +3710,11 @@ def older_public(ctx, mv, new, r):
         r.update({k: kept_now[k] for k in ("lost", "changed", "examples")})
         ctx.dev.restart()
         at.ready()
+        r["list"] = {"before": area_rows(ctx)}
         r.update(continued(ctx, at, area))
+        r["list"]["after Continue"] = area_rows(ctx)
+        r["pressed"] = pressed(ctx, at, area) if r["state"] == "Saved" else {}
+        r["list"]["after Update and Retry"] = area_rows(ctx)
 
 
 def with_parts(text, area):
@@ -3713,6 +3741,7 @@ def put_parts(dev, area):
         raise RuntimeError(f"writing {LIST}: {out.strip()[-200:]}")
 
 
+ROADS_TITLE = "Roads for long routes"  # OfflineMapList: a country's row
 HALF_DELAY_S = 0.6  # before each tile's answer: a whole circle then takes about two minutes, and what is left of W after its Cancel over 15 s
 HALF_AT_WORK_S = 15  # an unfinished area's blocks are looked through every 5 s (WholeBlocks.EVERY_MS)
 HALF_REST_S = 60  # what changed is looked for in the search shards this long after the last look (PlaceSearch.RECHECK_MS)

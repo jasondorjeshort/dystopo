@@ -298,10 +298,13 @@ class Grant(unittest.TestCase):
 
     def test_what_an_area_that_was_really_saved_in_parts_loses(self):
         row = {**self.ROW, "state": "61% saved"}
-        good = {"parts": {"count": 2, "saved": 1}, "rows": {"offline": row, "at the source": row, "moved": row}, "untapped": 0, "lost": 0, "changed": 0, "examples": [], "taps": [1700], "again": 0, "state": "Saved"}
+        good = {"parts": {"count": 2, "saved": 1}, "rows": {"offline": row, "at the source": row, "moved": row}, "untapped": 0, "lost": 0, "changed": 0, "examples": [], "taps": [1700], "again": 0, "state": "Saved",
+                "list": {"before": ["area:a1"], "after Continue": ["area:a1"]}, "pressed": {"Update": {"asked": 40, "state": "Saved", "newer": 0}}}
         self.assertEqual(part.public_problems(good), [])
         for more, wrong in (({"rows": {**good["rows"], "moved": {**row, "state": "60% saved"}}}, "not one share"), ({"rows": {"offline": {**row, "actions": ["Remove"]}}}, "the row offline"), ({"rows": {"moved": {**row, "detail": []}}}, "the row moved"),
                             ({"untapped": 3}, "3 requests without a tap"), ({"lost": 2}, "2 tiles gone"), ({"changed": 1}, "1 with other bytes"), ({"taps": [3001]}, "one tap asked for 3001"), ({"taps": []}, "no tile asked for"),
+                            ({"list": {"before": ["area:a1"], "after Continue": ["area:a1", "area:a2"]}}, "the list's areas"), ({"list": {"before": []}}, "the list's areas"),
+                            ({"pressed": {"Retry": {"asked": 0, "state": "Saved", "newer": 0}}}, "Retry: "), ({"pressed": {"Update": {"asked": 9, "state": "Saved", "newer": 2}}}, "Update: "),
                             ({"again": 5}, "5 tiles asked for that were on the phone"), ({"state": "90% saved"}, "says '90% saved'")):
             self.only(part.public_problems({**good, **more}), wrong)
 
