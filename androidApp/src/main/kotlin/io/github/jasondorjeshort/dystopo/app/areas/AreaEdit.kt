@@ -160,7 +160,7 @@ internal fun afterEdit(all: List<Areas.Record>, id: String, n: Areas.Record): Li
 
 /**
  * T575: the bytes that go when [gone] is released and the list is [after]: of each file what [freeBlocks] deletes of it, by the same plan
- * ([Reconciler]'s). A file cut shorter is written anew, a few bytes of index apart. Looks into the files to be cut: not for a thread that draws.
+ * ([Reconciler]'s). Looks into the files to be cut: not for a thread that draws.
  */
 internal fun freedBytes(store: BlockStore, gone: BlockSet, after: List<Areas.Record>): Long {
     if (gone.isEmpty) return 0L
@@ -169,7 +169,7 @@ internal fun freedBytes(store: BlockStore, gone: BlockSet, after: List<Areas.Rec
         when (val does = act(h)) {
             ReleaseAct.Keep -> 0L
             ReleaseAct.Delete -> h.bytes
-            is ReleaseAct.Cut -> store.bytesOf(h, does.depth + 1)
+            is ReleaseAct.Cut -> cutBytes(store, h, does.depth) // T576
         }
     }
 }

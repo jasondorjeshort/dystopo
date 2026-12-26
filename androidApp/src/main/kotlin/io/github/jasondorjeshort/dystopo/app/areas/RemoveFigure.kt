@@ -3,7 +3,9 @@ package io.github.jasondorjeshort.dystopo.app.areas
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
 import io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.areas.BlockFile
 import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.ReleaseAct
 
@@ -36,8 +38,8 @@ internal class RemoveFigure(val frees: Long, val shared: Long, val ofFile: Long,
 
 /**
  * T576: the [RemoveFigure] of [r]'s blocks in [store]: what the act itself would let go by the [list] as it is now ([letsGo]) and what the same plan
- * deletes of it ([releaseActs]). A block that [r] asks for and that is not let go stays and is counted as staying, whoever keeps it. A file cut
- * shorter is written anew, a few bytes of index apart. Looks into the files to be cut: not for a thread that draws.
+ * deletes of it ([releaseActs]). A block that [r] asks for and that is not let go stays and is counted as staying, whoever keeps it.
+ * Looks into the files to be cut: not for a thread that draws.
  */
 internal fun blocksAtRemove(store: BlockStore, list: ReleaseList<List<Areas.Record>>, r: Areas.Record): RemoveFigure {
     val (after, gone) = synchronized(list.lock) {
@@ -55,13 +57,19 @@ internal fun blocksAtRemove(store: BlockStore, list: ReleaseList<List<Areas.Reco
         val does = if (isFreed(h, null) && gone.shallowest(h.key) != null) act(h) else ReleaseAct.Keep
         val stays = when (does) {
             ReleaseAct.Delete -> { frees += h.bytes; null }
-            is ReleaseAct.Cut -> { frees += store.bytesOf(h, does.depth + 1); asked?.let { minOf(it, does.depth) } }
+            is ReleaseAct.Cut -> { frees += cutBytes(store, h, does.depth); asked?.let { minOf(it, does.depth) } }
             ReleaseAct.Keep -> asked
         } ?: continue
         val bytes = store.bytesOf(h, to = stays)
         if (h.meta.origin == BlockOrigin.FILE) ofFile += bytes else shared += bytes
     }
     return RemoveFigure(frees, shared, ofFile)
+}
+
+/** T576: what goes of [h] when it is cut to zoom [depth]: the tiles below, each with its entry in the file's index. */
+internal fun cutBytes(store: BlockStore, h: BlockStore.Held, depth: Int): Long {
+    val tiles = store.bytesOf(h, depth + 1)
+    return if (tiles >= h.bytes) tiles else tiles + (store.tilesOf(h) - BlockTiles.whole(h.key, depth)).count.toLong() * BlockFile.ENTRY_BYTES
 }
 
 /**
