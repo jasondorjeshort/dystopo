@@ -215,34 +215,32 @@ internal class LoopRecords(
         val b = under.remove(area.id)
         val moved = b == null || b.versionChanges != app.versionChanges()
         val ms = if (b == null || auto) 0L else (now() - b.at).coerceAtLeast(0L)
-        val r = if (end.reason == Reconciler.Reason.GONE || end.reason == Reconciler.Reason.UNREADABLE) book.update(area.id, ::seen) else book.update(area.id) { r ->
+        val whole = end.reason == Reconciler.Reason.DONE && end.whole
+        val lost = end.reason == Reconciler.Reason.GONE || end.reason == Reconciler.Reason.UNREADABLE
+        // Counting a large area takes a while, and is done before anybody has to wait for the list.
+        val size = if (lost || auto && !whole) null else record(area.id)?.let { Size(app.held(it), app.estimate(it)) }
+        val r = if (lost) book.update(area.id, ::seen) else book.update(area.id) { r ->
             val n = if (end.looked && !r.inBlocks) r.copy(byBlocks = true) else r
-            when {
-                end.reason == Reconciler.Reason.DONE && end.whole -> whole(n, moved, ms)
-                auto -> n
-                else -> cut(n, end, ms)
-            }
+            if (size == null) n else if (whole) whole(n, size, moved, ms) else cut(n, size, end, ms)
         }
         if (end.tap != null && r != null && (end.reason == Reconciler.Reason.GRANT || !r.cancelled && r.autoResume?.stopped == AutoResume.STOP_FAILURES)) asks.drop(area.id, end.tap)
         app.ended(area.id, r, end, auto)
     }
 
+    private class Size(val held: LoopApp.Held, val estimate: Long)
+
     /** [r] after a pass of which nothing is to be written but that it ended, and was no crash. */
     private fun seen(r: Areas.Record): Areas.Record = r.autoResume?.takeIf { it.runFrom?.startsWith(DONE) == true }?.let { r.copy(autoResume = it.copy(runFrom = null)) } ?: r
 
     /** [r] after a pass that left nothing to fetch. While a raise waits this says it of the detail held. */
-    private fun whole(r: Areas.Record, moved: Boolean, ms: Long): Areas.Record {
-        val held = app.held(r)
-        return r.copy(
-            state = "done", error = null, cursor = null, autoResume = null, parts = null, raise = r.raise?.takeIf { it.deferred },
-            bytes = held.bytes, tiles = held.tiles, estimateBytes = app.estimate(r), versions = if (moved) r.versions else app.versions(), downloadMs = if (ms == 0L) r.downloadMs else (r.downloadMs ?: 0L) + ms,
-        )
-    }
+    private fun whole(r: Areas.Record, size: Size, moved: Boolean, ms: Long): Areas.Record = r.copy(
+        state = "done", error = null, cursor = null, autoResume = null, parts = null, raise = r.raise?.takeIf { it.deferred },
+        bytes = size.held.bytes, tiles = size.held.tiles, estimateBytes = size.estimate, versions = if (moved) r.versions else app.versions(), downloadMs = if (ms == 0L) r.downloadMs else (r.downloadMs ?: 0L) + ms,
+    )
 
     /** [r] after a pass that a tap or an unfinished area began, and that left something. */
-    private fun cut(r: Areas.Record, end: Reconciler.Ended, ms: Long): Areas.Record {
-        val held = app.held(r)
-        val n = r.copy(state = if (r.cancelled && !r.isWhole) "cancelled" else r.cutState, bytes = held.bytes, tiles = held.tiles, estimateBytes = app.estimate(r), downloadMs = (r.downloadMs ?: 0L) + ms)
+    private fun cut(r: Areas.Record, size: Size, end: Reconciler.Ended, ms: Long): Areas.Record {
+        val n = r.copy(state = if (r.cancelled && !r.isWhole) "cancelled" else r.cutState, bytes = size.held.bytes, tiles = size.held.tiles, estimateBytes = size.estimate, downloadMs = (r.downloadMs ?: 0L) + ms)
         val action = if (r.isWhole) OfflineMapList.UPDATE else if (r.raise != null) OfflineMapList.START else OfflineMapList.CONTINUE
         if (end.reason == Reconciler.Reason.CANCELLED || r.cancelled) return n.copy(error = null, autoResume = null)
         if (end.reason == Reconciler.Reason.GRANT) {
