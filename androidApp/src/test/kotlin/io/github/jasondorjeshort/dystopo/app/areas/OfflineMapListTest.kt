@@ -889,6 +889,27 @@ class OfflineMapListTest {
         }
     }
 
+    /** An area that the budget refused when its turn came: the reason, and a tap that tries again. */
+    @Test
+    fun aRefusedNewAreaStaysWithItsReason() {
+        val why = areaBudgetError(900L * 1_048_576, 200L * 1_048_576, 0L, 1024)!!
+        val r = inBlocks.copy(state = "partial", blocksOnly = false, error = why, autoResume = AutoResume(stopped = AutoResume.STOP_REFUSED, budgetMb = 1024))
+        val row = rowOf(r, null)
+        assertEquals(L.STOPPED, row.state)
+        assertTrue(why in row.detail && L.RETRY in row.actions && L.REMOVE in row.actions, "$row")
+        assertTrue(row.detail.none { it.startsWith("Continues") }, "$row")
+    }
+
+    /** An Update that the user cancelled is offered as before; nothing but a tap begins it. */
+    @Test
+    fun aCancelledUpdateIsStillOffered() {
+        for (s in listOf(stands(newer = 3), null)) {
+            val row = rowOf(inBlocks.copy(cancelled = true), s, L.Inputs(older = mapOf("a0001" to false)))
+            assertEquals(L.UPDATE_AVAILABLE, row.state)
+            assertTrue(L.UPDATE in row.actions && OLDER_NOTE in row.detail && row.detail.none { it.startsWith("Continues") }, "$row")
+        }
+    }
+
     /** S-14 and S-15: on the public map source an unfinished area goes on with a tap, and does not say that it would by itself. */
     @Test
     fun anUnfinishedAreaWithoutATapWaitsForOne() {

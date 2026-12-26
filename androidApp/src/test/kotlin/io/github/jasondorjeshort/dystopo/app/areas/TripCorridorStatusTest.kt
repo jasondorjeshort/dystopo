@@ -17,6 +17,8 @@ class TripCorridorStatusTest {
         assertEquals("downloading", corridorStatus(1000, false, true, null, rec("downloading"), 12 to 900, m).state)
         assertTrue("12 of 900 tiles" in corridorStatus(1000, false, false, null, rec("downloading"), 12 to 900, m).text)
         assertEquals(listOf("retry", "stop"), corridorStatus(1000, false, false, null, rec("partial", error = "3 tiles could not be fetched"), null, m).actions)
+        // Refused when its turn came: nothing of it is here, and it does not say so.
+        assertEquals(CorridorStatus("refused", "Not downloaded: over the budget", listOf("retry", "stop")), corridorStatus(1000, false, false, null, rec("partial", bytes = 0L, error = "over the budget"), null, m))
         assertEquals(CorridorStatus("queued", "Waiting to download, ${km()} each side", listOf("stop")), corridorStatus(1000, false, true, null, null, null, m))
         val over = corridorStatus(1000, false, false, "Offline maps in the budget would use about 2100 MB, over its 2 GB", null, null, m)
         assertEquals("refused", over.state)

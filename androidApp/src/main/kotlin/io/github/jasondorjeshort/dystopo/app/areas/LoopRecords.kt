@@ -73,7 +73,8 @@ internal interface LoopApp {
     /** [adds] bytes come and [replaces] go; [elevationOnly]: no map tile is among them; else [mapTiles] of them are. */
     class Cost(val adds: Long, val replaces: Long = 0L, val elevationOnly: Boolean = false, val mapTiles: Long = 0L)
 
-    class Held(val bytes: Long, val tiles: Int)
+    /** [done]: the tiles that need nothing more; of a finished area whose Update runs, [tiles] stay and these grow. */
+    class Held(val bytes: Long, val tiles: Int, val done: Int = tiles)
 }
 
 /**

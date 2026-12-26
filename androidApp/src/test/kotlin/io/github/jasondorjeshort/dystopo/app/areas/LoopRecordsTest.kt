@@ -42,7 +42,7 @@ internal class LoopRecordsTest {
 
         override fun update(id: String, by: (Areas.Record) -> Areas.Record): Areas.Record? {
             val old = all.firstOrNull { it.id == id } ?: return null
-            val new = by(old)
+            val new = synchronized(lock) { by(old) }
             if (new == old) return old
             all = all.map { if (it.id == id) new else it }
             saved = disk
@@ -87,12 +87,17 @@ internal class LoopRecordsTest {
         var marks = emptyList<String>()
         val ended = ArrayList<Pair<Areas.Record?, Boolean>>()
 
+        /** How often a large area was counted, and how often while nobody else got at the list. */
+        var counted = 0
+        var countedUnderLock = 0
+        private fun count() { counted++; if (Thread.holdsLock(book.lock)) countedUnderLock++ }
+
         override fun want(r: Areas.Record) = Want(r.id, r.name, r.createdAt, emptyList())
         override fun pending(id: String) = gate
         override fun files(id: String): BlockSet? = null
         override fun cost(r: Areas.Record) = cost
-        override fun held(r: Areas.Record) = held
-        override fun estimate(r: Areas.Record) = 900L
+        override fun held(r: Areas.Record) = held.also { count() }
+        override fun estimate(r: Areas.Record) = 900L.also { count() }
         override fun versions() = mapOf("home" to mapOf("osm" to version))
         override fun versionChanges() = changes
         override fun began(r: Areas.Record, cause: Reconciler.Cause) {
@@ -294,13 +299,26 @@ internal class LoopRecordsTest {
         assertFalse(phone(rec()).pass(Reconciler.Reason.DONE, left = 3, silent = true)!!.byBlocks, "it asked nobody")
     }
 
+    /** A new area that does not fit when its turn comes stays on the list and says why; a tap tries again, and so does another budget. */
     @Test
-    fun aRefusedTapLeavesNothing() {
+    fun aNewAreaThatDoesNotFitStaysWithItsReason() {
         val p = phone(rec("pending"))
         p.app.cost = LoopApp.Cost(2048 * mb)
-        assertNull(p.pass(Reconciler.Reason.DONE, tap = true))
-        assertEquals(emptyList(), p.book.all)
+        repeat(2) {
+            assertNull(p.pass(Reconciler.Reason.DONE, tap = true))
+            val r = p.book.all.single()
+            assertEquals(listOf<Any?>("partial", AutoResume.STOP_REFUSED, budgetRefusal(r.area, 0L, 2048 * mb, 0L, 1024)), listOf(r.state, r.autoResume?.stopped, r.error))
+            assertNotNull(r.error)
+            assertFalse(p.area().resumes)
+        }
         assertEquals(emptyList(), p.app.began)
+        p.app.budgetMb = 4096
+        assertTrue(p.area().resumes)
+        p.book.one().let { r ->
+            assertTrue(LoopProgress({ null }).begin(r, "home", auto = false, trigger = "user").isNew, "its first run is a download, not an update")
+            assertFalse(LoopProgress({ null }).begin(r.copy(downloadMs = 5L), "home", auto = false, trigger = "user").isNew, "it ran")
+        }
+        assertEquals("done", p.pass(Reconciler.Reason.DONE, tap = true)!!.state)
     }
 
     @Test
@@ -439,7 +457,7 @@ internal class LoopRecordsTest {
             fun start(tiles: Int): Boolean { // a new process, killed within its pass
                 val p = Phone(book, "crash-$update")
                 if (p.asks.of("a") == null) return false
-                p.app.held = LoopApp.Held(1L, tiles)
+                p.app.held = if (update) LoopApp.Held(1L, 50, tiles) else LoopApp.Held(1L, tiles)
                 repairedAtStart(book.one(), null)?.let { r -> book.update("a") { r } }
                 return p.loop.began(p.area(), p.asks.of("a"))
             }
@@ -451,6 +469,30 @@ internal class LoopRecordsTest {
             assertEquals(if (update) "The update kept failing, so it stopped trying. Update tries again." else RESUME_STOPPED, book.one().error)
             assertEquals(if (update) "done" else "partial", book.one().state)
             assertEquals(AutoResume.STOP_FAILURES, book.one().autoResume!!.stopped)
+        }
+    }
+
+    /** A pass that ended, though it wrote nothing of the area, was no crash. */
+    @Test
+    fun anEndThatIsSeenIsNoCrash() {
+        for (end in listOf(Reconciler.Reason.GONE, Reconciler.Reason.UNREADABLE)) {
+            val book = Book().also { it.all = listOf(rec("partial")) }
+            repeat(2 * ResumeCheck.MAX_FAILURES) {
+                val p = Phone(book, "end-$end")
+                assertNotNull(p.pass(end, left = null, tap = it == 0), "$end $it")
+                assertEquals(0 to null, book.one().autoResume!!.let { a -> a.failures to a.runFrom }, "$end $it")
+            }
+        }
+    }
+
+    /** Counting a large area takes a while; the rows, a tap and a new name do not wait for it. */
+    @Test
+    fun nothingIsCountedWhileOthersWaitForTheList() {
+        for (state in listOf("done", "partial")) for (tap in listOf(true, false)) for (end in Reconciler.Reason.entries) for (left in listOf(0, 3)) {
+            val p = phone(rec(state))
+            p.pass(end, left = left, tap = tap, fetched = 1)
+            assertEquals(0, p.app.countedUnderLock, "$state, tap $tap, $end, left $left")
+            if (state == "done" && !tap && (end != Reconciler.Reason.DONE || left > 0)) assertEquals(0, p.app.counted, "what is not written is not counted: $end")
         }
     }
 

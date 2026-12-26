@@ -879,6 +879,27 @@ class ReconcilerTest {
         }
     }
 
+    /** One that refuses the elevation and the map alike is asked in three runs as well, though neither layer has a stall's tiles by itself. */
+    @Test
+    fun aSourceThatRefusesBothLayersIsAskedInThreeRuns() {
+        val w = World()
+        val r = a.copy(depth = 14, wide = 6.5)
+        w.failing += tilesOf(asked(r)).map { it.substringAfter('/') }
+        var p = phone(w, r)
+        fun again() { p.store.close(); p = Phone(p.at, w) } // every run is a process of its own
+        fun runs(n: Int) = List(n) { val before = w.requests.size; again(); p.rest(); w.requests.size - before }
+        val each = Reconciler.STALL_TILES
+        p.tap("a")
+        runs(6).let { assertTrue(it[0] in each..2 * each && it.drop(1) == listOf(each, each, 0, 0, 0), "$it") }
+        assertEquals(setOf("osm", "dem"), w.requests.map { it.substringAfter('/').substringBefore('/').substringBefore('@').take(3) }.toSet(), "both were asked")
+        assertEquals(emptyList(), p.asks.all)
+        w.failing.clear()
+        p.tap("a")
+        again()
+        p.rest()
+        assertTrue(p.recs.single().done)
+    }
+
     /** 60 tiles in a row, more than the stall takes: refused by the source itself they are held back after three runs, like one tile; lost on the way never. */
     @Test
     fun aRefusedStretchIsHeldBackAndALostOneIsNot() {
@@ -1521,7 +1542,7 @@ class ReconcilerTest {
         }
     }
 
-    /** A cancelled area that is removed leaves nothing of the cancel to one that comes with the same id: a country's roads row. */
+    /** A cancelled area that is removed leaves nothing of the cancel to one that comes with the same id, a country's roads row: it is renewed by itself like any other. */
     @Test
     fun aRemovedAreaTakesItsCancelAlong() {
         val w = World()
@@ -1534,8 +1555,7 @@ class ReconcilerTest {
         p.add(a)
         assertTrue(p.loop.tap("a", Asks.By.APP))
         p.rest()
-        assertTrue(p.recs.single().done)
-        // It is renewed by itself like any other.
+        assertTrue(p.recs.single().done, "the app's own tap was always served")
         w.map = "v2"
         w.automatic = true
         p.loop.opened()
@@ -1609,16 +1629,19 @@ class ReconcilerTest {
         assertEquals(asked(b).walk().map { it.first.toString() }.toSet(), p.store.all().map { it.key.toString() }.toSet())
     }
 
-    /** Removed while it is at work: its pass ends and its tap goes along. */
+    /** Removed while it is at work, in the middle of a block: no tile is asked for after the one under way, and its tap is gone at once, so that an area which comes with the same id is not begun for it. */
     @Test
     fun aRemoveTakesItsTapAlong() {
         val x = World()
-        val q = phone(x, a)
-        x.script = { n -> if (n == 5) { q.releases.act(ReleaseLog.Kind.REMOVE, "a") { emptyList() }; q.loop.removed("a") } }
+        val r = a.copy(depth = 14)
+        val q = phone(x, r)
+        val at = tilesOf(asked(r)).size - 30
+        var left: List<Asks.Tap>? = null
+        x.script = { n -> if (n == at) { q.releases.act(ReleaseLog.Kind.REMOVE, "a") { emptyList() }; q.loop.removed("a"); left = q.asks.all } }
         q.tap("a")
         q.rest()
-        assertEquals(listOf(0, 0), listOf(q.asks.all.size, q.recs.size))
-        assertTrue(x.requests.size < tilesOf(asked(a)).size, "it stopped: ${x.requests.size}")
+        assertEquals(emptyList(), left)
+        assertEquals(listOf(0, 0, at + 1), listOf(q.asks.all.size, q.recs.size, x.requests.size))
     }
 
     /** Download, Cancel, Download: the second tap is served, whatever becomes of the process; the app's own tap takes no cancel back. */
