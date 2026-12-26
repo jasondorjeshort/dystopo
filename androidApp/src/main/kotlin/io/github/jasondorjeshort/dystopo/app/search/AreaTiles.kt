@@ -34,11 +34,14 @@ object AreaTiles {
 
     @Volatile private var parts: Pair<List<Areas.Record>, List<Areas.Record>>? = null
 
+    /** T573b: whether [r] is an area of tiles that is not finished. */
+    fun isUnfinished(r: Areas.Record): Boolean = r.pack == null && r.opaque == null && !keptAsTiles(r) && isMap(r)
+
     /** The areas of tiles that are not finished; the same list while [Areas.list] is. */
     private fun unfinished(): List<Areas.Record> {
         Areas.all() // read from the disk by now
         val all = Areas.list
-        return parts?.takeIf { it.first === all }?.second ?: all.filter { it.pack == null && it.opaque == null && !keptAsTiles(it) && isMap(it) }.also { parts = all to it }
+        return parts?.takeIf { it.first === all }?.second ?: all.filter(::isUnfinished).also { parts = all to it }
     }
 
     /** T573b: the blocks that an unfinished area has whole: there it counts as a finished one does. */
@@ -53,8 +56,11 @@ object AreaTiles {
     /** What of [r]'s tiles is held, for the names of what is made from them: another when they are others. Of an unfinished one its whole blocks. */
     fun heldKey(r: Areas.Record): String = if (keptAsTiles(r)) "${r.tiles}:${r.bytes}:${r.downloadMs}" else "${whole.of(r).name}::"
 
-    /** What the search was built from of [r]: another when a run is due at once. */
-    fun searchKey(r: Areas.Record): String = "${r.id}|${versionsKey(r)}|${heldKey(r)}"
+    /**
+     * What the search was built from of [r]: another when a run is due at once. Of an unfinished one no more than that it is one: the blocks
+     * that a download brings are changes to what the phone holds, for which the runs rest ([ShardRules.due]).
+     */
+    fun searchKey(r: Areas.Record): String = "${r.id}|${versionsKey(r)}|${if (keptAsTiles(r)) heldKey(r) else "part"}"
 
     /**
      * Pure: [r] is an area kept as tiles (the filter [Areas.lookupHoldings] applies, [Areas.keptWhole]). T386: also while a raise

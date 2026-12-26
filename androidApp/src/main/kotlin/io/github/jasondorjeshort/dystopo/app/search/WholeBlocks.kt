@@ -120,12 +120,14 @@ class WholeBlocks(
     }
 
     /** Every block that unfinished area [r] asks for, whole or not. */
-    fun all(r: Areas.Record): Set<Square> = of(r).squares
+    fun all(r: Areas.Record): Set<Square> = ask(r).squares
+
+    private fun ask(r: Areas.Record) = asks().firstOrNull { it.id == r.id && it.area == r.area } ?: Ask(r.id, r.area)
 
     private fun look(r: Areas.Record): Blocks {
         val at = generation()
         val began = clock()
-        val a = asks().firstOrNull { it.id == r.id && it.area == r.area } ?: Ask(r.id, r.area)
+        val a = ask(r)
         val b = Blocks(a.squares.filterTo(LinkedHashSet()) { whole(a, it) })
         last[r.id] = Last(r.area, at, clock(), clock() - began, b)
         if (last.size > MOST) last.keys.retainAll(unfinished().mapTo(HashSet()) { it.id })

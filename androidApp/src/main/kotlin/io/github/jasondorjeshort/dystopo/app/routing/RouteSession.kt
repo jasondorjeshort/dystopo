@@ -481,6 +481,9 @@ object RouteSession {
         /** T578b: the blocks to build once the download that [waits] names has ended ([RouteSteps.Outcome.loading]). */
         var loading: Set<Square> = emptySet()
 
+        /** T573b: of [waits] the download that still brings ground on the way ([RoutePieces.coming]): the route is planned again when it ends, and the card does not speak of it. */
+        var brings: String? = null
+
         /** T578b: what the phone had when this was planned ([RoutePlanner.standing]). */
         var standing: Any? = null
 
@@ -491,7 +494,7 @@ object RouteSession {
         val blamed: Boolean get() = notReady != null || (result as? RouteResult.Failed)?.details?.get("reason") == "area-building"
 
         /** T578c: [line], when a build goes on after which the app plans the route again; null when nothing is waited for, or the failure has a reason of its own. */
-        val awaited: String? get() = line.takeIf { blamed && waits.isNotEmpty() }
+        val awaited: String? get() = line.takeIf { blamed && waits.any { it.first != brings || loading.isNotEmpty() } }
     }
 
     /** [worded], and what the route waits for of a download at work under it. */
@@ -501,10 +504,12 @@ object RouteSession {
     ): Answer {
         var loading: Map<Square, String> = emptyMap()
         var course = before
+        val brings = runCatching { RoutePieces.coming(fromLat to fromLon, toLat to toLon) }.getOrNull()?.let(GraphBuilds::downloadId) // before the plan, as it may end meanwhile
         val standing = runCatching { RoutePlanner.standing() }.getOrNull() // before the plan: a build that ends during it changes this
         val a = worded(fromLat, fromLon, toLat, toLon, travel, name, waitMs, fromAs, toAs, asks, before) { loading = it.loading; course = it.course }.also { it.standing = standing; it.course = course }
-        if (loading.isEmpty() || a.waits.any { it.first == RouteAsk.ID }) return a // its own pieces come first, and it looks again then
-        return Answer(a.result, a.line, a.waits + loading.values.toSet().map { GraphBuilds.downloadId(it) to ROUTE_ASK_NAME }, a.notReady).also { it.loading = loading.keys; it.standing = standing; it.course = course }
+        val ends = loading.values.map(GraphBuilds::downloadId).toSet() + listOfNotNull(brings)
+        if (ends.isEmpty() || a.waits.any { it.first == RouteAsk.ID }) return a // its own pieces come first, and it looks again then
+        return Answer(a.result, a.line, a.waits + ends.map { it to ROUTE_ASK_NAME }, a.notReady).also { it.loading = loading.keys; it.brings = brings; it.standing = standing; it.course = course }
     }
 
     /** Plans and words the answer; touches neither the card, the saved route, the line nor the camera. Blocking. */
@@ -654,7 +659,7 @@ object RouteSession {
         val s = fromEnd ?: return
         val e = toEnd ?: return
         for ((id, build) in a.waits) {
-            val w = ReplanWait(id, build, s, e, travel, name, planId, line, blamed = planId != null || a.blamed, blocks = if (GraphBuilds.isDownload(id)) a.loading else emptySet(), standing = a.standing, course = a.course)
+            val w = ReplanWait(id, build, s, e, travel, name, planId, line, blamed = planId != null || a.blamed, blocks = if (GraphBuilds.isDownload(id)) a.loading else emptySet(), standing = a.standing, course = a.course, brings = id == a.brings)
             GraphBuilds.whenEnded(id) { how -> worker.execute { settle(w, how) } }
         }
     }
@@ -1261,7 +1266,7 @@ internal class Settling(private val on: On) {
             ReplanStep.DROP -> on.did(w, how, "dropped")
             ReplanStep.HOLD -> { on.did(w, how, "held"); on.later { settle(w, how) } }
             ReplanStep.RUN ->
-                if (GraphBuilds.isDownload(w.id)) on.downloaded(w, how)
+                if (GraphBuilds.isDownload(w.id)) { if (w.brings && w.plansAgain(how, on.standing())) on.replan(w, how) else on.downloaded(w, how) }
                 else if (w.plansAgain(how, on.standing())) on.replan(w, how)
                 else if (how == GraphBuilds.End.READY || how == GraphBuilds.End.GONE) { // a build that brought nothing: another plan would end here again
                     if (w.line != MAP_UPDATED) on.say(w, askEndedLine(GraphBuilds.End.FAILED, found = w.planId != null))

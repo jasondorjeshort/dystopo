@@ -598,7 +598,7 @@ internal class Reconciler(
         ledger.retain({ it in s.areas }) { s.wanted.depth(it) != null }
         // A cancel that a kill cut short, after the record.
         for (t in taps) s.areas[t.area].let { if (it == null || it.cancelled) end(t.area, t) }
-        for (id in taps.flatMapTo(HashSet()) { it.broughtBy }) if (s.areas[id]?.cancelled == true) end(id, taps.firstOrNull { it.area == id })
+        for (id in taps.flatMapTo(HashSet()) { it.broughtBy }) if (s.areas[id].let { it == null || it.cancelled }) end(id, taps.firstOrNull { it.area == id })
         if (paused || pace?.shut == true) return false
         val src = source() ?: return false
         if (!src.ready()) return false
