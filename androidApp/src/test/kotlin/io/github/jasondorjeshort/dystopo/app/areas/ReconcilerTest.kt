@@ -240,7 +240,7 @@ class ReconcilerTest {
         /** The run that a wake asked for. */
         var queued: Runnable? = null
         var onBegan: () -> Unit = {}
-        val loop = Reconciler(
+        val loop: Reconciler = Reconciler(
             store, held, this, releases, asks, ledger, { src }, dropLoose = { l -> step("drop loose", null); l.forEach { w.loose -= it } }, day = limit,
             maps = { maps(it) }, givenUp = { w.givenUp }, now = { w.clock }, parallel = parallel, pool = tilePool, execute = { queued = it },
         )
@@ -297,7 +297,7 @@ class ReconcilerTest {
         fun later(id: String, depth: Int) = change(id) { it.copy(held = depth) }
         fun unsettle(id: String) = change(id) { it.copy(settled = false) }
         fun unpin(id: String) = change(id) { it.copy(pinned = false) }
-        fun cancel(id: String) = loop.cancel(id)
+        fun cancel(id: String) { loop.cancel(id) }
 
         /** A start of the job, or a wake [by] another: until it rests. What the user does next is later than all that was fetched. */
         fun rest(by: Reconciler.Waker = Reconciler.Waker.JOB) {
