@@ -1,0 +1,462 @@
+package io.github.jasondorjeshort.dystopo.app.areas
+
+import io.github.jasondorjeshort.dystopo.areas.AreaAsk
+import io.github.jasondorjeshort.dystopo.areas.AreaLimit
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
+import io.github.jasondorjeshort.dystopo.areas.Want
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** T573a: what the loop reads of a record and writes into it ([LoopRecords]), with a list in memory. A box at Mount Rainier, public. */
+class LoopRecordsTest {
+    private val dir: File = Files.createTempDirectory("loop-records").toFile()
+    private val mb = 1024L * 1024L
+
+    @AfterTest
+    fun cleanup() { dir.deleteRecursively() }
+
+    private class Book : AreaBook {
+        override val lock = Any()
+        var all: List<Areas.Record> = emptyList()
+        var readable = true
+        var disk = true
+        override var count = 0L
+        override var saved = true
+        val writes = ArrayList<Areas.Record>()
+
+        override fun records(): List<Areas.Record>? = all.takeIf { readable }
+
+        override fun update(id: String, by: (Areas.Record) -> Areas.Record): Areas.Record? {
+            val old = all.firstOrNull { it.id == id } ?: return null
+            val new = by(old)
+            if (new == old) return old
+            all = all.map { if (it.id == id) new else it }
+            saved = disk
+            count++
+            writes += new
+            return new
+        }
+
+        override fun remove(id: String) { all = all.filterNot { it.id == id } }
+
+        fun one() = all.single()
+    }
+
+    private class App(val book: Book) : LoopApp {
+        var gate = false
+        override var budgetMb = 1024L
+        override val pinnedBytes: Long get() = book.all.filter { it.pinned }.sumOf { it.bytes }
+        var cost = LoopApp.Cost(0L)
+        var held = LoopApp.Held(700L, 7)
+        override val server: String? = "home"
+        override var public = false
+        var version = "v1"
+        var changes = 0L
+        val began = ArrayList<Boolean>()
+        val ended = ArrayList<Pair<Areas.Record?, Boolean>>()
+
+        override fun want(r: Areas.Record) = Want(r.id, r.name, r.createdAt, emptyList())
+        override fun pending(id: String) = gate
+        override fun files(id: String): BlockSet? = null
+        override fun cost(r: Areas.Record) = cost
+        override fun held(r: Areas.Record) = held
+        override fun estimate(r: Areas.Record) = 900L
+        override fun versions() = mapOf("home" to mapOf("osm" to version))
+        override fun versionChanges() = changes
+        override fun began(r: Areas.Record, auto: Boolean) { began += auto }
+        override fun ended(id: String, r: Areas.Record?, end: Reconciler.Ended, auto: Boolean) { ended += r to auto }
+    }
+
+    /** One process over the list [book]. */
+    private inner class Phone(val book: Book, name: String = "asks") {
+        var clock = 1_000_000L
+        val app = App(book)
+        val asks = Asks(File(dir, name), now = { clock })
+        val loop = LoopRecords(book, app, asks) { clock }
+
+        fun area() = loop.list()!!.areas.single()
+
+        /** One pass as the loop makes it; null when the record refuses it. */
+        fun pass(reason: Reconciler.Reason, left: Int? = 0, tap: Boolean = false, back: Int = 0, fetched: Int = 0, failed: Int = 0, edges: Int = 0, silent: Boolean = false, why: String? = null): Areas.Record? {
+            val t = if (!tap) null else { loop.tapped(book.one().id); asks.tap(book.one().id) }
+            val a = area()
+            if (!loop.began(a, t)) return null
+            clock += 5_000
+            loop.ended(a, Reconciler.Ended(reason, t, left, back, fetched, failed, 0, false, why, silent, edges))
+            return book.one()
+        }
+    }
+
+    private fun box(depth: Int = 14) = AreaOfInterest(AreaShape.Box(-121.80, 46.83, -121.72, 46.88), 8, depth, demMaxZoom = 11)
+    private fun rec(state: String = "done", bytes: Long = 0L) = Areas.Record("a", "Rainier", box(), 5L, state = state, bytes = bytes, versions = if (state == "pending") emptyMap() else mapOf("home" to mapOf("osm" to "v0")))
+    private fun phone(vararg r: Areas.Record) = Phone(Book().also { it.all = r.toList() })
+    private val raise = Areas.Record.Raise(8, 12, 11, deferred = false)
+
+    @Test
+    fun aListThatCannotBeReadIsNoList() {
+        val p = phone(rec())
+        p.book.readable = false
+        assertNull(p.loop.list())
+    }
+
+    @Test
+    fun aRecordIsReadAsTheLoopNeedsIt() {
+        fun of(r: Areas.Record) = phone(r).area()
+        of(rec()).let {
+            assertTrue(it.done && it.pinned && it.refreshes && !it.resumes && !it.cancelled && !it.settled)
+            assertEquals(AreaAsk.of(box()), it.kept)
+            assertEquals(it.kept, it.asked)
+        }
+        assertTrue(of(rec().copy(blocksOnly = true)).settled)
+        for (s in listOf("pending", "downloading", "partial")) of(rec(s)).let { assertTrue(!it.done && it.resumes, s) }
+        for (s in listOf("failed", "cancelled")) assertFalse(of(rec(s)).resumes, s)
+        assertFalse(of(rec("partial").copy(cancelled = true)).resumes)
+        for (stop in listOf(AutoResume.STOP_CAP, AutoResume.STOP_FAILURES)) assertFalse(of(rec("partial").copy(autoResume = AutoResume(stopped = stop))).resumes, stop)
+        // A refusal waits for another budget.
+        assertFalse(of(rec("partial").copy(autoResume = AutoResume(stopped = AutoResume.STOP_REFUSED, budgetMb = 1024))).resumes)
+        assertTrue(of(rec("partial").copy(autoResume = AutoResume(stopped = AutoResume.STOP_REFUSED, budgetMb = 512))).resumes)
+        // An area in parts.
+        assertTrue(of(rec("partial").copy(parts = Areas.Record.Parts(3, saved = 1, started = true))).resumes)
+        assertFalse(of(rec("partial").copy(parts = Areas.Record.Parts(3, saved = 1))).resumes)
+        assertTrue(of(rec().copy(parts = Areas.Record.Parts(3, saved = 1, updating = true))).done)
+        // A map's row and peak names want no block.
+        assertNull(of(rec().copy(pack = "x.pmtiles")).kept)
+    }
+
+    @Test
+    fun whatARaiseHoldsIsAskedForWhileItWaits() {
+        val later = phone(rec().copy(raise = raise.copy(deferred = true))).area()
+        assertTrue(later.done)
+        assertEquals(AreaAsk.of(box()), later.kept)
+        assertEquals(12, later.asked!!.mapDepth)
+        val started = phone(rec("partial").copy(raise = raise)).area()
+        assertTrue(!started.done && started.resumes)
+        assertEquals(14, started.asked!!.mapDepth)
+    }
+
+    @Test
+    fun aRecordOfANewerAppIsKeptAndNeverAsked() {
+        val a = phone(rec().copy(opaque = Areas.Record.Opaque(mapOf("id" to "a"), "newer"))).area()
+        assertNotNull(a.kept)
+        assertNull(a.asked)
+        assertFalse(a.askable || a.resumes || a.refreshes)
+    }
+
+    @Test
+    fun aCancelIsOnTheDiskOrThrown() {
+        val p = phone(rec("partial"))
+        assertFalse(p.loop.setCancelled("a", true))
+        assertEquals("cancelled" to true, p.book.one().let { it.state to it.cancelled })
+        assertTrue(p.loop.setCancelled("a", false))
+        assertEquals("partial" to false, p.book.one().let { it.state to it.cancelled })
+        assertFalse(p.loop.setCancelled("gone", true))
+        val before = p.book.one()
+        p.book.disk = false
+        assertFailsWith<IOException> { p.loop.setCancelled("a", true) }
+        assertEquals(before, p.book.one())
+    }
+
+    @Test
+    fun aCancelledUpdateLeavesTheAreaDoneAndARaiseWaits() {
+        val p = phone(rec())
+        p.loop.setCancelled("a", true)
+        assertEquals("done" to true, p.book.one().let { it.state to it.cancelled })
+        val q = phone(rec("downloading").copy(raise = raise))
+        q.loop.setCancelled("a", true)
+        q.book.one().let { assertEquals(listOf("done", false, true), listOf(it.state, it.cancelled, it.raise!!.deferred)) }
+        assertTrue(q.area().done)
+    }
+
+    @Test
+    fun aPassWithNothingLeftIsDone() {
+        val p = phone(rec("pending"))
+        p.app.held = LoopApp.Held(123_456L, 78)
+        val r = p.pass(Reconciler.Reason.DONE, tap = true, fetched = 78)!!
+        assertEquals("done", r.state)
+        assertEquals(listOf<Any?>(123_456L, 78, 900L, 5_000L), listOf(r.bytes, r.tiles, r.estimateBytes, r.downloadMs))
+        assertTrue(r.error == null && r.autoResume == null && r.parts == null && r.cursor == null && r.raise == null)
+        assertTrue(p.area().settled, "its blocks say how it stands")
+        assertEquals("v1", r.versions["home"]!!["osm"])
+        assertEquals("downloading", p.book.writes[0].state)
+    }
+
+    /** Edge blocks alone are no fault: the area is finished without them. */
+    @Test
+    fun edgesLeaveAnAreaDone() {
+        assertEquals("done", phone(rec("partial")).pass(Reconciler.Reason.DONE, edges = 4, fetched = 1)!!.state)
+    }
+
+    @Test
+    fun theVersionsOfASourceThatChangedMeanwhileAreNotClaimed() {
+        val p = phone(rec())
+        val a = p.area()
+        val t = p.asks.tap("a")
+        p.loop.began(a, t)
+        p.app.changes++
+        p.app.version = "v2"
+        p.loop.ended(a, Reconciler.Ended(Reconciler.Reason.DONE, t, 0, 0, 9, 0, 9, false, null))
+        assertEquals("v0", p.book.one().versions["home"]!!["osm"])
+    }
+
+    @Test
+    fun anUpdateCutShortLeavesTheAreaDone() {
+        for (end in Reconciler.Reason.entries) for (left in listOf(3, 0)) {
+            if (end == Reconciler.Reason.DONE && left == 0) continue
+            val r = phone(rec()).pass(end, left = left, tap = true, fetched = 2, why = "why")!!
+            assertEquals("done", r.state, "$end")
+            assertEquals("v0", r.versions["home"]!!["osm"], "$end")
+        }
+    }
+
+    /** The automatic refresh writes nothing but its whole end. */
+    @Test
+    fun anAutomaticRefreshCutShortWritesNothing() {
+        for (end in Reconciler.Reason.entries) {
+            val p = phone(rec().copy(blocksOnly = true))
+            val before = p.book.one()
+            assertEquals(before, p.pass(end, left = 3, fetched = 2, failed = 1, why = "why"), "$end")
+            assertEquals(0, p.book.writes.size, "$end")
+            assertEquals(listOf(true), p.app.began)
+            assertEquals(true, p.app.ended.single().second)
+        }
+        val p = phone(rec())
+        assertEquals("v1", p.pass(Reconciler.Reason.DONE)!!.versions["home"]!!["osm"])
+        assertNull(p.book.one().downloadMs, "no download of the user's")
+    }
+
+    @Test
+    fun aPassThatLookedAtEveryBlockLetsTheBlocksSpeak() {
+        val p = phone(rec())
+        assertTrue(p.pass(Reconciler.Reason.DONE, left = 3)!!.byBlocks)
+        assertFalse(phone(rec()).pass(Reconciler.Reason.NETWORK, left = 3)!!.byBlocks)
+        assertFalse(phone(rec()).pass(Reconciler.Reason.DONE, left = 3, silent = true)!!.byBlocks, "it asked nobody")
+    }
+
+    @Test
+    fun aRefusedTapLeavesNothing() {
+        val p = phone(rec("pending"))
+        p.app.cost = LoopApp.Cost(2048 * mb)
+        assertNull(p.pass(Reconciler.Reason.DONE, tap = true))
+        assertEquals(emptyList(), p.book.all)
+        assertEquals(emptyList(), p.app.began)
+    }
+
+    @Test
+    fun aPassOverTheBudgetSaysSoAndWaitsForAnother() {
+        val p = phone(rec("partial", bytes = 100 * mb))
+        p.app.cost = LoopApp.Cost(1000 * mb)
+        assertNull(p.pass(Reconciler.Reason.DONE))
+        p.book.one().let { assertEquals("partial" to AutoResume.STOP_REFUSED, it.state to it.autoResume?.stopped); assertTrue("over its 1 GB" in it.error!!, it.error) }
+        assertFalse(p.area().resumes)
+        p.app.budgetMb = 4096
+        assertTrue(p.area().resumes)
+        assertEquals("done", p.pass(Reconciler.Reason.DONE)!!.state)
+        // The automatic refresh leaves no word behind.
+        val q = phone(rec(bytes = 1000 * mb))
+        q.app.cost = LoopApp.Cost(500 * mb, replaces = 100 * mb)
+        assertNull(q.pass(Reconciler.Reason.DONE))
+        assertEquals(0, q.book.writes.size)
+        // What it replaces goes, and so it fits.
+        q.app.cost = LoopApp.Cost(500 * mb, replaces = 500 * mb)
+        assertNotNull(q.pass(Reconciler.Reason.DONE))
+    }
+
+    @Test
+    fun anUpdateOfTheElevationAloneSaysSoInItsRefusal() {
+        val p = phone(rec(bytes = 1000 * mb))
+        p.app.cost = LoopApp.Cost(500 * mb, elevationOnly = true)
+        assertNull(p.pass(Reconciler.Reason.DONE, tap = true))
+        assertTrue(p.book.one().error!!.startsWith("Updating this area's elevation adds about"), p.book.one().error)
+        assertEquals("done", p.book.one().state)
+    }
+
+    @Test
+    fun anUnpinnedAreaIsPinnedOnceItFits() {
+        val p = phone(rec(bytes = 600 * mb).copy(pinned = false))
+        p.app.budgetMb = 500
+        assertNull(p.pass(Reconciler.Reason.DONE, tap = true), "its own tiles count anew")
+        assertFalse(p.book.one().pinned)
+        p.app.budgetMb = 700
+        assertTrue(p.pass(Reconciler.Reason.NETWORK, left = 1, tap = true)!!.pinned)
+    }
+
+    @Test
+    fun aTapForgetsWhatStoppedTheLastOne() {
+        val p = phone(rec("partial").copy(error = "x", autoResume = AutoResume(failures = 5, stopped = AutoResume.STOP_FAILURES), parts = Areas.Record.Parts(3, 1)))
+        p.loop.tapped("a")
+        p.book.one().let { assertTrue(it.error == null && it.autoResume == null && it.parts == null) }
+        assertTrue(p.area().resumes)
+    }
+
+    @Test
+    fun aSpentGrantSaysWhichLimitAndWaitsForATap() {
+        for (update in listOf(true, false)) for (tiles in listOf(true, false)) {
+            val p = phone(rec(if (update) "done" else "partial"))
+            p.app.public = true
+            p.loop.tapped("a")
+            val t = p.asks.tap("a")
+            val a = p.area()
+            assertTrue(p.loop.began(a, t))
+            if (tiles) repeat(AreaLimit.DIRECT_MAX_TILES.toInt()) { p.asks.take("a", Reconciler.HOST) } else { p.asks.take("a", Reconciler.HOST); p.asks.got("a", Reconciler.HOST, AreaLimit.DIRECT_MAX_BYTES) }
+            p.loop.ended(a, Reconciler.Ended(Reconciler.Reason.GRANT, t, 9, 0, 100, 0, 0, false, null))
+            val r = p.book.one()
+            assertEquals(if (update) "done" else "partial", r.state)
+            assertEquals(AutoResume.STOP_CAP, r.autoResume?.stopped)
+            val action = if (update) "Update" else "Continue"
+            assertEquals(
+                "Stopped at ${if (tiles) "3,000 map tiles" else "50 MB"}, the most the public map source allows a download; the tiles fetched so far are kept. $action fetches the rest as a new download.", r.error,
+            )
+            assertNull(p.asks.of("a"), "the tap is done with")
+            assertFalse(p.area().resumes)
+        }
+    }
+
+    @Test
+    fun aLostNetworkKeepsTheTapAndCountsNoFailure() {
+        for (end in listOf(Reconciler.Reason.NETWORK, Reconciler.Reason.FULL, Reconciler.Reason.PAUSED)) {
+            val p = phone(rec("partial"))
+            var r = p.pass(end, left = 9, tap = true)!!
+            repeat(8) { r = p.pass(end, left = 9)!! }
+            assertEquals("partial", r.state)
+            assertEquals(0 to null, r.autoResume!!.let { it.failures to it.stopped })
+            assertEquals(mapOf(Reconciler.Reason.NETWORK to RESUME_STALLED, Reconciler.Reason.FULL to PHONE_FULL, Reconciler.Reason.PAUSED to RESUME_PAUSED)[end], r.error)
+            assertNotNull(p.asks.of("a"))
+            assertTrue(p.area().resumes)
+        }
+    }
+
+    @Test
+    fun aDownloadThatKeepsFailingStopsAfterFive() {
+        for (update in listOf(false, true)) {
+            val p = phone(rec(if (update) "done" else "partial"))
+            p.loop.tapped("a")
+            val t = p.asks.tap("a")
+            fun once(fetched: Int): Areas.Record {
+                val a = p.area()
+                assertTrue(p.loop.began(a, t))
+                p.loop.ended(a, Reconciler.Ended(Reconciler.Reason.FAILING, t, 9, 0, fetched, 4, 0, false, null))
+                return p.book.one()
+            }
+            repeat(4) { assertEquals("4 tiles could not be fetched.", once(0).error) }
+            assertNotNull(p.asks.of("a"))
+            once(1) // a tile that came begins the count anew
+            repeat(4) { assertNull(once(0).autoResume!!.stopped) }
+            val r = once(0)
+            assertEquals(AutoResume.STOP_FAILURES, r.autoResume!!.stopped)
+            assertEquals(if (update) "The update kept failing, so it stopped trying. Update tries again." else RESUME_STOPPED, r.error)
+            assertNull(p.asks.of("a"))
+            assertFalse(p.area().resumes)
+        }
+    }
+
+    /** What failed three times is not asked for again by itself: the row says how many, and the area waits for a tap. */
+    @Test
+    fun anAreaOfWhichOnlyHeldBackBlocksAreLeftWaitsForATap() {
+        val p = phone(rec("partial"))
+        val r = p.pass(Reconciler.Reason.DONE, left = 0, back = 2, failed = 1, tap = true)!!
+        assertEquals("partial" to "1 tile could not be fetched.", r.state to r.error)
+        assertFalse(p.area().resumes)
+        assertNull(p.asks.of("a"))
+        assertEquals(RESUME_STOPPED, phone(rec("partial")).pass(Reconciler.Reason.DONE, left = 0, back = 2)!!.error, "none was asked for this time")
+    }
+
+    @Test
+    fun aCrashAtTheSameBlockStopsAfterFive() {
+        for (update in listOf(false, true)) {
+            val book = Book().also { it.all = listOf(rec(if (update) "done" else "partial")) }
+            fun start(tiles: Int): Boolean { // a new process, killed within its pass
+                val p = Phone(book, "crash-$update")
+                if (p.asks.of("a") == null) return false
+                p.app.held = LoopApp.Held(1L, tiles)
+                repairedAtStart(book.one(), null)?.let { r -> book.update("a") { r } }
+                return p.loop.began(p.area(), p.asks.of("a"))
+            }
+            Phone(book, "crash-$update").asks.tap("a")
+            repeat(4) { assertTrue(start(5)) }
+            assertTrue(start(6), "it got further")
+            repeat(4) { assertTrue(start(6), "$it") }
+            assertFalse(start(6))
+            assertEquals(if (update) "The update kept failing, so it stopped trying. Update tries again." else RESUME_STOPPED, book.one().error)
+            assertEquals(if (update) "done" else "partial", book.one().state)
+            assertEquals(AutoResume.STOP_FAILURES, book.one().autoResume!!.stopped)
+        }
+    }
+
+    /** Two passes of one process at the same place are no crash. */
+    @Test
+    fun aSecondPassOfTheSameProcessIsNoCrash() {
+        val p = phone(rec("partial"))
+        repeat(9) { assertTrue(p.loop.began(p.area(), null)) }
+        assertEquals(0, p.book.one().autoResume!!.failures)
+    }
+
+    @Test
+    fun aCancelDuringThePassIsKeptByItsEnd() {
+        for (state in listOf("partial", "done")) {
+            val p = phone(rec(state))
+            val t = p.asks.tap("a")
+            val a = p.area()
+            p.loop.began(a, t)
+            p.loop.setCancelled("a", true)
+            p.loop.ended(a, Reconciler.Ended(Reconciler.Reason.CANCELLED, t, 9, 0, 3, 0, 0, false, null))
+            p.book.one().let { assertEquals(listOf(if (state == "done") "done" else "cancelled", true, null, null), listOf(it.state, it.cancelled, it.error, it.autoResume)) }
+        }
+    }
+
+    /** The rest is there while a raise waits, so that Later is not lost at the next refresh. */
+    @Test
+    fun aRefreshKeepsARaiseLeftForLater() {
+        val p = phone(rec().copy(raise = raise.copy(deferred = true)))
+        assertEquals(true, p.pass(Reconciler.Reason.DONE, tap = true)!!.raise?.deferred)
+        val q = phone(rec("partial").copy(raise = raise))
+        assertNull(q.pass(Reconciler.Reason.DONE, tap = true)!!.raise)
+    }
+
+    @Test
+    fun anUnfinishedAreaOnThePublicHostWaitsForATap() {
+        val p = phone(rec("partial").copy(error = "x"))
+        p.loop.waitForTaps()
+        assertEquals("x", p.book.one().error, "a server is asked without one")
+        p.app.public = true
+        p.asks.tap("a")
+        p.loop.waitForTaps()
+        assertEquals("x", p.book.one().error, "it has one")
+        p.asks.drop("a")
+        p.loop.waitForTaps()
+        p.book.one().let {
+            assertEquals("Not finished. The public map source is asked only after a tap: Continue fetches the rest.", it.error)
+            assertEquals("partial" to AutoResume.STOP_CAP, it.state to it.autoResume?.stopped)
+        }
+        val n = p.book.writes.size
+        p.loop.waitForTaps()
+        assertEquals(n, p.book.writes.size)
+        // What says another reason keeps it, and so does a finished area.
+        for (r in listOf(rec(), rec("partial").copy(cancelled = true, error = "y"), rec("partial").copy(error = "y", autoResume = AutoResume(stopped = AutoResume.STOP_FAILURES)))) {
+            val q = phone(r)
+            q.app.public = true
+            q.loop.waitForTaps()
+            assertEquals(r, q.book.one())
+        }
+    }
+
+    @Test
+    fun aRemovedAreaIsOnlyToldOf() {
+        val p = phone(rec("partial"))
+        val a = p.area()
+        p.loop.began(a, null)
+        p.book.all = emptyList()
+        p.loop.ended(a, Reconciler.Ended(Reconciler.Reason.GONE, null, null, 0, 3, 0, 0, false, null))
+        assertEquals(listOf<Pair<Areas.Record?, Boolean>>(null to false), p.app.ended)
+    }
+}

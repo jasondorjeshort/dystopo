@@ -113,6 +113,10 @@ internal class Asks(
     @Synchronized
     fun left(area: String, host: String): Boolean = used(area, host)?.let { it.tiles < AreaLimit.DIRECT_MAX_TILES && !AreaLimit.directBytesReached(it.bytes, it.largest, inFlight) } ?: false
 
+    /** Whether it was the requests that spent [area]'s grant at [host]; else its bytes. */
+    @Synchronized
+    fun outOfTiles(area: String, host: String): Boolean = used(area, host)?.let { it.tiles >= AreaLimit.DIRECT_MAX_TILES } ?: false
+
     /** After a start the figure on the disk is what was used. */
     private fun used(area: String, host: String): Used? {
         val t = of(area) ?: return null
