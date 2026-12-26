@@ -322,9 +322,9 @@ class AreaRemovalTest {
         assertEquals(listOf(1, 1), text("Areas").let { listOf(it.times("records.remove("), it.times("records.clear()")) })
         // Written down first, then the files.
         val remove = text("AreaRemoval").substringAfter("fun Areas.remove(").substringBefore("\n}")
-        val order = listOf("letGo(", "AreaLoop.removed(", "manifestFile(r.id).delete()", "AreaLoop.free(", "cache.clearWhere(").map { remove.indexOf(it) }
+        val order = listOf("letGo(", "AreaLoop.removed(", "manifestFile(r.id).delete()", "AreaLoop.free(", "clearLeft(").map { remove.indexOf(it) }
         assertEquals(order.sorted(), order)
-        assertTrue(order.first() >= 0)
+        assertTrue(order.all { it >= 0 }, "$order")
     }
 
     /** T573a: whoever writes an entry down for himself gives it back at his end, however he ends, or nobody deletes before the next start. */
