@@ -289,7 +289,8 @@ object OnlinePeaks {
 
         // 2. Refused before any request.
         val area = areaFor(lat, lon, rangeM, wanted.minOf { it.z })
-        val old = Areas.get(area.id)?.takeIf { it.id == area.id && isPeakRecord(it) }
+        val old = Areas.of(area)?.takeIf { isPeakRecord(it) }
+        val id = old?.id ?: area.id // T573c: an earlier release's read may have another
         if (toFetch.isNotEmpty()) {
             val estimate = toFetch.sumOf { AreaManifest.estimate(AreaManifest.ROUTE_OSM, it.z) }
             val overBudget = runCatching {
@@ -373,13 +374,13 @@ object OnlinePeaks {
         )
         val named = area.withName(name)
         val manifest = AreaManifest(
-            area.id, name, named, AreaManifest.STATUS_READY, listOf(item), source = if (direct) "phone (public sources)" else "phone",
+            id, name, named, AreaManifest.STATUS_READY, listOf(item), source = if (direct) "phone (public sources)" else "phone",
             generatedAt = java.time.Instant.now().toString(),
         )
         val saved = synchronized(Areas) {
             Areas.saveManifest(manifest) // T573c: with its row, for a Remove of the same view may be under way
             Areas.put(Areas.Record(
-                id = area.id, name = name, area = named, createdAt = old?.createdAt ?: System.currentTimeMillis(), pinned = true, state = "done",
+                id = id, name = name, area = named, createdAt = old?.createdAt ?: System.currentTimeMillis(), pinned = true, state = "done",
                 source = fetcher.server, bytes = allBytes, estimateBytes = allBytes, tiles = total, downloadMs = (old?.downloadMs ?: 0L) + ms,
                 versions = old?.versions?.takeIf { it.isNotEmpty() } ?: fetcher.currentVersions(),
             ))
@@ -387,8 +388,8 @@ object OnlinePeaks {
         }
         // T569: only now that the row reads the new ones; one another kept read still reads there stays.
         if (left.isNotEmpty()) {
-            for (key in unread(left, readsBut(area.id), saved)) cache.remove(key)
+            for (key in unread(left, readsBut(id), saved)) cache.remove(key)
         }
-        return done(Result(wanted.size, fromCache, fetched.size, missing.get(), failed.get(), bytes.get(), maxInFlight.get(), ms, null, limitMb, area.id, name, total, ua, direct, capStopped.get(), lastError.get()))
+        return done(Result(wanted.size, fromCache, fetched.size, missing.get(), failed.get(), bytes.get(), maxInFlight.get(), ms, null, limitMb, id, name, total, ua, direct, capStopped.get(), lastError.get()))
     }
 }

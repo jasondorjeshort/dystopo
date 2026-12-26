@@ -178,13 +178,15 @@ data class AreaOfInterest(val shape: AreaShape, val minZoom: Int, val maxZoom: I
     /**
      * `a` + 16 hex digits of the SHA-256 of the geometry and zooms (coordinates rounded to 1e-6 degrees). T157: a
      * [demMaxZoom] adds `:dem<z>` after the zooms (`...:8-14:dem13`); without one the canonical form is as before.
+     * T573c: the points of a line and of a ring as [json] writes them (to 1e-7 degrees), so an area has the id before it is written that it has
+     * once it is read back. Releases to v0.1.60 rounded once: a record of theirs may have an id its area does not have, and goes by its own.
      */
     val id: String
         get() {
             val canonical = when (shape) {
                 is AreaShape.Box -> "box:" + listOf(shape.west, shape.south, shape.east, shape.north).joinToString(",") { r6s(it) }
-                is AreaShape.Corridor -> "corridor:${r6s(shape.bufferM)}:" + shape.points.joinToString(";") { r6s(it.lat) + "," + r6s(it.lon) }
-                is AreaShape.Polygon -> "polygon:${r6s(shape.bufferM)}:" + shape.rings.joinToString("|") { ring -> ring.joinToString(";") { r6s(it.lat) + "," + r6s(it.lon) } }
+                is AreaShape.Corridor -> "corridor:${r6s(shape.bufferM)}:" + shape.points.joinToString(";") { written(it) }
+                is AreaShape.Polygon -> "polygon:${r6s(shape.bufferM)}:" + shape.rings.joinToString("|") { ring -> ring.joinToString(";") { written(it) } }
             } + ":$minZoom-$maxZoom" + (demMaxZoom?.let { ":dem$it" } ?: "")
             return "a" + Sha256.hex(canonical.encodeToByteArray()).take(16)
         }
@@ -204,6 +206,7 @@ data class AreaOfInterest(val shape: AreaShape, val minZoom: Int, val maxZoom: I
 
         private fun r7(d: Double) = round(d * 1e7) / 1e7
         private fun r6s(d: Double): String = (round(d * 1e6) / 1e6).toString()
+        private fun written(p: AreaPoint): String = r6s(r7(p.lat)) + "," + r6s(r7(p.lon))
 
         /**
          * Reads the JSON form (see the class comment); throws [IllegalArgumentException] with the reason. T157: a

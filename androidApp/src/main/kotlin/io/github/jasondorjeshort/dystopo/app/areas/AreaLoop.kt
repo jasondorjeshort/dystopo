@@ -89,11 +89,11 @@ internal object AreaLoop {
 
     /**
      * The user, or the app ([by]), asks for [area]; what [AreaDownload.start] answers. A new area is on the list at once and brings the roads for long
-     * routes of its countries, if the user asked for it: they come [with] it and spend its grant.
+     * routes of its countries, if the user asked for it: they come [with] it and spend its grant. [of]: the ask is that row's own.
      */
-    fun start(area: AreaOfInterest, name: String?, tripId: String?, contours: Boolean, by: Asks.By, with: String? = null): Map<String, Any?> {
+    fun start(area: AreaOfInterest, name: String?, tripId: String?, contours: Boolean, by: Asks.By, with: String? = null, of: String? = null): Map<String, Any?> {
         val fetcher = service.fetcher ?: throw IllegalStateException(AreaDownload.NO_SOURCE)
-        val old = Areas.get(area.id)
+        val old = recordFor(Areas.all(), area, of)
         check(old?.opaque == null) { "area ${old?.name}: ${NeedsNewerApp.USER_SENTENCE}" }
         val label = name ?: area.name ?: old?.name ?: defaultName(area, java.time.LocalDate.now())
         val r = askedRecord(old, area, label, fetcher.server, System.currentTimeMillis(), tripId, contours)
@@ -102,7 +102,7 @@ internal object AreaLoop {
         Log.i(TAG, "area ${r.name}: asked for by the ${by.key}")
         if (by == Asks.By.USER) {
             handOver(AreaDownload.TRIGGER_USER, r)
-            if (old == null || AreaDownload.neverStarted(old)) RoadsRows.afterAreaStart(area)
+            if (old == null || AreaDownload.neverStarted(old)) RoadsRows.afterAreaStart(area, r.id)
         }
         return answer(r)
     }

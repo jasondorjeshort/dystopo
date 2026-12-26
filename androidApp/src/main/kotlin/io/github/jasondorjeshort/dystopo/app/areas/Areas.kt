@@ -660,6 +660,12 @@ object Areas : VersionPins {
 
     fun get(id: String): Record? = all().firstOrNull { it.id == id || (id.length >= 4 && it.id.startsWith(id)) }
 
+    /** T573c: the record that stands for [area], whatever its id ([recordFor]); null: none. */
+    fun of(area: AreaOfInterest): Record? = recordFor(all(), area)
+
+    /** T573c: the id that [area] has on the list, or would get. */
+    fun idOf(area: AreaOfInterest): String = of(area)?.id ?: area.id
+
     @Synchronized
     fun put(r: Record) {
         load()
@@ -874,7 +880,7 @@ object Areas : VersionPins {
         val entry = try {
             letGo(ReleaseLog.Kind.DETAIL, old.id, done = { coverMemo.remove(old.id); AreaLoop.renamed(old.id, id) }) { all -> // a tap that waits goes along
                 val now = checkNotNull(all.firstOrNull { it.id == old.id }) { "no area '${old.id}'" }
-                check(id == old.id || all.none { it.id == id }) { DETAIL_TAKEN }
+                check(id == old.id || recordFor(all.filter { it.id != old.id }, area) == null) { DETAIL_TAKEN }
                 n = now.copy(id = id, area = area.withName(now.name), state = "done", raise = raise, cursor = null, autoResume = null, error = null, cancelled = false, heldInPart = false)
                 book.rekeyed(old.id, id) // T444c: the same want, edited (its local id kept; a raise held in `holding`)
                 saveManifest(manifest)

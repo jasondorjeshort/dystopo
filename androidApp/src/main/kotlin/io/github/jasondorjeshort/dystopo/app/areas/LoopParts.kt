@@ -187,9 +187,19 @@ internal class LoopTaps(
     }
 }
 
-/** T573c: the record of [all] that an ask for [area] goes to; [of]: the ask is a row's own, of that id. Pure. */
-@Suppress("UNUSED_PARAMETER")
-internal fun recordFor(all: List<Areas.Record>, area: AreaOfInterest, of: String? = null): Areas.Record? = area.id.let { id -> all.firstOrNull { it.id == id } }
+/**
+ * T573c: the record of [all] that an ask for [area] goes to; null: it is new. [of]: the ask is a row's own, of that id. Else the one with the area's
+ * id, or one of the same ground and zooms whose id is another: releases to v0.1.60 made some that their areas do not have once read back
+ * ([AreaOfInterest.id]). Such a row goes by its own id everywhere, and nobody makes a second one beside it. Pure.
+ */
+internal fun recordFor(all: List<Areas.Record>, area: AreaOfInterest, of: String? = null): Areas.Record? {
+    if (of != null) all.firstOrNull { it.id == of }?.let { return it }
+    val id = area.id
+    return all.firstOrNull { it.id == id } ?: all.firstOrNull { r ->
+        r.pack == null && r.opaque == null && r.area.kind == area.kind && // an id is work: what is cheap to tell first
+            listOf(r.area.minZoom, r.area.maxZoom, r.area.demMaxZoom) == listOf(area.minZoom, area.maxZoom, area.demMaxZoom) && r.area.id == id
+    }
+}
 
 /**
  * T573a: the record of [area] once it is asked for; [old] is the one it has. An area that is there keeps all it holds and stays finished if
