@@ -1038,6 +1038,7 @@ object RoutePlanner {
             override fun gaps(net: Network, r: RouteResult) = net.finder?.let { RouteStop.gaps(r, net.met(), (r as? RouteResult.Found)?.plan?.join == null || AppSettings.drivePreference.metric == DriveMetric.TIME, it::at) }.orEmpty()
             override fun left(net: Network, r: RouteResult) = net.finder?.let { RouteStop.left(r, gaps(net, r), net.left, it::at) } // T578c
             override fun lacks(net: Network, blocks: Collection<Square>) = net.finder?.takeIf { !net.remote() }?.let { f -> blocks.filter { f.at(it).missing } }.orEmpty()
+            override fun stands(was: Network, r: RouteResult.Found, now: Network) = was.finder?.let { a -> now.finder?.let { b -> RouteStop.stands(r, a::at, b::at) } } == true // T578d
             override fun soon(blocks: Collection<Square>) = blocks.size * RouteBlocks.PIECE_MS <= left()
             override fun check(net: Network, r: RouteResult): PieceFinder.Check? = net.finder?.let { p ->
                 p.check(when (r) {

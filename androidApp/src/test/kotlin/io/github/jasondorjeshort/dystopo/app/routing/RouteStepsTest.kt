@@ -34,6 +34,8 @@ class RouteStepsTest {
         held: Set<Square> = emptySet(), val failing: Set<Square> = emptySet(),
         /** T578d: what a drive over the major roads is like that is planned on these blocks. */
         joined: App.(Set<Square>) -> RouteSteps.Joined? = { null },
+        /** T578d: whether the pieces under a route that was found are there as they were. */
+        val stands: Boolean = true,
     ) : RouteSteps.On<Set<Square>> {
         private val onRoute = route
         private val onGaps = gaps
@@ -60,6 +62,7 @@ class RouteStepsTest {
         override fun left(net: Set<Square>, r: RouteResult) = onLeft(this, net)
         override fun lacks(net: Set<Square>, blocks: Collection<Square>) = blocks.filter { it !in pieces }
         override fun soon(blocks: Collection<Square>) = soon
+        override fun stands(was: Set<Square>, r: RouteResult.Found, now: Set<Square>) = stands
         override fun check(net: Set<Square>, r: RouteResult) = onCheck(this, net, r)
         private var steps = 0
         override fun ask(blocks: Collection<Square>): RouteAsk.State? = if (!builds || cancelled in 1..steps) null else { steps++; did += "ask"; asked += blocks; RouteAsk.State(blocks.toList(), RouteAsk.Plan(true)) }
@@ -242,6 +245,23 @@ class RouteStepsTest {
             assertEquals(3, app.routes, "then it runs on what is built again, and is no cheaper than before")
             assertEquals(emptyList(), out.gaps)
         }
+    }
+
+    /** A piece that came can only add ways: a plan on more of them that ends without one does not take the route away. */
+    @Test
+    fun aRouteThatWasFoundIsNotLostToAPieceBuiltAfterIt() {
+        val own = line(46.84)
+        for (cross in listOf(true, false)) {
+            val app = App({ if (routes == 1) own else stopped }, joined = { if (cross) clear(b) else null }, better = { listOf(b) }, gaps = { listOf(a) })
+            val out = app.run()
+            assertSame(own, out.result, "joined: $cross")
+            assertEquals(listOf(b), app.asked, "and nothing more is built for it")
+            assertEquals(2, app.routes)
+            assertEquals(emptyList(), out.gaps, "the card's line stays as it was")
+            assertEquals(true, out.did.last()["kept"])
+        }
+        val gone = App({ if (routes == 1) own else stopped }, joined = { clear(b) }, stands = false).run()
+        assertSame(stopped, gone.result, "its ground left the phone, or its pieces are others now: there is no route")
     }
 
     @Test

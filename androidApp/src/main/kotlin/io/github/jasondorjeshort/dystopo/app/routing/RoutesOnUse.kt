@@ -499,6 +499,13 @@ object RouteStop {
         return RouteSteps.Joined(p.join?.straight == true, holes.filter { it in own })
     }
 
+    /** T578d, pure (`RoutesOnUseTest`): whether the held blocks that [r] ran through with a piece ([was]) are all still held, with the same piece ([now]). */
+    fun stands(r: RouteResult.Found, was: (Square) -> PieceFinder.At, now: (Square) -> PieceFinder.At): Boolean =
+        RouteBlocks.along(r.plan.route.points.map { it.lat to it.lon }).all { s ->
+            val a = was(s)
+            !a.held || a.file == null || now(s).let { b -> b.held && b.file != null && b.key == a.key }
+        }
+
     /** The failures of two ends that are on the network and were not joined: a piece still to be built may join them. */
     val UNJOINED = setOf(RouteFailure.NOT_CONNECTED, RouteFailure.SEARCH_LIMIT, RouteFailure.ROADS_MISSING)
 
@@ -634,6 +641,9 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
 
         /** T578c: those of [blocks] that still have no piece. */
         fun lacks(net: N, blocks: Collection<Square>): List<Square>
+
+        /** T578d: whether every piece that [r] runs on, planned over [was], still answers over [now], the same one: then the way it goes is still there. */
+        fun stands(was: N, r: RouteResult.Found, now: N): Boolean
 
         /** Whether [blocks] are built before a route that was found without them needs to be shown. */
         fun soon(blocks: Collection<Square>): Boolean
