@@ -1,10 +1,12 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.DetailChange
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
 import java.io.File
@@ -68,6 +70,18 @@ class LargeAreaUpdateTest {
         // the lower path asks for no source (nor the network) before it frees the tiles
         val change = src.substring(src.indexOf("fun changeDetail("), src.indexOf("fun startRaise("))
         assertTrue(change.indexOf("Areas.applyDetail(r, change, raise = null") < change.indexOf("service.fetcher ?: throw"), "a lower runs before a source is required")
+    }
+
+    /** T573a: while the blocks cannot be counted, what a lower frees is about what the raise back would bring. */
+    @Test
+    fun whatALowerFreesIsAboutWhatTheRaiseBrings() {
+        val full = area.at(AreaDetail.FULL)
+        for (to in listOf(AreaDetail.LESS, AreaDetail.MEDIUM)) {
+            val dropped = DetailChange.droppedItems(AreaDownload.localManifest(full, "http://server.test"), DetailChange.of(full, full.at(to), demLo = 8))
+            val est = droppedEstimate(dropped, Blocks.wanted(listOf(AreaAsk.of(full))))
+            assertEquals(DetailChange.raiseManifest(DetailChange.of(full.at(to), full, demLo = 8)).bytes, est, to.key)
+            assertTrue(est > 0)
+        }
     }
 
     @Test

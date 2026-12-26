@@ -233,9 +233,16 @@ fun Areas.droppedBytes(r: Record, dropped: List<TilesItem>, count: Boolean = tru
         val rest = WantedBlocks { list.filter { it.id != r.id } }.now().most
         return linkedMapOf("own" to own + blockBytes(blocks, mine, itsCopies(r), from), "freed" to freed + blockBytes(blocks, mine, itsCopies(r), from, other = rest), "counted" to true)
     }.onFailure { Log.w(TAG, "counting the tiles a change frees failed", it) }
-    val est = dropped.sumOf { io.github.jasondorjeshort.dystopo.areas.DetailChange.estimateOf(it.route, it.tiles) }
+    val est = droppedEstimate(dropped, AreaLoop.asked(io.github.jasondorjeshort.dystopo.areas.AreaAsk.of(r.area)))
     return linkedMapOf("own" to est, "freed" to est, "counted" to false)
 }
+
+/** T573a: about how many bytes the zooms of [dropped] take in an area that asks for [asked]. Pure, tested. */
+internal fun droppedEstimate(dropped: List<TilesItem>, asked: io.github.jasondorjeshort.dystopo.areas.BlockSet): Long =
+    io.github.jasondorjeshort.dystopo.areas.BlockLayer.entries.sumOf { layer ->
+        val zooms = dropped.filter { it.route == layer.route }.flatMapTo(HashSet()) { it.tiles.keys }
+        asked.tilesByZoom(layer).entries.sumOf { (z, n) -> if (z in zooms) n * io.github.jasondorjeshort.dystopo.areas.AreaManifest.estimate(layer.route, z) else 0L }
+    }
 
 /**
  * T386: [r] at [change]'s target, its shape kept: what the change frees is counted first (the cache's index waited for when it
@@ -280,7 +287,7 @@ fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas
         )
         val m = manifest(n.id)
         val counted = if (lowering || raise != null) countBytes(n) else null
-        val after = update(n.id) { it.copy(bytes = counted ?: (it.bytes - ((before["own"] as? Long) ?: 0L)).coerceAtLeast(0L), tiles = m?.tileCount ?: it.tiles, estimateBytes = m?.bytes ?: it.estimateBytes) } ?: n
+        val after = update(n.id) { it.copy(bytes = counted ?: (it.bytes - ((before["own"] as? Long) ?: 0L)).coerceAtLeast(0L), tiles = m?.tileCount ?: it.tiles, estimateBytes = if (m == null) it.estimateBytes else areaFetch(askedOf(it.area, it.source), null).bytes) } ?: n
         val unheld = if (lowering) dropUnheld() else 0
         return after to linkedMapOf(
             "id" to after.id, "fromId" to r.id, "detail" to io.github.jasondorjeshort.dystopo.areas.AreaDetail.of(after.area)?.key, "zooms" to listOf(after.area.minZoom, after.area.maxZoom),

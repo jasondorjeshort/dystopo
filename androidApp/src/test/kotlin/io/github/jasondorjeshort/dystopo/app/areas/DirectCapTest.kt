@@ -1,11 +1,14 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.app.online.DirectSources
 import io.github.jasondorjeshort.dystopo.app.online.RegionDownload
+import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
@@ -58,6 +61,27 @@ class DirectCapTest {
         assertEquals(true, over.json()["refused"])
         // The elevation tiles are not the cap's: 2,999 vector tiles and 100 elevation tiles are 3,099 in all, allowed.
         assertEquals(3_099, ok.tiles)
+    }
+
+    /** T573b: a plan's size, count and refusals are those of the tiles that the loop asks for, not of a list with its margin at each zoom. */
+    @Test
+    fun aPlansFiguresAreTheTilesItsDownloadAsksFor() {
+        for (server in listOf(DirectSources.SERVER, "http://10.0.2.2:8787")) for (a in listOf(trip, area, area.at(AreaDetail.LESS))) {
+            val asked = askedOf(a, server)
+            val m = AreaDownload.localManifest(a, server)
+            fun plan(budgetMb: Long) = AreaDownload.Plan(a, m, "phone", 0, 0, budgetMb, direct = server == DirectSources.SERVER, asked = asked)
+            val p = plan(1_000_000)
+            val tiles = BlockLayer.entries.sumOf { asked.tiles(it) }
+            val bytes = BlockLayer.entries.sumOf { asked.bytes(it) }
+            assertTrue(tiles > 0 && tiles != m.tileCount.toLong(), "$tiles tiles, the list has ${m.tileCount}")
+            assertEquals(tiles to bytes, p.tiles.toLong() to p.bytes)
+            val j = p.json()
+            assertEquals(tiles, (j["perRoute"] as Map<*, *>).values.sumOf { ((it as Map<*, *>)["tiles"] as Number).toLong() })
+            assertEquals(asked.tiles(BlockLayer.MAP), ((j["cap"] as Map<*, *>)["vectorTiles"] as Number).toLong())
+            val mb = bytes / 1_048_576
+            assertNull(plan(mb + 1).refusal)
+            assertTrue(plan(mb - 1).refusal != null, "$bytes bytes in a budget of ${mb - 1} MB")
+        }
     }
 
     /** T573b: a drawn area over it is fetched all the same, by several taps, which the card and the plan say. */
@@ -182,7 +206,7 @@ class DirectCapTest {
         val small = CountrySizes.Entry(CountryMeasure(1L shl 20, 900, false, vectorTiles = 400), CountryMeasure(5L shl 20, 9_000, false, vectorTiles = 3_500), "a1", "a2", CountryMeasure(3L shl 20, 4_000, false, vectorTiles = 3_500), "a3")
         assertEquals(DETAIL_LESS, countryRow(small, 0, 0, 1_000_000, direct = true).detail)
         assertEquals(DETAIL_FULL, countryRow(small, 0, 0, 1_000_000, direct = false).detail)
-        assertEquals(7 * 500L, measureCounts(8..15, 8..14) { 500 }.vectorTiles) // seven vector zooms of 500
+        assertEquals(3L + 4 * 85, measureCounts(8..15, 8..14, (6..11).associateWith { if (it < 11) 1 else 4 } + (13 to 9)).vectorTiles) // a tile at z8, z9 and z10, four blocks
     }
 
     @Test
