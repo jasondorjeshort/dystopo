@@ -26,8 +26,8 @@ be is put back at the end):
   skipped, with what is lacking as its reason. `joined` (T578d) is asked for in the same way: circles D and W, and the few z7 tiles
   between them; it is skipped too where a map in use lies over circle D, and
   red when the server took a tile from the public map host meanwhile. `server-pieces` (T583a) needs an offline map with elevation on the
-  server over the whole of circle E's four blocks (that of Rainier, `docs/reference/machines.md`) and its routing pieces built, which the
-  server does by itself after its start (`GET /route/status` `pieces.packs[].complete`); it is skipped until then.
+  server whose box holds circle S's two blocks whole (that of Rainier, `docs/reference/machines.md`) and its routing pieces built, which the
+  server does by itself after its start (not with `--no-build-graphs`) (`GET /route/status` `pieces.packs[].complete`); it is skipped until then.
 - the public map host is never asked, so start the server cut off from it (Windows; DEVTOOL_OPTS is read by devtool.bat):
       DEVTOOL_OPTS=-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=9 -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=9
         "-Dhttp.nonProxyHosts=localhost|127.*|prd-tnm.s3.amazonaws.com|tnmaccess.nationalmap.gov|copernicus-dem-30m.s3.amazonaws.com"
@@ -88,7 +88,10 @@ DETAIL = "full"
 CIRCLES = {"A": (46.853, -121.76), "B": (46.853, -121.71),
            "W": (46.755, -121.815), "E": (46.770, -121.715),  # T578a: Longmire, Reflection Lakes; one trail joins them
            "D": (48.580, -113.925),  # T578c: Lake McDonald, in the public area `glacier-park`: ground no map of Rainier covers
-           "S": (46.860, -121.640)}  # T583a: Summerland: with its margin in two blocks that lie whole inside the Rainier map's box
+           # T583a: Summerland, in two blocks that lie whole inside the Rainier map's box. It fits them by its margin: the circle ends
+           # in z15 row 11550, a download's margin of one z15 tile (Blocks.kt MARGIN_ZOOM) is row 11551, the last of block 721. One
+           # tile more of margin, or 850 m of radius, makes it four blocks, and `ready` is then red by its count: no fault of the app.
+           "S": (46.860, -121.640)}
 # T578c: the zooms of a circle that is no map detail: circle D takes the map tiles that pieces are built of and, as the areas of
 # `search-lakes`, elevation at z8 alone (a piece needs none), so nobody is asked for elevation there: at 48.58 N Canada's host would be too.
 CIRCLE_ZOOMS = {"D": (8, 14, 8)}
