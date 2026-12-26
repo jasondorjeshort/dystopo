@@ -67,21 +67,21 @@ class ReconcilerTest {
         dir.deleteRecursively()
     }
 
-    /** One area on the list; [file]: of an unpacked file, which wants nothing itself. [place] is the z11 square its middle lies in, from the first; [held]: the depth held whole while a raise waits; [roads]: a roads row, z7 alone. */
+    /** One area on the list; [file]: of an unpacked file, which wants nothing itself. [place] is the z11 square it lies in, from the first, [at] how far in, west and north: less than the margin, so that it reaches the squares before it too; [held]: the depth held whole while a raise waits; [roads]: a roads row, z7 alone. */
     private data class Rec(
         val id: String, val place: Int = 0, val depth: Int = 12, val done: Boolean = false, val pinned: Boolean = true, val cancelled: Boolean = false,
-        val held: Int? = null, val settled: Boolean = true, val resumes: Boolean = false, val wide: Double = 0.05, val dem: Boolean = true, val file: Boolean = false, val roads: Boolean = false,
+        val held: Int? = null, val settled: Boolean = true, val resumes: Boolean = false, val wide: Double = 0.05, val dem: Boolean = true, val file: Boolean = false, val roads: Boolean = false, val at: Double = 0.03,
     ) {
         private fun ask(d: Int) = if (roads) AreaAsk(area(7, 7), 7, null) else AreaAsk(area(8, d), d, if (dem) 11 else null)
-        private fun area(from: Int, to: Int) = AreaOfInterest(AreaShape.Box(WebMercator.xToLon(330.3 + place, 11), WebMercator.yToLat(720.3 + wide, 11), WebMercator.xToLon(330.3 + place + wide, 11), WebMercator.yToLat(720.3, 11)), from, to)
+        private fun area(from: Int, to: Int) = AreaOfInterest(AreaShape.Box(WebMercator.xToLon(330 + at + place, 11), WebMercator.yToLat(720 + at + wide, 11), WebMercator.xToLon(330 + at + place + wide, 11), WebMercator.yToLat(720 + at, 11)), from, to)
         val kept get() = ask(depth)
         val asked get() = ask(held ?: depth)
-        fun json() = mapOf("id" to id, "place" to place, "depth" to depth, "done" to done, "pinned" to pinned, "cancelled" to cancelled, "held" to held, "settled" to settled, "resumes" to resumes, "wide" to wide, "dem" to dem, "file" to file, "roads" to roads)
+        fun json() = mapOf("id" to id, "place" to place, "depth" to depth, "done" to done, "pinned" to pinned, "cancelled" to cancelled, "held" to held, "settled" to settled, "resumes" to resumes, "wide" to wide, "dem" to dem, "file" to file, "roads" to roads, "at" to at)
 
         companion object {
             fun of(m: Map<*, *>) = Rec(
                 m["id"] as String, (m["place"] as Number).toInt(), (m["depth"] as Number).toInt(), m["done"] as Boolean, m["pinned"] as Boolean, m["cancelled"] as Boolean,
-                (m["held"] as Number?)?.toInt(), m["settled"] as Boolean, m["resumes"] as Boolean, (m["wide"] as Number).toDouble(), m["dem"] as Boolean, m["file"] as Boolean, m["roads"] as Boolean,
+                (m["held"] as Number?)?.toInt(), m["settled"] as Boolean, m["resumes"] as Boolean, (m["wide"] as Number).toDouble(), m["dem"] as Boolean, m["file"] as Boolean, m["roads"] as Boolean, (m["at"] as Number).toDouble(),
             )
         }
     }
@@ -440,7 +440,6 @@ class ReconcilerTest {
         Scenario("an update", { w.fill(this, a); w.map = "v2" }, { tap("a") }, { rest() }),
         Scenario("an update by itself, of two that overlap", { w.fill(this, a, b); w.map = "v2"; w.automatic = true }, { loop.opened() }, { rest() }),
         Scenario("a version in the middle", { w.fill(this, a); w.map = "v2"; w.script = { n -> if (n >= 3) map = "v3" } }, { tap("a") }, { rest() }, { tap("a") }, { rest() }),
-        // The wider margin of the lesser depth has blocks that nobody fetched yet: the tap does.
         Scenario("less detail", { w.fill(this, a.copy(depth = 13)) }, { less("a", 12) }, { rest() }, { tap("a-") }, { rest() }),
         Scenario("a tile that fails and one that is none", { w.failing += "12/660/1440.pbf"; w.none += "12/661/1441.pbf" }, { add(a) }, { tap("a") }, { rest() }, { rest() }, { rest() }),
         Scenario("loose tiles, not yet moved", { w.loosen(a); add(a.copy(done = true, settled = false)); w.automatic = true }, { loop.opened() }, { rest() }),
@@ -726,7 +725,7 @@ class ReconcilerTest {
         class Killed : Error("killed")
         for (big in listOf(false, true)) {
             val w = World().apply { public = true; schema = MapSchema.PUBLIC; if (big) tileBytes = 100_000 }
-            var at = folder(a.copy(depth = 14, wide = 6.0, dem = false))
+            var at = folder(a.copy(depth = 14, wide = 6.0, dem = false, at = 0.3))
             var p = Phone(at, w)
             assertTrue(p.loop.tap("a"))
             var kills = 0
@@ -823,7 +822,7 @@ class ReconcilerTest {
     @Test
     fun aStretchThatAlwaysFailsDoesNotKeepTheRestFromComing() {
         val w = World()
-        val p = phone(w, a.copy(depth = 14, wide = 1.5, dem = false))
+        val p = phone(w, a.copy(depth = 14, wide = 1.5, dem = false, at = 0.3))
         val all = tilesOf(asked(p.recs.single()))
         w.failing += all.map { it.substringAfter('/') }.filter { it.startsWith("14/") && it.split('/')[1].toInt() shr 3 == 330 }
         p.loop.tap("a")
@@ -848,7 +847,7 @@ class ReconcilerTest {
     fun aSourceThatRefusesAnAreaIsAskedInThreeRuns() {
         for (dem in listOf(false, true)) {
             val w = World()
-            val r = a.copy(depth = 14, wide = 6.5, dem = dem)
+            val r = a.copy(depth = 14, wide = 6.5, dem = dem, at = 0.3)
             val maps = tilesOf(asked(r)).filter { it.startsWith("osm") }.map { it.substringAfter('/') }
             assertTrue(asked(r).walk().count { !it.first.isTrunk && it.first.layer == BlockLayer.MAP } >= 49)
             w.failing += maps
@@ -885,7 +884,7 @@ class ReconcilerTest {
     @Test
     fun aSourceThatRefusesBothLayersIsAskedInThreeRuns() {
         val w = World()
-        val r = a.copy(depth = 14, wide = 6.5)
+        val r = a.copy(depth = 14, wide = 6.5, at = 0.3)
         w.failing += tilesOf(asked(r)).map { it.substringAfter('/') }
         var p = phone(w, r)
         fun again() { p.store.close(); p = Phone(p.at, w) } // every run is a process of its own
@@ -907,7 +906,7 @@ class ReconcilerTest {
     fun aRefusedStretchIsHeldBackAndALostOneIsNot() {
         for (refuses in listOf(true, false)) {
             val w = World().apply { this.refuses = refuses }
-            val p = phone(w, a.copy(depth = 14, dem = false))
+            val p = phone(w, a.copy(depth = 14, dem = false, at = 0.3))
             val bad = tilesOf(asked(p.recs.single())).map { it.substringAfter('/') }.filter { it.startsWith("14/") }.take(60)
             assertEquals(60, bad.size)
             w.failing += bad
@@ -1278,20 +1277,23 @@ class ReconcilerTest {
     fun anAreaThatLacksOnlyItsEdgesSettles() {
         for (public in listOf(true, false)) {
             val w = World().apply { this.public = public; if (public) schema = MapSchema.PUBLIC }
-            val p = phone(w)
-            w.fill(p, a.copy(depth = 13))
-            p.less("a", 12)
-            p.rest()
-            p.unsettle("a-")
-            assertFalse(p.loop.standing("a-")!!.speaks)
+            val p = phone(w, a.copy(done = true, settled = false))
+            val own = OwnGround(a.asked)
+            for ((k, depth) in asked(a, top = if (public) Blocks.TRUNK_TOP else Blocks.ELEVATION_TOP).walk()) if (k.isTrunk || own.tiles(k, depth).count > 0) {
+                val copy = w.copyOf(k.layer)
+                val tiles = HashMap<Int, BlockTile>()
+                BlockTiles.forEach(k, depth) { z, x, y -> tiles[BlockTiles.index(k, z, x, y)] = BlockTile(w.bytes(k.layer, "$copy/$z/$x/$y"), if (k.layer == BlockLayer.MAP) w.schema else MapSchema.UNKNOWN) }
+                p.store.commit(BlockContent(k, BlockGather.metaOf(copy), w.clock, tiles))
+            }
+            assertFalse(p.loop.standing("a")!!.speaks)
             p.rest()
             assertEquals(listOf<Any>(0, true, true), listOf(w.requests.size, p.recs.single().settled, p.recs.single().done), "public $public")
-            assertTrue(p.loop.standing("a-")!!.let { it.speaks && it.missing == 0 && it.edges > 0 }, "public $public")
+            assertTrue(p.loop.standing("a")!!.let { it.speaks && it.missing == 0 && it.edges > 0 }, "public $public")
             // They are fetched with the next tap all the same.
-            p.tap("a-")
+            p.tap("a")
             p.rest()
             p.assertMet("public $public")
-            assertEquals(0, p.loop.standing("a-")!!.edges)
+            assertEquals(0, p.loop.standing("a")!!.edges)
         }
     }
 
@@ -1309,9 +1311,9 @@ class ReconcilerTest {
         assertEquals(emptyList(), p.asks.all)
     }
 
-    /** "Less detail" reaches further out than what was fetched. That is no fault of the area: it is whole for its row, and the rest comes with the next tap or refresh. */
+    /** "Less detail" asks for nothing that the area does not have: neither its row nor the loop finds anything to fetch. */
     @Test
-    fun lessDetailLacksNothingTheUserSees() {
+    fun lessDetailLacksNothing() {
         for (tapped in listOf(true, false)) {
             val w = World()
             val p = phone(w)
@@ -1319,14 +1321,31 @@ class ReconcilerTest {
             p.less("a", 12)
             p.rest()
             val s = p.loop.standing("a-")!!
-            assertEquals(listOf<Any?>(true, 0, 0, 0, 1.0, 100.0), listOf(s.speaks, s.missing, s.lacking, s.newer, s.share, s.percentDone))
-            assertTrue(s.edges > 0)
-            assertEquals(emptyList(), w.requests.toList())
+            assertEquals(listOf<Any?>(true, 0, 0, 0, 0, 1.0, 100.0), listOf(s.speaks, s.missing, s.lacking, s.newer, s.edges, s.share, s.percentDone))
             if (tapped) p.tap("a-") else { w.automatic = true; p.loop.opened() }
             p.rest()
-            assertTrue(w.requests.isNotEmpty(), "tapped $tapped")
+            assertEquals(emptyList(), w.requests.toList(), "tapped $tapped")
             p.assertMet("tapped $tapped")
         }
+    }
+
+    /** A square that the wider margin of an earlier build brought: nobody asks for it any more, so it is not renewed; only a release would take it, so it stays. */
+    @Test
+    fun whatAnOlderMarginBroughtStaysAsItIs() {
+        val w = World()
+        val p = phone(w)
+        w.fill(p, a)
+        val beyond = BlockKey(BlockLayer.MAP, 11, 328, 720)
+        assertNull(asked(a).depth(beyond))
+        val tiles = HashMap<Int, BlockTile>()
+        BlockTiles.forEach(beyond, 12) { z, x, y -> tiles[BlockTiles.index(beyond, z, x, y)] = BlockTile(w.bytes(BlockLayer.MAP, "s/osm@v1/$z/$x/$y.pbf"), MapSchema.OUTDOORS) }
+        p.store.commit(BlockContent(beyond, BlockGather.metaOf("s/osm@v1"), w.clock, tiles))
+        w.map = "v2"
+        p.tap("a")
+        p.rest()
+        p.assertMet("renewed")
+        assertTrue(w.requests.isNotEmpty() && w.requests.none { keyOf(it) == beyond })
+        assertEquals(listOf("s/osm@v1"), p.store.files(beyond).map { it.copyName })
     }
 
     /** A cancel of an automatic refresh between two passes holds, and past the next opening, until a tap. */
@@ -1601,7 +1620,6 @@ class ReconcilerTest {
         val w = World()
         val p = phone(w)
         w.fill(p, a.copy(depth = 13), b, c)
-        val before = p.store.all().mapTo(HashSet()) { it.key }
         var full = true
         p.hook = { h, _ -> if (h == "WRITE" && full) { full = false; p.remove("c"); throw IOException("No space left on device") } }
         p.lessHere("a", 12) // a cut is a write
@@ -1610,8 +1628,7 @@ class ReconcilerTest {
         p.hook = { _, _ -> }
         p.queued!!.run()
         assertEquals(emptyList(), p.releases.open)
-        // the edge of an area reaches further out at less detail (one tile of its depth), and nothing is fetched for that
-        assertEquals(asked(a.copy(depth = 12), b).walk().toMap().filterKeys { it in before }, p.store.all().associate { it.key to it.copy.depth!! })
+        assertEquals(asked(a.copy(depth = 12), b).walk().toMap(), p.store.all().associate { it.key to it.copy.depth!! })
         assertEquals(emptyList(), w.requests.toList())
     }
 

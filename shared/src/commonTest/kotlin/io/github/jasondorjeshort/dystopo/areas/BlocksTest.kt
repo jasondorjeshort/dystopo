@@ -1,6 +1,7 @@
 package io.github.jasondorjeshort.dystopo.areas
 
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
+import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -83,18 +84,63 @@ class BlocksTest {
         assertTrue(edges > 0)
     }
 
-    /** Invariant 2: the blocks cover the shape ([WantUnion.coverOf] the oracle), and every wanted unit's trunk is wanted. */
+    /** Any shape the app makes, anywhere: a view, a circle, a line with next to nothing beside it, and those that end at the date line, one that goes on beyond it too. */
+    private fun shape(r: Random): AreaShape {
+        val at = RandomAreas.point(r)
+        val size = 0.002 + r.nextDouble() * r.nextDouble() * 0.6
+        return when (r.nextInt(7)) {
+            0 -> RandomAreas.area(r).shape
+            1 -> AreaShape.Box(at.lon, at.lat, at.lon + size, at.lat + size * 1.4)
+            2 -> AreaOfInterest.around(at, 300.0 + r.nextDouble() * 25_000).shape
+            3 -> AreaShape.Corridor(List(2 + r.nextInt(3)) { AreaPoint(at.lat + r.nextDouble() * size, at.lon + r.nextDouble() * size) }, 100.0)
+            4 -> AreaShape.Box(180 - size, at.lat, 180.0, at.lat + size)
+            5 -> AreaShape.Polygon(listOf(
+                listOf(AreaPoint(at.lat, 180 - size), AreaPoint(at.lat + size, 180.0), AreaPoint(at.lat, 180.0)),
+                listOf(AreaPoint(at.lat, -180.0), AreaPoint(at.lat + size, -180.0), AreaPoint(at.lat, size - 180)),
+            ))
+            else -> AreaOfInterest.around(AreaPoint(at.lat, 180 - size), 300.0 + r.nextDouble() * 5_000).shape
+        }
+    }
+
+    /** T573a: Less is part of Medium, and Medium of Full: a tap on less detail asks for nothing new and is never the larger download. */
+    @Test
+    fun lessDetailAsksForNothingNew() = RandomAreas.property(200) { r ->
+        val area = AreaOfInterest(shape(r), 8, 15)
+        for (top in listOf(Blocks.TRUNK_TOP, Blocks.ELEVATION_TOP)) {
+            val sets = AreaDetail.MAPS.map { d -> d to Blocks.wanted(listOf(AreaAsk.of(area.at(d))), top) }
+            for ((large, small) in sets.zipWithNext()) {
+                val more = small.second.minus(large.second)
+                assertTrue(more.isEmpty, "${small.first} asks for ${BlockLayer.entries.map { more.tiles(it) }} tiles that ${large.first} does not: $area")
+                assertTrue(BlockLayer.entries.sumOf { small.second.bytes(it) } <= BlockLayer.entries.sumOf { large.second.bytes(it) }, "$area")
+            }
+        }
+    }
+
+    /** T573a: the margin is one distance on the ground, a z15 tile, whatever the depth and the layer; the roads form has none. */
+    @Test
+    fun theMarginIsOneTileOfTheDeepestZoom() = RandomAreas.property { r ->
+        val area = RandomAreas.area(r)
+        val ask = AreaAsk.of(area)
+        val w = wanted(listOf(area))
+        val reach = if (RoadsLayer.roadsOnly(area)) TileCover.of(area, RoadsLayer.ZOOM) else TileCover.of(area, 15, margin = 1)
+        for ((layer, depth) in listOf(BlockLayer.MAP to ask.mapDepth, BlockLayer.ELEVATION to ask.elevationDepth)) {
+            if (depth == null) continue
+            val z = minOf(depth, layer.root)
+            val squares = reach.ancestors(reach.z - z)
+            for ((x, y) in squares.tiles()) assertEquals(depth, w.depth(BlockKey(layer, z, x, y)), "$layer $z/$x/$y of $area")
+            // And no more: but for the heights under the map's squares, which stop at z13.
+            if (layer == BlockLayer.MAP || depth > layer.root) assertEquals(squares.size, w.walk().count { (key, d) -> key.layer == layer && key.z == z && d == depth }, "$layer of $area")
+        }
+    }
+
+    /** Invariant 2: the blocks cover the shape, and every wanted unit's trunk is wanted. */
     @Test
     fun blocksCoverTheShapeAndTheirTrunkIsWanted() = RandomAreas.property { r ->
         val area = RandomAreas.area(r)
         val ask = AreaAsk.of(area)
         val w = wanted(listOf(area))
-        val union = WantUnion("s", 8)
-        val planned = union.coverOf(area, ask.elevationDepth != null)
         for ((layer, depth) in listOf(BlockLayer.MAP to ask.mapDepth, BlockLayer.ELEVATION to ask.elevationDepth)) {
             if (depth == null) { assertEquals(0L, w.tiles(layer)); continue }
-            // The planner's tiles with their margin at the depth asked, and the shape itself at every zoom above.
-            for ((x, y) in planned.tiles("s", layer.route, depth).tiles()) assertEquals(depth, w.depth(BlockKey.of(layer, depth, x, y)!!)?.coerceAtMost(depth), "$layer $depth/$x/$y")
             for (z in Blocks.TRUNK_TOP..depth) for ((x, y) in TileCover.of(area, z).tiles()) assertTrue(w.has(BlockKey.of(layer, z, x, y)!!, z), "$layer $z/$x/$y")
         }
         for ((key, _) in w.walk()) for (z in Blocks.TRUNK_TOP until key.z) {
@@ -167,10 +213,10 @@ class BlocksTest {
 
     @Test
     fun theTableOfTheProposal() {
-        // Proposal 0089, Question 2: blocks, 5 km and 20 km around Rainier.
+        // Proposal 0089, Question 2: blocks, 5 km and 20 km around Rainier. It had 832 and 4,803, with a margin of a tile at each layer's own depth.
         fun tiles(km: Int) = wanted(listOf(AreaOfInterest.around(AreaPoint(46.85, -121.76), km * 1000.0))).let { w -> BlockLayer.entries.sumOf { w.tiles(it) } }
-        assertEquals(832L, tiles(5))
-        assertTrue(tiles(20) in 4_563L..5_043L, "${tiles(20)}")
+        assertEquals(726L, tiles(5))
+        assertTrue(tiles(20) in 4_340L..4_796L, "${tiles(20)}")
     }
 
     @Test
