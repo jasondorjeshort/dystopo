@@ -370,7 +370,7 @@ internal object AreaLoop {
 
         override fun estimate(r: Areas.Record): Long = synchronized(sizes) {
             if (sizes.size > MOST_SIZES) sizes.clear()
-            sizes.getOrPut(r.area.id to server) { AreaDownload.localManifest(r.area, server).bytes }
+            sizes.getOrPut(r.area.id to server) { areaFetch(askedOf(r.area, server), null).bytes }
         }
 
         override val server: String? get() = service.fetcher?.server

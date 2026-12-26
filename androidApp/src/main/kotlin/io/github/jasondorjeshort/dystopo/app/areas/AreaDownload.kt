@@ -15,6 +15,7 @@ import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.AssetItem
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.DetailChange
 import io.github.jasondorjeshort.dystopo.areas.LocalItem
@@ -220,7 +221,7 @@ object AreaDownload {
 
     /**
      * T95: what downloading corridor [area] would take, before anything starts: the manifest (from the server, else
-     * made here), its estimated bytes and tiles, and [Plan.refusal] when the pinned budget would be passed.
+     * made here), the estimated bytes and the tiles that the loop then asks for, and [Plan.refusal] when the pinned budget would be passed.
      */
     class Plan(
         val area: AreaOfInterest, val manifest: AreaManifest, val manifestFrom: String, val pinnedBytes: Long, val alreadyBytes: Long, val budgetMb: Long,
@@ -243,12 +244,13 @@ object AreaDownload {
         /** T573b: the tiles its download asks for ([askedOf]), which the size, the count and the refusals go by; null: those of the [manifest]. */
         private val asked: BlockSet? = null,
     ) {
-        val bytes: Long get() = manifest.bytes
-        val tiles: Int get() = manifest.tileCount
+        val bytes: Long = asked?.let { a -> BlockLayer.entries.sumOf { a.bytes(it) } } ?: manifest.bytes
+        val tiles: Int = asked?.let { a -> BlockLayer.entries.sumOf { a.tiles(it) }.toInt() } ?: manifest.tileCount
+        private val vectorTiles: Int = asked?.tiles(BlockLayer.MAP)?.toInt() ?: manifest.vectorTileCount
         /** Whether it is fetched tap by tap where the public vector source allows no more at once (T573b): a trip's corridor and main roads alone are not. */
         private val byTaps: Boolean get() = userShape(area) && !io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(area)
         /** T369: the public vector source's refusal (no server set, over [AreaLimit.DIRECT_MAX_TILES] vector tiles, not [byTaps]); null otherwise. */
-        val capRefusal: String? get() = if (direct && !byTaps) capRefusalLine(manifest.vectorTileCount.toLong(), lessDetailHelps(area)) else null
+        val capRefusal: String? get() = if (direct && !byTaps) capRefusalLine(vectorTiles.toLong(), lessDetailHelps(area)) else null
         /** T152: the budget's refusal: the heap no longer refuses an area ([AreaLimit]). T369: the cap's first, which no budget lifts. */
         val refusal: String? get() = capRefusal ?: if (userShape(area)) areaBudgetError(pinnedBytes, bytes, alreadyBytes, budgetMb) else budgetError(pinnedBytes, bytes, alreadyBytes, budgetMb)
 
@@ -258,8 +260,11 @@ object AreaDownload {
         /** [known]: what its download takes now, where the caller has it counted; else it is counted here, which is not for a thread that draws. */
         fun json(known: AreaFetch? = null): Map<String, Any?> = linkedMapOf(
             "id" to area.id, "name" to area.name, "kind" to area.kind, "shape" to shapeName(area), "manifestVersion" to area.manifestVersion,
-            "bytes" to bytes, "mb" to Math.round(bytes / 104_857.6) / 10.0, "tiles" to tiles, "estimated" to !manifest.bytesExact, "rows" to manifest.rowCount,
-            "perRoute" to manifest.items.filterIsInstance<TilesItem>().associate { it.route to mapOf("tiles" to it.count, "bytes" to it.bytes, "zooms" to it.zooms?.let { z -> listOf(z.first, z.last) }) },
+            "bytes" to bytes, "mb" to Math.round(bytes / 104_857.6) / 10.0, "tiles" to tiles, "estimated" to (asked != null || !manifest.bytesExact), "rows" to manifest.rowCount,
+            "perRoute" to (
+                asked?.let { a -> BlockLayer.entries.filter { a.tiles(it) > 0 }.associate { l -> l.route to mapOf("tiles" to a.tiles(l), "bytes" to a.bytes(l), "zooms" to a.tilesByZoom(l).keys.let { listOf(it.min(), it.max()) }) } }
+                    ?: manifest.items.filterIsInstance<TilesItem>().associate { it.route to mapOf("tiles" to it.count, "bytes" to it.bytes, "zooms" to it.zooms?.let { z -> listOf(z.first, z.last) }) }
+            ),
             "zooms" to listOf(area.minZoom, area.maxZoom), "demMaxZoom" to area.demMaxZoom, "detail" to AreaDetail.of(area)?.key, // T157
             "bufferM" to bufferOf(area), "lengthM" to area.lengthM,
             "manifestFrom" to manifestFrom, "manifestMs" to manifestMs, "pinnedBytes" to pinnedBytes, "alreadyBytes" to alreadyBytes, "budgetMb" to budgetMb,
@@ -267,13 +272,13 @@ object AreaDownload {
             "fits" to (refusal == null), "refusal" to refusal, "refused" to (refusal != null),
             // T369: the public vector source's cap (no server set): the plan's vector tiles against it, and its sentence.
             "cap" to linkedMapOf(
-                "direct" to direct, "vectorTiles" to manifest.vectorTileCount, "maxTiles" to AreaLimit.DIRECT_MAX_TILES, "maxBytes" to AreaLimit.DIRECT_MAX_BYTES,
+                "direct" to direct, "vectorTiles" to vectorTiles, "maxTiles" to AreaLimit.DIRECT_MAX_TILES, "maxBytes" to AreaLimit.DIRECT_MAX_BYTES,
                 "over" to (capRefusal != null), "refusal" to capRefusal,
             ) + if (!direct || capRefusal != null) linkedMapOf("fetchTiles" to null, "taps" to null, "tapsLine" to null) else {
                 // T573b: the vector tiles its download takes, whole blocks with their overview, less what the phone holds; its own where nobody can say.
                 val f = known ?: counted
-                val tiles = f?.vectorTiles ?: manifest.vectorTileCount.toLong()
-                val size = f?.vectorBytes ?: manifest.vectorBytes
+                val tiles = f?.vectorTiles ?: vectorTiles.toLong()
+                val size = f?.vectorBytes ?: asked?.bytes(BlockLayer.MAP) ?: manifest.vectorBytes
                 linkedMapOf("fetchTiles" to tiles, "taps" to AreaLimit.taps(tiles, size).count, "tapsLine" to tapsCardLine(tiles, size))
             },
             // T152: past the tile cache index's comfortable size the download still proceeds (ADR 0041 §3's T152 note).
@@ -328,7 +333,7 @@ object AreaDownload {
             area, m, if (fromServer != null) "server" else "phone", pinned, own, AppSettings.pinnedCacheMb, bytesPerMs = speed, lessDetail = less, mediumDetail = medium,
             heapTiles = heapTiles(), manifestMs = if (fromServer == null) System.currentTimeMillis() - t0 else null, pinnedPartial = pinnedPartial,
             direct = fetcher.server == DirectSources.SERVER, // T369
-            fetch = { fetchNow(area) }, // T573b
+            fetch = { fetchNow(area) }, asked = askedOf(area, fetcher.server), // T573b
         )
     }
 
@@ -531,7 +536,7 @@ object AreaDownload {
         val count = AreaLimit.DIRECT_MAX_BYTES - POOL * 200_000L // as a run of 200 kB tiles stops (T369's stub)
         val r = Areas.Record(
             id = area.id, name = name, area = area.withName(name), createdAt = System.currentTimeMillis(), pinned = true, state = "partial",
-            source = DirectSources.SERVER, estimateBytes = whole.bytes, tiles = whole.tileCount,
+            source = DirectSources.SERVER, estimateBytes = areaFetch(askedOf(area, DirectSources.SERVER), null).bytes, tiles = whole.tileCount,
         )
         Areas.put(
             if (older != null) Areas.Record.parse(r.json() + ("parts" to older))

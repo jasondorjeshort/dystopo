@@ -239,7 +239,7 @@ fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas
         )
         val m = manifest(n.id)
         val counted = if (lowering || raise != null) countBytes(n) else null
-        val after = update(n.id) { it.copy(bytes = counted ?: (it.bytes - ((before["own"] as? Long) ?: 0L)).coerceAtLeast(0L), tiles = m?.tileCount ?: it.tiles, estimateBytes = m?.bytes ?: it.estimateBytes) } ?: n
+        val after = update(n.id) { it.copy(bytes = counted ?: (it.bytes - ((before["own"] as? Long) ?: 0L)).coerceAtLeast(0L), tiles = m?.tileCount ?: it.tiles, estimateBytes = if (m == null) it.estimateBytes else areaFetch(askedOf(it.area, it.source), null).bytes) } ?: n
         val unheld = if (lowering) dropUnheld() else 0
         return after to linkedMapOf(
             "id" to after.id, "fromId" to r.id, "detail" to io.github.jasondorjeshort.dystopo.areas.AreaDetail.of(after.area)?.key, "zooms" to listOf(after.area.minZoom, after.area.maxZoom),
