@@ -768,6 +768,35 @@ class RoutePiecesTest {
         assertEquals(emptyMap(), had, "and it is forgotten once it is built")
     }
 
+    /** T578b: a route's step failed at a block two areas were already building: one failure of the same tiles, not three. */
+    @Test
+    fun aFailureOfABlockHeldOutAlreadyIsTheSameFailure() {
+        val phone = Phone(Copy("t", map = true).fill(west, east))
+        val had = HashMap<Square, PieceRun.Fault>()
+        var now = 0L
+        fun build() = PieceRun(PieceStore(pieces), { failing(phone) { true } }, { TileService.kotlinDecoder }, Work(), clock = { now }, had = had).all(null, listOf(west)).getValue(west)
+        val first = build()
+        now = RoutePieces.FAILED_MS - 1
+        assertSame(first, build(), "named by the second build as well, and its pause ends when it would have")
+        assertEquals(1, had.getValue(west).times)
+        now++
+        assertEquals(2, build().times, "tried after the pause: a failure of its own")
+    }
+
+    /** T578b: what another build found of a block holds for an area's or a map's too. */
+    @Test
+    fun aBuildSkipsWhatAnyOtherFailedAt() {
+        fun fault(at: Long) = PieceRun.Fault("tiles", java.io.IOException("a damaged file"), at)
+        val far = Square(west.x + 9, west.y)
+        val shared = mapOf(west to fault(5), far to fault(5))
+        fun skips(own: Map<Square, PieceRun.Fault> = emptyMap(), stamp: String? = "tiles", now: Long = 6) = RoutePieces.skips(both, own, shared, { stamp }, now).keys
+        assertEquals(setOf(west), skips(), "a route's failure, before this one ever failed; of its own blocks only")
+        assertEquals(setOf(west, east), skips(own = mapOf(east to fault(5))))
+        assertEquals(emptySet(), skips(stamp = "other tiles"))
+        assertEquals(emptySet(), skips(now = 5 + RoutePieces.FAILED_MS), "after the pause")
+        assertEquals(emptySet(), RoutePieces.skips(both, emptyMap(), mapOf(west to PieceRun.Fault("", PieceRun.Changing(west), 5)), { "tiles" }, 6).keys, "it only changed under the other: the download may be over")
+    }
+
     @Test
     fun aBlockWhoseReadFailedAsTheMapsWereReopenedIsTriedAgainAtOnce() {
         val phone = Phone(Copy("t", map = true).fill(west, east))

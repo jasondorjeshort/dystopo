@@ -598,7 +598,7 @@ object RoutePlanner {
             override fun again(q: Square, why: java.io.IOException) = RoutePieces.noteAgain(s.buildName, q, why)
         })
         val lacking = squares.filter(run::lacks)
-        val skip = if (rebuild) emptyMap() else RoutePieces.leftOut(app, s.pack, s.failure)
+        val skip = if (rebuild) emptyMap() else RoutePieces.leftOut(app, s.pack, squares, s.failure)
         var faults = emptyMap<Square, PieceRun.Fault>()
         s.done = squares.size - lacking.size
         if (old != null && skip.isEmpty() || lacking.any { it !in skip }) {
