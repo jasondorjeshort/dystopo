@@ -514,7 +514,7 @@ object AutoRefresh {
             "usedTodayBytes" to RefreshCount.usedToday(), "count" to RefreshCount.json(),
             "days" to days.map { (id, n) -> linkedMapOf("id" to id, "name" to names[id], "days" to n, "line" to if (n >= 2) RefreshCount.daysLine(n) else null) },
             "timerAt" to ResumeCheck.refreshTimerAt.takeIf { it > 0 },
-            "job" to AreaDownload.job?.refreshJson(),
+            "job" to AreaDownload.job?.json()?.get("refresh"),
         )
     }
 }
