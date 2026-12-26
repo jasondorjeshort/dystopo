@@ -21,7 +21,8 @@ be is put back at the end):
   phone during a figure: set to `tap`. Nothing else in the steps reads the date.
 - the ground: `route-pieces` (T578c) also downloads circle D, at Lake McDonald in the public area `glacier-park`, when an offline map
   lies over circle W; `search-lakes` needs the vector tiles there too. Before anything is deleted the server is asked which vector
-  tiles it holds for the step's circles (`GET /live/sources`, which fetches none), and when one is lacking that step is red as setup.
+  and elevation tiles it holds for the step's circles (`GET /live/sources`, which fetches none), and when one is lacking that step is
+  skipped, with what is lacking as its reason.
 - the public map host is never asked, so start the server cut off from it (Windows; DEVTOOL_OPTS is read by devtool.bat):
       DEVTOOL_OPTS=-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=9 -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=9
         "-Dhttp.nonProxyHosts=localhost|127.*|prd-tnm.s3.amazonaws.com|tnmaccess.nationalmap.gov|copernicus-dem-30m.s3.amazonaws.com"
@@ -807,6 +808,8 @@ PIECES_HOLD_MS = 1500
 PIECES_E = {"331/721", "331/722", "332/721", "332/722"}  # T578c: the blocks of circle E
 SWEEP_CIRCLES = ("W", "D")  # T578c: the first with a block that no offline map on the phone covers is removed under a roads row
 GROUND_ZOOMS = range(8, 15)  # T578c: the vector zooms of a circle's download
+GROUND_DEM_ZOOMS = range(6, 16)  # the elevation zooms of the deepest detail
+CELL_Z, CELL = 10, {"osm": 8, "dem": 4}  # T578c: from this zoom a download takes its tiles by whole cells, so many tiles a side (shared Cells.kt)
 GROUND_DEM_Z = 13  # one elevation tile of this zoom is asked for, or of the circle's deepest
 
 
@@ -856,13 +859,18 @@ def fetched(url):
         return None, b"", f"{type(e).__name__}: {e}"[:200]
 
 
-def tiles_round(name, z):
-    """T578c: the tiles of zoom [z] that a download of circle [name] may ask for, one of margin on each side: (x0, y0, x1, y1)."""
+def tiles_round(name, z, kind="osm"):
+    """T578c: the tiles of zoom [z] ([kind]: vector or elevation) that a download of circle [name] may ask for, as boxes (x0, y0, x1,
+    y1): the circle's and one of margin on each side, and from CELL_Z every whole cell that one of those lies in."""
     n = 1 << z
     w, s, e, nn = circle_box(name)
     x0, x1 = (int((lon + 180) / 360 * n) for lon in (w, e))
     y0, y1 = (int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n) for lat in (nn, s))
-    return x0 - 1, y0 - 1, x1 + 1, y1 + 1
+    x0, y0, x1, y1 = x0 - 1, y0 - 1, x1 + 1, y1 + 1
+    if z < CELL_Z:
+        return [(x0, y0, x1, y1)]
+    c = CELL[kind]
+    return [(x * c, y * c, x * c + c - 1, y * c + c - 1) for x in range(x0 // c, x1 // c + 1) for y in range(y0 // c, y1 // c + 1)]
 
 
 def tiles_box(z, x0, y0, x1, y1):
@@ -877,30 +885,33 @@ def tiles_box(z, x0, y0, x1, y1):
 
 def ground_problems(server, names, fetch=fetched):
     """T578c: what [server] (as the phone names it) lacks for a download of the circles [names], asked from this PC so that no request
-    can go to the public map host: which vector tiles it holds, by `GET /live/sources`, which reads its maps and its cache and fetches
-    nothing. Only when all are there is it asked for an elevation tile, which it may render. A server that lacks a vector tile would
-    fetch it, or fail the download when it is cut off, which says nothing of the app.
+    can go to the public map host, nor hundreds to the elevation hosts: which vector and elevation tiles it holds, by
+    `GET /live/sources`, which reads its maps and its cache and fetches nothing. Only when all are there is it asked for an elevation
+    tile. A server that lacks a vector tile would fetch it, or fail the download when it is cut off, which says nothing of the app.
 
     A tile held as an empty one ("no tile there", as at open sea) counts as held. The pieces are built of the z14 tiles: an empty
-    tile of z8 or z9 in the margin changes nothing in the step's result, only the map drawn from far out at the circle's edge."""
+    tile of a lower zoom in the margin changes nothing in the step's result, only the map drawn from far out past the circle's edge."""
     base, out = server.replace("//10.0.2.2:", "//127.0.0.1:"), []
-    for name in names:
-        lacks = {}
-        for z in GROUND_ZOOMS:
-            x0, y0, x1, y1 = tiles_round(name, z)
-            status, body, err = fetch(f"{base}/live/sources?bbox={tiles_box(z, x0, y0, x1, y1)}&dz=0&oz={z}")
-            try:
-                held = json.loads(body)["osm"] if status == 200 else None
-                total = sum(held.values())
-            except (ValueError, KeyError, TypeError, AttributeError):
-                return [f"the server does not say which vector tiles it holds (GET /live/sources: {err or f'HTTP {status}'}): not a serve --live"]
-            of = (x1 - x0 + 1) * (y1 - y0 + 1)
-            if total != of:
-                return [f"the server answered for {total} tiles of z{z} round circle {name}, not {of}"]
-            if held.get("pending"):
-                lacks[z] = f"{held['pending']} of {of} at z{z}"
+    for name, kind in ((name, kind) for kind in ("osm", "dem") for name in names):
+        word, lacks = {"osm": "vector", "dem": "elevation"}[kind], {}
+        deepest = CIRCLE_ZOOMS.get(name, (0, 0, max(GROUND_DEM_ZOOMS)))[2]
+        for z in GROUND_ZOOMS if kind == "osm" else [z for z in GROUND_DEM_ZOOMS if z <= deepest]:
+            of = pending = 0
+            for x0, y0, x1, y1 in tiles_round(name, z, kind):
+                status, body, err = fetch(f"{base}/live/sources?bbox={tiles_box(z, x0, y0, x1, y1)}&dz={z if kind == 'dem' else 0}&oz={z if kind == 'osm' else 0}")
+                try:
+                    held = json.loads(body)[kind] if status == 200 else None
+                    total = sum(held.values())
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    return [f"the server does not say which {word} tiles it holds (GET /live/sources: {err or f'HTTP {status}'}): not a serve --live"]
+                box = (x1 - x0 + 1) * (y1 - y0 + 1)
+                if total != box:
+                    return [f"the server answered for {total} of {box} {word} tiles of z{z} round circle {name}"]
+                of, pending = of + box, pending + held.get("pending", 0)
+            if pending:
+                lacks[z] = f"{pending} of {of} at z{z}"
         if lacks:
-            out.append(f"the server lacks vector tiles for circle {name}: {', '.join(lacks.values())}")
+            out.append(f"the server lacks {word} tiles for circle {name}: {', '.join(lacks.values())}")
     if out:
         try:
             build = json.loads(fetch(f"{base}/stats")[1])["openfreemap"]["build"]
@@ -919,7 +930,7 @@ def ground_problems(server, names, fetch=fetched):
 
 
 def pieces_ground(ctx, fetch=fetched):
-    """T578c: why `route-pieces` cannot run here, or None: asked before the part deletes anything."""
+    """T578c: why `route-pieces` is skipped here, or None: asked before the part deletes anything."""
     boxes = [m.get("bounds") for m in ctx.ask("/areas/rows").get("rows") or [] if m.get("pack")]
     name = free_circle(boxes + [circle_box("E")])
     if name is None:
@@ -2207,10 +2218,12 @@ def run(ctx, names):
     if "route-pieces" in names:  # T578c: before anything is deleted
         try:
             why = pieces_ground(ctx)
+            no = {"skipped": why, "error": None, "ok": True}  # the sweep's summary names a skipped step with its reason
         except Exception as e:
             why = f"{type(e).__name__}: {e}"[:300]
+            no = {"ok": False, "error": f"setup, not the app: {why}; the step was not run"}
         if why:
-            rep["steps"].append({"step": "route-pieces", "ok": False, "error": f"setup, not the app: {why}; the step was not run", "seconds": 0})
+            rep["steps"].append({"step": "route-pieces", **no, "seconds": 0})
             names = [n for n in names if n != "route-pieces"]
             if not names:
                 rep["restoreProblems"] = []

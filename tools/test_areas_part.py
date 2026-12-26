@@ -302,12 +302,14 @@ class RoutePieces(unittest.TestCase):
         self.assertTrue(west < lon < east and south < lat < north, "a public area of areas.json")
 
     def test_the_tiles_round_a_circle(self):  # T578c
-        self.assertEqual(part.tiles_round("D", 8), (45, 87, 48, 89))  # the z8 side at 113.906 W runs through the circle
+        self.assertEqual(part.tiles_round("D", 8), [(45, 87, 48, 89)])  # the z8 side at 113.906 W runs through the circle
+        self.assertEqual(part.tiles_round("D", 14), [(x, y, x + 7, y + 7) for x in (3000, 3008) for y in (5648, 5656)], "whole cells, as a download takes them")
+        self.assertEqual(part.tiles_round("D", 10), [(184, 352, 191, 359)])
         for name in part.CIRCLES:
             for z in part.GROUND_ZOOMS:
-                x0, y0, x1, y1 = part.tiles_round(name, z)
-                self.assertLess((x1 - x0 + 1) * (y1 - y0 + 1), 400, "what GET /live/sources counts at most")
-                self.assertEqual(FakeServer.touched(part.tiles_box(z, x0, y0, x1, y1), z), [(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)])
+                for x0, y0, x1, y1 in part.tiles_round(name, z):
+                    self.assertLess((x1 - x0 + 1) * (y1 - y0 + 1), 400, "what GET /live/sources counts at most")
+                    self.assertEqual(FakeServer.touched(part.tiles_box(z, x0, y0, x1, y1), z), [(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)])
 
     def test_the_ground_a_server_must_have(self):  # T578c
         at = "http://10.0.2.2:8816"
@@ -320,14 +322,18 @@ class RoutePieces(unittest.TestCase):
         self.assertIn("&detail=full&", part.Ctx.query(None, "W"))
         self.assertEqual({u.split("8816/")[1].split("?")[0].split("/")[0] for u in whole.asked}, {"live", "dem"}, "no vector tile is asked for, which the server would fetch")
         lacking = FakeServer(lacks={(14, 2 * x, 2 * y), (14, 2 * x + 1, 2 * y), (8, 45, 87)})
-        self.assertEqual(part.ground_problems(at, ["W", "D"], lacking), ["the server lacks vector tiles for circle D: 1 of 12 at z8, 2 of 81 at z14"])
+        self.assertEqual(part.ground_problems(at, ["W", "D"], lacking), ["the server lacks vector tiles for circle D: 1 of 12 at z8, 2 of 256 at z14"])
         self.assertFalse([u for u in lacking.asked if "/dem/" in u], "nothing is rendered for a step that is not run")
+        flat = FakeServer(flat={(8, x >> 5, y >> 5), (12, x >> 1, y >> 1), (13, 1324, 2889), (13, 1324, 2888)})
+        self.assertEqual(part.ground_problems(at, ["W", "D"], flat), ["the server lacks elevation tiles for circle W: 2 of 64 at z13", "the server lacks elevation tiles for circle D: 1 of 12 at z8"],
+                         "a server without the elevation is not made to ask its hosts for it; circle D takes none below z8")
+        self.assertFalse([u for u in flat.asked if "/dem/" in u])
         blind = part.ground_problems(at, ["W"], FakeServer(lacks={(14, 2648, 5778)}, build=None))
         self.assertEqual(len(blind), 2)
         self.assertIn("ask it for /version", blind[1])
         self.assertIn("not a serve --live", part.ground_problems(at, ["W"], lambda url: (404, b"", "HTTP 404"))[0])
         self.assertIn("not a serve --live", part.ground_problems(at, ["W"], lambda url: (200, b"[]", None))[0])
-        self.assertIn("answered for 0 tiles", part.ground_problems(at, ["W"], lambda url: (200, b'{"osm": {}}', None))[0])
+        self.assertIn("answered for 0 of 9 vector tiles", part.ground_problems(at, ["W"], lambda url: (200, b'{"osm": {}}', None))[0])
         self.assertIn("no elevation tile 13/", part.ground_problems(at, ["W"], FakeServer(dem=(200, b"", None)))[0])
         self.assertIn("HTTP 502", part.ground_problems(at, ["W"], FakeServer(dem=(502, b"", "HTTP 502")))[0])
 
@@ -455,10 +461,10 @@ class PiecesOnUse(unittest.TestCase):  # T578b
 
 
 class FakeServer:
-    """T578c: a serve --live as the ground check asks it: `lacks` the vector tiles (z, x, y) it does not hold."""
+    """T578c: a serve --live as the ground check asks it: `lacks` the vector tiles (z, x, y) it does not hold, `flat` the elevation tiles."""
 
-    def __init__(self, lacks=(), build="20260101_000000_pt", dem=(200, b"png", None)):
-        self.lacks, self.build, self.dem, self.asked = set(lacks), build, dem, []
+    def __init__(self, lacks=(), build="20260101_000000_pt", dem=(200, b"png", None), flat=()):
+        self.lacks, self.build, self.dem, self.asked = {"osm": set(lacks), "dem": set(flat)}, build, dem, []
 
     @staticmethod
     def touched(bbox, z):
@@ -474,9 +480,12 @@ class FakeServer:
             return self.dem
         if url.endswith("/stats"):
             return 200, json.dumps({"openfreemap": {"build": self.build}}).encode(), None
-        bbox, z = re.search(r"/live/sources\?bbox=([^&]+)&dz=0&oz=(\d+)$", url).groups()
-        got = ["pending" if (int(z), x, y) in self.lacks else "openfreemap" for x, y in self.touched(bbox, int(z))]
-        return 200, json.dumps({"osm": {k: got.count(k) for k in set(got)}}).encode(), None
+        bbox, dz, oz = re.search(r"/live/sources\?bbox=([^&]+)&dz=(\d+)&oz=(\d+)$", url).groups()
+        rep = {}
+        for kind, z in (("dem", int(dz)), ("osm", int(oz))):
+            got = ["pending" if (z, x, y) in self.lacks[kind] else "held" for x, y in self.touched(bbox, z)]
+            rep[kind] = {k: got.count(k) for k in set(got)}
+        return 200, json.dumps(rep).encode(), None
 
 
 class FakeCtx:
@@ -506,17 +515,20 @@ class Run(unittest.TestCase):
         self.assertEqual([(s["step"], s["ok"], s.get("error")) for s in rep["steps"]],
                          [("circle-full", False, "RuntimeError: no"), ("held-view", True, None)])
 
-    def test_without_its_ground_a_step_is_red_before_anything_is_deleted(self):  # T578c
+    def test_without_its_ground_a_step_is_skipped_before_anything_is_deleted(self):  # T578c
         kept, seen = part.pieces_ground, []
         part.setup = lambda c, f: seen.append("setup")
         part.STEPS.update({"route-pieces": lambda ctx: {"ok": True}, "held-view": lambda ctx: {"ok": True}})
         try:
             part.pieces_ground = lambda ctx: "the server has no osm tile"
             rep = part.run(FakeCtx(), ["route-pieces"])
-            self.assertEqual((seen, rep["restoreProblems"], [s["ok"] for s in rep["steps"]]), ([], [], [False]))
-            self.assertIn("setup, not the app: the server has no osm tile", rep["steps"][0]["error"])
+            self.assertEqual((seen, rep["restoreProblems"], rep["steps"]), ([], [], [{"step": "route-pieces", "skipped": "the server has no osm tile", "error": None, "ok": True, "seconds": 0}]))
             rep = part.run(FakeCtx(), ["route-pieces", "held-view"])
-            self.assertEqual((seen, [(s["step"], s["ok"]) for s in rep["steps"]]), (["setup"], [("route-pieces", False), ("held-view", True)]))
+            self.assertEqual((seen, [(s["step"], s["ok"]) for s in rep["steps"]]), (["setup"], [("route-pieces", True), ("held-view", True)]))
+            part.pieces_ground = lambda ctx: {}["rows"]
+            rep = part.run(FakeCtx(), ["route-pieces"])
+            self.assertEqual([s["ok"] for s in rep["steps"]], [False], "a phone that does not answer is no reason to skip")
+            self.assertIn("setup, not the app: KeyError", rep["steps"][0]["error"])
             part.pieces_ground = lambda ctx: None
             self.assertEqual([s["ok"] for s in part.run(FakeCtx(), ["route-pieces"])["steps"]], [True])
         finally:
