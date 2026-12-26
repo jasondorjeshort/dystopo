@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.app.areas
 import io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList as L
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.app.blocks.ext
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.Fetch
 import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
