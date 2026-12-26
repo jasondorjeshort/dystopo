@@ -731,7 +731,7 @@ object AreaDownload {
 
     /**
      * T434: [r] was recorded before its first start and never ran (a roads row queued behind the area download its tap started,
-     * [RoadsRows.get]): its first run is a new download (its word Downloading, a budget refusal leaves nothing), not an update.
+     * [RoadsRows.get]): its first run is a new download (its word Downloading), not an update. One that the budget refused at its turn: [isNew].
      */
     internal fun neverStarted(r: Areas.Record): Boolean =
         r.state == "pending" && r.bytes == 0L && r.tiles == 0 && r.cursor == null && r.downloadMs == null && r.parts == null && r.versions.isEmpty()

@@ -29,7 +29,7 @@ internal interface AreaBook {
     /** [Areas.Record.moved] for [id], on the disk before anybody reads it; false where the disk does not take it. */
     fun markMoved(id: String): Boolean
 
-    /** A new area that was refused leaves nothing. */
+    /** A new area whose tap could not be stored leaves nothing. */
     fun remove(id: String)
 }
 
@@ -84,7 +84,7 @@ internal interface LoopApp {
  *   started is unfinished.
  * - **The automatic refresh writes nothing** but a whole end: the versions and the size.
  * - **Nothing begins before the disk has the mark** that the area's older tiles may go into blocks ([movedAtDownload], T572b).
- * - **The budget** is asked at the beginning of each pass, for what it adds. A new area that does not fit goes, any other says why, and nobody
+ * - **The budget** is asked at the beginning of each pass, for what it adds. An area that does not fit says why, a new one too, and nobody
  *   tries again until the budget changes or the user taps. An area that may be cleared is kept from the moment it fits.
  * - **A crash** that comes back at the same place is found at the next beginning in a new process: as many tiles need nothing more as at
  *   the last ([AutoResume.runFrom]; a renewed tile counts, though as many are held as before), and no end was seen. After
@@ -149,8 +149,7 @@ internal class LoopRecords(
         val why = refusal(r)
         if (why != null) {
             if (auto) return false
-            if (AreaDownload.neverStarted(r)) book.remove(r.id)
-            else if (r.raise?.deferred == false) book.update(r.id) { it.copy(state = "done", raise = r.raise.copy(deferred = true), error = why, autoResume = null) } // left for later, as a cancelled one is
+            if (r.raise?.deferred == false) book.update(r.id) { it.copy(state = "done", raise = r.raise.copy(deferred = true), error = why, autoResume = null) } // left for later, as a cancelled one is
             else book.update(r.id) { it.copy(state = it.cutState, error = why, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_REFUSED, budgetMb = app.budgetMb, runFrom = null)) }
             return false
         }
@@ -294,6 +293,9 @@ internal class LoopRecords(
 
 /** T573a: whether [this] is finished: all of it was fetched once, at the detail it holds. A started raise is not, nor an area in parts before its last. */
 internal val Areas.Record.isWhole: Boolean get() = state == "done" && raise?.deferred != false && parts?.let { it.updating || it.saved >= it.count } != false
+
+/** T573a: nothing of [this] was ever asked for, though the budget may have refused it at its turn: its next run is a new download, not an update. */
+internal val Areas.Record.isNew: Boolean get() = AreaDownload.neverStarted(if (state == "partial") copy(state = "pending") else this)
 
 /** T573a: a record that is asked for: what an earlier try left on it goes. The parts of an area saved in parts are its blocks. */
 internal fun Areas.Record.tapped(): Areas.Record = copy(error = null, autoResume = null, parts = null)

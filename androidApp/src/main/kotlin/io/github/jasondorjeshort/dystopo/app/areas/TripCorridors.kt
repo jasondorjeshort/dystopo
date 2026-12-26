@@ -476,6 +476,7 @@ internal fun corridorStatus(widthM: Int, notKept: Boolean, queued: Boolean, note
         r != null && kept && (progress != null || r.state == "downloading") ->
             CorridorStatus("downloading", "Downloading, ${side(r.widthM)}: " + (progress?.let { (d, p) -> "$d of $p tiles" } ?: "starting"), listOf("stop"))
         r != null && kept && r.state == "done" -> CorridorStatus("kept", "Downloaded, ${side(r.widthM)}: ${aboutMb(r.bytes)}", listOf("stop"))
+        r != null && kept && r.bytes == 0L && r.error != null -> CorridorStatus("refused", "Not downloaded: ${r.error}", listOf("retry", "stop")) // T573a: refused at its turn
         r != null && kept -> CorridorStatus("partial", "Downloaded in part, ${side(r.widthM)}" + (r.error?.let { ": $it" } ?: ""), listOf("retry", "stop"))
         offerBytes != null && widthM > 0 && note == null -> CorridorStatus("offer", "$CORRIDOR_OFFER, ${side(widthM)}: about ${aboutMb(offerBytes)}", listOf("keep")) // T369
         queued && widthM > 0 -> CorridorStatus("queued", "Waiting to download, ${side(widthM)}", listOf("stop"))

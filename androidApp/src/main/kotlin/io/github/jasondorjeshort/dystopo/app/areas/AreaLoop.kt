@@ -107,7 +107,7 @@ internal object AreaLoop {
     private fun answer(r: Areas.Record): Map<String, Any?> {
         val behind = at?.takeIf { it != r.id } ?: if (service.cache.ready) null else AreaDownload.QUEUED_BEHIND_COUNT
         if (behind != null) return linkedMapOf("kind" to r.area.kind, "queued" to r.id, "behind" to behind, "position" to waiting.indexOf(r.id) + 1)
-        val j = AreaDownload.job?.takeIf { it.id == r.id && it.running } ?: AreaDownload.Job(r.id, r.name, r.area, r.source.orEmpty(), r.contours, isNew = AreaDownload.neverStarted(r))
+        val j = AreaDownload.job?.takeIf { it.id == r.id && it.running } ?: AreaDownload.Job(r.id, r.name, r.area, r.source.orEmpty(), r.contours, isNew = r.isNew)
         return linkedMapOf("kind" to r.area.kind, "download" to j.json())
     }
 
