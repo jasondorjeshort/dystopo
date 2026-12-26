@@ -126,6 +126,7 @@ object AreaRouting {
         @Volatile var failure: RoutePieces.Failure? = null
         val piecesBuilt = java.util.concurrent.atomic.AtomicInteger()
         val piecesAdopted = java.util.concurrent.atomic.AtomicInteger()
+        val piecesFetched = java.util.concurrent.atomic.AtomicInteger() // T583a
         val routable: Boolean get() = net != null || archive != null
 
         fun json(): Map<String, Any?> = linkedMapOf(
@@ -138,7 +139,7 @@ object AreaRouting {
             "routes" to if (status == "refused") "discs" else "area", "neverFits" to neverFits, // T465
             // T472, T578a: the pieces: of how many blocks, built and taken over this time, current before; the densest one's estimate.
             "build" to build, "partitions" to if (build != "partitioned") null else linkedMapOf(
-                "count" to total, "current" to done, "built" to piecesBuilt.get(), "adopted" to piecesAdopted.get(), "resumedFrom" to resumedFrom, "answering" to net?.files?.size, "measure" to sizes?.json(),
+                "count" to total, "current" to done, "built" to piecesBuilt.get(), "adopted" to piecesAdopted.get(), "fetched" to piecesFetched.get(), "resumedFrom" to resumedFrom, "answering" to net?.files?.size, "measure" to sizes?.json(),
             ),
             "peakPartitionBytes" to sizes?.densestEstimateBytes,
             "refusedPartition" to refusedPartition, "readsOnDemand" to (source != null || net != null),
@@ -445,6 +446,7 @@ object AreaRouting {
             override fun turn(block: () -> Unit) = HeapGuard.buildTurn(block)
             override fun built(q: Square, piece: PartitionedGraphBuild.Piece?, ms: Long) { s.piecesBuilt.incrementAndGet(); RoutePieces.noteBuilt(q, ms) }
             override fun adopted(q: Square, ms: Long) { s.piecesAdopted.incrementAndGet(); RoutePieces.noteAdopted(ms) }
+            override fun fetched(q: Square, ms: Long) { s.piecesFetched.incrementAndGet(); RoutePieces.noteFetched(q, ms) }
             override fun again(q: Square, why: java.io.IOException) = RoutePieces.noteAgain(r.name, q, why)
         }
         val run = RoutePieces.run(app, work)
@@ -485,7 +487,7 @@ object AreaRouting {
         s.net = net
         s.status = "ready"
         writeMark(s, BuildMark.BUILT)
-        Log.i(RoutePlanner.TAG, "routes for ${r.name}: ${net.files.size} pieces, ${s.nodes} nodes; built ${s.piecesBuilt}, taken over ${s.piecesAdopted}, in ${SystemClock.elapsedRealtime() - t0} ms (heap peak ${(s.peakHeapBytes ?: 0) shr 20} MB)")
+        Log.i(RoutePlanner.TAG, "routes for ${r.name}: ${net.files.size} pieces, ${s.nodes} nodes; built ${s.piecesBuilt}, taken over ${s.piecesAdopted}, from the server ${s.piecesFetched}, in ${SystemClock.elapsedRealtime() - t0} ms (heap peak ${(s.peakHeapBytes ?: 0) shr 20} MB)")
     }
 
     // ---- T473 (ADR 0071; the owner, 2026-12-10): the build under the download's notification ----

@@ -13,10 +13,12 @@ import java.net.HttpURLConnection
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 
 /** One HTTP response: status, body (empty for errors) and (T74) the response headers the fetcher reads, lower-case names. */
@@ -50,6 +52,64 @@ class UrlConnectionGet(private val connectTimeoutMs: Int = 3_000, private val re
         } finally {
             conn.disconnect()
         }
+    }
+}
+
+/**
+ * T583a: one request for a server's routing piece on its way. [reply] ends with the answer, whatever its status, or with an
+ * [IOException]; [heard]: the server has begun to answer; [close] gives the request up, from any thread and without waiting for it.
+ */
+class PieceCall(val reply: CompletableFuture<HttpReply>, val heard: () -> Boolean = { reply.isDone }, val close: () -> Unit = {})
+
+/** T583a: begins a GET at once and does not wait; no byte for [silenceMs] ends it. */
+fun interface PieceGet {
+    fun ask(url: String, silenceMs: Long): PieceCall
+}
+
+/**
+ * T583a: [PieceGet] over [HttpURLConnection]. Unlike a tile's GET ([UrlConnectionGet]) it keeps the words of a refusal and
+ * `Retry-After`, which say when to ask again, and its caller can leave at any moment.
+ */
+class UrlConnectionPieceGet : PieceGet {
+    override fun ask(url: String, silenceMs: Long): PieceCall = PieceCall(CompletableFuture.completedFuture(HttpReply(0, ByteArray(0))))
+
+    private fun read(conn: HttpURLConnection, silenceMs: Int, heard: AtomicBoolean, left: AtomicBoolean): HttpReply {
+        fun stay() { if (left.get()) throw IOException("given up") }
+        conn.connectTimeout = minOf(CONNECT_MS, silenceMs)
+        conn.readTimeout = silenceMs
+        conn.useCaches = false
+        stay()
+        try { conn.connect() } catch (e: IOException) { throw ConnectFailed("${e.javaClass.simpleName}: ${e.message}", e) }
+        stay()
+        val status = conn.responseCode
+        heard.set(true)
+        val headers = conn.getHeaderField(RETRY_AFTER)?.let { mapOf(RETRY_AFTER to it) }.orEmpty()
+        val most = if (status == 200) MOST_BYTES else MOST_WORDS
+        val said = conn.contentLength
+        if (said > most) return HttpReply(status, ByteArray(0), headers) // no piece is that long, nor a refusal
+        val out = java.io.ByteArrayOutputStream(said.coerceAtLeast(0))
+        (if (status < 400) conn.inputStream else conn.errorStream)?.use { from ->
+            val part = ByteArray(16_384)
+            while (true) {
+                val n = from.read(part)
+                if (n < 0) break
+                stay()
+                if (out.size() + n > most) return HttpReply(status, ByteArray(0), headers)
+                out.write(part, 0, n)
+            }
+        }
+        if (out.size() < said) throw IOException("cut off after ${out.size()} of $said bytes")
+        return HttpReply(status, out.toByteArray(), headers)
+    }
+
+    companion object {
+        const val RETRY_AFTER = "retry-after"
+        const val CONNECT_MS = 3_000
+
+        /** More than any piece has, so that an answer without an end does not fill the memory. */
+        const val MOST_BYTES = 32 shl 20
+        private const val MOST_WORDS = 64 shl 10
+        private val threads = Executors.newCachedThreadPool { r -> Thread(r, "dystopo-piece-ask").apply { isDaemon = true } }
     }
 }
 

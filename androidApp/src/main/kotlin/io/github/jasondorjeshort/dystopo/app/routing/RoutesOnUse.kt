@@ -253,6 +253,9 @@ object RouteAsk {
         /** The pieces it took over from an older graph. */
         val adopted = AtomicInteger()
 
+        /** T583a: those the server had ready. */
+        val fetched = AtomicInteger()
+
         /**
          * Whether any block has its piece now, whoever made it (an area's own build may be at the same block): else a plan after it would
          * end as the one before. [done] counts no block that was left out.
@@ -270,7 +273,7 @@ object RouteAsk {
             return faults
         }
 
-        fun json(): Map<String, Any?> = linkedMapOf("status" to status, "done" to done, "of" to total, "built" to built.get(), "blocks" to blocks.map { "$it" }, "replaced" to replaced,
+        fun json(): Map<String, Any?> = linkedMapOf("status" to status, "done" to done, "of" to total, "built" to built.get(), "fetched" to fetched.get(), "blocks" to blocks.map { "$it" }, "replaced" to replaced,
             "plan" to linkedMapOf("asks" to plan.asks, "done" to plan.done, "of" to plan.total, "busy" to plan.busy))
     }
 
@@ -287,6 +290,10 @@ object RouteAsk {
 
         /** The user's Cancel: nothing more is asked for in this plan. */
         @Volatile var cancelled = false
+
+        /** T583a: how long the route bears with a server, over all its steps ([Asks.ask]). */
+        @Volatile var patience: PieceAsks.Patience = PieceAsks.Patience.route()
+            internal set
 
         /** The blocks a step was refused the memory for. */
         val refused: MutableSet<Square> = ConcurrentHashMap.newKeySet()
@@ -320,6 +327,9 @@ object RouteAsk {
         /** Those there was no memory for: as [declined], left alone until the user plans a route there. */
         private val refused: MutableSet<Square> = ConcurrentHashMap.newKeySet()
 
+        /** T583a: that of the route the user planned last: the app's own plans after it are the same route's further rounds. */
+        private var patience: PieceAsks.Patience? = null
+
         fun refuse(blocks: Collection<Square>) { refused += blocks }
         fun refused(s: Square): Boolean = s in refused
 
@@ -338,6 +348,7 @@ object RouteAsk {
             val want = blocks.filter { it !in out && it !in declined && it !in refused }.distinct()
             if (want.isEmpty()) return null
             val s = synchronized(this) {
+                if (plan.user) patience = plan.patience else patience?.let { plan.patience = it }
                 val was = now?.takeIf { it.busy }
                 if (was != null && !was.cancelled && was.blocks.containsAll(want)) return was
                 was?.replaced = true
@@ -404,10 +415,12 @@ object RouteAsk {
                 override fun turn(block: () -> Unit) = HeapGuard.buildTurn(block)
                 override fun built(s0: Square, piece: PartitionedGraphBuild.Piece?, ms: Long) { s.built.incrementAndGet(); RoutePieces.noteBuilt(s0, ms) }
                 override fun adopted(s0: Square, ms: Long) { s.adopted.incrementAndGet(); RoutePieces.noteAdopted(ms) }
+                override fun fetched(s0: Square, ms: Long) { s.fetched.incrementAndGet(); RoutePieces.noteFetched(s0, ms) }
+                override val patience get() = s.plan.patience
                 override fun again(s0: Square, why: java.io.IOException) = RoutePieces.noteAgain(ROUTE_ASK_NAME, s0, why)
             })
             val faults = s.bring(run)
-            Log.i(RoutePlanner.TAG, "routes for a route: ${s.done} of ${s.total} pieces, ${s.built} built, in ${(System.nanoTime() - t0) / 1_000_000} ms" + if (faults.isEmpty()) "" else "; ${faults.keys} left out")
+            Log.i(RoutePlanner.TAG, "routes for a route: ${s.done} of ${s.total} pieces, ${s.built} built, ${s.fetched} from the server, in ${(System.nanoTime() - t0) / 1_000_000} ms" + if (faults.isEmpty()) "" else "; ${faults.keys} left out")
         } catch (_: Stopped) {
             s.status = "cancelled"
             Log.i(RoutePlanner.TAG, "routes for a route: ${if (s.replaced) "another route's come first" else "cancelled"} at ${s.done} of ${s.total} pieces; those built are kept")

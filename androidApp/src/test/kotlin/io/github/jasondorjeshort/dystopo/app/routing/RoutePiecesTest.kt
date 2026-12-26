@@ -4,6 +4,8 @@ import io.github.jasondorjeshort.dystopo.app.hash
 import io.github.jasondorjeshort.dystopo.app.HeldTiles
 import io.github.jasondorjeshort.dystopo.app.TileService
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.online.HttpReply
+import io.github.jasondorjeshort.dystopo.app.online.PieceCall
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
@@ -46,6 +48,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
@@ -1437,6 +1440,327 @@ class RoutePiecesTest {
     fun anAreaWhoseRecordWasNotReadKeepsEveryPiece() {
         assertFalse(RoutePieces.missing(listOf("a1b2c3.json", "a1b2c3-graph.mark", "areas.json", "a1b2c3.raise.json"), setOf("a1b2c3")))
         assertTrue(RoutePieces.missing(listOf("a1b2c3.json", "a9f8e7.json"), setOf("a1b2c3")))
+    }
+
+    // ---- T583a: the server's ready pieces ----
+
+    /** What a server does with an ask: a reply, or null for silence. */
+    private class Reply(val status: Int, val body: ByteArray = ByteArray(0), val after: Int? = null) {
+        constructor(status: Int, state: String, why: String? = null, after: Int? = null) :
+            this(status, ("{\"state\": \"$state\"" + (why?.let { ", \"why\": \"$it\"" } ?: "") + "}").toByteArray(), after)
+    }
+
+    /** A server whose copies are named [name], its clock the asks' and the build's: it goes on only while something waits. */
+    private inner class Server(val name: String = "src", var versions: String = "v1", val answer: Server.(Square, String) -> Reply?) {
+        var now = 1_000_000L
+        val asked = ArrayList<Square>()
+        val urls = ArrayList<String>()
+        val open = ArrayList<java.util.concurrent.CompletableFuture<HttpReply>>()
+        var closed = 0
+
+        /** A request given up ends only when the test says so. */
+        var lingers = false
+        var set: PieceAsks.Server? = PieceAsks.Server(name, "http://10.0.2.2:8765/", versions)
+        val asks = PieceAsks({ url, _ ->
+            urls += url
+            val (x, y, key) = Regex("""^http://[^/]+/route/piece\?x=(\d+)&y=(\d+)&key=(p1-[0-9a-f]{32})$""").matchEntire(url)!!.destructured
+            val s = Square(x.toInt(), y.toInt())
+            asked += s
+            val f = java.util.concurrent.CompletableFuture<HttpReply>()
+            answer(s, key)?.let { r -> f.complete(HttpReply(r.status, r.body, r.after?.let { mapOf("retry-after" to "$it") }.orEmpty())) } ?: open.add(f)
+            PieceCall(f) { closed++; if (!lingers) f.completeExceptionally(java.io.IOException("given up")) }
+        }, { now }, { set }, { f, ms -> if (!f.isDone) now += ms })
+    }
+
+    /** The build's side: what it was told, and how long it waited for pieces being built. */
+    private inner class Bears(val server: Server, override val patience: PieceAsks.Patience = PieceAsks.Patience.AREA, val stop: () -> Boolean = { false }) : PieceRun.Work {
+        val built = ArrayList<Square>(); val fetched = ArrayList<Square>(); val holds = ArrayList<Long>()
+        override fun checkpoint() { if (stop()) throw Kill() }
+        override fun admit(s: Square, size: Sizes) {}
+        override fun built(s: Square, piece: PartitionedGraphBuild.Piece?, ms: Long) { built += s }
+        override fun fetched(s: Square, ms: Long) { fetched += s }
+        override fun hold(ms: Long) { holds += ms; server.now += ms; checkpoint() }
+    }
+
+    private fun run(store: PieceStore, phone: Phone, work: Bears) = PieceRun(store, { phone.picked }, { TileService.kotlinDecoder }, work, clock = { work.server.now }, asks = work.server.asks)
+
+    /** The pieces of [phone]'s blocks as a server with the same tiles has them. */
+    private fun ready(phone: Phone, vararg squares: Square): Map<String, ByteArray> {
+        val at = PieceStore(File(dir, "server"))
+        val r = run(at, phone, Work())
+        return squares.associate { s -> r.bring(s)!!.let { it.key to it.path.readBytes() } }
+    }
+
+    private fun phone(name: String = "src") = Phone(Copy(name, map = false).fill(west, east))
+
+    @Test
+    fun aPieceTheServerHasReadyIsNotBuilt() {
+        val phone = phone()
+        val has = ready(phone, west, east)
+        val server = Server { _, key -> Reply(200, has.getValue(key)) }
+        val work = Bears(server)
+        val passed = ArrayList<Square>()
+        assertEquals(emptyMap(), run(PieceStore(pieces), phone, work).all(null, both) { passed += it })
+        assertEquals(Triple(both, emptyList<Square>(), both), Triple(work.fetched, work.built, passed), "each counts as one that was built does")
+        assertEquals("http://10.0.2.2:8765/route/piece?x=${west.x}&y=${west.y}&key=$SERVERS_KEY", server.urls.first(), "the block and its key, nothing else")
+        val again = PieceStore(pieces) // as after a restart
+        for ((key, bytes) in has) assertContentEquals(bytes, both.firstNotNullOf { again.get(it, key) }.path.readBytes())
+        assertIs<RouteResult.Found>(crosses(again, phone))
+        assertFalse(run(again, phone, work).lacks(west))
+    }
+
+    @Test
+    fun whatIsNotTheWholePieceIsNotStoredAndTheServerIsLeftAloneForAnHour() {
+        val phone = phone()
+        val has = ready(phone, west, east)
+        val whole = has.getValue(SERVERS_KEY)
+        val other = has.entries.first { it.key != SERVERS_KEY }.value
+        val bad = mapOf(
+            "another block's" to other, "cut" to whole.copyOf(whole.size - 9), "longer" to whole + ByteArray(5), "empty" to ByteArray(0),
+            "a byte of its roads" to whole.copyOf().also { it[it.size - 40] = (it[it.size - 40] + 1).toByte() }, "a page" to "<html>sign in</html>".toByteArray(),
+        )
+        for ((what, bytes) in bad) {
+            pieces.deleteRecursively()
+            val server = Server { s, _ -> if (s == west) Reply(200, bytes) else Reply(500) }
+            val work = Bears(server)
+            val store = PieceStore(pieces)
+            assertEquals(emptyMap(), run(store, phone, work).all(null, both) {}, what)
+            assertEquals(both to emptyList<Square>(), work.built to work.fetched, what)
+            assertEquals(listOf(west), server.asked, what)
+            assertContentEquals(whole, store.get(west, SERVERS_KEY)!!.path.readBytes(), what)
+        }
+    }
+
+    /** How often each block is asked for when the server gives [reply] to the first ask, in builds of [phone]'s two blocks, one after another [gapMs] apart. */
+    private fun asksAfter(reply: Reply?, gapMs: Long = 0, versions: String? = null): List<Square> {
+        val phone = phone()
+        val server = Server { _, _ -> if (asked.size == 1) reply else Reply(404, "none", "key") }
+        for ((i, s) in listOf(west, east, west).withIndex()) {
+            pieces.deleteRecursively()
+            val work = Bears(server)
+            run(PieceStore(pieces), phone, work).all(null, listOf(s)) {}
+            assertEquals(listOf(s), work.built, "the phone builds it")
+            if (i == 0) { server.now += gapMs; versions?.let { server.set = PieceAsks.Server("src", "http://10.0.2.2:8765", it) } }
+        }
+        return server.asked
+    }
+
+    @Test
+    fun eachAnswerSaysHowLongTheServerIsLeftAlone() {
+        val once = listOf(west)
+        val hour = 3_600_000L
+        for (r in listOf(Reply(500), Reply(503, "building"), Reply(400), Reply(401), Reply(302), Reply(202, "resting"), Reply(202), Reply(404, "moved"), Reply(404, "none", "tired"), Reply(429, "building"))) {
+            assertEquals(once, asksAfter(r, hour - 1), "${r.status} ${r.body.decodeToString()}")
+            assertEquals(listOf(west, east, west), asksAfter(r, hour), "${r.status} ${r.body.decodeToString()}, an hour later")
+        }
+        for (r in listOf(Reply(404, "{\"error\": \"no such route: /route/piece\"}".toByteArray()), Reply(404, "Not found".toByteArray()), Reply(404, "none", "off"))) {
+            assertEquals(once, asksAfter(r, 30 * hour), "a server without pieces")
+            assertEquals(listOf(west, east, west), asksAfter(r, versions = "v2"), "until its versions change")
+        }
+        for (r in listOf(Reply(404, "none", "key"), Reply(404, "none", "outside"), Reply(404, "failed"))) {
+            assertEquals(listOf(west, east), asksAfter(r, 30 * hour), "this piece is not asked for again, others are")
+            assertEquals(listOf(west, east, west), asksAfter(r, versions = "v2"))
+        }
+        for (r in listOf(Reply(202, "building", after = 10), Reply(202, "building"), Reply(429, "busy", after = 60))) assertEquals(listOf(west, east, west), asksAfter(r), "built at once, and nothing held against the server")
+    }
+
+    @Test
+    fun aSilentServerIsLeftAloneTwiceAsLongEachTime() {
+        val phone = phone()
+        val has = ready(phone, west)
+        var there = false
+        val server = Server { _, key -> if (there) Reply(200, has.getValue(key)) else null }
+        fun build(): Pair<Boolean, Long> {
+            pieces.deleteRecursively()
+            val before = server.asked.size to server.now
+            run(PieceStore(pieces), phone, Bears(server)).bring(west)
+            return (server.asked.size > before.first) to server.now - before.second
+        }
+        var pause = 60_000L
+        repeat(8) {
+            val (asked, waited) = build()
+            assertTrue(asked && waited in 5_000L..15_100L, "$waited ms")
+            assertEquals(false to 0L, build())
+            server.now += pause - 1
+            assertFalse(build().first, "$pause")
+            server.now += 1
+            pause = minOf(pause * 2, 3_600_000L)
+        }
+        assertEquals(server.asked.size, server.closed, "each was given up")
+        there = true
+        assertTrue(build().first)
+        there = false
+        assertTrue(build().first, "it had answered")
+        server.now += 60_000
+        assertTrue(build().first, "so a minute again")
+    }
+
+    @Test
+    fun aBlockTheServerIsBuildingComesAgainBehindTheOthers() {
+        val phone = phone()
+        val has = ready(phone, west, east)
+        var askedWest = 0
+        val soon = Server { s, key -> if (s == west && ++askedWest < 3) Reply(202, "building", after = 2) else Reply(200, has.getValue(key)) }
+        val work = Bears(soon)
+        val passed = ArrayList<Square>()
+        assertEquals(emptyMap(), run(PieceStore(pieces), phone, work).all(null, both) { passed += it })
+        assertEquals(listOf(west, east, west, west), soon.asked)
+        assertEquals(listOf(east, west) to emptyList<Square>(), passed to work.built)
+        assertTrue(work.holds.all { it in 1..2_000L } && work.holds.size == 2, "${work.holds}")
+
+        pieces.deleteRecursively()
+        val never = Server { _, _ -> Reply(429, "busy", after = 9) }
+        val all = Bears(never)
+        passed.clear()
+        assertEquals(emptyMap(), run(PieceStore(pieces), phone, all).all(null, both) { passed += it })
+        assertEquals(both + both + both, never.asked, "three asks a block, then the phone builds it")
+        assertEquals(both to both, all.built to passed)
+        assertTrue(all.holds.sum() <= 18_000L, "${all.holds}")
+    }
+
+    /** Over the rounds of one route: the app's own plans go on with the patience of the user's. */
+    private fun rounds(server: Server, phone: Phone, steps: List<List<Square>>, gapMs: Long = 0): Pair<Long, List<Square>> {
+        val t0 = server.now
+        val built = ArrayList<Square>()
+        val asks = RouteAsk.Asks({ emptySet() }) { }
+        val store = PieceStore(pieces)
+        steps.forEachIndexed { i, blocks ->
+            val s = asks.ask(blocks, RouteAsk.Plan(user = i == 0))!!
+            val work = Bears(server, s.plan.patience)
+            assertEquals(emptyMap(), s.bring(run(store, phone, work)))
+            assertEquals("ready" to blocks.size, s.status to s.done)
+            built += work.built
+            server.now += gapMs
+        }
+        return server.now - t0 - gapMs * steps.size to built
+    }
+
+    private val row = (0 until 6).map { Square(px + it, py) }
+
+    @Test
+    fun aRouteWaitsOnceForAServerThatIsBuildingEverything() {
+        val phone = Phone(Copy("src", map = false).fill(*row.toTypedArray()))
+        val steps = row.chunked(2)
+        val (waited, built) = rounds(Server { _, _ -> Reply(202, "building", after = 2) }, phone, steps)
+        assertEquals(2_000L to row, waited to built, "over three blocks and three rounds")
+        pieces.deleteRecursively()
+        assertEquals(0L to row, rounds(Server { _, _ -> Reply(202, "building", after = 4) }, phone, steps), "longer than a route waits")
+        // The next route the user plans waits once again.
+        pieces.deleteRecursively()
+        val server = Server { _, _ -> Reply(202, "building", after = 3) }
+        assertEquals(3_000L, rounds(server, phone, listOf(row.take(1))).first)
+        assertEquals(3_000L, rounds(server, phone, listOf(row.drop(1))).first)
+    }
+
+    @Test
+    fun aRouteWaitsOnceForAServerThatFallsSilent() {
+        val phone = Phone(Copy("src", map = false).fill(*row.toTypedArray()))
+        val has = ready(phone, *row.toTypedArray())
+        val server = Server { _, key -> if (asked.size == 1) Reply(200, has.getValue(key)) else null }
+        val (waited, built) = rounds(server, phone, row.chunked(2))
+        assertTrue(waited in 5_000L..5_100L, "$waited ms over three rounds")
+        assertEquals(row.drop(1), built)
+        assertEquals(row.take(2), server.asked)
+        // Building first and silent then: the two waits do not add up.
+        pieces.deleteRecursively()
+        val slow = Server { _, _ -> if (asked.size == 1) Reply(202, "building", after = 3) else null }
+        assertTrue(rounds(slow, phone, row.chunked(2)).first in 5_000L..5_100L)
+        // Nor does a later round of the same route wait again, when others might ask the server.
+        pieces.deleteRecursively()
+        val later = Server { _, _ -> null }
+        assertTrue(rounds(later, phone, row.chunked(2), gapMs = 600_000).first in 5_000L..5_100L)
+        assertEquals(1, later.asked.size)
+    }
+
+    @Test
+    fun aCancelEndsTheWaitAtOnce() {
+        val phone = phone()
+        val server = Server { _, _ -> null }
+        val t0 = server.now
+        val store = PieceStore(pieces)
+        val silent = Bears(server, PieceAsks.Patience.route()) { server.now - t0 >= 200 }
+        assertFailsWith<Kill> { run(store, phone, silent).all(null, both) {} }
+        assertTrue(server.now - t0 <= 300, "${server.now - t0} ms")
+        assertEquals(1, server.closed, "the request is given up")
+        assertEquals(emptyList(), silent.built)
+        assertEquals(0, store.count())
+        // While it waits for a piece being built: the real wait, which looks between two short sleeps.
+        val began = System.nanoTime()
+        fun ms() = (System.nanoTime() - began) / 1_000_000
+        val holding = object : PieceRun.Work { override fun checkpoint() { if (ms() >= 200) throw Kill() }; override fun admit(s: Square, size: Sizes) {} }
+        assertFailsWith<Kill> { holding.hold(30_000) }
+        assertTrue(ms() < 5_000, "${ms()} ms")
+    }
+
+    @Test
+    fun anotherServerStartsAfreshAndTheOldOneIsNotAsked() {
+        val phone = Phone(Copy("src", map = false).fill(west), Copy("new", map = false).fill(east))
+        val server = Server { _, _ -> Reply(500) }
+        fun build(s: Square): Int { pieces.deleteRecursively(); val n = server.asked.size; run(PieceStore(pieces), phone, Bears(server)).bring(s); return server.asked.size - n }
+        assertEquals(1, build(west))
+        assertEquals(0, build(west), "an hour")
+        server.set = PieceAsks.Server("new", "http://10.0.2.2:9999", "v1")
+        assertEquals(1, build(east), "the hour was the other server's")
+        assertTrue(server.urls.last().startsWith("http://10.0.2.2:9999/"))
+        assertEquals(0, build(west), "a block of the server before: neither is asked")
+        server.set = PieceAsks.Server("src", "http://10.0.2.2:8765", "v1")
+        assertEquals(0, build(west), "its hour goes on")
+        server.now += 3_600_000
+        assertEquals(1, build(west))
+        server.set = null
+        server.now += 3_600_000
+        assertEquals(0, build(west), "no server is set")
+    }
+
+    @Test
+    fun onlyBlocksOfTheServersOwnTilesAreAskedFor() {
+        val none = Server { _, _ -> Reply(500) }
+        fun built(phone: Phone) { pieces.deleteRecursively(); val w = Bears(none); run(PieceStore(pieces), phone, w).bring(west); assertEquals(listOf(west) to 0, w.built to none.asked.size) }
+        built(Phone(Copy("src", map = true).fill(west))) // an offline map's
+        built(phone("10.0.2.9_8765"))
+        val mine = Copy("src", map = false).fill(west)
+        val hole = mine.roads.keys.first { it.first == 14 }
+        val other = Copy("other", map = false).apply { roads[hole] = mine.roads.remove(hole)!! }
+        val mixed = Phone(mine, other)
+        assertEquals(setOf("src/osm@1", "src/dem@1", "other/osm@1"), mixed.picked.tiles(west)!!.copies)
+        built(mixed) // one road tile of another source
+        val low = Copy("src", map = false).fill(west).apply { heights.clear() }
+        val high = Copy("other", map = false).fill(west).apply { roads.clear() }
+        assertEquals(setOf("src/osm@1", "other/dem@1"), Phone(low, high).picked.tiles(west)!!.copies)
+        built(Phone(low, high)) // its heights are another's
+        assertNull(PieceAsks.server("direct://sources", "direct", emptyMap()), "the public sources")
+        assertNull(PieceAsks.server("peer://192.168.1.4:9000", "p", emptyMap()), "a phone nearby")
+        assertNotNull(PieceAsks.server("https://maps.example.org", "maps.example.org", emptyMap()))
+    }
+
+    @Test
+    fun tilesThatChangeDuringAnAskAreNotGivenTheOldPiece() {
+        val src = Copy("src", map = false).fill(west)
+        val phone = Phone(src)
+        val old = ready(phone, west)
+        val server = Server { _, key ->
+            if (asked.size == 1) { src.version = "2"; src.roads.keys.filter { it.first == 14 }.forEach { src.roads[it] = road(it.second, it.third, "New") } }
+            old[key]?.let { Reply(200, it) } ?: Reply(404, "none", "key")
+        }
+        val store = PieceStore(pieces)
+        val work = Bears(server)
+        val p = run(store, phone, work).bring(west)!!
+        assertNotEquals(SERVERS_KEY, p.key)
+        assertEquals(listOf(west) to emptyList<Square>(), work.built to work.fetched)
+        assertEquals(listOf(p.key), store.keys(west))
+    }
+
+    @Test
+    fun atMostTwoAsksAreUnderWay() {
+        val phone = phone()
+        val server = Server { _, _ -> null }.also { it.lingers = true }
+        fun ask() = server.asks.ask(west, phone.picked.tiles(west)!!, PieceAsks.Patience.AREA) { throw Kill() }
+        repeat(2) { assertFailsWith<Kill> { ask() } }
+        assertSame(PieceAsks.Answer.No, ask(), "a third does not wait: the phone builds")
+        assertEquals(2, server.asked.size)
+        server.open.first().completeExceptionally(java.io.IOException("given up"))
+        assertFailsWith<Kill> { ask() }
+        assertEquals(3, server.asked.size)
     }
 
     private companion object {

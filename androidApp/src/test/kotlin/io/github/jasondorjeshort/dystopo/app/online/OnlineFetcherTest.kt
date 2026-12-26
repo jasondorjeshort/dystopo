@@ -406,4 +406,68 @@ class OnlineFetcherTest {
             tmp.delete()
         }
     }
+
+    /** T583a: a server on this machine that writes [answer] to every request and, when [hangs], leaves the connection open. */
+    private fun <T> served(answer: String, hangs: Boolean = false, use: (String) -> T): T {
+        val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getLoopbackAddress())
+        val open = java.util.Collections.synchronizedList(ArrayList<java.net.Socket>())
+        Thread {
+            while (true) {
+                val s = runCatching { server.accept() }.getOrNull() ?: break
+                open += s
+                runCatching {
+                    val from = s.getInputStream().bufferedReader()
+                    while (from.readLine().orEmpty().isNotEmpty()) { /* the request's head */ }
+                    s.getOutputStream().run { write(answer.toByteArray()); flush() }
+                    if (!hangs) s.close()
+                }
+            }
+        }.apply { isDaemon = true }.start()
+        try { return use("http://127.0.0.1:${server.localPort}/route/piece") } finally { server.close(); open.forEach { runCatching { it.close() } } }
+    }
+
+    private fun PieceCall.answer(): HttpReply = reply.get(20, TimeUnit.SECONDS)
+    private fun PieceCall.failure(): Throwable? = kotlin.test.assertFailsWith<java.util.concurrent.ExecutionException> { answer() }.cause
+
+    @Test
+    fun anAskForAPieceKeepsWhatARefusalSays() {
+        val get = UrlConnectionPieceGet()
+        val body = "{\"state\": \"none\"}"
+        served("HTTP/1.0 404 Not Found\r\nContent-Length: ${body.length}\r\n\r\n$body") { url ->
+            val r = get.ask(url, 5_000).answer()
+            assertEquals(Triple(404, body, emptyMap<String, String>()), Triple(r.status, r.body.decodeToString(), r.headers))
+            assertEquals(0, UrlConnectionGet().get(url).body.size, "a tile's request keeps no error's body, as before")
+        }
+        served("HTTP/1.0 202 Accepted\r\nRetry-After: 2\r\nContent-Length: 2\r\n\r\n{}") { url ->
+            val r = get.ask(url, 5_000).answer()
+            assertEquals(Triple(202, "{}", mapOf("retry-after" to "2")), Triple(r.status, r.body.decodeToString(), r.headers))
+        }
+        served("HTTP/1.0 302 Found\r\nLocation: http://127.0.0.1:1/x\r\nContent-Length: 0\r\n\r\n") { url -> assertEquals(302, get.ask(url, 5_000).answer().status, "not followed") }
+    }
+
+    @Test
+    fun anAskForAPieceEndsWhereTheAnswerDoesNotCome() {
+        val get = UrlConnectionPieceGet()
+        served("HTTP/1.0 200 OK\r\nContent-Length: 50\r\n\r\nhalf") { url -> assertIs<IOException>(get.ask(url, 5_000).failure()) }
+        served("HTTP/1.0 200 OK\r\nContent-Length: ${UrlConnectionPieceGet.MOST_BYTES + 1}\r\n\r\nx") { url -> assertEquals(0, get.ask(url, 5_000).answer().body.size, "longer than any piece: not read") }
+        served("", hangs = true) { url ->
+            val c = get.ask(url, 300)
+            assertIs<IOException>(c.failure())
+            assertFalse(c.heard())
+        }
+        served("HTTP/1.0 200 OK\r\nContent-Length: 50\r\n\r\nhalf", hangs = true) { url ->
+            val c = get.ask(url, 300)
+            assertIs<IOException>(c.failure())
+            assertTrue(c.heard())
+        }
+        served("", hangs = true) { url ->
+            val c = get.ask(url, 10_000)
+            Thread.sleep(200)
+            val t0 = System.nanoTime()
+            c.close()
+            assertTrue((System.nanoTime() - t0) / 1_000_000 < 2_000, "the caller does not wait for the end")
+        }
+        assertIs<ConnectFailed>(served("") { it }.let { gone -> get.ask(gone, 5_000).failure() }, "nobody listens there any more")
+        assertIs<IOException>(get.ask("http://8.8.8.8/route/piece", 5_000).failure(), "plain http leaves the home network never")
+    }
 }

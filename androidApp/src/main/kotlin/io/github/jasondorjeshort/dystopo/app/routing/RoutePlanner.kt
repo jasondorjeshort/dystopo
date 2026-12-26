@@ -153,6 +153,7 @@ object RoutePlanner {
         @Volatile var lookMs: Long? = null
         val piecesBuilt = java.util.concurrent.atomic.AtomicInteger()
         val piecesAdopted = java.util.concurrent.atomic.AtomicInteger()
+        val piecesFetched = java.util.concurrent.atomic.AtomicInteger() // T583a
         @Volatile var nodes: Int? = null
         @Volatile var edges: Int? = null
 
@@ -176,7 +177,7 @@ object RoutePlanner {
             "buildMs" to buildMs, "loadMs" to loadMs, "lookMs" to lookMs, "decoder" to TileService.decoderName, "rebuildReason" to rebuildReason, "firstUse" to first, "error" to error, // T57: decoder; T578b: firstUse
             "nodes" to nodes, "edges" to edges,
             "graphTiles" to net?.files?.size, "tileZoom" to PartitionedGraphBuild.ZOOM.takeIf { net != null }, // T76
-            "pieces" to linkedMapOf("built" to piecesBuilt.get(), "adopted" to piecesAdopted.get(), "peakPieceBytes" to sizes?.densestEstimateBytes), // T578a
+            "pieces" to linkedMapOf("built" to piecesBuilt.get(), "adopted" to piecesAdopted.get(), "fetched" to piecesFetched.get(), "peakPieceBytes" to sizes?.densestEstimateBytes), // T578a
             "heapStartBytes" to heapStartBytes, "peakHeapBytes" to peakHeapBytes, // T149: the build's heap
             "guard" to (guard?.json().orEmpty() + mapOf("size" to size?.json())).takeIf { size != null || guard != null },
             "message" to when (status) { "refused" -> GRAPH_TOO_LARGE; "downloading" -> GRAPH_DOWNLOADING; SHALLOW -> ROUTE_TILES_ONLY.takeIf { net == null }; else -> null },
@@ -596,6 +597,7 @@ object RoutePlanner {
             override fun turn(block: () -> Unit) = HeapGuard.buildTurn(block)
             override fun built(q: Square, piece: PartitionedGraphBuild.Piece?, ms: Long) { s.piecesBuilt.incrementAndGet(); RoutePieces.noteBuilt(q, ms) }
             override fun adopted(q: Square, ms: Long) { s.piecesAdopted.incrementAndGet(); RoutePieces.noteAdopted(ms) }
+            override fun fetched(q: Square, ms: Long) { s.piecesFetched.incrementAndGet(); RoutePieces.noteFetched(q, ms) }
             override fun again(q: Square, why: java.io.IOException) = RoutePieces.noteAgain(s.buildName, q, why)
         })
         val lacking = squares.filter(run::lacks)
@@ -647,7 +649,7 @@ object RoutePlanner {
         s.edges = net.edges
         s.net = net
         s.status = "ready"
-        Log.i(TAG, "routes for ${s.pack}: ${net.files.size} pieces, ${s.nodes} nodes; built ${s.piecesBuilt}, taken over ${s.piecesAdopted}, in ${SystemClock.elapsedRealtime() - t0} ms (heap peak ${(s.peakHeapBytes ?: 0) shr 20} MB)")
+        Log.i(TAG, "routes for ${s.pack}: ${net.files.size} pieces, ${s.nodes} nodes; built ${s.piecesBuilt}, taken over ${s.piecesAdopted}, from the server ${s.piecesFetched}, in ${SystemClock.elapsedRealtime() - t0} ms (heap peak ${(s.peakHeapBytes ?: 0) shr 20} MB)")
     }
 
     /** T578a (debug, `POST /areas/fixture/old-graph?pack=`): pack [name]'s graph as the last release left it: one file of version 8, no mark, no piece. */

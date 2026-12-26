@@ -202,6 +202,10 @@ class OnlineService private constructor(private val app: DystopoApp) {
         return null
     }
 
+    /** T583a: the server routing pieces are asked of: the one the user set, never the public sources the phone reads itself nor a peer phone. */
+    fun pieceServer(): io.github.jasondorjeshort.dystopo.app.routing.PieceAsks.Server? =
+        fetcher?.sourceList?.first()?.let { io.github.jasondorjeshort.dystopo.app.routing.PieceAsks.server(it.url, it.key, it.versions) }
+
     /** True when tiles no pack covers come from the phone's own readers rather than a server. */
     val isDirect: Boolean get() = fetcher?.server == DirectSources.SERVER
 
