@@ -62,6 +62,7 @@ import io.github.jasondorjeshort.dystopo.app.controls.MapOrientation
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.MapController
 import io.github.jasondorjeshort.dystopo.app.objectStateOf
+import io.github.jasondorjeshort.dystopo.app.online.DirectSources
 import io.github.jasondorjeshort.dystopo.app.online.OnlineUi
 import io.github.jasondorjeshort.dystopo.app.online.OnlineView
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
@@ -72,6 +73,7 @@ import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
+import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
 import io.github.jasondorjeshort.dystopo.boundaries.Countries
@@ -629,6 +631,10 @@ object AreaPicker {
 class AreaFetch(val tiles: Long, val bytes: Long, val areaTiles: Long, val heldTiles: Long, val heldKnown: Boolean, val mapTiles: Long = 0L, val areaBytes: Long = bytes, val vectorTiles: Long = 0L, val vectorBytes: Long = 0L) {
     fun json(): Map<String, Any?> = linkedMapOf("tiles" to tiles, "bytes" to bytes, "areaTiles" to areaTiles, "areaBytes" to areaBytes, "heldTiles" to heldTiles, "mapTiles" to mapTiles, "heldKnown" to heldKnown, "vectorTiles" to vectorTiles, "vectorBytes" to vectorBytes)
 }
+
+/** T573b: the tiles that the loop asks [server] for, for [area]: whole blocks and the overview above them. Every size and count shown of an area is theirs. Pure. */
+internal fun askedOf(area: AreaOfInterest, server: String?): BlockSet =
+    Blocks.wanted(listOf(AreaAsk.of(area)), if (server == DirectSources.SERVER) Blocks.TRUNK_TOP else Blocks.ELEVATION_TOP)
 
 /** T574, T573b: what a download of [area] fetches now; without [held], or for more than [AreaPicker.HELD_TILES], as if nothing were held. Not for a thread that draws. */
 internal fun fetchNow(area: AreaOfInterest, held: Boolean = true): AreaFetch {

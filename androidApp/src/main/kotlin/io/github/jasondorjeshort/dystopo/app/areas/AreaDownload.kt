@@ -15,6 +15,7 @@ import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.AssetItem
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.DetailChange
 import io.github.jasondorjeshort.dystopo.areas.LocalItem
 import io.github.jasondorjeshort.dystopo.areas.ManifestItem
@@ -239,6 +240,8 @@ object AreaDownload {
         val direct: Boolean = false,
         /** T573b: what its download would take now ([fetchNow]), which the taps are counted from as on the card; asked once, for [json]. */
         private val fetch: (() -> AreaFetch)? = null,
+        /** T573b: the tiles its download asks for ([askedOf]), which the size, the count and the refusals go by; null: those of the [manifest]. */
+        private val asked: BlockSet? = null,
     ) {
         val bytes: Long get() = manifest.bytes
         val tiles: Int get() = manifest.tileCount
