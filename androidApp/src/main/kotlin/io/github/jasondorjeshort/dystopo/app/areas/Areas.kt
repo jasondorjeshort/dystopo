@@ -1144,7 +1144,6 @@ object Areas : VersionPins {
         private set
 
     internal fun changed(save: Boolean = true) {
-        if (save) saved = true
         val all = records.values.toList()
         val pinned = all.filter { it.pinned && it.pack == null && !peakNames(it) } // T403: a peak names row pins apart ([peakPins])
         val peakCovers = all.filter { it.pinned && peakNames(it) }.map { r -> coverMemo.getOrPut(r.id) { AreaPins.cover(r.area) } }
@@ -1170,7 +1169,13 @@ object Areas : VersionPins {
         transientPins = if (transient.isEmpty()) AreaPins.NONE else AreaPins(transient.values.map { it.first }, transient.values.map { it.second })
         if (!same) onPinsChanged?.let { hook -> Thread(hook, "areas-recount").apply { isDaemon = true }.start() }
         list = all
-        if (save && legacy) runCatching {
+        if (save) saved = write(all)
+    }
+
+    /** T572b: [all] written to the disk; false when it did not take it. */
+    private fun write(all: List<Record>): Boolean {
+        var ok = true
+        if (legacy) runCatching {
             // T140 (ADR 0041 §2): the sibling first, so a record moving into it is never in neither file; each written whole.
             val files = AreaFiles(all, unreadable.toList())
             // T592: a sibling no longer needed goes last, so a record moving out of it is in one of the two as well.
@@ -1178,9 +1183,10 @@ object Areas : VersionPins {
             siblingText?.let { ReplaceFile.write(sibling, it) }
             ReplaceFile.write(file, files.mainText())
             if (siblingText == null) sibling.delete()
-        }.onFailure { saved = false; Log.w(TAG, "saving areas failed", it) }
+        }.onFailure { ok = false; Log.w(TAG, "saving areas failed", it) }
         // T444c: the records written into the want store, then the store and the stubs in their order ([WantFiles.save]).
-        if (save && !legacy && loaded) runCatching { if (book.sync(all)) wantFiles.save(book.store) }.onFailure { saved = false; Log.w(TAG, "saving the wants failed", it) }
+        if (!legacy && loaded) runCatching { if (book.sync(all)) wantFiles.save(book.store) }.onFailure { ok = false; Log.w(TAG, "saving the wants failed", it) }
+        return ok
     }
 
     /** [AheadPrefetch]: pins [cover] (fetched at [versions], T95) under [key] until [unpinTransient]. */
@@ -1243,16 +1249,18 @@ object Areas : VersionPins {
     /** T572b: the areas for the mover ([io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration]); null while the list is not read whole: what is loose may be an area's nobody knows of. */
     internal fun forMoving(): List<Record>? = listState().let { s -> s.known.takeIf { s.mayRelease } }
 
-    /** T572b: [Record.moved] for the areas [ids], in one save; false where the disk did not take it, and then nothing of them may move. */
+    /** T572b: [Record.moved] for the areas [ids], in one save; false where the disk did not take it, and then nothing of them may move. Nobody reads the mark before it is on the disk. */
     @Synchronized
     internal fun markMoved(ids: Collection<String>): Boolean {
         load()
         val new = ids.mapNotNull { records[it] }.filter { !it.moved }
         if (new.isEmpty()) return true
-        for (r in new) records[r.id] = r.copy(moved = true)
-        changed()
-        if (!saved) for (r in new) records[r.id]?.let { records[r.id] = it.copy(moved = false) } // asked again at the next opening
-        return saved
+        val marked = new.associate { it.id to it.copy(moved = true) }
+        records.putAll(marked)
+        saved = write(records.values.toList())
+        if (!saved) return false // asked again at the next opening; the next save writes the records as they are
+        changed(save = false)
+        return true
     }
 
     /** T572a: after [id] was refreshed whole: its blocks of the versions before, and of the sources [gone], that nobody needs ([dropOlder]). */
@@ -1744,6 +1752,12 @@ internal fun packSpan(c: io.github.jasondorjeshort.dystopo.packs.PackCoverage, r
  * of its detail waits. Until then it may still take from the loose tiles, which must be there.
  */
 internal val Areas.Record.needsNoLoose: Boolean get() = blocksOnly && state == "done" && raise == null
+
+/**
+ * T572b, pure: [Areas.Record.moved] for the record a download of [old]'s area begins with (null: a new area). It takes what lies loose into its
+ * blocks itself, and an area it leaves in blocks alone is never walked by the mover, so the mark is given here.
+ */
+internal fun movedAtDownload(old: Areas.Record?): Boolean = old?.moved == true
 
 /** Pure, tested: [Areas.markBlocks]' rule for [r] as its run left it; [anyLoose]: [AreaCopies.anyLoose]. */
 internal fun blocksOnlyAfter(r: Areas.Record, looseLeft: Boolean, anyLoose: () -> Boolean): Boolean {

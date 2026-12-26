@@ -355,6 +355,7 @@ class BlockStore internal constructor(
                 val t = TileId(z, x, y)
                 val new = synchronized(held.write) { (t !in held.write.damaged).also { held.write.damaged += t } }
                 if (new) synchronized(lock) {
+                    changes++
                     if (onChange != null && !held.isTrunkFile && !held.inTrunkFile && holds(held)) untold += Change(held.copyName, held.key, BlockTiles().plus(BlockTiles.index(held.key, z, x, y)) - beside(held), BlockTiles(), rewritten = false)
                 }
                 throw e

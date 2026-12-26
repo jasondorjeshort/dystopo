@@ -91,13 +91,13 @@ internal class MovingArea(
     private val takes: (BlockLayer) -> Map<Int, TileSet>,
     /** The same at most ([WantedBlocks.takesAtMost]): what is loose beside these was only viewed. */
     private val takesAtMost: (BlockLayer) -> Map<Int, TileSet>,
-    private val over: (Map<String, List<String>>, () -> Map<Int, TileSet>) -> AreaCopies,
+    private val over: (Areas.Record, Map<String, List<String>>, () -> Map<Int, TileSet>) -> AreaCopies,
 ) {
     private val cover by lazy(cover)
     private val made = HashMap<Pair<String, List<String>>, AreaCopies>()
 
     /** What of the area lies under the copies [names] of [layer]. Kept: its cover is many tiles. */
-    private fun copies(layer: BlockLayer, names: List<String>) = made.getOrPut(layer.route to names) { over(reads + (layer.route to names)) { cover } }
+    private fun copies(layer: BlockLayer, names: List<String>) = made.getOrPut(layer.route to names) { over(r, reads + (layer.route to names)) { cover } }
 
     /**
      * The loose tiles of [copy] in [key] that are the area's ([AreaCopies.looseTilesOf]). Under a copy it does not read (the source moved
@@ -115,7 +115,6 @@ internal class MovingArea(
     fun lacksLoose(blocks: Collection<BlockKey>, names: List<String>): Boolean {
         val at = BlockLayer.entries.associateWith(takesAtMost)
         return blocks.any { key ->
-            if (key.layer == BlockLayer.MAP) return@any false
             val tiles = at.getValue(key.layer)
             names.any { copy ->
                 val t = own(copy, key, names)
@@ -167,15 +166,17 @@ internal class MovingArea(
     }
 
     /**
-     * Whether blocks hold every tile a download of the area takes from the zooms a square counts from ([AreaCopies.byTiles]), under any
-     * copy: only then does the chip, which asks at z13 or z14, say the same by its tiles as by its outline. A trunk tile that is missing is asked for all the same.
+     * Whether blocks hold every tile a download of the area takes from the zooms a square counts from, by the rule of the chip
+     * ([AreaCopies.byTiles]) and as it reads the area once that is marked: under the copies the area reads, nothing loose. Only then does
+     * the chip say the same by its tiles as by its outline. A trunk tile that is missing is asked for all the same.
      */
-    fun inBlocksWhole(store: BlockStore): Boolean {
+    fun inBlocksWhole(): Boolean {
+        val marked = over(r.copy(blocksOnly = true), reads) { cover }
         val want = HashMap<BlockKey, BlockTiles>()
         for (layer in BlockLayer.entries) for ((z, tiles) in takes(layer)) if (z in maxOf(r.area.minZoom, BlockLayer.MAP.root)..minOf(top(layer), layer.deepest)) tiles.forEachRow { y, x0, x1 ->
             for (x in x0..x1) BlockKey.of(layer, z, x, y)?.let { k -> want[k] = (want[k] ?: BlockTiles()).plus(BlockTiles.index(k, z, x, y)) }
         }
-        return want.all { (k, t) -> (store.files(k).fold(t) { left, h -> if (h.isTrunkFile) left else left - store.tilesOf(h) }).count == 0 }
+        return want.all { (k, _) -> marked.partsOf(k).size < 99 }
     }
 
     private companion object {

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """T571: offline tests of tools/areas-part.py (the sweep's part areas); no device, no network."""
 import base64
+import hashlib
 import importlib.util
 import io
 import json
@@ -14,6 +15,7 @@ import tempfile
 import textwrap
 import unittest
 from contextlib import redirect_stderr
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("areas_part", os.path.join(HERE, "areas-part.py"))
@@ -191,13 +193,18 @@ class Blocks(unittest.TestCase):
 class BlocksMove(unittest.TestCase):
     """T572b: what the steps blocks-move and blocks-move-long call wrong, and the reader of the block files."""
     ROUTE = {"loose": 0}
-    ENDED = {"lost": 0, "changed": 0, "examples": [], "state": "done", "why": None, "left": {},
+    ENDED = {"lost": 0, "changed": 0, "examples": [], "deep": 0, "unseen": 0, "state": "done", "why": None, "left": {},
              "areas": {"finished": {"blocksOnly": True, "osm": ROUTE, "dem": ROUTE}, "stopped": {"blocksOnly": False, "osm": ROUTE, "dem": ROUTE}}}
     KILL = {"lost": 0, "changed": 0, "examples": [], "blocks": 150, "loose": 900, "both": 40}
     ROWS = [["T571 A", "cancelled"], ["T571 W", "done"]]
-    GOOD = {"before": {"loose": 1900, "blocks": 0}, "kills": [KILL, KILL], "after": ENDED, "again": ENDED, "fetched": [0, 0, 0, 0], "pieces": [0, 0, 0, 0],
-            "searchAfter": {"rebuilt": 0}, "routeM": {"before": 5000.0, "after": 5000.0}, "found": "Longmire", "rows": ROWS,
-            "frames": [{"when": "after", "zoom": 14, "differs": 0.0, "problems": []}], "older": {"opened": True, "crashes": [], "rows": ROWS}}
+    QUIET = {"got": 0, "none": 0, "failed": 0}
+    SHOWN = {"areas": {"T571 A": {"state": "Paused", "bytes": 4000, "have": 300, "share": 0.3}, "T571 W": {"state": "Saved", "bytes": 90000, "have": 1600, "share": 1.0}},
+             "views": {"14": {"chip's word": "Offline", "vector holder": "area"}}}
+    LEDGER = {"state": "ready", "why": None, "records": 12, "rebuilt": False}
+    GOOD = {"before": {"loose": 1900, "blocks": 0}, "kills": [KILL, KILL], "after": ENDED, "again": ENDED, "asked": [QUIET] * 4, "pieces": [0, 0, 0, 0],
+            "shown": {"before": SHOWN, "after": SHOWN}, "marks": ["blocksOnly", "moved"], "marksAgain": ["blocksOnly", "moved"],
+            "searchHeld": {"rebuilt": 3, "planned": 3}, "searchBuilt": {"rebuilt": 0}, "searchAfter": {"rebuilt": 0}, "routeM": {"before": 5000.0, "after": 5000.0}, "found": "Longmire", "rows": ROWS,
+            "frames": [{"when": "after", "zoom": 14, "differs": 0.0, "problems": []}], "older": {"opened": True, "crashes": [], "rows": ROWS, "cells": LEDGER, "marks": []}}
 
     def test_what_a_move_gets_wrong(self):
         self.assertEqual(part.move_problems(self.GOOD), [])
@@ -207,31 +214,70 @@ class BlocksMove(unittest.TestCase):
                            ({"kills": [{**self.KILL, "blocks": 0}]}, "kill 1 was not in the middle"), ({"kills": [{**self.KILL, "loose": 0, "both": 0}]}, "not in the middle"),
                            (ended(changed=2), "after: 0 tiles gone, 2 with other bytes"), (ended(state="ended", why="the phone is full"), "the phone is full"),
                            (ended(left={"damaged": 1}), "left {'damaged': 1}"), (area("finished", osm={"loose": 3}), "3 osm tiles of the finished area"),
-                           (area("finished", blocksOnly=None), "no mark"), (area("stopped", blocksOnly=True), "marked as whole"), ({"fetched": [0, 4]}, "fetched tiles"),
-                           ({"pieces": [0, 1]}, "routing pieces"), ({"searchAfter": {"rebuilt": 2}}, "2 search shards"), ({"routeM": {"before": 5000.0, "after": None}}, "the hike is None"),
+                           (area("finished", blocksOnly=None), "no mark"), (area("stopped", blocksOnly=True), "marked as whole"), ({"asked": [self.QUIET, {**self.QUIET, "got": 4}]}, "asked for tiles"), ({"asked": [{**self.QUIET, "none": 1}]}, "asked for tiles"), (ended(unseen=2), "does not find 2"),
+                           ({"pieces": [0, 1]}, "routing pieces"), ({"searchAfter": {"rebuilt": 2}}, "2 search shards built again at the start"), ({"searchBuilt": {"rebuilt": 1}}, "1 search shards built again by the move"),
+                           ({"searchHeld": {"rebuilt": 0, "planned": 0}}, "no search shard before"), ({"marks": ["moved"]}, "the marks after the move"), ({"marksAgain": []}, "after the second upgrade"), ({"routeM": {"before": 5000.0, "after": None}}, "the hike is None"),
                            ({"found": None}, "the search finds None"), ({"frames": [{"when": "after", "zoom": 14, "differs": 0.1, "problems": []}]}, "differs in 10.0%"),
                            ({"frames": [{"when": "after", "zoom": 14, "differs": 0, "problems": ["2 tiles fetched"]}]}, "after, z14: 2 tiles fetched"),
-                           ({"older": {"opened": True, "crashes": ["FATAL"], "rows": self.ROWS}}, "crashes ['FATAL']"),
-                           ({"older": {"opened": True, "crashes": [], "rows": []}}, "the older release lists []")):
+                           ({"older": {**self.GOOD["older"], "crashes": ["FATAL"]}}, "crashes ['FATAL']"), ({"older": {**self.GOOD["older"], "marks": ["blocksOnly"]}}, "kept the marks"),
+                           ({"older": {**self.GOOD["older"], "cells": {**self.LEDGER, "state": "failed"}}}, "reads the cell ledger"),
+                           ({"older": {**self.GOOD["older"], "rows": []}}, "the older release lists []")):
             got = part.move_problems({**self.GOOD, **more})
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
 
+    def test_what_the_app_says_otherwise_after_the_move(self):
+        self.assertEqual(part.shown_problems(self.SHOWN, self.SHOWN, "after"), [])
+        whole = self.SHOWN["areas"]["T571 W"]
+        area = lambda **k: {**self.SHOWN, "areas": {**self.SHOWN["areas"], "T571 W": {**whole, **k}}}
+        for now, says in ((area(state="Part saved"), "state Part saved, not Saved"), (area(have=1599), "have 1599, not 1600"), (area(share=0.9), "share 0.9"), (area(bytes=80000), "80000 bytes, not 90000"),
+                          ({**self.SHOWN, "areas": {"T571 A": self.SHOWN["areas"]["T571 A"]}}, "no row for T571 W"),
+                          ({**self.SHOWN, "views": {"14": {"chip's word": "Not on this phone", "vector holder": "area"}}}, "after, z14: the chip's word is Not on this phone, not Offline"),
+                          ({**self.SHOWN, "views": {"14": {"chip's word": "Offline", "vector holder": "cache"}}}, "vector holder is cache")):
+            got = part.shown_problems(self.SHOWN, now, "after")
+            self.assertEqual(len(got), 1, (says, got))
+            self.assertIn(says, got[0])
+        self.assertEqual(part.shown_problems(self.SHOWN, area(bytes=90900), "after"), [], "a size counted anew")
+
+    def test_a_tile_gone_leaves_the_phone_as_it_is(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = part.Ctx(None, "", d, 1, 1)
+            mv = part.Move(c)
+            mv.disk = lambda: setattr(mv, "tar", b"the stores") or {"a": {"loose": "1", "blocks": [], "deep": 0}, "b": {"loose": None, "blocks": [], "deep": 1}}
+            before = {"a": {"loose": "1", "blocks": [], "deep": 0}}
+            self.assertEqual((mv.safe(before, "after")["lost"], c.keep), (0, None))
+            self.assertRaises(part.TilesGone, mv.safe, {**before, "b": {"loose": "2", "blocks": [], "deep": 0}}, "kill 1")
+            self.assertIn("kill 1: 1 tiles gone (1 of them below", c.keep)
+            with open(os.path.join(d, "blocks-move-stores.tar"), "rb") as fh:
+                self.assertEqual(fh.read(), b"the stores")
+        ran = []
+        with mock.patch.multiple(part, setup=lambda *a: None, restore=lambda *a: ran.append("restore") or [], STEPS={"x": lambda c: ran.append("x") or setattr(c, "keep", "gone") or {"ok": False}, "y": lambda c: ran.append("y") or {"ok": True}}), \
+                mock.patch.object(part.emu_reboot, "before", lambda *a: None):
+            rep = part.run(part.Ctx(mock.Mock(serial="emulator-1"), "", "", 1, 1), ["x", "y"])
+        self.assertEqual((ran, rep["keepPhone"]), (["x"], "gone"))
+
     def test_what_a_long_move_gets_wrong(self):
         watch, tour = {"blocks": 90, "notified": True}, {"count": 40}
-        good = {"end": {"state": "done", "why": None, "left": {}}, "area": {"blocksOnly": True, "osm": self.ROUTE, "dem": self.ROUTE}, "onScreen": watch, "offScreen": watch,
+        good = {"end": {"state": "done", "why": None, "left": {}}, "area": {"blocksOnly": False, "osm": self.ROUTE, "dem": self.ROUTE}, "gone": 0, "onScreen": watch, "offScreen": watch,
                 "next": {"of": 0}, "during": tour, "after": tour}
         self.assertEqual(part.long_problems(good), [])
-        for more, says in (({"end": {"state": "ended", "why": "x", "left": {}}}, "ended as ended"), ({"area": {**good["area"], "blocksOnly": None}}, "not in blocks alone"),
+        for more, says in (({"end": {"state": "ended", "why": "x", "left": {}}}, "ended as ended"), ({"area": {**good["area"], "blocksOnly": True}}, "marked as whole"), ({"area": {**good["area"], "osm": {"loose": 2}}}, "are loose"), ({"gone": 1}, "1 tiles gone"),
                            ({"offScreen": {**watch, "notified": False}}, "no notification"), ({"onScreen": {**watch, "blocks": 0}}, "onScreen: no block"),
                            ({"next": {"of": 5}}, "5 blocks again"), ({"after": {"count": 0}}, "after the move")):
             got = part.long_problems({**good, **more})
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
 
-    def test_the_steps_are_passed_over_without_their_options(self):
+    def test_the_steps_do_not_run_without_their_options(self):
         c = part.Ctx(None, "", "", 1, 1)
-        self.assertEqual([part.STEPS[s](c)["ok"] for s in ("blocks-move", "blocks-move-long")], [True, True])
+        got = [part.STEPS[s](c) for s in ("blocks-move", "blocks-move-long")]
+        self.assertEqual([(s["ok"], s["skipped"]) for s in got], [(None, "no --old-apk"), (None, "no --long")])
+
+    def test_a_step_that_did_not_run_turns_the_part_neither_red_nor_silent(self):
+        steps = [{"step": "blocks-area", "ok": True}, {"step": "blocks-move", "ok": None, "skipped": "no --old-apk"}]
+        for more, code in (([], 0), ([{"step": "x", "ok": False}], 1), ([{"step": "x", "ok": None}], 1)):
+            with tempfile.TemporaryDirectory() as d, mock.patch.multiple(part, attach=lambda dev: None, run=lambda ctx, names: {"steps": steps + more}), mock.patch.object(part.fx, "Device"), mock.patch("builtins.print"):
+                self.assertEqual(part.main(["--serial", "emulator-1", "--server", "http://10.0.2.2:1", "--out", os.path.join(d, "a.json")]), code)
 
     @staticmethod
     def block(tiles, layer=1, z=11, x=331, y=722, version="v1"):
@@ -283,7 +329,21 @@ class BlocksMove(unittest.TestCase):
         now = part.tiles_on_disk(tar({**left, f"{part.BLOCKS}/osm/ab/11-331-722_n_2_9.dyb1": self.block({0: b"root", 1: b"other", 2: b"ne"}),
                                       f"{part.BLOCKS}/aside/osm_ab_9-82-180_n_2_9.dyb1": b"damaged"}))
         self.assertEqual(part.kept(before, now), {"of": 4, "lost": 1, "changed": 1, "examples": ["s/osm@v1/9/82/180.pbf", "s/osm@v1/12/662/1444.pbf"],
-                                                  "loose": 0, "blocks": 2, "both": 1})
+                                                  "loose": 0, "blocks": 2, "both": 1, "deep": 0})
+
+
+    def test_a_tile_below_the_depth_a_file_names_is_lost_to_the_app(self):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w") as t:
+            for name, tiles in (("11-331-722_12_2_9", {0: b"root", 1: b"nw", 5: b"deep"}), ("11-331-723_n_2_9", {5: b"aside"})):
+                data = self.block(tiles, y=int(name.split("_")[0].split("-")[2]))
+                m = tarfile.TarInfo(f"{part.BLOCKS}/osm/ab/{name}.dyb1")
+                m.size = len(data)
+                t.addfile(m, io.BytesIO(data))
+        now = part.tiles_on_disk(out.getvalue())
+        there = lambda b: {"loose": hashlib.sha256(b).hexdigest(), "blocks": [], "deep": 0}
+        got = part.kept({"s/osm@v1/12/662/1444.pbf": there(b"nw"), "s/osm@v1/13/1324/2888.pbf": there(b"deep"), "s/osm@v1/13/1324/2892.pbf": there(b"aside")}, now)
+        self.assertEqual([got[k] for k in ("lost", "deep", "changed", "blocks", "examples")], [1, 1, 0, 2, ["s/osm@v1/13/1324/2888.pbf"]])
 
 
 class RoutePieces(unittest.TestCase):
@@ -471,7 +531,7 @@ class FakeCtx:
     server = "http://10.0.2.2:1"
 
     def __init__(self):
-        self.orphans = []
+        self.orphans, self.keep = [], None
         self.dev = type("Dev", (), {"serial": "emulator-1"})()
 
 

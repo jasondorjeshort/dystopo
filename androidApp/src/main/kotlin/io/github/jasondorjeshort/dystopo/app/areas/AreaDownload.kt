@@ -661,7 +661,7 @@ object AreaDownload {
                 contours = withContours, // T170
                 off = old?.off ?: false, raise = old?.raise?.copy(deferred = false), // T386: started, so no longer deferred
                 blocksOnly = old?.blocksOnly == true, // T572a: a new area, or one an older app wrote, may have loose tiles
-                moved = old?.moved == true, // T572b
+                moved = movedAtDownload(old), // T572b: saved before a loose tile goes into a block
             ),
         )
         Thread({ run(j, fetcher) }, "area-download").apply { isDaemon = true }.start()

@@ -110,7 +110,7 @@ internal class AreaCopies(
      */
     fun anyLoose(takes: (BlockLayer) -> Map<Int, TileSet>): Boolean {
         val spans = SpanList()
-        for (layer in listOf(BlockLayer.ELEVATION)) for (copy in copies[layer.route].orEmpty()) for ((z, tiles) in takes(layer)) {
+        for (layer in BlockLayer.entries) for (copy in copies[layer.route].orEmpty()) for ((z, tiles) in takes(layer)) {
             if (layer == BlockLayer.ELEVATION && (dem == null || z > dem.maxZoom)) continue
             tiles.forEachRow { y, x0, x1 -> held.loose.spans(copy, ext(layer), z, y, x0, x1, spans) }
             if (spans.unionLength() > 0) return true
@@ -203,6 +203,9 @@ internal class AreaCopies(
     }
 
     companion object {
+        /** T572b: which of [tiles] none of the [parts] of a block holds; for the chip ([byTiles]) and for the mark the mover gives. */
+        fun lacking(parts: List<HeldPart>, tiles: BlockTiles): BlockTiles = parts.fold(tiles) { left, p -> left - p.tiles }
+
         /**
          * What of [h] counts as held for the chip and the Download button ([io.github.jasondorjeshort.dystopo.packs.HeldHere]), told by
          * its tiles: a square the area touches whose map tile and every deeper one down to the area's detail are there, the elevation's
@@ -218,8 +221,8 @@ internal class AreaCopies(
             val lacking = ConcurrentHashMap<BlockKey, BlockTiles>()
             fun lacks(key: BlockKey, top: Int) = lacking.getOrPut(key) {
                 var t = BlockTiles()
-                BlockTiles.forEach(key, minOf(top, key.holds)) { z, x, y -> if (z >= a.minZoom) t = t.plus(BlockTiles.index(key, z, x, y)) }
-                if (t.count == 0) t else h.partsOf(key).fold(t) { left, p -> left - p.tiles }
+                BlockTiles.forEach(key, minOf(top, key.holds)) { z, x, y -> if (z >= a.minZoom && ground.has(z, x, y)) t = t.plus(BlockTiles.index(key, z, x, y)) }
+                if (t.count == 0) t else lacking(h.partsOf(key), t)
             }
             fun down(layer: BlockLayer, z: Int, x: Int, y: Int, top: Int): Boolean {
                 if (z > top) return down(layer, top, x shr (z - top), y shr (z - top), top)
@@ -229,7 +232,7 @@ internal class AreaCopies(
                     if (left.has(BlockTiles.index(key, z, x, y))) return false
                     if (z == top || !key.isTrunk && left.count == 0) return true
                 }
-                return (0..3).all { i -> (x * 2 + (i and 1)).let { cx -> (y * 2 + (i shr 1)).let { cy -> !ground.has(z + 1, cx, cy) || down(layer, z + 1, cx, cy, top) } } }
+                return (0..3).all { i -> (x * 2 + (i and 1)).let { cx -> (y * 2 + (i shr 1)).let { cy -> down(layer, z + 1, cx, cy, top) } } }
             }
             val mapTop = minOf(a.maxZoom, BlockLayer.MAP.deepest) // an area at full detail asks to z15, where no source has a map tile
             val said = ConcurrentHashMap<Triple<Int, Int, Int>, Boolean>()

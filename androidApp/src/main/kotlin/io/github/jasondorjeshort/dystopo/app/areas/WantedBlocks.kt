@@ -77,7 +77,7 @@ internal class WantedBlocks(
 
     /** T572b: the same with every cell whole, near the cap too: a part of an area in parts may take them so. No download takes more. */
     @Synchronized
-    fun takesAtMost(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> = wholeCellCover(tilesOf(askOf(r).most, layer))
+    fun takesAtMost(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> = tilesOf(askOf(r).most, layer)
 
     private fun tilesOf(ask: CellBlocks.Ask, layer: BlockLayer): Map<Int, TileSet> {
         val top = if (layer == BlockLayer.MAP) layer.deepest else minOf(ask.demTop ?: -1, layer.deepest)

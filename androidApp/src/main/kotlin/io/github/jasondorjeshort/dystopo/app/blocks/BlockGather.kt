@@ -43,7 +43,7 @@ internal fun sourceTile(layer: BlockLayer, bytes: ByteArray, schema: MapSchema):
 internal fun isTile(layer: BlockLayer, bytes: ByteArray): Boolean = when (layer) {
     BlockLayer.ELEVATION -> bytes.size > PNG_HEAD.size + PNG_END.size && PNG_HEAD.indices.all { bytes[it] == PNG_HEAD[it] } &&
         (bytes.size - PNG_END.size downTo PNG_HEAD.size + 1).any { at -> PNG_END.indices.all { bytes[at + it] == PNG_END[it] } } // the last bytes as a rule
-    BlockLayer.MAP -> bytes.size > 1 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte() || layersFill(bytes)
+    BlockLayer.MAP -> bytes.isNotEmpty() && bytes.size > 1 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte() || bytes.isNotEmpty() && layersFill(bytes)
 }
 
 private fun bytesOf(vararg b: Int) = ByteArray(b.size) { b[it].toByte() }

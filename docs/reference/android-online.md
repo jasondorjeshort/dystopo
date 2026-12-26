@@ -149,9 +149,10 @@ the walk over the areas, `BlockMoveWork.kt` its thread, gate and notification). 
   navigation, a recording, a download, a removal, a route build and, on the screen, a search build. Off the screen it goes on only
   under its own notification ("Tidying offline maps", "123 of 456 pieces. Nothing is downloaded.", channel "Map downloads"; none
   under 20 blocks), with the battery not low, for an hour a day at most.
-- **What it notes**: `Record.moved` in the area's record before its first tile moves; `no_backup/blocks-move.json` has the day's time and, for
+- **What it notes**: `Record.moved` in the area's record before its first tile moves, set by the mover or by a download that comes first; `no_backup/blocks-move.json` has the day's time and, for
   an area whose rest cannot move, a sum of that rest, so an opening does not look at it again until it changes.
-- **While it goes on** `BlockMigration.pending(areaId)` is true for its areas, so a row does not read as less than whole in between.
+- **While it goes on** `BlockMigration.pending(areaId)` is true for the areas it still has to pass. Nothing asks yet; T573a's row and automatic
+  downloads will wait by it. A tap waits for nothing: the mover gives way to a download.
 - **An older app over it** opens, keeps the rows and shows a finished area with 0% on this phone: it knows no blocks. Its files are
   untouched, and the next newer app reads them as before.
 <!-- end T565a -->
