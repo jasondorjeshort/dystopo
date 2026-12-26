@@ -416,24 +416,27 @@ internal fun graphTrigger(triggers: List<String>, appOnScreen: Boolean): Boolean
 internal fun resumeLine(r: Areas.Record, now: Long, byItself: Boolean = true, opensAt: Long? = null, stopped: Boolean = false): String? {
     if (r.pack != null || r.opaque != null || r.cancelled || r.state != "partial" || r.autoResume?.stopped != null) return null
     if (r.parts?.started == false) return null // T417: the next part waits for its tap
-    return goesOnLine(maxOf(r.autoResume?.nextAt ?: 0L, opensAt ?: 0L), now, byItself, stopped)
+    return goesOnLine(maxOf(r.autoResume?.nextAt ?: 0L, opensAt ?: 0L), now, byItself, stopped, r.autoResume?.foregroundRefusedAt != null)
 }
 
 /**
  * T573a: the same line for what goes on at [at], when the source is asked again. After the system [stopped] the downloads only its job begins
- * them again; where no job holds them ([byItself]) they wait for the user, so there is no such line. Pure, tested.
+ * them again; where no job holds them ([byItself]) they wait for the user, so there is no such line. T573b: after Android [refused] it
+ * the start in the background the next opening of the app begins it ([RESUME_WHEN_OPEN]). Pure, tested.
  */
-@Suppress("UNUSED_PARAMETER")
 internal fun goesOnLine(at: Long, now: Long, byItself: Boolean, stopped: Boolean = false, refused: Boolean = false): String? {
     if (stopped && !byItself) return null
     val wait = at - now
     val min = (wait + 59_999) / 60_000
     return if (byItself) { if (wait > 60_000) "Continues by itself in about $min min" else "Continues by itself" }
-    else if (wait > 60_000) "Continues in about $min min while Dystopo is open" else RESUME_WHILE_OPEN
+    else if (wait > 60_000) "Continues in about $min min while Dystopo is open" else if (refused) RESUME_WHEN_OPEN else RESUME_WHILE_OPEN
 }
 
 /** T508 (ADR 0031, listed for the owner): the row's line for a download that goes on only while the app is open (no job holds it). */
 internal const val RESUME_WHILE_OPEN = "Continues while Dystopo is open"
+
+/** T573b (T443e, the owner's words): the same after Android refused the start in the background: the app's next opening begins it. */
+internal const val RESUME_WHEN_OPEN = "Continues when Dystopo is open"
 
 /**
  * T151: one run for any number of requests that arrive while one is queued: [request] queues a run on [execute] unless one

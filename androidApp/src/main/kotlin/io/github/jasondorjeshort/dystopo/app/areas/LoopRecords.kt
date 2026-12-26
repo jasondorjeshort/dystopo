@@ -272,13 +272,17 @@ internal class LoopRecords(
         for (r in synchronized(lock) { book.records() }.orEmpty()) {
             if (r.pack != null || r.opaque != null || asks.of(r.id) != null) continue
             val waits = goesOn(r, app.budgetMb) && app.public
-            if (!waits && r.parts == null) continue
+            if (!waits && r.parts == null) {
+                // T573b: one that an older app stopped waits already; its row says how many taps are left, which its blocks know.
+                if (app.public && OfflineMapList.capWaits(r) && !r.inBlocks) book.update(r.id) { it.copy(byBlocks = true) }
+                continue
+            }
             val stop = (r.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, runFrom = null, nextAt = 0L)
             book.update(r.id) {
                 when {
                     it.isWhole || it.cancelled -> it.copy(parts = null, state = it.state)
                     waits && it.raise != null -> it.copy(state = "done", raise = it.raise.copy(deferred = true), error = null, autoResume = null)
-                    waits -> it.copy(state = it.cutState, parts = null, error = WAITS_FOR_TAP, autoResume = stop)
+                    waits -> it.copy(state = it.cutState, parts = null, error = WAITS_FOR_TAP, autoResume = stop, byBlocks = true)
                     it.parts?.started == false -> it.copy(state = it.cutState, parts = null, error = it.error ?: WAITS_FOR_TAP.takeIf { app.public }, autoResume = stop)
                     else -> it.copy(state = it.cutState, parts = null)
                 }
