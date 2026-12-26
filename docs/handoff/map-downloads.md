@@ -1,21 +1,21 @@
 # Map downloads
 
-Updated: 2026-12-26 11:35, at commit 459454a8, by D61 (main session, first checkout)
+Updated: 2026-12-26 13:18, at commit df2c500a, by D61 (main session, first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 61 in `docs/TASKS.md`; on the first PC first `out/wave61-state.md` (gitignored; its last section "RESUME HERE" holds scripts, APKs, reviews, strings, agents)
 
 ## Now
 
 - 30 of 48 tasks are merged (T568 and T578c the last, 5382f14a); each one's **Status:** line on the board is the record. No release between T573a's commits 6b and 7.
-- **The chain**, one merge from `task/T573c` (each branch cut from the one before; holds `main` and T574's 7e2e7b23): T572a, T572b, T573a (241f9413), T573b (dba45fcd), T573c (55a0562c). Device turns of T572a, T572b and T573a done, no tile lost. Review 4: T573a and T573b MERGE WITH NOTES; T573c has one fault being mended (the Remove of a sky view whose list of tiles is missing can delete map tiles a saved area holds; red tests cc53e3da).
-- T572d (ab9152d9): on the emulator since 10:52 on 2026-12-26, about an hour.
+- **The chain**, one merge from `task/T573c` (each branch cut from the one before; holds `main` and T574's 7e2e7b23): T572a, T572b, T573a (241f9413), T573b, T573c. Device turns of T572a, T572b and T573a done, no tile lost. Review 5: T573b (6ab0d6d8) MERGE, T573c MERGE WITH NOTES, mended and accepted at f01f7fd2; its five device steps are left (a fresh agent prepares them; the earlier one ended with its session).
+- T572d (ab9152d9): first turn over 11:47 on 2026-12-26, heights and `sky-agree` green; a faint light seam in the shade past a map's box comes and goes, cause being read; its timed block is still to run.
 - T574 (8146cfbb): ready; its device turn runs on T573c's mended APK.
-- T578d (43868e70): reviewed, MERGE WITH NOTES, ready for its device turn (about 85 min, runs `paused` and `joined` too).
-- T575 and T583a: launched 2026-12-26 11:30 on top of 55a0562c (T583a with T578d in); plans first, builds by CI, no emulator before my word.
+- T578d (43868e70): on the emulator since 11:50; step `joined` red, the app: a road between a block kept coarse (z12) and a full one misses its join by about 3 m, with the major roads cut away over both, so a standing route becomes "No route". The mend (93f2ecc5) is reviewed, MERGE WITH NOTES; before the merge also: the same long drive planned again takes 88 s against 26 s on `main`. Then a short second turn (joined, airport, one area z14/z12, drive, shade).
+- T575 (fc4e9691, on the chain): built, CI green, in review; its device step waits. T576 (on T575) and T583a (on the chain, with T578d in): in work, built by CI, no emulator before my word.
 
 ## Next
 
-1. The one emulator, in this order: T572d; T573c's five steps on the mended APK (grant, unfinished, parts-older, asks, countries; about 50 min), or T578d first when that APK is not ready; T574 (about 2 h 20); T578d. APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
+1. The one emulator, in this order: T578d (now); T573c's five steps on the mended APK (grant, unfinished, parts-older, asks, countries; about 50 min); T572d's second turn (20 map swaps on each build for the seam, then the timed block; about 55 min); T574 (about 2 h 20). APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
 2. T572d and T578d merge by themselves, each after its turn. `tools/areas-part.py` conflicts between T578d and the chain (two steps side by side: keep both).
 3. The chain and T574: one merge, after a sweep with `areas`, `features`, `upgrade`, `network`, `two-maps`. T572d and T572a conflict in `docs/reference/android-online.md`; T574 with T580 and T578b in `android-app.md` ("Search inside an area kept as tiles": keep their text and T574's first sentence).
 4. T583a, T575, T576 and the lost place at an area's edge (T580's Status line), then the block alpha. Before it, in a release build: the cold start of an edge tile (T600: about 430 ms in debug) and the listing of 5,000 blocks at a start (1.8 s in debug, limit 0.7); both `blocks-move` steps by hand (the sweep skips them); the `areas` part's ceiling and its second server, cut off from the public map host; a real screenshot in the sweep's boot check.
