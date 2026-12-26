@@ -487,16 +487,16 @@ object RouteStop {
 
     /**
      * T578d, pure (`RoutesOnUseTest`): what the next round of the joined drive [r] goes by. Its blocks still to be built are those its line
-     * runs through from each end on as far as the ground is held, in its order: a piece counts at an end only where it hangs together
-     * with that end's ([LongRoutes.pieceMap]), so the ground of another map halfway would be built in vain. [pieces]: of each end,
-     * whether its detail is pieces at all.
+     * runs through on held ground that hangs together with an end's ([RouteBlocks.group]), in its order, also where it leaves that ground and
+     * comes back: a piece counts at an end only where it hangs together with that end's ([LongRoutes.pieceMap]), so the ground of another
+     * map halfway would be built in vain. [pieces]: of each end, whether its detail is pieces at all.
      */
     fun joined(r: RouteResult, pieces: List<Boolean>, at: (Square) -> PieceFinder.At): RouteSteps.Joined {
         val p = (r as? RouteResult.Found)?.plan ?: return RouteSteps.Joined(false, emptyList())
         val way = RouteBlocks.along(p.route.points.map { it.lat to it.lon }).toList()
-        val out = if (pieces[0]) way.takeWhile { at(it).held } else emptyList()
-        val back = if (pieces[1]) way.takeLastWhile { at(it).held } else emptyList()
-        return RouteSteps.Joined(p.join?.straight == true, (out + back).distinct().filter { at(it).missing })
+        val holes = way.distinct().filter { at(it).missing }
+        val own = if (holes.isEmpty()) emptySet() else RouteBlocks.group(listOf(way.first(), way.last()).filterIndexed { i, _ -> pieces[i] }) { at(it).held }
+        return RouteSteps.Joined(p.join?.straight == true, holes.filter { it in own })
     }
 
     /** The failures of two ends that are on the network and were not joined: a piece still to be built may join them. */
@@ -608,9 +608,9 @@ object RouteStop {
  *
  * [MOST_GAPS] and [MOST_ROUNDS] hold for these too. Each block is asked for once in all the plans of one ask ([Course.tried]): one that
  * failed, was refused or could not be read once built would else come back for ever. The line stays for such a block, for a cancel, and where
- * the rounds were used up with something still to ask for. Measured on a PC over 34 drives of some 700 to 1,100 km that end on a 3 degree
- * map: 54 pieces and 5 rounds in the median, against 94 and 8 by what was met alone; 28 cost what they do with every piece there, against
- * 10; the worst cost 2.7 % more, against 4.3 %.
+ * the rounds were used up with something still to ask for. The figures are of a replay on a PC, not of a phone, over 34 drives of some
+ * 700 to 1,100 km that all end on one 3 degree map: 54 pieces and 5 rounds in the median, against 94 and 8 by what was met alone; 28 cost
+ * what they do with every piece there, against 10; the worst cost 2.7 % more, against 4.3 %.
  */
 class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private val before: Course = Course()) {
     interface On<N> {
@@ -703,6 +703,9 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
     private var settled = before.settled
     private var noted = true
 
+    /** T578d: what the rounds of a joined drive are asked for in: once it is cancelled the drive is planned no more for them. */
+    private var crossing: RouteAsk.Plan? = null
+
     /** What [ask] was, when it ended while the route was planned without it. */
     private var came: RouteAsk.State? = null
 
@@ -758,10 +761,11 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
     /** Step 2 of a joined drive, one round; false: there is none. */
     private fun cross(j: Joined): Boolean {
         // Its own blocks came to nothing: what else there is was not looked for when it was planned.
-        if (!noted && open(j.unbuilt).isEmpty()) { plan(); return true }
+        if (!noted && open(j.unbuilt).isEmpty()) { if (crossing?.cancelled == true) return false; plan(); return true }
         val next = next(j) ?: return false
         asked += next.blocks
         val s = on.ask(next.blocks) ?: return true // cancelled, or left out: the next ones may not be
+        crossing = s.plan
         rounds++
         if (next.rule == 3) settled = cost()
         did += mapOf("asked" to s.blocks.size, "rule" to next.rule, "blocks" to s.blocks.map { "${it.x}/${it.y}" })
