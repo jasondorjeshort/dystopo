@@ -114,7 +114,8 @@ class AreaStandingTest {
         assertEquals(n(map) to bytes(map), left(), "all of it, and of the map alone")
         val (key, depth) = map.first { !it.first.isTrunk && ground(r).tiles(it.first, 12) == BlockTiles.whole(it.first, 12) }
         fill(r, without = { it == key })
-        assertEquals(n(listOf(key to depth)) to bytes(listOf(key to depth)), left())
+        assertEquals(n(listOf(key to depth)), left().first)
+        assertTrue(left().second in 1 until bytes(listOf(key to depth)), "by the size of the tiles that came")
         // What is kept aside of a block is not fetched again.
         store.stage(BlockContent(key, BlockGather.metaOf("s/osm@v1"), clock, tiles(key, depth).filterKeys { it < 5 }))
         assertEquals(n(listOf(key to depth)) - 5, left().first)
@@ -165,7 +166,7 @@ class AreaStandingTest {
         val left = map.takeLast(2)
         fill(r, without = { k -> left.any { it.first == k } })
         val came = wanted.asks(r).walk().filter { it.first.layer == BlockLayer.MAP && it !in left }.toList()
-        val size = came.sumOf { (k, _) -> store.files(k).sumOf { store.bytesOf(it) } }.toDouble() / estimate(came)
+        val size = came.sumOf { (k, _) -> store.sizeOf(k) }.toDouble() / estimate(came)
         val s = standings.of(r)!!
         assertEquals(estimate(left) * size, s.mapBytesLeft.toDouble(), 2.0)
         assertTrue(s.mapBytesLeft < estimate(left) / 10)
