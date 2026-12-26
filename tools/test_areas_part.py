@@ -314,7 +314,10 @@ class RoutePieces(unittest.TestCase):
         whole = FakeServer()
         self.assertEqual(part.ground_problems(at, ["W", "E", "D"], whole), [])
         x, y = 1503, 2827
-        self.assertIn(f"http://127.0.0.1:8816/dem/13/{x}/{y}.png", whole.asked)
+        self.assertIn(f"http://127.0.0.1:8816/dem/8/{x >> 5}/{y >> 5}.png", whole.asked, "circle D has elevation at z8 alone")
+        self.assertIn("http://127.0.0.1:8816/dem/13/1324/2889.png", whole.asked)
+        self.assertIn("&minZoom=8&maxZoom=14&demMaxZoom=8&", part.Ctx.query(None, "D"))
+        self.assertIn("&detail=full&", part.Ctx.query(None, "W"))
         self.assertEqual({u.split("8816/")[1].split("?")[0].split("/")[0] for u in whole.asked}, {"live", "dem"}, "no vector tile is asked for, which the server would fetch")
         lacking = FakeServer(lacks={(14, 2 * x, 2 * y), (14, 2 * x + 1, 2 * y), (8, 45, 87)})
         self.assertEqual(part.ground_problems(at, ["W", "D"], lacking), ["the server lacks vector tiles for circle D: 1 of 12 at z8, 2 of 81 at z14"])

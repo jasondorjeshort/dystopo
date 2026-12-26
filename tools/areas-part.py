@@ -70,6 +70,9 @@ DETAIL = "full"
 CIRCLES = {"A": (46.853, -121.76), "B": (46.853, -121.71),
            "W": (46.755, -121.815), "E": (46.770, -121.715),  # T578a: Longmire, Reflection Lakes; one trail joins them
            "D": (48.580, -113.925)}  # T578c: Lake McDonald, in the public area `glacier-park`: ground no map of Rainier covers
+# T578c: the zooms of a circle that is no map detail: circle D takes the map tiles that pieces are built of and, as the areas of
+# `search-lakes`, elevation at z8 alone (a piece needs none), so nobody is asked for elevation there: at 48.58 N Canada's host would be too.
+CIRCLE_ZOOMS = {"D": (8, 14, 8)}
 PIECES_HIKE = ((46.7500, -121.8120), (46.7690, -121.7270))  # T578a: Longmire, in W alone, to Reflection Lakes, in E alone
 PIECES_HIKE_M = 9346  # its length on the Rainier map, by the Wonderland Trail
 MAP_OWN = 100  # more tiles than the map on screen puts in the store by itself (50 the most seen)
@@ -315,7 +318,8 @@ class Ctx:
 
     def query(self, name, detail=DETAIL):
         lat, lon = CIRCLES[name]
-        return f"around={lat},{lon}&radiusM={RADIUS_M}&detail={detail}&name={urllib.parse.quote('T571 ' + name)}"
+        zooms = "minZoom={}&maxZoom={}&demMaxZoom={}".format(*CIRCLE_ZOOMS[name]) if name in CIRCLE_ZOOMS else f"detail={detail}"
+        return f"around={lat},{lon}&radiusM={RADIUS_M}&{zooms}&name={urllib.parse.quote('T571 ' + name)}"
 
     def download(self, name, timeout=900, detail=DETAIL):
         """Circle [name] downloaded whole; its area id and the job's report. Recorded first and then started as its Retry: a new
@@ -802,9 +806,8 @@ def step_area_readers(ctx):
 PIECES_HOLD_MS = 1500
 PIECES_E = {"331/721", "331/722", "332/721", "332/722"}  # T578c: the blocks of circle E
 SWEEP_CIRCLES = ("W", "D")  # T578c: the first with a block that no offline map on the phone covers is removed under a roads row
-SWEEP_DETAIL = {"D": "medium"}  # T578c: the vector map to z14 as at DETAIL, of which the pieces are built, and a third of its elevation tiles
 GROUND_ZOOMS = range(8, 15)  # T578c: the vector zooms of a circle's download
-GROUND_DEM_Z = 13
+GROUND_DEM_Z = 13  # one elevation tile of this zoom is asked for, or of the circle's deepest
 
 
 def piece_blocks(names):
@@ -906,11 +909,12 @@ def ground_problems(server, names, fetch=fetched):
         return out if build else out + ["it has not read yet which build of the vector map its cache holds: cut it off from the map host and ask it for /version"]
     for name in names:
         lat, lon = CIRCLES[name]
-        n = 1 << GROUND_DEM_Z
+        z = min(GROUND_DEM_Z, CIRCLE_ZOOMS.get(name, (0, 0, GROUND_DEM_Z))[2])
+        n = 1 << z
         x, y = int((lon + 180) / 360 * n), int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)
-        status, body, err = fetch(f"{base}/dem/{GROUND_DEM_Z}/{x}/{y}.png")
+        status, body, err = fetch(f"{base}/dem/{z}/{x}/{y}.png")
         if status != 200 or not body:
-            out.append(f"the server has no elevation tile {GROUND_DEM_Z}/{x}/{y} for circle {name}: {err or f'HTTP {status}, {len(body)} bytes'}")
+            out.append(f"the server has no elevation tile {z}/{x}/{y} for circle {name}: {err or f'HTTP {status}, {len(body)} bytes'}")
     return out
 
 
@@ -1028,7 +1032,7 @@ def step_route_pieces(ctx):
     gone, own = next((c for c in SWEEP_CIRCLES if free(circle_box(c))), None) if ctx.maps_here() else None, set()
     if gone:
         if gone not in ids:
-            ids[gone] = ctx.download(gone, detail=SWEEP_DETAIL.get(gone, DETAIL))[0]
+            ids[gone] = ctx.download(gone)[0]
             ctx.ask(f"/areas/fixture/graph-stale?id={ids[gone]}&holdMs=0&ask=1", "POST")
         own = free(bounds(gone))
     if not ctx.maps_here():
