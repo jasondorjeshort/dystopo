@@ -71,12 +71,31 @@ fun interface PieceGet {
  * `Retry-After`, which say when to ask again, and its caller can leave at any moment.
  */
 class UrlConnectionPieceGet : PieceGet {
-    override fun ask(url: String, silenceMs: Long): PieceCall = PieceCall(CompletableFuture.completedFuture(HttpReply(0, ByteArray(0))))
+    override fun ask(url: String, silenceMs: Long): PieceCall {
+        val reply = CompletableFuture<HttpReply>()
+        val heard = AtomicBoolean()
+        val left = AtomicBoolean()
+        val open = AtomicReference<HttpURLConnection?>()
+        threads.execute {
+            try {
+                val conn = io.github.jasondorjeshort.dystopo.app.firstrun.CleartextPolicy.open(url)
+                open.set(conn)
+                try { reply.complete(read(conn, silenceMs.toInt(), heard, left)) } finally { conn.disconnect() }
+            } catch (e: Throwable) { // no memory for the body, too: the caller builds the piece itself
+                reply.completeExceptionally(e as? IOException ?: IOException(e.toString(), e))
+            }
+        }
+        return PieceCall(reply, heard::get) {
+            left.set(true)
+            open.get()?.let { c -> threads.execute { runCatching { c.disconnect() } } } // it may wait for the read it ends
+        }
+    }
 
     private fun read(conn: HttpURLConnection, silenceMs: Int, heard: AtomicBoolean, left: AtomicBoolean): HttpReply {
         fun stay() { if (left.get()) throw IOException("given up") }
         conn.connectTimeout = minOf(CONNECT_MS, silenceMs)
         conn.readTimeout = silenceMs
+        conn.instanceFollowRedirects = false // a sign-in page is no piece
         conn.useCaches = false
         stay()
         try { conn.connect() } catch (e: IOException) { throw ConnectFailed("${e.javaClass.simpleName}: ${e.message}", e) }

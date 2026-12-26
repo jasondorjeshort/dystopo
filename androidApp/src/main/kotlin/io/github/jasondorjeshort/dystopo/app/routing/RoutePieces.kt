@@ -752,7 +752,43 @@ class PieceAsks(
     private val gates = ConcurrentHashMap<String, Gate>()
 
     /** Asks for [s]'s piece, its tiles [t], for an asker with [patience]. [look] is called while it waits and may throw: the asker was stopped. */
-    fun ask(s: Square, t: SquareTiles, patience: Patience, look: () -> Unit): Answer = Answer.No
+    fun ask(s: Square, t: SquareTiles, patience: Patience, look: () -> Unit): Answer {
+        val from = server() ?: return Answer.No
+        if (t.copies.isEmpty() || t.copies.any { it.startsWith(HeldTiles.MAP_COPY) || it.substringBefore('/') != from.key }) return Answer.No
+        val gate = gates.getOrPut(from.key) { Gate() }
+        if (patience.over || !gate.open(from.versions, t.key, clock())) return Answer.No
+        if (!gate.slots.tryAcquire()) { gate.count("full"); return Answer.No }
+        val call = try {
+            get.ask("${from.url.trimEnd('/')}/route/piece?x=${s.x}&y=${s.y}&key=${t.key}", patience.silenceMs)
+        } catch (e: Exception) {
+            gate.slots.release()
+            gate.count("silent")
+            gate.silent(clock(), "${e.javaClass.simpleName}")
+            return Answer.No
+        }
+        call.reply.whenComplete { _, _ -> gate.slots.release() } // also of one given up: until then it is under way
+        val silence = patience.silenceMs
+        var waited = 0L // without the time [look] kept it, while the screen was off
+        var came = false
+        try {
+            while (!call.reply.isDone && waited < patience.totalMs) {
+                val t0 = clock()
+                tick(call.reply, LOOK_MS)
+                waited += clock() - t0
+                look()
+            }
+            came = call.reply.isDone
+        } finally {
+            if (!came) call.close()
+        }
+        val reply = try { if (came) call.reply.get() else null } catch (e: ExecutionException) { failed(gate, e.cause, patience, silence, waited, call.heard()); patience.lost(waited); return Answer.No }
+        if (reply == null) {
+            failed(gate, null, patience, silence, waited, call.heard())
+            patience.lost(waited)
+            return Answer.No
+        }
+        return judged(from, gate, s, t, reply).also { if (it !is Answer.Ready) patience.lost(waited) }
+    }
 
     /**
      * No answer came. A route that had little patience left, or that a piece was still on its way to when it was over, has learnt
