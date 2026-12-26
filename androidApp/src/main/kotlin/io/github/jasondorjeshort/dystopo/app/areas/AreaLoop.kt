@@ -337,7 +337,7 @@ internal object AreaLoop {
         override val budgetMb: Long get() = AppSettings.pinnedCacheMb
         override val pinnedBytes: Long get() = Areas.budgetBytes()
         override fun cost(r: Areas.Record): LoopApp.Cost = keptAsk(r)?.let { loop.cost(it) } ?: LoopApp.Cost(0L)
-        override fun held(r: Areas.Record) = LoopApp.Held(Areas.countBytes(r) ?: r.bytes, loop.standing(r.id)?.tilesHeld?.toInt() ?: 0)
+        override fun held(r: Areas.Record) = loop.standing(r.id).let { LoopApp.Held(Areas.countBytes(r) ?: r.bytes, it?.tilesHeld?.toInt() ?: 0, it?.tilesDone?.toInt() ?: 0) }
 
         private val sizes = HashMap<Pair<String, String?>, Long>()
 

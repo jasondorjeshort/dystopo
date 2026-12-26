@@ -76,7 +76,7 @@ internal class LoopRecordsTest {
         override var budgetMb = 1024L
         override val pinnedBytes: Long get() = book.all.filter { it.pinned }.sumOf { it.bytes }
         var cost = LoopApp.Cost(0L)
-        var held = LoopApp.Held(700L, 7)
+        var held = LoopApp.Held(700L, 7, 7)
         override val server: String? = "home"
         override var public = false
         var version = "v1"
@@ -211,7 +211,7 @@ internal class LoopRecordsTest {
     @Test
     fun aPassWithNothingLeftIsDone() {
         val p = phone(rec("pending"))
-        p.app.held = LoopApp.Held(123_456L, 78)
+        p.app.held = LoopApp.Held(123_456L, 78, 78)
         val r = p.pass(Reconciler.Reason.DONE, tap = true, fetched = 78)!!
         assertEquals("done", r.state)
         assertEquals(listOf<Any?>(123_456L, 78, 900L, 5_000L), listOf(r.bytes, r.tiles, r.estimateBytes, r.downloadMs))
@@ -457,7 +457,7 @@ internal class LoopRecordsTest {
             fun start(tiles: Int): Boolean { // a new process, killed within its pass
                 val p = Phone(book, "crash-$update")
                 if (p.asks.of("a") == null) return false
-                p.app.held = if (update) LoopApp.Held(1L, 50, tiles) else LoopApp.Held(1L, tiles)
+                p.app.held = if (update) LoopApp.Held(1L, 50, tiles) else LoopApp.Held(1L, tiles, tiles)
                 repairedAtStart(book.one(), null)?.let { r -> book.update("a") { r } }
                 return p.loop.began(p.area(), p.asks.of("a"))
             }
@@ -562,19 +562,19 @@ internal class LoopRecordsTest {
         val area = p.area()
         assertTrue(p.loop.began(area, p.asks.of("a"), Reconciler.Cause.TAP))
         fun figures() = p.book.one().let { it.bytes to it.tiles }
-        p.app.held = LoopApp.Held(300L, 3)
+        p.app.held = LoopApp.Held(300L, 3, 3)
         p.loop.size("a")
         assertEquals(0L to 0, figures(), "not at every tile")
         p.clock += 2_000
         p.loop.size("a")
         assertEquals(300L to 3, figures())
-        p.app.held = LoopApp.Held(900L, 9)
+        p.app.held = LoopApp.Held(900L, 9, 9)
         p.loop.size("a")
         assertEquals(300L to 3, figures())
         p.loop.ended(area, Reconciler.Ended(Reconciler.Reason.DONE, p.asks.of("a"), 0, 0, 6, 0, 0, false, null, false, 0))
         assertEquals(900L to 9, figures())
         p.clock += 60_000
-        p.app.held = LoopApp.Held(1L, 1)
+        p.app.held = LoopApp.Held(1L, 1, 1)
         p.loop.size("a")
         assertEquals(900L to 9, figures(), "nothing is under way")
         assertTrue(p.loop.began(p.area(), null, Reconciler.Cause.REFRESH))

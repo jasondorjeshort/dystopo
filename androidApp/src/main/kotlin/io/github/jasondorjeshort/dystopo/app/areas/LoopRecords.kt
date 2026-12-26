@@ -74,7 +74,7 @@ internal interface LoopApp {
     class Cost(val adds: Long, val replaces: Long = 0L, val elevationOnly: Boolean = false, val mapTiles: Long = 0L)
 
     /** [done]: the tiles that need nothing more; of a finished area whose Update runs, [tiles] stay and these grow. */
-    class Held(val bytes: Long, val tiles: Int, val done: Int = tiles)
+    class Held(val bytes: Long, val tiles: Int, val done: Int)
 }
 
 /**
@@ -86,8 +86,9 @@ internal interface LoopApp {
  * - **Nothing begins before the disk has the mark** that the area's older tiles may go into blocks ([movedAtDownload], T572b).
  * - **The budget** is asked at the beginning of each pass, for what it adds. A new area that does not fit goes, any other says why, and nobody
  *   tries again until the budget changes or the user taps. An area that may be cleared is kept from the moment it fits.
- * - **A crash** that comes back at the same place is found at the next beginning in a new process: as many tiles are held as at the
- *   last ([AutoResume.runFrom]). After [ResumeCheck.MAX_FAILURES] of them the tap is dropped and the row says so.
+ * - **A crash** that comes back at the same place is found at the next beginning in a new process: as many tiles need nothing more as at
+ *   the last ([AutoResume.runFrom]; a renewed tile counts, though as many are held as before), and no end was seen. After
+ *   [ResumeCheck.MAX_FAILURES] of them the tap is dropped and the row says so.
  * - **The public host** is asked only for a tap: an unfinished area without one waits for it, and says so ([waitForTaps]).
  */
 internal class LoopRecords(
@@ -160,7 +161,7 @@ internal class LoopRecords(
             throw e // the run ends, the tap stays, and the back-off tries again
         }
         if (!auto) {
-            val from = HELD + app.held(r).tiles
+            val from = DONE + app.held(r).done
             val before = r.autoResume ?: AutoResume()
             val failures = if (!begun.add(r.id) || before.runFrom == null) before.failures else if (before.runFrom == from) before.failures + 1 else 0
             if (failures >= ResumeCheck.MAX_FAILURES) {
@@ -214,7 +215,7 @@ internal class LoopRecords(
         val b = under.remove(area.id)
         val moved = b == null || b.versionChanges != app.versionChanges()
         val ms = if (b == null || auto) 0L else (now() - b.at).coerceAtLeast(0L)
-        val r = if (end.reason == Reconciler.Reason.GONE || end.reason == Reconciler.Reason.UNREADABLE) record(area.id) else book.update(area.id) { r ->
+        val r = if (end.reason == Reconciler.Reason.GONE || end.reason == Reconciler.Reason.UNREADABLE) book.update(area.id, ::seen) else book.update(area.id) { r ->
             val n = if (end.looked && !r.inBlocks) r.copy(byBlocks = true) else r
             when {
                 end.reason == Reconciler.Reason.DONE && end.whole -> whole(n, moved, ms)
@@ -225,6 +226,9 @@ internal class LoopRecords(
         if (end.tap != null && r != null && (end.reason == Reconciler.Reason.GRANT || !r.cancelled && r.autoResume?.stopped == AutoResume.STOP_FAILURES)) asks.drop(area.id, end.tap)
         app.ended(area.id, r, end, auto)
     }
+
+    /** [r] after a pass of which nothing is to be written but that it ended, and was no crash. */
+    private fun seen(r: Areas.Record): Areas.Record = r.autoResume?.takeIf { it.runFrom?.startsWith(DONE) == true }?.let { r.copy(autoResume = it.copy(runFrom = null)) } ?: r
 
     /** [r] after a pass that left nothing to fetch. While a raise waits this says it of the detail held. */
     private fun whole(r: Areas.Record, moved: Boolean, ms: Long): Areas.Record {
@@ -283,8 +287,8 @@ internal class LoopRecords(
     }
 
     companion object {
-        /** Before the tiles held in [AutoResume.runFrom]; what an older app wrote there is a row of its walk. */
-        const val HELD = "held:"
+        /** Before the tiles that need nothing more in [AutoResume.runFrom]; what an older app wrote there is a row of its walk. */
+        const val DONE = "done:"
         const val SIZE_MS = 2_000L
         private const val REST = 20L
     }
