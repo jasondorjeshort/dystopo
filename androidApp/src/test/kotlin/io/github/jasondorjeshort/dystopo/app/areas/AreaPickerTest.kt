@@ -1,10 +1,14 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.areas.AreaAsk
+import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
@@ -22,31 +26,52 @@ class AreaPickerTest {
     /** The emulator's large heap (T138): 576 MB. */
     private val heapTiles = AreaLimit.maxTiles(576L * mb)
 
+    /** T573a: [area]'s measure is what its download asks for: [Blocks.wanted], with elevation from [lo]. */
+    private fun assertMeasuredAsWanted(area: AreaOfInterest, lo: Int, what: String) {
+        val m = measureArea(area, area.demZooms(lo, 15), area.osmZooms())
+        val wanted = Blocks.wanted(listOf(AreaAsk.of(area)), lo)
+        assertFalse(m.tooLarge)
+        assertEquals(BlockLayer.entries.sumOf { wanted.tiles(it) }, m.tiles.toLong(), "$what tiles")
+        assertEquals(wanted.tiles(BlockLayer.MAP), m.vectorTiles, "$what map tiles")
+        assertEquals(BlockLayer.entries.sumOf { wanted.bytes(it) }, m.bytes, "$what bytes")
+    }
+
     @Test
-    fun aCountrysMeasureIsTheManifestsTotals() {
-        for (code in listOf("LIE", "AND")) {
+    fun aCountrysMeasureIsWhatItsDownloadAsksFor() {
+        for (code in listOf("LIE", "AND", "CHE")) {
             val c = Countries.byCode(code)!!
             val area = countryArea(c, AreaPicker.LESS_MAX_ZOOM)!!
             assertEquals(c.toleranceM, (area.shape as AreaShape.Polygon).bufferM, "the tolerance is the buffer (ADR 0041's writer rule)")
             assertEquals(c.name, area.name)
-            for ((dem, osm) in listOf(6..13 to 8..13, 8..13 to 8..13)) {
-                val items = AreaManifest.tileItems(area, dem, osm)
-                val m = measureArea(area, dem, osm)
-                assertFalse(m.tooLarge)
-                assertEquals(items.sumOf { it.count }, m.tiles, "$code tiles")
-                assertEquals(items.sumOf { it.bytesEstimate }, m.bytes, "$code bytes")
-            }
+            for (d in AreaDetail.MAPS) for (lo in listOf(6, 8)) assertMeasuredAsWanted(countryArea(c, d)!!, lo, "$code ${d.key} from z$lo")
         }
     }
 
     @Test
-    fun aDrawnPolygonsMeasureIsTheManifestsTotalsToo() {
+    fun aDrawnPolygonsMeasureIsWhatItsDownloadAsksForToo() {
         val ring = listOf(AreaPoint(46.76, -121.80), AreaPoint(46.76, -121.70), AreaPoint(46.82, -121.70), AreaPoint(46.82, -121.80))
-        val area = AreaOfInterest(AreaShape.Polygon(listOf(ring)), 8, 15)
-        val items = AreaManifest.tileItems(area, 8..15, 8..14)
-        val m = measureArea(area, 8..15, 8..14)
-        assertEquals(items.sumOf { it.count }, m.tiles)
-        assertEquals(items.sumOf { it.bytesEstimate }, m.bytes)
+        for (d in AreaDetail.MAPS) assertMeasuredAsWanted(AreaOfInterest(AreaShape.Polygon(listOf(ring)), 8, 15).at(d), 8, d.key)
+    }
+
+    /** T573a: every size of the largest countries comes from one fill at z15: the time and the memory it takes are printed. */
+    @Test
+    fun theLargestCountriesAreMeasuredInOneFill() {
+        val rt = Runtime.getRuntime()
+        for (code in listOf("FRA", "RUS", "CAN", "USA")) {
+            val area = countryArea(Countries.byCode(code)!!, AreaDetail.FULL)!!
+            System.gc()
+            val used = rt.totalMemory() - rt.freeMemory()
+            val t0 = System.nanoTime()
+            val reach = Blocks.reach(area)
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            val made = rt.totalMemory() - rt.freeMemory() - used
+            System.gc()
+            val held = rt.totalMemory() - rt.freeMemory() - used
+            val t1 = System.nanoTime()
+            val m = measureArea(area, 6..15, 8..14)
+            println("T573a $code: ${reach.size} tiles at z15 in ${reach.rowCount} rows, filled in $ms ms, ${made / 1024} KB made, ${held / 1024} KB held; measured in ${(System.nanoTime() - t1) / 1_000_000} ms: ${m.tiles} tiles, ${m.bytes / mb} MB")
+            assertTrue(reach.size > 0 && m.bytes > 0)
+        }
     }
 
     @Test
