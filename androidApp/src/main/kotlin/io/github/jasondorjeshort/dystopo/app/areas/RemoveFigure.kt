@@ -55,12 +55,11 @@ internal fun blocksAtRemove(store: BlockStore, list: ReleaseList<List<Areas.Reco
         if (h.isTrunkFile) continue
         val asked = own.depth(h.key)
         val does = if (isFreed(h, null) && gone.shallowest(h.key) != null) act(h) else ReleaseAct.Keep
-        val stays = when (does) {
-            ReleaseAct.Delete -> { frees += h.bytes; null }
-            is ReleaseAct.Cut -> { frees += cutBytes(store, h, does.depth); asked?.let { minOf(it, does.depth) } }
-            ReleaseAct.Keep -> asked
-        } ?: continue
-        val bytes = store.bytesOf(h, to = stays)
+        val cut = if (does is ReleaseAct.Cut) cutBytes(store, h, does.depth) else 0L
+        frees += if (does == ReleaseAct.Delete) h.bytes else cut
+        if (asked == null || does == ReleaseAct.Delete) continue
+        // Of a cut file that it asks for whole, all that is left stays, the file's index with it.
+        val bytes = if (does is ReleaseAct.Cut && asked >= does.depth) h.bytes - cut else store.bytesOf(h, to = asked)
         if (h.meta.origin == BlockOrigin.FILE) ofFile += bytes else shared += bytes
     }
     return RemoveFigure(frees, shared, ofFile)
