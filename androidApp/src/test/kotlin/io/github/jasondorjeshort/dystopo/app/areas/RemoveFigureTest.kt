@@ -301,6 +301,7 @@ class RemoveFigureTest {
         val beside = listOf(
             "in blocks" to rec("b", 331.6, 720.3, 332.7, 720.7),
             "older" to rec("b", 332.3, 720.3, 332.7, 720.7, blocksOnly = false),
+            "older, moved into blocks" to rec("b", 332.3, 720.3, 332.7, 720.7).copy(moved = true),
             "less detail" to rec("b", 330.2, 720.2, 332.7, 720.8, AreaDetail.LESS),
             "a trip" to rec("b", 331.2, 720.45, 332.6, 720.55, tripId = "t1"),
             "roads" to roads,
@@ -308,7 +309,7 @@ class RemoveFigureTest {
         for ((who, b) in beside) for (kind in listOf(ReleaseLog.Kind.REMOVE, ReleaseLog.Kind.TRIP)) {
             val what = "$who, ${kind.key}"
             val ph = phone()
-            val uses = if (b.blocksOnly) ph.asked(b) else ph.wants.most(listOf(b))
+            val uses = if (b.blocksOnly && !b.moved) ph.asked(b) else ph.wants.most(listOf(b))
             ph.add(b, uses)
             for ((k, d) in uses.walk()) if (k.isTrunk) ph.save(k, d) // the overview above the blocks
             val r = ph.add(rec("a", 330.3, 720.3, 331.7, 720.7, AreaDetail.FULL))
@@ -316,6 +317,40 @@ class RemoveFigureTest {
             ph.removed(r, what, kind)
             val left = ph.depths()
             for ((k, d) in uses.walk()) if (had[k] != null) assertTrue((left[k] ?: -1) >= minOf(d, had[k]!!), "$what: $k was here to z${had[k]}, is to z${left[k]}, used to z$d")
+        }
+    }
+
+    /**
+     * A trip's corridor over a block that an older area beside it brought and that was moved into blocks: the corridor made the file deeper, and its end
+     * takes back no more than that. What the older one had may be the only copy there is.
+     */
+    @Test
+    fun aTripsEndLeavesWhatAMovedAreaBrought() {
+        val ph = phone()
+        val old = rec("b", 332.3, 720.3, 332.7, 720.7, AreaDetail.LESS).copy(moved = true)
+        ph.add(old, ph.wants.most(listOf(old)))
+        val had = ph.depths()
+        val beyond = had.filterKeys { ph.asked(old).depth(it) == null }
+        assertTrue(beyond.isNotEmpty(), "it holds more than its outline asks for")
+        val t = ph.add(rec("t", 330.5, 720.45, 332.6, 720.55, AreaDetail.FULL, tripId = "t1"))
+        assertTrue(beyond.any { (k, d) -> ph.depths().getValue(k)!! > d!! }, "the corridor goes deeper over some of it")
+        ph.remove(t, ReleaseLog.Kind.TRIP)
+        for ((k, d) in had) assertTrue((ph.depths()[k] ?: -1) >= d!!, "$k was here to z$d, is to z${ph.depths()[k]}")
+        ph.remove(old)
+        assertTrue(ph.depths().isEmpty(), "and with its own Remove all of it goes")
+    }
+
+    /** Where another trip or the user still asks for the corridor, nothing of it goes. */
+    @Test
+    fun aRecordThatStaysLetsNothingGo() {
+        val ph = phone()
+        val t = ph.add(rec("t", 330.5, 720.45, 332.6, 720.55, tripId = "t1"))
+        ph.add(rec("b", 332.3, 720.3, 332.7, 720.7))
+        val had = ph.depths()
+        for (kind in listOf(ReleaseLog.Kind.REMOVE, ReleaseLog.Kind.TRIP)) {
+            assertTrue(ph.wants.outgrown(ph.all, ph.all, t.id).isEmpty)
+            (ph.releases.act(kind, t.id, byCaller = true) { it } as? ReleaseLog.Outcome.Done)?.entry?.let(ph::carry)
+            assertEquals(had, ph.depths(), kind.key)
         }
     }
 

@@ -241,7 +241,23 @@ class EditShapeTest {
         fun gone(b: Areas.Record) = wanted.outgrown(listOf(old, b), listOf(new, b), old.id).shallowest(k)
         assertEquals(11, gone(rec(beside, true)))
         assertEquals(wanted.of(rec(beside, false)).depth(k)?.let { if (it >= 14) null else it + 1 } ?: 11, gone(rec(beside, false)))
+        assertEquals(gone(rec(beside, false)), gone(rec(beside, true).copy(moved = true)), "its tiles were moved into blocks, whole cells of them")
         assertTrue(wanted.outgrown(listOf(old), listOf(old), old.id).isEmpty)
+    }
+
+    /** T576: an edit beside an older area whose tiles were moved into blocks takes none of what that one's whole cells brought. */
+    @Test
+    fun anEditLeavesWhatAMovedAreaBrought() {
+        val ph = Phone()
+        val r = ph.add(poly(330.3, 720.3, 331.7, 720.7))
+        val b = ph.add(poly(332.3, 720.3, 332.7, 720.7))
+        ph.book.update(b.id) { it.copy(moved = true) }
+        val k = BlockKey(BlockLayer.MAP, 11, 331, 720)
+        val its = WantedBlocks { emptyList() }.of(ph.get(b.id)).depth(k)!!
+        fun here() = ph.store.files(k).maxOfOrNull { it.copy.depth ?: -1 } ?: -1
+        val had = here()
+        ph.assertAsShown(ph.edit(r, one()))
+        assertTrue(here() >= minOf(its, had), "it was here to z$had, is to z${here()}, and the moved area may have brought it to z$its")
     }
 
     @Test
