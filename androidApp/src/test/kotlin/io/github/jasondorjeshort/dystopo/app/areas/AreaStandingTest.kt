@@ -161,7 +161,12 @@ class AreaStandingTest {
     fun theBytesLeftByHand() {
         fun half(key: BlockKey, zooms: IntRange): Map<Int, BlockTile> {
             val out = HashMap<Int, BlockTile>()
-            BlockTiles.forEach(key, zooms.last) { z, x, y -> if (z in zooms) out[BlockTiles.index(key, z, x, y)] = BlockTile(ByteArray(if (z <= 9) 125_000 else if (z <= 11) 30_000 else if (z == 12) 12_500 else 5_000), MapSchema.OUTDOORS) }
+            BlockTiles.forEach(key, zooms.last) { z, x, y ->
+                val i = BlockTiles.index(key, z, x, y)
+                val bytes = ByteArray(if (z <= 9) 125_000 else if (z <= 11) 30_000 else if (z == 12) 12_500 else 5_000)
+                bytes[0] = i.toByte() // equal tiles of a block are stored once
+                if (z in zooms) out[i] = BlockTile(bytes, MapSchema.OUTDOORS)
+            }
             return out
         }
         val r = record(top = 14, box = PackBounds(-121.9, 46.7, -121.6, 46.9))
