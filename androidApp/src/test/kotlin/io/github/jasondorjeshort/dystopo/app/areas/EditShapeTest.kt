@@ -662,10 +662,45 @@ class EditShapeTest {
         assertNull(w.holding, "what it holds of the new shape its blocks say")
         val back = WantBook().adopt(book.store).single()
         assertEquals(n.id, back.id)
+        // Its corners are read back with 7 decimals, so the id made from them may be another: the editor opens on it unchanged all the same.
+        assertFalse(AreaEdit(back, back.stored) { true }.changed)
         val (is_, was) = listOf(back.area, area).map { (it.shape as AreaShape.Polygon).rings.single() }
         assertEquals(was.size, is_.size)
         for ((a, b) in is_.zip(was)) assertTrue(abs(a.lat - b.lat) < 1e-6 && abs(a.lon - b.lon) < 1e-6, "$a, $b: a want's shape has 7 decimals")
         assertEquals("partial", back.state)
+    }
+
+    /** The id of a record read from the disk need not be the one its area makes now ([AreaOfInterest.id]): the record goes by its own. */
+    @Test
+    fun aRecordWhoseIdIsNotItsAreasStaysTheOne() {
+        val ph = Phone()
+        val first = ph.add(poly(330.3, 720.3, 331.7, 720.7))
+        fun renamed(r: Areas.Record) = r.copy(id = "a0123456789abcde").also { x -> ph.book.all = ph.book.all.map { if (it.id == r.id) x else it } }
+        val r = renamed(first)
+        val none = AreaEdit(r, r.area) { error("nothing is counted") }
+        assertEquals(listOf<Any>(false, false, r.id), listOf(none.changed, none.fetches, none.id))
+        val less = AreaEdit(r, r.area.at(AreaDetail.LESS)) { false }
+        assertTrue(less.changed && less.detailOnly)
+        assertEquals(r.area.at(AreaDetail.LESS).id, less.id)
+        assertFalse(isTaken(ph.book.all, less), "the area itself is no other one")
+        assertFalse(isTaken(ph.book.all, none))
+        val twin = Areas.Record("a00", "Beside", r.area.at(AreaDetail.LESS), 1, state = "done")
+        assertTrue(isTaken(ph.book.all + twin, less), "one of that shape is there under another id")
+        // The detail that waits is chosen again: the same record, which its Start then begins.
+        val waits = r.copy(raise = Areas.Record.Raise.of(r.area.at(AreaDetail.LESS), deferred = true))
+        val on = AreaEdit(waits, r.area) { true }
+        assertEquals(listOf<Any>(true, r.id), listOf(on.changed, on.id))
+        assertFalse(AreaEdit(waits, waits.stored) { true }.changed)
+        assertEquals(r.id, askedRecord(waits, r.area, r.name, "home", 7L).id)
+        // Saved with less detail, and with another shape: one record each time, and what it let go is gone.
+        for (to in listOf(r.area.at(AreaDetail.LESS), one(AreaDetail.LESS))) {
+            val was = if (ph.book.all.single().id == r.id) r else renamed(ph.book.all.single())
+            val d = ph.edit(was, to)
+            assertEquals(listOf(to.id), ph.book.all.map { it.id })
+            assertTrue(d.freed > 0)
+            ph.assertAsShown(d)
+            ph.assertHeldIsWanted()
+        }
     }
 
     @Test

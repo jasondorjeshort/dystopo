@@ -89,16 +89,17 @@ internal object AreaLoop {
 
     /**
      * The user, or the app ([by]), asks for [area]; what [AreaDownload.start] answers. A new area is on the list at once and brings the roads for long
-     * routes of its countries, if the user asked for it: they come [with] it and spend its grant. [there]: it is on the list, and does not come back if it has left that.
+     * routes of its countries, if the user asked for it: they come [with] it and spend its grant. [of]: the id under which it is on the
+     * list, be that its area's or not; it does not come back if it has left that.
      */
-    fun start(area: AreaOfInterest, name: String?, tripId: String?, contours: Boolean, by: Asks.By, with: String? = null, there: Boolean = false): Map<String, Any?> {
+    fun start(area: AreaOfInterest, name: String?, tripId: String?, contours: Boolean, by: Asks.By, with: String? = null, of: String? = null): Map<String, Any?> {
         val fetcher = service.fetcher ?: throw IllegalStateException(AreaDownload.NO_SOURCE)
-        val old = Areas.get(area.id)
+        val old = if (of == null) Areas.get(area.id) else Areas.get(of)?.takeIf { it.id == of }
         check(old?.opaque == null) { "area ${old?.name}: ${NeedsNewerApp.USER_SENTENCE}" }
         val label = name ?: area.name ?: old?.name ?: defaultName(area, java.time.LocalDate.now())
         val r = askedRecord(old, area, label, fetcher.server, System.currentTimeMillis(), tripId, contours)
         gate.tapped()
-        taps.start(r, by, counted = service.cache.ready && !AreaDownload.onMainThread(), with = with, there = there || old != null)
+        taps.start(r, by, counted = service.cache.ready && !AreaDownload.onMainThread(), with = with, there = of != null || old != null)
         Log.i(TAG, "area ${r.name}: asked for by the ${by.key}")
         if (by == Asks.By.USER) {
             handOver(AreaDownload.TRIGGER_USER, r)
