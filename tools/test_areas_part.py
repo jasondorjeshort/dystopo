@@ -307,6 +307,13 @@ class BlocksMove(unittest.TestCase):
                 else:
                     self.assertRaises(RuntimeError, mv.disk, whole=False)
 
+    def test_the_marks_of_one_area_are_its_own(self):
+        c = part.Ctx(mock.Mock(), "", "", 1, 1)
+        c.dev.runas.return_value = (0, '{"wants":[{"name":"T571 W","record":{"bytes":1}},{"name":"T571 A","record":{"moved":true}}]}')
+        mv = part.Move(c)
+        self.assertEqual((mv.marks(), mv.marks("T571 W"), mv.marks("T571 A")), (["moved"], [], ["moved"]))
+        self.assertRaises(RuntimeError, mv.marks, "T571 X")
+
     def test_a_tile_gone_leaves_the_phone_as_it_is(self):
         with tempfile.TemporaryDirectory() as d:
             c = part.Ctx(None, "", d, 1, 1)

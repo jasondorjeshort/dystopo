@@ -2213,8 +2213,14 @@ class Move:
         h = self.ctx.ask(f"/holdings?z={zoom}&lat={lat}&lon={lon}")
         return {**{f"chip's {k}": chip.get(k) for k in ("word", "source", "dot")}, **{f"{k} holder": (h.get(k) or {}).get("servesKind") for k in ("vector", "dem")}}
 
-    def marks(self):
-        """Which marks any area has in the files of the list, read past the app."""
+    def marks(self, area=None):
+        """Which marks any area has in the files of the list, or those of [area] (its name) alone, read past the app."""
+        if area:
+            code, out = self.dev.runas("cat files/areas/wants.json", timeout=60)
+            wants = [] if code else [w for w in json.loads(out).get("wants") or [] if w.get("name") == area]
+            if len(wants) != 1:
+                raise RuntimeError(f"{len(wants)} areas named {area} in wants.json, exit {code}")
+            return sorted(set(re.findall(r'"(blocksOnly|moved)": true', json.dumps(wants[0]))))
         code, out = self.dev.runas("cat files/areas/*.json", timeout=60)
         if code:
             raise RuntimeError(f"reading the areas' files: {out.strip()[:200]}")
@@ -2453,7 +2459,7 @@ def step_blocks_move(ctx):
         r["older"] = {"opened": bool(ctx.ask("/health").get("map")), "rows": mv.rows(), "crashes": [ln for ln in crash.splitlines() if "FATAL" in ln or fx.PACKAGE in ln],
                       "cells": ledger(), "png": ctx.window("blocks-move-older")}
         ctx.ask(f"/areas/{ids['finished']}/pin?on=1", "POST")  # a save of its list
-        r["older"]["marks"] = mv.marks()
+        r["older"]["marks"] = mv.marks("T571 W")  # the area it saved: one that it does not change keeps what it does not know
         r["older"]["fetchedAgain"] = ctx.download("W")[1].get("fetched")  # it sees no block: every tile of the area is then there twice
         doubled = total(ctx.store())
         mv.install(new)
