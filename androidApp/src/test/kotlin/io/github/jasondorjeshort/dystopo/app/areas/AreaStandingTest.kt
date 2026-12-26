@@ -153,6 +153,29 @@ class AreaStandingTest {
         assertNull(savedPart(BlockSet.EMPTY) { _, _, _, _, _ -> 0L })
     }
 
+    /**
+     * T573b: every map tile that came is half as large as the estimate has it, so what two blocks still take is half of theirs: of one block 60,000
+     * + 4 times 25,000 + 80 times 10,000 = 960,000. So too where the tiles of a block lie in two files, z14 in the newer one.
+     */
+    @Test
+    fun theBytesLeftByHand() {
+        fun half(key: BlockKey, zooms: IntRange): Map<Int, BlockTile> {
+            val out = HashMap<Int, BlockTile>()
+            BlockTiles.forEach(key, zooms.last) { z, x, y -> if (z in zooms) out[BlockTiles.index(key, z, x, y)] = BlockTile(ByteArray(if (z <= 9) 125_000 else if (z <= 11) 30_000 else if (z == 12) 12_500 else 5_000), MapSchema.OUTDOORS) }
+            return out
+        }
+        val r = record(top = 14, box = PackBounds(-121.9, 46.7, -121.6, 46.9))
+        list = listOf(r)
+        val map = wanted.asks(r).walk().filter { it.first.layer == BlockLayer.MAP }.toList()
+        val left = map.filter { !it.first.isTrunk }.takeLast(2).map { it.first }
+        for (files in 1..2) {
+            store.delete(store.all().map { it.id })
+            for ((k, d) in map) if (k !in left) for (zooms in if (files == 1 || k.isTrunk) listOf(k.z..d) else listOf(11..13, 14..14)) store.commit(BlockContent(k, BlockGather.metaOf("s/osm@v1"), clock, half(k, zooms)))
+            assertEquals(files, store.files(map.first { !it.first.isTrunk }.first).size)
+            assertEquals(960_000.0, standings.of(r)!!.mapBytesLeft.toDouble(), 20_000.0, "$files files a block")
+        }
+    }
+
     /** T573b: once some hundred map tiles have come, what the rest takes goes by how large those were; before, by the estimate. */
     @Test
     fun theBytesLeftGoByTheTilesThatCame() {

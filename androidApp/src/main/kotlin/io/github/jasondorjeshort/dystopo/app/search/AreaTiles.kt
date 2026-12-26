@@ -27,8 +27,31 @@ import io.github.jasondorjeshort.dystopo.search.TileListSource
  * cache's files and the manifest are read).
  */
 object AreaTiles {
-    /** The areas kept as tiles (finished, no pack, readable): [Areas.lookupHoldings]' `Kind.AREA` set, as records. */
-    fun areas(): List<Areas.Record> = Areas.all().filter { keptAsTiles(it) && !Areas.peakNames(it) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(it) } // T403: a peak names row is no map; T434: nor a roads row (layer B's, never A's)
+    /** The areas kept as tiles (finished, no pack, readable): [Areas.lookupHoldings]' `Kind.AREA` set, as records. T573b: and those not finished that have a block whole ([whole]). */
+    fun areas(): List<Areas.Record> = Areas.all().filter { isMap(it) && (keptAsTiles(it) || it.pack == null && it.opaque == null && whole.of(it).squares.isNotEmpty()) }
+
+    private fun isMap(r: Areas.Record) = !Areas.peakNames(r) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(r) // T403: a peak names row is no map; T434: nor a roads row (layer B's, never A's)
+
+    @Volatile private var parts: Pair<List<Areas.Record>, List<Areas.Record>>? = null
+
+    /** The areas of tiles that are not finished; the same list while [Areas.list] is. */
+    private fun unfinished(): List<Areas.Record> {
+        Areas.all() // read from the disk by now
+        val all = Areas.list
+        return parts?.takeIf { it.first === all }?.second ?: all.filter { it.pack == null && it.opaque == null && !keptAsTiles(it) && isMap(it) }.also { parts = all to it }
+    }
+
+    /** T573b: the blocks that an unfinished area has whole: there it counts as a finished one does. */
+    val whole: WholeBlocks by lazy {
+        val app = io.github.jasondorjeshort.dystopo.app.DystopoApp.instance
+        WholeBlocks({ app.tiles.picks.block(it) }, { app.tiles.picks.generation }, ::unfinished, behind = { Thread(it, "dystopo-whole-blocks").apply { isDaemon = true }.start() })
+    }
+
+    /** Whether area [r] has all it asks of the map block [s]: a finished one does. */
+    fun holds(r: Areas.Record, s: io.github.jasondorjeshort.dystopo.app.routing.Square): Boolean = keptAsTiles(r) || s in whole.of(r).squares
+
+    /** What of [r]'s tiles is held, for the names of what is made from them: another when they are others. Of an unfinished one its whole blocks. */
+    fun heldKey(r: Areas.Record): String = if (keptAsTiles(r)) "${r.tiles}:${r.bytes}:${r.downloadMs}" else "${whole.of(r).name}::"
 
     /**
      * Pure: [r] is an area kept as tiles (the filter [Areas.lookupHoldings] applies, [Areas.keptWhole]). T386: also while a raise
@@ -38,10 +61,15 @@ object AreaTiles {
      */
     fun keptAsTiles(r: Areas.Record): Boolean = Areas.keptWhole(r)
 
-    /** [r]'s vector tile item: its saved manifest's, else the one the phone makes for its shape; null when it has none. */
-    fun vectorItem(r: Areas.Record): TilesItem? {
+    /**
+     * [r]'s vector tile item: its saved manifest's, else the one the phone makes for its shape; null when it has none. T573b: of an unfinished area what lies
+     * in the blocks it has whole, null without one; with [all] its whole item.
+     */
+    fun vectorItem(r: Areas.Record, all: Boolean = false): TilesItem? {
         val m = Areas.manifest(r.id) ?: runCatching { AreaDownload.localManifest(r.area, r.source) }.getOrNull() ?: return null
-        return m.items.filterIsInstance<TilesItem>().firstOrNull { it.route == AreaManifest.ROUTE_OSM }
+        val item = m.items.filterIsInstance<TilesItem>().firstOrNull { it.route == AreaManifest.ROUTE_OSM }
+        if (item == null || all || keptAsTiles(r)) return item
+        return WholeBlocks.cut(item.tiles, whole.of(r).squares).takeIf { it.isNotEmpty() }?.let { item.copy(tiles = it) }
     }
 
     /** [r]'s vector tile rows per zoom (empty when it has no vector item). */

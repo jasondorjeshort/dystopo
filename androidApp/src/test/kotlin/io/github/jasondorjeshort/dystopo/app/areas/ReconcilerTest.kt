@@ -798,6 +798,89 @@ class ReconcilerTest {
         }
     }
 
+    /** T573b: a cancel or a Remove of an area ends the roads rows its tap brought, on a server too, where they would go on by themselves; one asked for by Get goes on. */
+    @Test
+    fun whatATapBroughtEndsWithItsCancelAndItsRemove() {
+        val row = b.copy(place = 20, resumes = true)
+        val own = Rec("own", place = 40, resumes = true)
+        val ofRow = tilesOf(asked(row)) - tilesOf(asked(a, own))
+        for (public in listOf(true, false)) for (remove in listOf(false, true)) for (begun in listOf(false, true)) {
+            val said = "public $public, remove $remove, begun $begun"
+            val w = World().apply { this.public = public; if (public) schema = MapSchema.PUBLIC }
+            val p = phone(w, a, row, own)
+            fun done() = p.recs.filter { it.done }.map { it.id }
+            p.tap("a")
+            assertTrue(p.loop.tap("b", Asks.By.APP, with = "a"))
+            fun act() { if (!remove) p.cancel("a") else { p.releases.act(ReleaseLog.Kind.REMOVE, "a") { l -> l.filterNot { it.id == "a" } }; p.loop.removed("a") } }
+            if (begun) {
+                // The area is done and its row under way.
+                p.hook = { h, _ -> if (h == "ask" && plain(w.requests).any { it in ofRow }) { p.hook = { _, _ -> }; act() } }
+                p.rest()
+            } else act()
+            assertEquals(emptyList(), p.asks.all, said)
+            p.tap("own")
+            p.rest()
+            val n = plain(w.requests).count { it in ofRow }
+            p.loop.opened()
+            p.rest()
+            assertEquals(n, plain(w.requests).count { it in ofRow }, said)
+            assertTrue(n in (if (begun) 1..2 else 0..0), "$said: $n")
+            assertEquals(listOf("own") + (if (begun && !remove) listOf("a") else emptyList()), done().sortedByDescending { it }, said)
+            // After a restart too.
+            val q = Phone(freeze(p.at), w.copy())
+            val before = q.w.requests.size
+            q.loop.opened()
+            q.rest()
+            assertEquals(before, q.w.requests.size, said)
+            // The next tap on the area takes the row along again; so does its own.
+            if (remove) p.tap("b") else p.tap("a")
+            p.rest()
+            assertEquals(p.recs.map { it.id }, done(), said)
+        }
+    }
+
+    @Test
+    fun aRowThatAnotherAreasTapBroughtTooGoesOn() {
+        val row = b.copy(place = 20)
+        val other = Rec("other", place = 40)
+        for (gone in listOf("a", "other")) for (remove in listOf(false, true)) {
+            val p = phone(World(), a, row, other)
+            p.tap("a")
+            assertTrue(p.loop.tap("b", Asks.By.APP, with = "a"))
+            p.tap("other")
+            assertTrue(p.loop.tap("b", Asks.By.APP, with = "other"))
+            if (remove) p.removeHere(gone) else p.cancel(gone)
+            p.rest()
+            assertEquals(listOf("a", "b", "other") - gone, p.recs.filter { it.done }.map { it.id }, "$gone, remove $remove")
+            assertEquals(emptyList(), p.asks.all)
+        }
+    }
+
+    /** A kill at any step of the cancel leaves the row as the area: both go on, or neither. */
+    @Test
+    fun aCancelCutShortByAKillEndsTheRowToo() {
+        val row = b.copy(place = 20, resumes = true)
+        for (public in listOf(true, false)) {
+            val w = World().apply { this.public = public; if (public) schema = MapSchema.PUBLIC }
+            val p = phone(w, a.copy(resumes = true), row)
+            p.tap("a")
+            p.loop.tap("b", Asks.By.APP, with = "a")
+            val at = ArrayList<File>()
+            p.hook = { _, _ -> at += freeze(p.at) }
+            p.cancel("a")
+            p.hook = { _, _ -> }
+            at += freeze(p.at)
+            val ended = at.map { Phone(it, w.copy()) }.count { q ->
+                val cancelled = q.recs.first { it.id == "a" }.cancelled
+                q.loop.opened()
+                q.rest()
+                if (cancelled) assertEquals(listOf<Any>(0, emptyList<Asks.Tap>()), listOf(q.w.requests.size, q.asks.all), "public $public") else assertTrue(q.recs.all { it.done }, "public $public")
+                cancelled
+            }
+            assertTrue(ended in 2 until at.size, "$ended of ${at.size}")
+        }
+    }
+
     /** T573b: what the row says of the taps is what they turn out to be, and what the card says before is the same. */
     @Test
     fun asManyTapsAsTheRowSays() {

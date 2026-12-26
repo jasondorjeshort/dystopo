@@ -335,18 +335,20 @@ internal class Reconciler(
     /**
      * The user asks for area [id], or the app does ([by]). A user's tap takes an earlier cancel back, in the record too and before it is stored:
      * a kill between the two leaves an area that is not cancelled, and a later cancel is never undone. False: it could not be stored, and nothing
-     * happens. [with]: it comes with the tap on that area and spends its grant ([Asks.tap]).
+     * happens. [with]: it comes with the tap on that area and spends its grant ([Asks.tap]). What a cancel or a Remove of an area ended of the
+     * rows its tap had brought, the next tap on it takes back, and so does another area's that brings the row.
      */
     fun tap(id: String, by: Asks.By = Asks.By.USER, with: String? = null): Boolean {
-        var was = false
+        val back = (if (by == Asks.By.USER) listOf(id) + asks.endedBy(id) else if (with != null && asks.hasEnded(id)) listOf(id) else emptyList())
+        val was = ArrayList<String>()
         try {
-            if (by == Asks.By.USER) was = areas.setCancelled(id, false)
+            for (x in back) if (areas.setCancelled(x, false)) was += x
             asks.tap(id, by, with)
         } catch (e: IOException) {
-            if (was) runCatching { areas.setCancelled(id, true) }
+            for (x in was) runCatching { areas.setCancelled(x, true) }
             return false
         }
-        if (by == Asks.By.USER) cancels -= id
+        cancels -= back.toSet()
         sets()?.ownAsked(id)?.let { own -> ledger.clear(id) { own.depth(it) != null } }
         wake("tap", if (by == Asks.By.USER) Waker.USER else Waker.OTHER)
         return true
@@ -354,21 +356,37 @@ internal class Reconciler(
 
     /**
      * The user cancels area [id], a download or the refresh of a finished one: written into its record at once, so that no kill brings it back;
-     * where that fails it holds for this process. Nothing but a tap takes it back. For a removed area only the pass ends.
+     * where that fails it holds for this process. Nothing but a tap takes it back. For a removed area only the pass ends. The roads rows that
+     * its tap brought end with it ([end]).
      */
     fun cancel(id: String) {
-        cancels += id // before the pass is looked for: one that begins just now sees it
-        try { areas.setCancelled(id, true) } catch (e: IOException) { trouble = said(e) }
-        pass?.takeIf { it.area.id == id }?.stop(Reason.CANCELLED)
-        asks.drop(id)
+        stop(id)
+        end(id)
         wake("cancel")
     }
 
-    /** Area [id] has left the list: its tap goes, and so does a cancel, which was that area's and no later one's with the same id. */
+    private fun stop(id: String) {
+        cancels += id // before the pass is looked for: one that begins just now sees it
+        try { areas.setCancelled(id, true) } catch (e: IOException) { trouble = said(e) }
+        pass?.takeIf { it.area.id == id }?.stop(Reason.CANCELLED)
+    }
+
+    /** Area [id] has left the list: its tap goes, with what that brought ([end]), and so does a cancel, which was that area's and no later one's with the same id. */
     fun removed(id: String) {
         pass?.takeIf { it.area.id == id }?.stop(Reason.GONE)
-        asks.drop(id)
+        end(id)
         cancels -= id
+    }
+
+    /**
+     * The tap on [id] ends by a cancel or a Remove, or [only] that one, and with it the unfinished rows that it alone brought: cancelled, or they
+     * would go on by themselves; their records first, so that a kill between the two is mended at the next start ([step]). One that another area's
+     * tap brought too, and one asked for by itself, go on.
+     */
+    fun end(id: String, only: Asks.Tap? = asks.of(id)) {
+        val rows = if (asks.of(id)?.atMs == only?.atMs) asks.brought(id) else emptyList()
+        if (rows.isNotEmpty()) sets().let { s -> for (r in rows) if (s?.areas?.get(r)?.done != true) stop(r) }
+        asks.end(id, only)
     }
 
     /**
@@ -578,7 +596,9 @@ internal class Reconciler(
         carried.clear()
         release()
         ledger.retain({ it in s.areas }) { s.wanted.depth(it) != null }
-        for (t in taps) s.areas[t.area].let { if (it == null || it.cancelled) asks.drop(t.area, t) } // a cancel that a kill cut short, after the record
+        // A cancel that a kill cut short, after the record.
+        for (t in taps) s.areas[t.area].let { if (it == null || it.cancelled) end(t.area, t) }
+        for (id in taps.flatMapTo(HashSet()) { it.broughtBy }) if (s.areas[id]?.cancelled == true) end(id, taps.firstOrNull { it.area == id })
         if (paused || pace?.shut == true) return false
         val src = source() ?: return false
         if (!src.ready()) return false
@@ -586,7 +606,7 @@ internal class Reconciler(
         if (paused) return false
         passed += area.id
         if (!areas.began(area, tap, cause)) {
-            if (tap != null) asks.drop(area.id, tap) // one made since stays
+            if (tap != null) asks.drop(area.id, tap, unfinished = !area.done) // one made since stays
             return true
         }
         if (cause == Cause.REFRESH) refreshed += area.id

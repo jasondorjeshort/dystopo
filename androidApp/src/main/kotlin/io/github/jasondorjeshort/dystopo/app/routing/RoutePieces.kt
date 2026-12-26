@@ -480,17 +480,22 @@ class SquareTiles(
  * [kept] may answer a block's [stamp] from before while nothing the phone holds changed, and [hash] a
  * tile's, told the [generation] read before any tile of the block was.
  * With [only] and [zoom], the map tiles of one copy alone at one zoom: what a graph built before there were pieces was built from.
+ * T573b: the map tiles that only the holders named by [without] hold in a block count for nothing: areas that have it not whole.
  */
 class PickedTiles(
     private val held: HeldTiles, private val pick: (BlockKey) -> HeldBlock, private val mapsOver: (Square) -> List<String> = { emptyList() },
     private val drives: (copy: String) -> Boolean = { true }, private val only: (HeldTile) -> Boolean = { true }, private val zoom: Int? = null,
     private val kept: (Square, () -> String?) -> String? = { _, work -> work() }, private val generation: () -> Long = { 0 },
-    private val hash: (at: Long, HeldTile) -> ByteArray? = { _, t -> t.hash() },
+    private val hash: (at: Long, HeldTile) -> ByteArray? = { _, t -> t.hash() }, private val without: (Square) -> Set<String> = { emptySet() },
 ) : SquareTiles.Source {
-    private fun tile(role: Holdings.Role, z: Int, x: Int, y: Int): HeldTile? = held.filled(role, z, x, y, NOT_KEPT) { role == Holdings.Role.DEM || only(it) }
+    private fun tile(role: Holdings.Role, z: Int, x: Int, y: Int): HeldTile? = held.filled(role, z, x, y, NOT_KEPT) { role == Holdings.Role.DEM || only(it) && counts(it) }
+
+    private fun counts(t: HeldTile): Boolean = (t.z - PartitionedGraphBuild.ZOOM).let { up -> up < 0 || t.holders.isEmpty() || !without(Square(t.x shr up, t.y shr up)).containsAll(t.holders) }
+
+    private fun mapBlock(s: Square): HeldBlock = io.github.jasondorjeshort.dystopo.app.search.WholeBlocks.without(pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y)), without(s))
 
     /** The same door, the map tiles of the copies [only] takes, at [zoom]. */
-    fun of(zoom: Int, only: (HeldTile) -> Boolean) = PickedTiles(held, pick, mapsOver, drives, only, zoom, kept, generation, hash)
+    fun of(zoom: Int, only: (HeldTile) -> Boolean) = PickedTiles(held, pick, mapsOver, drives, only, zoom, kept, generation, hash, without)
     override fun mapTile(z: Int, x: Int, y: Int): ByteArray? = tile(Holdings.Role.VECTOR, z, x, y)?.bytes
     override fun height(z: Int, x: Int, y: Int): ByteArray? = tile(Holdings.Role.DEM, z, x, y)?.bytes
 
@@ -498,7 +503,7 @@ class PickedTiles(
     override fun tiles(s: Square): SquareTiles? {
         if (zoom != null && zoom < PartitionedGraphBuild.ZOOM) return null
         val at = generation()
-        val b = pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))
+        val b = mapBlock(s)
         val z = zoom ?: zoomOf(s, b) ?: return null
         val read = HashMap<Pair<Int, Int>, Pair<String, MapSchema?>>()
         val tops = PieceKey.MAX_HEIGHT_ZOOM downTo LEAST_HEIGHT_ZOOM
@@ -518,10 +523,10 @@ class PickedTiles(
     fun stamp(s: Square): String? = kept(s) { stampNow(s) }
 
     /** T578b: whether some map or area has a map tile in the block that a piece can be built from: only then does any piece of it answer. Reads no tile: an empty one counts. */
-    fun holds(s: Square): Boolean = heldZoom(s, pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))) != null
+    fun holds(s: Square): Boolean = heldZoom(s, mapBlock(s)) != null
 
     /** Whether a copy has the map tile, by what it says it holds; [tile] reads it. */
-    private fun there(z: Int, x: Int, y: Int): Boolean = held.at(Holdings.Role.VECTOR, z, x, y).any { it.how !in NOT_KEPT && only(it) }
+    private fun there(z: Int, x: Int, y: Int): Boolean = held.at(Holdings.Role.VECTOR, z, x, y).any { it.how !in NOT_KEPT && only(it) && counts(it) }
 
     /** [zoomOf] without reading a tile: for each block of a long route's ends, up to 1,500 of them. */
     private fun heldZoom(s: Square, b: HeldBlock): Int? = mapZoom(b) { tz -> PieceKey.tiles(s.x, s.y, tz).any { (x, y) -> there(tz, x, y) } }
@@ -530,7 +535,7 @@ class PickedTiles(
 
     /** T578b: the ground of the block that is held, as z14 tiles: where the detailed roads end and the major ones go on. Reads no tile. */
     fun ground(s: Square): List<Long> {
-        val b = pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))
+        val b = mapBlock(s)
         val z = heldZoom(s, b) ?: return emptyList()
         val up = RoutingGraphBuilder.MAX_ZOOM - z
         return PieceKey.tiles(s.x, s.y, z).filter { (x, y) -> b.parts.any { it.tiles.has(BlockTiles.index(b.key, z, x, y)) } || there(z, x, y) }
@@ -538,7 +543,7 @@ class PickedTiles(
     }
 
     private fun stampNow(s: Square): String? {
-        val b = pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))
+        val b = mapBlock(s)
         val maps = mapsOver(s)
         if (b.pick == null && maps.isEmpty()) return null
         val heights = (PieceKey.MAX_HEIGHT_ZOOM downTo LEAST_HEIGHT_ZOOM).flatMap { z -> PieceKey.tiles(s.x, s.y, z).map { (x, y) -> pick(BlockKey(BlockLayer.ELEVATION, z, x, y)).id } }
@@ -852,7 +857,7 @@ object RoutePieces {
         return PickedTiles(t.held, t.picks::block, { s -> mapsOver(t.packs, s) }, drives = { copy -> t.packs.regions.firstOrNull { it.osmId == copy }?.osm?.let { RoutingGraphBuilder.driveCapable(it.metadata) } ?: true }, generation = { t.picks.generation }, hash = { at, tile -> damaged(tile); hashes.of(t, at, tile) }, kept = { s, work ->
             val now = t.picks.generation // before the picks are asked: a change meanwhile makes the next ask work it out again
             stamps[s]?.takeIf { it.tiles === t && it.generation == now }?.let { it.stamp } ?: work().also { stamps[s] = Stamped(t, now, it) }
-        })
+        }, without = io.github.jasondorjeshort.dystopo.app.search.AreaTiles.whole::missing)
     }
 
     /**

@@ -314,16 +314,16 @@ class BlockStore internal constructor(
     }
 
     /**
-     * T572a: the bytes [held] has of its tiles from zoom [from] to [to]: the file's own length when that is all of them, else the
-     * tiles' without the file's index.
+     * T572a: the bytes [held] has of its tiles from zoom [from] to [to], without those in [but]: the file's own length when that is all of
+     * them, else the tiles' without the file's index.
      */
-    fun bytesOf(held: Held, from: Int = 0, to: Int = Int.MAX_VALUE): Long {
+    fun bytesOf(held: Held, from: Int = 0, to: Int = Int.MAX_VALUE, but: BlockTiles = BlockTiles()): Long {
         val key = held.key
         val tiles = tilesOf(held)
         var all = true
         var n = 0L
         val some = ArrayList<Int>()
-        BlockTiles.forEach(key, key.holds) { z, x, y -> BlockTiles.index(key, z, x, y).let { i -> if (tiles.has(i)) if (z in from..to) some += i else all = false } }
+        BlockTiles.forEach(key, key.holds) { z, x, y -> BlockTiles.index(key, z, x, y).let { i -> if (tiles.has(i)) if (z in from..to && !but.has(i)) some += i else all = false } }
         if (all) return held.bytes
         reading(held, asking = true) { o -> some.forEach { i -> n += o.block?.info(i)?.bytes?.toLong() ?: 0L } }
         return n

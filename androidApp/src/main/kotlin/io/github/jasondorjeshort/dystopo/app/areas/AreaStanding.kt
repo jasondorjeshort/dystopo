@@ -235,8 +235,19 @@ internal fun savedPart(own: BlockSet, held: (layer: BlockLayer, z: Int, y: Int, 
     return if (all == 0L) null else has.toDouble() / all
 }
 
-/** T573b: the bytes of the tiles of [key] in its newest block; 0: there is none. */
-internal fun BlockStore.sizeOf(key: BlockKey): Long = files(key).firstOrNull { !it.staged }?.let { bytesOf(it) } ?: 0L
+/**
+ * T573b: the bytes of the tiles of [key] in its blocks, each tile's in the newest that has it; 0: there is none. Two files of a block lie side by side
+ * after a commit whose folder could not be synced, and where the newer has not all that an area wants of the older ([BlockStore.commit]).
+ */
+internal fun BlockStore.sizeOf(key: BlockKey): Long {
+    var seen = BlockTiles()
+    var n = 0L
+    for (f in files(key)) if (!f.staged) {
+        n += bytesOf(f, but = seen)
+        break // until the next commit: the tests before the code
+    }
+    return n
+}
 
 /** T573a: whether blocks can say how this area stands: it lies in them, or a map under it went ([Areas.Record.byBlocks]). */
 internal val Areas.Record.inBlocks: Boolean get() = pack == null && opaque == null && (blocksOnly || byBlocks)

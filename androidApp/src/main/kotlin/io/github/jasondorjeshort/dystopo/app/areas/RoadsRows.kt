@@ -132,19 +132,27 @@ object RoadsRows {
     /**
      * After a new area's download was started by the user's tap: the rows of the countries [area] touches that the phone lacks, each
      * fetched by [get] (queued behind the area). On a thread of its own (the countries are measured against the area's shape). Not for
-     * a roads row itself, nor an area at z7 alone.
+     * a roads row itself, nor an area at z7 alone. A row that another area's tap brought and that is not finished comes with this one too. Once [area] is
+     * cancelled or removed it brings nothing more.
      */
     fun afterAreaStart(area: AreaOfInterest) {
         if (RoadsLayer.roadsOnly(area) || area.shape is AreaShape.Box) return
         Thread({
             try {
-                val have = rows(Areas.all()).map { it.second.code }.toSet()
+                val have = rows(Areas.all()).associate { (r, c) -> c.code to r }
                 val queued = ArrayList<String>()
+                fun over() = Areas.get(area.id)?.cancelled != false
                 for (code in countriesOf(area)) {
-                    if (code in have) continue
+                    if (over()) break
+                    val row = have[code]
+                    if (row != null) {
+                        if (!row.isWhole && AreaLoop.joins(row.id, area.id)) queued += code
+                        continue
+                    }
                     runCatching { get(code, with = area.id) }.onSuccess { queued += code }.onFailure { Log.w(TAG, "roads for long routes, $code: not started: ${it.message}") }
                 }
-                last = linkedMapOf("area" to area.id, "countries" to countriesOf(area), "held" to have.toList(), "started" to queued, "at" to System.currentTimeMillis())
+                if (over()) AreaLoop.endBrought(area.id)
+                last = linkedMapOf("area" to area.id, "countries" to countriesOf(area), "held" to have.keys.toList(), "started" to queued, "at" to System.currentTimeMillis())
             } catch (e: Exception) {
                 Log.w(TAG, "roads for long routes after ${area.name} failed", e)
             }

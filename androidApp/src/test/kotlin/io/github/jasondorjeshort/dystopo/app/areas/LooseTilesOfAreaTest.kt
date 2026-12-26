@@ -95,6 +95,37 @@ class LooseTilesOfAreaTest {
         dates[Cells.keyOf(copy.substringBefore('/'), copy.substringAfter('/').substringBefore('@'), z, x, y) to copy.substringAfter('@', "")] = at
     }
 
+    /** T573b: an area that an older app saved in parts has the blocks of its first part whole, before the mover came to it and after. */
+    @Test
+    fun anAreaInPartsHasItsFirstBlockWhole() {
+        val next = BlockKey(BlockLayer.MAP, 11, 331, 720)
+        val east = WebMercator.xToLon(331.999, 11)
+        val area = AreaOfInterest(AreaShape.Box(box.minLon, box.minLat, east, box.maxLat), 8, 14, "Paradise", 13)
+        val r = Areas.Record(area.id, "Paradise", area, 500, state = "partial", source = "s", heldInPart = true)
+        fill(osm, block)
+        fill(osm, next, 13)
+        val heights = (1320..1323).flatMap { x -> (2880..2883).map { y -> BlockKey(BlockLayer.ELEVATION, 13, x, y) } }
+        for (k in heights) fill(dem, k, 13)
+        val list = listOf(r)
+        var changes = 0L
+        fun whole(): Set<io.github.jasondorjeshort.dystopo.app.routing.Square> {
+            val c = copies(r)
+            return io.github.jasondorjeshort.dystopo.app.search.WholeBlocks({ k -> HeldBlock.of(k, c.partsOf(k)) }, { changes }, { list }).of(r, wait = true).squares
+        }
+        val first = setOf(io.github.jasondorjeshort.dystopo.app.routing.Square(330, 720))
+        assertEquals(first, whole())
+        for ((k, depth) in listOf(block to 14, next to 13) + heights.map { it to 13 }) {
+            val route = if (k.layer == BlockLayer.MAP) osm else dem
+            val tiles = tilesOf(BlockTiles.whole(k, depth), k)
+            val (dataset, version) = route.split('@')
+            val content = BlockContent(k, BlockMeta.of(dataset, BlockVersion(version)), 7, tiles.associate { (z, x, y) -> BlockTiles.index(k, z, x, y) to BlockTile(byteArrayOf(1), if (k.layer == BlockLayer.MAP) MapSchema.OUTDOORS else MapSchema.UNKNOWN) })
+            if (k == next) store.stage(content) else store.commit(content)
+            for ((z, x, y) in tiles) cache.remove("$route/$z/$x/$y.${if (k.layer == BlockLayer.MAP) "pbf" else "png"}")
+            changes++
+            assertEquals(first, whole(), "$k moved")
+        }
+    }
+
     private fun tilesOf(t: BlockTiles, key: BlockKey = block) = ArrayList<Triple<Int, Int, Int>>().also { l -> BlockTiles.forEach(key, key.holds) { z, x, y -> if (t.has(BlockTiles.index(key, z, x, y))) l += Triple(z, x, y) } }.toSet()
 
     @Test

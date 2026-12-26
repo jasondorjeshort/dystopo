@@ -51,6 +51,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
+private typealias Record = io.github.jasondorjeshort.dystopo.app.areas.Areas.Record
+private typealias Whole = io.github.jasondorjeshort.dystopo.app.search.WholeBlocks
+
 /**
  * T578a: the routing pieces on the phone ([PieceStore], [PickedTiles], [PieceRun], [OldGraph]) over the server test's synthetic
  * pack (`PieceRoutesTest`): the map block that holds Paradise, Mount Rainier (public), and the one east of it.
@@ -160,10 +163,135 @@ class RoutePiecesTest {
     private fun files() = pieces.list().orEmpty().filter { it.endsWith(".idx") }.sorted()
 
     /** The route along the row's road, from the west block into the east one. */
-    private fun crosses(store: PieceStore, phone: Phone): RouteResult {
-        val g = TiledGraph(emptyList(), files = both.mapNotNull { s -> phone.picked.stamp(s)?.let { store.current(s, it) }?.graph })
+    private fun crosses(store: PieceStore, phone: Phone, picked: PickedTiles = phone.picked, to: Double = 13.75): RouteResult {
+        val g = TiledGraph(emptyList(), files = both.mapNotNull { s -> picked.stamp(s)?.let { store.current(s, it) }?.graph })
         val lat = WebMercator.yToLat(py * 8 + 4.5, 14)
-        return TileRouter(g).route(lat, WebMercator.xToLon(px * 8 + 2.25, 14), lat, WebMercator.xToLon(px * 8 + 13.75, 14), TravelMode.HIKE)
+        return TileRouter(g).route(lat, WebMercator.xToLon(px * 8 + 2.25, 14), lat, WebMercator.xToLon(px * 8 + to, 14), TravelMode.HIKE)
+    }
+
+    // ---- T573b: areas that are not finished ----
+
+    /** An area not finished whose tiles are the copy "src"'s: from [from] to [to] in blocks from the west one's edge, over the whole height of the row. */
+    private fun unfinished(from: Double, to: Double): Record {
+        val shape = io.github.jasondorjeshort.dystopo.areas.AreaShape.Box(WebMercator.xToLon(px + from, 11), WebMercator.yToLat(py + 0.99, 11), WebMercator.xToLon(px + to, 11), WebMercator.yToLat(py + 0.01, 11))
+        return Record("src", "Rainier", io.github.jasondorjeshort.dystopo.areas.AreaOfInterest(shape, 8, 14, "Rainier", 13), 5L, state = "partial", source = "src")
+    }
+
+    /** What routes read while [r] is not finished. */
+    private inner class Paused(phone: Phone, val r: Record) {
+        private val list = listOf(r)
+        private var generation = 1L
+        private var clock = 0L
+        val whole = Whole(phone::block, { generation }, { list }, { clock })
+        val picked = PickedTiles(phone.held, phone::block, without = whole::missing)
+        val squares get() = whole.of(r, wait = true).squares
+        fun changed() { generation++; clock += 60_000 }
+    }
+
+    /** An area in parts gives routes inside the part that is saved, and the next part adds its ground without a restart. */
+    @Test
+    fun aPausedAreaGivesRoutesWhereItsBlockIsWhole() {
+        val src = Copy("src", map = false).fill(west)
+        for ((x, y) in PieceKey.tiles(east.x, east.y, 14).take(40)) src.roads[Triple(14, x, y)] = road(x, y)
+        for ((x, y) in PieceKey.tiles(east.x, east.y, 13)) src.heights[Triple(13, x, y)] = height(x, y)
+        val phone = Phone(src)
+        val p = Paused(phone, unfinished(0.01, 1.99))
+        assertEquals(setOf(west), p.squares)
+        assertEquals(listOf(true, false), both.map(p.picked::holds))
+        assertEquals(emptyList(), p.picked.ground(east))
+        assertNotNull(p.picked.stamp(west))
+        assertNull(p.picked.stamp(east))
+        assertTrue(phone.asked.isEmpty(), "told without reading a tile")
+        assertEquals(SERVERS_KEY, p.picked.tiles(west)!!.key)
+        assertNull(p.picked.tiles(east), "nothing is built from a block that is not whole")
+        val store = PieceStore(pieces)
+        val work = Work()
+        fun run() = PieceRun(store, { p.picked }, { TileService.kotlinDecoder }, work)
+        both.forEach { run().bring(it) }
+        assertEquals(listOf(west), work.built)
+        assertIs<RouteResult.Found>(crosses(store, phone, p.picked, to = 5.75))
+        assertFalse(crosses(store, phone, p.picked) is RouteResult.Found)
+        // The next tap.
+        src.fill(east)
+        p.changed()
+        assertEquals(both.toSet(), p.squares)
+        both.forEach { run().bring(it) }
+        assertEquals(both, work.built)
+        assertIs<RouteResult.Found>(crosses(store, phone, p.picked))
+    }
+
+    /** A block is whole by what the area asks of it: one that its edge cuts, by the tiles inside; one that a map file's edge cuts, by those of both. */
+    @Test
+    fun aBlockCutByAnEdgeIsWholeByWhatIsAskedOfIt() {
+        val cut = Copy("src", map = false).fill(west).apply { for (m in listOf(roads, heights)) m.keys.removeAll { (z, x, _) -> z > 11 && (x shr (z - 12)) == px * 2 + 1 } }
+        val byArea = Phone(cut)
+        assertEquals(setOf(west), Paused(byArea, unfinished(0.01, 0.49)).squares)
+        assertEquals(32, Paused(byArea, unfinished(0.01, 0.49)).picked.tiles(west)!!.map.size)
+        val half = PackBounds(-180.0, -85.0, WebMercator.xToLon(px + 0.5, 11) + 1e-9, 85.0)
+        val beside = Copy("src", map = false).fill(west).apply { roads.keys.removeAll { (z, x, _) -> z > 11 && (x shr (z - 12)) == px * 2 } }
+        val byMap = Paused(Phone(Copy("m", map = true, box = half).fill(west), beside), unfinished(0.01, 0.99))
+        assertEquals(setOf(west), byMap.squares)
+        assertEquals(64, byMap.picked.tiles(west)!!.map.size)
+        // One tile that is asked for is missing, a road's or a height.
+        cut.roads.remove(Triple(14, px * 8 + 2, py * 8 + 3))
+        assertEquals(emptySet(), Paused(byArea, unfinished(0.01, 0.49)).squares)
+        val flat = Phone(Copy("src", map = false).fill(west).apply { heights.remove(Triple(13, px * 4 + 1, py * 4 + 1)) })
+        val p = Paused(flat, unfinished(0.01, 0.99))
+        assertEquals(emptySet(), p.squares)
+        assertFalse(p.picked.holds(west))
+    }
+
+    /** What a map or a finished area holds in a block that the unfinished one has not whole counts as if that one were not there. */
+    @Test
+    fun anotherHoldersTilesCountWhereTheBlockIsNotWhole() {
+        val hole = Triple(14, px * 8 + 3, py * 8 + 3)
+        for (map in listOf(true, false)) {
+            val other = Copy("other", map).fill(west).apply { roads.remove(hole); heights.remove(Triple(13, px * 4, py * 4)) }
+            val src = Copy("src", map = false).apply { roads[hole] = road(5, 5, "Else") }
+            val alone = Phone(other).picked.tiles(west)!!
+            val phone = Phone(other, src)
+            assertNotEquals(alone.key, phone.picked.tiles(west)!!.key)
+            val p = Paused(phone, unfinished(0.01, 0.99))
+            assertTrue(p.picked.holds(west))
+            assertEquals(alone.key, p.picked.tiles(west)!!.key, "map $map")
+            assertEquals(phone.picked.of(14) { it.copy.startsWith("other") || it.copy.startsWith("map:other") }.tiles(west)!!.key, p.picked.of(14) { true }.tiles(west)!!.key)
+        }
+    }
+
+    /** The UI thread gets what was last known, and while tiles come the blocks are not looked through again each time. */
+    @Test
+    fun theUiThreadWaitsForNoLook() {
+        val src = Copy("src", map = false).fill(west)
+        val phone = Phone(src)
+        val r = unfinished(0.01, 1.99)
+        val list = listOf(r)
+        var generation = 1L
+        var clock = 0L
+        val later = ArrayList<() -> Unit>()
+        val w = Whole(phone::block, { generation }, { list }, { clock }, { later += it })
+        repeat(2) { assertEquals(emptySet(), w.of(r, wait = false).squares) }
+        later.single()()
+        val first = w.of(r, wait = false)
+        assertEquals(setOf(west), first.squares)
+        src.fill(east)
+        generation++
+        clock += 1_000
+        assertEquals(setOf(west), w.of(r, wait = true).squares)
+        clock += Whole.EVERY_MS
+        assertEquals(both.toSet(), w.of(r, wait = true).squares)
+        assertNotEquals(first.name, w.of(r, wait = false).name)
+        assertEquals(1, later.size)
+    }
+
+    /** What the index and the graph read of an unfinished area: its rows, cut to the blocks it has whole. */
+    @Test
+    fun theTilesOfTheWholeBlocksAreCutOut() {
+        fun set(z: Int, y: Int, x: IntRange) = io.github.jasondorjeshort.dystopo.areas.TileSet(z).also { it.addRow(y, x.first, x.last) }
+        val all = mapOf(8 to set(8, py shr 3, (px shr 3) - 1..(px shr 3) + 1), 11 to set(11, py, px - 1..px + 1), 14 to set(14, py * 8 + 7, px * 8 - 3..px * 8 + 20))
+        val cut = Whole.cut(all, setOf(west))
+        assertEquals(listOf(1, 1, 8), listOf(8, 11, 14).map { cut.getValue(it).size })
+        assertTrue(cut.getValue(14).contains(px * 8, py * 8 + 7) && cut.getValue(14).contains(px * 8 + 7, py * 8 + 7))
+        assertEquals(emptyMap(), Whole.cut(all, emptySet()))
     }
 
     // ---- the key ----
