@@ -1159,9 +1159,11 @@ def wait_actions(dev, done, timeout=8):
         time.sleep(0.5)
 
 
-def shade_tap(dev, label, timeout=8):
+def shade_tap(dev, label, timeout=8, title=None):
     """T272: opens the notification shade and taps the action [label]; True when it was found. The shade cannot be dumped
-    while the recording's chronometer runs (uiautomator finds it never idle), so a miss is not an error here."""
+    while the recording's chronometer runs (uiautomator finds it never idle), so a miss is not an error here.
+    T578b: with [title], the notification of that title is opened first when it is folded under another app's notice (the
+    system's "Set a screen lock", some minutes after a boot): folded, it shows no buttons."""
     dev.shell("cmd", "statusbar", "expand-notifications", check_ok=False)
     time.sleep(1.5)
     n = None
@@ -1170,10 +1172,11 @@ def shade_tap(dev, label, timeout=8):
         shade = [x for x in dev.nodes() if "systemui" in (x.get("pkg") or "") and x["bounds"]]
         n = next((x for x in shade if x["text"] == label), None)
         if not n:
-            # T578b: under another app's notice (the system's "Set a screen lock") the app's own is folded and shows no buttons
-            fold = next((x for x in shade if (x.get("desc") or "") == "Expand"), None)
-            if fold:
-                dev.tap(fold)
+            own = next((x for x in shade if title and x["text"] == title), None)
+            folds = [x for x in shade if x.get("desc") == "Expand"]
+            if own and folds:  # the arrow in the title's own row, not another notice's
+                mid = lambda x: (x["bounds"][1] + x["bounds"][3]) / 2
+                dev.tap(min(folds, key=lambda x: abs(mid(x) - mid(own))))
             time.sleep(1)
     if n:
         dev.tap(n)
@@ -9466,7 +9469,7 @@ def route_build_notified_step(dev, args):
         cancelled = {}
 
         def cancel(_b):
-            cancelled["tapped"] = shade_tap(dev, "Cancel", timeout=14)
+            cancelled["tapped"] = shade_tap(dev, "Cancel", timeout=14, title=RB_NAME)
 
         w = _rb_watch(dev, srv, until_states=("cancelled", "done"), on_running=cancel)
         out["cancel"] = {**w, **cancelled}
