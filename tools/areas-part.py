@@ -439,8 +439,9 @@ class Ctx:
 
     def download(self, name, timeout=900, detail=DETAIL):
         """Circle [name] downloaded whole; its area id and the job's report. Recorded first and then started as its Retry: a new
-        area's own tap also brings its country's z7 roads row (RoadsRows), which is no part of the circle and hundreds of tiles."""
-        area = self.ask("/areas/download?parts=before&state=partial&" + self.query(name, detail), "POST", 120)["id"]
+        area's own tap also brings its country's z7 roads row (RoadsRows), which is no part of the circle and hundreds of tiles.
+        made=1 (T576): as the app under test makes it; an older app does not know the word."""
+        area = self.ask("/areas/download?parts=before&made=1&state=partial&" + self.query(name, detail), "POST", 120)["id"]
         self.ask(f"/areas/{area}/retry", "POST", 120)
 
         return area, self.whole(area, f"circle {name}", timeout)
@@ -2378,7 +2379,7 @@ def step_blocks_area(ctx):
     blocks at the end; drawn, routed and searched with no network; viewing in it changes nothing; less detail cuts the blocks."""
     dev = ctx.dev
     ctx.clear()
-    area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("W"), "POST", 120)["id"]
+    area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + ctx.query("W"), "POST", 120)["id"]
 
     def job():
         d = ctx.ask("/areas/download")
@@ -4310,6 +4311,8 @@ def list_problems(r):
     odd = [s for s in r["downloading"] if s and not LIST_DOWNLOAD.match(s)]
     if not any("%" in s for s in r["downloading"] if s) or odd:
         bad.append(f"a download under way: {r['downloading']}")
+    if list(r["mark"].values()) != [True] * 3:
+        bad.append(f"an area made by this app is not in blocks alone: {json.dumps(r['mark'])}")
     h = r["heldBack"]
     if h["line"] != f"{h['blocks']} place{'s' if h['blocks'] != 1 else ''} could not be fetched" or h["blocks"] < 1 or not h["squares"]:
         bad.append(f"held back: {json.dumps(h)}")
@@ -4330,8 +4333,8 @@ def list_problems(r):
 
 
 def step_list_states(ctx):
-    """T576: what Offline maps and Storage say, against the phone: the closed row's line for each way a download ends, planted; blocks that could
-    not be fetched, on the row and on the map; the figure of Remove against what went, beside another area and alone; maps no saved area uses."""
+    """T576: what Offline maps and Storage say, against the phone: the closed row's line for each way a download ends, planted; a new area in
+    blocks alone whatever a view left loose beside it; blocks that could not be fetched, on the row and on the map; the figure of Remove against what went, beside another area and alone; maps no saved area uses."""
     r = {"frames": [], "states": {}, "downloading": [], "removed": {}}
     ctx.only()
 
@@ -4341,7 +4344,7 @@ def step_list_states(ctx):
     def put(name, x0, x1):
         """An area in the square of circle A, its sides at the shares [x0] and [x1] of it, downloaded; what its row said meanwhile."""
         q = "ring=" + urllib.parse.quote(block_ring(CIRCLES["A"], x0, 0.3, x1, 0.7)) + "&detail=medium&name=" + urllib.parse.quote(name)
-        area = ctx.ask("/areas/download?parts=before&state=partial&" + q, "POST", 120)["id"]
+        area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + q, "POST", 120)["id"]
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
         said = set()
 
@@ -4383,6 +4386,15 @@ def step_list_states(ctx):
 
     a = put("T576 west", 0.05, 0.55)
     b = put("T576 east", 0.45, 0.95)
+    marked = lambda: ctx.ask(f"/blocks?area={b}", timeout=120)["area"]["blocksOnly"]
+    r["mark"] = {"made": marked()}  # the map lay over it meanwhile, and left tiles loose beside its blocks
+    for zoom in range(8, 15):
+        ctx.look(zoom)
+        ctx.still()
+    r["mark"]["looked around"] = marked()
+    ctx.ask(f"/areas/{b}/retry", "POST", 120)
+    ctx.whole(b, "the update after a look around")
+    r["mark"]["updated"] = marked()
     ctx.ask("/packs/ui?show=true", "POST")
     for name in LIST_SAYS:
         ctx.ask(f"/areas/fixture/state?id={a}&as={name}", "POST", 120)

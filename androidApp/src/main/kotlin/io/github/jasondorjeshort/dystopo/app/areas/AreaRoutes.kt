@@ -217,7 +217,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   /areas/picker` `taps` and `tapsLine`, by the same count. `POST /areas/download` starts it, as the card does.
  * - T573b, an area an older app saved in parts (ADR 0074): its record is read as one area: `partial` and stopped for the `cap` between two parts,
  *   as any download when one was under way, `done` during an Update; `heldInPart` while some of it is on the phone. The fixtures: `POST
- *   /areas/download?...&parts=before` records the area as a build before there were parts did (`state=` done by default, nothing fetched), and
+ *   /areas/download?...&parts=before` records the area as a build before there were parts did (`state=` done by default, nothing fetched; T576: with `made=1` as this app makes a new one, `madeInBlocks`), and
  *   `parts=older[&count=3][&saved=1][&started=1][&updating=1]` as one with parts did.
  * - T434 (ADR 0073, the roads rows; [RoadsRows]): `GET /areas/roads` gives `rows` (each roads row on the phone: `country`, `name`,
  *   `id`, `state`, `bytes`, `tiles`, `error`), `offers` (each country an area touches with no row: `country`, `name`, `tiles`,
@@ -754,14 +754,14 @@ object AreaRoutes {
         return AreaDownload.start(area, r.query["name"], tripId, contours = r.query["contours"] == "1")
     }
 
-    /** T417: `POST /areas/download?parts=before`: [area] recorded as a build before there were parts did, its manifest saved, nothing fetched. */
+    /** T417: `POST /areas/download?parts=before`: [area] recorded as a build before there were parts did, its manifest saved, nothing fetched. T576: `made=1`: as this app makes a new one. */
     private fun recordBefore(area: AreaOfInterest, q: Map<String, String>): Map<String, Any?> {
         val fetcher = OnlineService.get(DystopoApp.instance).fetcher ?: throw IllegalStateException("no online source in use")
         check(Areas.get(area.id) == null) { "area ${area.id} is on the phone already" }
         val m = AreaDownload.localManifest(area, fetcher.server)
         val name = q["name"] ?: area.name ?: "Before parts"
         Areas.saveManifest(m)
-        Areas.put(Areas.Record(id = area.id, name = name, area = area.withName(name), createdAt = System.currentTimeMillis(), state = q["state"] ?: "done", source = fetcher.server, estimateBytes = m.bytes, tiles = m.tileCount))
+        Areas.put(Areas.Record(id = area.id, name = name, area = area.withName(name), createdAt = System.currentTimeMillis(), state = q["state"] ?: "done", source = fetcher.server, estimateBytes = m.bytes, tiles = m.tileCount, madeInBlocks = q["made"] == "1"))
         return linkedMapOf("id" to area.id, "vectorTiles" to m.vectorTileCount, "record" to Areas.get(area.id)?.json())
     }
 

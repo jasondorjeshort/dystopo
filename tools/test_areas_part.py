@@ -1238,7 +1238,7 @@ class ListStates(unittest.TestCase):
     GOOD = {"states": {"full": "Stopped: the phone is full", "network": "Paused: the network stopped answering", "closed": "Paused at 99%", "failing": "Stopped: it kept failing",
                        "budget": "Stopped: over the storage budget", "nosource": "Stopped: no map source", "cap": "99% saved, Continue for more",
                        "raise": "Map ready, detail not added", "done": None},
-            "downloading": ["Downloading: 4%", "Downloading: 60%", "Waiting"], "heldBack": {"blocks": 1, "line": "1 place could not be fetched", "squares": 1},
+            "downloading": ["Downloading: 4%", "Downloading: 60%", "Waiting"], "mark": {"made": True, "looked around": True, "updated": True}, "heldBack": {"blocks": 1, "line": "1 place could not be fetched", "squares": 1},
             "removed": {"beside": GONE, "alone": {**GONE, "shared": 0}}, "unused": {"counted": 7000, "freed": 7000, "left": None, "neighbourLost": 0}}
 
     def test_what_the_list_and_storage_get_wrong(self):
@@ -1247,6 +1247,7 @@ class ListStates(unittest.TestCase):
         states = lambda **k: {"states": {**self.GOOD["states"], **k}}
         gone = lambda which, **k: {"removed": {**self.GOOD["removed"], which: {**self.GOOD["removed"][which], **k}}}
         for more, says in ((states(done="Saved"), "done: the row says 'Saved'"), (states(full=None), "full: the row says None"), (states(closed="Paused at 100%"), "Paused at 100%"),
+                           ({"mark": {"made": True, "looked around": True, "updated": False}}, "not in blocks alone"),
                            ({"downloading": ["Waiting"]}, "under way"), ({"downloading": ["Downloading: 4%", "Part saved"]}, "under way"),
                            ({"heldBack": {"blocks": 3, "line": "3 place could not be fetched", "squares": 1}}, "held back"),
                            ({"heldBack": {"blocks": 3, "line": "3 places could not be fetched", "squares": 0}}, "held back"),
