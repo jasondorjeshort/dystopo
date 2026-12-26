@@ -21,6 +21,10 @@ import kotlin.math.sin
  * - after a search that ended at its limit, all it met: each may join the two, or not;
  * - after any other failure, none: nothing is known.
  *
+ * T578d: of a drive joined over the major roads ([JoinedRouter]) the same holds. Its search runs from the start alone, so the tiles at the
+ * end are noted by a second one, back from the end over the end's map, and only where a tile is missing there. After a search that found
+ * no route [shut] tells which end had no way to the major roads.
+ *
  * T578c: [left] names every missing tile a better route could run through, also those behind the ones met, which a search comes to
  * only once these are built.
  *
@@ -65,6 +69,9 @@ class MetGaps {
         if (was == null || bound < was.bound) met[d][k] = Gap(x, y, bound)
     }
 
+    /** T578d: whether the search has met no missing tile so far. */
+    internal val none: Boolean get() = places.isEmpty()
+
     /** A route of [cost] was found. */
     internal fun found(cost: Double) {
         gaps = all().filter { it.bound < cost }
@@ -75,10 +82,26 @@ class MetGaps {
     /** None was, and the network around end [exhausted] (0 the start, 1 the end) was searched whole. */
     internal fun apart(exhausted: Int) { gaps = if (met[exhausted].isEmpty()) emptyList() else all() }
 
+    /**
+     * T578d: a drive over the major roads found no way from end 0 to end 1. [shut]: whether that end's pieces have no way to the major roads.
+     * A shut end is opened by a tile its own roads run into and by nothing else, so those alone are the gaps, and there are none where a
+     * shut end runs into none. With both ends open, any that was met may give another way over.
+     */
+    internal fun unjoined(shut: (Int) -> Boolean) {
+        val ends = listOf(0, 1).filter(shut)
+        gaps = when {
+            ends.isEmpty() -> all()
+            ends.any { met[it].isEmpty() } -> emptyList()
+            else -> of(ends)
+        }
+    }
+
     /** The search ended at its limit with neither network searched whole. */
     internal fun limit() { gaps = all() }
 
-    private fun all(): List<Gap> = (met[0].values + met[1].values).sortedBy { it.bound }.distinctBy { it.x to it.y }
+    private fun all(): List<Gap> = of(listOf(0, 1))
+
+    private fun of(ends: List<Int>): List<Gap> = ends.flatMap { met[it].values }.sortedBy { it.bound }.distinctBy { it.x to it.y }
 
     /**
      * T578c: no route that is better than the one found and runs through tile ([x], [y]) costs less than this. Such a route comes to its

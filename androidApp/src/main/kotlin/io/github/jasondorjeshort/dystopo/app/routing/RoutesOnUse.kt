@@ -167,9 +167,14 @@ class PieceFinder(
 
     private val looked = ConcurrentHashMap<Square, At>()
 
+    private companion object {
+        /** T578d: held ground whose piece cannot be read. */
+        val UNREAD = At(true, null)
+    }
+
     override fun invoke(x: Int, y: Int): PieceFile? = at(Square(x, y)).file
 
-    fun at(s: Square): At = looked[s] ?: look(s).let { looked.putIfAbsent(s, it) ?: it }
+    fun at(s: Square): At = (looked[s] ?: look(s).let { looked.putIfAbsent(s, it) ?: it }).let { a -> if (a.held && a.file != null && broken(a.file)) UNREAD else a }
 
     fun has(s: Square): Boolean = at(s).file != null
     fun has(lat: Double, lon: Double): Boolean = has(RouteBlocks.at(lat, lon))
@@ -473,8 +478,8 @@ object RouteStop {
     /**
      * T578c, pure (`RoutesOnUseTest`): every block without a piece that may better the route [r], the likeliest first: [left], by the
      * search's own bound ([MetGaps.left]). Null where that is not known to be all: of a failure; where the bound's own answer was cut
-     * short; and of a drive. A drive's bound is that of a motorway all the way, so far more would be built than the drive needs, and it
-     * does not know the ends of one that is joined over the major roads. Of these the next round is what was met ([gaps]).
+     * short; and of a drive. A drive's bound is that of a motorway all the way, so far more would be built than the drive needs. Of
+     * these the next round is what was met ([gaps]).
      */
     fun left(r: RouteResult, gaps: List<Square>, left: () -> List<MetGaps.Gap>?, at: (Square) -> PieceFinder.At): List<Square>? =
         if (r !is RouteResult.Found || r.plan.mode == TravelMode.DRIVE) null
@@ -542,10 +547,10 @@ object RouteStop {
 
     /**
      * [f] with [sentence] for its line, where it says where the way stops; any other as it is. [name]: the nearest named place to a point.
-     * A search that ended at its limit knows no such place: "No route yet" and why, while there are [gaps].
+     * A search that ended at its limit, or a drive over the major roads (T578d), knows no such place: "No route yet" and why, while there are [gaps].
      */
     fun named(f: RouteResult.Failed, at: (Square) -> PieceFinder.At, leftOut: (Square) -> Boolean, refused: (Square) -> Boolean, building: (Square) -> Boolean, name: (Double, Double) -> String?, units: ContourUnits, drive: Boolean, gaps: Collection<Square> = emptyList()): RouteResult.Failed {
-        if (f.reason == RouteFailure.SEARCH_LIMIT) return missing(gaps, leftOut, refused, building)?.let { f.copy(message = "$NO_ROUTE_YET." + tail(it), details = f.details + linkedMapOf("stopWhy" to it.code, "search" to f.message)) } ?: f
+        if (f.reason == RouteFailure.SEARCH_LIMIT || f.reason == RouteFailure.NOT_CONNECTED && "stopLat" !in f.details) return missing(gaps, leftOut, refused, building)?.let { f.copy(message = "$NO_ROUTE_YET." + tail(it), details = f.details + linkedMapOf("stopWhy" to it.code, "search" to f.message)) } ?: f
         val lat = f.details["stopLat"] as? Double ?: return f
         val lon = f.details["stopLon"] as? Double ?: return f
         val m = f.details["stopM"] as? Double ?: return f
