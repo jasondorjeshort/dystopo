@@ -148,6 +148,11 @@ internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> Bl
         }
         for ((h, act) in cuts) {
             val n = deeper(h, act.depth)
+            // What a download put down of a block, nothing of it above the cut: no shorter file is written, this one goes.
+            if (h.staged && store.listed(h)?.let { (it - (it - BlockTiles.whole(h.key, act.depth))).count } == 0) {
+                synchronized(lock) { if (plan().act(release, h.key, h.copy) == act && store.delete(h.id)) deleted += n }
+                continue
+            }
             if (n == 0) continue
             // T573a: a kill between the two left the shorter file beside this one: once it reads back whole and its name is on the disk, this only has to go.
             val stays = store.tilesOf(h).let { it - (it - BlockTiles.whole(h.key, act.depth)) }
@@ -161,6 +166,16 @@ internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> Bl
         onChunk(deleted, total)
     }
     return deleted
+}
+
+/**
+ * T573a: whether [act] still has something to do on [h]. A file that is no whole block down to any zoom does not say in its name how deep it
+ * goes, so it reads as to be cut also after the cut: its tiles say. One that cannot be read is not done with.
+ */
+internal fun isLeft(store: BlockStore, h: BlockStore.Held, act: ReleaseAct): Boolean = when (act) {
+    ReleaseAct.Keep -> false
+    ReleaseAct.Delete -> true
+    is ReleaseAct.Cut -> h.copy.depth != null || store.listed(h).let { it == null || h.staged && it.count == 0 || (store.tilesOf(h) - BlockTiles.whole(h.key, act.depth)).count > 0 }
 }
 
 /** T573a: whether a release for the file area [owner] (null: for none) may free [h] at all: a source's file, or one of that area's. */

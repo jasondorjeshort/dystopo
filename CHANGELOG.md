@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-26
+
+- T568: Contours, shade and the cliff side on the pick
+
 ### 2026-12-25
 
 - T578b: Pieces on use, and long drives over them

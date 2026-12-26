@@ -3,6 +3,9 @@ package io.github.jasondorjeshort.dystopo.app.routing
 import io.github.jasondorjeshort.dystopo.app.hash
 import io.github.jasondorjeshort.dystopo.app.HeldTiles
 import io.github.jasondorjeshort.dystopo.app.TileService
+import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
@@ -1316,6 +1319,23 @@ class RoutePiecesTest {
         // Once the area is removed its pieces go, though a tile of the block viewed online is kept still.
         val viewed = Phone(browsed = mapOf(Triple(14, east.x * 8, east.y * 8) to road(3, 3)))
         assertEquals(setOf(west, east), RoutePieces.orphans(setOf(west, east), emptyList(), viewed.picked::holds).toSet())
+    }
+
+    /** T578c: a country's roads row (z7 alone) lies over every block of the country: under it the pieces of a removed area stayed for ever. */
+    @Test
+    fun anAreaThatEndsAboveTheBlocksKeepsNoPiece() {
+        fun row(id: String, maxZoom: Int, minZoom: Int = 0, state: String = "done") = Areas.Record(
+            id = id, name = id, area = AreaOfInterest(AreaShape.Box(-122.5, 46.0, -121.0, 47.5), minZoom, maxZoom, id), createdAt = 1L, state = state)
+        assertFalse(RoutePieces.mayRoute(row("roads", 7, 7)))
+        assertFalse(RoutePieces.mayRoute(row("low", 10)))
+        assertTrue(RoutePieces.mayRoute(row("light", 11)))
+        // One that is not whole yet keeps the pieces there are: its download runs, waits or was stopped, the first or one that raises it.
+        for (state in listOf("pending", "downloading", "partial", "cancelled", "failed")) assertTrue(RoutePieces.mayRoute(row("new", 14, state = state)), state)
+        assertTrue(RoutePieces.mayRoute(row("raised", 14, state = "downloading").copy(raise = Areas.Record.Raise(0, 7, null, false))))
+        val all = listOf(row("roads", 7, 7))
+        fun swept(areas: List<Areas.Record>) = RoutePieces.orphans(setOf(west, east), areas.filter(RoutePieces::mayRoute).map { r -> r.area.bounds.let { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) } }).toSet()
+        assertEquals(setOf(west, east), swept(all), "the area under it was removed")
+        assertEquals(emptySet(), swept(all + row("there", 14)), "and one still there keeps its own")
     }
 
     @Test
