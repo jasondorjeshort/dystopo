@@ -634,7 +634,7 @@ object RouteSession {
     @Volatile private var again: ReplanWait? = null
 
     /** T578c: what the card says now ([cardSays]): a route planned again for a card that has changed since is not this one's. */
-    fun says(): CardSays = cardSays(phase, message, RouteAsk.now?.takeIf { it.busy }?.let { it.plan.done to it.plan.total }, waitingArea(), again?.step(cardNow()) == ReplanStep.RUN)
+    fun says(): CardSays = cardSays(phase, message, RouteAsk.now?.takeIf { it.busy }?.let { it.plan.done to it.plan.total }, waitingArea(), again?.step(cardNow()) == ReplanStep.RUN, awaits = false)
 
     /** The card now, for [ReplanWait.step]. Main thread. */
     private fun cardNow() = CardNow(

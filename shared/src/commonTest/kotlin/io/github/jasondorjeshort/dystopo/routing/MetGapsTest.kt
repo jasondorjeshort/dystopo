@@ -10,6 +10,7 @@ import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** T578b: the blocks still to be built that a search meets ([MetGaps]), on synthetic roads over z11 blocks, each block its own piece. */
@@ -45,7 +46,7 @@ class MetGapsTest {
         fun gaps() = met.gaps.map { it.x - X0 to it.y - Y0 }
 
         /** T578c. */
-        fun left() = met.left(passes = { x, y -> (x - X0 to y - Y0) in held }, lacks = { x, y -> (x - X0 to y - Y0).let { it in held && it !in built } }).map { it.x - X0 to it.y - Y0 }
+        fun left() = met.left(passes = { x, y -> (x - X0 to y - Y0) in held }, lacks = { x, y -> (x - X0 to y - Y0).let { it in held && it !in built } })?.map { it.x - X0 to it.y - Y0 }
     }
 
     /** A plan, the blocks it met built, planned again, until it meets none: the last result, how often blocks were built, and which. */
@@ -207,12 +208,12 @@ class MetGapsTest {
                 val router = searches(w)[i].second.second
                 var r = router.route(lat(a.second), lon(a.first), lat(b.second), lon(b.first), by.first)
                 while (r !is RouteResult.Found) { // no route bounds nothing yet
-                    assertEquals(w.gaps(), w.left(), what)
+                    assertNull(w.left(), "$what: not known to be all")
                     assertTrue(w.gaps().isNotEmpty(), what)
                     w.built += w.gaps()
                     r = router.route(lat(a.second), lon(a.first), lat(b.second), lon(b.first), by.first)
                 }
-                val left = w.left()
+                val left = w.left()!!
                 assertTrue(left.containsAll(w.gaps()) && left.none { it in w.built }, what)
                 // A drive's bound takes the fastest road there is all the way, one over hills none of the climb: they leave out less.
                 if (ground == "flat" && by.first != TravelMode.DRIVE) assertTrue(left.size < w.held.size * 2 / 3, "$what: ${left.size} of ${w.held.size} blocks")
@@ -236,11 +237,11 @@ class MetGapsTest {
             val far = route()
             assertTrue(w.gaps().size < 5, "$mode: ${w.gaps()}")
             val row = (0..4).map { it to 0 }.toSet()
-            if (mode == TravelMode.DRIVE) assertTrue(w.left().containsAll(row), "$mode: ${w.left()}") // its bound is that of a motorway
-            else assertEquals(row, w.left().toSet(), "$mode: not the road that leads away")
-            w.built += w.left()
+            if (mode == TravelMode.DRIVE) assertTrue(w.left()!!.containsAll(row), "$mode: ${w.left()}") // its bound is that of a motorway
+            else assertEquals(row, w.left()!!.toSet(), "$mode: not the road that leads away")
+            w.built += w.left()!!
             assertEquals(0.75, route().distanceM / far.distanceM, 0.02, "$mode")
-            assertTrue(w.left().none { it.second == 0 }, "$mode: ${w.left()}")
+            assertTrue(w.left()!!.none { it.second == 0 }, "$mode: ${w.left()}")
         }
     }
 
@@ -253,12 +254,27 @@ class MetGapsTest {
             m.note(0, X0, Y0, lat(0.5), lon(0.0), 1_000.0, 1.0, lat(0.5), lon(6.0))
             val bound = m.least(X0 + 2, Y0 + 3)
             m.found(cost ?: bound)
-            return m.left(passes = { _, _ -> true }, lacks = { _, _ -> true }).map { it.x - X0 to it.y - Y0 } to bound
+            return m.left(passes = { _, _ -> true }, lacks = { _, _ -> true })!!.map { it.x - X0 to it.y - Y0 } to bound
         }
         val (at, bound) = left(null)
         assertTrue(0 to 0 in at && 2 to 3 !in at && 2 to 2 in at, "$at")
         assertTrue(2 to 3 in left(bound + 0.01).first)
         assertTrue(bound > 1_000 + TrackStats.distanceM(lat(0.5), lon(0.0), lat(0.5), lon(6.0)), "it lies off the straight way")
+    }
+
+    /** T578c: what is left is all of it, or nothing is said: a list cut short would pass for the last blocks there are. */
+    @Test
+    fun aListThatWasCutIsNone() {
+        val m = MetGaps()
+        fun left(most: Int) = m.left(most, passes = { _, _ -> true }, lacks = { _, _ -> true })
+        m.begin()
+        m.note(0, X0, Y0, lat(0.5), lon(0.0), 1_000.0, 1.0, lat(0.5), lon(6.0))
+        assertNull(left(MetGaps.MOST_LOOKED), "no route was found")
+        m.found(m.least(X0 + 2, Y0 + 3))
+        val all = left(MetGaps.MOST_LOOKED)!!
+        assertNull(left(all.size - 1))
+        assertNull(left(1))
+        assertEquals(all, left(4 * all.size), "with the tiles beside them")
     }
 
     @Test

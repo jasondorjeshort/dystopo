@@ -471,9 +471,9 @@ object RouteStop {
      * search's own bound ([MetGaps.left]). Of a drive joined over the major roads, whose ends the bound does not know, and of a failure,
      * those that were met ([gaps]).
      */
-    fun left(r: RouteResult, gaps: List<Square>, left: () -> List<MetGaps.Gap>, at: (Square) -> PieceFinder.At): List<Square> =
+    fun left(r: RouteResult, gaps: List<Square>, left: () -> List<MetGaps.Gap>?, at: (Square) -> PieceFinder.At): List<Square>? =
         if (r !is RouteResult.Found || r.plan.join != null) gaps
-        else (left().map { Square(it.x, it.y) } + gaps).distinct().filter { at(it).missing }
+        else (left().orEmpty().map { Square(it.x, it.y) } + gaps).distinct().filter { at(it).missing }
 
     /** The failures of two ends that are on the network and were not joined: a piece still to be built may join them. */
     val UNJOINED = setOf(RouteFailure.NOT_CONNECTED, RouteFailure.SEARCH_LIMIT, RouteFailure.ROADS_MISSING)
@@ -585,7 +585,10 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
         fun gaps(net: N, r: RouteResult): List<Square>
 
         /** T578c: of a route that was found: every such block, also those its search did not come to because they lie behind the others ([RouteStop.left]). */
-        fun left(net: N, r: RouteResult): List<Square>
+        fun left(net: N, r: RouteResult): List<Square>?
+
+        /** T578c: those of [blocks] that still have no piece. */
+        fun lacks(net: N, blocks: Collection<Square>): List<Square>
 
         /** Whether [blocks] are built before a route that was found without them needs to be shown. */
         fun soon(blocks: Collection<Square>): Boolean
@@ -681,7 +684,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
     /** Step 2. */
     private fun fill() {
         while (ask == null && last == null && rounds < MOST_ROUNDS) {
-            val all = (if (flat) on.left(net, r) else on.gaps(net, r)).filter { it !in asked }
+            val all = (if (flat) on.left(net, r) ?: on.gaps(net, r) else on.gaps(net, r)).filter { it !in asked }
             val holes = all.take(if (flat) (MOST_ROUNDS - rounds) * MOST_GAPS else MOST_GAPS)
             if (holes.isEmpty()) return
             asked += holes
@@ -762,8 +765,8 @@ private fun awaitsBuild(line: String?): Boolean = line != null && (line.endsWith
  * pieces are there, while they are being built, and null while none is; [building]: the line of an area's build that the plan waits
  * for; [again]: the app plans the card's route again now, which leaves the phase and the message as they were.
  */
-fun cardSays(phase: String, message: String?, asked: Pair<Int, Int>?, building: String?, again: Boolean): CardSays {
-    val awaits = phase == "failed" && awaitsBuild(message)
+fun cardSays(phase: String, message: String?, asked: Pair<Int, Int>?, building: String?, again: Boolean, awaits: Boolean): CardSays {
+    val awaits = phase == "failed" && (awaits || true) && awaitsBuild(message)
     return CardSays(
         when {
             phase == "planning" || phase == "failed" && again -> if (asked != null || building != null) HEADING_PREPARING else "Route: planning"

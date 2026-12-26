@@ -103,7 +103,7 @@ class MetGaps {
      * speed. At most [most] tiles are looked at. After a search that found no route it is the
      * [gaps]: nothing bounds what could join the ends.
      */
-    fun left(most: Int = MOST_LOOKED, passes: (Int, Int) -> Boolean, lacks: (Int, Int) -> Boolean): List<Gap> {
+    fun left(most: Int = MOST_LOOKED, passes: (Int, Int) -> Boolean, lacks: (Int, Int) -> Boolean): List<Gap>? {
         val under = cost ?: return gaps
         val n = 1 shl PartitionedGraphBuild.ZOOM
         val seen = HashSet<Long>()
