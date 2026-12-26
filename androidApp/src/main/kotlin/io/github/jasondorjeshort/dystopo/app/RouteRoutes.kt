@@ -94,7 +94,7 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   area marked cancelled or refused at its stamp (`state` the mark, `done` and `of` null); `owed` (each area whose graph is
  *   missing or stale: `area`, `name`, `why`) and `marks` (each area's mark: `mark` `built|cancelled|refused`, `current` at its
  *   stamp). `areaRouting.areas[].userCancelled` marks a build the user cancelled. While a route waits for an area's graph the
- *   card reads "Building routes for <area>: N of M" in place of "Planning..."; a route found past the wait on discs while the
+ *   card reads "Building routes for <area>: N of M" in place of "Planning the route..."; a route found past the wait on discs while the
  *   graph builds reads "Routes in <area> are still being built; this route uses the roads near each end".
  * - T578a (ADR 0089 item 11: one routing piece a map block, shared by every area and map over it): `GET /route/status` `pieces` is
  *   the store (`dir`, `blocks`, `files`, `bytes`) and this process's work: `built`, `builtMs`, `lastBuilt` (the last blocks, `11/x/y`),

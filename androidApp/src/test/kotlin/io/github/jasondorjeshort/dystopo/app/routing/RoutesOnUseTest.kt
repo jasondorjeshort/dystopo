@@ -150,6 +150,16 @@ class RoutesOnUseTest {
         assertTrue(said(gaps = emptyList()).message.startsWith("No way through: "))
     }
 
+    /** T578c. */
+    @Test
+    fun allThatIsLeftIsByTheSearchsBoundWhereItHolds() {
+        val g = Ground("##.", "ooo", "##o")
+        val far = listOf(MetGaps.Gap(302, 701, 10.0), MetGaps.Gap(300, 700, 11.0), MetGaps.Gap(302, 702, 12.0))
+        val route = RouteResult.Found(Crow.plan(46.78, -121.74, 46.79, -121.73, null))
+        assertEquals(listOf(sq(2, 1), sq(2, 2), sq(0, 1)), RouteStop.left(route, listOf(sq(2, 1), sq(0, 1)), { far }, at(g)), "those that were met with them, none that has its piece")
+        assertEquals(listOf(sq(2, 1)), RouteStop.left(RouteResult.Failed(RouteFailure.NOT_CONNECTED, "stopped"), listOf(sq(2, 1)), { error("not asked") }, at(g)))
+    }
+
     /** T578b: a search that ended at its limit, or a drive with no major roads to go on over, may have met what joins the ends. */
     @Test
     fun aSearchThatEndedAtItsLimitAsksForWhatItMet() {

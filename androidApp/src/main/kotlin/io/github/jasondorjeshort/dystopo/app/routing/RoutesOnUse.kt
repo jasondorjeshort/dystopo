@@ -466,6 +466,15 @@ object RouteStop {
         else -> emptyList()
     }.filter { at(it).missing }
 
+    /**
+     * T578c, pure (`RoutesOnUseTest`): every block without a piece that may better the route [r], the likeliest first: [left], by the
+     * search's own bound ([MetGaps.left]). Of a drive joined over the major roads, whose ends the bound does not know, and of a failure,
+     * those that were met ([gaps]).
+     */
+    fun left(r: RouteResult, gaps: List<Square>, left: () -> List<MetGaps.Gap>, at: (Square) -> PieceFinder.At): List<Square> =
+        if (r !is RouteResult.Found || r.plan.join != null) gaps
+        else gaps.also { left to at } // the tests come first
+
     /** The failures of two ends that are on the network and were not joined: a piece still to be built may join them. */
     val UNJOINED = setOf(RouteFailure.NOT_CONNECTED, RouteFailure.SEARCH_LIMIT, RouteFailure.ROADS_MISSING)
 
@@ -548,7 +557,8 @@ object RouteStop {
  * 1. the network, which asks for what the ends and the way lack, and the route on it;
  * 2. the blocks with no piece that the search met ([On.gaps]: they may lead to the end, or better the route), [MOST_GAPS] at a time:
  *    built, and planned again, as long as there are any and a piece came of the last, [MOST_ROUNDS] times at most. A route that was
- *    found is shown meanwhile, unless they are built at once ([On.soon]);
+ *    found is shown meanwhile, unless they are built at once ([On.soon]). T578c: once a round's new pieces have not made the route any
+ *    better, all that is left ([On.left]) is one last round, and the route is planned once more ([Last]);
  * 3. a block that has a newer piece than the one that answered: planned once more with that one;
  * 4. no route: the blocks at its ends and at its stop whose tiles changed are built, and it is planned again. When the user planned it
  *    that is whatever they would wait ([PieceStore.waits]), as the trail an end lies on may have come with the change;
@@ -560,9 +570,9 @@ object RouteStop {
  * A step still at work when the plan's time is over ends it: the card plans again once that is done. One that is done while the route
  * is searched for without it has it planned again here.
  *
- * [before]: the rounds of step 2 that the plans before this one took, when the card plans the same route again.
+ * [before]: what the plans before this one came to in step 2, when the card plans the same route again.
  */
-class RouteSteps<N>(private val on: On<N>, private val user: Boolean, before: Int = 0) {
+class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private val before: Course = Course()) {
     interface On<N> {
         /** A new network, the blocks of [checked] looked at for changes before their piece answers. */
         fun network(checked: Set<Square>): N
@@ -574,6 +584,9 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, before: In
         /** The blocks to build that may better [r], or lead to the end it did not reach ([RouteStop.gaps]). */
         fun gaps(net: N, r: RouteResult): List<Square>
 
+        /** T578c: of a route that was found: every such block, also those its search did not come to because they lie behind the others ([RouteStop.left]). */
+        fun left(net: N, r: RouteResult): List<Square>
+
         /** Whether [blocks] are built before a route that was found without them needs to be shown. */
         fun soon(blocks: Collection<Square>): Boolean
 
@@ -583,17 +596,50 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, before: In
         fun await(s: RouteAsk.State)
     }
 
-    /** The last [net] and its [result]; [ask]: what was still being built for it when it was planned; [changed]: a piece it ran on, or failed on, is of tiles that have changed since; [loading]: such blocks as a download at work goes on changing, by its area; [gaps]: the blocks it met that still have no piece; [rounds]: how often such were asked for, with those before. */
+    /** The last [net] and its [result]; [ask]: what was still being built for it when it was planned; [changed]: a piece it ran on, or failed on, is of tiles that have changed since; [loading]: such blocks as a download at work goes on changing, by its area; [gaps]: the blocks it met that still have no piece; [course]: how far step 2 has come, for the card's next plan of the same route; [did]: what was done, for `GET /route/status`. */
     class Outcome<N>(
         val net: N, val result: RouteResult, val ask: RouteAsk.State?, val changed: Boolean, val loading: Map<Square, String> = emptyMap(),
-        val gaps: List<Square> = emptyList(), val rounds: Int = 0,
-    )
+        val gaps: List<Square> = emptyList(), val course: Course = Course(), val did: List<Map<String, Any?>> = emptyList(),
+    ) {
+        val rounds: Int get() = course.rounds
+    }
+
+    /**
+     * T578c: how far step 2 of a route has come: the [rounds] so far; [cost], that of the route found before the round now being built,
+     * else null; [last], once that round is the last one.
+     */
+    class Course(val rounds: Int = 0, val cost: Double? = null, val last: Last? = null) {
+        /** The map or a setting has changed since: what was found out about the route is forgotten, the rounds are not, or a map that keeps changing would have it planned without end. */
+        fun anew(): Course = Course(rounds)
+    }
+
+    /**
+     * T578c: the last round: its [blocks] are all that a better route than the one found could run through ([whole]), so the route planned
+     * once they are built is the best there is, and none is planned after it. Not [whole]: more were left than the rounds not used yet
+     * could have asked for ([MOST_ROUNDS] of [MOST_GAPS]). Then that route is not known to be the best: it stays with [WAY_UNBUILT], and
+     * the user's next plan goes on from there.
+     *
+     * What it takes: never more pieces than the rounds it stands for, 168 after the first. They are built one after another, each admitted
+     * by the heap guard on its own, so the memory is that of the one densest block, as in any round, and of the names of the others. All
+     * 421 pieces of the 3 degree map took 122 to 232 s, so 168 of its take some 50 to 95 s, and at the 4.9 s of the densest blocks measured
+     * no more than 14 minutes. The route found stands on the card all the while, the notification counts, and its Cancel ends the round
+     * before the next piece: those built are kept, the route is planned on them that once, and nothing more is asked for.
+     */
+    class Last(val blocks: Set<Square>, val whole: Boolean)
 
     private val checked = HashSet<Square>()
     private var net = on.network(emptySet())
     private lateinit var r: RouteResult
     private var ask: RouteAsk.State? = null
-    private var rounds = before
+    private var rounds = before.rounds
+    private var last = before.last
+
+    /** T578c: the last round's pieces are there and the route is no better for them. */
+    private var flat = false
+
+    /** T578c: the step of [fill] still at work, and what was done so far. */
+    private var filling: RouteAsk.State? = null
+    private val did = ArrayList<Map<String, Any?>>()
 
     /** What [ask] was, when it ended while the route was planned without it. */
     private var came: RouteAsk.State? = null
@@ -604,6 +650,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, before: In
         } catch (e: GraphGone) {
             RouteResult.Failed(RouteFailure.EMPTY_GRAPH, MAP_CHANGING)
         }
+        did += mapOf("cost" to cost())
         val s = on.waiting(net)
         ask = s?.takeIf { it.busy }
         came = s?.takeIf { !it.busy }
@@ -626,28 +673,40 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, before: In
     /** The blocks asked for in [fill]: each once. */
     private val asked = HashSet<Square>()
 
+    private fun cost(): Double? = (r as? RouteResult.Found)?.plan?.cost
+
+    /** Whether the route found now is no better than one of cost [was]. */
+    private fun noBetter(was: Double?): Boolean = cost().let { now -> was != null && now != null && now >= was * (1 - LEAST_GAIN) && !RED }
+
     /** Step 2. */
     private fun fill() {
-        while (ask == null && rounds < MOST_ROUNDS) {
-            val holes = on.gaps(net, r).filter { it !in asked }.take(MOST_GAPS)
+        while (ask == null && last == null && rounds < MOST_ROUNDS) {
+            val all = (if (flat) on.left(net, r) else on.gaps(net, r)).filter { it !in asked }
+            val holes = all.take(if (flat) (MOST_ROUNDS - rounds) * MOST_GAPS else MOST_GAPS)
             if (holes.isEmpty()) return
             asked += holes
+            if (flat) last = Last(asked.toSet(), whole = holes.size == all.size)
             val s = on.ask(holes) ?: continue // cancelled, or left out: the next ones may not be
             rounds++
+            did += mapOf("asked" to s.blocks.size, "last" to (last != null))
             if (r is RouteResult.Failed || on.soon(s.blocks)) on.await(s)
-            if (s.busy) ask = s else if (s.brought) again(holes)
+            if (s.busy) { ask = s; filling = s } else if (s.brought) { val was = cost(); again(holes); flat = noBetter(was) }
         }
     }
+
+    /** The blocks a better route might still run through. After a [Last] round that was whole, only those of it that were not built: any other is met on ways that cost more. */
+    private fun without(): List<Square> = on.gaps(net, r).let { g -> last?.takeIf { it.whole && r is RouteResult.Found }?.let { l -> g.filter { it in l.blocks } } ?: g }
 
     fun run(): Outcome<N> {
         plan()
         for (i in 1..2) came?.let { again(it.blocks) } // its ends' pieces, then its way's
+        flat = noBetter(before.cost)
         fill()
         var seen = on.check(net, r)
         if (seen?.newer == true) { again(seen.blocks); fill(); seen = on.check(net, r) }
         if (r is RouteResult.Failed && ask == null) (if (user) seen?.changed else seen?.due)?.takeIf { it.isNotEmpty() }?.let { if (build(it)) { again(it); fill(); seen = on.check(net, r) } }
         val due = if (r is RouteResult.Found && ask == null) seen?.due?.takeIf { it.isNotEmpty() }?.let(on::ask) else null
-        return Outcome(net, r, ask ?: due, seen?.changed?.isNotEmpty() == true, seen?.loading.orEmpty(), on.gaps(net, r), rounds)
+        return Outcome(net, r, ask ?: due, seen?.changed?.isNotEmpty() == true, seen?.loading.orEmpty(), without(), Course(rounds, cost().takeIf { ask != null && ask === filling }, last), did)
     }
 
     companion object {
@@ -660,6 +719,12 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, before: In
          * [RouteStop.Why.UNBUILT].
          */
         const val MOST_ROUNDS = 8
+
+        /** T578c: a route is better than another when it costs less by this part of it at least: 0.1 m in 100 km. */
+        const val LEAST_GAIN = 1e-6
+
+        /** The tests come first: this commit still does as before T578c. */
+        private const val RED = true
 
         /** How often a route is planned when the pieces under it are replaced as it runs ([GraphGone]). */
         const val MOST_GONE = 3
@@ -679,6 +744,46 @@ const val ROUTE_ASK_NAME = "Your route"
 
 /** The card's line while a route waits for its pieces. Pure, tested. */
 fun preparingLine(done: Int, total: Int): String = String.format(java.util.Locale.US, "Preparing routes: %,d of %,d pieces", done.coerceIn(0, total), total)
+
+/** T578c: the card's line while a route is searched for and no piece of it is being built. */
+const val PLANNING_ROUTE = "Planning the route..."
+
+/** T578c: the same while a route stands on the card and is planned again. */
+const val PLANNING_AGAIN = "Planning again..."
+
+/** T578c: the card's heading while what its route needs is being built. */
+const val HEADING_PREPARING = "Route: preparing"
+
+/** What the card says of its route: [heading], null for the route's own name, and [line]. */
+data class CardSays(val heading: String?, val line: String?)
+
+/** Whether [line], a failure's, says that the route waits for something being built ([stillPreparingLine], [AREA_BUILDING], a map's). */
+private fun awaitsBuild(line: String?): Boolean = line != null && (line.endsWith(ONCE_READY) || "still being built" in line)
+
+/**
+ * T578c, pure (`GraphBuildsTest`): what the card says in [phase] with its [message]. [asked]: how many of how many of the route's own
+ * pieces are there, while they are being built, and null while none is; [building]: the line of an area's build that the plan waits
+ * for; [again]: the app plans the card's route again now, which leaves the phase and the message as they were.
+ */
+fun cardSays(phase: String, message: String?, asked: Pair<Int, Int>?, building: String?, again: Boolean): CardSays {
+    if (true) return CardSays(when (phase) { "planning" -> "Route: planning"; "failed" -> "No route"; else -> null }, // the tests come first: as before T578c
+        if (phase == "planning") asked?.let { (n, of) -> preparingLine(n, of) } ?: building ?: message else message)
+    val awaits = phase == "failed" && awaitsBuild(message)
+    return CardSays(
+        when {
+            phase == "planning" || phase == "failed" && again -> if (asked != null || building != null) HEADING_PREPARING else "Route: planning"
+            awaits -> HEADING_PREPARING
+            phase == "failed" -> "No route"
+            else -> null
+        },
+        when {
+            phase == "planning" -> asked?.let { (n, of) -> preparingLine(n, of) } ?: building ?: message
+            again && asked == null && building == null -> if (phase == "route") PLANNING_AGAIN else PLANNING_ROUTE
+            awaits && asked != null -> stillPreparingLine(asked.first, asked.second)
+            else -> message
+        },
+    )
+}
 
 /** Under a route that ran on a piece of the tiles from before a change. */
 const val MAP_UPDATED = "Map updated since this was built"
@@ -726,7 +831,9 @@ fun noPiecesLine(asked: Pair<Int, Int>?, ended: GraphBuilds.End?): String? =
     asked?.let { (done, total) -> stillPreparingLine(done, total) } ?: ended?.let { askEndedLine(it, found = false) }
 
 /** Pure, tested: the line of a route that waited past its wait for its pieces and has none. */
-fun stillPreparingLine(done: Int, total: Int): String = preparingLine(done, total) + "; this route is planned once they are ready"
+fun stillPreparingLine(done: Int, total: Int): String = preparingLine(done, total) + ONCE_READY
+
+private const val ONCE_READY = "; this route is planned once they are ready"
 
 /** Pure, tested: the card's line once the building of a route's pieces has ended without them ([buildEndedLine]'s, for no one map). */
 fun askEndedLine(how: GraphBuilds.End, found: Boolean): String = when {

@@ -688,6 +688,8 @@ object RoutePlanner {
         val ended: GraphBuilds.End? = null,
         /** T578b: the blocks with no piece that the last route's search came to ([MetGaps]); none when the server planned it. */
         val met: () -> List<MetGaps.Gap> = { emptyList() },
+        /** T578c: all those that a better route than the last one could run through ([MetGaps.left]); none when the server planned it. */
+        val left: () -> List<MetGaps.Gap> = { emptyList() },
         /** T578b: whether the user's server planned the last route: what the phone's pieces lack is then no matter. */
         val remote: () -> Boolean = { false },
     )
@@ -721,6 +723,18 @@ object RoutePlanner {
         AppSettings.server, AppSettings.routeSnapM, AppSettings.drivePreference, AppSettings.busyRoads, AppSettings.units, guardMaxBytes,
     )
 
+    /**
+     * T578c, pure (`GraphBuildsTest`): whether two [standing]s have the same tiles and settings, whatever pieces came between them. Else
+     * what the plans of a route found out about it ([RouteSteps.Course]) holds no more.
+     */
+    fun sameGround(a: Any?, b: Any?): Boolean {
+        fun of(s: Any?) = (s as? List<*>)?.let { l -> (l.firstOrNull() as? RoutePieces.Seen)?.let { it.tiles to it.generation } to l.takeLast(SETTINGS) }
+        return false && of(a).let { it?.first != null && it == of(b) } // the tests come first
+    }
+
+    /** How many settings end a [standing]. */
+    private const val SETTINGS = 6
+
     /** T559: a plan's answer with what it was planned on, so the caller never reads another plan's ([AreaRouting.last]). */
     class Planned(
         val result: RouteResult, val selection: AreaRouting.Selection? = null, building: State? = null, private val uncovered: Set<Int> = emptySet(),
@@ -730,8 +744,8 @@ object RoutePlanner {
         val loading: Map<Square, String> = emptyMap(),
         /** How the building of its ends' pieces ended without one of them, or null ([Network.ended]). */
         val ended: GraphBuilds.End? = null,
-        /** How often blocks its searches met were asked for, with the plans before ([RouteSteps.Outcome.rounds]). */
-        val rounds: Int = 0,
+        /** How often blocks its searches met were asked for, with the plans before, and what came of it ([RouteSteps.Course]). */
+        val course: RouteSteps.Course = RouteSteps.Course(),
         /** A block without a piece lies nearer to an end than the network it was planned on ([RouteStop.beside]). */
         val beside: Boolean = false,
         /** The user's server planned the route that was found ([Network.remote]). */
@@ -830,11 +844,13 @@ object RoutePlanner {
             connected && whole(0) && whole(1) && archives.isEmpty(), deadline,
         )
         val busy = ask?.takeIf { it.busy }
-        if (server == null) return Network(Measured(local), area, building, uncovered, finder, busy, holes, ended(), met = { met?.gaps.orEmpty() })
+        // T578c: a drive over the major roads crosses ground nobody holds, so of a drive every block under the bound is looked at.
+        fun allLeft() = met?.left(passes = { x, y -> travel == TravelMode.DRIVE || finder.at(Square(x, y)).let { it.held || it.file != null } }) { x, y -> finder.at(Square(x, y)).missing }.orEmpty()
+        if (server == null) return Network(Measured(local), area, building, uncovered, finder, busy, holes, ended(), met = { met?.gaps.orEmpty() }, left = ::allLeft)
         val boxes = states.values.map { it.bounds } + AreaRouting.boxes()
         val either = FallbackRouter(local, server) { lat, lon -> boxes.any { b -> lon in b[0]..b[2] && lat in b[1]..b[3] } }
         val byServer = { either.lastRemote?.get("found") == true }
-        return Network(Measured(either), area, building, uncovered, finder, busy, holes, ended(), met = { if (byServer()) emptyList() else met?.gaps.orEmpty() }, remote = byServer)
+        return Network(Measured(either), area, building, uncovered, finder, busy, holes, ended(), met = { if (byServer()) emptyList() else met?.gaps.orEmpty() }, left = { if (byServer()) emptyList() else allLeft() }, remote = byServer)
     }
 
     private fun State.holds(p: Pair<Double, Double>): Boolean = p.second in bounds[0]..bounds[2] && p.first in bounds[1]..bounds[3]
@@ -982,8 +998,8 @@ object RoutePlanner {
     fun plan(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, name: String, waitMs: Long, snapM: Double = AppSettings.routeSnapM.toDouble()): RouteResult =
         planned(fromLat, fromLon, toLat, toLon, mode, name, waitMs, snapM).result
 
-    /** T559: [plan] with the selection it was planned on ([Planned]). [asks] false: a re-plan of the app's own, which leaves a build the user cancelled alone. [rounds]: how often blocks that a search of this route met were asked for before it ([RouteSteps]). */
-    fun planned(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, name: String, waitMs: Long, snapM: Double = AppSettings.routeSnapM.toDouble(), asks: Boolean = true, rounds: Int = 0): Planned {
+    /** T559: [plan] with the selection it was planned on ([Planned]). [asks] false: a re-plan of the app's own, which leaves a build the user cancelled alone. [before]: how far the plans before it came with this route ([RouteSteps.Course]). */
+    fun planned(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, name: String, waitMs: Long, snapM: Double = AppSettings.routeSnapM.toDouble(), asks: Boolean = true, before: RouteSteps.Course = RouteSteps.Course()): Planned {
         if (mode == TravelMode.CROW) {
             val elevation = runCatching { io.github.jasondorjeshort.dystopo.app.trips.Trips.demSampler() }.getOrNull()
             return Planned(RouteResult.Found(io.github.jasondorjeshort.dystopo.routing.Crow.plan(fromLat, fromLon, toLat, toLon, elevation, name, units = AppSettings.units)))
@@ -1011,6 +1027,7 @@ object RoutePlanner {
             override fun route(net: Network) = net.router.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM = snapM, name = name)
             // A drive that crossed the major roads is priced by time, whatever this one was to save.
             override fun gaps(net: Network, r: RouteResult) = net.finder?.let { RouteStop.gaps(r, net.met(), (r as? RouteResult.Found)?.plan?.join == null || AppSettings.drivePreference.metric == DriveMetric.TIME, it::at) }.orEmpty()
+            override fun left(net: Network, r: RouteResult) = net.finder?.let { RouteStop.left(r, gaps(net, r), net.left, it::at) }.orEmpty() // T578c
             override fun soon(blocks: Collection<Square>) = blocks.size * RouteBlocks.PIECE_MS <= left()
             override fun check(net: Network, r: RouteResult): PieceFinder.Check? = net.finder?.let { p ->
                 p.check(when (r) {
@@ -1021,15 +1038,19 @@ object RoutePlanner {
             override fun ask(blocks: Collection<Square>) = RouteAsk.ask(blocks, plan)
             override fun await(s: RouteAsk.State) = RouteAsk.await(s, left())
         }
-        val out = try { RouteSteps(steps, asks, rounds).run() } finally { plan.close() }
+        val out = try { RouteSteps(steps, asks, before).run() } finally { plan.close() }
+        planSteps = if (asks) out.did else planSteps + out.did // T578c: the user's plan, and the card's own after it
         val net = out.net
         val beside = net.finder?.let { RouteStop.beside(out.result, fromLat to fromLon, toLat to toLon, snapM, it::at) } == true
-        val f = out.result as? RouteResult.Failed ?: return Planned(out.result, net.selection, net.building, net.uncovered, out.ask, out.changed, net.holes.isNotEmpty() || out.gaps.isNotEmpty(), out.loading, rounds = out.rounds, beside = beside, remote = net.remote())
+        val f = out.result as? RouteResult.Failed ?: return Planned(out.result, net.selection, net.building, net.uncovered, out.ask, out.changed, net.holes.isNotEmpty() || out.gaps.isNotEmpty(), out.loading, course = out.course, beside = beside, remote = net.remote())
         val explained = OffNetwork.explain(net.router, f, fromLat to fromLon, toLat to toLon, snapM, AppSettings.ROUTE_SNAP_RANGE.last.toDouble(), AppSettings.units, mode)
-        val finder = net.finder ?: return Planned(explained, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading, ended = net.ended, rounds = out.rounds)
+        val finder = net.finder ?: return Planned(explained, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading, ended = net.ended, course = out.course)
         val stopped = RouteStop.named(explained, finder::at, { s -> s in RoutePieces.leftOut(app, listOf(s)) }, { s -> s in plan.refused || RouteAsk.refused(s) }, { s -> s in out.ask?.blocks.orEmpty() }, ::nameNear, AppSettings.units, mode == TravelMode.DRIVE, out.gaps)
-        return Planned(stopped, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading, ended = net.ended, rounds = out.rounds, beside = beside)
+        return Planned(stopped, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading, ended = net.ended, course = out.course, beside = beside)
     }
+
+    /** T578c, `GET /route/status` `planSteps`: what the route planned last was planned and built in ([RouteSteps.Outcome.did]): `cost` of each plan (null: no route), `asked` pieces of each round, the `last` one named. */
+    @Volatile private var planSteps: List<Map<String, Any?>> = emptyList()
 
     /** The nearest named place within [NAME_M] of a point, for where a route stops. */
     private fun nameNear(lat: Double, lon: Double): String? = runCatching {
@@ -1062,7 +1083,7 @@ object RoutePlanner {
     fun json(app: DystopoApp = DystopoApp.instance): Map<String, Any?>? {
         val regions = regions(app)
         // T432: with no pack, the areas kept as tiles route (their graphs, end discs and the last route's layers).
-        if (regions.isEmpty()) return linkedMapOf("status" to "no-pack", "packs" to emptyList<Any>(), "tileCache" to tileCache.json(), "lastRoute" to lastRoute, "areaRouting" to AreaRouting.json(), "guardNow" to guardJson(app), "longRoutes" to LongRoutes.json(), "settleLimit" to lastSettleLimit) // T448; T472
+        if (regions.isEmpty()) return linkedMapOf("status" to "no-pack", "packs" to emptyList<Any>(), "tileCache" to tileCache.json(), "lastRoute" to lastRoute, "areaRouting" to AreaRouting.json(), "guardNow" to guardJson(app), "longRoutes" to LongRoutes.json(), "settleLimit" to lastSettleLimit, "planSteps" to planSteps) // T448; T472; T578c
         val each = regions.map { r ->
             states[r.osm!!.file.path]?.takeIf { it.matches(r.name, r.osm.file) }?.json() ?: run {
                 val f = File(r.osm.file.absoluteFile.parentFile, RoutingGraph.fileNameFor(r.osm.file.name))
@@ -1076,6 +1097,7 @@ object RoutePlanner {
             "areaRouting" to AreaRouting.json(), // T432
             "longRoutes" to LongRoutes.json(), // T448: the last join
             "settleLimit" to lastSettleLimit, // T472
+            "planSteps" to planSteps, // T578c
             "roadNames" to lastRoadNames?.json(), // T476
         )
     }
