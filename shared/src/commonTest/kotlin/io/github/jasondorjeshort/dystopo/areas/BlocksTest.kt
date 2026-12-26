@@ -75,6 +75,10 @@ class BlocksTest {
                 assertEquals(tiles.count > 0, tiles.has(0), "$key: its root is the area's where any tile is")
             }
             assertEquals(cover.size, n)
+            // Tile by tile it is the same ground, at every zoom and past the area's own depth.
+            for (z in listOf(7, 11, deepest, minOf(deepest + 1, AreaOfInterest.MAX_ZOOM))) TileCover.of(area, z).let { c ->
+                c.forEachRow { y, x0, x1 -> for (x in listOf(x0 - 1, x0, x1, x1 + 1)) assertEquals(c.contains(x, y), own.has(z, x, y), "$z/$x/$y") }
+            }
         }
         assertTrue(edges > 0)
     }
