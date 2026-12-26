@@ -234,6 +234,8 @@ class Ctx:
 
     def blocks(self):
         """T572a: the tiles in blocks and kept aside, under the names they would have loose (their bytes; no allocation of their own)."""
+        if self.dev.call("/blocks", "GET", 60)[0] == 404:
+            return {}  # a release from before the blocks, which held-view times beside this one
         return {f"{STORE}/{k}": (n, 0) for k, n in self.ask("/blocks?tiles=1", timeout=120)["tiles"].items()}
 
     def everything(self):

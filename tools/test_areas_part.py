@@ -192,10 +192,19 @@ class Blocks(unittest.TestCase):
         self.assertIn("less detail", part.blocks_problems({**self.GOOD, "lessDetail": {**self.GOOD["lessDetail"], "osm": {**self.ROUTE, "inBlocks": 699}}})[0])
 
     def test_a_tile_loose_and_in_a_block_is_one(self):
-        c = part.Ctx(None, "", "", 1, 1)
+        c = part.Ctx(mock.Mock(), "", "", 1, 1)
+        c.dev.call.return_value = (200, {}, None)
         c.store = lambda: {part.STORE + "/s/osm@v1/11/1/2.pbf": (5, 4096), part.STORE + "/x": (1, 512)}
         c.ask = lambda path, *a, **k: {"tiles": {"s/osm@v1/11/1/2.pbf": 5, "s/osm@v1/12/2/4.pbf": 7}}
         self.assertEqual(part.total(c.everything()), {"tiles": 3, "bytes": 13, "diskBytes": 512})
+
+    def test_a_release_from_before_the_blocks_has_loose_tiles_alone(self):
+        c = part.Ctx(mock.Mock(), "", "", 1, 1)
+        c.store = lambda: {part.STORE + "/s/osm@v1/11/1/2.pbf": (5, 4096)}
+        c.dev.call.return_value = (404, None, "HTTP 404")
+        self.assertEqual(part.total(c.everything()), {"tiles": 1, "bytes": 5, "diskBytes": 4096})
+        c.dev.call.return_value = (500, None, "HTTP 500")
+        self.assertRaises(Exception, c.everything)
 
 
 class BlocksMove(unittest.TestCase):
