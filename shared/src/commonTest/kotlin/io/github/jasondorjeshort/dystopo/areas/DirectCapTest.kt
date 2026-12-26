@@ -27,6 +27,19 @@ class DirectCapTest {
         assertTrue(AreaLimit.directBytesReached(48_800_000, 200_000, 6))
     }
 
+    /** T573b: what a tap is good for is spent by the tiles or by their size, whichever is sooner. */
+    @Test
+    fun aFetchTakesSoManyTaps() {
+        fun taps(tiles: Long, bytes: Long) = AreaLimit.taps(tiles, bytes).let { it.count to it.byBytes }
+        assertEquals(0 to false, taps(0, 0))
+        assertEquals(1 to false, taps(1, 20_000))
+        assertEquals(1 to false, taps(3_000, 50_000_000))
+        assertEquals(2 to false, taps(3_001, 50_000_000))
+        assertEquals(2 to true, taps(3_000, 50_000_001))
+        assertEquals(3 to false, taps(6_042, 140_000_000), "both say three: the tiles")
+        assertEquals(4 to true, taps(6_042, 160_000_000))
+    }
+
     @Test
     fun theManifestCountsItsVectorTilesApart() {
         // Rainier's public box (areas.json), elevation z8 to z15 and vector z8 to z14: only the vector tiles are the cap's.

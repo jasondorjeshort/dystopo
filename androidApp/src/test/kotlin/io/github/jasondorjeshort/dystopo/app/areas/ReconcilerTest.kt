@@ -759,6 +759,30 @@ class ReconcilerTest {
         }
     }
 
+    /** T573b: what the row says of the taps is what they turn out to be, and what the card says before is the same. */
+    @Test
+    fun asManyTapsAsTheRowSays() {
+        val w = World().apply { public = true; schema = MapSchema.PUBLIC }
+        val r = a.copy(depth = 14, wide = 6.0)
+        val p = phone(w, r)
+        val map = tilesOf(asked(r)).count { it.startsWith("osm") }.toLong()
+        fun left() = p.loop.standing("a")!!.mapLeft
+        assertTrue(map > AreaLimit.DIRECT_MAX_TILES)
+        assertEquals(map, left())
+        val cost = p.loop.cost(r.kept)
+        assertEquals(listOf(map, p.loop.standing("a")!!.mapBytesLeft), listOf(cost.mapTiles, cost.mapBytes))
+        val said = AreaLimit.taps(left(), 0L).count // the tiles of this source are tiny
+        var taps = 0
+        while (!p.recs.single().done && taps < 9) {
+            p.loop.tap("a")
+            taps++
+            p.rest()
+            assertEquals(map - w.requests.count { "/osm" in it }, left(), "tap $taps")
+        }
+        assertEquals(said, taps)
+        assertEquals(0L, left())
+    }
+
     // ---- Failures ----
 
     @Test

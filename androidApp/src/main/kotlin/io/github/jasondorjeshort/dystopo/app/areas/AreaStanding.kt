@@ -32,11 +32,12 @@ import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
  * source has); [heldBack] of these failed three times. Of the [tiles] asked for [tilesHeld] are on the phone, and [tilesDone] need
  * nothing of an update. [edges] lack only tiles that the area does not reach with its own shape ([OwnGround]), as after "less detail", whose
  * margin is wider, or after an upgrade: those tiles are fetched with the next tap or refresh and count in nothing else here, since nobody who
- * looks at the area lacks them. [speaks]: the area's row goes by this; else by its record.
+ * looks at the area lacks them. T573b: [mapLeft] map tiles of about [mapBytesLeft] bytes are still to fetch, edges and newer blocks too, which
+ * is what the public host counts. [speaks]: the area's row goes by this; else by its record.
  */
 class AreaStanding(
     val blocks: Int, val missing: Int, val lacking: Int, val newer: Int, val heldBack: Int, val tiles: Long, val tilesHeld: Long, val tilesDone: Long,
-    val newerIn: Set<BlockLayer>?, val speaks: Boolean, val edges: Int = 0,
+    val newerIn: Set<BlockLayer>?, val speaks: Boolean, val edges: Int = 0, val mapLeft: Long = 0L, val mapBytesLeft: Long = 0L,
 ) {
     /** The part of the area that is on the phone; null when it asks for nothing. */
     val share: Double? get() = if (tiles == 0L) null else tilesHeld.toDouble() / tiles

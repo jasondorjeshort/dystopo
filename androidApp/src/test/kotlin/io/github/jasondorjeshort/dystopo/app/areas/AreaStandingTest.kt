@@ -8,6 +8,7 @@ import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
 import io.github.jasondorjeshort.dystopo.app.online.SchemaMarks
 import io.github.jasondorjeshort.dystopo.app.online.TileCache
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
+import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.BlockClock
@@ -99,6 +100,33 @@ class AreaStandingTest {
         store.stage(BlockContent(gone.key, gone.meta, clock, tiles(gone.key, 12).filterKeys { it < n - 1 }))
         assertEquals(listOf<Any>(1, 1, met.tiles - 1), standings.of(r)!!.let { listOf(it.missing, it.lacking, it.tilesHeld) })
         assertEquals(MiniJson.parseObject(MiniJson.encode(met.json()))["missing"].toString(), "0")
+    }
+
+    /** T573b: the public host counts map tiles and their bytes: what is left of them is what the row's taps are made of. */
+    @Test
+    fun theMapTilesLeftAreCounted() {
+        val r = list.single()
+        val map = wanted.asks(r).walk().filter { it.first.layer == BlockLayer.MAP }.toList()
+        fun n(of: List<Pair<BlockKey, Int>>) = of.sumOf { (k, d) -> BlockTiles.whole(k, d).count.toLong() }
+        fun bytes(of: List<Pair<BlockKey, Int>>) = of.sumOf { (k, d) -> (k.z..d).sumOf { z -> (1L shl 2 * (z - k.z)) * AreaManifest.estimate(AreaManifest.ROUTE_OSM, z) } }
+        fun left() = standings.of(r)!!.let { it.mapLeft to it.mapBytesLeft }
+        assertEquals(n(map) to bytes(map), left(), "all of it, and of the map alone")
+        val (key, depth) = map.first { !it.first.isTrunk && ground(r).tiles(it.first, 12) == BlockTiles.whole(it.first, 12) }
+        fill(r, without = { it == key })
+        assertEquals(n(listOf(key to depth)) to bytes(listOf(key to depth)), left())
+        // What is kept aside of a block is not fetched again.
+        store.stage(BlockContent(key, BlockGather.metaOf("s/osm@v1"), clock, tiles(key, depth).filterKeys { it < 5 }))
+        assertEquals(n(listOf(key to depth)) - 5, left().first)
+        store.commit(BlockContent(key, BlockGather.metaOf("s/osm@v1"), clock, tiles(key, depth)))
+        assertEquals(0L to 0L, left())
+        offered = offered + (BlockLayer.MAP to "s/osm@v2")
+        assertEquals(n(map) to bytes(map), left(), "a newer map, and nothing of the elevation")
+        // At the edges too, where nobody misses them.
+        offered = offered + (BlockLayer.MAP to "s/osm@v1")
+        val edge = map.first { ground(r).tiles(it.first, it.second).count == 0 }
+        store.delete(store.files(edge.first).map { it.id })
+        assertEquals(listOf<Any>(0, n(listOf(edge))), standings.of(r)!!.let { listOf(it.missing, it.mapLeft) })
+        assertEquals(n(listOf(edge)), (standings.of(r)!!.json()["mapLeft"] as Number?)?.toLong())
     }
 
     /** What one area lacks at its own detail is what its row says, not what another wants of the same ground. */
