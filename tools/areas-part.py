@@ -19,6 +19,8 @@ be is put back at the end):
   a pinned area too) and other tile areas are removed; the tile cache is emptied, pinned tiles too, before each circle.
 - the clock: an opening may refresh offline maps by itself, by the day's count (`keepMapsUpToDate`), which would fetch or load the
   phone during a figure: set to `tap`. Nothing else in the steps reads the date.
+- the ground: `route-pieces` (T578c) also downloads circle D, at Badwater in the public area `death-valley`, when an offline map lies
+  over circle W; the server is asked for a tile of each circle before anything is deleted, and without one that step alone is red.
 - text size, display size and rotation are what tools/sweep.ps1 sets; the day palette is set here (`cmd uimode night no`).
 - the tile store's own state: files a clear leaves (tiles the index does not list) are deleted with the app stopped (`orphans`
   counts them), and the held view starts from a store made new. Before T593 a clear, the same tiles again and a kill left such
@@ -37,6 +39,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -793,6 +796,8 @@ def step_area_readers(ctx):
 PIECES_HOLD_MS = 1500
 PIECES_E = {"331/721", "331/722", "332/721", "332/722"}  # T578c: the blocks of circle E
 SWEEP_CIRCLES = ("W", "D")  # T578c: the first with a block that no offline map on the phone covers is removed under a roads row
+GROUND = (("osm", "pbf"), ("dem", "png"))  # T578c: what a piece is built of
+GROUND_Z = 14
 
 
 def piece_blocks(names):
@@ -815,6 +820,54 @@ def own_blocks(box, others):
     if box is None or any(o is None for o in others):
         return set()
     return blocks_under(box) - set().union(*map(blocks_under, others))
+
+
+def circle_box(name):
+    """T578c: the box (west, south, east, north) round circle [name]."""
+    lat, lon = CIRCLES[name]
+    dy = RADIUS_M / 111_200
+    dx = dy / math.cos(math.radians(lat))
+    return [lon - dx, lat - dy, lon + dx, lat + dy]
+
+
+def free_circle(others):
+    """T578c: the first of SWEEP_CIRCLES with a block that none of the boxes [others] touches, or None."""
+    return next((c for c in SWEEP_CIRCLES if own_blocks(circle_box(c), others)), None)
+
+
+def fetched(url):
+    """(HTTP status or None, how many bytes came, the error) of one address on this PC."""
+    try:
+        with urllib.request.urlopen(url, timeout=180) as r:  # a live server renders the elevation when it is first asked
+            return r.status, len(r.read()), None
+    except urllib.error.HTTPError as e:
+        return e.code, 0, f"HTTP {e.code}"
+    except Exception as e:
+        return None, 0, f"{type(e).__name__}: {e}"[:200]
+
+
+def ground_problems(server, names, fetch=fetched):
+    """T578c: the circles of [names] that [server] (as the phone names it) has no ground for: the vector and the elevation tile under the
+    centre, asked from this PC. Such a circle downloads as nothing, or as a failure, which says nothing of the app."""
+    out = []
+    for name in names:
+        lat, lon = CIRCLES[name]
+        n = 1 << GROUND_Z
+        x, y = int((lon + 180) / 360 * n), int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)
+        for route, ext in GROUND:
+            status, size, err = fetch(f"{server.replace('//10.0.2.2:', '//127.0.0.1:')}/{route}/{GROUND_Z}/{x}/{y}.{ext}")
+            if status != 200 or not size:
+                out.append(f"the server has no {route} tile {GROUND_Z}/{x}/{y} for circle {name}: {err or f'HTTP {status}, {size} bytes'}")
+    return out
+
+
+def pieces_ground(ctx, fetch=fetched):
+    """T578c: why `route-pieces` cannot run here, or None: asked before the part deletes anything."""
+    boxes = [m.get("bounds") for m in ctx.ask("/areas/rows").get("rows") or [] if m.get("pack")]
+    name = free_circle(boxes + [circle_box("E")])
+    if name is None:
+        return f"every one of the circles {', '.join(SWEEP_CIRCLES)} lies under an offline map, which keeps its pieces"
+    return "; ".join(ground_problems(ctx.server, sorted({"W", "E", name}), fetch)) or None
 
 
 def pieces_problems(r):
@@ -855,7 +908,8 @@ def step_route_pieces(ctx):
     """One routing piece a map block, shared: a hike from one downloaded area into another; the last release's graph taken over
     with no piece built; a stop in the middle of a build, which loses at most the piece in work; and one circle removed with the
     country's roads row on the phone (T578c): its pieces go, those of the other stay. That is asked of blocks no offline map on the
-    phone lies over, switched off or not, as such a map keeps them: those of circle W, or of one far from Rainier (SWEEP_CIRCLES)."""
+    phone lies over, switched off or not, as such a map keeps them: those of circle W, or of circle D at Badwater, far from Rainier
+    (SWEEP_CIRCLES). So the server must serve Badwater too, the public area `death-valley`: [pieces_ground] looks before setup."""
     ids = ctx.only("W", "E")
     a, b = PIECES_HIKE
 
@@ -917,18 +971,12 @@ def step_route_pieces(ctx):
 
     def bounds(name):
         return next(x for x in ctx.tile_areas() if x["id"] == ids[name]).get("bounds")
-    gone, own = None, set()
-    for name in SWEEP_CIRCLES if ctx.maps_here() else ():
-        lat, lon = CIRCLES[name]
-        dy = RADIUS_M / 111_200
-        dx = dy / math.cos(math.radians(lat))
-        if not free([lon - dx, lat - dy, lon + dx, lat + dy]):
-            continue
-        if name not in ids:
-            ids[name] = ctx.download(name)[0]
-            ctx.ask(f"/areas/fixture/graph-stale?id={ids[name]}&holdMs=0&ask=1", "POST")
-        gone, own = name, free(bounds(name))
-        break
+    gone, own = next((c for c in SWEEP_CIRCLES if free(circle_box(c))), None) if ctx.maps_here() else None, set()
+    if gone:
+        if gone not in ids:
+            ids[gone] = ctx.download(gone)[0]
+            ctx.ask(f"/areas/fixture/graph-stale?id={ids[gone]}&holdMs=0&ask=1", "POST")
+        own = free(bounds(gone))
     if not ctx.maps_here():
         r["swept"] = {"setup": "no offline map over Rainier is on the phone, whose tiles make the roads row"}
     elif not own:
@@ -1047,13 +1095,20 @@ def right_problems(what, x):
 
 
 def again_problems(r):
-    """T578c: "Planning again..." stands under a route while the app plans it again: in one at least of the steps of [r] where it did."""
+    """T578c: "Planning again..." stands under a route while the app plans it again. The problems: no step of [r] had its route planned
+    again, by the app's log; and a note where the line was not seen in any that had. The app keeps no list of what its card said, and
+    such a plan may be over between two looks at it, so not seen is no fault; `cardSays` has the line's own test (GraphBuildsTest)."""
     seen = {what: x["under"] for what, x in r.items() if isinstance(x, dict) and x.get("replanned")}
     if not seen:
-        return ["the app planned no route again under the card's: its line then was not seen"]
-    if not any([None, PLANNING_AGAIN] in s for s in seen.values()):
-        return [f"the card never said {PLANNING_AGAIN!r} while its route was planned again: {seen}"]
-    return []
+        return ["the app planned no route again under the card's"], None
+    return [], None if any([None, PLANNING_AGAIN] in s for s in seen.values()) else f"{PLANNING_AGAIN!r} was not seen under a route that was planned again"
+
+
+def not_checked(r):
+    """T578c: what `pieces-on-use` is to show and did not come to, or None. As the step's `skipped` the sweep's summary names it: green
+    is then no proof of it."""
+    notes = [n for n in (plans_problems(r)[1], again_problems(r)[1]) if n]
+    return "in part: " + "; ".join(notes) if notes else None
 
 
 def says_problems(what, says):
@@ -1082,7 +1137,7 @@ def first_problems(asks):
 
 def on_use_problems(r):
     """What routing pieces built on use got wrong (tools/test_areas_part.py)."""
-    out = by_server(r) + plans_problems(r)[0] + again_problems(r)
+    out = by_server(r) + plans_problems(r)[0] + again_problems(r)[0]
     first, hole, changed, refreshed, due, removed = (r[k] for k in ("first", "hole", "changed", "refreshed", "due", "removed"))
     length = first["distanceM"]
     if not length:
@@ -1294,7 +1349,7 @@ def step_pieces_on_use(ctx):
         pin_server(ctx, ctx.server)
         ctx.ask("/route/clear", "POST")
     bad = on_use_problems(r)
-    return {**r, "notChecked": plans_problems(r)[1], "error": "; ".join(bad) or None, "ok": not bad}
+    return {**r, "skipped": not_checked(r), "error": "; ".join(bad) or None, "ok": not bad}
 
 
 UNFINISHED = re.compile(r"^Preparing routes: [\d,]+ of [\d,]+ pieces; this route is planned once they are ready$")  # RoutesOnUse.kt stillPreparingLine
@@ -2091,6 +2146,17 @@ STEPS = {
 def run(ctx, names):
     rep = {"schema": 1, "part": "areas", "server": ctx.server, "steps": [], "emuReboots": []}
     found = rep["setup"] = {}
+    if "route-pieces" in names:  # T578c: before anything is deleted
+        try:
+            why = pieces_ground(ctx)
+        except Exception as e:
+            why = f"{type(e).__name__}: {e}"[:300]
+        if why:
+            rep["steps"].append({"step": "route-pieces", "ok": False, "error": f"setup, not the app: {why}; the step was not run", "seconds": 0})
+            names = [n for n in names if n != "route-pieces"]
+            if not names:
+                rep["restoreProblems"] = []
+                return rep
     try:
         setup(ctx, found)
         for name in names:

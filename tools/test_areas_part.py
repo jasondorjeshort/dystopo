@@ -298,6 +298,27 @@ class RoutePieces(unittest.TestCase):
         self.assertEqual(part.own_blocks(d, [e, rainier]), part.blocks_under(d))
         self.assertTrue(-116.86 < lon < -116.70 and 36.17 < lat < 36.30, "the public area death-valley of areas.json")
 
+    def test_the_ground_a_server_must_have(self):  # T578c
+        asked = []
+
+        def serves(*gone):
+            def fetch(url):
+                asked.append(url)
+                return (404, 0, "HTTP 404") if any(g in url for g in gone) else (200, 9000, None)
+            return fetch
+        self.assertEqual(part.ground_problems("http://10.0.2.2:8816", ["D"], serves()), [])
+        self.assertEqual(asked, ["http://127.0.0.1:8816/osm/14/2877/6420.pbf", "http://127.0.0.1:8816/dem/14/2877/6420.png"])
+        self.assertIn("no dem tile", part.ground_problems("http://10.0.2.2:8816", ["D"], serves("/dem/"))[0])
+        self.assertIn("0 bytes", part.ground_problems("http://10.0.2.2:8816", ["D"], lambda url: (200, 0, None))[0])
+        rainier = {"pack": "rainier", "off": True, "bounds": [-121.95, 46.68, -121.45, 46.98]}
+
+        def ctx(*rows):
+            return type("C", (), {"server": "http://10.0.2.2:8816", "ask": lambda self, path: {"rows": list(rows)}})()
+        self.assertIsNone(part.pieces_ground(ctx({"id": "a1", "bounds": None}), serves("/2877/")), "circle W is free: nothing of Badwater is needed")
+        self.assertIn("for circle D", part.pieces_ground(ctx(rainier), serves("/2877/")))
+        self.assertIsNone(part.pieces_ground(ctx(rainier), serves()))
+        self.assertIn("lies under an offline map", part.pieces_ground(ctx(rainier, {**rainier, "bounds": None}), serves()))
+
     def test_piece_blocks(self):
         self.assertEqual(part.piece_blocks(["330-722-p1-1f.idx", "330-722-p1-2a.idx", "331-721-p1-1f.idx", "332-721-p1-1f.idx.tmp", "stamps.json"]), {"330/722", "331/721"})
 
@@ -326,9 +347,16 @@ class PiecesOnUse(unittest.TestCase):  # T578b
         self.assertEqual(len(part.right_problems("x", {"end": ["No route", None]})), 1)
         changed = {"replanned": True, "under": [[None, part.MAP_UPDATED], [None, "Planning again..."], [None, None]]}
         still = {"replanned": False, "under": [[None, None]]}
-        self.assertEqual(part.again_problems({"changed": changed, "refreshed": still, "blocks": 9}), [])
-        self.assertIn("never said", part.again_problems({"changed": {**changed, "under": changed["under"][:1]}, "refreshed": still})[0])
-        self.assertIn("planned no route again", part.again_problems({"refreshed": still})[0])
+        self.assertEqual(part.again_problems({"changed": changed, "refreshed": still, "blocks": 9}), ([], None))
+        problems, note = part.again_problems({"changed": {**changed, "under": changed["under"][:1]}, "refreshed": still})
+        self.assertEqual(problems, [], "a plan shorter than the look at the card is no fault")
+        self.assertIn("was not seen", note)
+        self.assertIn("planned no route again", part.again_problems({"refreshed": still})[0][0])
+        # What was not checked is what the step was passed over for: the sweep's summary shows it.
+        plans = [{"cost": 200.0}, {"asked": 2, "last": False}, {"cost": 200.0}, {"asked": 3, "last": True}, {"cost": 200.0}]
+        self.assertIsNone(part.not_checked({"changed": {**changed, "plans": plans}}))
+        self.assertIn("not checked", part.not_checked({"changed": {**changed, "plans": plans[:1]}}))
+        self.assertIn("was not seen", part.not_checked({"changed": {**changed, "under": [], "plans": plans}}))
 
     def test_says_problems(self):  # T578c
         good = [["Route: planning", "Planning the route..."], ["Route: preparing", "Preparing routes: 0 of 2 pieces"]]
@@ -356,7 +384,7 @@ class PiecesOnUse(unittest.TestCase):  # T578b
                                 ("hole", {"distanceM": None}, "a hole on the way: the route is None"), ("hole", {"asks": [ring[1:] + ring[:1]]}, "not the first one"), ("hole", {"asks": [ring + ["327/722"]]}, "['327/722']"),
                                 ("hole", {"asks": [ring[:1], ring[1:3], ring[3:]]}, "in 2 rounds"), ("hole", {"message": part.WAY_UNBUILT}, "a hole on the way: the card says"),
                                 ("changed", {"message": None}, "a changed map: the card says None"), ("changed", {"builtAfter": 0}, "were not built after"), ("changed", {"messageAfter": up}, "did not take"),
-                                ("changed", {"under": [[None, up], [None, None]]}, "never said"), ("changed", {"end": [None, part.WAY_UNBUILT]}, "planned again: the card of the route that is right"), ("hole", {"end": ["No route", None]}, "is right says ['No route'"),
+                                ("changed", {"replanned": False}, "planned no route again"), ("changed", {"end": [None, part.WAY_UNBUILT]}, "planned again: the card of the route that is right"), ("hole", {"end": ["No route", None]}, "is right says ['No route'"),
                                 ("refreshed", {"builtAfter": 1}, "less than a day"), ("due", {"builtAfter": 0}, "built nothing"), ("removed", {"distanceM": 14000.0}, "was removed"), ("hole", {"server": True}, "hole: the server planned")):
             got = part.on_use_problems({**good, key: {**good[key], **more}})
             self.assertEqual(len(got), 1, got)
@@ -429,6 +457,22 @@ class Run(unittest.TestCase):
         rep = part.run(FakeCtx(), ["circle-full", "held-view"])
         self.assertEqual([(s["step"], s["ok"], s.get("error")) for s in rep["steps"]],
                          [("circle-full", False, "RuntimeError: no"), ("held-view", True, None)])
+
+    def test_without_its_ground_a_step_is_red_before_anything_is_deleted(self):  # T578c
+        kept, seen = part.pieces_ground, []
+        part.setup = lambda c, f: seen.append("setup")
+        part.STEPS.update({"route-pieces": lambda ctx: {"ok": True}, "held-view": lambda ctx: {"ok": True}})
+        try:
+            part.pieces_ground = lambda ctx: "the server has no osm tile"
+            rep = part.run(FakeCtx(), ["route-pieces"])
+            self.assertEqual((seen, rep["restoreProblems"], [s["ok"] for s in rep["steps"]]), ([], [], [False]))
+            self.assertIn("setup, not the app: the server has no osm tile", rep["steps"][0]["error"])
+            rep = part.run(FakeCtx(), ["route-pieces", "held-view"])
+            self.assertEqual((seen, [(s["step"], s["ok"]) for s in rep["steps"]]), (["setup"], [("route-pieces", False), ("held-view", True)]))
+            part.pieces_ground = lambda ctx: None
+            self.assertEqual([s["ok"] for s in part.run(FakeCtx(), ["route-pieces"])["steps"]], [True])
+        finally:
+            part.pieces_ground = kept
 
     def test_a_failed_setup_runs_no_step_and_still_restores(self):
         def bad(ctx, found):
