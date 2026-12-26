@@ -102,4 +102,120 @@ class AreaPartsRowTest {
         assertEquals("Save in 3 parts", savePartsLabel(3))
     }
 
+    // T573b: an unfinished area reads what of it is saved.
+
+    private val stop = AutoResume(stopped = AutoResume.STOP_CAP)
+    private val waits = record("partial", null).copy(error = WAITS_FOR_TAP, autoResume = stop)
+
+    private fun stands(share: Double, tiles: Long = 0L, bytes: Long = 0L, back: Int = 0) =
+        AreaStanding(100, 0, 0, 0, back, 1000L, (1000 * share).toLong(), (1000 * share).toLong(), emptySet(), false, mapLeft = tiles, mapBytesLeft = bytes)
+
+    private fun inputs(share: Double? = null, s: AreaStanding? = null, public: Boolean = true) =
+        OfflineMapList.Inputs(coverage = mapOf(area.id to share), standings = listOfNotNull(s?.let { area.id to it }).toMap(), public = public)
+
+    @Test
+    fun theRowSaysTheShareSavedAndTheTapsLeft() {
+        val row = row(waits, inputs(0.609, stands(0.609, 7_000, 90_000_000)))
+        assertEquals("60% saved" to OfflineMapList.Tone.PLAIN, row.state to row.tone)
+        assertTrue("Continue (about 3 more taps)" in row.detail && "The public map source allows 3,000 tiles or 50 MB per tap." in row.detail, "${row.detail}")
+        assertTrue(WAITS_FOR_TAP !in row.detail && row.detail.none { it.startsWith("Continues") }, "${row.detail}")
+        assertTrue(row.detail.any { it.endsWith(" 60% on this phone") }, "${row.detail}")
+        assertTrue(L.CONTINUE in row.actions && L.RETRY !in row.actions, "${row.actions}")
+        assertTrue("Continue (about 1 more tap)" in row(waits, inputs(0.9, stands(0.9, 10, 100_000))).detail)
+        // Whatever stopped it: the 3,000 tiles, the 50 MB, or a build before this one.
+        for (line in listOf(capTilesLine(L.CONTINUE), capContinueLine(L.CONTINUE), CAP_STOPPED)) {
+            assertEquals(row, row(waits.copy(error = line), inputs(0.609, stands(0.609, 7_000, 90_000_000))), line)
+        }
+        // Nothing of the map is left, or nobody has counted it yet, or a server of one's own: no taps are named.
+        for (i in listOf(inputs(0.6, stands(0.6)), inputs(0.6), inputs(0.6, stands(0.6, 7_000, 90_000_000), public = false))) {
+            val r = row(waits, i)
+            assertEquals("60% saved", r.state)
+            assertTrue(WAITS_FOR_TAP in r.detail && r.detail.none { "tap)" in it || "taps)" in it || "per tap" in it }, "${r.detail}")
+        }
+    }
+
+    /** The share is of the tiles on the phone, wherever they lie: the same before the older app's tiles are moved, meanwhile and after. */
+    @Test
+    fun theShareIsTheSameBeforeTheTilesAreMoved() {
+        assertEquals("33% saved", row(waits, inputs(0.33)).state)
+        assertEquals("33% saved", row(waits, inputs(0.33, stands(0.0, 4_000, 1_000))).state, "blocks of another version count too")
+        assertEquals("33% saved", row(waits, inputs(null, stands(0.33))).state)
+        // Not counted yet is not 0%.
+        val unknown = row(waits, inputs().copy(indexing = true))
+        assertEquals(L.PART_SAVED, unknown.state)
+        assertTrue(unknown.detail.any { it.endsWith(L.INDEXING_LINE) }, "${unknown.detail}")
+        // Never 100% of what is not finished.
+        val most = row(waits, inputs(0.9999))
+        assertEquals("99% saved", most.state)
+        assertTrue(most.detail.any { it.endsWith(" 99% on this phone") }, "${most.detail}")
+    }
+
+    /** Continue begins where the row stood; the pass's own percent counts from its beginning. */
+    @Test
+    fun aRunGoesOnFromTheShare() {
+        fun word(percent: Double, isNew: Boolean = false, i: OfflineMapList.Inputs = inputs(0.6)) =
+            row(record("downloading", null), i.copy(areaJob = OfflineMapList.AreaJob(area.id, true, percent, isNew = isNew))).state
+        assertEquals("Downloading 60%", word(0.0))
+        assertEquals("Downloading 60%", word(0.0, i = inputs(null, stands(0.6))))
+        assertEquals("Downloading 71%", word(71.4))
+        assertEquals("Downloading 0%", word(0.0, isNew = true, i = inputs(0.0)))
+    }
+
+    @Test
+    fun whatFailedThreeTimesIsNamedWithRetry() {
+        val left = record("partial", null).copy(error = RESUME_STOPPED, autoResume = AutoResume(stopped = AutoResume.STOP_FAILURES))
+        for (line in listOf(RESUME_STOPPED, "4 tiles could not be fetched.")) for (public in listOf(false, true)) {
+            val row = row(left.copy(error = line), inputs(0.97, stands(0.97, back = 3), public))
+            assertEquals("97% saved" to OfflineMapList.Tone.BAD, row.state to row.tone)
+            assertTrue("3 places could not be fetched" in row.detail && line !in row.detail, "${row.detail}")
+            assertTrue(L.RETRY in row.actions && L.CONTINUE !in row.actions, "${row.actions}")
+        }
+        assertTrue("1 place could not be fetched" in row(left, inputs(0.97, stands(0.97, back = 1))).detail)
+        // Another reason stays a stop, with its line beside.
+        val refused = row(left.copy(error = "no space"), inputs(0.97, stands(0.97, back = 3)))
+        assertTrue(refused.state == L.STOPPED && "no space" in refused.detail && "3 places could not be fetched" in refused.detail, "$refused")
+        // One that waits for a tap names both; a tap asks for them again.
+        val both = row(waits, inputs(0.6, stands(0.6, 7_000, 90_000_000, back = 2)))
+        assertTrue("2 places could not be fetched" in both.detail && "Continue (about 3 more taps)" in both.detail && L.CONTINUE in both.actions, "$both")
+        // While it waits for its turn or runs they are being asked for.
+        assertTrue(row(left, inputs(0.97, stands(0.97, back = 3)).copy(areaQueued = setOf(area.id))).detail.none { "could not be fetched" in it })
+        // A finished area has lost nothing: its update is still to be had.
+        val done = record("done", null).copy(blocksOnly = true, error = UPDATE_STOPPED, autoResume = left.autoResume)
+        val s = AreaStanding(100, 0, 0, 3, 3, 1000L, 1000L, 970L, setOf(io.github.jasondorjeshort.dystopo.areas.BlockLayer.MAP), true)
+        val update = row(done, inputs(1.0, s).copy(older = mapOf(area.id to false)))
+        assertEquals(L.UPDATE_AVAILABLE, update.state)
+        assertTrue("3 places could not be fetched" in update.detail && UPDATE_STOPPED !in update.detail, "${update.detail}")
+        assertTrue(L.RETRY in update.actions && L.UPDATE !in update.actions, "${update.actions}")
+    }
+
+    @Test
+    fun anUnfinishedAreaOnAServerSaysItsShareToo() {
+        val row = row(record("partial", null), inputs(0.6, stands(0.6, 7_000, 90_000_000), public = false))
+        assertEquals("60% saved" to OfflineMapList.Tone.BUSY, row.state to row.tone)
+        assertTrue("Continues by itself" in row.detail && L.RETRY in row.actions, "$row")
+        // What an older app saved in parts waits for a tap there too, without a word of the public source.
+        val tap = row(record("partial", null).copy(autoResume = stop), inputs(0.6, public = false))
+        assertEquals("60% saved" to OfflineMapList.Tone.PLAIN, tap.state to tap.tone)
+        assertTrue(L.CONTINUE in tap.actions && tap.detail.none { "public" in it || it.startsWith("Continues") }, "$tap")
+        // Every other stop reads as before.
+        for (r in listOf(waits.copy(error = RESUME_STALLED, autoResume = null), waits.copy(state = "failed"), waits.copy(state = "cancelled"))) assertEquals(L.STOPPED, row(r, inputs(0.6)).state)
+    }
+
+    /** T443e: Android refused the start in the background, so the next opening of the app begins it; where that would not, no line says so. */
+    @Test
+    fun aRefusedStartContinuesWhenTheAppIsOpen() {
+        val line = "Continues when Dystopo is open"
+        val refused = AutoResume(foregroundRefusedAt = 5L)
+        val r = record("partial", null).copy(autoResume = refused)
+        val i = inputs(0.6, public = false).copy(byItself = false)
+        assertTrue(line in row(r, i).detail, "${row(r, i).detail}")
+        assertTrue("Continues while Dystopo is open" in row(r.copy(autoResume = null), i).detail)
+        assertTrue("Continues by itself" in row(r, i.copy(byItself = true)).detail)
+        for (x in listOf(r.copy(cancelled = true, state = "cancelled"), waits.copy(autoResume = refused.copy(stopped = AutoResume.STOP_CAP)), r.copy(autoResume = refused.copy(stopped = AutoResume.STOP_FAILURES)))) {
+            assertTrue(row(x, i.copy(public = true)).detail.none { it.startsWith("Continues") }, "$x")
+        }
+        assertTrue(row(r, i.copy(stopped = true)).detail.none { it.startsWith("Continues") }, "the user stopped it")
+        assertEquals("Continues in about 2 min while Dystopo is open", resumeLine(r.copy(autoResume = refused.copy(nextAt = 90_000L)), 0L, byItself = false))
+        assertEquals(line, goesOnLine(0L, 0L, byItself = false, refused = true), "a finished area's Update that was cut short")
+    }
 }

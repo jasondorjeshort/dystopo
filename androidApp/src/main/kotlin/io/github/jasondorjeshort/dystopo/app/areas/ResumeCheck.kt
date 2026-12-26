@@ -423,7 +423,8 @@ internal fun resumeLine(r: Areas.Record, now: Long, byItself: Boolean = true, op
  * T573a: the same line for what goes on at [at], when the source is asked again. After the system [stopped] the downloads only its job begins
  * them again; where no job holds them ([byItself]) they wait for the user, so there is no such line. Pure, tested.
  */
-internal fun goesOnLine(at: Long, now: Long, byItself: Boolean, stopped: Boolean = false): String? {
+@Suppress("UNUSED_PARAMETER")
+internal fun goesOnLine(at: Long, now: Long, byItself: Boolean, stopped: Boolean = false, refused: Boolean = false): String? {
     if (stopped && !byItself) return null
     val wait = at - now
     val min = (wait + 59_999) / 60_000

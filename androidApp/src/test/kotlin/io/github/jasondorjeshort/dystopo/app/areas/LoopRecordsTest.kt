@@ -595,6 +595,8 @@ internal class LoopRecordsTest {
                 assertFalse(public && p.area().resumes)
                 return p.book.one()
             }
+            // T573b: the row says how many taps the rest takes, which its blocks know.
+            if (public) for (r in listOf(rec("partial"), rec("partial").copy(error = CAP_STOPPED, autoResume = AutoResume(stopped = AutoResume.STOP_CAP)))) assertTrue(after(r).byBlocks, "$r")
             after(rec("partial").copy(parts = parts)).let {
                 assertEquals(listOf(null, "partial", AutoResume.STOP_CAP, if (public) WAITS_FOR_TAP else null), listOf(it.parts, it.state, it.autoResume?.stopped, it.error))
             }

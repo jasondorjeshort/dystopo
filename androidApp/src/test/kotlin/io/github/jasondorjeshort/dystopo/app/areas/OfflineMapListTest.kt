@@ -147,6 +147,7 @@ class OfflineMapListTest {
             "Removing" to { removal != null || L.AREA + "a0001" in i.removing },
             "Needs a newer app" to { r!!.opaque != null },
             "Downloading 40%" to { i.areaJob?.running == true && i.areaJob.isNew },
+            "Downloading 40%" to { i.areaJob?.running == true && !i.areaJob.wasDone && r!!.state == "downloading" && r.id !in i.older }, // T573b: the rest of it
             "Updating 40%" to { i.areaJob?.running == true },
             "Update queued" to { "a0001" in i.areaQueued && r!!.state == "done" }, // T406
             "Waiting" to { "a0001" in i.areaQueued },
@@ -747,7 +748,7 @@ class OfflineMapListTest {
         assertEquals("Updating 95%", rowOf(runs, stands(newer = 3, lacking = 2, speaks = false), job()).state)
         // The download's own percent: a first download, one that goes on unfinished, and one of which nobody knows what is newer.
         assertEquals("Downloading 0%", rowOf(runs, stands(lacking = 3, speaks = false), job(isNew = true, wasDone = false)).state)
-        assertEquals("Updating 0%", rowOf(runs, stands(lacking = 3, speaks = false), job(wasDone = false)).state)
+        assertEquals("Updating 97%", rowOf(runs, stands(lacking = 3, speaks = false), job(wasDone = false)).state) // T573b: from what it has
         assertEquals("Updating 0%", rowOf(runs, stands(newer = 3, known = false, speaks = false), job()).state)
         assertEquals("Updating 0%", rowOf(runs, null, job()).state)
     }
@@ -881,7 +882,7 @@ class OfflineMapListTest {
     fun anUnfinishedAreaWithoutATapWaitsForOne() {
         for (line in listOf(WAITS_FOR_TAP, capTilesLine(L.CONTINUE), capContinueLine(L.CONTINUE))) {
             val row = rowOf(inBlocks.copy(state = "partial", error = line, autoResume = AutoResume(stopped = AutoResume.STOP_CAP)), stands(lacking = 40, speaks = false))
-            assertEquals(L.PART_SAVED, row.state)
+            assertEquals("60% saved", row.state) // T573b
             assertTrue(line in row.detail && L.CONTINUE in row.actions && L.RETRY !in row.actions, "$row")
             assertTrue(row.detail.none { it.startsWith("Continues") }, "$row")
         }
@@ -896,7 +897,7 @@ class OfflineMapListTest {
                 val t = s?.let { AreaStanding(it.blocks, it.missing, it.lacking, it.newer, 0, it.tiles, it.tilesHeld, it.tilesDone, it.newerIn, r.goesByBlocks) }
                 val row = rowOf(r, t, L.Inputs(older = old?.let { mapOf("a0001" to it) }.orEmpty(), areaQueued = if (queued) setOf("a0001") else emptySet(), areaJob = job))
                 val what = "$r $old $queued $job ${t?.json()}: $row"
-                assertTrue(L.AREA_WORDS.any { row.state.startsWith(it) }, what)
+                assertTrue(L.AREA_WORDS.any { row.state.startsWith(it) } || Regex("\\d+% saved").matches(row.state), what)
                 if (L.SOME_MISSING in row.detail) assertTrue(row.state == L.SAVED && L.UPDATE in row.actions && t!!.speaks, what)
                 if (t?.speaks == true && job == null && !queued && err == null) assertEquals(if (if (t.newerIn == null) old != null else t.newer > 0) L.UPDATE_AVAILABLE else L.SAVED, row.state, what)
             }

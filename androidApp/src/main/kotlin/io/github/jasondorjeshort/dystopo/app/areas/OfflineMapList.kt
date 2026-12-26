@@ -197,6 +197,8 @@ object OfflineMapList {
         val stopped: Boolean = false,
         /** T573a: why the loop could not begin at all, for the rows of the areas that wait for it. */
         val trouble: String? = null,
+        /** T573b: the tiles come from the public map source, which is asked for so much per tap: a row that waits for one says how many it still takes. */
+        val public: Boolean = false,
     )
 
     /**
