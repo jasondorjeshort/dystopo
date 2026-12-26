@@ -79,13 +79,13 @@ internal class Asks(
     fun tap(area: String, by: By = By.USER, with: String? = null): Tap {
         val brought = with?.takeIf { by == By.APP && it != area }
         if (by == By.APP) of(area)?.let { old ->
-            if (brought == null || old.with == null || brought in old.broughtBy || STUB) return old
+            if (brought == null || old.with == null || brought in old.broughtBy) return old
             val n = old.handed(brought, old.also + old.with)
             write(taps.map { if (it === old) n else it })
             return n
         }
         val t = Tap(area, now(), by, if (brought == null) emptyMap() else (taps.firstOrNull { it.grant == brought } ?: gone[brought])?.spent.orEmpty(), brought)
-        val again = if (brought == null && !STUB) endedBy(area).filter { it != area && of(it) == null } else emptyList()
+        val again = if (brought == null) endedBy(area).filter { it != area && of(it) == null } else emptyList()
         write(
             taps.filterNot { it.area == area }.map { if (brought == null && area in it.broughtBy) (if (it.with == area) it else it.handed(area, it.broughtBy)).copy(spent = emptyMap()) else it } +
                 again.map { Tap(it, now(), By.APP, with = area) } + t,
@@ -116,7 +116,7 @@ internal class Asks(
 
     /** The rows that a cancel or a Remove of [area] takes the tap of: those that its tap alone brought. */
     @Synchronized
-    fun brought(area: String): List<String> = if (STUB) emptyList() else taps.filter { it.broughtBy == listOf(area) }.map { it.area }
+    fun brought(area: String): List<String> = taps.filter { it.broughtBy == listOf(area) }.map { it.area }
 
     /** The rows that a tap on [area] would ask for again. */
     @Synchronized
@@ -137,7 +137,6 @@ internal class Asks(
         val rows = brought(area)
         if (t == null && area !in stored.ended && taps.none { area in it.broughtBy }) return true
         for (x in taps) if (x === t || x.area in rows) gone[x.area] = x
-        if (STUB) return drop(area, only)
         val rest = taps.filterNot { it === t || it.area in rows }
             .map { r -> if (area !in r.broughtBy) r else if (r.with == area) r.handed(r.also.last(), r.also) else r.copy(also = r.also - area) }
         return put(rest, stored.ended - area + rows.associateWith { area })
@@ -149,15 +148,15 @@ internal class Asks(
     fun rename(from: String, to: String) {
         if (from == to) return
         val has = of(from) != null
-        val stays = !STUB && !has && of(to) != null
+        val stays = !has && of(to) != null
         fun name(id: String) = if (id == from) to else id
         val next = taps.filterNot { has && it.area == to }.map { t ->
             if (t.area != from && from !in t.broughtBy) t else t.copy(area = name(t.area), with = t.with?.let(::name), also = (t.also.map(::name) - listOfNotNull(t.with?.let(::name)).toSet()).distinct())
         }
         val ended = stored.ended.entries.associate { (row, area) -> name(row) to name(area) }
         if (next != taps || ended != stored.ended) write(next, ended)
-        if (has || !STUB) used.keys.removeAll { it.first == to }
-        if (!STUB) gone -= to
+        used.keys.removeAll { it.first == to }
+        gone -= to
         gone.remove(from)?.let { if (!stays) gone[to] = it.copy(area = to) }
         for ((k, u) in used.filterKeys { it.first == from }) { used -= k; if (!stays) used[to to k.second] = u }
     }
@@ -252,8 +251,6 @@ internal class Asks(
     }
 
     companion object {
-        /** Until the next commit: the tests before the code. */
-        private const val STUB = true
         const val VERSION = 1
         const val TILES_AHEAD = 100L
 

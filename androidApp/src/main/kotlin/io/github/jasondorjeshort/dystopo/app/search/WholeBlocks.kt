@@ -95,7 +95,6 @@ class WholeBlocks(
 
     /** The unfinished areas, as a copy names its holders, that ask something of block [s] and have it not whole. */
     fun missing(s: Square): Set<String> {
-        if (STUB) return emptySet()
         val at = generation() // before anything is looked at: a change meanwhile makes the next ask look again
         val asks = asks()
         if (asks.isEmpty()) return emptySet()
@@ -124,15 +123,13 @@ class WholeBlocks(
         val at = generation()
         val began = clock()
         val a = asks().firstOrNull { it.id == r.id && it.area == r.area } ?: Ask(r.id, r.area)
-        val b = Blocks(if (STUB) a.squares else a.squares.filterTo(LinkedHashSet()) { whole(a, it) })
+        val b = Blocks(a.squares.filterTo(LinkedHashSet()) { whole(a, it) })
         last[r.id] = Last(r.area, at, clock(), clock() - began, b)
         if (last.size > MOST) last.keys.retainAll(unfinished().mapTo(HashSet()) { it.id })
         return b
     }
 
     companion object {
-        /** Until the next commit: the tests before the code. */
-        private const val STUB = true
         const val ROOT = PartitionedGraphBuild.ZOOM
         const val EVERY_MS = 5_000L
         private const val REST = 10L
@@ -148,7 +145,6 @@ class WholeBlocks(
 
         /** Pure: of [tiles] by zoom those in the blocks [squares], above z11 those over one of them. */
         fun cut(tiles: Map<Int, TileSet>, squares: Set<Square>): Map<Int, TileSet> {
-            if (STUB) return tiles
             val out = LinkedHashMap<Int, TileSet>()
             for ((z, set) in tiles) {
                 val cut = TileSet(z)

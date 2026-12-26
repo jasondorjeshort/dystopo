@@ -244,7 +244,7 @@ internal fun BlockStore.sizeOf(key: BlockKey): Long {
     var n = 0L
     for (f in files(key)) if (!f.staged) {
         n += bytesOf(f, but = seen)
-        break // until the next commit: the tests before the code
+        seen += tilesOf(f)
     }
     return n
 }
