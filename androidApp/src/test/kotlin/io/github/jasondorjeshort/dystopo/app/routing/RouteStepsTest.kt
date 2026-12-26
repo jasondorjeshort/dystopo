@@ -265,9 +265,24 @@ class RouteStepsTest {
         val line = App({ long }, joined = { if (routes == 1) straight else clear() }, better = { if (routes == 1) listOf(a) else emptyList() })
         assertEquals(listOf(1), rules(line.run(before = over)))
 
+        val lost = App({ if (routes == 1) stopped else long }, joined = { clear() }, gaps = { listOf(a) })
+        assertEquals(listOf(1), rules(lost.run(before = over)), "no way without a piece that is gone")
+    }
+
+    /** Only rounds that ended by themselves are remembered: whatever cut them short, the next plan asks again. */
+    @Test
+    fun aDriveWhoseRoundsWereCutShortIsAskedForAgain() {
+        var n = 0
+        fun app(joined: App.() -> RouteSteps.Joined = { clear() }, failing: Set<Square> = emptySet(), cancelled: Int = 0, slow: Boolean = false, soon: Boolean = true, check: PieceFinder.Check? = null) =
+            App({ long }, joined = { joined() }, better = { listOf(Square(400 + n++, 700)) }, check = { _, _ -> check }, failing = failing, cancelled = cancelled, slow = slow, soon = soon)
+        assertTrue(app(check = PieceFinder.Check(listOf(a), false, emptyList(), emptyList())).run().settled)
+        assertFalse(app(check = PieceFinder.Check(listOf(a), false, listOf(a), emptyList())).run().settled, "a piece under it is out of date, or was unreadable")
+        assertFalse(app(slow = true).run().settled, "the time was over with a round at work")
+        assertFalse(app(soon = false).run().settled, "a round too long to wait for")
         assertFalse(app(failing = setOf(Square(400 + n, 700))).run().settled, "a piece that failed is asked for the next time")
+        assertFalse(app({ clear(b) }, failing = setOf(b)).run().settled, "one of its own way too")
         assertFalse(App({ long }, joined = { clear() }, better = { far(5) }, cancelled = 1).run().settled, "so is what a cancel left")
-        assertFalse(app({ clear(far(5).filter { it !in pieces }) }, cancelled = 1).run().settled)
+        assertFalse(App({ long }, joined = { clear(far(5).filter { it !in pieces }) }, better = { listOf(a) }, cancelled = 1).run().settled)
         assertFalse(App({ stopped }, joined = { clear() }).run().settled, "no route")
         assertFalse(App({ long }).run().settled, "no joined drive")
         assertFalse(App({ line(46.99 - routes * 0.01) }, joined = { clear() }, better = { far(300) }).run().settled, "the bound ended them")

@@ -662,7 +662,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
     class Outcome<N>(
         val net: N, val result: RouteResult, val ask: RouteAsk.State?, val changed: Boolean, val loading: Map<Square, String> = emptyMap(),
         val gaps: List<Square> = emptyList(), val course: Course = Course(), val did: List<Map<String, Any?>> = emptyList(),
-        /** T578d: a joined drive that was found, and its rounds have come to their end by themselves, with every piece they asked for there. */
+        /** T578d: a joined drive that was found, and its rounds have come to their end by themselves, with every piece they asked for there and none under it out of date. */
         val settled: Boolean = false,
     ) {
         val rounds: Int get() = course.rounds
@@ -856,8 +856,8 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
         if (nothing() && ask == null) (if (user) seen?.changed else seen?.due)?.takeIf { it.isNotEmpty() }?.let { if (build(it)) { again(it); fill(); seen = on.check(net, r) } }
         val gaps = without()
         val course = Course(rounds, cost().takeIf { ask != null && ask === filling }, last, before.tried + asked, settled, before.over && asked.isEmpty())
-        // Without the search back it is not known what else could be asked for: a cancelled round ends here so.
-        val over = r is RouteResult.Found && ask == null && gaps.isEmpty() && (noted || enough()) && on.joined(net, r)?.let { !it.straight && next(it) == null } == true
+        // Without the search back it is not known what else could be asked for: a cancelled round ends here so. A piece of tiles that have changed since is to be built anew.
+        val over = r is RouteResult.Found && ask == null && gaps.isEmpty() && seen?.changed.isNullOrEmpty() && seen?.loading.isNullOrEmpty() && (noted || enough()) && on.joined(net, r)?.let { !it.straight && next(it) == null } == true
         stood?.let {
             r = it
             did += planned() + ("kept" to true)
