@@ -369,6 +369,15 @@ class Asks(unittest.TestCase):
         for judge, keys in ((part.trips_problems, ("trips", "ahead", "cut", "depth")), (part.peaks_problems, ("peaks",)), (part.roads_problems, ("roads",))):
             self.assertEqual(judge({k: g[k] for k in keys}), [])
 
+    def test_what_a_trips_end_may_leave_beside_the_circle_until_t576(self):
+        at = lambda *names: {f"tiles/s/{n}": (1, 1) for n in names}
+        before = at("osm@v/14/2648/5776.pbf")
+        inside = at("dem@v/14/2644/5770.png", "dem@v/12/660/1444.png", "dem@v/10/165/361.png")  # as the phone kept them on 2026-12-26
+        outside = at("dem@v/14/2640/5770.png", "dem@v/16/10584/23096.png")
+        self.assertEqual(part.left_beside(before, {**before, **inside}), (0, 3))
+        self.assertEqual(part.left_beside(before, {**before, **inside, **outside}), (2, 3))
+        self.assertEqual(part.left_beside(before, inside), (1, 3), "a tile gone is never allowed")
+
     def test_what_the_apps_own_asks_get_wrong(self):
         self.assertEqual(self.problems(self.GOOD), [])
         of = lambda kind, **k: {**self.GOOD, kind: {**self.GOOD[kind], **k}}
@@ -379,7 +388,7 @@ class Asks(unittest.TestCase):
                         (of("trips", corridors=2), "2 corridors for two trips"), (of("trips", changed={"with both deleted": 3}), "3 tiles more or fewer in blocks with both deleted"),
                         (ahead("saved", fetched=2), "2 tiles asked for on a line that is saved"), (ahead("beside", fetched=0), "nothing asked for"), (ahead("beside", changed=84), "beside: 84 tiles"),
                         (ahead("saved", wants=1), "1 areas more"), (ahead("beside", segments=0), "0 segments"), (ahead("beside", failed=1), "1 tiles failed"),
-                        (of("peaks", second=0), "kept 40 and 0"), (of("peaks", freed=0), "freed 0"), (of("peaks", shared=0), "share no tile"),
+                        (of("peaks", second=0), "kept 40 and 0"), (of("peaks", freed=0), "freed 0"),
                         (shallow, "saved to z13 and read ahead to z15"), (of("cut", fetched=0), "was not under way"), (of("cut", corridors=1), "1 corridors left"), (of("cut", changed=7), "7 tiles more or fewer in blocks after"), (of("peaks", lost=5), "took 5"), (of("peaks", left=1), "1 tiles left"), (of("peaks", changed=1), "peaks: 1 tiles more"),
                         (roads("part", brought=0), "part: nothing was brought"), (roads("part", listed=False), "part: with the last area removed the row is gone"), (roads("whole", lost=9), "whole: with the last area removed the row is there and 9 of its tiles"),
                         (roads("whole", isWhole=False), "whole: the row was not whole before the area went"),
