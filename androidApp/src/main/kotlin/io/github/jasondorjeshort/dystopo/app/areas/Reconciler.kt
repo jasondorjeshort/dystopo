@@ -441,6 +441,18 @@ internal class Reconciler(
         return AreaStanding.of(s.ownAsked(id), plan, ::there, { isHeldBack(it, plan.offer(it)) }, ground = { ground!!.tiles(it.key, it.depth) }, known = { offers.isNotEmpty() }, speaks = a.done && a.pinned && !a.gated && a.settled)
     }
 
+    /**
+     * By area that the automatic refresh keeps and that needs something: the local days it takes, today counted; also for one that this run has
+     * passed. Empty where nothing is fetched automatically. It plans over all these areas: not for a thread that draws.
+     */
+    fun days(): Map<String, Int> = TODO("T573a")
+
+    /**
+     * What a pass over all that [ask] wants would bring now, whether or not such an area is on the list. The bytes are estimates but for those of
+     * the older blocks that go. It looks at every block: not for a thread that draws.
+     */
+    fun cost(ask: AreaAsk): LoopApp.Cost = TODO("T573a")
+
     // ---- The loop ----
 
     private val running = ReentrantLock()

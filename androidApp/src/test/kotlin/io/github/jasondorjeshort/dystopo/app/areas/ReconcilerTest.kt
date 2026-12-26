@@ -1515,6 +1515,53 @@ class ReconcilerTest {
         assertEquals(used, w.used)
     }
 
+    /** How long a refresh takes is told of every area that is kept up to date, also of one that this opening's run has passed. */
+    @Test
+    fun theDaysThatARefreshTakesAreKnown() {
+        val w = World()
+        val p = phone(w)
+        w.fill(p, a, b)
+        w.map = "v2"
+        assertEquals(emptyMap(), p.loop.days(), "nothing is fetched automatically")
+        w.automatic = true
+        assertEquals(mapOf("a" to 1, "b" to 1), p.loop.days(), "without a limit")
+        w.limit = 60
+        p.loop.opened()
+        p.rest()
+        p.loop.days().let { assertTrue(it.getValue("a") >= 2 && it.getValue("b") >= 2, "$it") }
+        w.public = true
+        assertEquals(emptyMap(), p.loop.days(), "the public host")
+        w.public = false
+        p.loop.tap("a")
+        p.rest()
+        assertEquals(setOf("b"), p.loop.days().keys)
+        p.loop.tap("b")
+        p.rest()
+        assertEquals(emptyMap(), p.loop.days(), "nothing is older")
+    }
+
+    /** What the budget is asked: also of an area that is not on the list yet. */
+    @Test
+    fun whatAPassWouldBringIsKnownBeforeIt() {
+        val w = World()
+        val p = phone(w)
+        val maps = asked(a).walk().filter { it.first.layer == BlockLayer.MAP }.sumOf { (k, d) -> BlockTiles.whole(k, d).count.toLong() }
+        p.loop.cost(a.kept).let {
+            assertEquals(listOf<Any>(maps, 0L, false), listOf(it.mapTiles, it.replaces, it.elevationOnly))
+            assertTrue(it.adds > 0)
+        }
+        w.fill(p, a)
+        p.loop.cost(a.kept).let { assertEquals(listOf<Any>(0L, 0L, 0L, false), listOf(it.adds, it.replaces, it.mapTiles, it.elevationOnly)) }
+        assertTrue(p.loop.cost(b.kept).mapTiles in 1 until maps, "the trunk of its neighbour is there")
+        w.dem = "d2"
+        p.loop.cost(a.kept).let {
+            assertEquals(listOf<Any>(0L, true), listOf(it.mapTiles, it.elevationOnly))
+            assertTrue(it.adds > 0 && it.replaces > 0, "the older tiles go")
+        }
+        w.map = "v2"
+        p.loop.cost(a.kept).let { assertEquals(listOf<Any>(maps, false), listOf(it.mapTiles, it.elevationOnly)) }
+    }
+
     @Test
     fun aGatedAreaWaitsAndATapIsKept() {
         val w = World().apply { gated = setOf("a"); automatic = true }
