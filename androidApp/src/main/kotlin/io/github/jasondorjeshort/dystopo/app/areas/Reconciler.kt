@@ -366,7 +366,9 @@ internal class Reconciler(
 
     /** Area [id] has left the list: its tap goes, and so does a cancel, which was that area's and no later one's with the same id. */
     fun removed(id: String) {
-        // RED: without the rule, to see its tests fail.
+        pass?.takeIf { it.area.id == id }?.stop(Reason.GONE)
+        asks.drop(id)
+        cancels -= id
     }
 
     /**
