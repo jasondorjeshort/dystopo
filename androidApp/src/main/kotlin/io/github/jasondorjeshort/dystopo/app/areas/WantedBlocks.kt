@@ -83,9 +83,9 @@ internal class WantedBlocks(
 
     private fun tilesOf(r: Areas.Record, ask: CellBlocks.Ask, layer: BlockLayer): Map<Int, TileSet> {
         val top = if (layer == BlockLayer.MAP) layer.deepest else minOf(ask.demTop ?: -1, layer.deepest)
-        // As [AreaDownload.zooms] has it. The public source has no elevation above z8, one that served z6 before may be gone: that counts still.
+        // As [AreaDownload.zooms] has it. The public source's elevation begins deeper, at z8; a loose tile of z6 or z7 there counts all the same.
         val from = if (layer == BlockLayer.MAP) r.area.minZoom else OnlineTiles.DEM_MIN_ZOOM
-        val tiles = ask.tiles.filterKeys { it <= top }
+        val tiles = ask.tiles.filterKeys { it in from..top }
         return if (ask.whole) wholeCellCover(tiles, if (layer == BlockLayer.MAP) Cells.VECTOR_SHIFT else Cells.DEM_SHIFT) else tiles
     }
 

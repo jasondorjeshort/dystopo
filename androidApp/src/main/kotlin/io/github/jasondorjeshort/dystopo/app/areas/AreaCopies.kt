@@ -232,7 +232,7 @@ internal class AreaCopies(
                     if (left.has(BlockTiles.index(key, z, x, y))) return false
                     if (z == top || !key.isTrunk && left.count == 0) return true
                 }
-                return (0..3).all { i -> (x * 2 + (i and 1)).let { cx -> (y * 2 + (i shr 1)).let { cy -> down(layer, z + 1, cx, cy, top) } } }
+                return (0..3).all { i -> (x * 2 + (i and 1)).let { cx -> (y * 2 + (i shr 1)).let { cy -> !ground.has(z + 1, cx, cy) || down(layer, z + 1, cx, cy, top) } } }
             }
             val mapTop = minOf(a.maxZoom, BlockLayer.MAP.deepest) // an area at full detail asks to z15, where no source has a map tile
             val said = ConcurrentHashMap<Triple<Int, Int, Int>, Boolean>()
