@@ -4,6 +4,8 @@ import io.github.jasondorjeshort.dystopo.app.HeldPicks
 import io.github.jasondorjeshort.dystopo.app.HeldTile
 import io.github.jasondorjeshort.dystopo.app.HeldTiles
 import io.github.jasondorjeshort.dystopo.app.PackSet
+import io.github.jasondorjeshort.dystopo.app.PickRule
+import io.github.jasondorjeshort.dystopo.app.PickedElevation
 import io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
@@ -434,6 +436,10 @@ class HeldFirstTest {
                     assertEquals(how, t.how, "wholeTiles $says")
                     assertEquals(says, t.ofMap)
                     assertEquals(if (says) null else "cache", held.ahead(Holdings.Role.DEM, z, x, y)?.let(held::nameOf), "what goes before the map in the drawing")
+                    // T568: lines, shade and cliff ticks are made from what the same door finds.
+                    val look = PickedElevation.of(listOf(PickedElevation.Window(z, x * 256, y * 256, 256)), z, { it.copy }) { tz, tx, ty -> held.find(Holdings.Role.DEM, tz, tx, ty) }
+                    assertEquals(how, look.at(z, x, y)?.how)
+                    assertEquals(says, PickRule(true, { true }, { _, _, _ -> true }).onlyMaps(look, inside = true), "the maps make the shade there by themselves")
                 } finally {
                     packs.close()
                 }

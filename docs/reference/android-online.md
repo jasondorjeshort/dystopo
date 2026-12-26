@@ -216,8 +216,8 @@ name, and the old tile is found again if the old elevation comes back before it 
   the phone holds. Tiles from the maps alone and from the online source alone are kept as before, so no warm-up is lost.
 - **What waits for the network** (`PickRule`): the looks never do. A tile whose own ground the maps have is made at once from what is held,
   though cells past the map, beside its ground, are not on the phone yet: `h` after its name, and no fade toward them. Any other tile
-  that misses elevation outside the maps asks for it and waits, as before T568. A map's edge tile looked at online too is still the map's
-  while its bytes are the same: known from T602's comparison (`ServedTiles.knownMapsOwn`), never read for an ask, and not looked up where no map is. After a start of the
+  that misses elevation outside the maps asks for it and waits, as before T568. A map's edge tile looked at online too is still the map's:
+  always where its file holds its edge tiles whole (T572d: the door has the map's first), else while its bytes are the same: known from T602's comparison (`ServedTiles.knownMapsOwn`), never read for an ask, and not looked up where no map is. After a start of the
   app, and after a copy was written again with another size (sharpened), it counts as another's until the look every 2 s has compared it.
 - **Not kept:** a tile made while its elevation changed (each tile really read, a fetched one too, must be the one the look after the making names),
   or from a tile whose file was gone or that will be sharpened, or one that read none of the elevation held under it. The first is noted
