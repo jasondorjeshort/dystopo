@@ -153,6 +153,24 @@ class AreaRemovalTest {
         assertTrue(gone in 2..4, "$gone of ${keys.size}")
     }
 
+    /** T573c: the same sky view pressed again while its Remove goes on is a new row of the same id: its names and its list of tiles are its own. */
+    @Test
+    fun theSameViewMadeAgainDuringItsRemovalKeepsItsNames() {
+        val cache = TileCache(dir, 100_000_000)
+        val keys = discTiles.map { "s/peaks/${it.path}" }
+        keys.forEach { cache.put(it, ByteArray(10)) }
+        val gone = Areas.Record(id = disc.id, name = "view", area = disc, createdAt = 1)
+        var now = emptyList<Areas.Record>()
+        assertTrue(ownManifest(gone, now))
+        val item = TilesItem(OnlinePeaks.ROUTE, "pbf", "", OnlinePeaks.setsOf(discTiles), 0)
+        val reads = { viewsWithout(gone, now).map { setOf("s/peaks") to OnlinePeaks.setsOf(discTiles) } }
+        clearLeft(cache, mapOf("s/peaks" to item), reads, { false }, chunk = 2) { done, _ -> if (done == 2) now = listOf(gone.copy(bytes = 1)) } // of the same time too: the read began before the Remove
+        assertEquals(1, now.size)
+        val left = keys.count { cache.contains(it) }
+        assertTrue(left in keys.size - 4..keys.size - 2, "$left of ${keys.size}")
+        assertFalse(ownManifest(gone, now), "the file under this id is the new row's")
+    }
+
     @Test
     fun aTilePinnedDuringTheRemovalStays() {
         val cache = TileCache(dir, 100_000_000)

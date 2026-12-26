@@ -106,7 +106,7 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
             val byPrefix = HashMap<String, TilesItem>()
             for (item in items) for (p in keyPrefixes(item.route, r.source)) byPrefix[p] = item
             // T573c: a sky view's names stay where another view read them, or reads them while this runs.
-            val reads: (() -> List<Pair<Set<String>, Map<Int, TileSet>>>)? = if (peakNames(r)) ({ io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.heldBut(r.id) }) else null
+            val reads: (() -> List<Pair<Set<String>, Map<Int, TileSet>>>)? = if (peakNames(r)) ({ io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.heldWithout(r) }) else null
             tilesDeleted = clearLeft(cache, byPrefix, reads, Areas::isPinned) { done, total ->
                 progress(r, blockTiles + done, blockTiles + total)
                 if (chunkDelayMs > 0 && total > 0) Thread.sleep(chunkDelayMs)
@@ -143,6 +143,13 @@ internal fun keptAtRemove(reads: List<Pair<Set<String>, Map<Int, TileSet>>>?, pi
 internal fun itemsAtRemove(r: Areas.Record, m: AreaManifest?, made: (Areas.Record) -> AreaManifest?): List<TilesItem>? =
     if (m == null && io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(r)) listOf(TilesItem(io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE, "pbf", "/osm/{z}/{x}/{y}.pbf", AreaPins.cover(r.area), 0))
     else (m ?: made(r))?.items?.filterIsInstance<TilesItem>()
+
+/** T573c: the sky views whose names stay when the view [gone] goes, of the list [now]. Pure, tested. */
+internal fun viewsWithout(gone: Areas.Record, now: List<Areas.Record>): List<Areas.Record> =
+    now.filter { it.id != gone.id && io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(it) }
+
+/** T573c: whether the manifest under the id of [r], which goes, is its own to read and delete, by the list [now]. Pure, tested. */
+internal fun ownManifest(r: Areas.Record, now: List<Areas.Record>): Boolean = true
 
 /** T573c: the loose tiles [byPrefix] of an area that goes leave the [cache], but for those that stay ([keptAtRemove]); the [reads] are asked again before each chunk, outside the cache's lock. Tested. */
 internal fun clearLeft(
