@@ -307,6 +307,22 @@ class Grant(unittest.TestCase):
             self.only(part.older_problems({**good, **more}), wrong)
         self.assertEqual(len(part.older_problems({**good, "says": []})), 1)
 
+    def test_what_an_unfinished_area_gets_wrong(self):
+        route = {"distanceM": 4100, "server": False, "built": 2, "error": None, "message": None}
+        half = {"whole": 2, "blocks": 4, "row": {"state": "44% saved", "detail": ["Zooms z8-15"], "actions": ["Continue"]}, "route": route, "found": "Longmire"}
+        work = {"seconds": 40.0, "runs": 1, "builds": 0}
+        way = {"replans": 1, "distanceM": 12000.0, "again": 12000.4}
+        good = {"half": half, "work": {"to the Cancel": work}, "way": way, "builds": {"W": 1, "E": 1}}
+        self.assertEqual(part.half_problems(good), [])
+        for more, wrong in (({"half": {**half, "whole": 4}}, "not in the middle"), ({"half": {**half, "whole": 1}}, "not in the middle"),
+                            ({"half": {**half, "row": {"state": "44% saved", "detail": ["Routes: building 4 %"], "actions": []}}}, "the row after the Cancel"),
+                            ({"half": {**half, "route": {**route, "distanceM": None, "error": "no way"}}}, "no route over its whole blocks"), ({"half": {**half, "route": {**route, "server": True}}}, "by the server"),
+                            ({"half": {**half, "route": {**route, "built": 0}}}, "built no piece"), ({"half": {**half, "found": None}}, "not the first hit"),
+                            ({"work": {"x": {**work, "seconds": 4.0}}}, "proves nothing"), ({"work": {"x": {**work, "runs": 8}}}, "8 runs"), ({"work": {"x": {**work, "builds": 2}}}, "built 2 times before"),
+                            ({"way": {**way, "replans": 0}}, "again 0 times"), ({"way": {**way, "replans": 3}}, "again 3 times"), ({"way": {**way, "distanceM": 15000.0}}, "asked anew"), ({"way": {**way, "distanceM": None}}, "asked anew"),
+                            ({"builds": {"W": 2, "E": 1}}, "circle W: its routes were built 2 times")):
+            self.only(part.half_problems({**good, **more}), wrong)
+
     def test_a_record_gets_its_parts(self):
         text = json.dumps({"version": 1, "areas": [{"id": "a1", "state": "cancelled", "cancelled": True, "cursor": {}, "name": "A"}, {"id": "a2", "state": "done"}]})
         self.assertEqual(json.loads(part.with_parts(text, "a1")), {"version": 1, "areas": [{"id": "a1", "state": "partial", "name": "A", "parts": part.PART_OF}, {"id": "a2", "state": "done"}]})
