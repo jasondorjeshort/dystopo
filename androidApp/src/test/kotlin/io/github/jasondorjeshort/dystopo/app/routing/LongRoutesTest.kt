@@ -209,12 +209,25 @@ class LongRoutesTest {
         val lines = listOf(
             DISCS_APART, GRAPH_TOO_LARGE, io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList.HOLDS_TILES_NEAR_ENDS,
             LongRoutes.footAcrossSentence(null, 1_200_000.0, ContourUnits.METERS), LongRoutes.footAcrossSentence("end", 600_000.0, ContourUnits.FEET),
-            LongRoutes.noMapSentence(false, 3_200.0, ContourUnits.METERS), DISC_TOO_DENSE, LongRoutes.ROADS_MISSING_SENTENCE,
+            LongRoutes.noMapSentence(false, 3_200.0, ContourUnits.METERS), DISC_TOO_DENSE, LongRoutes.ROADS_MISSING_SENTENCE, MEMORY_SHORT, MEMORY_KEPT,
         )
         for (l in lines) assertFalse("smaller area" in l, l)
         assertEquals("This area is too large to route across on this phone on foot or by bike; routes work near each end. Plan between closer points, or plan it as a drive on the major roads", DISCS_APART)
         assertEquals("This map's route network needs more memory than this phone has free; close other apps and try again in a minute", GRAPH_TOO_LARGE)
         assertEquals("With place search; routes plan in full detail near their ends, and drives cross it on the major roads", io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList.HOLDS_TILES_NEAR_ENDS)
+    }
+
+    /** T578d: every piece of the end's map is held while a long drive is searched for, and what is left bounds the search. */
+    @Test
+    fun aLongDriveSettlesWhatTheFreeMemoryHolds() {
+        val mb = 1L shl 20
+        val most = io.github.jasondorjeshort.dystopo.routing.Router.DEFAULT_MAX_SETTLED
+        assertEquals(most, LongRoutes.settles(4096 * mb, 40 * mb))
+        assertEquals(0, LongRoutes.settles(60 * mb, 40 * mb), "the pieces alone do not fit")
+        assertEquals(0, LongRoutes.settles(-10 * mb, 0))
+        val some = LongRoutes.settles(200 * mb, 10 * mb)
+        assertTrue(some in 1 until most, "$some")
+        assertTrue(LongRoutes.settles(200 * mb, 20 * mb) < some)
     }
 
     @Test

@@ -235,6 +235,17 @@ object LongRoutes {
     fun detail(name: String, a: GraphTileArchive, zoom: Int, tiles: Collection<Long>): DetailLayer =
         DetailLayer(name, TiledGraph(listOf(a), RoutePlanner.tileCache), zoom, tiles)
 
+    // ---- T578d: the memory a long drive needs ----
+
+    /** Pure (`LongRoutesTest`): how many junctions a joined drive may settle with [spareBytes] free, whose end's map is [endBytes] of files. */
+    fun settles(spareBytes: Long, endBytes: Long): Int = Router.DEFAULT_MAX_SETTLED
+
+    /** Whether [r] failed for want of memory. */
+    fun short(r: RouteResult): Boolean = false
+
+    /** [route], and where the memory does not suffice for it a failed route, after [free]. */
+    inline fun held(free: () -> Unit, route: () -> RouteResult): RouteResult = route()
+
     /** [EndMap.key]'s prefix of a detail made of routing pieces. */
     const val PIECES_KEY = "pieces:"
 

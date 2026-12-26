@@ -664,6 +664,8 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
         val gaps: List<Square> = emptyList(), val course: Course = Course(), val did: List<Map<String, Any?>> = emptyList(),
         /** T578d: a joined drive that was found, and its rounds have come to their end by themselves, with every piece they asked for there and none under it out of date. */
         val settled: Boolean = false,
+        /** T578d: the last plan ended for want of memory ([LongRoutes.short]), whether or not an earlier one's route stands. */
+        val short: Boolean = false,
     ) {
         val rounds: Int get() = course.rounds
     }
@@ -968,6 +970,13 @@ class DrivesSettled(private val same: (Any?, Any?) -> Boolean) {
     companion object { const val MOST = 16 }
 }
 
+/** T578d: the card's heading and line for a route that there was not enough memory for. */
+const val HEADING_NOT_PLANNED = "Route not planned"
+const val MEMORY_SHORT = "This route needs more memory than this phone has free now. Close other apps and try again, or plan it in shorter parts."
+
+/** T578d: under a route that was found, when there was not enough memory to look for a better one. */
+const val MEMORY_KEPT = "Not enough free memory to look for a better route; close other apps and plan it again"
+
 /** Under a route that does without a piece still being built, on its way or beside an end. */
 const val WAY_PREPARING = "Part of the map is still being prepared; this route is planned again once it is"
 
@@ -988,7 +997,7 @@ const val NO_WAYS_HERE = "The map has no roads or trails here"
  * once its own pieces are built ([preparing]); an end's [pack] is still being built, or its [area], whose line goes before a piece's;
  * it does without pieces nobody builds ([unbuilt]). Null: nothing to say.
  */
-fun foundLine(changed: Boolean, preparing: Boolean, pack: String?, area: String?, unbuilt: Boolean): String? = when {
+fun foundLine(changed: Boolean, preparing: Boolean, pack: String?, area: String?, unbuilt: Boolean, short: Boolean = false): String? = when {
     changed -> MAP_UPDATED
     preparing && area == null -> WAY_PREPARING
     pack != null -> packBuildingLine(pack)

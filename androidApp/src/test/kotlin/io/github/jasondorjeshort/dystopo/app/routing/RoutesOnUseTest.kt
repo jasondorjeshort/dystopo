@@ -150,6 +150,9 @@ class RoutesOnUseTest {
         assertEquals(listOf("unbuilt", "unread", "refused", "preparing", "ends"), listOf(said(), said(leftOut = true), said(refused = true), said(building = true), said(gaps = emptyList())).map { it.details["stopWhy"] })
         for (r in listOf(said(), said(leftOut = true), said(refused = true), said(building = true))) assertTrue(r.message.startsWith("No route yet: ") && "art of the map" in r.message, r.message)
         assertTrue(said(gaps = emptyList()).message.startsWith("No way through: "))
+        // T578d: it ended for want of memory, whatever pieces it met until then.
+        val short = f.copy(reason = RouteFailure.SEARCH_LIMIT, message = MEMORY_SHORT, details = mapOf("reason" to "memory"))
+        assertSame(short, RouteStop.named(short, at(Ground("##")), { false }, { false }, { false }, { _, _ -> null }, ContourUnits.METERS, drive = true, gaps = listOf(sq(2, 1))))
     }
 
     /** T578c. */

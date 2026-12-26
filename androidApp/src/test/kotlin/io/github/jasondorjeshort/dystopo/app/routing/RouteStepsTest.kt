@@ -345,6 +345,31 @@ class RouteStepsTest {
         assertSame(stopped, gone.result, "its ground left the phone, or its pieces are others now: there is no route")
     }
 
+    /** T578d: more pieces need more memory, not less: a plan that ran out of it asks for none, and is over. */
+    @Test
+    fun aPlanThatRanOutOfMemoryIsAFailedOneAndTheNextIsPlanned() {
+        var freed = 0
+        val refused = RouteResult.Failed(RouteFailure.SEARCH_LIMIT, MEMORY_SHORT, mapOf("reason" to io.github.jasondorjeshort.dystopo.routing.JoinedRouter.NO_MEMORY))
+        for ((times, out) in listOf<Pair<Int, () -> RouteResult>>(0 to { refused }, 1 to { throw OutOfMemoryError("a test's") })) {
+            val app = App({ LongRoutes.held({ freed++ }) { out() } }, joined = { clear() }, gaps = { far(60) })
+            val r = app.run()
+            assertEquals(MEMORY_SHORT, assertIs<RouteResult.Failed>(r.result).message)
+            assertTrue(LongRoutes.short(r.result) && r.short)
+            assertEquals(times, freed, "what it held is freed before it answers")
+            assertEquals(listOf("route"), app.did, "it asks for no piece and is planned once")
+            assertEquals(emptyList(), r.gaps)
+            assertSame(found, App({ LongRoutes.held({ freed++ }) { found } }).run().result)
+        }
+        // A route found before stands, and its line says what it is.
+        val own = line(46.84)
+        val app = App({ LongRoutes.held({ freed++ }) { if (routes == 1) own else throw OutOfMemoryError("a test's") } }, joined = { clear() }, better = { far(60) }, gaps = { far(60) })
+        val r = app.run()
+        assertSame(own, r.result)
+        assertTrue(r.short)
+        assertEquals(24, app.asked.size, "the one round before it ran out")
+        assertEquals(MEMORY_KEPT, foundLine(changed = false, preparing = false, pack = null, area = null, unbuilt = r.gaps.isNotEmpty(), short = r.short))
+    }
+
     @Test
     fun aRouteThatStandsHasTheCardsLineWhereTheRoundsWereUsedUpOrAPieceFailed() {
         val own = line(46.84)

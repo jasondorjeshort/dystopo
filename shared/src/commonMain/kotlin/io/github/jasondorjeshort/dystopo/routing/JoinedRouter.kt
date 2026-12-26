@@ -162,6 +162,11 @@ class JoinedRouter(
     val roadNames: (() -> RoadNameLookup?)? = null,
     /** T578d: the pieces still to be built that a route's search came to, as [TileRouter]'s: of the last route's last search. */
     val met: MetGaps? = null,
+    /**
+     * T578d: how many junctions the join's search may settle, [maxSettled] at most, given the file bytes of all the pieces of the end's
+     * map, which it holds until it is over; 0: it does not begin. A search that ends there for want of memory fails as [NO_MEMORY].
+     */
+    val room: (endBytes: Long) -> Int = { maxSettled },
 ) : Router {
     private val routers = HashMap<DetailLayer, TileRouter>()
 
@@ -1011,6 +1016,9 @@ class JoinedRouter(
     }
 
     companion object {
+        /** T578d: `reason` in the details of a failure for want of memory ([room]). */
+        const val NO_MEMORY = "memory"
+
         /** ADR 0073: how far a transition's connector may reach from an A node to B. */
         const val CONNECTOR_M = 150.0
         /** ADR 0073: the most a transition may turn between the A heading and the B direction. */
