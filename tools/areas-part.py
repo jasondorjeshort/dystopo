@@ -1851,7 +1851,7 @@ STOP_AT = 150  # tiles fetched before the stop and before the kill
 
 
 # Of a 5 km circle, the tiles below its own zooms (map 0 to 7, elevation 0 to 5): `GET /blocks?area=` counts them as wanted and `none`, as
-# the pins hold them when a view brought them; no download asks for them.
+# the pins hold them when a view brought them; no download asks for them. T572b: those of a view lie loose, or the mover put them in blocks.
 OVERVIEW = {"osm": 56, "dem": 38}
 
 
@@ -1867,9 +1867,9 @@ def blocks_problems(r):
     for route in ("osm", "dem"):
         a = r["area"].get(route) or {}
         units = (a.get("blocks") or 0) + (a.get("trunkTiles") or 0)
-        if not units or a.get("whole") != units - OVERVIEW[route] or a.get("staged") or a.get("none") != OVERVIEW[route]:
+        if not units or a.get("whole") != units - (a.get("none") or 0) or a.get("staged") or (a.get("none") or 0) > OVERVIEW[route]:
             out.append(f"{route}: {a.get('whole')} of {units} blocks whole, {a.get('staged')} aside, {a.get('none')} not there")
-        if a.get("loose"):
+        if (a.get("loose") or 0) > OVERVIEW[route]:  # that none of them is one the download takes, the mark below says
             out.append(f"{route}: {a['loose']} tiles of the area are loose")
         if len(a.get("versions") or {}) != 1:
             out.append(f"{route}: held in the copies {sorted(a.get('versions') or {})}")
@@ -1884,7 +1884,7 @@ def blocks_problems(r):
     if r["viewed"]["before"] != r["viewed"]["after"]:
         out.append("viewing inside the area changed what is used there")
     less_ = r["lessDetail"]
-    if not less_["tilesDeleted"] or any(less_[k].get("inBlocks") != (less_[k].get("tiles") or 0) - OVERVIEW[k] for k in OVERVIEW):
+    if not less_["tilesDeleted"] or any(not 0 <= (less_[k].get("tiles") or 0) - (less_[k].get("inBlocks") or 0) <= OVERVIEW[k] for k in OVERVIEW):
         out.append(f"less detail: {less_}")
     if r["disk"]["listed"] != r["disk"]["files"]:
         out.append(f"the blocks are {r['disk']['files']} bytes on disk and listed as {r['disk']['listed']}")
@@ -2076,7 +2076,7 @@ def shown_problems(was, now, when):
 
 def move_problems(r):
     """What the move of an earlier release's tiles got wrong (tools/test_areas_part.py)."""
-    out = []
+    out, o = [], r["older"]
     if not r["before"]["loose"] or r["before"]["blocks"]:
         out.append(f"the earlier release left {r['before']}: nothing to move")
     for i, k in enumerate(r["kills"]):
@@ -2111,6 +2111,10 @@ def move_problems(r):
     for k, says in (("searchBuilt", "by the move"), ("searchAfter", "at the start after it")):
         if r[k]["rebuilt"]:
             out.append(f"{r[k]['rebuilt']} search shards built again {says}")
+    if not o["fetchedAgain"] or r["twins"]["freed"]["tiles"] < 0.9 * o["fetchedAgain"]:  # a view may load a few
+        out.append(f"the older release fetched {o['fetchedAgain']} tiles again, {r['twins']['freed']} went")
+    if r["twins"]["left"]:
+        out.append(f"{r['twins']['left']} tiles are there twice at the end")
     for when, m in r["routeM"].items():
         if not m or abs(m - r["routeM"]["before"]) > 1:
             out.append(f"{when}: the hike is {m} m, not {r['routeM']['before']}")
@@ -2120,7 +2124,6 @@ def move_problems(r):
         if f["differs"] > MOVE_FRAME_SHARE:
             out.append(f"{f['when']}: the frame at z{f['zoom']} differs in {f['differs']:.1%} of its points")
         out += [f"{f['when']}, z{f['zoom']}: {p}" for p in f["problems"]]
-    o = r["older"]
     if o["crashes"] or not o["opened"]:
         out.append(f"the older release over it: opened {o['opened']}, crashes {o['crashes'][:2]}")
     if o["rows"] != r["rows"]:
@@ -2143,7 +2146,7 @@ class Move:
     """The mover, asked over the routes, and the phone's files, read past the app."""
 
     def __init__(self, ctx):
-        self.ctx, self.dev, self.tar = ctx, ctx.dev, None
+        self.ctx, self.dev, self.tar, self.twins = ctx, ctx.dev, None, None
 
     def safe(self, before, when):
         """[kept] now, the app stopped. Where a tile is gone or changed the stores go to the PC, nothing on the phone is touched any more
@@ -2201,7 +2204,9 @@ class Move:
         if p.returncode or not p.stdout:
             raise RuntimeError(f"reading the stores: exit {p.returncode} {p.stderr.decode('utf-8', 'replace')[:200]}")
         self.tar = p.stdout
-        return tiles_on_disk(p.stdout)
+        now = tiles_on_disk(p.stdout)
+        self.twins = sum(1 for t in now.values() if t["loose"] and (t["blocks"] or t["deep"]))
+        return now
 
     def install(self, apk):
         """[apk] over what is there, a lower version too, and started. The data stays."""
@@ -2404,6 +2409,8 @@ def step_blocks_move(ctx):
                       "cells": ledger(), "png": ctx.window("blocks-move-older")}
         ctx.ask(f"/areas/{ids['finished']}/pin?on=1", "POST")  # a save of its list
         r["older"]["marks"] = mv.marks()
+        r["older"]["fetchedAgain"] = ctx.download("W")[1].get("fetched")  # it sees no block: every tile of the area is then there twice
+        doubled = total(ctx.store())
         mv.install(new)
         ctx.ready()
         r["again"] = end(ids)
@@ -2411,7 +2418,12 @@ def step_blocks_move(ctx):
         pictures("again")
         r["routeM"]["again"] = hike()
         r["again"]["unseen"] = mv.unseen(before)
+        r["asked"].append(mv.used()[0])
         r["again"].update(mv.safe(before, "again"))
+        dev.restart()
+        ctx.ready()
+        left = total(ctx.store())
+        r["twins"] = {"left": mv.twins, "freed": {k: doubled[k] - left[k] for k in doubled}}
     except TilesGone as e:
         return {**r, "error": str(e), "ok": False}
     finally:

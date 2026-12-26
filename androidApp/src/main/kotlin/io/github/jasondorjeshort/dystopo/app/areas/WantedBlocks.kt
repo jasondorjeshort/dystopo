@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.app.areas
 
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
 import io.github.jasondorjeshort.dystopo.app.online.DirectSources
+import io.github.jasondorjeshort.dystopo.app.online.OnlineTiles
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
@@ -70,17 +71,20 @@ internal class WantedBlocks(
 
     /**
      * T572b: the tiles of [layer] that a download of [r] takes: the cells it reaches whole, or near the public source's cap only those it
-     * planned. Fewer than [Areas.pinCover], which rounds the elevation to the map's larger cells.
+     * planned. Fewer than [Areas.pinCover], which rounds the elevation to the map's larger cells and begins at z0: what lies there above
+     * the area's own zooms came with a view.
      */
     @Synchronized
-    fun takes(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> = tilesOf(askOf(r).ask, layer)
+    fun takes(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> = tilesOf(r, askOf(r).ask, layer)
 
     /** T572b: the same with every cell whole, near the cap too: a part of an area in parts may take them so. No download takes more. */
     @Synchronized
-    fun takesAtMost(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> = tilesOf(askOf(r).most, layer)
+    fun takesAtMost(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> = tilesOf(r, askOf(r).most, layer)
 
-    private fun tilesOf(ask: CellBlocks.Ask, layer: BlockLayer): Map<Int, TileSet> {
+    private fun tilesOf(r: Areas.Record, ask: CellBlocks.Ask, layer: BlockLayer): Map<Int, TileSet> {
         val top = if (layer == BlockLayer.MAP) layer.deepest else minOf(ask.demTop ?: -1, layer.deepest)
+        // As [AreaDownload.zooms] has it. The public source has no elevation above z8, one that served z6 before may be gone: that counts still.
+        val from = if (layer == BlockLayer.MAP) r.area.minZoom else OnlineTiles.DEM_MIN_ZOOM
         val tiles = ask.tiles.filterKeys { it <= top }
         return if (ask.whole) wholeCellCover(tiles, if (layer == BlockLayer.MAP) Cells.VECTOR_SHIFT else Cells.DEM_SHIFT) else tiles
     }

@@ -356,6 +356,25 @@ class LooseTilesOfAreaTest {
         assertFalse(marked(osm, 14, 2642, 5762))
     }
 
+    /** The area pins from z0 on and its download begins at z8, the elevation at z6. What lies above that is loose from any view. */
+    @Test
+    fun overviewTilesOfAViewAreNoLooseTilesOfTheArea() {
+        val done = record(state = "done")
+        fun mark(r: Areas.Record = done) = blocksOnlyAfter(r, looseLeft = false) { copies(r).anyLoose(takesOf(r)) }
+        for (z in 0..7) put(osm, z, 330 shr (11 - z), 720 shr (11 - z))
+        for (z in 0..5) put(dem, z, 330 shr (11 - z), 720 shr (11 - z))
+        for (z in 0..7) assertTrue(AreaPins.cover(done.area).getValue(z).contains(330 shr (11 - z), 720 shr (11 - z)), "z$z is asked for")
+        assertTrue(mark())
+        for ((copy, z) in listOf(osm to 8, dem to 6, dem to 7, dem to 8)) {
+            put(copy, z, 330 shr (11 - z), 720 shr (11 - z))
+            assertFalse(mark(), "$copy z$z")
+            cache.remove("$copy/$z/${330 shr (11 - z)}/${720 shr (11 - z)}.${if (copy == dem) "png" else "pbf"}")
+        }
+        // A roads row is z7 alone, and that is its own.
+        val a = done.area.withZooms(7, 7)
+        assertFalse(mark(Areas.Record(a.id, "Roads", a, 500, state = "done", source = "s")))
+    }
+
     /** The mark says that no loose tile is the area's: a run sets it only where none lies in the area at all. */
     @Test
     fun noMarkWhileALooseTileIsWanted() {

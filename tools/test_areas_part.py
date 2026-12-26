@@ -176,7 +176,7 @@ class Blocks(unittest.TestCase):
         self.assertEqual(part.blocks_problems(self.GOOD), [])
         area = lambda **k: {"area": {"osm": {**self.ROUTE, **k}, "dem": self.DEM, "blocksOnly": True}}
         for more, says in (({"stop": {"fetched": 170, "there": 169}}, "a stop kept 169 of 170"), ({"kill": {"fetched": 1, "lost": 2}}, "a kill lost 2"),
-                           ({"fetchedInAll": 1656}, "came twice"), (area(whole=11, staged=1), "11 of 68 blocks whole"), (area(loose=4), "4 tiles of the area are loose"),
+                           ({"fetchedInAll": 1656}, "came twice"), (area(whole=11, staged=1), "11 of 68 blocks whole"), (area(loose=57), "57 tiles of the area are loose"),
                            (area(versions={"a": 1, "b": 1}), "held in the copies"), ({"area": {"osm": self.ROUTE, "dem": self.DEM}}, "no mark"), (area(none=57), "57 not there"),
                            ({"again": {"fetched": 1}}, "fetched 1 tiles"), ({"offline": {"routeM": None, "found": ["x"]}}, "the hike is None"),
                            ({"offline": {"routeM": part.PIECES_HIKE_M, "found": []}}, "finds nothing"), ({"viewed": {"before": 1, "after": 2}}, "viewing"),
@@ -184,6 +184,12 @@ class Blocks(unittest.TestCase):
             got = part.blocks_problems({**self.GOOD, **more})
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
+
+    def test_overview_tiles_of_a_view_may_be_loose_or_moved(self):
+        for more in ({"loose": 7}, {"none": 49, "whole": 19, "inBlocks": 707}):
+            osm = {**self.ROUTE, **more}
+            self.assertEqual(part.blocks_problems({**self.GOOD, "area": {**self.GOOD["area"], "osm": osm}, "lessDetail": {**self.GOOD["lessDetail"], "osm": osm}}), [])
+        self.assertIn("less detail", part.blocks_problems({**self.GOOD, "lessDetail": {**self.GOOD["lessDetail"], "osm": {**self.ROUTE, "inBlocks": 699}}})[0])
 
     def test_a_tile_loose_and_in_a_block_is_one(self):
         c = part.Ctx(None, "", "", 1, 1)
@@ -206,7 +212,8 @@ class BlocksMove(unittest.TestCase):
     GOOD = {"before": {"loose": 1900, "blocks": 0}, "kills": [KILL, KILL], "after": ENDED, "again": ENDED, "asked": [QUIET] * 4, "pieces": [0, 0, 0, 0],
             "shown": {"before": SHOWN, "after": SHOWN}, "marks": ["blocksOnly", "moved"], "marksAgain": ["blocksOnly", "moved"],
             "searchHeld": {"rebuilt": 3, "planned": 3}, "searchBuilt": {"rebuilt": 0}, "searchAfter": {"rebuilt": 0}, "routeM": {"before": 5000.0, "after": 5000.0}, "found": "Longmire", "rows": ROWS,
-            "frames": [{"when": "after", "zoom": 14, "differs": 0.0, "problems": []}], "older": {"opened": True, "crashes": [], "rows": ROWS, "cells": LEDGER, "marks": []}}
+            "frames": [{"when": "after", "zoom": 14, "differs": 0.0, "problems": []}], "older": {"opened": True, "crashes": [], "rows": ROWS, "cells": LEDGER, "marks": [], "fetchedAgain": 1400},
+            "twins": {"left": 0, "freed": {"tiles": 1450, "bytes": 9, "diskBytes": 9}}}
 
     def test_what_a_move_gets_wrong(self):
         self.assertEqual(part.move_problems(self.GOOD), [])
@@ -223,7 +230,8 @@ class BlocksMove(unittest.TestCase):
                            ({"frames": [{"when": "after", "zoom": 14, "differs": 0, "problems": ["2 tiles fetched"]}]}, "after, z14: 2 tiles fetched"),
                            ({"older": {**self.GOOD["older"], "crashes": ["FATAL"]}}, "crashes ['FATAL']"), ({"older": {**self.GOOD["older"], "marks": ["blocksOnly"]}}, "kept the marks"),
                            ({"older": {**self.GOOD["older"], "cells": {**self.LEDGER, "state": "failed"}}}, "reads the cell ledger"),
-                           ({"older": {**self.GOOD["older"], "rows": []}}, "the older release lists []")):
+                           ({"older": {**self.GOOD["older"], "rows": []}}, "the older release lists []"), ({"twins": {**self.GOOD["twins"], "left": 7}}, "7 tiles are there twice"),
+                           ({"twins": {**self.GOOD["twins"], "freed": {"tiles": 900}}}, "fetched 1400 tiles again"), ({"older": {**self.GOOD["older"], "fetchedAgain": 0}}, "fetched 0 tiles again")):
             got = part.move_problems({**self.GOOD, **more})
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])

@@ -142,7 +142,11 @@ the walk over the areas, `BlockMoveWork.kt` its thread, gate and notification). 
 - **The mark** `blocksOnly` is given when blocks hold every tile the area's download takes (`WantedBlocks.takes`: elevation in cells of 4 by
   4) and none of those lies loose. The area pins a little more elevation than that (`Areas.pinCover` rounds to 8 by 8). A tile viewed
   there is kept aside with its block where the area wants that block; else it stays loose and does not hold the mark back, after a
-  download either (`AreaCopies.anyLoose`): it is then a viewed tile like any other, and the cache's budget may clear it.
+  download either (`AreaCopies.anyLoose`): it is then a viewed tile like any other,
+  and the cache's budget may clear it. The same holds for overview tiles above the area's zooms (map z0 to z7, elevation z0 to z5), which any
+  view leaves loose; the mover takes those along.
+- **Tiles in both places** (an older app that fetched an area again beside its blocks): its save dropped the mark, so the next walk takes the
+  loose one of each equal pair, writes nothing, and marks the area again.
 - **The chip and a marked area**: it counts by its tiles (`AreaCopies.byTiles`), each square by the area's own ground in it, from z8 views on;
   so a whole area reads as held to its edge, and one that lost a block does not. Kept until the block store changes (`TiledAreas`).
 - **When**: from each opening, on its own thread in the background, one block at a time; on the screen it rests as long as the block took. It waits for a

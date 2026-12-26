@@ -916,6 +916,46 @@ class BlockMigrationTest {
         }
     }
 
+    /** Overview tiles of a view above the area's zooms: they go with it where they can, and one that cannot does not hold the mark back. */
+    @Test
+    fun overviewTilesDoNotHoldTheMarkBack() {
+        val p = Phone()
+        p.wholeCells = true
+        p.list = listOf(small())
+        p.downloaded(p.list!!.single())
+        val at = (0..7).map { z -> Triple(z, 330 shr (11 - z), 720 shr (11 - z)) }
+        at.forEach { p.put(osm1, it, if (it.first == 3) "<html>".toByteArray() else bytes(osm1, it)) }
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertEquals(setOf(name(osm1, at[3])), p.loose())
+        p.allThere(osm1, at - at[3])
+        assertTrue(p.list!!.single().blocksOnly)
+    }
+
+    /**
+     * A finished area in blocks, an older app over it that saves the list and downloads the area again, then this one: every tile lies in
+     * both places. The walk takes the loose one of each pair, writes nothing, and the mark is back.
+     */
+    @Test
+    fun whatAnOlderAppFetchedAgainGoes() {
+        val p = Phone()
+        p.wholeCells = true
+        p.list = listOf(small())
+        p.downloaded(p.list!!.single())
+        val all = p.loose()
+        p.pass()
+        val marked = p.list!!
+        assertTrue(marked.single().blocksOnly)
+        val files = p.store.all().map { it.id }.toSet()
+        p.list = marked.map { it.copy(moved = false, blocksOnly = false) }
+        p.downloaded(p.list!!.single())
+        assertEquals(all, p.loose())
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertEquals(emptySet(), p.loose())
+        assertEquals(files, p.store.all().map { it.id }.toSet())
+        assertEquals(marked, p.list)
+        assertEquals(BlockMovePass.Stop.NOTHING, p.pass())
+    }
+
     /**
      * One the area's download takes does, though blocks have a tile for each place and the area does not read the copy it is of: with the mark
      * the area would no longer keep it.
