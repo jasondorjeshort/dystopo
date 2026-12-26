@@ -15,6 +15,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockClock
 import io.github.jasondorjeshort.dystopo.areas.BlockContent
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockPlan
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
@@ -154,30 +155,30 @@ class AreaStandingTest {
     }
 
     /**
-     * T573b: every map tile that came is half as large as the estimate has it, so what two blocks still take is half of theirs: of one block 60,000
-     * + 4 times 25,000 + 80 times 10,000 = 960,000. So too where the tiles of a block lie in two files, z14 in the newer one.
+     * T573b: of six whole map blocks four came, each tile half as large as the estimate has it, so what the other two still take is half of
+     * theirs: of one block 60,000 + 4 times 25,000 + 80 times 10,000 = 960,000. So too where a block lies in two files, the newer one without
+     * its z14: a tile that both have counts once.
      */
     @Test
     fun theBytesLeftByHand() {
-        fun half(key: BlockKey, zooms: IntRange): Map<Int, BlockTile> {
+        fun half(key: BlockKey, depth: Int): Map<Int, BlockTile> {
             val out = HashMap<Int, BlockTile>()
-            BlockTiles.forEach(key, zooms.last) { z, x, y ->
+            BlockTiles.forEach(key, depth) { z, x, y ->
                 val i = BlockTiles.index(key, z, x, y)
-                val bytes = ByteArray(if (z <= 9) 125_000 else if (z <= 11) 30_000 else if (z == 12) 12_500 else 5_000)
+                val bytes = ByteArray(if (z == 11) 30_000 else if (z == 12) 12_500 else 5_000)
                 bytes[0] = i.toByte() // equal tiles of a block are stored once
-                if (z in zooms) out[i] = BlockTile(bytes, MapSchema.OUTDOORS)
+                out[i] = BlockTile(bytes, MapSchema.OUTDOORS)
             }
             return out
         }
-        val r = record(top = 14, box = PackBounds(-121.9, 46.7, -121.6, 46.9))
-        list = listOf(r)
-        val map = wanted.asks(r).walk().filter { it.first.layer == BlockLayer.MAP }.toList()
-        val left = map.filter { !it.first.isTrunk }.takeLast(2).map { it.first }
+        val keys = (0 until 6).map { BlockKey(BlockLayer.MAP, 11, 330 + it, 720) }
+        val plan = BlockPlan(BlockSet.of(keys), 1L, clock, copies = { k -> store.copies(k).map { it.copy } }, offer = { null }, builtMs = BlockClock.WRITTEN_MS)
         for (files in 1..2) {
-            store.delete(store.all().map { it.id })
-            for ((k, d) in map) if (k !in left) for (zooms in if (files == 1 || k.isTrunk) listOf(k.z..d) else listOf(11..13, 14..14)) store.commit(BlockContent(k, BlockGather.metaOf("s/osm@v1"), clock, half(k, zooms)))
-            assertEquals(files, store.files(map.first { !it.first.isTrunk }.first).size)
-            assertEquals(960_000.0, standings.of(r)!!.mapBytesLeft.toDouble(), 20_000.0, "$files files a block")
+            for (k in keys.take(4)) store.commit(BlockContent(k, BlockGather.metaOf("s/osm@v1"), clock, half(k, if (files == 1) 14 else 13)))
+            assertEquals(files, store.files(keys.first()).size)
+            val s = AreaStanding.of(BlockSet.of(keys), plan, { _, _ -> 0 }, { false }, { BlockTiles.whole(it.key, it.depth) }, { true }, speaks = true, size = store::sizeOf)
+            assertEquals(listOf(6, 2, 170L), listOf<Any>(s.blocks, s.missing, s.mapLeft))
+            assertEquals(960_000.0, s.mapBytesLeft.toDouble(), 20_000.0, "$files files a block")
         }
     }
 
