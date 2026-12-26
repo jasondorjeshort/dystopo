@@ -131,7 +131,7 @@ internal object AreaLoop {
     fun unqueue(id: String): Boolean {
         if (at == id || asks.of(id) == null) return false
         val r = Areas.get(id)
-        if (r == null || r.isWhole) loop.end(id) else loop.cancel(id)
+        if (r == null || r.isWhole) loop.end(id, left = true) else loop.cancel(id)
         return true
     }
 

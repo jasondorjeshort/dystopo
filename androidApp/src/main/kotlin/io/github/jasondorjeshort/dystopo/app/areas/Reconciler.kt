@@ -374,19 +374,19 @@ internal class Reconciler(
     /** Area [id] has left the list: its tap goes, with what that brought ([end]), and so does a cancel, which was that area's and no later one's with the same id. */
     fun removed(id: String) {
         pass?.takeIf { it.area.id == id }?.stop(Reason.GONE)
-        end(id)
+        end(id, left = true)
         cancels -= id
     }
 
     /**
      * The tap on [id] ends by a cancel or a Remove, or [only] that one, and with it the unfinished rows that it alone brought: cancelled, or they
      * would go on by themselves; their records first, so that a kill between the two is mended at the next start ([step]). One that another area's
-     * tap brought too, and one asked for by itself, go on.
+     * tap brought too, and one asked for by itself, go on. [left]: it is on the list no more.
      */
-    fun end(id: String, only: Asks.Tap? = asks.of(id)) {
+    fun end(id: String, only: Asks.Tap? = asks.of(id), left: Boolean = false) {
         val rows = if (asks.of(id)?.atMs == only?.atMs) asks.brought(id) else emptyList()
         if (rows.isNotEmpty()) sets().let { s -> for (r in rows) if (s?.areas?.get(r)?.done != true) stop(r) }
-        asks.end(id, only)
+        asks.end(id, only, left)
     }
 
     /**
@@ -597,7 +597,7 @@ internal class Reconciler(
         release()
         ledger.retain({ it in s.areas }) { s.wanted.depth(it) != null }
         // A cancel that a kill cut short, after the record.
-        for (t in taps) s.areas[t.area].let { if (it == null || it.cancelled) end(t.area, t) }
+        for (t in taps) s.areas[t.area].let { if (it == null || it.cancelled) end(t.area, t, left = it == null) }
         for (id in taps.flatMapTo(HashSet()) { it.broughtBy }) if (s.areas[id]?.cancelled == true) end(id, taps.firstOrNull { it.area == id })
         if (paused || pace?.shut == true) return false
         val src = source() ?: return false

@@ -235,7 +235,7 @@ object TripCorridors {
             for ((p, want) in wants) {
                 if (todo.any { it.first.id == p.id }) continue
                 val now = Areas.get(want.id) ?: continue
-                val old = Areas.all().filter { p.id in Areas.tripsFor(it) && it.id != want.id && it.pack == null && (!it.pinned || !Areas.isOnlyFor(it, p.id)) }
+                val old = Areas.all().filter { p.id in Areas.tripsFor(it) && it.id != want.id && it.pack == null && (!it.pinned || Areas.othersAskFor(it, p.id)) }
                 if (old.isEmpty()) continue
                 if (!now.isWhole) { if (AreaDownload.isUnderWay(now.id)) afterDownload(now.id); continue } // T573a: the old one stays until the new one is there
                 for (s in old) runCatching { Areas.endTrips(s.id, setOf(p.id)) }.onSuccess { released++ }

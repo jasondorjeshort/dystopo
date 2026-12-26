@@ -123,7 +123,7 @@ class TripAsksTest {
         assertTrue(othersAsk(all.first(), null, "t1"))
         assertTrue(tripsAlone(all.first(), null))
         assertTrue(!tripsAlone(all.last(), null))
-        assertEquals(listOf(Ask.trip("t2"), Ask.USER), all.map(::askOf))
+        assertEquals(listOf(Ask.trip("t2"), Ask.USER), all.map(::askByRecord))
         assertNull(WantBook().endTrips(all, line.id, setOf("t2")))
     }
 

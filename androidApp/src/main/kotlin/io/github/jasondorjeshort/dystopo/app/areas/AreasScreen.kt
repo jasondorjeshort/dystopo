@@ -503,6 +503,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         routeBuilds = io.github.jasondorjeshort.dystopo.app.settings.BackgroundWorkState.rowRoutes(app, records), // T473; T478: every held area's routes state
         byItself = continuesByItself(android.os.Build.VERSION.SDK_INT, DownloadJobService.heldBy(app) != null), // T508
         standings = standings, // T573a
+        ofTrips = records.filter(Areas::isTrips).associate { it.id to Areas.tripsFor(it) }, // T573c
         public = service.fetcher?.server == io.github.jasondorjeshort.dystopo.app.online.DirectSources.SERVER, // T573b
     )
 }

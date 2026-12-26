@@ -178,7 +178,7 @@ internal class LoopTaps(
      */
     private fun capOf(r: Areas.Record): String? = if (!app.public) null else when {
         r.raise != null -> raiseCapRefusalLine(app.cost(r).mapTiles)
-        r.tripId != null || RoadsLayer.roadsOnly(r.area) -> capRefusalLine(app.cost(r).mapTiles, lessDetailHelps(r.area))
+        tripsAlone(r, app.want(r)) || RoadsLayer.roadsOnly(r.area) -> capRefusalLine(app.cost(r).mapTiles, lessDetailHelps(r.area))
         else -> null
     }
 

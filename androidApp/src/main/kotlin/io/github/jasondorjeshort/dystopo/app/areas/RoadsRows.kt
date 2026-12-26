@@ -160,10 +160,11 @@ object RoadsRows {
     }
 
     /**
-     * After [removed] (an area, not a row) left the phone: each roads row not yet on the phone (no tile kept: waiting, queued,
-     * running, stopped) whose country no area left touches is removed too, its download stopped and its place in the queue
-     * dropped: a tap brought it for that area, and nothing else asks for it now. A row on the phone (whole or a part saved)
-     * stays until its own Remove (ADR 0073: removable and shared), and so does one that the user tapped himself (T573c). Returns the ids removed (`GET /areas/roads` `lastRemoved`).
+     * After [removed] (an area, not a row) left the phone: each unfinished roads row that came with an area (T573c: a part of it
+     * saved or not, waiting, running, stopped or cancelled) and whose country no area left touches is removed too, its download
+     * stopped and its place in the queue dropped: nothing asks for it now. A row on the phone whole stays until its own Remove
+     * (ADR 0073: removable and shared), and so does one asked for by itself, by Get or by a tap on the row; one of which it is not
+     * known counts as such. Returns the ids removed (`GET /areas/roads` `lastRemoved`).
      */
     fun afterAreaRemoved(removed: Areas.Record): List<String> {
         if (isRoadsRow(removed) || RoadsLayer.roadsOnly(removed.area)) return emptyList()
@@ -179,7 +180,7 @@ object RoadsRows {
 
     /** The roads rows of [all] that go with the last area of their country ([afterAreaRemoved]); [came]: whether the row came with an area. */
     internal fun leftBehind(all: List<Areas.Record>, came: (id: String) -> Boolean): List<String> {
-        val unfinished = rows(all).filter { (r, _) -> !Areas.keptWhole(r) && !r.heldInPart && r.bytes == 0L && came(r.id) }
+        val unfinished = rows(all).filter { (r, _) -> !Areas.keptWhole(r) && came(r.id) }
         if (unfinished.isEmpty()) return emptyList()
         val wanted = all.filter { r -> r.pack == null && r.opaque == null && countryOf(r) == null && !RoadsLayer.roadsOnly(r.area) && r.area.shape !is AreaShape.Box && !Areas.peakNames(r) }
             .flatMap { runCatching { countriesOf(it.area) }.getOrDefault(emptyList()) }.toSet()

@@ -131,17 +131,17 @@ internal fun pinnedBy(key: String, areas: AreaPins, peaks: AreaPins): Boolean =
 /** T573c: the trips that ask for [r], by its want [w]; one without a want of its own shape is asked for by the trip it names. */
 internal fun tripsOf(r: Areas.Record, w: Want?): Set<String> = asksOf(w).filter { it.reason == AskReason.TRIP }.mapNotNullTo(HashSet()) { it.tripId }.also { s -> r.tripId?.let(s::add) }
 
-/** T573c: whether [trip] alone asks for [r]. */
-internal fun onlyTrip(r: Areas.Record, w: Want?, trip: String): Boolean = tripsOf(r, w) == setOf(trip) && asksOf(w).all { it.reason == AskReason.TRIP }
+/** T573c: whether [trip] alone asks for [r]. No where its want is not known: nothing is then cancelled or unpinned that another may ask for. */
+internal fun onlyTrip(r: Areas.Record, w: Want?, trip: String): Boolean = asksOf(w).isNotEmpty() && tripsOf(r, w) == setOf(trip) && !othersAsk(r, w, trip)
 
-/** T573c: STUB */
-internal fun othersAsk(r: Areas.Record, w: Want?, trip: String): Boolean = !onlyTrip(r, w, trip)
+/** T573c: whether somebody other than [trip] is known to ask for [r]. */
+internal fun othersAsk(r: Areas.Record, w: Want?, trip: String): Boolean = asksOf(w).any { it.reason != AskReason.TRIP } || (tripsOf(r, w) - trip).isNotEmpty()
 
-/** T573c: STUB */
-internal fun tripsAlone(r: Areas.Record, w: Want?): Boolean = r.tripId != null
+/** T573c: whether [r] is a trip's corridor: trips ask for it and nobody else. An area that the user asked for stays his when a trip joins it. */
+internal fun tripsAlone(r: Areas.Record, w: Want?): Boolean = tripsOf(r, w).isNotEmpty() && asksOf(w).all { it.reason == AskReason.TRIP }
 
-/** T573c: STUB */
-internal fun askOf(r: Areas.Record): Ask = Ask.USER
+/** T573c: who asks for [r] by its record alone, where its want is not known. */
+internal fun askByRecord(r: Areas.Record): Ask = r.tripId?.let(Ask::trip) ?: Ask.USER
 
 /** One that a newer app wrote names a trip in its record alone; its want's ask stands for nothing. */
 private fun asksOf(w: Want?): List<Ask> = w?.takeIf { it.opaque == null && it.record == null }?.asks.orEmpty()

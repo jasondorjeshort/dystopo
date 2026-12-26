@@ -396,7 +396,7 @@ object AreaDownload {
     fun detailRefusal(r: Areas.Record): String? = when {
         r.opaque != null -> io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp.USER_SENTENCE
         r.pack != null || r.area.shape is AreaShape.Box -> DETAIL_PACK
-        r.tripId != null -> TRIP_DETAIL_LINE
+        Areas.isTrips(r) -> TRIP_DETAIL_LINE
         isUnderWay(r.id) -> DETAIL_BUSY
         Areas.lowerings.any { it.id == r.id } -> DETAIL_BUSY
         r.state != "done" && r.raise == null -> DETAIL_NOT_SAVED

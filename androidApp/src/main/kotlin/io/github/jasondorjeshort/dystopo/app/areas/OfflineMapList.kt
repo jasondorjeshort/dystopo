@@ -567,7 +567,10 @@ object OfflineMapList {
         val stands = i.standings[r.id]
         val blocks = stands?.takeIf { it.speaks }
         val olderFrom = if (blocks?.newerIn == null) i.older[r.id] else if (blocks.newer > 0) i.older[r.id] ?: false else null
-        val someMissing = blocks != null && blocks.lacking > 0 && olderFrom == null && job == null && !queued && r.error == null && r.tripId !in i.queued
+        // T573c: the trips it is there for, if it is not the user's own; it waits while each of them does
+        val trips = i.ofTrips[r.id].orEmpty()
+        val tripsWait = trips.isNotEmpty() && i.queued.containsAll(trips)
+        val someMissing = blocks != null && blocks.lacking > 0 && olderFrom == null && job == null && !queued && r.error == null && !tripsWait
         // T573a: a line left on a finished area by an Update that stopped: past once its blocks have all of it
         val left = blocks != null && r.state == "done" && (blocks.newer > 0 || blocks.lacking > 0 || blocks.newerIn == null)
         val past = blocks != null && r.state == "done" && !left
@@ -591,7 +594,7 @@ object OfflineMapList {
             job != null -> percentWord(if (job.isNew || !job.wasDone && r.state == "downloading" && olderFrom == null) DOWNLOADING else UPDATING, updatePercent(job, stands, here)) to Tone.BUSY
             queued -> (if (r.state == "done" || behind) UPDATE_QUEUED else WAITING) to Tone.BUSY // T406: an update waits; a Retry waits; T413
             behind -> UPDATE_AVAILABLE to Tone.PLAIN // T413: not "Download stopped" over a refusal its Update no longer meets
-            r.state == "pending" || r.state == "downloading" || (r.tripId != null && r.tripId in i.queued) -> WAITING to Tone.BUSY
+            r.state == "pending" || r.state == "downloading" || tripsWait -> WAITING to Tone.BUSY
             capWaits(r) -> saved to Tone.PLAIN // T464: stopped at the 50 MB, not failed: its tap continues it
             back != null && r.state == "partial" && failedLine(r.error) -> saved to (if (r.autoResume?.stopped != null) Tone.BAD else Tone.BUSY) // T573b
             r.error != null && left -> UPDATE_AVAILABLE to Tone.PLAIN // T573a: nothing of it is lost
@@ -616,12 +619,12 @@ object OfflineMapList {
             val build = i.routeBuilds[r.id]?.takeIf { job == null && r.state == "done" } // T473; T478: every held area's "Routes: ..." line
             build?.let { detail += routeBuildLine(it) }
             detail += if (r.pinned) IN_BUDGET else CLEARED_FIRST
-            shapeLine(r, i.units)?.let { detail += it }
+            shapeLine(r, i.units, trips.isNotEmpty())?.let { detail += it }
             detail += areaDetailLines(r.heldArea) // T386: the zooms it holds whole
             // T386: a change of detail under way or waiting; a trip's corridor says why it has no Detail.
             lowering?.let { detail += loweringLine(it, i.indexing) }
             raise?.let { detail += raiseLine(r, job != null, i.raiseBytes[r.id]) }
-            if (r.tripId != null) detail += TRIP_DETAIL_LINE
+            if (trips.isNotEmpty()) detail += TRIP_DETAIL_LINE
             val share = blocks?.let { b -> b.share?.let { if (b.lacking > 0) minOf(floor(it * 100) / 100, 0.99) else it } } // T573a: never 100% of what lacks
                 ?: here?.let { if (r.state == "done") it else minOf(floor(it * 100) / 100, 0.99) } // T573b: as its word says
             detail += "${sizeText(r.bytes)} downloaded (about ${sizeText(r.estimateBytes)} planned)" +
@@ -655,7 +658,7 @@ object OfflineMapList {
                 else if (capWaits(r) && !behind) actions += CONTINUE // T464 (ADR 0074's amendment): the tap continues it from its cursor
                 else actions += if (failed) RETRY else if (days != null) UPDATE_NOW else if (back != null) RETRY else if (olderFrom != null || someMissing || state == UPDATE_AVAILABLE) UPDATE else DOWNLOAD_AGAIN // T443d: Update now
                 if (failed && raise == null) actions += DISMISS
-                if (detailOffered(r)) actions += DETAIL // T386
+                if (detailOffered(r, trips.isNotEmpty())) actions += DETAIL // T386
                 if (build?.state == "cancelled") actions += BUILD_ROUTES // T473
                 actions += RENAME
             }
@@ -733,11 +736,11 @@ object OfflineMapList {
 
     // T386
     /**
-     * T386: an area row offers Detail: a drawn area or a disc (no pack, readable, not a trip's corridor, whose detail follows the
+     * T386: an area row offers Detail: a drawn area or a disc (no pack, readable, not a trip's corridor ([ofTrip]), whose detail follows the
      * trip and whose reconcile would undo a re-key) kept whole or with a raise waiting or under way.
      */
-    fun detailOffered(r: Areas.Record): Boolean =
-        r.pack == null && r.opaque == null && r.tripId == null && r.area.shape !is AreaShape.Box && (r.state == "done" || r.raise != null)
+    fun detailOffered(r: Areas.Record, ofTrip: Boolean): Boolean =
+        r.pack == null && r.opaque == null && !ofTrip && r.area.shape !is AreaShape.Box && (r.state == "done" || r.raise != null)
 
     /** T386: a lowering's line: "Counting the map tiles" while the cache's index is walked, then "Freeing: 1,200 of 4,000 tiles". */
     fun loweringLine(x: Areas.Lowering, indexing: Boolean): String = when {
@@ -776,7 +779,7 @@ object OfflineMapList {
     private fun peakRow(r: Areas.Record, units: ContourUnits, held: Long? = null): Row {
         val bytes = held ?: r.bytes // T421b: what its pins hold, so the rows add up to the budget
         val detail = arrayListOf(OnlinePeaks.holdsLine(r.area.minZoom), IN_BUDGET)
-        shapeLine(r, units)?.let { detail += it }
+        shapeLine(r, units, ofTrip = false)?.let { detail += it }
         detail += "${sizeText(bytes)} on this phone"
         r.source?.let { detail += "From $it" }
         detail += OnlinePeaks.KEPT_LINE
@@ -837,9 +840,9 @@ object OfflineMapList {
     }
 
     /** An area row's shape: a disc by its radius, a corridor by its length and width, a polygon by its area; nothing for a box. */
-    private fun shapeLine(r: Areas.Record, units: ContourUnits): String? = when (val s = r.area.shape) {
-        is AreaShape.Corridor -> if (s.points.size == 1 && r.tripId == null) discLine(s.bufferM, units)
-            else corridorLine(r.area.lengthM, if (r.tripId != null) TripCorridor.widthOf(s.bufferM).toDouble() else s.bufferM, units, trip = r.tripId != null)
+    private fun shapeLine(r: Areas.Record, units: ContourUnits, ofTrip: Boolean): String? = when (val s = r.area.shape) {
+        is AreaShape.Corridor -> if (s.points.size == 1 && !ofTrip) discLine(s.bufferM, units)
+            else corridorLine(r.area.lengthM, if (ofTrip) TripCorridor.widthOf(s.bufferM).toDouble() else s.bufferM, units, trip = ofTrip)
         is AreaShape.Polygon -> polygonLine(PolygonRings.areaM2(s.rings), units)
         else -> null
     }

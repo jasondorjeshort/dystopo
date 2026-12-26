@@ -45,7 +45,7 @@ internal class Asks(
         val broughtBy: List<String> get() = listOfNotNull(with) + also
     }
 
-    /** All that the file has. [ended]: the rows that lost their tap unfinished, each with the area it came with: the next tap on that one starts it again. */
+    /** All that the file has. [ended]: the rows that lost their tap unfinished, each with the area it came with: the next tap on that one starts it again; [NOBODY] for one that was cancelled by itself. */
     private class Stored(val taps: List<Tap>, val ended: Map<String, String>)
 
     /** What is used now of one grant at one bounded host; the file has at least as much. */
@@ -124,15 +124,19 @@ internal class Asks(
 
     /** Whether row [area] came with another area, and no tap asks for it now. */
     @Synchronized
-    fun hasEnded(area: String): Boolean = area in stored.ended && of(area) == null
+    fun hasEnded(area: String): Boolean = !stored.ended[area].isNullOrEmpty() && of(area) == null
 
-    /** T573c: STUB */
+    /**
+     * T573c: whether row [area] came with an area and nobody has asked for it by itself since. A row of which nothing is written, as after an
+     * update from a release before this file, counts as asked for by itself.
+     */
     @Synchronized
-    fun cameWith(area: String): Boolean = of(area)?.with != null
+    fun cameWith(area: String): Boolean = of(area)?.let { it.with != null } ?: (area in stored.ended)
 
     /**
      * The user cancels [area] or removes it: its tap goes, and with it those it alone brought ([brought]), in one write; one that another
      * area's tap brought too goes on with that one's grant. [only]: where its tap is still this one, or it has none still. Whether that is on the disk.
+     * A row that is cancelled by itself is still one that came with an area ([cameWith]), whose next tap does not begin it again; [left]: it is on the list no more.
      */
     @Synchronized
     fun end(area: String, only: Tap? = of(area), left: Boolean = false): Boolean {
@@ -143,7 +147,8 @@ internal class Asks(
         for (x in taps) if (x === t || x.area in rows) gone[x.area] = x
         val rest = taps.filterNot { it === t || it.area in rows }
             .map { r -> if (area !in r.broughtBy) r else if (r.with == area) r.handed(r.also.last(), r.also) else r.copy(also = r.also - area) }
-        return put(rest, stored.ended - area + rows.associateWith { area })
+        val came = if (!left && cameWith(area)) mapOf(area to NOBODY) else emptyMap()
+        return put(rest, stored.ended - area + came + rows.associateWith { area })
     }
 
     /** The area [from] has the id [to] now: its tap, with what it has spent and with those it brought, goes along. A tap that waits for [to] and none for [from]: it keeps its own grant. */
@@ -257,6 +262,9 @@ internal class Asks(
     companion object {
         const val VERSION = 1
         const val TILES_AHEAD = 100L
+
+        /** In the place of an area's id, which is never empty. */
+        private const val NOBODY = ""
 
         /** The app's requests under way at most: the size of the download's pool. */
         const val IN_FLIGHT = 6

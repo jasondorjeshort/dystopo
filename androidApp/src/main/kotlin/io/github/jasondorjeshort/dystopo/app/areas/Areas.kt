@@ -1061,13 +1061,13 @@ object Areas : VersionPins {
 
     private var shownWants: Pair<WantStore, Map<String, io.github.jasondorjeshort.dystopo.areas.Want>>? = null
 
-    /** T573a: the want behind the record [r], under the record's id. A record without one (the files were read as they were) is a user's area. */
+    /** T573a: the want behind the record [r], under the record's id. A record without one (the files were read as they were, or it is new) goes by itself ([askByRecord]). */
     internal fun wantOf(r: Record): io.github.jasondorjeshort.dystopo.areas.Want {
         val w = synchronized(this) {
             if (legacy) null else (shownWants?.takeIf { it.first === book.store } ?: (book.store to wantsByRecord()).also { shownWants = it }).second[r.id]
         }
         return w?.copy(id = r.id) ?: io.github.jasondorjeshort.dystopo.areas.Want(
-            r.id, r.name, r.createdAt, listOf(io.github.jasondorjeshort.dystopo.areas.Ask.USER), r.area.shape,
+            r.id, r.name, r.createdAt, listOf(askByRecord(r)), r.area.shape,
             io.github.jasondorjeshort.dystopo.areas.ZoomTriple.of(r.area), flags = io.github.jasondorjeshort.dystopo.areas.WantFlags(keep = r.pinned),
         )
     }
@@ -1075,8 +1075,14 @@ object Areas : VersionPins {
     /** T573c: the trips that ask for [r]; takes no lock, so the trip's card asks it too. */
     internal fun tripsFor(r: Record): Set<String> = tripsOf(r, wantMemo[r.id])
 
-    /** T573c: whether the trip [trip] alone asks for [r]: nobody else misses it. */
+    /** T573c: whether the trip [trip] alone asks for [r]: nobody else misses it. No where that is not known. */
     internal fun isOnlyFor(r: Record, trip: String): Boolean = onlyTrip(r, wantMemo[r.id], trip)
+
+    /** T573c: whether another than the trip [trip] is known to ask for [r]. */
+    internal fun othersAskFor(r: Record, trip: String): Boolean = othersAsk(r, wantMemo[r.id], trip)
+
+    /** T573c: whether [r] is a trip's corridor and not the user's own area ([tripsAlone]). */
+    internal fun isTrips(r: Record): Boolean = tripsAlone(r, wantMemo[r.id])
 
     /** T573c: the trip [trip] asks for the area [id] as well, which is on the phone or on its way: nothing is fetched for it. */
     internal fun joinTrip(id: String, trip: String): Record? = update(id) { it.copy(tripId = trip) } // the want keeps its other asks ([WantView.fromRecord])
