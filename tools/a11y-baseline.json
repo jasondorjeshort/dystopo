@@ -9,8 +9,8 @@
 {"screen": "activity-picker:1.0", "kind": "unlabelled", "label": "-", "boundsDp": [22, 66, 214, 84]},
 {"screen": "activity-picker:2.0", "kind": "contrast", "label": "Cancel", "boundsDp": [113, 543, 165, 572]},
 {"screen": "activity-picker:2.0", "kind": "unlabelled", "label": "-", "boundsDp": [22, 66, 199, 88]},
-{"screen": "area-detail:1.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
-{"screen": "area-detail:2.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
+{"screen": "area-held-back:1.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
+{"screen": "area-held-back:2.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
 {"screen": "area-refreshing:1.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
 {"screen": "area-refreshing:2.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
 {"screen": "area-refresh-waiting:1.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
@@ -265,5 +265,7 @@
 {"screen": "route-card-compact:1.0", "kind": "contrast", "label": "More", "boundsDp": [237, 750, 269, 767]},
 {"screen": "route-card-compact:2.0", "kind": "unlabelled", "label": "-", "boundsDp": [22, 66, 199, 88]},
 {"screen": "route-naming:2.0", "kind": "overlap", "label": "Show # directions", "boundsDp": [22, 532, 221, 570]},
-{"screen": "route-naming:2.0", "kind": "textOutside", "label": "?", "boundsDp": [355, 596, 368, 627]}
+{"screen": "route-naming:2.0", "kind": "textOutside", "label": "?", "boundsDp": [355, 596, 368, 627]},
+{"screen": "want-remove-confirm:1.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
+{"screen": "want-remove-confirm:2.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]}
 ]}

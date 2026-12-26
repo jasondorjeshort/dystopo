@@ -2453,9 +2453,12 @@ def step_blocks_area(ctx):
     s = ctx.ask("/blocks")
     r["disk"] = {"files": files, "listed": s["osm"]["bytes"] + s["dem"]["bytes"] + s["staged"]["bytes"]}
 
-    cut = ctx.ask(f"/areas/{area}/detail?level=less", "POST", 300)
+    had = ctx.blocks()
+    ctx.ask(f"/areas/{area}/edit?wait=60000", "POST", 120)  # T576: the row's Edit shape is the one way to change its detail
+    ctx.ask("/areas/picker?detail=less&wait=60000", "POST", 120)
+    cut = ctx.ask("/areas/picker/download", "POST", 600)
     now = ctx.ask(f"/blocks?area={cut.get('id') or area}", timeout=120)["area"]
-    r["lessDetail"] = {"tilesDeleted": cut.get("tilesDeleted"), "osm": now["osm"], "dem": now["dem"]}
+    r["lessDetail"] = {"tilesDeleted": len(less(had, ctx.blocks())), "osm": now["osm"], "dem": now["dem"]}
     bad = blocks_problems(r)
     return {**r, "png": png, "error": "; ".join(bad) or None, "ok": not bad}
 # end T572a
@@ -4286,6 +4289,137 @@ def step_edit_shape(ctx):
 # end T575
 
 
+# T576
+LIST_SAYS = {  # as= of the fixture: what the closed row says of an area a download that ended so left
+    "full": r"Stopped: the phone is full", "network": r"Paused: the network stopped answering", "closed": r"Paused at \d\d?%|Not finished",
+    "failing": r"Stopped: it kept failing", "budget": r"Stopped: over the storage budget", "nosource": r"Stopped: no map source",
+    "cap": r"(\d\d?% saved|Not finished), Continue for more", "raise": r"Map ready, detail not added", "done": None,
+}
+LIST_DOWNLOAD = re.compile(r"(Waiting|Downloading(: \d\d?%)?)$")
+LIST_HELD_BACK = 3
+LIST_CUT_BYTES = 0.002  # a block cut shorter is written anew, its index a few bytes shorter
+
+
+def list_problems(r):
+    """What the rows, the question of Remove and Storage's line said that was not so."""
+    bad = []
+    for name, want in LIST_SAYS.items():
+        got = r["states"].get(name, "not asked")
+        if got != want if want is None or got is None else not re.fullmatch(want, got):
+            bad.append(f"{name}: the row says {got!r}")
+    odd = [s for s in r["downloading"] if s and not LIST_DOWNLOAD.match(s)]
+    if not any("%" in s for s in r["downloading"] if s) or odd:
+        bad.append(f"a download under way: {r['downloading']}")
+    h = r["heldBack"]
+    if h["line"] != f"{h['blocks']} place{'s' if h['blocks'] != 1 else ''} could not be fetched" or h["blocks"] < 1 or not h["squares"]:
+        bad.append(f"held back: {json.dumps(h)}")
+    for what in ("beside", "alone"):
+        x = r["removed"][what]
+        if x["unreadable"] or not x["frees"] or abs(x["frees"] - x["freed"]) > LIST_CUT_BYTES * x["freed"]:
+            bad.append(f"Remove, {what}: {x['frees']} bytes said and {x['freed']} freed")
+        if abs(x["frees"] - x["storage"]) > LIST_CUT_BYTES * x["freed"]:
+            bad.append(f"Remove, {what}: {x['frees']} bytes said and Storage has {x['storage']} less")
+        if x["neighbourLost"]:
+            bad.append(f"Remove, {what}: {x['neighbourLost']} tiles of another area lost")
+    if not r["removed"]["beside"]["shared"]:
+        bad.append("Remove, beside: nothing stays for the other area")
+    u = r["unused"]
+    if not u["counted"] or u["counted"] != u["freed"] or u["left"] or u["neighbourLost"]:
+        bad.append(f"maps no saved area uses: {json.dumps(u)}")
+    return bad
+
+
+def step_list_states(ctx):
+    """T576: what Offline maps and Storage say, against the phone: the closed row's line for each way a download ends, planted; blocks that could
+    not be fetched, on the row and on the map; the figure of Remove against what went, beside another area and alone; maps no saved area uses."""
+    r = {"frames": [], "states": {}, "downloading": [], "removed": {}}
+    ctx.only()
+
+    def rows():
+        return {x.get("recordId"): x for x in ctx.ask("/areas/rows", timeout=120)["rows"] if x.get("recordId")}
+
+    def put(name, x0, x1):
+        """An area in the square of circle A, its sides at the shares [x0] and [x1] of it, downloaded; what its row said meanwhile."""
+        q = "ring=" + urllib.parse.quote(block_ring(CIRCLES["A"], x0, 0.3, x1, 0.7)) + "&detail=medium&name=" + urllib.parse.quote(name)
+        area = ctx.ask("/areas/download?parts=before&state=partial&" + q, "POST", 120)["id"]
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+        said = set()
+
+        def over():
+            d = ctx.ask("/areas/download")
+            row = rows().get(area) or {}
+            again = ctx.ask("/areas/download")
+            if d.get("state") not in ENDED and again.get("state") not in ENDED and d.get("id") == again.get("id") == area:
+                said.add(row.get("stateLine"))
+            return d.get("id") == area and d.get("state") in ENDED
+        ctx.until(f"the download of {name}", over, 900, 0.3)
+        ctx.whole(area, name)
+        r["downloading"] = sorted(set(r["downloading"]) | {s for s in said if s})
+        return area
+
+    def on_disk():
+        """The bytes of every tile and block file, as the phone's own count of its files has them, and Storage's."""
+        b = ctx.ask("/blocks", timeout=120)
+        s = ctx.ask("/storage", timeout=120)
+        return {"files": sum(b[k]["bytes"] for k in ("osm", "dem", "staged")) + sum(v[0] for v in ctx.store().values()), "storage": sum(s["stores"][k]["bytes"] for k in ("pinned", "online"))}
+
+    def held(area):
+        """How many tiles of [area] are here."""
+        a = ctx.ask(f"/blocks?area={area}", timeout=120)["area"]
+        return sum((a[k].get("inBlocks") or 0) + (a[k].get("loose") or 0) for k in ("osm", "dem"))
+
+    def removed(area, stays, name):
+        """The question on the row, a frame of it, the Remove, and what went."""
+        ctx.ask("/packs/ui?show=true", "POST")
+        ctx.ask(f"/areas/ui?remove={area}", "POST")
+        f = ctx.ask(f"/areas/{area}/remove", timeout=120)
+        time.sleep(2.0)
+        r["frames"].append(ctx.window(name))
+        had, before = held(stays), on_disk()
+        ctx.ask(f"/areas/{area}", "DELETE", 300)
+        after = on_disk()
+        return {**{k: f.get(k) for k in ("frees", "shared", "ofFile", "unreadable", "line")}, "freed": before["files"] - after["files"],
+                "storage": before["storage"] - after["storage"], "neighbourLost": max(0, had - held(stays))}
+
+    a = put("T576 west", 0.05, 0.55)
+    b = put("T576 east", 0.45, 0.95)
+    ctx.ask("/packs/ui?show=true", "POST")
+    for name in LIST_SAYS:
+        ctx.ask(f"/areas/fixture/state?id={a}&as={name}", "POST", 120)
+        r["states"][name] = rows()[a].get("stateLine")
+        time.sleep(1.0)
+        r["frames"].append(ctx.window("list-" + name))
+
+    got = ctx.ask(f"/areas/fixture/cells?id={a}&fail={LIST_HELD_BACK}", "POST", 120)
+    ctx.ask("/areas/ui?detail=area:" + a, "POST")
+    time.sleep(2.0)
+    r["frames"].append(ctx.window("list-held-back"))
+    r["heldBack"] = {"blocks": len(got.get("blocks") or []), "line": rows()[a].get("stateLine"), "squares": (ctx.areas().get("outline") or {}).get("heldSquares")}
+    ctx.ask(f"/areas/{a}/retry", "POST", 120)
+    ctx.whole(a, "the area whose blocks were held back")
+
+    r["removed"]["beside"] = removed(a, b, "list-remove-beside")
+    c = put("T576 far", 1.3, 1.7)
+    r["removed"]["alone"] = removed(c, b, "list-remove-alone")
+
+    c = put("T576 far", 1.3, 1.7)
+    ctx.ask(f"/areas/fixture/unused?id={c}", "POST", 120)
+    ctx.ask("/packs/ui?show=false", "POST")
+    ctx.ask("/storage/ui?open=1&unused=1", "POST")
+    time.sleep(2.0)
+    r["frames"].append(ctx.window("storage-unused"))
+    had, before, line = held(b), on_disk(), (ctx.ask("/storage", timeout=120).get("unusedMaps") or {}).get("line")
+    x = ctx.ask("/storage/clear?store=unused", "POST", 300)
+    r["unused"] = {"line": line, "said": x.get("line"), "counted": x["counted"], "freed": before["files"] - on_disk()["files"],
+                   "left": ctx.ask("/storage", timeout=120).get("unusedMaps"), "neighbourLost": max(0, had - held(b))}
+    time.sleep(1.0)
+    r["frames"].append(ctx.window("storage-unused-removed"))
+    ctx.ask("/storage/ui?open=0", "POST")
+    bad = list_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T576
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
@@ -4300,6 +4434,7 @@ STEPS = {
     "unfinished": step_unfinished,  # T573b
     "asks": step_asks,  # T573c
     "edit-shape": step_edit_shape,  # T575
+    "list-states": step_list_states,  # T576
     "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a
     "pieces-on-use": step_pieces_on_use,  # T578b

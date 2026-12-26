@@ -1232,6 +1232,32 @@ class AnOlderAppFindsNoPublicHost(unittest.TestCase):  # T573b
             part.setup, part.restore, part.emu_reboot.before, part.STEPS["held-view"] = kept
 
 
+class ListStates(unittest.TestCase):
+    """T576."""
+    GONE = {"frees": 5000, "shared": 900, "ofFile": 0, "unreadable": False, "freed": 5000, "storage": 5000, "neighbourLost": 0}
+    GOOD = {"states": {"full": "Stopped: the phone is full", "network": "Paused: the network stopped answering", "closed": "Paused at 99%", "failing": "Stopped: it kept failing",
+                       "budget": "Stopped: over the storage budget", "nosource": "Stopped: no map source", "cap": "99% saved, Continue for more",
+                       "raise": "Map ready, detail not added", "done": None},
+            "downloading": ["Downloading: 4%", "Downloading: 60%", "Waiting"], "heldBack": {"blocks": 1, "line": "1 place could not be fetched", "squares": 1},
+            "removed": {"beside": GONE, "alone": {**GONE, "shared": 0}}, "unused": {"counted": 7000, "freed": 7000, "left": None, "neighbourLost": 0}}
+
+    def test_what_the_list_and_storage_get_wrong(self):
+        self.assertEqual(part.list_problems(self.GOOD), [])
+        self.assertEqual(sorted(self.GOOD["states"]), sorted(part.LIST_SAYS))
+        states = lambda **k: {"states": {**self.GOOD["states"], **k}}
+        gone = lambda which, **k: {"removed": {**self.GOOD["removed"], which: {**self.GOOD["removed"][which], **k}}}
+        for more, says in ((states(done="Saved"), "done: the row says 'Saved'"), (states(full=None), "full: the row says None"), (states(closed="Paused at 100%"), "Paused at 100%"),
+                           ({"downloading": ["Waiting"]}, "under way"), ({"downloading": ["Downloading: 4%", "Part saved"]}, "under way"),
+                           ({"heldBack": {"blocks": 3, "line": "3 place could not be fetched", "squares": 1}}, "held back"),
+                           ({"heldBack": {"blocks": 3, "line": "3 places could not be fetched", "squares": 0}}, "held back"),
+                           (gone("alone", freed=5100, storage=5000), "5000 bytes said and 5100 freed"), (gone("alone", storage=0), "Storage has 0 less"),
+                           (gone("beside", neighbourLost=2), "2 tiles of another area lost"), (gone("beside", shared=0), "nothing stays"),
+                           ({"unused": {**self.GOOD["unused"], "freed": 6999}}, "no saved area uses"), ({"unused": {**self.GOOD["unused"], "neighbourLost": 1}}, "no saved area uses")):
+            got = part.list_problems({**self.GOOD, **more})
+            self.assertEqual(len(got), 1, (says, got))
+            self.assertIn(says, got[0])
+
+
 class TheStandInIsRead(unittest.TestCase):
     def test_a_release_that_asks_the_host_for_the_description_has_it_already(self):  # T573b
         ctx, ran = mock.Mock(server="http://10.0.2.2:1"), []
