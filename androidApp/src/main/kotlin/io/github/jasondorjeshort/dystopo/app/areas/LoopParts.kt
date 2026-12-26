@@ -187,6 +187,10 @@ internal class LoopTaps(
     }
 }
 
+/** T573c: the record of [all] that an ask for [area] goes to; [of]: the ask is a row's own, of that id. Pure. */
+@Suppress("UNUSED_PARAMETER")
+internal fun recordFor(all: List<Areas.Record>, area: AreaOfInterest, of: String? = null): Areas.Record? = area.id.let { id -> all.firstOrNull { it.id == id } }
+
 /**
  * T573a: the record of [area] once it is asked for; [old] is the one it has. An area that is there keeps all it holds and stays finished if
  * it is. Added detail that waited begins. The cancel is the loop's to take back ([Reconciler.tap]). Pure.
