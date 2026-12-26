@@ -86,9 +86,9 @@ internal class BlockPhone(dir: File) {
     fun carry(e: ReleaseLog.Entry) = releases.finish(e) { freeNamed(store, it, ::plan, list.lock) }
 
     /** The bytes that the Remove of [r] freed. */
-    fun remove(r: Areas.Record): Long {
+    fun remove(r: Areas.Record, kind: ReleaseLog.Kind = ReleaseLog.Kind.REMOVE): Long {
         val before = bytes()
-        val out = releases.act(ReleaseLog.Kind.REMOVE, r.id, byCaller = true) { l -> l.filter { it.id != r.id } }
+        val out = releases.act(kind, r.id, byCaller = true) { l -> l.filter { it.id != r.id } }
         (out as ReleaseLog.Outcome.Done).entry?.let(::carry)
         return before - bytes()
     }
@@ -129,9 +129,9 @@ class RemoveFigureTest {
     private fun BlockPhone.bytesOf(r: Areas.Record) = asked(r).let { w -> store.all().filter { !it.isTrunkFile }.sumOf { h -> w.depth(h.key)?.let { store.bytesOf(h, to = it) } ?: 0L } }
 
     /** The figure, then the act: they are the same but for the few bytes of index of a file written anew. */
-    private fun BlockPhone.removed(r: Areas.Record, what: String): RemoveFigure {
+    private fun BlockPhone.removed(r: Areas.Record, what: String, kind: ReleaseLog.Kind = ReleaseLog.Kind.REMOVE): RemoveFigure {
         val f = figure(r)
-        val freed = remove(r)
+        val freed = remove(r, kind)
         assertTrue(abs(f.frees - freed) <= freed / 50, "$what: it says ${f.frees}, and $freed went")
         assertEquals(f.frees == 0L, freed == 0L, what)
         assertNothingLost(what)
@@ -200,6 +200,100 @@ class RemoveFigureTest {
         assertTrue(f.frees > 0L && f.shared > 0L, f.line)
     }
 
+    /** Beside an area that wants none of it, every block goes that the other does not ask for, at any detail of the two: whole cells keep nothing. */
+    @Test
+    fun nothingThatOnlyItAskedForStaysBesideAnother() {
+        for (mine in DETAILS) for (its in DETAILS) for (kind in listOf(ReleaseLog.Kind.REMOVE, ReleaseLog.Kind.TRIP)) {
+            val what = "${mine.key} beside ${its.key}, ${kind.key}"
+            val ph = phone()
+            val r = ph.add(rec("a", 330.3, 720.3, 331.7, 720.7, mine))
+            val b = ph.add(rec("b", 332.3, 720.3, 332.7, 720.7, its))
+            val f = ph.removed(r, what, kind)
+            assertTrue(f.frees > 0L, what)
+            val asked = ph.asked(b)
+            for ((k, d) in ph.depths()) assertTrue(d != null && d <= (asked.depth(k) ?: -1), "$what: $k is here to z$d, and the other asks for z${asked.depth(k)}")
+        }
+    }
+
+    /** A trip deleted while its corridor comes leaves none of the half that came, beside an area whose whole cells reach over it. */
+    @Test
+    fun aTripCutWhileItCameLeavesNothingOfItsOwn() {
+        for (its in DETAILS) for (half in 0..1) {
+            val what = "beside ${its.key}, half $half"
+            val ph = phone()
+            val b = ph.add(rec("b", 330.3, 720.3, 330.7, 720.7, its))
+            val t = ph.add(rec("t", 330.5, 720.45, 332.6, 720.55, AreaDetail.FULL, tripId = "t1").copy(state = "partial"), BlockSet.EMPTY)
+            for ((k, d) in ph.asked(t).walk().filter { !it.first.isTrunk }.filterIndexed { i, _ -> i % 2 == half }) {
+                val here = ph.store.files(k)
+                if (here.any { (it.copy.depth ?: -1) >= d }) continue
+                val ids = here.map { it.id }
+                ph.save(k, d)
+                ph.store.delete(ids)
+            }
+            assertTrue(ph.remove(t, ReleaseLog.Kind.TRIP) > 0L, what)
+            ph.assertNothingLost(what)
+            val asked = ph.asked(b)
+            for ((k, d) in ph.depths()) assertTrue(d != null && d <= (asked.depth(k) ?: -1), "$what: $k is here to z$d, and the area asks for z${asked.depth(k)}")
+        }
+    }
+
+    /** A record's id may differ from its area's, and even be another record's area's: the figure, the act, the row and the unused maps go by the record's. */
+    @Test
+    fun aRecordGoesByItsOwnId() {
+        val ph = phone()
+        val r = rec("a", 330.3, 720.3, 331.7, 720.7)
+        assertTrue(r.id != r.area.id)
+        ph.add(r)
+        val b = ph.add(rec(r.area.id, 340.3, 720.3, 341.7, 720.7))
+        assertEquals(listOf(b.id, r.id).sorted(), OfflineMapList.rows(OfflineMapList.Inputs(records = ph.all)).mapNotNull { it.recordId }.sorted())
+        fun unused() = unusedMaps(ph.store, ph.state(ph.all), ph.wants, open = false)
+        assertNull(unused())
+        val f = ph.removed(r, "an id of its own")
+        assertTrue(f.frees > 0L && f.shared == 0L, f.line)
+        assertEquals(listOf(b), ph.all)
+        assertNull(unused())
+        assertTrue(ph.depths().isNotEmpty())
+    }
+
+    /** Whoever stays keeps all that he had and may use: one in blocks, an older one its whole cells, a trip's corridor, a country's roads. */
+    @Test
+    fun whoeverStaysKeepsWhatHeUses() {
+        val roads = rec("r", 330.1, 720.1, 331.9, 720.9).let { it.copy(area = it.area.copy(minZoom = 7, maxZoom = 7, demMaxZoom = null)) }
+        val beside = listOf(
+            "in blocks" to rec("b", 331.6, 720.3, 332.7, 720.7),
+            "older" to rec("b", 332.3, 720.3, 332.7, 720.7, blocksOnly = false),
+            "less detail" to rec("b", 330.2, 720.2, 332.7, 720.8, AreaDetail.LESS),
+            "a trip" to rec("b", 331.2, 720.45, 332.6, 720.55, tripId = "t1"),
+            "roads" to roads,
+        )
+        for ((who, b) in beside) for (kind in listOf(ReleaseLog.Kind.REMOVE, ReleaseLog.Kind.TRIP)) {
+            val what = "$who, ${kind.key}"
+            val ph = phone()
+            val uses = if (b.blocksOnly) ph.asked(b) else ph.wants.most(listOf(b))
+            ph.add(b, uses)
+            for ((k, d) in uses.walk()) if (k.isTrunk) ph.save(k, d) // the overview above the blocks
+            val r = ph.add(rec("a", 330.3, 720.3, 331.7, 720.7, AreaDetail.FULL))
+            val had = ph.depths()
+            ph.removed(r, what, kind)
+            val left = ph.depths()
+            for ((k, d) in uses.walk()) if (had[k] != null) assertTrue((left[k] ?: -1) >= minOf(d, had[k]!!), "$what: $k was here to z${had[k]}, is to z${left[k]}, used to z$d")
+        }
+    }
+
+    /** With a list that cannot be read whole no act deletes a block, whichever it is. */
+    @Test
+    fun aListNotReadLosesNothing() {
+        for (kind in listOf(ReleaseLog.Kind.REMOVE, ReleaseLog.Kind.TRIP)) {
+            val ph = phone()
+            val r = ph.add(rec("a", 330.3, 720.3, 331.7, 720.7))
+            ph.add(rec("b", 332.3, 720.3, 332.7, 720.7))
+            val had = ph.depths()
+            ph.state = { ListState(it, ready = true, partlyRead = false, unreadable = 1) }
+            (ph.releases.act(kind, r.id, byCaller = true) { l -> l.filter { it.id != r.id } } as? ReleaseLog.Outcome.Done)?.entry?.let(ph::carry)
+            assertEquals(had, ph.depths(), kind.key)
+        }
+    }
+
     /** A map file's blocks are the file's: they stay whoever else asks for their ground. */
     @Test
     fun whatAFileBroughtStays() {
@@ -238,6 +332,8 @@ class RemoveFigureTest {
         assertEquals("Frees nothing: none of it is on this phone.", RemoveFigure(0L, 0L, 0L).line)
     }
 }
+
+private val DETAILS = listOf(AreaDetail.LESS, AreaDetail.MEDIUM, AreaDetail.FULL)
 
 /** T576: Storage's "Maps no saved area uses": counted only when it is sure, and exactly what is counted goes. */
 class UnusedMapsTest {
