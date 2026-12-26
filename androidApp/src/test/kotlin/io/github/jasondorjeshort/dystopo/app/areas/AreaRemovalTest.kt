@@ -306,7 +306,7 @@ class AreaRemovalTest {
         assertTrue(gone(AreaDetail.LESS, AreaDetail.FULL).isEmpty, "more detail names nothing by itself")
         // So the act asks no more than that.
         val areas = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/Areas.kt").readText()
-        assertTrue("letGo(ReleaseLog.Kind.DETAIL, old.id, done = " in areas, "the sets alone say what goes")
+        assertTrue("letGo(kind, old.id, done = " in areas, "the sets alone say what goes")
     }
 
     /** T573a: the tiles of an area that an act took off the list stay until that is on the disk, and so do those of one it changed. */

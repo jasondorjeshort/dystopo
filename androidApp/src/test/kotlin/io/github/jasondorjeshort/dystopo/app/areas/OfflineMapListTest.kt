@@ -275,7 +275,7 @@ class OfflineMapListTest {
         val i = L.Inputs(packs = listOf(usable))
         val row = L.rows(i).single()
         assertEquals(p, row.name)
-        assertEquals(listOf(L.SHOW_ON_MAP, L.START_HERE, L.REMOVE), row.actions)
+        assertEquals(listOf(L.SHOW_ON_MAP, L.START_HERE, L.EDIT_SHAPE, L.REMOVE), row.actions)
         assertEquals(L.RemovePlan(deletePack = p), L.removePlan(row, i))
         assertTrue(L.NEVER_CLEARED in row.detail && L.HOLDS_ALL in row.detail, row.detail.toString())
         assertTrue(row.detail.none { it.startsWith("From ") }, "a pack with no record says nothing of where it came from")
@@ -311,7 +311,7 @@ class OfflineMapListTest {
         val i = L.Inputs(records = listOf(rec("a0001", p, 1)))
         val row = L.rows(i).single()
         assertEquals("Not on this phone", row.state)
-        assertEquals(listOf(L.SHOW_ON_MAP, L.REMOVE), row.actions)
+        assertEquals(listOf(L.SHOW_ON_MAP, L.EDIT_SHAPE, L.REMOVE), row.actions)
         assertEquals(L.RemovePlan(records = listOf("a0001")), L.removePlan(row, i))
     }
 
@@ -325,7 +325,7 @@ class OfflineMapListTest {
         assertEquals("May be cleared", rows.getValue(L.AREA + "a0003").state)
         assertTrue(L.KEEP in rows.getValue(L.AREA + "a0003").actions)
         assertEquals("Needs a newer app", rows.getValue(L.AREA + "a0004").state)
-        assertEquals(listOf(L.SHOW_ON_MAP, L.REMOVE), rows.getValue(L.AREA + "a0004").actions)
+        assertEquals(listOf(L.SHOW_ON_MAP, L.EDIT_SHAPE, L.REMOVE), rows.getValue(L.AREA + "a0004").actions)
         assertEquals(p, rows.getValue(L.PACK + p).name, "the unreadable record does not name the pack's row")
     }
 
@@ -350,7 +350,7 @@ class OfflineMapListTest {
         assertEquals(L.RemovePlan(dismissRegion = p), L.removePlan(L.rows(failed).single(), failed))
         assertTrue(L.rows(L.Inputs(regionJob = L.RegionJob(p, "done"))).isEmpty(), "a finished region job is its pack's row, not one of its own")
         val downloading = L.Inputs(regionJob = L.RegionJob(p, "downloading", bounds = listOf(-121.76, 46.77, -121.70, 46.80)), jobs = listOf(L.Job(p, "running", "downloading", percent = 10.0)))
-        assertEquals(listOf(L.SHOW_ON_MAP, L.REMOVE), L.rows(downloading).single().actions, "the region's box while its download runs")
+        assertEquals(listOf(L.SHOW_ON_MAP, L.EDIT_SHAPE, L.REMOVE), L.rows(downloading).single().actions, "the region's box while its download runs")
     }
 
     @Test
@@ -370,7 +370,7 @@ class OfflineMapListTest {
         val i = L.Inputs(packs = listOf(usable), catalog = mapOf(p to CatalogStatus.UPDATE), active = p)
         val row = L.rows(i).single()
         assertEquals("Update available", row.state)
-        assertEquals(listOf(L.SHOW_ON_MAP, L.UPDATE, L.REMOVE), row.actions, "the primary pack has no Start here")
+        assertEquals(listOf(L.SHOW_ON_MAP, L.UPDATE, L.EDIT_SHAPE, L.REMOVE), row.actions, "the primary pack has no Start here")
         assertTrue(L.STARTS_HERE in row.detail)
         // T361: the owner's name, and the line that is true since depth comes first (T354).
         assertEquals("Start here", L.START_HERE)
@@ -396,7 +396,7 @@ class OfflineMapListTest {
         val queued = row(queuedIn)
         assertEquals("Update queued", queued.state)
         assertEquals(L.Tone.BUSY, queued.tone)
-        assertEquals(listOf(L.SHOW_ON_MAP, L.REMOVE), queued.actions, "no second Update while it waits")
+        assertEquals(listOf(L.SHOW_ON_MAP, L.EDIT_SHAPE, L.REMOVE), queued.actions, "no second Update while it waits")
         assertTrue(L.REMOVE_STOPS_ONLY in queued.detail)
         assertTrue(OLDER_NOTE !in queued.detail, "the older note's \"Update downloads ...\" is not offered while it waits")
         assertTrue(OLDER_NOTE in before.detail)
@@ -509,7 +509,7 @@ class OfflineMapListTest {
         val counting = L.rows(L.Inputs(records = listOf(r), lowerings = listOf(Areas.Lowering("a0003", "Less detail", 0)), indexing = true)).single()
         assertEquals(L.LOWERING, counting.state)
         assertTrue(L.INDEXING_LINE in counting.detail, counting.detail.toString())
-        assertEquals(listOf(L.SHOW_ON_MAP, L.REMOVE), counting.actions)
+        assertEquals(listOf(L.SHOW_ON_MAP, L.EDIT_SHAPE, L.REMOVE), counting.actions)
         val freeing = L.rows(L.Inputs(records = listOf(r), lowerings = listOf(Areas.Lowering("a0003", "Less detail", 0, done = 1200, total = 4000)))).single()
         assertTrue("Freeing: 1,200 of 4,000 tiles" in freeing.detail, freeing.detail.toString())
         assertTrue(L.DETAIL_WORDS.none { it in L.AREA_WORDS })
@@ -825,7 +825,7 @@ class OfflineMapListTest {
         val row = rowOf(inBlocks, stands(speaks = false), i)
         assertEquals(L.UPDATE_QUEUED, row.state)
         assertTrue("Starts by itself once the maps on this phone are tidied." in row.detail && L.QUEUED_FOR_COUNT !in row.detail, row.detail.toString())
-        assertEquals(listOf(L.SHOW_ON_MAP, L.REMOVE), row.actions)
+        assertEquals(listOf(L.SHOW_ON_MAP, L.EDIT_SHAPE, L.REMOVE), row.actions)
         assertEquals(L.WAITING, rowOf(inBlocks.copy(state = "pending"), null, i).state)
         assertTrue(L.QUEUED_FOR_TIDYING !in rowOf(inBlocks, null, i.copy(areaQueued = emptySet())).detail)
         assertTrue("the disk is gone" in rowOf(inBlocks, stands(), L.Inputs(areaQueued = setOf("a0001"), trouble = "the disk is gone")).detail)
@@ -845,7 +845,7 @@ class OfflineMapListTest {
         val row = rowOf(r, stands(newer = 3), i)
         assertEquals(L.UPDATE_QUEUED, row.state)
         assertTrue(RESUME_STALLED in row.detail && "Continues by itself in about 2 min" in row.detail, row.detail.toString())
-        assertEquals(listOf(L.SHOW_ON_MAP, L.UPDATE_NOW, L.REMOVE), row.actions)
+        assertEquals(listOf(L.SHOW_ON_MAP, L.UPDATE_NOW, L.EDIT_SHAPE, L.REMOVE), row.actions)
         // After a stop by the system it goes on with the system's job, else with the user: then no line says that it would.
         fun line(byItself: Boolean) = rowOf(r.copy(error = RESUME_PAUSED), stands(newer = 3), i.copy(stopped = true, byItself = byItself)).detail
         assertTrue(line(true).any { it.startsWith("Continues") } && RESUME_PAUSED in line(true))
