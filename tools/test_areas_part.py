@@ -386,6 +386,17 @@ class BlocksMove(unittest.TestCase):
         got = part.kept({"s/osm@v1/12/662/1444.pbf": there(b"nw"), "s/osm@v1/13/1324/2888.pbf": there(b"deep"), "s/osm@v1/13/1324/2892.pbf": there(b"aside")}, now)
         self.assertEqual([got[k] for k in ("lost", "deep", "changed", "blocks", "examples")], [1, 1, 0, 2, ["s/osm@v1/13/1324/2888.pbf"]])
 
+    def test_a_staged_file_is_read_by_what_it_holds_whatever_depth_it_names(self):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w") as t:
+            data = self.block({0: b"root", 1: b"nw", 5: b"deep"}, y=722)
+            m = tarfile.TarInfo(f"{part.BLOCKS}/staging/osm/ab/11-331-722_12_2_9.dyb1")
+            m.size = len(data)
+            t.addfile(m, io.BytesIO(data))
+        before = {"s/osm@v1/13/1324/2888.pbf": {"loose": hashlib.sha256(b"deep").hexdigest(), "blocks": [], "deep": 0}}
+        got = part.kept(before, part.tiles_on_disk(out.getvalue()))
+        self.assertEqual([got[k] for k in ("lost", "deep", "blocks")], [0, 0, 1])
+
 
 class RoutePieces(unittest.TestCase):
     def test_what_search_over_the_shards_gets_wrong(self):

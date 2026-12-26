@@ -2014,7 +2014,8 @@ def block_tiles(data):
 
 def tiles_on_disk(tar):
     """Every tile of a tar of the two stores (its bytes, or a stream of them) by the name it has loose: {key: {"loose": hash or None, "blocks": [hashes], "deep": n}}.
-    `deep` counts block files that have it below the depth their name says: the app does not read it there."""
+    `deep` counts block files that have it below the depth their name says: the app does not read it there.
+    A staged file is read by its own index, whatever depth it names: it may hold tiles below it."""
     out = {}
 
     def at(key):
@@ -2031,7 +2032,7 @@ def tiles_on_disk(tar):
                 depth = m.name.rsplit("/", 1)[-1].split("_")[1]  # n: kept aside, read by what it holds
                 for z, x, y, ext, b in tiles:
                     tile = at(f"{copy}/{z}/{x}/{y}.{ext}")
-                    if depth != "n" and z > int(depth):
+                    if "/staging/" not in m.name and depth != "n" and z > int(depth):
                         tile["deep"] += 1
                     else:
                         tile["blocks"].append(hashlib.sha256(b).hexdigest())
