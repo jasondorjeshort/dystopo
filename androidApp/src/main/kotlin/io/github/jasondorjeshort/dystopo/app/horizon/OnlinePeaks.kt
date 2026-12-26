@@ -372,13 +372,12 @@ object OnlinePeaks {
             sets.entries.sumOf { (z, s) -> s.size * AreaManifest.estimate(AreaManifest.ROUTE_OSM, z) }, fetchedBytes = allBytes,
         )
         val named = area.withName(name)
-        Areas.saveManifest(
-            AreaManifest(
-                area.id, name, named, AreaManifest.STATUS_READY, listOf(item), source = if (direct) "phone (public sources)" else "phone",
-                generatedAt = java.time.Instant.now().toString(),
-            ),
+        val manifest = AreaManifest(
+            area.id, name, named, AreaManifest.STATUS_READY, listOf(item), source = if (direct) "phone (public sources)" else "phone",
+            generatedAt = java.time.Instant.now().toString(),
         )
         val saved = synchronized(Areas) {
+            Areas.saveManifest(manifest) // T573c: with its row, for a Remove of the same view may be under way
             Areas.put(Areas.Record(
                 id = area.id, name = name, area = named, createdAt = old?.createdAt ?: System.currentTimeMillis(), pinned = true, state = "done",
                 source = fetcher.server, bytes = allBytes, estimateBytes = allBytes, tiles = total, downloadMs = (old?.downloadMs ?: 0L) + ms,

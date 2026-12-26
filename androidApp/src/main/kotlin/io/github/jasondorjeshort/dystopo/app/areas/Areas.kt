@@ -1221,15 +1221,20 @@ object Areas : VersionPins {
 
     fun manifestFile(id: String) = File(dir, "$id.json")
 
+    /** T573c: one manifest is written at a time: two of one id would share the second file. */
+    private val manifestWrites = Any()
+
     /** T573c: whole or not at all: where it cannot be written, or a kill falls in it, the file from before stands. */
     fun saveManifest(m: AreaManifest) {
         val f = manifestFile(m.id)
-        runCatching {
-            ReplaceFile.write(f, MiniJson.encode(m.json()))
-            synchronized(manifestMemo) { manifestMemo[m.id] = Triple(f.lastModified(), f.length(), m) }
-        }.onFailure {
-            Log.w(TAG, "saving manifest ${m.id} failed", it)
-            File(f.path + ReplaceFile.TMP_SUFFIX).delete()
+        synchronized(manifestWrites) {
+            runCatching {
+                ReplaceFile.write(f, MiniJson.encode(m.json()))
+                synchronized(manifestMemo) { manifestMemo[m.id] = Triple(f.lastModified(), f.length(), m) }
+            }.onFailure {
+                Log.w(TAG, "saving manifest ${m.id} failed", it)
+                File(f.path + ReplaceFile.TMP_SUFFIX).delete()
+            }
         }
     }
 

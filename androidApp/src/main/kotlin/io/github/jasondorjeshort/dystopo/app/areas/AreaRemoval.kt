@@ -86,9 +86,14 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
         letGo = entry
         if (kept) return linkedMapOf("kept" to r.id, "ended" to ended?.toList(), "ms" to System.currentTimeMillis() - t0)
         AreaLoop.removed(r.id) // T573a: its download ends, and its tap goes with it
-        val items = itemsAtRemove(r, manifest(r.id), ::manifestOf) // T151: read before the file goes (it was deleted first, so the manifest was always remade)
-        manifestFile(r.id).delete()
-        java.io.File(manifestFile(r.id).path + io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile.TMP_SUFFIX).delete() // T573c: what a kill in its write left
+        val takeManifest = {
+            if (!ownManifest(r, all())) null else manifest(r.id).also { // T151: read before the file goes (it was deleted first, so the manifest was always remade)
+                manifestFile(r.id).delete()
+                java.io.File(manifestFile(r.id).path + io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile.TMP_SUFFIX).delete() // T573c: what a kill in its write left
+            }
+        }
+        // T573c: a sky view's read writes its manifest and its row under this lock, so the file here is the removed row's or, with a new row of its id, that one's.
+        val items = itemsAtRemove(r, if (peakNames(r)) synchronized(this) { takeManifest() } else takeManifest(), ::manifestOf)
         AreaDownload.fetchedFile(r.id).delete() // T443b
         raiseManifestFile(r.id).delete() // T386
         AreaDownload.updateManifestFile(r.id).delete() // T407
@@ -144,12 +149,12 @@ internal fun itemsAtRemove(r: Areas.Record, m: AreaManifest?, made: (Areas.Recor
     if (m == null && io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(r)) listOf(TilesItem(io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE, "pbf", "/osm/{z}/{x}/{y}.pbf", AreaPins.cover(r.area), 0))
     else (m ?: made(r))?.items?.filterIsInstance<TilesItem>()
 
-/** T573c: the sky views whose names stay when the view [gone] goes, of the list [now]. Pure, tested. */
+/** T573c: the sky views whose names stay when the view [gone] goes, of the list [now]: all but itself. One of its id is another row, made again since. Pure, tested. */
 internal fun viewsWithout(gone: Areas.Record, now: List<Areas.Record>): List<Areas.Record> =
-    now.filter { it.id != gone.id && io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(it) }
+    now.filter { it !== gone && io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(it) }
 
-/** T573c: whether the manifest under the id of [r], which goes, is its own to read and delete, by the list [now]. Pure, tested. */
-internal fun ownManifest(r: Areas.Record, now: List<Areas.Record>): Boolean = true
+/** T573c: whether the manifest under the id of [r], which goes, is its own to read and delete, by the list [now]: not where a sky view was made again under that id. Pure, tested. */
+internal fun ownManifest(r: Areas.Record, now: List<Areas.Record>): Boolean = !io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(r) || now.none { it.id == r.id }
 
 /** T573c: the loose tiles [byPrefix] of an area that goes leave the [cache], but for those that stay ([keptAtRemove]); the [reads] are asked again before each chunk, outside the cache's lock. Tested. */
 internal fun clearLeft(
