@@ -76,6 +76,19 @@ internal class WantedBlocks(
     @Synchronized
     fun most(of: List<Areas.Record>): BlockSet = of.filter { it.pack == null && !Areas.peakNames(it) }.fold(BlockSet.EMPTY) { all, r -> all.plus(askOf(r).reach) }
 
+    // T575
+    /**
+     * The blocks that the loop asks for by the area [record] of [before] and by none of [after], the list once its shape is changed. Another area that
+     * may have loose tiles counts for all it may have brought ([most]): what it holds beyond its blocks goes with its own Remove.
+     */
+    @Synchronized
+    fun outgrown(before: List<Areas.Record>, after: List<Areas.Record>, record: String): BlockSet {
+        val there = before.mapTo(HashSet()) { it.id }
+        val (old, exact) = after.partition { it.id in there && it.id != record && !it.blocksOnly }
+        return loops(before.filter { it.id == record }).minus(loops(exact).plus(most(old)))
+    }
+    // end T575
+
     private fun loops(records: List<Areas.Record>): BlockSet = Blocks.wanted(records.mapNotNull(::keptAsk), Blocks.ELEVATION_TOP)
 
     /** T573a: what a download of [r] alone takes, as [Now.commits] counts it. */

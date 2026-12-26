@@ -93,6 +93,7 @@ class EditShapeTest {
             override fun saved() = ReleaseList.Saved(savedIds, book.count)
             override val saveBytes = 100L
             override fun wanted(list: List<Areas.Record>) = wanted.most(list)
+            override fun outgrown(before: List<Areas.Record>, after: List<Areas.Record>, record: String) = wanted.outgrown(before, after, record)
             override fun wanted(list: List<Areas.Record>, record: String) = wanted.most(list.filter { it.id == record })
         }
         val releases = ReleaseLog(File(at, "releases"), list, now = { clock })
@@ -157,7 +158,7 @@ class EditShapeTest {
             val e = AreaEdit(r, area) { loop.lacks(AreaAsk.of(area)) }
             val ask = AreaAsk.of(area)
             val down = if (e.fetches) areaFetch(loop.asked(ask), loop.cost(ask, instead = r.id)) else null
-            val gone = list.letsGo(book.all, afterEdit(book.all, r.id, e.record(r, r.name, raise = false)), r.id)
+            val gone = list.letsGo(book.all, afterEdit(book.all, r.id, e.record(r, r.name, raise = false)), r.id, ReleaseLog.Kind.SHAPE)
             val cost = EditCost(down, freedBytes(store, gone, afterEdit(book.all, r.id, e.record(r, r.name, raise = false))), gone)
             val before = bytes()
             requests.clear()
@@ -226,6 +227,21 @@ class EditShapeTest {
         ph.assertAsShown(d)
         ph.assertHeldIsWanted()
         assertTrue(BlockKey(BlockLayer.MAP, 11, 331, 720).let { k -> ph.store.files(k).isEmpty() })
+    }
+
+    /** An older area beside it that may have loose tiles keeps what its download may have brought, whole cells; one in blocks alone only its blocks. */
+    @Test
+    fun whatAnOlderNeighbourMayHoldIsNotLetGo() {
+        val wanted = WantedBlocks { emptyList() }
+        fun rec(a: AreaOfInterest, blocks: Boolean) = Areas.Record(a.id, "Paradise", a, 1, state = "done", blocksOnly = blocks)
+        val old = rec(poly(330.3, 720.3, 331.7, 720.7), true)
+        val new = rec(one(), true)
+        val beside = poly(332.3, 720.3, 332.7, 720.7)
+        val k = BlockKey(BlockLayer.MAP, 11, 331, 720)
+        fun gone(b: Areas.Record) = wanted.outgrown(listOf(old, b), listOf(new, b), old.id).shallowest(k)
+        assertEquals(11, gone(rec(beside, true)))
+        assertEquals(wanted.of(rec(beside, false)).depth(k)?.let { if (it >= 14) null else it + 1 } ?: 11, gone(rec(beside, false)))
+        assertTrue(wanted.outgrown(listOf(old), listOf(old), old.id).isEmpty)
     }
 
     @Test
@@ -345,7 +361,7 @@ class EditShapeTest {
         val line = a.copy(shape = AreaShape.Corridor(listOf(AreaPoint(46.78, -121.74), AreaPoint(46.80, -121.72)), 500.0))
         assertEquals(EDIT_TRIP, why(r.copy(area = line)))
         val c = Countries.all.first()
-        assertEquals("This area is a whole country or state. Remove it, or download a drawn area beside it.", why(r.copy(area = a.copy(shape = AreaShape.Polygon(c.rings, c.toleranceM)))))
+        assertEquals("This area is a whole country or state. Remove it, or download a drawn area beside it.", why(r.copy(area = a.copy(shape = AreaShape.Polygon(c.rings.map { AreaOfInterest.openRing(it) }, c.toleranceM)))))
         val two = a.copy(shape = AreaShape.Polygon(listOf(ring(330.1, 720.1, 330.3, 720.3), ring(330.6, 720.6, 330.8, 720.8))))
         assertEquals("This area has more than one outline and cannot be edited here. Remove it, or download a new one.", why(r.copy(area = two)))
         assertEquals("This area's map came as a file, and its shape cannot be changed yet. Download an area here instead.", why(r, file = true))
@@ -383,7 +399,9 @@ class EditShapeTest {
         assertNull(w.holding, "what it holds of the new shape its blocks say")
         val back = WantBook().adopt(book.store).single()
         assertEquals(n.id, back.id)
-        assertEquals(area.shape, back.area.shape)
+        val (is_, was) = listOf(back.area, area).map { (it.shape as AreaShape.Polygon).rings.single() }
+        assertEquals(was.size, is_.size)
+        for ((a, b) in is_.zip(was)) assertTrue(abs(a.lat - b.lat) < 1e-6 && abs(a.lon - b.lon) < 1e-6, "$a, $b: a want's shape has 7 decimals")
         assertEquals("partial", back.state)
     }
 

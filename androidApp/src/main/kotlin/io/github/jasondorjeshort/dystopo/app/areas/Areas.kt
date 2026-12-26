@@ -1061,6 +1061,7 @@ object Areas : VersionPins {
         override fun saved(): ReleaseList.Saved? = synchronized(lock) { load(); onDisk?.takeIf { listState().mayRelease } }
         override val saveBytes: Long get() = wantFiles.store.length()
         override fun wanted(list: List<Record>): BlockSet = wantedBlocks.most(list)
+        override fun outgrown(before: List<Record>, after: List<Record>, record: String): BlockSet = wantedBlocks.outgrown(before, after, record) // T575
         override fun wanted(list: List<Record>, record: String): BlockSet = wanted(list.filter { it.id == record })
     }
 

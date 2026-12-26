@@ -43,6 +43,9 @@ internal interface ReleaseList<L : Any> {
     fun wanted(list: L): BlockSet
     fun wanted(list: L, record: String): BlockSet
 
+    /** T575: the blocks that [record] of [before] asks for and no area of [after] does, where its shape was changed ([WantedBlocks.outgrown]). */
+    fun outgrown(before: L, after: L, record: String): BlockSet = BlockSet.EMPTY
+
     class Saved(val ids: Set<String>, val count: Long)
 }
 
@@ -140,7 +143,7 @@ internal class ReleaseLog<L : Any>(
             }
             try {
                 val after = change(before)
-                val gone = files ?: list.letsGo(before, after, record)
+                val gone = files ?: list.letsGo(before, after, record, kind)
                 made = if (gone.isEmpty && owner == null) null else entry(kind, list.nextCount, record, gone, owner)
                 made?.let { write(it, byCaller) }?.let { undo(); return Outcome.Failed(it) }
                 list.put(after, before)
@@ -310,6 +313,11 @@ internal fun freeNamed(store: BlockStore, e: ReleaseLog.Entry, plan: () -> Block
 }
 
 // T575
-/** What an act that makes [after] of the list [before] lets go by its [record]: what that alone wanted and wants no more. The act and the figure shown before it ([freedBytes]) both go by this. */
-internal fun <L : Any> ReleaseList<L>.letsGo(before: L, after: L, record: String): BlockSet = wanted(before).minus(wanted(after)).intersect(wanted(before, record))
+/**
+ * What an act of [kind] that makes [after] of the list [before] lets go by its [record]: what that alone wanted and wants no more. The act and the
+ * figure shown before it ([freedBytes]) both go by this. [ReleaseList.wanted] is what an area wants at most, whole cells, and the new shape's cells
+ * reach over the blocks beside it: a changed shape lets go of those it asks for no more as well ([ReleaseList.outgrown]), else they stay for nobody.
+ */
+internal fun <L : Any> ReleaseList<L>.letsGo(before: L, after: L, record: String, kind: ReleaseLog.Kind): BlockSet =
+    wanted(before).minus(wanted(after)).intersect(wanted(before, record)).let { if (kind == ReleaseLog.Kind.SHAPE) it.plus(outgrown(before, after, record)) else it }
 // end T575

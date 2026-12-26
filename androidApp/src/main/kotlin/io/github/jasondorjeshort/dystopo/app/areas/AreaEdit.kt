@@ -222,7 +222,7 @@ internal fun Areas.editCost(e: AreaEdit): EditCost {
     val downloads = if (e.fetches && OnlineService.get(app).fetcher != null) areaFetch(AreaLoop.asked(ask), AreaLoop.cost(ask, instead = e.old.id)) else null
     val before = all()
     val after = afterEdit(before, e.old.id, e.record(e.old, e.old.name, raise = false))
-    val gone = releaseList.letsGo(before, after, e.old.id)
+    val gone = releaseList.letsGo(before, after, e.old.id, ReleaseLog.Kind.SHAPE)
     // The new area is on neither list for the pins, so what it keeps is asked of its own tiles ([looseGone]).
     return EditCost(downloads, freedBytes(OnlineService.get(app).blocks, gone, after) + (looseGone(e.old, e, e.old.id)?.let { cache.bytesWhere(pinned = null, matches = it) } ?: 0L), gone)
 }
