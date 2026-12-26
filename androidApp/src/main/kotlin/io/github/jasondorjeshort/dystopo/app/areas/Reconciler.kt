@@ -428,10 +428,10 @@ internal class Reconciler(
     val at: String? get() = pass?.area?.id
 
     /** Whether a run is under way or about to begin. */
-    val busy: Boolean get() = false
+    val busy: Boolean get() = coalescer.queued || running.isLocked
 
     /** Stopped by the system or the user: nothing goes on until one of those who may begin it wakes the loop ([Waker]). */
-    val isStopped: Boolean get() = false
+    val isStopped: Boolean get() = synchronized(pauses) { paused && !lifted }
 
     /** How [id] stands; null where the list cannot be read or there is no such area. */
     fun standing(id: String): AreaStanding? {
@@ -532,7 +532,7 @@ internal class Reconciler(
         if (paused) return false
         passed += area.id
         if (!areas.began(area, tap, cause)) {
-            asks.drop(area.id)
+            if (tap != null) asks.drop(area.id, tap) // one made since stays
             return true
         }
         if (cause == Cause.REFRESH) refreshed += area.id

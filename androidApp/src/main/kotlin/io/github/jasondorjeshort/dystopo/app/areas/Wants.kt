@@ -163,14 +163,24 @@ internal class WantFiles(val dir: File, private val clock: () -> Long = System::
 
 /** T573a: puts what [book] has on the disk ([save]); a save that failed is made up for by the next one, whether or not that changes anything. */
 internal class WantSaves(private val book: WantBook, private val save: (WantStore) -> Unit) {
+    private var onDisk: WantStore? = null
+
     /** The store as it is on the disk now was read or written by somebody else. */
-    fun isSaved(): Unit = TODO("T573a")
+    fun isSaved() { onDisk = book.store }
 
     /** The [records] into the store and onto the disk. */
-    fun write(records: Collection<Areas.Record>): Unit = TODO("T573a")
+    fun write(records: Collection<Areas.Record>) {
+        book.sync(records)
+        write()
+    }
 
     /** The store as it is. */
-    fun write(): Unit = TODO("T573a")
+    fun write() {
+        val s = book.store
+        if (s === onDisk) return
+        save(s)
+        onDisk = s
+    }
 }
 
 /**

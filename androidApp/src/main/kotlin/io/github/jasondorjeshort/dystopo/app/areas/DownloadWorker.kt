@@ -761,8 +761,9 @@ internal fun chainDelay(d: ResumeDecision, now: Long): Long? {
 internal fun chainNext(records: List<Areas.Record>, now: Long, budgetMb: Long, waiting: Boolean = false, opensAt: Long? = null): Long? {
     val d = decide(records, live = null, now = now, budgetMb = budgetMb, userPresent = false)
     val whys = d.unfinished.map { it["why"] }
-    if (whys.none { it in RESUMABLE }) return null
-    if (whys.any { it == "ready" || it == "ending" }) return READY_AGAIN_MS
+    if (!waiting && whys.none { it in RESUMABLE }) return null
+    if (opensAt != null && opensAt > now) return (opensAt - now).coerceAtLeast(MIN_STEP_MS)
+    if (waiting || whys.any { it == "ready" || it == "ending" }) return READY_AGAIN_MS
     return ((d.nextAt ?: now) - now).coerceAtLeast(MIN_STEP_MS)
 }
 

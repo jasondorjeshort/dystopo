@@ -36,13 +36,82 @@ internal class LoopJobs(private val progress: LoopProgress, private val app: Aro
     @Volatile var building: String? = null
         private set
 
+    /** [before]: the record as it was. */
+    private class Under(val before: Areas.Record, val job: AreaDownload.Job)
+
+    @Volatile private var under: Under? = null
+
     /** The job of the pass under way. */
-    val job: AreaDownload.Job? get() = null
+    val job: AreaDownload.Job? get() = under?.job
 
-    fun began(r: Areas.Record, cause: Reconciler.Cause): Unit = TODO("T573a")
+    fun began(r: Areas.Record, cause: Reconciler.Cause) {
+        if (cause == Reconciler.Cause.SILENT) return
+        val auto = cause == Reconciler.Cause.REFRESH
+        val trigger = when (cause) {
+            Reconciler.Cause.TAP -> AreaDownload.TRIGGER_USER
+            Reconciler.Cause.REFRESH -> AreaDownload.TRIGGER_REFRESH
+            else -> TRIGGER_RESUME
+        }
+        val j = progress.begin(r, app.source, auto, trigger)
+        j.versionsBefore = r.versions
+        under = Under(r, j)
+        app.begins(j)
+    }
 
-    fun ended(id: String, r: Areas.Record?, end: Reconciler.Ended): Unit = TODO("T573a")
+    fun ended(id: String, r: Areas.Record?, end: Reconciler.Ended) {
+        val u = under?.takeIf { it.job.id == id } ?: return
+        val j = u.job
+        try {
+            if (r != null && end.reason == Reconciler.Reason.DONE && end.whole) finish(u, r)
+        } finally {
+            progress.end(j, r, end)
+            under = null
+            try { app.over(j, r, end) } finally { j.handedOn = true }
+        }
+        follow(id, j.state == "done")
+    }
+
+    private fun finish(u: Under, r: Areas.Record) {
+        val j = u.job
+        val old = u.before.versions
+        j.versionsAfter = r.versions
+        if (old.isNotEmpty() && old != r.versions) {
+            val newElevation = r.versions.any { (source, v) -> old[source]?.get(ELEVATION).let { it != null && it != v[ELEVATION] } }
+            app.renewed(r, newElevation, old.keys - r.versions.keys)
+        }
+        if (!r.contours) return
+        j.state = "contours"
+        runCatching { app.contours(j) } // what is not made now is made when it is looked at
+    }
+
+    /** [building] holds the loop until the routes are there; when they are at once, the loop goes on by itself. */
+    private fun follow(id: String, done: Boolean) {
+        val lock = Any()
+        var during = true
+        var called = false
+        building = id
+        app.follow(id, done) then@{
+            val late = synchronized(lock) {
+                if (called) return@then
+                called = true
+                building = null
+                !during
+            }
+            if (late) app.wake()
+        }
+        synchronized(lock) { during = false }
+    }
 
     /** The making of contours ends, for the area [id] or whichever; what the loop fetches ends by itself. */
-    fun stop(id: String? = null): Unit = TODO("T573a")
+    fun stop(id: String? = null) {
+        job?.takeIf { it.state == "contours" && (id == null || it.id == id) }?.cancelled = true
+    }
+
+    companion object {
+        /** An unfinished area that goes on by itself. */
+        const val TRIGGER_RESUME = "resume"
+
+        /** The elevation's name among a source's versions. */
+        const val ELEVATION = "dem"
+    }
 }
