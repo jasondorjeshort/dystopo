@@ -3575,6 +3575,7 @@ def step_parts_older(ctx):
         ctx.wipe()
         mv.install(ctx.old_apk)
         ctx.ready()
+        ctx.still()  # what the map over the area shows is on the phone: else the update's map asks for it, and no tap did
         area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("A"), "POST", 120)["id"]
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
 
