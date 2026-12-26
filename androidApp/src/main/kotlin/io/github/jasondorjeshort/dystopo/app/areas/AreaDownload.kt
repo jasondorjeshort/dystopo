@@ -678,6 +678,7 @@ object AreaDownload {
     private fun runJob(j: Job, fetcher: OnlineFetcher) {
         val pool = Executors.newFixedThreadPool(POOL) { r -> Thread(r, "area-tiles").apply { isDaemon = true } }
         var changesAtStart = 0L
+        io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.refreshing(j.id, auto = j.auto != null) // T578b: before a tile changes
         try {
             j.state = "manifest"
             val t0 = System.currentTimeMillis()
@@ -775,6 +776,7 @@ object AreaDownload {
         } finally {
             pool.shutdownNow()
             j.finishedAt = System.currentTimeMillis()
+            io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.refreshed(j.id, auto = j.auto != null) // T578b: an automatic refresh's blocks wait a day for their routes
             // T443b: the ledger's records reach the file before the record's cursor does; the fetched tiles are kept for the next run
             if (j.cells != null) OnlineService.get(app).cells.flush(sync = true)
             Areas.cellWalkEnded(j.id) // T443c: the summary written into the want
@@ -1445,6 +1447,7 @@ object AreaDownload {
             synchronized(open) { open.addLast(c) }
             run.current = s.key
             if (s.missing == 0L) { // held with no record: recorded, nothing fetched
+                if (j.auto != null) Cells.forEachTile(s.key, s.wanted) { x, y -> io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.reached(s.key.route, s.key.z, x, y) } // T578b
                 run.recorded.incrementAndGet()
                 c.left.set(0)
                 finished(c)
@@ -1810,6 +1813,7 @@ object AreaDownload {
             if (!counted) j.done.incrementAndGet()
             return true
         }
+        if (j.auto != null) io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.reached(item.route, z, x, y) // T578b: before the tile changes
         val path = "$z/$x/$y.${item.ext}"
         val transform: (ByteArray) -> ByteArray = if (item.route == AreaManifest.ROUTE_OSM) OnlineFetcher::gunzipIfNeeded else { b -> b }
         var got = DirectSources.download { fetcher.get(item.route, path, transform, fresh = true) } // T95: the current version, so a download again refreshes; T355: a download

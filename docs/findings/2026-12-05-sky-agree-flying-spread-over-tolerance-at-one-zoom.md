@@ -73,4 +73,4 @@ extend the record (a held zoom set, or different sources) or fix the read if sou
 tolerance is not widened without that evidence.
 
 T454b did the first half. The mend is the depth itself: a map past its box counts at the zoom of the tile that reaches the
-point, not at its maximum. T572a has it, as part of one depth rule for every reader, and the second case with it.
+point, not at its maximum. T572d has it, as part of one depth rule for every reader, and the second case with it.

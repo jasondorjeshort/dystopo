@@ -69,7 +69,7 @@ object RouteWater {
     private val memo = GroundMemo<List<RoutePoint>, Result>(
         CACHE, worker, { AreaReaders.state(DystopoApp.instance.tiles) },
         { points -> AreaReaders.ground(DystopoApp.instance.tiles, BlockLayer.MAP, points.map { it.lat to it.lon }) },
-    ) { points -> compute(points, DystopoApp.instance.tiles) }
+    ) { points -> DystopoApp.instance.leaseTiles().use { compute(points, DystopoApp.instance.tiles) } } // T578b: a map switched meanwhile closes no file under it
 
     @Volatile var computed = 0
         private set

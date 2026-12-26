@@ -4,8 +4,16 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-26
+
+- T578c: A route planned no more than it must, and a card that says what the app does
+- T568: Contours, shade and the cliff side on the pick
+
 ### 2026-12-25
 
+- T578b: Pieces on use, and long drives over them
+- T607: Debug APKs from CI (2026-12-25)
+- T606: The home site behind a proxy on another machine, open to the LAN [the owner, 2026-12-25; not a wave 61 task]
 - T580: Search by shards over the pick (takes the places of T458 and T565c)
 - T569: The sky views on the pick
 - T602: A view is drawn once, not three times [a bug, T600's tours, 2026-12-24]

@@ -462,9 +462,32 @@ class Moving:
         return []
 
 
+# T578b: under other apps' notices, folded or not, the app's own is folded: it is opened (not theirs), then its button tapped; the
+# Cancel on the app's own screen never is.
+class Shade:
+    def __init__(self, folded):
+        self.folded, self.taps = folded, []
+
+    def shell(self, *a, **k):
+        return ""
+
+    def nodes(self):
+        def n(y, **k):
+            return {"pkg": "com.android.systemui", "text": "", "desc": "", **k, "bounds": [0, y, 1, y + 10]}
+        return [n(0, pkg="the.app", text="Cancel"), n(100, text="Another notice"), n(105, desc="Expand"), n(200, text="Mine"),
+                n(205, desc="Expand" if self.folded else "Collapse"), n(300, text="A third"), n(305, desc="Expand")] + ([] if self.folded else [n(230, text="Cancel")])
+
+    def tap(self, n):
+        self.taps.append((n["bounds"][1], n["text"] or n["desc"]))
+        self.folded = False
+
+
 real_sleep = ui.time.sleep
 ui.time.sleep = lambda s: None
 try:
+    for folded, taps in ((True, [(205, "Expand"), (230, "Cancel")]), (False, [(230, "Cancel")])):
+        shade = Shade(folded)
+        assert ui.shade_tap(shade, "Cancel", title="Mine") and shade.taps == taps, shade.taps
     assert ui.settled(Moving(), "^Refresh$")["bounds"][1] == 100
 finally:
     ui.time.sleep = real_sleep
@@ -1243,6 +1266,13 @@ assert len(ui.t559_opening_errors("a", {})) == 3
 _nb = {"routeId": "r1", "line": [2100.0, {"solid": 1}], "session": "ab", "navigating": True, "building": True, "camera": {"lat": 46.7864, "lon": -121.7366, "zoom": 16.0}}
 _nr = {"waiting": [], "last": {"area": "a1", "end": "ready"}, "card": {"did": "held", "routeBefore": "r1"}}
 assert ui.t559_nav_faults(_nb, dict(_nb), _nr, "a1") == []
+assert ui.t559_nav_faults(_nb, dict(_nb), {**_nr, "last": {"area": "route", "end": "ready"}}, "a1") == []  # T578b: the route's own pieces ended
+assert len(ui.t559_nav_faults(_nb, dict(_nb), {**_nr, "last": {"area": "a2", "end": "ready"}}, "a1")) == 1
+for _line in ("Building routes for Rainier routes", "Building routes for Rainier routes: 1 of 4", "Preparing routes: 0 of 1 pieces"):  # T578b
+    assert re.search(ui.RB_CARD, _line) and not re.search(ui.RB_STILL, _line), _line
+assert re.search(ui.RB_STILL, "Preparing routes: 0 of 1 pieces; this route is planned once they are ready")
+assert re.search(ui.RB_STILL, "Routes in Rainier routes are still being built; this route uses the roads near each end")
+assert re.search(ui.RS_BUILDING, "Preparing routes: 0 of 2 pieces") and re.search(ui.RS_BUILDING, "Building routes for Route screen tiles: 1 of 4")
 for _k, _v in (("routeId", "r2"), ("line", [2050.0, {"solid": 1}]), ("session", "cd"), ("navigating", False), ("camera", {**_nb["camera"], "zoom": 13.2}), ("camera", {})):
     assert len(ui.t559_nav_faults(_nb, {**_nb, _k: _v}, _nr, "a1")) == 1, _k
 assert len(ui.t559_nav_faults(_nb, _nb, {**_nr, "card": {"did": "planned", "routeBefore": "r1"}}, "a1")) == 1
