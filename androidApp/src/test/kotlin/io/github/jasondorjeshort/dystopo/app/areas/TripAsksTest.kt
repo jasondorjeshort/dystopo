@@ -72,6 +72,8 @@ class TripAsksTest {
         assertEquals(listOf(Ask.trip("t1"), Ask.trip("t2")), b.want(line.id).asks)
         assertEquals(setOf("t1", "t2"), tripsOf(all.first(), b.want(line.id)))
         assertTrue(!onlyTrip(all.first(), b.want(line.id), "t2"))
+        assertTrue(othersAsk(all.first(), b.want(line.id), "t2"))
+        assertTrue(tripsAlone(all.first(), b.want(line.id)))
         val (local, count) = b.localIdOf(line.id) to b.store.saveCount
         val left = assertNotNull(b.endTrips(all, line.id, setOf("t2")))
         assertEquals(listOf(Ask.trip("t1")), b.want(line.id).asks)
@@ -81,6 +83,7 @@ class TripAsksTest {
         assertEquals(local to count + 1, b.localIdOf(line.id) to b.store.saveCount)
         assertTrue(!b.sync(left), "nothing more to save")
         assertTrue(onlyTrip(left.first(), b.want(line.id), "t1"))
+        assertTrue(!othersAsk(left.first(), b.want(line.id), "t1"))
     }
 
     @Test
@@ -98,6 +101,8 @@ class TripAsksTest {
         u.sync(both)
         assertEquals(setOf("t1"), tripsOf(both.first(), u.want(line.id)))
         assertTrue(!onlyTrip(both.first(), u.want(line.id), "t1"))
+        assertTrue(othersAsk(both.first(), u.want(line.id), "t1"))
+        assertTrue(!tripsAlone(both.first(), u.want(line.id)), "the user's own, whoever joined it")
         val left = assertNotNull(u.endTrips(both, line.id, setOf("t1")))
         assertNull(left.single().tripId)
         assertEquals(listOf(Ask.USER), u.want(line.id).asks)
@@ -112,7 +117,13 @@ class TripAsksTest {
         // Without a want (the files were read as they were) the trip the record names is all there is.
         assertEquals(setOf("t2"), tripsOf(all.first(), null))
         assertEquals(emptySet(), tripsOf(all.last(), null))
-        assertTrue(onlyTrip(all.first(), null, "t2"))
+        // Who else asks is not known then: it is not taken for that trip's alone, and nothing says that another asks.
+        assertTrue(!onlyTrip(all.first(), null, "t2"))
+        assertTrue(!othersAsk(all.first(), null, "t2"))
+        assertTrue(othersAsk(all.first(), null, "t1"))
+        assertTrue(tripsAlone(all.first(), null))
+        assertTrue(!tripsAlone(all.last(), null))
+        assertEquals(listOf(Ask.trip("t2"), Ask.USER), all.map(::askOf))
         assertNull(WantBook().endTrips(all, line.id, setOf("t2")))
     }
 

@@ -4,6 +4,7 @@ import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.Ask
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.Want
 import java.io.File
@@ -92,7 +93,8 @@ internal class LoopRecordsTest {
         var countedUnderLock = 0
         private fun count() { counted++; if (Thread.holdsLock(book.lock)) countedUnderLock++ }
 
-        override fun want(r: Areas.Record) = Want(r.id, r.name, r.createdAt, emptyList())
+        var asks = emptyList<Ask>()
+        override fun want(r: Areas.Record) = Want(r.id, r.name, r.createdAt, asks)
         override fun pending(id: String) = gate
         override fun files(id: String): BlockSet? = null
         override fun cost(r: Areas.Record) = cost

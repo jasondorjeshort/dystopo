@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.TileCache
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.Ask
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import java.io.File
@@ -171,6 +172,11 @@ internal class LoopPartsTest {
             assertEquals(e.message to AutoResume.STOP_CAP, p.book.one().let { it.error to it.autoResume?.stopped })
             assertNull(p.asks.of("a"))
         }
+        // T573c: the user's own area begins, also where a trip has joined it; a trip's corridor does not.
+        val trips = rec("pending").copy(tripId = "t")
+        fun asked(vararg asks: Ask) = Phone(trips).also { it.app.cost = over; it.app.public = true; it.app.asks = asks.toList() }
+        assertNotNull(asked(Ask.USER, Ask.trip("t")).let { p -> p.taps.start(p.book.one()); p }.asks.of("a"))
+        assertFailsWith<AreaDownload.CapRefused> { asked(Ask.trip("t"), Ask.trip("t2")).let { p -> p.taps.start(p.book.one()) } }
     }
 
     @Test

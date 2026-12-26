@@ -839,6 +839,20 @@ class ReconcilerTest {
         }
     }
 
+    /** T573c: the last area's Remove takes a row that came with one, also where the user had cancelled the row itself. */
+    @Test
+    fun aRowCancelledByItselfIsStillOneThatCame() {
+        val p = phone(World(), a, b.copy(place = 20, resumes = true))
+        p.tap("a")
+        assertTrue(p.loop.tap("b", Asks.By.APP, with = "a"))
+        p.cancel("b")
+        assertTrue(p.asks.cameWith("b"))
+        p.tap("a")
+        assertNull(p.asks.of("b"))
+        p.loop.removed("b")
+        assertFalse(p.asks.cameWith("b"))
+    }
+
     @Test
     fun aRowThatAnotherAreasTapBroughtTooGoesOn() {
         val row = b.copy(place = 20)

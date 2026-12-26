@@ -275,6 +275,26 @@ class WantsTest {
         assertEquals(listOf(Ask.trip("t3new")), book.store.wants.last().asks)
     }
 
+    /** T573c: a trip's corridor that an earlier release made is that trip's after the update: another trip may share it, and it goes with the last. */
+    @Test
+    fun anEarlierReleasesCorridorIsItsTrips() {
+        val d = seed("v0.1.54")
+        repeat(2) { n -> // from the list as v0.1.54 has it, then from the wants written of it: v0.1.60's, as their format is the same since
+            val book = WantBook(Random(9))
+            var all: List<Areas.Record> = book.adopt(load(d, "v0.1.54").store).toList()
+            val id = all.single { it.name == "Skyline Trail loop" }.id
+            fun rec() = all.single { it.id == id }
+            fun want() = book.store.wants.single { it.id == book.localIdOf(id) }
+            assertTrue(onlyTrip(rec(), want(), "t5k1l1ne") && tripsAlone(rec(), want()), "$n: ${want().asks}")
+            all = all.map { if (it.id == id) it.copy(tripId = "t2other") else it }
+            book.sync(all)
+            assertEquals(setOf("t5k1l1ne", "t2other"), tripsOf(rec(), want()))
+            all = assertNotNull(book.endTrips(all, id, setOf("t5k1l1ne")))
+            assertTrue(onlyTrip(rec(), want(), "t2other"))
+            assertNull(book.endTrips(all, id, setOf("t2other")), "its last trip's end is its own")
+        }
+    }
+
     @Test
     fun theReconcileGivesAPackFileItsWantAndTakesTheWantOfAFileThatWent() {
         for (release in WantsFixtures.releases) {

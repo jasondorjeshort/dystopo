@@ -469,6 +469,22 @@ class OfflineMapListTest {
         assertTrue(L.rows(L.Inputs(packs = listOf(usable))).single().actions.none { it == DETAIL })
     }
 
+    /** T573c: an area is a trip's only while trips alone ask for it, and it waits only while each of them does. */
+    @Test
+    fun aUsersAreaThatATripJoinedStaysHis() {
+        val joined = Areas.Record(id = "a0005", name = "Muir", area = corridor, createdAt = 1, state = "done", tripId = "r1", source = "sources")
+        fun row(ofTrips: Set<String>, vararg queued: String) =
+            L.rows(L.Inputs(records = listOf(joined), queued = queued.toSet(), ofTrips = if (ofTrips.isEmpty()) emptyMap() else mapOf(joined.id to ofTrips))).single()
+        val his = row(emptySet(), "r1")
+        assertEquals(L.SAVED, his.state)
+        assertTrue(DETAIL in his.actions && TRIP_DETAIL_LINE !in his.detail, "${his.actions} ${his.detail}")
+        assertTrue(his.detail.any { it.startsWith("Corridor") } && his.detail.none { it.startsWith("Trip corridor") }, his.detail.toString())
+        val shared = row(setOf("r1", "r2"), "r1")
+        assertEquals(L.SAVED, shared.state, "the other trip has it")
+        assertTrue(DETAIL !in shared.actions && TRIP_DETAIL_LINE in shared.detail && shared.detail.any { it.startsWith("Trip corridor") }, "${shared.actions} ${shared.detail}")
+        assertEquals("Waiting", row(setOf("r1", "r2"), "r1", "r2").state)
+    }
+
     @Test
     fun aRaiseThatWaitsKeepsTheRowSavedWithStartAndItsLine() {
         val waits = drawnAt(D.MEDIUM, raise = Areas.Record.Raise.of(polygon.at(D.LESS), deferred = true))

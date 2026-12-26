@@ -199,6 +199,8 @@ object OfflineMapList {
         val trouble: String? = null,
         /** T573b: the tiles come from the public map source, which is asked for so much per tap: a row that waits for one says how many it still takes. */
         val public: Boolean = false,
+        /** T573c: per record that trips alone ask for, those trips; an area that the user asked for as well is his and not here. */
+        val ofTrips: Map<String, Set<String>> = records.mapNotNull { r -> r.tripId?.let { r.id to setOf(it) } }.toMap(),
     )
 
     /**

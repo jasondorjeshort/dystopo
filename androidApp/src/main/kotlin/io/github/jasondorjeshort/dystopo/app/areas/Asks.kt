@@ -126,12 +126,16 @@ internal class Asks(
     @Synchronized
     fun hasEnded(area: String): Boolean = area in stored.ended && of(area) == null
 
+    /** T573c: STUB */
+    @Synchronized
+    fun cameWith(area: String): Boolean = of(area)?.with != null
+
     /**
      * The user cancels [area] or removes it: its tap goes, and with it those it alone brought ([brought]), in one write; one that another
      * area's tap brought too goes on with that one's grant. [only]: where its tap is still this one, or it has none still. Whether that is on the disk.
      */
     @Synchronized
-    fun end(area: String, only: Tap? = of(area)): Boolean {
+    fun end(area: String, only: Tap? = of(area), left: Boolean = false): Boolean {
         val t = of(area)
         if (t?.atMs != only?.atMs) return true
         val rows = brought(area)

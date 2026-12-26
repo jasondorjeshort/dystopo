@@ -244,6 +244,30 @@ class AsksTest {
         assertNull(b.of("row"))
     }
 
+    /** T573c: a row is known to have come with an area, after a cancel of its own too, until it is asked for by itself or leaves the list. */
+    @Test
+    fun aRowCameWithAnAreaUntilItIsAskedForByItself() {
+        val a = asks()
+        a.tap("a")
+        for (row in listOf("row", "late", "shut", "gone")) a.tap(row, Asks.By.APP, with = "a")
+        a.tap("own")
+        fun came(x: Asks) = listOf("row", "late", "shut", "gone", "own", "a", "never").filter(x::cameWith)
+        assertEquals(listOf("row", "late", "shut", "gone"), came(a))
+        a.drop("late", unfinished = true)
+        a.end("shut")
+        a.end("gone", left = true)
+        for (x in listOf(a, asks())) assertEquals(listOf("row", "late", "shut"), came(x))
+        assertFalse(a.hasEnded("shut"), "cancelled by itself: no area's tap begins it again")
+        a.end("a")
+        for (x in listOf(a, asks())) assertEquals(listOf("row", "late", "shut"), came(x))
+        a.tap("a")
+        assertEquals(setOf("own", "a", "row", "late"), a.all.map { it.area }.toSet())
+        assertEquals(listOf("row", "late", "shut"), came(a))
+        a.tap("shut")
+        a.tap("row")
+        for (x in listOf(a, asks())) assertEquals(listOf("late"), came(x))
+    }
+
     /** Brought by two, it spends the grant of the one tapped last, and goes on with the other's when that one ends. */
     @Test
     fun aRowThatTwoBroughtGoesOnWithTheOther() {

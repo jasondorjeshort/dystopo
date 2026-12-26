@@ -134,6 +134,15 @@ internal fun tripsOf(r: Areas.Record, w: Want?): Set<String> = asksOf(w).filter 
 /** T573c: whether [trip] alone asks for [r]. */
 internal fun onlyTrip(r: Areas.Record, w: Want?, trip: String): Boolean = tripsOf(r, w) == setOf(trip) && asksOf(w).all { it.reason == AskReason.TRIP }
 
+/** T573c: STUB */
+internal fun othersAsk(r: Areas.Record, w: Want?, trip: String): Boolean = !onlyTrip(r, w, trip)
+
+/** T573c: STUB */
+internal fun tripsAlone(r: Areas.Record, w: Want?): Boolean = r.tripId != null
+
+/** T573c: STUB */
+internal fun askOf(r: Areas.Record): Ask = Ask.USER
+
 /** One that a newer app wrote names a trip in its record alone; its want's ask stands for nothing. */
 private fun asksOf(w: Want?): List<Ask> = w?.takeIf { it.opaque == null && it.record == null }?.asks.orEmpty()
 
