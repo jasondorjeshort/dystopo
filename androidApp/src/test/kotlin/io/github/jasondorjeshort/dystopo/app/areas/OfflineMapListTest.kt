@@ -8,6 +8,8 @@ import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.packs.CatalogStatus
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockNeed
+import io.github.jasondorjeshort.dystopo.areas.BlockState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -995,6 +997,18 @@ class OfflineMapListTest {
         assertEquals("Update stopped: over the storage budget", stop(areaBudgetError(900L shl 20, 200L shl 20, 0L, 1024)!!))
         for (e in listOf(RESUME_INTERRUPTED, "the connection dropped", capTilesLine(L.UPDATE))) assertEquals("Update available", stop(e), e)
         assertNull(lineOf(inBlocks.copy(error = UPDATE_STOPPED), stands()), "all of it came another way")
+    }
+
+    /** T576: squares only for a row that says places failed, and only those not here that the loop has put back; no other area is asked. */
+    @Test
+    fun onlyWhatWasPutBackIsDrawn() {
+        fun key(x: Int) = BlockKey(BlockLayer.MAP, BlockLayer.MAP.root, x, 9)
+        val asked = ArrayList<String>()
+        val blocks = { id: String -> asked += id; listOf(BlockNeed(key(3), 14, BlockState.MISSING), BlockNeed(key(6), 14, BlockState.MET), BlockNeed(key(9), 14, BlockState.MISSING)) }
+        val got = heldOf(L.Inputs(standings = mapOf("a" to back(1), "b" to back(0))), blocks) { it != key(9) }
+        assertEquals(setOf("a"), got.keys)
+        assertEquals(heldSquares(listOf(key(3))), got["a"])
+        assertEquals(listOf("a"), asked)
     }
 
     /** T576: neighbours in a row are one box; a square that the map and the elevation both miss is drawn once. */

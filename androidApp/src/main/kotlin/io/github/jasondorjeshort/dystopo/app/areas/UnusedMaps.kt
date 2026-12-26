@@ -28,25 +28,31 @@ internal fun unusedMaps(store: BlockStore, state: ListState, wants: WantedBlocks
     return freedBytes(store, gone, all).takeIf { it > 0L }?.let { UnusedMaps(gone, it) }
 }
 
-@Volatile private var unusedMemo: Pair<List<Any>, UnusedMaps?>? = null
+/** T576: [unusedMaps], counted again only when the areas or the blocks changed (Storage asks every two seconds). */
+internal class UnusedCount {
+    @Volatile private var memo: Pair<List<Any>, UnusedMaps?>? = null
 
-/** T576: [unusedMaps] of this phone, counted again only when the areas or the blocks changed (Storage asks every two seconds). */
-internal fun Areas.unusedMaps(): UnusedMaps? {
-    val store = OnlineService.get(DystopoApp.instance).blocks
-    val open = AreaLoop.isReleasing || removals.isNotEmpty() || lowerings.isNotEmpty()
-    val changes = store.changes // before the count: a change during it is counted next time
-    val state = listState()
-    val from = listOf(open, state.mayRelease, wantedBlocks.now().generation, changes)
-    unusedMemo?.takeIf { it.first == from }?.let { return it.second }
-    return unusedMaps(store, state, wantedBlocks, open).also { unusedMemo = from to it }
+    fun of(store: BlockStore, state: ListState, wants: WantedBlocks, open: Boolean): UnusedMaps? {
+        val from = listOf(open, state.mayRelease, wants.now().generation, store.changes) // before the count: a change during it is counted next time
+        memo?.takeIf { it.first == from }?.let { return it.second }
+        return unusedMaps(store, state, wants, open).also { memo = from to it }
+    }
 }
 
+private val unusedCount = UnusedCount()
+
+/** T576: [unusedMaps] of this phone. */
+internal fun Areas.unusedMaps(): UnusedMaps? =
+    unusedCount.of(OnlineService.get(DystopoApp.instance).blocks, listState(), wantedBlocks, open = AreaLoop.isReleasing || removals.isNotEmpty() || lowerings.isNotEmpty())
+
 /** T576: frees what [u] counted and nothing else, less what an area wants by now; the bytes that went. Not on the UI thread. */
-internal fun Areas.removeUnused(u: UnusedMaps): Long {
-    val store = OnlineService.get(DystopoApp.instance).blocks
+internal fun Areas.removeUnused(u: UnusedMaps): Long = freedOf(OnlineService.get(DystopoApp.instance).blocks, u) { AreaLoop.freeUnused(it) }
+
+/** T576: the bytes of the blocks [u] counted that [free] took from [store]. */
+internal fun freedOf(store: BlockStore, u: UnusedMaps, free: (BlockSet) -> Unit): Long {
     fun named() = store.all().filter { isFreed(it, null) && u.blocks.shallowest(it.key) != null }.sumOf { it.bytes }
     val before = named()
-    AreaLoop.freeUnused(u.blocks)
+    free(u.blocks)
     return (before - named()).coerceAtLeast(0L)
 }
 // end T576

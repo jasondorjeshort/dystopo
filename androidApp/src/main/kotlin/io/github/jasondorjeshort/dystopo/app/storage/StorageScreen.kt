@@ -39,6 +39,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -346,7 +349,7 @@ private fun StoreRow(key: String, s: Map<String, Any?>, choices: List<Long>, tot
 }
 
 // T576
-/** T576: what rides under the offline maps' line: the map files with their help, and the maps no saved area uses, whose Remove asks with the figure. */
+/** T576: what rides under the offline maps' line: the map files with their help, and the maps no saved area uses, whose Remove asks with the figure. The question is spoken as it comes, and Cancel stands where Remove was, so that a double tap removes nothing. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OfflineMapsExtras(maps: OfflineMapsLine, act: (String, () -> String) -> Unit) {
@@ -359,15 +362,15 @@ private fun OfflineMapsExtras(maps: OfflineMapsLine, act: (String, () -> String)
     val asked = StorageUi.unused
     val now = Storage.unused
     if (asked == null && now == null) return
-    BasicText(asked?.question ?: now!!.line, style = TextStyle(color = Ink, fontSize = 13.sp, fontWeight = if (asked != null) FontWeight.Bold else FontWeight.Normal))
+    BasicText(asked?.question ?: now!!.line, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = Ink, fontSize = 13.sp, fontWeight = if (asked != null) FontWeight.Bold else FontWeight.Normal))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Chip("Remove", false) {
-            if (asked == null) StorageUi.unused = now else {
+        if (asked == null) Chip("Remove", false) { StorageUi.unused = now } else {
+            Chip("Cancel", false) { StorageUi.unused = null }
+            Chip("Remove", false) {
                 StorageUi.unused = null
                 act("Removing") { Storage.clearUnused(asked) }
             }
         }
-        if (asked != null) Chip("Cancel", false) { StorageUi.unused = null }
     }
 }
 // end T576

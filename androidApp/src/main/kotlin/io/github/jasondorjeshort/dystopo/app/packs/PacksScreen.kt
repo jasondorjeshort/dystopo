@@ -251,10 +251,10 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
 
     LaunchedEffect(refresh) {
         while (true) {
-            val i = withContext(Dispatchers.IO) { offlineMapInputs(app) }
+            val (i, held) = withContext(Dispatchers.IO) { offlineMapInputs(app).let { it to io.github.jasondorjeshort.dystopo.app.areas.heldOf(it) } }
             inputs = i
             val now = OfflineMapList.rows(i.copy(records = Areas.list, removals = Areas.removals))
-            AreaOutlines.show(Areas.list, now, io.github.jasondorjeshort.dystopo.app.areas.heldOf(i)) // T576: and its squares that could not be fetched; T235: every row's outline, a pack with no record by its bounds; T366: each by its row's level and off state
+            AreaOutlines.show(Areas.list, now, held) // T576: and its squares that could not be fetched; T235: every row's outline, a pack with no record by its bounds; T366: each by its row's level and off state
             io.github.jasondorjeshort.dystopo.app.Foreground.delay(if (now.any { it.tone == OfflineMapList.Tone.BUSY }) 700 else 1500) // T150: paused in the background
         }
     }

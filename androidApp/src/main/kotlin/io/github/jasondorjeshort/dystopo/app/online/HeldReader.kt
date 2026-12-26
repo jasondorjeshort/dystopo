@@ -196,6 +196,9 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
     /** The tiles of [copy] the block store holds of [key]. */
     fun inBlocks(copy: String, key: BlockKey): BlockTiles = files(copy, key).fold(BlockTiles()) { a, h -> a + blocks.tilesOf(h) }
 
+    /** T576: whether a saved block of [copy] has the tile with its bytes: not one still staged, nor one that says the source has none. */
+    fun isSaved(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = files(copy, z, x, y, ext).any { !it.staged && blocks.info(it, z, x, y)?.bytes != null }
+
     /** The tile as a block holds it, from either store; one the source has none of too. */
     fun tile(copy: String, z: Int, x: Int, y: Int, ext: String): BlockTile? {
         val layer = layerOf(copy, ext) ?: return null

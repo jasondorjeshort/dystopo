@@ -79,12 +79,13 @@ internal class WantedBlocks(
     // T575
     /**
      * The blocks that the loop asks for by the area [record] of [before] and by none of [after], the list once its shape is changed or it is gone (T576). Another area that
-     * may have loose tiles counts for all it may have brought ([most]): what it holds beyond its blocks goes with its own Remove.
+     * may have loose tiles, or whose older tiles were moved into blocks ([Areas.Record.moved]: it holds whole cells there, perhaps as the only copy), counts
+     * for all it may have brought ([most]): what it holds beyond its blocks goes with its own Remove.
      */
     @Synchronized
     fun outgrown(before: List<Areas.Record>, after: List<Areas.Record>, record: String): BlockSet {
         val there = before.mapTo(HashSet()) { it.id }
-        val (old, exact) = after.partition { it.id in there && it.id != record && !it.blocksOnly }
+        val (old, exact) = after.partition { it.id in there && it.id != record && (!it.blocksOnly || it.moved) }
         return loops(before.filter { it.id == record }).minus(loops(exact).plus(most(old)))
     }
     // end T575

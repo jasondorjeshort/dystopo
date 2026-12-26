@@ -302,19 +302,17 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
 
 // T576
 /**
- * T576 (ADR 0089, ADR 0031): Remove's question on an area's row, with what it frees and what stays ([removeFigure], worked out off the UI thread
- * and again while it is asked). Remove never waits for the figure. `POST /areas/ui?remove=<id>` asks it, for frames.
+ * T576 (ADR 0089, ADR 0031): Remove's question on an area's row, with what it frees and what stays ([removeFigure], worked out off the UI thread,
+ * once, and again when the list of areas changed: [figureFrom]). Remove never waits for the figure. `POST /areas/ui?remove=<id>` asks it, for frames.
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun RemoveAsk(id: String, name: String, onRemove: () -> Unit) {
     var line by remember(id) { mutableStateOf(RemoveFigure.WORKING) }
-    LaunchedEffect(id) {
-        while (true) {
-            line = withContext(Dispatchers.IO) {
-                runCatching { Areas.get(id)?.let { Areas.removeFigure(it).line } }.onFailure { android.util.Log.w(Areas.TAG, "$id: no figure", it) }.getOrNull() ?: RemoveFigure.UNKNOWN
-            }
-            io.github.jasondorjeshort.dystopo.app.Foreground.delay(5_000)
+    val all = Areas.list
+    LaunchedEffect(remember(all, id) { figureFrom(all, id) }) {
+        line = withContext(Dispatchers.IO) {
+            runCatching { Areas.get(id)?.let { Areas.removeFigure(it).line } }.onFailure { android.util.Log.w(Areas.TAG, "$id: no figure", it) }.getOrNull() ?: RemoveFigure.UNKNOWN
         }
     }
     Column(Modifier.fillMaxWidth().testTag("removeAsk:$id"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -941,9 +939,11 @@ object AreaOutlines {
 }
 
 // T576
-/** T576: per area whose row says that places could not be fetched, their squares ([heldSquares]). Not on the UI thread. */
-internal fun heldOf(i: OfflineMapList.Inputs): Map<String, List<PackBounds>> = i.standings.filterValues { it.heldBack > 0 }.keys.associateWith { id ->
-    heldSquares(AreaLoop.blocksOf(id).filter { it.state != BlockState.MET && AreaLoop.isHeldBack(it.key) }.map { it.key })
+/** T576: per area whose row says that places could not be fetched, their squares ([heldSquares]). Waits for the area list's lock: not on the UI thread. */
+internal fun heldOf(
+    i: OfflineMapList.Inputs, blocks: (String) -> List<io.github.jasondorjeshort.dystopo.areas.BlockNeed> = AreaLoop::blocksOf, isHeldBack: (BlockKey) -> Boolean = AreaLoop::isHeldBack,
+): Map<String, List<PackBounds>> = i.standings.filterValues { it.heldBack > 0 }.keys.associateWith { id ->
+    heldSquares(blocks(id).filter { it.state != BlockState.MET && isHeldBack(it.key) }.map { it.key })
 }
 
 /** T576: the squares of [keys], map and elevation alike, each row's neighbours joined, so that a large failure is a few boxes. Pure, tested. */

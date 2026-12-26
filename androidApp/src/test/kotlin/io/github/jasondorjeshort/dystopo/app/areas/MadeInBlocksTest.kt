@@ -8,10 +8,17 @@ import io.github.jasondorjeshort.dystopo.app.online.TileCache
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockContent
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockMeta
+import io.github.jasondorjeshort.dystopo.areas.BlockTile
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.BlockVersion
 import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.TileSet
+import io.github.jasondorjeshort.dystopo.areas.TilesItem
 import io.github.jasondorjeshort.dystopo.areas.WantStore
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
@@ -109,6 +116,61 @@ class MadeInBlocksTest {
         }
         cache.clear()
         for (state in listOf("partial", "pending", "failed")) assertFalse(mark(rec(state = state)), "not while it is $state")
+    }
+
+    /**
+     * A view may leave a tile that the area asks for loose under another name of the source (before it had said its version, or an older one), and a
+     * download never takes it up: where a saved block has the tile, it does not hold the mark back. Of an older area it does.
+     */
+    @Test
+    fun aViewedTileThatABlockHasHoldsNothingBack() {
+        val r = rec()
+        val at = tiles(r, asked = true).first { it.layer == BlockLayer.MAP && it.z >= 11 }
+        val key = BlockKey.of(at.layer, at.z, at.x, at.y)!!
+        val i = BlockTiles.index(key, at.z, at.x, at.y)
+        val names = listOf("s/osm", "s/osm@v0", "s/osm@v1")
+        fun marked(r: Areas.Record): Boolean {
+            val w = WantedBlocks { listOf(r) }
+            val c = AreaCopies(r, mapOf("osm" to names, "dem" to listOf(copy(BlockLayer.ELEVATION))), held, { Areas.pinCover(r.area) }, { emptyList() }, { null }, true)
+            return blocksOnlyAfter(r, looseLeft = false) { c.anyLoose { w.mayLieLoose(r, it) } }
+        }
+        fun save(bytes: ByteArray?) = store.commit(BlockContent(key, BlockMeta.of("s/osm", BlockVersion("v1")), 10, mapOf(i to BlockTile(bytes, MapSchema.OUTDOORS))))
+        for (name in names) {
+            cache.clear()
+            cache.put("$name/${at.z}/${at.x}/${at.y}.pbf", byteArrayOf(1))
+            store.delete(store.all().map { it.id })
+            assertFalse(marked(r), "$name: it is the only one")
+            save(null)
+            assertFalse(marked(r), "$name: the block says that the source has none, and there is one")
+            store.delete(store.all().map { it.id })
+            save(byteArrayOf(2))
+            assertTrue(marked(r), name)
+            assertFalse(marked(r.copy(madeInBlocks = false)), "$name, an older area")
+        }
+    }
+
+    /** The figure's loose tiles and the ones that go are the same, by one and the same pins: under a new area over it, in blocks alone or not yet. */
+    @Test
+    fun theFigureOfAnOlderAreasLooseTilesIsWhatGoes() {
+        val old = rec(area(330.3, 720.3, 331.8, 720.8), made = false)
+        val own = tiles(old, asked = true) + tiles(old, asked = false)
+        val byPrefix = BlockLayer.entries.associate { l -> copy(l) to TilesItem(l.route, if (l == BlockLayer.MAP) "pbf" else "png", "", Areas.pinCover(old.area), 0) }
+        for (only in listOf(true, false)) {
+            val new = rec().copy(blocksOnly = only)
+            val all = listOf(old, new)
+            val pins = Areas.PinInputs(all.map { it.id }, all.map { Areas.pinCover(it.area) }, all.map { emptyMap() }, all.map { it.area.demMaxZoom }, all.map { false }, all.map { it.needsNoLoose })
+            val after = pins.without(old.id)
+            cache.clear()
+            put(own)
+            val had = cache.bytesWhere(pinned = null) { true }
+            val (goes, stays) = looseAtRemove(cache, byPrefix, after::isPinned)
+            assertEquals(had, goes + stays)
+            // The act asks the pins that are made of the list once the area is off it.
+            val made = AreaPins(listOf(Areas.pinCover(new.area)), listOf(emptyMap()), listOf(new.area.demMaxZoom), listOf(false), inBlocks = listOf(new.needsNoLoose))
+            clearLeft(cache, byPrefix, null, made::isPinned)
+            assertEquals(stays, cache.bytesWhere(pinned = null) { true }, "in blocks alone: $only")
+            assertEquals(only, stays == 0L, "in blocks alone it holds no loose tile")
+        }
     }
 
     /** An older area's loose tiles beside and under a new one: the new one's mark lets go of none of them while the older one is on the list. */

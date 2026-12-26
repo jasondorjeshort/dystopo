@@ -25,6 +25,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** T576: a phone's block store, list and release log in a folder, as the app wires them; tiles of about a kilobyte. Mount Rainier, public. */
@@ -137,7 +138,11 @@ class RemoveFigureTest {
         assertEquals(f.frees == 0L, freed == 0L, what)
         assertNothingLost(what)
         val left = bytesOf(r)
-        assertTrue(abs(f.shared + f.ofFile - left) <= left / 50, "$what: it says that ${f.shared} and ${f.ofFile} stay, and $left are left")
+        val stays = f.shared + f.beside + f.ofFile
+        assertTrue(abs(stays - left) <= left / 50, "$what: it says that $stays stay, and $left are left")
+        val others = asked(*all.toTypedArray())
+        val used = asked(r).let { w -> store.all().filter { !it.isTrunkFile }.sumOf { h -> val d = w.depth(h.key); val o = others.depth(h.key); if (d == null || o == null) 0L else store.bytesOf(h, to = minOf(d, o)) } }
+        assertTrue(abs(f.shared - used) <= left / 50, "$what: it says that others use ${f.shared}, and they ask for $used")
         return f
     }
 
@@ -199,6 +204,46 @@ class RemoveFigureTest {
         ph.add(rec("t", 331.3, 720.45, 331.6, 720.55, tripId = "t1"))
         val f = ph.removed(r, "with a trip's corridor")
         assertTrue(f.frees > 0L && f.shared > 0L, f.line)
+    }
+
+    /** What stays only because an older area beside it may have brought it is not said to be used by that one; it goes with it. */
+    @Test
+    fun whatAnOlderNeighbourMayHaveBroughtIsSaidApart() {
+        for (old in listOf(rec("b", 332.3, 720.3, 332.7, 720.7, blocksOnly = false), rec("b", 332.3, 720.3, 332.7, 720.7).copy(moved = true))) {
+            val ph = phone()
+            val r = ph.add(rec("a", 330.3, 720.3, 331.7, 720.7))
+            ph.add(old)
+            val f = ph.removed(r, "beside an older one, moved ${old.moved}")
+            assertTrue(f.beside > 0L, f.line)
+            ph.remove(old)
+            assertEquals(0L, ph.bytes(), "it goes with the older one")
+        }
+    }
+
+    /** Whose size on the row is counted again after a Remove: every area in blocks alone that may count some of what went, one whose raise waits too. */
+    @Test
+    fun theNeighboursAreCountedAnew() {
+        val ph = phone()
+        val gone = ph.asked(rec("a", 330.3, 720.3, 331.7, 720.7))
+        val b = rec("b", 332.3, 720.3, 332.7, 720.7)
+        val waits = b.copy(id = "w", raise = Areas.Record.Raise(8, 14, 13, deferred = true))
+        val far = rec("f", 340.3, 720.3, 341.7, 720.7)
+        val old = b.copy(id = "o", blocksOnly = false)
+        assertEquals(listOf("b", "w"), countedAnew(listOf(b, waits, far, old), gone, ph.wants).map { it.id })
+    }
+
+    /** The figure is worked out again when the list changed in what it is made from, and not while a download only counts on. */
+    @Test
+    fun theFigureIsWorkedOutOnceForAList() {
+        val a = rec("a", 330.3, 720.3, 331.7, 720.7)
+        val b = rec("b", 331.3, 720.3, 332.7, 720.7).copy(state = "partial", blocksOnly = false)
+        val was = figureFrom(listOf(a, b), "a")
+        assertEquals(was, figureFrom(listOf(a.copy(), b.copy(bytes = 9, tiles = 7)), "a"))
+        val others = listOf(
+            listOf(a), listOf(a, b, b.copy(id = "c")), listOf(a, b.copy(state = "done")), listOf(a, b.copy(blocksOnly = true)), listOf(a, b.copy(moved = true)),
+            listOf(a, b.copy(area = a.area)), listOf(a, b.copy(raise = Areas.Record.Raise(8, 14, 13, deferred = true))),
+        )
+        for (l in others) assertTrue(was != figureFrom(l, "a"), "$l")
     }
 
     /** Beside an area that wants none of it, every block goes that the other does not ask for, at any detail of the two: whole cells keep nothing. */
@@ -403,6 +448,8 @@ class RemoveFigureTest {
         assertEquals("Frees nothing. 120 MB stays: other saved areas use it.", RemoveFigure(0L, 120 * mb, 0L).line)
         assertEquals("Frees nothing. 120 MB stays: it belongs to a map file.", RemoveFigure(0L, 0L, 120 * mb).line)
         assertEquals("Frees 40 MB. 120 MB stays: other saved areas use it. 1.2 GB stays: it belongs to a map file.", RemoveFigure(40 * mb, 120 * mb, 1229 * mb).line)
+        assertEquals("Frees 40 MB. 120 MB stays: it goes when a saved area beside it is removed.", RemoveFigure(40 * mb, 0L, 0L, beside = 120 * mb).line)
+        assertEquals("Frees nothing. 12 MB stays: it goes when a saved area beside it is removed.", RemoveFigure(0L, 0L, 0L, beside = 12 * mb).line)
         assertEquals("Frees nothing: none of it is on this phone.", RemoveFigure(0L, 0L, 0L).line)
     }
 }
@@ -427,7 +474,8 @@ class UnusedMapsTest {
     /** An older app removed the area and knew nothing of its blocks. */
     private fun dropped(vararg gone: Areas.Record) { ph.all = ph.all.filter { r -> gone.none { it.id == r.id } } }
 
-    private fun free(u: UnusedMaps) = (ph.releases.release(ReleaseLog.Kind.STORAGE, u.blocks, byCaller = true) as ReleaseLog.Outcome.Done).entry?.let(ph::carry)
+    private fun free(u: UnusedMaps) = free(u.blocks)
+    private fun free(u: BlockSet) = (ph.releases.release(ReleaseLog.Kind.STORAGE, u, byCaller = true) as ReleaseLog.Outcome.Done).entry?.let(ph::carry)
 
     @Test
     fun whatNoAreaUsesIsCountedAndExactlyThatGoes() {
@@ -490,6 +538,43 @@ class UnusedMapsTest {
         }
         ph.state = { ListState(it, true, false, 0) }
         assertTrue(unused() != null)
+    }
+
+    /** Storage asks every two seconds: it is counted again only when the areas, the blocks or an act under way changed. */
+    @Test
+    fun itIsCountedAgainOnlyAfterAChange() {
+        ph.add(a)
+        dropped(a)
+        val count = UnusedCount()
+        fun now(open: Boolean = false) = count.of(ph.store, ph.state(ph.all), ph.wants, open)
+        val u = now()!!
+        assertSame(u, now())
+        assertNull(now(open = true))
+        ph.add(b)
+        val less = now()!!
+        assertTrue(less.bytes < u.bytes, "${less.bytes} of ${u.bytes}")
+        assertSame(less, now())
+        free(less)
+        assertNull(now())
+        ph.state = { ListState(it, true, partlyRead = true, 0) }
+        dropped(b)
+        assertNull(now())
+        ph.state = { ListState(it, true, false, 0) }
+        assertTrue(now() != null)
+    }
+
+    /** What is told as removed is what went of the maps that were counted: an area saved meanwhile keeps its own, and nobody else's change is in it. */
+    @Test
+    fun whatIsToldAsRemovedIsWhatWent() {
+        ph.add(a)
+        dropped(a)
+        val u = unused()!!
+        ph.all = listOf(b)
+        val before = ph.bytes()
+        val told = freedOf(ph.store, u) { free(it) }
+        assertTrue(told in 1 until u.bytes, "$told of ${u.bytes}")
+        assertEquals(before - ph.bytes(), told)
+        assertEquals(0L, freedOf(ph.store, u) { ph.save(BlockKey(BlockLayer.MAP, 11, 345, 720), 14) })
     }
 
     @Test

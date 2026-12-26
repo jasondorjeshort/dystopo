@@ -116,8 +116,7 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
             }
         }
         val unheld = dropUnheld() // T95: and its tiles of an older version that no other area holds
-        // T576: a neighbour in blocks alone was counted with whole cells, some of them this area's: its row says what is left.
-        if (entry != null) for (n in all()) if (n.pack == null && n.needsNoLoose && !wantedBlocks.of(n).intersect(entry.blocks).isEmpty) countBytes(n)?.let { b -> update(n.id) { it.copy(bytes = b) } }
+        if (entry != null) for (n in countedAnew(all(), entry.blocks, wantedBlocks)) countBytes(n)?.let { b -> update(n.id) { it.copy(bytes = b) } } // T576
         // T434: a record that held z7 tiles (a roads row) leaves B's fingerprint: B is built again without them, or dropped.
         if (r.pack == null && r.area.osmZooms()?.contains(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.ZOOM) == true) {
             runCatching { io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) }
@@ -129,6 +128,13 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
         synchronized(this) { removals = removals.filter { it.record !== r } }
     }
 }
+
+/**
+ * T576: the areas of [all] whose size on the row may count some of the blocks [gone]: one in blocks alone was counted with whole cells, and what went is
+ * counted again. After a kill between the two its size is too high until its next pass that ends whole ([LoopRecords.ended]). Pure, tested.
+ */
+internal fun countedAnew(all: List<Areas.Record>, gone: io.github.jasondorjeshort.dystopo.areas.BlockSet, wants: WantedBlocks): List<Areas.Record> =
+    all.filter { it.pack == null && it.blocksOnly && !wants.of(it).intersect(gone).isEmpty }
 
 /** Whether [key] is a tile that the [areas] hold, or one of the sky views' kept reads whose discs [peaks] are: those pin their own route alone (T403). */
 internal fun pinnedBy(key: String, areas: AreaPins, peaks: AreaPins): Boolean =
@@ -219,9 +225,16 @@ internal fun Areas.byPrefixOf(items: List<TilesItem>, r: Record): Map<String, Ti
  */
 private fun Areas.pinsWithout(id: String): AreaPins {
     awaitLoaded()
-    val p = pinInputs
-    val keep = p.covers.indices.filter { i -> i >= p.ids.size || p.ids[i] != id }
-    return AreaPins(keep.map { p.covers[it] }, keep.map { p.versions.getOrElse(it) { emptyMap() } }, keep.map { p.demTops.getOrNull(it) }, keep.map { p.shallow.getOrNull(it) == true })
+    return pinInputs.without(id)
+}
+
+/** T576: the pins of [Areas.pinsWithout] are those that [Areas.isPinned] has once [id] is gone: a cover all in blocks pins no loose map tile there either. Pure, tested. */
+internal fun Areas.PinInputs.without(id: String): AreaPins {
+    val keep = covers.indices.filter { i -> i >= ids.size || ids[i] != id }
+    return AreaPins(
+        keep.map { covers[it] }, keep.map { versions.getOrElse(it) { emptyMap() } }, keep.map { demTops.getOrNull(it) }, keep.map { shallow.getOrNull(it) == true },
+        inBlocks = keep.map { inBlocks.getOrNull(it) == true },
+    )
 }
 
 /** T386: [pinsWithout] of [id], made again only when the pins changed (a new [current]), so a chunk's second ask sees new pins. */
