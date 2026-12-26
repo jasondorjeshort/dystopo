@@ -39,7 +39,7 @@ class RegionPickerTest {
             return fetchLine(areaFetch(Blocks.wanted(listOf(AreaAsk.of(a)), Blocks.ELEVATION_TOP), null))
         }
         assertEquals(
-            listOf("Downloads about 42 MB (987 tiles)", "Downloads about 71 MB (1,206 tiles)", "Downloads about 100 MB (1,110 tiles)", "Downloads about 386 MB (3,676 tiles)", "Downloads about 174 MB (1,878 tiles)"),
+            listOf("Downloads about 42 MB (987 tiles)", "Downloads about 26 MB (646 tiles)", "Downloads about 46 MB (460 tiles)", "Downloads about 308 MB (2,730 tiles)", "Downloads about 118 MB (1,246 tiles)"),
             listOf(line(10.0), line(11.0), line(12.0), line(10.0, DETAIL_FULL), line(11.0, DETAIL_FULL)),
         )
     }
