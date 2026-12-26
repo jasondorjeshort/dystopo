@@ -183,9 +183,10 @@ goes by when it was fetched), for the pick, the terrain reads and the blend at i
 - **A browsed tile that lands is drawn once** (T602). The fetches behind a drawn tile, a failed tile's retry and the sharpening each
   make the source again themselves; `ServedTiles` leaves a tile that only a browsed one changed to that refresh, and looks again
   after it (at the latest after 30 s, `WAIT_MS`), so a tile that no refresh drew is still found; one that left the view while it
-  waited is looked for when the view moves. An area that came or went never waits. A source made again drops the notes from
-  before it: MapLibre asks for each tile it draws again. T568: but both refreshes load the new source ahead, and MapLibre can take
-  those tiles from its store at the swap without asking, so notes made since the loading ahead began stay (`loadingAhead`). The fetch behind a map's elevation tile asks the phone first
+  waited is looked for when the view moves. An area that came or went never waits. T568: each tile that
+  MapLibre asks for as its source is made again is noted anew. One it did not ask for it may no longer draw, or may have taken from its
+  store: that note stays (`passed`) and counts only what an area brings or takes away, not a browsed tile that lands. Both refreshes load
+  the new source ahead, and what is asked for from then on counts in full (`loadingAhead`). The fetch behind a map's elevation tile asks the phone first
   (`HeldTiles.heldBehind`, which reads the tile, on the prefetch pool: one whose file is gone is fetched, and an area's counts whatever source it came
   from). Only a tile that draws something else makes a refresh (`Landing`): one found on the phone makes none, and neither does one
   whose bytes are the map's own, as a map's edge tiles stored whole are (both `behind.dem.nothingNew`). Before, every launch at a
@@ -203,7 +204,8 @@ goes by when it was fetched), for the pick, the terrain reads and the blend at i
 **Contours, shade and cliff ticks are made from the pick** (T568; `PickedElevation.kt`, shared `dem/DepthBlend.kt`). For the ground a
 tile reads, its halo and 300 m round it, the door is asked which copy gives each elevation tile (`find`, nothing read), zoom by zoom
 up until one is held whole. The made tile is kept under a name made from that list: each elevation tile with its copy (a map: its
-archive's identity) and stored size, `-` where there is none. So an area that comes or goes, over the tile or beside it, gives another
+archive's identity) and stored size, `-` where there is none, and for contours the zoom they are read at: a line tile is sampled with the
+options its look was made with (`PickedElevation.options`), which differ with the source. So an area that comes or goes, over the tile or beside it, gives another
 name, and the old tile is found again if the old elevation comes back before it is made anew; a date, a restart or a renamed map does not move it.
 - **Which tiles:** those with an area's elevation anywhere in that ground, and with a source set those where online tiles lie beside
   a map's (they were not kept at all before). They lie in `v2-<unit>-512-pick/`, `shade1-<options>-pick/` and `cliffs1-pick-pick/` of
@@ -215,7 +217,8 @@ name, and the old tile is found again if the old elevation comes back before it 
   while its bytes are the same: known from T602's comparison (`ServedTiles.knownMapsOwn`), never read for an ask, and not looked up where no map is. After a start of the
   app, and after a copy was written again with another size (sharpened), it counts as another's until the look every 2 s has compared it.
 - **Not kept:** a tile made while its elevation changed (each tile really read, a fetched one too, must be the one the look after the making names),
-  or from a tile whose file was gone or that will be sharpened.
+  or from a tile whose file was gone or that will be sharpened, or one that read none of the elevation held under it. The first is noted
+  for the redraws with what it was made from, not with what landed meanwhile.
 - **At an area's border** the elevation fades over 300 m into the next zoom held, as at a map's edge, by where the place is and which
   tiles are held alone, so the tiles on both sides agree. A shade tile there is drawn once for each depth and mixed. The elevation
   tiles themselves (`/dem`) are answered as they are stored. Between two sources of the same depth there is no fade.
@@ -226,7 +229,7 @@ name, and the old tile is found again if the old elevation comes back before it 
   again costs no look at the elevation until something an area or a map holds changes, and none at all with no area on the phone.
   While an area downloads over the view, a vector tile whose ticks alone changed waits for the end of the download, or until no
   elevation has landed under such tiles for 30 s; then all are drawn at once, in a view that is never loaded too (this wait counts for T602's).
-- **Redraws:** `ServedTiles` has each elevation tile of the list; one beside the tile's own ground counts only when an area's comes or goes. Ticks count too when no area is left to look up. What the looks cost: `GET /holdings` `picks.looks`.
+- **Redraws:** `ServedTiles` has each elevation tile of the list; one beside the tile's own ground counts only when an area's comes or goes. Ticks count too when no area is left to look up. What the looks cost: `GET /holdings` `picks.looks` (`keptCliffs`: looks kept for ticks, dropped on a memory trim).
 - **Shade has no tile made from stale neighbours** as lines have (`staleContour`): one that misses elevation is not kept, and is drawn
   again by `demFailed` or the sharpening.
 

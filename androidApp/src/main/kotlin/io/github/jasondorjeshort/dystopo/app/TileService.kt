@@ -821,7 +821,7 @@ class TileService(
         val gen = picks.generation
         val view = MapViewport.current
         if (gen == lookedAt && !again && !(servedTiles.leftView && view != lookedIn)) return false to false
-        val now = System.currentTimeMillis()
+        val now = ServedTiles.clock()
         if (now - redrawnAt in 0 until ServedTiles.REDRAW_MS && downloadingInView()) return false to false
         lookedAt = gen
         lookedIn = view
@@ -837,7 +837,7 @@ class TileService(
     }
 
     /** `GET /holdings` `picks`: the picks' figures and the tiles drawn again. */
-    fun picksJson(): Map<String, Any?> = picks.json() + ("served" to servedTiles.json()) + ("edges" to edgeTiming.json()) + ("looks" to looks.timing.json())
+    fun picksJson(): Map<String, Any?> = picks.json() + ("served" to servedTiles.json()) + ("edges" to edgeTiming.json()) + ("looks" to looks.timing.json() + ("keptCliffs" to looks.kept))
 
     /** T600: each vector tile joined at a map's edge ([HeldTiles.drawn]), the two copies' reads apart. */
     private val edgeTiming = Timing(keepRecent = 40)
@@ -1004,6 +1004,7 @@ class TileService(
             pyramids.values.sumOf { p -> p.cachedTiles.toLong() * p.tileSize * p.tileSize * 4 }.also { pyramids.clear() }
         }
         runCatching { packWider.trimMemory() } // T254 (registered with the heap guard before it is made)
+        looks.trimMemory() // T568: the elevation tiles kept looks hold
         return dropped + decoded.trimMemory() + cliffs.trimMemory() + (online?.trimMemory() ?: 0L) + trimEdges() // T357
     }
 
@@ -1347,19 +1348,19 @@ class TileService(
             val keep = { name: String, b: ByteArray -> ContourCache.putPicked(contourCache, pickKey, name, b) }
             if (pick != null) {
                 val key = ContourCache.pickedKey(pickKey, pick.name)
-                if (!pick.asks) return ok(contours, "application/x-protobuf", contourBytes(key, { pick.surface().pyramid }, z, x, y, contourGen, onCacheHit = { pick.found = true; contourCacheHits.incrementAndGet() }, keep = { b -> pick.keepAs()?.let { keep(it, b) } }))
+                if (!pick.asks) return ok(contours, "application/x-protobuf", contourBytes(key, { pick.surface().pyramid }, z, x, y, e.options!!, contourGen, onCacheHit = { pick.found = true; contourCacheHits.incrementAndGet() }, keep = { b -> pick.keepAs()?.let { keep(it, b) } }))
                 contourCache.get(key)?.let { pick.found = true; contourCacheHits.incrementAndGet(); return ok(contours, "application/x-protobuf", it) }
             }
             // end T568
             online?.takeIf { pick != null || !rule.onlyMaps(e, inside) }?.let { o ->
                 if (o.fetcher.server == DirectSources.SERVER) DirectTrace.mark("c? $z/$x/$y") // T88
                 DirectSources.staleContour(o, contourOptions, z, x, y, pick) { p, d -> generateContourTile(p, z, x, y, null, contourGen, options = d) }?.let { DirectTrace.mark("c200p $z/$x/$y ${it.size}"); return ok(contours, "application/x-protobuf", it, partial = true) } // T85: not kept
-                val made = o.contourTile(z, x, y, pick, keep) { p -> DirectSources.contourOptions(contourOptions, o, z, x, y).let { d -> generateContourTile(DirectSources.contourPyramid(o, d, z, x, y, pick = pick) ?: p, z, x, y, null, contourGen, options = d) } } // T85: direct sources read the hillshade zoom; T98: a server's tile over a pack at least the pack's first zoom
+                val made = o.contourTile(z, x, y, pick, keep) { p -> (pick?.from?.options ?: DirectSources.contourOptions(contourOptions, o, z, x, y)).let { d -> generateContourTile(DirectSources.contourPyramid(o, d, z, x, y, pick = pick) ?: p, z, x, y, null, contourGen, options = d) } } // T85: direct sources read the hillshade zoom; T98: a server's tile over a pack at least the pack's first zoom
                 if (o.fetcher.server == DirectSources.SERVER) DirectTrace.mark("c200 $z/$x/$y ${made.size}") // T88
                 return ok(contours, "application/x-protobuf", made)
             }
             // T357: across a finer map's edge, made from the maps meeting there cell by cell, kept under both maps' identities.
-            edgeFor(z, x, y)?.let { m -> return ok(contours, "application/x-protobuf", contourBytes(ContourCache.key(contourDir(m.key), z, x, y), { m.pyramid }, z, x, y, contourGen)) }
+            edgeFor(z, x, y)?.let { m -> return ok(contours, "application/x-protobuf", contourBytes(ContourCache.key(contourDir(m.key), z, x, y), { m.pyramid }, z, x, y, contourOptions, contourGen)) }
             // end T357
             // T41: the DEM pack that holds the tile (else the best one overlapping it) makes it, into its own cache directory.
             val pack = packs.demFor(z, x, y, PackRoleZooms.CONTOUR) ?: return TileResult.notFound().also { contours.notFound.incrementAndGet() }
@@ -1390,15 +1391,16 @@ class TileService(
         stats: ContourTileStats,
         cancel: (() -> Boolean)? = null,
         onCacheHit: () -> Unit = { contourCacheHits.incrementAndGet() },
-    ): ByteArray = contourBytes(ContourCache.key(contourDir(pack), z, x, y), { pyramid(pack) }, z, x, y, stats, cancel, onCacheHit) // T357: one map's tiles
+    ): ByteArray = contourBytes(ContourCache.key(contourDir(pack), z, x, y), { pyramid(pack) }, z, x, y, contourOptions, stats, cancel, onCacheHit) // T357: one map's tiles
 
-    // ---- T357: contour tile bytes kept as [key] from the pyramid [pyramidOf] gives (one map's, or an edge tile's; T568: the pick's, put by [keep]) ----
+    // ---- T357: contour tile bytes kept as [key] from the pyramid [pyramidOf] gives (one map's, or an edge tile's; T568: the pick's, put by [keep]), sampled with [options]: the pick's own ([PickedElevation.options]) ----
     private fun contourBytes(
         key: String,
         pyramidOf: () -> DemPyramid,
         z: Int,
         x: Int,
         y: Int,
+        options: ContourTileOptions,
         stats: ContourTileStats,
         cancel: (() -> Boolean)? = null,
         onCacheHit: () -> Unit = { contourCacheHits.incrementAndGet() },
@@ -1418,12 +1420,12 @@ class TileService(
                 running.get() ?: ByteArray(0)
             } catch (e: ExecutionException) {
                 // T42: the warm-up gave this tile up for a map request (maybe this one): generate it here.
-                if (e.cause is ContourBuildCancelled) return contourBytes(key, pyramidOf, z, x, y, stats, cancel, onCacheHit, keep) // T357
+                if (e.cause is ContourBuildCancelled) return contourBytes(key, pyramidOf, z, x, y, options, stats, cancel, onCacheHit, keep) // T357
                 throw e.cause ?: e
             }
         }
         try {
-            val bytes = generateContourTile(p, z, x, y, key.takeIf { keep == null }, stats, cancel)
+            val bytes = generateContourTile(p, z, x, y, key.takeIf { keep == null }, stats, options, cancel)
             keep?.invoke(bytes)
             mine.complete(bytes)
             return bytes
@@ -1445,7 +1447,7 @@ class TileService(
     }.getOrDefault(FloatArray(0))
 
     /** [cancel] (T42, the warm-up's): polled between steps; true abandons the tile with [ContourBuildCancelled]. */
-    private fun generateContourTile(p: DemPyramid, z: Int, x: Int, y: Int, cacheKey: String?, stats: ContourTileStats, cancel: (() -> Boolean)? = null, options: ContourTileOptions = contourOptions): ByteArray {
+    private fun generateContourTile(p: DemPyramid, z: Int, x: Int, y: Int, cacheKey: String?, stats: ContourTileStats, options: ContourTileOptions, cancel: (() -> Boolean)? = null): ByteArray {
         val requested = System.nanoTime()
         contourSlots.acquire()
         val concurrent = stats.begin()

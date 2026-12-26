@@ -40,20 +40,21 @@ class ElevationLooks(
      */
     fun storedName(h: HeldTile): String = if (h.ofMap) h.copy.substringAfterLast('@') else storedName(h.copy, size(h) ?: 0L)
 
-    fun of(windows: List<PickedElevation.Window>): PickedElevation {
+    fun of(windows: List<PickedElevation.Window>, options: ContourTileOptions? = null): PickedElevation {
         val started = System.nanoTime()
         val gen = generation() // before the look: what comes during it asks for another
-        val e = PickedElevation.of(windows, low(), ::storedName, box, gen, whole, find)
+        val e = PickedElevation.of(windows, low(), ::storedName, box, gen, whole, options, find)
         val ns = System.nanoTime() - started
         synchronized(timing) { count++ }
         timing.add(ns / 1e6, mapOf("us" to ns / 1000, "named" to e.any))
         return e
     }
 
-    /** The elevation contour tile z/x/y reads. */
+    /** The elevation contour tile z/x/y reads, with the options it is read by ([PickedElevation.options]). */
     fun contour(z: Int, x: Int, y: Int): PickedElevation {
-        val w = ContourTiles.plan(z, x, y, contourOptions(z, x, y)).readWindow
-        return of(listOf(PickedElevation.Window(w.sampleZoom, w.windowX, w.windowY, w.windowSize, halo = w.halo)))
+        val o = contourOptions(z, x, y)
+        val w = ContourTiles.plan(z, x, y, o).readWindow
+        return of(listOf(PickedElevation.Window(w.sampleZoom, w.windowX, w.windowY, w.windowSize, halo = w.halo)), o)
     }
 
     private fun shadeWindow(z: Int, x: Int, y: Int) = ShadeTiles.plan(z, x, y, HeldTiles.MAX_DEM).let { PickedElevation.Window(it.sampleZoom, it.windowX, it.windowY, it.windowSize, halo = it.halo) }
@@ -112,10 +113,18 @@ class ElevationLooks(
     val kept: Int get() = synchronized(cliffs) { cliffs.size }
 
     /** Drops them. */
-    fun trimMemory() {}
+    fun trimMemory() = synchronized(cliffs) { cliffs.clear() }
 
     private fun keptCliff(z: Int, x: Int, y: Int, gen: Long): Kept? = synchronized(cliffs) { cliffs[Triple(z, x, y)] }?.takeIf { it.e.generation == gen }
-    private fun lookAtCliff(z: Int, x: Int, y: Int): PickedElevation = cliff(z, x, y).also { synchronized(cliffs) { cliffs[Triple(z, x, y)] = Kept(it) } }
+    private fun lookAtCliff(z: Int, x: Int, y: Int): PickedElevation = cliff(z, x, y).also { synchronized(cliffs) { keep(Triple(z, x, y), it) } }
+
+    /** Looks of an older generation are used by nobody any more. */
+    private fun keep(t: Triple<Int, Int, Int>, e: PickedElevation) {
+        if (e.generation != keptAt) cliffs.clear()
+        keptAt = e.generation
+        cliffs[t] = Kept(e)
+    }
+    private var keptAt = 0L
 
     companion object {
         /** A tile's name by its copy's and its stored size ([storedName]). */
@@ -157,7 +166,7 @@ class CliffGrounds(
         val name = "%08x".format(CRC32().apply { update(from.toByteArray()) }.value) + p.name
         val key = ContourCache.key(ContourCache.cliffDir(ContourCache.PICK, ContourCache.PICK), z, x, y)
         return CliffTiles.Ground(name, e.generation, ContourCache.pickedKey(key, name), { p.surface().pyramid }) { cache, b ->
-            (p.keepAs() != null).also { sure -> if (sure && cache != null) ContourCache.putPicked(cache, key, name, b) }
+            (p.keepAs(mayReadNothing = true) != null).also { sure -> if (sure && cache != null) ContourCache.putPicked(cache, key, name, b) }
         }
     }
 }

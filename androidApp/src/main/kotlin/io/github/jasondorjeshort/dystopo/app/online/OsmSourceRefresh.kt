@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
+import io.github.jasondorjeshort.dystopo.app.ServedTiles
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.CircleLayer
@@ -71,7 +72,7 @@ object OsmSourceRefresh {
         val def = osmSource(styleJson) ?: return mapOf("skipped" to "no vector source in the style")
         val source = sourceFor(SOURCE_ID, def) ?: return mapOf("skipped" to "no tile URL")
         val users = style.layers.withIndex().filter { sourceOf(it.value) == SOURCE_ID }
-        val at = System.currentTimeMillis()
+        val at = ServedTiles.clock()
         for ((_, layer) in users) style.removeLayer(layer)
         style.removeSource(SOURCE_ID)
         style.addSource(source)

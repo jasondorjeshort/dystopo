@@ -106,6 +106,9 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
         /** Since when it waits for a refresh said to be coming; 0: it does not. */
         @Volatile var waitsSince = 0L
 
+        /** T568: its source was made again since, and it was not asked for ([madeAgain]). */
+        @Volatile var passed = false
+
         /** The elevation its ticks were last seen to wait for ([ticksMovedAt]). */
         @Volatile var ticks: List<String?>? = null
 
@@ -145,7 +148,7 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
      * it needed none, or missed it and is made again once that comes (`OnlineService.demFailed`).
      */
     @Synchronized
-    fun note(tile: Tile, copies: List<Copy>, fetched: Boolean = false, at: Long = System.currentTimeMillis()) {
+    fun note(tile: Tile, copies: List<Copy>, fetched: Boolean = false, at: Long = clock()) {
         answers[tile] = Answer(copies, fetched, at)
     }
 
@@ -159,7 +162,7 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
 
     /** T568: the source of [kind] is loaded ahead of its change from [at] on ([io.github.jasondorjeshort.dystopo.app.online.CoveredOsmRefresh], [io.github.jasondorjeshort.dystopo.app.online.SeamlessDemRefresh]). */
     @Synchronized
-    fun loadingAhead(kind: String, at: Long = System.currentTimeMillis()) {
+    fun loadingAhead(kind: String, at: Long = clock()) {
         ahead[kind] = at
     }
 
@@ -170,12 +173,15 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
     }
 
     /**
-     * The sources of [kinds] were made again at [at]: MapLibre asks for each of their tiles that it draws, so older notes are of tiles it no longer has.
-     * T568: but what it was given since it began to load a source ahead ([loadingAhead]) it may take from its store, unasked: those notes stay.
+     * The sources of [kinds] were made again at [at]. MapLibre asks for the tiles it draws, and each is noted anew. One it did not ask
+     * for it may no longer draw, or may have taken from its store, unasked: which of the two is not told, so the note stays. From then on
+     * it counts only what an area brings or takes away ([stale]): a browsed tile that lands has its own refresh, and one for a tile
+     * nobody draws would be for nothing (T602). The price is one refresh for a tile that is drawn no more and whose area changes in the view.
+     * What was asked for since the source began to load ahead ([loadingAhead]) is noted by that, and counts in full.
      */
     @Synchronized
     fun madeAgain(kinds: Collection<String>, at: Long) {
-        answers.entries.removeAll { (t, a) -> t.kind in kinds && a.at < minOf(at, ahead[t.kind] ?: at) }
+        for ((t, a) in answers) if (t.kind in kinds && a.at < minOf(at, ahead[t.kind] ?: at)) a.passed = true
     }
 
     /**
@@ -189,7 +195,7 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
      * or until none has landed under such tiles for [WAIT_MS] (a download without network, or busy elsewhere), then all at once: each elevation tile that lands would lay a frame over the map ([io.github.jasondorjeshort.dystopo.app.online.CoveredOsmRefresh]) for a few ticks.
      */
     fun stale(
-        inView: (Tile) -> Boolean, coming: (kind: String) -> Boolean = { false }, at: Long = System.currentTimeMillis(), downloading: Boolean = false,
+        inView: (Tile) -> Boolean, coming: (kind: String) -> Boolean = { false }, at: Long = clock(), downloading: Boolean = false,
         mapsOwn: (Copy) -> Boolean = { false }, now: (Tile) -> List<Copy>,
     ): List<Tile> {
         val asked = synchronized(this) { answers.map { it.key to it.value } }
@@ -206,7 +212,7 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
             if (n.all { it.id == null }) continue // no longer held: it stays drawn
             val changed = n.indices.filter { i ->
                 val was = a.copies.getOrNull(i)
-                was?.id != n[i].id && !(n[i].beside && n[i].of != Of.AREA && was?.of != Of.AREA) &&
+                was?.id != n[i].id && !((n[i].beside || a.passed) && n[i].of != Of.AREA && was?.of != Of.AREA) &&
                     !(n[i].of == Of.BROWSED && (a.fetched && was?.id == null || was?.of == Of.MAP && mapsOwn(n[i])))
             }
             // T568: with no area left the ticks' elevation is not looked up at all, so what turned them is past the end of [n].
@@ -250,9 +256,12 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
     private val recent = ArrayDeque<Map<String, Any?>>()
 
     @Synchronized
-    fun json(): Map<String, Any?> = linkedMapOf("kept" to answers.size, "unchanged" to unchanged, "redrawn" to redrawn, "redraws" to redraws, "waiting" to waiting, "compared" to compared, "recent" to recent.toList())
+    fun json(): Map<String, Any?> = linkedMapOf("kept" to answers.size, "passed" to answers.values.count { it.passed }, "unchanged" to unchanged, "redrawn" to redrawn, "redraws" to redraws, "waiting" to waiting, "compared" to compared, "recent" to recent.toList())
 
     companion object {
+        /** Milliseconds for the notes' ages and waits: they only grow, whatever is done to the phone's clock. */
+        fun clock(): Long = System.nanoTime() / 1_000_000
+
         /**
          * What a tile is noted with that was asked for when [was] answered it and made by when [now] did: a copy that took another's place
          * meanwhile may not be in it, so the one before; where there was none, the tile fetched it itself.

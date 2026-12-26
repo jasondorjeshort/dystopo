@@ -26,7 +26,8 @@ import kotlin.math.floor
  * moves when one of them comes, goes, changes its copy or its bytes, and at nothing else: no date, no count of changes and no
  * block's id is in it (`HeldBlock.id` moves with a fetch that brought nothing new, and not with every rewrite). So it is the same
  * after a restart, and where the same tiles lie in another store under the same copy's name. What a tile's copy and bytes are
- * named by, and what that relies on: [ElevationLooks.storedName].
+ * named by, and what that relies on: [ElevationLooks.storedName]. A contour tile's look holds what the tile is to be sampled with too
+ * ([options]), so that it is made at the zooms that were looked at: at any other there is nothing to find, and the tile is blank.
  */
 class PickedElevation private constructor(private val tiles: LinkedHashMap<TileId, HeldTile?>, private val top: Set<TileId>, private val core: Set<TileId>, private val named: Map<TileId, String>, private val cuts: Map<TileId, PackBounds>, private val full: Set<TileId>, /** [HeldPicks.generation] as it was looked at. */ val generation: Long, /** What a contour tile over these is sampled with: the options its windows were planned by; null for any other look. */ val options: ContourTileOptions? = null) {
     /** A square or box of cells of [zoom] from ([x], [y]) on (global pixels); [halo] of them on each side are the neighbours' ground. */
@@ -35,6 +36,7 @@ class PickedElevation private constructor(private val tiles: LinkedHashMap<TileI
     /** The name of these tiles; short enough for a file's. */
     val name: String by lazy {
         val d = MessageDigest.getInstance("SHA-256")
+        options?.let { d.update("at ${it.sampleAtDemZoom}\n".toByteArray()) } // the same tiles read at another zoom make other lines
         for (t in tiles.keys) d.update("${t.z}/${t.x}/${t.y}=${named[t] ?: "-"}\n".toByteArray())
         d.digest().take(8).joinToString("") { "%02x".format(it) }
     }
@@ -48,6 +50,9 @@ class PickedElevation private constructor(private val tiles: LinkedHashMap<TileI
 
     /** The tile under the made one's own ground, at the zoom read, all answer [ok] (null: the phone holds none). */
     fun core(ok: (TileId, HeldTile?) -> Boolean): Boolean = core.all { it !in top || ok(it, tiles[it]) }
+
+    /** A copy holds one of the tiles under the made one's own ground, at any zoom. */
+    val under: Boolean get() = core.any { tiles[it] != null }
 
     /** The tiles at the zoom read that no copy holds whole. */
     val lacking: List<TileId> by lazy { top.filter { it !in full } }
@@ -70,7 +75,7 @@ class PickedElevation private constructor(private val tiles: LinkedHashMap<TileI
      * was read (`-`: nobody gave it). One it never read must be missing still, unless it was taken for held then ([asked]).
      */
     fun names(was: PickedElevation, read: Map<TileId, String>, asked: (TileId) -> Boolean): Boolean =
-        was.named.all { (t, n) -> t !in tiles || named[t] == n } &&
+        options?.sampleAtDemZoom == was.options?.sampleAtDemZoom && was.named.all { (t, n) -> t !in tiles || named[t] == n } &&
             tiles.keys.all { t -> t in was.named || read[t]?.let { it == (named[t] ?: "-") } ?: (named[t] == null || t !in was.tiles || asked(t)) }
 
     /**
@@ -92,7 +97,7 @@ class PickedElevation private constructor(private val tiles: LinkedHashMap<TileI
          * for: it would read a great many tiles, and nothing is looked up. [box] is where a map's tile is cut (null: it counts whole); [whole]
          * says of a clipped tile that its map holds it whole all the same: no box cuts it, and it is lacking nowhere.
          */
-        fun of(windows: List<Window>, low: Int, stored: (HeldTile) -> String, box: (HeldTile) -> PackBounds? = { null }, generation: Long = 0L, whole: (HeldTile) -> Boolean = { false }, find: (z: Int, x: Int, y: Int) -> HeldTile?): PickedElevation {
+        fun of(windows: List<Window>, low: Int, stored: (HeldTile) -> String, box: (HeldTile) -> PackBounds? = { null }, generation: Long = 0L, whole: (HeldTile) -> Boolean = { false }, options: ContourTileOptions? = null, find: (z: Int, x: Int, y: Int) -> HeldTile?): PickedElevation {
             val tiles = LinkedHashMap<TileId, HeldTile?>()
             val top = HashSet<TileId>()
             val core = HashSet<TileId>()
@@ -121,7 +126,7 @@ class PickedElevation private constructor(private val tiles: LinkedHashMap<TileI
                 if (t !in full) box(h)?.let { cuts[t] = it }
                 named[t] = (if (t in cuts) "cut:" else if (t !in full) "part:" else "") + stored(h)
             }
-            return PickedElevation(tiles, top, core, named, cuts, full, generation)
+            return PickedElevation(tiles, top, core, named, cuts, full, generation, options)
         }
 
         /** Nothing looked at. */
@@ -262,6 +267,14 @@ class PickedTile(
     /** Something read was gone, or will be another soon: what was made from it is given to the map and not kept. */
     private var unsure = false
 
+    /** [surface] was made, and gave the cells of a held tile. */
+    private var made = false
+    private var gave = false
+
+    /** The look after the making found the tile to be what it was made from ([keepAs]). */
+    var sure = false
+        private set
+
     /** After the making: everything it was made from is the online source's. */
     val alone: Boolean get() = after?.let { !ours(it) } == true
 
@@ -274,6 +287,7 @@ class PickedTile(
     fun surface(fetched: (z: Int, x: Int, y: Int) -> Boolean = { _, _, _ -> false }, fetch: (z: Int, x: Int, y: Int) -> Read? = { _, _, _ -> null }): DepthBlend {
         asked = fetched
         read.clear()
+        made = true
         return DepthBlend(low, HeldTiles.MAX_DEM, has = { z, x, y -> from.has(z, x, y) || fetched(z, x, y) || open?.invoke(z, x, y) == true }, cut = if (from.hasCuts) from::cut else null) { z, x, y ->
             val h = from.at(z, x, y)
             if (h != null) read(h, from.nameAt(z, x, y)!!)
@@ -304,13 +318,20 @@ class PickedTile(
         val cells = decoded.get("$stored/${h.z}/${h.x}/${h.y}") {
             runCatching { h.bytes }.getOrNull()?.let { b -> b to settled(h, b).also { if (!it) unsure = true } } // a map's file may be closed or gone
         }
-        if (cells == null) unsure = true
+        if (cells == null) unsure = true else gave = true
         return cells
     }
 
-    /** The name to keep the made tile under, or null: something it was made from has gone or changed meanwhile. */
-    fun keepAs(): String? {
+    /**
+     * The name to keep the made tile under, or null: something it was made from has gone or changed meanwhile. Null too where the tile's
+     * surface gave the cells of no held tile though one lies under it: it was sampled past what was looked at, and is blank for no
+     * reason of the ground's. ([mayReadNothing]: the surface is read in places only, as for the cliffs of a tile.)
+     */
+    fun keepAs(mayReadNothing: Boolean = false): String? = named(mayReadNothing).also { sure = it != null }
+
+    private fun named(mayReadNothing: Boolean): String? {
         val e = now().also { after = it }
+        if (made && !gave && from.under && !mayReadNothing) return null
         if (unsure || !e.names(from, read.mapValues { it.value?.name ?: "-" }) { asked(it.z, it.x, it.y) }) return null
         if (!asks) return name.takeIf { it == nameOf(e, false) }
         return nameOf(e, lacks(e))

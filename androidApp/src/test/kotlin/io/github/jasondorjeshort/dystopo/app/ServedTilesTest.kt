@@ -284,13 +284,13 @@ class ServedTilesTest {
         assertEquals(listOf(a), s.stale({ true }) { browsed })
     }
 
-    /** Dropping the notes and making the source again belong together, in both sources' files (MapLibre's own classes: no unit test reaches them). */
+    /** Marking the older notes and making the source again belong together, in both sources' files (MapLibre's own classes: no unit test reaches them). */
     @Test
-    fun bothSourcesDropTheirNotesAsTheyAreMadeAgain() {
+    fun bothSourcesMarkTheirNotesAsTheyAreMadeAgain() {
         for ((file, kinds) in listOf("DemSourceRefresh.kt" to "SOURCE_IDS", "OsmSourceRefresh.kt" to "listOf(SOURCE_ID)")) {
             val text = File("..", "androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/online/$file").readText()
             val body = text.substringAfter("    fun refresh(style: Style, styleJson: String): Map<String, Any?> {").substringBefore("\n    }")
-            val at = body.indexOf("val at = System.currentTimeMillis()")
+            val at = body.indexOf("val at = ServedTiles.clock()")
             val removed = body.indexOf("style.removeSource(")
             val added = body.lastIndexOf("style.addLayerAt(")
             assertTrue(at in 0 until removed && removed < added && added < body.indexOf("servedTiles.madeAgain($kinds, at)"), file)
@@ -298,13 +298,13 @@ class ServedTilesTest {
     }
 
     @Test
-    fun aSourceMadeAgainForgetsWhatWasDrawnBefore() {
+    fun aSourceMadeAgainLeavesAViewedTileToItsOwnRefresh() {
         val s = ServedTiles()
         s.note(a, map, at = 10)
         s.note(lines, map, at = 10)
         s.note(b, map, at = 30)
         s.madeAgain(listOf("osm"), 20)
-        assertEquals(setOf(lines, b), s.stale({ true }) { browsed }.toSet(), "the vector tile drawn before is gone from the map, the later one and the other source's are not")
+        assertEquals(setOf(lines, b), s.stale({ true }) { browsed }.toSet(), "the vector tile drawn before may be gone from the map, the later one and the other source's are not")
     }
 
     /**
@@ -441,7 +441,7 @@ class ServedTilesTest {
     fun theElevationSourcesSayWhenTheyAreLoadedAhead() {
         val text = File("..", "androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app/online/DemSourceRefresh.kt").readText()
         val start = text.substringAfter("object SeamlessDemRefresh {").substringAfter("    fun start(").substringBefore("\n    }")
-        val at = start.indexOf("val at = System.currentTimeMillis()")
+        val at = start.indexOf("val at = ServedTiles.clock()")
         assertTrue(at >= 0 && at < start.indexOf("style.addSource(s)"), "the time is taken before the first new source is there")
         val said = start.indexOf("for (id in DemSourceRefresh.SOURCE_IDS) servedTiles.loadingAhead(id, at)")
         assertTrue(said >= 0 && said < start.indexOf("whenIdle(app, style)"))
