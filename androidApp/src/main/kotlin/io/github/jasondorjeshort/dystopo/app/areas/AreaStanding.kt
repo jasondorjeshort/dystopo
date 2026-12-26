@@ -98,9 +98,9 @@ class AreaStanding(
 }
 
 /**
- * T573a: the [AreaStanding] of each area for its row. Until commit 6b the download of before still fetches: so an area is asked for what that
- * download takes ([WantedBlocks.Now.commits]), a tile of a mounted map counts as that download counts it, by itself, and nothing is newer
- * by its age alone, since that download would not renew it.
+ * T573a: the [AreaStanding] of each area for its row: as the loop counts it ([loop]), which fetches what this says is missing or newer. Without
+ * one it is counted here as the download of before did: an area is asked for what that took ([WantedBlocks.Now.commits]), a tile of a mounted
+ * map counts by itself, and nothing is newer by its age alone.
  */
 internal class AreaStandings(
     private val store: BlockStore,
@@ -115,6 +115,9 @@ internal class AreaStandings(
     /** The mover still has the area to pass ([io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration.pending]). */
     private val pending: (String) -> Boolean,
     private val now: () -> Long = System::currentTimeMillis,
+    private val loop: ((Areas.Record) -> AreaStanding?)? = null,
+    /** Another one once the loop may say something else though no block and no record changed: what it holds back. */
+    private val round: () -> Any? = { null },
 ) {
     interface Maps {
         /** Another one after any change of the maps. */
@@ -139,11 +142,11 @@ internal class AreaStandings(
         val offers = offered()
         val mounted = maps(r.area.bounds)?.takeUnless { RoadsLayer.roadsOnly(r.area) }
         val at = now()
-        val from = listOf(r.area, r.source, r.versions, r.pinned, r.state, r.raise, r.parts, r.blocksOnly, r.byBlocks, want.generation, offers, mounted?.id, at / HOUR_MS)
+        val from = listOf(r.area, r.source, r.versions, r.pinned, r.state, r.raise, r.parts, r.blocksOnly, r.byBlocks, want.generation, offers, mounted?.id, at / HOUR_MS, round())
         val changes = store.changes
         synchronized(kept) { kept[r.id] }?.takeIf { it.from == from && (it.changes == changes || at - it.at in 0 until REST * it.took) }?.let { return it.standing }
         val t0 = System.nanoTime()
-        val standing = made(r, commits, want.generation, offers, mounted, at)
+        val standing = if (loop != null) loop.invoke(r) ?: return null else made(r, commits, want.generation, offers, mounted, at)
         val took = (System.nanoTime() - t0) / 1_000_000
         synchronized(kept) {
             if (kept.size > MOST) kept.clear()

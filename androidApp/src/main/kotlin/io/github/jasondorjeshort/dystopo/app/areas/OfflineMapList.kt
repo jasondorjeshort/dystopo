@@ -204,9 +204,17 @@ object OfflineMapList {
         val trouble: String? = null,
     )
 
-    fun waits(waiting: Collection<String>, records: List<Areas.Record>, tidying: Set<String>): Pair<Set<String>, Set<String>> = emptySet<String>() to emptySet<String>()
+    /**
+     * T573a: the areas that wait for their turn as their rows show them, [Inputs.areaQueued] and [Inputs.areaCut], of those that a tap asks for
+     * ([waiting]). An unfinished area that a pass was cut short for is in neither: its record says why, and that it goes on. Pure.
+     */
+    fun waits(waiting: Collection<String>, records: List<Areas.Record>, tidying: Set<String>): Pair<Set<String>, Set<String>> {
+        val cut = records.filter { it.error != null && it.id !in tidying }.associate { it.id to it.isWhole } // a tap clears what stood there before
+        return waiting.filterTo(LinkedHashSet()) { cut[it] != false } to waiting.filterTo(LinkedHashSet()) { cut[it] == true }
+    }
 
-    const val QUEUED_FOR_TIDYING = ""
+    /** T573a (ADR 0031, listed for the owner): a tap that waits for the area's tiles to be moved into blocks. */
+    const val QUEUED_FOR_TIDYING = "Starts by itself once the maps on this phone are tidied."
 
     /** T573a (ADR 0031, listed for the owner): a finished area of which some was never fetched, or is gone: its row stays [SAVED] and offers [UPDATE]. */
     const val SOME_MISSING = "Some of it is not on this phone yet. Update fetches the rest."
@@ -381,7 +389,10 @@ object OfflineMapList {
      * Pure, tested.
      */
     fun capWaits(r: Areas.Record): Boolean =
-        r.opaque == null && r.pack == null && r.raise == null && r.state == "partial" && r.autoResume?.stopped == AutoResume.STOP_CAP && r.error?.startsWith(CAP_STOP_PREFIX) == true
+        r.opaque == null && r.pack == null && r.raise == null && r.state == "partial" && r.autoResume?.stopped == AutoResume.STOP_CAP && r.error?.let(::saysCap) == true
+
+    /** T573a: whether [line] is one of those with which an area waits for a tap: its 50 MB or its 3,000 tiles are spent, or it never had one. */
+    private fun saysCap(line: String): Boolean = line.startsWith(CAP_STOP_PREFIX) || line.startsWith(CAP_TILES_PREFIX) || line == WAITS_FOR_TAP
 
     /** T464: the button that continues [r] stopped at the 50 MB ([capWaits]): "Continue part k" for an area in parts, else "Continue". */
     fun continueAction(r: Areas.Record): String = r.parts?.let { continuePart(it.saved + 1) } ?: CONTINUE
@@ -569,11 +580,15 @@ object OfflineMapList {
         i.roads[r.id]?.let { return roadsRow(r, i, it) } // T434
         val job = i.areaJob?.takeIf { it.id == r.id && it.running }
         val queued = job == null && r.id in i.areaQueued // T406
+        val cut = queued && r.id in i.areaCut // T573a
         // T573a: the blocks say what is newer at the source, where they can, and what is not here
         val stands = i.standings[r.id]
         val blocks = stands?.takeIf { it.speaks }
         val olderFrom = if (blocks?.newerIn == null) i.older[r.id] else if (blocks.newer > 0) i.older[r.id] ?: false else null
         val someMissing = blocks != null && blocks.lacking > 0 && olderFrom == null && job == null && !queued && r.error == null && r.tripId !in i.queued
+        // T573a: a line left on a finished area by an Update that stopped: past once its blocks have all of it
+        val left = blocks != null && r.state == "done" && (blocks.newer > 0 || blocks.lacking > 0 || blocks.newerIn == null)
+        val past = blocks != null && r.state == "done" && !left
         val lowering = i.lowerings.firstOrNull { it.id == r.id } // T386
         val raise = r.raise?.takeIf { r.opaque == null } // T386
         val parts = r.parts?.takeIf { r.opaque == null && raise == null } // T417
@@ -595,7 +610,8 @@ object OfflineMapList {
             behind -> UPDATE_AVAILABLE to Tone.PLAIN // T413: not "Download stopped" over a refusal its Update no longer meets
             r.state == "pending" || r.state == "downloading" || (r.tripId != null && r.tripId in i.queued) -> WAITING to Tone.BUSY
             capWaits(r) -> PART_SAVED to Tone.PLAIN // T464: stopped at the 50 MB, not failed: its tap continues it
-            r.state in FAILED_RECORD || r.error != null -> STOPPED to Tone.BAD
+            r.error != null && left -> UPDATE_AVAILABLE to Tone.PLAIN // T573a: nothing of it is lost
+            r.state in FAILED_RECORD || (r.error != null && !past) -> STOPPED to Tone.BAD
             r.state == "partial" -> PART_SAVED to Tone.BUSY
             r.state != "done" -> STOPPED to Tone.BAD // a state this build does not write
             i.routeBuilds[r.id]?.state.let { it == "running" || it == "paused" } -> BUILDING to Tone.BUSY // T473: its route network builds
@@ -634,19 +650,23 @@ object OfflineMapList {
             days?.let { detail += RefreshCount.daysLine(it) }
             // T406, T413: a start that waits says why only if it is refused at its turn; for an area behind only in its elevation, the
             // stop of an earlier whole-area run is past (its cap refusal, its pause or failures), while a refusal of the Update shows
-            r.error?.takeIf { !queued && !(behind && pastRunStop(r)) }?.let { detail += if (capWaits(r)) capContinueLine(continueAction(r)) else it } // T464: the line names the row's button
-            if (queued && i.indexing) detail += QUEUED_FOR_COUNT // T416: why a start waits that no other download holds up
-            resumeLine(r, i.now, i.byItself)?.let { detail += it } // T508
+            r.error?.takeIf { (cut || !queued && !past) && !(behind && blocks == null && pastRunStop(r)) }
+                ?.let { detail += if (capWaits(r) && it.startsWith(CAP_STOP_PREFIX)) capContinueLine(continueAction(r)) else it } // T464: the line names the row's button
+            if (queued && r.id in i.tidying) detail += QUEUED_FOR_TIDYING // T573a
+            else if (queued && i.indexing) detail += QUEUED_FOR_COUNT // T416: why a start waits that no other download holds up
+            i.trouble?.takeIf { queued }?.let { detail += it } // T573a
+            (if (cut) goesOnLine(i.opensAt ?: 0L, i.now, i.byItself, i.stopped) else resumeLine(r, i.now, i.byItself, i.opensAt, i.stopped))?.let { detail += it } // T508, T573a
             if (stopsOnly(r, job, queued)) detail += REMOVE_STOPS_ONLY // T406
             val failed = state == STOPPED || state == PART_SAVED
             actions += SHOW_ON_MAP
+            if (cut) actions += UPDATE_NOW // T573a: at once, not when the back-off ends
             if (job == null && lowering == null && !queued) {
                 actions += if (r.pinned) ALLOW_CLEARING else KEEP
                 // T386: a raise that waits or stopped is started again by Start (Retry, Update and Download again are the whole area's)
                 if (raise != null) { if (state != WAITING) actions += START } // a raise just started reads Waiting until its job shows
                 else if (parts != null && partWaits(r)) actions += if (parts.updating) updatePart(parts.saved + 1) else downloadPart(parts.saved + 1) // T417: one part per tap
                 else if (capWaits(r) && !behind) actions += continueAction(r) // T464 (ADR 0074's amendment): the tap continues it from its cursor
-                else actions += if (failed) RETRY else if (days != null) UPDATE_NOW else if (olderFrom != null || someMissing) UPDATE else DOWNLOAD_AGAIN // T443d: Update now
+                else actions += if (failed) RETRY else if (days != null) UPDATE_NOW else if (olderFrom != null || someMissing || state == UPDATE_AVAILABLE) UPDATE else DOWNLOAD_AGAIN // T443d: Update now
                 if (failed && raise == null && parts == null) actions += DISMISS // T417: an area in parts keeps its parts' state
                 if (detailOffered(r)) actions += DETAIL // T386
                 if (build?.state == "cancelled") actions += BUILD_ROUTES // T473
@@ -716,7 +736,7 @@ object OfflineMapList {
         return r.autoResume?.stopped == AutoResume.STOP_CAP || e in RUN_STOP_LINES || e.startsWith(CAP_STOP_PREFIX) || FAILED_TILES.matches(e) // T464: every 50 MB line
     }
 
-    private val RUN_STOP_LINES get() = setOf(RESUME_INTERRUPTED, RESUME_STALLED, PHONE_FULL, RESUME_PAUSED, RESUME_STOPPED, CAP_STOPPED, capStoppedLine(lessHelps = false))
+    private val RUN_STOP_LINES get() = setOf(RESUME_INTERRUPTED, RESUME_STALLED, PHONE_FULL, RESUME_PAUSED, RESUME_STOPPED, UPDATE_STOPPED, CAP_STOPPED, capStoppedLine(lessHelps = false))
     private val FAILED_TILES = Regex("""^\d+ tiles? could not be fetched\.$""")
 
     /**

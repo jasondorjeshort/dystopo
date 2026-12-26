@@ -159,6 +159,8 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   `GET /areas/download` `resume`: `trigger`, `from` (the cursor it resumed from), `skippedTiles`, `failedAgain`, `stalled`,
  *   `stalledByNetwork`, `cursorSaves`, `cursor`. `DELETE /areas/{id}` answers `ms`; each area's `coverage` adds `rows` and `ms`
  *   (counted row by row).
+ * - T573a: `GET /areas/download` `loop`: the one loop that fetches, renews and deletes ([AreaLoop]): the area `at` work, `busy`, `stopped` by the system, what it
+ *   `waitsFor` (build, network, count, versions), `opensAt` (the back-off), its `runs`, `trouble` and the `taps` stored.
  * - T572a: the fixtures of T377 and T434 write their tiles as a download does, in blocks (`blocks`: how many ended how); `loose=1`
  *   leaves them loose, as an area from before T572a has them.
  * - T377, the fixture for "an area kept as tiles" (wave 49; T378 and T386 reuse it): `POST /areas/fixture/tiles?pack=<name>`
@@ -338,7 +340,7 @@ object AreaRoutes {
         jobRoutes(app, r)?.let { return it } // T508
         when (r.method to r.path) {
             "GET" to "/areas" -> return Response.json(Areas.json() + ("budget" to budgetJson(OfflineMapList.rows(offlineMapInputs())))) // T421
-            "GET" to "/areas/download" -> return Response.json((AreaDownload.json() ?: mapOf("state" to "idle")) + jobJson(app)) // T508: the runner
+            "GET" to "/areas/download" -> return Response.json((AreaDownload.json() ?: mapOf("state" to "idle")) + jobJson(app) + ("loop" to AreaLoop.json())) // T508: the runner
             "DELETE" to "/areas/download", "POST" to "/areas/download/cancel" -> return Response.json(mapOf("cancelled" to AreaDownload.cancel(), "download" to AreaDownload.json()))
             "POST" to "/areas/download" -> return Response.json(download(r), 202)
             "POST" to "/areas/plan" -> return Response.json(AreaDownload.plan(planArea(area(r).second)).json())

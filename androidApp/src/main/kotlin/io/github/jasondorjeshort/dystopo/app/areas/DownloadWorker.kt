@@ -266,6 +266,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         internal const val CHANNEL = "area-downloads" // T572b: the mover's notification too
         private const val NOTIFICATION_ID = 156
         private const val WATCH_MS = 2_000L
+        private const val PLAN_MS = 250L
         const val PAUSE_REASON = "paused by the system: "
 
         private val runs = AtomicInteger()
@@ -292,11 +293,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
         private val app: Context get() = DystopoApp.instance
 
-        /** T156: hands a started download to the chain ([handOverPolicy]). */
-        fun handOver(context: Context, trigger: String) {
+        /** T156: hands a started download to the chain ([handOverPolicy]); [current]: its name and estimated bytes (T573a: a tap's, before its job is there). */
+        fun handOver(context: Context, trigger: String, current: Pair<String, Long>? = AreaDownload.job?.takeIf { it.running }?.let { it.name to ((it.planned0 ?: it.manifest)?.bytes ?: 0L) }) {
             // T508: on API 34+ a start with the app on screen runs as the user-initiated job (or joins the job running here); the
             // chain then ends at once (one runner). Refused (RESULT_FAILURE), or below API 34, the chain runs it as before.
-            if (DownloadJobService.handOver(context, AreaDownload.job?.takeIf { it.running }?.let { it.name to ((it.planned0 ?: it.manifest)?.bytes ?: 0L) })) {
+            if (DownloadJobService.handOver(context, current)) {
                 runCatching { WorkManager.getInstance(context).cancelUniqueWork(UNIQUE) }
                 return
             }
@@ -327,8 +328,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         fun cancelFromNotification(id: String?) {
             cancels.incrementAndGet()
             if (AreaDownload.cancel(id)) return
-            // No job runs it (paused between runs): the record keeps the cancel, so no trigger resumes it.
-            if (id != null) Areas.update(id) { r -> if (unfinished(r)) r.copy(state = "cancelled", cancelled = true) else r }
+            // Neither at work nor waiting for its turn (paused between runs): the record keeps the cancel, so no trigger resumes it.
+            if (id != null && Areas.get(id)?.let(::unfinished) == true) AreaLoop.cancelIdle(id)
         }
 
         /** `GET /areas/resume` `chain`: the unique work's state and this process's runs. */
@@ -554,12 +555,17 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             withContext(Dispatchers.IO) {
                 OnlineService.get(ctx.applicationContext as DystopoApp) // reads the records: the repair at start, T151's start trigger
                 ResumeCheck.settle()
-                if (AreaDownload.job?.running != true) run.check = ResumeCheck.runNow(trigger).let { "${it["started"] ?: "nothing started"}; ${it["note"] ?: ""}".trim(' ', ';') }
+                run.check = ResumeCheck.runNow(trigger).let { "${it["started"] ?: "nothing started"}; ${it["note"] ?: ""}".trim(' ', ';') }
             }
             while (true) {
                 // T473: the area just finished builds its routes before the next download starts (the run's own follow-up after it)
                 if (takePending(ctx, host, run)) { withContext(Dispatchers.IO) { ResumeCheck.settle() }; continue }
-                val j = AreaDownload.job?.takeIf { it.running } ?: break
+                val j = AreaDownload.job?.takeIf { it.running }
+                if (j == null) {
+                    if (!AreaLoop.busy) break
+                    delay(PLAN_MS) // T573a: the loop looks for what is next
+                    continue
+                }
                 if (run.foreground == null) {
                     run.foreground = host.show(notification(ctx, j), NOTIFICATION_ID, run, "the download of ${j.name}")
                     // T443b: the refusal kept per area (the row says the download continues when Dystopo is open), or cleared once granted
@@ -577,7 +583,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // T473: the held areas' graphs still owed, last; never in a process started without a screen (ADR 0071 rule 7), unless under
             // the job's notification (T508: rule 1, the work runs under a notification that names it)
             if (Foreground.screenSeen || (run.kind == KIND_JOB && run.foreground == true)) buildStage(ctx, host, run, null)
-            return withContext(Dispatchers.IO) { chainNext(Areas.all(), System.currentTimeMillis(), AppSettings.pinnedCacheMb) }
+            return withContext(Dispatchers.IO) { chainNext(Areas.all(), System.currentTimeMillis(), AppSettings.pinnedCacheMb, waiting = AreaLoop.waiting.isNotEmpty(), opensAt = AreaLoop.opensAt) }
         }
 
         /** T508: [Run.kind] of the user-initiated job's runs. */
@@ -749,6 +755,13 @@ internal fun chainDelay(d: ResumeDecision, now: Long): Long? {
     return ((d.nextAt ?: now) - now).coerceAtLeast(0L)
 }
 
+/** T573a: the same for the loop: a tap that waits ([waiting]) keeps the chain too, and while the back-off is shut its step comes when that opens ([opensAt]). Pure, tested. */
+internal fun loopDelay(records: List<Areas.Record>, now: Long, budgetMb: Long, waiting: Boolean, opensAt: Long?): Long? {
+    val delay = chainDelay(decide(records, live = null, now = now, budgetMb = budgetMb, userPresent = false), now)
+    if (delay == null && !waiting) return null
+    return maxOf(if (waiting) 0L else delay!!, opensAt?.let { it - now } ?: 0L)
+}
+
 /**
  * T156: the chain's next step after a run, its delay in ms, or null when it ends (nothing unfinished, or only cancelled,
  * stopped or refused records: [decide]'s reasons). A record in its backoff gets a step at the backoff's end (at least
@@ -803,5 +816,3 @@ internal fun stopReasonName(reason: Int): String = when (reason) {
  * while the other run's line counts on). Pure, tested.
  */
 internal fun builtElsewhere(id: String, buildingId: String?, busy: Boolean): Boolean = busy && buildingId == id
-
-internal fun loopDelay(records: List<Areas.Record>, now: Long, budgetMb: Long, waiting: Boolean, opensAt: Long?): Long? = null

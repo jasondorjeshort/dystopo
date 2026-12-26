@@ -63,7 +63,7 @@ class AreaDownloadCountTest {
         assertEquals("partial", repaired.state)
         assertEquals(31_400_000L to 210_000L, carriedCount(Areas.Record.parse(repaired.json()), ResumeCheck.TRIGGER_START))
         // the job takes it as its start (start and startPart), and the record's cursor is written with it at once
-        assertTrue("it.carry(carried)" in src.substring(src.indexOf("fun start(area: AreaOfInterest"), src.indexOf("private class Refused")))
+        assertTrue("it.carry(carried)" in src.substring(src.indexOf("fun startWalk(area: AreaOfInterest"), src.indexOf("private class Refused")))
         assertTrue("it.carry(carried)" in src.substring(src.indexOf("private fun startPart("), src.indexOf("fun saveInParts(")))
         assertEquals(2, Regex("""cursor = withCount\(from, carried\)""").findAll(src).count())
         assertEquals(cursor.copy(vectorBytes = 0, largestTile = 0), withCount(cursor, 0L to 0L), "a tap's run writes its cursor with no count")
@@ -108,7 +108,7 @@ class AreaDownloadCountTest {
 
     @Test
     fun aRunWhoseCarriedCountIsAtTheCapStartsNothing() {
-        val start = src.substring(src.indexOf("fun start(area: AreaOfInterest"), src.indexOf("private class Refused"))
+        val start = src.substring(src.indexOf("fun startWalk(area: AreaOfInterest"), src.indexOf("private class Refused"))
         assertTrue(start.indexOf("capAlreadyReached(old, carried, null)") in 0 until start.indexOf("Areas.put("))
         val part = src.substring(src.indexOf("private fun startPart("), src.indexOf("fun saveInParts("))
         assertTrue(part.indexOf("capAlreadyReached(old, carried, k)") in 0 until part.indexOf("Areas.put("))

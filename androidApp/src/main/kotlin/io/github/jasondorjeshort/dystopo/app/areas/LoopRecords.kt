@@ -95,7 +95,11 @@ internal class LoopRecords(
     private val asks: Asks,
     private val now: () -> Long = System::currentTimeMillis,
 ) : LoopAreas {
-    private class Begun(val at: Long, val versionChanges: Long)
+    private class Begun(val at: Long, val versionChanges: Long, val auto: Boolean) {
+        /** When the size was written last, and how long it took to count. */
+        @Volatile var sized = at
+        @Volatile var took = 0L
+    }
 
     private val under = ConcurrentHashMap<String, Begun>()
 
@@ -110,11 +114,7 @@ internal class LoopRecords(
     }
 
     private fun area(r: Areas.Record): LoopArea {
-        val kept = when {
-            r.pack != null || Areas.peakNames(r) -> null
-            r.opaque != null -> AreaAsk.of(opaquePinArea(r.area, AreaDownload.heapTiles()))
-            else -> AreaAsk.of(r.area)
-        }
+        val kept = keptAsk(r)
         val asked = if (r.opaque != null) null else if (kept != null && r.raise?.deferred == true) AreaAsk.of(r.heldArea) else kept
         return LoopArea(
             app.want(r), kept, asked, done = r.isWhole, pinned = r.pinned, cancelled = r.cancelled, gated = app.pending(r.id), settled = r.inBlocks,
@@ -173,7 +173,7 @@ internal class LoopRecords(
                 )
             }
         }
-        under[r.id] = Begun(now(), app.versionChanges())
+        under[r.id] = Begun(now(), app.versionChanges(), auto)
         app.began(r, cause)
         return true
     }
@@ -190,7 +190,23 @@ internal class LoopRecords(
         }
     }
 
-    fun size(id: String) = Unit
+    private val sizing = java.util.concurrent.locks.ReentrantLock()
+
+    /** While a pass over [id] is under way: its record's size, for its row, every [SIZE_MS] at most and in a twentieth of the time. An automatic refresh writes nothing. */
+    fun size(id: String) {
+        val b = under[id]?.takeIf { !it.auto } ?: return
+        if (!sizing.tryLock()) return
+        try {
+            val at = now()
+            if (at - b.sized in 0 until maxOf(SIZE_MS, REST * b.took)) return
+            val held = app.held(record(id) ?: return)
+            b.sized = now()
+            b.took = (b.sized - at).coerceAtLeast(0L)
+            if (under[id] === b) book.update(id) { it.copy(bytes = held.bytes, tiles = held.tiles) }
+        } finally {
+            sizing.unlock()
+        }
+    }
 
     override fun ended(area: LoopArea, end: Reconciler.Ended) {
         val auto = area.done && end.tap == null
@@ -222,7 +238,7 @@ internal class LoopRecords(
     private fun cut(r: Areas.Record, end: Reconciler.Ended, ms: Long): Areas.Record {
         val held = app.held(r)
         val n = r.copy(state = if (r.cancelled && !r.isWhole) "cancelled" else r.cutState, bytes = held.bytes, tiles = held.tiles, estimateBytes = app.estimate(r), downloadMs = (r.downloadMs ?: 0L) + ms)
-        val action = if (r.isWhole) OfflineMapList.UPDATE else OfflineMapList.CONTINUE
+        val action = if (r.isWhole) OfflineMapList.UPDATE else if (r.raise != null) OfflineMapList.START else OfflineMapList.CONTINUE
         if (end.reason == Reconciler.Reason.CANCELLED || r.cancelled) return n.copy(error = null, autoResume = null)
         if (end.reason == Reconciler.Reason.GRANT) {
             return n.copy(error = if (asks.outOfTiles(r.id, Reconciler.HOST)) capTilesLine(action) else capContinueLine(action), autoResume = (r.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, runFrom = null, nextAt = 0L))
@@ -242,17 +258,34 @@ internal class LoopRecords(
         )
     }
 
-    /** On the public host: each unfinished area that would go on by itself, and that no tap asks for, waits for one. An older app waits too. */
+    /**
+     * On the public host: each unfinished area that would go on by itself, and that no tap asks for, waits for one. An older app waits too. Added
+     * detail is left for later instead. An area that an older app saved in parts has its parts as blocks: what is left of it waits as one, on
+     * a server too.
+     */
     fun waitForTaps() {
-        if (!app.public) return
-        for (r in synchronized(lock) { book.records() }.orEmpty()) if (goesOn(r, app.budgetMb) && asks.of(r.id) == null) {
-            book.update(r.id) { it.copy(state = it.cutState, error = WAITS_FOR_TAP, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, runFrom = null, nextAt = 0L)) }
+        for (r in synchronized(lock) { book.records() }.orEmpty()) {
+            if (r.pack != null || r.opaque != null || asks.of(r.id) != null) continue
+            val waits = goesOn(r, app.budgetMb) && app.public
+            if (!waits && r.parts == null) continue
+            val stop = (r.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, runFrom = null, nextAt = 0L)
+            book.update(r.id) {
+                when {
+                    it.isWhole || it.cancelled -> it.copy(parts = null, state = it.state)
+                    waits && it.raise != null -> it.copy(state = "done", raise = it.raise.copy(deferred = true), error = null, autoResume = null)
+                    waits -> it.copy(state = it.cutState, parts = null, error = WAITS_FOR_TAP, autoResume = stop)
+                    it.parts?.started == false -> it.copy(state = it.cutState, parts = null, error = it.error ?: WAITS_FOR_TAP.takeIf { app.public }, autoResume = stop)
+                    else -> it.copy(state = it.cutState, parts = null)
+                }
+            }
         }
     }
 
     companion object {
         /** Before the tiles held in [AutoResume.runFrom]; what an older app wrote there is a row of its walk. */
         const val HELD = "held:"
+        const val SIZE_MS = 2_000L
+        private const val REST = 20L
     }
 }
 
@@ -283,3 +316,10 @@ internal const val WAITS_FOR_TAP = "Not finished. The public map source is asked
 
 /** T573a: [RESUME_STOPPED] for the update of an area that is whole. */
 internal const val UPDATE_STOPPED = "The update kept failing, so it stopped trying. Update tries again."
+
+/** T573a: what [r] keeps in the blocks; null: nothing (a mounted map's row, peak names). Of an area this app cannot read, its box. */
+internal fun keptAsk(r: Areas.Record): AreaAsk? = when {
+    r.pack != null || Areas.peakNames(r) -> null
+    r.opaque != null -> AreaAsk.of(opaquePinArea(r.area, AreaDownload.heapTiles()))
+    else -> AreaAsk.of(r.area)
+}

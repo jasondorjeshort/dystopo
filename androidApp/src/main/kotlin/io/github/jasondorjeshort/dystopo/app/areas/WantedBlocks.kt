@@ -11,6 +11,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockPlan
 import io.github.jasondorjeshort.dystopo.areas.BlockRelease
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.CellBlocks
 import io.github.jasondorjeshort.dystopo.areas.Cells
 import io.github.jasondorjeshort.dystopo.areas.ReleaseAct
@@ -42,8 +43,8 @@ internal class WantedBlocks(
 ) {
     /**
      * [commits]: how deep each block is wanted, where an area near the public source's cap counts for what its download takes.
-     * [most]: the same with every cell whole, more than any download brought: what is not in it, nobody wants. Both null when the list
-     * cannot be read. [generation] is the list's.
+     * [most]: the same with every cell whole, and all that the loop asks for ([Blocks.wanted], T573a): more than any download brought: what is
+     * not in it, nobody wants. Both null when the list cannot be read. [generation] is the list's.
      */
     class Now(val commits: BlockSet?, val most: BlockSet?, val generation: Long)
 
@@ -60,14 +61,16 @@ internal class WantedBlocks(
         last?.takeIf { it.first == from }?.let { return it.second }
         kept.keys.retainAll(all.mapTo(HashSet()) { it.id })
         val asks = all.map(::askOf)
-        val most = CellBlocks.wanted(asks.map { it.most })
+        val whole = CellBlocks.wanted(asks.map { it.most })
         generation++
-        return Now(if (asks.all { it.ask.whole }) most else CellBlocks.wanted(asks.map { it.ask }), most, generation).also { last = from to it }
+        return Now(if (asks.all { it.ask.whole }) whole else CellBlocks.wanted(asks.map { it.ask }), whole.plus(loops(all)), generation).also { last = from to it }
     }
 
     /** What [r] alone wants at most. */
     @Synchronized
-    fun of(r: Areas.Record): BlockSet = if (r.pack != null || Areas.peakNames(r)) BlockSet.EMPTY else CellBlocks.wanted(listOf(askOf(r).most))
+    fun of(r: Areas.Record): BlockSet = if (r.pack != null || Areas.peakNames(r)) BlockSet.EMPTY else CellBlocks.wanted(listOf(askOf(r).most)).plus(loops(listOf(r)))
+
+    private fun loops(records: List<Areas.Record>): BlockSet = Blocks.wanted(records.mapNotNull(::keptAsk), Blocks.ELEVATION_TOP)
 
     /** T573a: what a download of [r] alone takes, as [Now.commits] counts it. */
     @Synchronized

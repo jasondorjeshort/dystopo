@@ -364,8 +364,12 @@ internal class Reconciler(
         wake("cancel")
     }
 
-    /** Area [id] has left the list. */
-    fun removed(id: String) = asks.drop(id)
+    /** Area [id] has left the list: its tap goes, and so does a cancel, which was that area's and no later one's with the same id. */
+    fun removed(id: String) {
+        pass?.takeIf { it.area.id == id }?.stop(Reason.GONE)
+        asks.drop(id)
+        cancels -= id
+    }
 
     /**
      * The system wants it to stop, or [theUser] does: what is under way ends, nothing else begins, also between two areas, and a tap stays.

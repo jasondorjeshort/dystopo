@@ -2,7 +2,10 @@ package io.github.jasondorjeshort.dystopo.app.areas
 
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
+import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * T573a: what the mounted maps have of a block, for the loop: the depth to which they answer every tile of it on the ground of every area
@@ -12,5 +15,32 @@ import io.github.jasondorjeshort.dystopo.packs.PackBounds
  * What it found is kept until the maps or the areas are others: the loop asks for each block many times.
  */
 internal class LoopMaps(private val open: () -> AreaStandings.Maps?, private val grounds: () -> List<PackBounds>) {
-    fun copies(key: BlockKey): List<BlockCopy> = emptyList()
+    private class Known(val from: Any, val at: ConcurrentHashMap<BlockKey, List<BlockCopy>> = ConcurrentHashMap())
+
+    @Volatile private var known: Known? = null
+
+    fun copies(key: BlockKey): List<BlockCopy> {
+        val maps = open() ?: return emptyList()
+        val all = grounds()
+        val from = maps.id to all
+        val k = known?.takeIf { it.from == from } ?: Known(from).also { known = it }
+        return k.at.getOrPut(key) { look(maps, all, key) }
+    }
+
+    private fun look(maps: AreaStandings.Maps, all: List<PackBounds>, key: BlockKey): List<BlockCopy> {
+        val block = PackPrecedence.tileBounds(key.z, key.x, key.y)
+        val w = block.maxLon - block.minLon
+        val h = block.maxLat - block.minLat
+        // Beyond an area's edge lies its margin: at most a block further.
+        val near = all.filter { it.touches(block) }.ifEmpty { all.filter { it.touches(PackBounds(block.minLon - w, block.minLat - h, block.maxLon + w, block.maxLat + h)) } }
+        if (near.isEmpty()) return emptyList()
+        var depth: Int? = null
+        for (z in key.z..key.deepest) {
+            val n = z - key.z
+            val side = 1 shl n
+            if (!(0 until side * side).all { i -> near.all { maps.stores(key.layer, z, (key.x shl n) + i % side, (key.y shl n) + i / side, it) } }) break
+            depth = z
+        }
+        return listOfNotNull(depth?.let { BlockCopy(Reconciler.HOST, Reconciler.HOST, it, 0, origin = BlockOrigin.PACK) })
+    }
 }

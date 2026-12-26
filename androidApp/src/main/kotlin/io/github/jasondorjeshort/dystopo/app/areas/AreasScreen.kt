@@ -471,6 +471,8 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         !AreaDownload.updatingElevation(r.id) &&
             (AreaDownload.elevationOnly(r, counted[r.id], older = older[r.id]) || behindWhileCounting(r, older[r.id], indexing))
     }.map { it.id }.toSet()
+    val tidying = records.map { it.id }.filterTo(HashSet()) { io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration.pending(it) } // T573a
+    val (queued, cut) = OfflineMapList.waits(AreaDownload.queued, records, tidying)
     return OfflineMapList.Inputs(
         packs = packs, records = records, removals = Areas.removals,
         coverage = counted.mapValues { (_, c) -> (c["share"] as? Number)?.toDouble() },
@@ -485,7 +487,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         off = manager.offNames(), // T342
         lowerings = Areas.lowerings, // T386
         raiseBytes = records.filter { it.raise != null }.associate { r -> r.id to (Areas.raiseManifest(r.id)?.bytes ?: 0L) }, // T386
-        areaQueued = AreaDownload.queued.toSet(), // T406
+        areaQueued = queued, areaCut = cut, tidying = tidying, opensAt = AreaLoop.opensAt, stopped = AreaLoop.isStopped, trouble = AreaLoop.trouble, // T406, T573a
         elevationBehind = behind, // T413
         trip = AheadPrefetch.held(), // T421
         worldBytes = io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir).takeIf { it > 0 }, // T421

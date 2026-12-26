@@ -1040,7 +1040,7 @@ class BlockMigrationTest {
         val e = assertFailsWith<IllegalStateException> { movedAtDownload(small()) { false } }
         assertEquals(START_NOT_SAVED, e.message)
         val text = java.io.File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
-        for (f in listOf("    fun start(area: AreaOfInterest", "    private fun startPart(")) {
+        for (f in listOf("    private fun startWalk(area: AreaOfInterest", "    private fun startPart(")) {
             val body = text.substringAfter(f).substringBefore("\n    }\n")
             val at = body.indexOf("val moved = movedAtDownload(old, Areas::markMoved)")
             assertTrue(at >= 0, f)

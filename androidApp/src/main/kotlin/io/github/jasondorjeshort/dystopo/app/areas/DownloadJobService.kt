@@ -86,7 +86,7 @@ class DownloadJobService : JobService() {
                 while (true) {
                     next = DownloadWorker.runDownloads(applicationContext, host, r, ResumeCheck.TRIGGER_JOB)
                     // one runner: a start that joined just as the watch ended is watched before the job lets go
-                    val again = synchronized(lock) { (AreaDownload.job?.running == true).also { if (!it) runningHere = false } }
+                    val again = synchronized(lock) { (AreaDownload.job?.running == true || AreaLoop.busy).also { if (!it) runningHere = false } }
                     if (!again) break
                 }
                 val end = jobEnd(next, r.watched.size)

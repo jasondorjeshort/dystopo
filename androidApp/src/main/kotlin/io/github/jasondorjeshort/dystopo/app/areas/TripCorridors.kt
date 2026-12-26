@@ -219,7 +219,7 @@ object TripCorridors {
                 // T136: an old corridor left unpinned by an edit is not current (an edit back to its shape makes it again).
                 // T151: "downloading" counts only while its job runs (a record left so by an ended process is repaired at start
                 // to partial, and the resume check carries it on from its cursor).
-                mine.none { it.id == want.id && (it.pinned || (it.state == "downloading" && AreaDownload.job?.let { j -> j.id == it.id && j.running } == true)) }.also { if (!it) { current++; tapped -= p.id } } // T369: a current corridor spends a tap left over (Pin)
+                mine.none { it.id == want.id && (it.pinned || (it.state == "downloading" && AreaDownload.isUnderWay(it.id))) }.also { if (!it) { current++; tapped -= p.id } } // T369: a current corridor spends a tap left over (Pin)
             }
             // T136: a trip whose corridor is current but was left downloading by a superseded run ([make]) drops its old ones once that is done.
             for ((p, want) in wants) {
@@ -227,7 +227,7 @@ object TripCorridors {
                 val now = Areas.get(want.id) ?: continue
                 val old = Areas.all().filter { it.tripId == p.id && it.id != want.id && it.pack == null && !it.pinned }
                 if (old.isEmpty()) continue
-                if (now.state == "downloading") { afterDownload(); continue }
+                if (!now.isWhole) { if (AreaDownload.isUnderWay(now.id)) afterDownload(now.id); continue } // T573a: the old one stays until the new one is there
                 for (s in old) runCatching { Areas.remove(s.id) }.onSuccess { released++ }
             }
             setQueuedAll(todo.map { it.first.id }.toSet())
@@ -262,7 +262,7 @@ object TripCorridors {
         }
         // T136: the trip's old corridor still downloading is cancelled now (it used to finish first: the wait came before this).
         swap.cancelStale(stale.map { it.id }).forEach { cancelled += it; Log.i(TAG, "cancelled the old corridor $it of ${p.id}") }
-        waitIdle()
+        for (s in stale) AreaDownload.unqueue(s.id) // T573a: nor does one begin that waits for its turn
         // The old corridor first loses its pin (its tiles stay in the cache for the new download to find), and goes when the new one is done.
         for (s in stale) runCatching { if (s.pinned) Areas.pin(s.id, false) }
         val plan = try {
@@ -280,29 +280,23 @@ object TripCorridors {
         }
         refusals.remove(p.id)
         setNote(p.id, null)
-        var tries = 0
-        while (true) {
-            try {
-                AreaDownload.start(want, want.name, p.id, manifest = plan.manifest)
-                tapped -= p.id // T369: the tap is spent; an edit or a new width is offered again
-                setOffer(p.id, null)
-                break
-            } catch (e: IllegalStateException) {
-                // T151: the resume check may have started an interrupted download since [waitIdle]: wait for it and try again.
-                if (e !is AreaDownload.BudgetRefused && e !is AreaDownload.CapRefused && AreaDownload.job?.running == true && tries++ < 3) { waitIdle(); continue }
-                setNote(p.id, e.message ?: "could not start")
-                return "not started: ${e.message}"
-            }
+        try {
+            AreaDownload.start(want, want.name, p.id, byApp = p.id !in tapped) // T573a: behind the areas before it
+            tapped -= p.id // T369: the tap is spent; an edit or a new width is offered again
+            setOffer(p.id, null)
+        } catch (e: IllegalStateException) {
+            setNote(p.id, e.message ?: "could not start")
+            return "not started: ${e.message}"
         }
         // T136: a newer ask (the trip edited again, another trip saved) ends the wait; the download goes on, and the next run
         // either finds it current (its old corridors go when it is done) or cancels it as stale.
-        if (waitIdle(orPending = true)) return "superseded"
+        if (waitFor(want.id, orPending = true)) return "superseded"
         val done = Areas.get(want.id)
         if (done == null) {
             setNote(p.id, AreaDownload.job?.error ?: "the download did not finish")
             return "gone: ${AreaDownload.job?.state}"
         }
-        for (s in stale) runCatching { Areas.remove(s.id) }
+        if (done.isWhole) for (s in stale) runCatching { Areas.remove(s.id) } // else a later run drops them, once it is
         return null
     }
 
@@ -339,10 +333,10 @@ object TripCorridors {
 
     private val watching = AtomicBoolean(false)
 
-    /** T136: a run again once the running download is over (one watcher at a time). */
-    private fun afterDownload() {
+    /** T136: a run again once the download of [id] is over (one watcher at a time). */
+    private fun afterDownload(id: String) {
         if (watching.compareAndSet(false, true)) Thread({
-            try { waitIdle() } finally { watching.set(false) }
+            try { waitFor(id) } finally { watching.set(false) }
             request("download over")
         }, "dystopo-corridors-watch").apply { isDaemon = true }.start()
     }
@@ -352,8 +346,9 @@ object TripCorridors {
         pending = { pending.get() }, pause = { Thread.sleep(250) },
     )
 
-    /** Waits while an area download runs (one at a time), at most an hour; with [orPending], also until a newer ask (then true). */
-    private fun waitIdle(orPending: Boolean = false): Boolean = swap.waitIdle(orPending)
+    /** Waits while [id] is at work or waits for its turn, at most an hour; with [orPending], also until a newer ask (then true). */
+    private fun waitFor(id: String, orPending: Boolean = false): Boolean =
+        CorridorSwap(running = { id.takeIf(AreaDownload::isUnderWay) }, cancel = { false }, pending = { pending.get() }, pause = { Thread.sleep(250) }).waitIdle(orPending)
 
     // ---- state ----
 

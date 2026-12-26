@@ -48,9 +48,6 @@ class LargeAreaUpdateTest {
         val d = decide(listOf(oldest, next), null, 0L, 2048, userPresent = true, refusedNow = setOf("a0001"))
         assertEquals("a0002", d.start)
         assertEquals(listOf("refused now", "ready"), d.unfinished.map { it["why"] })
-        // the check loops over the ready ones in the same run (ResumeCheck.check)
-        val check = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/ResumeCheck.kt").readText()
-        assertTrue("refusedNow = triedNow" in check)
         assertTrue("AreaDownload.startOrQueue(record())" in File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreasScreen.kt").readText(), "the rows' Update waits behind a running download")
     }
 
@@ -94,7 +91,7 @@ class LargeAreaUpdateTest {
 
     @Test
     fun theElevationUpdateIsExemptAndResumableAsADownloadIs() {
-        val start = src.substring(src.indexOf("fun start(area: AreaOfInterest"), src.indexOf("private class Refused"))
+        val start = src.substring(src.indexOf("fun startWalk(area: AreaOfInterest"), src.indexOf("private class Refused"))
         // its manifest is kept for the cursor, and a resume takes the same manifest (the elevation alone again)
         assertTrue("if (demOnly && planned != null) saveUpdateManifest(planned)" in start)
         assertTrue("else if (demOnly) updateManifest(area.id)" in start)

@@ -55,6 +55,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * - **No record holds the others** (T407): one refused at its start (the cap, the budget, no source) is passed over in the same
  *   check and the next ready one starts.
  *
+ * T573a: the check starts nothing itself. It tells [AreaLoop] what happened, which begins what is due; what is said above of the triggers, the
+ * order and the stops holds there.
+ *
  * T156 (ADR 0046): the out-of-process half is the WorkManager chain ([DownloadWorker]). A check that finds an unfinished
  * record which may resume and starts nothing keeps the chain enqueued ([DownloadWorker.ensure], KEEP: nothing while it is
  * there), so the download goes on when the process is gone, on regaining the network (the chain's `CONNECTED` constraint)
@@ -130,62 +133,56 @@ object ResumeCheck {
         worker.submit(Callable { Unit }).get(30, TimeUnit.SECONDS)
     }
 
+    /**
+     * T573a: the loop is told of [triggers] and begins what is due ([AreaLoop.asked]); the records say what is unfinished and when it goes on. The
+     * chain is kept when nothing begins here; a run that ends with work left keeps it too ([settled]).
+     */
     private fun check(triggers: List<String>): Map<String, Any?> {
         val t0 = System.nanoTime()
         val now = System.currentTimeMillis()
         val records = Areas.all() // the records read from the small areas file; nothing from the tile cache
-        val live = AreaDownload.job?.takeIf { it.running }?.id
-        val triedNow = HashSet<String>()
-        var d = decide(records, live, now, AppSettings.pinnedCacheMb, triggers.any { it in SKIP_WAIT }, direct = AreaDownload.direct()) // T369
-        val checkMs = (System.nanoTime() - t0) / 1e6
-        var started: String? = null
-        val notes = ArrayList<String>()
-        // T156: in the background a cached app has no network outside a job (Android 15), so a download starts here only
-        // while the app is on screen or the network is usable; else the chain's step, a job with the network, starts it.
+        val before = AreaLoop.at
+        AreaLoop.asked(triggers)
+        // The loop plans on a thread of its own: a moment for it, so that the answer says what began.
+        val until = System.nanoTime() + BEGIN_WAIT_MS * 1_000_000
+        while (AreaLoop.at == null && AreaLoop.busy && System.nanoTime() < until) Thread.sleep(BEGIN_POLL_MS)
+        val at = AreaLoop.at
+        val started = at?.takeIf { it != before }
+        val d = decide(records, at, now, AppSettings.pinnedCacheMb, triggers.any { it in SKIP_WAIT }, direct = AreaDownload.direct()) // T369
+        // T156: in the background a cached app has no network outside a job (Android 15): the chain's step, a job with the network, goes on.
         val here = mayStartHere(Foreground.started, DownloadWorker.networkUsable())
-        if (d.start != null && !here) notes += LEFT_TO_CHAIN
-        // T407: a record refused at its start never holds the others: the next ready one is tried in the same check.
-        while (here && started == null) {
-            val id = d.start ?: break
-            triedNow += id
-            val r = records.first { it.id == id }
-            try {
-                AreaDownload.resume(r, triggers.joinToString(", "))
-                started = id
-            } catch (e: AreaDownload.CapRefused) {
-                notes += "over the public map source's cap: ${e.message}" // T369: the record says so and is not resumed (STOP_CAP)
-            } catch (e: AreaDownload.BudgetRefused) {
-                // Not against the user: the budget's refusal does not loop; Retry, or a change of the budget, lets it go again.
-                Areas.update(id) { it.copy(error = e.message, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_REFUSED, budgetMb = AppSettings.pinnedCacheMb)) }
-                notes += "refused: ${e.message}"
-            } catch (e: IllegalStateException) {
-                notes += e.message ?: e.javaClass.simpleName // another download started meanwhile (its end asks again), or no online source
-                if (AreaDownload.job?.running == true) break
-            }
-            d = decide(Areas.all(), null, now, AppSettings.pinnedCacheMb, triggers.any { it in SKIP_WAIT }, direct = AreaDownload.direct(), refusedNow = triedNow)
-        }
-        // T443d: the opening's automatic refresh (ADR 0060 as amended), once nothing a tap began goes on and no download runs
-        val busy = started != null || AreaDownload.job?.running == true
-        val refresh = runCatching { AutoRefresh.step(triggers, here, busy = busy) }.getOrElse { mapOf("error" to (it.message ?: it.javaClass.simpleName)) }
+        val note = if (d.start != null && !here) LEFT_TO_CHAIN else AreaLoop.waitsFor?.let { "waits: ${it.name.lowercase()}" } ?: AreaLoop.trouble
         // T473: an opening asks for the route networks owed (the build-only work, under the notification); never a start without a screen
         val graphs = if (graphTrigger(triggers, Foreground.started)) runCatching { DownloadWorker.askBuild(triggers.joinToString(", ")) }.getOrElse { "not asked: ${it.message}" } else null
-        val note = notes.joinToString("; ").ifEmpty { null }
         d.nextAt?.let { schedule(it, now) }
-        // T156: an unfinished record that may resume keeps the chain enqueued (a start hands over by itself).
-        // T508: not while the user-initiated job holds the download (running, or pending with the system): one runner, its end decides
-        val held = if (started == null) runCatching { DownloadJobService.heldBy(DystopoApp.instance) }.getOrNull() else null
-        val chain = if (started == null) chainDelay(d, now)?.let { delay -> held?.let { "held by the job ($it)" } ?: runCatching { DownloadWorker.ensure(delay) }.exceptionOrNull()?.let { "not enqueued: ${it.message}" } ?: "kept, ${delay / 1000} s" } else null
+        val chain = if (at == null) keepChain(records, now) else null
         return linkedMapOf<String, Any?>(
-            "run" to runs.incrementAndGet(), "at" to now, "triggers" to triggers, "checkMs" to Math.round(checkMs * 1000) / 1000.0,
-            "records" to records.size, "unfinished" to d.unfinished, "started" to started, "waitingFor" to d.waitingFor, "note" to note,
-            "nextAt" to d.nextAt, "chain" to chain, "ms" to Math.round((System.nanoTime() - t0) / 1e3) / 1000.0,
-            "refresh" to refresh, // T443d
+            "run" to runs.incrementAndGet(), "at" to now, "triggers" to triggers, "records" to records.size, "unfinished" to d.unfinished, "started" to started, "running" to at,
+            "waitingFor" to d.waitingFor, "note" to note, "nextAt" to d.nextAt, "chain" to chain, "ms" to Math.round((System.nanoTime() - t0) / 1e3) / 1000.0,
             "graphs" to graphs, // T473
         ).also {
             last = it
             if (d.unfinished.isNotEmpty() || started != null) Log.i(TAG, "resume check: $it")
         }
     }
+
+    /**
+     * T156: with an unfinished record that may resume, or a tap that waits, the chain is enqueued, for when the back-off is over; so it goes on without
+     * this process. T508: not while the user-initiated job holds the download (running, or pending with the system): its end decides.
+     */
+    private fun keepChain(records: List<Areas.Record>, now: Long): String? {
+        val delay = loopDelay(records, now, AppSettings.pinnedCacheMb, AreaLoop.waiting.isNotEmpty(), AreaLoop.opensAt) ?: return null
+        runCatching { DownloadJobService.heldBy(DystopoApp.instance) }.getOrNull()?.let { return "held by the job ($it)" }
+        return runCatching { DownloadWorker.ensure(delay) }.exceptionOrNull()?.let { "not enqueued: ${it.message}" } ?: "kept, $delay ms"
+    }
+
+    /** T573a: the loop has nothing more to do now: what is left goes on by the chain. Wakes nothing here. */
+    internal fun settled() {
+        worker.execute { runCatching { if (!AreaLoop.busy && !DownloadWorker.running) keepChain(Areas.all(), System.currentTimeMillis()) }.onFailure { Log.w(TAG, "the chain after a run", it) } }
+    }
+
+    private const val BEGIN_WAIT_MS = 5_000L
+    private const val BEGIN_POLL_MS = 20L
 
     // T443d
     @Volatile private var refreshTimer: ScheduledFuture<*>? = null
@@ -201,7 +198,7 @@ object ResumeCheck {
     // end T443d
 
     /** The backoff's timer: one check at [at] (the earliest one asked for wins). */
-    private fun schedule(at: Long, now: Long) {
+    internal fun schedule(at: Long, now: Long) {
         if (timer?.isDone == false && timerAt in now..at) return
         timer?.cancel(false)
         timerAt = at
@@ -431,11 +428,21 @@ internal fun graphTrigger(triggers: List<String>, appOnScreen: Boolean): Boolean
  * during a backoff; null when it does not (finished, cancelled, stopped, or running). Pure, tested.
  * T508 (ADR 0031, listed for the owner): "by itself" only when it goes on with the app closed ([byItself]: [continuesByItself], the
  * user-initiated job holds it); otherwise "Continues while Dystopo is open" or "Continues in about N min while Dystopo is open".
+ * T573a: [opensAt], [stopped]: [goesOnLine].
  */
-internal fun resumeLine(r: Areas.Record, now: Long, byItself: Boolean = true): String? {
+internal fun resumeLine(r: Areas.Record, now: Long, byItself: Boolean = true, opensAt: Long? = null, stopped: Boolean = false): String? {
     if (r.pack != null || r.opaque != null || r.cancelled || r.state != "partial" || r.autoResume?.stopped != null) return null
     if (r.parts?.started == false) return null // T417: the next part waits for its tap
-    val wait = (r.autoResume?.nextAt ?: 0L) - now
+    return goesOnLine(maxOf(r.autoResume?.nextAt ?: 0L, opensAt ?: 0L), now, byItself, stopped)
+}
+
+/**
+ * T573a: the same line for what goes on at [at], when the source is asked again. After the system [stopped] the downloads only its job begins
+ * them again; where no job holds them ([byItself]) they wait for the user, so there is no such line. Pure, tested.
+ */
+internal fun goesOnLine(at: Long, now: Long, byItself: Boolean, stopped: Boolean = false): String? {
+    if (stopped && !byItself) return null
+    val wait = at - now
     val min = (wait + 59_999) / 60_000
     return if (byItself) { if (wait > 60_000) "Continues by itself in about $min min" else "Continues by itself" }
     else if (wait > 60_000) "Continues in about $min min while Dystopo is open" else RESUME_WHILE_OPEN
@@ -530,7 +537,7 @@ object AutoRefresh {
 
     /** Per record id, the local days its automatic refresh needs, today counted (2 or more: some of it waits for a later day). */
     @Volatile var days: Map<String, Int> = emptyMap()
-        private set
+        internal set
     @Volatile private var askedReady = false
 
     /** [id]'s download ended whole (Update now, a tap, the run's own): it waits for no later day. */
@@ -626,14 +633,7 @@ object AutoRefresh {
         r.started += next.id
         out["started"] = next.id
         out["name"] = next.name
-        return try {
-            AreaDownload.start(next.area, next.name, next.tripId, trigger = AreaDownload.TRIGGER_REFRESH, auto = AreaDownload.AutoWalk(r.n, plan.order(), r.heldBackTried))
-            end("started ${next.name}", keepRun = true)
-        } catch (e: IllegalStateException) {
-            // a budget refusal or another download: nothing written to the record (the run's next step goes to the next want)
-            out["refused"] = e.message
-            end("not started: ${e.message}", keepRun = true)
-        }
+        return end("${next.name} is next: the loop begins it", keepRun = true) // T573a
     }
 
     /** An area record the automatic refresh plans (see the object comment). */

@@ -322,8 +322,9 @@ object AreaDownload {
     /** T369: true when the phone reads the public sources itself (no server set): the cap applies. */
     fun direct(): Boolean = OnlineService.get(app).fetcher?.server == DirectSources.SERVER
 
+    /** T573a: the area at work, or the last one; the loop sets it ([LoopJobs]). */
     @Volatile var job: Job? = null
-        private set(j) {
+        internal set(j) {
             field = j
             if (j != null && Areas.get(j.id)?.let { RoadsRows.isRoadsRow(it) } != true) ownJob = j // T434
         }
@@ -345,7 +346,59 @@ object AreaDownload {
     /** T140, T152: the tiles the tile cache's index holds comfortably in this process's heap ([AreaLimit.maxTiles]); never a refusal. */
     fun heapTiles(): Long = AreaLimit.maxTiles(Runtime.getRuntime().maxMemory())
 
-    fun cancel(id: String? = null): Boolean {
+    // T573a: what the rest of the app calls. The loop does it ([AreaLoop]); the walk under it is no longer begun by anybody.
+
+    /**
+     * Downloads [area], or fetches what it lacks and renews what is older: its tap is stored, and it begins at once or when the areas before it are
+     * done. A box goes to "Download this region" (its pack). [tripId]: the trip it was made for; [byApp]: no tap of the user's, so it ends no
+     * cancel's wait and brings no roads. `download` in the answer: its job, which may be about to begin; `queued` and `behind`: it waits for that area,
+     * or for the count of the map tiles. Refused by the budget or by the public host's cap it throws, and its row says why.
+     */
+    fun start(area: AreaOfInterest, name: String? = null, tripId: String? = null, contours: Boolean = false, byApp: Boolean = false): Map<String, Any?> {
+        if (area.shape !is AreaShape.Box) return AreaLoop.start(area, name, tripId, contours, if (byApp) Asks.By.APP else Asks.By.USER)
+        require(area.demMaxZoom == null) { "a box is a region pack, which holds one zoom range: leave out demMaxZoom, or draw an area for the medium detail" } // T157
+        val b = area.bounds
+        val region = OnlineService.get(app).region
+        return linkedMapOf("kind" to "box", "region" to region.start(PackBounds(b.minLon, b.minLat, b.maxLon, b.maxLat), area.minZoom, minOf(area.maxZoom, OnlineTiles.DEM_MAX_ZOOM), name))
+    }
+
+    /** The same for an area on the list. */
+    fun startOrQueue(r: Areas.Record, byApp: Boolean = false): Map<String, Any?> = start(r.area, r.name, r.tripId, byApp = byApp)
+
+    /** The user cancels the download of [id], or whichever is at work; false: there is none. */
+    fun cancel(id: String? = null): Boolean = AreaLoop.cancel(id)
+
+    /** The system stops the downloads: they go on from where they are ([DownloadWorker]). False when none is at work. */
+    fun pause(reason: String): Boolean = AreaLoop.pause().also { if (it) Log.i(Areas.TAG, "the downloads pause: $reason") }
+
+    /** The areas whose tap waits for its turn, in that order. */
+    val queued: List<String> get() = AreaLoop.waiting
+
+    /** Takes a waiting tap of [id] back; true when there was one. */
+    fun unqueue(id: String): Boolean = AreaLoop.unqueue(id)
+
+    /** [id] is at work, or its tap waits for its turn. */
+    fun isUnderWay(id: String): Boolean = job?.let { it.id == id && it.running } == true || AreaLoop.isTapped(id)
+
+    /**
+     * After the versions of [r] changed: what was made from an older elevation goes ([newElevation]), and so do older loose tiles that no
+     * other area holds, also those of sources it holds nothing more of ([gone]). The older blocks go with the commit of the newer. How many.
+     */
+    internal fun dropOld(r: Areas.Record, fetcher: OnlineFetcher, newElevation: Boolean, gone: Set<String>): Int {
+        val pins = AreaPins(listOf(Areas.pinCover(r.area)), shallow = listOf(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.area)))
+        val derived = if (newElevation) fetcher.dropDerived { z, x, y -> pins.contains(z, x, y) } else 0
+        return derived + Areas.dropUnheld() + dropOtherSources(r.id, gone, pins)
+    }
+
+    /** [j] is over: it stands in the list of the last ones. */
+    internal fun isOver(j: Job) {
+        if (j.state == "done") AutoRefresh.finished(j.id) // a whole area waits for no later day
+        recent.addFirst(linkedMapOf("id" to j.id, "name" to j.name, "state" to j.state, "done" to j.done.get(), "planned" to j.planned.get(), "bytes" to j.bytes.get(), "finishedAt" to j.finishedAt, "ms" to j.finishedAt - j.startedAt))
+        while (recent.size > 5) recent.pollLast()
+    }
+    // end T573a
+
+    private fun cancelWalk(id: String? = null): Boolean {
         val j = job ?: return false
         if (id != null && j.id != id) return false
         if (!j.running) return false
@@ -361,7 +414,7 @@ object AreaDownload {
      * cursor saved, the record partial, no failure counted) so the chain's next run goes on from the cursor. False when no
      * job runs.
      */
-    fun pause(reason: String): Boolean {
+    private fun pauseWalk(reason: String): Boolean {
         val j = job ?: return false
         if (!j.running || j.cancelled) return false
         j.pausedBy = reason
@@ -374,8 +427,8 @@ object AreaDownload {
     /** T406: the records whose start waits for the area download running now, oldest first (in memory: a process that ends drops them). */
     private val queue = LinkedHashSet<String>()
 
-    /** T406: the ids [startOrQueue] queued, in the order they start. */
-    val queued: List<String> get() = synchronized(queue) { queue.toList() }
+    /** T406: the ids [startOrQueueWalk] queued, in the order they start. */
+    private val queuedWalks: List<String> get() = synchronized(queue) { queue.toList() }
 
     /**
      * T406: [r]'s download started now ([start]), or, while another area's download runs, queued behind it (one area download
@@ -389,7 +442,7 @@ object AreaDownload {
      * Update queued (Waiting for a Retry) with [OfflineMapList.QUEUED_FOR_COUNT]. Not under this object's lock, so a tap never
      * waits behind a resume check's start that waits for the index itself.
      */
-    fun startOrQueue(r: Areas.Record): Map<String, Any?> {
+    private fun startOrQueueWalk(r: Areas.Record): Map<String, Any?> {
         val cache = runCatching { OnlineService.get(app).cache }.getOrNull()
         if (cache != null && !cache.ready && r.area.shape !is AreaShape.Box) return queueForCount(r)
         return startOrQueueNow(r)
@@ -401,11 +454,11 @@ object AreaDownload {
         if (running != null && running.id != r.id && r.area.shape !is AreaShape.Box) {
             synchronized(queue) { queue += r.id }
             Log.i(Areas.TAG, "area ${r.name}: queued behind ${running.name}")
-            return linkedMapOf("kind" to r.area.kind, "queued" to r.id, "behind" to running.id, "position" to queued.indexOf(r.id) + 1)
+            return linkedMapOf("kind" to r.area.kind, "queued" to r.id, "behind" to running.id, "position" to queuedWalks.indexOf(r.id) + 1)
         }
         synchronized(queue) { queue -= r.id }
         return try {
-            start(r.area, r.name, r.tripId)
+            startWalk(r.area, r.name, r.tripId)
         } catch (e: CountRunning) {
             queueForCount(r) // T416: the index stalled while start waited for it: the count's end starts it
         } catch (e: IllegalStateException) {
@@ -419,7 +472,7 @@ object AreaDownload {
         synchronized(queue) { queue += r.id }
         Log.i(Areas.TAG, "area ${r.name}: queued until the map tiles are counted")
         runCatching { OnlineService.get(app).cache.whenReady("area-start-after-count") { startQueued() } }
-        return linkedMapOf("kind" to r.area.kind, "queued" to r.id, "behind" to QUEUED_BEHIND_COUNT, "position" to queued.indexOf(r.id) + 1)
+        return linkedMapOf("kind" to r.area.kind, "queued" to r.id, "behind" to QUEUED_BEHIND_COUNT, "position" to queuedWalks.indexOf(r.id) + 1)
     }
 
     /**
@@ -433,7 +486,7 @@ object AreaDownload {
     }
 
     /** T406: drops [id] from the queue (its row's Remove, or the record removed); true when it was there. */
-    fun unqueue(id: String): Boolean = synchronized(queue) { queue.remove(id) }
+    private fun unqueueWalk(id: String): Boolean = synchronized(queue) { queue.remove(id) }
 
     /**
      * T406: at a run's end, the oldest queued record that is still here started; one that cannot start is dropped and logged.
@@ -446,7 +499,7 @@ object AreaDownload {
         while (job?.running != true) {
             val id = synchronized(queue) { queue.firstOrNull()?.also { queue.remove(it) } } ?: return
             val r = Areas.get(id)?.takeIf { it.opaque == null } ?: continue
-            runCatching { start(r.area, r.name, r.tripId) }.onSuccess { Log.i(Areas.TAG, "area ${r.name}: queued start") }
+            runCatching { startWalk(r.area, r.name, r.tripId) }.onSuccess { Log.i(Areas.TAG, "area ${r.name}: queued start") }
                 .onFailure { e ->
                     if (e is CountRunning) { queueForCount(r); return } // T416: back in line for the count's end
                     Log.w(Areas.TAG, "area ${r.name}: the queued start failed: ${e.message}")
@@ -459,7 +512,7 @@ object AreaDownload {
     // end T406
 
     /** T151: the resume check's start of [r]'s download, from its cursor when it has one ([start] does the rest). */
-    fun resume(r: Areas.Record, trigger: String): Map<String, Any?> = start(r.area, r.name, r.tripId, trigger = trigger)
+    private fun resumeWalk(r: Areas.Record, trigger: String): Map<String, Any?> = startWalk(r.area, r.name, r.tripId, trigger = trigger)
 
     /**
      * T95: what downloading corridor [area] would take, before anything starts: the manifest (from the server, else
@@ -567,7 +620,7 @@ object AreaDownload {
     }
 
     /** T249: whether this is the UI thread (false on the JVM, where `Looper` is a stub). */
-    private fun onMainThread(): Boolean = runCatching { android.os.Looper.getMainLooper()?.thread === Thread.currentThread() }.getOrDefault(false)
+    internal fun onMainThread(): Boolean = runCatching { android.os.Looper.getMainLooper()?.thread === Thread.currentThread() }.getOrDefault(false)
 
     /** T106: the bytes of [r] already counted as pinned (none while it is unpinned: they are not in the pinned total). */
     private fun pinnedOwn(r: Areas.Record?): Long = r?.takeIf { it.pinned }?.bytes ?: 0L
@@ -578,7 +631,7 @@ object AreaDownload {
      * checked here, before anything is recorded, and an IllegalStateException says why it does not fit).
      */
     @Synchronized
-    fun start(area: AreaOfInterest, name: String? = null, tripId: String? = null, contours: Boolean = false, manifest: AreaManifest? = null, trigger: String = TRIGGER_USER, auto: AutoWalk? = null): Map<String, Any?> {
+    private fun startWalk(area: AreaOfInterest, name: String? = null, tripId: String? = null, contours: Boolean = false, manifest: AreaManifest? = null, trigger: String = TRIGGER_USER, auto: AutoWalk? = null): Map<String, Any?> {
         val service = OnlineService.get(app)
         if (area.shape is AreaShape.Box) {
             require(area.demMaxZoom == null) { "a box is a region pack, which holds one zoom range: leave out demMaxZoom, or draw an area for the medium detail" } // T157
@@ -833,7 +886,7 @@ object AreaDownload {
         if (before.isEmpty() || before == now) return
         val pins = AreaPins(listOf(Areas.pinCover(j.area)), shallow = listOf(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(j.area))) // T434; T443b: whole cells
         val derived = if (now.any { (k, v) -> before[k]?.get("dem").let { b -> b != null && b != v["dem"] } }) fetcher.dropDerived { z, x, y -> pins.contains(z, x, y) } else 0
-        j.refreshDropped = derived + Areas.dropUnheld() + dropOtherSources(j, before.keys - now.keys, pins) + Areas.dropOlderBlocks(j.id, before.keys - now.keys, fetcher) // T572a
+        j.refreshDropped = derived + Areas.dropUnheld() + dropOtherSources(j.id, before.keys - now.keys, pins) + Areas.dropOlderBlocks(j.id, before.keys - now.keys, fetcher) // T572a
         Log.i(Areas.TAG, "area ${j.name} refreshed from $before to $now: ${j.refreshDropped} old tiles deleted")
     }
 
@@ -842,9 +895,9 @@ object AreaDownload {
      * ones ([gone], cache keys): their tiles in its cover go, unless another pinned area fetched from that source holds
      * them. Without this they stayed pinned (pins are spatial, whatever the source), unreachable, in the pinned budget.
      */
-    private fun dropOtherSources(j: Job, gone: Set<String>, cover: AreaPins): Int {
+    private fun dropOtherSources(id: String, gone: Set<String>, cover: AreaPins): Int {
         if (gone.isEmpty()) return 0
-        val others = Areas.all().filter { it.id != j.id && it.pinned && it.pack == null && it.versions.keys.any { k -> k in gone } }
+        val others = Areas.all().filter { it.id != id && it.pinned && it.pack == null && it.versions.keys.any { k -> k in gone } }
         val keep = gone.associateWith { src -> others.filter { src in it.versions.keys }.let { o -> AreaPins(o.map { AreaPins.cover(it.area) }, shallow = o.map { io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(it.area) }) } } // T434
         return OnlineService.get(app).cache.clearWhere { k ->
             val src = k.substringBefore('/')
@@ -1151,7 +1204,7 @@ object AreaDownload {
         r.opaque != null -> io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp.USER_SENTENCE
         r.pack != null || r.area.shape is AreaShape.Box -> DETAIL_PACK
         r.tripId != null -> TRIP_DETAIL_LINE
-        job?.let { it.id == r.id && it.running } == true -> DETAIL_BUSY
+        isUnderWay(r.id) -> DETAIL_BUSY
         Areas.lowerings.any { it.id == r.id } -> DETAIL_BUSY
         r.state != "done" && r.raise == null -> DETAIL_NOT_SAVED
         else -> null
@@ -1235,13 +1288,12 @@ object AreaDownload {
         val m = DetailChange.raiseManifest(change, source = if (fetcher.server == DirectSources.SERVER) "phone (public sources)" else "phone", generatedAt = java.time.Instant.now().toString())
         if (fetcher.server == DirectSources.SERVER) raiseCapRefusalLine(m.vectorTileCount.toLong())?.let { throw CapRefused(it) }
         budgetRefusal(change.target, Areas.budgetBytes(), m.bytes, 0L, AppSettings.pinnedCacheMb)?.let { throw BudgetRefused(it) }
-        if (start) check(job?.running != true) { "an area download is already running (${job?.name}); DELETE /areas/download first" }
         val (n, out) = Areas.applyDetail(r, change, Areas.Record.Raise.of(change.held, deferred = !start), chunkDelayMs)
         Areas.saveRaiseManifest(m)
         val result = LinkedHashMap(out)
         result["change"] = change.json()
         result["raise"] = linkedMapOf("tiles" to m.tileCount, "vectorTiles" to m.vectorTileCount, "bytes" to m.bytes, "perRoute" to m.items.filterIsInstance<TilesItem>().associate { it.route to it.tiles.keys.sorted() }, "deferred" to !start)
-        if (start) result["download"] = start(n.area, n.name, n.tripId)["download"]
+        if (start) result += start(n.area, n.name, n.tripId) - "kind" // T573a: `download`, or `queued` while another area is at work
         return result
     }
 
@@ -1806,7 +1858,7 @@ object AreaDownload {
      * The corridor's contour tiles (the map's 512-px contour zooms up to one past the DEM), made and cached now. T152: row
      * by row with at most [IN_FLIGHT] queued, as the tiles are.
      */
-    private fun makeContours(j: Job, pool: java.util.concurrent.ExecutorService) {
+    internal fun makeContours(j: Job, pool: java.util.concurrent.ExecutorService) {
         val hi = minOf(j.area.demTop, OnlineTiles.DEM_MAX_ZOOM) + 1 // T157: one past the area's DEM (a medium area's z13)
         val lo = maxOf(j.area.minZoom, OnlineTiles.CONTOUR_MIN_ZOOM)
         val permits = Semaphore(IN_FLIGHT)

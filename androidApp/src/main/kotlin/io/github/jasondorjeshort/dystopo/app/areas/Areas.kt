@@ -15,6 +15,8 @@ import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
+import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
@@ -292,6 +294,10 @@ object Areas : VersionPins {
     private val wantFiles: WantFiles by lazy { WantFiles(dir) }
     /** T444c: the wants behind [records] ([WantBook]: the two-way view); written at every [changed] that saves. */
     private val book = WantBook()
+    /** T573a: [book]'s store onto the disk, once for each that differs; a save that failed is made up for by the next. */
+    private val wantSaves by lazy { WantSaves(book) { wantFiles.save(it) } }
+    /** T573a: the area list as it last reached the disk ([ReleaseList.saved]); null before it was read. */
+    private var onDisk: ReleaseList.Saved? = null
     /** T444c: what the import at this start did (`GET /wants`); null before it or when it failed ([legacy]). */
     @Volatile private var lastImport: WantFiles.Loaded? = null
     /** T444c: the import failed, so the records were read from and are saved to the old files as before (logged). */
@@ -606,6 +612,8 @@ object Areas : VersionPins {
         lastImport = imported
         if (imported != null) {
             for (r in book.adopt(imported.store)) records[r.id] = r
+            wantSaves.isSaved()
+            onDisk = ReleaseList.Saved(records.keys.toSet(), book.store.saveCount)
             unreadable += imported.store.unreadable
             Log.i(TAG, "wants: ${imported.store.wants.size} (first import ${imported.first}, ${imported.ms} ms): ${MiniJson.encode(imported.counters.json())}")
         } else {
@@ -718,8 +726,12 @@ object Areas : VersionPins {
     // T444c
     /** T444c: the want store saved as it is (a change no record shows: a pack's want found by its file). */
     private fun saveWants() {
-        if (!legacy && loaded) runCatching { wantFiles.save(book.store) }.onFailure { Log.w(TAG, "saving the wants failed", it) }
+        if (!legacy && loaded) saveStore()
     }
+
+    /** T573a: the want store onto the disk as it is; false where it did not take it. */
+    private fun saveStore(): Boolean = runCatching { wantSaves.write() }.onFailure { Log.w(TAG, "saving the wants failed", it) }.isSuccess
+        .also { if (it) onDisk = ReleaseList.Saved(onDisk?.ids.orEmpty(), book.store.saveCount) }
 
     /** T444c: the names of the pack files the last reconcile saw ([packsListed]). */
     @Volatile private var reconciledPacks: Set<String>? = null
@@ -890,7 +902,7 @@ object Areas : VersionPins {
         if (legacy) return false
         val local = book.localIdOf(id) ?: return false
         if (!book.setWantOnly(local, values)) return false
-        runCatching { wantFiles.save(book.store) }.onFailure { Log.w(TAG, "saving the wants failed", it) }
+        saveStore()
         wantMemo = wantsByRecord()
         return true
     }
@@ -1193,8 +1205,78 @@ object Areas : VersionPins {
             if (siblingText == null) sibling.delete()
         }.onFailure { ok = false; Log.w(TAG, "saving areas failed", it) }
         // T444c: the records written into the want store, then the store and the stubs in their order ([WantFiles.save]).
-        if (!legacy && loaded) runCatching { if (book.sync(all)) wantFiles.save(book.store) }.onFailure { ok = false; Log.w(TAG, "saving the wants failed", it) }
+        if (!legacy && loaded) runCatching { wantSaves.write(all) }.onFailure { ok = false; Log.w(TAG, "saving the wants failed", it) }
+        if (ok) onDisk = ReleaseList.Saved(all.mapTo(HashSet()) { it.id }, book.store.saveCount)
         return ok
+    }
+
+    private fun change(r: Record): Record? = update(r.id) { r }
+    private fun add(r: Record) = put(r)
+    private fun mark(id: String): Boolean = markMoved(listOf(id))
+    private val onTheDisk: Boolean get() = saved
+
+    /** T573a: the list as the loop's records read and write it ([LoopRecords]). */
+    internal val loopBook: AreaBook = object : AreaBook {
+        override val lock: Any get() = this@Areas
+        override fun records(): List<Record>? = synchronized(lock) { load(); listState().known }
+        override val count: Long get() = synchronized(lock) { book.store.saveCount }
+        override val saved: Boolean get() = synchronized(lock) { onTheDisk }
+        override fun update(id: String, by: (Record) -> Record): Record? = synchronized(lock) {
+            load()
+            val r = records[id] ?: return null
+            val n = by(r)
+            if (n == r && saved) return r
+            change(n)
+        }
+
+        override fun put(r: Record) = add(r)
+        override fun markMoved(id: String): Boolean = mark(id)
+        override fun remove(id: String) {
+            synchronized(lock) {
+                load()
+                if (records.remove(id) == null) return
+                changed()
+            }
+            manifestFile(id).delete()
+        }
+    }
+
+    /**
+     * T573a: the list as a release is written down against it ([ReleaseLog]). Where the area files are read as they were ([legacy]) nothing counts
+     * their saves: every entry waits for a count that does not come, and nothing is deleted.
+     */
+    internal val releaseList: ReleaseList<List<Record>> = object : ReleaseList<List<Record>> {
+        override val lock: Any get() = this@Areas
+        override fun list(): List<Record>? = synchronized(lock) { load(); listState().let { s -> s.known?.takeIf { s.mayRelease } } }
+        override fun put(list: List<Record>): Unit = synchronized(lock) {
+            records.clear()
+            for (r in list) records[r.id] = r
+            changed(save = false)
+        }
+
+        override val nextCount: Long get() = synchronized(lock) { book.store.saveCount + 1 }
+        override fun save(): Unit = synchronized(lock) {
+            saved = write(records.values.toList())
+            if (!saved) throw java.io.IOException("the area list could not be saved")
+        }
+
+        override fun saved(): ReleaseList.Saved? = synchronized(lock) { load(); onDisk?.takeIf { listState().mayRelease } }
+        override val saveBytes: Long get() = wantFiles.store.length()
+        override fun wanted(list: List<Record>): BlockSet = Blocks.wanted(list.mapNotNull(::keptAsk), Blocks.ELEVATION_TOP)
+        override fun wanted(list: List<Record>, record: String): BlockSet = wanted(list.filter { it.id == record })
+    }
+
+    private var shownWants: Pair<WantStore, Map<String, io.github.jasondorjeshort.dystopo.areas.Want>>? = null
+
+    /** T573a: the want behind the record [r], under the record's id. A record without one (the files were read as they were) is a user's area. */
+    internal fun wantOf(r: Record): io.github.jasondorjeshort.dystopo.areas.Want {
+        val w = synchronized(this) {
+            if (legacy) null else (shownWants?.takeIf { it.first === book.store } ?: (book.store to wantsByRecord()).also { shownWants = it }).second[r.id]
+        }
+        return w?.copy(id = r.id) ?: io.github.jasondorjeshort.dystopo.areas.Want(
+            r.id, r.name, r.createdAt, listOf(io.github.jasondorjeshort.dystopo.areas.Ask.USER), r.area.shape,
+            io.github.jasondorjeshort.dystopo.areas.ZoomTriple.of(r.area), flags = io.github.jasondorjeshort.dystopo.areas.WantFlags(keep = r.pinned),
+        )
     }
 
     /** [AheadPrefetch]: pins [cover] (fetched at [versions], T95) under [key] until [unpinTransient]. */
@@ -1249,6 +1331,7 @@ object Areas : VersionPins {
             },
             maps = { ground -> runCatching { app.tiles }.getOrNull()?.takeIf { it.packs.regions.isNotEmpty() }?.let { MountedMaps(it, ground) } },
             copiesOf = { r, layer -> copiesOf(r, layer.route) }, pending = { io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration.pending(it) },
+            loop = AreaLoop::standing, round = { AreaLoop.round },
         )
     }
 

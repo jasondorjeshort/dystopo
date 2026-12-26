@@ -385,7 +385,7 @@ object Trips {
         val o = offline?.takeIf { it.canDownload && it.plan != null && (it.tripId == id || (id.length >= 4 && it.tripId.startsWith(id))) }
             ?: throw IllegalStateException("no offline offer for this route that fits: tap Offline first")
         ui { offline = null }
-        return downloadOffline(o.tripId, o.plan!!.manifest)
+        return downloadOffline(o.tripId)
     }
 
     /** T95: Cancel or Close in the offer. */
@@ -395,17 +395,20 @@ object Trips {
      * T75: "Download for offline": the route's corridor (T130: the corridor setting's width, 1 km by default, 500 m before;
      * z8 to z15; T91: z8 to z13 for a drive) as an
      * area of interest, fetched into the tile cache and pinned ([io.github.jasondorjeshort.dystopo.app.areas.AreaDownload]);
-     * progress in the card's message line and `GET /areas/download`. T95: [manifest] is the planned one, when there is one.
+     * progress in the card's message line and `GET /areas/download`.
      */
-    fun downloadOffline(id: String, manifest: io.github.jasondorjeshort.dystopo.areas.AreaManifest? = null): Map<String, Any?> {
+    fun downloadOffline(id: String): Map<String, Any?> {
         val (tripId, area) = io.github.jasondorjeshort.dystopo.app.areas.AreaRoutes.tripArea(id)
         io.github.jasondorjeshort.dystopo.app.areas.TripCorridors.optIn(tripId) // T130: a download by hand keeps the trip again
-        val r = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.start(area, area.name, tripId, manifest = manifest)
+        val r = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.start(area, area.name, tripId)
         ui { message = "Downloading the route for offline use…" }
         Thread({
             while (true) {
                 Thread.sleep(1000)
-                val j = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.job ?: break
+                val waits = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.isUnderWay(area.id)
+                val j = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.job?.takeIf { it.id == area.id }
+                if (j == null && !waits) break
+                if (j == null || (waits && !j.running)) continue // T573a: behind another area
                 val done = !j.running
                 val text = if (!done) "Offline download: ${j.done.get()} of ${j.planned.get()} tiles" else when (j.state) {
                     "done" -> "Ready offline: ${j.planned.get()} tiles, ${String.format(java.util.Locale.US, "%.1f", j.bytes.get() / 1_048_576.0)} MB fetched"

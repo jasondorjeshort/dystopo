@@ -123,7 +123,7 @@ class DirectCapTest {
         assertNull(decide(listOf(over), null, 0L, 2048, userPresent = true, direct = false).start)
         // A start of a record from before the cap (no stop recorded) is refused by AreaDownload.start, which records the stop.
         val src = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
-        val start = src.substring(src.indexOf("fun start(area: AreaOfInterest"), src.indexOf("private class Refused"))
+        val start = src.substring(src.indexOf("fun startWalk(area: AreaOfInterest"), src.indexOf("private class Refused"))
         assertTrue("stopped = AutoResume.STOP_CAP" in start && "throw CapRefused(why)" in start, "every start checks the cap")
         assertTrue(start.indexOf("throw CapRefused(why)") < start.indexOf("Areas.put("), "nothing is recorded or fetched before")
     }

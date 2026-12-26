@@ -52,7 +52,7 @@ class CountWaitTest {
 
     @Test
     fun theTapNeverWaitsForTheIndexOnItsThread() {
-        val tap = src.substring(src.indexOf("    fun startOrQueue(r: Areas.Record)"), src.indexOf("return startOrQueueNow(r)"))
+        val tap = src.substring(src.indexOf("    private fun startOrQueueWalk(r: Areas.Record)"), src.indexOf("return startOrQueueNow(r)"))
         assertFalse("@Synchronized" in tap, "not under the lock a resume check's start may hold while it waits for the index")
         assertTrue("@Synchronized" in src.substring(src.indexOf("return startOrQueueNow(r)"), src.indexOf("private fun startOrQueueNow(")), "the start itself is")
         assertTrue("!cache.ready" in tap && "return queueForCount(r)" in tap, "while counting, the start is queued at once")
@@ -68,13 +68,10 @@ class CountWaitTest {
 
     @Test
     fun startDecidesTheElevationUpdateOnlyWithTheIndexWhole() {
-        val start = src.substring(src.indexOf("fun start(area: AreaOfInterest"), src.indexOf("private class Refused"))
+        val start = src.substring(src.indexOf("fun startWalk(area: AreaOfInterest"), src.indexOf("private class Refused"))
         val gate = start.indexOf("needsCount(old, service.cache.ready)")
         assertTrue(gate > 0 && gate < start.indexOf("elevationOnly(old, wait = true)"), "before the choice of the elevation alone")
         assertTrue("if (!service.cache.ready) throw CountRunning()" in start, "no choice made blind (the cap's refusal of v0.1.50)")
-        // the resume check takes it as any IllegalStateException: a note, nothing recorded, tried again later
-        val check = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/ResumeCheck.kt").readText()
-        assertTrue("} catch (e: IllegalStateException) {" in check)
         assertTrue(AreaDownload.CountRunning() is IllegalStateException)
     }
 

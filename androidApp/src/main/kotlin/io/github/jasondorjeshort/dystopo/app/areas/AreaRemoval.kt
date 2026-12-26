@@ -74,6 +74,7 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
         records.remove(r.id)
         changed()
     }
+    AreaLoop.removed(r.id) // T573a: its tap goes with it
     try {
         val m = manifest(r.id) ?: manifestOf(r) // T151: read before the file goes (it was deleted first, so the manifest was always remade)
         manifestFile(r.id).delete()
@@ -234,6 +235,7 @@ fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas
         val bytesBefore = r.bytes
         val blocksBefore = wantedBlocks.now() // T572a
         val n = rekey(r, target, io.github.jasondorjeshort.dystopo.areas.DetailChange.rekeyed(old, change), raise)
+        AreaLoop.renamed(r.id, n.id) // T573a: a tap that waits goes along
         var deleted = 0
         fun counting(done: Int, total: Int) = synchronized(this) { lowerings = lowerings.map { if (it.id == n.id) it.copy(done = done, total = total) else it } }
         val blockTiles = if (lowering) free(blocksBefore, ::counting) else 0 // T572a: as a removal's

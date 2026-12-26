@@ -1158,6 +1158,7 @@ class ReconcilerTest {
         val w = World()
         val p = phone(w)
         w.fill(p, a, b)
+        p.causes.clear()
         w.map = "v2"
         w.automatic = true
         // The user taps the other one while the app renews the first by itself.
@@ -1519,6 +1520,13 @@ class ReconcilerTest {
         assertTrue(p.loop.tap("a", Asks.By.APP))
         p.rest()
         assertTrue(p.recs.single().done)
+        // It is renewed by itself like any other.
+        w.map = "v2"
+        w.automatic = true
+        p.loop.opened()
+        p.rest()
+        assertEquals(Reconciler.Cause.REFRESH, p.causes.last())
+        p.assertMet("renewed")
     }
 
     /** Removed while it is at work: its pass ends and its tap goes along. */

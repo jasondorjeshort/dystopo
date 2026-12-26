@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.app.blocks
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.areas.AreaCopies
 import io.github.jasondorjeshort.dystopo.app.areas.AreaDownload
+import io.github.jasondorjeshort.dystopo.app.areas.AreaLoop
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.areas.SpanList
 import io.github.jasondorjeshort.dystopo.app.areas.WantedBlocks
@@ -34,7 +35,7 @@ import java.util.zip.GZIPInputStream
  */
 object BlockMigration {
     /** The mover's areas still ahead. */
-    internal val ahead = MoveAhead { id -> AreaDownload.job?.let { it.running && it.id == id } == true }
+    internal val ahead = MoveAhead({ AreaLoop.wake("moved") }) { id -> AreaDownload.job?.let { it.running && it.id == id } == true }
 
     /** This process's one mover ([BlockMoveDriver]); null before the first screen. */
     @Volatile internal var driver: BlockMoveDriver? = null
@@ -62,6 +63,8 @@ object BlockMigration {
  *
  * A pause of the mover's own (a download, a navigation, a recording) stays inside [during] only if it goes on by itself afterwards.
  * An area whose own download runs is not ahead, however the mover stands: **the mover gives way**, or each would wait for the other.
+ *
+ * [passed] is called whenever an area is no longer ahead: whoever waited for it goes on.
  */
 internal class MoveAhead(private val passed: () -> Unit = {}, private val downloads: (areaId: String) -> Boolean) {
     @Volatile private var areas: Set<String> = emptySet()
@@ -72,9 +75,10 @@ internal class MoveAhead(private val passed: () -> Unit = {}, private val downlo
     fun during(ids: Collection<String>, move: (passed: (String) -> Unit) -> Unit) {
         areas = ids.toSet()
         try {
-            move { areas = areas - it }
+            move { areas = areas - it; passed() }
         } finally {
             areas = emptySet()
+            passed()
         }
     }
 }
