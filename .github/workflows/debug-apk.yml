@@ -1,0 +1,98 @@
+# The debug APK of one commit (T607), for the device runs: the development PC has no memory for a build beside an emulator.
+# Started by tools/ci-apk.sh, which finds its run by the run's name, downloads the artifact, checks it and signs the APK with
+# that PC's own debug key. The runner signs with a throwaway key it makes itself; no secret is used here.
+# Artifact debug-apk-<commit>, kept 3 days: app.apk, app.apk.sha256, commit.txt.
+name: Debug APK
+run-name: debug APK ${{ inputs.commit || github.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Full hash (40 hex digits) of a pushed commit'
+        required: true
+        type: string
+  # workflow_dispatch only reaches workflows on the default branch, so a task branch that changes this file gets a run of
+  # its own head (as in nightly.yml).
+  push:
+    branches: ['task/**']
+    paths: ['.github/workflows/debug-apk.yml']
+
+concurrency:
+  group: debug-apk-${{ inputs.commit || github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Named as ci.yml's job: setup-gradle looks for a saved Gradle home of the same job name first.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DYSTOPO_CACHE: ${{ github.workspace }}/cache
+      # The input reaches the scripts only through this variable, never as text inside one.
+      COMMIT: ${{ inputs.commit || github.sha }}
+    steps:
+      - name: Check the commit
+        run: |
+          if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::the commit must be a full hash, 40 hex digits in lower case"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+
+      - name: Is it that commit
+        run: test "$(git rev-parse HEAD)" = "$COMMIT"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Reads ci.yml's Gradle cache and never writes: a run started by hand is on main, where setup-gradle would save by
+      # default, and the repository's caches already fill the 10 GB GitHub keeps.
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+
+      # The glyph ranges ci.yml keeps (its comment there); read only here too.
+      - name: Glyph cache key
+        id: glyphkey
+        run: echo "key=glyphs-v1-$(grep -E '^val glyph(Fonts|Ranges) ' androidApp/build.gradle.kts | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the glyph ranges
+        uses: actions/cache/restore@v4
+        with:
+          path: cache/glyphs
+          key: ${{ steps.glyphkey.outputs.key }}
+
+      - name: Build the debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :androidApp:assembleDebug --console=plain
+
+      - name: Lay out the artifact
+        run: |
+          mkdir "$RUNNER_TEMP/apk"
+          cp androidApp/build/outputs/apk/debug/androidApp-debug.apk "$RUNNER_TEMP/apk/app.apk"
+          cd "$RUNNER_TEMP/apk"
+          sha256sum app.apk > app.apk.sha256
+          echo "$COMMIT" > commit.txt
+          cat app.apk.sha256 commit.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: debug-apk-${{ env.COMMIT }}
+          path: ${{ runner.temp }}/apk/
+          retention-days: 3
+          if-no-files-found: error

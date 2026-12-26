@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
+import io.github.jasondorjeshort.dystopo.app.ServedTiles
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.sources.RasterDemSource
@@ -77,7 +78,7 @@ object DemSourceRefresh {
         if (made.size != defs.size) return mapOf("skipped" to "a source without a tile URL or of an unknown type")
         val users = style.layers.withIndex().filter { OsmSourceRefresh.sourceOf(it.value) in made.keys }
         for ((_, layer) in users) style.removeLayer(layer)
-        val at = System.currentTimeMillis()
+        val at = ServedTiles.clock()
         for (id in made.keys) style.removeSource(id)
         for (source in made.values) style.addSource(source)
         for ((index, layer) in users) style.addLayerAt(layer, index)
@@ -436,6 +437,8 @@ object SeamlessDemRefresh {
         // (1) the new sources beside the old, the copies above their originals, showing nothing.
         val made = defs.mapNotNull { (id, def) -> DemSourceRefresh.sourceFor(id + NEXT, def) }
         if (made.size != defs.size) return mapOf("skipped" to "a source without a tile URL or of an unknown type")
+        val servedTiles = OnlineService.get().servedTiles
+        val at = ServedTiles.clock()
         for (s in made) {
             style.getSource(s.id)?.let { runCatching { style.removeSource(it) } }
             style.addSource(s)
@@ -459,6 +462,7 @@ object SeamlessDemRefresh {
             copies += Triple(lid + NEXT, lid, shown)
         }
         running = true
+        for (id in DemSourceRefresh.SOURCE_IDS) servedTiles.loadingAhead(id, at) // T568: what is asked for from here on may be taken from the map's store at the swap
         val record = linkedMapOf<String, Any?>("copies" to copies.size)
         fun prop(id: String): String? = style.getLayer(id)?.let { typeOf(it) }?.let { fade[it]?.first }
         fun end(why: String?) {
@@ -472,6 +476,7 @@ object SeamlessDemRefresh {
             for ((cid, _, _) in copies) runCatching { style.getLayer(cid)?.let { style.removeLayer(it) } }
             for (s in made) runCatching { style.getSource(s.id)?.let { style.removeSource(it) } }
             running = false
+            for (id in DemSourceRefresh.SOURCE_IDS) servedTiles.aheadOver(id) // T568: replaced or given up
             record["totalMs"] = android.os.SystemClock.elapsedRealtime() - t0
             why?.let { record["ended"] = it }
             done(record)

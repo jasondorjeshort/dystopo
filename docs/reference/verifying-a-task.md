@@ -27,6 +27,7 @@ the tool tests on the PC beside other lanes. It counts when all of these hold, r
    `FROM-CACHE` or `UP-TO-DATE` (T570 merged with a nine-minute test nobody saw, its results taken from a cache).
 3. A branch that changes `.claude/` or a `.ps1` file also runs those tests on Windows: GitHub skips the hook tests.
 The PC then runs only the device steps (`-Skip check`). A red run is read before it is run again.
+A debug APK for them needs no build on the PC either: `bash tools/ci-apk.sh <commit> <out.apk>` (T607; `devtool-commands.md`, The debug APK from CI).
 
 ## Running it
 

@@ -56,14 +56,23 @@ class TileAnswers(
             else -> look(t)
         }
         if (r.status == 200 || r.status == 404) {
-            // A copy that took another's place while the tile was made may not be in it: noted as before, and looked at again.
             val now = copies(t, then)
-            val sure = ServedTiles.sure(was, now)
+            val fetched = a.online && !r.partial
+            val sure = when {
+                pick?.sure == true -> now // looked at after the making, and found to be what it was made from
+                // T568: lines and shade that did not fetch their elevation themselves are made from what was held as they were asked for,
+                // and what landed under them meanwhile, where nothing was or another copy, is not in them.
+                (kind == "contours" || kind == "shade") && (pick != null || !fetched) -> was
+                // A copy that took another's place while the tile was made may not be in it, nor an area's that came where none was; a browsed one there the tile fetched itself.
+                else -> ServedTiles.sure(was, now)
+            }
             // T602: lines and shade made on the online path ask the network themselves for the elevation they read ([ServedTiles.note]).
-            served.note(t, sure, a.online && !r.partial)
-            if (sure != now || kind == "osm" && then != null && !still) lookAgain()
+            served.note(t, sure, fetched)
+            if (sure != now || !still) lookAgain() // a look at the view may have come between, and found no note
         }
-        val etag = before?.takeIf { r.status == 200 && r.widerZoom == null && it == tag(t, then) } ?: return r // the same copy before and after the bytes were read
-        return TileResult(r.status, r.contentType, r.body, r.widerZoom, mapOf("ETag" to etag))
+        val etag = before?.takeIf { r.status == 200 && r.widerZoom == null && it == tag(t, then) } // the same copy before and after the bytes were read
+            // T568: MapLibre keeps the tag it has beside the bytes of an answer that brings none, and that tag's copy may come back.
+            ?: ServedTiles.NO_TAG.takeIf { has != null && (r.status == 200 || r.status == 404) } ?: return r
+        return TileResult(r.status, r.contentType, r.body, r.widerZoom, mapOf("ETag" to etag), r.partial)
     }
 }

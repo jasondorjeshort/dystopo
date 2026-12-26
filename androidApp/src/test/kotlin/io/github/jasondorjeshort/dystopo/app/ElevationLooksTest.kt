@@ -12,6 +12,7 @@ import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.tiles.ArgbImage
 import io.github.jasondorjeshort.dystopo.tiles.CliffSides
 import io.github.jasondorjeshort.dystopo.tiles.ContourTileOptions
+import io.github.jasondorjeshort.dystopo.tiles.ContourTiles
 import io.github.jasondorjeshort.dystopo.tiles.DemPyramid
 import io.github.jasondorjeshort.dystopo.tiles.ElevationImageDecoder
 import io.github.jasondorjeshort.dystopo.tiles.SunShadeOptions
@@ -25,6 +26,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -43,6 +45,7 @@ class ElevationLooksTest {
     // The phone: a map to z13 falling south, an area where [area] says falling north, counted by [moves].
     private var area = { _: Int, _: Int, _: Int -> false }
     private var map = true
+    private var maps = { z: Int, _: Int, _: Int -> z in 8..13 }
     private var areas = true
     private var moves = 0L
     private var size = 100L
@@ -54,7 +57,7 @@ class ElevationLooksTest {
 
     private fun find(z: Int, x: Int, y: Int): HeldTile? = when {
         area(z, x, y) -> held(Holdings.Role.DEM, "src/dem@2", z, x, y, north = 1)
-        map && z in 8..13 -> held(Holdings.Role.DEM, "map:Rainier@dem22222", z, x, y)
+        map && maps(z, x, y) -> held(Holdings.Role.DEM, "map:Rainier@dem22222", z, x, y)
         browsed(z, x, y) -> held(Holdings.Role.DEM, "src/dem@2", z, x, y, how = HeldTile.How.BROWSED)
         else -> null
     }
@@ -104,6 +107,66 @@ class ElevationLooksTest {
         fun ask(): ByteArray = answers.answer("osm", 13, x, y, null) {
             TileResult(200, "application/x-protobuf", cliffs.orient(mapVector.copy, 13, x, y, cliff) { turning -> grounds.of(mapVector, 13, x, y, answers.asked("osm", 13, x, y), turning) })
         }.body
+    }
+
+    /** Contour tile [z]/[x]/[y] as the pick makes it over what is held, sampled as its look says ([low]: the shallowest zoom held); its lines, and the name it is kept under. */
+    private fun lines(z: Int, x: Int, y: Int, low: Int, options: ContourTileOptions): Pair<Int, String?> {
+        val l = ElevationLooks({ low }, ::find, { size }, { null }, { moves }, { areas }) { _, _, _ -> options }
+        val pick = PickedTile(l.contour(z, x, y), false, low, DecodedTiles(decoder), l::storedName, { l.contour(z, x, y) }, { false }, { true })
+        val tile = ContourTiles.generate(pick.surface().pyramid, z, x, y, pick.from.options ?: ContourTileOptions())
+        return VectorTile.decode(tile.bytes).layers.sumOf { it.features.size } to pick.keepAs()
+    }
+
+    /** The phone reads the sources itself: a z11 tile's look is over z12, and stops there where an area holds all of it. */
+    @Test
+    fun linesOverAnAreaHaveTheZoomTheirLookRead() {
+        map = false
+        area = { z, _, _ -> z == 12 }
+        val (n, kept) = lines(11, x shr 2, y shr 2, 8, ContourTileOptions(sampleAtDemZoom = 12))
+        assertTrue(n > 0, "lines")
+        assertNotNull(kept)
+        area = { z, _, _ -> z == 13 }
+        assertTrue(lines(12, x shr 1, y shr 1, 8, ContourTileOptions(sampleAtDemZoom = 13)).first > 0)
+    }
+
+    /** The same at a map's edge, with whole viewed tiles beside the map's, and over a map whose first zoom a server's tile reads (z8 for tiles of z7 and z8). */
+    @Test
+    fun linesAtAMapsEdgeHaveTheZoomTheirLookRead() {
+        val (tx, ty) = (x shr 2) to (y shr 2)
+        browsed = { z, a, _ -> z == 12 && a > 2 * tx }
+        maps = { z, a, _ -> z == 12 && a <= 2 * tx }
+        assertTrue(lines(11, tx, ty, 0, ContourTileOptions(sampleAtDemZoom = 12)).first > 0)
+        browsed = { _, _, _ -> false }
+        maps = { z, _, _ -> z in 8..13 }
+        for (z in 7..8) assertTrue(lines(z, x shr (13 - z), y shr (13 - z), 0, ContourTileOptions(sampleAtDemZoom = 8)).first > 0, "z$z")
+    }
+
+    /** Whatever the cause: a tile made without a look at one tile the phone holds under it is not stored. */
+    @Test
+    fun aTileThatReadNothingOfWhatIsHeldIsNotKept() {
+        map = false
+        area = { z, _, _ -> z == 12 }
+        val w = ContourTiles.plan(11, x shr 2, y shr 2, ContourTileOptions(sampleAtDemZoom = 12)).readWindow
+        val look = { looks.of(listOf(PickedElevation.Window(w.sampleZoom, w.windowX, w.windowY, w.windowSize, halo = w.halo))) }
+        fun pick() = PickedTile(look(), false, 8, DecodedTiles(decoder), looks::storedName, look, { false }, { true })
+        val blank = pick().also { p -> assertTrue(p.surface().pyramid.window(11, (x shr 2) * 256, (y shr 2) * 256, 256, 256).values.all { it.isNaN() }) }
+        assertNull(blank.keepAs())
+        val good = pick().also { p -> p.surface().pyramid.window(12, (x shr 1) * 256, (y shr 1) * 256, 16, 16) }
+        assertNotNull(good.keepAs())
+        area = { _, _, _ -> false }
+        assertNotNull(pick().also { p -> p.surface().pyramid.window(11, (x shr 2) * 256, (y shr 2) * 256, 16, 16) }.keepAs(), "nothing is held: an empty tile is right")
+    }
+
+    /** The kept looks hold elevation bytes: a trim drops them, and those of an older generation, which nobody uses again, go with the next look. */
+    @Test
+    fun keptCliffLooksAreGivenBack() {
+        for (i in 0 until 5) looks.cliffNow(13, x + i, y)
+        assertEquals(5, looks.kept)
+        moves++
+        looks.cliffNow(13, x, y)
+        assertEquals(1, looks.kept)
+        looks.trimMemory()
+        assertEquals(0, looks.kept)
     }
 
     @Test

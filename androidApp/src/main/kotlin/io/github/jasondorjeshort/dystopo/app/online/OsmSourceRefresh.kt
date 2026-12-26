@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
+import io.github.jasondorjeshort.dystopo.app.ServedTiles
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.CircleLayer
@@ -71,7 +72,7 @@ object OsmSourceRefresh {
         val def = osmSource(styleJson) ?: return mapOf("skipped" to "no vector source in the style")
         val source = sourceFor(SOURCE_ID, def) ?: return mapOf("skipped" to "no tile URL")
         val users = style.layers.withIndex().filter { sourceOf(it.value) == SOURCE_ID }
-        val at = System.currentTimeMillis()
+        val at = ServedTiles.clock()
         for ((_, layer) in users) style.removeLayer(layer)
         style.removeSource(SOURCE_ID)
         style.addSource(source)
@@ -130,7 +131,11 @@ object CoveredOsmRefresh {
     /** Replaces the vector source with the one [styleJson] defines, behind the last frame; [done] gets the record. */
     fun start(app: io.github.jasondorjeshort.dystopo.app.DystopoApp, styleJson: String, done: (Map<String, Any?>) -> Unit) {
         running = true
-        val steps = Steps { running = false; done(it) }
+        val steps = Steps {
+            running = false
+            OnlineService.get().servedTiles.aheadOver(OsmSourceRefresh.SOURCE_ID) // T568: replaced or given up
+            done(it)
+        }
         main.post { steps.step { begin(app, styleJson, steps); true } }
     }
 
@@ -142,6 +147,7 @@ object CoveredOsmRefresh {
         if (map == null || view == null || style == null) return skip("no map")
         if (!style.isFullyLoaded) return skip(OsmSourceRefresh.STYLE_LOADING)
         val from = now()
+        OnlineService.get().servedTiles.loadingAhead(OsmSourceRefresh.SOURCE_ID) // T568
         val ahead = runCatching { loadAhead(style, styleJson) }.getOrDefault(false)
         fun changed() = app.map.map?.style !== style || !style.isFullyLoaded
         look(steps) {
