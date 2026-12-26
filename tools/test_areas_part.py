@@ -337,9 +337,13 @@ class Grant(unittest.TestCase):
         self.assertEqual(part.built(start + end + go + go + done + done.replace("E:", "W:"), "E"), 1)
 
     def test_a_record_gets_its_parts(self):
-        text = json.dumps({"version": 1, "areas": [{"id": "a1", "state": "cancelled", "cancelled": True, "cursor": {}, "name": "A"}, {"id": "a2", "state": "done"}]})
-        self.assertEqual(json.loads(part.with_parts(text, "a1")), {"version": 1, "areas": [{"id": "a1", "state": "partial", "name": "A", "parts": part.PART_OF}, {"id": "a2", "state": "done"}]})
-        self.assertIsNone(part.with_parts(text, "a3"))
+        other = {"id": "w2", "contentId": "a2", "progress": {"state": "done"}}
+        text = json.dumps({"version": 1, "saveCount": 4, "wants": [{"id": "w1", "contentId": "a1", "name": "A", "progress": {"state": "cancelled", "cancelled": True, "cursor": {}, "bytes": 5}}, other]})
+        self.assertEqual(json.loads(part.with_parts(text, "a1")), {"version": 1, "saveCount": 4, "wants": [
+            {"id": "w1", "contentId": "a1", "name": "A", "progress": {"state": "partial", "bytes": 5, "parts": part.PART_OF}}, other]})
+        for none in ("a3", "w1"):
+            with self.assertRaises(RuntimeError):
+                part.with_parts(text, none)
 
 
 class Asks(unittest.TestCase):

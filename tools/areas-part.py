@@ -3143,6 +3143,7 @@ GRANT_ROADS_Z = 7  # RoadsLayer.ZOOM: the row of the country's roads, which the 
 SHARE = re.compile(r"^(\d{1,2})% saved$")  # OfflineMapList.savedShare
 TAPS_LINE = re.compile(r"^Continue \(about (\d+) more taps?\)$")  # OfflineMapList.tapsLine
 PER_TAP = "The public map source allows 3,000 tiles or 50 MB per tap."  # OfflineMapList.PER_TAP
+LIST = "files/areas/wants.json"  # the list of areas, in the last release too (WantFiles)
 PART_OF = {"count": 3, "saved": 1, "started": False, "updating": False}  # how the last release records an area saved in parts, one of three there
 
 
@@ -3469,16 +3470,18 @@ def step_parts_older(ctx):
         put_parts(dev, area)
         mv.install(new)
 
+        off = [None]
+
         def counted():
             """The mover switched off as soon as there is one, and the row read from the first moment on until its share is known."""
-            off = dev.call("/blocks/move?on=0", "POST", 30)[0] == 200  # 409 before the first screen
+            off[0] = dev.call("/blocks/move?on=0", "POST", 30)[0]  # 409 before the first screen
             says("at work" if mv.now().get("movedTiles") else "before")
-            return off and share_of(r["says"][-1]) is not None
+            return off[0] == 200 and share_of(r["says"][-1]) is not None
         try:
             ctx.until("the share of the area after the update", counted, 120, 0.2)
         except RuntimeError as e:
             record = next((a for a in ctx.ask("/areas").get("areas") or [] if a.get("id") == area), None)
-            raise RuntimeError(f"{e}; the row: {row_of(ctx, area)}, the record: {json.dumps(record)[:1500]}, the move: {mv.now()}") from e
+            raise RuntimeError(f"{e}; the row: {row_of(ctx, area)}, the record: {json.dumps(record)[:1500]}, the move: {mv.now()}, its switch: {off[0]}") from e
         ctx.ask(f"/blocks/move?on=1&holdAfter={MOVE_HOLD}", "POST")
         r["held"] = {k: mv.hold().get(k) for k in ("done", "of", "movedTiles")}
         says("held")
@@ -3578,31 +3581,29 @@ def older_public(ctx, mv, new):
 
 
 def with_parts(text, area):
-    """A file of the area list, [area] in it recorded as between two parts; None without it."""
+    """The text of the list ([LIST]), the area whose record has the id [area] in it recorded as between two parts."""
     doc = json.loads(text)
-    mine = [a for a in doc.get("areas") or [] if a.get("id") == area]
-    for a in mine:
-        for k in ("cancelled", "error", "cursor", "autoResume"):
-            a.pop(k, None)
-        a.update(state="partial", parts=PART_OF)
-    return json.dumps(doc, separators=(",", ":")) if mine else None
+    mine = [w for w in doc.get("wants") or [] if w.get("contentId") == area]
+    if len(mine) != 1:
+        raise RuntimeError(f"{len(mine)} areas {area} in {LIST}")
+    got = mine[0].setdefault("progress", {})
+    for k in ("cancelled", "error", "cursor", "autoResume"):
+        got.pop(k, None)
+    got.update(state="partial", parts=PART_OF)
+    return json.dumps(doc, separators=(",", ":"))
 
 
 def put_parts(dev, area):
-    """[with_parts] in the phone's files, the app stopped."""
-    done = 0
-    for name in ("areas.json", "areas2.json"):
-        code, out = dev.runas(f"[ -f files/areas/{name} ] && base64 files/areas/{name} || echo", timeout=30)
-        text = base64.b64decode("".join(out.split())).decode("utf-8")
-        text = with_parts(text, area) if text else None
-        if text is None:
-            continue
-        code, out = dev.runas(f"echo {base64.b64encode(text.encode('utf-8')).decode()} | base64 -d > files/areas/{name}", timeout=30)
-        if code:
-            raise RuntimeError(f"writing {name}: {out.strip()[-200:]}")
-        done += 1
-    if done != 1:
-        raise RuntimeError(f"the area is in {done} files of the list")
+    """[with_parts] in the phone's list, the app stopped. The files beside it (areas.json, areas2.json) are for older apps: no area is read from them."""
+    code, out = dev.runas(f"base64 {LIST}", timeout=30)
+    if code:
+        raise RuntimeError(f"reading {LIST}: {out.strip()[-200:]}")
+    text = with_parts(base64.b64decode("".join(out.split())).decode("utf-8"), area)
+    code, out = dev.runas(f"echo {base64.b64encode(text.encode('utf-8')).decode()} | base64 -d > {LIST}", timeout=30)
+    if code:
+        raise RuntimeError(f"writing {LIST}: {out.strip()[-200:]}")
+
+
 HALF_DELAY_S = 0.3  # before each tile's answer: circle W then takes about a minute
 HALF_AT_WORK_S = 15  # an unfinished area's blocks are looked through every 5 s (WholeBlocks.EVERY_MS)
 HALF_REST_S = 60  # what changed is looked for in the search shards this long after the last look (PlaceSearch.RECHECK_MS)
