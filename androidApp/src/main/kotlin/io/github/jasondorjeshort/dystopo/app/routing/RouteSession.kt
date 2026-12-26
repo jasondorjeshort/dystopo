@@ -443,6 +443,7 @@ object RouteSession {
         ui { phase = "planning"; mode = travel; plan = null; fuel = null; avoided = null; tripKind = byMode; kindReason = byMode?.let { KindReason.MODE }; message = PLANNING_ROUTE; fromOpen = false }
         overlay.show(null, start, end)
         val a = answer(fromLat, fromLon, toLat, toLon, travel, name, waitMs, fromAs, toAs)
+        awaited = a.awaited // before the card shows it
         a.notReady?.let { e ->
             uiq.publish(PUBLISH_MS) { phase = "failed"; message = a.line }
             waitForBuilds(a, null, travel, name) // T559 (2)
@@ -488,6 +489,9 @@ object RouteSession {
 
         /** Whether a failure's [line] is a build's ("still being built"), not a reason of its own. */
         val blamed: Boolean get() = notReady != null || (result as? RouteResult.Failed)?.details?.get("reason") == "area-building"
+
+        /** T578c: [line], when a build goes on after which the app plans the route again; null when nothing is waited for, or the failure has a reason of its own. */
+        val awaited: String? get() = line.takeIf { blamed && waits.isNotEmpty() }
     }
 
     /** [worded], and what the route waits for of a download at work under it. */
@@ -633,8 +637,11 @@ object RouteSession {
     /** T578c: the wait whose route the app plans again now ([replan]). */
     @Volatile private var again: ReplanWait? = null
 
+    /** T578c: the line of the card's failure while that waits for a build ([Answer.awaited]); once the card has another line, nothing is waited for. */
+    @Volatile private var awaited: String? = null
+
     /** T578c: what the card says now ([cardSays]): a route planned again for a card that has changed since is not this one's. */
-    fun says(): CardSays = cardSays(phase, message, RouteAsk.now?.takeIf { it.busy }?.let { it.plan.done to it.plan.total }, waitingArea(), again?.step(cardNow()) == ReplanStep.RUN, awaits = false)
+    fun says(): CardSays = cardSays(phase, message, RouteAsk.now?.takeIf { it.busy }?.let { it.plan.done to it.plan.total }, waitingArea(), again?.step(cardNow()) == ReplanStep.RUN, awaits = message != null && message == awaited)
 
     /** The card now, for [ReplanWait.step]. Main thread. */
     private fun cardNow() = CardNow(
@@ -714,7 +721,7 @@ object RouteSession {
             val f = a.result as? RouteResult.Failed
             // The route shown stays, and its line too while another build it waits for goes on.
             if (w.planId != null) { if (a.waits.isEmpty()) say(w, keptLine(w.line)) }
-            else change(w) { if (f != null) failure = f; message = a.line ?: if (w.id == RouteAsk.ID) askEndedLine(GraphBuilds.End.FAILED, found = false) else buildEndedLine(w.name, GraphBuilds.End.FAILED, found = false) }
+            else change(w) { if (f != null) failure = f; awaited = a.awaited; message = a.line ?: if (w.id == RouteAsk.ID) askEndedLine(GraphBuilds.End.FAILED, found = false) else buildEndedLine(w.name, GraphBuilds.End.FAILED, found = false) }
             did(w, how, if (w.planId != null) "kept" else "failed")
             waitForBuilds(a, w.planId, w.travel, w.routeName, if (w.planId != null) w.line else a.line)
             return

@@ -15,6 +15,7 @@ import io.github.jasondorjeshort.dystopo.routing.PieceFile
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
 import io.github.jasondorjeshort.dystopo.routing.TiledGraph
+import io.github.jasondorjeshort.dystopo.routing.TravelMode
 import java.util.PriorityQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -468,12 +469,13 @@ object RouteStop {
 
     /**
      * T578c, pure (`RoutesOnUseTest`): every block without a piece that may better the route [r], the likeliest first: [left], by the
-     * search's own bound ([MetGaps.left]). Of a drive joined over the major roads, whose ends the bound does not know, and of a failure,
-     * those that were met ([gaps]).
+     * search's own bound ([MetGaps.left]). Null where that is not known to be all: of a failure; where the bound's own answer was cut
+     * short; and of a drive. A drive's bound is that of a motorway all the way, so far more would be built than the drive needs, and it
+     * does not know the ends of one that is joined over the major roads. Of these the next round is what was met ([gaps]).
      */
     fun left(r: RouteResult, gaps: List<Square>, left: () -> List<MetGaps.Gap>?, at: (Square) -> PieceFinder.At): List<Square>? =
-        if (r !is RouteResult.Found || r.plan.join != null) gaps
-        else (left().orEmpty().map { Square(it.x, it.y) } + gaps).distinct().filter { at(it).missing }
+        if (r !is RouteResult.Found || r.plan.mode == TravelMode.DRIVE) null
+        else left()?.let { all -> (all.map { Square(it.x, it.y) } + gaps).distinct().filter { at(it).missing } }
 
     /** The failures of two ends that are on the network and were not joined: a piece still to be built may join them. */
     val UNJOINED = setOf(RouteFailure.NOT_CONNECTED, RouteFailure.SEARCH_LIMIT, RouteFailure.ROADS_MISSING)
@@ -558,7 +560,8 @@ object RouteStop {
  * 2. the blocks with no piece that the search met ([On.gaps]: they may lead to the end, or better the route), [MOST_GAPS] at a time:
  *    built, and planned again, as long as there are any and a piece came of the last, [MOST_ROUNDS] times at most. A route that was
  *    found is shown meanwhile, unless they are built at once ([On.soon]). T578c: once a round's new pieces have not made the route any
- *    better, all that is left ([On.left]) is one last round, and the route is planned once more ([Last]);
+ *    better, all that is left ([On.left]) is one last round, and the route is planned once more ([Last]). Where it is not known what all
+ *    of it is, a drive for one, the rounds go on as they were;
  * 3. a block that has a newer piece than the one that answered: planned once more with that one;
  * 4. no route: the blocks at its ends and at its stop whose tiles changed are built, and it is planned again. When the user planned it
  *    that is whatever they would wait ([PieceStore.waits]), as the trail an end lies on may have come with the change;
@@ -584,7 +587,7 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
         /** The blocks to build that may better [r], or lead to the end it did not reach ([RouteStop.gaps]). */
         fun gaps(net: N, r: RouteResult): List<Square>
 
-        /** T578c: of a route that was found: every such block, also those its search did not come to because they lie behind the others ([RouteStop.left]). */
+        /** T578c: of a route that was found: every such block, also those its search did not come to because they lie behind the others ([RouteStop.left]). Null: not known to be all of them. */
         fun left(net: N, r: RouteResult): List<Square>?
 
         /** T578c: those of [blocks] that still have no piece. */
@@ -612,7 +615,11 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
      * else null; [last], once that round is the last one.
      */
     class Course(val rounds: Int = 0, val cost: Double? = null, val last: Last? = null) {
-        /** The map or a setting has changed since: what was found out about the route is forgotten, the rounds are not, or a map that keeps changing would have it planned without end. */
+        /**
+         * The map or a setting has changed since: what was found out about the route is forgotten, the rounds are not, or a map that keeps
+         * changing would have it planned without end. A [Last] round may then follow another one, for the rounds still not used: 192 pieces
+         * ([MOST_ROUNDS] of [MOST_GAPS]) are the most for one state of the map, not for a route whose map changes as it is planned.
+         */
         fun anew(): Course = Course(rounds)
     }
 
@@ -626,7 +633,9 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
      * by the heap guard on its own, so the memory is that of the one densest block, as in any round, and of the names of the others. All
      * 421 pieces of the 3 degree map took 122 to 232 s, so 168 of its take some 50 to 95 s, and at the 4.9 s of the densest blocks measured
      * no more than 14 minutes. The route found stands on the card all the while, the notification counts, and its Cancel ends the round
-     * before the next piece: those built are kept, the route is planned on them that once, and nothing more is asked for.
+     * before the next piece. Those built are kept, and nothing more is asked for. In a round behind a route that is shown, which any of
+     * more than some 20 pieces is ([On.soon]), the app plans nothing after a Cancel: the route stands with [WAY_UNBUILT], and the user's
+     * next plan has the pieces. Only a round the plan itself waits for has the route planned on them, that once.
      */
     class Last(val blocks: Set<Square>, val whole: Boolean)
 
@@ -684,21 +693,27 @@ class RouteSteps<N>(private val on: On<N>, private val user: Boolean, private va
     /** Step 2. */
     private fun fill() {
         while (ask == null && last == null && rounds < MOST_ROUNDS) {
-            val all = (if (flat) on.left(net, r) ?: on.gaps(net, r) else on.gaps(net, r)).filter { it !in asked }
-            val holes = all.take(if (flat) (MOST_ROUNDS - rounds) * MOST_GAPS else MOST_GAPS)
+            val from = System.nanoTime()
+            val left = if (flat) on.left(net, r) else null
+            val ms = (System.nanoTime() - from) / 1_000_000
+            val all = (left ?: on.gaps(net, r)).filter { it !in asked }
+            val holes = all.take(if (left != null) (MOST_ROUNDS - rounds) * MOST_GAPS else MOST_GAPS)
             if (holes.isEmpty()) return
             asked += holes
-            if (flat) last = Last(asked.toSet(), whole = holes.size == all.size)
+            if (left != null) last = Last(asked.toSet(), whole = holes.size == all.size)
             val s = on.ask(holes) ?: continue // cancelled, or left out: the next ones may not be
             rounds++
-            did += mapOf("asked" to s.blocks.size, "last" to (last != null))
+            did += mapOf<String, Any?>("asked" to s.blocks.size, "last" to (last != null), "leftMs" to ms.takeIf { flat }).filterValues { it != null }
             if (r is RouteResult.Failed || on.soon(s.blocks)) on.await(s)
             if (s.busy) { ask = s; filling = s } else if (s.brought) { val was = cost(); again(holes); flat = noBetter(was) }
         }
     }
 
-    /** The blocks a better route might still run through. After a [Last] round that was whole, only those of it that were not built: any other is met on ways that cost more. */
-    private fun without(): List<Square> = on.gaps(net, r).let { g -> last?.takeIf { it.whole && r is RouteResult.Found }?.let { l -> g.filter { it in l.blocks } } ?: g }
+    /**
+     * The blocks a better route might still run through: those the search met. After a [Last] round that was whole, those of it that could
+     * not be built, whether or not they were met: they may lie behind each other. Any other is met on ways that cost more.
+     */
+    private fun without(): List<Square> = last?.takeIf { it.whole && r is RouteResult.Found }?.let { on.lacks(net, it.blocks) } ?: on.gaps(net, r)
 
     fun run(): Outcome<N> {
         plan()
@@ -757,27 +772,25 @@ const val HEADING_PREPARING = "Route: preparing"
 /** What the card says of its route: [heading], null for the route's own name, and [line]. */
 data class CardSays(val heading: String?, val line: String?)
 
-/** Whether [line], a failure's, says that the route waits for something being built ([stillPreparingLine], [AREA_BUILDING], a map's). */
-private fun awaitsBuild(line: String?): Boolean = line != null && (line.endsWith(ONCE_READY) || "still being built" in line)
-
 /**
  * T578c, pure (`GraphBuildsTest`): what the card says in [phase] with its [message]. [asked]: how many of how many of the route's own
  * pieces are there, while they are being built, and null while none is; [building]: the line of an area's build that the plan waits
- * for; [again]: the app plans the card's route again now, which leaves the phase and the message as they were.
+ * for; [again]: the app plans the card's route again now, which leaves the phase and the message as they were; [awaits]: the card's
+ * failure stands for a build that goes on, after which the app plans the route again: whatever its line is, that is no "No route".
  */
 fun cardSays(phase: String, message: String?, asked: Pair<Int, Int>?, building: String?, again: Boolean, awaits: Boolean): CardSays {
-    val awaits = phase == "failed" && (awaits || true) && awaitsBuild(message)
+    val waits = phase == "failed" && awaits
     return CardSays(
         when {
             phase == "planning" || phase == "failed" && again -> if (asked != null || building != null) HEADING_PREPARING else "Route: planning"
-            awaits -> HEADING_PREPARING
+            waits -> HEADING_PREPARING
             phase == "failed" -> "No route"
             else -> null
         },
         when {
             phase == "planning" -> asked?.let { (n, of) -> preparingLine(n, of) } ?: building ?: message
             again && asked == null && building == null -> if (phase == "route") PLANNING_AGAIN else PLANNING_ROUTE
-            awaits && asked != null -> stillPreparingLine(asked.first, asked.second)
+            waits && asked != null -> stillPreparingLine(asked.first, asked.second)
             else -> message
         },
     )

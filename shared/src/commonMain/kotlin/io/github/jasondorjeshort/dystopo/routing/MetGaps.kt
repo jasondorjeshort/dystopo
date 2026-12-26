@@ -100,11 +100,11 @@ class MetGaps {
      * T578c: after a route was found, the missing tiles ([lacks]) that a better one could run through: those whose [least] is under its
      * cost, the least first, reached from the [gaps] over tiles a road may cross ([passes]). Once these are built, the route found is the
      * best there is, whatever else its search meets. A drive on slow roads has the most of them: its least metre is one at a motorway's
-     * speed. At most [most] tiles are looked at. After a search that found no route it is the
-     * [gaps]: nothing bounds what could join the ends.
+     * speed. Null where that is not known: after a search that found no route, as nothing bounds what could join the ends, and where
+     * more than [most] tiles would have to be looked at. A list cut short would pass for all there is.
      */
     fun left(most: Int = MOST_LOOKED, passes: (Int, Int) -> Boolean, lacks: (Int, Int) -> Boolean): List<Gap>? {
-        val under = cost ?: return gaps
+        val under = cost ?: return null
         val n = 1 shl PartitionedGraphBuild.ZOOM
         val seen = HashSet<Long>()
         val open = ArrayDeque<Gap>()
@@ -114,7 +114,10 @@ class MetGaps {
             val g = open.removeFirst()
             if (lacks(g.x, g.y)) out += g
             for ((x, y) in listOf((g.x + 1) % n to g.y, (g.x + n - 1) % n to g.y, g.x to g.y + 1, g.x to g.y - 1)) {
-                if (y !in 0 until n || seen.size >= most || !seen.add(GraphTileArchive.key(x, y)) || !passes(x, y)) continue
+                if (y !in 0 until n || GraphTileArchive.key(x, y) in seen) continue
+                if (seen.size >= most) return null
+                seen += GraphTileArchive.key(x, y)
+                if (!passes(x, y)) continue
                 val b = least(x, y)
                 if (b < under) open += Gap(x, y, b)
             }

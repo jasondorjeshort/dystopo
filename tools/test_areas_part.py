@@ -45,8 +45,8 @@ class Store(unittest.TestCase):
     def test_circles_overlap_in_the_public_area(self):
         with open(os.path.join(os.path.dirname(HERE), "areas.json"), encoding="utf-8") as fh:
             w, s, e, n = json.load(fh)["areas"]["rainier-park"]["bbox"]
-        for lat, lon in part.CIRCLES.values():
-            self.assertTrue(w <= lon <= e and s <= lat <= n)
+        for name, (lat, lon) in part.CIRCLES.items():
+            self.assertEqual(name != "D", w <= lon <= e and s <= lat <= n)
         self.assertLess((part.CIRCLES["B"][1] - part.CIRCLES["A"][1]) * 111320 * 0.684, 2 * part.RADIUS_M)
 
 
@@ -270,7 +270,7 @@ class RoutePieces(unittest.TestCase):
         good = {"distanceM": 9346.2, "layers": ["area", "area"], "blocksOfEach": [4, 4], "buildsAfterBoth": 6, "holes": [],
                 "upgrade": {"built": 0, "adopted": 3, "distanceM": 9346.2, "oldFileLeft": False},
                 "kill": {"stoppedAt": 1, "resumedFrom": 1, "built": 2, "of": 3},
-                "swept": {"row": True, "before": ["330/721", "330/722", "331/721", "331/722", "332/721", "332/722"], "after": ["331/721", "331/722", "332/721", "332/722"], "distanceM": 6000.0}}
+                "swept": {"circle": "W", "own": ["330/722"], "row": True, "before": ["330/721", "330/722", "331/721", "331/722", "332/721", "332/722"], "after": ["331/721", "331/722", "332/721", "332/722"], "distanceM": 6000.0}}
         self.assertEqual(part.pieces_problems(good), [])
         self.assertEqual(part.pieces_problems({**good, "kill": {**good["kill"], "resumedFrom": 2, "built": 1}}), [], "the piece in work was done after all")
         for more, says in (({"layers": ["area", "disc"]}, "no route across"), ({"buildsAfterBoth": 8}, "8 pieces built for areas of [4, 4] blocks"), ({"buildsAfterBoth": 3}, "3 pieces built"),
@@ -278,12 +278,25 @@ class RoutePieces(unittest.TestCase):
                            ({"upgrade": {**good["upgrade"], "built": 1}}, "not taken over"), ({"upgrade": {**good["upgrade"], "distanceM": None}}, "not taken over"),
                            ({"upgrade": {**good["upgrade"], "oldFileLeft": True}}, "file is still there"),
                            ({"kill": {**good["kill"], "resumedFrom": 0, "built": 3}}, "lost more than"), ({"holes": ["11/1/1: gone"]}, "holes"),
-                           ({"swept": None}, "no offline map"), ({"swept": {**good["swept"], "row": False}}, "nothing to sweep"), ({"swept": {**good["swept"], "after": good["swept"]["before"]}}, "['330/721', '330/722']"),
+                           ({"swept": {"setup": "every circle lies under an offline map"}}, "setup, not the app: every circle lies under an offline map"),
+                           ({"swept": {**good["swept"], "row": False}}, "nothing to sweep"), ({"swept": {**good["swept"], "own": ["663/802"]}}, "nothing to sweep"),
+                           ({"swept": {**good["swept"], "after": good["swept"]["before"]}}, "roads row: ['330/722']"),
                            ({"swept": {**good["swept"], "after": ["331/721", "331/722", "332/722"]}}, "['332/721']"), ({"swept": {**good["swept"], "distanceM": None}}, "of None m")):
             got = part.pieces_problems({**good, **more})
             self.assertEqual(len(got), 1, got)
             self.assertIn(says, got[0])
 
+    def test_own_blocks(self):  # T578c: a map keeps the pieces under its box, switched off or not
+        w, e, rainier = [-121.881, 46.710, -121.749, 46.800], [-121.781, 46.725, -121.649, 46.815], [-121.95, 46.68, -121.45, 46.98]
+        self.assertEqual(part.blocks_under(w), {"330/722", "331/722"})
+        self.assertEqual(part.own_blocks(w, [e]), {"330/722"})
+        self.assertEqual(part.own_blocks(w, [e, rainier]), set(), "the sweep's own map lies over both circles")
+        self.assertEqual(part.own_blocks(w, [e, None]), set(), "a map whose box is not known")
+        self.assertEqual(part.own_blocks(None, [e]), set())
+        lat, lon = part.CIRCLES["D"]
+        d = [lon - 0.056, lat - 0.045, lon + 0.056, lat + 0.045]
+        self.assertEqual(part.own_blocks(d, [e, rainier]), part.blocks_under(d))
+        self.assertTrue(-116.86 < lon < -116.70 and 36.17 < lat < 36.30, "the public area death-valley of areas.json")
 
     def test_piece_blocks(self):
         self.assertEqual(part.piece_blocks(["330-722-p1-1f.idx", "330-722-p1-2a.idx", "331-721-p1-1f.idx", "332-721-p1-1f.idx.tmp", "stamps.json"]), {"330/722", "331/721"})
@@ -292,9 +305,30 @@ class RoutePieces(unittest.TestCase):
 class PiecesOnUse(unittest.TestCase):  # T578b
     def test_plans_problems(self):  # T578c
         bike = [{"cost": 200.0}, {"asked": 2, "last": False}, {"cost": 145.0}, {"asked": 8, "last": False}, {"cost": 145.0}]
-        for more, bad in (([], 0), ([{"asked": 30, "last": True}, {"cost": 145.0}], 0), ([{"asked": 14, "last": False}, {"cost": 145.0}, {"asked": 11, "last": False}, {"cost": 145.0}], 1)):
-            self.assertEqual(len(part.plans_problems({"hole": {"plans": bike + more}, "blocks": 9, "due": {"plans": None}})), bad)
-        self.assertEqual(part.plans_problems({"first": {"plans": [{"cost": None}, {"asked": 1}, {"cost": None}, {"asked": 1}, {"cost": 9.0}, {"cost": 9.0}, {"cost": 9.0}]}}), [], "no route, then one planned again for another reason")
+        last = [{"asked": 30, "last": True}, {"cost": 145.0}]
+        for more, bad in (([], 0), (last, 0), (last + [{"cost": 145.0}, {"cost": 145.0}], 0), ([{"cost": 145.0}] + last, 0), ([{"asked": 14, "last": False}, {"cost": 145.0}], 1),
+                          (last + [{"asked": 11, "last": True}, {"cost": 145.0}], 1), ([{"cost": 140.0}, {"asked": 3, "last": False}, {"cost": 130.0}], 0)):
+            problems, note = part.plans_problems({"hole": {"plans": bike + more}, "blocks": 9, "due": {"plans": None}})
+            self.assertEqual((len(problems), note), (bad, None), more)
+        # Nothing was checked, and that is said.
+        for plans in (None, [], bike[:3], [{"cost": None}, {"asked": 1}, {"cost": None}, {"asked": 1}, {"cost": 9.0}, {"cost": 9.0}, {"cost": 9.0}]):
+            problems, note = part.plans_problems({"first": {"plans": plans}})
+            self.assertEqual(problems, [], "no route, then one planned again for another reason")
+            self.assertIn("not checked", note)
+        # A drive goes on by the blocks it meets.
+        rounds = bike + [{"asked": 14, "last": False}, {"cost": 145.0}, {"asked": 11, "last": False}, {"cost": 145.0}]
+        self.assertEqual(part.plans_problems({"drive": {"mode": "drive", "plans": rounds}})[0], [])
+        self.assertIn("a drive with a last round", part.plans_problems({"drive": {"mode": "drive", "plans": bike + last}})[0][0])
+
+    def test_what_the_card_says_under_a_route(self):  # T578c
+        self.assertEqual(part.right_problems("x", {"end": [None, None]}), [])
+        self.assertEqual(len(part.right_problems("x", {"end": [None, part.WAY_UNBUILT]})), 1)
+        self.assertEqual(len(part.right_problems("x", {"end": ["No route", None]})), 1)
+        changed = {"replanned": True, "under": [[None, part.MAP_UPDATED], [None, "Planning again..."], [None, None]]}
+        still = {"replanned": False, "under": [[None, None]]}
+        self.assertEqual(part.again_problems({"changed": changed, "refreshed": still, "blocks": 9}), [])
+        self.assertIn("never said", part.again_problems({"changed": {**changed, "under": changed["under"][:1]}, "refreshed": still})[0])
+        self.assertIn("planned no route again", part.again_problems({"refreshed": still})[0])
 
     def test_says_problems(self):  # T578c
         good = [["Route: planning", "Planning the route..."], ["Route: preparing", "Preparing routes: 0 of 2 pieces"]]
@@ -311,8 +345,8 @@ class PiecesOnUse(unittest.TestCase):  # T578b
         up, said = part.MAP_UPDATED, [["Route: preparing", "Preparing routes: 0 of 2 pieces"]]
         ends, met, ring = ["330/722", "331/721"], ["331/722", "332/721", "329/722", "330/723", "331/720"], ["331/722", "329/721", "328/722", "331/723", "330/720"]  # as on the emulator
         good = {"blocks": 9, "first": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 2 pieces", "Preparing routes: 2 of 7 pieces"], "says": said, "built": 9, "starts": 1, "asks": [ends, met]},
-                "hole": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 5 pieces"], "says": said, "built": 5, "message": None, "asks": [ring], "had": sorted(part.USE_AREAS | set(met))},
-                "changed": {"distanceM": 14000.0, "message": up, "builtAfter": 3, "messageAfter": None},
+                "hole": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 5 pieces"], "says": said, "built": 5, "message": None, "end": [None, None], "asks": [ring], "had": sorted(part.USE_AREAS | set(met))},
+                "changed": {"distanceM": 14000.0, "message": up, "builtAfter": 3, "messageAfter": None, "end": [None, None], "replanned": True, "under": [[None, up], [None, "Planning again..."], [None, None]]},
                 "refreshed": {"distanceM": 14000.0, "message": up, "builtAfter": 0, "messageAfter": up},
                 "due": {"builtAfter": 3}, "removed": {"distanceM": None, "error": "not_connected"}}
         self.assertEqual(part.on_use_problems(good), [])
@@ -322,6 +356,7 @@ class PiecesOnUse(unittest.TestCase):  # T578b
                                 ("hole", {"distanceM": None}, "a hole on the way: the route is None"), ("hole", {"asks": [ring[1:] + ring[:1]]}, "not the first one"), ("hole", {"asks": [ring + ["327/722"]]}, "['327/722']"),
                                 ("hole", {"asks": [ring[:1], ring[1:3], ring[3:]]}, "in 2 rounds"), ("hole", {"message": part.WAY_UNBUILT}, "a hole on the way: the card says"),
                                 ("changed", {"message": None}, "a changed map: the card says None"), ("changed", {"builtAfter": 0}, "were not built after"), ("changed", {"messageAfter": up}, "did not take"),
+                                ("changed", {"under": [[None, up], [None, None]]}, "never said"), ("changed", {"end": [None, part.WAY_UNBUILT]}, "planned again: the card of the route that is right"), ("hole", {"end": ["No route", None]}, "is right says ['No route'"),
                                 ("refreshed", {"builtAfter": 1}, "less than a day"), ("due", {"builtAfter": 0}, "built nothing"), ("removed", {"distanceM": 14000.0}, "was removed"), ("hole", {"server": True}, "hole: the server planned")):
             got = part.on_use_problems({**good, key: {**good[key], **more}})
             self.assertEqual(len(got), 1, got)
@@ -336,14 +371,14 @@ class PiecesOnUse(unittest.TestCase):  # T578b
 
     def test_waits_problems(self):
         quiet = {"message": None, "built": 0, "builtAfter": 0}
-        good = {"late": {"message": None, "failure": "Preparing routes: 0 of 1 pieces; this route is planned once they are ready", "phaseAfter": "route", "messageAfter": None},
+        good = {"late": {"message": None, "failure": "Preparing routes: 0 of 1 pieces; this route is planned once they are ready", "phaseAfter": "route", "messageAfter": None, "end": [None, None]},
                 "same": {"ran": True, **quiet, "distanceM": 14000.0}, "tapped": {"built": 0, "builtAfter": 3, "distanceM": 14000.0},
                 "cancel": {**quiet, "failure": "Preparing routes was cancelled; plan the route again to go on", "again": {"distanceM": 14000.0, "asks": [["331/722"]], "had": []}},
                 "fail": {"distanceM": 60000.0, "built": 2, "asks": [["331/722", "332/720"], ["333/720"]], "leftOut": [{"block": "11/331/722", "times": 1, "pauseMs": 600000}], "second": {"distanceM": 60000.0, "lines": []}, "mended": {"distanceM": 14000.0}},
                 "ends": {k: {"replans": 0, "messageAfter": part.WAY_UNBUILT} for k in ("cancelled", "unread", "refused")}}
         self.assertEqual(part.waits_problems(good), [])
         self.assertEqual(part.waits_problems({**good, "late": {**good["late"], "message": part.WAY_PREPARING, "failure": None}}), [], "one round it is shown meanwhile")
-        for key, more, says in (("late", {"failure": "the trail network is still being built (ready); try again in a moment"}, "past the wait: the card says"), ("late", {"phaseAfter": "failed"}, "not planned again"),
+        for key, more, says in (("late", {"failure": "the trail network is still being built (ready); try again in a moment"}, "past the wait: the card says"), ("late", {"phaseAfter": "failed"}, "not planned again"), ("late", {"end": [None, "Planning again..."]}, "is right says"),
                                 ("same", {"ran": False}, "no automatic refresh ran"), ("same", {"message": part.MAP_UPDATED}, "changed nothing"), ("tapped", {"builtAfter": 0}, "tapped Update"),
                                 ("cancel", {"builtAfter": 1}, "1 built"), ("cancel", {"failure": "no way"}, "says 'no way'"), ("cancel", {"again": {"distanceM": None, "asks": [["331/722"]], "had": []}}, "after Cancel"), ("cancel", {"again": {"distanceM": 14000.0, "asks": [["331/722", "330/720"]], "had": []}}, "after Cancel"), ("cancel", {"again": {"distanceM": 14000.0, "asks": [["331/722"]], "had": [], "server": True}}, "cancel: again: the server planned"),
                                 ("fail", {"leftOut": []}, "left out once"), ("fail", {"leftOut": [{"times": 2, "pauseMs": 1200000}]}, "left out once"), ("fail", {"second": {"distanceM": 60000.0, "lines": ["Preparing routes: 0 of 1 pieces"]}}, "tried again at once"), ("fail", {"built": 3}, "tried again at once"), ("tapped", {"distanceM": 14500.0}, "length after the Update"), ("tapped", {"distanceM": None}, "length after the Update"), ("fail", {"mended": {"distanceM": 14500.0}}, "length once the block reads"), ("fail", {"second": {"distanceM": 61000.0, "lines": []}}, "way round"), ("fail", {"distanceM": 14000.0}, "way round"), ("fail", {"asks": [["331/722", "332/720"], ["331/722", "333/720"]]}, "tried again at once"),
