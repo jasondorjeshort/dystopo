@@ -90,7 +90,7 @@ class PickedPlaces(
                 if (zooms[z]?.contains(x, y) == true && tiles.has(BlockTiles.index(key, z, x, y))) present.getOrPut(holder) { HashMap() }.merge(z, 1, Int::plus)
             }
             val scan = SearchShards.scan(key, b.copies.map { it.tiles } + b.lesser)
-            val bytes = sizes.of(key.x, key.y, b.stamp) {
+            val bytes = sizes.of(key.x, key.y, hex(sha((RULES + b.stamp).toByteArray()))) { // of what the rules read of it
                 var sum = 0L
                 BlockTiles.forEach(key, SearchShards.DEEPEST) { z, x, y -> if (scan.tiles.has(BlockTiles.index(key, z, x, y))) sum += tile(z, x, y)?.let(size) ?: 0L }
                 sum
@@ -156,6 +156,10 @@ class PickedPlaces(
         private val leaves: Set<Long> = HashSet<Long>().also { out ->
             for (b in plan.blocks(shard.key)) b.key.let { k -> BlockTiles.forEach(k, SearchShards.DEEPEST) { z, x, y -> if (b.leaves.has(BlockTiles.index(k, z, x, y))) out += TileIds.fromZxy(z, x, y) } }
             for (t in plan.trunk(shard.key)) if (t.leaf) out += TileIds.fromZxy(t.z, t.x, t.y)
+            // T609: with the deepest zooms left out for want of memory, what says what is there is told anew by the tiles still read.
+            if (scanZooms != shard.zooms && !shard.key.overview) ids.values.flatMapTo(HashSet()) { it }.let { read ->
+                SearchShards.leaves(shard.key.z, shard.key.x, shard.key.y, scanZooms.last(), { z, x, y -> TileIds.fromZxy(z, x, y) in read }) { z, x, y -> out += TileIds.fromZxy(z, x, y) }
+            }
         }
         private val hashes = HashMap<Long, ByteArray>()
 
@@ -164,7 +168,7 @@ class PickedPlaces(
         override val midLat: Double = shard.midLat
         override fun tileIds(z: Int): List<Long> = ids[z].orEmpty()
 
-        /** With the deepest zoom left out for want of memory, the deepest that is read says what is there. */
+        /** The deepest zoom that is read always says what is there, also in a tile wider than the shard. */
         override fun leaf(z: Int, x: Int, y: Int): Boolean = TileIds.fromZxy(z, x, y) in leaves || z == scanZooms.last()
 
         override fun tile(z: Int, x: Int, y: Int): ByteArray? {
@@ -193,7 +197,7 @@ class PickedPlaces(
     /**
      * What is held at [key]: each copy's tiles, those a map's box cuts among them, and the [stamp] that names them. [lesser]: the
      * tiles of a copy again, down to where one of its holders ends or is whole to, when the copy goes deeper: two areas of one
-     * source share a copy, and where the one at more detail ends the other's deepest tiles say what is there.
+     * source share a copy. T609: [SearchShards.scan] tells the same without them; they still are in the [stamp].
      */
     private inner class At(key: BlockKey) {
         val copies: List<Copy>
@@ -258,7 +262,7 @@ class PickedPlaces(
         private const val MAX_LAT = 85.05
 
         /** Everything a shard is made by besides its tiles. The first number: raise it when what is read or how it is indexed changes. */
-        private val RULES = "1|${SearchIndex.VERSION}|${TileHash.VERSION}"
+        private val RULES = "2|${SearchIndex.VERSION}|${TileHash.VERSION}"
 
         private fun sha(b: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(b)
         private fun sha(d: MessageDigest): ByteArray = d.digest()

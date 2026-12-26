@@ -275,12 +275,18 @@ class SearchShardsAppTest {
         val key = p.picked.look(emptyList(), 1L shl 20).plan.shards.single().key
         // The stamp as T580 wrote it: the rules' number, then the tile above the block and the block, each by what is held there.
         fun sha(s: String) = java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).take(16).joinToString("") { "%02x".format(it) }
-        val units = listOf(10 to 1, 11 to 85).map { (z, n) -> paradise.tile(z).let { (_, x, y) -> BlockKey(BlockLayer.MAP, z, x, y) }.let { k -> "|$k=${sha(Holdings.block(k, p.holdings).id + "|$n")}" } }
-        fun stamp(rules: Int) = sha("$rules|${SearchIndex.VERSION}|${io.github.jasondorjeshort.dystopo.areas.TileHash.VERSION}${units.joinToString("")}")
+        val units = listOf(10 to 1, 11 to 85).map { (z, n) -> paradise.tile(z).let { (_, x, y) -> BlockKey(BlockLayer.MAP, z, x, y) }.let { k -> k to sha(Holdings.block(k, p.holdings).id + "|$n") } }
+        fun stamp(rules: Int) = sha("$rules|${SearchIndex.VERSION}|${io.github.jasondorjeshort.dystopo.areas.TileHash.VERSION}" + units.joinToString("") { (k, s) -> "|$k=$s" })
         store.put(key, index("of before", "Paradise Inn"), stamp(1), false)
         assertEquals(1, run(phone).first.built.size)
         assertEquals(listOf("Paradise"), find("paradise"))
         assertEquals(stamp(2), store[key]!!.stamp, "the recipe is the phone's own")
+        // Nor are the bytes that were read of a block then.
+        val sizes = LookSizes(null)
+        units[1].let { (k, s) -> sizes.of(k.x, k.y, s) { 1L } }
+        sizes.done()
+        fun bytes(s: LookSizes) = Phone(phone().copies, sizes = s).picked.look(emptyList(), 1L shl 20).plan.shards.single().bytes
+        assertEquals(bytes(LookSizes(null)), bytes(sizes))
     }
 
     /** T609: with z14 left out for want of memory the z13 tiles around an area are not all that says what is there: inside it is z12. */
