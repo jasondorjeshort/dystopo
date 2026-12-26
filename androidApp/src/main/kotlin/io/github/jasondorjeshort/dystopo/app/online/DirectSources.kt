@@ -1775,15 +1775,17 @@ class DirectSources(private val context: android.content.Context, private val ca
          * hillshade's zoom): the tiles of its read window resolved at once ([DirectSources.contourWindow]); ancestors
          * only from the online cache. Null otherwise (the plain online pyramid, as before).
          */
-        fun contourPyramid(online: OnlineTiles, options: ContourTileOptions, z: Int, x: Int, y: Int, lenient: Boolean = false): io.github.jasondorjeshort.dystopo.tiles.DemPyramid? {
+        fun contourPyramid(online: OnlineTiles, options: ContourTileOptions, z: Int, x: Int, y: Int, lenient: Boolean = false, pick: io.github.jasondorjeshort.dystopo.app.PickedTile? = null): io.github.jasondorjeshort.dystopo.tiles.DemPyramid? {
             if (online.fetcher.server != SERVER || options.sampleAtDemZoom == null) return null
             val d = OnlineService.get().direct
             val plan = ContourTiles.plan(z, x, y, options)
             // Only a tile that waited too long counts toward the reload after rendering (OnlineService), so MapLibre
             // asks for it again; one refused because the view moved on would make every reload refuse it again.
             windowIncomplete.set(false)
-            val window = d.contourWindow(plan, lenient, packHas = { t -> online.packCoversDem(t.z, t.x, t.y) }) { online.notReady.incrementAndGet() }
+            // T568: a tile the phone holds is read as the pick has it, an area's own among them.
+            val window = d.contourWindow(plan, lenient, packHas = { t -> pick?.from?.at(t.z, t.x, t.y) != null || online.packCoversDem(t.z, t.x, t.y) }) { online.notReady.incrementAndGet() }
             if (windowIncomplete.get() == true) online.noteIncomplete() // made, served, not kept
+            if (pick != null) return online.surface(pick) { tz, tx, ty -> window[TileId(tz, tx, ty)] }.pyramid
             return io.github.jasondorjeshort.dystopo.tiles.DemPyramid(DEM_MIN_ZOOM, d.maxZoom, io.github.jasondorjeshort.dystopo.app.TileService.demDecoder(), cacheTiles = 16) { tz, tx, ty ->
                 // T88: a DEM pack's tile where the pack has it (a contour tile across the pack's edge joins its contours).
                 window[TileId(tz, tx, ty)] ?: online.packDem(tz, tx, ty) ?: if (tz < plan.readZoom) d.cache.get(d.demKey(tz, tx, ty)) else null
@@ -1797,13 +1799,13 @@ class DirectSources(private val context: android.content.Context, private val ca
          * so a later view at that zoom makes it whole. Never a lasting "not ready", so the map can finish loading.
          * Null when the tile is one the view needs (or not a direct-sources tile): the caller takes the usual path.
          */
-        fun staleContour(online: OnlineTiles, base: ContourTileOptions, z: Int, x: Int, y: Int, generate: (io.github.jasondorjeshort.dystopo.tiles.DemPyramid, ContourTileOptions) -> ByteArray): ByteArray? {
+        fun staleContour(online: OnlineTiles, base: ContourTileOptions, z: Int, x: Int, y: Int, pick: io.github.jasondorjeshort.dystopo.app.PickedTile? = null, generate: (io.github.jasondorjeshort.dystopo.tiles.DemPyramid, ContourTileOptions) -> ByteArray): ByteArray? {
             if (online.fetcher.server != SERVER) return null // T98: a server's options can set sampleAtDemZoom too
-            val options = contourOptions(base, online, z, x, y)
-            if (options.sampleAtDemZoom == null || online.packCoversContour(z, x, y)) return null
+            val options = pick?.from?.options ?: contourOptions(base, online, z, x, y)
+            if (options.sampleAtDemZoom == null || pick == null && online.packCoversContour(z, x, y)) return null
             val d = OnlineService.get().direct
             if (d.atViewZoom(z)) return null
-            val pyramid = contourPyramid(online, options, z, x, y, lenient = true) ?: return null
+            val pyramid = contourPyramid(online, options, z, x, y, lenient = true, pick = pick) ?: return null
             d.contourPartial.incrementAndGet()
             return generate(pyramid, options)
         }

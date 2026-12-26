@@ -205,6 +205,9 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
     fun read(copy: String, role: Holdings.Role, z: Int, x: Int, y: Int): ByteArray? =
         (if (role == Holdings.Role.DEM) regions.firstOrNull { it.demId == copy }?.dem else regions.firstOrNull { it.osmId == copy }?.osm ?: world?.takeIf { copy == worldId })?.tile(z, x, y)
 
+    /** T568: [t], a map's elevation tile its box cuts, is whole all the same ([Pack.wholeElevation]). */
+    fun holdsWhole(t: HeldTile): Boolean = t.ofMap && regions.firstOrNull { it.demId == t.copy }?.dem?.wholeElevation == true
+
     /** T600: the stored size of vector tile z/x/y of the archive [copyOf] names [copy], from its directory; null when it lacks it. */
     fun sizeOf(copy: String, z: Int, x: Int, y: Int): Long? = (regions.firstOrNull { it.osmId == copy }?.osm ?: world?.takeIf { copy == worldId })?.sizeOf(z, x, y)
 

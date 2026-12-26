@@ -164,7 +164,8 @@ goes by when it was fetched), for the pick, the terrain reads and the blend at i
 - **What stays outside them:** browsed tiles are in no block, so nothing moves when one lands (its `HeldTile.key` tells it). A block
   asked for after 2,048 others gets a new number though nothing changed, and the numbers start again with the app: what is kept for
   long is kept under `HeldBlock.id`, which names the copies in order, their tiles and, for a copy with no version in its name,
-  when it was fetched. That date is the one of the block's last held tile alone, so a rewrite of z11 to z13 only leaves the `id`.
+  when it was fetched. That date is the one of the block's last held tile alone, so a rewrite of z11 to z13 only leaves the `id`,
+  and a fetch that brought nothing new moves it: contours and shade are not kept under it (next section).
 - **What it costs:** a pick is made on the first ask and kept until a tile of its block, its cell's record, the areas or the maps
   change; where a tile lands nothing is worked out. Beside an area of 46,000 tiles (API 35 emulator, debug build) a map block
   takes about 14 ms, an elevation block 2 ms. While the index loads at a start the slowest took 0.34 s (median of nine starts, the
@@ -176,15 +177,19 @@ goes by when it was fetched), for the pick, the terrain reads and the blend at i
 - **A running download redraws only what it changes** (`ServedTiles.kt`): the app keeps which copy answered each tile drawn
   lately, over a reload too (MapLibre then draws what it stored and asks for nothing). Where another answers one in view, its source is made again at the same address, at most every 8 s while a download
   runs over the view: the map draws what it stored at once and asks with the `ETag` it got (given while an area is
-  being downloaded, naming the copy), and a tile the same copy still answers gets 304 and is not drawn again. The `ETag` names the copy, not what is
-  done to its bytes after it: a change to `LineLabels` or the cliff ticks needs a new mark in the tile URL. A redraw that was skipped
+  being downloaded, naming the copy), and a tile the same copy still answers gets 304 and is not drawn again. MapLibre keeps the tag it has when an answer
+  brings none, beside the new bytes; so a 200 or 404 that names no copy, to an ask with a tag, carries `"none"`, which no copy has (`ServedTiles.NO_TAG`, T568). The `ETag` names the copy, not what is
+  done to its bytes after it: a change to `LineLabels` or to how cliff ticks are decided needs a new mark in the tile URL (`c2` since T568). A redraw that was skipped
   or failed is asked for again, 2 s later and ever more slowly, to a minute (`RedrawRetry`). It waits for the
   camera to rest; the elevation is swapped behind hidden copies of its layers (T368).
 - **A browsed tile that lands is drawn once** (T602). The fetches behind a drawn tile, a failed tile's retry and the sharpening each
   make the source again themselves; `ServedTiles` leaves a tile that only a browsed one changed to that refresh, and looks again
   after it (at the latest after 30 s, `WAIT_MS`), so a tile that no refresh drew is still found; one that left the view while it
-  waited is looked for when the view moves. An area that came or went never waits. A source made again drops the notes from
-  before it: MapLibre asks for each tile it draws again. The fetch behind a map's elevation tile asks the phone first
+  waited is looked for when the view moves. An area that came or went never waits. T568: each tile that
+  MapLibre asks for as its source is made again is noted anew. One it did not ask for it may no longer draw, or may have taken from its
+  store: that note stays (`passed`) and counts only what an area brings or takes away, not a browsed tile that lands. Both refreshes load
+  the new source ahead, and what is asked for from then on counts in full (`loadingAhead`). An area's tile that lands while a wider zoom is
+  answered in its place is not noted as drawn (`ServedTiles.sure`), so it is drawn at the next look. The fetch behind a map's elevation tile asks the phone first
   (`HeldTiles.heldBehind`, which reads the tile, on the prefetch pool: one whose file is gone is fetched, and an area's counts whatever source it came
   from). Only a tile that draws something else makes a refresh (`Landing`): one found on the phone makes none, and neither does one
   whose bytes are the map's own, as a map's edge tiles stored whole are (both `behind.dem.nothingNew`). Before, every launch at a
@@ -198,6 +203,38 @@ goes by when it was fetched), for the pick, the terrain reads and the blend at i
   a download runs over the view this is done once a minute and at the download's end (`VectorRedraw`). On the API 35 emulator
   with a fix a second the frame lay 0.4 s (median of 12, worst 0.6 s) where it had lain 2.2 s, and hid no newer fix. `GET /online`
   `stalledOsm.covered` has the last ones.
+
+**Contours, shade and cliff ticks are made from the pick** (T568; `PickedElevation.kt`, shared `dem/DepthBlend.kt`). For the ground a
+tile reads, its halo and 300 m round it, the door is asked which copy gives each elevation tile (`find`, nothing read), zoom by zoom
+up until one is held whole. The made tile is kept under a name made from that list: each elevation tile with its copy (a map: its
+archive's identity) and stored size, `-` where there is none, and for contours the zoom they are read at: a line tile is sampled with the
+options its look was made with (`PickedElevation.options`), which differ with the source. So an area that comes or goes, over the tile or beside it, gives another
+name, and the old tile is found again if the old elevation comes back before it is made anew; a date, a restart or a renamed map does not move it.
+- **Which tiles:** those with an area's elevation anywhere in that ground, and with a source set those where online tiles lie beside
+  a map's (they were not kept at all before). They lie in `v2-<unit>-512-pick/`, `shade1-<options>-pick/` and `cliffs1-pick-pick/` of
+  the contour cache as `<y>.pick-<name>.<ext>`, one for each tile. `n` after the name: the network was asked for elevation nobody on
+  the phone holds. Tiles from the maps alone and from the online source alone are kept as before, so no warm-up is lost.
+- **What waits for the network** (`PickRule`): the looks never do. A tile whose own ground the maps have is made at once from what is held,
+  though cells past the map, beside its ground, are not on the phone yet: `h` after its name, and no fade toward them. Any other tile
+  that misses elevation outside the maps asks for it and waits, as before T568. A map's edge tile looked at online too is still the map's
+  while its bytes are the same: known from T602's comparison (`ServedTiles.knownMapsOwn`), never read for an ask, and not looked up where no map is. After a start of the
+  app, and after a copy was written again with another size (sharpened), it counts as another's until the look every 2 s has compared it.
+- **Not kept:** a tile made while its elevation changed (each tile really read, a fetched one too, must be the one the look after the making names),
+  or from a tile whose file was gone or that will be sharpened, or one that read none of the elevation held under it. The first is noted
+  for the redraws with what it was made from, not with what landed meanwhile.
+- **At an area's border** the elevation fades over 300 m into the next zoom held, as at a map's edge, by where the place is and which
+  tiles are held alone, so the tiles on both sides agree. A shade tile there is drawn once for each depth and mixed. The elevation
+  tiles themselves (`/dem`) are answered as they are stored. Between two sources of the same depth there is no fade.
+- **At a map's box:** a map's tile reaching past the box fades from 300 m inside the box into what others hold there, and past it theirs is
+  drawn; where nobody holds one the map's own cells stand. While the network may be asked the tile counts whole: the ground past it comes as deep.
+  A map whose file says that its edge tiles are whole (`PackPrecedence.wholeElevation`, T602) has no box here, online or offline.
+- **Cliff ticks:** over an area's elevation, and for an area's own vector tiles, the downhill side is read from the pick. A tile asked for
+  again costs no look at the elevation until something an area or a map holds changes, and none at all with no area on the phone.
+  While an area downloads over the view, a vector tile whose ticks alone changed waits for the end of the download, or until no
+  elevation has landed under such tiles for 30 s; then all are drawn at once, in a view that is never loaded too (this wait counts for T602's).
+- **Redraws:** `ServedTiles` has each elevation tile of the list; one beside the tile's own ground counts only when an area's comes or goes. Ticks count too when no area is left to look up. What the looks cost: `GET /holdings` `picks.looks` (`keptCliffs`: looks kept for ticks, dropped on a memory trim).
+- **Shade has no tile made from stale neighbours** as lines have (`staleContour`): one that misses elevation is not kept, and is drawn
+  again by `demFailed` or the sharpening.
 
 **The tile cache's walk and the background** (T379, ADR 0071; `online/TileCache.kt`, `android-app.md` › The online tile cache's index): the online store's index is walked or read only while the app is on screen or a job runs under its own notification (an area download in the foreground, a recording); a version drop, an area's removal or a download's pinned-budget check that needs the whole index waits for it without a timeout meanwhile, and a background download in the foreground lets the walk run. T390: a kill after a change no longer costs a whole walk (the changes are journalled beside the snapshot and replayed at the next start), and a kill in mid-walk resumes from the walk's last checkpoint (`android-app.md` › The online tile cache's index); the contour cache keeps a snapshot too.
 

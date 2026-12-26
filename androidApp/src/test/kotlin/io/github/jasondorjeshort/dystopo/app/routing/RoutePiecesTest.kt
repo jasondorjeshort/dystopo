@@ -3,6 +3,9 @@ package io.github.jasondorjeshort.dystopo.app.routing
 import io.github.jasondorjeshort.dystopo.app.hash
 import io.github.jasondorjeshort.dystopo.app.HeldTiles
 import io.github.jasondorjeshort.dystopo.app.TileService
+import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
@@ -98,7 +101,7 @@ class RoutePiecesTest {
     }
 
     /** A copy on the phone: its tiles by (z, x, y), which a test may change; a map when [map], else an area's. */
-    private inner class Copy(val name: String, val map: Boolean, var version: String = "1", val schema: MapSchema = MapSchema.OUTDOORS) {
+    private inner class Copy(val name: String, val map: Boolean, var version: String = "1", val schema: MapSchema = MapSchema.OUTDOORS, val box: PackBounds = PackBounds(-180.0, -85.0, 180.0, 85.0)) {
         val roads = HashMap<Triple<Int, Int, Int>, ByteArray>()
         val heights = HashMap<Triple<Int, Int, Int>, ByteArray>()
         fun id(role: Holdings.Role) = if (map) "map:$name@$version" else "$name/${role.layer.route}@$version"
@@ -108,15 +111,16 @@ class RoutePiecesTest {
                 for ((x, y) in PieceKey.tiles(s.x, s.y, 13)) heights[Triple(13, x, y)] = height(x, y)
             }
         }
+        private fun whole(z: Int, x: Int, y: Int) = io.github.jasondorjeshort.dystopo.packs.PackPrecedence.tileBounds(z, x, y).let { it.minLon >= box.minLon && it.maxLon <= box.maxLon }
         val holding = Holdings.Holding(
-            name, if (map) Holdings.Kind.MAP else Holdings.Kind.AREA, Holdings.Stored(0, 14, PackBounds(-180.0, -85.0, 180.0, 85.0)), Holdings.Stored(8, 13, PackBounds(-180.0, -85.0, 180.0, 85.0)),
+            name, if (map) Holdings.Kind.MAP else Holdings.Kind.AREA, Holdings.Stored(0, 14, box), Holdings.Stored(8, 13, PackBounds(-180.0, -85.0, 180.0, 85.0)),
             if (schema == MapSchema.OUTDOORS) VectorProfile.OUTDOORS else VectorProfile.OPENMAPTILES, id = (if (map) "map:" else "area:") + name,
             cells = if (map) null else { role, z, x, y -> Triple(z, x, y) in if (role == Holdings.Role.DEM) heights else roads },
             parts = { key ->
                 val role = Holdings.Role.of(key.layer)
                 val held = if (role == Holdings.Role.DEM) heights else roads
                 var t = BlockTiles()
-                BlockTiles.forEach(key, minOf(key.holds, 14)) { z, x, y -> if (Triple(z, x, y) in held) t = t.plus(BlockTiles.index(key, z, x, y)) }
+                BlockTiles.forEach(key, minOf(key.holds, 14)) { z, x, y -> if (Triple(z, x, y) in held && whole(z, x, y)) t = t.plus(BlockTiles.index(key, z, x, y)) }
                 listOf(HeldPart(BlockCopy(id(role), name, t.depth(key), 1), t, setOf((if (map) "map:" else "area:") + name)))
             },
         )
@@ -257,6 +261,21 @@ class RoutePiecesTest {
         both.forEach { run(store, phone, work).bring(it) }
         assertEquals(listOf(east), work.built)
         assertEquals(3, files().size, "the piece before it is kept")
+    }
+
+    @Test
+    fun theStoreCountsWhatChangesARoute() {
+        val phone = Phone(Copy("t", map = true).fill(west))
+        val store = PieceStore(pieces)
+        assertEquals(0L, store.changes)
+        run(store, phone, Work()).bring(west)
+        val built = store.changes
+        assertTrue(built > 0, "a piece came")
+        run(store, phone, Work()).bring(west)
+        assertNotNull(run(store, phone, Work()).current(west))
+        assertEquals(built, store.changes, "looked at and asked for again: the same pieces")
+        store.remove(west)
+        assertTrue(store.changes > built, "it went")
     }
 
     @Test
@@ -448,6 +467,384 @@ class RoutePiecesTest {
         assertEquals("ready", GraphBuilds.ending("error", second, net))
         assertEquals("error", GraphBuilds.ending("error", RoutePieces.Failure(1, emptyMap(), "", 0, stopped = true), net))
         assertEquals("error", GraphBuilds.ending("error", second, null))
+    }
+
+    // ---- T578b: on use ----
+
+    /** The route [crosses] takes, over what a route finds on [phone] ([PieceFinder]). */
+    private fun onUse(finder: PieceFinder): RouteResult {
+        val lat = WebMercator.yToLat(py * 8 + 4.5, 14)
+        return TileRouter(TiledGraph(emptyList(), find = finder)).route(lat, WebMercator.xToLon(px * 8 + 2.25, 14), lat, WebMercator.xToLon(px * 8 + 13.75, 14), TravelMode.HIKE)
+    }
+
+    @Test
+    fun aPieceWhoseMapWasRemovedAnswersNoRoute() {
+        val area = Copy("src", map = false).fill(west, east)
+        val store = PieceStore(pieces)
+        both.forEach { run(store, Phone(area), Work()).bring(it) }
+        assertIs<RouteResult.Found>(onUse(PieceFinder(store, Phone(area).picked, both.toSet())))
+        // The area is deleted: its pieces are on the disk still, and nothing holds their ground; nor does what was browsed there.
+        val browsed = Phone(browsed = mapOf(Triple(14, px * 8 + 2, py * 8 + 4) to road(1, 1)))
+        for (none in listOf(Phone(), browsed)) for (checked in listOf(both.toSet(), emptySet())) {
+            val finder = PieceFinder(store, none.picked, checked)
+            assertIs<RouteResult.Failed>(onUse(finder))
+            both.forEach { assertFalse(finder.at(it).held || finder.has(it) || finder.at(it).missing) }
+        }
+        assertEquals(2, files().size, "kept for when the area comes back")
+        // One of two holders goes: the other's ground is held, and the piece of both answers until its own is built.
+        val map = Copy("t", map = true).fill(west)
+        val finder = PieceFinder(store, Phone(map).picked, both.toSet())
+        assertTrue(finder.has(west) && finder.at(west).current == false)
+        assertFalse(finder.has(east))
+    }
+
+    @Test
+    fun aChangedPieceAnswersUntilItIsBuiltAndTheRouteIsTold() {
+        val area = Copy("src", map = false).fill(west, east)
+        val store = PieceStore(pieces)
+        both.forEach { run(store, Phone(area), Work()).bring(it) }
+        area.version = "2"
+        area.roads[Triple(14, px * 8 + 9, py * 8 + 1)] = road(3, 3, "New road")
+        val phone = Phone(area)
+        run(store, phone, Work()).bring(west) // the same tiles under another name
+        val finder = PieceFinder(store, phone.picked, setOf(west))
+        assertIs<RouteResult.Found>(onUse(finder))
+        val c = finder.check(both)
+        assertFalse(c.newer)
+        assertEquals(listOf(east) to listOf(east), c.changed to c.due)
+        assertEquals(emptyList(), PieceFinder(store, phone.picked, emptySet(), waits = { _, _ -> true }).also { onUse(it) }.check(both).due, "an automatic refresh's waits")
+        // A download goes on there: each tile that comes would have the block built, and the route planned, once more.
+        val coming = PieceFinder(store, phone.picked, emptySet(), loading = { "a0001" }).also { onUse(it) }.check(both)
+        assertEquals(listOf(east), coming.changed)
+        assertEquals(emptyList<Square>() to mapOf(east to "a0001"), coming.due to coming.loading)
+        assertEquals(emptyMap(), PieceFinder(store, phone.picked, emptySet(), waits = { _, _ -> true }, loading = { "a0001" }).also { onUse(it) }.check(both).loading, "what waits a day waits for no download")
+        // Built meanwhile: the route is planned again on the newer piece.
+        run(store, phone, Work()).bring(east)
+        assertTrue(finder.check(both).newer)
+        assertEquals(emptyList(), PieceFinder(store, phone.picked, both.toSet()).check(both).changed)
+    }
+
+    @Test
+    fun aRouteFindsNoPieceWhereNoneIsBuiltAndNoHoleWhereNoRoadIs() {
+        val nothing = Square(px + 2, py)
+        val area = Copy("src", map = false).fill(west, east).apply { for ((x, y) in PieceKey.tiles(nothing.x, nothing.y, 14)) roads[Triple(14, x, y)] = ByteArray(0) }
+        val phone = Phone(area)
+        val store = PieceStore(pieces)
+        run(store, phone, Work()).bring(west)
+        run(store, phone, Work()).bring(nothing)
+        for (checked in listOf(emptySet(), setOf(west, east, nothing))) {
+            val finder = PieceFinder(store, phone.picked, checked)
+            assertTrue(finder.at(east).missing)
+            assertFalse(finder.at(west).missing || finder.at(nothing).missing)
+        }
+        assertEquals(64, PieceFinder(store, phone.picked, emptySet()).ground(west).toSet().size)
+    }
+
+    @Test
+    fun anAutomaticRefreshWaitsForThePieceToBeADayOldAndAnythingElseIsDue() {
+        val area = Copy("src", map = false).fill(west, east)
+        val store = PieceStore(pieces)
+        both.forEach { run(store, Phone(area), Work()).bring(it) }
+        area.version = "2"
+        for (s in both) area.roads[Triple(14, s.x * 8 + 1, s.y * 8 + 1)] = road(3, 3, "New road")
+        val phone = Phone(area)
+        val built = store.last(west)!!.path.lastModified()
+        fun lacks(now: Long, of: PieceStore = store) = both.filter(PieceRun(of, { phone.picked }, { TileService.kotlinDecoder }, Work(), waits = { s, stamp -> of.waits(s, stamp, now) })::lacks)
+        assertEquals(both, lacks(built + 1_000), "the user's own Update is due at once")
+        store.hold(west, phone.picked.stamp(west)!!)
+        assertEquals(listOf(east), lacks(built + 1_000))
+        assertEquals(listOf(east), lacks(built + 1_000, PieceStore(pieces)), "after a restart too")
+        assertEquals(both, lacks(built + PieceStore.WAIT_MS), "a day later")
+        assertEquals(both, lacks(built - 1_000), "a piece dated in the future waits for nothing")
+        assertTrue(store.waits(east, phone.picked.stamp(east)!!, built + 1_000, changing = true), "while the refresh goes on")
+        store.hold(east, phone.picked.stamp(east)!!)
+        assertEquals(emptyList(), lacks(built + 1_000))
+        assertEquals(both.toSet(), store.waiting())
+        val before = store.rewrites
+        store.release(both)
+        assertEquals(before + 1, store.rewrites, "however many blocks")
+        store.release(both)
+        assertEquals(before + 1, store.rewrites, "nothing waits: nothing is written")
+        assertEquals(both, lacks(built + 1_000), "a tapped Update")
+        // A block with no piece never waits: a route there would have none.
+        val none = Square(px, py + 1)
+        store.hold(none, "stamp")
+        assertNull(store.keyAt(none, "stamp"))
+        // Held back, it is built when its day is over, once.
+        store.hold(west, phone.picked.stamp(west)!!)
+        val work = Work()
+        fun all(now: Long) = PieceRun(store, { phone.picked }, { TileService.kotlinDecoder }, work, waits = { s, stamp -> store.waits(s, stamp, now) }).all(null, both) {}
+        all(built + 1_000)
+        assertEquals(listOf(east), work.built)
+        all(built + PieceStore.WAIT_MS)
+        all(built + 3 * PieceStore.WAIT_MS)
+        assertEquals(listOf(east, west), work.built)
+    }
+
+    /** The marks of refreshes over [area]'s two blocks, each block's stamp another when a tile of it goes ([Marked.change]). */
+    private inner class Marked {
+        val area = Copy("src", map = false).fill(west, east)
+        val store = PieceStore(pieces)
+        val phone = Phone(area)
+        val order: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
+        /** Called before each stamp the marks read, on their thread. */
+        @Volatile var reads: () -> Unit = {}
+        val marks = RefreshMarks(store, order, { val p = phone.picked; { s: Square -> reads(); p.stamp(s) } }, { both })
+        private var n = 0
+        init { both.forEach(::build) }
+        fun build(s: Square) = run(store, phone, Work()).bring(s)
+        fun change(s: Square) { area.roads.remove(Triple(14, s.x * 8 + n % 8, s.y * 8 + n++ / 8)) }
+        fun waiting() = both.filter { s -> store.waits(s, phone.picked.stamp(s)!!, System.currentTimeMillis() + 1_000, marks.changing(s)) }
+        /** The refresh at work changes a tile of [s]. */
+        fun come(s: Square) { marks.reached(s); change(s) }
+        fun refresh(during: () -> Unit) { marks.began("a", auto = true); during(); marks.ended("a", auto = true)!!.get() }
+    }
+
+    @Test
+    fun onlyWhatARefreshAloneChangedWaits() {
+        val m = Marked()
+        m.refresh { m.come(west); assertEquals(listOf(west), m.waiting(), "while it goes on") }
+        assertEquals(listOf(west), m.waiting(), "and what it left alone has its piece")
+        m.refresh { m.come(west) }
+        assertEquals(listOf(west), m.waiting(), "another the same day")
+        m.marks.began("a", auto = false)!!.get()
+        assertEquals(emptyList(), m.waiting(), "the user's own Update begins")
+        m.change(east)
+        m.marks.ended("a", auto = false)!!.get()
+        assertEquals(emptyList(), m.waiting())
+        m.refresh { m.come(east); m.come(west) }
+        assertEquals(emptyList(), m.waiting(), "changed by the user before the refresh, and not built yet")
+        both.forEach(m::build)
+        m.refresh { m.come(east) }
+        assertEquals(listOf(east), m.waiting())
+        m.order.shutdown()
+    }
+
+    @Test
+    fun aRefreshReadsABlocksStampAsItComesToItAndNoOthers() {
+        val m = Marked()
+        val read = java.util.concurrent.atomic.AtomicInteger()
+        m.reads = { read.incrementAndGet() }
+        m.marks.began("a", auto = true)
+        assertEquals(0, read.get(), "a large area's first tile waits for no stamp")
+        m.marks.reached(west)
+        m.marks.reached(west)
+        m.marks.reached(Square(px, py + 1)) // no block of the area
+        assertEquals(1, read.get())
+        m.change(west)
+        m.marks.ended("a", auto = true)!!.get()
+        assertEquals(2, read.get(), "nor does its end look at a block it never came to")
+        m.marks.reached(east)
+        assertEquals(2, read.get(), "no refresh is at work")
+        assertEquals(listOf(west), m.waiting())
+        m.order.shutdown()
+    }
+
+    /** A refresh cut short marks what it changed; the run that ends it drops the old version's tiles there, and comes to none of them. */
+    @Test
+    fun aMarkStaysWhenALaterRunChangesItsBlockAtItsEnd() {
+        val m = Marked()
+        m.refresh { m.come(west) }
+        m.refresh { m.change(west); assertEquals(listOf(west), m.waiting(), "before it is marked anew") }
+        assertEquals(listOf(west), m.waiting())
+        m.build(west)
+        m.refresh { m.change(west) }
+        assertEquals(emptyList(), m.waiting(), "built since: it waits for nothing")
+        m.order.shutdown()
+    }
+
+    @Test
+    fun aTileChangesTheBlocksThatReadIt() {
+        fun under(layer: BlockLayer, z: Int, x: Int, y: Int) = RefreshMarks.under(layer, z, x, y)
+        for (z in 11..14) assertEquals(listOf(west), under(BlockLayer.MAP, z, px shl (z - 11), py shl (z - 11)), "z$z")
+        assertEquals(listOf(west), under(BlockLayer.ELEVATION, 15, px * 16 + 15, py * 16 + 15))
+        assertEquals(setOf(Square(px / 2 * 2, py / 2 * 2), Square(px / 2 * 2 + 1, py / 2 * 2), Square(px / 2 * 2, py / 2 * 2 + 1), Square(px / 2 * 2 + 1, py / 2 * 2 + 1)), under(BlockLayer.ELEVATION, 10, px / 2, py / 2).toSet())
+        assertEquals(emptyList(), under(BlockLayer.ELEVATION, 9, px / 4, py / 4))
+        assertEquals(emptyList(), under(BlockLayer.MAP, 10, px / 2, py / 2))
+    }
+
+    @Test
+    fun aMapSwitchedDuringOrAfterARefreshIsDueAtOnce() {
+        val m = Marked()
+        val over = io.github.jasondorjeshort.dystopo.packs.PackPrecedence.tileBounds(13, west.x * 4 + 1, west.y * 4 + 1).let { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) }
+        m.refresh { m.marks.reopened(listOf(over))!!.get(); both.forEach(m::come) } // the refresh comes to the block after the switch
+        assertEquals(listOf(east), m.waiting())
+        both.forEach(m::build)
+        m.refresh { both.forEach(m::come); m.marks.reopened(listOf(over))!!.get() }
+        assertEquals(listOf(east), m.waiting(), "nobody asked for what changed beside the map")
+        both.forEach(m::build)
+        m.refresh { both.forEach(m::come) }
+        assertEquals(both, m.waiting())
+        assertNull(m.marks.reopened(emptyList()), "opened anew with the same maps")
+        m.marks.reopened(listOf(over))!!.get()
+        assertEquals(listOf(east), m.waiting())
+        m.order.shutdown()
+        val a = "map:a@1" to doubleArrayOf(0.0, 0.0, 1.0, 1.0); val b = "map:b@1" to doubleArrayOf(2.0, 0.0, 3.0, 1.0); val b2 = "map:b@2" to b.second
+        assertEquals(emptyList(), RefreshMarks.changed(listOf(a, b), listOf(b, a)))
+        assertEquals(listOf(b.second), RefreshMarks.changed(listOf(a), listOf(a, b)))
+        assertEquals(2, RefreshMarks.changed(listOf(a, b), listOf(a, b2)).size, "replaced")
+    }
+
+    @Test
+    fun theUsersActsAndTheRefreshesAreTakenInTheirOrder() {
+        val m = Marked()
+        m.marks.began("a", auto = true)
+        m.come(west)
+        m.come(east)
+        val marking = java.util.concurrent.CountDownLatch(1)
+        val gate = java.util.concurrent.CountDownLatch(1)
+        m.reads = { marking.countDown(); gate.await() }
+        m.marks.ended("a", auto = true)
+        marking.await()
+        m.marks.began("a", auto = false) // tapped while the refresh's marks are being written
+        gate.countDown()
+        m.order.submit(Runnable {}).get()
+        assertEquals(emptyList(), m.waiting(), "the tap came last")
+        m.order.shutdown()
+    }
+
+    /** A map's box cuts the block: which of its tiles there are is told without reading any ([LongRoutes.pieceMap] asks up to 1,500 blocks an end). */
+    @Test
+    fun theGroundOfABlockIsToldWithoutReadingATile() {
+        val cut = WebMercator.xToLon(px * 8 + 3.5, 14)
+        val phone = Phone(Copy("t", map = true, box = PackBounds(-180.0, -85.0, cut, 85.0)).fill(west))
+        phone.asked.clear()
+        assertTrue(phone.picked.holds(west))
+        val ground = phone.picked.ground(west)
+        assertEquals(emptySet(), phone.asked)
+        assertEquals(32, ground.toSet().size, "the fourth column is cut, and held")
+    }
+
+    @Test
+    fun aMapThatEndsAboveTheBlocksAnswersOnlyWithItsOwnGraph() {
+        val deep = Phone(Copy("src", map = false).fill(west))
+        val store = PieceStore(pieces)
+        val piece = run(store, deep, Work()).bring(west)!!.graph
+        val z10 = Copy("wide", map = true).apply { roads[Triple(10, px shr 1, py shr 1)] = road(1, 1) }
+        for (checked in listOf(emptySet(), setOf(west))) {
+            val at = PieceFinder(store, Phone(z10).picked, checked).at(west)
+            assertFalse(at.held || at.missing, "held only shallower than z11: nothing to build")
+            assertNull(at.file, "nor does the piece of the tiles that are gone answer")
+            assertSame(piece, PieceFinder(store, Phone(z10).picked, checked, wide = { piece }).at(west).file)
+        }
+    }
+
+    @Test
+    fun noDateOfAPieceBuildsAnythingAgain() {
+        val area = Copy("src", map = false).fill(west, east)
+        val phone = Phone(area)
+        val old = oldGraph(area) // as v0.1.60 left it
+        run(PieceStore(pieces), phone, Work()).all(old, both) {}
+        val now = System.currentTimeMillis()
+        for (at in listOf(now, now - 400 * PieceStore.WAIT_MS, now + 400 * PieceStore.WAIT_MS)) {
+            for (f in pieces.listFiles()!!) if (f.name.endsWith(".idx")) assertTrue(f.setLastModified(at))
+            for (stamps in listOf(true, false)) { // a restore may bring the pieces without what was known of them
+                if (!stamps) File(pieces, PieceStore.STAMPS).delete()
+                val store = PieceStore(pieces)
+                val work = Work()
+                val r = PieceRun(store, { phone.picked }, { TileService.kotlinDecoder }, work, waits = { s, stamp -> store.waits(s, stamp, now) })
+                assertEquals(emptyMap(), r.all(null, both) {})
+                assertEquals(emptyList(), work.built)
+                assertIs<RouteResult.Found>(crosses(store, phone))
+            }
+        }
+    }
+
+    @Test
+    fun aBlockThatAlwaysFailsIsTriedLessAndLessOften() {
+        val area = Copy("src", map = false).fill(west, east)
+        val phone = Phone(area)
+        val old = oldGraph(area) // so each run fails twice there, taking the block over and building it: once for the pause
+        var now = 0L
+        var bad = true
+        val picked = failing(phone) { bad }
+        val had = HashMap<Square, PieceRun.Fault>()
+        val store = PieceStore(pieces)
+        fun all() = PieceRun(store, { picked }, { TileService.kotlinDecoder }, Work(), clock = { now }, had = had).all(old, both) {}
+        val pauses = (1..12).map { all().getValue(west).pauseMs.also { now += it } }
+        assertEquals(listOf(1L, 2L, 4L, 8L).map { it * RoutePieces.FAILED_MS }, pauses.take(4))
+        assertEquals(PieceStore.WAIT_MS, pauses.last(), "at most a day")
+        assertEquals(pauses.sorted(), pauses)
+        assertTrue(had.getValue(west).let { it.holds(it.stamp, now - 1) && !it.holds("other tiles", now - 1) }, "other tiles are tried at once")
+        bad = false
+        assertEquals(emptyMap(), all())
+        assertEquals(emptyMap(), had, "and it is forgotten once it is built")
+    }
+
+    /** T578b: a route's step failed at a block two areas were already building: one failure of the same tiles, not three. */
+    @Test
+    fun aFailureOfABlockHeldOutAlreadyIsTheSameFailure() {
+        val phone = Phone(Copy("t", map = true).fill(west, east))
+        val had = HashMap<Square, PieceRun.Fault>()
+        var now = 0L
+        fun build() = PieceRun(PieceStore(pieces), { failing(phone) { true } }, { TileService.kotlinDecoder }, Work(), clock = { now }, had = had).all(null, listOf(west)) {}.getValue(west)
+        val first = build()
+        now = RoutePieces.FAILED_MS - 1
+        assertSame(first, build(), "named by the second build as well, and its pause ends when it would have")
+        assertEquals(1, had.getValue(west).times)
+        now++
+        assertEquals(2, build().times, "tried after the pause: a failure of its own")
+    }
+
+    /** T578b: what another build found of a block holds for an area's or a map's too. */
+    @Test
+    fun aBuildSkipsWhatAnyOtherFailedAt() {
+        fun fault(at: Long) = PieceRun.Fault("tiles", java.io.IOException("a damaged file"), at)
+        val far = Square(west.x + 9, west.y)
+        val shared = mapOf(west to fault(5), far to fault(5))
+        fun skips(own: Map<Square, PieceRun.Fault> = emptyMap(), stamp: String? = "tiles", now: Long = 6) = RoutePieces.skips(both, own, shared, { stamp }, now).keys
+        assertEquals(setOf(west), skips(), "a route's failure, before this one ever failed; of its own blocks only")
+        assertEquals(setOf(west, east), skips(own = mapOf(east to fault(5))))
+        assertEquals(emptySet(), skips(stamp = "other tiles"))
+        assertEquals(emptySet(), skips(now = 5 + RoutePieces.FAILED_MS), "after the pause")
+        assertEquals(emptySet(), RoutePieces.skips(both, emptyMap(), mapOf(west to PieceRun.Fault("", PieceRun.Changing(west), 5)), { "tiles" }, 6).keys, "it only changed under the other: the download may be over")
+    }
+
+    @Test
+    fun aBlockWhoseReadFailedAsTheMapsWereReopenedIsTriedAgainAtOnce() {
+        val phone = Phone(Copy("t", map = true).fill(west, east))
+        var opened = 0
+        var failed = 0
+        val picked = PickedTiles(phone.held, phone::block, hash = { _, t ->
+            if (t.x shr (t.z - 11) == west.x && failed < 2) { if (failed++ == 0) opened++; throw java.nio.channels.ClosedChannelException() } // once as they close, once more before they are open
+            t.hash()
+        })
+        val had = HashMap<Square, PieceRun.Fault>()
+        val work = Work()
+        val faults = PieceRun(PieceStore(pieces), { picked }, { TileService.kotlinDecoder }, work, moved = { opened }, had = had).all(null, both) {}
+        assertEquals(emptyMap(), faults)
+        assertEquals(listOf(east, west), work.built, "after the others, not ten minutes later")
+        assertTrue(had.isEmpty())
+        assertTrue(PieceRun.Fault("s", java.io.IOException("closed"), 5, reopened = true).over(5))
+    }
+
+    /** T578b: a route's step and an area's own build at the same block; and a block that is left out. */
+    @Test
+    fun aRoutesStepCountsThePiecesThatAreThereWhoeverMadeThem() {
+        val phone = Phone(Copy("src", map = false).fill(west, east))
+        val picked = failing(phone) { true }
+        val store = PieceStore(pieces)
+        val areas = Work()
+        val mine = Work()
+        val beside = object : PieceRun.Work by mine {
+            override fun turn(block: () -> Unit) { PieceRun(store, { picked }, { TileService.kotlinDecoder }, areas).all(null, listOf(east)) {}; block() }
+        }
+        fun step(vararg s: Square) = RouteAsk.State(s.toList(), RouteAsk.Plan(user = true))
+        val run = PieceRun(store, { picked }, { TileService.kotlinDecoder }, beside)
+        val before = PieceFinder(store, picked, setOf(east))
+        assertTrue(before.at(east).missing)
+
+        val out = step(west)
+        assertEquals(setOf(west), out.bring(run).keys)
+        assertEquals(Triple(0, "error", false), Triple(out.done, out.status, out.brought), "left out, and none made")
+
+        val some = step(west, east)
+        assertEquals(setOf(west), some.bring(run).keys)
+        assertEquals(listOf(east) to emptyList<Square>(), areas.built to mine.built)
+        assertEquals(Triple(1, "ready", true), Triple(some.done, some.status, some.brought), "the area's build made it")
+        assertTrue(before.at(east).missing, "one plan sees one state")
+        assertTrue(PieceFinder(store, picked, setOf(east)).has(east), "the next plan's network has it")
+        assertTrue(step(east).also { it.bring(run) }.brought, "made before the step began")
     }
 
     @Test
@@ -786,6 +1183,31 @@ class RoutePiecesTest {
         val box = doubleArrayOf(-121.76, 46.78, -121.74, 46.80)
         assertEquals(listOf(Square(5, 5)), RoutePieces.orphans(setOf(west, Square(5, 5)), listOf(box)))
         assertContentEquals(emptyList<Square>().toTypedArray(), RoutePieces.orphans(emptySet(), emptyList()).toTypedArray())
+        // T578b: the area's tiles reach past its box, into the block east of it.
+        val phone = Phone(Copy("src", map = false).fill(west, east))
+        assertEquals(listOf(east), RoutePieces.orphans(setOf(west, east), listOf(box)))
+        assertEquals(listOf(Square(5, 5)), RoutePieces.orphans(setOf(west, east, Square(5, 5)), listOf(box), phone.picked::holds))
+        assertEquals(emptySet(), phone.asked, "no tile is read for it")
+        // Once the area is removed its pieces go, though a tile of the block viewed online is kept still.
+        val viewed = Phone(browsed = mapOf(Triple(14, east.x * 8, east.y * 8) to road(3, 3)))
+        assertEquals(setOf(west, east), RoutePieces.orphans(setOf(west, east), emptyList(), viewed.picked::holds).toSet())
+    }
+
+    /** T578c: a country's roads row (z7 alone) lies over every block of the country: under it the pieces of a removed area stayed for ever. */
+    @Test
+    fun anAreaThatEndsAboveTheBlocksKeepsNoPiece() {
+        fun row(id: String, maxZoom: Int, minZoom: Int = 0, state: String = "done") = Areas.Record(
+            id = id, name = id, area = AreaOfInterest(AreaShape.Box(-122.5, 46.0, -121.0, 47.5), minZoom, maxZoom, id), createdAt = 1L, state = state)
+        assertFalse(RoutePieces.mayRoute(row("roads", 7, 7)))
+        assertFalse(RoutePieces.mayRoute(row("low", 10)))
+        assertTrue(RoutePieces.mayRoute(row("light", 11)))
+        // One that is not whole yet keeps the pieces there are: its download runs, waits or was stopped, the first or one that raises it.
+        for (state in listOf("pending", "downloading", "partial", "cancelled", "failed")) assertTrue(RoutePieces.mayRoute(row("new", 14, state = state)), state)
+        assertTrue(RoutePieces.mayRoute(row("raised", 14, state = "downloading").copy(raise = Areas.Record.Raise(0, 7, null, false))))
+        val all = listOf(row("roads", 7, 7))
+        fun swept(areas: List<Areas.Record>) = RoutePieces.orphans(setOf(west, east), areas.filter(RoutePieces::mayRoute).map { r -> r.area.bounds.let { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) } }).toSet()
+        assertEquals(setOf(west, east), swept(all), "the area under it was removed")
+        assertEquals(emptySet(), swept(all + row("there", 14)), "and one still there keeps its own")
     }
 
     @Test

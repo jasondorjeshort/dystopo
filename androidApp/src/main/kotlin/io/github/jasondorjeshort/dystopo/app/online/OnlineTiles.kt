@@ -1,8 +1,11 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
+import io.github.jasondorjeshort.dystopo.app.HeldTile
 import io.github.jasondorjeshort.dystopo.app.Pack
 import io.github.jasondorjeshort.dystopo.app.PackSet
+import io.github.jasondorjeshort.dystopo.app.PickedTile
 import io.github.jasondorjeshort.dystopo.app.TileResult
+import io.github.jasondorjeshort.dystopo.dem.DepthBlend
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.mvt.MvtDecoder
 import io.github.jasondorjeshort.dystopo.mvt.MvtEncoder
@@ -496,9 +499,10 @@ class OnlineTiles(
      * [generate] over [pyramid] (TileService's own generation path: slots, stats) after the DEM tiles it
      * samples were fetched in parallel.
      */
-    fun contourTile(z: Int, x: Int, y: Int, generate: (DemPyramid) -> ByteArray): ByteArray {
-        // Tiles touching the pack mix pack and server DEM; they are not kept (a pack switch would make them stale).
-        val keep = packs.demPacks.none { overlaps(it, z, x, y) } // T41: any pack
+    fun contourTile(z: Int, x: Int, y: Int, pick: PickedTile? = null, store: (String, ByteArray) -> Unit = { _, _ -> }, generate: (DemPyramid) -> ByteArray): ByteArray {
+        // Tiles touching the pack mix pack and server DEM; a pack switch would make them stale. T568: such a one, and one over an
+        // area's ground, is [pick]'s, made from what it names and [store]d under that.
+        val keep = pick == null && packs.demPacks.none { overlaps(it, z, x, y) } // T41: any pack
         // T74: keyed on the source's DEM content version too, so a server whose DEM changed never serves old contours.
         val key = "${fetcher.derivedPrefix("contours-$contourVersion")}/$z/$x/$y.pbf"
         if (keep) service.cache.get(key)?.let {
@@ -512,16 +516,16 @@ class OnlineTiles(
                 return it
             }
         }
-        prefetch(z, x, y)
+        prefetch(z, x, y, pick)
         incomplete.set(false)
-        val (bytes, skipped) = DirectSources.collectSkippedHalo { generate(pyramid()) }
+        val (bytes, skipped) = DirectSources.collectSkippedHalo { generate(pick?.let { surface(it).pyramid } ?: pyramid()) }
         val missed = incomplete.get() == true
         incomplete.remove()
         if (missed) {
             service.contourIncomplete.incrementAndGet()
             // A one-off failure while the server is up: forget the pyramid's missing-tile memory now.
             if (fetcher.state == "online") dropPyramid()
-        } else if (keep) {
+        } else if (keep || pick != null && !keptBy(pick, bytes, store)) {
             val stored = contourKey(key, skipped)
             service.cache.put(stored, bytes)
             // T106 (a T88 follow-up): the variants made earlier with other halo tiles missing are stale now; they stayed until the trim.
@@ -543,9 +547,9 @@ class OnlineTiles(
      * pyramid's own z6 or z7 level, which only the server fills: with the server unreachable it came out blank, as
      * T98 found for contour tiles ([serverContourOptions]).
      */
-    fun shadeTile(optionsKey: String, z: Int, x: Int, y: Int, generate: (DemPyramid, Int?) -> ByteArray): ByteArray {
+    fun shadeTile(optionsKey: String, z: Int, x: Int, y: Int, pick: PickedTile? = null, store: (String, ByteArray) -> Unit = { _, _ -> }, generate: (DemPyramid, Int?) -> ByteArray): ByteArray {
         val floor = packFloor(packs.demPacks.map { bounds(it) to it.header.minZoom }, z, x, y)
-        val keep = floor == null
+        val keep = floor == null && pick == null // T568: [pick]'s are kept by it
         val key = "${fetcher.derivedPrefix("shade-" + optionsKey.replace(Regex("[^A-Za-z0-9]"), "_"))}/$z/$x/$y.png"
         if (keep) service.cache.get(key)?.let {
             service.shadeCacheHits.incrementAndGet()
@@ -558,17 +562,35 @@ class OnlineTiles(
         if (missed) {
             service.shadeIncomplete.incrementAndGet()
             if (fetcher.state == "online") dropPyramid()
-        } else if (keep) {
+        } else if (keep || pick != null && !keptBy(pick, bytes, store)) {
             service.cache.put(key, bytes)
         }
         service.shadeMade.incrementAndGet()
         return bytes
     }
 
+    // ---- T568: what is made from the pick with the network's tiles where nobody holds one ----
+
+    /** [pick]'s surface with the network asked for the tiles nobody holds outside the maps ([fetch], this path's own: it notes what fails). */
+    internal fun surface(pick: PickedTile, fetch: (Int, Int, Int) -> ByteArray? = ::demBytes): DepthBlend = pick.surfaceOnline(held, ::packCoversDem, fetch)
+
+    /** Keeps [bytes] as [pick] says; false when they are the online source's alone after all and belong under its name. */
+    private fun keptBy(pick: PickedTile, bytes: ByteArray, store: (String, ByteArray) -> Unit): Boolean {
+        val name = pick.keepAs() ?: return true // something changed meanwhile: kept nowhere
+        if (pick.alone) return false
+        store(name, bytes)
+        return true
+    }
+
+    /** T404: elevation tile [t]'s [bytes] on the phone will not be sharpened behind: the ones the online path reads may be. */
+    internal fun settled(t: HeldTile, bytes: ByteArray): Boolean =
+        t.ofMap || fetcher.server != DirectSources.SERVER || held?.online(Holdings.Role.DEM, t.z, t.x, t.y) != t.copy || !service.direct.noteServed(t.z, t.x, t.y, bytes)
+    // end T568
+
     /** Fetches the DEM tiles contour tile z/x/y samples, in parallel (into the disk cache), before it is generated. */
-    private fun prefetch(z: Int, x: Int, y: Int) {
+    private fun prefetch(z: Int, x: Int, y: Int, pick: PickedTile?) {
         val plan = DirectSources.prefetchPlan(this, contourOptions, z, x, y) // T85: the DEM tiles the tile reads
-        val tiles = demTilesFor(plan.sampleZoom, plan.windowX, plan.windowY, plan.windowSize, minZoom = demMinZoom).filter { (tz, tx, ty) -> !packCoversDem(tz, tx, ty) }
+        val tiles = demTilesFor(plan.sampleZoom, plan.windowX, plan.windowY, plan.windowSize, minZoom = demMinZoom).filter { (tz, tx, ty) -> !packCoversDem(tz, tx, ty) && pick?.from?.at(tz, tx, ty) == null }
         if (tiles.size <= 1) return
         // T88, direct sources (this is the path of contour tiles a DEM pack's bounds overlap): the renders run on
         // their own threads, not the six prefetch threads, and the wait is the contour tile's (MapLibre gives up on

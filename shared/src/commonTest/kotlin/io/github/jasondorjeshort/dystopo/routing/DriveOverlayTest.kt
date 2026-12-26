@@ -207,6 +207,22 @@ class DriveOverlayTest {
     }
 
     @Test
+    fun theCellsKeptStayWithinTheirBytesAndTheDriveIsTheSame() {
+        // T578b: a phone bounds the cells it keeps; a long drive passes more than fit and still goes the same way.
+        val tg = TiledGraph(listOf(GraphTileFile.open(GraphTileFile.encode(wideGrid()))))
+        fun drive(o: DriveOverlay) = found(bothSearches(tg, o).route(0.2, 0.1, 1.4, 4.3, TravelMode.DRIVE))
+        val all = zeroOverlay()
+        val free = drive(all)
+        val bound = all.bytes / 4
+        val few = DriveOverlay(turns = TurnCost(TurnTable.ZERO), maxBytes = bound)
+        val r = drive(few)
+        assertEquals(free.cost, r.cost, free.cost * 1e-9)
+        assertEquals(free.route.points, r.route.points)
+        assertTrue(few.peakBytes in 1..bound, "${few.peakBytes} bytes kept at most of $bound; all of them take ${all.bytes}")
+        assertTrue((few.json()["tiles"] as Int) < (all.json()["tiles"] as Int))
+    }
+
+    @Test
     fun theSecondLevelGivesTheSameRouteSettlingFewerNodesAndItsCellsReloadFromAFile() {
         val g = wideGrid()
         val bytes = GraphTileFile.encode(g)
@@ -247,18 +263,21 @@ class DriveOverlayTest {
         val k = c1.first()
         val back = file.cell1(k.x, k.y)!!
         assertTrue(k.baseNode.contentEquals(back.baseNode) && k.cost.contentEquals(back.cost) && k.graph == back.graph)
+        assertTrue(k.ways.start.last() > 0, "ways at the border nodes")
+        assertTrue(k.ways.start.contentEquals(back.ways.start) && k.ways.wayClass.contentEquals(back.ways.wayClass) && k.ways.name.contentEquals(back.ways.name))
         val k2 = c2.first()
         val back2 = file.cell2(k2.x, k2.y)!!
         assertTrue(k2.subNode.contentEquals(back2.subNode) && k2.subX.contentEquals(back2.subX) && k2.cost.contentEquals(back2.cost) && k2.graph == back2.graph)
+        assertTrue(k2.ways.start.contentEquals(back2.ways.start) && k2.ways.wayClass.contentEquals(back2.ways.wayClass) && k2.ways.name.contentEquals(back2.ways.name))
         // Another graph's file is not used for this one, and a damaged file is refused.
         assertNull(file.cell1(-1, -1))
         kotlin.test.assertFailsWith<IllegalArgumentException> { OverlayCellFile.open(OverlayCellFile.encode(archive.source, 11, 8, c1, c2).copyOf(30)) }
         // T282: a file of version 1 (cells priced before turns cost anything) is refused, so the server rebuilds it;
-        // T283: so is version 2 (every cell priced right-hand).
-        for (v in 1..2) {
+        // T283: so is version 2 (every cell priced right-hand); T578b: and version 3 (no ways at the border nodes).
+        for (v in 1..3) {
             val old = OverlayCellFile.encode(archive.source, 11, 8, c1, c2).also { it[4] = v.toByte() }
             val refused = kotlin.test.assertFailsWith<IllegalArgumentException> { OverlayCellFile.open(old) }
-            assertTrue(refused.message!!.contains("version $v, expected 3"), refused.message)
+            assertTrue(refused.message!!.contains("version $v, expected 4"), refused.message)
         }
     }
 
@@ -369,13 +388,15 @@ class DriveOverlayTest {
         assertTrue(hashed.message!!.contains("other fuel model parameters"), hashed.message)
         assertEquals(fuel, OverlayCellFile.open(otherBytes, fuel, other.hash).metric)
         // T286: a version 1 fuel file (bridges and tunnels priced over the terrain) is refused, so the warm-up rebuilds it;
-        // the rebuilt file is version 2.
-        assertEquals(2, OverlayCellFile.FUEL_VERSION)
-        val v1 = fuelBytes.copyOf().also { it[4] = 1 }
-        val old = kotlin.test.assertFailsWith<IllegalArgumentException> { OverlayCellFile.open(v1, fuel) }
-        assertTrue(old.message!!.contains("version 1, expected 2"), old.message)
+        // T578b: so is version 2 (no ways at the border nodes); the rebuilt file is version 3.
+        assertEquals(3, OverlayCellFile.FUEL_VERSION)
+        for (v in 1..2) {
+            val was = fuelBytes.copyOf().also { it[4] = v.toByte() }
+            val old = kotlin.test.assertFailsWith<IllegalArgumentException> { OverlayCellFile.open(was, fuel) }
+            assertTrue(old.message!!.contains("version $v, expected 3"), old.message)
+        }
         val rebuilt = DriveOverlay().warm(archive, fuel) { x, y -> tg.piece(0, x, y) }
-        assertTrue(rebuilt.cells > 0 && rebuilt.file!!.contentEquals(fuelBytes) && rebuilt.file!![4].toInt() == 2, "rebuilt ${rebuilt.cells} cells")
+        assertTrue(rebuilt.cells > 0 && rebuilt.file!!.contentEquals(fuelBytes) && rebuilt.file!![4].toInt() == 3, "rebuilt ${rebuilt.cells} cells")
         assertEquals("rainier-outdoors-overlay-fuel.idx", OverlayCellFile.fileNameFor("rainier-outdoors.pmtiles", fuel))
         assertEquals("rainier-outdoors-overlay.idx", OverlayCellFile.fileNameFor("rainier-outdoors.pmtiles", DriveMetric.TIME))
     }
