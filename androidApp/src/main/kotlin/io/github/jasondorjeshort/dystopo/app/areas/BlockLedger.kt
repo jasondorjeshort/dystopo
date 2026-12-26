@@ -12,7 +12,7 @@ import java.io.IOException
 
 /**
  * T573a (ADR 0089 item 6): what no block's file can say of a block of one dataset ([Facts]): that it failed, that what the source has is
- * worse than what is held, that it was looked at. What is held, and how old it is, the files say themselves.
+ * worse than what is held. What is held, and how old it is, the files say themselves.
  *
  * One line a change in [file], with all that is known of the block since; the last line of a block counts. A line that is none, or the
  * last one torn by a kill, is passed over. The file is written anew once more than half of it is out of date. It is not synced: losing it
@@ -25,9 +25,9 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
 
     /**
      * [failedRuns] passes in a row in which the source gave other tiles and not this block's, at its version [failedAt]; [worse] the
-     * version that was refused, and when; [lookedAtMs] when it was last found that nothing needs to be fetched.
+     * version that was refused, and when.
      */
-    data class Facts(val failedRuns: Int = 0, val failedAt: BlockVersion? = null, val worse: Pair<BlockVersion, Long>? = null, val lookedAtMs: Long = 0L)
+    data class Facts(val failedRuns: Int = 0, val failedAt: BlockVersion? = null, val worse: Pair<BlockVersion, Long>? = null)
 
     private val facts = LinkedHashMap<Pair<BlockKey, String>, Facts>()
 
@@ -65,8 +65,6 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
     fun failed(key: BlockKey, dataset: String, version: BlockVersion) = change(key, dataset) { it.copy(failedRuns = if (it.failedAt == version) it.failedRuns + 1 else 1, failedAt = version) }
 
     fun refused(key: BlockKey, note: WorseNote) = change(key, note.dataset) { it.copy(failedRuns = 0, failedAt = null, worse = note.version to note.atMs) }
-
-    fun looked(key: BlockKey, dataset: String, atMs: Long) = change(key, dataset) { it.copy(lookedAtMs = atMs) }
 
     /** The block is written: its file says the rest. */
     fun committed(key: BlockKey, dataset: String) = change(key, dataset) { Facts() }
@@ -117,7 +115,7 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
     }
 
     private fun line(at: Pair<BlockKey, String>, f: Facts): String = at.first.let { k ->
-        MiniJson.encode(listOf(k.layer.route, k.z, k.x, k.y, at.second, f.failedRuns, f.failedAt?.let(::list), f.worse?.let { list(it.first) + it.second }, f.lookedAtMs))
+        MiniJson.encode(listOf(k.layer.route, k.z, k.x, k.y, at.second, f.failedRuns, f.failedAt?.let(::list), f.worse?.let { list(it.first) + it.second }))
     }
 
     private fun list(v: BlockVersion): List<Any?> = listOf(v.name, v.dataMs)
@@ -127,7 +125,7 @@ internal class BlockLedger(private val file: File, private val step: (Step, File
         fun int(i: Int) = (l[i] as Number).toInt()
         fun version(v: Any?) = (v as List<*>?)?.let { BlockVersion(it[0] as String?, (it[1] as Number?)?.toLong()) }
         val key = BlockKey(BlockLayer.entries.first { it.route == l[0] }, int(1), int(2), int(3))
-        (key to l[4] as String) to Facts(int(5), version(l[6]), version(l[7])?.let { it to ((l[7] as List<*>)[2] as Number).toLong() }, (l[8] as Number).toLong())
+        (key to l[4] as String) to Facts(int(5), version(l[6]), version(l[7])?.let { it to ((l[7] as List<*>)[2] as Number).toLong() })
     } catch (e: RuntimeException) {
         null
     }

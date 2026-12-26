@@ -462,6 +462,18 @@ class BlockPlanTest {
         p.hold(k, BlockCopy("s", "server", 14, 1, fetchedAtMs = 950 * day))
         p.now = 981 * day
         assertEquals(BlockState.STALE, p.state(k), "the clock is right again")
+        // A new version is still fetched once a tap, though every date is later than the tap's.
+        val q = phone()
+        q.built = 900 * day
+        q.hold(k, BlockCopy("s", "server", 14, 1, BlockVersion("v1"), 950 * day))
+        q.version = BlockVersion("v2")
+        q.now = 5 * day
+        q.since = q.now
+        assertEquals(BlockState.STALE, q.state(k))
+        q.commit(q.plan(), k, q.arrived(k, 14))
+        q.version = BlockVersion("v3")
+        q.now += 1000
+        assertEquals(BlockState.MET, q.state(k), "fetched since the tap")
     }
 
     @Test

@@ -94,7 +94,8 @@ sealed class Fetch {
         val copy: String? = null, val schema: MapSchema? = null,
     ) : Fetch()
     object Missing : Fetch()
-    class Unavailable(val reason: String) : Fetch()
+    /** T573a: [reached]: the source itself answered, and it was no: so it is this tile and not the network. False where nobody knows. */
+    class Unavailable(val reason: String, val reached: Boolean = false) : Fetch()
 }
 
 /**
@@ -439,7 +440,7 @@ class OnlineFetcher(
                 else -> {
                     noteError(s, "HTTP ${reply.status} for $url")
                     s.failedUntil[tile] = clock() + failureTtlMs
-                    Fetch.Unavailable("HTTP ${reply.status}")
+                    Fetch.Unavailable("HTTP ${reply.status}", reached = reply.status !in AWAY)
                 }
             }
         } catch (e: ConnectFailed) {
@@ -840,6 +841,9 @@ class OnlineFetcher(
         const val SERVERS_KEY = "@servers"
         private const val TAG = "Dystopo"
         private val SAFE_SERVER_ID = Regex("[A-Za-z0-9_-]{8,64}")
+
+        /** T573a: answers that a source gives, or something before it, while it is not there: they say nothing of the tile. */
+        private val AWAY = setOf(408, 429, 502, 503, 504)
 
         /** T74: which content version a route's tiles depend on. */
         val VERSION_OF = mapOf("dem" to "dem", "osm" to "osm", "glyphs" to "assets")

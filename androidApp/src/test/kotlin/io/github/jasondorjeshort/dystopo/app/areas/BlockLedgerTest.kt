@@ -33,18 +33,19 @@ class BlockLedgerTest {
 
     private class Killed : Error("killed")
 
+    private fun BlockLedger.noted(key: BlockKey, dataset: String, atMs: Long) = refused(key, WorseNote(dataset, v1, atMs))
+
     @Test
     fun whatIsWrittenIsReadAgain() {
         val l = BlockLedger(file)
         l.failed(map, "10.0.2.2_8765", v1)
         l.failed(map, "10.0.2.2_8765", v1)
         l.refused(dem, WorseNote("s", v2, 77))
-        l.looked(dem, "s", 99)
         l.failed(dem, "other", BlockVersion())
         fun check(l: BlockLedger) {
             assertEquals(Facts(2, v1), l.of(map, "10.0.2.2_8765"))
             assertEquals(Facts(), l.of(map, "s"), "each dataset by itself")
-            assertEquals(Facts(0, null, v2 to 77L, 99), l.of(dem, "s"))
+            assertEquals(Facts(0, null, v2 to 77L), l.of(dem, "s"))
             assertEquals(WorseNote("s", v2, 77), l.worse(dem, "s"))
             assertNull(l.worse(map, "10.0.2.2_8765"))
             assertEquals(Facts(1, BlockVersion()), l.of(dem, "other"))
@@ -84,19 +85,19 @@ class BlockLedgerTest {
         val l = BlockLedger(file)
         l.failed(map, "s", v1)
         val one = file.length().toInt()
-        l.looked(dem, "s", 5)
+        l.noted(dem, "s", 5)
         val all = file.readBytes()
         for (n in 0..all.size) {
             file.writeBytes(all.copyOf(n))
             val torn = BlockLedger(file)
             assertEquals(if (n < one) Facts() else Facts(1, v1), torn.of(map, "s"), "$n bytes")
-            assertEquals(if (n < all.size) Facts() else Facts(lookedAtMs = 5), torn.of(dem, "s"), "$n bytes")
-            torn.looked(dem, "t", 6)
+            assertEquals(if (n < all.size) Facts() else Facts(worse = v1 to 5L), torn.of(dem, "s"), "$n bytes")
+            torn.noted(dem, "t", 6)
             val again = BlockLedger(file)
-            assertEquals(Facts(lookedAtMs = 6), again.of(dem, "t"), "$n bytes, and written after")
+            assertEquals(Facts(worse = v1 to 6L), again.of(dem, "t"), "$n bytes, and written after")
             assertEquals(torn.of(map, "s"), again.of(map, "s"), "$n bytes")
         }
-        file.writeText("no line\n[]\n[\"osm\",11,9999,1,\"s\",1,null,null,0]\n[\"peaks\",1,0,0,\"s\",1,null,null,0]\n" + String(all))
+        file.writeText("no line\n[]\n[\"osm\",11,9999,1,\"s\",1,null,null]\n[\"peaks\",1,0,0,\"s\",1,null,null]\n" + String(all))
         assertEquals(Facts(1, v1), BlockLedger(file).of(map, "s"))
     }
 
@@ -107,7 +108,7 @@ class BlockLedgerTest {
         val facts = HashMap<BlockKey, Facts>()
         repeat(2_000) { n ->
             val key = BlockKey(BlockLayer.MAP, 11, 300 + r.nextInt(5), 700 + r.nextInt(5))
-            if (r.nextInt(4) == 0) { l.committed(key, "s"); facts[key] = Facts() } else { l.looked(key, "s", n + 1L); facts[key] = Facts(lookedAtMs = n + 1L) }
+            if (r.nextInt(4) == 0) { l.committed(key, "s"); facts[key] = Facts() } else { l.noted(key, "s", n + 1L); facts[key] = Facts(worse = v1 to n + 1L) }
         }
         assertTrue(file.readLines().size <= BlockLedger.LEAST_LINES, "${file.readLines().size} lines for 25 blocks")
         val again = BlockLedger(file)
@@ -115,14 +116,14 @@ class BlockLedgerTest {
         // Many blocks, one line each, are not written over and over.
         var anew = 0
         val large = BlockLedger(File(dir, "large")) { s, _ -> if (s == BlockLedger.Step.REWRITE) anew++ }
-        for (x in 0 until 1_000) large.looked(BlockKey(BlockLayer.MAP, 11, x, 1), "s", 1)
+        for (x in 0 until 1_000) large.noted(BlockKey(BlockLayer.MAP, 11, x, 1), "s", 1)
         assertEquals(0, anew)
     }
 
     @Test
     fun aKillLosesNoMoreThanTheLineInHand() {
         // A ledger whose next change writes it anew.
-        fun full(at: File, step: (BlockLedger.Step, File) -> Unit) = BlockLedger(at, step).also { l -> repeat(BlockLedger.LEAST_LINES) { l.looked(map, "s", it + 1L) } }
+        fun full(at: File, step: (BlockLedger.Step, File) -> Unit) = BlockLedger(at, step).also { l -> repeat(BlockLedger.LEAST_LINES) { l.noted(map, "s", it + 1L) } }
         for (stop in BlockLedger.Step.entries) {
             val at = File(dir, "killed-$stop")
             var armed = false
@@ -131,7 +132,7 @@ class BlockLedgerTest {
             val killed = runCatching { l.failed(dem, "s", v1); l.failed(dem, "s", v1) }.exceptionOrNull()
             assertTrue(killed is Killed, "$stop")
             val again = BlockLedger(at)
-            assertEquals(BlockLedger.LEAST_LINES.toLong(), again.of(map, "s").lookedAtMs, "$stop")
+            assertEquals(BlockLedger.LEAST_LINES.toLong(), again.of(map, "s").worse?.second, "$stop")
             assertTrue(again.of(dem, "s").failedRuns <= 1, "$stop")
             assertEquals(listOf(at.name), dir.listFiles()!!.map { it.name }.filter { it.startsWith(at.name) }, "$stop")
         }
@@ -144,15 +145,15 @@ class BlockLedgerTest {
         l.failed(map, "s", v1)
         refused = true
         l.failed(map, "s", v1)
-        l.looked(dem, "s", 3)
+        l.noted(dem, "s", 3)
         assertEquals(2, l.of(map, "s").failedRuns)
         assertEquals("ENOSPC", l.trouble)
         assertEquals(1, BlockLedger(file).of(map, "s").failedRuns)
         // The next write that succeeds has all of it.
         refused = false
-        l.looked(dem, "s", 4)
+        l.noted(dem, "s", 4)
         assertNull(l.trouble)
         val again = BlockLedger(file)
-        assertEquals(2 to 4L, again.of(map, "s").failedRuns to again.of(dem, "s").lookedAtMs)
+        assertEquals(2 to 4L, again.of(map, "s").failedRuns to again.of(dem, "s").worse?.second)
     }
 }

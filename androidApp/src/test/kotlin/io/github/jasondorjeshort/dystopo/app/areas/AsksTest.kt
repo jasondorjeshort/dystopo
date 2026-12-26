@@ -105,6 +105,27 @@ class AsksTest {
         }
     }
 
+    /** The app asks for an area that the user tapped: the tap stays the user's, with what it has spent. */
+    @Test
+    fun aTapByTheAppTakesNoOthersPlace() {
+        val a = asks()
+        a.tap("a")
+        while (a.take("a", host)) Unit
+        clock = 5_000
+        assertEquals(Asks.By.USER, a.tap("a", Asks.By.APP).by)
+        for (b in listOf(a, asks())) {
+            assertEquals(1_000L to Asks.By.USER, b.all.single().let { it.atMs to it.by })
+            assertFalse(b.take("a", host), "no grant of its own")
+        }
+        // Nor does it renew one of its own; the user's tap takes the place of either.
+        a.tap("roads", Asks.By.APP)
+        while (a.take("roads", host)) Unit
+        a.tap("roads", Asks.By.APP)
+        assertFalse(a.take("roads", host))
+        assertEquals(Asks.By.USER, a.tap("roads").by)
+        assertTrue(a.take("roads", host))
+    }
+
     /** Undisturbed the whole grant is there to be used. */
     @Test
     fun aTapGetsAllOfItsGrant() {

@@ -2,7 +2,7 @@ package io.github.jasondorjeshort.dystopo.areas
 
 /**
  * T573a: everything [BlockRefreshPlan] reads, pure. [plan] says what stands how, over the blocks its `asked` names; [sets] what one want
- * asks of them; [checkedMs] when a block was last looked at without a fetch, and [heldBack] whether it failed three passes in a row (the
+ * asks of them; [heldBack] whether a block failed three passes in a row (the
  * app's ledger by block). [bytes] is what a need costs, by default all its tiles by [AreaManifest.estimate]; the caller, who knows the
  * tiles that are held or staged, may say less. The rest as in [RefreshInput]; [versionSeenMs] is by layer.
  */
@@ -10,7 +10,6 @@ class BlockRefreshInput(
     val wants: List<Want>,
     val sets: (Want) -> BlockSet,
     val plan: BlockPlan,
-    val checkedMs: (BlockKey) -> Long = { 0L },
     val heldBack: (BlockKey) -> Boolean = { false },
     val bytes: (BlockNeed) -> Long = { BlockRefreshPlan.estimate(it) },
     val focus: Set<String> = emptySet(),
@@ -51,7 +50,7 @@ class BlockRefreshStep(val klass: Int, val tier: Int, val wantId: String, val ne
  * oldest), then by creation and id. A block that several wants share is planned once, at its best tier, to the depth all of them ask. One
  * held back is tried once in a new automatic run.
  *
- * **Within a want** the trunk, then what is missing or known to be better, then what is stale, longest unchecked first.
+ * **Within a want** the trunk, then what is missing or known to be better, then what is stale, the one fetched longest ago first.
  *
  * **A day at a time:** class 1 runs to the limit less today's use and stops after the block in hand, which is never split; each later
  * local day takes the whole limit. A block whose tiles all lie on the phone already costs nothing and waits for no day. [daysLeft] is
@@ -116,12 +115,11 @@ private class BlockPlanner(val input: BlockRefreshInput) {
 
     private fun toFetch(n: BlockNeed, retry: Boolean): Boolean = n.state != BlockState.MET && (!input.heldBack(n.key) || retry && n.key !in input.heldBackTried)
 
-    /** When a copy of [key] was last fetched, or found to need nothing. */
-    private fun checked(key: BlockKey): Long = maxOf(fetched(key), input.checkedMs(key))
+    /** When a copy of [key] was last fetched. */
     private fun fetched(key: BlockKey): Long = plan.copies(key).maxOfOrNull { it.fetchedAtMs } ?: 0L
 
     private fun ordered(needs: List<BlockNeed>): List<BlockNeed> = needs.sortedWith(
-        compareBy<BlockNeed>({ !it.key.isTrunk }, { it.state == BlockState.STALE }, { if (it.state == BlockState.STALE) checked(it.key) else 0L }), // and else as the set is walked
+        compareBy<BlockNeed>({ !it.key.isTrunk }, { it.state == BlockState.STALE }, { if (it.state == BlockState.STALE) fetched(it.key) else 0L }), // and else as the set is walked
     )
 
     fun run(): BlockRefreshPlan {
@@ -155,7 +153,7 @@ private class BlockPlanner(val input: BlockRefreshInput) {
             if (needs.isEmpty()) continue
             val tier = tierOf(w, needs.filter { it.state == BlockState.STALE }.minOfOrNull { staleSince(it.key) })
             val trip = if (tier == RefreshPlan.TIER_TRIPS) w.asks.mapNotNull { a -> a.tripId?.let { input.trips[it] } }.minOrNull() else null
-            val oldest = needs.minOf { if (it.state == BlockState.MISSING) 0L else checked(it.key) }
+            val oldest = needs.minOf { if (it.state == BlockState.MISSING) 0L else fetched(it.key) }
             items += Item(tier, trip ?: Long.MAX_VALUE, own.any { it.state == BlockState.MET }, oldest, w, needs)
         }
         items.sortWith(compareBy<Item>({ it.tier }, { it.tripStart }, { !it.started }, { it.oldest }, { it.want.createdAt }, { it.want.id }))

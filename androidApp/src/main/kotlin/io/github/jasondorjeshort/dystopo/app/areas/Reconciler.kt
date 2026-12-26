@@ -77,6 +77,9 @@ internal interface LoopAreas {
     /** Every area; null while any part of the list cannot be read. */
     fun list(): Listing?
 
+    /** RED: not called yet. */
+    fun setCancelled(id: String, on: Boolean): Boolean
+
     /**
      * A pass over [area] is about to begin, for [tap] or by itself: its record says so, one that may be cleared is pinned. False: refused (the
      * budget), and its row says why.
@@ -304,6 +307,10 @@ internal class Reconciler(
     private val refreshed: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val triedAgain: MutableSet<BlockKey> = ConcurrentHashMap.newKeySet()
 
+    /** RED: never set. */
+    @Volatile var trouble: String? = null
+        private set
+
     @Volatile private var pass: Pass? = null
 
     /** The area at work. */
@@ -403,7 +410,7 @@ internal class Reconciler(
         val plan = BlockRefreshPlan.plan(
             BlockRefreshInput(
                 own.map { it.want }, { s.ownAsked(it.id) }, plan(s, { offers[it.layer] }),
-                checkedMs = { k -> offers[k.layer]?.let { ledger.of(k, it.dataset).lookedAtMs } ?: 0L }, heldBack = { isHeldBack(it, offers[it.layer]) },
+                heldBack = { isHeldBack(it, offers[it.layer]) },
                 bytes = { n -> bytesOf(n, src) }, focus = under, trips = trips(), trigger = RefreshTrigger.Open, mode = RefreshMode.SERVER, allowance = allowance,
                 nowMs = now(), versionSeenMs = versionSeenMs(), heldBackTried = triedAgain,
             ),
@@ -538,7 +545,7 @@ internal class Reconciler(
                 if (roots.isEmpty()) 0 to 0 else (roots.minOf { it.first } + roots.maxOf { it.first }) / 2 to (roots.minOf { it.second } + roots.maxOf { it.second }) / 2
             }
             val seen = HashMap<BlockKey, Long>()
-            fun checked(k: BlockKey) = seen.getOrPut(k) { maxOf(plan.copies(k).maxOfOrNull { it.fetchedAtMs } ?: 0L, offers[k.layer]?.let { ledger.of(k, it.dataset).lookedAtMs } ?: 0L) }
+            fun checked(k: BlockKey) = seen.getOrPut(k) { plan.copies(k).maxOfOrNull { it.fetchedAtMs } ?: 0L }
             fun far(k: BlockKey) = square(k).let { (x, y) -> (x - middle.first).toLong().let { it * it } + (y - middle.second).toLong().let { it * it } }
             return compareBy<BlockNeed>(
                 { it.state == BlockState.STALE }, { !it.key.isTrunk }, { if (it.key.isTrunk) it.key.z else 0 }, { if (it.state == BlockState.STALE) checked(it.key) else 0L },

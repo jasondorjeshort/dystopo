@@ -31,10 +31,10 @@ class BlockRefreshPlanTest {
         wants: List<Want>, held: Map<BlockKey, BlockCopy> = emptyMap(), focus: Set<String> = emptySet(), trigger: RefreshTrigger = RefreshTrigger.Open,
         mode: RefreshMode = RefreshMode.SERVER, allowance: RefreshAllowance = RefreshAllowance(), taps: List<RefreshTrigger.Tap> = emptyList(),
         trips: Map<String, Long> = emptyMap(), versionSeenMs: Map<BlockLayer, Long> = emptyMap(), heldBack: Set<BlockKey> = emptySet(),
-        heldBackTried: Set<BlockKey> = emptySet(), sets: (Want) -> BlockSet = ::blocks, versions: Map<BlockLayer, BlockVersion> = current, checkedMs: (BlockKey) -> Long = { 0L },
+        heldBackTried: Set<BlockKey> = emptySet(), sets: (Want) -> BlockSet = ::blocks, versions: Map<BlockLayer, BlockVersion> = current,
     ) = BlockRefreshInput(
         wants, sets, BlockPlan(BlockSet.of(wants.flatMap { w -> sets(w).walk().map { it.first } }), 1, now, { listOfNotNull(held[it]) }, { SourceOffer(src, versions.getValue(it.layer)) }),
-        checkedMs, { it in heldBack }, focus = focus, trips = trips, taps = taps, trigger = trigger, mode = mode, allowance = allowance, nowMs = now, versionSeenMs = versionSeenMs, heldBackTried = heldBackTried,
+        { it in heldBack }, focus = focus, trips = trips, taps = taps, trigger = trigger, mode = mode, allowance = allowance, nowMs = now, versionSeenMs = versionSeenMs, heldBackTried = heldBackTried,
     )
 
     private fun wantOrder(plan: BlockRefreshPlan) = plan.steps.map { it.wantId }.distinct()
@@ -191,7 +191,7 @@ class BlockRefreshPlanTest {
         assertNotNull(plan.json()["first"])
     }
 
-    /** One area by itself: its trunk, then what is missing, then what is stale, the one longest unchecked first. */
+    /** One area by itself: its trunk, then what is missing, then what is stale, the one fetched longest ago first. */
     @Test
     fun withinAWantWhatIsMissingComesBeforeWhatIsStale() {
         val w = want("w", -121.80)
@@ -199,15 +199,13 @@ class BlockRefreshPlanTest {
         val (trunk, rest) = all(w).walk().map { it.first }.toList().partition { it.isTrunk }
         val missing = rest.filterIndexed { i, _ -> i % 3 == 0 }.toSet()
         val held = (trunk + rest).filter { it !in missing }.withIndex().associate { (i, k) -> k to BlockCopy("h", src, k.deepest, 1, old.getValue(k.layer), now - (1 + i * 7 % 11) * day) }
-        val looked = rest.first { it !in missing }
-        val plan = BlockRefreshPlan.plan(input(listOf(w), held, sets = all, checkedMs = { if (it == looked) now else 0L }))
+        val plan = BlockRefreshPlan.plan(input(listOf(w), held, sets = all))
         val order = planned(plan)
         assertEquals(trunk.toSet() + rest, order.toSet())
         assertEquals(trunk.toSet(), order.take(trunk.size).toSet())
         assertEquals(missing, order.drop(trunk.size).take(missing.size).toSet())
         val stale = order.drop(trunk.size + missing.size)
-        assertEquals(looked, stale.last(), "looked at last, whenever it was fetched")
-        val dates = stale.dropLast(1).map { held.getValue(it).fetchedAtMs }
+        val dates = stale.map { held.getValue(it).fetchedAtMs }
         assertEquals(dates.sorted(), dates)
         // An unpinned want and one behind a pack are not refreshed by themselves.
         assertTrue(BlockRefreshPlan.plan(input(listOf(w.copy(flags = w.flags.copy(keep = false))), sets = { all(w) })).steps.isEmpty())

@@ -30,7 +30,7 @@ import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
  * source has); [heldBack] of these failed three times. Of the [tiles] asked for [tilesHeld] are on the phone, and [tilesDone] need
  * nothing of an update. [speaks]: the area's row goes by this; else by its record.
  */
-internal class AreaStanding(
+class AreaStanding(
     val blocks: Int, val missing: Int, val lacking: Int, val newer: Int, val heldBack: Int, val tiles: Long, val tilesHeld: Long, val tilesDone: Long,
     val newerIn: Set<BlockLayer>?, val speaks: Boolean,
 ) {
