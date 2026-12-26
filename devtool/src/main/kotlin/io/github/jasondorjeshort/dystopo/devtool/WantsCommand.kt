@@ -45,7 +45,7 @@ import kotlin.random.Random
  *   form (z7 alone: a roads row, a "Main roads only" area) with their country, asks, elevation, manifest tiles and stub;
  * - `--synthetic`: the union and both differences timed over a state-sized polygon (Washington's outline, coarse), an area
  *   across its border (Mount Hood) and a pack's box (`rainier`'s), planned and not fetched; and how often a shape's content id changes when its area is saved and
- *   read back (`idAfterSave`: random corridors and circles at full precision; why the want stores its content id).
+ *   read back (`idAfterSave`: random corridors and circles at full precision; none since T573c).
  *
  * ```
  * devtool wants --migrate shared/src/commonTest/resources/areas --tag v0.1.53 --pack glacier-waterton=-114.05,48.92,-113.8,49.08,0,14 --write-store out/wants/wants.json
@@ -201,7 +201,7 @@ class WantsCommand : CliktCommand(name = "wants") {
         )
     }
 
-    /** How often a shape's content id changes when its area is written and read back ([AreaOfInterest.json], 7 decimals; the id rounds to 6). */
+    /** How often a shape's content id changes when its area is written and read back ([AreaOfInterest.json], 7 decimals): never since T573c, whose id is made from the points as written. */
     private fun idAfterSave(): Map<String, Any?> {
         val rnd = Random(seed)
         fun point() = AreaPoint(46.7 + rnd.nextDouble() * 0.3, -121.9 + rnd.nextDouble() * 0.4)

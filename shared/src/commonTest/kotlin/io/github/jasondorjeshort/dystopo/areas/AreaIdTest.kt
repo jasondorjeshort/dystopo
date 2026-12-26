@@ -17,17 +17,6 @@ import kotlin.test.assertTrue
 class AreaIdTest {
     private fun back(a: AreaOfInterest) = AreaOfInterest.parse(MiniJson.parseObject(MiniJson.encode(a.json())))
 
-    /** The id as every release to v0.1.60 made it. */
-    private fun earlier(a: AreaOfInterest): String {
-        fun s(d: Double) = (round(d * 1e6) / 1e6).toString()
-        val text = when (val g = a.shape) {
-            is AreaShape.Box -> "box:" + listOf(g.west, g.south, g.east, g.north).joinToString(",") { s(it) }
-            is AreaShape.Corridor -> "corridor:${s(g.bufferM)}:" + g.points.joinToString(";") { s(it.lat) + "," + s(it.lon) }
-            is AreaShape.Polygon -> "polygon:${s(g.bufferM)}:" + g.rings.joinToString("|") { r -> r.joinToString(";") { s(it.lat) + "," + s(it.lon) } }
-        } + ":${a.minZoom}-${a.maxZoom}" + (a.demMaxZoom?.let { ":dem$it" } ?: "")
-        return "a" + Sha256.hex(text.encodeToByteArray()).take(16)
-    }
-
     private val random = Random(573)
     private fun near(d: Double) = d + random.nextDouble(-0.3, 0.3)
 
@@ -57,7 +46,7 @@ class AreaIdTest {
     @Test
     fun whatWasReadFromAFileKeepsItsId() {
         val read = shapes(800).map { back(it) }
-        val other = read.filter { it.id != earlier(it) }
+        val other = read.filter { it.id != idToV0160(it) }
         assertTrue(other.isEmpty(), "${other.size} of ${read.size} have another id than before: ${other.groupingBy { it.kind }.eachCount()}")
         for (a in read) assertEquals(a.id, back(a).id)
     }
@@ -67,6 +56,17 @@ class AreaIdTest {
     fun aCountrysRowKeepsItsId() {
         val rows = Countries.all.mapNotNull { RoadsLayer.roadsArea(it) }
         assertTrue(rows.size > 200)
-        for (a in rows) assertEquals(listOf(earlier(a), earlier(a)), listOf(a.id, back(a).id), a.name)
+        for (a in rows) assertEquals(listOf(idToV0160(a), idToV0160(a)), listOf(a.id, back(a).id), a.name)
     }
+}
+
+/** The id as every release to v0.1.60 made it. */
+internal fun idToV0160(a: AreaOfInterest): String {
+    fun s(d: Double) = (round(d * 1e6) / 1e6).toString()
+    val text = when (val g = a.shape) {
+        is AreaShape.Box -> "box:" + listOf(g.west, g.south, g.east, g.north).joinToString(",") { s(it) }
+        is AreaShape.Corridor -> "corridor:${s(g.bufferM)}:" + g.points.joinToString(";") { s(it.lat) + "," + s(it.lon) }
+        is AreaShape.Polygon -> "polygon:${s(g.bufferM)}:" + g.rings.joinToString("|") { r -> r.joinToString(";") { s(it.lat) + "," + s(it.lon) } }
+    } + ":${a.minZoom}-${a.maxZoom}" + (a.demMaxZoom?.let { ":dem$it" } ?: "")
+    return "a" + Sha256.hex(text.encodeToByteArray()).take(16)
 }
