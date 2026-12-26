@@ -748,7 +748,8 @@ class OfflineMapListTest {
         assertEquals("Updating 95%", rowOf(runs, stands(newer = 3, lacking = 2, speaks = false), job()).state)
         // The download's own percent: a first download, one that goes on unfinished, and one of which nobody knows what is newer.
         assertEquals("Downloading 0%", rowOf(runs, stands(lacking = 3, speaks = false), job(isNew = true, wasDone = false)).state)
-        assertEquals("Updating 97%", rowOf(runs, stands(lacking = 3, speaks = false), job(wasDone = false)).state) // T573b: from what it has
+        assertEquals("Updating 97%", rowOf(runs, stands(lacking = 3, speaks = false), job(wasDone = false).copy(coverage = mapOf("a0001" to 0.97))).state) // T573b: from what it has
+        assertEquals("Updating 0%", rowOf(runs, stands(lacking = 3, speaks = false), job(wasDone = false)).state, "and by no other count while nobody knows its share")
         assertEquals("Updating 0%", rowOf(runs, stands(newer = 3, known = false, speaks = false), job()).state)
         assertEquals("Updating 0%", rowOf(runs, null, job()).state)
     }
@@ -881,8 +882,10 @@ class OfflineMapListTest {
     @Test
     fun anUnfinishedAreaWithoutATapWaitsForOne() {
         for (line in listOf(WAITS_FOR_TAP, capTilesLine(L.CONTINUE), capContinueLine(L.CONTINUE))) {
-            val row = rowOf(inBlocks.copy(state = "partial", error = line, autoResume = AutoResume(stopped = AutoResume.STOP_CAP)), stands(lacking = 40, speaks = false))
+            val waits = inBlocks.copy(state = "partial", error = line, autoResume = AutoResume(stopped = AutoResume.STOP_CAP))
+            val row = rowOf(waits, stands(lacking = 30, speaks = false), L.Inputs(coverage = mapOf("a0001" to 0.6)))
             assertEquals("60% saved", row.state) // T573b
+            assertEquals(L.PART_SAVED, rowOf(waits, stands(lacking = 30, speaks = false)).state, "by no other count while its share is not known")
             assertTrue(line in row.detail && L.CONTINUE in row.actions && L.RETRY !in row.actions, "$row")
             assertTrue(row.detail.none { it.startsWith("Continues") }, "$row")
         }
