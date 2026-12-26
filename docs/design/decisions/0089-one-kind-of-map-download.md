@@ -73,6 +73,19 @@ Routing, search, Met and deletes keep the block's pick. A cut and join at the bo
   as their own area holds them; when that area goes and another still wants the ground, they become ordinary and the
   confirmation says so.
 - "Update from ..." names what is lost, fetches first, and releases the old blocks as each new one is committed.
+Amended 2026-12-26 (T573a), as built:
+- Complete and deeper come before the schema: a deeper public block does replace a shallower outdoors one; at equal depth it never does. A source's own
+  block held deeper than wanted is asked for to that depth. An older copy counts by the levels wanted alone.
+- A copy at another version name without a date is older at once. A block's staged tiles of an older version go when a newer saved one has every tile.
+- Only the source's own refusal counts toward "held back", not a lost network. The stop of a whole area at three runs counts both layers' tiles together.
+- A raise lets nothing go; a change that raises one layer and lowers the other lets go of what it drops. The names a lowering lets go of may include
+  edge blocks that were never held. A save that failed half-written may still end as the act at the next start.
+- The overview above the trunk that an older app stored is kept and renewed, never asked for and never missed.
+- An area over the public source's cap is fetched tap by tap; a trip's corridor, a roads row and a raise of detail over it are refused.
+- A cancel holds until a tap, for an Update too; a new area over the budget stays on the list and starts once the budget is raised.
+- What is drawn from elevation (contours, shade, cliff sides) is stored under the names of the tiles it was made from: a tile's checksum in a block, its
+  size as a loose tile. A loose tile that moves into a block with the same bytes so changes its name once, and what lies over it is made once more at its
+  first ask after the move. The other way, a checksum for each loose tile, would read all of them at every look.
 
 **7. Deleting.** Only what a recorded release names, or a copy that lost the pick to a committed block and is not
 protected. Acts that release: Remove, a smaller shape, less detail, "Update from ...", Remove on Storage (exactly the blocks

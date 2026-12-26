@@ -25,8 +25,9 @@ import kotlin.math.floor
  * [name] is what the made tile is stored under: each elevation tile with its copy and stored size, `-` where the phone has none. It
  * moves when one of them comes, goes, changes its copy or its bytes, and at nothing else: no date, no count of changes and no
  * block's id is in it (`HeldBlock.id` moves with a fetch that brought nothing new, and not with every rewrite). So it is the same
- * after a restart, and where the same tiles lie in another store under the same copy's name. What a tile's copy and bytes are
- * named by, and what that relies on: [ElevationLooks.storedName]. A contour tile's look holds what the tile is to be sampled with too
+ * after a restart, and in whatever block the same tiles lie. A loose tile that moves into a block is named anew once, by its checksum
+ * there and no more by its size: what was made from it is made once more. What a tile's copy and bytes are named by, and what that
+ * relies on: [ElevationLooks.storedName]. A contour tile's look holds what the tile is to be sampled with too
  * ([options]), so that it is made at the zooms that were looked at: at any other there is nothing to find, and the tile is blank.
  */
 class PickedElevation private constructor(private val tiles: LinkedHashMap<TileId, HeldTile?>, private val top: Set<TileId>, private val core: Set<TileId>, private val named: Map<TileId, String>, private val cuts: Map<TileId, PackBounds>, private val full: Set<TileId>, /** [HeldPicks.generation] as it was looked at. */ val generation: Long, /** What a contour tile over these is sampled with: the options its windows were planned by; null for any other look. */ val options: ContourTileOptions? = null) {
