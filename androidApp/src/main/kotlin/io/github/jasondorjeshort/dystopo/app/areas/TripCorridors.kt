@@ -456,7 +456,7 @@ internal fun corridorWidthError(raw: Any?): String =
     "tripCorridorM must be 0 (off) or ${TripCorridor.WIDTH_RANGE.first} to ${TripCorridor.WIDTH_RANGE.last} m (got $raw)"
 
 /** T130: what [corridorStatus] needs of a trip's area record. */
-internal data class RecordView(val state: String, val pinned: Boolean, val bytes: Long, val estimateBytes: Long, val error: String?, val widthM: Int)
+internal data class RecordView(val state: String, val pinned: Boolean, val bytes: Long, val estimateBytes: Long, val error: String?, val widthM: Int, val refused: Boolean = false)
 
 /** T130: the trip card's corridor line: [state] for scripts, [text] as shown, and the [actions] it offers (`keep`, `stop`, `retry`, `areas`). */
 data class CorridorStatus(val state: String, val text: String, val actions: List<String>) {

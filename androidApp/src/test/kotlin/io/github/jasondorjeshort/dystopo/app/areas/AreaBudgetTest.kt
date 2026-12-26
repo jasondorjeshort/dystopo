@@ -1,7 +1,11 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -40,6 +44,26 @@ class AreaBudgetTest {
     @Test
     fun downloadingAnAreaAgainDoesNotCountItsOwnTilesTwice() {
         assertNull(budgetError(pinnedBytes = 900 * mb, estimateBytes = 200 * mb, alreadyBytes = 200 * mb, budgetMb = 1024))
+    }
+
+    /** T573a: an area that the budget refused goes on by itself once the user allows more, and is not asked again at the old one. */
+    @Test
+    fun aRaisedBudgetStartsWhatItRefused() {
+        val refused = Areas.Record(
+            "a", "Rainier", AreaOfInterest(AreaShape.Box(-121.80, 46.80, -121.70, 46.86), 8, 13), createdAt = 1L, state = "pending",
+            error = "over the budget", autoResume = AutoResume(stopped = AutoResume.STOP_REFUSED, budgetMb = 500),
+        )
+        assertFalse(goesOn(refused, 500))
+        assertTrue(goesOn(refused, 600))
+        // The one place that sets the budget wakes the loop, which else would look at the next opening.
+        val set = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/SettingsRoutes.kt").readText().substringAfter("AppSettings.setPinnedCacheMb(").substringBefore("// T130, T136")
+        assertTrue("AreaLoop.budgetRaised(" in set)
+    }
+
+    /** T573a: the words of a change that was not saved fit the two lines of a toast, the last of them with it. */
+    @Test
+    fun aChangeThatWasNotSavedIsSaidInTwoLines() {
+        assertEquals("The phone could not save this change. Check its free space, then try again.", NOTHING_CHANGED)
     }
 
     @Test

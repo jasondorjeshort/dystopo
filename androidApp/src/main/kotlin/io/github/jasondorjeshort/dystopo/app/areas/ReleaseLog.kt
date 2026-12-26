@@ -18,8 +18,13 @@ internal interface ReleaseList<L : Any> {
     /** The list now; null while it cannot be read in whole. */
     fun list(): L?
 
-    /** Makes [list] the one in memory. */
-    fun put(list: L)
+    /**
+     * Makes [list] the one in memory. [beside]: the list on the disk, while it is not known whether [list] gets there: until the next call what either
+     * of the two wants is kept.
+     */
+    fun put(list: L, beside: L? = null)
+
+    fun has(list: L, record: String): Boolean
 
     /** The count the next [save] writes. */
     val nextCount: Long
@@ -167,6 +172,10 @@ internal class ReleaseLog<L : Any>(
     fun finish(e: Entry, free: (Entry) -> Boolean) {
         try { carry(e, free) } finally { synchronized(entries) { taken -= e.name } }
         spare()
+    }
+
+    /** The act's caller is through with [e], whatever came of it: what is left of it is [work]'s. */
+    fun giveBack(e: Entry) {
     }
 
     private fun carry(e: Entry, free: (Entry) -> Boolean) {

@@ -8,6 +8,7 @@ import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
 import io.github.jasondorjeshort.dystopo.app.online.SchemaMarks
 import io.github.jasondorjeshort.dystopo.app.online.TileCache
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
+import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
@@ -23,6 +24,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.BlockWant
 import io.github.jasondorjeshort.dystopo.areas.Blocks
+import io.github.jasondorjeshort.dystopo.areas.DetailChange
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.TileCover
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
@@ -239,6 +241,78 @@ class AreaRemovalTest {
         val order = listOf("letGo(", "AreaLoop.removed(", "manifestFile(r.id).delete()", "AreaLoop.free(", "cache.clearWhere(").map { remove.indexOf(it) }
         assertEquals(order.sorted(), order)
         assertTrue(order.first() >= 0)
+    }
+
+    /** T573a: whoever writes an entry down for himself gives it back at his end, however he ends, or nobody deletes before the next start. */
+    @Test
+    fun anEntryIsGivenBackHoweverItsCallerEnds() {
+        val text = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaRemoval.kt").readText()
+        for (of in listOf("fun Areas.remove(", "fun Areas.applyDetail(")) assertTrue("AreaLoop.giveBack(" in text.substringAfter(of).substringBefore("\n}").substringAfterLast("} finally {", ""), of)
+    }
+
+    /** T573a: added detail that waited, and then the detail between: some comes and some goes. What goes is let go, as with less detail alone. */
+    @Test
+    fun aChangeThatAddsAndDropsLetsGoWhatItDrops() {
+        val shape = AreaOfInterest(AreaShape.Box(-121.80, 46.80, -121.70, 46.86), 8, 13)
+        fun at(d: AreaDetail) = square(330).copy(id = d.key, area = shape.at(d))
+        val wants = WantedBlocks { emptyList() }
+        fun gone(from: AreaDetail, to: AreaDetail) = wants.most(listOf(at(from))).minus(wants.most(listOf(at(to))))
+        val c = DetailChange.of(shape.at(AreaDetail.LESS), shape.at(AreaDetail.MEDIUM), demLo = 8, current = shape.at(AreaDetail.FULL))
+        assertTrue(c.raise && c.lower, "it adds the map's z14 and drops the elevation's z14 and z15")
+        assertFalse(gone(AreaDetail.FULL, AreaDetail.MEDIUM).isEmpty)
+        assertTrue(gone(AreaDetail.LESS, AreaDetail.FULL).isEmpty, "more detail names nothing by itself")
+        // So the act asks no more than that.
+        val areas = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/Areas.kt").readText()
+        assertTrue("letGo(ReleaseLog.Kind.DETAIL, old.id, done = " in areas, "the sets alone say what goes")
+    }
+
+    /** T573a: the tiles of an area that an act took off the list stay until that is on the disk, and so do those of one it changed. */
+    @Test
+    fun bothListsPinWhileOneIsNotSaved() {
+        val (x, y) = listOf(square(330), square(400))
+        val less = square(330, top = 13, id = "less")
+        assertEquals(listOf(y, x), pinning(listOf(y), listOf(x, y)))
+        assertEquals(listOf(less, y, x), pinning(listOf(less, y), listOf(x, y)))
+        assertEquals(listOf(x, y), pinning(listOf(x, y), listOf(x, y)))
+        assertEquals(listOf(x, y), pinning(listOf(x, y), emptyList()))
+    }
+
+    /** T573a: how long an act holds the list, with the largest areas there are: it makes what the area wants at its new detail under the lock. */
+    @Test
+    fun anActOverACountryDoesNotHoldTheListLong() {
+        fun of(code: String, d: AreaDetail) = square(330).copy(id = "$code-${d.key}", area = countryArea(io.github.jasondorjeshort.dystopo.boundaries.Countries.byCode(code)!!, d)!!)
+        val said = ArrayList<String>()
+        for (code in listOf("FRA", "USA")) {
+            var recs = listOf(of(code, AreaDetail.FULL), of("AND", AreaDetail.FULL), square(330))
+            val wants = WantedBlocks { recs }
+            val t = System.nanoTime()
+            wants.most(recs)
+            val first = (System.nanoTime() - t) / 1_000_000
+            val at = File(dir, "act-$code")
+            val list = object : ReleaseList<List<Areas.Record>> {
+                override val lock = Any()
+                override fun list() = recs
+                override fun put(list: List<Areas.Record>, beside: List<Areas.Record>?) { recs = list }
+                override fun has(list: List<Areas.Record>, record: String) = list.any { it.id == record }
+                override val nextCount = 1L
+                override fun save() = Unit
+                override fun saved() = ReleaseList.Saved(emptySet(), 1)
+                override val saveBytes = 100L
+                override fun wanted(list: List<Areas.Record>) = wants.most(list)
+                override fun wanted(list: List<Areas.Record>, record: String) = wants.most(list.filter { it.id == record })
+            }
+            val log = ReleaseLog(File(at, "releases"), list)
+            fun timed(what: String, record: String, change: (List<Areas.Record>) -> List<Areas.Record>) {
+                val t0 = System.nanoTime()
+                val e = (log.act(ReleaseLog.Kind.DETAIL, record, change = change) as ReleaseLog.Outcome.Done).entry!!
+                said += "$code $what ${(System.nanoTime() - t0) / 1_000_000} ms, entry ${File(at, "releases/${e.name}").length() / 1024} kB"
+            }
+            said += "$code its wants made first $first ms"
+            val less = of(code, AreaDetail.MEDIUM)
+            timed("less detail", "$code-full") { l -> l.map { if (it.id == "$code-full") less else it } }
+            timed("Remove", less.id) { l -> l.filter { it.id != less.id } }
+        }
+        assertTrue(said.isEmpty(), "$said")
     }
 
     @Test

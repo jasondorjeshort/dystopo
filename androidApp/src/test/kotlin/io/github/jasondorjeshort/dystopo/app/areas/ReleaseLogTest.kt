@@ -78,11 +78,16 @@ class ReleaseLogTest {
 
         val store = BlockStore(File(at, "blocks"), rename = { a, b -> hook("block renamed"); ReplaceFile.atomicRename(a, b) }, syncFolder = {}, step = { s, _ -> hook("block $s") }).also { stores += it }
         var woken = 0
-        val log = ReleaseLog(File(at, "releases"), this, wake = { woken++ }, evict = { evicted += it }, now = { 7 }, step = { s, _ -> hook("log $s") })
+
+        /** The areas whose tiles are kept: what is on the list, and what is beside it while it is not saved. */
+        var kept: Set<String> = ids.toSet()
+        var evicting: () -> Unit = {}
+        val log = ReleaseLog(File(at, "releases"), this, wake = { woken++ }, evict = { evicted += it; evicting() }, now = { 7 }, step = { s, _ -> hook("log $s") })
 
         override fun list() = ids.takeIf { readable }
         var last: List<String>? = null
-        override fun put(list: List<String>) { ids = list; last = list }
+        override fun put(list: List<String>, beside: List<String>?) { ids = list; last = list; kept = (list + beside.orEmpty()).toSet() }
+        override fun has(list: List<String>, record: String) = record in list
         override val nextCount get() = count + 1
         override fun saved() = onDisk.takeIf { readable }
         override val saveBytes = 100L
@@ -258,6 +263,83 @@ class ReleaseLogTest {
             assertEquals(1, done, step)
             p.close()
         }
+    }
+
+    /** The list as the app saves it says that it was not saved, and only behind that why: the phone is full all the same. */
+    @Test
+    fun aListThatFindsNoRoomIsToldByWhatIsBehindItsFailure() {
+        val template = folder("t", "a", "b")
+        val full = java.nio.file.FileSystemException("list.json.tmp", null, "No space left on device")
+        for (spare in listOf(true, false)) {
+            val p = Phone(copy(template, "behind-$spare"))
+            if (spare) p.log.spare()
+            var left = 1
+            p.hook = { if (it == "list first" && left-- > 0) throw listNotSaved(IOException("list.json could not be saved; the old file is kept", full)) }
+            assertIs<ReleaseLog.Outcome.Done>(p.act(remove), "spare $spare")
+            assertEquals(!spare, p.evicted > 0, "spare $spare")
+            assertAtRest(p, "spare $spare")
+            p.close()
+        }
+    }
+
+    /** Until the new list is on the disk, what the old one wants is kept too: the room that is made for the save is not made of the area's own tiles. */
+    @Test
+    fun whatTheOldListWantsIsKeptUntilTheNewOneIsSaved() {
+        val template = folder("t", "a", "b")
+        val both = setOf("a", "b")
+        for (fails in listOf(false, true)) {
+            val p = Phone(copy(template, "kept-$fails"))
+            val seen = ArrayList<Pair<String, Set<String>>>()
+            p.evicting = { seen += "evict" to p.kept }
+            var left = if (fails) Int.MAX_VALUE else 1
+            p.hook = { if (it == "list first") { seen += "save" to p.kept; if (left-- > 0) throw IOException("ENOSPC") } }
+            assertEquals(fails, p.act(remove) is ReleaseLog.Outcome.Failed)
+            assertEquals(listOf("save" to both, "evict" to both, "save" to both), seen, "fails $fails")
+            assertEquals(if (fails) both else setOf("b"), p.kept, "fails $fails")
+            p.close()
+        }
+    }
+
+    /** A Remove whose list could not be saved, and then another act by which the area has another id: the first one did not happen, and never does. */
+    @Test
+    fun anActThatFailedDoesNotRunWithTheNextOne() {
+        val p = Phone(folder("t", "a", "b"))
+        p.hook = { if (it == "list first") throw IOException("ENOSPC") }
+        assertIs<ReleaseLog.Outcome.Failed>(p.act(remove))
+        val failed = p.log.open.single()
+        p.hook = {}
+        val entry = (p.act(less) as ReleaseLog.Outcome.Done).entry!!
+        assertEquals(listOf(entry.name), p.log.open.map { it.name }, "not ${failed.name} of the Remove")
+        assertTrue(entry.blocks.minus(wantedBy(listOf("a")).minus(wantedBy(listOf("a13")))).isEmpty)
+        val ran = ArrayList<String>()
+        p.log.work { ran += it.name; freeNamed(p.store, it, p::plan, p.lock) }
+        assertEquals(listOf(entry.name), ran)
+        assertAtRest(p, "less detail")
+        assertEquals(listOf("a13", "b"), p.ids())
+        p.close()
+    }
+
+    /** The caller of an act ends before he deletes, or midway: the loop is woken and goes on with it. */
+    @Test
+    fun whatACallerGivesBackTheLoopGoesOnWith() {
+        val p = Phone(folder("t", "a", "b", "c"))
+        val a = (p.log.act(ReleaseLog.Kind.REMOVE, "a", byCaller = true) { it - "a" } as ReleaseLog.Outcome.Done).entry!!
+        p.log.giveBack(a)
+        assertEquals(listOf(a), p.log.waiting)
+        assertEquals(1, p.woken)
+        assertAtRest(p, "before the first delete")
+        val c = (p.log.act(ReleaseLog.Kind.REMOVE, "c", byCaller = true) { it - "c" } as ReleaseLog.Outcome.Done).entry!!
+        assertIs<IllegalStateException>(runCatching { p.log.finish(c) { error("midway") } }.exceptionOrNull())
+        p.log.giveBack(c)
+        assertEquals(2, p.woken)
+        assertAtRest(p, "midway")
+        // One that he carried out is nobody's.
+        val b = (p.log.act(ReleaseLog.Kind.REMOVE, "b", byCaller = true) { it - "b" } as ReleaseLog.Outcome.Done).entry!!
+        p.log.finish(b) { freeNamed(p.store, it, p::plan, p.lock) }
+        p.log.giveBack(b)
+        assertEquals(2, p.woken)
+        assertAtRest(p, "carried out")
+        p.close()
     }
 
     /** An entry kept for its act's caller: nobody is woken for it and nobody else runs it, until the caller is through; what stays of it is anyone's. */

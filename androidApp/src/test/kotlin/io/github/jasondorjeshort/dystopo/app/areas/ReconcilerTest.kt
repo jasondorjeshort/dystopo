@@ -196,7 +196,8 @@ class ReconcilerTest {
             override val lock get() = phone.lock
             override fun list() = recs.takeIf { readable }
             override fun saved() = if (readable) onDisk else null
-            override fun put(list: List<Rec>) { recs = list }
+            override fun put(list: List<Rec>, beside: List<Rec>?) { recs = list }
+            override fun has(list: List<Rec>, record: String) = list.any { it.id == record }
             override val nextCount get() = count + 1
             override val saveBytes = 100L
             override fun wanted(list: List<Rec>) = keptBy(list)

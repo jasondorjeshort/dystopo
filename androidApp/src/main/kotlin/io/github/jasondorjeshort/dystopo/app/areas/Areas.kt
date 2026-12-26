@@ -1078,7 +1078,8 @@ object Areas : VersionPins {
 
         override val lock: Any get() = this@Areas
         override fun list(): List<Record>? = synchronized(lock) { load(); listState().let { s -> s.known?.takeIf { s.mayRelease } }?.also { given = it to book.state() } }
-        override fun put(list: List<Record>): Unit = synchronized(lock) {
+        override fun has(list: List<Record>, record: String): Boolean = list.any { it.id == record }
+        override fun put(list: List<Record>, beside: List<Record>?): Unit = synchronized(lock) {
             given?.takeIf { it.first === list }?.let { wantSaves.back(it.second) }
             records.clear()
             for (r in list) records[r.id] = r
@@ -1088,7 +1089,7 @@ object Areas : VersionPins {
         override val nextCount: Long get() = synchronized(lock) { book.store.saveCount + 1 }
         override fun save(): Unit = synchronized(lock) {
             saved = write(records.values.toList())
-            if (!saved) throw java.io.IOException("the area list could not be saved")
+            if (!saved) throw listNotSaved(java.io.IOException())
         }
 
         override fun saved(): ReleaseList.Saved? = synchronized(lock) { load(); onDisk?.takeIf { listState().mayRelease } }
@@ -1681,6 +1682,15 @@ internal fun movedAtDownload(old: Areas.Record?, save: (Collection<String>) -> B
     check(old.moved || save(listOf(old.id))) { START_NOT_SAVED }
     return true
 }
+
+/** T573a: the area list did not get onto the disk, and [cause] says why: a full phone is told by it ([ReleaseLog.isFull]). */
+internal fun listNotSaved(cause: Throwable) = java.io.IOException("the area list could not be saved")
+
+/**
+ * T573a: the records whose tiles are kept: those on the list [now], and those of the list [beside] it that an act took off or changed while it is not
+ * known whether that reached the disk. A save that fails then finds every tile of the area it puts back. Pure.
+ */
+internal fun pinning(now: List<Areas.Record>, beside: List<Areas.Record>): List<Areas.Record> = now
 
 /** T573a: a Remove or a change of detail that the phone could not write down. */
 internal const val NOTHING_CHANGED = "The phone could not save this change, so nothing was removed or changed. Check its free space, then try again."

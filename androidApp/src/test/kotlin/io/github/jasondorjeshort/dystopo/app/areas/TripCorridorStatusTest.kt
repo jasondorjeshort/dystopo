@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 class TripCorridorStatusTest {
     private val m = ContourUnits.METERS
     private val ft = ContourUnits.FEET
-    private fun rec(state: String, pinned: Boolean = true, bytes: Long = 42L * 1_048_576, error: String? = null) = RecordView(state, pinned, bytes, bytes, error, 1000)
+    private fun rec(state: String, pinned: Boolean = true, bytes: Long = 42L * 1_048_576, error: String? = null, refused: Boolean = false) = RecordView(state, pinned, bytes, bytes, error, 1000, refused)
 
     @Test
     fun eachStateHasItsLineAndActions() {
@@ -18,7 +18,7 @@ class TripCorridorStatusTest {
         assertTrue("12 of 900 tiles" in corridorStatus(1000, false, false, null, rec("downloading"), 12 to 900, m).text)
         assertEquals(listOf("retry", "stop"), corridorStatus(1000, false, false, null, rec("partial", error = "3 tiles could not be fetched"), null, m).actions)
         // Refused when its turn came: nothing of it is here, and it does not say so.
-        assertEquals(CorridorStatus("refused", "Not downloaded: over the budget", listOf("retry", "stop")), corridorStatus(1000, false, false, null, rec("partial", bytes = 0L, error = "over the budget"), null, m))
+        assertEquals(CorridorStatus("refused", "Not downloaded: over the budget", listOf("retry", "stop")), corridorStatus(1000, false, false, null, rec("partial", bytes = 0L, error = "over the budget", refused = true), null, m))
         assertEquals(CorridorStatus("queued", "Waiting to download, ${km()} each side", listOf("stop")), corridorStatus(1000, false, true, null, null, null, m))
         val over = corridorStatus(1000, false, false, "Offline maps in the budget would use about 2100 MB, over its 2 GB", null, null, m)
         assertEquals("refused", over.state)
@@ -31,6 +31,19 @@ class TripCorridorStatusTest {
         assertEquals("none", corridorStatus(1000, false, false, null, null, null, m).state)
         // In feet the width reads in miles.
         assertTrue("0.6 mi each side" in corridorStatus(1000, false, false, null, rec("done"), null, ft).text)
+    }
+
+    /** T573a: "Not downloaded" is said of a refusal alone, and no line names a button that the card has not. */
+    @Test
+    fun onlyARefusalReadsNotDownloaded() {
+        fun line(r: RecordView) = corridorStatus(1000, false, false, null, r, null, m)
+        for (waits in listOf(WAITS_FOR_TAP, capTilesLine(OfflineMapList.CONTINUE), capContinueLine(OfflineMapList.CONTINUE), capContinueLine(OfflineMapList.continuePart(2)))) {
+            assertEquals(CorridorStatus("partial", "Not downloaded yet, ${km()} each side", listOf("retry", "stop")), line(rec("partial", bytes = 0L, error = waits)))
+            assertEquals(CorridorStatus("partial", "Downloaded in part, ${km()} each side", listOf("retry", "stop")), line(rec("partial", error = waits)))
+        }
+        assertEquals("Not downloaded yet, ${km()} each side: 3 tiles could not be fetched.", line(rec("partial", bytes = 0L, error = "3 tiles could not be fetched.")).text)
+        assertEquals("Not downloaded yet, ${km()} each side", line(rec("pending", bytes = 0L)).text)
+        assertEquals("Downloaded in part, ${km()} each side: over the budget", line(rec("partial", error = "over the budget", refused = true)).text)
     }
 
     @Test
