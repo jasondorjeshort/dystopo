@@ -1,0 +1,222 @@
+package io.github.jasondorjeshort.dystopo.app.areas
+
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
+import io.github.jasondorjeshort.dystopo.app.blocks.isTile
+import io.github.jasondorjeshort.dystopo.app.online.DirectSources
+import io.github.jasondorjeshort.dystopo.app.online.Fetch
+import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockTile
+import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
+import java.util.concurrent.locks.ReentrantLock
+
+/**
+ * T573a: what the loop waits for before it asks its source for an area, in this order: the routes of the area that came just before are
+ * built ([building]); the app may use the network now ([mayAsk]: it is on screen, or the system gave its job one); the tiles on the phone
+ * are counted ([counted]), without which it would fetch what is there; and the source has said what it serves ([known]), without which
+ * everything held would look older. Who ends a wait wakes the loop: the build, the job or the opening, the count; for the versions
+ * [later] is asked for another wake.
+ *
+ * The source is asked what it serves ([ask]) for the first area of a run and once a [RETRY_MS] after that, and after a tap at once
+ * ([tapped]), whatever it answered a moment ago.
+ */
+internal class LoopGate(
+    private val building: () -> Boolean,
+    private val mayAsk: () -> Boolean,
+    private val counted: () -> Boolean,
+    private val known: () -> Boolean,
+    private val ask: () -> Unit,
+    private val later: (delayMs: Long) -> Unit,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    enum class Wait { BUILD, NETWORK, COUNT, VERSIONS }
+
+    /** What it waited for when it was asked last; null: nothing. */
+    @Volatile var waitsFor: Wait? = null
+        private set
+
+    private var askedAt = 0L
+    @Volatile private var anew = true
+
+    /** The user asked for something: the next [ready] tries the source, though it was away a moment ago. */
+    fun tapped() { anew = true }
+
+    fun ready(): Boolean = TODO("T573a")
+
+    companion object {
+        const val RETRY_MS = 60_000L
+    }
+}
+
+/** T573a: whether [fetcher]'s first source has said what it serves: its versions, that it has none (an older server), or it is the phone's own reader. */
+internal fun versionsKnown(fetcher: OnlineFetcher): Boolean = TODO("T573a")
+
+/**
+ * T573a: the phone's online source as the loop asks it. A tile is asked of the first source and nowhere else; the phones nearby are asked by
+ * the block ([peers]). [ready] is the loop's gate; [drop] takes a cached answer that is no tile out of the cache, by route and path;
+ * [coarse] does so with an elevation tile that a map view kept as a copy of a shallower one, and says so (T398); [around] is put round each
+ * block; [told] hears every answer.
+ */
+internal class OnlineSource(
+    private val fetcher: OnlineFetcher,
+    private val ready: () -> Boolean,
+    private val drop: (route: String, path: String) -> Unit,
+    private val coarse: (route: String, path: String, got: Fetch) -> Boolean = { _, _, _ -> false },
+    private val deepest: Int = BlockLayer.ELEVATION.deepest,
+    private val around: ((() -> Unit) -> Unit) = { it() },
+    private val told: (BlockGather.Tile, Fetch) -> Unit = { _, _ -> },
+) : LoopSource {
+    private val own = fetcher.sourceList.first()
+    override val public: Boolean get() = fetcher.server == DirectSources.SERVER
+
+    override fun copyOf(layer: BlockLayer): String = own.prefix(layer.route)
+    override fun ready(): Boolean = ready.invoke()
+    override fun get(t: BlockGather.Tile): Fetch = from(own, t).also { told(t, it) }
+    override val elevationDeepest: Int get() = deepest
+
+    override fun takes(t: BlockGather.Tile, tile: BlockTile): Boolean =
+        !public || t.key.layer != BlockLayer.ELEVATION || tile.bytes?.let { DirectSources.coarserThanDownload(t.z, it, deepest) } != true
+
+    /** A phone that does not answer is not asked again for that block. */
+    override val peers: List<BlockGather.From> get() = fetcher.sourceList.filter { it.peer && it !== own }.map { s ->
+        BlockGather.From({ s.prefix(it.route) }) { tiles, answer ->
+            for (t in tiles) {
+                val got = from(s, t)
+                if (got is Fetch.Hit) told(t, got) // what it does not have is no failure
+                if (!answer(t, if (got is Fetch.Missing) Fetch.Unavailable("not on that phone") else got) || got !is Fetch.Hit) break
+            }
+        }
+    }
+
+    override fun <T> during(gather: () -> T): T {
+        var out: Result<T>? = null
+        around { out = runCatching(gather) }
+        return out!!.getOrThrow()
+    }
+
+    private fun from(s: OnlineFetcher.Source, t: BlockGather.Tile): Fetch = TODO("T573a")
+}
+
+/**
+ * T573a (ADR 0089 item 9): what a tap on an area does, before the loop hears of it. In this order, so that a kill between any two leaves
+ * something that can stand: it is refused, and nothing has changed but the reason on its row; the record is written, a new one as
+ * "pending"; the tap is stored. A new record without its tap goes on by itself on a server, and on the public host waits for another.
+ */
+internal class LoopTaps(
+    private val book: AreaBook,
+    private val app: LoopApp,
+    private val records: LoopRecords,
+    /** Stores the tap and wakes the loop ([Reconciler.tap]). */
+    private val tap: (id: String, by: Asks.By) -> Boolean,
+) {
+    /**
+     * [r] is asked for ([askedRecord]). [counted]: what is on the phone is known, so that the budget can be asked now; else the loop asks it when its turn comes.
+     * @throws AreaDownload.BudgetRefused it does not fit
+     * @throws AreaDownload.CapRefused more map tiles than the public source allows, of what is not fetched in part
+     * @throws IllegalStateException the phone could not write it down
+     */
+    fun start(r: Areas.Record, by: Asks.By = Asks.By.USER, counted: Boolean = true) {
+        TODO("T573a")
+    }
+
+    private fun refused(old: Areas.Record, why: String, stop: String) {
+        book.update(old.id) { it.copy(error = why, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = stop, budgetMb = app.budgetMb, nextAt = 0L)) }
+    }
+
+    /**
+     * On the public host an area larger than one tap allows is fetched in part, tap by tap. Not so a trip's corridor, a roads row and
+     * added detail: half of one of these is of no use, and it can be asked for smaller.
+     */
+    private fun capOf(r: Areas.Record): String? = if (!app.public) null else when {
+        r.raise != null -> raiseCapRefusalLine(app.cost(r).mapTiles)
+        r.tripId != null || RoadsLayer.roadsOnly(r.area) -> capRefusalLine(app.cost(r).mapTiles, lessDetailHelps(r.area))
+        else -> null
+    }
+
+    companion object {
+        const val UNREADABLE = "the list of areas cannot be read"
+    }
+}
+
+/**
+ * T573a: the record of [area] once it is asked for; [old] is the one it has. An area that is there keeps all it holds and stays finished if
+ * it is. Added detail that waited begins. The cancel is the loop's to take back ([Reconciler.tap]). Pure.
+ */
+internal fun askedRecord(old: Areas.Record?, area: AreaOfInterest, name: String, source: String, now: Long, tripId: String? = null, contours: Boolean = false): Areas.Record = TODO("T573a")
+
+/** T573a: the areas whose tap waits for its turn, the oldest first; [at]: the one at work; [there]: whether an area is on the list. Pure. */
+internal fun waitingTaps(taps: List<Asks.Tap>, at: String?, there: (String) -> Boolean): List<String> = TODO("T573a")
+
+/**
+ * T573a: fills the [AreaDownload.Job] that the notification, the rows and the trips look at from the pass under way: its tiles and how many
+ * of them need nothing more are the area's by its blocks ([AreaStanding]), so an update that finds nearly everything there begins near its
+ * end. Counting them takes a while over a large area, so it is done when a tile comes, at most once a second and in a twentieth of the time.
+ */
+internal class LoopProgress(private val standing: (id: String) -> AreaStanding?, private val now: () -> Long = System::currentTimeMillis) {
+    private val counting = ReentrantLock()
+    private var countedAt = 0L
+    private var took = 0L
+
+    fun begin(r: Areas.Record, source: String, auto: Boolean, trigger: String): AreaDownload.Job = TODO("T573a")
+
+    /** The source, or a phone nearby, answered. */
+    fun told(j: AreaDownload.Job, t: BlockGather.Tile, f: Fetch) {
+        when (f) {
+            is Fetch.Hit -> {
+                val n = f.bytes.size.toLong()
+                if (f.cached) {
+                    j.cached.incrementAndGet()
+                    j.cachedBytes.addAndGet(n)
+                } else {
+                    j.fetched.incrementAndGet()
+                    j.bytes.addAndGet(n)
+                    if (j.auto != null) j.countedBytes.addAndGet(n)
+                    if (j.direct && t.key.layer == BlockLayer.MAP) j.vectorBytes.addAndGet(n)
+                }
+            }
+            Fetch.Missing -> j.missing.incrementAndGet()
+            is Fetch.Unavailable -> j.failed.incrementAndGet()
+        }
+        count(j)
+    }
+
+    private fun count(j: AreaDownload.Job, always: Boolean = false) {
+        if (!counting.tryLock()) return
+        try {
+            val at = now()
+            if (!always && at - countedAt in 0 until maxOf(EVERY_MS, REST * took)) return
+            val s = standing(j.id)
+            countedAt = now()
+            took = (countedAt - at).coerceAtLeast(0L)
+            if (s == null) return
+            j.planned.set(s.tiles.toInt())
+            j.done.set(s.tilesDone.toInt())
+        } finally {
+            counting.unlock()
+        }
+    }
+
+    /** The pass is over, and [r] is written; null: the area went. */
+    fun end(j: AreaDownload.Job, r: Areas.Record?, end: Reconciler.Ended) {
+        count(j, always = true)
+        j.finishedAt = now()
+        j.error = r?.error
+        if (end.reason == Reconciler.Reason.PAUSED) j.pausedBy = RESUME_PAUSED
+        if (end.reason == Reconciler.Reason.NETWORK) { j.stalled = end.why ?: RESUME_STALLED; j.stalledByNetwork = true }
+        if (end.reason == Reconciler.Reason.FULL) j.full = true
+        if (end.reason == Reconciler.Reason.GRANT) j.capStopped = true
+        if (end.reason == Reconciler.Reason.DAY) j.limitStopped = true
+        j.cancelled = end.reason == Reconciler.Reason.CANCELLED
+        j.state = when {
+            r == null || end.reason == Reconciler.Reason.GONE || end.reason == Reconciler.Reason.CANCELLED -> "cancelled"
+            end.reason == Reconciler.Reason.DONE && end.whole -> "done"
+            else -> "partial"
+        }
+    }
+
+    private companion object {
+        const val EVERY_MS = 1000L
+        const val REST = 20L
+    }
+}

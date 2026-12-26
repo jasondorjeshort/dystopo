@@ -20,6 +20,9 @@ internal interface AreaBook {
     /** The record of [id] as [by] makes it, in memory and on the disk; one that [by] leaves as it is is not written. Null: there is none. */
     fun update(id: String, by: (Areas.Record) -> Areas.Record): Areas.Record?
 
+    /** [r] in the place of the record of its id, or as a new one, in memory and on the disk. */
+    fun put(r: Areas.Record)
+
     /** Whether the last change reached the disk. */
     val saved: Boolean
 
@@ -64,8 +67,8 @@ internal interface LoopApp {
     /** It is over, and [r] is written; null: the area went meanwhile. */
     fun ended(id: String, r: Areas.Record?, end: Reconciler.Ended, auto: Boolean) = Unit
 
-    /** [adds] bytes come and [replaces] go; [elevationOnly]: no map tile is among them. */
-    class Cost(val adds: Long, val replaces: Long = 0L, val elevationOnly: Boolean = false)
+    /** [adds] bytes come and [replaces] go; [elevationOnly]: no map tile is among them; else [mapTiles] of them are. */
+    class Cost(val adds: Long, val replaces: Long = 0L, val elevationOnly: Boolean = false, val mapTiles: Long = 0L)
 
     class Held(val bytes: Long, val tiles: Int)
 }
@@ -132,11 +135,6 @@ internal class LoopRecords(
             throw IOException("the area list could not be saved")
         }
         before.cancelled
-    }
-
-    /** The user taps [id]: what an earlier try left on its record goes. The parts of an area saved in parts are its blocks. */
-    fun tapped(id: String) {
-        book.update(id) { it.copy(error = null, autoResume = null, parts = null) }
     }
 
     override fun began(area: LoopArea, tap: Asks.Tap?): Boolean {
@@ -247,6 +245,9 @@ internal class LoopRecords(
 
 /** T573a: whether [this] is finished: all of it was fetched once, at the detail it holds. A started raise is not, nor an area in parts before its last. */
 internal val Areas.Record.isWhole: Boolean get() = state == "done" && raise?.deferred != false && parts?.let { it.updating || it.saved >= it.count } != false
+
+/** T573a: a record that is asked for: what an earlier try left on it goes. The parts of an area saved in parts are its blocks. */
+internal fun Areas.Record.tapped(): Areas.Record = copy(error = null, autoResume = null, parts = null)
 
 /** T573a: the state of a record that nothing runs for. */
 private val Areas.Record.cutState: String get() = if (isWhole) state else "partial"

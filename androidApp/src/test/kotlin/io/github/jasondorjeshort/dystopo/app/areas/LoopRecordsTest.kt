@@ -19,14 +19,14 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** T573a: what the loop reads of a record and writes into it ([LoopRecords]), with a list in memory. A box at Mount Rainier, public. */
-class LoopRecordsTest {
+internal class LoopRecordsTest {
     private val dir: File = Files.createTempDirectory("loop-records").toFile()
     private val mb = 1024L * 1024L
 
     @AfterTest
     fun cleanup() { dir.deleteRecursively() }
 
-    private class Book : AreaBook {
+    internal class Book : AreaBook {
         override val lock = Any()
         var all: List<Areas.Record> = emptyList()
         var readable = true
@@ -48,12 +48,19 @@ class LoopRecordsTest {
             return new
         }
 
+        override fun put(r: Areas.Record) {
+            all = if (all.any { it.id == r.id }) all.map { if (it.id == r.id) r else it } else all + r
+            saved = disk
+            count++
+            writes += r
+        }
+
         override fun remove(id: String) { all = all.filterNot { it.id == id } }
 
         fun one() = all.single()
     }
 
-    private class App(val book: Book) : LoopApp {
+    internal class App(val book: Book) : LoopApp {
         var gate = false
         override var budgetMb = 1024L
         override val pinnedBytes: Long get() = book.all.filter { it.pinned }.sumOf { it.bytes }
@@ -86,10 +93,11 @@ class LoopRecordsTest {
         val loop = LoopRecords(book, app, asks) { clock }
 
         fun area() = loop.list()!!.areas.single()
+        fun tapped(id: String) { book.update(id) { it.tapped() } }
 
         /** One pass as the loop makes it; null when the record refuses it. */
         fun pass(reason: Reconciler.Reason, left: Int? = 0, tap: Boolean = false, back: Int = 0, fetched: Int = 0, failed: Int = 0, edges: Int = 0, silent: Boolean = false, why: String? = null): Areas.Record? {
-            val t = if (!tap) null else { loop.tapped(book.one().id); asks.tap(book.one().id) }
+            val t = if (!tap) null else { tapped(book.one().id); asks.tap(book.one().id) }
             val a = area()
             if (!loop.began(a, t)) return null
             clock += 5_000
@@ -272,6 +280,16 @@ class LoopRecordsTest {
         assertNotNull(q.pass(Reconciler.Reason.DONE))
     }
 
+    /** Added detail that does not fit leaves the area finished at the detail it holds, and Start is there again. */
+    @Test
+    fun aRefusedRaiseIsLeftForLater() {
+        val p = phone(rec("partial", bytes = 100 * mb).copy(raise = raise))
+        p.app.cost = LoopApp.Cost(2048 * mb)
+        assertNull(p.pass(Reconciler.Reason.DONE, tap = true))
+        p.book.one().let { assertEquals(listOf<Any?>("done", true, null), listOf(it.state, it.raise!!.deferred, it.autoResume)); assertNotNull(it.error) }
+        assertTrue(p.area().done)
+    }
+
     @Test
     fun anUpdateOfTheElevationAloneSaysSoInItsRefusal() {
         val p = phone(rec(bytes = 1000 * mb))
@@ -294,7 +312,7 @@ class LoopRecordsTest {
     @Test
     fun aTapForgetsWhatStoppedTheLastOne() {
         val p = phone(rec("partial").copy(error = "x", autoResume = AutoResume(failures = 5, stopped = AutoResume.STOP_FAILURES), parts = Areas.Record.Parts(3, 1)))
-        p.loop.tapped("a")
+        p.tapped("a")
         p.book.one().let { assertTrue(it.error == null && it.autoResume == null && it.parts == null) }
         assertTrue(p.area().resumes)
     }
@@ -304,7 +322,7 @@ class LoopRecordsTest {
         for (update in listOf(true, false)) for (tiles in listOf(true, false)) {
             val p = phone(rec(if (update) "done" else "partial"))
             p.app.public = true
-            p.loop.tapped("a")
+            p.tapped("a")
             val t = p.asks.tap("a")
             val a = p.area()
             assertTrue(p.loop.began(a, t))
@@ -340,7 +358,7 @@ class LoopRecordsTest {
     fun aDownloadThatKeepsFailingStopsAfterFive() {
         for (update in listOf(false, true)) {
             val p = phone(rec(if (update) "done" else "partial"))
-            p.loop.tapped("a")
+            p.tapped("a")
             val t = p.asks.tap("a")
             fun once(fetched: Int): Areas.Record {
                 val a = p.area()
