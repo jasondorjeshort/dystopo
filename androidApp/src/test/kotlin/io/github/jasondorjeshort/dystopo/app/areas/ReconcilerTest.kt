@@ -1103,6 +1103,82 @@ class ReconcilerTest {
         assertTrue(p.recs.single().done)
     }
 
+    /** A stop in the middle keeps the tap, and the next start asks for nothing twice. */
+    @Test
+    fun aPauseKeepsTheTap() {
+        val w = World()
+        val p = phone(w, a)
+        p.tap("a")
+        w.script = { n -> if (n == 5) p.loop.pause() }
+        p.rest()
+        assertEquals(Reconciler.Reason.PAUSED, p.ends.last().reason)
+        assertEquals(listOf("a"), p.asks.all.map { it.area })
+        w.script = {}
+        p.rest()
+        assertTrue(p.recs.single().done)
+        assertEquals(tilesOf(asked(a)).size, w.requests.size)
+        assertEquals(w.requests.size, w.requests.distinct().size)
+    }
+
+    /** Only the elevation is newer: no map tile is asked for. */
+    @Test
+    fun anElevationUpdateAsksNoMapTile() {
+        val w = World()
+        val p = phone(w)
+        w.fill(p, a)
+        w.requests.clear()
+        w.dem = "d2"
+        p.tap("a")
+        p.rest()
+        assertTrue(w.requests.isNotEmpty() && w.requests.all { "@d2/" in it }, w.requests.take(3).toString())
+        p.assertMet("renewed")
+    }
+
+    /** What the app asks for itself, or renews by itself, is counted for no tap of the user's. */
+    @Test
+    fun aRoadsRowSpendsNoTapOfTheUser() {
+        val w = World().apply { public = true; schema = MapSchema.PUBLIC }
+        val p = phone(w, Rec("r", roads = true), a)
+        assertTrue(p.loop.tap("r", Asks.By.APP))
+        w.clock += 1_000
+        p.tap("a")
+        var looked = 0
+        w.script = { _ ->
+            if (p.loop.at == "r") {
+                looked++
+                assertEquals(emptyMap(), p.asks.of("a")!!.spent)
+            }
+        }
+        p.rest()
+        assertTrue(looked > 0 && p.recs.all { it.done })
+    }
+
+    @Test
+    fun anAutomaticPassNeverSpendsATap() {
+        val w = World()
+        val p = phone(w)
+        w.fill(p, a, b)
+        w.map = "v2"
+        w.automatic = true
+        // The user taps the other one while the app renews the first by itself.
+        var first: String? = null
+        fun other() = if (first == "a") "b" else "a"
+        w.script = { _ ->
+            if (first == null) {
+                first = p.loop.at
+                p.loop.tap(other())
+            }
+            if (p.loop.at == first) assertEquals(emptyMap(), p.asks.of(other())?.spent.orEmpty())
+        }
+        p.loop.opened()
+        p.rest()
+        p.rest()
+        assertEquals(Reconciler.Cause.REFRESH, p.causes.first())
+        assertTrue(Reconciler.Cause.TAP in p.causes)
+        p.assertMet("both renewed")
+        assertEquals(0, p.asks.all.size)
+    }
+
     /** The area whose refresh was cancelled stays as it is, whatever day it is and however often the app is opened; a tap takes the cancel back for good. */
     @Test
     fun nothingButATapTakesACancelBack() {
@@ -1427,6 +1503,34 @@ class ReconcilerTest {
             }
             assertTrue(held in 2 until at.size, "update $update: $held of ${at.size}")
         }
+    }
+
+    /** A cancelled area that is removed leaves nothing of the cancel to one that comes with the same id: a country's roads row. */
+    @Test
+    fun aRemovedAreaTakesItsCancelAlong() {
+        val w = World()
+        val p = phone(w, a)
+        p.tap("a")
+        p.cancel("a")
+        p.remove("a")
+        p.loop.removed("a")
+        p.rest()
+        p.add(a)
+        assertTrue(p.loop.tap("a", Asks.By.APP))
+        p.rest()
+        assertTrue(p.recs.single().done)
+    }
+
+    /** Removed while it is at work: its pass ends and its tap goes along. */
+    @Test
+    fun aRemoveTakesItsTapAlong() {
+        val x = World()
+        val q = phone(x, a)
+        x.script = { n -> if (n == 5) { q.releases.act(ReleaseLog.Kind.REMOVE, "a") { emptyList() }; q.loop.removed("a") } }
+        q.tap("a")
+        q.rest()
+        assertEquals(listOf(0, 0), listOf(q.asks.all.size, q.recs.size))
+        assertTrue(x.requests.size < tilesOf(asked(a)).size, "it stopped: ${x.requests.size}")
     }
 
     /** Download, Cancel, Download: the second tap is served, whatever becomes of the process; the app's own tap takes no cancel back. */

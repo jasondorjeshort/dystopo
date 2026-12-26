@@ -192,7 +192,21 @@ object OfflineMapList {
          * its record.
          */
         val standings: Map<String, AreaStanding> = emptyMap(),
+        /** T573a: of [areaQueued], the finished areas whose Update began and was cut short: it goes on by itself, and the row says why it stopped. */
+        val areaCut: Set<String> = emptySet(),
+        /** T573a: the areas whose tiles are still being moved into blocks: a tap on one waits for that. */
+        val tidying: Set<String> = emptySet(),
+        /** T573a: when the loop asks its source again after a lost network; null: it may now. */
+        val opensAt: Long? = null,
+        /** T573a: the system stopped the downloads, so nothing goes on until its job or the user begins them again. */
+        val stopped: Boolean = false,
+        /** T573a: why the loop could not begin at all, for the rows of the areas that wait for it. */
+        val trouble: String? = null,
     )
+
+    fun waits(waiting: Collection<String>, records: List<Areas.Record>, tidying: Set<String>): Pair<Set<String>, Set<String>> = emptySet<String>() to emptySet<String>()
+
+    const val QUEUED_FOR_TIDYING = ""
 
     /** T573a (ADR 0031, listed for the owner): a finished area of which some was never fetched, or is gone: its row stays [SAVED] and offers [UPDATE]. */
     const val SOME_MISSING = "Some of it is not on this phone yet. Update fetches the rest."

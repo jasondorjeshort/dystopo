@@ -63,7 +63,7 @@ object BlockMigration {
  * A pause of the mover's own (a download, a navigation, a recording) stays inside [during] only if it goes on by itself afterwards.
  * An area whose own download runs is not ahead, however the mover stands: **the mover gives way**, or each would wait for the other.
  */
-internal class MoveAhead(private val downloads: (areaId: String) -> Boolean) {
+internal class MoveAhead(private val passed: () -> Unit = {}, private val downloads: (areaId: String) -> Boolean) {
     @Volatile private var areas: Set<String> = emptySet()
 
     fun pending(areaId: String): Boolean = areaId in areas && !downloads(areaId)

@@ -834,6 +834,72 @@ class OfflineMapListTest {
         }
     }
 
+    /** S-5: a tap on an area whose tiles are being moved waits, and says for what. */
+    @Test
+    fun aTapWaitsForTheTidying() {
+        val i = L.Inputs(areaQueued = setOf("a0001"), tidying = setOf("a0001"), indexing = true)
+        val row = rowOf(inBlocks, stands(speaks = false), i)
+        assertEquals(L.UPDATE_QUEUED, row.state)
+        assertTrue("Starts by itself once the maps on this phone are tidied." in row.detail && L.QUEUED_FOR_COUNT !in row.detail, row.detail.toString())
+        assertEquals(listOf(L.SHOW_ON_MAP, L.REMOVE), row.actions)
+        assertEquals(L.WAITING, rowOf(inBlocks.copy(state = "pending"), null, i).state)
+        assertTrue(L.QUEUED_FOR_TIDYING !in rowOf(inBlocks, null, i.copy(areaQueued = emptySet())).detail)
+        assertTrue("the disk is gone" in rowOf(inBlocks, stands(), L.Inputs(areaQueued = setOf("a0001"), trouble = "the disk is gone")).detail)
+    }
+
+    /** S-8: an Update cut short goes on by itself, and the row says why it stopped and when it goes on. */
+    @Test
+    fun anUpdateCutShortSaysWhyAndGoesOn() {
+        val r = inBlocks.copy(error = RESUME_STALLED)
+        val both = setOf("a0001")
+        assertEquals(both to both, L.waits(listOf("a0001"), listOf(r), emptySet()))
+        assertEquals(both to emptySet<String>(), L.waits(listOf("a0001"), listOf(inBlocks), emptySet()))
+        assertEquals(both to emptySet<String>(), L.waits(listOf("a0001"), listOf(r), both), "it waits for the tidying")
+        assertEquals(emptySet<String>() to emptySet<String>(), L.waits(listOf("a0001"), listOf(r.copy(state = "partial")), emptySet()), "S-16: its record says it")
+        assertEquals(emptySet<String>() to emptySet<String>(), L.waits(emptyList(), listOf(r), emptySet()))
+        val i = L.Inputs(areaQueued = both, areaCut = both, opensAt = 90_000L, now = 0L)
+        val row = rowOf(r, stands(newer = 3), i)
+        assertEquals(L.UPDATE_QUEUED, row.state)
+        assertTrue(RESUME_STALLED in row.detail && "Continues by itself in about 2 min" in row.detail, row.detail.toString())
+        assertEquals(listOf(L.SHOW_ON_MAP, L.UPDATE_NOW, L.REMOVE), row.actions)
+        // After a stop by the system it goes on with the system's job, else with the user: then no line says that it would.
+        fun line(byItself: Boolean) = rowOf(r.copy(error = RESUME_PAUSED), stands(newer = 3), i.copy(stopped = true, byItself = byItself)).detail
+        assertTrue(line(true).any { it.startsWith("Continues") } && RESUME_PAUSED in line(true))
+        assertTrue(line(false).none { it.startsWith("Continues") } && RESUME_PAUSED in line(false))
+        // S-16: the same for an unfinished one.
+        val open = inBlocks.copy(state = "partial", error = RESUME_STALLED)
+        assertTrue("Continues in about 2 min while Dystopo is open" in rowOf(open, null, L.Inputs(opensAt = 90_000L, now = 0L, byItself = false)).detail)
+        assertTrue(rowOf(open, null, L.Inputs(stopped = true, byItself = false)).detail.none { it.startsWith("Continues") })
+    }
+
+    /** S-11 and S-12: a finished area whose Update stopped for good has lost nothing: it reads Update available, with the reason. */
+    @Test
+    fun aStoppedUpdateReadsUpdateAvailable() {
+        for (line in listOf(capTilesLine(L.UPDATE), capContinueLine(L.UPDATE), UPDATE_STOPPED, "3 tiles could not be fetched.")) {
+            val r = inBlocks.copy(error = line, autoResume = AutoResume(stopped = AutoResume.STOP_CAP))
+            for (s in listOf(stands(newer = 3), stands(lacking = 3), stands(3, 3))) for (behind in listOf(emptySet(), setOf("a0001"))) {
+                val row = rowOf(r, s, L.Inputs(older = mapOf("a0001" to false), elevationBehind = behind))
+                assertEquals(L.UPDATE_AVAILABLE, row.state, "$line ${s.json()}")
+                assertTrue(line in row.detail && L.UPDATE in row.actions && L.RETRY !in row.actions && L.SOME_MISSING !in row.detail, "$row")
+            }
+            // Meanwhile all of it came another way, by another area's download.
+            val row = rowOf(r, stands())
+            assertEquals(L.SAVED, row.state)
+            assertTrue(line !in row.detail && L.DOWNLOAD_AGAIN in row.actions, "$row")
+        }
+    }
+
+    /** S-14 and S-15: on the public map source an unfinished area goes on with a tap, and does not say that it would by itself. */
+    @Test
+    fun anUnfinishedAreaWithoutATapWaitsForOne() {
+        for (line in listOf(WAITS_FOR_TAP, capTilesLine(L.CONTINUE), capContinueLine(L.CONTINUE))) {
+            val row = rowOf(inBlocks.copy(state = "partial", error = line, autoResume = AutoResume(stopped = AutoResume.STOP_CAP)), stands(lacking = 40, speaks = false))
+            assertEquals(L.PART_SAVED, row.state)
+            assertTrue(line in row.detail && L.CONTINUE in row.actions && L.RETRY !in row.actions, "$row")
+            assertTrue(row.detail.none { it.startsWith("Continues") }, "$row")
+        }
+    }
+
     /** Every record beside every standing gives one row of the table's words, and S 1 only where the row offers Update. */
     @Test
     fun everyRecordAndStandingHasOneRow() {

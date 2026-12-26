@@ -511,6 +511,69 @@ internal class LoopRecordsTest {
         }
     }
 
+    /** The size and the tiles in the record are those of the blocks, during a pass too; an automatic refresh writes nothing before its end. */
+    @Test
+    fun theRecordsFiguresAreTheStores() {
+        val p = phone(rec("pending"))
+        p.tapped("a")
+        p.asks.tap("a")
+        val area = p.area()
+        assertTrue(p.loop.began(area, p.asks.of("a"), Reconciler.Cause.TAP))
+        fun figures() = p.book.one().let { it.bytes to it.tiles }
+        p.app.held = LoopApp.Held(300L, 3)
+        p.loop.size("a")
+        assertEquals(0L to 0, figures(), "not at every tile")
+        p.clock += 2_000
+        p.loop.size("a")
+        assertEquals(300L to 3, figures())
+        p.app.held = LoopApp.Held(900L, 9)
+        p.loop.size("a")
+        assertEquals(300L to 3, figures())
+        p.loop.ended(area, Reconciler.Ended(Reconciler.Reason.DONE, p.asks.of("a"), 0, 0, 6, 0, 0, false, null, false, 0))
+        assertEquals(900L to 9, figures())
+        p.clock += 60_000
+        p.app.held = LoopApp.Held(1L, 1)
+        p.loop.size("a")
+        assertEquals(900L to 9, figures(), "nothing is under way")
+        assertTrue(p.loop.began(p.area(), null, Reconciler.Cause.REFRESH))
+        p.clock += 60_000
+        p.loop.size("a")
+        assertEquals(900L to 9, figures())
+    }
+
+    /** What an older app saved in parts is in blocks: what is left of it waits for a tap as one area, on a server too. */
+    @Test
+    fun anAreaSavedInPartsWaitsAsOne() {
+        val parts = Areas.Record.Parts(3, saved = 1)
+        for (public in listOf(false, true)) {
+            fun after(r: Areas.Record): Areas.Record {
+                val p = phone(r)
+                p.app.public = public
+                p.loop.waitForTaps()
+                assertFalse(public && p.area().resumes)
+                return p.book.one()
+            }
+            after(rec("partial").copy(parts = parts)).let {
+                assertEquals(listOf(null, "partial", AutoResume.STOP_CAP, if (public) WAITS_FOR_TAP else null), listOf(it.parts, it.state, it.autoResume?.stopped, it.error))
+            }
+            // Between two parts an older app calls it done.
+            assertEquals("partial", after(rec().copy(parts = parts)).state)
+            assertEquals(rec(), after(rec().copy(parts = parts.copy(updating = true))))
+            assertEquals("Stopped at 50 MB", after(rec("partial").copy(parts = parts, error = "Stopped at 50 MB")).error)
+            // One that was under way goes on where it may.
+            assertEquals(if (public) AutoResume.STOP_CAP else null, after(rec("downloading").copy(parts = parts.copy(started = true))).autoResume?.stopped)
+        }
+    }
+
+    /** Added detail that no tap asks for is left for later: the area is whole at the detail it had. */
+    @Test
+    fun addedDetailWithoutATapIsLeftForLater() {
+        val p = phone(rec("partial").copy(raise = raise))
+        p.app.public = true
+        p.loop.waitForTaps()
+        p.book.one().let { assertEquals(listOf("done", true, null), listOf(it.state, it.raise?.deferred, it.error)) }
+    }
+
     @Test
     fun aRemovedAreaIsOnlyToldOf() {
         val p = phone(rec("partial"))

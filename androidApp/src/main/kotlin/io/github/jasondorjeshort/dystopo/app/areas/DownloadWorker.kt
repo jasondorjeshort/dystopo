@@ -803,3 +803,5 @@ internal fun stopReasonName(reason: Int): String = when (reason) {
  * while the other run's line counts on). Pure, tested.
  */
 internal fun builtElsewhere(id: String, buildingId: String?, busy: Boolean): Boolean = busy && buildingId == id
+
+internal fun loopDelay(records: List<Areas.Record>, now: Long, budgetMb: Long, waiting: Boolean, opensAt: Long?): Long? = null

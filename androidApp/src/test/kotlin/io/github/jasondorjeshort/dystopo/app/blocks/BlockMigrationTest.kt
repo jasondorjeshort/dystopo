@@ -740,6 +740,18 @@ class BlockMigrationTest {
         assertFalse(BlockMigration.ahead.pending("a"), "no mover runs in this process")
     }
 
+    /** Whoever waits for the mover hears of each area it has passed, and of its end; the area is no longer ahead by then. */
+    @Test
+    fun whoWaitsHearsThatAnAreaWasPassed() {
+        val heard = ArrayList<List<String>>()
+        lateinit var a: MoveAhead
+        a = MoveAhead({ heard += listOf("a", "b").filter { a.pending(it) } }) { false }
+        a.during(listOf("a", "b")) { passed -> passed("a") }
+        assertEquals(listOf(listOf("b"), emptyList()), heard.toList())
+        runCatching { a.during(listOf("a")) { throw IOException("gave up") } }
+        assertEquals(3, heard.size)
+    }
+
     /** With no mover the area's download moves its tiles, and asks the source only for what is on the phone in no place. */
     @Test
     fun aDownloadTakesTheLooseTilesItself() {

@@ -364,6 +364,9 @@ internal class Reconciler(
         wake("cancel")
     }
 
+    /** Area [id] has left the list. */
+    fun removed(id: String) = asks.drop(id)
+
     /**
      * The system wants it to stop, or [theUser] does: what is under way ends, nothing else begins, also between two areas, and a tap stays.
      * The run under way ends whatever wakes the loop meanwhile. The next begins only for the user's own act or, where the user did not stop it, for

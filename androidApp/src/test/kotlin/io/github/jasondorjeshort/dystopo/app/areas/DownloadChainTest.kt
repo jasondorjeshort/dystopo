@@ -126,5 +126,11 @@ class DownloadChainTest {
         assertEquals(300_000L, chainNext(listOf(record("a", "done")), now, 2048, waiting = true, opensAt = now + 300_000L))
         assertEquals(MIN_STEP_MS, chainNext(listOf(record("a", "partial")), now, 2048, opensAt = now + 1L))
         assertNull(chainNext(listOf(record("a", "done")), now, 2048, opensAt = now + 300_000L), "nothing waits")
+        // The same after a check that began nothing.
+        assertEquals(0L, loopDelay(listOf(record("a", "done")), now, 2048, waiting = true, opensAt = null))
+        assertEquals(300_000L, loopDelay(listOf(record("a", "done")), now, 2048, waiting = true, opensAt = now + 300_000L))
+        assertEquals(300_000L, loopDelay(listOf(record("a", "partial")), now, 2048, waiting = false, opensAt = now + 300_000L))
+        assertEquals(0L, loopDelay(listOf(record("a", "partial")), now, 2048, waiting = false, opensAt = now - 1L))
+        assertNull(loopDelay(listOf(record("a", "done")), now, 2048, waiting = false, opensAt = now + 300_000L))
     }
 }

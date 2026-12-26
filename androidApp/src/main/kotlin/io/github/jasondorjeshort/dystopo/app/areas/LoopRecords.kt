@@ -190,6 +190,8 @@ internal class LoopRecords(
         }
     }
 
+    fun size(id: String) = Unit
+
     override fun ended(area: LoopArea, end: Reconciler.Ended) {
         val auto = area.done && end.tap == null
         val b = under.remove(area.id)
