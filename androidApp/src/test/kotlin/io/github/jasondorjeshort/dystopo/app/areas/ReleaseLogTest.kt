@@ -1,6 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.app.blocks.TileAnswer
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
@@ -491,6 +492,24 @@ class ReleaseLogTest {
             assertEquals(stays, p.store.staged(key).map { p.store.tilesOf(it) }, name)
             assertEquals(listOf<Int?>(13), p.store.copies(key).map { it.copy.depth }, name)
         }
+    }
+
+    /** Tiles below the cut that were found damaged are the file's too: it is written without them, and only then the entry ends. */
+    @Test
+    fun aCutTakesDamagedTilesToo() {
+        val key = wantedBy(listOf("a13")).walk().map { it.first }.first { !it.isTrunk }
+        val above = BlockTiles.index(key, 13, key.x shl 2, key.y shl 2)
+        val below = BlockTiles.index(key, 14, key.x shl 3, key.y shl 3)
+        val whole = content(key, 14)
+        val p = Phone(folder("t", "a", "a13"))
+        val staged = p.store.stage(BlockContent(key, whole.meta, 10, whole.tiles.filterKeys { it == above || it == below }))
+        val file = File(File(p.at, "blocks"), staged.id)
+        file.writeBytes(file.readBytes().also { it[it.size - 1]++ })
+        assertEquals(TileAnswer.Unreadable, p.store.tile(staged, 14, key.x shl 3, key.y shl 3))
+        p.act(remove)
+        assertTrue(p.work(), "an entry stays open")
+        val left = p.store.staged(key).single()
+        assertEquals(listOf(true, false), listOf(above, below).map { p.store.listed(left)!!.has(it) })
     }
 
     /** Storage's Remove: what no area used is named by block, and what one has taken up since stays. */
