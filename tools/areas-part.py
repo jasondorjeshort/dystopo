@@ -42,6 +42,7 @@ be is put back at the end):
 import argparse
 import base64
 import hashlib
+import http.server
 import importlib.util
 import io
 import json
@@ -1307,8 +1308,8 @@ def on_use_problems(r):
 class OnUse:
     """The hike of USE_HIKE over the circles W and E, and what the app shows and builds meanwhile."""
 
-    def __init__(self, ctx):
-        self.ctx, self.ids = ctx, ctx.only("W", "E")
+    def __init__(self, ctx, ids=None):
+        self.ctx, self.ids = ctx, ids or ctx.only("W", "E")
         self.had = set(USE_AREAS)  # the blocks that may have a piece: the areas' own, and each a route asked for
 
     def fresh(self):
@@ -3556,6 +3557,171 @@ def put_parts(dev, area):
         done += 1
     if done != 1:
         raise RuntimeError(f"the area is in {done} files of the list")
+HALF_DELAY_S = 0.3  # before each tile's answer: circle W then takes about a minute
+HALF_AT_WORK_S = 15  # an unfinished area's blocks are looked through every 5 s (WholeBlocks.EVERY_MS)
+HALF_REST_S = 60  # what changed is looked for in the search shards this long after the last look (PlaceSearch.RECHECK_MS)
+
+
+def half_problems(r):
+    """What an area gave, and what was built for it, while it was not finished; then what its end brought (tools/test_areas_part.py)."""
+    out, h, way = [], r["half"], r["way"]
+    if not 2 <= h["whole"] < h["blocks"]:
+        out.append(f"the Cancel was not in the middle: {h['whole']} of {h['blocks']} map blocks are whole")
+    if h["row"]["state"] in (None, "Saved") or any(d.startswith("Routes:") for d in h["row"]["detail"]):
+        out.append(f"the row after the Cancel: {h['row']}")
+    if not h["route"]["distanceM"] or h["route"]["server"]:
+        out.append(f"no route over its whole blocks: {h['route']['error'] or h['route']['message']!r}, by the server: {h['route']['server']}")
+    elif not h["route"]["built"]:
+        out.append("the route built no piece: they were there before anyone wanted them")
+    if h["found"] != SHARDS_NAMES["W"]:
+        out.append(f"{SHARDS_NAMES['W']}, in a whole block of it, is not the first hit of its name but {h['found']}")
+    for what, w in r["work"].items():
+        if w["seconds"] < HALF_AT_WORK_S:
+            out.append(f"{what}: over in {w['seconds']} s: it proves nothing about what a download starts")
+        if w["runs"] > 1 + w["seconds"] / HALF_REST_S:
+            out.append(f"{what}: {w['runs']} runs over the search shards in {w['seconds']} s")
+        if w["builds"]:
+            out.append(f"{what}: the area's routes were built {w['builds']} times before it was finished")
+    if way["replans"] != 1:
+        out.append(f"a route over ground that a download brought was planned again {way['replans']} times at its end")
+    if not way["distanceM"] or not way["again"] or abs(way["distanceM"] - way["again"]) > 1:
+        out.append(f"that route is then {way['distanceM']} m long, and asked anew {way['again']} m")
+    out += [f"circle {n}: its routes were built {b} times once it was finished" for n, b in r["builds"].items() if b != 1]
+    return out
+
+
+class Slow:
+    """The pinned server behind a port of this PC that lets each tile wait, so that a download can be met at work. The phone's server while it is open."""
+
+    def __init__(self, ctx, delay_s):
+        self.ctx, self.back = ctx, ctx.server
+        back = ctx.server.replace("10.0.2.2", "127.0.0.1")
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *_):
+                pass
+
+            def go(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if re.match(r"/(osm|dem)/\d+/", self.path):
+                    time.sleep(delay_s)
+                status, data, headers = standin.passed_on(back, self.command, self.path, body, self.headers)
+                try:
+                    self.send_response(status)
+                    for k, v in headers.items():
+                        self.send_header(k, v)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                except OSError:
+                    self.close_connection = True  # the phone went away
+            do_GET = do_POST = go
+
+        class Server(http.server.ThreadingHTTPServer):
+            daemon_threads, request_queue_size = True, 128
+        self.server = Server(("127.0.0.1", 0), Handler)
+
+    def __enter__(self):
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        try:
+            self.ctx.server = f"http://10.0.2.2:{self.server.server_address[1]}"
+            pin_server(self.ctx, self.ctx.server)
+            self.ctx.ready()
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        self.ctx.server = self.back
+        try:
+            attach(self.ctx.dev)
+            pin_server(self.ctx, self.back)
+        finally:
+            self.server.shutdown()
+            self.server.server_close()
+
+
+def step_unfinished(ctx):
+    """An area whose download was cancelled in the middle is used by its whole blocks: a route builds the pieces it wants there, and a place is
+    found. While a download runs, nothing is built for its area and the search shards are not gone through each time a block comes in; a route
+    over ground that it still brings is planned again once, at its end. The area's own routes are built once, when it is finished."""
+    ctx.clear()
+    find, r = Search(ctx), {"work": {}, "builds": {}}
+
+    def log():
+        code, out = ctx.dev.adb("logcat", "-d", "-s", "DystopoRouting:I", timeout=60)
+        if code:
+            raise RuntimeError(f"reading the log: exit {code} {out.strip()[-200:]}")
+        return out
+
+    def builds(name):
+        return log().count(f"routes for T571 {name}: build started")
+
+    def at_work(name, over, do=lambda: None):
+        """What is built and looked through from circle [name]'s tap until [over], a user searching all the while."""
+        was, before, t0, seen = find.index()["shards"]["runs"], builds(name), time.time(), [0]
+        ctx.ask(f"/areas/{ids[name]}/retry", "POST", 120)
+        do()
+
+        def going():
+            find.hits(SHARDS_NAMES[name])
+            seen[0] = builds(name) - before  # read before the end is looked for, which begins the build
+            return over()
+        got = ctx.until(f"the download of circle {name}", going, 600, 1.0)
+        return got, {"seconds": round(time.time() - t0, 1), "runs": find.index()["shards"]["runs"] - was, "builds": seen[0]}
+
+    def blocks():
+        return ctx.ask(f"/blocks?area={ids['W']}")["area"]["osm"]
+
+    def ended(name):
+        d = ctx.ask("/areas/download")
+        return d if d.get("id") == ids[name] and d.get("state") in ENDED and not tapped(d, ids[name]) else None
+
+    with Slow(ctx, HALF_DELAY_S):
+        ids = {n: ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query(n), "POST", 120)["id"] for n in ("W", "E")}
+        u = OnUse(ctx, ids)
+        try:
+            ctx.ask("/route/areas/reset?files=1", "POST", 60)
+            (a, b), (c, d) = USE_IN_W
+            ctx.ask(f"/camera?lat={(a + c) / 2}&lon={(b + d) / 2}&zoom=13", "POST")  # the blocks under the map come first
+            ctx.still()
+            _, r["work"]["to the Cancel"] = at_work("W", lambda: blocks()["whole"] >= 2)
+            ctx.ask("/areas/download", "DELETE")
+            ctx.until("the Cancel", lambda: ctx.ask(f"/areas/{ids['W']}").get("state") == "cancelled", 60)
+            time.sleep(HALF_AT_WORK_S)
+            h = r["half"] = {k: blocks()[k] for k in ("whole", "blocks")}
+            h["row"] = row_of(ctx, ids["W"])
+            h["route"] = u.hike(ends=USE_IN_W)
+            find.ran("the shards of the whole blocks")
+            h["found"] = ((find.listed(SHARDS_NAMES["W"]) or [{}])[0]).get("name")
+            h["png"] = ctx.window("unfinished-route")
+            r["builds before the end"] = builds("W")
+            ctx.ask("/route/clear", "POST")
+
+            def on_the_way():
+                ctx.until("circle E at work", lambda: (lambda x: x.get("id") == ids["E"] and (x.get("done") or 0) > 20)(ctx.ask("/areas/download")), 120, 0.2)
+                r["way"] = {"first": u.hike()}
+            _, r["work"]["circle E"] = at_work("E", lambda: ended("E"), on_the_way)
+            r["way"]["after"] = u.after(r["way"]["first"])
+            r["way"]["replans"] = log().count(f"route waiting for download:{ids['E']} (ready): planned")
+            r["way"]["distanceM"] = ((ctx.ask("/route?wait=0") or {}).get("route") or {}).get("distanceM")
+            r["way"]["png"] = ctx.window("unfinished-way")
+            ctx.ask("/route/clear", "POST")
+            r["way"]["again"] = u.hike()["distanceM"]
+            ctx.ask("/route/clear", "POST")
+
+            _, r["work"]["to the end"] = at_work("W", lambda: ended("W"))
+            u.idle("the routes of both circles")
+            r["builds"] = {n: builds(n) for n in ids}
+            r["rows"] = {n: row_of(ctx, i) for n, i in ids.items()}
+        finally:
+            ctx.ask("/route/clear", "POST")
+            ctx.clear()
+    bad = half_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T573b
 
 
@@ -3570,6 +3736,7 @@ STEPS = {
     "reconcile": step_reconcile,  # T573a
     "grant": step_grant,  # T573b
     "parts-older": step_parts_older,  # T573b
+    "unfinished": step_unfinished,  # T573b
     "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a
     "pieces-on-use": step_pieces_on_use,  # T578b
