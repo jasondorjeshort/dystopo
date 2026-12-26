@@ -158,7 +158,7 @@ internal class LoopRecords(
             }
             book.update(r.id) {
                 it.copy(
-                    state = if (it.isWhole) it.state else "downloading", error = null, pinned = true, source = app.server ?: it.source, moved = movedAtDownload(it), parts = null,
+                    state = if (it.isWhole) it.state else "downloading", error = null, pinned = true, source = app.server ?: it.source, moved = movedAtDownload(it) { true }, parts = null,
                     versions = it.versions.ifEmpty { app.versions() }, autoResume = before.copy(failures = failures, stopped = null, runFrom = from, nextAt = 0L),
                 )
             }

@@ -4258,9 +4258,10 @@ def moved_area_problems(before, now, rows_before, rows_after):
         out.append(f"{now['blocks']} of {before} tiles are in blocks alone, {now['loose'] + now['both']} loose")
 
     def close(a, b):
-        """The same line but for a figure that is a little off: a size counted anew."""
-        x, y = ([float(n) for n in re.findall(r"\d+(?:\.\d+)?", t)] for t in (a, b))
-        return re.sub(r"\d+(?:\.\d+)?", "#", a) == re.sub(r"\d+(?:\.\d+)?", "#", b) and all(abs(p - q) <= max(1, 0.1 * p) for p, q in zip(x, y))
+        """The same line, but a size, counted anew, may be a tenth or 1 MB off. A share, a count of tiles or a date is the same."""
+        size = r"(\d+(?:\.\d+)?) (kB|MB|GB)\b"
+        x, y = ([float(n) * {"kB": 1 / 1024, "MB": 1, "GB": 1024}[u] for n, u in re.findall(size, t)] for t in (a, b))
+        return re.sub(size, "#", a) == re.sub(size, "#", b) and all(abs(p - q) <= max(1, 0.1 * p) for p, q in zip(x, y))
     lost = [t for t in rows_before if not any(close(t, u) for u in rows_after)]
     if lost:
         out.append(f"Offline maps lost lines: {lost[:5]}")

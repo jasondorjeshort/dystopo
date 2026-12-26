@@ -2128,9 +2128,12 @@ for _more, _rows, _before, _says in (({"lost": 1}, [], 930, "1 tiles gone"), ({"
                                      ({"blocks": 100}, [], 930, "100 of 930"), ({}, ["Your areas"], 930, "lost lines: ['Your areas']"), ({}, ["90 MB"], 930, "lost lines: ['90 MB']"), ({}, [], 40, "no area")):
     _got = ui.moved_area_problems(_before, {**_kept, **_more}, _rows, [])
     assert len(_got) == 1 and _says in _got[0], (_says, _got)
-# A figure may be a little off, no more; and a step that did not run is no ok, stops nothing after it and turns nothing red.
+# A size may be a little off, no more, and any other figure not at all; and a step that did not run is no ok, stops nothing after it and turns nothing red.
 for _after, _bad in (("91 MB", 0), ("Downloading 90 MB", 1), ("70 MB", 1)):
     assert len(ui.moved_area_problems(930, _kept, ["90 MB"], [_after])) == _bad, _after
+for _was, _now, _bad in (("100% on this phone", "91% on this phone", 1), ("930 tiles", "929 tiles", 1), ("930 tiles, 90 MB", "930 tiles, 88 MB", 0), ("930 tiles, 90 MB", "929 tiles, 90 MB", 1),
+                         ("25 December", "24 December", 1), ("1.5 GB", "1.4 GB", 0), ("1.5 GB", "1.1 GB", 1), ("1.0 GB", "1020 MB", 0), ("900 kB", "1.2 MB", 0)):
+    assert len(ui.moved_area_problems(930, _kept, [_was], [_now])) == _bad, (_was, _now)
 _run = ui.Run()
 with contextlib.redirect_stderr(io.StringIO()) as _err:
     assert _run.step("survived", lambda: {"ok": True}) and _run.step("area-previous", lambda: {"ok": None, "skipped": "no --server"})

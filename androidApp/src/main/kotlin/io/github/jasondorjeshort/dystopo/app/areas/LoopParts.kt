@@ -195,7 +195,7 @@ internal fun askedRecord(old: Areas.Record?, area: AreaOfInterest, name: String,
     val begun = old.raise?.copy(deferred = false)
     return old.copy(
         name = name, area = area.withName(name), tripId = tripId ?: old.tripId, contours = contours || old.contours, raise = begun,
-        state = if (begun != null || old.state == "failed") "partial" else old.state, moved = movedAtDownload(old),
+        state = if (begun != null || old.state == "failed") "partial" else old.state, moved = movedAtDownload(old) { true },
     )
 }
 

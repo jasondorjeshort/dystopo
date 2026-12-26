@@ -1794,9 +1794,16 @@ internal val Areas.Record.needsNoLoose: Boolean get() = blocksOnly && state == "
 
 /**
  * T572b, pure: [Areas.Record.moved] for the record a download of [old]'s area begins with (null: a new area). It takes what lies loose into its
- * blocks itself, and an area it leaves in blocks alone is never walked by the mover, so the mark is given here.
+ * blocks itself, and an area it leaves in blocks alone is never walked by the mover, so the mark is given here. As with the mover it is on the
+ * disk first ([save]: [Areas.markMoved]); where the disk does not take it, the download does not start.
  */
-internal fun movedAtDownload(old: Areas.Record?): Boolean = old != null && (old.moved || !old.blocksOnly)
+internal fun movedAtDownload(old: Areas.Record?, save: (Collection<String>) -> Boolean): Boolean {
+    if (old == null || !old.moved && old.blocksOnly) return false
+    check(old.moved || save(listOf(old.id))) { START_NOT_SAVED }
+    return true
+}
+
+internal const val START_NOT_SAVED = "The phone could not save the start of this download. Check its free space, then try again."
 
 /** Pure, tested: [Areas.markBlocks]' rule for [r] as its run left it; [anyLoose]: [AreaCopies.anyLoose]. */
 internal fun blocksOnlyAfter(r: Areas.Record, looseLeft: Boolean, anyLoose: () -> Boolean): Boolean {
