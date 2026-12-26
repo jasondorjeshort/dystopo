@@ -48,7 +48,7 @@ class MadeInBlocksTest {
 
     /** From [x0], [y0] to [x1], [y1] in squares of zoom 11. */
     private fun area(x0: Double = 330.4, y0: Double = 720.4, x1: Double = 330.6, y1: Double = 720.6, top: Int = 14) =
-        AreaOfInterest(AreaShape.Box(WebMercator.xToLon(x0, 11), WebMercator.yToLat(y1, 11), WebMercator.xToLon(x1, 11), WebMercator.yToLat(y0, 11)), 8, top, "Paradise", 13)
+        AreaOfInterest(AreaShape.Box(WebMercator.xToLon(x0, 11), WebMercator.yToLat(y1, 11), WebMercator.xToLon(x1, 11), WebMercator.yToLat(y0, 11)), 8, top, "Paradise", 13.takeIf { it < top })
 
     private fun rec(a: AreaOfInterest = area(), made: Boolean = true, state: String = "done") = Areas.Record(a.id, "Paradise", a, 500, state = state, source = "s", madeInBlocks = made)
 
