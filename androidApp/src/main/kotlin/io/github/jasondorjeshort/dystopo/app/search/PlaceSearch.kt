@@ -168,7 +168,7 @@ object PlaceSearch {
     /** Whether something is loaded or built now. */
     val busy: Boolean get() = states.any { it.busy }
 
-    private fun areaKeys(): List<String> = areaRecords().map { r -> "${r.id}|${AreaTiles.versionsKey(r)}|${AreaTiles.heldKey(r)}" }
+    private fun areaKeys(): List<String> = areaRecords().map(AreaTiles::searchKey)
 
     /**
      * Has the shards and the map viewed earlier's index brought up to date in the background when that is due; cheap when it is not,

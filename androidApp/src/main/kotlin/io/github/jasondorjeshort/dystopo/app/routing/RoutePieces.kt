@@ -910,7 +910,7 @@ object RoutePieces {
 
     /** What automatic refreshes leave to wait ([RefreshMarks]), on a thread of its own: a large area's stamps take seconds. */
     private val marks: RefreshMarks by lazy {
-        RefreshMarks(store, Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-route-marks").apply { isDaemon = true } }, { picked(DystopoApp.instance)::stamp }, AreaRouting::blocksOf) { Log.w(RoutePlanner.TAG, "routing pieces: the marks of a refresh", it) }
+        RefreshMarks(store, Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-route-marks").apply { isDaemon = true } }, { picked(DystopoApp.instance)::stamp }, AreaRouting::allBlocksOf) { Log.w(RoutePlanner.TAG, "routing pieces: the marks of a refresh", it) }
     }
 
     /** Whether [s], its tiles named [stamp], waits for its piece to be a day old ([PieceStore.waits]). */
@@ -926,7 +926,14 @@ object RoutePieces {
     }
 
     /** The area a download is at work in, when [s] is a block of it: its tiles may go on changing until it ends ([GraphBuilds.downloadId]). */
-    fun loading(s: Square): String? = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.job?.takeIf { it.running }?.id?.takeIf { s in AreaRouting.blocksOf(it) }
+    fun loading(s: Square): String? = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.job?.takeIf { it.running }?.id?.takeIf { s in AreaRouting.allBlocksOf(it) }
+
+    /** T573b: the unfinished area a download is at work in, when it still brings ground on the straight way between two ends ([RouteBlocks.coming]). */
+    fun coming(from: Pair<Double, Double>, to: Pair<Double, Double>): String? {
+        val r = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.job?.takeIf { it.running }?.id?.let(io.github.jasondorjeshort.dystopo.app.areas.Areas::get) ?: return null
+        val tiles = io.github.jasondorjeshort.dystopo.app.search.AreaTiles
+        return r.id.takeIf { tiles.isUnfinished(r) && RouteBlocks.coming(RouteBlocks.along(listOf(from, to)), tiles.whole.all(r), tiles.whole.of(r).squares).isNotEmpty() }
+    }
 
     /** The download of area [id] ended: an automatic refresh ([auto]) leaves what it changed to wait; after any other the area is due. */
     fun refreshed(id: String, auto: Boolean) {

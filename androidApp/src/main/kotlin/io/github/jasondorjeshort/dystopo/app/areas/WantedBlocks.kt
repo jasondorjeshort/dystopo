@@ -130,7 +130,8 @@ internal class WantedBlocks(
 internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> BlockPlan, lock: Any, only: (BlockStore.Held) -> Boolean = { true }, onChunk: (deleted: Int, total: Int) -> Unit = { _, _ -> }, owner: String? = null): Int {
     val files = store.all().filter { isFreed(it, owner) && release.blocks.shallowest(it.key) != null && only(it) }
     if (files.isEmpty()) return 0
-    fun deeper(h: BlockStore.Held, depth: Int) = (store.tilesOf(h) - BlockTiles.whole(h.key, depth)).count
+    // What the file lists, the damaged tiles too: they go with the rest, and a file that has only them below the cut is not cut yet ([isLeft]).
+    fun deeper(h: BlockStore.Held, depth: Int) = ((store.listed(h) ?: BlockTiles()) - BlockTiles.whole(h.key, depth)).count
     val first = plan()
     val total = files.sumOf { h -> when (val act = first.act(release, h.key, h.copy)) { ReleaseAct.Keep -> 0; ReleaseAct.Delete -> store.tilesOf(h).count; is ReleaseAct.Cut -> deeper(h, act.depth) } }
     var deleted = 0
@@ -175,7 +176,7 @@ internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> Bl
 internal fun isLeft(store: BlockStore, h: BlockStore.Held, act: ReleaseAct): Boolean = when (act) {
     ReleaseAct.Keep -> false
     ReleaseAct.Delete -> true
-    is ReleaseAct.Cut -> h.copy.depth != null || store.listed(h).let { it == null || h.staged && it.count == 0 || (store.tilesOf(h) - BlockTiles.whole(h.key, act.depth)).count > 0 }
+    is ReleaseAct.Cut -> h.copy.depth != null || store.listed(h).let { it == null || h.staged && it.count == 0 || (it - BlockTiles.whole(h.key, act.depth)).count > 0 }
 }
 
 /** T573a: whether a release for the file area [owner] (null: for none) may free [h] at all: a source's file, or one of that area's. */

@@ -184,11 +184,11 @@ object BackgroundWorkState {
     @Volatile var lastLines: List<String> = emptyList()
 
     /**
-     * Each held area's route network ([AreaTiles.areas], the areas a route plans on): a build under way or paused this process; a
+     * Each finished area's route network ([AreaTiles.areas], the areas a route plans on): a build under way or paused this process; a
      * cancel (this process, or its mark at the area's content); ready (built this process, or its file with a `built` mark at the
      * area's stamp, or with no mark, a graph from before marks); not built otherwise (missing, stale, refused or failed).
      */
-    fun routes(app: DystopoApp, records: List<Areas.Record> = AreaTiles.areas()): List<BackgroundWork.AreaRoutes> = records.map { r -> routesOf(app, r) }
+    fun routes(app: DystopoApp, records: List<Areas.Record> = AreaTiles.areas().filter(AreaTiles::keptAsTiles)): List<BackgroundWork.AreaRoutes> = records.map { r -> routesOf(app, r) }
 
     fun routesOf(app: DystopoApp, r: Areas.Record): BackgroundWork.AreaRoutes {
         val s = AreaRouting.stateOf(r)
@@ -209,7 +209,7 @@ object BackgroundWorkState {
 
     /** The rows' route lines ([OfflineMapList.Inputs.routeBuilds]) of [records] that plan routes, by record id. */
     fun rowRoutes(app: DystopoApp, records: List<Areas.Record>): Map<String, OfflineMapList.RouteBuild> {
-        val routable = AreaTiles.areas().map { it.id }.toSet()
+        val routable = AreaTiles.areas().filter(AreaTiles::keptAsTiles).map { it.id }.toSet() // T573b: nothing is built for an unfinished one by itself
         return records.filter { it.id in routable }.associate { r ->
             val a = routesOf(app, r)
             r.id to OfflineMapList.RouteBuild(rowWord(a.state), a.done, a.total)

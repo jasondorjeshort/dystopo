@@ -339,6 +339,16 @@ class GraphBuildsTest {
 
     private fun waiting(planId: String? = "r1", line: String = WAY_PREPARING, standing: Any? = 1, course: RouteSteps.Course = RouteSteps.Course(1)) = ReplanWait(RouteAsk.ID, ROUTE_ASK_NAME, a1, b1, TravelMode.HIKE, "Route", planId, line, standing = standing, course = course)
 
+    /** T573b: a route that a running download's ground was missing for is planned again when that ends, once, and not where nothing came. */
+    @Test
+    fun aRouteIsPlannedAgainWhenTheDownloadOnItsWayEnds() {
+        fun wait(brings: Boolean) = ReplanWait(GraphBuilds.downloadId("a0001"), ROUTE_ASK_NAME, a1, b1, TravelMode.HIKE, "Route", null, "No route", blamed = false, standing = 1, brings = brings)
+        fun did(brings: Boolean, now: Any?) = Phone(card(phase = "failed", plan = null), pieces = now).also { it.settling.settle(wait(brings), GraphBuilds.End.READY) }.did
+        assertEquals(listOf("plan", "shown"), did(brings = true, now = 2))
+        assertEquals(listOf("downloaded"), did(brings = true, now = 1))
+        assertEquals(listOf("downloaded"), did(brings = false, now = 2))
+    }
+
     @Test
     fun aRouteIsNotReplacedUntilNavigationHasEnded() {
         val p = Phone(card(busy = true), pieces = 2)

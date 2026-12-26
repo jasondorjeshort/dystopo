@@ -853,6 +853,35 @@ class ReconcilerTest {
         assertFalse(p.asks.cameWith("b"))
     }
 
+    /** A finished area has no tap any more; its Remove cut by a kill after the list was saved ends its row at the next start all the same. */
+    @Test
+    fun aRemoveCutByAKillEndsTheRowOfAFinishedArea() {
+        val row = b.copy(place = 20, resumes = true)
+        val ofRow = tilesOf(asked(row)) - tilesOf(asked(a))
+        for (public in listOf(true, false)) {
+            val w = World().apply { this.public = public; if (public) schema = MapSchema.PUBLIC }
+            val p = phone(w, a, row)
+            p.tap("a")
+            assertTrue(p.loop.tap("b", Asks.By.APP, with = "a"))
+            var cut: java.io.File? = null
+            p.hook = { h, _ ->
+                if (h == "ask" && plain(w.requests).any { it in ofRow }) {
+                    p.hook = { _, _ -> }
+                    p.releases.act(ReleaseLog.Kind.REMOVE, "a") { l -> l.filterNot { it.id == "a" } }
+                    cut = freeze(p.at)
+                }
+            }
+            p.rest()
+            val q = Phone(cut!!, w.copy())
+            assertEquals(listOf("b"), q.asks.all.map { it.area }, "public $public: the row's tap is there, the area's is not")
+            val before = q.w.requests.size
+            q.loop.opened()
+            q.rest()
+            assertEquals(before, q.w.requests.size, "public $public")
+            assertEquals(emptyList(), q.asks.all, "public $public")
+        }
+    }
+
     @Test
     fun aRowThatAnotherAreasTapBroughtTooGoesOn() {
         val row = b.copy(place = 20)
