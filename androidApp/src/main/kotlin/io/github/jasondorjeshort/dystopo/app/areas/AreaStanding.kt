@@ -213,6 +213,12 @@ internal class AreaStandings(
     }
 }
 
+/**
+ * T573b: the part of the tiles that [own] means which is on the phone, whatever its version and wherever it lies; [held]: how many of a row are.
+ * So an unfinished area's share is counted over the tiles that its taps are for ([AreaStanding.mapLeft]). Null: it means none.
+ */
+internal fun savedPart(own: BlockSet, held: (layer: BlockLayer, z: Int, y: Int, x0: Int, x1: Int) -> Long): Double? = null
+
 /** T573a: whether blocks can say how this area stands: it lies in them, or a map under it went ([Areas.Record.byBlocks]). */
 internal val Areas.Record.inBlocks: Boolean get() = pack == null && opaque == null && (blocksOnly || byBlocks)
 

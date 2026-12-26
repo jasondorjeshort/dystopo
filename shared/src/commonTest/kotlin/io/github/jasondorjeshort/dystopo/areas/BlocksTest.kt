@@ -133,6 +133,18 @@ class BlocksTest {
         for (s in listOf(a, d, BlockSet.EMPTY)) assertEquals(s, BlockSet.parse(MiniJson.parseObject(MiniJson.encode(s.json()))))
     }
 
+    /** T573b: the rows of its tiles, down to the deepest, are its units' tiles, each once. */
+    @Test
+    fun theRowsOfASetAreItsTiles() = RandomAreas.property(20) { r ->
+        val a = wanted(RandomAreas.areas(r, 2))
+        val rows = HashMap<Pair<BlockLayer, Int>, HashSet<Pair<Int, Int>>>()
+        for (layer in BlockLayer.entries) a.forEachRow(layer) { z, y, x0, x1 -> for (x in x0..x1) assertTrue(rows.getOrPut(layer to z) { HashSet() }.add(x to y), "$layer $z/$x/$y twice") }
+        val walked = HashMap<Pair<BlockLayer, Int>, HashSet<Pair<Int, Int>>>()
+        for ((key, depth) in a.walk()) BlockTiles.forEach(key, depth) { z, x, y -> walked.getOrPut(key.layer to z) { HashSet() } += x to y }
+        assertEquals(walked, rows)
+        for (layer in BlockLayer.entries) assertEquals(a.tiles(layer), rows.filterKeys { it.first == layer }.values.sumOf { it.size.toLong() })
+    }
+
     /** T573a: what a release's file says is taken whole or not at all. */
     @Test
     fun aSetThatIsNoneIsRefused() {

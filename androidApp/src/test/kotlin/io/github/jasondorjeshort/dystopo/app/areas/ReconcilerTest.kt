@@ -759,6 +759,45 @@ class ReconcilerTest {
         }
     }
 
+    /** T573b: the roads rows that a tap brought spend what the area leaves of its grant, and the rest goes on with the next Continue. */
+    @Test
+    fun whatATapBringsKeepsToItsGrantAndComesAfterIt() {
+        for (public in listOf(true, false)) {
+            val w = World().apply { this.public = public; if (public) schema = MapSchema.PUBLIC }
+            val area = a.copy(depth = 14, wide = 6.0)
+            val row = b.copy(place = 20, depth = 14, wide = 4.0)
+            val p = phone(w, area, row)
+            fun map(vararg r: Rec) = tilesOf(asked(*r)).filterTo(HashSet()) { it.startsWith("osm") }
+            val ofArea = map(area)
+            val ofRow = map(row) - ofArea
+            val all = map(area, row).size
+            fun rec(id: String) = p.recs.single { it.id == id }
+            // The row's tap is the older one, and still it waits for the area.
+            p.loop.tap("b", Asks.By.APP, with = "a")
+            p.loop.tap("a")
+            var taps = 1
+            while (true) {
+                val n = w.requests.count { "/osm" in it }
+                p.rest()
+                val came = w.requests.count { "/osm" in it } - n
+                if (!public) break
+                assertTrue(came <= AreaLimit.DIRECT_MAX_TILES, "tap $taps: $came requests")
+                if (!rec("a").done) assertEquals(0, plain(w.requests).count { it in ofRow }, "the area first")
+                val still = w.requests.size
+                p.loop.opened()
+                p.rest()
+                assertEquals(still, w.requests.size, "nothing without a tap")
+                if (rec("a").done && rec("b").done || taps == 9) break
+                p.loop.tap("a")
+                taps++
+            }
+            assertTrue(rec("a").done && rec("b").done, "public $public, after $taps taps")
+            assertEquals(all, w.requests.count { "/osm" in it }, "each tile once")
+            assertTrue(ofArea.size > AreaLimit.DIRECT_MAX_TILES, "${ofArea.size}")
+            if (public) assertEquals(AreaLimit.taps(all.toLong(), 0L).count, taps, "$all tiles")
+        }
+    }
+
     /** T573b: what the row says of the taps is what they turn out to be, and what the card says before is the same. */
     @Test
     fun asManyTapsAsTheRowSays() {

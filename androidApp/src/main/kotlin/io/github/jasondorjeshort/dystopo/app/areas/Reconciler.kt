@@ -337,11 +337,11 @@ internal class Reconciler(
      * a kill between the two leaves an area that is not cancelled, and a later cancel is never undone. False: it could not be stored, and nothing
      * happens.
      */
-    fun tap(id: String, by: Asks.By = Asks.By.USER): Boolean {
+    fun tap(id: String, by: Asks.By = Asks.By.USER, with: String? = null): Boolean {
         var was = false
         try {
             if (by == Asks.By.USER) was = areas.setCancelled(id, false)
-            asks.tap(id, by)
+            asks.tap(id, by, with)
         } catch (e: IOException) {
             if (was) runCatching { areas.setCancelled(id, true) }
             return false

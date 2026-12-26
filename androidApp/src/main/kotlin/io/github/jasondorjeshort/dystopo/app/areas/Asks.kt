@@ -33,7 +33,7 @@ internal class Asks(
     data class Spent(val tiles: Long = 0L, val bytes: Long = 0L, val largest: Long = 0L)
 
     /** [spent] by host. */
-    data class Tap(val area: String, val atMs: Long, val by: By = By.USER, val spent: Map<String, Spent> = emptyMap())
+    data class Tap(val area: String, val atMs: Long, val by: By = By.USER, val spent: Map<String, Spent> = emptyMap(), val with: String? = null)
 
     /** What is used now of one tap at one bounded host; the file has at least as much. */
     private class Used(var tiles: Long, var bytes: Long, var largest: Long)
@@ -54,7 +54,7 @@ internal class Asks(
      */
     @Synchronized
     @Throws(IOException::class)
-    fun tap(area: String, by: By = By.USER): Tap {
+    fun tap(area: String, by: By = By.USER, with: String? = null): Tap {
         if (by == By.APP) of(area)?.let { return it }
         val t = Tap(area, now(), by)
         write(taps.filterNot { it.area == area } + t)

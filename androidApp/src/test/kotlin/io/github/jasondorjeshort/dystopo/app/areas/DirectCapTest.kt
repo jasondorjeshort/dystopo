@@ -31,11 +31,11 @@ class DirectCapTest {
     private val trip = AreaOfInterest(AreaShape.Corridor(ring.take(2), 2_000.0), 8, 15, "test")
 
     /** A plan whose manifest holds exactly [vectorTiles] vector tiles (one row at z14) and 100 elevation tiles. */
-    private fun plan(vectorTiles: Int, direct: Boolean, a: AreaOfInterest = area, budgetMb: Long = 1_000_000): AreaDownload.Plan {
+    private fun plan(vectorTiles: Int, direct: Boolean, a: AreaOfInterest = area, budgetMb: Long = 1_000_000, fetch: AreaFetch? = null): AreaDownload.Plan {
         val osm = TileSet(14).apply { addRow(5000, 0, vectorTiles - 1) }
         val dem = TileSet(14).apply { addRow(5000, 0, 99) }
         val items = listOf(TilesItem("dem", "png", "", mapOf(14 to dem), 100L * 160_000), TilesItem("osm", "pbf", "", mapOf(14 to osm), vectorTiles * 10_000L))
-        return AreaDownload.Plan(a, AreaManifest(a.id, "x", a, AreaManifest.STATUS_READY, items), "phone", 0, 0, budgetMb, direct = direct)
+        return AreaDownload.Plan(a, AreaManifest(a.id, "x", a, AreaManifest.STATUS_READY, items), "phone", 0, 0, budgetMb, direct = direct, fetch = fetch?.let { { it } })
     }
 
     @Test
@@ -64,8 +64,10 @@ class DirectCapTest {
     @Test
     fun aDrawnAreaOverTheCapTakesTaps() {
         fun cap(p: AreaDownload.Plan) = (p.json()["cap"] as Map<*, *>).let { listOf(it["over"], it["taps"], it["tapsLine"]) }
-        val over = plan(6_001, direct = true)
+        // By the tiles that the download takes, whole blocks with their overview, as the card says it; the shape's own may be few.
+        val over = plan(500, direct = true, fetch = AreaFetch(9_000, 200_000_000, 9_000, 0, heldKnown = true, vectorTiles = 6_001, vectorBytes = 90_000_000))
         assertNull(over.refusal)
+        assertEquals(6_001L to 500, (over.json()["cap"] as Map<*, *>).let { it["fetchTiles"] to it["vectorTiles"] })
         assertEquals(false, over.json()["refused"])
         assertEquals(
             listOf<Any?>(
@@ -74,7 +76,7 @@ class DirectCapTest {
             ),
             cap(over),
         )
-        assertEquals(listOf<Any?>(false, 1, null), cap(plan(3_000, direct = true)))
+        assertEquals(listOf<Any?>(false, 1, null), cap(plan(3_000, direct = true)), "by its own tiles where nobody counts the others")
         assertEquals(listOf<Any?>(false, null, null), cap(plan(6_001, direct = false)))
         assertEquals(listOf<Any?>(true, null, null), cap(plan(6_001, direct = true, a = trip)))
         // A country's main roads are one download or none.

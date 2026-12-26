@@ -15,6 +15,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockClock
 import io.github.jasondorjeshort.dystopo.areas.BlockContent
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
@@ -127,6 +128,48 @@ class AreaStandingTest {
         store.delete(store.files(edge.first).map { it.id })
         assertEquals(listOf<Any>(0, n(listOf(edge))), standings.of(r)!!.let { listOf(it.missing, it.mapLeft) })
         assertEquals(n(listOf(edge)), (standings.of(r)!!.json()["mapLeft"] as Number?)?.toLong())
+    }
+
+    /** T573b: the share the row names and the tiles its taps are for are parts of one count, edges and overview too, however thin the area is. */
+    @Test
+    fun theShareAndTheTapsCountTheSameTiles() {
+        val strip = record(top = 14, box = PackBounds(-121.95, 46.850, -121.55, 46.852))
+        list = listOf(strip)
+        val own = wanted.asks(strip)
+        val all = BlockLayer.entries.sumOf { own.tiles(it) }
+        assertTrue(ground(strip).let { g -> own.walk().sumOf { (k, d) -> g.tiles(k, d).count.toLong() } } < all / 3, "its own tiles are a small part of its blocks'")
+        fun share() = savedPart(own) { layer, z, y, x0, x1 ->
+            SpanList().also { held.spans("s/${layer.route}@${if (layer == BlockLayer.MAP) "v1" else "d1"}", layer.ext, z, y, x0, x1, it) }.unionLength()
+        }
+        assertEquals(0.0, share())
+        val map = own.walk().map { it.first }.filter { it.layer == BlockLayer.MAP && !it.isTrunk }.toList()
+        for (without in listOf(map.toSet(), map.take(map.size / 2).toSet(), setOf(map.first()))) {
+            fill(strip, without = { it in without && store.files(it).isEmpty() })
+            assertEquals((all - standings.of(strip)!!.mapLeft).toDouble() / all, share()!!, 1e-9)
+        }
+        fill(strip)
+        assertEquals(1.0 to 0L, share() to standings.of(strip)!!.mapLeft)
+        assertNull(savedPart(BlockSet.EMPTY) { _, _, _, _, _ -> 0L })
+    }
+
+    /** T573b: once some hundred map tiles have come, what the rest takes goes by how large those were; before, by the estimate. */
+    @Test
+    fun theBytesLeftGoByTheTilesThatCame() {
+        val r = record(top = 14, box = PackBounds(-122.0, 46.6, -121.3, 47.0))
+        list = listOf(r)
+        val map = wanted.asks(r).walk().filter { it.first.layer == BlockLayer.MAP && !it.first.isTrunk }.toList()
+        fun estimate(of: List<Pair<BlockKey, Int>>) = of.sumOf { (k, d) -> (k.z..d).sumOf { z -> (1L shl 2 * (z - k.z)) * AreaManifest.estimate(AreaManifest.ROUTE_OSM, z) } }
+        assertTrue(map.size > 9, "${map.size}")
+        fill(r, without = { k -> k.layer == BlockLayer.MAP && !k.isTrunk && k != map.first().first })
+        assertEquals(estimate(map.drop(1)), standings.of(r)!!.mapBytesLeft, "85 tiles say nothing yet")
+        val left = map.takeLast(2)
+        fill(r, without = { k -> left.any { it.first == k } })
+        val came = wanted.asks(r).walk().filter { it.first.layer == BlockLayer.MAP && it !in left }.toList()
+        val size = came.sumOf { (k, _) -> store.files(k).sumOf { store.bytesOf(it) } }.toDouble() / estimate(came)
+        val s = standings.of(r)!!
+        assertEquals(estimate(left) * size, s.mapBytesLeft.toDouble(), 2.0)
+        assertTrue(s.mapBytesLeft < estimate(left) / 10)
+        assertEquals(left.sumOf { (k, d) -> BlockTiles.whole(k, d).count.toLong() }, s.mapLeft)
     }
 
     /** What one area lacks at its own detail is what its row says, not what another wants of the same ground. */

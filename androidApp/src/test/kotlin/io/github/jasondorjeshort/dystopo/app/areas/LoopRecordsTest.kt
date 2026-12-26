@@ -397,6 +397,43 @@ internal class LoopRecordsTest {
         }
     }
 
+    /** T573b: a roads row spends the grant of the tap that brought it: with that spent it waits, and its own tap stays for the next one's. */
+    @Test
+    fun aRowWhoseTapIsSpentWaitsForTheNext() {
+        fun Phone.spend() = repeat(AreaLimit.DIRECT_MAX_TILES.toInt()) { asks.take("a", Reconciler.HOST) }
+        fun row() = phone(rec("pending")).also { it.app.public = true; it.asks.tap("area"); it.asks.tap("a", Asks.By.APP, with = "area") }
+        // It never had its turn.
+        val p = row()
+        p.loop.waitForTaps()
+        assertEquals("pending", p.book.one().state, "its turn may come")
+        p.spend()
+        p.loop.waitForTaps()
+        assertEquals(listOf<Any?>("partial", WAITS_FOR_TAP, AutoResume.STOP_CAP), p.book.one().let { listOf(it.state, it.error, it.autoResume?.stopped) })
+        // Or its pass ended with it.
+        val q = row()
+        val t = q.asks.of("a")!!
+        val area = q.area()
+        assertTrue(q.loop.began(area, t))
+        q.spend()
+        q.loop.ended(area, Reconciler.Ended(Reconciler.Reason.GRANT, t, 9, 0, 100, 0, 0, false, null))
+        assertEquals(AutoResume.STOP_CAP, q.book.one().autoResume?.stopped)
+        for (x in listOf(p, q)) {
+            assertFalse(x.asks.left("a", Reconciler.HOST))
+            x.asks.tap("area")
+            assertTrue(x.asks.left("a", Reconciler.HOST), "it goes on with the next one")
+            assertTrue(x.loop.began(x.area(), x.asks.of("a")))
+            assertEquals("downloading" to null, x.book.one().let { it.state to it.autoResume?.stopped })
+        }
+    }
+
+    /** T573b: Android's refusal of a start in the background is past once a run begins. */
+    @Test
+    fun aRunThatBeginsForgetsTheRefusedStart() {
+        val p = phone(rec("partial").copy(autoResume = AutoResume(failures = 1, runFrom = LoopRecords.DONE + 7, foregroundRefusedAt = 5L)))
+        assertTrue(p.loop.began(p.area(), null))
+        assertEquals(null to 2, p.book.one().autoResume!!.let { it.foregroundRefusedAt to it.failures })
+    }
+
     @Test
     fun aLostNetworkKeepsTheTapAndCountsNoFailure() {
         for (end in listOf(Reconciler.Reason.NETWORK, Reconciler.Reason.FULL, Reconciler.Reason.PAUSED)) {

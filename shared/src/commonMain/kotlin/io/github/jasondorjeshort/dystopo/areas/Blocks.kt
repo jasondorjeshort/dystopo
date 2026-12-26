@@ -177,6 +177,9 @@ class BlockSet internal constructor(private val sets: Map<Pair<BlockLayer, Int>,
 
     fun tiles(layer: BlockLayer): Long = tilesByZoom(layer).values.sum()
 
+    /** T573b: the tiles of [layer] in rows, zoom by zoom. */
+    fun forEachRow(layer: BlockLayer, f: (z: Int, y: Int, x0: Int, x1: Int) -> Unit) = Unit
+
     /** The estimated bytes of [layer], by [AreaManifest.estimate] a tile. */
     fun bytes(layer: BlockLayer): Long = tilesByZoom(layer).entries.sumOf { (z, n) -> n * AreaManifest.estimate(layer.route, z) }
 

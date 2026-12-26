@@ -112,26 +112,27 @@ class AreaPartsRowTest {
     fun theShareIsTheSameBeforeTheTilesAreMoved() {
         assertEquals("33% saved", row(waits, inputs(0.33)).state)
         assertEquals("33% saved", row(waits, inputs(0.33, stands(0.0, 4_000, 1_000))).state, "blocks of another version count too")
-        assertEquals("33% saved", row(waits, inputs(null, stands(0.33))).state)
-        // Not counted yet is not 0%.
-        val unknown = row(waits, inputs().copy(indexing = true))
-        assertEquals(L.PART_SAVED, unknown.state)
-        assertTrue(unknown.detail.any { it.endsWith(L.INDEXING_LINE) }, "${unknown.detail}")
+        // Not counted yet is not 0%, and no other count takes its place.
+        for (s in listOf(null, stands(0.4, 4_000, 1_000))) {
+            val unknown = row(waits, inputs(s = s).copy(indexing = true))
+            assertEquals(L.PART_SAVED, unknown.state)
+            assertTrue(unknown.detail.any { it.endsWith(L.INDEXING_LINE) } && unknown.detail.none { "%" in it }, "${unknown.detail}")
+        }
         // Never 100% of what is not finished.
         val most = row(waits, inputs(0.9999))
         assertEquals("99% saved", most.state)
         assertTrue(most.detail.any { it.endsWith(" 99% on this phone") }, "${most.detail}")
     }
 
-    /** Continue begins where the row stood; the pass's own percent counts from its beginning. */
+    /** While it runs the row goes on with the same count, so the number does not jump at its beginning nor at its end. */
     @Test
     fun aRunGoesOnFromTheShare() {
         fun word(percent: Double, isNew: Boolean = false, i: OfflineMapList.Inputs = inputs(0.6)) =
             row(record("downloading"), i.copy(areaJob = OfflineMapList.AreaJob(area.id, true, percent, isNew = isNew))).state
         assertEquals("Downloading 60%", word(0.0))
-        assertEquals("Downloading 60%", word(0.0, i = inputs(null, stands(0.6))))
-        assertEquals("Downloading 71%", word(71.4))
-        assertEquals("Downloading 0%", word(0.0, isNew = true, i = inputs(0.0)))
+        assertEquals("Downloading 60%", word(71.4))
+        assertEquals("Downloading 3%", word(5.0, isNew = true, i = inputs(0.031)))
+        assertEquals("Downloading 5%", word(5.0, isNew = true, i = inputs(null, stands(0.6))), "nobody has counted it")
     }
 
     @Test

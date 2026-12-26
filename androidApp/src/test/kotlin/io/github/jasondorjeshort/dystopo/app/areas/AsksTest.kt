@@ -126,6 +126,95 @@ class AsksTest {
         assertTrue(a.take("roads", host))
     }
 
+    // T573b: a roads row that a user's tap brought spends that tap's grant.
+
+    /** Every request that [area]'s tap still allows, each answered with [bytes]. */
+    private fun Asks.spend(area: String, bytes: Long = 1_000, most: Long = Long.MAX_VALUE): Long {
+        var n = 0L
+        while (n < most && take(area, host)) { n++; got(area, host, bytes) }
+        return n
+    }
+
+    @Test
+    fun whatATapBringsSpendsItsGrant() {
+        val a = asks()
+        a.tap("a")
+        a.tap("row", Asks.By.APP, with = "a")
+        assertEquals(1_000L, a.spend("a", most = 1_000))
+        assertEquals(500L, a.spend("row", most = 500))
+        // After a kill they still share it, and what was written ahead is lost to both.
+        val b = asks()
+        assertEquals("a", b.of("row")!!.with)
+        val rest = b.spend("row", most = 700) + b.spend("a") + b.spend("row")
+        assertTrue(rest in AreaLimit.DIRECT_MAX_TILES - 1_500 - Asks.TILES_AHEAD..AreaLimit.DIRECT_MAX_TILES - 1_500, "$rest")
+        for (x in listOf(b, asks())) assertEquals(listOf(false, false, true, true), listOf(x.left("a", host), x.left("row", host), x.outOfTiles("a", host), x.outOfTiles("row", host)))
+        // The area is done: that gives the row nothing. The next tap on it takes the row along, where it stood in the queue.
+        val at = b.of("row")!!.atMs
+        assertTrue(b.drop("a"))
+        for (x in listOf(b, asks())) assertFalse(x.take("row", host))
+        clock = 9_000
+        b.tap("a")
+        assertEquals(listOf("row" to at, "a" to 9_000L), b.all.map { it.area to it.atMs })
+        assertEquals(AreaLimit.DIRECT_MAX_TILES, b.spend("a", most = 1) + b.spend("row"))
+        assertFalse(b.take("a", host))
+    }
+
+    /** The countries are looked up while the area's download runs, which may be over by then; and an answer may come after a cancel. */
+    @Test
+    fun aRowThatComesLateFindsTheGrantAsItIs() {
+        val a = asks()
+        a.tap("a")
+        assertEquals(2_000L, a.spend("a", most = 2_000))
+        assertTrue(a.drop("a"))
+        a.tap("row", Asks.By.APP, with = "a")
+        assertEquals(AreaLimit.DIRECT_MAX_TILES - 2_000, a.spend("row"))
+        a.tap("a")
+        assertTrue(a.take("a", host))
+        a.drop("a")
+        a.got("a", host, AreaLimit.DIRECT_MAX_BYTES)
+        assertFalse(a.left("row", host), "its bytes were of the same grant")
+        assertFalse(asks().left("row", host))
+    }
+
+    /** A Get on the row itself is a tap of its own. */
+    @Test
+    fun aTapOnTheRowHasItsOwnGrant() {
+        val a = asks()
+        a.tap("a")
+        a.tap("row", Asks.By.APP, with = "a")
+        a.spend("a")
+        assertFalse(a.left("row", host))
+        assertEquals(null to Asks.By.USER, a.tap("row").let { it.with to it.by })
+        assertEquals(AreaLimit.DIRECT_MAX_TILES, a.spend("row"))
+        assertFalse(a.left("a", host))
+        a.tap("a")
+        assertFalse(a.left("row", host), "nor does it go on with the area's next one")
+    }
+
+    @Test
+    fun aRenamedAreaKeepsWhatItBrought() {
+        for (done in listOf(false, true)) {
+            file.delete()
+            val a = asks()
+            a.tap("a")
+            a.tap("row", Asks.By.APP, with = "a")
+            a.spend("a", most = 2_900)
+            if (done) a.drop("a")
+            a.rename("a", "a2")
+            for (x in listOf(a, asks())) assertEquals("a2", x.of("row")!!.with)
+            assertEquals(100L, a.spend("row"))
+            a.tap("a2")
+            assertTrue(a.left("row", host) && asks().left("row", host))
+        }
+    }
+
+    @Test
+    fun aTapOfABuildBeforeThatHasItsOwn() {
+        file.writeText("""{"version":1,"taps":[{"area":"row","at":1,"by":"app","spent":{"$host":[5,10,10]}}]}""")
+        assertNull(asks().of("row")!!.with)
+        assertTrue(asks().take("row", host))
+    }
+
     /** Undisturbed the whole grant is there to be used. */
     @Test
     fun aTapGetsAllOfItsGrant() {

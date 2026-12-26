@@ -237,6 +237,8 @@ object AreaDownload {
         val pinnedPartial: Boolean = false,
         /** T369: planned with no server set: the public vector source's cap applies ([capRefusal]). */
         val direct: Boolean = false,
+        /** T573b: what its download would take now ([fetchNow]), which the taps are counted from as on the card; asked once, for [json]. */
+        private val fetch: (() -> AreaFetch)? = null,
     ) {
         val bytes: Long get() = manifest.bytes
         val tiles: Int get() = manifest.tileCount
@@ -263,7 +265,7 @@ object AreaDownload {
             "cap" to linkedMapOf(
                 "direct" to direct, "vectorTiles" to manifest.vectorTileCount, "maxTiles" to AreaLimit.DIRECT_MAX_TILES, "maxBytes" to AreaLimit.DIRECT_MAX_BYTES,
                 "over" to (capRefusal != null), "refusal" to capRefusal,
-                "taps" to taps, "tapsLine" to taps?.let { tapsCardLine(manifest.vectorTileCount.toLong(), manifest.vectorBytes) }, // T573b
+                "fetchTiles" to manifest.vectorTileCount.toLong(), "taps" to taps, "tapsLine" to taps?.let { tapsCardLine(manifest.vectorTileCount.toLong(), manifest.vectorBytes) }, // T573b
             ),
             // T152: past the tile cache index's comfortable size the download still proceeds (ADR 0041 §3's T152 note).
             "pastHeapLimit" to pastHeapLimit, "heapTiles" to heapTiles.takeIf { it != Long.MAX_VALUE },
