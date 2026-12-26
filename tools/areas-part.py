@@ -3,7 +3,7 @@
 
     python -I tools/areas-part.py --serial emulator-5574 --port 9071 --server http://10.0.2.2:8698 [--steps circle-full,...]
                                   [--circle-runs 3] [--open-runs 3] [--out out/areas/areas.json]
-                                  [--old-apk <a debug APK of the last release>] [--long]
+                                  [--old-apk <a debug APK of the last release>] [--long] [--half <half of the one step>]
 
 Prints one JSON object (and writes it to --out): `steps`, each with `step`, `ok`, `error` and its figures. Exit 0 when every
 step is ok. Emulators only: the part deletes the area records it finds that are no region map's.
@@ -41,6 +41,7 @@ be is put back at the end):
 """
 import argparse
 import base64
+import functools
 import hashlib
 import http.server
 import importlib.util
@@ -234,6 +235,17 @@ def parse_steps(text):
 
 # ---------- the device ----------
 
+SEEN_LOG = re.compile(r"Dystopo(Areas|Loop|Online|Routing|Blocks|Wants|Corridors)\b|AndroidRuntime|FATAL")  # the app's lines on its downloads
+
+
+class Late(RuntimeError):
+    """T573b: a wait that ended without what it waited for; [seen] is what the phone then said (Ctx.seen)."""
+
+    def __init__(self, what, seen):
+        super().__init__(what)
+        self.seen = seen
+
+
 class Ctx:
     def __init__(self, dev, server, out_dir, circle_runs, open_runs, other="", old_apk="", long=False):
         self.dev, self.server, self.out_dir, self.circle_runs, self.open_runs = dev, server, out_dir, circle_runs, open_runs
@@ -241,6 +253,9 @@ class Ctx:
         self.old_apk, self.long = old_apk, long  # T572b: `blocks-move`, `blocks-move-long`
         self.orphans, self.maps_off = [], []
         self.keep = None  # T572b: why the phone must stay as it is
+        self.names = dev and fx.ad.NamesOff(dev.exe, dev.serial)  # T573b: off before --old-apk is started (Move.install)
+        self.older = False  # --old-apk is the app on the phone
+        self.half = ""  # T573b: the one half of a step to run (HALVES); all without it
 
     def ask(self, path, method="GET", timeout=60):
         """The route's JSON; an error is raised, never read as an empty answer."""
@@ -256,8 +271,57 @@ class Ctx:
             if v:
                 return v
             if time.time() - t0 >= timeout:
-                raise RuntimeError(f"{what}: not within {timeout:g} s")
+                raise Late(f"{what}: not within {timeout:g} s", self.seen())
             time.sleep(poll)
+
+    def seen(self):
+        """T573b: what the phone says of its downloads, each read on its own, for a wait that ended without what it waited for."""
+        def ask(path):
+            st, j, err = self.dev.call(path, "GET", 15)
+            return j if j is not None else {"error": err or f"HTTP {st}"}
+
+        def log():
+            lines = self.dev.adb("logcat", "-d", "-t", "4000", timeout=30)[1].splitlines()
+            return [ln.strip()[:240] for ln in lines if SEEN_LOG.search(ln)][-40:]
+        short = lambda d, *keys: {k: d.get(k) for k in keys if d.get(k) is not None}
+        reads = {
+            "download": lambda: ask("/areas/download"),
+            "rows": lambda: [short(r, "id", "state", "detail", "actions") for r in ask("/areas/rows").get("rows") or [] if not r.get("pack")],
+            "records": lambda: [short(a, "id", "name", "state", "error", "parts", "autoResume", "progress", "cancelled") for a in ask("/areas").get("areas") or [] if not a.get("pack")],
+            "direct": lambda: short(ask("/firstrun/direct"), "active", "enabled", "osmBase", "demBase", "openFreeMapBuild", "error"),
+            "online": lambda: short(ask("/online").get("fetcher") or {}, "server", "state", "lastError"),
+            "move": lambda: short(ask("/blocks").get("move") or {}, "state", "why", "held", "movedTiles", "done", "of"),
+            "log": log,
+        }
+        out = {}
+        for k, read in reads.items():
+            try:
+                out[k] = read()
+            except Exception as e:
+                out[k] = f"{type(e).__name__}: {e}"[:200]
+        return out
+
+    def halves(self, r, parts):
+        """T573b: each of [parts], a half of a step by its name, run and judged in turn: what one shows stays, whatever the next one does. Its
+        function adds what is wrong to the list it is given. An error ends that half alone, and what it had found before stays; a lost tile
+        (TilesGone) ends all. What was wrong with any, named."""
+        bad, said = [], r.setdefault("halves", {})
+        for name, half in parts.items():
+            if self.half and name != self.half:
+                continue
+            t0, wrong = time.time(), []
+            try:
+                half(wrong)
+            except TilesGone:
+                raise
+            except Exception as e:
+                wrong.append(f"{type(e).__name__}: {e}"[:500])
+                if isinstance(e, Late):
+                    r.setdefault("seen", {})[name] = e.seen
+            said[name] = {"ok": not wrong, "wrong": wrong, "seconds": round(time.time() - t0, 1)}
+            print(f"half {name}: {json.dumps(said[name])}", file=sys.stderr, flush=True)
+            bad += [f"{name}: {x}" for x in wrong]
+        return bad
 
     def store(self):
         return listing(*self.dev.runas(stat_all(STORE), timeout=300))
@@ -2702,10 +2766,16 @@ class Move:
         return now
 
     def install(self, apk):
-        """[apk] over what is there, a lower version too, and started. The data stays."""
+        """[apk] over what is there, a lower version too, and started. The data stays. The older release only where no public host can be found
+        from the phone (T573b): it asks the public map's host for its description whatever address it was given."""
+        older = apk == self.ctx.old_apk
+        if older:
+            self.ctx.names.off()
+            self.ctx.older = True
         code, out = self.dev.adb("install", "-r", "-d", apk, timeout=600)
         if code or "Success" not in out:
             raise RuntimeError(f"installing {os.path.basename(apk)}: {out.strip()[-300:]}")
+        self.ctx.older = older
         self.dev.restart()
 
     def installed(self):
@@ -3187,10 +3257,10 @@ def capped_row(row):
     return int(taps[0].group(1)) if share_of(row) and "Continue" in row["actions"] and taps and PER_TAP in row["detail"] else None
 
 
-def grant_problems(r):
+def grant_problems(runs):
     """What a tap on the public host got wrong, by what its stand-in was asked."""
     out = []
-    for what, x in r["runs"].items():
+    for what, x in runs.items():
         if not 0 < x["atKill"] < x["asked"]:
             out.append(f"{what}: the restart was not inside the grant: {x['atKill']} requests before it, {x['asked']} in all")
         if x["asked"] > GRANT_TILES or x["bytes"] > GRANT_BYTES:
@@ -3207,7 +3277,12 @@ def grant_problems(r):
                 out.append(f"{what}: the row {when} says about {said} more taps, where {left} tiles take {taps_for(left, x['size'])}")
         if x["roads"]:
             out.append(f"{what}: {x['roads']} of the country's roads were asked for before the area had its own")
-    rest, said = r["rest"], capped_row(r["runs"]["tiles"]["rows"].get("after the tap") or {"detail": [], "actions": []})
+    return out
+
+
+def continue_problems(rest, row):
+    """What the taps after the first got wrong; [row]: what the area's row said before them."""
+    out, said = [], capped_row(row or {"detail": [], "actions": []})
     if not any(rest["taps"]):
         out.append("Continue: no tile asked for")
     if rest["state"] != "Saved":
@@ -3224,13 +3299,16 @@ def grant_problems(r):
     return out
 
 
+PLANTED = "cache/sources/openfreemap/planet.json"  # DirectSources.openFreeMap
+
+
 class StandIn:
     """The public vector source's stand-in on this PC, and the phone's direct mode pointed at it: nothing asks the source itself. The elevation
     sources' reads go to it too, over a restart, and are told that there is no such file: the ground is then flat."""
 
-    def __init__(self, ctx, size):
+    def __init__(self, ctx, size, older=False):
         self.ctx, self.made, self.build = ctx, standin.Made(size), f"made{size}"
-        self.read = False
+        self.read, self.older = False, older  # [older]: the app on the phone is a release that asks the public host alone for the source's description
         self.server = standin.server(self.made, self.build, 0, other=410)
         self.port = self.server.server_address[1]
         self.url = f"http://10.0.2.2:{self.port}"
@@ -3239,11 +3317,14 @@ class StandIn:
         ctx = self.ctx
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         try:
+            if self.older:
+                self.plant()
             self.point()
             ctx.ask("/settings?server=", "POST")
             ctx.ask("/firstrun/direct?on=1", "POST")
+            ctx.until("direct mode", self.pointed, 60)
+            self.view()  # a map over what is on the phone asks for no tile, and the build is known from the first one
             self.ready()
-            self.view()
         except BaseException:
             self.__exit__()
             raise
@@ -3254,24 +3335,40 @@ class StandIn:
         try:
             attach(ctx.dev)
             pin_server(ctx, ctx.server)  # before the sources have their own addresses again
+            if self.older:  # no app may take this for the public source's own
+                ctx.dev.runas(f"rm -f {PLANTED}", timeout=30)
+                if PLANTED in ctx.dev.runas(f"ls {PLANTED}", timeout=30)[1].splitlines():
+                    raise RuntimeError(f"{PLANTED} is still on the phone")
             for route in ("osm-base", "dem-base"):
                 ctx.ask(f"/firstrun/direct/{route}?url=default", "POST")
         finally:
             self.server.shutdown()
             self.server.server_close()
 
+    def plant(self):
+        """The source's description, as the release keeps the host's for a day: it then asks for none."""
+        text = base64.b64encode(standin.answer(self.made, self.build, "/planet", f"10.0.2.2:{self.port}")[1]).decode()
+        code, out = self.ctx.dev.runas(f"mkdir -p {os.path.dirname(PLANTED)} && echo {text} | base64 -d > {PLANTED}", timeout=30)
+        if code:
+            raise RuntimeError(f"writing {PLANTED}: {out.strip()[-200:]}")
+
     def point(self):
         """Both sources' addresses are here. A release before `keep` forgets the elevation's at its end."""
         self.ctx.ask("/firstrun/direct/osm-base?url=" + urllib.parse.quote(self.url + "/planet", safe=""), "POST")
         self.ctx.ask("/firstrun/direct/dem-base?keep=1&url=" + urllib.parse.quote(self.url, safe=""), "POST")
 
+    def pointed(self):
+        """What the phone says of direct mode once it is on; an error where it reads elsewhere than here."""
+        d = self.ctx.ask("/firstrun/direct")
+        if d.get("active") and (d.get("osmBase"), d.get("demBase")) != (self.url + "/planet", self.url):
+            raise RuntimeError(f"direct mode reads elsewhere: {d.get('osmBase')} {d.get('demBase')}")
+        return d if d.get("active") else None
+
     def ready(self):
         """The phone reads its sources here, elevation too, and its tile store's index is whole. The build is known from the first tile asked
         for on: a process that rightly asks for nothing, after a restart with its view on the phone, knows none."""
         def there():
-            d = self.ctx.ask("/firstrun/direct")
-            if d.get("active") and (d.get("osmBase"), d.get("demBase")) != (self.url + "/planet", self.url):
-                raise RuntimeError(f"direct mode reads elsewhere: {d.get('osmBase')} {d.get('demBase')}")
+            d = self.pointed() or {}
             build = d.get("openFreeMapBuild")
             self.read = self.read or build == self.build
             return d.get("active") and self.read and build in (None, self.build)
@@ -3341,8 +3438,8 @@ def continued(ctx, at, area):
 def step_grant(ctx):
     """What one tap may ask the public vector source for: 3,000 map tiles and 50 MB, over a restart in the middle of it, then nothing without
     another tap, over a restart too; the next tap brings the rest alone. The source is a stand-in on this PC, and it is the one that counts.
-    Once with small tiles, whose number ends the tap, once with large ones. The first area is a new one, whose tap brings its country's roads
-    too, out of the same grant and after the area."""
+    Its halves: once with small tiles, whose number ends the tap (`tiles`), once with large ones (`bytes`). The first area is a new one, whose
+    tap brings its country's roads too, out of the same grant and after the area."""
     dev, r = ctx.dev, {"runs": {}}
 
     def capped(area):
@@ -3352,7 +3449,8 @@ def step_grant(ctx):
     def tap(area):
         ctx.ask(f"/areas/rows/action?id=area:{area}&action=Continue", "POST", 120)
 
-    for what, (size, kill_at) in GRANT_RUNS.items():
+    def half(what, bad):
+        size, kill_at = GRANT_RUNS[what]
         ctx.clear()
         with StandIn(ctx, size) as at:
             shape = lambda m: f"around={GRANT_AT[0]},{GRANT_AT[1]}&radiusM={m}&minZoom=8&maxZoom=14&demMaxZoom=8&name=T573b%20{what}"
@@ -3398,13 +3496,14 @@ def step_grant(ctx):
             x["rows"]["after a restart"] = row_of(ctx, area)
             got = at.asked()
             x.update({k: got[k] for k in ("asked", "bytes", "view", "roads")}, got=len(got["tiles"]), twice=got["asked"] - len(got["tiles"]))
-            if not new:
-                continue
-            r["png"] = ctx.png("grant")
-            roads = next((x["id"] for x in ctx.ask("/areas/roads").get("rows") or []), None)
-            r["rest"] = {**continued(ctx, at, area), "roadsRow": row_of(ctx, roads)["state"]}
+            bad += grant_problems({what: x})
+            if new:
+                r["png"] = ctx.png("grant")
+                roads = next((x["id"] for x in ctx.ask("/areas/roads").get("rows") or []), None)
+                r["rest"] = {**continued(ctx, at, area), "roadsRow": row_of(ctx, roads)["state"]}
+                bad += continue_problems(r["rest"], x["rows"]["after the tap"])
+    bad = ctx.halves(r, {what: functools.partial(half, what) for what in GRANT_RUNS})
     ctx.clear()
-    bad = grant_problems(r)
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 
 
@@ -3435,21 +3534,20 @@ def older_problems(r):
 def step_parts_older(ctx):
     """An area that the last release (--old-apk) left with one of three parts saved, its tiles loose: after the update it reads as its share
     saved, the same before the mover has begun, while it works, over a kill in the middle of it and after it; every tile stays, nothing is
-    asked for without a tap, and Continue brings the rest. The release cut an area in parts for the public source alone: this area's tiles
-    are the server's, and the record is given the parts in its file. Then `public`: an area that the release did save in parts, from a
-    stand-in for that source ([older_public])."""
+    asked for without a tap, and Continue brings the rest (`moved`). The release cut an area in parts for the public source alone: this
+    area's tiles are the server's, and the record is given the parts in its file. The other half, `public`: an area that the release did save
+    in parts, from a stand-in for that source ([older_public])."""
     if not ctx.old_apk:
         return {"skipped": "no --old-apk", "error": None, "ok": None}
     dev, mv = ctx.dev, Move(ctx)
-    ctx.clear()
-    ctx.wipe()
     new = mv.installed()
     r = {"says": [], "asked": []}
 
-    def says(move):
-        r["says"].append({"move": move, **{k: v for k, v in row_of(ctx, area).items() if k != "detail"}})
-
-    try:
+    def moved(bad):
+        def says(move):
+            r["says"].append({"move": move, **{k: v for k, v in row_of(ctx, area).items() if k != "detail"}})
+        ctx.clear()
+        ctx.wipe()
         mv.install(ctx.old_apk)
         ctx.ready()
         area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("A"), "POST", 120)["id"]
@@ -3495,9 +3593,19 @@ def step_parts_older(ctx):
         ctx.ask(f"/areas/rows/action?id=area:{area}&action=Continue", "POST", 120)
         ctx.whole(area, "the rest of the area")
         r["state"] = row_of(ctx, area)["state"]
+        bad += older_problems(r)
+
+    def public(bad):
+        if ctx.older:  # the other half ended before its update
+            mv.install(new)
         ctx.clear()
         ctx.wipe()
-        r["public"] = older_public(ctx, mv, new)
+        r["public"] = {"rows": {}}
+        older_public(ctx, mv, new, r["public"])
+        bad += public_problems(r["public"])
+
+    try:
+        bad = ctx.halves(r, {"moved": moved, "public": public})
     except TilesGone as e:
         return {**r, "error": str(e), "ok": False}
     finally:
@@ -3505,7 +3613,6 @@ def step_parts_older(ctx):
             mv.install(new)
             os.remove(new)
             ctx.ready()
-    bad = older_problems(r) + [f"public: {x}" for x in public_problems(r["public"])]
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 
 
@@ -3533,12 +3640,13 @@ def public_problems(r):
     return out
 
 
-def older_public(ctx, mv, new):
-    """The release's own first part of an area over the cap, from the stand-in; then the update. The release does not keep the elevation's
-    address over a start, so the update's first start is made offline, until the stand-in has both addresses again: nothing asks a public host."""
+def older_public(ctx, mv, new, r):
+    """The release's own first part of an area over the cap, from the stand-in; then the update; all into [r]. The release does not keep the
+    elevation's address over a start, so the update's first start is made offline, until the stand-in has both addresses again: nothing asks a
+    public host."""
     mv.install(ctx.old_apk)
     ctx.ready()
-    with StandIn(ctx, GRANT_RUNS["tiles"][0]) as at:
+    with StandIn(ctx, GRANT_RUNS["tiles"][0], older=True) as at:
         shape = lambda m: f"around={GRANT_AT[0]},{GRANT_AT[1]}&radiusM={m}&minZoom=8&maxZoom=14&demMaxZoom=8&name=T573b%20parts"
         wants = lambda m: ctx.ask("/areas/plan?" + shape(m), "POST", 120)["perRoute"]["osm"]["tiles"]
         low, high = 10_000, 90_000
@@ -3549,7 +3657,7 @@ def older_public(ctx, mv, new):
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
         ctx.until("the first part's end", lambda: (lambda d: d.get("id") == area and d.get("state") in ENDED)(ctx.ask("/areas/download")), 900, 1.0)
         parts = ctx.ask(f"/areas/{area}").get("parts") or {}
-        r = {"parts": {k: parts.get(k) for k in ("count", "saved")}, "rows": {}}
+        r.update(parts={k: parts.get(k) for k in ("count", "saved")}, asked=at.asked()["asked"])
         if parts.get("saved") != 1 or parts.get("started"):
             raise RuntimeError(f"the release did not save the first part alone: {parts} {ctx.ask('/areas/download').get('error')}")
         before = mv.disk()  # the app is stopped from here on
@@ -3572,7 +3680,7 @@ def older_public(ctx, mv, new):
         r.update({k: kept_now[k] for k in ("lost", "changed", "examples")})
         ctx.dev.restart()
         at.ready()
-        return {**r, **continued(ctx, at, area)}
+        r.update(continued(ctx, at, area))
 
 
 def with_parts(text, area):
@@ -3795,6 +3903,9 @@ STEPS = {
 }
 
 
+HALVES = {"grant": ("tiles", "bytes"), "parts-older": ("moved", "public")}  # what --half runs alone
+
+
 def run(ctx, names):
     rep = {"schema": 1, "part": "areas", "server": ctx.server, "steps": [], "emuReboots": []}
     found = rep["setup"] = {}
@@ -3824,12 +3935,15 @@ def run(ctx, names):
                         pin_server(ctx, ctx.server)
                 s = STEPS[name](ctx)
             except Exception as e:
-                s = {"ok": False, "error": f"{type(e).__name__}: {e}"[:500]}
+                s = {"ok": False, "error": f"{type(e).__name__}: {e}"[:500], **({"seen": e.seen} if isinstance(e, Late) else {})}
             if ctx.orphans:
                 s["orphans"], ctx.orphans = ctx.orphans, []
             rep["steps"].append({"step": name, **s, "seconds": round(time.time() - t0, 1)})
             if ctx.keep:  # T572b: a tile gone: nothing more is done to this phone, the restore's clear least of all
                 return {**rep, "keepPhone": ctx.keep, "restoreProblems": []}
+            if ctx.older:  # it would find the public host again
+                raise RuntimeError(f"{name} left the older app on the phone, which finds no host by its name until another one is installed")
+            ctx.names.back()
     except Exception as e:
         rep["error"] = f"setup: {type(e).__name__}: {e}"[:500]
     rep["restoreProblems"] = restore(ctx, found)
@@ -3845,12 +3959,15 @@ def main(argv=None):
     ap.add_argument("--old-apk", default="", help="a debug APK of the last published release, for blocks-move and parts-older")
     ap.add_argument("--long", action="store_true", help="run blocks-move-long too (half an hour)")
     ap.add_argument("--steps", default="", help="comma-separated; default all: " + ", ".join(STEPS))
+    ap.add_argument("--half", default="", help="with one step of " + ", ".join(HALVES) + ": the one half of it to run: " + "; ".join(f"{k}: {', '.join(v)}" for k, v in HALVES.items()))
     ap.add_argument("--circle-runs", type=int, default=1, help="times each download or removal is measured")
     ap.add_argument("--open-runs", type=int, default=3, help="cold openings of the held view")
     ap.add_argument("--out", default=os.path.join("out", "areas", "areas.json"))
     a = ap.parse_args(argv)
     try:
         names = parse_steps(a.steps)
+        if a.half and (len(names) != 1 or a.half not in HALVES.get(names[0], ())):
+            raise ValueError(f"--half {a.half}: no half of --steps {a.steps or '(all)'}")
         if not re.fullmatch(r"emulator-\d+", a.serial):
             raise ValueError("emulators only: the part removes the areas it finds")
         if not re.fullmatch(r"http://10\.0\.2\.2:\d+", a.server):
@@ -3866,7 +3983,9 @@ def main(argv=None):
     try:
         dev = fx.Device(a.serial, a.port)
         attach(dev)
-        rep = run(Ctx(dev, a.server, out_dir, a.circle_runs, a.open_runs, a.other_server, a.old_apk, a.long), names)
+        ctx = Ctx(dev, a.server, out_dir, a.circle_runs, a.open_runs, a.other_server, a.old_apk, a.long)
+        ctx.half = a.half
+        rep = run(ctx, names)
     except Exception as e:
         rep = {"schema": 1, "part": "areas", "steps": [], "error": f"{type(e).__name__}: {e}"[:500]}
     good = all(s["ok"] or s.get("skipped") for s in rep["steps"])  # T572b: a skipped step is not ok and turns nothing red

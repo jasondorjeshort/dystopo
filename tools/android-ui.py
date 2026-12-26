@@ -4130,6 +4130,13 @@ def plant_tiles(dev, n=200):
     return "planted" in su(dev, script, timeout=300)
 
 
+def names_back(dev, names):
+    """T573b: the end of a part that started the previous release: stopped first, for it may still be there and would find the public host again."""
+    if names.found is not None:
+        dev.shell("am", "force-stop", PACKAGE, check_ok=False)
+        names.back()
+
+
 def part_upgrade(args):
     if not args.prev_apk or not os.path.isfile(args.prev_apk):
         return fail(f"--prev-apk not found: {args.prev_apk!r} (gh release download <previous tag> -p '*x86_64.apk')")
@@ -4137,8 +4144,10 @@ def part_upgrade(args):
     run = Run(dev)
     st = {}
     new_apk = args.apk or default_apk(dev)
+    names = debug.NamesOff(dev.exe, dev.serial)  # T573b: off while the previous release is there, which reads the public map with no server set
 
     def old():
+        names.off()
         release_with_pack(dev, args, apk=args.prev_apk)
         st["old"] = version_of(dev)
         r = map_settled(dev, "old-map")
@@ -4167,6 +4176,7 @@ def part_upgrade(args):
             hint = (" (a local build has versionCode 1: build with -PdystopoVersionCode=<git rev-list --count HEAD>)"
                     if "VERSION_DOWNGRADE" in out else " (signed with another key?)" if "UPDATE_INCOMPATIBLE" in out else "")
             return fail(f"install -r: {out.strip()[-200:]}{hint}")
+        names.back()
         st["new"] = version_of(dev)
         dev.adb("logcat", "-c", check_ok=False)
         open_map(dev, *PARADISE, 13, cold=True)
@@ -4227,14 +4237,17 @@ def part_upgrade(args):
                 **({} if ok else {"error": f"Offline maps lost lines at the upgrade: {lost[:5]}"})}
     # end T444c
 
-    for name, fn in (("install-previous", old), ("create-data", data), ("offline-before", offline_before), ("install-new", upgrade),
-                     ("survived", survived), ("offline-after", offline_after)):
-        if not run.step(name, fn):
-            break
-    run.step("alive", lambda: alive_and_clean(dev))
-    for name, fn in upgraded_area(dev, args, new_apk):  # T572b
-        if not run.step(name, fn):
-            break
+    try:
+        for name, fn in (("install-previous", old), ("create-data", data), ("offline-before", offline_before), ("install-new", upgrade),
+                         ("survived", survived), ("offline-after", offline_after)):
+            if not run.step(name, fn):
+                break
+        run.step("alive", lambda: alive_and_clean(dev))
+        for name, fn in upgraded_area(dev, args, new_apk, names):  # T572b
+            if not run.step(name, fn):
+                break
+    finally:
+        names_back(dev, names)
     return run.report(previous=os.path.basename(args.prev_apk), apk=os.path.basename(new_apk))
 
 
@@ -4276,7 +4289,7 @@ def moved_area_problems(before, now, rows_before, rows_after):
     return out
 
 
-def upgraded_area(dev, args, new_apk):
+def upgraded_area(dev, args, new_apk, names):
     """The steps of [part_upgrade] for a downloaded area."""
     areas_part = _load("areas_part", "areas-part.py")
     st = {}
@@ -4306,6 +4319,7 @@ def upgraded_area(dev, args, new_apk):
         if not args.server or not has_su(dev):
             st["skip"] = "no --server" if not args.server else "no su on this image: the stores cannot be read on a release build"
             return {"ok": None, "skipped": st["skip"]}
+        names.off()  # T573b
         install(dev, args.prev_apk)
         dev.shell("am", "start", "-W", "-n", ACTIVITY, timeout=60)
         dev.tap_text("^Not now$", timeout=15)
@@ -4331,6 +4345,7 @@ def upgraded_area(dev, args, new_apk):
         out = dev.adb("install", "-r", new_apk, timeout=300, check_ok=False)
         if "Success" not in out:
             return fail(f"install -r: {out.strip()[-200:]}")
+        names.back()
         dev.adb("logcat", "-c", "-b", "crash", check_ok=False)
         open_map(dev, *PARADISE, 13, cold=True)
         t0 = time.time()
@@ -5584,6 +5599,7 @@ def part_update(args):
     mock = MockReleases(args.mock_port)
     log = UpdaterLog(dev)
     st = {}
+    names = debug.NamesOff(dev.exe, dev.serial)  # T573b: off while the previous release is there; the mock is asked by its address
 
     def point_at_mock():
         # update-api.txt in the app's external files dir: kept by `install -r`, removed by an uninstall.
@@ -5600,6 +5616,7 @@ def part_update(args):
         # T143: the tag derived from the previous build (one patch below it), not a fixed v0.1.2-alpha.
         st["lowerPrev"] = mock.announce(tag_below(prev_name, BELOW["install-previous"][1]), args.prev_apk, code=prev_code)
         st["lowerPrev"]["buildVersionName"] = prev_name
+        names.off()
         release_with_pack(dev, args, apk=args.prev_apk, before_open=point_at_mock)
         st["prev"] = version_of(dev)
         r = map_settled(dev, "prev-map")
@@ -5630,6 +5647,7 @@ def part_update(args):
         out = dev.adb("install", "-r", "-g", apk, timeout=300, check_ok=False)
         if "Success" not in out:
             return fail(f"install -r: {out.strip()[-200:]}")
+        names.back()
         st["cur"] = version_of(dev)
         open_map(dev, *PARADISE, 13, cold=True)
         return {"version": st["cur"], "ok": st["cur"][0] == cur_code}
@@ -5741,11 +5759,12 @@ def part_update(args):
         mock.close()
         dev.shell("rm", "-f", UPDATE_API_FILE, check_ok=False)
         log.close()
+        names_back(dev, names)
     offered = {s["step"]: (s.get("announced") or {}).get("tag") for s in run.steps if s["step"] in ABOVE or s["step"] in BELOW}
-    names = {"previous": prev_name, "current": cur_name}
+    versions = {"previous": prev_name, "current": cur_name}
     return run.report(previous=os.path.basename(args.prev_apk), apk=os.path.basename(apk), newApk=os.path.basename(args.new_apk),
                       offeredTags={"buildVersionName": cur_name, "previousVersionName": prev_name, **offered,
-                                   "derived": derived_tags(offered, names)},
+                                   "derived": derived_tags(offered, versions)},
                       versions={"previous": [prev_code, prev_name], "current": [cur_code, cur_name], "new": [new_code, new_name]},
                       updaterLog=log.path, updaterLines=log.lines()[-60:], served=mock.served)  # T511: each file's bytes and linger
 

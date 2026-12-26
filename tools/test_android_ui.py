@@ -2169,3 +2169,66 @@ _rep = _run.report()
 assert _rep["ok"] and _rep["steps"][1]["ok"] is None and "area-previous: skipped: no --server" in _err.getvalue(), (_rep, _err.getvalue())
 print("test_android_ui (T572b): ok")
 # end T572b
+
+# T573b: the previous release is not installed where the phone can find the public map's host; it finds none while that release is there, and
+# again once the new build is, or the release is stopped at the part's end.
+_did = []
+
+
+class _Names:
+    found = None
+
+    def off(self):
+        if _public:
+            raise RuntimeError("the older app was not started: the phone can find the public map's host")
+        self.found = {}
+        _did.append("off")
+
+    def back(self):
+        self.found = None
+        _did.append("back")
+
+
+class _Phone:
+    exe, serial, out = "adb", "emulator-1", tempfile.gettempdir()
+
+    def adb(self, *a, **k):
+        _did.append("new" if a[-1] == "new.apk" else a[0])
+        return "Success"
+
+    def shell(self, *a, **k):
+        _did.append(a[1])
+
+
+_real = {k: getattr(ui, k) for k in ("device", "Run", "default_apk", "release_with_pack", "install", "version_of", "map_settled", "open_map", "alive_and_clean", "upgraded_area")}
+_real_names, _apk = ui.debug.NamesOff, os.path.abspath(ui.__file__)
+_args = type("A", (), {"prev_apk": _apk, "apk": "new.apk", "server": "http://10.0.2.2:1"})
+try:
+    ui.device, ui.Run, ui.debug.NamesOff = lambda a, b: _Phone(), lambda dev: _RunOf(), lambda exe, serial: _Names()
+    _RunOf = type("_RunOf", (_real["Run"],), {})
+    ui.release_with_pack = lambda *a, **k: _did.append("previous")
+    ui.version_of, ui.map_settled, ui.open_map, ui.alive_and_clean = lambda d: (1, "x"), lambda *a: {"ok": False, "error": "x"}, lambda *a, **k: None, lambda d: {"ok": True}
+    ui.upgraded_area = lambda *a: []
+    with contextlib.redirect_stderr(io.StringIO()):
+        for _public, _want in ((True, []), (False, ["off", "previous", "force-stop", "back"])):
+            _did.clear()
+            _rep = ui.part_upgrade(_args)
+            assert _did == _want and _rep["steps"][0]["ok"] is False, (_public, _did)
+            assert ("the older app was not started" in _rep["steps"][0]["error"]) == _public, _rep["steps"][0]
+        ui.upgraded_area, _public = _real["upgraded_area"], True
+        ui.install = lambda d, apk, **k: _did.append("previous")
+        _su, ui.has_su = ui.has_su, lambda d: True
+        _did.clear()
+        try:
+            dict(ui.upgraded_area(_Phone(), _args, "new.apk", _Names()))["area-previous"]()
+            raise AssertionError("the previous release was started")
+        except RuntimeError as _e:
+            assert "the older app was not started" in str(_e) and not _did, (_e, _did)
+        finally:
+            ui.has_su = _su
+finally:
+    ui.debug.NamesOff = _real_names
+    for _k, _v in _real.items():
+        setattr(ui, _k, _v)
+print("test_android_ui (T573b): ok")
+# end T573b

@@ -421,6 +421,8 @@ def main(argv=None):
                 if not a.state:
                     ap.error("network needs on or off")
                 rep = network(dev, a.state == "on")
+                if a.state == "on" and a.serial.startswith("emulator-"):  # T573b: this is the sweep's clean-up after a part that was killed
+                    rep["namesPutBack"] = ad.names_left_off(dev.exe, dev.serial)
             elif a.cmd == "install":
                 rep = build(a.from_dir or None, a.out_dir)
                 if rep.get("ok"):

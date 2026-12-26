@@ -305,3 +305,57 @@ assert m.screen_restore_command("a-phone", "accelerometer_rotation", "null\n") =
 assert m.screen_restore_command("emulator-5604", "accelerometer_rotation", "null\n") == "settings put system accelerometer_rotation 1"
 assert m.screen_restore_command("a-phone", "accelerometer_rotation", "0\n") == "settings put system accelerometer_rotation 0"
 print("screen settings ok")
+
+
+# T573b: a phone that finds no host by its name, for an older app; what it had is put back, and a host that is still found is an error.
+class DnsPhone:
+    def __init__(self, found, resolves=False, fails=()):
+        self.values, self.resolves, self.fails, self.pings = dict(found), resolves, fails, 0
+
+    def __call__(self, exe, serial, *args, timeout=120):
+        assert args[0] == "shell", args
+        w = args[1].split()
+        if any(f in args[1] for f in self.fails):
+            return 1, "error: device offline"
+        if w[0] == "ping":
+            self.pings += 1
+            assert "-t 1" in args[1], args[1]  # one packet, one hop: never as far as the host
+            on = self.values.get("private_dns_mode") != "hostname" or self.resolves
+            return (1, f"PING {m.PUBLIC_MAP_HOST} (192.0.2.1)") if on else (2, f"ping: unknown host {m.PUBLIC_MAP_HOST}")
+        if w[1] == "get":
+            return 0, self.values.get(w[3], "null") + "\n"
+        if w[1] == "delete":
+            self.values.pop(w[3], None)
+        else:
+            self.values[w[3]] = w[4]
+        return 0, ""
+
+
+try:
+    for found in ({}, {"private_dns_mode": "opportunistic"}, {"private_dns_mode": "hostname", "private_dns_specifier": "dns.example"}, m.NAMES_OFF):
+        m.adb = phone = DnsPhone(found)
+        names = m.NamesOff("adb", "emulator-5604")
+        names.off()
+        names.off()  # a second older app of the same step
+        assert phone.values == m.NAMES_OFF and phone.pings == 2, phone.values
+        names.back()
+        names.back()
+        assert phone.values == dict(found), (found, phone.values)
+        m.adb = phone = DnsPhone(found, resolves=True)
+        try:
+            m.NamesOff("adb", "emulator-5604").off(wait_s=0)
+            raise AssertionError("a phone that finds the host passed for one that does not")
+        except RuntimeError as e:
+            assert "the older app was not started" in str(e) and phone.values == dict(found), (e, phone.values)
+    m.adb = phone = DnsPhone({"private_dns_mode": "opportunistic"}, fails=("settings get",))
+    try:
+        m.NamesOff("adb", "emulator-5604").off(wait_s=0)
+        raise AssertionError("a failed read passed for a setting")
+    except RuntimeError as e:
+        assert "device offline" in str(e) and phone.values == {"private_dns_mode": "opportunistic"}, (e, phone.values)
+    m.adb = phone = DnsPhone(m.NAMES_OFF)
+    assert m.names_left_off("adb", "emulator-5604") and phone.values == {"private_dns_mode": "opportunistic"}, phone.values
+    assert not m.names_left_off("adb", "emulator-5604")
+finally:
+    m.adb = saved_adb
+print("names off ok")

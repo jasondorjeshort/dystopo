@@ -136,6 +136,70 @@ def adb(exe, serial, *args, timeout=120):
     return p.returncode, p.stdout + p.stderr
 
 
+# T573b: a released app reads the public vector map's description from its host whatever address a test gave it, and with no server set it
+# reads its map there from its first start on. A tool that starts one cuts the phone off from every name first; the PC's own addresses work.
+PUBLIC_MAP_HOST = "tiles.openfreemap.org"
+NAMES_OFF = {"private_dns_mode": "hostname", "private_dns_specifier": "nobody.invalid"}
+
+
+class NamesOff:
+    """The phone finds no host by its name between [off] and [back], so that an older app can be started. What the phone had is put back."""
+
+    def __init__(self, exe, serial):
+        self.exe, self.serial, self.found = exe, serial, None
+
+    def _shell(self, cmd, fails=False):
+        code, out = adb(self.exe, self.serial, "shell", cmd, timeout=30)
+        if code and not fails:
+            raise RuntimeError(f"{cmd}: exit {code} {out.strip()[:200]}")  # never read as a setting, nor put back as one
+        return out.strip()
+
+    def _now(self):
+        return {k: self._shell(f"settings get global {k}") for k in NAMES_OFF}
+
+    def _put(self, values):
+        for k, v in values.items():
+            self._shell(f"settings delete global {k}" if v in ("null", "") else f"settings put global {k} {v}")
+        now = self._now()
+        if any((now[k] or "null") != (v or "null") for k, v in values.items()):
+            raise RuntimeError(f"the phone's name lookup is {now}, not {values}")
+
+    def off(self, wait_s=30.0):
+        """An error, and the phone as it was, where the public map's host can still be found: the older app is then not to be started."""
+        if self.found is None:
+            self.found = self._now()
+        out, end = "", time.time() + wait_s
+        try:
+            self._put(NAMES_OFF)
+            while True:
+                out = self._shell(f"ping -c 1 -t 1 -W 2 {PUBLIC_MAP_HOST} 2>&1", fails=True)  # where it is found, the one packet goes one hop
+                if "unknown host" in out:
+                    return
+                if time.time() >= end:
+                    raise RuntimeError(f"the older app was not started: the phone can find the public map's host: {out[:120]!r}")
+                time.sleep(1)
+        except BaseException:
+            try:
+                self.back()
+            except Exception:
+                pass  # what stopped it is the news
+            raise
+
+    def back(self):
+        found, self.found = self.found, None
+        if found is not None:
+            self._put(found)
+
+
+def names_left_off(exe, serial):
+    """The default name lookup put back on an emulator that a killed run left without; whether it was."""
+    names = NamesOff(exe, serial)
+    if names._now() != NAMES_OFF:
+        return False
+    names._put({"private_dns_specifier": "null", "private_dns_mode": "opportunistic"})
+    return True
+
+
 def forward_owner(exe, port):
     """The serial whose `adb forward` holds host tcp:<port>, or None."""
     _, out = adb(exe, None, "forward", "--list", timeout=30)
