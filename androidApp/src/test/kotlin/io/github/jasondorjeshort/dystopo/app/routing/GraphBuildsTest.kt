@@ -13,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -333,7 +334,7 @@ class GraphBuildsTest {
         fun tick() { val a = again; again = null; a?.invoke() }
     }
 
-    private fun waiting(planId: String? = "r1", line: String = WAY_PREPARING, standing: Any? = 1) = ReplanWait(RouteAsk.ID, ROUTE_ASK_NAME, a1, b1, TravelMode.HIKE, "Route", planId, line, standing = standing, rounds = 1)
+    private fun waiting(planId: String? = "r1", line: String = WAY_PREPARING, standing: Any? = 1) = ReplanWait(RouteAsk.ID, ROUTE_ASK_NAME, a1, b1, TravelMode.HIKE, "Route", planId, line, standing = standing, course = RouteSteps.Course(1))
 
     @Test
     fun aRouteIsNotReplacedUntilNavigationHasEnded() {
