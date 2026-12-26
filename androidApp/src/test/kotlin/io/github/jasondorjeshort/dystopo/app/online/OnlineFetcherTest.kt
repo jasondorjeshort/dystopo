@@ -60,6 +60,15 @@ class OnlineFetcherTest {
         assertEquals(2, calls.get(), "asked again after the TTL")
     }
 
+    /** T573a: what the source itself refuses is told from an outage, whatever stands in between answers for it. */
+    @Test
+    fun aRefusalIsToldFromAnOutage() {
+        fun reached(answer: () -> HttpReply) = assertIs<Fetch.Unavailable>(fetcher { answer() }.get("dem", "9/1/1.png")).reached
+        for (status in listOf(400, 401, 403, 500)) assertTrue(reached { HttpReply(status, ByteArray(0)) }, "$status")
+        for (status in listOf(408, 429, 502, 503, 504)) assertFalse(reached { HttpReply(status, ByteArray(0)) }, "$status")
+        assertFalse(reached { throw IOException("timeout") })
+    }
+
     @Test
     fun aViewChangeRetriesOldNegativeEntriesOnly() {
         var status = 404

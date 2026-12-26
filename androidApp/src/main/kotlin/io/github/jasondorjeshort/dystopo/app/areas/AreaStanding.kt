@@ -7,6 +7,7 @@ import io.github.jasondorjeshort.dystopo.app.blocks.ext
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.DirectSources
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
+import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.BlockClock
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
@@ -18,6 +19,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockPlan
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.BlockState
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.OwnGround
 import io.github.jasondorjeshort.dystopo.areas.SourceOffer
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
@@ -28,11 +30,13 @@ import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
  * T573a: how an area stands by its blocks. Of its [blocks], [missing] are not there whole, and of those [lacking] have a tile that is
  * nowhere on the phone; [newer] have something newer or better at the source, in the layers [newerIn] (null: nobody can say what the
  * source has); [heldBack] of these failed three times. Of the [tiles] asked for [tilesHeld] are on the phone, and [tilesDone] need
- * nothing of an update. [speaks]: the area's row goes by this; else by its record.
+ * nothing of an update. [edges] lack only tiles that the area does not reach with its own shape ([OwnGround]), as after "less detail", whose
+ * margin is wider, or after an upgrade: those tiles are fetched with the next tap or refresh and count in nothing else here, since nobody who
+ * looks at the area lacks them. [speaks]: the area's row goes by this; else by its record.
  */
 class AreaStanding(
     val blocks: Int, val missing: Int, val lacking: Int, val newer: Int, val heldBack: Int, val tiles: Long, val tilesHeld: Long, val tilesDone: Long,
-    val newerIn: Set<BlockLayer>?, val speaks: Boolean,
+    val newerIn: Set<BlockLayer>?, val speaks: Boolean, val edges: Int = 0,
 ) {
     /** The part of the area that is on the phone; null when it asks for nothing. */
     val share: Double? get() = if (tiles == 0L) null else tilesHeld.toDouble() / tiles
@@ -42,24 +46,38 @@ class AreaStanding(
 
     fun json(): Map<String, Any?> = linkedMapOf(
         "blocks" to blocks, "missing" to missing, "lacking" to lacking, "newer" to newer, "newerIn" to newerIn?.map { it.route }?.sorted(), "heldBack" to heldBack,
-        "tiles" to tiles, "tilesHeld" to tilesHeld, "tilesDone" to tilesDone, "speaks" to speaks,
+        "tiles" to tiles, "tilesHeld" to tilesHeld, "tilesDone" to tilesDone, "edges" to edges, "speaks" to speaks,
     )
 
     companion object {
-        /** Of the blocks [own] by [plan]; [there]: how many tiles of a missing block are on the phone already; [known]: whether they show what is newer, asked last. */
-        fun of(own: BlockSet, plan: BlockPlan, there: (BlockNeed) -> Int, heldBack: (BlockKey) -> Boolean, known: () -> Boolean, speaks: Boolean): AreaStanding {
+        /** Of the blocks [own] by [plan]; [ground]: the tiles it reaches itself; [there]: how many of these tiles of a missing block are on the phone already; [known]: whether they show what is newer, asked last. */
+        fun of(own: BlockSet, plan: BlockPlan, there: (BlockNeed, BlockTiles) -> Int, heldBack: (BlockKey) -> Boolean, ground: (BlockNeed) -> BlockTiles, known: () -> Boolean, speaks: Boolean): AreaStanding {
             var blocks = 0
             var missing = 0
             var lacking = 0
             var newer = 0
             var back = 0
+            var edges = 0
             var tiles = 0L
             var has = 0L
             var done = 0L
             val newerIn = HashSet<BlockLayer>()
             for ((key, depth) in own.walk()) {
                 val need = plan.needTo(key, depth)
-                val n = BlockTiles.whole(key, need.depth).count
+                val all = BlockTiles.whole(key, need.depth)
+                val n = all.count
+                val some = if (need.state == BlockState.MISSING) there(need, all) else n
+                if (some < 0) { // RED
+                    val itsOwn = ground(need)
+                    if (itsOwn.count == 0 || there(need, itsOwn) == itsOwn.count) {
+                        edges++
+                        if (itsOwn.count > 0) blocks++
+                        tiles += itsOwn.count
+                        has += itsOwn.count
+                        done += itsOwn.count
+                        continue
+                    }
+                }
                 blocks++
                 tiles += n
                 if (need.state != BlockState.MET && heldBack(key)) back++
@@ -67,7 +85,6 @@ class AreaStanding(
                     BlockState.MET -> { has += n; done += n }
                     BlockState.STALE, BlockState.BETTER -> { newer++; newerIn += key.layer; has += n }
                     BlockState.MISSING -> {
-                        val some = there(need)
                         missing++
                         if (some < n) lacking++
                         has += some
@@ -75,7 +92,7 @@ class AreaStanding(
                     }
                 }
             }
-            return AreaStanding(blocks, missing, lacking, newer, back, tiles, has, done, newerIn.takeIf { known() }, speaks)
+            return AreaStanding(blocks, missing, lacking, newer, back, tiles, has, done, newerIn.takeIf { known() }, speaks, edges)
         }
     }
 }
@@ -149,9 +166,8 @@ internal class AreaStandings(
             }
             return listOfNotNull(depth?.let { BlockCopy("map", "map", it, 0, origin = BlockOrigin.PACK) })
         }
-        fun there(need: BlockNeed): Int {
+        fun there(need: BlockNeed, all: BlockTiles): Int {
             val key = need.key
-            val all = BlockTiles.whole(key, need.depth)
             var ofMap = BlockTiles()
             if (mounted != null) BlockTiles.forEach(key, need.depth) { z, x, y -> if (mounted.stores(key.layer, z, x, y, ground)) ofMap = ofMap.plus(BlockTiles.index(key, z, x, y)) }
             var most = (all - (all - ofMap)).count
@@ -168,7 +184,8 @@ internal class AreaStandings(
         var unnamed = false
         fun ofStore(key: BlockKey): List<BlockCopy> = store.copies(key).map { it.copy }.onEach { if (it.version.name == null && it.origin == BlockOrigin.SOURCE && it.dataset == offers[key.layer]?.dataset) unnamed = true }
         val plan = BlockPlan(commits, generation, at, copies = { k -> ofStore(k) + if (mounted == null) emptyList() else ofMaps(k) }, offer = { offers[it.layer] }, builtMs = BlockClock.WRITTEN_MS)
-        return AreaStanding.of(wanted.asks(r), plan, ::there, heldBack = { false }, known = { r.blocksOnly && !unnamed && BlockLayer.entries.all { it in offers } }, speaks = r.goesByBlocks)
+        val own = OwnGround(AreaAsk.of(r.area))
+        return AreaStanding.of(wanted.asks(r), plan, ::there, heldBack = { false }, ground = { own.tiles(it.key, it.depth) }, known = { r.blocksOnly && !unnamed && BlockLayer.entries.all { it in offers } }, speaks = r.goesByBlocks)
     }
 
     private companion object {

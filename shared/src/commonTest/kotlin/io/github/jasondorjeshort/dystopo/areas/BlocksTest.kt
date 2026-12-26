@@ -56,6 +56,29 @@ class BlocksTest {
         for ((key, depth) in all.walk()) assertEquals(depth, areas.mapNotNull { wanted(listOf(it)).depth(key) }.max(), "$key: the deepest area")
     }
 
+    /** T573a: the tiles an area reaches itself are its cover without a margin, each in a unit that is wanted, and some units have none. */
+    @Test
+    fun theOwnGroundIsTheCoverWithoutItsMargin() {
+        var edges = 0
+        RandomAreas.property(15) { r ->
+            val area = RandomAreas.area(r)
+            val ask = AreaAsk.of(area)
+            val deepest = maxOf(ask.mapDepth ?: 0, ask.elevationDepth ?: 0)
+            val layer = if (ask.mapDepth == deepest) BlockLayer.MAP else BlockLayer.ELEVATION
+            val own = OwnGround(ask)
+            val cover = TileCover.of(area, deepest)
+            var n = 0
+            for ((key, depth) in wanted(listOf(area)).walk()) if (key.layer == layer) {
+                val tiles = own.tiles(key, depth)
+                if (tiles.count == 0) edges++
+                BlockTiles.forEach(key, depth) { z, x, y -> if (z == deepest) { assertEquals(cover.contains(x, y), tiles.has(BlockTiles.index(key, z, x, y)), "$z/$x/$y"); if (cover.contains(x, y)) n++ } }
+                assertEquals(tiles.count > 0, tiles.has(0), "$key: its root is the area's where any tile is")
+            }
+            assertEquals(cover.size, n)
+        }
+        assertTrue(edges > 0)
+    }
+
     /** Invariant 2: the blocks cover the shape ([WantUnion.coverOf] the oracle), and every wanted unit's trunk is wanted. */
     @Test
     fun blocksCoverTheShapeAndTheirTrunkIsWanted() = RandomAreas.property { r ->

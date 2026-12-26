@@ -7,6 +7,7 @@ import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
 import io.github.jasondorjeshort.dystopo.app.online.SchemaMarks
 import io.github.jasondorjeshort.dystopo.app.online.TileCache
+import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.BlockClock
@@ -16,6 +17,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
+import io.github.jasondorjeshort.dystopo.areas.OwnGround
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.io.File
@@ -70,6 +72,8 @@ class AreaStandingTest {
         for ((k, depth) in wanted.asks(r).walk()) if (!without(k)) store.commit(BlockContent(k, BlockGather.metaOf("s/${k.layer.route}@${if (k.layer == BlockLayer.MAP) "v1" else "d1"}"), clock, tiles(k, depth)))
     }
 
+    private fun ground(r: Areas.Record) = OwnGround(AreaAsk.of(r.area))
+
     private fun units(r: Areas.Record, layer: BlockLayer) = wanted.asks(r).walk().count { it.first.layer == layer }
 
     @Test
@@ -88,7 +92,7 @@ class AreaStandingTest {
         assertEquals(elevation * 100.0 / old.tiles, old.percentDone)
         // A block gone: some of it is missing, and what is kept aside of that is here.
         offered = offered + (BlockLayer.MAP to "s/osm@v1")
-        val gone = store.all().first { !it.key.isTrunk }
+        val gone = store.all().first { !it.key.isTrunk && ground(r).tiles(it.key, 12) == BlockTiles.whole(it.key, 12) }
         val n = store.tilesOf(gone).count
         assertTrue(store.delete(gone.id))
         assertEquals(listOf<Any>(1, 1, 0, met.tiles - n), standings.of(r)!!.let { listOf(it.missing, it.lacking, it.newer, it.tilesHeld) })
@@ -134,6 +138,30 @@ class AreaStandingTest {
         assertNull(unread.of(r), "the files are not listed yet")
     }
 
+    /** An older app fetched the tiles the area reaches and no more of a square, and the wider margin of less detail nobody did: the row knows of neither. */
+    @Test
+    fun whatLacksOnlyInTheMarginIsNotMissing() {
+        val r = list.single()
+        val asks = wanted.asks(r)
+        fun its(k: BlockKey) = ground(r).tiles(k, asks.depth(k)!!)
+        val margin = asks.walk().map { it.first }.filter { its(it).count == 0 }.toSet()
+        assertTrue(margin.any { it.layer == BlockLayer.MAP && !it.isTrunk } && margin.any { it.layer == BlockLayer.ELEVATION }, "$margin")
+        fill(r, without = { it in margin })
+        fun got() = standings.of(r)!!.let { listOf<Any?>(it.speaks, it.missing, it.lacking, it.newer, it.share, it.percentDone, it.edges) }
+        assertEquals(listOf<Any?>(true, 0, 0, 0, 1.0, 100.0, margin.size), got())
+        val part = store.all().first { !it.key.isTrunk && its(it.key).count < BlockTiles.whole(it.key, 12).count }
+        val mine = its(part.key)
+        assertTrue(store.delete(part.id))
+        store.stage(BlockContent(part.key, part.meta, clock, tiles(part.key, 12).filterKeys { mine.has(it) }))
+        assertEquals(listOf<Any?>(true, 0, 0, 0, 1.0, 100.0, margin.size + 1), got())
+        // One tile that it does reach.
+        store.delete(store.staged(part.key).map { it.id })
+        store.stage(BlockContent(part.key, part.meta, clock, tiles(part.key, 12).filterKeys { it == 0 }))
+        val s = standings.of(r)!!
+        assertEquals(listOf(1, 1, margin.size), listOf(s.missing, s.lacking, s.edges))
+        assertTrue(s.share!! < 1.0)
+    }
+
     /** What an older app fetched beside a map has holes where the map answered. Its row says so once the map is gone. */
     @Test
     fun aRemovedMapMakesItsAreaSpeak() {
@@ -158,12 +186,13 @@ class AreaStandingTest {
         assertEquals(listOf<Any>(true, 0), standings.of(left)!!.let { listOf(it.speaks, it.missing) })
         maps = null
         val s = standings.of(left)!!
-        assertEquals(listOf<Any?>(true, byMap.size, byMap.size, null), listOf(s.speaks, s.missing, s.lacking, s.newerIn))
+        val its = byMap.filter { ground(left).tiles(it, 12).count > 0 }
+        assertEquals(listOf<Any?>(true, its.size, its.size, byMap.size - its.size, null), listOf(s.speaks, s.missing, s.lacking, s.edges, s.newerIn))
         assertTrue(s.share!! < 1.0)
         // A tile that lies loose is on the phone.
-        val key = byMap.first()
+        val key = its.first()
         BlockTiles.forEach(key, 12) { z, x, y -> cache.put("s/osm@v1/$z/$x/$y.${key.layer.ext}", byteArrayOf(1)) }
         clock += 3_600_000
-        assertEquals(listOf(byMap.size, byMap.size - 1), standings.of(left)!!.let { listOf(it.missing, it.lacking) })
+        assertEquals(listOf(its.size, its.size - 1), standings.of(left)!!.let { listOf(it.missing, it.lacking) })
     }
 }

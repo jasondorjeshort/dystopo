@@ -801,6 +801,9 @@ class OfflineMapListTest {
         assertEquals(L.UPDATE_AVAILABLE, rowOf(inBlocks, stands(lacking = 3, known = false), L.Inputs(older = mapOf("a0001" to false))).state)
         // Not while its Update waits or runs.
         assertTrue(L.SOME_MISSING !in rowOf(inBlocks, stands(lacking = 3), L.Inputs(areaQueued = setOf("a0001"))).detail)
+        // Only the margin around it lacks some: the user lost nothing, and is told nothing.
+        val edges = rowOf(inBlocks, AreaStanding(100, 0, 0, 0, 0, 1000, 1000, 1000, emptySet(), true, edges = 3))
+        assertEquals(rowOf(inBlocks, stands()), edges)
         // S-1: all of it.
         val whole = rowOf(inBlocks, stands())
         assertEquals(L.SAVED, whole.state)

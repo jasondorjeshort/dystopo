@@ -92,6 +92,9 @@ class ReconcilerTest {
         var schema = MapSchema.OUTDOORS
         val none = HashSet<String>()
         val failing = HashSet<String>()
+
+        /** Whether the source itself refuses the [failing] ones, or they are lost on the way. */
+        var refuses = true
         var away = false
 
         /** What a request says while the source is [away]: the server's fetcher, or another. */
@@ -119,7 +122,7 @@ class ReconcilerTest {
         var script: World.(Int) -> Unit = {}
 
         fun copy() = World().also { w ->
-            w.name = name; w.public = public; w.map = map; w.dem = dem; w.schema = schema; w.none += none; w.failing += failing; w.away = away; w.clock = clock; w.loose += loose
+            w.name = name; w.public = public; w.map = map; w.dem = dem; w.schema = schema; w.none += none; w.failing += failing; w.refuses = refuses; w.away = away; w.clock = clock; w.loose += loose
             w.requests += requests; w.acts = acts; w.automatic = automatic; w.limit = limit; w.used = used; w.gated = gated; w.known = known; w.tileBytes = tileBytes; w.script = script
             w.mapped = mapped; w.givenUp = givenUp; w.cancelAt = cancelAt; w.awayWords = awayWords; w.peer += peer
         }
@@ -221,7 +224,7 @@ class ReconcilerTest {
                 w.requests += name
                 when {
                     w.away -> Fetch.Unavailable(w.awayWords)
-                    t.path in w.failing -> Fetch.Unavailable("HTTP 500", reached = true)
+                    t.path in w.failing -> if (w.refuses) Fetch.Unavailable("HTTP 403", reached = true) else Fetch.Unavailable("timeout")
                     t.path in w.none -> Fetch.Missing
                     else -> Fetch.Hit(w.bytes(t.key.layer, name, if ('@' in copy) 0 else w.requests.count { it == name }), cached = false, source = w.name, copy = copy, schema = w.schema.takeIf { t.key.layer == BlockLayer.MAP })
                 }
@@ -295,11 +298,11 @@ class ReconcilerTest {
         fun unpin(id: String) = change(id) { it.copy(pinned = false) }
         fun cancel(id: String) { change(id) { it.copy(cancelled = true) }; loop.cancel(id) }
 
-        /** A start, or a wake: until it rests. What the user does next is later than all that was fetched. */
-        fun rest() {
+        /** A start of the job, or a wake [by] another: until it rests. What the user does next is later than all that was fetched. */
+        fun rest(by: Reconciler.Waker = Reconciler.Waker.JOB) {
             do {
                 again = false
-                loop.wake("test")
+                loop.wake("test", by)
                 queued!!.also { queued = null }.run()
                 w.clock += 1_000
             } while (again)
@@ -315,7 +318,7 @@ class ReconcilerTest {
             "staged" to store.all().filter { it.staged }.map { "${it.key} ${it.copyName}" }.sorted(),
             "loose" to w.loose.keys.sorted(), "list" to recs.sortedBy { it.id }, "releases" to releases.open.map { it.kind }, "taps" to asks.all.map { it.area },
             "ledger" to keptBy(recs).walk().flatMap { (k, _) -> BlockLayer.entries.map { l -> ledger.of(k, "s/${l.route}").let { Triple(k, it.failedRuns, it.worse?.first) } } }.filter { it.second > 0 || it.third != null }.toList(),
-            "standing" to recs.associate { r -> r.id to loop.standing(r.id)?.let { listOf(it.blocks, it.missing, it.newer, it.heldBack, it.tiles, it.tilesHeld, it.speaks) } },
+            "standing" to recs.associate { r -> r.id to loop.standing(r.id)?.let { listOf(it.blocks, it.missing, it.newer, it.heldBack, it.tiles, it.tilesHeld, it.speaks, it.edges) } },
         )
 
         /** Every want is met, or the source is known not to give it. */
@@ -323,6 +326,7 @@ class ReconcilerTest {
             for (r in recs) if (r.done) {
                 val s = assertNotNull(loop.standing(r.id), what)
                 assertEquals(listOf(0, 0), listOf(s.missing - s.heldBack, s.newer), "$what: ${r.id}")
+                if (w.failing.isEmpty()) assertEquals(0, s.edges, "$what: at the edges of ${r.id}")
             }
         }
 
@@ -425,7 +429,7 @@ class ReconcilerTest {
         Scenario("a cancel in the middle, then a tap", {}, { add(a) }, { w.cancelAt = 4 to "a" }, { tap("a") }, { rest() }, { w.cancelAt = null }, { tap("a") }, { rest() }),
         Scenario("a mounted map taken away", { w.mapped = true; w.fill(this, a) }, { w.mapped = false }, { tap("a") }, { rest() }),
         Scenario("what is worse than the blocks held", { w.fill(this, a); w.map = "v2"; w.schema = MapSchema.PUBLIC }, { tap("a") }, { rest() }, { tap("a") }, { rest() }),
-        Scenario("the day's limit, then the next day", { w.fill(this, a, b); w.map = "v2"; w.automatic = true; w.limit = 60 }, { loop.opened() }, { rest() }, { w.clock += day; w.limit = null }, { loop.opened() }, { rest() }),
+        Scenario("the day's limit, then the next day", { w.fill(this, a, b); w.map = "v2"; w.automatic = true; w.limit = 60 }, { loop.opened() }, { rest() }, { w.clock += day; w.limit = null }, { loop.newDay() }, { rest() }),
         Scenario("a tap on an area that may be cleared", { w.fill(this, a); unpin("a"); w.map = "v2" }, { tap("a") }, { rest() }),
         Scenario("half of it loose, half in blocks", { w.fill(this, b); w.loosen(a); add(a.copy(done = true, settled = false)); w.automatic = true }, { loop.opened() }, { rest() }),
         Scenario("another address, the old one given up", { w.fill(this, a); w.name = "t"; w.givenUp = setOf("s/osm", "s/dem") }, { tap("a") }, { rest() }),
@@ -799,15 +803,48 @@ class ReconcilerTest {
         val all = tilesOf(asked(p.recs.single()))
         w.failing += all.map { it.substringAfter('/') }.filter { it.startsWith("14/") && it.split('/')[1].toInt() shr 3 == 330 }
         p.loop.tap("a")
-        repeat(6) { p.rest() }
-        val came = p.store.all().filter { !it.isTrunkFile }.sumOf { p.store.tilesOf(it).count }
-        assertEquals(all.size - w.failing.size, came)
-        assertEquals(1, p.asks.all.size)
-        // Nor does it keep another area from its turn, tapped later.
-        p.add(b.copy(place = 5))
-        p.tap("b")
         repeat(2) { p.rest() }
+        // Nor does it keep another area from its turn, tapped later.
+        p.add(b.copy(place = 5, dem = false))
+        p.tap("b")
+        p.rest()
         assertEquals(listOf("a" to false, "b" to true), p.recs.map { it.id to it.done })
+        repeat(8) { p.rest() }
+        val came = p.store.all().filter { !it.isTrunkFile && asked(p.recs.first { r -> r.id == "a" }).depth(it.key) != null }.sumOf { p.store.tilesOf(it).count }
+        assertEquals(all.size - w.failing.size, came)
+        // Each of its two blocks failed three runs, and that was all.
+        assertEquals(listOf<Any>(2, emptyList<String>()), listOf(p.loop.standing("a")!!.heldBack, p.asks.all.map { it.area }))
+        val n = w.requests.size
+        p.rest()
+        assertEquals(n, w.requests.size)
+    }
+
+    /** 60 tiles in a row, more than the stall takes: refused by the source itself they are held back after three runs, like one tile; lost on the way never. */
+    @Test
+    fun aRefusedStretchIsHeldBackAndALostOneIsNot() {
+        for (refuses in listOf(true, false)) {
+            val w = World().apply { this.refuses = refuses }
+            val p = phone(w, a.copy(depth = 14, dem = false))
+            val bad = tilesOf(asked(p.recs.single())).map { it.substringAfter('/') }.filter { it.startsWith("14/") }.take(60)
+            assertEquals(60, bad.size)
+            w.failing += bad
+            p.loop.tap("a")
+            val asked = List(5) { val n = w.requests.size; p.rest(); w.requests.drop(n).count { r -> r.substringAfter('/').substringAfter('/') in w.failing } }
+            val what = "refuses $refuses: $asked"
+            assertTrue(asked.take(3).all { it in Reconciler.STALL_TILES..60 }, what)
+            if (refuses) {
+                assertEquals(listOf(0, 0), asked.drop(3), what)
+                assertEquals(listOf<Any>(1, emptyList<String>()), listOf(p.loop.standing("a")!!.heldBack, p.asks.all.map { it.area }), what)
+                p.loop.tap("a") // starts anew
+            } else {
+                assertTrue(asked.drop(3).all { it > 0 }, what)
+                assertEquals(listOf<Any>(0, listOf("a")), listOf(p.loop.standing("a")!!.heldBack, p.asks.all.map { it.area }), what)
+            }
+            w.failing.clear()
+            p.rest()
+            assertTrue(p.recs.single().done, what)
+            p.assertMet(what)
+        }
     }
 
     /** What throws ends the pass and not the app: the reason is kept, and the tap. */
@@ -955,7 +992,7 @@ class ReconcilerTest {
         File(p.store.root, h.id).let { f -> f.writeBytes(f.readBytes().also { it[it.size - 1]++ }) }
         val q = Phone(p.at, w)
         assertNull(q.store.content(q.store.files(h.key).single()))
-        assertEquals(1, q.loop.standing("a")!!.missing)
+        assertEquals(1, q.loop.standing("a")!!.let { it.missing + it.edges })
         q.loop.tap("a")
         q.rest()
         assertEquals(1, w.requests.size)
@@ -967,7 +1004,7 @@ class ReconcilerTest {
 
     // ---- Whose turn ----
 
-    /** The system's stop holds wherever it comes, between two areas too, and whatever wakes the loop meanwhile; the next run goes on. */
+    /** The system's stop holds wherever it comes, between two areas too, and whatever wakes the loop meanwhile; the user or the job's next start goes on. */
     @Test
     fun aStopBetweenTwoAreasHolds() {
         val c = Rec("c", place = 2)
@@ -976,18 +1013,78 @@ class ReconcilerTest {
         var steps = 0
         begun().let { p -> p.hook = { h, _ -> if (h != "ask" && p.loop.at == null) steps++ }; p.rest() }
         assertTrue(steps > 8, "$steps")
-        for (k in 0 until steps) for (woken in listOf(false, true)) {
+        for (k in 0 until steps) for (woken in listOf(null, Reconciler.Waker.OTHER, Reconciler.Waker.JOB, Reconciler.Waker.USER)) {
             val p = begun()
             var step = 0
             var asked = -1
-            p.hook = { h, _ -> if (h != "ask" && p.loop.at == null && step++ == k) { p.loop.pause(); if (woken) p.loop.wake("meanwhile"); asked = p.w.requests.size } }
+            p.hook = { h, _ -> if (h != "ask" && p.loop.at == null && step++ == k) { p.loop.pause(); woken?.let { p.loop.wake("meanwhile", it) }; asked = p.w.requests.size } }
             p.rest()
             assertEquals(asked, p.w.requests.size, "step $k, woken $woken: asked after the stop")
             n += p.w.requests.size
-            p.rest()
+            p.rest(Reconciler.Waker.OTHER)
+            if (woken == null || woken == Reconciler.Waker.OTHER) {
+                assertEquals(asked, p.w.requests.size, "step $k, woken $woken: a wake by nobody who may")
+                p.rest(if (k % 2 == 0) Reconciler.Waker.JOB else Reconciler.Waker.USER)
+            }
             assertTrue(p.recs.all { it.done } && p.asks.all.isEmpty(), "step $k, woken $woken")
         }
         assertTrue(n > 0, "one stop at least came after the first area")
+    }
+
+    /** What the user stopped begins again by the user alone, though the system stops the job as well and starts it again. */
+    @Test
+    fun aStopByTheUserWaitsForTheUser() {
+        val p = phone(World(), a)
+        p.loop.tap("a")
+        p.loop.pause(theUser = true)
+        p.loop.pause()
+        for (by in listOf(Reconciler.Waker.OTHER, Reconciler.Waker.JOB)) {
+            p.rest(by)
+            assertEquals(listOf<Any>(0, listOf("a")), listOf(p.w.requests.size, p.asks.all.map { it.area }), "$by")
+        }
+        p.rest(Reconciler.Waker.USER)
+        assertTrue(p.recs.single().done)
+    }
+
+    /** The area whose refresh was cancelled stays as it is into the next day; the app opened again takes it. */
+    @Test
+    fun aNewDayTakesNoCancelBack() {
+        val w = World().apply { automatic = true }
+        val p = phone(w)
+        w.fill(p, a, b.copy(place = 4))
+        w.map = "v2"
+        p.loop.opened()
+        p.loop.cancel("a")
+        fun newer() = p.recs.map { p.loop.standing(it.id)!!.newer > 0 }
+        p.rest()
+        assertEquals(listOf(true, false), newer())
+        w.clock += day
+        p.loop.newDay()
+        p.rest()
+        assertEquals(listOf(true, false), newer())
+        p.loop.opened()
+        p.rest()
+        assertEquals(listOf(false, false), newer())
+    }
+
+    /** "Less detail" reaches further out than what was fetched. That is no fault of the area: it is whole for its row, and the rest comes with the next tap or refresh. */
+    @Test
+    fun lessDetailLacksNothingTheUserSees() {
+        for (tapped in listOf(true, false)) {
+            val w = World()
+            val p = phone(w)
+            w.fill(p, a.copy(depth = 13))
+            p.less("a", 12)
+            p.rest()
+            val s = p.loop.standing("a-")!!
+            assertEquals(listOf<Any?>(true, 0, 0, 0, 1.0, 100.0), listOf(s.speaks, s.missing, s.lacking, s.newer, s.share, s.percentDone))
+            assertTrue(s.edges > 0)
+            assertEquals(emptyList(), w.requests.toList())
+            if (tapped) p.tap("a-") else { w.automatic = true; p.loop.opened() }
+            p.rest()
+            assertTrue(w.requests.isNotEmpty(), "tapped $tapped")
+            p.assertMet("tapped $tapped")
+        }
     }
 
     /** A cancel of an automatic refresh between two passes holds until the next opening, whether the record says so or not. */
