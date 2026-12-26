@@ -6,7 +6,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 
 ## Now
 
-- 29 of 47 tasks are merged (T568 the last, de300e1c); each one's **Status:** line on the board is the record. No release between T573a's commits 6b and 7.
+- 29 of 48 tasks are merged (T568 the last, de300e1c); each one's **Status:** line on the board is the record. No release between T573a's commits 6b and 7.
 - T573a (989ca276, green, reviewed; holds T572b's 1dfe93fb): takes `main` with T568, then its first run on a device, `upgrade` first.
 - T573b (e6218e1f, green): review 1 mended, the mends in review; its commit 4b (routes and search inside an unfinished area) comes after `main` is merged, and it does not merge without it.
 - T573c (05ffe0e5): built, in review; trips and roads rows in the loop, reads ahead and peak names stay viewed tiles (ADR 0089, item 7 amended).
@@ -18,7 +18,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 1. The one emulator, in this order: T578c (about 80 min); T573a; T572b's rerun on T573a's APK (exit 3 means a tile was lost: keep the phone's folder); T572d (about 60 min); T574 (about 2 h 20). APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
 2. T578c merges after its turn; T574 changes `RouteSession.kt` too, so the later one takes the other in.
 3. T572a, T572b, T573a, T573b, T573c: one merge, each branch cut from the one before, after a sweep with `areas`, `features`, `upgrade`, `network`, `two-maps`. T572d and T572a conflict in `docs/reference/android-online.md`; T574 with T580 and T578b in `android-app.md` ("Search inside an area kept as tiles": keep their text and T574's first sentence).
-4. T583a, T575, T576 and the lost place at an area's edge (T580's Status line), then the block alpha. Before it, in a release build: the cold start of an edge tile (T600: about 430 ms in debug) and the listing of 5,000 blocks at a start (1.8 s in debug, limit 0.7); both `blocks-move` steps by hand (the sweep skips them); the `areas` part's ceiling and its second server; a real screenshot in the sweep's boot check.
+4. T578d (a long route across two areas can stay too long, with no line; right after T578c), T583a, T575, T576 and the lost place at an area's edge (T580's Status line), then the block alpha. Before it, in a release build: the cold start of an edge tile (T600: about 430 ms in debug) and the listing of 5,000 blocks at a start (1.8 s in debug, limit 0.7); both `blocks-move` steps by hand (the sweep skips them); the `areas` part's ceiling and its second server; a real screenshot in the sweep's boot check.
 5. T585, T586, T583b, T587, T589 to T591, the closing sweep, the last alpha. The sweep adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log, `route-build-notified`.
 6. At the close: the update from the base (Hatchery `main` 8ff857e holds both carry-backs) and T595's follow-ups carried back. T608 (another session's) stays off `main` until the last alpha.
 7. Wave 62: this wave's bugs (the two ideas of 2026-12-26 on ground and shade among them) and T604. The scan: the predictions due are in `docs/ideas/2026-12-11-adr-predictions-due-checklist.md`, the coordinator's to run.
