@@ -67,7 +67,7 @@ object StorageUi {
     /** T112: the custom budget row (a size, or a share of the free space) is open. */
     var custom by objectStateOf(false)
     /** T576: the maps no saved area uses whose Remove asks now: exactly these go. */
-    var unused by objectStateOf<io.github.jasondorjeshort.dystopo.app.areas.UnusedMaps?>(null)
+    internal var unused by objectStateOf<io.github.jasondorjeshort.dystopo.app.areas.UnusedMaps?>(null)
 }
 
 /**
