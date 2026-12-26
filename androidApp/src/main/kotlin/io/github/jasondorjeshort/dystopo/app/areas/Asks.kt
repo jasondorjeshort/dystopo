@@ -62,10 +62,11 @@ internal class Asks(
         return t
     }
 
-    /** The tap on [area] is done with. Whether that is on the disk; if not, the next start does it once more and finds nothing to fetch. */
+    /** The tap on [area] is done with, or [only] that one, where another may have come since. Whether that is on the disk; if not, the next start does it once more and finds nothing to fetch. */
     @Synchronized
-    fun drop(area: String): Boolean {
-        if (of(area) == null) return true
+    fun drop(area: String, only: Tap? = null): Boolean {
+        val t = of(area) ?: return true
+        if (only != null && t.atMs != only.atMs) return true
         used.keys.removeAll { it.first == area }
         val rest = taps.filterNot { it.area == area }
         return try { write(rest); true } catch (e: IOException) { taps = rest; false }
