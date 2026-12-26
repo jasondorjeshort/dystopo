@@ -251,6 +251,10 @@ class Grant(unittest.TestCase):
         self.assertEqual(len(problems), 1, (says, problems))
         self.assertIn(says, problems[0])
 
+    @staticmethod
+    def wrong(r):
+        return part.grant_problems(r["runs"]) + part.continue_problems(r["rest"], r["runs"]["tiles"]["rows"].get("after the tap"))
+
     def test_the_requests_are_counted_at_the_stand_in(self):
         at = lambda z, lat, lon: (z, int((lon + 180) / 360 * (1 << z)), int((1 - part.math.asinh(part.math.tan(part.math.radians(lat))) / part.math.pi) / 2 * (1 << z)))
         path = lambda t: "/planet/made2000/%d/%d/%d.pbf" % t
@@ -267,22 +271,22 @@ class Grant(unittest.TestCase):
         self.assertEqual([part.taps_for(*x) for x in ((0, 2000), (1, 2000), (3000, 2000), (3001, 2000), (1250, 40_000), (1251, 40_000))], [0, 1, 1, 2, 1, 2])
 
     def test_what_a_tap_gets_wrong(self):
-        self.assertEqual(part.grant_problems(self.GOOD), [])
+        self.assertEqual(self.wrong(self.GOOD), [])
         run = lambda **k: {**self.GOOD, "runs": {**self.GOOD["runs"], "tiles": {**self.RUN, **k}}}
         rest = lambda **k: {**self.GOOD, "rest": {**self.GOOD["rest"], **k}}
         row = lambda **k: run(rows={"after the tap": {**self.ROW, **k}})
         said = lambda n: self.ROW["detail"][:1] + [f"Continue (about {n} more taps)", part.PER_TAP]
-        self.assertEqual(part.grant_problems(row(detail=said(2))), [], "within one")
+        self.assertEqual(self.wrong(row(detail=said(2))), [], "within one")
         for r, says in ((run(asked=3001), "asked for 3001 tiles"), (run(asked=2900, bytes=50_000_001), "50000001 bytes"), (run(atKill=2950), "not inside the grant"), (run(atKill=0), "not inside the grant"),
                         (run(asked=1500, bytes=3_000_000), "proves nothing about the limit"), (run(untapped={**self.QUIET, "after a restart": 7}), "7 requests without a tap, after a restart"),
                         (row(state="0% saved"), "the row after the tap"), (row(state="Part saved"), "the row"), (row(actions=["Retry"]), "the row"), (row(detail=[part.PER_TAP]), "the row"), (row(detail=self.ROW["detail"][:2]), "the row"),
                         (row(detail=said(3)), "3 more taps, where 1500 tiles take 1"), (run(roads=4), "4 of the country's roads"),
                         (rest(taps=[]), "no tile asked for"), (rest(taps=[0]), "no tile asked for"), (rest(state="70% saved"), "says '70% saved'"), (rest(taps=[3001]), "one tap asked for 3001"), (rest(again=2), "2 tiles asked for that were on the phone"),
                         (rest(roadsRow="Part saved"), "the country's roads say 'Part saved'"), (rest(roads=0), "no tile of the country's roads"), (rest(taps=[1500, 900, 20]), "3 taps, where the row said about 1")):
-            self.only(part.grant_problems(r), says)
+            self.only(self.wrong(r), says)
 
     def test_a_tap_that_nothing_came_of_is_no_success(self):
-        self.assertGreater(len(part.grant_problems({"runs": {"tiles": {**self.RUN, "atKill": 0, "asked": 0, "bytes": 0}}, "rest": {"taps": [], "roads": 0, "again": 0, "state": None, "roadsRow": None}})), 2)
+        self.assertGreater(len(self.wrong({"runs": {"tiles": {**self.RUN, "atKill": 0, "asked": 0, "bytes": 0}}, "rest": {"taps": [], "roads": 0, "again": 0, "state": None, "roadsRow": None}})), 2)
 
     def test_the_loop_rests_before_nothing_is_counted(self):
         rests = {"waitsFor": None, "busy": False, "building": None}
@@ -357,8 +361,16 @@ class Asks(unittest.TestCase):
             "peaks": {"first": 40, "second": 42, "shared": 20, "freed": 20, "lost": 0, "over": 0, "left": 0, "changed": 0},
             "roads": {"part": {"brought": 60, "lost": 0, "listed": True}, "whole": {"brought": 300, "lost": 0, "listed": True, "isWhole": True}, "left": 0, "came": {"brought": 50, "listed": False, "left": 0}}}
 
+    def problems(self, r):
+        return part.trips_problems(r) + part.peaks_problems(r) + part.roads_problems(r)
+
+    def test_each_half_is_judged_by_its_own_figures(self):
+        g = self.GOOD
+        for judge, keys in ((part.trips_problems, ("trips", "ahead", "cut", "depth")), (part.peaks_problems, ("peaks",)), (part.roads_problems, ("roads",))):
+            self.assertEqual(judge({k: g[k] for k in keys}), [])
+
     def test_what_the_apps_own_asks_get_wrong(self):
-        self.assertEqual(part.asks_problems(self.GOOD), [])
+        self.assertEqual(self.problems(self.GOOD), [])
         of = lambda kind, **k: {**self.GOOD, kind: {**self.GOOD[kind], **k}}
         ahead = lambda what, **k: of("ahead", **{what: {**self.GOOD["ahead"][what], **k}})
         roads = lambda what, **k: of("roads", **{what: {**self.GOOD["roads"][what], **k}})
@@ -373,7 +385,7 @@ class Asks(unittest.TestCase):
                         (roads("whole", isWhole=False), "whole: the row was not whole before the area went"),
                         (of("roads", left=2), "2 tiles left after the row's Remove"), (roads("came", brought=0), "came with an area: nothing was brought"), (roads("came", listed=True), "came with an area: the row is there"),
                         (roads("came", left=4), "4 of its tiles left")):
-            got = part.asks_problems(r)
+            got = self.problems(r)
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
 
@@ -970,7 +982,7 @@ class FakeCtx:
     server = "http://10.0.2.2:1"
 
     def __init__(self):
-        self.orphans, self.keep = [], None
+        self.orphans, self.keep, self.older, self.names = [], None, False, mock.Mock()
         self.dev = type("Dev", (), {"serial": "emulator-1"})()
 
 
@@ -1026,6 +1038,13 @@ class Arguments(unittest.TestCase):
         self.assertEqual(part.parse_steps(""), list(part.STEPS))
         self.assertEqual(part.parse_steps("held-view"), ["held-view"])
         self.assertRaises(ValueError, part.parse_steps, "held-view,nothing")
+
+    def test_a_half_belongs_to_the_one_step(self):  # T573b
+        for steps, half in (("grant", "public"), ("grant,parts-older", "tiles"), ("", "tiles"), ("held-view", "tiles")):
+            with redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit):
+                part.main(["--serial", "emulator-5574", "--server", "http://10.0.2.2:8698", "--steps", steps, "--half", half, "--out", os.path.join(tempfile.gettempdir(), "never.json")])
+            self.assertIn(f"--half {half}: no half of", said.getvalue())
+        self.assertEqual(part.HALVES["grant"], tuple(part.GRANT_RUNS))
 
     def test_never_a_phone_nor_a_public_server(self):
         for argv in (["--serial", "R5CT", "--server", "http://10.0.2.2:8698"], ["--serial", "emulator-5574", "--server", "https://example.org"],
@@ -1085,7 +1104,104 @@ function Try-It($code, $alive, $boots, $exit) { $script:did = @(); $script:alive
         self.assertIsNone(opened)
 
 
+class Halves(unittest.TestCase):
+    """T573b: what a step shows before it stops is kept, and what it waited for in vain is told."""
+
+    def ctx(self, answers=None):
+        dev = mock.Mock(serial="emulator-1", exe="adb")
+        dev.call.side_effect = lambda path, *a: (200, (answers or {}).get(path, {}), None)
+        dev.adb.return_value = (0, "I DystopoLoop: area T571 A: cancelled\nI Other: nothing\n")
+        return part.Ctx(dev, "http://10.0.2.2:1", "", 1, 1, old_apk="old.apk")
+
+    def run_halves(self, ctx, **parts):
+        r = {}
+        with redirect_stderr(io.StringIO()) as said:
+            return ctx.halves(r, parts), r, said.getvalue()
+
+    def test_one_half_that_stops_takes_nothing_from_the_others(self):
+        ctx = self.ctx({"/areas/rows": {"rows": [{"id": "area:a1", "state": "Waiting", "detail": ["x"], "name": "A"}, {"id": "pack:p", "pack": "p"}]}})
+
+        def first(bad):
+            bad.append("3001 tiles")
+            ctx.until("the row", lambda: None, 0)
+        bad, r, said = self.run_halves(ctx, tiles=first, bytes=lambda bad: None)
+        self.assertEqual(bad, ["tiles: 3001 tiles", "tiles: Late: the row: not within 0 s"])
+        self.assertEqual([h["ok"] for h in r["halves"].values()], [False, True])
+        self.assertEqual((r["seen"]["tiles"]["rows"], r["seen"]["tiles"]["log"]), ([{"id": "area:a1", "state": "Waiting", "detail": ["x"]}], ["I DystopoLoop: area T571 A: cancelled"]))
+        self.assertIn("half tiles: ", said)
+
+    def test_a_lost_tile_stops_all_and_one_half_runs_alone(self):
+        ctx, ran = self.ctx(), []
+
+        def gone(bad):
+            raise part.TilesGone("1 tile gone")
+        self.assertRaises(part.TilesGone, self.run_halves, ctx, moved=gone, public=ran.append)
+        ctx.half = "public"
+        self.assertEqual(self.run_halves(ctx, moved=gone, public=ran.append)[0], [])
+        self.assertEqual(len(ran), 1)
+
+    def test_a_phone_that_says_nothing_still_ends_the_wait(self):
+        ctx = self.ctx()
+        ctx.dev.call.side_effect = OSError("gone")
+        with self.assertRaises(part.Late) as e:
+            ctx.until("the row", lambda: 0, 0)
+        self.assertEqual(e.exception.seen["download"], "OSError: gone")
+
+
+class AnOlderAppFindsNoPublicHost(unittest.TestCase):  # T573b
+    def mover(self):
+        ctx = part.Ctx(mock.Mock(serial="emulator-1", exe="adb"), "http://10.0.2.2:1", "", 1, 1, old_apk="old.apk")
+        ctx.names, ctx.dev.adb.return_value = mock.Mock(), (0, "Success")
+        return ctx, part.Move(ctx)
+
+    def test_names_are_off_before_it_is_installed(self):
+        ctx, mv = self.mover()
+        ctx.names.off.side_effect = RuntimeError("the older app was not started: the phone can find the public map's host")
+        self.assertRaises(RuntimeError, mv.install, "old.apk")
+        ctx.dev.adb.assert_not_called()
+        ctx.dev.restart.assert_not_called()
+        ctx.names.off.side_effect = None
+        mv.install("old.apk")
+        self.assertTrue(ctx.older)
+        mv.install("new.apk")
+        self.assertEqual((ctx.older, ctx.names.off.call_count), (False, 2), "none for the new one")
+
+    def test_an_update_that_failed_is_still_the_older_app(self):
+        ctx, mv = self.mover()
+        mv.install("old.apk")
+        ctx.dev.adb.return_value = (1, "Failure")
+        self.assertRaises(RuntimeError, mv.install, "new.apk")
+        self.assertTrue(ctx.older)
+
+    def test_names_come_back_after_a_step_but_not_with_the_older_app_there(self):
+        kept = part.setup, part.restore, part.emu_reboot.before, part.STEPS["held-view"]
+        part.setup, part.restore, part.emu_reboot.before = (lambda c, f: None), (lambda c, f: []), (lambda *a: None)
+        try:
+            for older, keep, backs in ((False, None, 1), (True, None, 0), (False, "a tile gone", 0)):
+                ctx = FakeCtx()
+                part.STEPS["held-view"] = lambda c: (setattr(c, "older", older), setattr(c, "keep", keep), {"ok": True})[-1]
+                rep = part.run(ctx, ["held-view"])
+                self.assertEqual((ctx.names.back.call_count, "older app" in rep.get("error", "")), (backs, older))
+        finally:
+            part.setup, part.restore, part.emu_reboot.before, part.STEPS["held-view"] = kept
+
+
 class TheStandInIsRead(unittest.TestCase):
+    def test_a_release_that_asks_the_host_for_the_description_has_it_already(self):  # T573b
+        ctx, ran = mock.Mock(server="http://10.0.2.2:1"), []
+        ctx.dev.runas.side_effect = lambda cmd, **k: ran.append(cmd) or (0, "")
+        ctx.ask.side_effect = lambda path, *a: ran.append(path) or {}
+        with mock.patch.object(part, "attach"), part.StandIn(ctx, 100, older=True) as at:
+            text = re.search(r"echo (\S+) \| base64 -d > " + re.escape(part.PLANTED), ran[0]).group(1)
+            self.assertEqual(json.loads(base64.b64decode(text))["tiles"], [at.url + "/planet/made100/{z}/{x}/{y}.pbf"])
+            self.assertTrue(any("on=1" in x for x in ran[1:]), "there before direct mode is on")
+        gone, back = (next(i for i, x in enumerate(ran) if s in x) for s in (f"rm -f {part.PLANTED}", "osm-base?url=default"))
+        self.assertLess(gone, back)
+        ran.clear()
+        with mock.patch.object(part, "attach"), part.StandIn(ctx, 100):
+            pass
+        self.assertFalse([x for x in ran if part.PLANTED in x], "the app itself asks the stand-in")
+
     def test_a_restart_that_asks_for_nothing_knows_no_build(self):
         ctx = mock.Mock()
         at = part.StandIn(ctx, 100)
