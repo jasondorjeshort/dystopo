@@ -27,7 +27,7 @@ class LoopMapsTest {
     }
 
     private fun ground(from: Double, to: Double) = PackBounds(block.minLon + (block.maxLon - block.minLon) * from, block.minLat, block.minLon + (block.maxLon - block.minLon) * to, block.maxLat)
-    private fun depths(maps: AreaStandings.Maps?, vararg grounds: PackBounds, of: BlockKey = key): List<Int> = LoopMaps({ maps }, { grounds.toList() }).copies(of).map { it.depth }
+    private fun depths(maps: AreaStandings.Maps?, vararg grounds: PackBounds, of: BlockKey = key): List<Int?> = LoopMaps({ maps }, { grounds.toList() }).copies(of).map { it.depth }
 
     @Test
     fun aBlockAtAMapsRimIsFetched() {
