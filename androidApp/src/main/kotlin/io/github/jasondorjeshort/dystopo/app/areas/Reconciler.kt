@@ -312,7 +312,7 @@ internal class Reconciler(
 
     /** Who wakes the loop. After a stop by the system ([pause]) only the first two begin it again; what else wakes it waits for one of them. */
     enum class Waker {
-        /** The user did something that asks for it: a tap, a Remove. A cancel asks for nothing. */
+        /** The user did something that asks for it: a tap. A cancel asks for nothing, nor does a Remove, whose caller deletes ([carry]). */
         USER,
 
         /** The system started the job that the loop runs in, or the user opened the app. */
@@ -535,7 +535,7 @@ internal class Reconciler(
         if (paused || pace?.shut == true) return false
         val src = source() ?: return false
         if (!src.ready()) return false
-        val (area, tap, cause) = choose(s, src, passed) ?: return false
+        val (area, tap, cause) = choosing.of { choose(s, src, passed) } ?: return false
         if (paused) return false
         passed += area.id
         if (!areas.began(area, tap, cause)) {
@@ -575,14 +575,33 @@ internal class Reconciler(
         try {
             releases.work { e ->
                 carried += e.name
-                freeNamed(store, e, { sets().let { s -> BlockPlan(s?.wanted, s?.listing?.count ?: 0L, now(), copies = { emptyList() }, offer = { null }, ownWanted = { s?.ownKept(it) }) } }, areas.lock)
+                freeNamed(store, e, ::releasePlan, areas.lock)
             }
         } finally {
             releasing.unlock()
         }
     }
 
-    fun carry(e: ReleaseLog.Entry, onChunk: (deleted: Int, total: Int) -> Unit = { _, _ -> }): Int { release(); return 0 }
+    private fun releasePlan(): BlockPlan = sets().let { s -> BlockPlan(s?.wanted, s?.listing?.count ?: 0L, now(), copies = { emptyList() }, offer = { null }, ownWanted = { s?.ownKept(it) }) }
+
+    /**
+     * Carries [e] out on the thread of its act's caller ([ReleaseLog.finish]), who must not hold the list's lock: [onChunk] hears how many tiles went, of
+     * how many. Also while the loop is stopped, and beside a pass. What the disk refuses is left to the loop, which looks at the list again after
+     * it, unless it was stopped. The tiles that went.
+     */
+    fun carry(e: ReleaseLog.Entry, onChunk: (deleted: Int, total: Int) -> Unit = { _, _ -> }): Int {
+        var gone = 0
+        releasing.lock()
+        try {
+            releases.finish(e) { freeNamed(store, it, ::releasePlan, areas.lock) { deleted, total -> gone = deleted; onChunk(deleted, total) } }
+        } catch (x: IOException) {
+            trouble = said(x)
+        } finally {
+            releasing.unlock()
+        }
+        wake("release")
+        return gone
+    }
 
     /** Why an area is passed. */
     enum class Cause {
@@ -602,6 +621,28 @@ internal class Reconciler(
             fun of(area: LoopArea, tap: Asks.Tap?): Cause = if (tap != null) TAP else if (area.done) REFRESH else RESUME
         }
     }
+
+    /** How long something took: the last time, the longest, how often. Told on the loop's thread only. */
+    class Took {
+        @Volatile private var last = 0.0
+        @Volatile private var most = 0.0
+        @Volatile private var times = 0
+
+        fun <T> of(what: () -> T): T {
+            val from = System.nanoTime()
+            val got = what()
+            last = (System.nanoTime() - from) / 1e6
+            most = maxOf(most, last)
+            times++
+            return got
+        }
+
+        fun json(): Map<String, Any?> = linkedMapOf("lastMs" to last, "mostMs" to most, "times" to times)
+    }
+
+    /** [choose], and in it [unsettled], which plans the blocks of each area not settled yet. */
+    val choosing = Took()
+    val settling = Took()
 
     private data class Choice(val area: LoopArea, val tap: Asks.Tap?, val cause: Cause)
 
@@ -642,9 +683,9 @@ internal class Reconciler(
      * A finished area that needs nothing any more of what it reaches itself, and was not told so: a kill came just before, or an older app
      * fetched less beyond its edge. Its pass asks for nothing.
      */
-    private fun unsettled(s: Sets, src: LoopSource, passed: Set<String>): Choice? {
+    private fun unsettled(s: Sets, src: LoopSource, passed: Set<String>): Choice? = settling.of {
         val offers = offersOf(src)
-        return s.listing.areas.firstOrNull { a ->
+        s.listing.areas.firstOrNull { a ->
             a.open && a.done && a.pinned && !a.settled && a.id !in passed && plan(s, { offers[it.layer] }).let { p ->
                 val ground = OwnGround(a.asked!!)
                 s.ownAsked(a.id).walk().all { (k, _) -> p.need(k).let { it != null && (it.state == BlockState.MET || atEdge(it, src.copyOf(k.layer), ground)) } }
@@ -856,7 +897,7 @@ internal class Reconciler(
         }
 
         private fun look(key: BlockKey) {
-            if (releases.open.any { it.name !in carried }) release()
+            if (releases.waiting.any { it.name !in carried }) release()
             val s = goesOn() ?: return
             val need = planNow(s).need(key)?.takeIf(::isDue) ?: return // met meanwhile, or let go
             if (s.isAbove(area.id, key) && need.state == BlockState.MISSING) return // only what is there is renewed

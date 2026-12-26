@@ -64,13 +64,18 @@ internal object AreaLoop {
     private val maps = LoopMaps(::mounted, ::grounds)
     private val taps by lazy { LoopTaps(Areas.loopBook, App, records) { id, by -> loop.tap(id, by) } }
 
+    /** For a full phone, tiles that were only looked at make room; not while their index is still read, which would keep the list waiting. */
+    private val releases by lazy {
+        ReleaseLog(file(RELEASES), Areas.releaseList, wake = { wake("release", Reconciler.Waker.USER) }, evict = { bytes -> service.cache.let { if (it.ready) it.evictOldest(bytes) } })
+    }
+
     /** Counts the runs, for whoever keeps what [standing] said. */
     private val runs = AtomicInteger()
 
     private val loop: Reconciler by lazy {
         val s = service
         Reconciler(
-            s.blocks, s.heldReader, records, ReleaseLog(file(RELEASES), Areas.releaseList, wake = { wake("release", Reconciler.Waker.USER) }), asks, BlockLedger(file(LEDGER)),
+            s.blocks, s.heldReader, records, releases, asks, BlockLedger(file(LEDGER)),
             source = ::source, dropLoose = { keys -> keys.forEach { s.cache.remove(it) } }, day = Day, maps = maps::copies, view = ::view, focus = ::focus, dateOf = ::dateOf,
             before = { k -> if (jobs.job?.auto != null) RoutePieces.reached(k.layer.route, k.z, k.x, k.y) }, room = ::room, pool = pool, pace = pace,
             execute = { r -> thread.execute { r.run(); over() } },
@@ -131,7 +136,27 @@ internal object AreaLoop {
     fun cancelIdle(id: String) = loop.cancel(id)
 
     /** [id] has left the list. */
-    fun removed(id: String) = loop.removed(id)
+    fun removed(id: String) {
+        loop.removed(id)
+        jobs.stop(id)
+    }
+
+    /** [Areas.letGo]'s act; its caller deletes what it let go ([free]). Not called with a lock held. */
+    fun act(kind: ReleaseLog.Kind, record: String, lets: Boolean, done: () -> Unit, change: (List<Areas.Record>) -> List<Areas.Record>): ReleaseLog.Outcome =
+        releases.act(kind, record, files = if (lets) null else BlockSet.EMPTY, byCaller = true, done = done, change = change)
+
+    /** Deletes what [e] let go, as far as no area wants it now; the tiles that went. Not on the UI thread, nor with a lock held. */
+    fun free(e: ReleaseLog.Entry, onChunk: (deleted: Int, total: Int) -> Unit): Int = loop.carry(e, onChunk)
+
+    /**
+     * Storage's Remove: [unused], the blocks that no area used when its confirmation counted them; one that an area wants by now stays. Written down
+     * first, so that a kill does not leave the half of it. The tiles that went.
+     */
+    fun freeUnused(unused: BlockSet, onChunk: (deleted: Int, total: Int) -> Unit = { _, _ -> }): Int = when (val out = releases.release(ReleaseLog.Kind.STORAGE, unused, byCaller = true)) {
+        is ReleaseLog.Outcome.Done -> out.entry?.let { free(it, onChunk) } ?: 0
+        is ReleaseLog.Outcome.Failed -> throw IllegalStateException(NOTHING_CHANGED, out.why)
+        ReleaseLog.Outcome.Unreadable -> throw IllegalStateException("the area list could not be read whole")
+    }
 
     /** The area [from] is on the list as [to] now. */
     fun renamed(from: String, to: String) {
@@ -194,6 +219,8 @@ internal object AreaLoop {
     fun json(): Map<String, Any?> = linkedMapOf(
         "at" to at, "busy" to busy, "stopped" to isStopped, "waitsFor" to waitsFor?.name?.lowercase(), "building" to jobs.building, "opensAt" to opensAt, "runs" to runs.get(), "trouble" to trouble,
         "taps" to asks.all.map { linkedMapOf("area" to it.area, "by" to it.by.key, "at" to it.atMs) },
+        "choose" to loop.choosing.json(), "unsettled" to loop.settling.json(),
+        "releases" to releases.open.map { linkedMapOf("kind" to it.kind, "area" to it.record, "at" to it.at, "blocks" to it.blocks.walk().count()) },
     )
 
     // ---- What it is wired to ----

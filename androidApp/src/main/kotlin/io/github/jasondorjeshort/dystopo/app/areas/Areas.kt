@@ -1119,34 +1119,60 @@ object Areas : VersionPins {
      * contours, source and sizes carried over, [raise] set, no cursor, resume state or message; [manifest] written under the
      * new id and the old id's manifests deleted. No tile is touched (the pins follow the new zooms at once). The row keeps
      * its place and stays open. Refused when a record of that id is on the phone already (the same shape kept at that detail).
+     * T573a: with what less detail lets go, written down ([letGo]). A raise lets nothing go: the user may take it back.
      */
-    fun rekey(old: Record, area: AreaOfInterest, manifest: AreaManifest, raise: Record.Raise?): Record {
+    internal fun rekey(old: Record, area: AreaOfInterest, manifest: AreaManifest, raise: Record.Raise?): Pair<Record, ReleaseLog.Entry?> {
         val id = area.id
-        val n: Record
-        synchronized(this) {
-            load()
-            check(records.containsKey(old.id)) { "no area '${old.id}'" }
-            check(id == old.id || !records.containsKey(id)) { DETAIL_TAKEN }
-            n = old.copy(id = id, area = area.withName(old.name), state = "done", raise = raise, cursor = null, autoResume = null, error = null, cancelled = false, parts = null) // T417: a new detail is cut again at its next tap
-            val kept = LinkedHashMap(records)
-            records.clear()
-            for ((k, v) in kept) if (k == old.id) records[id] = n else records[k] = v
-            book.rekeyed(old.id, id) // T444c: the same want, edited (its local id kept; a raise held in `holding`)
-            coverMemo.remove(old.id)
-            saveManifest(manifest)
-            if (old.id in detailOpen) detailOpen = detailOpen - old.id + id
-            if (detailSheet == old.id) detailSheet = null
-            changed()
+        var n = old
+        val entry = try {
+            letGo(ReleaseLog.Kind.DETAIL, old.id, lets = raise == null, done = { AreaLoop.renamed(old.id, id) }) { all -> // a tap that waits goes along
+                val now = checkNotNull(all.firstOrNull { it.id == old.id }) { "no area '${old.id}'" }
+                check(id == old.id || all.none { it.id == id }) { DETAIL_TAKEN }
+                n = now.copy(id = id, area = area.withName(now.name), state = "done", raise = raise, cursor = null, autoResume = null, error = null, cancelled = false, parts = null) // T417: a new detail is cut again at its next tap
+                book.rekeyed(old.id, id) // T444c: the same want, edited (its local id kept; a raise held in `holding`)
+                coverMemo.remove(old.id)
+                saveManifest(manifest)
+                if (old.id in detailOpen) detailOpen = detailOpen + id
+                all.map { if (it.id == old.id) n else it }
+            }
+        } catch (e: IllegalStateException) {
+            if (get(id) == null) {
+                manifestFile(id).delete()
+                detailOpen = detailOpen - id
+            }
+            throw e
         }
         if (id != old.id) {
+            detailOpen = detailOpen - old.id
+            if (detailSheet == old.id) detailSheet = null
             manifestFile(old.id).delete()
             raiseManifestFile(old.id).delete()
             AreaDownload.updateManifestFile(old.id).delete() // T407: an elevation update's rows were the old zooms'
             AreaDownload.partManifestFile(old.id).delete() // T417
             synchronized(manifestMemo) { manifestMemo.remove(old.id) }
         }
-        return n
+        return n to entry
     }
+
+    /**
+     * T573a: [change] made to the list, by the user or at a trip's end, after what the area [record] alone wanted is written down: a kill before the save
+     * leaves all as it was, and one after it ends as the act does. The entry says what may go now ([AreaLoop.free]); null: nothing, as where [lets] is
+     * false. [done] runs before anyone else can read the list. Where the phone cannot write, nothing is changed and [NOTHING_CHANGED] is thrown.
+     * Where an entry of the list cannot be read, nobody can say what that one wants: the list changes, and every block stays. Not called with a lock held.
+     */
+    internal fun letGo(kind: ReleaseLog.Kind, record: String, lets: Boolean = true, done: () -> Unit = {}, change: (List<Record>) -> List<Record>): ReleaseLog.Entry? =
+        when (val out = AreaLoop.act(kind, record, lets, done, change)) {
+            is ReleaseLog.Outcome.Done -> out.entry
+            is ReleaseLog.Outcome.Failed -> throw IllegalStateException(NOTHING_CHANGED, out.why)
+            ReleaseLog.Outcome.Unreadable -> synchronized(this) {
+                load()
+                releaseList.put(change(records.values.toList()))
+                saved = write(records.values.toList())
+                done()
+                Log.w(TAG, "area $record: the list could not be read whole, so its blocks stay")
+                null
+            }
+        }
 
     /** T386: what [current] was made from ([changed]): the pinned records' ids, then every cover (theirs, then navigation's). */
     internal class PinInputs(val ids: List<String>, val covers: List<Map<Int, TileSet>>, val versions: List<Map<String, Map<String, String>>>, val demTops: List<Int?>, val shallow: List<Boolean> = emptyList(), val inBlocks: List<Boolean> = emptyList())
@@ -1243,12 +1269,16 @@ object Areas : VersionPins {
 
     /**
      * T573a: the list as a release is written down against it ([ReleaseLog]). Where the area files are read as they were ([legacy]) nothing counts
-     * their saves: every entry waits for a count that does not come, and nothing is deleted.
+     * their saves: no area's entry is ever reached by the count, and nothing is deleted.
      */
     internal val releaseList: ReleaseList<List<Record>> = object : ReleaseList<List<Record>> {
+        /** The list an act began from, with the wants as they were: put back, they are too. */
+        private var given: Pair<List<Record>, WantBook.State>? = null
+
         override val lock: Any get() = this@Areas
-        override fun list(): List<Record>? = synchronized(lock) { load(); listState().let { s -> s.known?.takeIf { s.mayRelease } } }
+        override fun list(): List<Record>? = synchronized(lock) { load(); listState().let { s -> s.known?.takeIf { s.mayRelease } }?.also { given = it to book.state() } }
         override fun put(list: List<Record>): Unit = synchronized(lock) {
+            given?.takeIf { it.first === list }?.let { wantSaves.back(it.second) }
             records.clear()
             for (r in list) records[r.id] = r
             changed(save = false)
@@ -1262,7 +1292,7 @@ object Areas : VersionPins {
 
         override fun saved(): ReleaseList.Saved? = synchronized(lock) { load(); onDisk?.takeIf { listState().mayRelease } }
         override val saveBytes: Long get() = wantFiles.store.length()
-        override fun wanted(list: List<Record>): BlockSet = Blocks.wanted(list.mapNotNull(::keptAsk), Blocks.ELEVATION_TOP)
+        override fun wanted(list: List<Record>): BlockSet = wantedBlocks.most(list)
         override fun wanted(list: List<Record>, record: String): BlockSet = wanted(list.filter { it.id == record })
     }
 
@@ -1351,9 +1381,6 @@ object Areas : VersionPins {
     }
 
     private fun listState() = ListState(list, ready, partlyRead, unreadable.size)
-
-    /** T572a: what a release is judged by: nothing goes while a record on the list could not be read at all. */
-    internal fun releasePlan(): io.github.jasondorjeshort.dystopo.areas.BlockPlan = wantedBlocks.now().let { listState().releasePlan(it) }
 
     /**
      * T572a: after a run of [id]'s download: an area held whole of whose tiles none is loose is in blocks alone ([Record.blocksOnly]).
@@ -1885,6 +1912,9 @@ internal fun movedAtDownload(old: Areas.Record?, save: (Collection<String>) -> B
     check(old.moved || save(listOf(old.id))) { START_NOT_SAVED }
     return true
 }
+
+/** T573a: a Remove or a change of detail that the phone could not write down. */
+internal const val NOTHING_CHANGED = "The phone could not save this change, so nothing was removed or changed. Check its free space, then try again."
 
 internal const val START_NOT_SAVED = "The phone could not save the start of this download. Check its free space, then try again."
 

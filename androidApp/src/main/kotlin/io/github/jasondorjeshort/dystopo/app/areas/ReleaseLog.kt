@@ -60,7 +60,8 @@ internal interface ReleaseList<L : Any> {
  * **A full phone.** A spare file lies in [dir], as large as an act needs. A write that finds no room is tried again without it, then once
  * more after [evict] has dropped tiles that were only looked at; then the act fails with nothing changed.
  *
- * [work] carries the entries out. [step] is called before each write, rename and delete, for the tests.
+ * [work] carries the entries out. Who acts for a row that says how far it is does that himself: his act is made `byCaller`, wakes nobody, and [work]
+ * leaves its entry alone until he is through ([finish]). [step] is called before each write, rename and delete, for the tests.
  */
 internal class ReleaseLog<L : Any>(
     private val dir: File,
@@ -96,8 +97,9 @@ internal class ReleaseLog<L : Any>(
     /** The open entries, oldest first. Guarded by itself; the list's lock is never taken under it. */
     private val entries = LinkedHashMap<String, Entry>()
 
-    /** Entries whose list may or may not have been saved. */
+    /** Entries whose list may or may not have been saved, and those that the act's caller carries out. */
     private val unsure = HashSet<String>()
+    private val taken = HashSet<String>()
     private val spareFile = File(dir, SPARE)
 
     init {
@@ -108,13 +110,16 @@ internal class ReleaseLog<L : Any>(
         }
     }
 
-    val waiting: List<Entry> get() = open
+    /** Those that no caller has taken on himself. */
+    val waiting: List<Entry> get() = synchronized(entries) { entries.values.filter { it.name !in taken } }
 
     val open: List<Entry> get() = synchronized(entries) { entries.values.toList() }
 
     /**
      * [change] made to the list, and what [record] lets go by it written down. [owner] and [files] are given where a file's area goes:
-     * the blocks its files hold, made from them at the act.
+     * the blocks its files hold, made from them at the act. [files] empty: whatever the list says, nothing is let go. [done]: after the save, before
+     * anyone else can read the list. An act that fails puts the very list back that it was given, by which the list's owner takes back what [change]
+     * did beside it.
      */
     fun act(kind: Kind, record: String, owner: String? = null, files: BlockSet? = null, byCaller: Boolean = false, done: () -> Unit = {}, change: (L) -> L): Outcome {
         val out = synchronized(list.lock) {
@@ -122,18 +127,18 @@ internal class ReleaseLog<L : Any>(
             val after = change(before)
             val gone = files ?: list.wanted(before).minus(list.wanted(after)).intersect(list.wanted(before, record))
             val entry = if (gone.isEmpty && owner == null) null else entry(kind, list.nextCount, record, gone, owner)
-            if (entry != null) write(entry)?.let { return Outcome.Failed(it) }
+            if (entry != null) write(entry, byCaller)?.let { list.put(before); return Outcome.Failed(it) }
             list.put(after)
             val failed = roomy { step(Step.LIST, dir); list.save() }
             if (failed != null) {
                 list.put(before)
-                if (entry != null) synchronized(entries) { unsure += entry.name }
+                if (entry != null) synchronized(entries) { unsure += entry.name; taken -= entry.name }
                 return Outcome.Failed(failed)
             }
+            done()
             Outcome.Done(entry)
         }
-        done()
-        wake()
+        if (!byCaller) wake()
         return out
     }
 
@@ -142,9 +147,9 @@ internal class ReleaseLog<L : Any>(
         val entry = synchronized(list.lock) {
             val saved = list.saved() ?: return Outcome.Unreadable
             if (blocks.isEmpty) return Outcome.Done(null)
-            entry(kind, saved.count, null, blocks, null).also { e -> write(e)?.let { return Outcome.Failed(it) } }
+            entry(kind, saved.count, null, blocks, null).also { e -> write(e, byCaller)?.let { return Outcome.Failed(it) } }
         }
-        wake()
+        if (!byCaller) wake()
         return Outcome.Done(entry)
     }
 
@@ -153,15 +158,21 @@ internal class ReleaseLog<L : Any>(
      * not finish stays for the next call, or the next start. Whether none is open now.
      */
     fun work(free: (Entry) -> Boolean): Boolean {
-        for (e in open) {
-            val standing = synchronized(list.lock) { standingOf(e) }
-            if (standing == Standing.VOID || standing == Standing.OPEN && free(e)) drop(e)
-        }
+        for (e in waiting) carry(e, free)
         spare()
         return open.isEmpty()
     }
 
-    fun finish(e: Entry, free: (Entry) -> Boolean) { work { it.name != e.name || free(it) } }
+    /** As [work], by the caller of the act that wrote [e]. What he leaves of it, or throws at, is [work]'s from then on. */
+    fun finish(e: Entry, free: (Entry) -> Boolean) {
+        try { carry(e, free) } finally { synchronized(entries) { taken -= e.name } }
+        spare()
+    }
+
+    private fun carry(e: Entry, free: (Entry) -> Boolean) {
+        val standing = synchronized(list.lock) { standingOf(e) }
+        if (standing == Standing.VOID || standing == Standing.OPEN && free(e)) drop(e)
+    }
 
     private fun standingOf(e: Entry): Standing {
         val saved = list.saved() ?: return Standing.WAITS
@@ -178,14 +189,14 @@ internal class ReleaseLog<L : Any>(
     }
 
     /** Why [e] could not be written; null when it is on the disk. */
-    private fun write(e: Entry): IOException? {
+    private fun write(e: Entry, byCaller: Boolean): IOException? {
         val file = File(dir, e.name)
         val failed = roomy {
             dir.mkdirs()
             step(Step.ENTRY, file)
             ReplaceFile.write(file, MiniJson.encode(e.json()), rename = { a, b -> step(Step.ENTRY_RENAME, b); ReplaceFile.atomicRename(a, b) })
         }
-        if (failed == null) synchronized(entries) { entries[e.name] = e } else File(dir, e.name + ReplaceFile.TMP_SUFFIX).delete()
+        if (failed == null) synchronized(entries) { entries[e.name] = e; if (byCaller) taken += e.name } else File(dir, e.name + ReplaceFile.TMP_SUFFIX).delete()
         return failed
     }
 
@@ -193,7 +204,7 @@ internal class ReleaseLog<L : Any>(
         val file = File(dir, e.name)
         step(Step.DROP, file)
         file.delete() // one that stays finds nothing to do at the next start
-        synchronized(entries) { entries -= e.name; unsure -= e.name }
+        synchronized(entries) { entries -= e.name; unsure -= e.name; taken -= e.name }
     }
 
     /** [write], and once more for each way to make room. */
@@ -258,11 +269,11 @@ internal class ReleaseLog<L : Any>(
 /**
  * T573a: deletes or cuts in [store] what [e] names and no area wants now ([freeBlocks]), and with a file's area its trunk files, each whole and
  * only once no other area wants a tile that lies in it; whether nothing is left of it. What another area still wants of the file, its trunk or a
- * block, keeps the entry open: it goes in the run after nobody wants it any more. [plan] is made from the list as it is at each call, its generation the count of the list's last save.
+ * block, keeps the entry open: it goes in the run after nobody wants it any more. [onChunk] hears the blocks' tiles. [plan] is made from the list as it is at each call, its generation the count of the list's last save.
  */
-internal fun freeNamed(store: BlockStore, e: ReleaseLog.Entry, plan: () -> BlockPlan, lock: Any): Boolean {
+internal fun freeNamed(store: BlockStore, e: ReleaseLog.Entry, plan: () -> BlockPlan, lock: Any, onChunk: (deleted: Int, total: Int) -> Unit = { _, _ -> }): Boolean {
     val release = BlockRelease(e.generation, e.blocks)
-    freeBlocks(store, release, plan, lock, owner = e.owner)
+    freeBlocks(store, release, plan, lock, onChunk = onChunk, owner = e.owner)
     val owner = e.owner
     fun trunks() = if (owner == null) emptyList() else store.all().filter { it.isTrunkFile && it.meta.owner == owner }
     if (owner != null && trunks().isNotEmpty()) synchronized(lock) {

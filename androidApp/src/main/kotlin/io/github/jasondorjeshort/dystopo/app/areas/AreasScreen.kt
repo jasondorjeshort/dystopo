@@ -195,6 +195,8 @@ internal fun rowAction(row: OfflineMapList.Row, action: String, inputs: OfflineM
         result.exceptionOrNull()?.let { android.util.Log.w(Areas.TAG, "${row.id}: $action failed", it) }
         app.map.onMain {
             if (action == OfflineMapList.REMOVE) removing(row.id, false)
+            // T573a: the row stands as it did, so it cannot say why.
+            result.exceptionOrNull()?.message?.takeIf { it == NOTHING_CHANGED }?.let { android.widget.Toast.makeText(app, it, android.widget.Toast.LENGTH_LONG).show() }
             done()
         }
     }

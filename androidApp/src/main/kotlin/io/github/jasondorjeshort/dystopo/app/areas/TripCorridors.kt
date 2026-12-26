@@ -136,7 +136,7 @@ object TripCorridors {
                 runCatching { Trips.plan(tripId)?.let { p -> setQueued(p.id, true); make(p, areaOf(p, widthM())); setQueued(p.id, false) } }.onFailure { Log.w(TAG, "keep $tripId", it) }
             }
         } else {
-            for (r in Areas.all().filter { it.tripId == tripId }) runCatching { Areas.remove(r.id) }
+            for (r in Areas.all().filter { it.tripId == tripId }) runCatching { Areas.remove(r.id) }.onFailure { setNote(tripId, it.message) } // T573a: it stays, and says why
             setQueued(tripId, false)
         }
     }

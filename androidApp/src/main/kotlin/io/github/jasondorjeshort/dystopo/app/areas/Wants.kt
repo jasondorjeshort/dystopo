@@ -174,7 +174,11 @@ internal class WantSaves(private val book: WantBook, private val save: (WantStor
         write()
     }
 
-    fun back(to: WantBook.State) = Unit
+    /** T573a: the book is again what it was ([WantBook.back]); a save between the two may be on the disk, so the next one writes, whatever it brings. */
+    fun back(to: WantBook.State) {
+        book.back(to)
+        onDisk = null
+    }
 
     /** The store as it is. */
     fun write() {
@@ -224,8 +228,18 @@ internal class WantBook(private val random: Random = Random.Default) {
         return out
     }
 
-    class State
-    fun state() = State()
+    /** T573a: the book at one moment. */
+    class State internal constructor(internal val store: WantStore, internal val localOf: Map<String, String>, internal val memo: java.util.IdentityHashMap<Areas.Record, Want>)
+
+    fun state() = State(store, HashMap(localOf), memo) // [sync] makes a new memo and leaves this one
+
+    /** As it was at [to]: each want has its own id and asks again, which a record alone does not say. */
+    fun back(to: State) {
+        store = to.store
+        localOf.clear()
+        localOf.putAll(to.localOf)
+        memo = to.memo
+    }
 
     /** The local id of the want record [recordId] shows, or null. */
     fun localIdOf(recordId: String): String? = localOf[recordId]

@@ -48,7 +48,10 @@ internal class WantedBlocks(
      */
     class Now(val commits: BlockSet?, val most: BlockSet?, val generation: Long)
 
-    private class Kept(val from: Any, val ask: CellBlocks.Ask, val most: CellBlocks.Ask)
+    private class Kept(val from: Any, val ask: CellBlocks.Ask, val most: CellBlocks.Ask, loops: () -> BlockSet) {
+        /** All that a download of the area may have brought. */
+        val reach: BlockSet by lazy(LazyThreadSafetyMode.NONE) { CellBlocks.wanted(listOf(most)).plus(loops()) }
+    }
 
     private val kept = HashMap<String, Kept>()
     private var last: Pair<Any, Now>? = null
@@ -67,11 +70,14 @@ internal class WantedBlocks(
     }
 
     /** What [r] alone wants at most. */
-    @Synchronized
-    fun of(r: Areas.Record): BlockSet = if (r.pack != null || Areas.peakNames(r)) BlockSet.EMPTY else CellBlocks.wanted(listOf(askOf(r).most)).plus(loops(listOf(r)))
+    fun of(r: Areas.Record): BlockSet = most(listOf(r))
 
-    /** T573a: what the areas [of] want at most, whether or not they are on the list. */
-    fun most(of: List<Areas.Record>): BlockSet = loops(of)
+    /**
+     * T573a: what the areas [of] want at most, whether or not they are on the list: by it a release is written down. An older download brought whole
+     * cells, which reach further than the blocks the loop asks for: what no entry names would stay for good.
+     */
+    @Synchronized
+    fun most(of: List<Areas.Record>): BlockSet = of.filter { it.pack == null && !Areas.peakNames(it) }.fold(BlockSet.EMPTY) { all, r -> all.plus(askOf(r).reach) }
 
     private fun loops(records: List<Areas.Record>): BlockSet = Blocks.wanted(records.mapNotNull(::keptAsk), Blocks.ELEVATION_TOP)
 
@@ -113,7 +119,7 @@ internal class WantedBlocks(
         val most = CellBlocks.Ask(tiles, demTop)
         // As [walkCellsOf] decides it, for the area in one piece; its parts may take whole cells, and what they bring beyond this is kept aside.
         val whole = r.source != DirectSources.SERVER || CellBlocks.mapTiles(tiles, maxOf(a.minZoom, 8)) <= AreaLimit.DIRECT_MAX_TILES
-        return Kept(from, if (whole) most else CellBlocks.Ask(tiles, demTop, whole = false), most)
+        return Kept(from, if (whole) most else CellBlocks.Ask(tiles, demTop, whole = false), most) { loops(listOf(r)) }
     }
 }
 
@@ -121,7 +127,7 @@ internal class WantedBlocks(
  * T572a: deletes or cuts what [release] names in [store] and no area wants now, the staged files with the others; how many tiles went.
  * [plan] is asked again for every few files, and those are deleted under [lock], the area list's: an area is on the list before its
  * download looks at what is held, so nothing it saw goes. A cut is a long write and made without the lock; before the whole file goes
- * the plan is asked once more. A kill leaves files that nothing wants and no budget evicts (T573a keeps a log of releases).
+ * the plan is asked once more. A kill leaves files that nothing wants and no budget evicts: they go by the entry that names them ([ReleaseLog]).
  * Only the sources' files, and (T573a) those of the file area [owner] that the release is for.
  */
 internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> BlockPlan, lock: Any, only: (BlockStore.Held) -> Boolean = { true }, onChunk: (deleted: Int, total: Int) -> Unit = { _, _ -> }, owner: String? = null): Int {

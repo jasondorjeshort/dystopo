@@ -58,24 +58,22 @@ fun Areas.dropUnheld(): Int = runCatching { OnlineService.get(app).fetcher?.drop
  *
  * T221: the row stays, reading "Removing" with its progress ([removals]), until the tiles are gone; they go in chunks
  * with a counter ([TileCache.clearWhere]), and each chunk asks the pins again, so a tile another pinned area holds stays,
- * even one it pinned during the removal. The record leaves the areas file first and the removal is in memory only:
- * **a kill mid-removal** forgets the row, the area is gone from the list at the next launch, and the tiles not deleted
- * yet are no longer pinned, so they are ordinary entries the cache budget evicts, as a kill left them before T221.
+ * even one it pinned during the removal. **A kill mid-removal** (T573a): what the area alone wanted in blocks is written down before the
+ * record leaves the list ([Areas.letGo]), and the next start deletes the rest of it before anything is fetched. The row is in memory only and
+ * is gone by then; the loose tiles not deleted yet are no longer pinned, so they are ordinary entries the cache budget evicts, as a kill left
+ * them before T221. Where the phone cannot write, the area stays as it is and the reason is thrown ([NOTHING_CHANGED]).
  * [chunkDelayMs] waits after each chunk (`DELETE /areas/{id}?chunkDelayMs=` only), so a screenshot can catch the row.
  */
 fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
     val r = get(id) ?: throw NoSuchElementException("no area '$id'")
-    AreaDownload.cancel(r.id)
     io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.refreshing(r.id, auto = false) // T578b: what goes with it is the user's change
     val t0 = System.currentTimeMillis()
-    val before = wantedBlocks.now() // T572a
-    synchronized(this) {
-        removals = removals + Removal(r, t0) // before the record leaves [list], so the row never blinks
-        records.remove(r.id)
-        changed()
-    }
-    AreaLoop.removed(r.id) // T573a: its tap goes with it
     try {
+        val entry = letGo(ReleaseLog.Kind.REMOVE, r.id) { all ->
+            removals = removals + Removal(r, t0) // before the record leaves [list], so the row never blinks
+            all.filter { it.id != r.id }
+        }
+        AreaLoop.removed(r.id) // T573a: its download ends, and its tap goes with it
         val m = manifest(r.id) ?: manifestOf(r) // T151: read before the file goes (it was deleted first, so the manifest was always remade)
         manifestFile(r.id).delete()
         AreaDownload.fetchedFile(r.id).delete() // T443b
@@ -88,7 +86,7 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
         if (r.pack != null && PackManager.get(app).find(r.pack) != null) pack = runCatching { PackManager.get(app).delete(r.pack) }.getOrElse { mapOf("error" to it.message) }
         val cache = OnlineService.get(app).cache
         // T572a: its blocks first, then what lies loose; the row counts both.
-        val blockTiles = if (r.pack != null) 0 else free(before) { done, total -> progress(r, done, total); if (chunkDelayMs > 0) Thread.sleep(chunkDelayMs) }
+        val blockTiles = if (entry == null) 0 else AreaLoop.free(entry) { done, total -> progress(r, done, total); if (chunkDelayMs > 0) Thread.sleep(chunkDelayMs) }
         if (m != null) {
             // T151: one pass over the cache's index, each key looked up in the manifest's rows; before, every tile of the
             // manifest was a prefix scan of the whole index (123 s for a cancelled France download of 934 tiles).
@@ -113,13 +111,6 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
     } finally {
         synchronized(this) { removals = removals.filter { it.record !== r } }
     }
-}
-
-/** T572a: frees what the areas wanted [before] a change of the list and do not want since; the tiles that went ([freeBlocks]). */
-private fun Areas.free(before: WantedBlocks.Now, onChunk: (Int, Int) -> Unit): Int {
-    val after = wantedBlocks.now()
-    val release = io.github.jasondorjeshort.dystopo.areas.BlockRelease.of(before.most ?: return 0, after.most ?: return 0, after.generation)
-    return freeBlocks(OnlineService.get(app).blocks, release, { releasePlan() }, lock = this, onChunk = onChunk)
 }
 
 /** T572a: whether copy `<source>/<route>[@<version>]` is one [r]'s tiles may lie under. */
@@ -212,8 +203,8 @@ fun Areas.droppedBytes(r: Record, dropped: List<TilesItem>, count: Boolean = tru
  * is not whole: the row reads "Counting the map tiles" meanwhile, and a walk held while the app is off the screen waits, not
  * fails), then the record is re-keyed ([rekey], with [raise] for a raise) and the tiles of the dropped zooms that no other
  * area or pin holds leave the cache in chunks ([TileCache.clearWhere], the pins asked again for each chunk), then the area's
- * bytes are counted again. Nothing is fetched. A kill midway leaves the record re-keyed and the tiles not yet deleted
- * unpinned (the cache budget evicts them, as an area's removal leaves them). [chunkDelayMs] slows the deletes for a frame.
+ * bytes are counted again. Nothing is fetched. A kill midway leaves the record re-keyed; its blocks go at the next start and the loose tiles not
+ * yet deleted are unpinned, as an area's removal leaves them. [chunkDelayMs] slows the deletes for a frame.
  */
 fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas.DetailChange.Change, raise: Record.Raise?, chunkDelayMs: Long = 0): Pair<Record, Map<String, Any?>> {
     val t0 = System.currentTimeMillis()
@@ -233,12 +224,10 @@ fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas
             throw IllegalStateException("the map tiles could not be counted: ${e.message}")
         } else droppedBytes(r, dropped)
         val bytesBefore = r.bytes
-        val blocksBefore = wantedBlocks.now() // T572a
-        val n = rekey(r, target, io.github.jasondorjeshort.dystopo.areas.DetailChange.rekeyed(old, change), raise)
-        AreaLoop.renamed(r.id, n.id) // T573a: a tap that waits goes along
+        val (n, entry) = rekey(r, target, io.github.jasondorjeshort.dystopo.areas.DetailChange.rekeyed(old, change), raise)
         var deleted = 0
         fun counting(done: Int, total: Int) = synchronized(this) { lowerings = lowerings.map { if (it.id == n.id) it.copy(done = done, total = total) else it } }
-        val blockTiles = if (lowering) free(blocksBefore, ::counting) else 0 // T572a: as a removal's
+        val blockTiles = if (entry == null) 0 else AreaLoop.free(entry, ::counting) // as a removal's
         if (lowering) deleted = blockTiles + cache.clearWhere(
             onChunk = { done, total ->
                 counting(blockTiles + done, blockTiles + total)
