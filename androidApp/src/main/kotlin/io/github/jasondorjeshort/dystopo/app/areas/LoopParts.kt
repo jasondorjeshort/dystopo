@@ -42,7 +42,28 @@ internal class LoopGate(
     /** The user asked for something: the next [ready] tries the source, though it was away a moment ago. */
     fun tapped() { anew = true }
 
-    fun ready(): Boolean = TODO("T573a")
+    fun ready(): Boolean {
+        val w = when {
+            building() -> Wait.BUILD
+            !mayAsk() -> Wait.NETWORK
+            !counted() -> Wait.COUNT
+            !answered() -> Wait.VERSIONS
+            else -> null
+        }
+        waitsFor = w
+        if (w == Wait.VERSIONS) later(RETRY_MS)
+        return w == null
+    }
+
+    private fun answered(): Boolean {
+        val at = now()
+        if (anew || at - askedAt !in 0 until RETRY_MS) {
+            anew = false
+            askedAt = at
+            ask()
+        }
+        return known()
+    }
 
     companion object {
         const val RETRY_MS = 60_000L
@@ -50,7 +71,9 @@ internal class LoopGate(
 }
 
 /** T573a: whether [fetcher]'s first source has said what it serves: its versions, that it has none (an older server), or it is the phone's own reader. */
-internal fun versionsKnown(fetcher: OnlineFetcher): Boolean = TODO("T573a")
+internal fun versionsKnown(fetcher: OnlineFetcher): Boolean = fetcher.sourceList.first().let { s ->
+    fetcher.server == DirectSources.SERVER || s.versionsSupported == false || fetcher.currentVersions()[s.key].orEmpty().values.any { it.isNotEmpty() }
+}
 
 /**
  * T573a: the phone's online source as the loop asks it. A tile is asked of the first source and nowhere else; the phones nearby are asked by
@@ -95,7 +118,17 @@ internal class OnlineSource(
         return out!!.getOrThrow()
     }
 
-    private fun from(s: OnlineFetcher.Source, t: BlockGather.Tile): Fetch = TODO("T573a")
+    private fun from(s: OnlineFetcher.Source, t: BlockGather.Tile): Fetch {
+        val route = t.key.layer.route
+        fun ask() = DirectSources.download { fetcher.getForBlock(s.key, route, t.path, t.fresh) }
+        var got = ask()
+        if (coarse(route, t.path, got)) got = ask()
+        if (got.let { it is Fetch.Hit && it.cached && !isTile(t.key.layer, it.bytes) }) {
+            drop(route, t.path)
+            got = ask()
+        }
+        return got
+    }
 }
 
 /**
@@ -117,7 +150,21 @@ internal class LoopTaps(
      * @throws IllegalStateException the phone could not write it down
      */
     fun start(r: Areas.Record, by: Asks.By = Asks.By.USER, counted: Boolean = true) {
-        TODO("T573a")
+        val old = synchronized(book.lock) { (book.records() ?: error(UNREADABLE)).firstOrNull { it.id == r.id } }
+        if (counted) {
+            capOf(r)?.let { why ->
+                if (old != null) refused(old, why, AutoResume.STOP_CAP)
+                throw AreaDownload.CapRefused(why)
+            }
+            records.refusal(r)?.let { why ->
+                if (old != null) refused(old, why, AutoResume.STOP_REFUSED)
+                throw AreaDownload.BudgetRefused(why)
+            }
+        }
+        book.put(r.tapped())
+        if (book.saved && tap(r.id, by)) return
+        if (old == null) book.remove(r.id) else book.put(old)
+        throw IllegalStateException(PHONE_FULL)
     }
 
     private fun refused(old: Areas.Record, why: String, stop: String) {
@@ -143,10 +190,17 @@ internal class LoopTaps(
  * T573a: the record of [area] once it is asked for; [old] is the one it has. An area that is there keeps all it holds and stays finished if
  * it is. Added detail that waited begins. The cancel is the loop's to take back ([Reconciler.tap]). Pure.
  */
-internal fun askedRecord(old: Areas.Record?, area: AreaOfInterest, name: String, source: String, now: Long, tripId: String? = null, contours: Boolean = false): Areas.Record = TODO("T573a")
+internal fun askedRecord(old: Areas.Record?, area: AreaOfInterest, name: String, source: String, now: Long, tripId: String? = null, contours: Boolean = false): Areas.Record {
+    if (old == null) return Areas.Record(id = area.id, name = name, area = area.withName(name), createdAt = now, source = source, tripId = tripId, contours = contours)
+    val begun = old.raise?.copy(deferred = false)
+    return old.copy(
+        name = name, area = area.withName(name), tripId = tripId ?: old.tripId, contours = contours || old.contours, raise = begun,
+        state = if (begun != null || old.state == "failed") "partial" else old.state, moved = movedAtDownload(old),
+    )
+}
 
 /** T573a: the areas whose tap waits for its turn, the oldest first; [at]: the one at work; [there]: whether an area is on the list. Pure. */
-internal fun waitingTaps(taps: List<Asks.Tap>, at: String?, there: (String) -> Boolean): List<String> = TODO("T573a")
+internal fun waitingTaps(taps: List<Asks.Tap>, at: String?, there: (String) -> Boolean): List<String> = taps.map { it.area }.filter { it != at && there(it) }
 
 /**
  * T573a: fills the [AreaDownload.Job] that the notification, the rows and the trips look at from the pass under way: its tiles and how many
@@ -158,7 +212,15 @@ internal class LoopProgress(private val standing: (id: String) -> AreaStanding?,
     private var countedAt = 0L
     private var took = 0L
 
-    fun begin(r: Areas.Record, source: String, auto: Boolean, trigger: String): AreaDownload.Job = TODO("T573a")
+    fun begin(r: Areas.Record, source: String, auto: Boolean, trigger: String): AreaDownload.Job {
+        val j = AreaDownload.Job(r.id, r.name, r.area, source, r.contours, isNew = AreaDownload.neverStarted(r), trigger = trigger, raise = r.raise?.deferred == false)
+        j.stateBefore = if (r.isWhole) "done" else r.state
+        j.direct = source == DirectSources.SERVER
+        if (auto) j.auto = AreaDownload.AutoWalk(0, null, java.util.concurrent.ConcurrentHashMap.newKeySet())
+        count(j, always = true)
+        j.state = "tiles"
+        return j
+    }
 
     /** The source, or a phone nearby, answered. */
     fun told(j: AreaDownload.Job, t: BlockGather.Tile, f: Fetch) {

@@ -144,6 +144,7 @@ internal class LoopRecords(
         if (why != null) {
             if (auto) return false
             if (AreaDownload.neverStarted(r)) book.remove(r.id)
+            else if (r.raise?.deferred == false) book.update(r.id) { it.copy(state = "done", raise = r.raise.copy(deferred = true), error = why, autoResume = null) } // left for later, as a cancelled one is
             else book.update(r.id) { it.copy(state = it.cutState, error = why, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_REFUSED, budgetMb = app.budgetMb, runFrom = null)) }
             return false
         }
