@@ -56,7 +56,7 @@ class AreaPartsRowTest {
         assertEquals(partial, Areas.Record.parse(partial.json() + ("parts" to mapOf("count" to 0))))
         // Nothing begins it but a tap.
         val d = decide(listOf(one), null, 0L, 2048, userPresent = true)
-        assertEquals(listOf<Any?>("cap"), listOf(d.unfinished.single()["why"], d.start))
+        assertEquals(listOf<Any?>("cap", null), listOf(d.unfinished.single()["why"], d.start))
     }
 
     /** From the first look after the update on: its tiles are counted where they lie, and what is not counted yet is not 0%. */
