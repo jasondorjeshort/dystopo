@@ -445,13 +445,41 @@ internal class Reconciler(
      * By area that the automatic refresh keeps and that needs something: the local days it takes, today counted; also for one that this run has
      * passed. Empty where nothing is fetched automatically. It plans over all these areas: not for a thread that draws.
      */
-    fun days(): Map<String, Int> = TODO("T573a")
+    fun days(): Map<String, Int> {
+        val s = sets() ?: return emptyMap()
+        val src = source()?.takeIf { !it.public } ?: return emptyMap()
+        val allowance = day.allowance()
+        val own = if (allowance.automatic) s.listing.areas.filter(::kept) else emptyList()
+        if (own.isEmpty()) return emptyMap()
+        val days = HashMap<String, Int>()
+        for (step in refreshPlan(s, src, own, allowance, emptySet()).automatic) {
+            // Planned once, under one of them. Which day it is matters only for what comes later than today.
+            val of = if (step.day == 0) listOf(step.wantId) else own.map { it.id }.filter { it == step.wantId || s.ownAsked(it).depth(step.need.key) != null }
+            for (id in of) days[id] = maxOf(days[id] ?: 0, step.day + 1)
+        }
+        return days
+    }
 
     /**
      * What a pass over all that [ask] wants would bring now, whether or not such an area is on the list. The bytes are estimates but for those of
      * the older blocks that go. It looks at every block: not for a thread that draws.
      */
-    fun cost(ask: AreaAsk): LoopApp.Cost = TODO("T573a")
+    fun cost(ask: AreaAsk): LoopApp.Cost {
+        val src = source() ?: return LoopApp.Cost(0L)
+        val offers = offersOf(src)
+        val own = Blocks.wanted(listOf(ask), if (src.public) Blocks.TRUNK_TOP else Blocks.ELEVATION_TOP)
+        val plan = BlockPlan(own, 0L, now(), ::copies, { offers[it.layer] }, worse = { k -> offers[k.layer]?.let { ledger.worse(k, it.dataset) } }, asked = own, builtMs = builtMs, givenUp = givenUp)
+        var adds = 0L
+        var replaces = 0L
+        var mapTiles = 0L
+        for ((key, _) in own.walk()) {
+            val n = plan.need(key)?.takeIf { it.state != BlockState.MET } ?: continue
+            adds += bytesOf(n, src)
+            if (key.layer == BlockLayer.MAP) mapTiles += if (asksAll(n, src)) BlockTiles.whole(key, n.depth).count else lacking(src.copyOf(key.layer), key, n.depth).size
+            if (n.state != BlockState.MISSING) replaces += store.files(key).filter { !it.staged }.sumOf { store.bytesOf(it) }
+        }
+        return LoopApp.Cost(adds, replaces, elevationOnly = adds > 0L && mapTiles == 0L, mapTiles = mapTiles)
+    }
 
     // ---- The loop ----
 
@@ -567,20 +595,27 @@ internal class Reconciler(
         s.listing.areas.filter { may(it) && !it.done && it.resumes && it.pinned && it.id !in cancels }.minWithOrNull(compareBy({ stalls[it.id] ?: 0 }, { it.want.createdAt }, { it.id }))?.let { return Choice(it, null, Cause.RESUME) }
         val allowance = day.allowance()
         if (!allowance.automatic) return unsettled(s, src, passed)
-        val own = s.listing.areas.filter { may(it) && it.done && it.pinned && !it.cancelled && it.refreshes && it.id !in refreshed && it.id !in cancels }
+        val own = s.listing.areas.filter { kept(it) && it.id !in passed && it.id !in refreshed }
         if (own.isEmpty()) return unsettled(s, src, passed)
+        val plan = refreshPlan(s, src, own, allowance, under)
+        val full = day.reached()
+        return plan.automatic.filter { !full || it.bytes == 0L }.minByOrNull { stalls[it.wantId] ?: 0 }?.let { Choice(s.areas.getValue(it.wantId), null, Cause.REFRESH) } ?: unsettled(s, src, passed)
+    }
+
+    /** Whether the automatic refresh keeps [a]. */
+    private fun kept(a: LoopArea) = a.open && a.done && a.pinned && !a.cancelled && a.refreshes && a.id !in cancels
+
+    private fun refreshPlan(s: Sets, src: LoopSource, of: List<LoopArea>, allowance: RefreshAllowance, under: Set<String>): BlockRefreshPlan {
         val offers = offersOf(src)
         val blocks = plan(s, { offers[it.layer] })
-        val plan = BlockRefreshPlan.plan(
+        return BlockRefreshPlan.plan(
             BlockRefreshInput(
-                own.map { it.want }, { w -> s.ownAsked(w.id).plus(BlockSet.of(olderAbove(s, w.id, blocks).map { it.key })) }, blocks,
+                of.map { it.want }, { w -> s.ownAsked(w.id).plus(BlockSet.of(olderAbove(s, w.id, blocks).map { it.key })) }, blocks,
                 heldBack = { isHeldBack(it, offers[it.layer]) },
                 bytes = { n -> bytesOf(n, src) }, focus = under, trips = trips(), trigger = RefreshTrigger.Open, mode = RefreshMode.SERVER, allowance = allowance,
                 nowMs = now(), versionSeenMs = versionSeenMs(), heldBackTried = triedAgain,
             ),
         )
-        val full = day.reached()
-        return plan.automatic.filter { !full || it.bytes == 0L }.minByOrNull { stalls[it.wantId] ?: 0 }?.let { Choice(s.areas.getValue(it.wantId), null, Cause.REFRESH) } ?: unsettled(s, src, passed)
     }
 
     /**
@@ -603,9 +638,11 @@ internal class Reconciler(
 
     /** What [n] costs of the network: nothing for a tile that the phone has, loose or kept aside. */
     private fun bytesOf(n: BlockNeed, src: LoopSource): Long {
-        val copy = src.copyOf(n.key.layer)
-        return if (n.state == BlockState.STALE && '@' !in copy) BlockRefreshPlan.estimate(n) else lacking(copy, n.key, n.depth).sumOf { (z, _, _) -> AreaManifest.estimate(n.key.layer.route, z) }
+        return if (asksAll(n, src)) BlockRefreshPlan.estimate(n) else lacking(src.copyOf(n.key.layer), n.key, n.depth).sumOf { (z, _, _) -> AreaManifest.estimate(n.key.layer.route, z) }
     }
+
+    /** Whether the tiles that the phone has of this copy are asked for again: only their age says that they are older. */
+    private fun asksAll(n: BlockNeed, src: LoopSource) = n.state == BlockState.STALE && '@' !in src.copyOf(n.key.layer)
 
     /**
      * How often a block was gathered in a pass and how often that [failed]; [at]: how many answers had come at the first failure; [answered]: the
