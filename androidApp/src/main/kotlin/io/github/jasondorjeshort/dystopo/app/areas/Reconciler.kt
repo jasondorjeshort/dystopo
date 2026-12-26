@@ -143,8 +143,8 @@ internal interface LoopDay {
  * that cannot be read stops both and every fetch.
  *
  * **What causes a run:** [wake] alone; the loop never wakes itself. After a run that ended in [Reason.NETWORK] (48 tiles in a row that did not
- * come, or a pass whose last word was a failure and no answer after it) the only wake that may come by itself is the owner's back-off: nothing
- * in here bounds how often a source that is away is asked. Such an end takes no tap away, and holds back only what the source itself refused
+ * come, or a pass whose last word was a failure and no answer after it) the only wake that asks by itself is the back-off's ([Pace]): whatever else
+ * wakes the loop meanwhile asks nobody. Such an end takes no tap away, and holds back only what the source itself refused
  * ([Fetch.Unavailable.reached]); the area and the blocks that failed come last in the next run, so that what a source never gives does not
  * keep the rest from coming.
  *
@@ -186,6 +186,8 @@ internal class Reconciler(
     private val builtMs: Long = BlockClock.WRITTEN_MS,
     private val parallel: Int = BlockGather.MAX_OPEN,
     private val pool: ExecutorService? = null,
+    /** Spaces the runs that ask; null: the owner does. */
+    private val pace: Pace? = null,
     /** Hands a run to the loop's thread. */
     execute: (Runnable) -> Unit,
 ) {
@@ -219,7 +221,7 @@ internal class Reconciler(
      */
     class Ended(
         val reason: Reason, val tap: Asks.Tap?, val left: Int?, val heldBack: Int, val fetched: Int, val failed: Int, val replaced: Int, val looseLeft: Boolean, val why: String?,
-        val silent: Boolean = false,
+        val silent: Boolean = false, val edges: Int = 0,
     ) {
         /** Nothing is needed any more: the area lies in blocks. */
         val whole: Boolean get() = left == 0 && heldBack == 0
@@ -304,6 +306,7 @@ internal class Reconciler(
             if (by == Waker.USER) byUser = false
             if (by == Waker.USER || by == Waker.JOB && !byUser) lifted = true
         }
+        if (by != Waker.OTHER) pace?.lift(by == Waker.USER)
         coalescer.request(why)
     }
 
@@ -429,11 +432,14 @@ internal class Reconciler(
             synchronized(pauses) { if (lifted) paused = false }
             if (paused) return
             trouble = null
+            pace?.begins()
             store.warm() // and what a kill left twice is gone
             val passed = HashSet<String>()
             while (step(passed)) Unit
+            pace?.over(false)
         } catch (e: Exception) {
             trouble = said(e)
+            pace?.over(true)
         } finally {
             running.unlock()
         }
@@ -470,6 +476,7 @@ internal class Reconciler(
         } finally {
             pass = null
         }
+        pace?.ended(area, end)
         areas.ended(area, end)
         // After the record: killed between the two, the tap finds nothing to fetch and goes at the next start. One made meanwhile stays.
         if (tap != null && end.reason == Reason.DONE && end.left == 0 && asks.of(area.id)?.atMs == tap.atMs) asks.drop(area.id)

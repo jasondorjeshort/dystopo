@@ -66,20 +66,21 @@ class ReconcilerTest {
         dir.deleteRecursively()
     }
 
-    /** One area on the list; [file]: of an unpacked file, which wants nothing itself. [place] is the z11 square its middle lies in, from the first; [held]: the depth held whole while a raise waits. */
+    /** One area on the list; [file]: of an unpacked file, which wants nothing itself. [place] is the z11 square its middle lies in, from the first; [held]: the depth held whole while a raise waits; [roads]: a roads row, z7 alone. */
     private data class Rec(
         val id: String, val place: Int = 0, val depth: Int = 12, val done: Boolean = false, val pinned: Boolean = true, val cancelled: Boolean = false,
-        val held: Int? = null, val settled: Boolean = true, val resumes: Boolean = false, val wide: Double = 0.05, val dem: Boolean = true, val file: Boolean = false,
+        val held: Int? = null, val settled: Boolean = true, val resumes: Boolean = false, val wide: Double = 0.05, val dem: Boolean = true, val file: Boolean = false, val roads: Boolean = false,
     ) {
-        private fun ask(d: Int) = AreaAsk(AreaOfInterest(AreaShape.Box(WebMercator.xToLon(330.3 + place, 11), WebMercator.yToLat(720.3 + wide, 11), WebMercator.xToLon(330.3 + place + wide, 11), WebMercator.yToLat(720.3, 11)), 8, d), d, if (dem) 11 else null)
+        private fun ask(d: Int) = if (roads) AreaAsk(area(7, 7), 7, null) else AreaAsk(area(8, d), d, if (dem) 11 else null)
+        private fun area(from: Int, to: Int) = AreaOfInterest(AreaShape.Box(WebMercator.xToLon(330.3 + place, 11), WebMercator.yToLat(720.3 + wide, 11), WebMercator.xToLon(330.3 + place + wide, 11), WebMercator.yToLat(720.3, 11)), from, to)
         val kept get() = ask(depth)
         val asked get() = ask(held ?: depth)
-        fun json() = mapOf("id" to id, "place" to place, "depth" to depth, "done" to done, "pinned" to pinned, "cancelled" to cancelled, "held" to held, "settled" to settled, "resumes" to resumes, "wide" to wide, "dem" to dem, "file" to file)
+        fun json() = mapOf("id" to id, "place" to place, "depth" to depth, "done" to done, "pinned" to pinned, "cancelled" to cancelled, "held" to held, "settled" to settled, "resumes" to resumes, "wide" to wide, "dem" to dem, "file" to file, "roads" to roads)
 
         companion object {
             fun of(m: Map<*, *>) = Rec(
                 m["id"] as String, (m["place"] as Number).toInt(), (m["depth"] as Number).toInt(), m["done"] as Boolean, m["pinned"] as Boolean, m["cancelled"] as Boolean,
-                (m["held"] as Number?)?.toInt(), m["settled"] as Boolean, m["resumes"] as Boolean, (m["wide"] as Number).toDouble(), m["dem"] as Boolean, m["file"] as Boolean,
+                (m["held"] as Number?)?.toInt(), m["settled"] as Boolean, m["resumes"] as Boolean, (m["wide"] as Number).toDouble(), m["dem"] as Boolean, m["file"] as Boolean, m["roads"] as Boolean,
             )
         }
     }
@@ -158,7 +159,7 @@ class ReconcilerTest {
      * One process on folder [at]. [hook] is called at every step of every store and before every request; before it [watch] looks at every
      * delete, in every test with one thread, and tells of one that takes what somebody wants, with [label].
      */
-    private inner class Phone(val at: File, val w: World, val parallel: Int = 1, var hook: (String, File?) -> Unit = { _, _ -> }) : LoopAreas {
+    private inner class Phone(val at: File, val w: World, val parallel: Int = 1, paced: Boolean = false, var hook: (String, File?) -> Unit = { _, _ -> }) : LoopAreas {
         init { phones += this }
         override val lock = Any()
         private val file = File(at, "list.json")
@@ -237,12 +238,16 @@ class ReconcilerTest {
             override fun count(bytes: Long) { w.used += bytes }
         }
 
+        /** When the back-off's timer goes. */
+        var timer: Long? = null
+
         /** The run that a wake asked for. */
         var queued: Runnable? = null
         var onBegan: () -> Unit = {}
         val loop: Reconciler = Reconciler(
             store, held, this, releases, asks, ledger, { src }, dropLoose = { l -> step("drop loose", null); l.forEach { w.loose -= it } }, day = limit,
-            maps = { maps(it) }, givenUp = { w.givenUp }, now = { w.clock }, parallel = parallel, pool = tilePool, execute = { queued = it },
+            maps = { maps(it) }, givenUp = { w.givenUp }, now = { w.clock }, parallel = parallel, pool = tilePool,
+            pace = if (paced) Pace({ w.clock }, later = { timer = it }) else null, execute = { queued = it },
         )
 
 
@@ -1233,6 +1238,193 @@ class ReconcilerTest {
             p.tap("b")
             p.rest()
             p.assertMet("tapped after step $k")
+        }
+    }
+
+    /** T572b's mover: overview tiles that an older app kept, above all that an area wants, are renewed with it, and nobody misses them. */
+    @Test
+    fun theOverviewAboveIsRenewedAndNeverMissed() {
+        val kept = listOf(BlockKey(BlockLayer.MAP, 7, 330 shr 4, 720 shr 4), BlockKey(BlockLayer.ELEVATION, 5, 330 shr 6, 720 shr 6))
+        val paths = listOf("7/20/45.pbf", "5/5/11.png")
+        for (versions in listOf(true, false)) for (refused in listOf(false, true)) for (tapped in listOf(true, false)) {
+            val label = "versions $versions, refused $refused, tapped $tapped"
+            val w = World()
+            if (!versions) { w.map = ""; w.dem = "" }
+            val p = phone(w)
+            w.fill(p, a)
+            for (k in kept) p.store.commit(BlockContent(k, BlockGather.metaOf(w.copyOf(k.layer)), w.clock, mapOf(0 to BlockTile(w.bytes(k.layer, "old"), if (k.layer == BlockLayer.MAP) MapSchema.OUTDOORS else MapSchema.UNKNOWN))))
+            fun lies(k: BlockKey) = p.store.content(p.store.files(k).single())!!.tiles.getValue(0).bytes!!.toList()
+            val old = kept.map(::lies)
+            fun ask() { if (tapped) p.tap("a") else { w.automatic = true; p.loop.opened() }; p.rest() }
+            ask()
+            assertEquals(emptyList(), w.requests, label) // nothing is newer, and what is not held above is not missing
+            assertEquals(listOf(0, 0, 0), p.loop.standing("a")!!.let { listOf(it.missing, it.edges, it.newer) }, label)
+            if (versions) { w.map = "v2"; w.dem = "d2" } else w.clock += 400 * day
+            if (refused) w.failing += paths
+            ask()
+            assertEquals(paths.toSet(), w.requests.map { it.substringAfter('/').substringAfter('/') }.filter { it.substringBefore('/').toInt() < if (it.endsWith("pbf")) 8 else 6 }.toSet(), label)
+            assertEquals(!refused, kept.map(::lies).zip(old).all { (now, before) -> now != before }, label)
+            val end = p.ends.last()
+            assertEquals(listOf<Any?>(Reconciler.Reason.DONE, 0, 0, 0, true), listOf(end.reason, end.left, end.heldBack, end.edges, end.whole), label)
+            assertEquals(emptyList(), p.asks.all, label)
+            assertEquals(listOf(0, 0, 0, 0), p.loop.standing("a")!!.let { listOf(it.missing, it.edges, it.newer, it.heldBack) }, label)
+            val n = w.requests.size
+            p.loop.wake("again")
+            p.rest()
+            assertEquals(n, w.requests.size, label)
+        }
+    }
+
+    /** A roads row wants z7 alone, which lies above every other area's trunk: there it is its own, and missing until it is fetched. */
+    @Test
+    fun aRoadsRowIsFetchedAboveTheTrunk() {
+        for (beside in listOf(false, true)) for (refused in listOf(false, true)) {
+            val label = "beside another $beside, refused $refused"
+            val w = World()
+            val p = phone(w)
+            if (beside) w.fill(p, a)
+            p.add(Rec("r", roads = true))
+            assertEquals(1, p.loop.standing("r")!!.missing, label)
+            if (refused) w.failing += "7/20/45.pbf"
+            p.tap("r")
+            p.rest()
+            assertEquals(listOf("s/osm@v1/7/20/45.pbf"), w.requests.distinct(), label)
+            assertEquals(if (refused) 1 else 0, p.loop.standing("r")!!.missing, label)
+            assertEquals(if (refused) 1 else 0, p.ends.last().left, label)
+            assertEquals(!refused, p.recs.single { it.id == "r" }.done, label)
+        }
+    }
+
+    /**
+     * A source that is away for a day, and something that wakes the loop every minute: it is asked a few times and not a thousand, the timer
+     * comes at its time, and what the user does in between is not kept waiting.
+     */
+    @Test
+    fun theBackOffSpacesTheRuns() {
+        for (kind in listOf("a tap", "an unfinished area", "the automatic refresh", "a tap at the public host")) {
+            val w = World()
+            val p = Phone(folder(), w, paced = true)
+            when (kind) {
+                "a tap" -> p.add(a)
+                "a tap at the public host" -> { p.add(a); w.public = true; w.schema = MapSchema.PUBLIC }
+                "an unfinished area" -> p.add(a.copy(resumes = true))
+                else -> { w.fill(p, a); w.map = "v2"; w.dem = "d2"; w.automatic = true }
+            }
+            w.away = true
+            val asked = ArrayList<Long>()
+            fun run() {
+                p.queued?.let { r ->
+                    p.queued = null
+                    val n = w.requests.size
+                    val at = w.clock
+                    r.run()
+                    if (w.requests.size > n) asked += at
+                }
+            }
+            if (kind.startsWith("a tap")) p.tap("a") else p.loop.opened()
+            run()
+            val begin = asked.single()
+            while (w.clock < begin + day) {
+                p.timer?.takeIf { it <= w.clock }?.let { p.timer = null; p.loop.wake("back-off") }
+                p.loop.wake("something")
+                run()
+                w.clock += 60_000
+            }
+            assertTrue(asked.size in 10..20, "$kind: ${asked.map { (it - begin) / 1000 }}")
+            asked.zipWithNext().map { (x, y) -> y - x }.forEachIndexed { i, gap ->
+                val wait = ResumeCheck.BACKOFF_MS.let { it[minOf(i, it.lastIndex)] }
+                assertTrue(gap in wait..wait + 125_000, "$kind: ${asked.map { (it - begin) / 1000 }}")
+            }
+            assertTrue(assertNotNull(p.timer, kind) > w.clock, kind)
+
+            val n = asked.size
+            p.loop.wake("something")
+            run()
+            assertEquals(n, asked.size, kind)
+            p.tap("a")
+            run()
+            assertEquals(n + 1, asked.size, "$kind: a tap")
+            p.loop.opened()
+            run()
+            assertEquals(n + 2, asked.size, "$kind: an opening")
+            w.away = false
+            p.loop.wake("something")
+            run()
+            assertEquals(n + 2, asked.size, "$kind: the source is back, and nobody knows")
+            w.clock = p.timer!!
+            p.loop.wake("back-off")
+            run()
+            p.assertMet(kind)
+            assertTrue(p.recs.single().done, kind)
+            assertEquals(emptyList(), p.asks.all, kind)
+        }
+    }
+
+    /** A tile that the source refuses is tried in three runs, and the second and the third wait their time. */
+    @Test
+    fun aTileThatFailsIsTriedAtItsTimes() {
+        val w = World()
+        val p = Phone(folder(), w, paced = true)
+        p.add(a)
+        w.failing += "12/660/1440.pbf"
+        p.tap("a")
+        val begin = w.clock
+        val asked = ArrayList<Long>()
+        while (w.clock < begin + day) {
+            p.queued?.let { r ->
+                p.queued = null
+                val n = w.requests.size
+                val at = w.clock
+                r.run()
+                if (w.requests.size > n) asked += (at - begin) / 1000
+            }
+            w.clock += 10_000
+            p.loop.wake("something")
+        }
+        assertEquals(3, asked.size, "$asked")
+        assertTrue(asked[1] in 30L..45L && asked[2] - asked[1] in 120L..135L, "$asked")
+    }
+
+    /** While the back-off holds, what a Remove let go goes all the same. */
+    @Test
+    fun aReleaseWaitsForNoBackOff() {
+        val w = World()
+        val p = Phone(folder(), w, paced = true)
+        w.fill(p, a, b)
+        w.map = "v2"
+        w.away = true
+        p.tap("a")
+        p.queued!!.also { p.queued = null }.run()
+        w.requests.clear()
+        p.releases.act(ReleaseLog.Kind.REMOVE, "b") { l -> l.filterNot { it.id == "b" } }
+        p.loop.wake("the list")
+        p.queued!!.run()
+        assertEquals(emptyList(), w.requests.toList())
+        assertEquals(emptyList(), p.releases.open.map { it.name })
+        assertEquals(asked(a).walk().map { it.first.toString() }.toSet(), p.store.all().filter { !it.staged }.map { it.key.toString() }.toSet())
+    }
+
+    /** Once the record says that it is cancelled, a kill brings no download back, and no update. */
+    @Test
+    fun aCancelCutShortByAKillHolds() {
+        for (update in listOf(false, true)) {
+            val w = World()
+            val p = phone(w)
+            if (update) { w.fill(p, a); w.map = "v2" } else p.add(a.copy(resumes = true))
+            p.tap("a")
+            val at = ArrayList<File>()
+            p.hook = { _, _ -> at += freeze(p.at) }
+            p.cancel("a")
+            p.hook = { _, _ -> }
+            at += freeze(p.at)
+            val held = at.map { Phone(it, w.copy()) }.count { q ->
+                val cancelled = q.recs.single().cancelled
+                q.loop.opened()
+                q.rest()
+                if (cancelled) assertEquals(listOf<Any>(0, emptyList<Asks.Tap>(), true), listOf(q.w.requests.size, q.asks.all, q.recs.single().cancelled), "update $update")
+                cancelled
+            }
+            assertTrue(held in 2 until at.size, "update $update: $held of ${at.size}")
         }
     }
 
