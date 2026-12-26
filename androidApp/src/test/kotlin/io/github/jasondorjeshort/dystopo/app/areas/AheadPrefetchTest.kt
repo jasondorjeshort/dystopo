@@ -68,6 +68,6 @@ class AheadPrefetchTest {
         assertEquals(stretches.flatMap(AheadPrefetch::tilesOf).toSet(), all.toSet())
         assertEquals(all.size, all.toSet().size)
         val whole = Blocks.wanted(stretches.map(AreaAsk::of)).walk().sumOf { (k, d) -> BlockTiles.whole(k, d).count }
-        assertTrue(all.size in 60..260 && whole > 2 * all.size, "${all.size} tiles, the whole blocks there have $whole: why they are no blocks")
+        assertTrue(all.size in 30..150 && whole > 2 * all.size, "${all.size} tiles, the whole blocks there have $whole: why they are no blocks")
     }
 }

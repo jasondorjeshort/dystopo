@@ -173,6 +173,7 @@ class TripAsksTest {
 
     private fun template(): File {
         val at = File(dir, "template")
+        File(at, "areas").mkdirs()
         WantFiles(File(at, "areas"), { 1_800_000_000_000L }).save(book("t1", "t2").first.store)
         val s = BlockStore(File(at, "blocks"), syncFolder = {})
         for ((key, depth) in blocksOf(line, box)) s.commit(content(key, depth))

@@ -66,13 +66,18 @@ object AheadPrefetch {
         val path get() = "$z/$x/$y.$ext"
     }
 
-    /** The tiles of the stretch [area]. */
+    /**
+     * The tiles of the stretch [area]. T573c: as an area kept offline has them ([io.github.jasondorjeshort.dystopo.areas.Blocks.wanted]), one tile past the
+     * shape at the deepest zoom and what lies over those; a margin at each zoom asked for a few z12 tiles that no saved area has.
+     */
     internal fun tilesOf(area: AreaOfInterest): List<Tile> {
         val tiles = ArrayList<Tile>()
-        for (z in MIN_ZOOM..15) for ((x, y) in TileCover.of(area, z, margin = 1).tiles()) {
-            tiles += Tile(AreaManifest.ROUTE_DEM, "png", z, x, y)
-            if (z <= AreaManifest.OSM_MAX_ZOOM) tiles += Tile(AreaManifest.ROUTE_OSM, "pbf", z, x, y)
+        fun add(route: String, ext: String, deepest: Int) {
+            val cover = TileCover.of(area, deepest, margin = 1)
+            for (z in MIN_ZOOM..deepest) for ((x, y) in cover.ancestors(deepest - z).tiles()) tiles += Tile(route, ext, z, x, y)
         }
+        add(AreaManifest.ROUTE_DEM, "png", 15)
+        add(AreaManifest.ROUTE_OSM, "pbf", AreaManifest.OSM_MAX_ZOOM)
         return tiles
     }
 
