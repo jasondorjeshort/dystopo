@@ -9510,8 +9510,14 @@ def route_build_notified_step(dev, args):
                 time.sleep(0.2)
             th.join(150)
             srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
-            # and then it goes: the route is planned again on its own pieces
-            card["after"] = ((srv.call("GET", "/route?wait=0", timeout=30)[1] or {}).get("ui") or {}).get("message") if not th.is_alive() else "the ask was not answered"
+            # and then it goes: the route is planned again on its own pieces, some seconds after the answer when that was the first route
+            until = time.time() + 60
+            while True:
+                ui = (srv.call("GET", "/route?wait=0", timeout=30)[1] or {}).get("ui") or {}
+                card["after"] = "the ask was not answered" if th.is_alive() else ui.get("message") or (ui.get("phase") != "route" and f"no route: {ui.get('phase')}") or None
+                if not card["after"] or time.time() > until:
+                    break
+                time.sleep(0.5)
             code, body = res.get("r") or (None, None)
             card["route"] = {"code": code, "error": (body or {}).get("error"), "message": ((body or {}).get("ui") or {}).get("message")}
             srv.call("POST", "/route/clear")
@@ -9630,7 +9636,9 @@ def route_build_notified_step(dev, args):
                 errors.append(f"(7) offline: {w['last']}")
             net(True)
             time.sleep(5)
-            dev.shell("logcat", "-c", check_ok=False)  # T578a: only this download's runs are read below
+            # T578a: only this download's runs are read below. T578b: by the time, not by clearing the log, which holds the app's own port
+            # line: the cleanup could not reach the app then, and left the map off, the area there and the builds held
+            since = dev.shell("date", "'+%m-%d %H:%M:%S.000'", check_ok=False).strip()
             srv.call("POST", f"/areas/fixture/graph-stale?id={area}&holdMs={RB_HOLD_MS * 2}")  # owed again, not asked: the download's run builds it
             code, again = srv.call("POST", f"/areas/download?ring={RB_RING}&detail=full&name={urllib.parse.quote(RB_NAME)}", timeout=120)
             drop = {}
@@ -9646,7 +9654,7 @@ def route_build_notified_step(dev, args):
             ran = max([chain.get("last") or {}, (dlj or {}).get("last") or {}], key=lambda r: r.get("startedAt") or 0)
             out["networkDropped"] = {**w, **drop, "downloadRun": ran.get("outcome"), "runner": ran.get("kind"),
                                      "buildRun": (((chain.get("build") or {}).get("last") or {}).get("outcome"))}
-            out["networkDropped"]["handed"] = _rb_handed(ran.get("outcome"), dev.shell("logcat", "-d", "-s", "DystopoResume:I", check_ok=False))
+            out["networkDropped"]["handed"] = _rb_handed(ran.get("outcome"), dev.shell("logcat", "-d", "-T", f"'{since}'", "-s", "DystopoResume:I", check_ok=False))
             if w["last"].get("state") != "done" or not out["networkDropped"]["handed"]:
                 errors.append(f"(7) the network dropped during the download's build: {out['networkDropped']}")
         finally:

@@ -774,7 +774,7 @@ class RoutePiecesTest {
         val phone = Phone(Copy("t", map = true).fill(west, east))
         val had = HashMap<Square, PieceRun.Fault>()
         var now = 0L
-        fun build() = PieceRun(PieceStore(pieces), { failing(phone) { true } }, { TileService.kotlinDecoder }, Work(), clock = { now }, had = had).all(null, listOf(west)).getValue(west)
+        fun build() = PieceRun(PieceStore(pieces), { failing(phone) { true } }, { TileService.kotlinDecoder }, Work(), clock = { now }, had = had).all(null, listOf(west)) {}.getValue(west)
         val first = build()
         now = RoutePieces.FAILED_MS - 1
         assertSame(first, build(), "named by the second build as well, and its pause ends when it would have")

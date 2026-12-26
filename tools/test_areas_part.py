@@ -283,6 +283,11 @@ class RoutePieces(unittest.TestCase):
 
 
 class PiecesOnUse(unittest.TestCase):  # T578b
+    def test_new_step(self):
+        steps, old = set(), ((2, ["1/1"]), False)
+        seen = [part.new_step(n, old, steps) for n in (None, old, ((1, ["1/1"]), True), ((1, ["1/1"]), False), ((2, ["1/2", "1/3"]), True), ((3, ["1/2", "1/3"]), True), ((3, ["1/2", "1/3"]), False))]
+        self.assertEqual(seen, [False, False, True, False, True, True, False], "the same blocks again in a later round count")
+
     def test_on_use_problems(self):
         up = part.MAP_UPDATED
         ends, met, ring = ["330/722", "331/721"], ["331/722", "332/721", "329/722", "330/723", "331/720"], ["331/722", "329/721", "328/722", "331/723", "330/720"]  # as on the emulator
@@ -322,7 +327,7 @@ class PiecesOnUse(unittest.TestCase):  # T578b
         for key, more, says in (("late", {"failure": "the trail network is still being built (ready); try again in a moment"}, "past the wait: the card says"), ("late", {"phaseAfter": "failed"}, "not planned again"),
                                 ("same", {"ran": False}, "no automatic refresh ran"), ("same", {"message": part.MAP_UPDATED}, "changed nothing"), ("tapped", {"builtAfter": 0}, "tapped Update"),
                                 ("cancel", {"builtAfter": 1}, "1 built"), ("cancel", {"failure": "no way"}, "says 'no way'"), ("cancel", {"again": {"distanceM": None, "asks": [["331/722"]], "had": []}}, "after Cancel"), ("cancel", {"again": {"distanceM": 14000.0, "asks": [["331/722", "330/720"]], "had": []}}, "after Cancel"), ("cancel", {"again": {"distanceM": 14000.0, "asks": [["331/722"]], "had": [], "server": True}}, "cancel: again: the server planned"),
-                                ("fail", {"leftOut": []}, "left out once"), ("fail", {"leftOut": [{"times": 2, "pauseMs": 1200000}]}, "left out once"), ("fail", {"second": {"distanceM": 60000.0, "lines": ["Preparing routes: 0 of 1 pieces"]}}, "tried again at once"), ("fail", {"built": 3}, "tried again at once"), ("tapped", {"distanceM": 14500.0}, "length after the Update"), ("fail", {"mended": {"distanceM": 14500.0}}, "length once the block reads"), ("fail", {"second": {"distanceM": 61000.0, "lines": []}}, "way round"), ("fail", {"distanceM": 14000.0}, "way round"), ("fail", {"asks": [["331/722", "332/720"], ["331/722", "333/720"]]}, "tried again at once"),
+                                ("fail", {"leftOut": []}, "left out once"), ("fail", {"leftOut": [{"times": 2, "pauseMs": 1200000}]}, "left out once"), ("fail", {"second": {"distanceM": 60000.0, "lines": ["Preparing routes: 0 of 1 pieces"]}}, "tried again at once"), ("fail", {"built": 3}, "tried again at once"), ("tapped", {"distanceM": 14500.0}, "length after the Update"), ("tapped", {"distanceM": None}, "length after the Update"), ("fail", {"mended": {"distanceM": 14500.0}}, "length once the block reads"), ("fail", {"second": {"distanceM": 61000.0, "lines": []}}, "way round"), ("fail", {"distanceM": 14000.0}, "way round"), ("fail", {"asks": [["331/722", "332/720"], ["331/722", "333/720"]]}, "tried again at once"),
                                 ("fail", {"mended": {"distanceM": None}}, "once the block reads"),
                                 ("fail", {"messageAfter": part.WAY_PREPARING}, "waits for nothing"),
                                 ("ends", {"refused": {"replans": 30, "messageAfter": part.WAY_UNBUILT}}, "again 30 times"),

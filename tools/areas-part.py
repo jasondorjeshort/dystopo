@@ -898,6 +898,18 @@ def beside(blocks):
     return {f"{x + i}/{y + j}" for x, y in (map(int, b.split("/")) for b in blocks) for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1))}
 
 
+def new_step(now, before, steps):
+    """Whether [now] ([OnUse.asked]) is a step not seen yet of the route at hand; then it is one of [steps]. [before]: what was there
+    before that route. By its place in the plan as well as its blocks: the same blocks asked for twice are two rounds."""
+    if not now or before and now[0] == before[0] and not now[1]:
+        return False
+    step = (now[0][0], *now[0][1])
+    if step in steps:
+        return False
+    steps.add(step)
+    return True
+
+
 def rounds(asks):
     """The rounds of [asks] that the search's own account asked for (RouteSteps.fill): what is left when the ends' blocks go, and the one
     block of the shortest way between them (RouteBlocks.way), which are asked for before any search."""
@@ -1025,12 +1037,12 @@ class OnUse:
     def hike(self, shot=None, wait=300000, on_line=None, ends=USE_HIKE):
         """The hike asked, the lines the card showed while it waited, and the pieces built until it was there. on_line: called at the first line."""
         import threading
-        (a, b), built, starts, got, lines, asks = ends, self.pieces()["built"], self.starts(), {}, [], []
+        (a, b), built, starts, got, lines, asks, steps = ends, self.pieces()["built"], self.starts(), {}, [], [], set()
         before, had = self.asked(), sorted(self.had)
 
         def note():
             now = self.asked()
-            if now and (not before or now[0] != before[0] or now[1]) and now[0][1] not in asks:
+            if new_step(now, before, steps):
                 asks.append(now[0][1])
                 self.had |= set(now[0][1])
 
@@ -1154,7 +1166,7 @@ def waits_problems(r):
     # with every piece there the route has one length; without the failing block it is a longer way round, and the same one twice
     way, whole = same["distanceM"], {"after the Update": tapped, "again after Cancel": cancel["again"], "once the block reads": fail["mended"]}
     for what, x in whole.items():
-        if not way or x["distanceM"] and abs(x["distanceM"] - way) > 1:
+        if not way or x["distanceM"] and abs(x["distanceM"] - way) > 1 or x is tapped and not x["distanceM"]:  # no route is said above for the others
             out.append(f"the route's length {what}: {x['distanceM']} m, not {way} m")
     if not way or not fail["distanceM"] or fail["distanceM"] <= way or fail["second"]["distanceM"] != fail["distanceM"]:
         out.append(f"the way round a block that fails: {fail['distanceM']} m, then {fail['second']['distanceM']} m, with the block {way} m")
