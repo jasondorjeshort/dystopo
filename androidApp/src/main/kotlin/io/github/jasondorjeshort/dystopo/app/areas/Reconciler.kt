@@ -301,8 +301,8 @@ internal class Reconciler(
     /** Something changed. Joined with a wake that has not begun. */
     fun wake(why: String, by: Waker = Waker.OTHER) {
         synchronized(pauses) {
-            byUser = false
-            lifted = true // RED
+            if (by == Waker.USER) byUser = false
+            if (by == Waker.USER || by == Waker.JOB && !byUser) lifted = true
         }
         coalescer.request(why)
     }
@@ -365,7 +365,7 @@ internal class Reconciler(
     }
 
     /** A new day begins while the app stays open: the same, but what the user cancelled stays so. */
-    fun newDay() = opened() // RED
+    fun newDay() = anew("a new day", Waker.OTHER)
 
     private fun anew(why: String, by: Waker) {
         synchronized(this) {
@@ -627,7 +627,7 @@ internal class Reconciler(
             for ((key, t) in failed) {
                 // Tried once more, or the stall left no time for it. What the source itself refused counts however much of it there was: else the
                 // same tiles were asked for at every wake without end. An outage holds nothing back, whatever the host's words for it.
-                val counts = !away && t.failed >= 2 && t.heard(answers.get()) // RED
+                val counts = if (t.answered) t.failed >= 2 || stalled else !away && t.failed >= 2 && t.heard(answers.get())
                 if (t.sure || counts) offers[key.layer]?.let { ledger.failed(key, it.dataset, it.version) }
                 if (away) late += key
             }

@@ -67,7 +67,7 @@ class AreaStanding(
                 val all = BlockTiles.whole(key, need.depth)
                 val n = all.count
                 val some = if (need.state == BlockState.MISSING) there(need, all) else n
-                if (some < 0) { // RED
+                if (some < n) {
                     val itsOwn = ground(need)
                     if (itsOwn.count == 0 || there(need, itsOwn) == itsOwn.count) {
                         edges++
