@@ -83,6 +83,7 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T565b (the generation), T569 (both read elevation; no shared file).
 **Done when:** on an emulator, a deeper area added over a pack changes its contours and shade at once and removing it brings the old ones back (`GET /holdings` and two frames each, viewed); no seam at the area's border at z13 and z14; the contour goldens unchanged or listed with the reason; `check` green.
 **Checks:** `{"checks":[{"name":"contour-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*Contour*","--tests","*EdgeTiles*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-26 after review and its device turn. Follow-ups: the ground stays coarse after an area is removed, and the faint shade edge at z8 (two ideas of 2026-12-26); a shade tile past a map's box fetches its missing neighbours one after another (18.4 s at 6 s each); a straight edge in the shade at a map's box at z13.6 with a source online, fine ground beside coarse, on main too; the first visit after a cleared tile cache is about 1 s slower over six views; whether a view holds cliffs is kept in memory only.
 
 ### T569. The sky views on the pick
 **Goal:** the Horizon, the Panorama, the Sky list and the viewshed read elevation and names through the pick; the second copy of the merge order in `TerrainRead.kt` goes.
