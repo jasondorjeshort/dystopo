@@ -6,7 +6,9 @@ import io.github.jasondorjeshort.dystopo.app.areas.Areas.Lowering
 import io.github.jasondorjeshort.dystopo.app.areas.Areas.Record
 import io.github.jasondorjeshort.dystopo.app.areas.Areas.Removal
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.online.TileCache
 import io.github.jasondorjeshort.dystopo.app.packs.PackManager
+import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.Ask
@@ -84,8 +86,14 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
         letGo = entry
         if (kept) return linkedMapOf("kept" to r.id, "ended" to ended?.toList(), "ms" to System.currentTimeMillis() - t0)
         AreaLoop.removed(r.id) // T573a: its download ends, and its tap goes with it
-        val m = manifest(r.id) ?: manifestOf(r) // T151: read before the file goes (it was deleted first, so the manifest was always remade)
-        manifestFile(r.id).delete()
+        val takeManifest = {
+            if (!ownManifest(r, all())) null else manifest(r.id).also { // T151: read before the file goes (it was deleted first, so the manifest was always remade)
+                manifestFile(r.id).delete()
+                java.io.File(manifestFile(r.id).path + io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile.TMP_SUFFIX).delete() // T573c: what a kill in its write left
+            }
+        }
+        // T573c: a sky view's read writes its manifest and its row under this lock, so the file here is the removed row's or, with a new row of its id, that one's.
+        val items = itemsAtRemove(r, if (peakNames(r)) synchronized(this) { takeManifest() } else takeManifest(), ::manifestOf)
         AreaDownload.fetchedFile(r.id).delete() // T443b
         raiseManifestFile(r.id).delete() // T386
         AreaDownload.updateManifestFile(r.id).delete() // T407
@@ -97,22 +105,17 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
         val cache = OnlineService.get(app).cache
         // T572a: its blocks first, then what lies loose; the row counts both.
         val blockTiles = if (entry == null) 0 else AreaLoop.free(entry) { done, total -> progress(r, done, total); if (chunkDelayMs > 0) Thread.sleep(chunkDelayMs) }
-        if (m != null) {
+        if (items != null) {
             // T151: one pass over the cache's index, each key looked up in the manifest's rows; before, every tile of the
             // manifest was a prefix scan of the whole index (123 s for a cancelled France download of 934 tiles).
-            val items = m.items.filterIsInstance<TilesItem>()
             val byPrefix = HashMap<String, TilesItem>()
             for (item in items) for (p in keyPrefixes(item.route, r.source)) byPrefix[p] = item
-            // T573c: a sky view's names stay where another view read them; one that reads while this runs pins its whole disc.
-            val before = peakEach.mapTo(HashSet()) { it.first }
-            val stays = keptAtRemove(if (peakNames(r)) io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.readsBut(r.id) else null, Areas::isPinned)
-            tilesDeleted = cache.clearWhere(
-                onChunk = { done, total ->
-                    progress(r, blockTiles + done, blockTiles + total)
-                    if (chunkDelayMs > 0 && total > 0) Thread.sleep(chunkDelayMs)
-                },
-                matches = removalMatcher(byPrefix) { key -> stays(key) || peakEach.any { (id, pins) -> id !in before && pins.isPinned(key) } },
-            )
+            // T573c: a sky view's names stay where another view read them, or reads them while this runs.
+            val reads: (() -> List<Pair<Set<String>, Map<Int, TileSet>>>)? = if (peakNames(r)) ({ io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.heldWithout(r) }) else null
+            tilesDeleted = clearLeft(cache, byPrefix, reads, Areas::isPinned) { done, total ->
+                progress(r, blockTiles + done, blockTiles + total)
+                if (chunkDelayMs > 0 && total > 0) Thread.sleep(chunkDelayMs)
+            }
         }
         val unheld = dropUnheld() // T95: and its tiles of an older version that no other area holds
         // T434: a record that held z7 tiles (a roads row) leaves B's fingerprint: B is built again without them, or dropped.
@@ -131,13 +134,40 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
 internal fun pinnedBy(key: String, areas: AreaPins, peaks: AreaPins): Boolean =
     areas.isPinned(key) || (key.split('/').getOrNull(1) == io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE && peaks.isPinned(key))
 
-/** T573c: which of the tiles of an area that goes stay: those [pinned]; of a sky view's kept read those that the other kept [reads] hold, and no other. Pure, tested. */
+/** T573c: which of the tiles of an area that goes stay: those [pinned]; of a sky view's names those that the other kept [reads] hold, and no other. Pure, tested. */
 internal fun keptAtRemove(reads: List<Pair<Set<String>, Map<Int, TileSet>>>?, pinned: (String) -> Boolean): (String) -> Boolean =
     if (reads == null) pinned else { key ->
+        val copy = key.split('/').dropLast(3)
         val (z, x, y) = AreaPins.tileOf(key) ?: Triple(-1, 0, 0)
-        val copy = key.split('/').dropLast(3).joinToString("/")
-        reads.any { (copies, tiles) -> copy in copies && tiles[z]?.contains(x, y) == true }
+        if (copy.lastOrNull()?.substringBefore('@') != io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE) pinned(key)
+        else reads.any { (copies, tiles) -> copy.joinToString("/") in copies && tiles[z]?.contains(x, y) == true }
     }
+
+/** T573c: the tiles that the Remove of [r] looks for among the loose ones: those of its manifest [m], else of the one [made] for its shape; null for none.
+ *  Of a sky view without a manifest every name in its disc: the one made for its shape would list map tiles. Pure, tested. */
+internal fun itemsAtRemove(r: Areas.Record, m: AreaManifest?, made: (Areas.Record) -> AreaManifest?): List<TilesItem>? =
+    if (m == null && io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(r)) listOf(TilesItem(io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE, "pbf", "/osm/{z}/{x}/{y}.pbf", AreaPins.cover(r.area), 0))
+    else (m ?: made(r))?.items?.filterIsInstance<TilesItem>()
+
+/** T573c: the sky views whose names stay when the view [gone] goes, of the list [now]: all but itself. One of its id is another row, made again since. Pure, tested. */
+internal fun viewsWithout(gone: Areas.Record, now: List<Areas.Record>): List<Areas.Record> =
+    now.filter { it !== gone && io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(it) }
+
+/** T573c: whether the manifest under the id of [r], which goes, is its own to read and delete, by the list [now]: not where a sky view was made again under that id. Pure, tested. */
+internal fun ownManifest(r: Areas.Record, now: List<Areas.Record>): Boolean = !io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(r) || now.none { it.id == r.id }
+
+/** T573c: the loose tiles [byPrefix] of an area that goes leave the [cache], but for those that stay ([keptAtRemove]); the [reads] are asked again before each chunk, outside the cache's lock. Tested. */
+internal fun clearLeft(
+    cache: TileCache, byPrefix: Map<String, TilesItem>, reads: (() -> List<Pair<Set<String>, Map<Int, TileSet>>>)?, pinned: (String) -> Boolean,
+    chunk: Int = TileCache.CLEAR_CHUNK, onChunk: (Int, Int) -> Unit = { _, _ -> },
+): Int {
+    var stays = keptAtRemove(reads?.invoke(), pinned)
+    val next: (Int, Int) -> Unit = { done, total ->
+        onChunk(done, total)
+        if (reads != null) stays = keptAtRemove(reads(), pinned)
+    }
+    return cache.clearWhere(chunk, next, removalMatcher(byPrefix) { stays(it) })
+}
 
 /** T573c: the trips that ask for [r], by its want [w]; one without a want of its own shape is asked for by the trip it names. */
 internal fun tripsOf(r: Areas.Record, w: Want?): Set<String> = asksOf(w).filter { it.reason == AskReason.TRIP }.mapNotNullTo(HashSet()) { it.tripId }.also { s -> r.tripId?.let(s::add) }
