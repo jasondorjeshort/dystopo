@@ -3367,6 +3367,8 @@ def step_grant(ctx):
                 area = ctx.ask("/areas/plan?" + shape(low), "POST", 120)["id"]
             else:
                 area = ctx.ask("/areas/download?parts=before&state=partial&" + shape(low), "POST", 120)["id"]
+                dev.restart()  # such a record is there at an app's start, when the loop looks at it: writing it wakes nothing
+                at.ready()
                 ctx.until("the row that waits for a tap", lambda: capped(area), 60)
             at.log(clear=True)
             x["untapped"]["before the first"] = at.untapped()
