@@ -1239,7 +1239,7 @@ class ListStates(unittest.TestCase):
                        "budget": "Stopped: over the storage budget", "nosource": "Stopped: no map source", "cap": "99% saved, Continue for more",
                        "raise": "Map ready, detail not added", "done": None},
             "downloading": ["Downloading: 4%", "Downloading: 60%", "Waiting"], "mark": {"made": True, "looked around": True, "updated": True}, "heldBack": {"blocks": 1, "line": "1 place could not be fetched", "squares": 1},
-            "removed": {"beside": GONE, "alone": {**GONE, "shared": 0}}, "unused": {"counted": 7000, "freed": 7000, "left": None, "neighbourLost": 0}}
+            "removed": {"beside": GONE, "alone": {**GONE, "shared": 0}, "older": GONE}, "older": {"blocksOnly": False, "madeInBlocks": False, "lost": 0, "leftBeside": 8}, "unused": {"counted": 7000, "freed": 7000, "left": None, "neighbourLost": 0}}
 
     def test_what_the_list_and_storage_get_wrong(self):
         self.assertEqual(part.list_problems(self.GOOD), [])
@@ -1248,7 +1248,8 @@ class ListStates(unittest.TestCase):
         gone = lambda which, **k: {"removed": {**self.GOOD["removed"], which: {**self.GOOD["removed"][which], **k}}}
         for more, says in ((states(done="Saved"), "done: the row says 'Saved'"), (states(full=None), "full: the row says None"), (states(closed="Paused at 100%"), "Paused at 100%"),
                            ({"mark": {"made": True, "looked around": True, "updated": False}}, "not in blocks alone"),
-                           ({"downloading": ["Waiting"]}, "under way"), ({"downloading": ["Downloading: 4%", "Part saved"]}, "under way"),
+                           ({"older": {**self.GOOD["older"], "lost": 1}}, "of an older app"), ({"older": {**self.GOOD["older"], "madeInBlocks": True}}, "of an older app"),
+                           (gone("older", neighbourLost=1), "1 tiles of another area lost"), ({"downloading": ["Waiting"]}, "under way"), ({"downloading": ["Downloading: 4%", "Part saved"]}, "under way"),
                            ({"heldBack": {"blocks": 3, "line": "3 place could not be fetched", "squares": 1}}, "held back"),
                            ({"heldBack": {"blocks": 3, "line": "3 places could not be fetched", "squares": 0}}, "held back"),
                            (gone("alone", freed=5100, storage=5000), "5000 bytes said and 5100 freed"), (gone("alone", storage=0), "Storage has 0 less"),

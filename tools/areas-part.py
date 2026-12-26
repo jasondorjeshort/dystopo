@@ -4316,7 +4316,9 @@ def list_problems(r):
     h = r["heldBack"]
     if h["line"] != f"{h['blocks']} place{'s' if h['blocks'] != 1 else ''} could not be fetched" or h["blocks"] < 1 or not h["squares"]:
         bad.append(f"held back: {json.dumps(h)}")
-    for what in ("beside", "alone"):
+    if r["older"]["madeInBlocks"] or r["older"]["lost"]:
+        bad.append(f"beside an area of an older app: {json.dumps(r['older'])}")
+    for what in ("beside", "alone", "older"):
         x = r["removed"][what]
         if x["unreadable"] or not x["frees"] or abs(x["frees"] - x["freed"]) > LIST_CUT_BYTES * x["freed"]:
             bad.append(f"Remove, {what}: {x['frees']} bytes said and {x['freed']} freed")
@@ -4341,10 +4343,10 @@ def step_list_states(ctx):
     def rows():
         return {x.get("recordId"): x for x in ctx.ask("/areas/rows", timeout=120)["rows"] if x.get("recordId")}
 
-    def put(name, x0, x1):
-        """An area in the square of circle A, its sides at the shares [x0] and [x1] of it, downloaded; what its row said meanwhile."""
+    def put(name, x0, x1, made="&made=1"):
+        """An area in the square of circle A, its sides at the shares [x0] and [x1] of it, downloaded; what its row said meanwhile. [made] empty: as an older app recorded it."""
         q = "ring=" + urllib.parse.quote(block_ring(CIRCLES["A"], x0, 0.3, x1, 0.7)) + "&detail=medium&name=" + urllib.parse.quote(name)
-        area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + q, "POST", 120)["id"]
+        area = ctx.ask(f"/areas/download?parts=before{made}&state=partial&" + q, "POST", 120)["id"]
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
         said = set()
 
@@ -4413,6 +4415,15 @@ def step_list_states(ctx):
     r["removed"]["beside"] = removed(a, b, "list-remove-beside")
     c = put("T576 far", 1.3, 1.7)
     r["removed"]["alone"] = removed(c, b, "list-remove-alone")
+
+    d = put("T576 older", 1.0, 1.4, made="")
+    r["older"] = {k: v for k, v in ctx.ask(f"/blocks?area={d}", timeout=120)["area"].items() if k in ("blocksOnly", "madeInBlocks")}
+    was = ctx.blocks()
+    c = put("T576 far", 1.3, 1.7)
+    r["removed"]["older"] = removed(c, d, "list-remove-older")
+    now = ctx.blocks()
+    r["older"].update(lost=len(less(was, now)), leftBeside=len(less(now, was)))  # Known: what stays beside an older area goes with its own Remove
+    ctx.ask(f"/areas/{d}", "DELETE", 300)
 
     c = put("T576 far", 1.3, 1.7)
     ctx.ask(f"/areas/fixture/unused?id={c}", "POST", 120)
