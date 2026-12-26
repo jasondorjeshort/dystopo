@@ -92,6 +92,59 @@ class AreaPartsRowTest {
         assertEquals(listOf("saved", "waiting", "waiting"), Areas.Record.Parts(3, 1).states("partial"))
     }
 
+    // T573b: what an older app saved in parts is one area.
+
+    /** [r] as that app wrote it, read again: [saved] of three parts, the next one [started], or an Update of all [updating]. */
+    private fun older(r: Areas.Record, saved: Int, started: Boolean = false, updating: Boolean = false): Areas.Record =
+        Areas.Record.parse(r.json() + ("parts" to mapOf("count" to 3, "saved" to saved, "started" to started, "updating" to updating)))
+
+    @Test
+    fun whatAnOlderAppSavedInPartsReadsAsOneArea() {
+        fun of(r: Areas.Record) = listOf(r.state, r.autoResume?.stopped, r.error, r.cancelled, r.heldInPart)
+        val partial = record("partial", null)
+        // Between two parts it waits for a tap; that app called it done then, too.
+        for (state in listOf("partial", "done")) {
+            assertEquals(listOf<Any?>("partial", AutoResume.STOP_CAP, null, false, true), of(older(record(state, null), 1)), state)
+            assertEquals(listOf<Any?>("partial", AutoResume.STOP_CAP, null, false, false), of(older(record(state, null), 0)), "$state, none of it saved")
+        }
+        // A part under way, cut short or stopped at the 50 MB is as any download that was.
+        assertEquals(listOf<Any?>("downloading", null, null, false, true), of(older(record("downloading", null), 1, started = true)))
+        assertEquals(listOf<Any?>("partial", null, RESUME_STALLED, false, true), of(older(partial.copy(error = RESUME_STALLED), 1, started = true)))
+        val capped = older(partial.copy(error = capContinueLine("Continue part 2"), autoResume = AutoResume(stopped = AutoResume.STOP_CAP)), 1, started = true)
+        assertTrue(L.capWaits(capped), "$capped")
+        assertEquals(listOf<Any?>("cancelled", null, null, true, true), of(older(record("cancelled", null).copy(cancelled = true), 1, started = true)))
+        // All of it is here once the last part is, and all through an Update.
+        val versions = mapOf("sources" to mapOf("osm" to "v1"))
+        for (r in listOf(older(partial.copy(versions = versions), 3), older(partial.copy(versions = versions, error = RESUME_STALLED), 1, started = true, updating = true))) {
+            assertEquals(listOf<Any?>("done", null, null, false, false), of(r))
+            assertEquals(versions, r.versions, "an Update that is not through is still to be had")
+        }
+        // It is written as one, and read again as it was; what is no parts at all is nothing.
+        val one = older(partial, 1)
+        assertFalse("parts" in one.json(), "${one.json()}")
+        assertEquals(one, Areas.Record.parse(one.json()))
+        assertEquals(partial, Areas.Record.parse(partial.json() + ("parts" to mapOf("count" to 0))))
+        // Nothing begins it but a tap.
+        val d = decide(listOf(one), null, 0L, 2048, userPresent = true)
+        assertEquals(listOf<Any?>("cap", null), listOf(d.unfinished.single()["why"], d.start))
+    }
+
+    /** From the first look after the update on: its tiles are counted where they lie, and what is not counted yet is not 0%. */
+    @Test
+    fun itReadsItsShareBeforeAnyTileIsMoved() {
+        for (saved in 0..2) for (public in listOf(false, true)) {
+            val r = older(record("partial", null), saved)
+            val here = saved / 3.0
+            val row = row(r, inputs(here, public = public))
+            assertEquals("${(here * 100).toInt()}% saved" to OfflineMapList.Tone.PLAIN, row.state to row.tone)
+            assertTrue(L.CONTINUE in row.actions && L.RETRY !in row.actions, "${row.actions}")
+            assertTrue((row.detail + row.actions).none { "part " in it || " parts" in it }, "$row")
+            val first = row(r, inputs(null, public = public).copy(indexing = true))
+            assertEquals(L.PART_SAVED, first.state)
+            assertTrue(first.detail.none { "0%" in it }, "${first.detail}")
+        }
+    }
+
     // T573b: an unfinished area reads what of it is saved.
 
     private val stop = AutoResume(stopped = AutoResume.STOP_CAP)

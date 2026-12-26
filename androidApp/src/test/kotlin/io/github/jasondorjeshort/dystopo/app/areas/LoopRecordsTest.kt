@@ -609,6 +609,32 @@ internal class LoopRecordsTest {
         }
     }
 
+    /** T573b: the same of a record as that app wrote it. */
+    @Test
+    fun whatAnOlderAppSavedInPartsWaitsForATap() {
+        fun older(r: Areas.Record, started: Boolean = false, updating: Boolean = false) =
+            Areas.Record.parse(r.json() + ("parts" to mapOf("count" to 3, "saved" to 1, "started" to started, "updating" to updating)))
+        for (public in listOf(false, true)) {
+            fun after(r: Areas.Record): Pair<Areas.Record, Boolean> {
+                val p = phone(r)
+                p.app.public = public
+                p.loop.waitForTaps()
+                return p.book.one() to p.area().resumes
+            }
+            for (state in listOf("partial", "done")) after(older(rec(state))).let { (r, resumes) ->
+                assertEquals(listOf(false, "partial", AutoResume.STOP_CAP, if (public) WAITS_FOR_TAP else null, true), listOf(resumes, r.state, r.autoResume?.stopped, r.error, r.heldInPart))
+                assertTrue(r.byBlocks || !public, "the row says how many taps the rest takes")
+            }
+            assertEquals("Stopped at 50 MB", after(older(rec("partial").copy(error = "Stopped at 50 MB"))).first.error)
+            assertEquals(!public, after(older(rec("downloading"), started = true)).second, "one that was under way goes on where it may")
+            after(older(rec("partial"), started = true, updating = true)).let { (r, resumes) -> assertEquals(rec() to false, r to resumes) }
+        }
+        // It keeps its mark while its rest is fetched, and loses it with the last block.
+        val p = phone(older(rec("partial")))
+        assertEquals(listOf<Any?>("partial", true), p.pass(Reconciler.Reason.NETWORK, left = 3, tap = true, fetched = 5)!!.let { listOf(it.state, it.heldInPart) })
+        assertEquals(listOf<Any?>("done", false), p.pass(Reconciler.Reason.DONE, tap = true, fetched = 5)!!.let { listOf(it.state, it.heldInPart) })
+    }
+
     /** Added detail that no tap asks for is left for later: the area is whole at the detail it had. */
     @Test
     fun addedDetailWithoutATapIsLeftForLater() {

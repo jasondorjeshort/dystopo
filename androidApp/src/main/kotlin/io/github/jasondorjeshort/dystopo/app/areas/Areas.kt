@@ -129,6 +129,11 @@ object Areas : VersionPins {
          * ([leftByMap]). Written only when set; an older app's save drops it, and the row then reads the record alone, as before.
          */
         val byBlocks: Boolean = false,
+        /**
+         * T573b: an older app saved it in parts and at least one is on the phone. That app wrote down no more than which parts, so every loose tile
+         * where the area asks counts as its own ([AreaCopies]) until all of it is here. Written only when set.
+         */
+        val heldInPart: Boolean = false,
     ) {
         val kind: String get() = if (pack != null) "pack" else "tiles"
 
@@ -160,6 +165,7 @@ object Areas : VersionPins {
             if (blocksOnly) m["blocksOnly"] = true // T572a: the same
             if (moved) m["moved"] = true // T572b: the same
             if (byBlocks) m["byBlocks"] = true // T573a: the same
+            if (heldInPart) m["heldInPart"] = true // T573b: the same
         }
 
         /** T140: an unreadable record's raw JSON and the sentence that refused it. */
@@ -279,6 +285,7 @@ object Areas : VersionPins {
                 blocksOnly = m["blocksOnly"] == true, // T572a: absent reads loose tiles too
                 moved = m["moved"] == true, // T572b
                 byBlocks = m["byBlocks"] == true, // T573a
+                heldInPart = m["heldInPart"] == true, // T573b
             )
         }
     }

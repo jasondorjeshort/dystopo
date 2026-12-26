@@ -822,6 +822,51 @@ class BlockMigrationTest {
         assertEquals(BlockMovePass.Stop.NOTHING, p.pass())
     }
 
+    /**
+     * T573b: an area that an older app saved in parts, the app killed again and again while its tiles are moved. At every start each tile is
+     * there, the row says the share it said before the first one moved, and the walk ends as it would have.
+     */
+    @Test
+    fun anAreaInPartsKeepsItsShareUnderKills() {
+        val r = small().let { a -> Areas.Record.parse(a.copy(state = "partial").json() + ("parts" to mapOf("count" to 3, "saved" to 1, "started" to false, "updating" to false))) }
+        fun Phone.asked() = BlockLayer.entries.flatMap { l -> takes(r, l).filterKeys { it >= r.area.minZoom && (l == BlockLayer.MAP || it <= r.area.demTop) }.flatMap { (z, set) -> all(z, set).map { (if (l == BlockLayer.MAP) osm1 else dem1) to it } } }
+        fun Phone.says(): String {
+            val asked = asked()
+            val here = asked.count { (c, t) -> held.has(c, t.first, t.second, t.third, if (c == dem1) "png" else "pbf") }
+            return OfflineMapList.rows(OfflineMapList.Inputs(records = list!!, coverage = mapOf(r.id to here.toDouble() / asked.size))).single().state
+        }
+        val p = Phone()
+        p.list = listOf(r)
+        // Every third tile is not here yet, and the ledger has no date of the others.
+        val here = p.asked().filterIndexed { i, _ -> i % 3 != 0 }
+        here.forEach { (c, t) -> p.put(c, t) }
+        p.settle()
+        val says = p.says()
+        assertTrue(says.matches(Regex("6\\d% saved")), says)
+        fun Phone.check(at: String) {
+            here.groupBy({ it.first }, { it.second }).forEach { (c, t) -> allThere(c, t, at) }
+            assertEquals(says, says(), at)
+        }
+        var n = 0
+        p.onStep = { step, _ ->
+            if (++n % 5 == 1) {
+                val q = p.killed()
+                q.check("killed at $n $step")
+                var steps = 0
+                q.onStep = { again, _ -> if (++steps == n % 7 + 1) q.killed().let { x -> x.check("killed at $n $step, then at $again"); x.close() } }
+                q.pass()
+                assertEquals(emptySet(), q.loose(), "$n $step")
+                q.check("walked again after $n $step")
+                q.close()
+            }
+        }
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertTrue(n > 10, "$n")
+        assertEquals(emptySet(), p.loose())
+        p.check("at the end")
+        assertTrue(p.list!!.single().let { it.moved && it.heldInPart && it.state == "partial" }, "${p.list}")
+    }
+
     /** What the chip counts of the marked area [r], as `Areas.holdings` has it. */
     private fun Phone.chip(r: Areas.Record, kept: TiledAreas = TiledAreas(), h: io.github.jasondorjeshort.dystopo.packs.Holdings.Holding = copies(r).holding()) = kept.holding(h, r.area, r.blocksOnly, held.changes)
 

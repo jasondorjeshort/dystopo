@@ -125,6 +125,17 @@ class LooseTilesOfAreaTest {
         assertEquals(1, copies(r).looseTilesOf(osm, trunk).count)
     }
 
+    /** T573b: the parts an older app saved may have come before the ledger knew any date: what is there is the area's all the same. */
+    @Test
+    fun whatAnOlderAppSavedInPartsIsItsOwn() {
+        fill(osm, block, 13)
+        assertEquals(BlockTiles(), copies(record()).looseTilesOf(osm, block), "viewed, for all that anybody knows")
+        val r = record().copy(heldInPart = true)
+        assertEquals(BlockTiles.whole(block, 13), copies(r).looseTilesOf(osm, block))
+        assertEquals(BlockTiles.whole(block, 13), copies(r).partsOf(block).single().tiles)
+        assertEquals(BlockTiles(), copies(r.copy(blocksOnly = true)).looseTilesOf(osm, block))
+    }
+
     @Test
     fun anAreaInBlocksHasNoLooseTile() {
         fill(osm, block)

@@ -99,6 +99,14 @@ class RoadsRowsTest {
         assertTrue(gone.state.startsWith(L.REMOVING))
     }
 
+    /** T573b: an area an older app saved in parts is on the phone as far as it goes, so the roads of its country are offered beside it. */
+    @Test
+    fun anAreaHeldInPartIsOfferedItsRoads() {
+        val part = rec(paradise, "Paradise", state = "partial")
+        assertEquals(emptyList(), RoadsRows.holders(listOf(part)))
+        assertEquals(listOf(part.id), RoadsRows.holders(listOf(part.copy(heldInPart = true))).map { it.id })
+    }
+
     @Test
     fun aRoadsRowsManifestIsItsZoomSevenVectorTilesAloneWithNoMargin() {
         val m = AreaDownload.localManifest(usRoads, "https://example.invalid")
