@@ -4160,7 +4160,7 @@ def step_asks(ctx):
 # end T573c
 
 # T575
-EDIT_OFF = 0.10  # how far the line shown before Save may be from what was freed
+EDIT_OFF = 0.10  # how far the line shown before Save may be from what came and went
 EDIT_TRIP_SAYS = "This area follows a trip. Change the trip's route or its width instead."
 
 
@@ -4174,14 +4174,31 @@ def block_ring(at, x0, y0, x1, y1):
     return ";".join((p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)))
 
 
+def server_tiles(server, fetch=None):
+    """How many vector and elevation tiles [server] (as the phone names it) has answered since it started, by its own `GET /stats`."""
+    status, body, err = (fetch or fetched)(server.replace("//10.0.2.2:", "//127.0.0.1:") + "/stats")
+    if status != 200:
+        raise RuntimeError(f"GET /stats of the server: {err or f'HTTP {status}'}")
+    tiles = json.loads(body)["tiles"]
+    return sum(t["count"] for route in ("osm", "dem") for t in (tiles.get(route) or {}).values())
+
+
 def edit_shape_problems(r):
-    """What the edits of step edit-shape did wrong. The line's bytes to come are typical ones, so what came is judged by its tiles."""
+    """What the edits of step edit-shape did wrong: the line shown before Save (typical bytes for what comes, the files' own for what goes) against the tiles
+    in the blocks before and after, the bytes that Storage counts (`stored`) and the tiles that the server answered (`served`; the map on screen may ask for some)."""
     bad = []
+    off = lambda a, b: abs(a - b) > EDIT_OFF * abs(b)
     grown, shrunk, less_ = r["grown"], r["shrunk"], r["less"]
     if not grown["came"] or not grown["shown"]["downloadTiles"]:
         bad.append("grown: nothing came")
     elif abs(grown["came"] - grown["shown"]["downloadTiles"]) > EDIT_OFF * grown["came"]:
         bad.append(f"grown: {grown['shown']['downloadTiles']} tiles shown and {grown['came']} came")
+    if off(grown["shown"]["downloadBytes"], grown["cameBytes"]):
+        bad.append(f"grown: {grown['shown']['downloadBytes']} bytes shown and {grown['cameBytes']} came")
+    if off(grown["stored"], grown["cameBytes"] - grown["freedBytes"]):
+        bad.append(f"grown: Storage counts {grown['stored']} bytes more, and {grown['cameBytes']} came")
+    if grown["served"] < grown["fetched"] or grown["served"] > (1 + EDIT_OFF) * grown["came"] + MAP_OWN:
+        bad.append(f"grown: the server answered {grown['served']} tiles for {grown['came']} new ones")
     if grown["lost"] or grown["fetched"] > grown["came"]:
         bad.append(f"grown: {grown['lost']} tiles of the old ground lost, {grown['fetched']} tiles fetched for {grown['came']} new ones")
     for name, d in (("shrunk", shrunk), ("less", less_)):
@@ -4189,8 +4206,12 @@ def edit_shape_problems(r):
             bad.append(f"{name}: nothing freed")
         elif abs(d["freedBytes"] - d["shown"]["freesBytes"]) > EDIT_OFF * d["freedBytes"]:
             bad.append(f"{name}: {d['shown']['freesBytes']} bytes shown and {d['freedBytes']} freed")
+        if d["freedBytes"] and off(-d["stored"], d["freedBytes"]):
+            bad.append(f"{name}: Storage counts {-d['stored']} bytes fewer, and {d['freedBytes']} were freed")
         if d["came"] or d["shown"]["downloadTiles"]:
             bad.append(f"{name}: {d['came']} tiles came")
+        if d["served"] > MAP_OWN:
+            bad.append(f"{name}: the server answered {d['served']} tiles")
     if shrunk["changed"]:
         bad.append(f"shrunk: {shrunk['changed']} tiles more or fewer than before it was grown")
     if less_["shallow"]:
@@ -4231,18 +4252,25 @@ def step_edit_shape(ctx):
             j = ctx.ask(f"/areas/draw/point?go={side}", "POST")
         raise RuntimeError(f"80 steps {side} did not take the corner over: {j['drawing']['pointLine']}")
 
+    def storage():
+        """The bytes of the areas' blocks as Settings › Storage has them."""
+        s = ctx.ask("/storage", timeout=120)["stores"]["pinned"]
+        return s["blocksBytes"] + s["stagedBytes"]
+
     def saved(j, name):
-        """Save, and the download it starts: what the card showed, what came and what went."""
+        """Save, and the download it starts: what the card showed, what came and what went, by the phone's own count and the server's."""
         nonlocal area
         r["frames"].append(ctx.window(name))
         before, shown = ctx.blocks(), {**j["editing"], "line": j["fetchLine"]}
+        stored, served = storage(), server_tiles(ctx.server)
         s = ctx.ask("/areas/picker/download", "POST", 600)
         area = s["id"]
         fetched = (ctx.whole(area, "the edited area").get("fetched") or 0) if s.get("started") else 0
         after = ctx.blocks()
         gone = less(before, after)
         return {"shown": {k: shown.get(k) for k in ("line", "downloadTiles", "downloadBytes", "freesBytes", "heldSquares")}, "came": len(less(after, before)), "fetched": fetched, "lost": len(gone),
-                "cameBytes": sum(v[0] for v in less(after, before).values()), "freedBytes": sum(v[0] for v in gone.values())}, before, after
+                "cameBytes": sum(v[0] for v in less(after, before).values()), "freedBytes": sum(v[0] for v in gone.values()),
+                "stored": storage() - stored, "served": server_tiles(ctx.server) - served}, before, after
 
     j = opened()
     east = j["drawing"]["ring"][1][1]

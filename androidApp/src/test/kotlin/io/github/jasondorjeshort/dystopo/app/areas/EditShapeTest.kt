@@ -285,7 +285,7 @@ class EditShapeTest {
         assertTrue(BlockKey(BlockLayer.MAP, 11, 331, 720).let { k -> ph.store.files(k).isEmpty() })
     }
 
-    /** An older area beside it that may have loose tiles keeps what its download may have brought, whole cells; one in blocks alone only its blocks. */
+    /** An older area beside it that may have loose tiles keeps what its download may have brought, whole cells. One in blocks alone keeps only its blocks: a block here only as the rest of a cell of its goes. */
     @Test
     fun whatAnOlderNeighbourMayHoldIsNotLetGo() {
         val wanted = WantedBlocks { emptyList() }
@@ -580,7 +580,7 @@ class EditShapeTest {
         val r = Areas.Record(a.id, "Paradise", a, 1, state = "done")
         assertNull(why(r))
         assertEquals("This kind of map cannot be edited. Download an area here instead.", why(r.copy(pack = "view-map")))
-        assertEquals("This area is being removed. Try again when it is done.", why(r, going = true))
+        assertEquals("This area is being changed. Try again when it is done.", why(r, going = true))
         assertEquals("This row holds a country's roads and has no shape. Remove it, or download an area.", why(r, roads = true))
         assertEquals("This area follows a trip. Change the trip's route or its width instead.", why(r, trips = true))
         val line = a.copy(shape = AreaShape.Corridor(listOf(AreaPoint(46.78, -121.74), AreaPoint(46.80, -121.72)), 500.0))
@@ -596,7 +596,7 @@ class EditShapeTest {
     /** Point 3 of the plan's review: a refused download is the row's reason and Continue, no failure of the Save. */
     @Test
     fun aRefusedDownloadIsTheRowsReasonAndContinue() {
-        for ((why, stop) in listOf(EDIT_NO_SOURCE to AutoResume.STOP_CAP, "$EDIT_SAVED The areas on this phone fill their budget." to AutoResume.STOP_REFUSED)) {
+        for ((why, stop) in listOf(EDIT_NO_SOURCE to AutoResume.STOP_CAP, "$EDIT_SAVED The areas on this phone fill their budget." to AutoResume.STOP_REFUSED, "$EDIT_DETAIL_SAVED The areas on this phone fill their budget." to AutoResume.STOP_REFUSED)) {
             val r = Areas.Record("a0001", "Paradise", one(), 1, state = "partial", error = why, autoResume = AutoResume(stopped = stop), blocksOnly = true, bytes = 5_000_000)
             val row = L.rows(L.Inputs(records = listOf(r))).single()
             assertEquals(L.PART_SAVED, row.state)
@@ -606,6 +606,44 @@ class EditShapeTest {
         }
         val saving = L.rows(L.Inputs(records = listOf(Areas.Record("a0001", "Paradise", one(), 1, state = "done")), lowerings = listOf(Areas.Lowering("a0001", "Paradise", 0, shape = true)))).single()
         assertEquals("Changing shape", saving.state)
+    }
+
+    /** What the row says fits what was done: nothing is called saved that was not, a detail is no shape, and the button that is named is there. */
+    @Test
+    fun theWordsFitTheEdit() {
+        assertEquals(EDIT_NO_SOURCE, startRefused(AreaDownload.NO_SOURCE, EDIT_SAVED, raise = false))
+        assertEquals(
+            "The new detail is saved. Nothing can be downloaded without a map source: choose one in Settings › Sources, then tap Start.",
+            startRefused(AreaDownload.NO_SOURCE, EDIT_DETAIL_SAVED, raise = true),
+        )
+        assertEquals("The areas on this phone fill their budget.", startRefused("The areas on this phone fill their budget.", null, raise = true))
+        val r = Areas.Record(one().id, "Paradise", one(), 1, state = "done")
+        assertTrue(AreaEdit(r, one(AreaDetail.LESS)) { true }.detailOnly)
+        assertFalse(AreaEdit(r, one()) { true }.detailOnly, "nothing is changed")
+        assertFalse(AreaEdit(r, poly(330.3, 720.3, 331.7, 720.7, AreaDetail.LESS)) { true }.detailOnly)
+        fun row(x: Areas.Lowering) = L.rows(L.Inputs(records = listOf(r), lowerings = listOf(x))).single()
+        val detail = row(Areas.Lowering("new", "Paradise", 0, shape = true, from = r.id, detailOnly = true)) // while it is counted, under its old id
+        assertEquals("Changing detail", detail.state)
+        assertTrue("Saving the new detail" in detail.detail, "${detail.detail}")
+        assertTrue("Saving the new shape" in row(Areas.Lowering(r.id, "Paradise", 0, shape = true, from = "old")).detail)
+        assertNotEquals("Changing shape", row(Areas.Lowering("new", "Paradise", 0, shape = true, from = "old")).state, "another area's")
+    }
+
+    /** TalkBack speaks a line that changes: the second step the same way says how far it is by then. */
+    @Test
+    fun aStepSaysHowFarThePointHasGone() {
+        val m = ContourUnits.METERS
+        assertEquals("200 m north", movedText(200.0, 0.0, m))
+        assertEquals("400 m north", movedText(400.0, 0.0, m))
+        assertEquals("1.05 km south, 50 m west", movedText(-1_050.0, -50.0, m))
+        assertEquals("1 km east", movedText(0.0, 1_000.0, m))
+        assertEquals("back where it was", movedText(0.0, 0.0, m))
+        for (u in listOf(m to 50.0, ContourUnits.FEET to 200 * 0.3048)) {
+            val said = (1..200).map { movedText(it * u.second, 0.0, u.first) }
+            assertEquals(said.size, said.toSet().size, "the smallest step changes the line: $said")
+        }
+        assertEquals("1000 ft east", movedText(0.0, 1000 * 0.3048, ContourUnits.FEET))
+        assertEquals("2.5 mi north", movedText(2.5 * 1609.344, 0.0, ContourUnits.FEET))
     }
 
     /** The want of an edited area is the same want, with its new id and shape, after the list is written and read. */

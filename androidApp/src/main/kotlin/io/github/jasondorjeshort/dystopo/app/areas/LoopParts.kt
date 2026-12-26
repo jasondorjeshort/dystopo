@@ -145,13 +145,17 @@ internal class LoopTaps(
 ) {
     /**
      * [r] is asked for ([askedRecord]). [counted]: what is on the phone is known, so that the budget can be asked now; else the loop asks it when its turn comes.
-     * [with]: it comes with the tap on that area ([Asks.Tap.with]).
+     * [with]: it comes with the tap on that area ([Asks.Tap.with]). [there]: it was on the list when [r] was made. T575: an area that was there and is
+     * no more, as an edit gave it another id or it was removed, does not come back by the tap.
      * @throws AreaDownload.BudgetRefused it does not fit
      * @throws AreaDownload.CapRefused more map tiles than the public source allows, of what is not fetched in part
      * @throws IllegalStateException the phone could not write it down
      */
-    fun start(r: Areas.Record, by: Asks.By = Asks.By.USER, counted: Boolean = true, with: String? = null) {
+    fun start(r: Areas.Record, by: Asks.By = Asks.By.USER, counted: Boolean = true, with: String? = null, there: Boolean = false) {
         val old = synchronized(book.lock) { (book.records() ?: error(UNREADABLE)).firstOrNull { it.id == r.id } }
+        val was = there || old != null
+        fun isThere() = book.records().orEmpty().any { it.id == r.id }
+        check(old != null || !was) { CHANGED }
         if (counted) {
             capOf(r)?.let { why ->
                 if (old != null) refused(old, why, AutoResume.STOP_CAP)
@@ -162,9 +166,12 @@ internal class LoopTaps(
                 throw AreaDownload.BudgetRefused(why)
             }
         }
-        book.put(r.tapped())
-        if (book.saved && tap(r.id, by, with)) return
-        if (old == null) book.remove(r.id) else book.put(old)
+        synchronized(book.lock) {
+            check(!was || isThere()) { CHANGED }
+            book.put(r.tapped())
+        }
+        if (book.saved && tap(r.id, by, with)) return // not with the list's lock held: the tap takes others
+        synchronized(book.lock) { if (old == null) book.remove(r.id) else if (isThere()) book.put(old) }
         throw IllegalStateException(PHONE_FULL)
     }
 
@@ -184,6 +191,9 @@ internal class LoopTaps(
 
     companion object {
         const val UNREADABLE = "the list of areas cannot be read"
+
+        /** T575: the area was changed or removed while the download was counted. */
+        const val CHANGED = "This area was changed or removed meanwhile, and nothing was started."
     }
 }
 

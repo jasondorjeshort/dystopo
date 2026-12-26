@@ -79,7 +79,9 @@ internal class WantedBlocks(
     // T575
     /**
      * The blocks that the loop asks for by the area [record] of [before] and by none of [after], the list once its shape is changed. Another area that
-     * may have loose tiles counts for all it may have brought ([most]): what it holds beyond its blocks goes with its own Remove.
+     * may have loose tiles counts for all it may have brought ([most]): what it holds beyond its blocks goes with its own Remove. One in blocks alone counts
+     * for its blocks: a block that is there only as part of a whole cell it once brought goes, for the loop neither reads that by it nor asks for it. Its size
+     * in the list is too large by that block until it is counted again.
      */
     @Synchronized
     fun outgrown(before: List<Areas.Record>, after: List<Areas.Record>, record: String): BlockSet {

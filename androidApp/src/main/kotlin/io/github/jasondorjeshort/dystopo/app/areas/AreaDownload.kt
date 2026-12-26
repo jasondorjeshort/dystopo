@@ -406,7 +406,7 @@ object AreaDownload {
         r.pack != null || r.area.shape is AreaShape.Box -> DETAIL_PACK
         Areas.isTrips(r) -> TRIP_DETAIL_LINE
         isUnderWay(r.id) -> DETAIL_BUSY
-        Areas.lowerings.any { it.id == r.id } -> DETAIL_BUSY
+        Areas.lowerings.any { it.isOf(r.id) } -> DETAIL_BUSY
         r.state != "done" && r.raise == null -> DETAIL_NOT_SAVED
         else -> null
     }

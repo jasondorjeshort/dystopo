@@ -212,6 +212,9 @@ internal class LoopPartsTest {
             assertFailsWith<IllegalStateException> { storing.taps.start(storing.book.one()) }
             assertEquals(left, storing.book.all, "the tap could not be stored")
         }
+        val gone = Phone() // removed before the tap read the list
+        assertEquals(LoopTaps.CHANGED, assertFailsWith<IllegalStateException> { gone.taps.start(rec("partial"), there = true) }.message)
+        assertEquals(listOf(0, 0), listOf(gone.book.all.size, gone.asks.all.size))
     }
 
     @Test

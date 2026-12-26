@@ -354,21 +354,32 @@ class Grant(unittest.TestCase):
 
 class EditShape(unittest.TestCase):
     """T575: what the step edit-shape calls wrong."""
-    SHOWN = {"downloadTiles": 0, "freesBytes": 0}
-    GOOD = {"grown": {"shown": {**SHOWN, "downloadTiles": 300}, "came": 300, "fetched": 300, "lost": 0, "freedBytes": 0},
-            "shrunk": {"shown": {**SHOWN, "freesBytes": 1000}, "came": 0, "lost": 300, "freedBytes": 1050, "changed": 0},
-            "less": {"shown": {**SHOWN, "freesBytes": 500}, "came": 0, "lost": 60, "freedBytes": 500, "shallow": 0},
+    SHOWN = {"downloadTiles": 0, "downloadBytes": 0, "freesBytes": 0}
+    GOOD = {"grown": {"shown": {**SHOWN, "downloadTiles": 300, "downloadBytes": 9500}, "came": 300, "fetched": 300, "lost": 0, "freedBytes": 0, "cameBytes": 9000, "stored": 9100, "served": 320},
+            "shrunk": {"shown": {**SHOWN, "freesBytes": 1000}, "came": 0, "lost": 300, "freedBytes": 1050, "changed": 0, "stored": -1060, "served": 12},
+            "less": {"shown": {**SHOWN, "freesBytes": 500}, "came": 0, "lost": 60, "freedBytes": 500, "shallow": 0, "stored": -510, "served": 0},
             "undone": {"changed": False, "canSave": False, "blocks": 0, "same": True}, "refused": {"status": 409, "why": part.EDIT_TRIP_SAYS}}
 
     def test_each_wrong_is_named(self):
         self.assertEqual(part.edit_shape_problems(self.GOOD), [])
-        for of, more, says in (("grown", {"came": 260, "fetched": 260}, "300 tiles shown and 260 came"), ("grown", {"came": 0, "fetched": 0}, "nothing came"), ("grown", {"fetched": 310}, "310 tiles fetched"), ("grown", {"lost": 2}, "2 tiles of the old ground"),
-                               ("shrunk", {"freedBytes": 0}, "shrunk: nothing freed"), ("shrunk", {"freedBytes": 2000}, "1000 bytes shown and 2000 freed"), ("shrunk", {"changed": 3}, "3 tiles more"),
+        for of, more, says in (("grown", {"came": 260, "fetched": 260}, "300 tiles shown and 260 came"), ("grown", {"came": 0, "fetched": 0, "served": 0}, "nothing came"),
+                               ("grown", {"shown": {**self.SHOWN, "downloadTiles": 300, "downloadBytes": 7000}}, "7000 bytes shown and 9000 came"), ("grown", {"stored": 4000}, "Storage counts 4000 bytes more"),
+                               ("grown", {"served": 900}, "answered 900 tiles for 300"), ("grown", {"served": 200}, "answered 200 tiles for 300"), ("shrunk", {"stored": 0}, "Storage counts 0 bytes fewer"), ("less", {"served": 400}, "less: the server answered 400"),
+                                ("grown", {"fetched": 310}, "310 tiles fetched"), ("grown", {"lost": 2}, "2 tiles of the old ground"),
+                               ("shrunk", {"freedBytes": 0}, "shrunk: nothing freed"), ("shrunk", {"freedBytes": 2000, "stored": -2000}, "1000 bytes shown and 2000 freed"), ("shrunk", {"changed": 3}, "3 tiles more"),
                                ("less", {"shallow": 1}, "1 tiles gone that Less"), ("less", {"came": 4}, "4 tiles came"), ("undone", {"canSave": True}, "undone"), ("undone", {"same": False}, "undone"),
                                ("refused", {"why": None}, "refused")):
             bad = part.edit_shape_problems({**self.GOOD, of: {**self.GOOD[of], **more}})
             self.assertEqual(len(bad), 1, bad)
             self.assertIn(says, bad[0])
+
+    def test_the_servers_count(self):
+        body = json.dumps({"tiles": {"osm": {"cache": {"count": 40}, "missing": {"count": 2}}, "dem": {"pack": {"count": 8}}, "glyphs": {"x": {"count": 9}}}})
+        seen = []
+        self.assertEqual(part.server_tiles("http://10.0.2.2:8698", lambda url: seen.append(url) or (200, body, None)), 50)
+        self.assertEqual(seen, ["http://127.0.0.1:8698/stats"])
+        with self.assertRaises(RuntimeError):
+            part.server_tiles("http://10.0.2.2:8698", lambda url: (0, b"", "refused"))
 
     def test_the_shape_lies_in_one_square(self):
         ring = [tuple(map(float, p.split(","))) for p in part.block_ring(part.CIRCLES["A"], 0.45, 0.3, 0.8, 0.7).split(";")]

@@ -816,7 +816,14 @@ object Areas : VersionPins {
      * T386: an area whose detail is being changed with tiles to free, for its row ([id] the new record's): the tiles freed so
      * far of [total] (null until they are counted: the tile cache's index is walked first when it is not whole). In memory only.
      */
-    data class Lowering(val id: String, val to: String, val startedAt: Long, val done: Int = 0, val total: Int? = null, val shape: Boolean = false)
+    data class Lowering(val id: String, val to: String, val startedAt: Long, val done: Int = 0, val total: Int? = null, val shape: Boolean = false,
+        /** T575: the id the area has until the list is saved; the row it has by then says already that it is changed. */
+        val from: String? = null,
+        /** T575: an edit ([shape]) of the detail alone. */
+        val detailOnly: Boolean = false,
+    ) {
+        fun isOf(area: String): Boolean = id == area || from == area
+    }
 
     /** T386: the lowerings under way (Compose state, replaced on every chunk), for the rows and `GET /areas`. */
     var lowerings by objectStateOf<List<Lowering>>(emptyList())
