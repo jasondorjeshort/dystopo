@@ -31,12 +31,22 @@ class TileAnswersTest {
     }
 
     private val served = ServedTiles()
+
+    /** What answers a vector or an elevation tile itself. */
+    private var own = ServedTiles.Copy("map:x", ServedTiles.Of.MAP)
+
+    /** As [TileService] lists them: a vector tile's own copy, then its ticks'; an elevation tile's own. */
+    private fun copies(t: ServedTiles.Tile, e: PickedElevation): List<ServedTiles.Copy> = when (t.kind) {
+        "osm" -> listOf(own) + e.copies(served::copyOf).map { it.copy(ticks = true) }
+        "dem" -> listOf(own)
+        else -> e.copies(served::copyOf)
+    }
     private val answers = TileAnswers(
-        served, { moves }, { downloading }, { looks++; look() }, { _, e -> e!!.copies(served::copyOf) }, { _, e -> ServedTiles.tag(e!!.name, emptyList()) }, { again++ },
+        served, { moves }, { downloading }, { looks++; look() }, { t, e -> copies(t, e!!) }, { _, e -> ServedTiles.tag(e!!.name, emptyList()) }, { again++ },
     )
     private val tile = ServedTiles.Tile("contours", z, x, y)
     private fun ask(has: String? = null, kind: String = "contours", make: () -> Unit = {}) = answers.answer(kind, z, x, y, has) { make(); TileResult(200, "application/x-protobuf", byteArrayOf(1)) }
-    private fun stale() = served.stale({ true }) { look().copies(served::copyOf) }
+    private fun stale(kind: String? = null) = served.stale({ kind == null || it.kind == kind }) { copies(it, look()) }
 
     /** The area's tiles are stored anew under another version. */
     private fun landed() {
@@ -117,6 +127,28 @@ class TileAnswersTest {
         lacking()
         ask(kind = "osm") { came(); answers.asked("osm", z, x, y)!!.cliffs = look() }
         assertEquals(emptyList(), stale(), "turned by the look after")
+    }
+
+    /**
+     * An area's own tile lands while the map is given a wider zoom in its place, or elevation made of one: it is not in what was given, and
+     * the tile is drawn again. A viewed tile that landed meanwhile was fetched by the ask itself (T602).
+     */
+    @Test
+    fun anAreasTileThatLandsWhileAWiderZoomIsGivenIsNotInIt() {
+        val none = ServedTiles.Copy(null, ServedTiles.Of.NOTHING)
+        for (kind in listOf("osm", "dem")) {
+            val told = listOf(ServedTiles.Tile(kind, z, x, y))
+            own = none
+            again = 0
+            ask(kind = kind) { own = ServedTiles.Copy("s/$kind", ServedTiles.Of.AREA); moves++ }
+            assertEquals(1, again, "$kind: looked at again")
+            assertEquals(told, stale(kind), kind)
+            ask(kind = kind)
+            assertEquals(emptyList(), stale(kind), "$kind: given now, and told no more")
+            own = none
+            ask(kind = kind) { own = ServedTiles.Copy("t/$kind", ServedTiles.Of.BROWSED); moves++ }
+            assertEquals(emptyList(), stale(kind), "$kind: fetched by the ask itself")
+        }
     }
 
     @Test

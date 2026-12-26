@@ -277,6 +277,9 @@ class ServedTilesTest {
         val n = none.single()
         assertEquals(listOf(m), ServedTiles.sure(map, browsed), "asked for from the map: found by the next look")
         assertEquals(listOf(w), ServedTiles.sure(none, browsed), "fetched by the ask itself")
+        assertEquals(none, ServedTiles.sure(none, area), "a download's: a wider zoom may have been given in its place")
+        val ticks = area.map { it.copy(ticks = true) }
+        assertEquals(ticks, ServedTiles.sure(none.map { it.copy(ticks = true) }, ticks), "what the ticks were turned by is known")
         assertEquals(listOf(m, w, n), ServedTiles.sure(listOf(m, n, n), listOf(w, w, n)))
         assertEquals(area, ServedTiles.sure(area, browsed))
         val s = ServedTiles()
