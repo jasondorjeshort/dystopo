@@ -308,7 +308,7 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 
 ### T609. A place at an area's edge stays found beside a deeper area (from T580)
 **Goal:** the mend of `docs/ideas/2026-12-25-a-place-at-an-areas-edge-is-lost-beside-a-deeper-area.md`: `SearchShards.scan` decides tile by tile whether anything deeper lies under it, in place of one depth for a copy's whole block, so a z11 edge tile beside another area's z12 tile is still read. The shards' key changes once, so that every shard is built anew; that is why it goes in before the block alpha.
-**Owns:** `shared/.../search/SearchShards.kt`, its tests; the line on leaves in `docs/reference/android-app.md` (Search); the idea file (deleted when built).
+**Owns:** `shared/.../search/SearchShards.kt`, `app/search/PickedPlaces.kt` (the shards' key; what counts as a leaf when a zoom is left out for memory), their tests; the line on leaves in `docs/reference/android-app.md` (Search); the idea file (deleted when built).
 **Interacts with:** T572a to T576 (which copies a block has, `AreaTiles.kt`, `WholeBlocks.kt`: read, not touched). Merges by itself.
 **Done when:** tests red first: two copies in one block, one ending at z11 and one at z12 on other ground, give the names of both; a z11 tile whose ground a deeper tile covers in part, and in whole, lists no place twice; a river over such a border stays one entry where the pieces are read; an old shard is not read as a new one; scan time over 5,000 blocks stated before and after; `check` green.
 **Checks:** none beyond `check`.
