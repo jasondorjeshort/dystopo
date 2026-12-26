@@ -81,6 +81,9 @@ area list's generation before any delete, and each block is checked against the 
 commit is checked the same way: what no area wants at that moment is dropped (not what a file brings, item 8). Less detail rewrites the block without its
 lower levels. What is held, unwanted and unreleased stays, is read, and is listed on Storage: "Maps no saved area uses: N GB.
 Remove". An unreadable area list stops downloads and deletes; T444c's screen offers to restore.
+Amended 2026-12-26 (T573c, the coordinator): what the app reads ahead of a navigation and a sky view's peak names are viewed tiles, not areas of
+the reconciler, so neither is a release here. The next 3 km of a line need some tens of tiles; as whole blocks they would be hundreds, mostly on
+mobile data. They ask only for what no block or loose tile holds, and stay under the cache budget. A trip's corridor stays an area.
 
 **8. Deliveries.** Tile requests, an archive built by the user's server (read by ranges), a server's ready-made archive, an
 imported file, a peer: each ends in the one call that commits a block. The planner chooses; the user never sees which.
