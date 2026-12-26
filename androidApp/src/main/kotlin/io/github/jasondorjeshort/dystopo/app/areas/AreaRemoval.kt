@@ -220,7 +220,7 @@ fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas
         letGo = entry
         var deleted = 0
         fun counting(done: Int, total: Int) = synchronized(this) { lowerings = lowerings.map { if (it.id == n.id) it.copy(done = done, total = total) else it } }
-        val blockTiles = if (entry == null) 0 else AreaLoop.free(entry, ::counting) // as a removal's
+        val blockTiles = if (entry == null) 0 else AreaLoop.free(entry) { done, total -> counting(done, total); if (chunkDelayMs > 0) Thread.sleep(chunkDelayMs) } // as a removal's
         if (lowering) deleted = blockTiles + cache.clearWhere(
             onChunk = { done, total ->
                 counting(blockTiles + done, blockTiles + total)
