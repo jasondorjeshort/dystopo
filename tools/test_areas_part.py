@@ -316,20 +316,26 @@ class Asks(unittest.TestCase):
     """T573c: what the step asks calls wrong."""
     AHEAD = {"segments": 4, "tiles": 90, "fetched": 0, "alreadyCached": 90, "inPacks": 0, "failed": 0, "bytes": 0, "changed": 0, "wants": 0}
     GOOD = {"trips": {"brought": 700, "corridors": 1, "asks": [2, 1], "changed": {"with the second": 0, "with the first deleted": 0, "with both deleted": 0}},
+            "depth": {"corridor": 15, "read": 15}, "cut": {"fetched": 40, "corridors": 0, "changed": 0},
             "ahead": {"saved": AHEAD, "beside": {**AHEAD, "fetched": 60, "alreadyCached": 30, "bytes": 900_000}},
             "peaks": {"first": 40, "second": 42, "shared": 20, "freed": 20, "lost": 0, "left": 0, "changed": 0},
-            "roads": {"brought": 300, "lost": 0, "listed": True, "left": 0}}
+            "roads": {"part": {"brought": 60, "lost": 0, "listed": True}, "whole": {"brought": 300, "lost": 0, "listed": True}, "left": 0, "came": {"brought": 50, "listed": False, "left": 0}}}
 
     def test_what_the_apps_own_asks_get_wrong(self):
         self.assertEqual(part.asks_problems(self.GOOD), [])
         of = lambda kind, **k: {**self.GOOD, kind: {**self.GOOD[kind], **k}}
         ahead = lambda what, **k: of("ahead", **{what: {**self.GOOD["ahead"][what], **k}})
+        roads = lambda what, **k: of("roads", **{what: {**self.GOOD["roads"][what], **k}})
+        shallow = {**ahead("saved", fetched=30), "depth": {"corridor": 13, "read": 15}}
         for r, says in ((of("trips", brought=0), "trips: the first brought no tile"), (of("trips", asks=[1, 1]), "trips: 1 trips ask"), (of("trips", asks=[2, 2]), "2 with one deleted"),
                         (of("trips", corridors=2), "2 corridors for two trips"), (of("trips", changed={"with both deleted": 3}), "3 tiles more or fewer in blocks with both deleted"),
                         (ahead("saved", fetched=2), "2 tiles asked for on a line that is saved"), (ahead("beside", fetched=0), "nothing asked for"), (ahead("beside", changed=84), "beside: 84 tiles"),
                         (ahead("saved", wants=1), "1 areas more"), (ahead("beside", segments=0), "0 segments"), (ahead("beside", failed=1), "1 tiles failed"),
-                        (of("peaks", second=0), "kept 40 and 0"), (of("peaks", freed=0), "freed 0"), (of("peaks", lost=5), "took 5"), (of("peaks", left=1), "1 tiles left"), (of("peaks", changed=1), "peaks: 1 tiles more"),
-                        (of("roads", brought=0), "Get brought no tile"), (of("roads", listed=False), "the row is gone"), (of("roads", lost=9), "9 of its tiles"), (of("roads", left=2), "2 tiles left after the last")):
+                        (of("peaks", second=0), "kept 40 and 0"), (of("peaks", freed=0), "freed 0"), (of("peaks", shared=0), "share no tile"),
+                        (shallow, "saved to z13 and read ahead to z15"), (of("cut", fetched=0), "was not under way"), (of("cut", corridors=1), "1 corridors left"), (of("cut", changed=7), "7 tiles more or fewer in blocks after"), (of("peaks", lost=5), "took 5"), (of("peaks", left=1), "1 tiles left"), (of("peaks", changed=1), "peaks: 1 tiles more"),
+                        (roads("part", brought=0), "part: nothing was brought"), (roads("part", listed=False), "part: with the last area removed the row is gone"), (roads("whole", lost=9), "whole: with the last area removed the row is there and 9 of its tiles"),
+                        (of("roads", left=2), "2 tiles left after the row's Remove"), (roads("came", brought=0), "came with an area: nothing was brought"), (roads("came", listed=True), "came with an area: the row is there"),
+                        (roads("came", left=4), "4 of its tiles left")):
             got = part.asks_problems(r)
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
