@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.app.areas
 
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.app.blocks.MoveAhead
 import io.github.jasondorjeshort.dystopo.app.blocks.ext
 import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.Fetch
@@ -113,6 +114,9 @@ class ReconcilerTest {
         var limit: Long? = null
         var used = 0L
         var gated = emptySet<String>()
+
+        /** T573c: the mover's own word instead ([MoveAhead.pending]). */
+        var mover: (String) -> Boolean = { false }
         var known = true
         var tileBytes = 12
 
@@ -247,10 +251,13 @@ class ReconcilerTest {
         /** The run that a wake asked for. */
         var queued: Runnable? = null
         var onBegan: () -> Unit = {}
+
+        /** What the loop logged. */
+        val said = ArrayList<String>()
         val loop: Reconciler = Reconciler(
             store, held, this, releases, asks, ledger, { src }, dropLoose = { l -> step("drop loose", null); l.forEach { w.loose -= it } }, day = limit,
             maps = { maps(it) }, givenUp = { w.givenUp }, now = { w.clock }, parallel = parallel, pool = tilePool,
-            pace = if (paced) Pace({ w.clock }, later = { timer = it }) else null, execute = { queued = it },
+            pace = if (paced) Pace({ w.clock }, later = { timer = it }) else null, told = { said += it }, execute = { queued = it },
         )
 
 
@@ -259,7 +266,7 @@ class ReconcilerTest {
             recs.map { r ->
                 LoopArea(
                     Want(r.id, r.id, r.place.toLong(), listOf(Ask.USER), r.kept.area.shape, ZoomTriple.of(r.kept.area), flags = WantFlags(keep = r.pinned)), r.kept.takeUnless { r.file }, r.asked.takeUnless { r.file }, r.done, r.pinned, r.cancelled,
-                    gated = r.id in w.gated, settled = r.settled, resumes = r.resumes,
+                    gated = r.id in w.gated || w.mover(r.id), settled = r.settled, resumes = r.resumes,
                 )
             },
             onDisk.count, files = { id -> if (recs.any { it.id == id && it.file }) filesOf(id) else null },
@@ -794,6 +801,122 @@ class ReconcilerTest {
             assertEquals(all, w.requests.count { "/osm" in it }, "each tile once")
             assertTrue(ofArea.size > AreaLimit.DIRECT_MAX_TILES, "${ofArea.size}")
             if (public) assertEquals(AreaLimit.taps(all.toLong(), 0L).count, taps, "$all tiles")
+        }
+    }
+
+    /** T573c: the tiles of the blocks of [r] that the others of [beside] do not ask for. */
+    private fun only(r: Rec, vararg beside: Rec) = tilesOf(asked(r)).toSet() - tilesOf(asked(*beside)).toSet()
+
+    /** The runs that a wake asked for, and no other: what nobody wakes hangs. */
+    private fun Phone.woken() {
+        var n = 0
+        while (true) {
+            val r = queued ?: return
+            queued = null
+            r.run()
+            w.clock += 1_000
+            assertTrue(++n < 50, "it does not come to rest")
+        }
+    }
+
+    /** All of [first] was asked for before any of [then]. */
+    private fun assertInOrder(w: World, first: Set<String>, then: Set<String>, said: String) {
+        val came = plain(w.requests)
+        assertTrue(came.any { it in first } && came.any { it in then }, "$said: both were asked for")
+        assertTrue(came.indexOfLast { it in first } < came.indexOfFirst { it in then }, "$said: the area first, then its roads")
+    }
+
+    /**
+     * T573c: after a restart the mover may still have the area ahead of it: the roads row that the area's tap brought waits with it and does not spend the
+     * grant first. However the mover ends, its own wake is enough for both.
+     */
+    @Test
+    fun whatATapBringsWaitsWhileTheMoverHasItsArea() {
+        val row = b.copy(place = 20)
+        for (how in listOf("normally", "stopped", "throws", "passes the area by")) {
+            val w = World().apply { public = true; schema = MapSchema.PUBLIC }
+            val p = phone(w, a, row)
+            val ahead = MoveAhead({ p.loop.wake("moved") }) { false }
+            w.mover = ahead::pending
+            fun waits() {
+                p.woken()
+                assertEquals(emptyList(), w.requests, "$how: both wait")
+            }
+            runCatching {
+                ahead.during(listOf("a", "another")) { passed ->
+                    p.tap("a")
+                    assertTrue(p.loop.tap("b", Asks.By.APP, with = "a"))
+                    waits()
+                    p.loop.opened()
+                    waits()
+                    when (how) {
+                        "normally" -> { passed("another"); waits(); passed("a") }
+                        "throws" -> throw IOException("the mover fails")
+                        "passes the area by" -> {
+                            passed("a")
+                            p.woken()
+                            assertEquals(listOf("a", "b"), p.recs.filter { it.done }.map { it.id }, "$how: while the mover goes on")
+                        }
+                    }
+                }
+            }.exceptionOrNull().let { assertEquals(if (how == "throws") "the mover fails" else null, it?.message, how) }
+            p.woken()
+            assertEquals(listOf("a", "b"), p.recs.filter { it.done }.map { it.id }, how)
+            assertEquals(emptyList(), p.asks.all, how)
+            assertInOrder(w, only(a, row), only(row, a), how)
+            assertEquals(1, p.said.count { it == "row b waits: the mover still has its area a" }, "$how: ${p.said}")
+        }
+    }
+
+    /** T573c: while the mover still has the area, a cancel or a Remove of it, or the end of its tap for another reason, leaves no row that waits for it. */
+    @Test
+    fun aRowDoesNotWaitForAnAreaWhoseTapIsOver() {
+        val row = b.copy(place = 20)
+        val other = Rec("other", place = 40)
+        for (how in listOf("cancelled", "removed", "its tap dropped")) for (brought in listOf(1, 2)) {
+            val said = "$how, brought by $brought"
+            val w = World().apply { public = true; schema = MapSchema.PUBLIC }
+            val p = phone(w, a, row, other)
+            w.gated = setOf("a")
+            if (brought == 2) assertTrue(p.loop.tap("b", Asks.By.APP, with = "other"))
+            assertTrue(p.loop.tap("b", Asks.By.APP, with = "a"))
+            p.tap("a")
+            p.woken()
+            assertEquals(emptyList(), w.requests, "$said: both wait")
+            when (how) {
+                "cancelled" -> p.cancel("a")
+                "removed" -> { p.releases.act(ReleaseLog.Kind.REMOVE, "a") { l -> l.filterNot { it.id == "a" } }; p.loop.removed("a"); p.loop.wake("release") }
+                else -> { assertTrue(p.asks.drop("a", unfinished = true)); p.loop.wake("list") }
+            }
+            p.woken()
+            // The mover has the area to the end of the test. The row that the area alone brought ends with its cancel and its Remove.
+            val goes = how == "its tap dropped" || brought == 2
+            assertEquals(if (goes) listOf("b") else emptyList(), p.recs.filter { it.done }.map { it.id }, said)
+            assertEquals(emptyList(), p.asks.all, said)
+            assertEquals(goes, plain(w.requests).any { it in only(row, a, other) }, said)
+            assertFalse(plain(w.requests).any { it in only(a, row, other) }, "$said: nothing of the area")
+        }
+    }
+
+    /** T573c: a roads row that the user tapped himself waits for no area; and on a server of one's own, with no grant to share, none does. */
+    @Test
+    fun aRowOfItsOwnAndOneOnAServerDoNotWait() {
+        val row = b.copy(place = 20)
+        for (how in listOf("tapped alone", "tapped after the area brought it", "on a server")) {
+            val w = World().apply { if (how != "on a server") { public = true; schema = MapSchema.PUBLIC } }
+            val p = phone(w, a, row)
+            w.gated = setOf("a")
+            p.tap("a")
+            if (how != "tapped alone") assertTrue(p.loop.tap("b", Asks.By.APP, with = "a"))
+            if (how != "on a server") p.tap("b")
+            p.woken()
+            assertEquals(listOf("b"), p.recs.filter { it.done }.map { it.id }, how)
+            assertEquals(listOf("a"), p.asks.all.map { it.area }, "$how: the area's tap stays")
+            assertEquals(emptyList(), p.said, how)
+            w.gated = emptySet()
+            p.loop.wake("moved")
+            p.woken()
+            assertEquals(listOf("a", "b"), p.recs.filter { it.done }.map { it.id }, how)
         }
     }
 

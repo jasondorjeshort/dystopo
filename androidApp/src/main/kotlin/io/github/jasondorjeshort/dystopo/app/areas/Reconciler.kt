@@ -196,6 +196,8 @@ internal class Reconciler(
     private val pool: ExecutorService? = null,
     /** Spaces the runs that ask; null: the owner does. */
     private val pace: Pace? = null,
+    /** Hears, for the log, why a roads row that an area's tap brought goes on or waits; when that changes. */
+    private val told: (String) -> Unit = {},
     /** Hands a run to the loop's thread. */
     execute: (Runnable) -> Unit,
 ) {
