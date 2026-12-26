@@ -465,6 +465,9 @@ object AreaPicker {
     /** T417: the card's sentence for an area in parts, in the refusal's place ([partsCardLine]); null otherwise. */
     fun partsLineOf(s: Summary?): String? = if (partsOf(s) > 1 && nothingNewOf(s) == null) planOf(s)?.partsLine else null
 
+    /** T573b: the card's sentence for an area that takes more than one tap ([tapsCardLine]); null for any other. */
+    fun tapsLineOf(s: Summary?): String? = if (s == null) null else ""
+
     /** T369: true when the refusal shown is the public vector source's cap ([AreaDownload.Plan.capRefusal]; `GET /areas/picker` `overCap`). */
     fun capRefusalOf(s: Summary?): Boolean = planOf(s)?.capRefusal.let { it != null && it == refusalOf(s) }
 
@@ -633,7 +636,7 @@ object AreaPicker {
  * T574: what a download of an area fetches now: [tiles] and their estimated [bytes] ([AreaManifest.estimate]), of [areaTiles] in all,
  * [heldTiles] of them on the phone ([heldKnown]: looked up), [mapTiles] of those only in a map; [areaBytes] the estimate of all.
  */
-class AreaFetch(val tiles: Long, val bytes: Long, val areaTiles: Long, val heldTiles: Long, val heldKnown: Boolean, val mapTiles: Long = 0L, val areaBytes: Long = bytes) {
+class AreaFetch(val tiles: Long, val bytes: Long, val areaTiles: Long, val heldTiles: Long, val heldKnown: Boolean, val mapTiles: Long = 0L, val areaBytes: Long = bytes, val vectorTiles: Long = 0L, val vectorBytes: Long = 0L) {
     fun json(): Map<String, Any?> = linkedMapOf("tiles" to tiles, "bytes" to bytes, "areaTiles" to areaTiles, "areaBytes" to areaBytes, "heldTiles" to heldTiles, "mapTiles" to mapTiles, "heldKnown" to heldKnown)
 }
 

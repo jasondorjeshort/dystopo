@@ -38,9 +38,11 @@ class AroundEditorTest {
         areaFetch(own, null).let { f ->
             assertEquals(listOf(all, bytes, all, 0L), listOf(f.tiles, f.bytes, f.areaTiles, f.heldTiles))
             assertFalse(f.heldKnown)
+            assertEquals(listOf(own.tiles(BlockLayer.MAP), own.bytes(BlockLayer.MAP)), listOf(f.vectorTiles, f.vectorBytes))
         }
-        val some = areaFetch(own, LoopApp.Cost(adds = 7 * mb, replaces = 0L, elevationOnly = false, mapTiles = 40L, tiles = 100L, ofMaps = 30L))
+        val some = areaFetch(own, LoopApp.Cost(adds = 7 * mb, replaces = 0L, elevationOnly = false, mapTiles = 40L, tiles = 100L, ofMaps = 30L, mapBytes = 3 * mb))
         assertEquals(listOf(100L, 7 * mb, all, all - 100, 30L, bytes), listOf(some.tiles, some.bytes, some.areaTiles, some.heldTiles, some.mapTiles, some.areaBytes))
+        assertEquals(listOf(40L, 3 * mb), listOf(some.vectorTiles, some.vectorBytes)) // T573b: what the public map source counts
         assertTrue(some.heldKnown)
         assertEquals("Downloads about 7.0 MB (100 tiles)", fetchLine(some))
         assertFalse(alreadyKept(some, "done"))
@@ -82,6 +84,20 @@ class AroundEditorTest {
         val s = summary(plan(60 * mb, budgetMb = 100), AreaFetch(1_414, 128 * mb, 1_414, 0, true))
         assertTrue(AreaPicker.refusalOf(s)!!.startsWith("This area is about 128 MB;"), AreaPicker.refusalOf(s))
         assertNull(AreaPicker.refusalOf(summary(plan(60 * mb, budgetMb = 100), AreaFetch(400, 30 * mb, 1_414, 1_014, true))), "most of it is on the phone")
+    }
+
+    /** T573b: a large area is fetched by several taps on the public map source: the card says how many, of what is not on the phone yet. */
+    @Test
+    fun theCardSaysHowManyTapsItTakes() {
+        fun of(direct: Boolean, tiles: Long, bytes: Long = 0L, kept: Set<String> = emptySet()): AreaPicker.Summary {
+            val p = plan(60 * mb).let { AreaDownload.Plan(it.area, it.manifest, "phone", 0, 0, 2048, direct = direct) }
+            return summary(p, AreaFetch(8_000, 60 * mb, 9_000, 1_000, true, vectorTiles = tiles, vectorBytes = bytes), kept = kept)
+        }
+        val s = of(true, 6_001)
+        assertNull(AreaPicker.refusalOf(s))
+        assertTrue(AreaPicker.tapsLineOf(s)!!.startsWith("This area needs about 6,100 map tiles. "), AreaPicker.tapsLineOf(s))
+        assertTrue("about 134 MB of map tiles" in AreaPicker.tapsLineOf(of(true, 10, 133_100_000))!!)
+        for (one in listOf(of(true, 3_000), of(false, 6_001), of(true, 6_001, kept = setOf(DETAIL_FULL)), null)) assertNull(AreaPicker.tapsLineOf(one))
     }
 
     @Test

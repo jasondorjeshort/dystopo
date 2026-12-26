@@ -822,6 +822,10 @@ internal fun partsCardLine(vectorTiles: Long, parts: Int): String {
         "so it downloads in $parts parts, each started by a tap on its row in Offline maps; a part dense with detail, such as a city, may need more than one tap."
 }
 
+/** T573b: the card's sentence for an area that takes several taps. */
+@Suppress("UNUSED_PARAMETER")
+internal fun tapsCardLine(vectorTiles: Long, vectorBytes: Long): String? = ""
+
 /** T417: the Download card's button for an area in parts: "Save in 4 parts". */
 internal fun savePartsLabel(parts: Int): String = "Save in $parts parts"
 

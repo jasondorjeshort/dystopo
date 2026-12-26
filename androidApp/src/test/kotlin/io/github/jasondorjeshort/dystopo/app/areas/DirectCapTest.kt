@@ -27,6 +27,9 @@ class DirectCapTest {
     private val ring = listOf(AreaPoint(46.76, -121.80), AreaPoint(46.76, -121.70), AreaPoint(46.82, -121.70), AreaPoint(46.82, -121.80))
     private val area = AreaOfInterest(AreaShape.Polygon(listOf(ring)), 8, 15, "test")
 
+    /** A trip's corridor: half of it is of no use, so it is refused where a drawn area takes several taps. */
+    private val trip = AreaOfInterest(AreaShape.Corridor(ring.take(2), 2_000.0), 8, 15, "test")
+
     /** A plan whose manifest holds exactly [vectorTiles] vector tiles (one row at z14) and 100 elevation tiles. */
     private fun plan(vectorTiles: Int, direct: Boolean, a: AreaOfInterest = area, budgetMb: Long = 1_000_000): AreaDownload.Plan {
         val osm = TileSet(14).apply { addRow(5000, 0, vectorTiles - 1) }
@@ -36,13 +39,13 @@ class DirectCapTest {
     }
 
     @Test
-    fun aPlanOf2999VectorTilesIsAllowedAndOf3001Refused() {
-        val ok = plan(2_999, direct = true)
+    fun aCorridorOf2999VectorTilesIsAllowedAndOf3001Refused() {
+        val ok = plan(2_999, direct = true, a = trip)
         assertEquals(2_999, ok.manifest.vectorTileCount)
         assertNull(ok.capRefusal)
         assertNull(ok.refusal)
         assertEquals(false, ok.json()["refused"])
-        val over = plan(3_001, direct = true)
+        val over = plan(3_001, direct = true, a = trip)
         assertEquals(
             "This area needs about 3,100 map tiles, and the public map source allows 3,000 a download. " +
                 "Make the area smaller, choose less detail, or set a server in Settings › Sources.",
@@ -57,9 +60,44 @@ class DirectCapTest {
         assertEquals(3_099, ok.tiles)
     }
 
+    /** T573b: a drawn area over it is fetched all the same, by several taps, which the card and the plan say. */
+    @Test
+    fun aDrawnAreaOverTheCapTakesTaps() {
+        fun cap(p: AreaDownload.Plan) = (p.json()["cap"] as Map<*, *>).let { listOf(it["over"], it["taps"], it["tapsLine"]) }
+        val over = plan(6_001, direct = true)
+        assertNull(over.refusal)
+        assertEquals(false, over.json()["refused"])
+        assertEquals(
+            listOf<Any?>(
+                false, 3, "This area needs about 6,100 map tiles. The public map source allows 3,000 tiles or 50 MB per tap, so it takes about 3 taps. " +
+                    "After each part, tap Continue on its row in Offline maps.",
+            ),
+            cap(over),
+        )
+        assertEquals(listOf<Any?>(false, 1, null), cap(plan(3_000, direct = true)))
+        assertEquals(listOf<Any?>(false, null, null), cap(plan(6_001, direct = false)))
+        assertEquals(listOf<Any?>(true, null, null), cap(plan(6_001, direct = true, a = trip)))
+        // A country's main roads are one download or none.
+        assertTrue(plan(3_001, direct = true, a = area.withZooms(7, 7)).refusal!!.startsWith("This area needs about 3,100 map tiles"))
+    }
+
+    /** T573b: where its size decides how many taps an area takes, the card names that, so that the sentence adds up. */
+    @Test
+    fun theCardsSentenceAddsUp() {
+        assertNull(tapsCardLine(3_000, 50_000_000))
+        assertNull(tapsCardLine(0, 0))
+        val bySize = tapsCardLine(1_900, 133_100_000)!!
+        assertEquals(
+            "This area needs about 134 MB of map tiles. The public map source allows 3,000 tiles or 50 MB per tap, so it takes about 3 taps. After each part, tap Continue on its row in Offline maps.",
+            bySize,
+        )
+        assertTrue(tapsCardLine(6_001, 101_000_000)!!.startsWith("This area needs about 6,100 map tiles."), "as many taps by either")
+        assertTrue(tapsCardLine(100, 100_000_001)!!.let { "about 101 MB" in it && "about 3 taps" in it }, "never 100 MB in 3 taps")
+    }
+
     @Test
     fun theSamePlanWithAServerSetIsNotRefused() {
-        val withServer = plan(3_001, direct = false)
+        val withServer = plan(3_001, direct = false, a = trip)
         assertNull(withServer.capRefusal)
         assertNull(withServer.refusal)
         @Suppress("UNCHECKED_CAST") val cap = withServer.json()["cap"] as Map<String, Any?>
@@ -69,9 +107,10 @@ class DirectCapTest {
 
     @Test
     fun theCapComesBeforeTheBudgetWhichCannotLiftIt() {
-        val both = plan(5_000, direct = true, budgetMb = 1)
+        val both = plan(5_000, direct = true, budgetMb = 1, a = trip)
         assertTrue(both.refusal!!.startsWith("This area needs about 5,000 map tiles"), both.refusal)
         assertTrue(plan(100, direct = true, budgetMb = 1).refusal!!.startsWith("This area is about"), "within the cap, the budget's own")
+        assertTrue(plan(5_000, direct = true, budgetMb = 1).refusal!!.startsWith("This area is about"), "a drawn area is refused by the budget alone, as one")
     }
 
     @Test
@@ -79,7 +118,7 @@ class DirectCapTest {
         assertTrue(lessDetailHelps(area))
         assertFalse(lessDetailHelps(area.withZooms(8, 13)))
         assertTrue(lessDetailHelps(area.withZooms(8, 14, 13))) // medium: vector to z14, so less detail cuts it
-        val less = plan(4_000, direct = true, a = area.withZooms(8, 13))
+        val less = plan(4_000, direct = true, a = trip.withZooms(8, 13))
         assertEquals(
             "This area needs about 4,000 map tiles, and the public map source allows 3,000 a download. Make the area smaller, or set a server in Settings › Sources.",
             less.refusal,
