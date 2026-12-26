@@ -436,15 +436,21 @@ object Areas : VersionPins {
     /**
      * T572a: an area not held whole (its first download waits, runs or was cut short) holds for the chip and the Download button what
      * its tiles say ([AreaCopies.byTiles]); before, it held nothing until it was finished. So does one in blocks alone, where one that
-     * was damaged is missing. Any other finished one is taken at its word, as before.
+     * was damaged is missing. Any other finished one is taken at its word, as before. T572b: on its own ground, in wide views too.
      */
     private fun areasByTiles(all: List<Record>): List<HeldHere.Holding> {
         val open = all.filter { it.pack == null && it.opaque == null && !byOutline(it) && !peakNames(it) && !RoadsRows.routingOnly(it) }.associateBy { "area:${it.id}" }
-        return if (open.isEmpty()) emptyList() else areaHoldings().mapNotNull { h ->
-            val a = open[h.id]?.let { if (keptWhole(it)) it.heldArea else it.area } ?: return@mapNotNull null
-            HeldHere.Holding(h.name, HeldHere.Kind.AREA, a.bounds, a.maxZoom, a.demMaxZoom ?: a.maxZoom, routing = false, cells = AreaCopies.byTiles(h, a.maxZoom, (a.demMaxZoom ?: a.maxZoom).takeIf { h.dem != null }))
+        tiledAreas.keep(open.keys)
+        if (open.isEmpty()) return emptyList()
+        val changes = OnlineService.get(app).heldReader.changes // before the look: what changes during it is looked up again
+        return areaHoldings().mapNotNull { h ->
+            val r = open[h.id] ?: return@mapNotNull null
+            val kept = keptWhole(r)
+            tiledAreas.holding(h, if (kept) r.heldArea else r.area, kept && r.blocksOnly, changes)
         }
     }
+
+    private val tiledAreas = TiledAreas()
 
     /** T565b: [areaHoldings] and what they were made from: the list, then what of it decides them, and the fetcher's versions. */
     private class AreaHoldings(val list: List<Record>, val versions: Any?, val from: List<Any?>, val holdings: List<io.github.jasondorjeshort.dystopo.packs.Holdings.Holding>)
@@ -1230,7 +1236,7 @@ object Areas : VersionPins {
     internal fun markBlocks(id: String, looseLeft: Boolean) {
         val r = get(id) ?: return
         if (r.pack != null || r.opaque != null) return
-        val only = blocksOnlyAfter(r, looseLeft) { areaCopies(r).anyLoose() }
+        val only = blocksOnlyAfter(r, looseLeft) { areaCopies(r).anyLoose { wantedBlocks.takesAtMost(r, it) } }
         if (only != r.blocksOnly) update(id) { it.copy(blocksOnly = only) }
     }
 

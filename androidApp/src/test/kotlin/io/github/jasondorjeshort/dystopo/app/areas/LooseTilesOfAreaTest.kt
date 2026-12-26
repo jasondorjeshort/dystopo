@@ -224,7 +224,7 @@ class LooseTilesOfAreaTest {
         fun chip(): HeldHere.Verdict {
             val r = record(top = top)
             val h = copies(r).holding()
-            val here = HeldHere.Holding("Paradise", HeldHere.Kind.AREA, box, top, top, routing = false, cells = AreaCopies.byTiles(h, top, top))
+            val here = HeldHere.Holding("Paradise", HeldHere.Kind.AREA, box, top, top, routing = false, cells = AreaCopies.byTiles(h, Ground(r.area), top, wide = false))
             return HeldHere.held(box, HeldHere.Ask("less", routing = false), listOf(here)).verdict
         }
         assertEquals(HeldHere.Verdict.NOTHING, chip())
@@ -246,7 +246,7 @@ class LooseTilesOfAreaTest {
             store.commit(content(key, "s/dem", "20261201T000000", tilesOf(BlockTiles.whole(key, key.deepest), key)))
         }
         val r = record(top = 15, state = "done", blocksOnly = true)
-        return HeldHere.Holding("Paradise", HeldHere.Kind.AREA, box, 15, 15, routing = false, cells = AreaCopies.byTiles(copies(r).holding(), 15, 15))
+        return TiledAreas().holding(copies(r).holding(), r.area, whole = true, held.changes)
     }
 
     /** Full detail asks to z15, where no source has a map tile: held is the map to its deepest level, z14, and the elevation to z15. */
@@ -332,11 +332,35 @@ class LooseTilesOfAreaTest {
 
     private fun TileCache.keyCount(copy: String): Int { var n = 0; forEachKey { if (it.startsWith("$copy/")) n++ }; return n }
 
+    private fun takesOf(r: Areas.Record): (BlockLayer) -> Map<Int, TileSet> = WantedBlocks { listOf(r) }.let { w -> { w.takesAtMost(r, it) } }
+
+    /**
+     * The area asks for its elevation in the map's cells of 8 by 8, and its download takes cells of 4 by 4. What lies loose between the
+     * two was only viewed and does not hold the mark back; what the download takes does, wherever in its cells it is.
+     */
+    @Test
+    fun elevationBesideWhatADownloadTakesIsNoLooseTile() {
+        val a = AreaOfInterest(AreaShape.Box(WebMercator.xToLon(330.3, 11), WebMercator.yToLat(720.35, 11), WebMercator.xToLon(330.35, 11), WebMercator.yToLat(720.3, 11)), 8, 14, "Paradise", null)
+        val r = Areas.Record(a.id, "Paradise", a, 500, state = "done", source = "s")
+        val c = AreaCopies(r, mapOf("osm" to listOf(osm), "dem" to listOf(dem)), held, { Areas.pinCover(a) }, { emptyList() }, { null }, true, null)
+        fun marked(copy: String, z: Int, x: Int, y: Int): Boolean {
+            put(copy, z, x, y)
+            assertTrue(Areas.pinCover(a).getValue(z).contains(x, y), "$z/$x/$y is asked for")
+            return blocksOnlyAfter(r, looseLeft = false) { c.anyLoose(takesOf(r)) }.also { cache.remove("$copy/$z/$x/$y.${if (copy == dem) "png" else "pbf"}") }
+        }
+        assertTrue(marked(dem, 13, 1324, 2880), "beside its cells")
+        assertTrue(marked(dem, 14, 2644, 5760))
+        assertFalse(marked(dem, 13, 1323, 2883), "the far corner of its cell")
+        assertFalse(marked(dem, 14, 2643, 5763))
+        assertFalse(marked(osm, 14, 2644, 5760), "a map tile there is taken")
+        assertFalse(marked(osm, 14, 2642, 5762))
+    }
+
     /** The mark says that no loose tile is the area's: a run sets it only where none lies in the area at all. */
     @Test
     fun noMarkWhileALooseTileIsWanted() {
         val done = record(state = "done")
-        fun mark(r: Areas.Record, looseLeft: Boolean = false) = blocksOnlyAfter(r, looseLeft) { copies(r).anyLoose() }
+        fun mark(r: Areas.Record, looseLeft: Boolean = false) = blocksOnlyAfter(r, looseLeft) { copies(r).anyLoose(takesOf(r)) }
         assertTrue(mark(done), "nothing is loose")
         put(osm, 14, 2640, 5760)
         assertFalse(mark(done), "an old area's tile, or one that was viewed")
@@ -367,7 +391,7 @@ class LooseTilesOfAreaTest {
         fill("s/osm@v2", block)
         val c = copies(older, osm = listOf("s/osm@v2", osm))
         assertEquals(BlockTiles.whole(block, 14), c.looseTilesOf("s/osm@v2", block))
-        assertFalse(blocksOnlyAfter(older, looseLeft = false) { c.anyLoose() })
+        assertFalse(blocksOnlyAfter(older, looseLeft = false) { c.anyLoose(takesOf(older)) })
         val pins = AreaPins(listOf(AreaPins.cover(older.area)), inBlocks = listOf(older.blocksOnly))
         cache.keep = { pins.isPinned(it) }
         cache.resize(0)

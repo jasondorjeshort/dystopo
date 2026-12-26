@@ -73,8 +73,13 @@ internal class WantedBlocks(
      * planned. Fewer than [Areas.pinCover], which rounds the elevation to the map's larger cells.
      */
     @Synchronized
-    fun takes(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> {
-        val ask = askOf(r).ask
+    fun takes(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> = tilesOf(askOf(r).ask, layer)
+
+    /** T572b: the same with every cell whole, near the cap too: a part of an area in parts may take them so. No download takes more. */
+    @Synchronized
+    fun takesAtMost(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> = wholeCellCover(tilesOf(askOf(r).most, layer))
+
+    private fun tilesOf(ask: CellBlocks.Ask, layer: BlockLayer): Map<Int, TileSet> {
         val top = if (layer == BlockLayer.MAP) layer.deepest else minOf(ask.demTop ?: -1, layer.deepest)
         val tiles = ask.tiles.filterKeys { it <= top }
         return if (ask.whole) wholeCellCover(tiles, if (layer == BlockLayer.MAP) Cells.VECTOR_SHIFT else Cells.DEM_SHIFT) else tiles

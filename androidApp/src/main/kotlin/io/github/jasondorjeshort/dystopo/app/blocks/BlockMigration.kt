@@ -89,6 +89,8 @@ internal class MovingArea(
     cover: () -> Map<Int, TileSet>,
     /** The tiles of a layer that its download takes ([WantedBlocks.takes]): fewer. */
     private val takes: (BlockLayer) -> Map<Int, TileSet>,
+    /** The same at most ([WantedBlocks.takesAtMost]): what is loose beside these was only viewed. */
+    private val takesAtMost: (BlockLayer) -> Map<Int, TileSet>,
     private val over: (Map<String, List<String>>, () -> Map<Int, TileSet>) -> AreaCopies,
 ) {
     private val cover by lazy(cover)
@@ -107,6 +109,21 @@ internal class MovingArea(
         var some = BlockTiles()
         BlockTiles.forEach(key, key.holds) { z, x, y -> BlockTiles.index(key, z, x, y).let { i -> if (t.has(i) && dated(copy, key.layer, z, x, y)) some = some.plus(i) } }
         return some
+    }
+
+    /** Whether any of its loose tiles in [blocks] is one its download takes: until that is in a block, the area is not in blocks alone. */
+    fun lacksLoose(blocks: Collection<BlockKey>, names: List<String>): Boolean {
+        val at = BlockLayer.entries.associateWith(takesAtMost)
+        return blocks.any { key ->
+            if (key.layer == BlockLayer.MAP) return@any false
+            val tiles = at.getValue(key.layer)
+            names.any { copy ->
+                val t = own(copy, key, names)
+                var some = false
+                if (t.count > 0) BlockTiles.forEach(key, key.holds) { z, x, y -> if (t.has(BlockTiles.index(key, z, x, y)) && tiles[z]?.contains(x, y) == true) some = true }
+                some
+            }
+        }
     }
 
     private fun dated(copy: String, layer: BlockLayer, z: Int, x: Int, y: Int): Boolean {

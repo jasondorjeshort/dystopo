@@ -179,7 +179,7 @@ class BlockStore internal constructor(
     @Volatile var onChange: ((Change) -> Unit)? = null
 
     /**
-     * T572a: raised whenever a file is placed or is no longer held, before anything it replaces goes: a reader that found a tile in no
+     * T572a: raised whenever a file is placed or is no longer held, before anything it replaces goes, and when a tile is found damaged: a reader that found a tile in no
      * place, while this moved, looks again ([io.github.jasondorjeshort.dystopo.app.online.settled]).
      */
     @Volatile var changes = 0L
@@ -354,8 +354,8 @@ class BlockStore internal constructor(
             } catch (e: DamagedTileException) {
                 val t = TileId(z, x, y)
                 val new = synchronized(held.write) { (t !in held.write.damaged).also { held.write.damaged += t } }
-                if (new && onChange != null && !held.isTrunkFile && !held.inTrunkFile) synchronized(lock) {
-                    if (holds(held)) untold += Change(held.copyName, held.key, BlockTiles().plus(BlockTiles.index(held.key, z, x, y)) - beside(held), BlockTiles(), rewritten = false)
+                if (new) synchronized(lock) {
+                    if (onChange != null && !held.isTrunkFile && !held.inTrunkFile && holds(held)) untold += Change(held.copyName, held.key, BlockTiles().plus(BlockTiles.index(held.key, z, x, y)) - beside(held), BlockTiles(), rewritten = false)
                 }
                 throw e
             }
