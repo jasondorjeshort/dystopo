@@ -1,8 +1,14 @@
 package io.github.jasondorjeshort.dystopo.search
 
+import io.github.jasondorjeshort.dystopo.areas.AreaAsk
+import io.github.jasondorjeshort.dystopo.areas.AreaManifest
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaPoint
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.mvt.Feature
 import io.github.jasondorjeshort.dystopo.mvt.Geometry
 import io.github.jasondorjeshort.dystopo.mvt.Layer
@@ -89,10 +95,231 @@ class SearchShardsTest {
         var one = BlockTiles()
         BlockTiles.forEach(k, 14) { z, x, y -> if (z == 14 && x == 8 * k.x && y == 8 * k.y) one = one.plus(BlockTiles.index(k, z, x, y)) }
         assertEquals(mapOf(13 to 16, 14 to 1), zooms(k, SearchShards.scan(k, listOf(one, less)).leaves))
-        // A tile its source has nothing under is no leaf where the same copy goes deeper beside it.
+        // T609: nor is the ground lost under which the same copy, deeper beside it, has nothing.
         var hole = BlockTiles()
         BlockTiles.forEach(k, 14) { z, x, y -> if (z < 14 || x shr 1 != 4 * k.x) hole = hole.plus(BlockTiles.index(k, z, x, y)) }
-        assertEquals(setOf(14), zooms(k, SearchShards.scan(k, listOf(hole)).leaves).keys)
+        assertEquals(mapOf(13 to 4, 14 to 48), zooms(k, SearchShards.scan(k, listOf(hole)).leaves))
+    }
+
+    // ---- ground held to several depths (T609) ----
+
+    /** The tiles of [k] that [f] takes, down to z14. */
+    private fun some(k: BlockKey, f: (z: Int, x: Int, y: Int) -> Boolean): BlockTiles {
+        var t = BlockTiles()
+        BlockTiles.forEach(k, 14) { z, x, y -> if (f(z, x, y)) t = t.plus(BlockTiles.index(k, z, x, y)) }
+        return t
+    }
+
+    /** Whether z/x/y is the north-west z12 tile of [k] or lies in it. */
+    private fun northWest(k: BlockKey, z: Int, x: Int, y: Int) = z > 11 && x shr (z - 12) == 2 * k.x && y shr (z - 12) == 2 * k.y
+
+    /** T609: an area's z11 tile at its edge says what is there beside the next area's deeper tiles, in one copy with them or in its own. */
+    @Test
+    fun aWideTileIsReadWhereNothingDeeperCoversItsGround() {
+        val k = key(rainier[0], rainier[1])
+        val edge = some(k) { z, _, _ -> z == 11 }
+        val next = some(k) { z, x, y -> z == 12 && northWest(k, z, x, y) }
+        for (copies in listOf(listOf(edge, next), listOf(some(k) { z, x, y -> z == 11 || z == 12 && northWest(k, z, x, y) }))) {
+            val s = SearchShards.scan(k, copies)
+            assertEquals(mapOf(11 to 1, 12 to 1), zooms(k, s.leaves), "in ${copies.size} copies")
+            assertEquals(setOf(8, 9, 10), s.above)
+        }
+        // Each leaf brings the tiles two and four zooms above it, whatever the others' depth.
+        val deep = SearchShards.scan(k, listOf(some(k) { z, x, y -> z == 11 || northWest(k, z, x, y) }))
+        assertEquals(mapOf(11 to 1, 14 to 16), zooms(k, deep.leaves))
+        assertEquals(mapOf(11 to 1, 12 to 1, 14 to 16), zooms(k, deep.tiles))
+        assertEquals(setOf(9, 10), deep.above)
+        // Ground that deeper tiles hold whole, of two depths here, is not read from the wide one: it says how prominent a place is.
+        val covered = SearchShards.scan(k, listOf(some(k) { z, x, y -> z == 11 || z == 12 && !northWest(k, z, x, y) || z == 13 && northWest(k, z, x, y) }))
+        assertEquals(mapOf(12 to 3, 13 to 4), zooms(k, covered.leaves))
+        assertEquals(mapOf(11 to 1, 12 to 3, 13 to 4), zooms(k, covered.tiles))
+    }
+
+    /** T609: whatever tiles there are, in however many copies: every spot is read from the deepest tile over it, and a tile that is that nowhere is no leaf. */
+    @Test
+    fun everySpotIsReadFromItsDeepestTile() {
+        val rnd = Random(609)
+        val k = key(montBlanc[0], montBlanc[1])
+        repeat(200) { n ->
+            val share = listOf(0.1, 0.5, 0.9, 0.98)[n % 4]
+            val copies = List(1 + n % 3) { some(k) { _, _, _ -> rnd.nextDouble() < share } }
+            var leaves = BlockTiles()
+            var above = BlockTiles()
+            BlockTiles.forEach(k, 14) { z, x, y ->
+                if (z < 14) return@forEach
+                val over = (14 downTo 11).map { BlockTiles.index(k, it, x shr (14 - it), y shr (14 - it)) }
+                val at = over.indexOfFirst { i -> copies.any { it.has(i) } }
+                if (at < 0) return@forEach
+                leaves = leaves.plus(over[at])
+                for (d in listOf(2, 4)) over.getOrNull(at + d)?.let { i -> if (copies.any { it.has(i) }) above = above.plus(i) }
+            }
+            val s = SearchShards.scan(k, copies)
+            assertEquals(leaves, s.leaves, "case $n")
+            assertEquals(BlockTiles(leaves.upper or above.upper, leaves.deep), s.tiles, "case $n")
+        }
+    }
+
+    /** What is read of some tiles: the blocks, and the tiles above them that they ask for. */
+    private class Read(val blocks: List<SearchBlock>, val trunk: Set<Triple<Int, Int, Int>>)
+
+    /** What is read of [tiles], in one copy; those of zoom [apart] in one of their own. */
+    private fun read(tiles: Set<Triple<Int, Int, Int>>, apart: Int? = null, bytes: (z: Int) -> Long = { 1L }): Read {
+        val trunk = HashSet<Triple<Int, Int, Int>>()
+        val roots = tiles.filter { it.first >= 11 }.mapTo(LinkedHashSet()) { (z, x, y) -> key(x shr (z - 11), y shr (z - 11)) }
+        val blocks = roots.map { k ->
+            val copies = if (apart == null) listOf(some(k) { z, x, y -> Triple(z, x, y) in tiles }) else listOf(true, false).map { a -> some(k) { z, x, y -> Triple(z, x, y) in tiles && (z == apart) == a } }
+            val s = SearchShards.scan(k, copies)
+            for (z in s.above) Triple(z, k.x shr (11 - z), k.y shr (11 - z)).let { if (it in tiles) trunk += it }
+            SearchBlock(k.x, k.y, s.tiles, s.leaves, zooms(k, s.tiles).entries.sumOf { (z, n) -> n * bytes(z) })
+        }
+        return Read(blocks, trunk)
+    }
+
+    /** The index of the shard over [tiles], what the scan takes for leaves as such. */
+    private fun searched(tiles: Map<Triple<Int, Int, Int>, ByteArray>, apart: Int? = null): SearchIndex {
+        val r = read(tiles.keys, apart)
+        val there = ArrayList(r.trunk)
+        val leaves = HashSet<Triple<Int, Int, Int>>()
+        for (b in r.blocks) b.forEach { z, x, y -> Triple(z, x, y).let { there += it; if (b.leaves.has(BlockTiles.index(b.key, z, x, y))) leaves += it } }
+        val zooms = there.map { it.first }.distinct().sorted()
+        val list = TileListSource("t", zooms.first(), zooms.last(), 46.8, there.groupBy({ it.first }, { (z, x, y) -> TileIds.fromZxy(z, x, y) }), zooms) { z, x, y -> tiles[Triple(z, x, y)] }
+        return SearchIndexBuilder(object : TileSetSource by list { override fun leaf(z: Int, x: Int, y: Int) = Triple(z, x, y) in leaves }, "t").build()
+    }
+
+    /** Tile z/x/y with the villages of [places] (name to the position, in z11 tiles) that lie in it. */
+    private fun villages(z: Int, x: Int, y: Int, places: Map<String, Pair<Double, Double>>): ByteArray {
+        val scale = (1 shl z) / 2048.0
+        val points = places.mapNotNull { (name, at) ->
+            val px = floor((at.first * scale - x) * EXTENT).toInt()
+            val py = floor((at.second * scale - y) * EXTENT).toInt()
+            if (px !in 0 until EXTENT || py !in 0 until EXTENT) null
+            else Feature(null, mapOf("class" to Value.StringValue("village"), "name" to Value.StringValue(name)), Geometry.Points(listOf(TilePoint(px, py))))
+        }
+        return VectorTile(listOf(Layer("place", points, EXTENT))).encode()
+    }
+
+    /** T609: the names of an area's edge tile are found beside a deeper area, each once, and a place is as prominent there as inside. */
+    @Test
+    fun aPlaceAtAnAreasEdgeIsFoundOnceBesideADeeperArea() {
+        val k = key(rainier[0], rainier[1])
+        val places = mapOf("Paradise" to Pair(k.x + 0.2, k.y + 0.3), "Longmire" to Pair(k.x + 0.8, k.y + 0.7))
+        fun held(f: (z: Int, x: Int, y: Int) -> Boolean): Map<Triple<Int, Int, Int>, ByteArray> {
+            val out = HashMap<Triple<Int, Int, Int>, ByteArray>()
+            for (z in 8..10) (11 - z).let { d -> out[Triple(z, k.x shr d, k.y shr d)] = villages(z, k.x shr d, k.y shr d, places - "Longmire") }
+            BlockTiles.forEach(k, 14) { z, x, y -> if (f(z, x, y)) out[Triple(z, x, y)] = villages(z, x, y, places) }
+            return out
+        }
+        // The tiles above the blocks do not name Longmire: nothing but the z11 tile has it where a quarter is held deeper.
+        val both = listOf("Longmire", "Paradise")
+        for (apart in listOf(null, 11)) {
+            // The deeper tiles hold a quarter of the block, to z12 and to z14; then all of it.
+            for (deepest in listOf(12, 14)) {
+                assertEquals(both, searched(held { z, x, y -> z == 11 || z <= deepest && northWest(k, z, x, y) }, apart).entries.map { it.name }.sorted(), "a quarter to z$deepest, z$apart apart")
+                assertEquals(both, searched(held { z, _, _ -> z <= deepest }, apart).entries.map { it.name }.sorted(), "whole to z$deepest, z$apart apart")
+            }
+        }
+        val inside = searched(held { _, _, _ -> true }).entries.single { it.name == "Paradise" }
+        val edge = searched(held { z, x, y -> z == 11 || northWest(k, z, x, y) }).entries.single { it.name == "Paradise" }
+        assertEquals(inside.rank, edge.rank)
+        assertEquals(inside.lon, edge.lon, 1e-9, "where the deep tile has it")
+    }
+
+    /** T609: a river that runs along the edge through blocks some of which have a deeper tile beside it, and into a deeper area, is one. */
+    @Test
+    fun aRiverOverGroundOfSeveralDepthsIsListedOnce() {
+        val k = key(rainier[0], rainier[1])
+        val at = k.y + 0.2
+        fun river(z: Int, y: Int): ByteArray {
+            val py = floor((at * (1 shl (z - 11)) - y) * EXTENT).toInt()
+            val pieces = if (py !in 0 until EXTENT) emptyList() else listOf(
+                Feature(null, mapOf("class" to Value.StringValue("river"), "name" to Value.StringValue("Nisqually River")), Geometry.Lines(listOf(listOf(TilePoint(0, py), TilePoint(EXTENT / 2, py), TilePoint(EXTENT, py))))),
+            )
+            return VectorTile(listOf(Layer("waterway", pieces, EXTENT))).encode()
+        }
+        val tiles = HashMap<Triple<Int, Int, Int>, ByteArray>()
+        fun hold(z: Int, x: Int, y: Int) { tiles[Triple(z, x, y)] = river(z, y) }
+        for (dx in 0..3) hold(11, k.x + dx, k.y)
+        // The two in the middle have one z12 tile each, south of the river: their z11 tiles alone have it.
+        for (dx in 1..2) hold(12, 2 * (k.x + dx), 2 * k.y + 1)
+        assertEquals(1, searched(tiles).entries.size, "along the edge")
+        BlockTiles.forEach(k, 14) { z, x, y -> if (northWest(k, z, x, y)) hold(z, x, y) }
+        val into = searched(tiles).entries.single()
+        val x = (into.lon + 180) / 360 * 2048 - k.x
+        assertTrue(x > 0 && x < 0.5, "it is placed where the deepest tiles have it, at $x of the block")
+    }
+
+    /** The map tiles of a download of [shape] at Full detail: tile by tile with one more on each side at every zoom, or ([whole]) in whole blocks. */
+    private fun download(shape: AreaShape, whole: Boolean): Set<Triple<Int, Int, Int>> {
+        val area = AreaOfInterest(shape, 8, 14)
+        val out = HashSet<Triple<Int, Int, Int>>()
+        if (whole) for ((k, depth) in Blocks.wanted(listOf(AreaAsk(area, 14, null))).walk()) BlockTiles.forEach(k, depth) { z, x, y -> out += Triple(z, x, y) }
+        else for ((z, set) in AreaManifest.tileItems(area, null, 8..14).single().tiles) set.forEachRow { y, x0, x1 -> for (x in x0..x1) out += Triple(z, x, y) }
+        return out
+    }
+
+    private val circle = AreaShape.Corridor(listOf(AreaPoint(46.852, -121.760), AreaPoint(46.853, -121.760)), 20_000.0)
+
+    /** T609: the tiles around an area, one more on each side at every zoom, list every place on held ground once, inside and outside. */
+    @Test
+    fun theRingAroundAnAreaListsNoPlaceTwice() {
+        val box = AreaShape.Box(-121.80, 46.76, -121.66, 46.86)
+        for (whole in listOf(false, true)) {
+            val held = download(box, whole)
+            val x0 = held.filter { it.first == 11 }.minOf { it.second }
+            val x1 = held.filter { it.first == 11 }.maxOf { it.second } + 1
+            val y0 = held.filter { it.first == 11 }.minOf { it.third }
+            val y1 = held.filter { it.first == 11 }.maxOf { it.third } + 1
+            // A place every 2 km or so, over all the z11 tiles, named from z11 on.
+            val places = LinkedHashMap<String, Pair<Double, Double>>()
+            for (i in 0 until (x1 - x0) * 7) for (j in 0 until (y1 - y0) * 7) places["Camp ${'a' + i / 26}${'a' + i % 26}${'a' + j / 26}${'a' + j % 26}"] = Pair(x0 + (i + 0.43) / 7, y0 + (j + 0.43) / 7)
+            val found = searched(held.associateWith { (z, x, y) -> villages(z, x, y, if (z < 11) emptyMap() else places) }).entries.filter { it.name in places }.groupingBy { it.name }.eachCount()
+            val here = places.filterValues { (x, y) -> Triple(11, floor(x).toInt(), floor(y).toInt()) in held }.keys
+            assertEquals(here, found.filterKeys { it in here }.keys, "whole blocks: $whole")
+            assertEquals(emptyMap(), found.filterValues { it > 1 }, "whole blocks: $whole")
+        }
+    }
+
+    /** T609: what the tiles around an area cost, printed for the report: tiles and bytes read in each shard, and the shards over the budget. */
+    @Test
+    fun whatIsReadOfAnAreaIsPrinted() {
+        val large = AreaShape.Box(-128.0, 42.6, -115.7, 50.95)
+        for ((name, shape) in listOf("circle" to circle, "large" to large)) for (whole in listOf(false, true)) {
+            val held = download(shape, whole)
+            for (dense in listOf(1L, 6L)) {
+                fun bytes(z: Int) = AreaManifest.estimate(AreaManifest.ROUTE_OSM, z) * dense
+                val r = read(held, bytes = ::bytes)
+                // The wide tiles around it too, as the phone has them.
+                val trunk = (r.trunk + held.filter { it.first == 10 }).map { (z, x, y) -> SearchTile(z, x, y, bytes(z)) }
+                val p = SearchShards.plan(r.blocks, trunk)
+                assertTrue(p.shards.isNotEmpty())
+                println(
+                    "T609-cost $name whole=$whole dense=$dense blocks=${r.blocks.size} tiles=${p.shards.sumOf { it.tiles }} bytes=${p.shards.sumOf { it.bytes }} shards=${p.shards.size} split=${p.shards.count { it.key.z > 8 }}" +
+                        " fewerZooms=${p.shards.count { it.fewerZooms }} largest=${p.shards.maxOf { it.bytes }} z8over=${p.shards.map { it.key.x shr (it.key.z - 8) to (it.key.y shr (it.key.z - 8)) }.distinct().size - p.shards.count { it.key.z == 8 }}" +
+                        if (p.shards.size < 12) " each=${p.shards.map { "${it.key}:${it.tiles}:${it.bytes}" }}" else "",
+                )
+            }
+        }
+    }
+
+    /** T609: the time a look spends in the scan, printed for the report and not asserted: 5,000 blocks, one in five at an edge or in two copies. */
+    @Test
+    fun theTimeOfAScanOverAStateIsPrinted() {
+        val work = List(5_000) { i ->
+            val k = key(300 + i % 100, 700 + i / 100)
+            k to when (i % 10) {
+                0 -> listOf(some(k) { z, x, y -> z == 11 || northWest(k, z, x, y) })
+                1 -> listOf(BlockTiles.whole(k, 13), BlockTiles.whole(k, 14))
+                else -> listOf(BlockTiles.whole(k, 14))
+            }
+        }
+        val ms = List(9) {
+            val t0 = TimeSource.Monotonic.markNow()
+            var n = 0
+            for ((k, copies) in work) n += SearchShards.scan(k, copies).leaves.count
+            assertTrue(n > 4_000 * 64)
+            t0.elapsedNow().inWholeMicroseconds / 1000.0
+        }
+        println("T609-timing blocks=${work.size} firstMs=${ms[0]} medianMs=${ms.sorted()[4]}")
     }
 
     // ---- the shards ----
