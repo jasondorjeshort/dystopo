@@ -9251,6 +9251,7 @@ def refresh_limit_step(dev):
 RB_RING = "46.78,-121.86;46.78,-121.66;46.93,-121.66;46.93,-121.86"  # areas.json `rainier`'s box, drawn (a box is a region pack)
 RB_NAME = "Rainier routes"
 RB_HOLD_MS = 2500
+RB_ROUTE_HOLD_MS = 10000  # T578b: a piece while a route waits for its own two: past the 5 s it waits and the look at the roads near its ends (7 to 13 s), so the line under it stands for some seconds
 RB_LINE = re.compile(r"^Building routes: (\d[\d,]*) of (\d[\d,]*) pieces$")  # DownloadWorker.buildText
 RB_CARD = r"^(Building routes for Rainier routes(: \d+ of \d+)?|Preparing routes: \d+ of \d+ pieces)$"  # RouteSession.buildingRoutesLine; T578b: a route's own pieces come first (preparingLine)
 RB_STILL = r"still being (built|prepared)|^Preparing routes: .*this route is planned once"  # RouteSession.stillBuildingLine, AREA_BUILDING; T578b: stillPreparingLine, WAY_PREPARING
@@ -9490,25 +9491,35 @@ def route_build_notified_step(dev, args):
         def route(_b):
             import threading
             res = {}
+            srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_ROUTE_HOLD_MS}")
+            card["heldMs"] = RB_ROUTE_HOLD_MS
             th = threading.Thread(target=lambda: res.update(r=srv.call("POST", f"/route?from={RB_FROM[0]},{RB_FROM[1]}&to={RB_TO[0]},{RB_TO[1]}&mode=hike&wait=5000", timeout=120)))  # T578b: shorter than its own pieces take, held as each is
             th.start()
             n, _nodes = dev.wait_for(RB_CARD, 10)
             card["line"] = n and n["text"]
             card["png"] = dev.screencap("route-build-card")[0]
+            # the line stands from the route on the roads near each end until its own pieces are there and it is planned again; the ask
+            # is answered only after that, so the card is read meanwhile, by the app's own word
+            card["still"] = None
+            until = time.time() + 120
+            while card["still"] is None and th.is_alive() and time.time() < until:
+                said = (((srv.call("GET", "/route?wait=0", timeout=30)[1] or {}).get("ui") or {}).get("message")) or ""
+                if re.search(RB_STILL, said):
+                    card["still"] = said
+                    card["pngWait"] = dev.screencap("route-build-card-wait")[0]
+                time.sleep(0.2)
             th.join(150)
+            srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
+            # and then it goes: the route is planned again on its own pieces
+            card["after"] = ((srv.call("GET", "/route?wait=0", timeout=30)[1] or {}).get("ui") or {}).get("message") if not th.is_alive() else "the ask was not answered"
             code, body = res.get("r") or (None, None)
             card["route"] = {"code": code, "error": (body or {}).get("error"), "message": ((body or {}).get("ui") or {}).get("message")}
-            # by the app's own word first: on a busy emulator the line may be gone (the route planned again) before a screen dump is there
-            said = (((srv.call("GET", "/route?wait=0", timeout=30)[1] or {}).get("ui") or {}).get("message")) or ""
-            n = None if re.search(RB_STILL, said) else dev.wait_for(RB_STILL, 10)[0]
-            card["still"] = said if n is None and re.search(RB_STILL, said) else n and n["text"]
-            card["pngWait"] = dev.screencap("route-build-card-wait")[0]
             srv.call("POST", "/route/clear")
 
         w = _rb_watch(dev, srv, on_running=route)
         out["card"] = {**{k: v for k, v in card.items() if not k.startswith("png")}, "states": w["states"]}
         out["frames"]["card"], out["frames"]["cardWait"] = card.get("png"), card.get("pngWait")
-        if not card.get("line") or not card.get("still"):
+        if not card.get("line") or not card.get("still") or card.get("after"):
             errors.append(f"(4) the card: {card}")
 
         # (5) sent to the background mid-build: the notification stays and the build finishes

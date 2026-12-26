@@ -285,14 +285,18 @@ class RoutePieces(unittest.TestCase):
 class PiecesOnUse(unittest.TestCase):  # T578b
     def test_on_use_problems(self):
         up = part.MAP_UPDATED
-        good = {"blocks": 5, "first": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 3 pieces", "Preparing routes: 1 of 3 pieces"], "built": 3, "starts": 1},
-                "hole": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 1 pieces"], "built": 1},
+        ends, met, ring = ["330/722", "331/721"], ["331/722", "332/721", "329/722", "330/723", "331/720"], ["331/722", "329/721", "328/722", "331/723", "330/720"]  # as on the emulator
+        good = {"blocks": 9, "first": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 2 pieces", "Preparing routes: 2 of 7 pieces"], "built": 9, "starts": 1, "asks": [ends, met]},
+                "hole": {"distanceM": 14000.0, "lines": ["Preparing routes: 0 of 5 pieces"], "built": 5, "message": None, "asks": [ring], "had": sorted(part.USE_AREAS | set(met))},
                 "changed": {"distanceM": 14000.0, "message": up, "builtAfter": 3, "messageAfter": None},
                 "refreshed": {"distanceM": 14000.0, "message": up, "builtAfter": 0, "messageAfter": up},
                 "due": {"builtAfter": 3}, "removed": {"distanceM": None, "error": "not_connected"}}
         self.assertEqual(part.on_use_problems(good), [])
-        for key, more, says in (("first", {"distanceM": None}, "no route while"), ("first", {"lines": ["Building routes for T571 W: 1 of 4"]}, "never said"), ("first", {"built": 5}, "not for its own alone"), ("first", {"starts": 3}, "notification 3 times"),
-                                ("hole", {"distanceM": None}, "a hole on the way: the route is None"), ("hole", {"built": 0}, "not its one"),
+        self.assertEqual(part.on_use_problems({**good, "first": {**good["first"], "asks": [ends, met[:1]]}, "hole": {**good["hole"], "asks": [ring[:1]]}}), [], "the hole alone")
+        self.assertEqual(part.on_use_problems({**good, "first": {**good["first"], "asks": [ends, met[:1], ["330/721"]]}}), [], "the way's block first, then one round")
+        for key, more, says in (("first", {"distanceM": None}, "no route while"), ("first", {"lines": ["Building routes for T571 W: 1 of 4"]}, "never said"), ("first", {"asks": [ends, met + ["330/720"]]}, "['330/720']"), ("first", {"asks": [ends, met[:1], met[1:3], met[3:]]}, "2 rounds after"), ("first", {"starts": 3}, "notification 3 times"),
+                                ("hole", {"distanceM": None}, "a hole on the way: the route is None"), ("hole", {"asks": [ring[1:] + ring[:1]]}, "not the first one"), ("hole", {"asks": [ring + ["327/722"]]}, "['327/722']"),
+                                ("hole", {"asks": [ring[:1], ring[1:3], ring[3:]]}, "in 2 rounds"), ("hole", {"message": part.WAY_UNBUILT}, "a hole on the way: the card says"),
                                 ("changed", {"message": None}, "a changed map: the card says None"), ("changed", {"builtAfter": 0}, "were not built after"), ("changed", {"messageAfter": up}, "did not take"),
                                 ("refreshed", {"builtAfter": 1}, "less than a day"), ("due", {"builtAfter": 0}, "built nothing"), ("removed", {"distanceM": 14000.0}, "was removed"), ("hole", {"server": True}, "hole: the server planned")):
             got = part.on_use_problems({**good, key: {**good[key], **more}})
@@ -309,16 +313,16 @@ class PiecesOnUse(unittest.TestCase):  # T578b
     def test_waits_problems(self):
         quiet = {"message": None, "built": 0, "builtAfter": 0}
         good = {"late": {"message": None, "failure": "Preparing routes: 0 of 1 pieces; this route is planned once they are ready", "phaseAfter": "route", "messageAfter": None},
-                "same": {"ran": True, **quiet}, "tapped": {"built": 0, "builtAfter": 3},
-                "cancel": {**quiet, "failure": "Preparing routes was cancelled; plan the route again to go on", "again": {"distanceM": 14000.0, "built": 1}},
-                "fail": {"built": 0, "leftOut": [{"block": "11/331/722", "times": 1, "pauseMs": 600000}], "second": {"lines": []}, "mended": {"distanceM": 14000.0}},
+                "same": {"ran": True, **quiet, "distanceM": 14000.0}, "tapped": {"built": 0, "builtAfter": 3, "distanceM": 14000.0},
+                "cancel": {**quiet, "failure": "Preparing routes was cancelled; plan the route again to go on", "again": {"distanceM": 14000.0, "asks": [["331/722"]], "had": []}},
+                "fail": {"distanceM": 60000.0, "built": 2, "asks": [["331/722", "332/720"], ["333/720"]], "leftOut": [{"block": "11/331/722", "times": 1, "pauseMs": 600000}], "second": {"distanceM": 60000.0, "lines": []}, "mended": {"distanceM": 14000.0}},
                 "ends": {k: {"replans": 0, "messageAfter": part.WAY_UNBUILT} for k in ("cancelled", "unread", "refused")}}
         self.assertEqual(part.waits_problems(good), [])
         self.assertEqual(part.waits_problems({**good, "late": {**good["late"], "message": part.WAY_PREPARING, "failure": None}}), [], "one round it is shown meanwhile")
         for key, more, says in (("late", {"failure": "the trail network is still being built (ready); try again in a moment"}, "past the wait: the card says"), ("late", {"phaseAfter": "failed"}, "not planned again"),
                                 ("same", {"ran": False}, "no automatic refresh ran"), ("same", {"message": part.MAP_UPDATED}, "changed nothing"), ("tapped", {"builtAfter": 0}, "tapped Update"),
-                                ("cancel", {"builtAfter": 1}, "1 built"), ("cancel", {"failure": "no way"}, "says 'no way'"), ("cancel", {"again": {"distanceM": None, "built": 0}}, "after Cancel"), ("cancel", {"again": {"distanceM": 14000.0, "built": 1, "server": True}}, "cancel: again: the server planned"),
-                                ("fail", {"leftOut": []}, "left out once"), ("fail", {"leftOut": [{"times": 2, "pauseMs": 1200000}]}, "left out once"), ("fail", {"second": {"lines": ["Preparing routes: 0 of 1 pieces"]}}, "tried again at once"),
+                                ("cancel", {"builtAfter": 1}, "1 built"), ("cancel", {"failure": "no way"}, "says 'no way'"), ("cancel", {"again": {"distanceM": None, "asks": [["331/722"]], "had": []}}, "after Cancel"), ("cancel", {"again": {"distanceM": 14000.0, "asks": [["331/722", "330/720"]], "had": []}}, "after Cancel"), ("cancel", {"again": {"distanceM": 14000.0, "asks": [["331/722"]], "had": [], "server": True}}, "cancel: again: the server planned"),
+                                ("fail", {"leftOut": []}, "left out once"), ("fail", {"leftOut": [{"times": 2, "pauseMs": 1200000}]}, "left out once"), ("fail", {"second": {"distanceM": 60000.0, "lines": ["Preparing routes: 0 of 1 pieces"]}}, "tried again at once"), ("fail", {"built": 3}, "tried again at once"), ("tapped", {"distanceM": 14500.0}, "length after the Update"), ("fail", {"mended": {"distanceM": 14500.0}}, "length once the block reads"), ("fail", {"second": {"distanceM": 61000.0, "lines": []}}, "way round"), ("fail", {"distanceM": 14000.0}, "way round"), ("fail", {"asks": [["331/722", "332/720"], ["331/722", "333/720"]]}, "tried again at once"),
                                 ("fail", {"mended": {"distanceM": None}}, "once the block reads"),
                                 ("fail", {"messageAfter": part.WAY_PREPARING}, "waits for nothing"),
                                 ("ends", {"refused": {"replans": 30, "messageAfter": part.WAY_UNBUILT}}, "again 30 times"),
