@@ -32,8 +32,8 @@ import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
  * T573a: how an area stands by its blocks. Of its [blocks], [missing] are not there whole, and of those [lacking] have a tile that is
  * nowhere on the phone; [newer] have something newer or better at the source, in the layers [newerIn] (null: nobody can say what the
  * source has); [heldBack] of these failed three times. Of the [tiles] asked for [tilesHeld] are on the phone, and [tilesDone] need
- * nothing of an update. [edges] lack only tiles that the area does not reach with its own shape ([OwnGround]), as after "less detail", whose
- * margin is wider, or after an upgrade: those tiles are fetched with the next tap or refresh and count in nothing else here, since nobody who
+ * nothing of an update. [edges] lack only tiles that the area does not reach with its own shape ([OwnGround]), as after
+ * an upgrade: those tiles are fetched with the next tap or refresh and count in nothing else here, since nobody who
  * looks at the area lacks them. T573b: [mapLeft] map tiles of about [mapBytesLeft] bytes are still to fetch, edges and newer blocks too, which
  * is what the public host counts; once [MANY] map tiles have come, the bytes go by how large those are against the estimate. [speaks]: the area's row goes by this; else by its record.
  */

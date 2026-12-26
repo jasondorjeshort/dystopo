@@ -131,6 +131,46 @@ class CellBlocksTest {
         for ((key, depth) in Blocks.wanted(listOf(AreaAsk.of(area))).walk()) assertTrue((cells.depth(key) ?: -1) >= depth, "$key to $depth, held to ${cells.depth(key)}: $area")
     }
 
+    /** The depth of every block and trunk tile that the rule before 26 December 2026 asked: a margin of a tile at each layer's own depth. */
+    private fun byTheOlderRule(area: AreaOfInterest): Map<BlockKey, Int> {
+        val out = HashMap<BlockKey, Int>()
+        fun put(layer: BlockLayer, z: Int, tiles: List<Pair<Int, Int>>) {
+            for ((x, y) in tiles) for (up in z downTo Blocks.TRUNK_TOP) {
+                val key = BlockKey.of(layer, up, x shr (z - up), y shr (z - up))!!
+                out[key] = maxOf(out[key] ?: -1, up)
+            }
+        }
+        val ask = AreaAsk.of(area)
+        ask.mapDepth?.let { put(BlockLayer.MAP, it, TileCover.of(area, it, 1).tiles()) }
+        val dem = ask.elevationDepth ?: return out
+        put(BlockLayer.ELEVATION, dem, TileCover.of(area, dem, 1).tiles())
+        val z = minOf(dem, BlockLayer.ELEVATION.root)
+        val n = z - BlockLayer.MAP.root
+        for (k in out.keys.filter { it.layer == BlockLayer.MAP && !it.isTrunk }) {
+            put(BlockLayer.ELEVATION, z, if (n < 0) listOf((k.x shr -n) to (k.y shr -n)) else List(1 shl 2 * n) { i -> (k.x shl n) + i % (1 shl n) to (k.y shl n) + (i shr n) })
+        }
+        return out
+    }
+
+    /**
+     * T573a: an area saved by an earlier build lacks nothing that is asked now, and what it has beyond that lies in the older cells, by which an
+     * update moves its tiles and a Remove names them: it stays while the area stands and goes with it.
+     */
+    @Test
+    fun whatTheOlderMarginBroughtIsEnoughAndLiesInTheCells() {
+        var beyond = 0
+        RandomAreas.property { r ->
+            val area = generateSequence { RandomAreas.area(r) }.first { it.minZoom == 8 }
+            val old = byTheOlderRule(area)
+            val now = Blocks.wanted(listOf(AreaAsk.of(area)))
+            for ((key, depth) in now.walk()) assertTrue((old[key] ?: -1) >= depth, "$key to $depth is asked, saved to ${old[key]}: $area")
+            val cells = CellBlocks.wanted(listOf(ask(area, area.demTop.takeIf { it >= area.minZoom })))
+            for ((key, depth) in old) assertTrue((cells.depth(key) ?: -1) >= depth, "$key saved to $depth, the cells reach ${cells.depth(key)}: $area")
+            beyond += old.count { (key, depth) -> (now.depth(key) ?: -1) < depth }
+        }
+        assertTrue(beyond > 0)
+    }
+
     /** Near the public source's cap a download takes the tiles its shape reaches alone: a block at the edge is wanted to the levels it has whole. */
     @Test
     fun anExactCutIsWantedToItsWholeLevels() {

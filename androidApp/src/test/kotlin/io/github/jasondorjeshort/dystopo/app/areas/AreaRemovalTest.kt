@@ -229,6 +229,22 @@ class AreaRemovalTest {
         assertTrue(wants.most(emptyList()).isEmpty)
     }
 
+    /** T573a: a Less area of an earlier build has squares beyond the margin of today. They stay while it stands, whatever else is removed, and go with it. */
+    @Test
+    fun whatAnOlderMarginBroughtStaysWithItsAreaAndGoesWithIt() {
+        val less = square(330).copy(area = AreaOfInterest(AreaShape.Box(WebMercator.xToLon(330.15, 11), WebMercator.yToLat(720.55, 11), WebMercator.xToLon(330.25, 11), WebMercator.yToLat(720.45, 11)), 8, 13))
+        val beyond = BlockKey(BlockLayer.MAP, 11, 329, 720)
+        val dem = BlockKey(BlockLayer.ELEVATION, 13, 1319, 2882)
+        assertTrue(TileCover.of(less.area, 13, margin = 1).contains(1319, 2882))
+        Blocks.wanted(listOfNotNull(keptAsk(less)), Blocks.ELEVATION_TOP).let { w -> assertEquals(listOf(null, null, 13), listOf(beyond, dem, map).map(w::depth)) }
+        val phone = Phone(listOf(less, square(329)))
+        listOf(map, beyond, dem).forEach { phone.save(it, 13) }
+        phone.release { l -> l.filter { it.id != "x329" } }
+        assertEquals(listOf(listOf<Int?>(13), listOf<Int?>(13), listOf<Int?>(13)), listOf(map, beyond, dem).map(phone::depths))
+        phone.release { emptyList() }
+        assertEquals(emptyList(), phone.store.all().map { it.id })
+    }
+
     /** T573a: an area leaves the list, or gets another id, through the log of releases alone; only a new one that did not fit goes without. */
     @Test
     fun onlyTheLogTakesAnAreaOffTheList() {

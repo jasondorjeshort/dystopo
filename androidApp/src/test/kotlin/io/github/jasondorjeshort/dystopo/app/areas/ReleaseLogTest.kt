@@ -47,8 +47,8 @@ class ReleaseLogTest {
 
     // Two boxes on Rainier that share blocks, one of them at less detail, and an area beside them.
     private val asks = mapOf(
-        "a" to AreaAsk(AreaOfInterest(AreaShape.Box(-121.80, 46.80, -121.70, 46.86), 8, 14), 14, null),
-        "a13" to AreaAsk(AreaOfInterest(AreaShape.Box(-121.80, 46.80, -121.70, 46.86), 8, 13), 13, null),
+        "a" to AreaAsk(AreaOfInterest(AreaShape.Box(-121.82, 46.80, -121.70, 46.86), 8, 14), 14, null),
+        "a13" to AreaAsk(AreaOfInterest(AreaShape.Box(-121.82, 46.80, -121.70, 46.86), 8, 13), 13, null),
         "b" to AreaAsk(AreaOfInterest(AreaShape.Box(-121.72, 46.80, -121.45, 46.86), 8, 13), 13, null),
         "c" to AreaAsk(AreaOfInterest(AreaShape.Box(-121.20, 46.80, -121.10, 46.86), 8, 12), 12, null),
     )
