@@ -242,8 +242,9 @@ private fun Areas.isChanging(id: String): Boolean = removals.any { it.record.id 
 /** T575: another area on the phone is what [e] would make of its own, by its id or by its shape. */
 private fun Areas.isTaken(e: AreaEdit): Boolean = isTaken(all(), e)
 
-/** Pure, tested. */
-internal fun isTaken(all: List<Areas.Record>, e: AreaEdit): Boolean = all.any { it.id != e.old.id && it.pack == null && it.opaque == null && (it.id == e.id || AreaEdit.isSame(it.area, e.area)) }
+/** An id is taken by whatever has it, a map file and a newer app's area too, as [rekeyedList] refuses it; a shape only by a downloaded area. Pure, tested. */
+internal fun isTaken(all: List<Areas.Record>, e: AreaEdit): Boolean =
+    all.any { it.id != e.old.id && (it.id == e.id || it.pack == null && it.opaque == null && AreaEdit.isSame(it.area, e.area)) }
 
 /** T575: the edit of [r] to [area]. */
 internal fun Areas.editOf(r: Areas.Record, area: AreaOfInterest): AreaEdit = AreaEdit(r, area) { AreaLoop.lacks(AreaAsk.of(area)) }
@@ -323,9 +324,10 @@ internal fun Areas.reshape(id: String, area: AreaOfInterest, name: String, chunk
         raise = e.raises && raisesInOneTap(e)
         val cache = OnlineService.get(app).cache
         val loose = looseGone(r, e, e.id)
-        RoutePieces.refreshing(r.id, auto = false) // the routes over what goes, by the blocks of the old id, as at a Remove
+        val ground = RoutePieces.groundOf(r.id) // while the old id is on the list
         val (n, entry) = rekey(r, area, AreaDownload.localManifest(area.withName(label), r.source), null, ReleaseLog.Kind.SHAPE) { now -> e.record(now, label, raise) }
         letGo = entry
+        RoutePieces.changing(ground) // the routes over what goes, as at a Remove: saved, and before a tile goes
         onSaved()
         AreaLoop.removed(r.id) // a pass over the old shape ends; its tap went along
         fun counting(done: Int, total: Int) {

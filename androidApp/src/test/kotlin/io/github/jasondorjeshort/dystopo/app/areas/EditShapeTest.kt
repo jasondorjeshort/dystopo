@@ -638,6 +638,9 @@ class EditShapeTest {
         assertEquals("1.05 km south, 50 m west", movedText(-1_050.0, -50.0, m))
         assertEquals("1 km east", movedText(0.0, 1_000.0, m))
         assertEquals("back where it was", movedText(0.0, 0.0, m))
+        val edge = generateSequence(edgeText("Point 2 of 5", "Point 2 of 5, 200 m north")) { edgeText("Point 2 of 5", it) }.take(4).toList()
+        assertEquals(listOf("Point 2 of 5, at the edge of the map", "Point 2 of 5, still at the edge of the map"), edge.take(2))
+        assertTrue(edge.zipWithNext().all { (a, b) -> a != b }, "each is spoken")
         for (u in listOf(m to 50.0, ContourUnits.FEET to 200 * 0.3048)) {
             val said = (1..200).map { movedText(it * u.second, 0.0, u.first) }
             assertEquals(said.size, said.toSet().size, "the smallest step changes the line: $said")
@@ -686,6 +689,8 @@ class EditShapeTest {
         assertFalse(isTaken(ph.book.all, none))
         val twin = Areas.Record("a00", "Beside", r.area.at(AreaDetail.LESS), 1, state = "done")
         assertTrue(isTaken(ph.book.all + twin, less), "one of that shape is there under another id")
+        assertTrue(isTaken(ph.book.all + twin.copy(id = less.id, pack = "a.pmtiles"), less), "a map file has the id, which the save would refuse")
+        assertFalse(isTaken(ph.book.all + twin.copy(pack = "a.pmtiles"), less), "a map file of that shape is another thing")
         // The detail that waits is chosen again: the same record, which its Start then begins.
         val waits = r.copy(raise = Areas.Record.Raise.of(r.area.at(AreaDetail.LESS), deferred = true))
         val on = AreaEdit(waits, r.area) { true }

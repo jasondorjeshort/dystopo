@@ -110,7 +110,7 @@ object AreaDraw {
             set(ring.toMutableList().also { it[i] = next })
             moved = to
         }
-        pointLine = pointText(i, ring.size) + ", " + if (next == null) POINT_EDGE else movedText(to.first, to.second, units)
+        pointLine = if (next == null) edgeText(pointText(i, ring.size), pointLine) else pointText(i, ring.size) + ", " + movedText(to.first, to.second, units)
         return next != null
     }
     // end T575
@@ -531,7 +531,12 @@ internal enum class PointStep(val key: String, val label: String, val north: Int
 internal const val POINT_PREVIOUS = "Previous point"
 internal const val POINT_NEXT = "Next point"
 internal const val POINT_STEP = "Step"
-internal const val POINT_EDGE = "the map ends here"
+internal const val POINT_EDGE = "at the edge of the map"
+internal const val POINT_STILL_EDGE = "still at the edge of the map"
+
+/** T575: the line of the corner [point] after a step that the map's edge stopped; never what was [said] last, or TalkBack would be silent. Pure, tested. */
+internal fun edgeText(point: String, said: String?): String = "$point, $POINT_EDGE".takeIf { it != said } ?: "$point, $POINT_STILL_EDGE"
+
 internal const val POINT_BACK = "back where it was"
 
 internal fun pointsLine(n: Int): String = "$n points"

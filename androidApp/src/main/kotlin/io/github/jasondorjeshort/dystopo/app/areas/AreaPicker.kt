@@ -673,7 +673,7 @@ object AreaPicker {
             val c = s?.edit
             out += linkedMapOf(
                 "editing" to linkedMapOf("id" to e.id, "name" to e.name, "detail" to e.detail) + c?.json().orEmpty().mapKeys { (k, _) -> if (k == "id") "newId" else k },
-                "fetchLine" to editLineOf(s), "refusal" to c?.refusal, "refused" to (c?.refusal != null), "canDownload" to canSave(s), "tapsLine" to c?.tapsLine, "button" to SAVE, "id" to c?.area?.id, "saving" to saving,
+                "fetchLine" to editLineOf(s), "refusal" to c?.refusal, "refused" to (c?.refusal != null), "canDownload" to canSave(s), "tapsLine" to c?.tapsLine, "button" to SAVE, "id" to c?.id, "saving" to saving,
             )
         }
         return out
