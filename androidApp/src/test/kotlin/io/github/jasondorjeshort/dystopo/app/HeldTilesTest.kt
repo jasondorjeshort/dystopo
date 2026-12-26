@@ -152,6 +152,16 @@ class HeldTilesTest {
         assertNull(h.find(Holdings.Role.DEM, z, x, y)?.schema, "elevation has no schema")
     }
 
+    /** T568: where a map's clipped tile is cut, for the elevation read from it. */
+    @Test
+    fun aClippedTilesBoxIsItsMapsAndAWholeOneHasNone() {
+        val edge = PackBounds(lon - 0.0001, 46.6, -121.5, 47.0)
+        val (z, x, y) = tile(12)
+        val h = held(listOf(map("other", 14, PackBounds(6.0, 45.0, 7.0, 46.0)), holedMap("edge", 9, { _, _, _ -> false }, edge)), emptyList(), sourceSet = true)
+        assertEquals(edge, h.boxOf(h.find(Holdings.Role.DEM, z, x, y)!!))
+        assertNull(h.boxOf(h.find(Holdings.Role.DEM, z, x + 1, y)!!))
+    }
+
     @Test
     fun theOverviewComesAfterEveryWholeTileAndBeforeAMapsClippedOne() {
         val world = Holdings.Holding("world", Holdings.Kind.OVERVIEW, Holdings.Stored(0, 5, PackBounds(-180.0, -85.0, 180.0, 85.0), true), null)
@@ -400,14 +410,18 @@ class HeldTilesTest {
         assertEquals("src/dem", newerArea.read(Holdings.Role.DEM, z, x, y)?.copy)
     }
 
+    /** What a contour tile whose window is tile z/x/y's reads (T568; before it `makesOver`). */
+    private fun HeldTiles.over(z: Int, x: Int, y: Int) =
+        PickedElevation.of(listOf(PickedElevation.Window(z, x * 256, y * 256, 256)), 8, { it.copy }) { tz, tx, ty -> find(Holdings.Role.DEM, tz, tx, ty) }
+
     @Test
     fun pastTheZoomAnAreaHoldsItsWiderTileMakesTheLines() {
         val (z, x, y) = tile(14)
         val h = held(emptyList(), listOf(area(demMax = 12)), sourceSet = false)
         assertNull(h.deeperOver(z, x, y))
-        assertTrue(h.makesOver(z, x, y))
-        assertFalse(h.makesOver(z, x + 400, y), "nothing held there")
-        assertFalse(held(listOf(map("fine", 14)), listOf(area(demMax = 12)), sourceSet = false).makesOver(z, x, y), "the map makes it")
+        assertTrue(h.over(z, x, y).areas)
+        assertFalse(h.over(z, x + 400, y).any, "nothing held there")
+        assertFalse(held(listOf(map("fine", 14)), listOf(area(demMax = 12)), sourceSet = false).over(z, x, y).areas, "the map makes it")
     }
 
     @Test
@@ -505,5 +519,59 @@ class HeldTilesTest {
         assertFalse(s.mapsOwn(c.copy(id = "another"), same), "another copy answers there now")
         assertFalse(s.mapsOwn(c.copy(at = null), same))
         assertFalse(s.mapsOwn(s.copyOf(held(listOf(cut), emptyList(), true).find(Holdings.Role.DEM, z, x, y)), same), "a map's is not a browsed one")
+    }
+
+    /** T568: a tile being asked for hears only what is known; the comparison is made after it, once. */
+    @Test
+    fun whetherABrowsedTileIsTheMapsOwnIsReadBesideTheAsk() {
+        val (z, x, y) = tile(12)
+        val cut = map("cut", 12, small)
+        var reads = 0
+        val same = held(listOf(cut), emptyList(), true, cache(14, setOf(Triple(z, x, y)))) { _, _ -> reads++; mapBytes }
+        val h = same.find(Holdings.Role.DEM, z, x, y)!!
+        val before = reads
+        val s = ServedTiles()
+        assertFalse(s.knownMapsOwn(h), "not compared yet")
+        assertFalse(s.knownMapsOwn(h))
+        assertEquals(before, reads, "nothing read for an ask")
+        s.compareAsked(same)
+        val once = reads
+        assertTrue(once > before)
+        assertTrue(s.knownMapsOwn(h))
+        s.compareAsked(same)
+        assertEquals(once, reads, "once")
+        assertEquals(1L, s.json()["compared"])
+        val other = held(listOf(cut), emptyList(), true, cache(14, setOf(Triple(z, x, y))))
+        val o = ServedTiles()
+        o.knownMapsOwn(other.find(Holdings.Role.DEM, z, x, y)!!)
+        o.compareAsked(other)
+        assertFalse(o.knownMapsOwn(other.find(Holdings.Role.DEM, z, x, y)!!), "other bytes")
+        assertFalse(s.knownMapsOwn(held(listOf(cut), emptyList(), true).find(Holdings.Role.DEM, z, x, y)!!), "a map's is not a browsed one")
+    }
+
+    /** T568: a view's tile sharpened behind is written again under its copy's name: what was known of the one before is not said of it. */
+    @Test
+    fun aBrowsedTileWrittenAgainIsComparedAgain() {
+        val (z, x, y) = tile(12)
+        var stored = byteArrayOf(1, 2, 3)
+        val phone = held(listOf(map("cut", 12, small)), emptyList(), true, cache(14, setOf(Triple(z, x, y)))) { _, _ -> stored }
+        val s = ServedTiles(sizeOf = { _, _, _, _ -> stored.size.toLong() })
+        fun known() = s.knownMapsOwn(phone.find(Holdings.Role.DEM, z, x, y)!!)
+        fun mapsOwn() = s.mapsOwn(s.copyOf(phone.find(Holdings.Role.DEM, z, x, y)), phone)
+        known()
+        s.compareAsked(phone)
+        assertFalse(known(), "other bytes")
+        assertFalse(mapsOwn())
+        stored = mapBytes
+        assertFalse(known(), "not compared yet")
+        s.compareAsked(phone)
+        assertTrue(known())
+        assertTrue(mapsOwn())
+        stored = byteArrayOf(1, 2, 3)
+        assertFalse(known(), "and back")
+        // The fetch behind tells it of the bytes as they are stored now.
+        stored = byteArrayOf(4, 5)
+        s.sameAsMap(phone.find(Holdings.Role.DEM, z, x, y)!!.copy, z, x, y, "map:cut")
+        assertTrue(known())
     }
 }
