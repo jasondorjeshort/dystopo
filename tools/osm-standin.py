@@ -100,6 +100,32 @@ class Archive:
         return self.min_zoom <= z <= self.max_zoom and in_box(self.box, z, x, y)
 
 
+class Made:
+    """T573b: in an archive's place, one tile of [size] bytes, unpacked, over the whole world at z0 to z14: a layer without a feature, with a name
+    that fills it. For a step that counts what a phone asks for, and how many bytes that is."""
+    min_zoom, max_zoom, box, tiles_gzipped = 0, 14, [-180.0, -85.0, 180.0, 85.0], True
+
+    def __init__(self, size):
+        def field(tag, data):
+            n, out = len(data), bytearray([tag])
+            while n > 127:
+                out.append(n & 127 | 128)
+                n >>= 7
+            return bytes(out) + bytes([n]) + data
+        layer = lambda pad: field(0x1A, field(0x0A, b"made") + field(0x1A, b"x" * pad) + b"\x28\x80\x20\x78\x02")
+        self.plain = layer(max(0, size - (len(layer(size)) - size)))
+        self.size, self.packed = len(self.plain), gzip.compress(self.plain)
+
+    def metadata(self):
+        return {"vector_layers": [{"id": "made", "fields": {}}]}
+
+    def tile(self, z, x, y):
+        return self.packed
+
+    def inside(self, z, x, y):
+        return self.min_zoom <= z <= self.max_zoom
+
+
 def tile_id(z, x, y):
     """The archive's number of a tile: the zooms in turn, each along its Hilbert curve."""
     d, a, b, half = 0, x, y, (1 << z) >> 1
@@ -133,8 +159,8 @@ def description(host, build, layers):
     return {"tilejson": "3.0.0", "tiles": [f"http://{host}/planet/{build}/{{z}}/{{x}}/{{y}}.pbf"], "minzoom": 0, "maxzoom": 14, "vector_layers": layers}
 
 
-def answer(archive, build, path, host, everywhere=False):
-    """(status, body, headers) of a GET."""
+def answer(archive, build, path, host, everywhere=False, other=404):
+    """(status, body, headers) of a GET. [other]: the status of whatever is no path of the source."""
     parts = path.split("?")[0].strip("/").split("/")
     if parts == ["planet"]:
         return 200, json.dumps(description(host, build, archive.metadata().get("vector_layers") or [])).encode(), {"Content-Type": "application/json"}
@@ -150,7 +176,7 @@ def answer(archive, build, path, host, everywhere=False):
         b = archive.tile(z, x, y)
         head = {"Content-Type": "application/x-protobuf"}
         return 200, b or b"", {**head, "Content-Encoding": "gzip"} if b and archive.tiles_gzipped else head
-    return 404, b"", {}
+    return 404 if parts[0] == "planet" else other, b"", {}
 
 
 def passed_on(front, method, path, body, headers):
@@ -184,7 +210,7 @@ def spoiled(what, body, headers):
     return body[:-min(20, len(body) // 2)], headers
 
 
-def server(archive, build, port, delay_s=0.0, everywhere=False, front=None):
+def server(archive, build, port, delay_s=0.0, everywhere=False, front=None, other=404):
     log, lock = {"planet": 0, "tiles": 0, "status": {}, "open": 0, "most": 0, "faults": 0, "paths": {}}, threading.Lock()
     now = {"build": build, "fault": None, "seen": 0}
 
@@ -222,7 +248,7 @@ def server(archive, build, port, delay_s=0.0, everywhere=False, front=None):
         def answered(self):
             path = self.path.split("?")[0]
             if not front or path.startswith("/planet"):
-                return answer(archive, now["build"], self.path, self.headers.get("Host") or f"127.0.0.1:{port}", everywhere)
+                return answer(archive, now["build"], self.path, self.headers.get("Host") or f"127.0.0.1:{port}", everywhere, other)
             status, body, headers = passed_on(front, "GET", self.path, None, self.headers)
             fault = now["fault"]
             if fault and status == 200 and body and path.startswith(f"/{fault[0]}/") and len(path.split("/")) == 5:

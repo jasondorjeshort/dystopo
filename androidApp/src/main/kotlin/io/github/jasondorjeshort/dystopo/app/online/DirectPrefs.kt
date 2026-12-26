@@ -63,6 +63,14 @@ object DirectPrefs {
         prefs(c).edit().apply { if (base.isNullOrBlank()) remove("osmBase") else putString("osmBase", base) }.apply()
     }
 
+    /** T573b, debug builds only, as [osmBase]: where the elevation sources' range reads go ([DirectSources.demBase]), when it is to outlive a restart (`dem-base?keep=1`). */
+    fun demBase(c: Context): String? =
+        osmBaseIn(io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG_ENDPOINTS) { prefs(c).getString("demBase", null) }
+
+    fun setDemBase(c: Context, base: String?) {
+        prefs(c).edit().apply { if (base.isNullOrBlank()) remove("demBase") else putString("demBase", base) }.apply()
+    }
+
     fun set(c: Context, enabled: Boolean? = null, sessionMb: Long? = null, maxZoom: Int? = null) {
         prefs(c).edit().apply {
             maxZoom?.let { putInt("maxZoom", it) }

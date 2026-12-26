@@ -98,6 +98,39 @@ class StandIn(unittest.TestCase):
         self.get("/_log/clear", "POST")
         self.assertEqual(json.loads(self.get("/_log")[1])["tiles"], 0)
 
+    def test_a_made_source_has_one_tile_everywhere(self):
+        for size in (2_000, 40_000):
+            made = standin.Made(size)
+            status, body, headers = standin.answer(made, "b7", "/planet/b7/14/2652/5778.pbf", "h")
+            self.assertEqual((status, headers["Content-Encoding"], gzip.decompress(body)), (200, "gzip", made.plain))
+            self.assertLessEqual(abs(made.size - size), 2)
+            self.assertEqual((made.plain[0], self.fields(made.plain)), (0x1A, [3]), "one layer, to the last byte")
+            self.assertEqual(self.fields(made.plain[made.plain.index(b"\x0a\x04made"):]), [1, 3, 5, 15], "name, one key, extent, version")
+        self.assertEqual(standin.answer(made, "b7", "/planet/b7/15/0/0.pbf", "h")[0], 404)
+        self.assertEqual([standin.answer(made, "b7", p, "h", other=410)[0] for p in ("/a/b.tif", "/planet/b8/0/0/0.pbf")], [410, 404], "another host's file, and a version that is gone")
+
+    @staticmethod
+    def fields(b):
+        """The numbers of a message's fields, the last one ending with it."""
+        out, at = [], 0
+
+        def number():
+            nonlocal at
+            n = shift = 0
+            while True:
+                c, at = b[at], at + 1
+                n |= (c & 127) << shift
+                shift += 7
+                if c < 128:
+                    return n
+        while at < len(b):
+            tag = number()
+            out.append(tag >> 3)
+            n = number()
+            at += n if tag & 7 == 2 else 0
+        assert at == len(b)
+        return out
+
     def test_the_source_moves_on_to_another_version(self):
         self.assertEqual(self.get("/_build?name=b8", "POST")[0], 200)
         self.assertIn("/planet/b8/", json.loads(self.get("/planet")[1])["tiles"][0])

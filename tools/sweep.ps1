@@ -442,8 +442,9 @@ if ($machineLabel -and $a11yCeilingByMachine.ContainsKey($machineLabel)) { $ceil
 $ceilings['two-maps'] = 1500
 # end T339
 # T571: areas took 389 s in T571's sweep on a new emulator, most of it downloads (1,414 and 352 tiles) and four cold
-# starts; 1200 s leaves room for a loaded PC and for the steps the wave's later tasks add.
-$ceilings['areas'] = 1200
+# starts; 1200 s leaves room for a loaded PC and for the steps the wave's later tasks add. T573b: its step `grant` alone
+# fetches some 5,700 tiles over three taps, with four restarts and a minute of waiting: 600 s more, not measured yet.
+$ceilings['areas'] = 1800
 # end T571
 # T288: features took 322 to 421 s before its drive step; the step (Plan drives for, its help and three drives on the
 # montblanc pack, with the pack's push, a cold start and the phone's first routing graph) took 283 to 328 s alone on the
