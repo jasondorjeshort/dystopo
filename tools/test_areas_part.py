@@ -25,6 +25,11 @@ spec.loader.exec_module(part)
 
 
 class Store(unittest.TestCase):
+    def test_a_listing_goes_in_groups_and_its_find_may_not_fail(self):
+        self.assertIn("xargs -r -n 500 stat", part.stat_all("no_backup/tiles"))
+        with self.assertRaises(RuntimeError):
+            part.listing(0, "find: no_backup/tiles/x: Permission denied\n10 8 no_backup/tiles/y.pbf\n")
+
     def test_listing(self):
         files = part.parse_store("100 8 no_backup/tiles/a/1.pbf\nstat: gone\n0 0 no_backup/tiles/b c.pbf\n")
         self.assertEqual(files, {"no_backup/tiles/a/1.pbf": (100, 4096), "no_backup/tiles/b c.pbf": (0, 0)})
@@ -428,6 +433,28 @@ class BlocksMove(unittest.TestCase):
                     self.assertIsNone(mv.tar)
                 else:
                     self.assertRaises(RuntimeError, mv.disk, whole=False)
+
+    def test_a_look_for_a_newer_version_is_no_request_for_a_tile(self):
+        f = {"fetches": 0, "notFound": 0, "errors": 2, "probeFailures": 1, "recentErrors": ["unreachable: probe: ConnectException: x", "unreachable: version: x"]}
+        self.assertEqual(part.asked_of(f), {"got": 0, "none": 0, "failed": 0, "why": []})
+        asked = part.asked_of({**f, "errors": 3, "recentErrors": [*f["recentErrors"], "unreachable: connect failed"]})
+        self.assertEqual(asked, {"got": 0, "none": 0, "failed": 1, "why": ["unreachable: connect failed"]})
+        self.assertEqual(part.asked_of({**f, "recentErrors": []})["failed"], 1)
+        self.assertIn("asked for tiles", part.move_problems({**self.GOOD, "asked": [asked]})[0])
+
+    def test_a_viewed_tile_of_an_area_may_be_called_on_this_phone_later(self):
+        said = lambda s: {**self.SHOWN, "views": {"14": {**self.SHOWN["views"]["14"], "chip's source": s}}}
+        self.assertEqual(part.shown_problems(said("viewed earlier"), said("on this phone"), "after"), [])
+        self.assertEqual(len(part.shown_problems(said("on this phone"), said("viewed earlier"), "after")), 1)
+
+    def test_the_loop_has_to_rest_after_the_move(self):
+        self.assertTrue(part.at_rest({"state": "idle"}))
+        self.assertTrue(part.at_rest({"loop": {"busy": False, "releases": [], "taps": []}}))
+        self.assertFalse(part.at_rest({"loop": {"busy": True, "releases": []}}))
+        self.assertFalse(part.at_rest({"loop": {"busy": False, "releases": [{"kind": "remove"}]}}))
+        got = part.move_problems({**self.GOOD, "again": {**self.ENDED, "loop": {"busy": True}}})
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("again: the loop did not come to rest", got[0])
 
     def test_the_marks_of_one_area_are_its_own(self):
         c = part.Ctx(mock.Mock(), "", "", 1, 1)
