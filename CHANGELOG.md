@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-26
 
+- T578c: A route planned no more than it must, and a card that says what the app does
 - T568: Contours, shade and the cliff side on the pick
 
 ### 2026-12-25
