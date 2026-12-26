@@ -7,8 +7,10 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import io.github.jasondorjeshort.dystopo.routing.Crow
 import io.github.jasondorjeshort.dystopo.routing.Instruction
+import io.github.jasondorjeshort.dystopo.routing.JoinedRouter
 import io.github.jasondorjeshort.dystopo.routing.LayerSpan
 import io.github.jasondorjeshort.dystopo.routing.Maneuver
+import io.github.jasondorjeshort.dystopo.routing.MetGaps
 import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
 import io.github.jasondorjeshort.dystopo.routing.RouteLayer
@@ -18,8 +20,10 @@ import io.github.jasondorjeshort.dystopo.routing.WayClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** T448 (ADR 0073, What the user sees, Navigation on B, Refusals): the card's words, the dashes, speech on B, the session file. */
@@ -173,6 +177,16 @@ class LongRoutesTest {
         assertEquals(LongRoutes.Join.BESIDE, joins(a, "disc:d", "pack:one", "area:a1", connected = false, near = true))
         assertEquals(LongRoutes.Join.APART, joins("disc:c", "disc:d", "area:a1", "area:a2", connected = false))
         assertEquals(LongRoutes.Join.APART, joins(a, null, "pack:one", null, connected = true))
+    }
+
+    @Test
+    fun aDriveBetweenMapsApartKeepsTheAccountOfWhatItsSearchMet() {
+        val met = MetGaps()
+        val maps = listOf("pieces:300/700", "pieces:310/700").map { LongRoutes.EndMap(it, doubleArrayOf(0.0, 0.0, 1.0, 1.0)) { null } }
+        for (connected in listOf(false, true)) {
+            val r = LongRoutes.of(JoinedRouter(emptyList(), null), listOf(0.5 to 0.5, 0.5 to 0.6), maps, listOf("area:a", "area:b"), connected, 0L, met)
+            assertSame(met, assertIs<LongRoutes.Joined>(r).met)
+        }
     }
 
     @Test

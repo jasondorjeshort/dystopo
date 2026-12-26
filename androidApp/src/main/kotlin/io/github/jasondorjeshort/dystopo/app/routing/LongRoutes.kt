@@ -8,7 +8,9 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import io.github.jasondorjeshort.dystopo.routing.DetailLayer
 import io.github.jasondorjeshort.dystopo.routing.GraphTileArchive
+import io.github.jasondorjeshort.dystopo.routing.GraphTileCache
 import io.github.jasondorjeshort.dystopo.routing.JoinedRouter
+import io.github.jasondorjeshort.dystopo.routing.MetGaps
 import io.github.jasondorjeshort.dystopo.routing.PlannedRoute
 import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
@@ -81,16 +83,17 @@ object LongRoutes {
     /**
      * The router for a route between [ends] whose detail is [maps] (one per end, null for none) and whose holders are [holders] (`pack:<name>`,
      * `area:<id>`): [local] when both ends lie on one map in one piece, else [Joined]. T578b: [connected]: routing pieces lead from one end
-     * to the other; without them (a disc, an area read above z11) two maps that come near each other may join.
+     * to the other; without them (a disc, an area read above z11) two maps that come near each other may join. T578d: [met]: [local]'s own
+     * account of the pieces a search came to, which the join's search then keeps.
      */
-    fun of(local: Router, ends: List<Pair<Double, Double>>, maps: List<EndMap?>, holders: List<String?>, connected: Boolean, waitUntil: Long): Router {
+    fun of(local: Router, ends: List<Pair<Double, Double>>, maps: List<EndMap?>, holders: List<String?>, connected: Boolean, waitUntil: Long, met: MetGaps? = null): Router {
         if (ends.size != 2 || maps.size != 2) return local
         val (a, b) = maps
         return when (joins(maps.map { it?.key }, holders, connected) { near(a!!.box, b!!.box, NEAR_M) }) {
             Join.ONE -> local
             Join.AREA -> SameArea(local, ends, waitUntil) // T472
-            Join.BESIDE -> Joined(local, maps, apart = false, waitUntil)
-            Join.APART -> Joined(local, maps, apart = true, waitUntil)
+            Join.BESIDE -> Joined(local, maps, apart = false, waitUntil, met)
+            Join.APART -> Joined(local, maps, apart = true, waitUntil, met)
         }
     }
 
@@ -121,10 +124,18 @@ object LongRoutes {
     }
 
     /** The join around the packs' and areas' own router (see the object comment). */
-    class Joined(private val local: Router, private val maps: List<EndMap?>, val apart: Boolean, private val waitUntil: Long) : Router by local {
+    class Joined(private val local: Router, private val maps: List<EndMap?>, val apart: Boolean, private val waitUntil: Long, val met: MetGaps? = null) : Router by local {
+        /** T578d: whether the last route was asked of the major roads, and not answered by [local]. */
+        @Volatile var crossed = false
+            private set
+
+        /** T578d: of each end, whether its detail is routing pieces, so that those still to be built can better the route there. */
+        val pieces: List<Boolean> get() = maps.map { it?.key?.startsWith(PIECES_KEY) == true }
+
         override fun route(
             fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, maxSnapM: Double, name: String, ids: UuidGenerator,
         ): RouteResult {
+            crossed = false
             if (mode != TravelMode.DRIVE) return local.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
             val t0 = SystemClock.elapsedRealtime()
             var tried: RouteResult.Failed? = null
@@ -137,8 +148,9 @@ object LongRoutes {
             }
             val details = maps.filterNotNull().distinctBy { it.key }.mapNotNull { it.layer() }
             val roads = roadsGraph()
-            val joined = JoinedRouter(details, roads, io.github.jasondorjeshort.dystopo.app.AppSettings.units, roadNames = RoutePlanner::roadNames) // T476
+            val joined = JoinedRouter(details, roads, io.github.jasondorjeshort.dystopo.app.AppSettings.units, roadNames = RoutePlanner::roadNames, met = met) // T476, T578d
             val t1 = SystemClock.elapsedRealtime()
+            crossed = true
             val r = joined.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
             note(if (apart) "joined" else "joined-after-local", t0, t1, r, details, tried)
             return r
@@ -226,10 +238,12 @@ object LongRoutes {
     /** [EndMap.key]'s prefix of a detail made of routing pieces. */
     const val PIECES_KEY = "pieces:"
 
-    /** T578b: the map called [name] at an end in [block]: the pieces of [finder] that hang together with it, detailed on the ground held there. */
-    fun pieceMap(name: String, box: DoubleArray, finder: PieceFinder, block: List<Square>): EndMap = EndMap("$PIECES_KEY${block.firstOrNull()}", box) {
+    /** T578b: the map called [name] at an end in [block]: the pieces of [finder] that hang together with it, detailed on the ground held there. T578d: it knows the blocks beside them that are still to be built. */
+    fun pieceMap(name: String, box: DoubleArray, finder: PieceFinder, block: List<Square>, cache: () -> GraphTileCache = { RoutePlanner.tileCache }): EndMap = EndMap("$PIECES_KEY${block.firstOrNull()}", box) {
         val group = RouteBlocks.group(block, has = finder::has)
-        DetailLayer(name, TiledGraph(emptyList(), RoutePlanner.tileCache, find = { x, y -> if (Square(x, y) in group) finder(x, y) else null }), RoutingGraphBuilder.MAX_ZOOM, group.flatMap(finder::ground))
+        DetailLayer(name, TiledGraph(
+            emptyList(), cache(), find = { x, y -> if (Square(x, y) in group) finder(x, y) else null }, lacking = { x, y -> finder.at(Square(x, y)).missing },
+        ), RoutingGraphBuilder.MAX_ZOOM, group.flatMap(finder::ground))
     }
 
     /** `GET /route/status` `longRoutes`. */

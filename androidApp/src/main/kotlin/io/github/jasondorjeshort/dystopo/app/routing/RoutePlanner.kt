@@ -693,6 +693,10 @@ object RoutePlanner {
         val left: () -> List<MetGaps.Gap>? = { null },
         /** T578b: whether the user's server planned the last route: what the phone's pieces lack is then no matter. */
         val remote: () -> Boolean = { false },
+        /** T578d: where [met] and [left] come from: it is told whose gaps are wanted. */
+        val notes: MetGaps? = null,
+        /** T578d: the join over the major roads that the last route was asked of; null when the phone's network or the server answered. */
+        val crossed: () -> LongRoutes.Joined? = { null },
     )
 
     /**
@@ -842,16 +846,17 @@ object RoutePlanner {
                 LongRoutes.pieceMap(name, box, finder, around[i].take(1))
             },
             area?.ends?.map { e -> e.area?.let { LongRoutes.AREA_KEY + it.id } ?: if (e.layer == "pack") "pack:${regionAt(app, e.lat, e.lon)?.name}" else null } ?: listOf(null, null),
-            connected && whole(0) && whole(1) && archives.isEmpty(), deadline,
+            connected && whole(0) && whole(1) && archives.isEmpty(), deadline, met,
         )
         val busy = ask?.takeIf { it.busy }
         // T578c: over blocks that are held or have a graph, so for a walk or a bike route no more than the phone's own and those beside them; never asked for a drive ([RouteStop.left]).
         fun allLeft() = met?.left(passes = { x, y -> finder.at(Square(x, y)).let { it.held || it.file != null } }) { x, y -> finder.at(Square(x, y)).missing }
-        if (server == null) return Network(Measured(local), area, building, uncovered, finder, busy, holes, ended(), met = { met?.gaps.orEmpty() }, left = ::allLeft)
+        fun crossed() = (local as? LongRoutes.Joined)?.takeIf { it.crossed } // T578d
+        if (server == null) return Network(Measured(local), area, building, uncovered, finder, busy, holes, ended(), met = { met?.gaps.orEmpty() }, left = ::allLeft, notes = met, crossed = ::crossed)
         val boxes = states.values.map { it.bounds } + AreaRouting.boxes()
         val either = FallbackRouter(local, server) { lat, lon -> boxes.any { b -> lon in b[0]..b[2] && lat in b[1]..b[3] } }
         val byServer = { either.lastRemote?.get("found") == true }
-        return Network(Measured(either), area, building, uncovered, finder, busy, holes, ended(), met = { if (byServer()) emptyList() else met?.gaps.orEmpty() }, left = { if (byServer()) null else allLeft() }, remote = byServer)
+        return Network(Measured(either), area, building, uncovered, finder, busy, holes, ended(), met = { if (byServer()) emptyList() else met?.gaps.orEmpty() }, left = { if (byServer()) null else allLeft() }, remote = byServer, notes = met, crossed = { if (byServer()) null else crossed() })
     }
 
     private fun State.holds(p: Pair<Double, Double>): Boolean = p.second in bounds[0]..bounds[2] && p.first in bounds[1]..bounds[3]
@@ -1025,7 +1030,11 @@ object RoutePlanner {
         val steps = object : RouteSteps.On<Network> { // T578b
             override fun network(checked: Set<Square>) = over(checked)
             override fun waiting(net: Network) = net.ask
-            override fun route(net: Network) = net.router.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM = snapM, name = name)
+            override fun route(net: Network, wants: (RouteResult.Found) -> Boolean): RouteResult {
+                net.notes?.wanted = { wants(RouteResult.Found(it)) } // T578d
+                return net.router.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM = snapM, name = name)
+            }
+            override fun joined(net: Network, r: RouteResult) = net.finder?.let { f -> net.crossed()?.let { RouteStop.joined(r, it.pieces, f::at) } } // T578d
             // A drive that crossed the major roads is priced by time, whatever this one was to save.
             override fun gaps(net: Network, r: RouteResult) = net.finder?.let { RouteStop.gaps(r, net.met(), (r as? RouteResult.Found)?.plan?.join == null || AppSettings.drivePreference.metric == DriveMetric.TIME, it::at) }.orEmpty()
             override fun left(net: Network, r: RouteResult) = net.finder?.let { RouteStop.left(r, gaps(net, r), net.left, it::at) } // T578c
@@ -1051,7 +1060,7 @@ object RoutePlanner {
         return Planned(stopped, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading, ended = net.ended, course = out.course, beside = beside)
     }
 
-    /** T578c, `GET /route/status` `planSteps`: what the route planned last was planned and built in ([RouteSteps.Outcome.did]): `cost` of each plan (null: no route), `asked` pieces of each round, the `last` one named, `leftMs` the look for all that is left after a round that gained nothing. */
+    /** T578c, `GET /route/status` `planSteps`: what the route planned last was planned and built in ([RouteSteps.Outcome.did]): `cost` of each plan (null: no route), `asked` pieces of each round, the `last` one named, `leftMs` the look for all that is left after a round that gained nothing. T578d: of a joined drive each plan has `straight` and `unbuilt` ([RouteSteps.Joined], the blocks counted) and each round its `rule` (1, 2 or 3, [RouteSteps]) and its `blocks`. */
     @Volatile private var planSteps: List<Map<String, Any?>> = emptyList()
 
     /** The nearest named place within [NAME_M] of a point, for where a route stops. */

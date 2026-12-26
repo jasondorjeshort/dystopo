@@ -1474,8 +1474,9 @@ class TileRouter(
         private fun neighbourPieces(lonE6: Int, latE6: Int, d: Int = -1, c: Double = 0.0): List<GraphPiece> {
             val box = TiledGraph.around(latE6 / E6, lonE6 / E6, GraphPieces.JOIN_M * 2)
             val tl = tiles.tilesIn(box[0], box[1], box[2], box[3])
-            if (d >= 0) noteGaps(tl, d, c, hw, lonE6, latE6, if (d == 0) t.snap else s.snap)
-            return if (tl.size == 1) view.pieces(tl[0].first, tl[0].second) else tl.flatMap { (x, y) -> view.pieces(x, y) }
+            val near = if (tl.size == 1) view.pieces(tl[0].first, tl[0].second) else tl.flatMap { (x, y) -> view.pieces(x, y) }
+            if (d >= 0) noteGaps(tl, d, c, hw, lonE6, latE6, if (d == 0) t.snap else s.snap) // T578d: once they are read: one that cannot be is missing too
+            return near
         }
 
         fun run(name: String, ids: UuidGenerator): RouteResult {

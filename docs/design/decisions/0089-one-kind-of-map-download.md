@@ -122,7 +122,8 @@ no neighbour: a piece is built from its own tiles alone (`partition()`), and pie
 ends lie within 1 m, share a way of one class and name, or are both cut at the border itself; within 3 m where one road's two cut
 ends agree in level, class and name. Built during the
 download, nearest first, and on use; rebuilt on use at most once a day or after a tapped Update; the old piece answers
-meanwhile, and discs where there is none. A server's piece carries the same key. A route reaches its end or says where
+meanwhile, and discs where there is none. A route asks for the pieces its search met and lacked, a drive over the major roads
+at both its ends, first what gives it a way, then what it runs over, then the likeliest others while they make it cheaper (T578d). A server's piece carries the same key. A route reaches its end or says where
 it stops. Search keeps T460's shards over the pick.
 
 **12. What the user sees.** One entrance: the polygon editor, opened on the view, a search result, a country or "around

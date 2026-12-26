@@ -230,14 +230,15 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
         p
     }
 
-    /** Reads the piece of [s] with [key] again from the disk (a route found it damaged): deleted unless it is whole after all. */
+    /** Reads the piece of [s] with [key] again from the disk (a route found it damaged): deleted unless it is whole after all, and then it answers again (T578d). */
     @Synchronized
     fun distrust(s: Square, key: String) {
         val p = pieces[s]?.get(key) ?: return
-        if (fault(p) == null) return
+        val whole = fault(p) == null
+        p.graph.archive?.let(forget)
+        if (whole) return
         pieces[s]?.remove(key)
         changes++
-        p.graph.archive?.let(forget)
         p.path.delete()
     }
 
@@ -964,7 +965,7 @@ object RoutePieces {
                     o.minByOrNull { PieceNet.rank(b, it.second) }!!.first.piece(s)
                 }
             },
-            { s -> wide.firstOrNull { s in it.files }?.files?.get(s)?.file }, ::loading,
+            { s -> wide.firstOrNull { s in it.files }?.files?.get(s)?.file }, ::loading, RoutePlanner.tileCache::isCorrupt, // T578d
         )
     }
 

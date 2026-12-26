@@ -32,6 +32,8 @@ class RouteStepsTest {
         left: App.(Set<Square>) -> List<Square>? = better, val cancelled: Int = 0,
         /** T578c: the blocks that have a piece from before, and those that cannot be built. */
         held: Set<Square> = emptySet(), val failing: Set<Square> = emptySet(),
+        /** T578d: what a drive over the major roads is like that is planned on these blocks. */
+        joined: App.(Set<Square>) -> RouteSteps.Joined? = { null },
     ) : RouteSteps.On<Set<Square>> {
         private val onRoute = route
         private val onGaps = gaps
@@ -39,14 +41,22 @@ class RouteStepsTest {
         private val onLeft = left
         private val onCheck = check
         private val onWaiting = waiting
+        private val onJoined = joined
+        /** T578d: of each joined drive that was found, whether the search back from its end was made. */
+        val back = ArrayList<Boolean>()
         val did = ArrayList<String>()
         val asked = ArrayList<Square>()
         val pieces = held.toMutableSet()
         var routes = 0
         override fun network(checked: Set<Square>) = checked
         override fun waiting(net: Set<Square>) = onWaiting(this)
-        override fun route(net: Set<Square>): RouteResult { routes++; did += "route"; return onRoute(this, net) }
-        override fun gaps(net: Set<Square>, r: RouteResult) = if (r is RouteResult.Failed) onGaps(this, net) else onBetter(this, net)
+        override fun route(net: Set<Square>, wants: (RouteResult.Found) -> Boolean): RouteResult {
+            routes++
+            did += "route"
+            return onRoute(this, net).also { if (it is RouteResult.Found && joined(net, it) != null) back += wants(it) }
+        }
+        override fun joined(net: Set<Square>, r: RouteResult) = onJoined(this, net)
+        override fun gaps(net: Set<Square>, r: RouteResult) = if (r is RouteResult.Failed) onGaps(this, net) else if (back.lastOrNull() == false) emptyList() else onBetter(this, net)
         override fun left(net: Set<Square>, r: RouteResult) = onLeft(this, net)
         override fun lacks(net: Set<Square>, blocks: Collection<Square>) = blocks.filter { it !in pieces }
         override fun soon(blocks: Collection<Square>) = soon
@@ -61,6 +71,7 @@ class RouteStepsTest {
             s.done = came.size
             s.built.set(if (byOthers) 0 else s.done)
             s.status = if (steps == cancelled) "cancelled" else "ready"
+            if (steps == cancelled) s.plan.cancelled = true
         }
         fun run(user: Boolean = true, before: RouteSteps.Course = RouteSteps.Course()) = RouteSteps(this, user, before).run()
     }
@@ -177,9 +188,9 @@ class RouteStepsTest {
         assertEquals(5, better.routes)
     }
 
-    /** A drive between two maps, joined over the major roads: its bound does not know the ends, so what one search meets is not all there is. */
+    /** A drive on one map: its bound is a motorway's, so what one search meets is not all there is, and its rounds are those of T578b. */
     @Test
-    fun aJoinedDriveThatMeetsNewBlocksAfterARoundWithoutGainStillAsksForThem() {
+    fun aDriveOnOneMapThatMeetsNewBlocksAfterARoundWithoutGainStillAsksForThem() {
         val app = App({ long }, better = { if (routes < 5) listOf(Square(300 + routes, 700)) else emptyList() }, left = { null })
         val out = app.run()
         assertEquals(List(4) { Square(301 + it, 700) }, app.asked)
@@ -190,6 +201,91 @@ class RouteStepsTest {
         val shown = App({ long }, better = { listOf(b) }, left = { null }, soon = false).run(user = false, before = RouteSteps.Course(1, long.plan.cost))
         assertEquals(listOf(b), shown.ask?.blocks)
         assertNull(shown.course.last)
+        // T578d: the rules of a joined drive are not its own, nor is what such a one has tried.
+        assertTrue(out.did.none { "rule" in it } && app.back.isEmpty())
+        assertEquals(listOf(b), App({ long }, better = { listOf(b) }, left = { null }).also { it.run(user = false, before = RouteSteps.Course(1, tried = setOf(b), settled = 1.0)) }.asked)
+    }
+
+    // T578d: the rounds of a drive over the major roads, by what its route is like; the lines are cheaper the shorter they are.
+    private fun clear(vararg unbuilt: Square) = RouteSteps.Joined(straight = false, unbuilt.toList())
+    private val straight = RouteSteps.Joined(straight = true, emptyList())
+    private fun rules(out: RouteSteps.Outcome<*>) = out.did.mapNotNull { it["rule"] }
+
+    /** A straight line: what the search met. Then the route's own blocks. Then the likeliest others, as long as they make it cheaper. */
+    @Test
+    fun aJoinedDriveIsBuiltAlongItsWayBeforeAnythingBesideIt() {
+        val c = Square(302, 700)
+        val app = App(
+            { line(when (routes) { 1 -> 46.90; 2 -> 46.84; 3 -> 46.86; else -> 46.82 }) }, joined = { when (routes) { 1 -> straight; 2 -> clear(b, c); else -> clear() } },
+            better = { if (routes == 1) listOf(a) else far(60) },
+        )
+        val out = app.run()
+        assertEquals(listOf(1, 2, 3, 3), rules(out))
+        assertEquals(listOf(a, b, c) + far(48), app.asked)
+        assertEquals(listOf(1, 2, 24, 24), out.did.mapNotNull { it["asked"] })
+        assertEquals(5, app.routes, "the last round gained nothing")
+        assertEquals(emptyList(), out.gaps, "so the card has no line, whatever the search still meets")
+        assertEquals(listOf(true, false, true, true, true), app.back, "no search back where the way itself is asked for")
+        assertEquals(listOf(true, false, false, false, false), out.did.filter { "cost" in it }.map { it["straight"] })
+        assertEquals(listOf(0, 2, 0, 0, 0), out.did.filter { "cost" in it }.map { it["unbuilt"] })
+        val none = App({ stopped }, joined = { clear() }, gaps = { listOf(Square(300 + routes, 700)).filter { routes < 3 } }).run()
+        assertEquals(listOf(1, 1), rules(none), "no route: what the search met")
+    }
+
+    /** What the last round gained is judged by two routes that both run on what is built. */
+    @Test
+    fun aJoinedDriveNeverEndsOnAStraightLineOrABlockItCouldStillBuild() {
+        for (then in listOf(straight, clear(b))) {
+            val app = App({ line(if (routes == 1) 46.82 else 46.90) }, joined = { if (routes == 2) then else clear() }, better = { if (routes == 2) listOf(a) else far(60) })
+            val out = app.run()
+            assertEquals(listOf(3, if (then === straight) 1 else 2), rules(out))
+            assertEquals(3, app.routes, "then it runs on what is built again, and is no cheaper than before")
+            assertEquals(emptyList(), out.gaps)
+        }
+    }
+
+    @Test
+    fun aPieceThatFailedIsAskedForOnceAndLeavesTheCardsLine() {
+        val way = App({ long }, joined = { clear(b) }, better = { listOf(b) + far(3) }, failing = setOf(b))
+        val out = way.run()
+        assertEquals(listOf(b) + far(3), way.asked)
+        assertEquals(listOf(2, 3), rules(out), "its own block failed: the likeliest others")
+        assertEquals(listOf(false, true, true), way.back)
+        assertEquals(listOf(b), out.gaps)
+        val line = App({ long }, joined = { straight }, better = { listOf(b) }, failing = setOf(b))
+        assertEquals(listOf(b), line.run().gaps)
+        assertEquals(1 to listOf(b), line.routes to line.asked.toList())
+        // Built, and then it could not be read: no better than one that failed. And the card's own plans after this one know it too.
+        val unread = App({ long }, joined = { clear(b) }, better = { listOf(b) })
+        val first = unread.run()
+        assertEquals(listOf(b), unread.asked)
+        for (o in listOf(out, first)) {
+            val next = App({ long }, joined = { clear(b) }, better = { listOf(b) }, held = far(3).toSet())
+            assertEquals(listOf(b), next.run(user = false, before = o.course).gaps)
+            assertEquals(emptyList(), next.asked)
+        }
+        // On another map they are asked for again.
+        assertEquals(listOf(b), App({ long }, joined = { clear(b) }).also { it.run(user = false, before = out.course.anew()) }.asked)
+    }
+
+    @Test
+    fun aJoinedDriveThatWasStoppedSaysSo() {
+        val app = App({ long }, joined = { clear(Square(300 + routes, 700)) })
+        val out = app.run()
+        assertEquals(RouteSteps.MOST_ROUNDS to RouteSteps.MOST_ROUNDS + 1, out.rounds to app.routes)
+        assertEquals(listOf(Square(309, 700)), out.gaps, "by the bound, with a block of its way still to build")
+        assertEquals(listOf(b), App({ long }, joined = { clear(b) }, builds = false).run().gaps, "by a cancel")
+        val stopped = App({ long }, joined = { clear(b) }, better = { far(3) }, failing = setOf(b), cancelled = 1)
+        assertEquals(listOf(b), stopped.run().gaps)
+        assertEquals(1, stopped.routes, "a cancelled round that brought nothing has the drive planned no more")
+        // Shown while its round is built: the next plan of the card knows what the round is measured by.
+        val shown = App({ long }, joined = { clear() }, better = { far(30) }, soon = false).run()
+        assertEquals(far(24), shown.ask?.blocks)
+        val same = App({ long }, joined = { clear() }, better = { far(30) }, held = far(24).toSet())
+        val end = same.run(user = false, before = shown.course)
+        assertEquals(1 to emptyList<Square>(), same.routes to same.asked.toList())
+        assertEquals(emptyList(), end.gaps)
+        assertEquals(far(30).drop(24), App({ found }, joined = { clear() }, better = { far(30) }).also { it.run(user = false, before = shown.course) }.asked, "it gained: the next")
     }
 
     @Test
