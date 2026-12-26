@@ -141,15 +141,16 @@ internal class LoopTaps(
     private val app: LoopApp,
     private val records: LoopRecords,
     /** Stores the tap and wakes the loop ([Reconciler.tap]). */
-    private val tap: (id: String, by: Asks.By) -> Boolean,
+    private val tap: (id: String, by: Asks.By, with: String?) -> Boolean,
 ) {
     /**
      * [r] is asked for ([askedRecord]). [counted]: what is on the phone is known, so that the budget can be asked now; else the loop asks it when its turn comes.
+     * [with]: it comes with the tap on that area ([Asks.Tap.with]).
      * @throws AreaDownload.BudgetRefused it does not fit
      * @throws AreaDownload.CapRefused more map tiles than the public source allows, of what is not fetched in part
      * @throws IllegalStateException the phone could not write it down
      */
-    fun start(r: Areas.Record, by: Asks.By = Asks.By.USER, counted: Boolean = true) {
+    fun start(r: Areas.Record, by: Asks.By = Asks.By.USER, counted: Boolean = true, with: String? = null) {
         val old = synchronized(book.lock) { (book.records() ?: error(UNREADABLE)).firstOrNull { it.id == r.id } }
         if (counted) {
             capOf(r)?.let { why ->
@@ -162,7 +163,7 @@ internal class LoopTaps(
             }
         }
         book.put(r.tapped())
-        if (book.saved && tap(r.id, by)) return
+        if (book.saved && tap(r.id, by, with)) return
         if (old == null) book.remove(r.id) else book.put(old)
         throw IllegalStateException(PHONE_FULL)
     }

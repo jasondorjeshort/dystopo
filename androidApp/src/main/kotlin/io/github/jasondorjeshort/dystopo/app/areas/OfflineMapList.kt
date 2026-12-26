@@ -116,7 +116,7 @@ object OfflineMapList {
     data class AreaJob(val id: String, val running: Boolean, val percent: Double? = null, val isNew: Boolean = true, val wasDone: Boolean = false)
 
     /**
-     * What [rows] joins. [coverage] is the share on the phone per record id (records with no pack only); [queued] the trips whose
+     * What [rows] joins. [coverage] is the share on the phone per record id (records with no pack only; an unfinished one's by [Areas.savedShare]); [queued] the trips whose
      * corridor waits for another download ([TripCorridors.queued]); [older] the records [Areas.older] names, to whether they came
      * from another source ([Areas.fromOtherSource]); [catalog] the server catalog's status per pack name, from the catalog held;
      * [removing] the rows whose Remove runs.
@@ -569,8 +569,9 @@ object OfflineMapList {
         // T573a: a line left on a finished area by an Update that stopped: past once its blocks have all of it
         val left = blocks != null && r.state == "done" && (blocks.newer > 0 || blocks.lacking > 0 || blocks.newerIn == null)
         val past = blocks != null && r.state == "done" && !left
-        // T573b: what of an unfinished area is here: its tiles wherever they lie, so the same before they are moved into blocks and after
-        val here = i.coverage[r.id] ?: stands?.share
+        // T573b: what of an unfinished area is here: its tiles wherever they lie, so the same before they are moved into blocks and after; no other count
+        // takes its place while it is not known
+        val here = i.coverage[r.id]
         val saved = savedShare(here)
         val back = stands?.heldBack?.takeIf { it > 0 && r.opaque == null && job == null && !queued }
         val lowering = i.lowerings.firstOrNull { it.id == r.id } // T386
@@ -663,13 +664,12 @@ object OfflineMapList {
 
     /**
      * T573a: the percent of [job]'s Update of a finished area by its blocks: what it does not have to fetch is done from the beginning, so 3
-     * of 100 blocks newer begins at 97%. T573b: an unfinished area goes on from its share [here], and never back from it. The download's own
-     * for any other, and where nobody can say what the source has. Pure.
+     * of 100 blocks newer begins at 97%. T573b: an unfinished area's is its share [here], which its row says before and after. The download's
+     * own where nobody has counted that or can say what the source has. Pure.
      */
     fun updatePercent(job: AreaJob, s: AreaStanding?, here: Double? = null): Double? = when {
         job.wasDone -> if (s?.newerIn != null) s.percentDone ?: job.percent else job.percent
-        job.isNew || here == null -> job.percent
-        else -> maxOf(job.percent ?: 0.0, here * 100)
+        else -> here?.let { it * 100 } ?: job.percent
     }
 
     /** T573a: the places [refreshingLine] counts: the blocks, where they decide the row or a finished area's Update runs; else none. Pure. */

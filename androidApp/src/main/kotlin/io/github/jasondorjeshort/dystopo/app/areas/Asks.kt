@@ -16,6 +16,9 @@ import java.io.IOException
  * [TILES_AHEAD] at a time, and the bytes with room for the [inFlight] requests under way and a megabyte more ([countAhead]). So a kill
  * loses a part of the grant and never adds to it. Other hosts are counted beside it and bound nothing.
  *
+ * T573b: the roads rows that a new area brings are asked for by the app, [Tap.with] the area's tap, and spend that tap's grant: it is one
+ * figure, written into each of the taps that share it. What it does not reach goes on with the next tap on the area, or by a tap on the row.
+ *
  * [step] is called before each write and rename, for the tests. Any thread.
  */
 internal class Asks(
@@ -26,21 +29,28 @@ internal class Asks(
 ) {
     enum class Step { WRITE, RENAME }
 
-    /** Who asked: the app too, once for the roads row a new area brings, which spends nothing of the user's tap. */
+    /** Who asked: the app too, for the roads row a new area brings ([Tap.with]) and for a trip's corridor. */
     enum class By(val key: String) { USER("user"), APP("app") }
 
     /** [largest]: the largest answer so far, which the room for those under way is made for. */
     data class Spent(val tiles: Long = 0L, val bytes: Long = 0L, val largest: Long = 0L)
 
-    /** [spent] by host. */
-    data class Tap(val area: String, val atMs: Long, val by: By = By.USER, val spent: Map<String, Spent> = emptyMap(), val with: String? = null)
+    /** [spent] by host, of its grant. [with]: the area whose tap brought this one and whose grant it spends; null: it has its own. */
+    data class Tap(val area: String, val atMs: Long, val by: By = By.USER, val spent: Map<String, Spent> = emptyMap(), val with: String? = null) {
+        /** The area whose tap the grant is of. */
+        val grant: String get() = with ?: area
+    }
 
-    /** What is used now of one tap at one bounded host; the file has at least as much. */
+    /** What is used now of one grant at one bounded host; the file has at least as much. */
     private class Used(var tiles: Long, var bytes: Long, var largest: Long)
 
     /** As the file has them. */
     private var taps: List<Tap> = read()
+    /** By [Tap.grant] and host. */
     private val used = HashMap<Pair<String, String>, Used>()
+
+    /** The last tap of this process on an area that has none now: an answer to it may be on its way still, and so may a roads row it brings. */
+    private val gone = HashMap<String, Tap>()
 
     /** The oldest first: the order they are done in. */
     val all: List<Tap> @Synchronized get() = taps
@@ -49,16 +59,19 @@ internal class Asks(
     fun of(area: String): Tap? = taps.firstOrNull { it.area == area }
 
     /**
-     * A tap on [area], in the place of an older one of it and with a grant of its own; one [by] the app takes no other's place: what is there
-     * stays, with what it has spent. Thrown out of it: nothing is stored.
+     * A tap on [area], in the place of an older one of it and with a grant of its own, which those it brought before share from now on; one [by]
+     * the app takes no other's place: what is there stays, with what it has spent. [with]: it comes with the tap on that area and spends the
+     * grant of that one, as far as it is left. Thrown out of it: nothing is stored.
      */
     @Synchronized
     @Throws(IOException::class)
     fun tap(area: String, by: By = By.USER, with: String? = null): Tap {
         if (by == By.APP) of(area)?.let { return it }
-        val t = Tap(area, now(), by)
-        write(taps.filterNot { it.area == area } + t)
-        used.keys.removeAll { it.first == area }
+        val brought = with?.takeIf { by == By.APP && it != area }
+        val t = Tap(area, now(), by, if (brought == null) emptyMap() else (taps.firstOrNull { it.grant == brought } ?: gone[brought])?.spent.orEmpty(), brought)
+        write(taps.filterNot { it.area == area }.map { if (brought == null && it.with == area) it.copy(spent = emptyMap()) else it } + t)
+        if (brought == null) used.keys.removeAll { it.first == area }
+        gone -= area
         return t
     }
 
@@ -67,17 +80,21 @@ internal class Asks(
     fun drop(area: String, only: Tap? = null): Boolean {
         val t = of(area) ?: return true
         if (only != null && t.atMs != only.atMs) return true
-        used.keys.removeAll { it.first == area }
+        gone[area] = t
         val rest = taps.filterNot { it.area == area }
         return try { write(rest); true } catch (e: IOException) { taps = rest; false }
     }
 
-    /** The area [from] has the id [to] now: its tap, with what it has spent, goes along. */
+    /** The area [from] has the id [to] now: its tap, with what it has spent and with those it brought, goes along. */
     @Synchronized
     @Throws(IOException::class)
     fun rename(from: String, to: String) {
-        if (from == to || of(from) == null) return
-        write(taps.filterNot { it.area == to }.map { if (it.area == from) it.copy(area = to) else it })
+        if (from == to) return
+        val has = of(from) != null
+        val next = taps.filterNot { has && it.area == to }.map { if (it.area == from) it.copy(area = to) else if (it.with == from) it.copy(with = to) else it }
+        if (next != taps) write(next)
+        if (has) used.keys.removeAll { it.first == to }
+        gone.remove(from)?.let { gone[to] = it.copy(area = to) }
         for ((k, u) in used.filterKeys { it.first == from }) { used -= k; used[to to k.second] = u }
     }
 
@@ -87,6 +104,7 @@ internal class Asks(
      */
     @Synchronized
     fun take(area: String, host: String): Boolean {
+        if (of(area) == null) return false
         val u = used(area, host) ?: return false
         if (u.tiles >= AreaLimit.DIRECT_MAX_TILES || AreaLimit.directBytesReached(u.bytes, u.largest, inFlight)) return false
         if (!cover(area, host, u, u.tiles + 1)) return false
@@ -94,7 +112,7 @@ internal class Asks(
         return true
     }
 
-    /** The answer to a request that [take] allowed, of [bytes]. */
+    /** The answer to a request that [take] allowed, of [bytes]; the tap may be gone by now, and its grant still another's. */
     @Synchronized
     fun got(area: String, host: String, bytes: Long) {
         val u = used(area, host) ?: return
@@ -111,24 +129,30 @@ internal class Asks(
 
     /** Whether anything is left of [area]'s grant at [host]. */
     @Synchronized
-    fun left(area: String, host: String): Boolean = used(area, host)?.let { it.tiles < AreaLimit.DIRECT_MAX_TILES && !AreaLimit.directBytesReached(it.bytes, it.largest, inFlight) } ?: false
+    fun left(area: String, host: String): Boolean = of(area) != null && used(area, host)!!.let { it.tiles < AreaLimit.DIRECT_MAX_TILES && !AreaLimit.directBytesReached(it.bytes, it.largest, inFlight) }
 
     /** Whether it was the requests that spent [area]'s grant at [host]; else its bytes. */
     @Synchronized
     fun outOfTiles(area: String, host: String): Boolean = used(area, host)?.let { it.tiles >= AreaLimit.DIRECT_MAX_TILES } ?: false
 
-    /** After a start the figure on the disk is what was used. */
+    /** Of the grant that [area]'s tap spends. After a start the figure on the disk is what was used. */
     private fun used(area: String, host: String): Used? {
-        val t = of(area) ?: return null
-        return used.getOrPut(area to host) { (t.spent[host] ?: Spent()).let { Used(it.tiles, it.bytes, it.largest) } }
+        val t = of(area) ?: gone[area] ?: return null
+        return used.getOrPut(t.grant to host) {
+            val of = (taps.filter { it.grant == t.grant } + t).map { it.spent[host] ?: Spent() }
+            Used(of.maxOf { it.tiles }, of.maxOf { it.bytes }, of.maxOf { it.largest })
+        }
     }
 
-    /** Whether the file covers [tiles] requests, the bytes used and those that may be under way; it is written where it does not. */
+    /** Whether the file covers [tiles] requests of the grant [area]'s tap spends, the bytes used and those that may be under way; it is written where it does not, for each tap that spends it. */
     private fun cover(area: String, host: String, u: Used, tiles: Long): Boolean {
-        val had = of(area)?.spent?.get(host) ?: Spent()
+        val grant = (of(area) ?: gone[area])?.grant
+        val of = taps.filter { it.grant == grant }.map { it.spent[host] ?: Spent() }
+        if (of.isEmpty()) return true // nobody spends it any more
+        val had = Spent(of.minOf { it.tiles }, of.minOf { it.bytes })
         if (tiles <= had.tiles && !countSaveDue(u.bytes, u.largest, inFlight, had.bytes)) return true
         val ahead = Spent(if (tiles <= had.tiles) had.tiles else minOf(tiles - 1 + TILES_AHEAD, AreaLimit.DIRECT_MAX_TILES), maxOf(had.bytes, countAhead(u.bytes, u.largest, inFlight)), u.largest)
-        return try { write(taps.map { if (it.area == area) it.copy(spent = it.spent + (host to ahead)) else it }); true } catch (e: IOException) { false }
+        return try { write(taps.map { if (it.grant == grant) it.copy(spent = it.spent + (host to ahead)) else it }); true } catch (e: IOException) { false }
     }
 
     private fun write(next: List<Tap>) {
@@ -138,7 +162,8 @@ internal class Asks(
         taps = next
     }
 
-    private fun json(t: Tap) = linkedMapOf("area" to t.area, "at" to t.atMs, "by" to t.by.key, "spent" to t.spent.mapValues { (_, s) -> listOf(s.tiles, s.bytes, s.largest) })
+    private fun json(t: Tap) = linkedMapOf<String, Any?>("area" to t.area, "at" to t.atMs, "by" to t.by.key, "spent" to t.spent.mapValues { (_, s) -> listOf(s.tiles, s.bytes, s.largest) })
+        .also { if (t.with != null) it["with"] = t.with }
 
     private fun read(): List<Tap> = try {
         if (!file.isFile) emptyList() else {
@@ -149,7 +174,7 @@ internal class Asks(
                 val t = v as Map<*, *>
                 val spent = (t["spent"] as Map<*, *>).entries.associate { (host, s) -> host as String to (s as List<*>).map { (it as Number).toLong() }.let { (tiles, bytes, largest) -> Spent(tiles, bytes, largest) } }
                 // One dated ahead of the clock was made now: it is not to wait behind every later one.
-                Tap(t["area"] as String, minOf((t["at"] as Number).toLong(), clock), By.entries.first { it.key == t["by"] }, spent)
+                Tap(t["area"] as String, minOf((t["at"] as Number).toLong(), clock), By.entries.first { it.key == t["by"] }, spent, t["with"] as String?)
             }.sortedBy { it.atMs }
         }
     } catch (e: IOException) {

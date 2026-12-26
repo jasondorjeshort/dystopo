@@ -392,12 +392,7 @@ object AreaPicker {
     private fun roadsPlan(area: AreaOfInterest): AreaDownload.Plan = AreaDownload.plan(area.at(AreaDetail.ROADS), withLessDetail = false)
 
     /** T574: what downloading [p] fetches now ([areaFetch]); without [held], or for more than [HELD_TILES], as if nothing were held. */
-    private fun fetchOf(p: AreaDownload.Plan, held: Boolean): AreaFetch {
-        val ask = AreaAsk.of(p.area)
-        val own = AreaLoop.asked(ask)
-        val whole = areaFetch(own, null)
-        return if (!held || whole.tiles > HELD_TILES) whole else areaFetch(own, AreaLoop.cost(ask))
-    }
+    private fun fetchOf(p: AreaDownload.Plan, held: Boolean): AreaFetch = fetchNow(p.area, held)
 
     /** T574: the details at which this very area is saved, done and whole ([alreadyKept]). */
     private fun keptOf(plans: Map<String, AreaDownload.Plan?>, fetch: Map<String, AreaFetch>): Set<String> =
@@ -540,14 +535,14 @@ object AreaPicker {
             "details" to PICKER_DETAILS.map { d -> linkedMapOf("detail" to d, "label" to detailLabelOf(s, d), "tiles" to s?.fetch?.get(d)?.tiles, "bytes" to s?.fetch?.get(d)?.bytes) },
             "timeLine" to timeLineOf(s), "hint" to hintOf(s),
             "refusal" to refusalOf(s), "refused" to (refusalOf(s) != null), "canDownload" to (ready(s) && refusalOf(s) == null),
-            "overCap" to capRefusalOf(s), "cap" to p?.json()?.get("cap"), // T369: the public vector source's cap, for the plan shown
+            "overCap" to capRefusalOf(s), "cap" to p?.json(fetchOf(s))?.get("cap"), // T369: the public vector source's cap, for the plan shown
             "taps" to tapsOf(s)?.let { f -> AreaLimit.taps(f.vectorTiles, f.vectorBytes).count }, "tapsLine" to tapsLineOf(s), "button" to DOWNLOAD, // T573b
             // T343: what the phone holds here (the card's first line), the line in place of Download, and the rule's answer per detail.
             "heldLine" to heldLineOf(s), "nothingNew" to nothingNewOf(s), "held" to s?.held?.mapValues { it.value.json() },
             "pastHeapLimit" to p?.pastHeapLimit, "heapTiles" to p?.heapTiles, // T152: said, never a refusal
             "zooms" to p?.let { listOf(it.area.minZoom, it.area.maxZoom) }, "demMaxZoom" to p?.area?.demMaxZoom,
             "id" to p?.area?.id, // T157: the id of the area Download would record (each detail's differs)
-            "full" to s?.full?.json(), "medium" to s?.medium?.json(), "less" to s?.less?.json(), "roads" to s?.roads?.json(), "layerFeatures" to PickerLayer.features, // T449: roads
+            "full" to s?.full?.json(s.fetch[DETAIL_FULL]), "medium" to s?.medium?.json(s.fetch[DETAIL_MEDIUM]), "less" to s?.less?.json(s.fetch[DETAIL_LESS]), "roads" to s?.roads?.json(s.fetch[DETAIL_ROADS]), "layerFeatures" to PickerLayer.features, // T449: roads
             "drawing" to AreaDraw.json(),
             "key" to keyLevels.map { linkedMapOf("level" to it.key, "label" to it.label) }, // T366: the card's key, as drawn
             "circle" to (m as? Mode.Around)?.let { a ->
@@ -623,7 +618,7 @@ object AreaPicker {
     /** T574: past this many tiles (all details) the sizes are published before the tiles held are looked up. */
     private const val FIRST_TILES = 40_000L
     /** T574: past this many tiles at one detail the tiles held are not looked up. */
-    private const val HELD_TILES = 4_000_000L
+    internal const val HELD_TILES = 4_000_000L
 }
 
 /**
@@ -633,6 +628,14 @@ object AreaPicker {
  */
 class AreaFetch(val tiles: Long, val bytes: Long, val areaTiles: Long, val heldTiles: Long, val heldKnown: Boolean, val mapTiles: Long = 0L, val areaBytes: Long = bytes, val vectorTiles: Long = 0L, val vectorBytes: Long = 0L) {
     fun json(): Map<String, Any?> = linkedMapOf("tiles" to tiles, "bytes" to bytes, "areaTiles" to areaTiles, "areaBytes" to areaBytes, "heldTiles" to heldTiles, "mapTiles" to mapTiles, "heldKnown" to heldKnown, "vectorTiles" to vectorTiles, "vectorBytes" to vectorBytes)
+}
+
+/** T574, T573b: what a download of [area] fetches now; without [held], or for more than [AreaPicker.HELD_TILES], as if nothing were held. Not for a thread that draws. */
+internal fun fetchNow(area: AreaOfInterest, held: Boolean = true): AreaFetch {
+    val ask = AreaAsk.of(area)
+    val own = AreaLoop.asked(ask)
+    val whole = areaFetch(own, null)
+    return if (!held || whole.tiles > AreaPicker.HELD_TILES) whole else areaFetch(own, AreaLoop.cost(ask))
 }
 
 /**

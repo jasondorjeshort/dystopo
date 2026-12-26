@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.PackSet
+import io.github.jasondorjeshort.dystopo.app.blocks.ext
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.VersionPins
@@ -1227,6 +1228,58 @@ object Areas : VersionPins {
     internal fun manifestOf(r: Record): AreaManifest? = if (r.pack != null || r.opaque != null) null else AreaDownload.localManifest(r.area, r.source)
 
     /**
+     * T151: how many tiles of a row are on the device, of [route] and [source]: the x spans the packs overlap, the spans cached at the current
+     * version and those cached only at an older version a pin holds; their unions give what a walk by tile would count (a tile in a pack
+     * first, then cached now, then cached at the version it was fetched at), at the cost of rows and spans.
+     */
+    private class RowsHere(route: String, private val ext: String, source: String?) {
+        private val held = OnlineService.get(app).heldReader
+        private val current = keyPrefixes(route, source, held = false)
+        private val older = keyPrefixes(route, source, held = true) - current.toSet()
+        private val role = if (route == AreaManifest.ROUTE_OSM) io.github.jasondorjeshort.dystopo.packs.PackRoleZooms.VECTOR else io.github.jasondorjeshort.dystopo.packs.PackRoleZooms.DEM
+        private val covers = runCatching { app.tiles.packs }.getOrNull()?.regions?.mapNotNull {
+            when (route) { AreaManifest.ROUTE_DEM -> it.demCoverage; AreaManifest.ROUTE_OSM -> it.osmCoverage; else -> null }
+        }.orEmpty()
+        private val iv = SpanList()
+
+        /** Of those counted, in a pack; and T95: only at the version it was fetched at. */
+        var inPacks = 0L
+        var olderOnly = 0L
+
+        fun of(z: Int, y: Int, x0: Int, x1: Int): Long {
+            iv.clear()
+            for (c in covers) packSpan(c, role, z, y, x0, x1)?.let { iv.add(it.first, it.last) }
+            inPacks += iv.unionLength()
+            for (prefix in current) held.spans(prefix, ext, z, y, x0, x1, iv)
+            val now = iv.unionLength()
+            for (prefix in older) held.spans(prefix, ext, z, y, x0, x1, iv)
+            return iv.unionLength().also { olderOnly += it - now }
+        }
+    }
+
+    /** The tiles each unfinished area asks for, for [savedShare]: by its id, with the shape and the source they were made for. */
+    private val askedMemo = HashMap<String, Triple<AreaOfInterest, Boolean, BlockSet>>()
+
+    /**
+     * T573b: the part of unfinished [r] that is on the device ([savedPart]): of all tiles that its download asks for, whole blocks with their
+     * overview, which its taps are for too; not of the shape's own tiles as [coverage]. Null while the index is built, as there.
+     */
+    fun savedShare(r: Record): Double? {
+        val service = OnlineService.get(app)
+        val ask = keptAsk(r)
+        if (ask == null || !service.cache.ready) return null
+        val public = service.fetcher?.server == io.github.jasondorjeshort.dystopo.app.online.DirectSources.SERVER
+        val own = synchronized(askedMemo) { askedMemo[r.id] }?.takeIf { it.first === r.area && it.second == public }?.third ?: AreaLoop.asked(ask).also {
+            synchronized(askedMemo) {
+                if (askedMemo.size > 100) askedMemo.clear()
+                askedMemo[r.id] = Triple(r.area, public, it)
+            }
+        }
+        val here = BlockLayer.entries.associateWith { RowsHere(it.route, it.ext, r.source) }
+        return savedPart(own) { layer, z, y, x0, x1 -> here.getValue(layer).of(z, y, x0, x1) }
+    }
+
+    /**
      * What of [r] is on the device now: tiles present (in a pack, or in the cache under the area's source) out of
      * the manifest's tiles; a pack-backed area is complete while its pack is installed. T242: while the online cache's
      * index is built, `share` null, `why` [INDEXING] and `indexing` true, at once (it waited for the walk before).
@@ -1241,42 +1294,23 @@ object Areas : VersionPins {
         val cache = OnlineService.get(app).cache
         // T242: no waiting for the cache's index (minutes over a large cache): the share is unknown until it is whole.
         if (!cache.ready) return linkedMapOf("share" to null, "why" to INDEXING, "indexing" to true)
-        val packs = runCatching { app.tiles.packs }.getOrNull()
-        val held = OnlineService.get(app).heldReader
         var have = 0L
         var total = 0L
         var inPacks = 0L
         var olderOnly = 0L
         var rowCount = 0
         val perRoute = LinkedHashMap<String, Map<String, Long>>()
-        val iv = SpanList()
-        // T151: row by row. Per manifest row, the x spans the packs overlap, the spans cached at the current version and
-        // those cached only at an older version a pin holds; their unions give what the per-tile walk counted (a tile in a
-        // pack first, then cached now, then cached at the version it was fetched at), at the cost of rows and spans.
         for (item in m.items.filterIsInstance<TilesItem>()) {
             var h = 0L
             var t = 0L
-            val current = keyPrefixes(item.route, r.source, held = false)
-            val older = keyPrefixes(item.route, r.source, held = true) - current.toSet()
-            val (role, covers) = when (item.route) {
-                AreaManifest.ROUTE_DEM -> io.github.jasondorjeshort.dystopo.packs.PackRoleZooms.DEM to packs?.regions?.mapNotNull { it.demCoverage }.orEmpty()
-                AreaManifest.ROUTE_OSM -> io.github.jasondorjeshort.dystopo.packs.PackRoleZooms.VECTOR to packs?.regions?.mapNotNull { it.osmCoverage }.orEmpty()
-                else -> io.github.jasondorjeshort.dystopo.packs.PackRoleZooms.DEM to emptyList()
-            }
+            val here = RowsHere(item.route, item.ext, r.source)
             for ((z, set) in item.tiles) set.forEachRow { y, x0, x1 ->
                 rowCount++
                 t += x1 - x0 + 1
-                iv.clear()
-                for (c in covers) packSpan(c, role, z, y, x0, x1)?.let { iv.add(it.first, it.last) }
-                val p = iv.unionLength()
-                for (prefix in current) held.spans(prefix, item.ext, z, y, x0, x1, iv)
-                val pc = iv.unionLength()
-                for (prefix in older) held.spans(prefix, item.ext, z, y, x0, x1, iv)
-                val all = iv.unionLength()
-                h += all
-                inPacks += p
-                olderOnly += all - pc // T95: kept at the version it was fetched at
+                h += here.of(z, y, x0, x1)
             }
+            inPacks += here.inPacks
+            olderOnly += here.olderOnly
             perRoute[item.route] = mapOf("have" to h, "tiles" to t)
             have += h
             total += t

@@ -112,9 +112,10 @@ object RoadsRows {
      * The user's tap that fetches country [code]'s row (Offline maps' Get, the route card's, a new area's tap through
      * [afterAreaStart]): recorded as waiting and started now, or queued behind the area download running ([AreaDownload.startOrQueue]).
      * A row already on the phone is started again as its own row's Retry would. Over the public source's cap a tap brings what the cap allows.
-     * [byApp]: it comes with a new area and is no tap of its own (T573a).
+     * [with]: it comes with the tap on that new area and spends what the area leaves of its grant (T573b); what does not fit goes on with the
+     * next tap on the area, or on the row.
      */
-    fun get(code: String, byApp: Boolean = false): Map<String, Any?> {
+    fun get(code: String, with: String? = null): Map<String, Any?> {
         val c = Countries.byCode(code) ?: throw NoSuchElementException("no country '$code'")
         val area = RoadsLayer.roadsArea(c) ?: throw IllegalArgumentException("no area can hold ${c.name}")
         val fetcher = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).fetcher ?: throw IllegalStateException(AreaDownload.NO_SOURCE)
@@ -125,7 +126,7 @@ object RoadsRows {
         }
         val r = Areas.get(area.id) ?: throw IllegalStateException("the roads row of ${c.name} was not recorded")
         Log.i(TAG, "roads for long routes, ${c.name}: ${if (old == null) "new" else "again"} (${sizeOf(code)?.first} tiles)")
-        return linkedMapOf("country" to c.code, "id" to area.id) + AreaDownload.startOrQueue(r, byApp)
+        return linkedMapOf("country" to c.code, "id" to area.id) + AreaDownload.startOrQueue(r, byApp = with != null, with = with)
     }
 
     /**
@@ -141,7 +142,7 @@ object RoadsRows {
                 val queued = ArrayList<String>()
                 for (code in countriesOf(area)) {
                     if (code in have) continue
-                    runCatching { get(code, byApp = true) }.onSuccess { queued += code }.onFailure { Log.w(TAG, "roads for long routes, $code: not started: ${it.message}") }
+                    runCatching { get(code, with = area.id) }.onSuccess { queued += code }.onFailure { Log.w(TAG, "roads for long routes, $code: not started: ${it.message}") }
                 }
                 last = linkedMapOf("area" to area.id, "countries" to countriesOf(area), "held" to have.toList(), "started" to queued, "at" to System.currentTimeMillis())
             } catch (e: Exception) {

@@ -477,7 +477,8 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
     val (queued, cut) = OfflineMapList.waits(AreaDownload.queued, records, tidying)
     return OfflineMapList.Inputs(
         packs = packs, records = records, removals = Areas.removals,
-        coverage = counted.mapValues { (_, c) -> (c["share"] as? Number)?.toDouble() },
+        coverage = counted.mapValues { (_, c) -> (c["share"] as? Number)?.toDouble() } +
+            records.filter { it.id in counted && !it.isWhole && it.raise == null && !Areas.peakNames(it) }.associate { it.id to Areas.savedShare(it) }, // T573b
         jobs = manager.downloads.snapshot().mapNotNull { OfflineMapList.Job.of(it) },
         regionJob = runCatching { OfflineMapList.RegionJob.of(service.region.json(), now) }.getOrNull(),
         areaJob = AreaDownload.job?.let { j -> OfflineMapList.AreaJob(j.id, j.running, (j.json()["percent"] as? Number)?.toDouble(), j.isNew, wasDone = j.stateBefore == "done") },

@@ -173,7 +173,7 @@ internal class LoopRecords(
             book.update(r.id) {
                 it.copy(
                     state = if (it.isWhole) it.state else "downloading", error = null, pinned = true, source = app.server ?: it.source,
-                    versions = it.versions.ifEmpty { app.versions() }, autoResume = before.copy(failures = failures, stopped = null, runFrom = from, nextAt = 0L),
+                    versions = it.versions.ifEmpty { app.versions() }, autoResume = before.copy(failures = failures, stopped = null, runFrom = from, nextAt = 0L, foregroundRefusedAt = null),
                 )
             }
         }
@@ -225,7 +225,8 @@ internal class LoopRecords(
             val n = if (end.looked && !r.inBlocks) r.copy(byBlocks = true) else r
             if (size == null) n else if (whole) whole(n, size, moved, ms) else cut(n, size, end, ms)
         }
-        if (end.tap != null && r != null && (end.reason == Reconciler.Reason.GRANT || !r.cancelled && r.autoResume?.stopped == AutoResume.STOP_FAILURES)) asks.drop(area.id, end.tap)
+        // T573b: a spent tap that came with another's stays: the next tap on that area gives it a grant again.
+        if (end.tap != null && r != null && (end.reason == Reconciler.Reason.GRANT && end.tap.with == null || !r.cancelled && r.autoResume?.stopped == AutoResume.STOP_FAILURES)) asks.drop(area.id, end.tap)
         app.ended(area.id, r, end, auto)
     }
 
@@ -264,13 +265,13 @@ internal class LoopRecords(
     }
 
     /**
-     * On the public host: each unfinished area that would go on by itself, and that no tap asks for, waits for one. An older app waits too. Added
+     * On the public host: each unfinished area that would go on by itself, and that no tap with a grant left asks for, waits for one. An older app waits too. Added
      * detail is left for later instead. T573b: the row of one that waits already says how many taps are left, which its blocks know.
      */
     fun waitForTaps() {
         if (!app.public) return
         for (r in synchronized(lock) { book.records() }.orEmpty()) {
-            if (r.pack != null || r.opaque != null || asks.of(r.id) != null) continue
+            if (r.pack != null || r.opaque != null || asks.left(r.id, Reconciler.HOST)) continue
             if (goesOn(r, app.budgetMb)) book.update(r.id) {
                 if (it.raise != null) it.copy(state = "done", raise = it.raise.copy(deferred = true), error = null, autoResume = null)
                 else it.copy(state = it.cutState, error = WAITS_FOR_TAP, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, runFrom = null, nextAt = 0L), byBlocks = true)

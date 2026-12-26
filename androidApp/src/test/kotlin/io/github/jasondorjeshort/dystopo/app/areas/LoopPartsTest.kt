@@ -118,9 +118,9 @@ internal class LoopPartsTest {
         val asks = Asks(File(dir, "asks-${clock++}.json"), now = { clock })
         var disk = true
         val order = ArrayList<String>()
-        val taps = LoopTaps(book, app, LoopRecords(book, app, asks) { clock }) { id, by ->
+        val taps = LoopTaps(book, app, LoopRecords(book, app, asks) { clock }) { id, by, with ->
             order += "tap, the record is ${book.all.firstOrNull { it.id == id }?.state}"
-            if (disk) asks.tap(id, by)
+            if (disk) asks.tap(id, by, with)
             disk
         }
     }

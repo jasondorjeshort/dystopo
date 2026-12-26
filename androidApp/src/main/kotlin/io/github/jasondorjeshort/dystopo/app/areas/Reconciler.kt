@@ -335,7 +335,7 @@ internal class Reconciler(
     /**
      * The user asks for area [id], or the app does ([by]). A user's tap takes an earlier cancel back, in the record too and before it is stored:
      * a kill between the two leaves an area that is not cancelled, and a later cancel is never undone. False: it could not be stored, and nothing
-     * happens.
+     * happens. [with]: it comes with the tap on that area and spends its grant ([Asks.tap]).
      */
     fun tap(id: String, by: Asks.By = Asks.By.USER, with: String? = null): Boolean {
         var was = false
@@ -451,7 +451,7 @@ internal class Reconciler(
             all.count - lacking(o.dataset + o.version.name?.let { "@$it" }.orEmpty(), n.key, n.depth).count { (z, x, y) -> all.has(BlockTiles.index(n.key, z, x, y)) }
         } ?: 0
         val ground = a.asked?.let(::OwnGround)
-        return AreaStanding.of(s.ownAsked(id), plan, ::there, { isHeldBack(it, plan.offer(it)) }, ground = { ground!!.tiles(it.key, it.depth) }, known = { offers.isNotEmpty() }, speaks = a.done && a.pinned && !a.gated && a.settled)
+        return AreaStanding.of(s.ownAsked(id), plan, ::there, { isHeldBack(it, plan.offer(it)) }, ground = { ground!!.tiles(it.key, it.depth) }, known = { offers.isNotEmpty() }, speaks = a.done && a.pinned && !a.gated && a.settled, size = store::sizeOf)
     }
 
     /** The blocks [id] asks for, with how each stands; empty where [standing] is null. */
@@ -697,7 +697,9 @@ internal class Reconciler(
     private fun choose(s: Sets, src: LoopSource, passed: Set<String>): Choice? {
         fun may(a: LoopArea) = a.open && a.id !in passed
         val under = focus()
-        val taps = asks.all.filter { t -> t.area !in passed && s.areas[t.area]?.let { mayAsk(it, t.by == Asks.By.USER) } == true && (!src.public || asks.left(t.area, HOST)) }
+        val open = asks.all.filter { t -> t.area !in passed && s.areas[t.area]?.let { mayAsk(it, t.by == Asks.By.USER) } == true && (!src.public || asks.left(t.area, HOST)) }
+        // T573b: what an area's tap brought gets what the area leaves of the grant.
+        val taps = if (!src.public) open else open.filter { t -> open.none { it.area == t.with } }
         taps.minWithOrNull(compareBy({ stalls[it.area] ?: 0 }, { it.area !in under }))?.let { return Choice(s.areas.getValue(it.area), it, Cause.TAP) }
         if (src.public) return unsettled(s, src, passed)
         s.listing.areas.filter { may(it) && !it.done && it.resumes && it.pinned && it.id !in cancels }.minWithOrNull(compareBy({ stalls[it.id] ?: 0 }, { it.want.createdAt }, { it.id }))?.let { return Choice(it, null, Cause.RESUME) }

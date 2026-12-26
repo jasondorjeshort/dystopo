@@ -65,7 +65,7 @@ internal object AreaLoop {
     private val jobs = LoopJobs(progress, Around)
     private val pace = Pace(later = { at -> ResumeCheck.schedule(at, System.currentTimeMillis()) })
     private val maps = LoopMaps(::mounted, ::grounds)
-    private val taps by lazy { LoopTaps(Areas.loopBook, App, records) { id, by -> loop.tap(id, by) } }
+    private val taps by lazy { LoopTaps(Areas.loopBook, App, records) { id, by, with -> loop.tap(id, by, with) } }
 
     /** For a full phone, tiles that were only looked at make room; not while their index is still read, which would keep the list waiting. */
     private val releases by lazy {
@@ -89,16 +89,16 @@ internal object AreaLoop {
 
     /**
      * The user, or the app ([by]), asks for [area]; what [AreaDownload.start] answers. A new area is on the list at once and brings the roads for long
-     * routes of its countries, if the user asked for it.
+     * routes of its countries, if the user asked for it: they come [with] it and spend its grant.
      */
-    fun start(area: AreaOfInterest, name: String?, tripId: String?, contours: Boolean, by: Asks.By): Map<String, Any?> {
+    fun start(area: AreaOfInterest, name: String?, tripId: String?, contours: Boolean, by: Asks.By, with: String? = null): Map<String, Any?> {
         val fetcher = service.fetcher ?: throw IllegalStateException(AreaDownload.NO_SOURCE)
         val old = Areas.get(area.id)
         check(old?.opaque == null) { "area ${old?.name}: ${NeedsNewerApp.USER_SENTENCE}" }
         val label = name ?: area.name ?: old?.name ?: defaultName(area, java.time.LocalDate.now())
         val r = askedRecord(old, area, label, fetcher.server, System.currentTimeMillis(), tripId, contours)
         gate.tapped()
-        taps.start(r, by, counted = service.cache.ready && !AreaDownload.onMainThread())
+        taps.start(r, by, counted = service.cache.ready && !AreaDownload.onMainThread(), with = with)
         Log.i(TAG, "area ${r.name}: asked for by the ${by.key}")
         if (by == Asks.By.USER) {
             handOver(AreaDownload.TRIGGER_USER, r)
@@ -239,7 +239,7 @@ internal object AreaLoop {
 
     fun json(): Map<String, Any?> = linkedMapOf(
         "at" to at, "busy" to busy, "stopped" to isStopped, "waitsFor" to waitsFor?.name?.lowercase(), "building" to jobs.building, "opensAt" to opensAt, "runs" to runs.get(), "trouble" to trouble,
-        "taps" to asks.all.map { linkedMapOf("area" to it.area, "by" to it.by.key, "at" to it.atMs) },
+        "taps" to asks.all.map { linkedMapOf("area" to it.area, "by" to it.by.key, "at" to it.atMs, "with" to it.with) },
         "choose" to loop.choosing.json(), "unsettled" to loop.settling.json(),
         "releases" to releases.open.map { linkedMapOf("kind" to it.kind, "area" to it.record, "at" to it.at, "blocks" to it.blocks.walk().count()) },
     )

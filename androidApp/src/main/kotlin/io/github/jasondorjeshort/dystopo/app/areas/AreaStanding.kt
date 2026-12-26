@@ -35,7 +35,7 @@ import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
  * nothing of an update. [edges] lack only tiles that the area does not reach with its own shape ([OwnGround]), as after "less detail", whose
  * margin is wider, or after an upgrade: those tiles are fetched with the next tap or refresh and count in nothing else here, since nobody who
  * looks at the area lacks them. T573b: [mapLeft] map tiles of about [mapBytesLeft] bytes are still to fetch, edges and newer blocks too, which
- * is what the public host counts. [speaks]: the area's row goes by this; else by its record.
+ * is what the public host counts; once [MANY] map tiles have come, the bytes go by how large those are against the estimate. [speaks]: the area's row goes by this; else by its record.
  */
 class AreaStanding(
     val blocks: Int, val missing: Int, val lacking: Int, val newer: Int, val heldBack: Int, val tiles: Long, val tilesHeld: Long, val tilesDone: Long,
@@ -57,8 +57,11 @@ class AreaStanding(
     )
 
     companion object {
-        /** Of the blocks [own] by [plan]; [ground]: the tiles it reaches itself; [there]: how many of these tiles of a missing block are on the phone already; [known]: whether they show what is newer, asked last. */
-        fun of(own: BlockSet, plan: BlockPlan, there: (BlockNeed, BlockTiles) -> Int, heldBack: (BlockKey) -> Boolean, ground: (BlockNeed) -> BlockTiles, known: () -> Boolean, speaks: Boolean): AreaStanding {
+        /** So many map tiles say how large the others will be. */
+        private const val MANY = 300
+
+        /** Of the blocks [own] by [plan]; [size]: the bytes of a block's tiles in the store, 0 where a map has them; [ground]: the tiles it reaches itself; [there]: how many of these tiles of a missing block are on the phone already; [known]: whether they show what is newer, asked last. */
+        fun of(own: BlockSet, plan: BlockPlan, there: (BlockNeed, BlockTiles) -> Int, heldBack: (BlockKey) -> Boolean, ground: (BlockNeed) -> BlockTiles, known: () -> Boolean, speaks: Boolean, size: (BlockKey) -> Long = { 0L }): AreaStanding {
             var blocks = 0
             var missing = 0
             var lacking = 0
@@ -70,6 +73,9 @@ class AreaStanding(
             var done = 0L
             var mapLeft = 0L
             var mapBytesLeft = 0L
+            var came = 0L
+            var cameBytes = 0L
+            var cameEstimate = 0L
             val newerIn = HashSet<BlockLayer>()
             for ((key, depth) in own.walk()) {
                 val need = plan.needTo(key, depth)
@@ -80,6 +86,10 @@ class AreaStanding(
                 if (key.layer == BlockLayer.MAP && come > 0) {
                     mapLeft += come
                     mapBytesLeft += BlockRefreshPlan.estimate(need) * come / n
+                } else if (key.layer == BlockLayer.MAP) size(key).takeIf { it > 0 }?.let {
+                    came += n
+                    cameBytes += it
+                    cameEstimate += BlockRefreshPlan.estimate(need)
                 }
                 if (some < n) {
                     val itsOwn = ground(need)
@@ -106,6 +116,7 @@ class AreaStanding(
                     }
                 }
             }
+            if (came >= MANY) mapBytesLeft = Math.round(mapBytesLeft * (cameBytes.toDouble() / cameEstimate))
             return AreaStanding(blocks, missing, lacking, newer, back, tiles, has, done, newerIn.takeIf { known() }, speaks, edges, mapLeft, mapBytesLeft)
         }
     }
@@ -202,7 +213,7 @@ internal class AreaStandings(
         fun ofStore(key: BlockKey): List<BlockCopy> = store.copies(key).map { it.copy }.onEach { if (it.version.name == null && it.origin == BlockOrigin.SOURCE && it.dataset == offers[key.layer]?.dataset) unnamed = true }
         val plan = BlockPlan(commits, generation, at, copies = { k -> ofStore(k) + if (mounted == null) emptyList() else ofMaps(k) }, offer = { offers[it.layer] }, builtMs = BlockClock.WRITTEN_MS)
         val own = OwnGround(AreaAsk.of(r.area))
-        return AreaStanding.of(wanted.asks(r), plan, ::there, heldBack = { false }, ground = { own.tiles(it.key, it.depth) }, known = { r.blocksOnly && !unnamed && BlockLayer.entries.all { it in offers } }, speaks = r.goesByBlocks)
+        return AreaStanding.of(wanted.asks(r), plan, ::there, heldBack = { false }, ground = { own.tiles(it.key, it.depth) }, known = { r.blocksOnly && !unnamed && BlockLayer.entries.all { it in offers } }, speaks = r.goesByBlocks, size = store::sizeOf)
     }
 
     private companion object {
@@ -217,7 +228,15 @@ internal class AreaStandings(
  * T573b: the part of the tiles that [own] means which is on the phone, whatever its version and wherever it lies; [held]: how many of a row are.
  * So an unfinished area's share is counted over the tiles that its taps are for ([AreaStanding.mapLeft]). Null: it means none.
  */
-internal fun savedPart(own: BlockSet, held: (layer: BlockLayer, z: Int, y: Int, x0: Int, x1: Int) -> Long): Double? = null
+internal fun savedPart(own: BlockSet, held: (layer: BlockLayer, z: Int, y: Int, x0: Int, x1: Int) -> Long): Double? {
+    var has = 0L
+    for (layer in BlockLayer.entries) own.forEachRow(layer) { z, y, x0, x1 -> has += held(layer, z, y, x0, x1) }
+    val all = BlockLayer.entries.sumOf { own.tiles(it) }
+    return if (all == 0L) null else has.toDouble() / all
+}
+
+/** T573b: the bytes of the tiles of [key] in its newest block; 0: there is none. */
+internal fun BlockStore.sizeOf(key: BlockKey): Long = files(key).firstOrNull { !it.staged }?.let { bytesOf(it) } ?: 0L
 
 /** T573a: whether blocks can say how this area stands: it lies in them, or a map under it went ([Areas.Record.byBlocks]). */
 internal val Areas.Record.inBlocks: Boolean get() = pack == null && opaque == null && (blocksOnly || byBlocks)

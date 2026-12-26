@@ -170,11 +170,11 @@ object AreaDownload {
     /**
      * Downloads [area], or fetches what it lacks and renews what is older: its tap is stored, and it begins at once or when the areas before it are
      * done. A box goes to "Download this region" (its pack). [tripId]: the trip it was made for; [byApp]: no tap of the user's, so it ends no
-     * cancel's wait and brings no roads. `download` in the answer: its job, which may be about to begin; `queued` and `behind`: it waits for that area,
+     * cancel's wait and brings no roads; [with]: it comes with the user's tap on that area and spends its grant. `download` in the answer: its job, which may be about to begin; `queued` and `behind`: it waits for that area,
      * or for the count of the map tiles. Refused by the budget or by the public host's cap it throws, and its row says why.
      */
-    fun start(area: AreaOfInterest, name: String? = null, tripId: String? = null, contours: Boolean = false, byApp: Boolean = false): Map<String, Any?> {
-        if (area.shape !is AreaShape.Box) return AreaLoop.start(area, name, tripId, contours, if (byApp) Asks.By.APP else Asks.By.USER)
+    fun start(area: AreaOfInterest, name: String? = null, tripId: String? = null, contours: Boolean = false, byApp: Boolean = false, with: String? = null): Map<String, Any?> {
+        if (area.shape !is AreaShape.Box) return AreaLoop.start(area, name, tripId, contours, if (byApp) Asks.By.APP else Asks.By.USER, with)
         require(area.demMaxZoom == null) { "a box is a region pack, which holds one zoom range: leave out demMaxZoom, or draw an area for the medium detail" } // T157
         val b = area.bounds
         val region = OnlineService.get(app).region
@@ -182,7 +182,7 @@ object AreaDownload {
     }
 
     /** The same for an area on the list. */
-    fun startOrQueue(r: Areas.Record, byApp: Boolean = false): Map<String, Any?> = start(r.area, r.name, r.tripId, byApp = byApp)
+    fun startOrQueue(r: Areas.Record, byApp: Boolean = false, with: String? = null): Map<String, Any?> = start(r.area, r.name, r.tripId, byApp = byApp, with = with)
 
     /** The user cancels the download of [id], or whichever is at work; false: there is none. */
     fun cancel(id: String? = null): Boolean = AreaLoop.cancel(id)
@@ -248,11 +248,12 @@ object AreaDownload {
         val capRefusal: String? get() = if (direct && !byTaps) capRefusalLine(manifest.vectorTileCount.toLong(), lessDetailHelps(area)) else null
         /** T152: the budget's refusal: the heap no longer refuses an area ([AreaLimit]). T369: the cap's first, which no budget lifts. */
         val refusal: String? get() = capRefusal ?: if (userShape(area)) areaBudgetError(pinnedBytes, bytes, alreadyBytes, budgetMb) else budgetError(pinnedBytes, bytes, alreadyBytes, budgetMb)
-        /** T573b: the taps the whole of it takes on the public vector source; null with a server set, and for what the cap refuses. */
-        val taps: Int? get() = if (!direct || capRefusal != null) null else AreaLimit.taps(manifest.vectorTileCount.toLong(), manifest.vectorBytes).count
+
+        private val counted: AreaFetch? by lazy { fetch?.invoke() }
         val pastHeapLimit: Boolean get() = AreaLimit.pastHeap(tiles.toLong(), heapTiles)
 
-        fun json(): Map<String, Any?> = linkedMapOf(
+        /** [known]: what its download takes now, where the caller has it counted; else it is counted here, which is not for a thread that draws. */
+        fun json(known: AreaFetch? = null): Map<String, Any?> = linkedMapOf(
             "id" to area.id, "name" to area.name, "kind" to area.kind, "shape" to shapeName(area), "manifestVersion" to area.manifestVersion,
             "bytes" to bytes, "mb" to Math.round(bytes / 104_857.6) / 10.0, "tiles" to tiles, "estimated" to !manifest.bytesExact, "rows" to manifest.rowCount,
             "perRoute" to manifest.items.filterIsInstance<TilesItem>().associate { it.route to mapOf("tiles" to it.count, "bytes" to it.bytes, "zooms" to it.zooms?.let { z -> listOf(z.first, z.last) }) },
@@ -265,8 +266,13 @@ object AreaDownload {
             "cap" to linkedMapOf(
                 "direct" to direct, "vectorTiles" to manifest.vectorTileCount, "maxTiles" to AreaLimit.DIRECT_MAX_TILES, "maxBytes" to AreaLimit.DIRECT_MAX_BYTES,
                 "over" to (capRefusal != null), "refusal" to capRefusal,
-                "fetchTiles" to manifest.vectorTileCount.toLong(), "taps" to taps, "tapsLine" to taps?.let { tapsCardLine(manifest.vectorTileCount.toLong(), manifest.vectorBytes) }, // T573b
-            ),
+            ) + if (!direct || capRefusal != null) linkedMapOf("fetchTiles" to null, "taps" to null, "tapsLine" to null) else {
+                // T573b: the vector tiles its download takes, whole blocks with their overview, less what the phone holds; its own where nobody can say.
+                val f = known ?: counted
+                val tiles = f?.vectorTiles ?: manifest.vectorTileCount.toLong()
+                val size = f?.vectorBytes ?: manifest.vectorBytes
+                linkedMapOf("fetchTiles" to tiles, "taps" to AreaLimit.taps(tiles, size).count, "tapsLine" to tapsCardLine(tiles, size))
+            },
             // T152: past the tile cache index's comfortable size the download still proceeds (ADR 0041 §3's T152 note).
             "pastHeapLimit" to pastHeapLimit, "heapTiles" to heapTiles.takeIf { it != Long.MAX_VALUE },
             // T140 (ADR 0041 §3, §5): what the sheet shows before anything starts.
@@ -319,6 +325,7 @@ object AreaDownload {
             area, m, if (fromServer != null) "server" else "phone", pinned, own, AppSettings.pinnedCacheMb, bytesPerMs = speed, lessDetail = less, mediumDetail = medium,
             heapTiles = heapTiles(), manifestMs = if (fromServer == null) System.currentTimeMillis() - t0 else null, pinnedPartial = pinnedPartial,
             direct = fetcher.server == DirectSources.SERVER, // T369
+            fetch = { fetchNow(area) }, // T573b
         )
     }
 

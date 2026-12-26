@@ -213,9 +213,10 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   a large area holds its whole shape as a downloaded one does. With `older=dem` and `dem=1` the elevation tiles are copied and the
  *   manifest keeps the shape's estimated elevation item, so an Update's budget check counts the net change against real bytes. `GET /areas/rows`' row of such an area, older in `dem` alone with its vector tiles held, reads
  *   "Update available" (or "Update queued" while it waits) without the earlier run's reason, and its Update or Retry runs elevation only.
- * - T573b (ADR 0089), an area that takes several taps in direct mode: `POST /areas/plan` `cap.taps` (how many the whole area takes; null with a
- *   server set and for what the cap refuses) and `cap.tapsLine` (the Download card's sentence, null for one tap); `GET /areas/picker` `taps` and
- *   `tapsLine`, of what is not on the phone yet. `POST /areas/download` starts it, as the card does.
+ * - T573b (ADR 0089), an area that takes several taps in direct mode: `POST /areas/plan` `cap.fetchTiles` (the vector tiles its download takes
+ *   now: whole blocks with their overview, less what is on the phone; `vectorTiles` are the shape's own), `cap.taps` (how many taps those take;
+ *   all three null with a server set and for what the cap refuses) and `cap.tapsLine` (the Download card's sentence, null for one tap); `GET
+ *   /areas/picker` `taps` and `tapsLine`, by the same count. `POST /areas/download` starts it, as the card does.
  * - T573b, an area an older app saved in parts (ADR 0074): its record is read as one area: `partial` and stopped for the `cap` between two parts,
  *   as any download when one was under way, `done` during an Update; `heldInPart` while some of it is on the phone. The fixtures: `POST
  *   /areas/download?...&parts=before` records the area as a build before there were parts did (`state=` done by default, nothing fetched), and
