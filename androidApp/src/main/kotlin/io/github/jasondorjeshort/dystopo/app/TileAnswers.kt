@@ -63,7 +63,7 @@ class TileAnswers(
                 // T568: lines and shade that did not fetch their elevation themselves are made from what was held as they were asked for,
                 // and what landed under them meanwhile, where nothing was or another copy, is not in them.
                 (kind == "contours" || kind == "shade") && (pick != null || !fetched) -> was
-                // A copy that took another's place while the tile was made may not be in it; where there was none the tile fetched it itself.
+                // A copy that took another's place while the tile was made may not be in it, nor an area's that came where none was; a browsed one there the tile fetched itself.
                 else -> ServedTiles.sure(was, now)
             }
             // T602: lines and shade made on the online path ask the network themselves for the elevation they read ([ServedTiles.note]).

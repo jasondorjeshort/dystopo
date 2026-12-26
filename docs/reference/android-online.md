@@ -186,7 +186,8 @@ goes by when it was fetched), for the pick, the terrain reads and the blend at i
   waited is looked for when the view moves. An area that came or went never waits. T568: each tile that
   MapLibre asks for as its source is made again is noted anew. One it did not ask for it may no longer draw, or may have taken from its
   store: that note stays (`passed`) and counts only what an area brings or takes away, not a browsed tile that lands. Both refreshes load
-  the new source ahead, and what is asked for from then on counts in full (`loadingAhead`). The fetch behind a map's elevation tile asks the phone first
+  the new source ahead, and what is asked for from then on counts in full (`loadingAhead`). An area's tile that lands while a wider zoom is
+  answered in its place is not noted as drawn (`ServedTiles.sure`), so it is drawn at the next look. The fetch behind a map's elevation tile asks the phone first
   (`HeldTiles.heldBehind`, which reads the tile, on the prefetch pool: one whose file is gone is fetched, and an area's counts whatever source it came
   from). Only a tile that draws something else makes a refresh (`Landing`): one found on the phone makes none, and neither does one
   whose bytes are the map's own, as a map's edge tiles stored whole are (both `behind.dem.nothingNew`). Before, every launch at a

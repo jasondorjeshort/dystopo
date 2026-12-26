@@ -264,9 +264,11 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
 
         /**
          * What a tile is noted with that was asked for when [was] answered it and made by when [now] did: a copy that took another's place
-         * meanwhile may not be in it, so the one before; where there was none, the tile fetched it itself.
+         * meanwhile may not be in it, so the one before. Where there was none, the tile fetched a browsed one itself, but an area's comes by
+         * its download, and the tile may have been answered from a wider zoom: none, at the price of one redraw where the download took the
+         * very tile the view fetched. Not so for [Copy.ticks]: [now] has what they were turned by.
          */
-        fun sure(was: List<Copy>, now: List<Copy>): List<Copy> = now.mapIndexed { i, c -> was.getOrNull(i)?.takeIf { it.id != null } ?: c }
+        fun sure(was: List<Copy>, now: List<Copy>): List<Copy> = now.mapIndexed { i, c -> was.getOrNull(i)?.takeIf { it.id != null || c.of == Of.AREA && !c.ticks } ?: c }
 
         /** The longest a tile waits for a refresh that is coming ([stale]): longer than a batch waits for its slow fetches and the map takes to draw it. */
         const val WAIT_MS = 30_000L
