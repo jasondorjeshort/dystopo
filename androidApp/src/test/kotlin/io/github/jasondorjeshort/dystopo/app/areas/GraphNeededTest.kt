@@ -38,6 +38,14 @@ class GraphNeededTest {
         assertEquals(listOf(AreaRouting.Owed("a0001", "missing")), AreaRouting.graphNeeded(listOf(a), mapOf("a0001" to GraphFiles(false, BuildMark(stamp(a), BuildMark.BUILT)))))
     }
 
+    /** T573b: the pieces of an area that is not finished are built as routes use them; the notified stage has it once, when it is. */
+    @Test
+    fun anAreaThatIsNotFinishedOwesNothing() {
+        val part = record("a0001").copy(state = "partial")
+        assertEquals(emptyList(), AreaRouting.graphNeeded(listOf(part), emptyMap()))
+        assertEquals(listOf(AreaRouting.Owed("a0001", "missing")), AreaRouting.graphNeeded(listOf(part.copy(state = "done")), emptyMap()))
+    }
+
     @Test
     fun aGraphBuiltAtAnotherStampIsStale() {
         val a = record("a0001")

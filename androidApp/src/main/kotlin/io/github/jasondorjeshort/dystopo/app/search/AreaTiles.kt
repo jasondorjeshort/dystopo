@@ -53,6 +53,9 @@ object AreaTiles {
     /** What of [r]'s tiles is held, for the names of what is made from them: another when they are others. Of an unfinished one its whole blocks. */
     fun heldKey(r: Areas.Record): String = if (keptAsTiles(r)) "${r.tiles}:${r.bytes}:${r.downloadMs}" else "${whole.of(r).name}::"
 
+    /** What the search was built from of [r]: another when a run is due at once. */
+    fun searchKey(r: Areas.Record): String = "${r.id}|${versionsKey(r)}|${heldKey(r)}"
+
     /**
      * Pure: [r] is an area kept as tiles (the filter [Areas.lookupHoldings] applies, [Areas.keptWhole]). T386: also while a raise
      * of detail downloads, waits (Later) or was cut short, since the area holds its old detail whole meanwhile; the index's

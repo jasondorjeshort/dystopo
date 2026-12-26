@@ -1204,9 +1204,9 @@ internal enum class ReplanStep { RUN, HOLD, DROP }
  * T559: the card's route when it was answered without build [id] ([name] as the user knows it): its ends, mode, route ([planId], null
  * for a failure) and [line]; [blamed]: the line says that a build goes on, not another reason. T578b: [blocks] to build before that,
  * where [id] is a download's ([GraphBuilds.downloadId]); [standing]: what it was planned on ([RoutePlanner.standing]); [course]: how far
- * it came in building what its searches met.
+ * it came in building what its searches met. T573b: [brings]: that download brings ground on its way ([RouteBlocks.coming]).
  */
-internal class ReplanWait(val id: String, val name: String, val from: RouteOrigin.End, val to: RouteOrigin.End, val travel: TravelMode, val routeName: String, val planId: String?, val line: String?, val blamed: Boolean = true, val blocks: Set<Square> = emptySet(), val standing: Any? = null, val course: RouteSteps.Course = RouteSteps.Course()) {
+internal class ReplanWait(val id: String, val name: String, val from: RouteOrigin.End, val to: RouteOrigin.End, val travel: TravelMode, val routeName: String, val planId: String?, val line: String?, val blamed: Boolean = true, val blocks: Set<Square> = emptySet(), val standing: Any? = null, val course: RouteSteps.Course = RouteSteps.Course(), val brings: Boolean = false) {
     /** The same route waiting for another build. */
     fun on(id: String, name: String) = ReplanWait(id, name, from, to, travel, routeName, planId, line, blamed, standing = standing, course = course)
 

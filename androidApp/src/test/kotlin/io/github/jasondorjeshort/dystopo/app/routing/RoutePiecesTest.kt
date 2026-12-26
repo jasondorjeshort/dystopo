@@ -261,6 +261,47 @@ class RoutePiecesTest {
         }
     }
 
+    /** Every block an unfinished area asks for is its own, whole or not: a route waits for the download there, and what a refresh held back there is freed. */
+    @Test
+    fun anUnfinishedAreasBlocksAreAllItAsksFor() {
+        val p = Paused(Phone(Copy("src", map = false).fill(west)), unfinished(0.01, 1.99))
+        assertEquals(setOf(west), p.squares)
+        assertTrue(p.whole.all(p.r).containsAll(both), "${p.whole.all(p.r)}")
+    }
+
+    /** While an area downloads, a block more is no reason to bring the search up to date at once; the area's end is. */
+    @Test
+    fun aDownloadAtWorkIsNoNewAreaToTheSearch() {
+        val r = unfinished(0.01, 1.99)
+        val key = io.github.jasondorjeshort.dystopo.app.search.AreaTiles::searchKey
+        assertEquals(key(r), key(r.copy(tiles = r.tiles + 40, bytes = r.bytes + 4_000)))
+        assertNotEquals(key(r), key(r.copy(state = "done")))
+        assertNotEquals(key(r.copy(state = "done")), key(r.copy(state = "done", tiles = r.tiles + 40)))
+    }
+
+    /** One look over an unfinished area of 2,900 blocks, the heights with it. */
+    @Test
+    fun aLookOverALargeAreaIsShort() {
+        val n = 54
+        val shape = AreaShape.Box(WebMercator.xToLon(px + 0.01, 11), WebMercator.yToLat(py + n - 0.01, 11), WebMercator.xToLon(px + n - 0.01, 11), WebMercator.yToLat(py + 0.01, 11))
+        val r = Record("src", "Large", AreaOfInterest(shape, 8, 14, "Large", 13), 5L, state = "partial", source = "src")
+        val list = listOf(r)
+        var generation = 0L
+        var asks = 0
+        val held = HashMap<BlockKey, HeldBlock>()
+        val w = Whole({ k -> asks++; held.getOrPut(k) { HeldBlock.of(k, listOf(HeldPart(BlockCopy("src", "src", k.holds, 1), BlockTiles.whole(k, k.holds), setOf("area:src")))) } }, { generation }, { list }, { generation * 1_000_000 })
+        val ms = List(4) {
+            generation++
+            asks = 0
+            val t = System.nanoTime()
+            val whole = w.of(r, wait = true).squares.size
+            assertTrue(whole >= n * n, "$whole")
+            (System.nanoTime() - t) / 1_000_000
+        }
+        println("a look over ${n * n} blocks: $ms ms, $asks blocks asked for")
+        assertTrue(ms.last() < 5_000, "$ms ms")
+    }
+
     /** The UI thread gets what was last known, and while tiles come the blocks are not looked through again each time. */
     @Test
     fun theUiThreadWaitsForNoLook() {

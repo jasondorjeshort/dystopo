@@ -70,6 +70,15 @@ class RoutesOnUseTest {
         assertTrue(RouteBlocks.awaits(drive = true, connected = true, pieces = 10, leftMs = ten))
     }
 
+    /** T573b: what a download still brings on the straight way between the ends, and only that. */
+    @Test
+    fun theGroundThatADownloadBringsOnTheWay() {
+        val line = (0..5).map { sq(it, 0) }
+        val asked = setOf(sq(1, 0), sq(2, 0), sq(3, 0), sq(2, 1))
+        assertEquals(listOf(sq(2, 0), sq(3, 0)), RouteBlocks.coming(line, asked, whole = setOf(sq(1, 0))))
+        assertEquals(emptyList(), RouteBlocks.coming(line, asked, whole = asked))
+    }
+
     @Test
     fun aSearchThatGivesUpSaysSo() {
         val c = RouteBlocks.chain(listOf(sq(0, 0)), listOf(sq(500, 0)), { it.y == 700 }, most = 100)

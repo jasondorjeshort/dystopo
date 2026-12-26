@@ -119,6 +119,9 @@ class WholeBlocks(
         return l?.blocks ?: NONE
     }
 
+    /** Every block that unfinished area [r] asks for, whole or not. */
+    fun all(r: Areas.Record): Set<Square> = of(r).squares
+
     private fun look(r: Areas.Record): Blocks {
         val at = generation()
         val began = clock()
