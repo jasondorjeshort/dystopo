@@ -119,7 +119,7 @@ class BlockMigrationTest {
         private val wants = WantedBlocks { list }
 
         fun copies(r: Areas.Record, c: Map<String, List<String>> = mapOf("osm" to osm, "dem" to demCopies), cover: () -> Map<Int, TileSet> = { coverOf(r) }) =
-            AreaCopies(r, c, held, cover, { ledger.records(it) }, { null }, r.state == "done", null)
+            AreaCopies(r, c, held, cover, { ledger.records(it) }, { null }, r.state == "done" || r.heldInPart)
 
         /** The tiles alone, or as a download walks them ([wholeCells]). */
         var wholeCells = false

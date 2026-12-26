@@ -41,9 +41,8 @@ internal class AreaCopies(
     private val records: (CellKey) -> List<CellRecord>?,
     /** The tiles its download fetched, across its runs, where that is kept. */
     private val log: () -> FetchedLog?,
-    /** Whether the area is held whole ([Areas.keptWhole]), and where its parts go only so far ([Areas.heldCells]). */
+    /** Whether the area is held whole ([Areas.keptWhole]), or an older app saved a part of it ([Areas.Record.heldInPart]): every loose tile it asks for is its own. */
     private val kept: Boolean,
-    private val part: ((Int, Int, Int) -> Boolean)?,
 ) {
     private val a: AreaOfInterest = r.area
     private val cover by lazy(cover)
@@ -64,7 +63,7 @@ internal class AreaCopies(
     /** Whether a loose tile at z/x/y counts whoever fetched it: see [looseTilesOf]. */
     private fun whole(layer: BlockLayer, z: Int, x: Int, y: Int): Boolean {
         val top = r.heldArea.let { if (layer == BlockLayer.ELEVATION) it.demMaxZoom ?: it.maxZoom else it.maxZoom }
-        return kept && z <= top && part?.invoke(z, x, y) != false
+        return kept && z <= top
     }
 
     private fun recorded(cell: CellKey, version: String): Boolean? = records(cell)?.any { it.version == version && it.fetchedAtMs > 0 }
@@ -90,8 +89,8 @@ internal class AreaCopies(
     /**
      * The loose tiles of [copy] in block [key] that are this area's own and not only viewed inside it:
      * - none for an area whose tiles are all in blocks ([Areas.Record.blocksOnly]);
-     * - every one it asks for where the area is held whole, as before T572a: what a finished area answers does not change; and while
-     *   the ledger cannot say;
+     * - every one it asks for where the area is held whole, as before T572a: what a finished area answers does not change; where an older app
+     *   saved a part of it, which it may have done before there was a ledger; and while the ledger cannot say;
      * - else those in a cell the ledger has as fetched at the copy's version (a view leaves no date), those of a block that is there
      *   whole (a trunk tile is one), and those its download's log names.
      */
@@ -185,7 +184,7 @@ internal class AreaCopies(
     }
 
     private fun rank(copy: String, key: BlockKey, inBlocks: BlockTiles, own: BlockTiles, files: List<Int>): Int {
-        val old = inBlocks.count == 0 && whole(key.layer, key.z, key.x, key.y)
+        val old = !r.heldInPart && inBlocks.count == 0 && whole(key.layer, key.z, key.x, key.y)
         if (key.layer == BlockLayer.ELEVATION) return when {
             old -> dem!!.maxZoom // a finished area's loose tiles rank as before T572a: by the zoom it asked for
             key.isTrunk -> maxOf(files.maxOrNull() ?: 0, if (own.count > 0) dem!!.maxZoom else 0)

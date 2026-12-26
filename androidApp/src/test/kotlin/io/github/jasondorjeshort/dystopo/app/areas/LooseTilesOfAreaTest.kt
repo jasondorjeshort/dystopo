@@ -80,7 +80,7 @@ class LooseTilesOfAreaTest {
     private fun copies(r: Areas.Record, osm: List<String> = listOf(this.osm), dem: List<String> = listOf(this.dem), ledger: Boolean = true, log: FetchedLog? = null, reader: BothStores = held) = AreaCopies(
         r, mapOf("osm" to osm, "dem" to dem), reader, { AreaPins.cover(r.area) },
         { c -> if (!ledger) null else dates.filterKeys { it.first == c }.map { (k, at) -> CellRecord(c, k.second, at) } },
-        { log }, r.state == "done", null,
+        { log }, r.state == "done" || r.heldInPart,
     )
 
     private fun put(copy: String, z: Int, x: Int, y: Int, schema: MapSchema? = MapSchema.OUTDOORS) {
@@ -354,7 +354,7 @@ class LooseTilesOfAreaTest {
     fun elevationBesideWhatADownloadTakesIsNoLooseTile() {
         val a = AreaOfInterest(AreaShape.Box(WebMercator.xToLon(330.3, 11), WebMercator.yToLat(720.35, 11), WebMercator.xToLon(330.35, 11), WebMercator.yToLat(720.3, 11)), 8, 14, "Paradise", null)
         val r = Areas.Record(a.id, "Paradise", a, 500, state = "done", source = "s")
-        val c = AreaCopies(r, mapOf("osm" to listOf(osm), "dem" to listOf(dem)), held, { Areas.pinCover(a) }, { emptyList() }, { null }, true, null)
+        val c = AreaCopies(r, mapOf("osm" to listOf(osm), "dem" to listOf(dem)), held, { Areas.pinCover(a) }, { emptyList() }, { null }, true)
         fun marked(copy: String, z: Int, x: Int, y: Int): Boolean {
             put(copy, z, x, y)
             assertTrue(Areas.pinCover(a).getValue(z).contains(x, y), "$z/$x/$y is asked for")
@@ -407,7 +407,6 @@ class LooseTilesOfAreaTest {
         assertFalse(mark(done.copy(state = "partial")))
         assertTrue(mark(done.copy(state = "partial", blocksOnly = true)))
         assertFalse(mark(done.copy(state = "partial", blocksOnly = true), looseLeft = true), "a loose tile may be the only copy")
-        assertFalse(mark(done.copy(parts = Areas.Record.Parts(3, 1, started = false))), "parts of it are to come")
     }
 
     /**

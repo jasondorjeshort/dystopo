@@ -148,7 +148,7 @@ internal class MovingArea(
     /** [Rest] among the loose tiles of [names], whoever fetched them. It reads the index's rows alone. */
     fun rest(loose: HeldReader, names: Collection<String>): Rest {
         val blocks = LinkedHashSet<BlockKey>()
-        var sum = listOf(r.state, r.raise != null, r.parts?.held, r.area.id, r.source, r.versions).toString().fold(FNV) { h, c -> (h xor c.code.toLong()) * FNV_PRIME }
+        var sum = listOf(r.state, r.raise != null, if (r.heldInPart) 1 else null, r.area.id, r.source, r.versions).toString().fold(FNV) { h, c -> (h xor c.code.toLong()) * FNV_PRIME }
         fun add(n: Int) { sum = (sum xor n.toLong()) * FNV_PRIME }
         val spans = SpanList()
         for (layer in BlockLayer.entries) for (copy in (reads[layer.route].orEmpty() + names.filter { it.substringAfter('/').substringBefore('@') == layer.route }).distinct().sorted()) {

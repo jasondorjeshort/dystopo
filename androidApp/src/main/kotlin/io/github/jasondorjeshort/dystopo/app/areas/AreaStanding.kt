@@ -156,7 +156,7 @@ internal class AreaStandings(
         val offers = offered()
         val mounted = maps(r.area.bounds)?.takeUnless { RoadsLayer.roadsOnly(r.area) }
         val at = now()
-        val from = listOf(r.area, r.source, r.versions, r.pinned, r.state, r.raise, r.parts, r.blocksOnly, r.byBlocks, want.generation, offers, mounted?.id, at / HOUR_MS, round())
+        val from = listOf(r.area, r.source, r.versions, r.pinned, r.state, r.raise, r.blocksOnly, r.byBlocks, want.generation, offers, mounted?.id, at / HOUR_MS, round())
         val changes = store.changes
         synchronized(kept) { kept[r.id] }?.takeIf { it.from == from && (it.changes == changes || at - it.at in 0 until REST * it.took) }?.let { return it.standing }
         val t0 = System.nanoTime()
@@ -217,7 +217,7 @@ internal class AreaStandings(
 internal val Areas.Record.inBlocks: Boolean get() = pack == null && opaque == null && (blocksOnly || byBlocks)
 
 /** T573a: whether they say it for its row: one that is finished and kept. Any other's record knows more: why it stopped, what waits. */
-internal val Areas.Record.goesByBlocks: Boolean get() = inBlocks && pinned && state == "done" && raise == null && parts?.let { it.saved < it.count || it.updating } != true
+internal val Areas.Record.goesByBlocks: Boolean get() = inBlocks && pinned && state == "done" && raise == null
 
 /**
  * T573a: the areas among [all] whose rows go by their blocks from now on, since a map that lay over [ground] is gone. A finished area that

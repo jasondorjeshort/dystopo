@@ -216,14 +216,12 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  * - T573b (ADR 0089), an area that takes several taps in direct mode: `POST /areas/plan` `cap.taps` (how many the whole area takes; null with a
  *   server set and for what the cap refuses) and `cap.tapsLine` (the Download card's sentence, null for one tap); `GET /areas/picker` `taps` and
  *   `tapsLine`, of what is not on the phone yet. `POST /areas/download` starts it, as the card does.
- * - T417 (ADR 0074), an area an older app saved in parts: `POST /areas/download?...&parts=before` records it as a build before T417 did (no `parts`, `state=`
- *   done by default, nothing fetched), for the migration. Each record carries `parts` (`count`, `saved`, `started`, `updating`,
- *   `passVersions`) while it is in parts; `GET /areas/{id}` adds `partsDetail` (the record's figures, `states` per part: `saved`,
- *   the record's state for the part started, `waiting`; and the cut: `zoom`, `range`, per part `vectorTiles`, `vectorBytes`,
- *   `rectangles`), null for an area in one part. `GET /areas/rows`' row reads "Part k of n saved" ("Part k of n updated" during an Update) with the action "Download part
- *   k+1" ("Update part k+1"), run by `POST /areas/rows/action`; `GET /areas/resume` `why` `tap` for a record whose next part waits.
+ * - T573b, an area an older app saved in parts (ADR 0074): its record is read as one area: `partial` and stopped for the `cap` between two parts,
+ *   as any download when one was under way, `done` during an Update; `heldInPart` while some of it is on the phone. The fixtures: `POST
+ *   /areas/download?...&parts=before` records the area as a build before there were parts did (`state=` done by default, nothing fetched), and
+ *   `parts=older[&count=3][&saved=1][&started=1][&updating=1]` as one with parts did.
  * - T434 (ADR 0073, the roads rows; [RoadsRows]): `GET /areas/roads` gives `rows` (each roads row on the phone: `country`, `name`,
- *   `id`, `state`, `bytes`, `tiles`, `parts`, `error`), `offers` (each country an area touches with no row: `country`, `name`, `tiles`,
+ *   `id`, `state`, `bytes`, `tiles`, `error`), `offers` (each country an area touches with no row: `country`, `name`, `tiles`,
  *   `bytes`), `holders` (the areas the offers come from, with the countries each touches) and `lastAreaStart` (the last new area's
  *   tap: `area`, `countries`, `held`, `started`). `POST /areas/roads/get?country=<code>` is the offer's Get (as `POST
  *   /areas/rows/action?id=app:roads:<code>&action=Get (about …)`): the row recorded and started, or queued behind a download. `GET
@@ -233,8 +231,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   409 with no online source), and B is made again as after a download: answers `id`, `country`, `copied`, `tilesOfRow`, `bytes`,
  *   `ms` and the record; `DELETE /areas/{id}` removes it.
  * - T464 (ADR 0074's amendment): the fixture `POST /areas/download?...&parts=capped` records an area as its
- *   first download left it at the 50 MB (in parts: "Part 1 of n stopped at 50 MB", "Continue part 1"; else "Part saved",
- *   "Continue"), nothing fetched.
+ *   first download left it at the 50 MB of one tap ("0% saved", "Continue"), nothing fetched.
  * - T573a (ADR 0089; by cell before it, T443b, T443c): `GET /areas/cells[?id=<area>][&tile=<osm|dem>/<z>/<x>/<y>]` gives `ledger`, the record of
  *   the loose tiles by cell (`state` loading, ready, building or failed, `why`, the file's and the live records' bytes, `cells`, `records`,
  *   `heapBytes`, `head` {`follows`, `pending`} (the rule in `docs/reference/android-online.md`), `appends`, `flushes`, `syncs`, `compactions`,
@@ -390,7 +387,7 @@ object AreaRoutes {
         if (r.method == "GET" && m.groupValues[2].isEmpty()) Areas.removals.firstOrNull { it.record.id == id }?.let { return Response.json(removalJson(it)) } // T221
         val rec = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
         return when (r.method to m.groupValues[2]) {
-            "GET" to "" -> Response.json(rec.json() + mapOf("olderThanSource" to Areas.outdated(rec), "standing" to Areas.standing(rec)?.json(), "coverage" to Areas.coverage(rec), "manifest" to Areas.manifest(rec.id)?.summary(), "partsDetail" to Areas.partsJson(rec))) // T417
+            "GET" to "" -> Response.json(rec.json() + mapOf("olderThanSource" to Areas.outdated(rec), "standing" to Areas.standing(rec)?.json(), "coverage" to Areas.coverage(rec), "manifest" to Areas.manifest(rec.id)?.summary()))
             "GET" to "/manifest" -> Response.json(Areas.manifest(rec.id)?.json() ?: throw NoSuchElementException("area $id has no manifest (a pack-backed area: see its pack)"))
             "POST" to "/pin" -> Response.json(TripCorridors.userPin(rec.id, r.query["on"] != "0").json()) // T130: on a trip's corridor, also Keep offline or Stop keeping
             "POST" to "/retry" -> Response.json(retry(rec), 202) // T106: the card's Retry (a download again)
@@ -764,15 +761,19 @@ object AreaRoutes {
 
     private fun download(r: Request): Map<String, Any?> {
         val (tripId, area) = area(r)
-        // T417: `parts=before` records it as a build before T417 left a large area (no `parts`, `state=` done by default), nothing fetched.
+        // T417: `parts=before` records it as a build before there were parts did (`state=` done by default), nothing fetched.
         when (r.query["parts"]) {
             "before" -> return recordBefore(area, r.query)
+            "older" -> return AreaDownload.recordCapped( // T573b
+                area, r.query["name"] ?: area.name ?: "Saved in parts",
+                linkedMapOf("count" to (r.query["count"]?.toIntOrNull() ?: 3), "saved" to (r.query["saved"]?.toIntOrNull() ?: 1), "started" to (r.query["started"] == "1"), "updating" to (r.query["updating"] == "1")),
+            )
             "capped" -> return AreaDownload.recordCapped(area, r.query["name"] ?: area.name ?: "Stopped at the cap") // T464: the sweep's frame
         }
         return AreaDownload.start(area, r.query["name"], tripId, contours = r.query["contours"] == "1")
     }
 
-    /** T417: `POST /areas/download?parts=before`: [area] recorded as before T417 (no `parts`), its manifest saved, nothing fetched. */
+    /** T417: `POST /areas/download?parts=before`: [area] recorded as a build before there were parts did, its manifest saved, nothing fetched. */
     private fun recordBefore(area: AreaOfInterest, q: Map<String, String>): Map<String, Any?> {
         val fetcher = OnlineService.get(DystopoApp.instance).fetcher ?: throw IllegalStateException("no online source in use")
         check(Areas.get(area.id) == null) { "area ${area.id} is on the phone already" }
@@ -780,7 +781,7 @@ object AreaRoutes {
         val name = q["name"] ?: area.name ?: "Before parts"
         Areas.saveManifest(m)
         Areas.put(Areas.Record(id = area.id, name = name, area = area.withName(name), createdAt = System.currentTimeMillis(), state = q["state"] ?: "done", source = fetcher.server, estimateBytes = m.bytes, tiles = m.tileCount))
-        return linkedMapOf("id" to area.id, "vectorTiles" to m.vectorTileCount, "record" to Areas.get(area.id)?.json(), "partsDetail" to Areas.partsJson(Areas.get(area.id)!!))
+        return linkedMapOf("id" to area.id, "vectorTiles" to m.vectorTileCount, "record" to Areas.get(area.id)?.json())
     }
 
     /** The area a request names (JSON body, `trip=`, or query parameters) and the trip it is for. */

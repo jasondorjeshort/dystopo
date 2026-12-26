@@ -39,8 +39,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *   foreground trigger skip the backoff's wait (the user is there), never the stop or the cancel. T386: a raise of detail the
  *   user left for later ([Areas.Record.Raise.deferred]: Later, or a raise stopped) is never started here, at a launch or after;
  *   only its Start on the row does. A raise started and cut short resumes as any unfinished download does.
- * - **A part waits for its tap** (T417, ADR 0074): an area downloaded in parts never starts its next part here; only a part a
- *   tap started and that was cut short (a stall, a pause, the app closed) goes on, as any download does.
+ * - **What a tap allowed is not passed** (T417, ADR 0074; ADR 0089): on the public map source an area whose tap is spent waits for the next one;
+ *   only what a tap still allows, cut short by a stall, a pause or the app closed, goes on, as any download does.
  * - **No record holds the others** (T407): one refused at its start (the cap, the budget, no source) is passed over in the same
  *   check and the next ready one starts.
  *
@@ -344,7 +344,7 @@ internal fun unfinished(r: Areas.Record): Boolean = r.pack == null && r.opaque =
 
 /**
  * T151: the cheap check's decision over [records] (in memory): each unfinished one with its reason (`running`, `ending`,
- * `cancelled`, `tap` (T417: an area in parts whose next part waits for its tap; a part cut short resumes as any download), `deferred` (T386: a raise of detail left for later), `stopped`, `refused`, `refused now` (T407: [refusedNow], tried in
+ * `cancelled`, `deferred` (T386: a raise of detail left for later), `stopped`, `refused`, `refused now` (T407: [refusedNow], tried in
  * this check and refused, so the next goes), `backoff`, `ready`), the oldest `ready` one to start when no job runs ([live] null), the
  * earliest backoff's end, and the running job when something waits for it. [userPresent] (app start, foreground) skips the
  * backoff's wait; a budget refusal waits for another [budgetMb]. T369: one over the public vector source's cap waits
@@ -361,7 +361,6 @@ internal fun decide(records: List<Areas.Record>, live: String?, now: Long, budge
         val why = when {
             r.id == live -> "running"
             r.cancelled -> "cancelled"
-            r.parts?.started == false -> "tap" // T417 (ADR 0074): the next part of an area in parts starts only by its tap
             r.id in refusedNow -> "refused now" // T407: tried in this check and refused: the next one goes
             r.raise?.deferred == true -> "deferred" // T386: a raise the user left for later starts only by its Start
             a?.stopped == AutoResume.STOP_FAILURES -> "stopped"
@@ -415,7 +414,6 @@ internal fun graphTrigger(triggers: List<String>, appOnScreen: Boolean): Boolean
  */
 internal fun resumeLine(r: Areas.Record, now: Long, byItself: Boolean = true, opensAt: Long? = null, stopped: Boolean = false): String? {
     if (r.pack != null || r.opaque != null || r.cancelled || r.state != "partial" || r.autoResume?.stopped != null) return null
-    if (r.parts?.started == false) return null // T417: the next part waits for its tap
     return goesOnLine(maxOf(r.autoResume?.nextAt ?: 0L, opensAt ?: 0L), now, byItself, stopped, r.autoResume?.foregroundRefusedAt != null)
 }
 
@@ -471,7 +469,7 @@ internal class Coalescer(private val execute: (Runnable) -> Unit, private val ru
  * download's notification ("Updating <name>", "N MB of today's 1 GB"; no channel of its own, ADR 0071 §5); here is which areas take part, and
  * the days that are left.
  *
- * - **Takes part**: an area that is whole, not a map's row, not one this app cannot read, nor one with a raise of detail or with parts, nor one
+ * - **Takes part**: an area that is whole, not a map's row, not one this app cannot read, nor one with a raise of detail, nor one
  *   that stopped at the public source's cap (T464's follow-up: it waits for its tap). An unfinished download is a tap's and the resume's.
  * - **A day at a time** (the owner): at today's limit the refresh stops after the blocks in hand and the area stays whole; it goes on the next
  *   local day ([TRIGGER_MIDNIGHT] while the app stays open, else at the next opening). [days] gives each area's "Updating over about N days"
@@ -507,7 +505,7 @@ object AutoRefresh {
 
     /** An area record the automatic refresh keeps (see the object comment). */
     internal fun refreshable(rec: Areas.Record): Boolean =
-        rec.pack == null && rec.opaque == null && rec.state == "done" && rec.raise == null && rec.parts == null && !rec.cancelled &&
+        rec.pack == null && rec.opaque == null && rec.state == "done" && rec.raise == null && !rec.cancelled &&
             rec.autoResume?.stopped != AutoResume.STOP_CAP && !io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(rec)
 
     /** `GET /areas/refresh`: the settings, the day's count, each area's days and the job's part of it. */

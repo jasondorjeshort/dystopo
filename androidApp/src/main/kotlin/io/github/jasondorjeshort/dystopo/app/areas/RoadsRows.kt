@@ -15,14 +15,14 @@ import java.util.concurrent.ConcurrentHashMap
  * the z7 major-roads tiles layer B is built from ([RoadsLayer]).
  *
  * - **A row is an area record** of the country's polygon at z7 alone ([RoadsLayer.roadsArea], named by the country), downloaded by
- *   [AreaDownload] as any area is: the public source's cap and its parts (ADR 0074: a country past 3,000 tiles or 50 MB downloads in
- *   parts, each started by a tap), the budget, the notification, Remove. Its tiles carry no elevation and no margin
+ *   [AreaDownload] as any area is: the public source's limit (a country past 3,000 tiles or 50 MB takes several taps), the budget, the
+ *   notification, Remove. Its tiles carry no elevation and no margin
  *   ([AreaDownload.localManifest]). It is listed under "Downloaded by the app" ([OfflineMapList.roadsRow]) and is never a map for
  *   search or layer A ([io.github.jasondorjeshort.dystopo.app.search.AreaTiles.areas] leaves it out). [isRoadsRow] tells one by its
  *   id, which is the country polygon's own: one row per country, shared by every area in it.
  * - **A new area's tap** ([AreaDownload.start] of a new area by the user) brings the rows of the countries
  *   its shape touches ([afterAreaStart], [RoadsLayer.countriesTouching]) that the phone lacks: each recorded and queued behind the
- *   area's download, so the same tap starts them (one part each; a row in parts then offers its next part's button).
+ *   area's download, so the same tap starts them (as much of each as one tap allows; its row then offers Continue).
  * - **An area held from before** whose countries have no row offers each as [offers] ([OfflineMapList.ROADS_GET]: "Get (about 28
  *   MB)"), fetched only on that tap ([get]); the route card's offer (T448) reads the same list from `GET /route/status` `roads`.
  *
@@ -87,7 +87,7 @@ object RoadsRows {
      */
     fun holders(records: List<Areas.Record>): List<Areas.Record> = records.filter { r ->
         r.pack == null && r.opaque == null && r.area.shape !is AreaShape.Box && !RoadsLayer.roadsOnly(r.area) &&
-            !Areas.peakNames(r) && (Areas.keptWhole(r) || Areas.partsHeld(r))
+            !Areas.peakNames(r) && (Areas.keptWhole(r) || r.heldInPart)
     }
 
     /** The roads rows among [records], with their countries. */
@@ -159,7 +159,7 @@ object RoadsRows {
     fun afterAreaRemoved(removed: Areas.Record): List<String> {
         if (isRoadsRow(removed) || RoadsLayer.roadsOnly(removed.area)) return emptyList()
         val all = Areas.all()
-        val unfinished = rows(all).filter { (r, _) -> !Areas.keptWhole(r) && !Areas.partsHeld(r) }
+        val unfinished = rows(all).filter { (r, _) -> !Areas.keptWhole(r) && !r.heldInPart }
         if (unfinished.isEmpty()) return emptyList()
         val wanted = all.filter { r -> r.pack == null && r.opaque == null && countryOf(r) == null && !RoadsLayer.roadsOnly(r.area) && r.area.shape !is AreaShape.Box && !Areas.peakNames(r) }
             .flatMap { runCatching { countriesOf(it.area) }.getOrDefault(emptyList()) }.toSet()
@@ -183,7 +183,7 @@ object RoadsRows {
     /** `GET /areas/roads`: the rows held, the offers, the last area's countries. */
     fun json(records: List<Areas.Record> = Areas.all()): Map<String, Any?> = linkedMapOf(
         "rows" to rows(records).map { (r, c) ->
-            linkedMapOf("country" to c.code, "name" to c.name, "id" to r.id, "state" to r.state, "bytes" to r.bytes, "tiles" to r.tiles, "parts" to r.parts?.json(), "error" to r.error)
+            linkedMapOf("country" to c.code, "name" to c.name, "id" to r.id, "state" to r.state, "bytes" to r.bytes, "tiles" to r.tiles, "error" to r.error)
         },
         "offers" to offers(records).map { it.json() },
         "holders" to holders(records).map { r -> linkedMapOf("id" to r.id, "name" to r.name, "countries" to runCatching { countriesOf(r.area) }.getOrNull()) },

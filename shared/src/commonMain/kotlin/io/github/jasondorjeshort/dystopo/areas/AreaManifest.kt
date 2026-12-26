@@ -228,8 +228,7 @@ data class AreaManifest(
 
     /**
      * T443g (ADR 0060, build step 3): the tiles of every [TilesItem] as cells of [source] (the tile source's cache key, as
-     * [CellKey.source] names it), each with the mask of the tiles this manifest wants of it. A part's manifest
-     * ([AreaParts.manifest]) gives its own cut of the cells its edge crosses. The same tiles as [walk] visits, so the counts
+     * [CellKey.source] names it), each with the mask of the tiles this manifest wants of it. The same tiles as [walk] visits, so the counts
      * the cap reads ([tileCount], [vectorTileCount]) are the masks' bits: cells change the order, never what is planned.
      */
     fun cells(source: String): CellSet = Cells.ofItems(source, items.filterIsInstance<TilesItem>())

@@ -1159,14 +1159,14 @@ object AreaRouting {
         fun archive(): GraphTileArchive? = state?.takeIf { it.status == "ready" }?.archive
 
         /**
-         * The z7 tiles the phone's areas hold now ([Areas.keptWhole] or with parts held; not a sky view's read; at z7 among their held
+         * The z7 tiles the phone's areas hold now ([Areas.keptWhole], or a part an older app saved; not a sky view's read; at z7 among their held
          * zooms, so the roads rows and the areas at z7 alone): each tile present under its record's keys, the first record that holds it.
          */
         fun held(): Held {
             val read = HashMap<Long, Pair<Areas.Record, List<String>>>()
             val versions = ArrayList<String>()
             val recs = Areas.all().filter { r ->
-                r.pack == null && r.opaque == null && !Areas.peakNames(r) && (Areas.keptWhole(r) || Areas.partsHeld(r)) &&
+                r.pack == null && r.opaque == null && !Areas.peakNames(r) && (Areas.keptWhole(r) || r.heldInPart) &&
                     r.heldArea.osmZooms()?.contains(RoadsLayer.ZOOM) == true
             }
             for (r in recs) {

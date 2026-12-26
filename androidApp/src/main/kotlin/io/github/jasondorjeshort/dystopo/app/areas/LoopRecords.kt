@@ -172,7 +172,7 @@ internal class LoopRecords(
             }
             book.update(r.id) {
                 it.copy(
-                    state = if (it.isWhole) it.state else "downloading", error = null, pinned = true, source = app.server ?: it.source, parts = null,
+                    state = if (it.isWhole) it.state else "downloading", error = null, pinned = true, source = app.server ?: it.source,
                     versions = it.versions.ifEmpty { app.versions() }, autoResume = before.copy(failures = failures, stopped = null, runFrom = from, nextAt = 0L),
                 )
             }
@@ -236,7 +236,7 @@ internal class LoopRecords(
 
     /** [r] after a pass that left nothing to fetch. While a raise waits this says it of the detail held. */
     private fun whole(r: Areas.Record, size: Size, moved: Boolean, ms: Long): Areas.Record = r.copy(
-        state = "done", error = null, cursor = null, autoResume = null, parts = null, raise = r.raise?.takeIf { it.deferred },
+        state = "done", error = null, cursor = null, autoResume = null, heldInPart = false, raise = r.raise?.takeIf { it.deferred },
         bytes = size.held.bytes, tiles = size.held.tiles, estimateBytes = size.estimate, versions = if (moved) r.versions else app.versions(), downloadMs = if (ms == 0L) r.downloadMs else (r.downloadMs ?: 0L) + ms,
     )
 
@@ -265,28 +265,16 @@ internal class LoopRecords(
 
     /**
      * On the public host: each unfinished area that would go on by itself, and that no tap asks for, waits for one. An older app waits too. Added
-     * detail is left for later instead. An area that an older app saved in parts has its parts as blocks: what is left of it waits as one, on
-     * a server too.
+     * detail is left for later instead. T573b: the row of one that waits already says how many taps are left, which its blocks know.
      */
     fun waitForTaps() {
+        if (!app.public) return
         for (r in synchronized(lock) { book.records() }.orEmpty()) {
             if (r.pack != null || r.opaque != null || asks.of(r.id) != null) continue
-            val waits = goesOn(r, app.budgetMb) && app.public
-            if (!waits && r.parts == null) {
-                // T573b: one that an older app stopped waits already; its row says how many taps are left, which its blocks know.
-                if (app.public && OfflineMapList.capWaits(r) && !r.inBlocks) book.update(r.id) { it.copy(byBlocks = true) }
-                continue
-            }
-            val stop = (r.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, runFrom = null, nextAt = 0L)
-            book.update(r.id) {
-                when {
-                    it.isWhole || it.cancelled -> it.copy(parts = null, state = it.state)
-                    waits && it.raise != null -> it.copy(state = "done", raise = it.raise.copy(deferred = true), error = null, autoResume = null)
-                    waits -> it.copy(state = it.cutState, parts = null, error = WAITS_FOR_TAP, autoResume = stop, byBlocks = true)
-                    it.parts?.started == false -> it.copy(state = it.cutState, parts = null, error = it.error ?: WAITS_FOR_TAP.takeIf { app.public }, autoResume = stop)
-                    else -> it.copy(state = it.cutState, parts = null)
-                }
-            }
+            if (goesOn(r, app.budgetMb)) book.update(r.id) {
+                if (it.raise != null) it.copy(state = "done", raise = it.raise.copy(deferred = true), error = null, autoResume = null)
+                else it.copy(state = it.cutState, error = WAITS_FOR_TAP, autoResume = (it.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, runFrom = null, nextAt = 0L), byBlocks = true)
+            } else if (OfflineMapList.capWaits(r) && (r.error == null || !r.inBlocks)) book.update(r.id) { it.copy(error = it.error ?: WAITS_FOR_TAP, byBlocks = true) }
         }
     }
 
@@ -298,14 +286,14 @@ internal class LoopRecords(
     }
 }
 
-/** T573a: whether [this] is finished: all of it was fetched once, at the detail it holds. A started raise is not, nor an area in parts before its last. */
-internal val Areas.Record.isWhole: Boolean get() = state == "done" && raise?.deferred != false && parts?.let { it.updating || it.saved >= it.count } != false
+/** T573a: whether [this] is finished: all of it was fetched once, at the detail it holds. A started raise is not. */
+internal val Areas.Record.isWhole: Boolean get() = state == "done" && raise?.deferred != false
 
 /** T573a: nothing of [this] was ever asked for, though the budget may have refused it at its turn: its next run is a new download, not an update. */
 internal val Areas.Record.isNew: Boolean get() = AreaDownload.neverStarted(if (state == "partial") copy(state = "pending") else this)
 
-/** T573a: a record that is asked for: what an earlier try left on it goes. The parts of an area saved in parts are its blocks. */
-internal fun Areas.Record.tapped(): Areas.Record = copy(error = null, autoResume = null, parts = null)
+/** T573a: a record that is asked for: what an earlier try left on it goes. */
+internal fun Areas.Record.tapped(): Areas.Record = copy(error = null, autoResume = null)
 
 /** T573a: the state of a record that nothing runs for. */
 private val Areas.Record.cutState: String get() = if (isWhole) state else "partial"
@@ -314,7 +302,7 @@ private val Areas.Record.stoppedLine: String get() = if (isWhole) UPDATE_STOPPED
 
 /** T573a: whether an unfinished [r] goes on without being asked, on a server; [budgetMb]: the budget now. Pure, tested. */
 internal fun goesOn(r: Areas.Record, budgetMb: Long): Boolean =
-    r.pack == null && r.opaque == null && !Areas.peakNames(r) && !r.isWhole && !r.cancelled && r.raise?.deferred != true && r.parts?.started != false &&
+    r.pack == null && r.opaque == null && !Areas.peakNames(r) && !r.isWhole && !r.cancelled && r.raise?.deferred != true &&
         r.state in setOf("pending", "downloading", "partial") && r.autoResume.let { it?.stopped == null || it.stopped == AutoResume.STOP_REFUSED && it.budgetMb != budgetMb }
 
 /** T573a: the line of a tap that has spent its 3,000 map tiles, as [capContinueLine] says it of the 50 MB. */

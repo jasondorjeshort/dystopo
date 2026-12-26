@@ -149,7 +149,6 @@ class AreaStandingTest {
         pending = emptySet()
         for (x in listOf(
             r.copy(pinned = false), r.copy(state = "downloading"), r.copy(state = "partial"), r.copy(raise = Areas.Record.Raise(8, 12, 12, deferred = true)),
-            r.copy(parts = Areas.Record.Parts(3, 1)), r.copy(parts = Areas.Record.Parts(3, 1, updating = true)),
         )) assertFalse(standings.of(x)!!.speaks, "$x")
         // A source that does not say its versions: what is missing is known, what is newer is not.
         offered = offered - BlockLayer.MAP

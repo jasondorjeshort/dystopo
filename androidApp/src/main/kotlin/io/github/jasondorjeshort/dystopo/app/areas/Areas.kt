@@ -108,11 +108,6 @@ object Areas : VersionPins {
          */
         val raise: Raise? = null,
         /**
-         * T417 (ADR 0074): an area downloaded in parts in direct mode ([Parts]: how many, how many saved, whether the part after
-         * them is started). Written only when set; a record without it (every record before T417) is one part (ADR 0033).
-         */
-        val parts: Parts? = null,
-        /**
          * T572a (ADR 0089): every map and elevation tile of the area lies in blocks: no loose one is its own ([AreaCopies]) or
          * pinned by it. Written only when set; a record without it (every one before T572a, and any an older app changed since:
          * its save drops it, and its download makes loose tiles) may have loose tiles.
@@ -161,7 +156,6 @@ object Areas : VersionPins {
             if (contours) m["contours"] = true // T170: only when set, so other records are written as before
             if (off) m["off"] = true // T342: the same
             raise?.let { m["raise"] = it.json() } // T386: the same
-            parts?.let { m["parts"] = it.json() } // T417: the same
             if (blocksOnly) m["blocksOnly"] = true // T572a: the same
             if (moved) m["moved"] = true // T572b: the same
             if (byBlocks) m["byBlocks"] = true // T573a: the same
@@ -192,43 +186,6 @@ object Areas : VersionPins {
             }
         }
 
-        /**
-         * T417 (ADR 0074): a large area in direct mode, cut into [count] parts ([io.github.jasondorjeshort.dystopo.areas.AreaParts],
-         * stable for the area). Parts are saved in order: the first [saved] are held; the part after them (index [saved]) is
-         * running or cut short when [started], else it waits for its tap ("Download part k+1"). [updating]: the pass is an Update
-         * of an area held whole (it stays whole meanwhile, at mixed versions until the last part); else the first download.
-         * [passVersions]: the source's versions when the pass's first part started; the last part records them only if the
-         * source still serves them. The part running has its manifest in `<id>.part.json` (its cursor's).
-         */
-        data class Parts(val count: Int, val saved: Int = 0, val started: Boolean = false, val updating: Boolean = false, val passVersions: Map<String, Map<String, String>>? = null) {
-            /** The parts the map and search read: all of them during an Update (the area is whole), else those saved. */
-            val held: Int get() = if (updating) count else saved
-
-            /** The state of each part: `saved`, then the record's [state] for a started part (else `waiting`), then `waiting`. */
-            fun states(state: String): List<String> = (0 until count).map { k ->
-                when {
-                    k < saved -> "saved"
-                    k == saved && started -> state
-                    else -> "waiting"
-                }
-            }
-
-            fun json(): Map<String, Any?> = linkedMapOf<String, Any?>("count" to count, "saved" to saved, "started" to started, "updating" to updating).also { m ->
-                passVersions?.let { m["passVersions"] = it }
-            }
-
-            companion object {
-                /** Null when [m] is not one (the record then reads as one part). */
-                fun parse(m: Map<*, *>): Parts? {
-                    val n = (m["count"] as? Number)?.toInt()?.takeIf { it > 0 } ?: return null
-                    val pv = (m["passVersions"] as? Map<*, *>)?.mapNotNull { (k, v) ->
-                        if (k !is String || v !is Map<*, *>) null else k to v.mapNotNull { (a, b) -> if (a is String && b is String) a to b else null }.toMap()
-                    }?.toMap()
-                    return Parts(n, ((m["saved"] as? Number)?.toInt() ?: 0).coerceIn(0, n), m["started"] == true, m["updating"] == true, pv)
-                }
-            }
-        }
-
         companion object {
             /**
              * T140 (ADR 0041 §2): checks the record's `version`, then its area's `kind`, then the fields. A record that
@@ -237,11 +194,30 @@ object Areas : VersionPins {
             @Suppress("UNCHECKED_CAST")
             fun parse(m: Map<String, Any?>): Record = try {
                 AreaManifest.checkVersion((m["version"] as? Number)?.toInt() ?: 1)
-                read(m, AreaOfInterest.parse(m["area"] as? Map<String, Any?> ?: throw IllegalArgumentException("area record without area")))
+                val r = read(m, AreaOfInterest.parse(m["area"] as? Map<String, Any?> ?: throw IllegalArgumentException("area record without area")))
+                (m["parts"] as? Map<*, *>)?.let { ofParts(r, it) } ?: r
             } catch (e: IllegalArgumentException) {
                 opaqueOf(m, e.message ?: "unreadable")
             } catch (e: ClassCastException) {
                 opaqueOf(m, "unreadable: ${e.message}")
+            }
+
+            /**
+             * T573b (ADR 0089): [r] with the [parts] in which an older app saved a large area (T417: `count`, how many are `saved`, whether the
+             * next one was `started`, whether they were those of an Update, `updating`), as one area. An Update leaves it whole, and what is
+             * still older is asked for again. Between two parts it waits for a tap, as it did; one under way is as any download cut short.
+             */
+            private fun ofParts(r: Record, parts: Map<*, *>): Record {
+                val count = (parts["count"] as? Number)?.toInt() ?: 0
+                if (count <= 0 || r.raise != null) return r
+                val saved = (parts["saved"] as? Number)?.toInt() ?: 0
+                if (parts["updating"] == true || saved >= count) return r.copy(state = "done", error = null, cursor = null, autoResume = null)
+                val n = r.copy(state = if (r.state == "done") "partial" else r.state, heldInPart = saved > 0 && !r.blocksOnly)
+                return when {
+                    r.cancelled -> n.copy(state = "cancelled")
+                    parts["started"] == true -> n
+                    else -> n.copy(state = "partial", autoResume = (r.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, runFrom = null, nextAt = 0L))
+                }
             }
 
             /** T140: [m] kept as it is, pinned by its record-level `bounds` and `zooms`; throws when it has no id or bounds. */
@@ -281,7 +257,6 @@ object Areas : VersionPins {
                 contours = m["contours"] == true, // T170
                 off = m["off"] == true, // T342: absent reads on
                 raise = (m["raise"] as? Map<*, *>)?.let { Raise.parse(it) }, // T386: absent reads none
-                parts = (m["parts"] as? Map<*, *>)?.let { Parts.parse(it) }, // T417: absent reads one part
                 blocksOnly = m["blocksOnly"] == true, // T572a: absent reads loose tiles too
                 moved = m["moved"] == true, // T572b
                 byBlocks = m["byBlocks"] == true, // T573a
@@ -440,10 +415,9 @@ object Areas : VersionPins {
         val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { byOutline(it) && !peakNames(it) && !RoadsRows.routingOnly(it) }.map { r -> // T403; T434: a roads row is routing data, no map; T572a: [areasByTiles]
             val sets = java.util.concurrent.ConcurrentHashMap<Int, TileSet>()
             val a = r.heldArea // T386: what it holds whole while a raise waits or runs
-            val parts = heldCells(r) // T417: an area in parts, where its parts are saved
             HeldHere.Holding(
                 r.name, HeldHere.Kind.AREA, a.bounds, a.maxZoom, a.demMaxZoom ?: a.maxZoom, routing = false,
-                cells = { z, x, y -> sets.getOrPut(z) { io.github.jasondorjeshort.dystopo.areas.TileCover.of(a, z) }.contains(x, y) && parts?.invoke(z, x, y) != false }, // T417
+                cells = { z, x, y -> sets.getOrPut(z) { io.github.jasondorjeshort.dystopo.areas.TileCover.of(a, z) }.contains(x, y) },
             )
         }.also { heldAreas = all to it }
         return maps + areas + areasByTiles(all)
@@ -492,7 +466,7 @@ object Areas : VersionPins {
         lookupAreas?.let { if (it.list === all && it.versions == versions) return it.holdings }
         val areas = all.filter { it.pack == null && it.opaque == null && !peakNames(it) && !RoadsRows.routingOnly(it) } // T403; T434: a roads row is routing data, no map
         val copies = areas.map { r -> listOf(AreaManifest.ROUTE_DEM, AreaManifest.ROUTE_OSM).associateWith { copiesOf(r, it) } }
-        val from = areas.mapIndexed { i, r -> listOf(r.id, r.name, r.area, copies[i], r.blocksOnly, keptWhole(r), r.raise, r.parts?.held) } // T572a: what decides whose a loose tile is
+        val from = areas.mapIndexed { i, r -> listOf(r.id, r.name, r.area, copies[i], r.blocksOnly, keptWhole(r), r.raise, r.heldInPart) } // T572a: what decides whose a loose tile is
         val was = lookupAreas
         val holdings = if (was != null && was.from == from) was.holdings else areas.mapIndexed { i, r -> areaHolding(r, copies[i]) }
         lookupAreas = AreaHoldings(all, versions, from, holdings)
@@ -517,7 +491,7 @@ object Areas : VersionPins {
     /** T572a: which tiles on the phone are [r]'s ([AreaCopies]), by what the record says now. */
     internal fun areaCopies(r: Record, copies: Map<String, List<String>> = listOf(AreaManifest.ROUTE_DEM, AreaManifest.ROUTE_OSM).associateWith { copiesOf(r, it) }, cover: () -> Map<Int, TileSet> = { pinCover(r.area) }): AreaCopies {
         val service = OnlineService.get(app)
-        return AreaCopies(r, copies, service.heldReader, cover, { k -> service.cells.takeIf { it.ready }?.records(k) }, { AreaDownload.fetchedLogOf(r.id) }, keptWhole(r), heldCells(r))
+        return AreaCopies(r, copies, service.heldReader, cover, { k -> service.cells.takeIf { it.ready }?.records(k) }, { AreaDownload.fetchedLogOf(r.id) }, keptWhole(r) || r.heldInPart)
     }
 
     /**
@@ -857,44 +831,7 @@ object Areas : VersionPins {
      * T386: a record kept whole for the lookups: a finished one, or one whose raise waits or runs (at its held zooms, [Record.heldArea]).
      * T407: or one whose elevation update runs or waits to go on (its vector tiles current, its older elevation kept until then).
      */
-    fun keptWhole(r: Record): Boolean = r.pack == null && r.opaque == null && (r.state == "done" || r.raise != null || AreaDownload.updatingElevation(r.id) || partsHeld(r))
-
-    /**
-     * T417: [r] is an area in parts with at least one part held ([Record.Parts.held]): the map and search read it where its parts
-     * are held ([heldCells]), whatever its state while the next part downloads.
-     */
-    fun partsHeld(r: Record): Boolean = r.pack == null && r.opaque == null && (r.parts?.held ?: 0) > 0
-
-    /** T417: the cut of [r]'s parts, made again only when its manifest changes; null for a record in one part. */
-    fun partsOf(r: Record): io.github.jasondorjeshort.dystopo.areas.AreaParts? {
-        val p = r.parts ?: return null
-        val m = manifest(r.id) ?: return null
-        synchronized(partsMemo) { partsMemo[r.id]?.takeIf { it.first === m }?.let { return it.second } }
-        val cut = io.github.jasondorjeshort.dystopo.areas.AreaParts.of(m).takeIf { it.count == p.count } ?: return null
-        synchronized(partsMemo) { partsMemo[r.id] = m to cut }
-        return cut
-    }
-
-    /** T417: [r]'s parts for the debug routes (`GET /areas/{id}` `partsDetail`): its figures, each part's state and the cut; null in one part. */
-    fun partsJson(r: Record): Map<String, Any?>? {
-        val p = r.parts ?: return null
-        return linkedMapOf<String, Any?>("count" to p.count, "saved" to p.saved, "started" to p.started, "updating" to p.updating, "held" to p.held, "states" to p.states(r.state)) +
-            (partsOf(r)?.json()?.minus("count") ?: mapOf("cut" to "no manifest, or its cut gives another count"))
-    }
-
-    private val partsMemo = HashMap<String, Pair<AreaManifest, io.github.jasondorjeshort.dystopo.areas.AreaParts>>()
-
-    /**
-     * T417: whether a tile z/x/y of [r] is held as far as its parts go, as a test made once (the cut read now): null for a record
-     * in one part or held whole, else true for a tile in a saved part.
-     */
-    fun heldCells(r: Record): ((Int, Int, Int) -> Boolean)? {
-        val p = r.parts ?: return null
-        if (p.held >= p.count) return null
-        if (p.held <= 0) return { _, _, _ -> false }
-        val cut = partsOf(r) ?: return null
-        return { z, x, y -> cut.held(z, x, y, p.held) }
-    }
+    fun keptWhole(r: Record): Boolean = r.pack == null && r.opaque == null && (r.state == "done" || r.raise != null || AreaDownload.updatingElevation(r.id))
 
     /**
      * T403: [r] keeps an online read of peak names (`OnlinePeaks.isPeakRecord`): a row of its own kind, listed in Offline maps
@@ -937,7 +874,7 @@ object Areas : VersionPins {
             letGo(ReleaseLog.Kind.DETAIL, old.id, done = { coverMemo.remove(old.id); AreaLoop.renamed(old.id, id) }) { all -> // a tap that waits goes along
                 val now = checkNotNull(all.firstOrNull { it.id == old.id }) { "no area '${old.id}'" }
                 check(id == old.id || all.none { it.id == id }) { DETAIL_TAKEN }
-                n = now.copy(id = id, area = area.withName(now.name), state = "done", raise = raise, cursor = null, autoResume = null, error = null, cancelled = false, parts = null) // T417: a new detail is cut again at its next tap
+                n = now.copy(id = id, area = area.withName(now.name), state = "done", raise = raise, cursor = null, autoResume = null, error = null, cancelled = false, heldInPart = false)
                 book.rekeyed(old.id, id) // T444c: the same want, edited (its local id kept; a raise held in `holding`)
                 saveManifest(manifest)
                 if (old.id in detailOpen) detailOpen = detailOpen + id
@@ -1725,6 +1662,6 @@ internal const val START_NOT_SAVED = "The phone could not save the start of this
 
 /** Pure, tested: [Areas.markBlocks]' rule for [r] as its run left it; [anyLoose]: [AreaCopies.anyLoose]. */
 internal fun blocksOnlyAfter(r: Areas.Record, looseLeft: Boolean, anyLoose: () -> Boolean): Boolean {
-    val whole = r.state == "done" && r.raise == null && r.parts?.let { it.saved < it.count } != true
+    val whole = r.state == "done" && r.raise == null
     return if (whole) !anyLoose() else r.blocksOnly && !looseLeft
 }

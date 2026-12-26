@@ -37,7 +37,7 @@ class TripCorridorStatusTest {
     @Test
     fun onlyARefusalReadsNotDownloaded() {
         fun line(r: RecordView) = corridorStatus(1000, false, false, null, r, null, m)
-        for (waits in listOf(WAITS_FOR_TAP, capTilesLine(OfflineMapList.CONTINUE), capContinueLine(OfflineMapList.CONTINUE), capContinueLine(OfflineMapList.continuePart(2)))) {
+        for (waits in listOf(WAITS_FOR_TAP, capTilesLine(OfflineMapList.CONTINUE), capContinueLine(OfflineMapList.CONTINUE), capContinueLine("Continue part 2"))) {
             assertEquals(CorridorStatus("partial", "Not downloaded yet, ${km()} each side", listOf("retry", "stop")), line(rec("partial", bytes = 0L, error = waits)))
             assertEquals(CorridorStatus("partial", "Downloaded in part, ${km()} each side", listOf("retry", "stop")), line(rec("partial", error = waits)))
         }

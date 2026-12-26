@@ -12,7 +12,6 @@ import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
-import io.github.jasondorjeshort.dystopo.areas.AreaParts
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.AssetItem
@@ -329,7 +328,7 @@ object AreaDownload {
      * [RoadsRows.get]): its first run is a new download (its word Downloading), not an update. One that the budget refused at its turn: [isNew].
      */
     internal fun neverStarted(r: Areas.Record): Boolean =
-        r.state == "pending" && r.bytes == 0L && r.tiles == 0 && r.cursor == null && r.downloadMs == null && r.parts == null && r.versions.isEmpty()
+        r.state == "pending" && r.bytes == 0L && r.tiles == 0 && r.cursor == null && r.downloadMs == null && r.versions.isEmpty()
 
     /**
      * T106: an area updated from a new source (the phone's server changed) no longer needs what it held under the old
@@ -350,10 +349,6 @@ object AreaDownload {
     // T417
     /** T417: where an earlier version's part under way kept its manifest (its tiles alone), beside the area's whole one. */
     fun partManifestFile(id: String): java.io.File = java.io.File(Areas.manifestFile(id).parentFile, "$id.part.json")
-
-    private fun savePartManifest(m: AreaManifest) {
-        runCatching { partManifestFile(m.id).writeText(MiniJson.encode(m.json())) }.onFailure { Log.w(Areas.TAG, "saving the part manifest ${m.id} failed", it) }
-    }
 
     // end T417
 
@@ -514,28 +509,27 @@ object AreaDownload {
     // T464
     /**
      * T464, the fixture (debug builds, `POST /areas/download?<area>&parts=capped`): [area] recorded as its first download left it
-     * at the cap's 50 MB, nothing fetched: over the cap, in parts with its first part started and stopped there ("Part 1 of n stopped
-     * at 50 MB", "Continue part 1"), else whole ("Part saved", "Continue"); its manifests kept, a cursor of no row with the count.
-     * Cut as direct mode cuts it, whatever source is set, so the sweep's frame needs no direct mode.
+     * at the 50 MB of one tap, nothing fetched: it waits for Continue; its manifest kept, a cursor of no row with the count.
+     * T573b: with [older] as a build that saved a large area in parts recorded it: so many of so many saved, the next one started or not.
      */
-    fun recordCapped(area: AreaOfInterest, name: String): Map<String, Any?> {
+    fun recordCapped(area: AreaOfInterest, name: String, older: Map<String, Any?>? = null): Map<String, Any?> {
         check(Areas.get(area.id) == null) { "area ${area.id} is on the phone already" }
         val whole = localManifest(area, DirectSources.SERVER)
-        val cut = AreaParts.of(whole)
-        val parts = if (cut.count > 1) Areas.Record.Parts(cut.count, 0, started = true) else null
         Areas.saveManifest(whole)
-        if (parts != null) savePartManifest(cut.manifest(whole, 0))
         val count = AreaLimit.DIRECT_MAX_BYTES - POOL * 200_000L // as a run of 200 kB tiles stops (T369's stub)
+        val r = Areas.Record(
+            id = area.id, name = name, area = area.withName(name), createdAt = System.currentTimeMillis(), pinned = true, state = "partial",
+            source = DirectSources.SERVER, estimateBytes = whole.bytes, tiles = whole.tileCount,
+        )
         Areas.put(
-            Areas.Record(
-                id = area.id, name = name, area = area.withName(name), createdAt = System.currentTimeMillis(), pinned = true, state = "partial",
-                source = DirectSources.SERVER, estimateBytes = whole.bytes, tiles = whole.tileCount, parts = parts, bytes = count,
-                error = capContinueLine(parts?.let { OfflineMapList.continuePart(1) } ?: OfflineMapList.CONTINUE),
+            if (older != null) Areas.Record.parse(r.json() + ("parts" to older))
+            else r.copy(
+                bytes = count, error = capContinueLine(OfflineMapList.CONTINUE),
                 cursor = DownloadCursor(null, savedAt = System.currentTimeMillis(), vectorBytes = count, largestTile = 200_000L),
                 autoResume = AutoResume(stopped = AutoResume.STOP_CAP),
             ),
         )
-        return linkedMapOf("kind" to area.kind, "id" to area.id, "parts" to cut.json(), "record" to Areas.get(area.id)?.json())
+        return linkedMapOf("kind" to area.kind, "id" to area.id, "record" to Areas.get(area.id)?.json())
     }
     // end T464
 
@@ -815,7 +809,7 @@ internal val CAP_STOPPED = "Stopped at 50 MB, the most the public map source all
 /**
  * T464 (ADR 0074's amendment, ADR 0031): the line of an area, or a part of one, whose download stopped at the cap's 50 MB and waits
  * for its tap, [action] the row's button: "Stopped at 50 MB, the most the public map source allows a download; the tiles fetched so
- * far are kept. Continue part 2 fetches the rest as a new download." Every such line begins with [CAP_STOP_PREFIX]. Pure, tested.
+ * far are kept. Continue fetches the rest as a new download." Every such line begins with [CAP_STOP_PREFIX]. Pure, tested.
  */
 internal fun capContinueLine(action: String): String =
     "$CAP_STOP_PREFIX, the most the public map source allows a download; the tiles fetched so far are kept. $action fetches the rest as a new download."

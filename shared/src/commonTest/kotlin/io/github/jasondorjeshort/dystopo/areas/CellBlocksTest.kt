@@ -142,6 +142,6 @@ class CellBlocksTest {
         }
         assertTrue(shorter > 0)
         assertEquals(CellBlocks.of(WantUnion.wholeCells(cells())).map { it.key }.toSet(), wanted.walk().map { it.first }.filter { it.z >= 8 }.toSet(), "no block a part in whole cells may bring is unwanted")
-        assertEquals(WantUnion.wholeCells(cells()).let { AreaParts.vectorTiles(it) }, CellBlocks.mapTiles(AreaPins.cover(rainier), 8))
+        assertEquals(WantUnion.wholeCells(cells()).let { WantUnion.vectorTiles(it) }, CellBlocks.mapTiles(AreaPins.cover(rainier), 8))
     }
 }

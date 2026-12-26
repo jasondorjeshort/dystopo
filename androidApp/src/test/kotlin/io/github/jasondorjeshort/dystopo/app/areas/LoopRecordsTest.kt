@@ -156,10 +156,6 @@ internal class LoopRecordsTest {
         // A refusal waits for another budget.
         assertFalse(of(rec("partial").copy(autoResume = AutoResume(stopped = AutoResume.STOP_REFUSED, budgetMb = 1024))).resumes)
         assertTrue(of(rec("partial").copy(autoResume = AutoResume(stopped = AutoResume.STOP_REFUSED, budgetMb = 512))).resumes)
-        // An area in parts.
-        assertTrue(of(rec("partial").copy(parts = Areas.Record.Parts(3, saved = 1, started = true))).resumes)
-        assertFalse(of(rec("partial").copy(parts = Areas.Record.Parts(3, saved = 1))).resumes)
-        assertTrue(of(rec().copy(parts = Areas.Record.Parts(3, saved = 1, updating = true))).done)
         // A map's row and peak names want no block.
         assertNull(of(rec().copy(pack = "x.pmtiles")).kept)
     }
@@ -215,7 +211,7 @@ internal class LoopRecordsTest {
         val r = p.pass(Reconciler.Reason.DONE, tap = true, fetched = 78)!!
         assertEquals("done", r.state)
         assertEquals(listOf<Any?>(123_456L, 78, 900L, 5_000L), listOf(r.bytes, r.tiles, r.estimateBytes, r.downloadMs))
-        assertTrue(r.error == null && r.autoResume == null && r.parts == null && r.cursor == null && r.raise == null)
+        assertTrue(r.error == null && r.autoResume == null && r.cursor == null && r.raise == null)
         assertTrue(p.area().settled, "its blocks say how it stands")
         assertEquals("v1", r.versions["home"]!!["osm"])
         assertEquals("downloading", p.book.writes[0].state)
@@ -372,9 +368,9 @@ internal class LoopRecordsTest {
 
     @Test
     fun aTapForgetsWhatStoppedTheLastOne() {
-        val p = phone(rec("partial").copy(error = "x", autoResume = AutoResume(failures = 5, stopped = AutoResume.STOP_FAILURES), parts = Areas.Record.Parts(3, 1)))
+        val p = phone(rec("partial").copy(error = "x", autoResume = AutoResume(failures = 5, stopped = AutoResume.STOP_FAILURES)))
         p.tapped("a")
-        p.book.one().let { assertTrue(it.error == null && it.autoResume == null && it.parts == null) }
+        p.book.one().let { assertTrue(it.error == null && it.autoResume == null) }
         assertTrue(p.area().resumes)
     }
 
@@ -583,33 +579,18 @@ internal class LoopRecordsTest {
         assertEquals(900L to 9, figures())
     }
 
-    /** What an older app saved in parts is in blocks: what is left of it waits for a tap as one area, on a server too. */
+    /** T573b: the row of an area that waits for a tap says how many the rest takes, which its blocks know; a build before this one may have stopped it. */
     @Test
-    fun anAreaSavedInPartsWaitsAsOne() {
-        val parts = Areas.Record.Parts(3, saved = 1)
-        for (public in listOf(false, true)) {
-            fun after(r: Areas.Record): Areas.Record {
-                val p = phone(r)
-                p.app.public = public
-                p.loop.waitForTaps()
-                assertFalse(public && p.area().resumes)
-                return p.book.one()
-            }
-            // T573b: the row says how many taps the rest takes, which its blocks know.
-            if (public) for (r in listOf(rec("partial"), rec("partial").copy(error = CAP_STOPPED, autoResume = AutoResume(stopped = AutoResume.STOP_CAP)))) assertTrue(after(r).byBlocks, "$r")
-            after(rec("partial").copy(parts = parts)).let {
-                assertEquals(listOf(null, "partial", AutoResume.STOP_CAP, if (public) WAITS_FOR_TAP else null), listOf(it.parts, it.state, it.autoResume?.stopped, it.error))
-            }
-            // Between two parts an older app calls it done.
-            assertEquals("partial", after(rec().copy(parts = parts)).state)
-            assertEquals(rec(), after(rec().copy(parts = parts.copy(updating = true))))
-            assertEquals("Stopped at 50 MB", after(rec("partial").copy(parts = parts, error = "Stopped at 50 MB")).error)
-            // One that was under way goes on where it may.
-            assertEquals(if (public) AutoResume.STOP_CAP else null, after(rec("downloading").copy(parts = parts.copy(started = true))).autoResume?.stopped)
+    fun whatWaitsForATapGoesByItsBlocks() {
+        for (r in listOf(rec("partial"), rec("partial").copy(error = CAP_STOPPED, autoResume = AutoResume(stopped = AutoResume.STOP_CAP)))) {
+            val p = phone(r)
+            p.app.public = true
+            p.loop.waitForTaps()
+            assertTrue(p.book.one().byBlocks && !p.area().resumes, "$r")
         }
     }
 
-    /** T573b: the same of a record as that app wrote it. */
+    /** T573b: what an older app saved in parts: what is left of it waits for a tap as one area, on a server too. */
     @Test
     fun whatAnOlderAppSavedInPartsWaitsForATap() {
         fun older(r: Areas.Record, started: Boolean = false, updating: Boolean = false) =

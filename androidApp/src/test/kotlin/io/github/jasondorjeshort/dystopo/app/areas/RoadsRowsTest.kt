@@ -30,8 +30,8 @@ class RoadsRowsTest {
         AreaShape.Polygon(listOf(listOf(AreaPoint(48.7, -114.2), AreaPoint(48.7, -113.6), AreaPoint(49.2, -113.6), AreaPoint(49.2, -114.2)))), 8, 13, "Glacier",
     )
 
-    private fun rec(a: AreaOfInterest, name: String = a.name ?: a.id, state: String = "done", parts: Areas.Record.Parts? = null, bytes: Long = 30_000_000) =
-        Areas.Record(id = a.id, name = name, area = a, createdAt = 10, state = state, source = "x", bytes = bytes, estimateBytes = bytes, tiles = 331, parts = parts)
+    private fun rec(a: AreaOfInterest, name: String = a.name ?: a.id, state: String = "done", bytes: Long = 30_000_000) =
+        Areas.Record(id = a.id, name = name, area = a, createdAt = 10, state = state, source = "x", bytes = bytes, estimateBytes = bytes, tiles = 331)
 
     @Test
     fun aRoadsRowIsToldByItsIdAndNoOtherAreaIs() {
@@ -88,11 +88,11 @@ class RoadsRowsTest {
     }
 
     @Test
-    fun aRowInPartsOffersItsNextPartAndARemovalKeepsItsTitle() {
-        val waiting = rec(usRoads, us.name, state = "partial", parts = Areas.Record.Parts(2, saved = 1))
-        val row = L.rows(L.Inputs(records = listOf(waiting), roads = mapOf(usRoads.id to us.name))).single()
-        assertEquals("Part 1 of 2 saved", row.state)
-        assertTrue("Download part 2" in row.actions, "${row.actions}")
+    fun aRowThatWaitsOffersToContinueAndARemovalKeepsItsTitle() {
+        val waiting = rec(usRoads, us.name, state = "partial").copy(error = WAITS_FOR_TAP, autoResume = AutoResume(stopped = AutoResume.STOP_CAP))
+        val row = L.rows(L.Inputs(records = listOf(waiting), roads = mapOf(usRoads.id to us.name), coverage = mapOf(usRoads.id to 0.5))).single()
+        assertEquals("50% saved", row.state)
+        assertTrue(L.CONTINUE in row.actions, "${row.actions}")
         val gone = L.rows(L.Inputs(removals = listOf(Areas.Removal(rec(usRoads, us.name), 5)), roads = mapOf(usRoads.id to us.name))).single()
         assertEquals("Roads for long routes, United States of America", gone.name)
         assertEquals(L.Section.APP, gone.section)
@@ -126,6 +126,5 @@ class RoadsRowsTest {
         assertTrue(AreaDownload.neverStarted(pending))
         assertFalse(AreaDownload.neverStarted(pending.copy(state = "done")))
         assertFalse(AreaDownload.neverStarted(pending.copy(bytes = 10)))
-        assertFalse(AreaDownload.neverStarted(pending.copy(parts = Areas.Record.Parts(2))))
     }
 }
