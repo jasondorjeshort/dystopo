@@ -441,7 +441,7 @@ object AreaRouting {
         }
         val run = RoutePieces.run(app, work)
         val lacking = squares.filter(run::lacks)
-        val skip = if (rebuild) emptyMap() else RoutePieces.leftOut(app, r.name, s.failure)
+        val skip = if (rebuild) emptyMap() else RoutePieces.leftOut(app, r.name, squares, s.failure)
         var faults = emptyMap<Square, PieceRun.Fault>()
         s.done = squares.size - lacking.size
         s.resumedFrom = s.done

@@ -26,6 +26,8 @@ class RouteStepsTest {
         waiting: App.() -> RouteAsk.State? = { null }, val builds: Boolean = true, val slow: Boolean = false,
         /** The blocks under a route that was found; how many pieces a step brings; whether a found route waits for them. */
         better: App.(Set<Square>) -> List<Square> = { emptyList() }, val brings: (Collection<Square>) -> Int = { it.size }, val soon: Boolean = true,
+        /** The pieces are made by another build meanwhile, an area's. */
+        val byOthers: Boolean = false,
     ) : RouteSteps.On<Set<Square>> {
         private val onRoute = route
         private val onGaps = gaps
@@ -42,7 +44,7 @@ class RouteStepsTest {
         override fun soon(blocks: Collection<Square>) = soon
         override fun check(net: Set<Square>, r: RouteResult) = onCheck(this, net, r)
         override fun ask(blocks: Collection<Square>): RouteAsk.State? = if (!builds) null else { did += "ask"; asked += blocks; RouteAsk.State(blocks.toList(), RouteAsk.Plan(true)) }
-        override fun await(s: RouteAsk.State) { did += "await"; if (!slow) { s.built.set(brings(s.blocks)); s.status = "ready" } }
+        override fun await(s: RouteAsk.State) { did += "await"; if (!slow) { s.done = brings(s.blocks); s.built.set(if (byOthers) 0 else s.done); s.status = "ready" } }
         fun run(user: Boolean = true, before: Int = 0) = RouteSteps(this, user, before).run()
     }
 
@@ -90,6 +92,22 @@ class RouteStepsTest {
         one.run()
         assertEquals(2, one.routes, "one could not be built: planned on the other, and not asked for again")
         assertEquals(listOf(a, b), one.asked)
+    }
+
+    /** An area's own build was at the same block when the route asked for it: "1 of 1 pieces, 0 built", and the route is planned on it. */
+    @Test
+    fun aPieceAnotherBuildMadeMeanwhileIsPlannedOnToo() {
+        for (first in listOf(stopped, RouteResult.Found(Crow.plan(46.78, -121.74, 46.80, -121.73, null)))) {
+            val left: App.(Set<Square>) -> List<Square> = { net -> listOf(b).filter { it !in net } }
+            val app = App({ net -> if (b in net) found else first }, gaps = left, better = left, byOthers = true)
+            val out = app.run()
+            assertSame(found, out.result)
+            assertEquals(listOf(b), app.asked)
+            assertEquals(emptyList(), out.gaps, "nothing says that it was not prepared")
+            val leftOut = App({ first }, gaps = left, better = left, brings = { 0 }, byOthers = true)
+            assertEquals(listOf(b), leftOut.run().gaps, "left out: the card can say so")
+            assertEquals(1, leftOut.routes, "and nothing is planned again")
+        }
     }
 
     /** The route over six blocks removed: found, longer, and planned again on the blocks it met. */

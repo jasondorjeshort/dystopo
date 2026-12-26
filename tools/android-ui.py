@@ -1162,16 +1162,24 @@ def wait_actions(dev, done, timeout=8):
         time.sleep(0.5)
 
 
-def shade_tap(dev, label, timeout=8):
+def shade_tap(dev, label, timeout=8, title=None):
     """T272: opens the notification shade and taps the action [label]; True when it was found. The shade cannot be dumped
-    while the recording's chronometer runs (uiautomator finds it never idle), so a miss is not an error here."""
+    while the recording's chronometer runs (uiautomator finds it never idle), so a miss is not an error here.
+    T578b: with [title], the notification of that title is opened first when it is folded under another app's notice (the
+    system's "Set a screen lock", some minutes after a boot): folded, it shows no buttons."""
     dev.shell("cmd", "statusbar", "expand-notifications", check_ok=False)
     time.sleep(1.5)
     n = None
     deadline = time.time() + timeout
     while not n and time.time() < deadline:  # the shade's own button, never the app's chip of the same name under it
-        n = next((x for x in dev.nodes() if x["text"] == label and "systemui" in (x.get("pkg") or "") and x["bounds"]), None)
+        shade = [x for x in dev.nodes() if "systemui" in (x.get("pkg") or "") and x["bounds"]]
+        n = next((x for x in shade if x["text"] == label), None)
         if not n:
+            own = next((x for x in shade if title and x["text"] == title), None)
+            folds = [x for x in shade if x.get("desc") == "Expand"]
+            if own and folds:  # the arrow in the title's own row, not another notice's
+                mid = lambda x: (x["bounds"][1] + x["bounds"][3]) / 2
+                dev.tap(min(folds, key=lambda x: abs(mid(x) - mid(own))))
             time.sleep(1)
     if n:
         dev.tap(n)
@@ -9363,6 +9371,7 @@ def refresh_limit_step(dev):
 RB_RING = "46.78,-121.86;46.78,-121.66;46.93,-121.66;46.93,-121.86"  # areas.json `rainier`'s box, drawn (a box is a region pack)
 RB_NAME = "Rainier routes"
 RB_HOLD_MS = 2500
+RB_ROUTE_HOLD_MS = 10000  # T578b: a piece while a route waits for its own two: past the 5 s it waits and the look at the roads near its ends (7 to 13 s), so the line under it stands for some seconds
 RB_LINE = re.compile(r"^Building routes: (\d[\d,]*) of (\d[\d,]*) pieces$")  # DownloadWorker.buildText
 RB_CARD = r"^(Building routes for Rainier routes(: \d+ of \d+)?|Preparing routes: \d+ of \d+ pieces)$"  # RouteSession.buildingRoutesLine; T578b: a route's own pieces come first (preparingLine)
 RB_STILL = r"still being (built|prepared)|^Preparing routes: .*this route is planned once"  # RouteSession.stillBuildingLine, AREA_BUILDING; T578b: stillPreparingLine, WAY_PREPARING
@@ -9572,7 +9581,7 @@ def route_build_notified_step(dev, args):
         cancelled = {}
 
         def cancel(_b):
-            cancelled["tapped"] = shade_tap(dev, "Cancel")
+            cancelled["tapped"] = shade_tap(dev, "Cancel", timeout=14, title=RB_NAME)
 
         w = _rb_watch(dev, srv, until_states=("cancelled", "done"), on_running=cancel)
         out["cancel"] = {**w, **cancelled}
@@ -9602,25 +9611,41 @@ def route_build_notified_step(dev, args):
         def route(_b):
             import threading
             res = {}
+            srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_ROUTE_HOLD_MS}")
+            card["heldMs"] = RB_ROUTE_HOLD_MS
             th = threading.Thread(target=lambda: res.update(r=srv.call("POST", f"/route?from={RB_FROM[0]},{RB_FROM[1]}&to={RB_TO[0]},{RB_TO[1]}&mode=hike&wait=5000", timeout=120)))  # T578b: shorter than its own pieces take, held as each is
             th.start()
             n, _nodes = dev.wait_for(RB_CARD, 10)
             card["line"] = n and n["text"]
             card["png"] = dev.screencap("route-build-card")[0]
+            # the line stands from the route on the roads near each end until its own pieces are there and it is planned again; the ask
+            # is answered only after that, so the card is read meanwhile, by the app's own word
+            card["still"] = None
+            until = time.time() + 120
+            while card["still"] is None and th.is_alive() and time.time() < until:
+                said = (((srv.call("GET", "/route?wait=0", timeout=30)[1] or {}).get("ui") or {}).get("message")) or ""
+                if re.search(RB_STILL, said):
+                    card["still"] = said
+                    card["pngWait"] = dev.screencap("route-build-card-wait")[0]
+                time.sleep(0.2)
             th.join(150)
+            srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_HOLD_MS}")
+            # and then it goes: the route is planned again on its own pieces, some seconds after the answer when that was the first route
+            until = time.time() + 60
+            while True:
+                ui = (srv.call("GET", "/route?wait=0", timeout=30)[1] or {}).get("ui") or {}
+                card["after"] = "the ask was not answered" if th.is_alive() else ui.get("message") or (ui.get("phase") != "route" and f"no route: {ui.get('phase')}") or None
+                if not card["after"] or time.time() > until:
+                    break
+                time.sleep(0.5)
             code, body = res.get("r") or (None, None)
             card["route"] = {"code": code, "error": (body or {}).get("error"), "message": ((body or {}).get("ui") or {}).get("message")}
-            # by the app's own word first: on a busy emulator the line may be gone (the route planned again) before a screen dump is there
-            said = (((srv.call("GET", "/route?wait=0", timeout=30)[1] or {}).get("ui") or {}).get("message")) or ""
-            n = None if re.search(RB_STILL, said) else dev.wait_for(RB_STILL, 10)[0]
-            card["still"] = said if n is None and re.search(RB_STILL, said) else n and n["text"]
-            card["pngWait"] = dev.screencap("route-build-card-wait")[0]
             srv.call("POST", "/route/clear")
 
         w = _rb_watch(dev, srv, on_running=route)
         out["card"] = {**{k: v for k, v in card.items() if not k.startswith("png")}, "states": w["states"]}
         out["frames"]["card"], out["frames"]["cardWait"] = card.get("png"), card.get("pngWait")
-        if not card.get("line") or not card.get("still"):
+        if not card.get("line") or not card.get("still") or card.get("after"):
             errors.append(f"(4) the card: {card}")
 
         # (5) sent to the background mid-build: the notification stays and the build finishes
@@ -9731,7 +9756,9 @@ def route_build_notified_step(dev, args):
                 errors.append(f"(7) offline: {w['last']}")
             net(True)
             time.sleep(5)
-            dev.shell("logcat", "-c", check_ok=False)  # T578a: only this download's runs are read below
+            # T578a: only this download's runs are read below. T578b: by the time, not by clearing the log, which holds the app's own port
+            # line: the cleanup could not reach the app then, and left the map off, the area there and the builds held
+            since = dev.shell("date", "'+%m-%d %H:%M:%S.000'", check_ok=False).strip()
             srv.call("POST", f"/areas/fixture/graph-stale?id={area}&holdMs={RB_HOLD_MS * 2}")  # owed again, not asked: the download's run builds it
             code, again = srv.call("POST", f"/areas/download?ring={RB_RING}&detail=full&name={urllib.parse.quote(RB_NAME)}", timeout=120)
             drop = {}
@@ -9747,7 +9774,7 @@ def route_build_notified_step(dev, args):
             ran = max([chain.get("last") or {}, (dlj or {}).get("last") or {}], key=lambda r: r.get("startedAt") or 0)
             out["networkDropped"] = {**w, **drop, "downloadRun": ran.get("outcome"), "runner": ran.get("kind"),
                                      "buildRun": (((chain.get("build") or {}).get("last") or {}).get("outcome"))}
-            out["networkDropped"]["handed"] = _rb_handed(ran.get("outcome"), dev.shell("logcat", "-d", "-s", "DystopoResume:I", check_ok=False))
+            out["networkDropped"]["handed"] = _rb_handed(ran.get("outcome"), dev.shell("logcat", "-d", "-T", f"'{since}'", "-s", "DystopoResume:I", check_ok=False))
             if w["last"].get("state") != "done" or not out["networkDropped"]["handed"]:
                 errors.append(f"(7) the network dropped during the download's build: {out['networkDropped']}")
         finally:

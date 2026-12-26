@@ -942,6 +942,8 @@ USE_HIKE = ((46.7365, -121.8563), (46.8105, -121.7270))
 USE_IN_W = ((46.7365, -121.8563), (46.7500, -121.8120))  # Kautz Creek to Longmire, over 330/722 and 331/722, both in W
 USE_WAY = "331/722"
 USE_BLOCKS = "330/722,331/722,331/721"
+USE_ENDS = {"330/722", "331/721"}
+USE_AREAS = {f"{x}/{y}" for x in (330, 331, 332) for y in (721, 722)}  # the blocks of W (330 and 331) and of E (331 and 332), which their own builds make
 USE_HOLD_MS = 3000
 PREPARING = re.compile(r"^Preparing routes: ([\d,]+) of ([\d,]+) pieces$")  # RoutesOnUse.kt preparingLine
 MAP_UPDATED = "Map updated since this was built"  # RoutesOnUse.kt MAP_UPDATED
@@ -951,6 +953,59 @@ def by_server(r):
     """The hikes of a step that the server planned: the phone asks it where its own pieces give no route, and the length is the same."""
     return [f"{what}: the server planned the route, not the phone" for what, x in r.items() if isinstance(x, dict) and x.get("server")] + \
         [f"{what}: {t}" for what, x in r.items() if isinstance(x, dict) for t in by_server({k: v for k, v in x.items() if isinstance(v, dict)})]
+
+
+def beside(blocks):
+    """The blocks that share a side with one of [blocks]: the only ones a road of theirs can run into."""
+    return {f"{x + i}/{y + j}" for x, y in (map(int, b.split("/")) for b in blocks) for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+
+
+def new_step(now, before, steps):
+    """Whether [now] ([OnUse.asked]) is a step not seen yet of the route at hand; then it is one of [steps]. [before]: what was there
+    before that route. By its place in the plan as well as its blocks: the same blocks asked for twice are two rounds."""
+    if not now or before and now[0] == before[0] and not now[1]:
+        return False
+    step = (now[0][0], *now[0][1])
+    if step in steps:
+        return False
+    steps.add(step)
+    return True
+
+
+def rounds(asks):
+    """The rounds of [asks] that the search's own account asked for (RouteSteps.fill): what is left when the ends' blocks go, and the one
+    block of the shortest way between them (RouteBlocks.way), which are asked for before any search."""
+    rest = [a for a in asks if not set(a) <= USE_ENDS]
+    return rest[1:] if rest and rest[0] in ([USE_WAY], ["330/721"]) else rest
+
+
+def asked_problems(what, x):
+    """A hole on the way: its own piece is built first, and with it, in the same round, at most those that the roads of the pieces
+    there were (the hike's "had") run into. The app looks for the way through block 330/721 as readily as through the hole (both make the
+    shortest chain, and the one with a piece is taken first), finds none, and builds what its search met."""
+    out, asks = [], x["asks"]
+    if len(rounds(asks)) > 1:
+        out.append(f"{what}: pieces asked for in {len(rounds(asks))} rounds, not in one: {asks}")
+    if not asks or asks[0][0] != USE_WAY:
+        out.append(f"{what}: its own piece is not the first one built: {asks}")
+    far = sorted({b for a in asks for b in a} - {USE_WAY} - beside(set(x["had"]) - {USE_WAY}))
+    if far:
+        out.append(f"{what}: {far} built, which no road the search could follow runs into")
+    return out
+
+
+def first_problems(asks):
+    """The first route asks for its ends' two blocks, for the one between them when the areas have not built it, and then in one round
+    for what its search met. Of two blocks that can be the six blocks beside them and no other, so eight in all. (With the last of
+    circle E, 332/722, which the areas' own build makes, at most nine pieces are there then: the six of the two circles, and three
+    beside them, 329/722, 330/723 and 331/720, where W's tiles go on past its circle.)"""
+    out = []
+    if len(rounds(asks)) > 1:
+        out.append(f"the first route: pieces asked for in {len(rounds(asks))} rounds after its ends and its way, not in one: {asks}")
+    far = sorted({b for a in asks for b in a} - USE_ENDS - beside(USE_ENDS))
+    if far:
+        out.append(f"the first route waited for {far}, which neither its ends nor its way need")
+    return out
 
 
 def on_use_problems(r):
@@ -965,13 +1020,13 @@ def on_use_problems(r):
             out.append(f"{what}: the card never said what it waits for: {x['lines']}")
     if first["starts"] > 2:
         out.append(f"the first route started its notification {first['starts']} times")
-    if not first["built"] < r["blocks"]:
-        out.append(f"the first route waited for {first['built']} pieces of {r['blocks']}, not for its own alone")
+    out += first_problems(first["asks"])
     for what, x in (("a hole on the way", hole), ("a changed map", changed), ("an automatic refresh", refreshed)):
         if not x["distanceM"] or abs(x["distanceM"] - length) > 0.01 * length:
             out.append(f"{what}: the route is {x['distanceM']} m, not {length} m")
-    if hole["built"] != 1:
-        out.append(f"a hole on the way: {hole['built']} pieces built, not its one")
+    out += asked_problems("a hole on the way", hole)
+    if hole["message"]:
+        out.append(f"a hole on the way: the card says {hole['message']!r}")
     for what, x in (("a changed map", changed), ("an automatic refresh", refreshed)):
         if x["message"] != MAP_UPDATED:
             out.append(f"{what}: the card says {x['message']!r}, not {MAP_UPDATED!r}")
@@ -991,9 +1046,22 @@ class OnUse:
 
     def __init__(self, ctx):
         self.ctx, self.ids = ctx, ctx.only("W", "E")
+        self.had = set(USE_AREAS)  # the blocks that may have a piece: the areas' own, and each a route asked for
+
+    def fresh(self):
+        """No piece on the circles' blocks, nor on those round them, where one an earlier step built may be left and answer again."""
+        self.ctx.ask("/route/areas/reset?files=1", "POST", 60)
+        self.fixture("hole", ",".join(sorted(USE_AREAS | beside(USE_AREAS) | beside(beside(USE_AREAS)))))
 
     def pieces(self):
         return self.ctx.ask("/route/status")["pieces"]
+
+    def asked(self):
+        """The step a route asked its pieces in last: which of its plan, and the blocks in their order; then whether it is at work. None: no route asked for any."""
+        a = self.pieces().get("ask") or {}
+        if not a.get("blocks"):
+            return None
+        return ((a.get("plan") or {}).get("asks"), [b.split("/", 1)[1] for b in a["blocks"]]), a.get("status") in ("queued", "waiting", "building", "paused")
 
     def card(self):
         return (self.ctx.ask("/route?wait=0") or {}).get("ui") or {}
@@ -1031,7 +1099,14 @@ class OnUse:
     def hike(self, shot=None, wait=300000, on_line=None, ends=USE_HIKE):
         """The hike asked, the lines the card showed while it waited, and the pieces built until it was there. on_line: called at the first line."""
         import threading
-        (a, b), built, starts, got, lines = ends, self.pieces()["built"], self.starts(), {}, []
+        (a, b), built, starts, got, lines, asks, steps = ends, self.pieces()["built"], self.starts(), {}, [], [], set()
+        before, had = self.asked(), sorted(self.had)
+
+        def note():
+            now = self.asked()
+            if new_step(now, before, steps):
+                asks.append(now[0][1])
+                self.had |= set(now[0][1])
 
         def go():
             st, j, err = self.ctx.dev.call(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait={wait}", "POST", wait / 1000 + 30)
@@ -1040,6 +1115,7 @@ class OnUse:
         t.start()
         png = None
         while t.is_alive():
+            note()
             line = self.card().get("waiting")
             if line and (not lines or lines[-1] != line):
                 lines.append(line)
@@ -1048,9 +1124,10 @@ class OnUse:
                     if on_line:
                         on_line()
             t.join(0.3)
+        note()
         j = got["answer"]
         return {"distanceM": (j.get("route") or {}).get("distanceM"), "server": bool(((j.get("route") or {}).get("memory") or {}).get("remote")), "error": j.get("error") or got["err"], "message": self.card().get("message"),
-                "failure": j.get("message"), "stop": {k: v for k, v in j.items() if k.startswith("stop")}, "lines": lines, "built": self.pieces()["built"] - built,
+                "failure": j.get("message"), "stop": {k: v for k, v in j.items() if k.startswith("stop")}, "lines": lines, "built": self.pieces()["built"] - built, "asks": asks, "had": had,
                 "starts": self.starts() - starts, "png": png}
 
     def after(self, x, quiet_s=8):
@@ -1064,8 +1141,8 @@ class OnUse:
 
 
 def step_pieces_on_use(ctx):
-    """Routing pieces on use: the first route builds its own pieces alone, with their line; a hole on the way is built and
-    crossed; a changed map's old piece answers, says so, and is built after; an automatic refresh's waits a day; the pieces of an
+    """Routing pieces on use: the first route builds its own pieces and those its search met, with their line; a hole on the way is
+    built first and crossed; a changed map's old piece answers, says so, and is built after; an automatic refresh's waits a day; the pieces of an
     area that was removed answer nothing (asked with no server set, which would plan it)."""
     u = OnUse(ctx)
     ids, pieces, hold, idle, hike, after = u.ids, u.pieces, u.hold, u.idle, u.hike, u.after
@@ -1075,7 +1152,7 @@ def step_pieces_on_use(ctx):
 
     r = {}
     try:
-        ctx.ask("/route/areas/reset?files=1", "POST", 60)
+        u.fresh()
         hold(USE_HOLD_MS)
         r["first"] = hike("pieces-on-use-preparing")
         hold(0)
@@ -1137,14 +1214,24 @@ def waits_problems(r):
         out.append("a tapped Update left the pieces of an automatic refresh to wait")
     if cancel["built"] or cancel["builtAfter"] or "cancelled" not in (cancel["failure"] or cancel["message"] or "") and "not prepared" not in (cancel["failure"] or cancel["message"] or ""):
         out.append(f"Cancel on the route's pieces: {cancel['built'] + cancel['builtAfter']} built, the card says {cancel['failure'] or cancel['message']!r}")
-    if not cancel["again"]["distanceM"] or cancel["again"]["built"] != 1:
+    if not cancel["again"]["distanceM"]:
         out.append(f"the route planned again after Cancel: {cancel['again']}")
+    out += asked_problems("the route planned again after Cancel", cancel["again"])
     if [x.get("times") for x in fail["leftOut"]] != [1] or fail["leftOut"][0].get("pauseMs") != 600000:
         out.append(f"a block that fails is not left out once for 10 minutes: {fail['leftOut']}")
-    if fail["built"] or fail["second"]["lines"]:
-        out.append(f"a block that failed was built or tried again at once: {fail['built']}, {fail['second']['lines']}")
+    # the search goes round the block, so others it meets are built; the failing one is asked for once, and by the next route not at all
+    asked = [b for a in fail["asks"] for b in a]
+    if asked.count(USE_WAY) != 1 or fail["built"] > len(set(asked) - {USE_WAY}) or fail["second"]["lines"]:
+        out.append(f"a block that failed was built or tried again at once: {fail['built']} built of {fail['asks']}, {fail['second']['lines']}")
     if not fail["mended"]["distanceM"]:
         out.append(f"no route once the block reads: {fail['mended']}")
+    # with every piece there the route has one length; without the failing block it is a longer way round, and the same one twice
+    way, whole = same["distanceM"], {"after the Update": tapped, "again after Cancel": cancel["again"], "once the block reads": fail["mended"]}
+    for what, x in whole.items():
+        if not way or x["distanceM"] and abs(x["distanceM"] - way) > 1 or x is tapped and not x["distanceM"]:  # no route is said above for the others
+            out.append(f"the route's length {what}: {x['distanceM']} m, not {way} m")
+    if not way or not fail["distanceM"] or fail["distanceM"] <= way or fail["second"]["distanceM"] != fail["distanceM"]:
+        out.append(f"the way round a block that fails: {fail['distanceM']} m, then {fail['second']['distanceM']} m, with the block {way} m")
     for what in ("message", "failure", "messageAfter"):
         if re.search("is planned again|still being prepared", fail.get(what) or ""):
             out.append(f"a block that fails: the card waits for nothing: {fail[what]!r}")
@@ -1162,7 +1249,7 @@ def step_pieces_waits(ctx):
     u = OnUse(ctx)
     r = {}
     try:
-        ctx.ask("/route/areas/reset?files=1", "POST", 60)
+        u.fresh()
         u.hike()
         u.idle("both circles' routes")
         ctx.ask("/route/clear", "POST")
@@ -1282,7 +1369,7 @@ def step_pieces_plan(ctx):
     u = OnUse(ctx)
     r = {}
     try:
-        ctx.ask("/route/areas/reset?files=1", "POST", 60)
+        u.fresh()
         u.hike()
         u.idle("both circles' routes")
 

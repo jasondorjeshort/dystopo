@@ -37,8 +37,10 @@ trunk: single files, wanted and picked per tile. From an area's cover with a one
 reached, to the map depth; every z13 square reached, to the elevation depth, and all sixteen z13 tiles of each z11 square
 that has the map (all four z12 tiles where elevation stops at z12); every ancestor up to z8. An area shallower than a
 root is trunk only. Several areas: the deepest wins per square.
-Amended 2026-12-26 (T573a): every map ancestor up to z8 is wanted, and every elevation ancestor up to the source's lowest elevation zoom (z6 from a
-server, z8 from the public one); elevation held at z6 and z7 stays wanted whatever the source is now.
+Amended 2026-12-25 (T573a, the coordinator after the critic): every map ancestor up to z8 is wanted, and every elevation ancestor
+up to the source's lowest elevation zoom (z6 from a server, z8 from the public one); elevation held at z6 and z7 stays wanted
+whatever the source is now. Without them shade and relief are gone offline at map zooms 5 and 6 and contours at 7 and 8;
+they cost 2 to 8 tiles for a 5 km circle.
 
 **4. Block file.** One immutable, versioned file: a header (dataset, root, levels, depth, version, fetched-at), an index with,
 per tile, offset, length, CRC32C, the server's content hash and a mark "the source has none", then the tiles. The header also
@@ -71,16 +73,6 @@ Routing, search, Met and deletes keep the block's pick. A cut and join at the bo
   as their own area holds them; when that area goes and another still wants the ground, they become ordinary and the
   confirmation says so.
 - "Update from ..." names what is lost, fetches first, and releases the old blocks as each new one is committed.
-Amended 2026-12-26 (T573a), as built:
-- Complete and deeper come before the schema: a deeper public block does replace a shallower outdoors one; at equal depth it never does. A source's own
-  block held deeper than wanted is asked for to that depth. An older copy counts by the levels wanted alone.
-- A copy at another version name without a date is older at once. A block's staged tiles of an older version go when a newer saved one has every tile.
-- Only the source's own refusal counts toward "held back", not a lost network. The stop of a whole area at three runs counts both layers' tiles together.
-- A raise lets nothing go; a change that raises one layer and lowers the other lets go of what it drops. The names a lowering lets go of may include
-  edge blocks that were never held. A save that failed half-written may still end as the act at the next start.
-- The overview above the trunk that an older app stored is kept and renewed, never asked for and never missed.
-- An area over the public source's cap is fetched tap by tap; a trip's corridor, a roads row and a raise of detail over it are refused.
-- A cancel holds until a tap, for an Update too; a new area over the budget stays on the list and starts once the budget is raised.
 
 **7. Deleting.** Only what a recorded release names, or a copy that lost the pick to a committed block and is not
 protected. Acts that release: Remove, a smaller shape, less detail, "Update from ...", Remove on Storage (exactly the blocks
@@ -89,6 +81,9 @@ area list's generation before any delete, and each block is checked against the 
 commit is checked the same way: what no area wants at that moment is dropped (not what a file brings, item 8). Less detail rewrites the block without its
 lower levels. What is held, unwanted and unreleased stays, is read, and is listed on Storage: "Maps no saved area uses: N GB.
 Remove". An unreadable area list stops downloads and deletes; T444c's screen offers to restore.
+Amended 2026-12-26 (T573c, the coordinator): what the app reads ahead of a navigation and a sky view's peak names are viewed tiles, not areas of
+the reconciler, so neither is a release here. The next 3 km of a line need some tens of tiles; as whole blocks they would be hundreds, mostly on
+mobile data. They ask only for what no block or loose tile holds, and stay under the cache budget. A trip's corridor stays an area.
 
 **8. Deliveries.** Tile requests, an archive built by the user's server (read by ranges), a server's ready-made archive, an
 imported file, a peer: each ends in the one call that commits a block. The planner chooses; the user never sees which.

@@ -1812,7 +1812,7 @@ class DirectSources(private val context: android.content.Context, private val ca
          */
         fun staleContour(online: OnlineTiles, base: ContourTileOptions, z: Int, x: Int, y: Int, pick: io.github.jasondorjeshort.dystopo.app.PickedTile? = null, generate: (io.github.jasondorjeshort.dystopo.tiles.DemPyramid, ContourTileOptions) -> ByteArray): ByteArray? {
             if (online.fetcher.server != SERVER) return null // T98: a server's options can set sampleAtDemZoom too
-            val options = contourOptions(base, online, z, x, y)
+            val options = pick?.from?.options ?: contourOptions(base, online, z, x, y)
             if (options.sampleAtDemZoom == null || pick == null && online.packCoversContour(z, x, y)) return null
             val d = OnlineService.get().direct
             if (d.atViewZoom(z)) return null

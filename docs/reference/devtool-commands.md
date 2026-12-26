@@ -18,6 +18,7 @@ JDK 21 is required. If `java` isn't on PATH in your shell, set `JAVA_HOME=C:\Pro
 ./gradlew :devtool:run --args="serve --live --port 8687"  # the viewer, live world mode (live-server.md)
 python -I tools/demo-check.py --url http://localhost:8687/ --views 12.5/46.853/-121.76   # headless browser check
 ./gradlew :androidApp:assembleDebug                        # Android (SDK and emulators: android-emulator.md)
+bash tools/ci-apk.sh <commit> <out.apk>                   # T607: the debug APK of a pushed commit, built by GitHub (below, The debug APK from CI)
 python -I tools/android-check.py --port <p> --serial emulator-<n> --views-file tools/android-tour.txt   # device tour
 node .claude/hooks/test-hooks.js                           # hook tests, whole (over half an hour); --only <group> runs the cases whose id starts so; T561: --part 1/4 to 4/4 run the parts of the table CASE_PARTS there, each case in one part (a case in no part, or in two, is a FAIL)
 python -I tools/sweep-summary.py out/sweep-<date>-w<n> --no-sheet [--known-file tools/sweep-known.json] [--wave <n>]   # T481: a sweep folder's summary again: `verdict` green|product-red|tool-red, `exit` 0|1|3, `knownRed` (a failed step matching an unexpired tools/sweep-known.json entry: `known` per part), `flaked` (the device tour's run 1 at most 1.5x its budget on timing alone, run 2 clean), `kind` product|tool per red part; exit 0, 1 on a product red, 3 on tool reds alone (the sweep skill)
@@ -118,6 +119,10 @@ devtool/build/install/devtool/bin/devtool shade --tile-bench --source out/rainie
 ./gradlew :devtool:run --args="blocks --synthetic"      # the largest country at Full: `wantedMs` (cold), `warmMs`, `withinBudget` (under 1000 ms), `planMs` (one walk of the plan with nothing held, `needs` units), `wanted`
 # end T563
 ```
+
+## The debug APK from CI
+
+T607: `bash tools/ci-apk.sh <commit> <out.apk>` gets the debug APK of a pushed commit without a build on the PC, so no load gate is asked (`pc-load.md`). GitHub builds it (`.github/workflows/debug-apk.yml`, started by `workflow_dispatch` on `main` for one full hash, or by a push to a `task/` branch that changes the workflow file, for that branch's head; no secret in it, artifact `debug-apk-<commit>` kept 3 days); the script takes a running or finished run of that commit or starts one (only a run this repository's own push or start made, by GitHub's record of it: a pull request from a fork can bear the same name), prints a line a minute, checks the download's sha256 and commit, signs the APK with this PC's `~/.android/debug.keystore`, so it installs over a debug build made here, and writes `<out.apk>.sha256`. An `<out.apk>` already there is deleted first; every failure ends with a line and an exit code (the script's head lists them) and leaves no APK, except a usage error (not two arguments, or an output not named `*.apk`), which touches nothing. Needs `gh` logged in, Java and the SDK's build tools. The offline test: `python -I tools/test_ci_apk.py`. Measured 2026-12-25: 4 minutes on GitHub (run 51841494687, the build itself 3), against 81,990,190 bytes built here from the same app sources: the same 1336 entries, manifest, resources and 24,699 classes; what differs is the numbering of 14 of the 32 dex files, their contents the same, and with it the signature and the sha256, so compare two such APKs by content, not by their sha256.
 
 ## Fonts in PNGs
 

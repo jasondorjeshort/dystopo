@@ -709,7 +709,9 @@ class PieceRun(
         try { work() } catch (e: Exception) {
             val stamp = if (e is Changing) "" else at?.takeIf { it.first == s && (e is IOException || e is RuntimeException) }?.second ?: throw e
             val reopened = e is IOException && e !is Changing && moved(s) != was
-            val before = had[s]?.takeIf { it.stamp == stamp }?.times ?: 0
+            val last = had[s]?.takeIf { it.stamp == stamp }
+            if (!reopened && last?.holds(stamp, clock()) == true) { counted += s; faults[s] = last; return } // another build was at it when it failed: the same failure
+            val before = last?.times ?: 0
             val times = if (reopened) before else if (counted.add(s)) before + 1 else maxOf(1, before)
             faults[s] = Fault(stamp, e, clock(), times, reopened).also { had[s] = it }
         } finally { at = null }
@@ -1043,13 +1045,20 @@ object RoutePieces {
         return if (e is Broken) Failure(n, e.left, e.message!!, at, stopped = false) else Failure(n, before?.blocks.orEmpty(), "${e.javaClass.simpleName}: ${e.message}", at, stopped = true)
     }
 
-    /** Before a holder that failed ([f]; null: it did not) is built again: the blocks left out still ([PieceRun.Fault.holds]). */
-    fun leftOut(app: DystopoApp, title: String, f: Failure?): Map<Square, PieceRun.Fault> {
-        if (f == null) return emptyMap()
+    /** Before a holder of [squares] is built, again when it failed ([f]; null: it did not): the blocks left out still ([skips]). */
+    fun leftOut(app: DystopoApp, title: String, squares: Collection<Square>, f: Failure?): Map<Square, PieceRun.Fault> {
         val p = picked(app)
-        val now = SystemClock.elapsedRealtime()
-        return f.blocks.filter { (s, b) -> b.holds(p.stamp(s), now) }.also { Log.i(RoutePlanner.TAG, "routes for $title: looked at again (failed ${f.count} times: ${f.words}), ${it.size} blocks left out still") }
+        return skips(squares, f?.blocks.orEmpty(), faults, p::stamp, SystemClock.elapsedRealtime()).also {
+            if (f != null || it.isNotEmpty()) Log.i(RoutePlanner.TAG, "routes for $title: looked at${if (f == null) "" else " again (failed ${f.count} times: ${f.words})"}, ${it.size} blocks left out still")
+        }
     }
+
+    /**
+     * Pure: what a holder of [squares] does not try at [now]: the blocks its [own] last build left out, and those any other build did
+     * ([shared]), a route's too. Not one that only kept changing under another: the download at work there may be this holder's, over now.
+     */
+    fun skips(squares: Collection<Square>, own: Map<Square, PieceRun.Fault>, shared: Map<Square, PieceRun.Fault>, stamp: (Square) -> String?, now: Long): Map<Square, PieceRun.Fault> =
+        (own + squares.mapNotNull { s -> shared[s]?.takeIf { it.why !is PieceRun.Changing }?.let { s to it } }).filter { (s, f) -> f.holds(stamp(s), now) }
 
     /**
      * Pure: whether the maps' list may be taken as whole for the [sweep]: the app's folder on the shared storage ([external], null when
@@ -1128,14 +1137,15 @@ object RoutePieces {
 
     /**
      * Deletes the pieces of blocks nothing on the phone lies over any more: no area, whatever its state, and no offline map, in use,
-     * switched off or not opened, by their boxes. Pieces took hours to build, so any doubt keeps them all: an area whose manifest is
+     * switched off or not opened, by their boxes, and that hold no map tile: an area's tiles reach past its box, and a block with only
+     * those is built and routed on as any other. Pieces took hours to build, so any doubt keeps them all: an area whose manifest is
      * there and whose record is not ([missing]: the records were not read whole), a map with an archive that does not read, a storage
      * that is away ([sweeps]).
      */
     fun sweep(app: DystopoApp) {
         runCatching {
             val boxes = boxes(app) ?: return
-            for (s in orphans(store.squares(), boxes)) store.remove(s)
+            for (s in orphans(store.squares(), boxes, picked(app)::holds)) store.remove(s)
         }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: the sweep", it) }
     }
 
@@ -1157,10 +1167,10 @@ object RoutePieces {
 
     private val MANIFEST = Regex("^(a[0-9a-f]{4,16})\\.json$")
 
-    /** Pure: those of [squares] no box of [boxes] (west, south, east, north) touches. */
-    fun orphans(squares: Set<Square>, boxes: List<DoubleArray>): List<Square> = squares.filter { s ->
+    /** Pure: those of [squares] no box of [boxes] (west, south, east, north) touches and nothing in use [holds] ground in. */
+    fun orphans(squares: Set<Square>, boxes: List<DoubleArray>, holds: (Square) -> Boolean = { false }): List<Square> = squares.filter { s ->
         val t = PackPrecedence.tileBounds(PartitionedGraphBuild.ZOOM, s.x, s.y)
-        boxes.none { it[0] <= t.maxLon && t.minLon <= it[2] && it[1] <= t.maxLat && t.minLat <= it[3] }
+        boxes.none { it[0] <= t.maxLon && t.minLon <= it[2] && it[1] <= t.maxLat && t.minLat <= it[3] } && !holds(s)
     }
 
     // ---- debug: a block's piece as a test wants it (`POST /areas/fixture/pieces`, T578b) ----

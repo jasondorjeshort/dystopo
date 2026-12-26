@@ -768,6 +768,35 @@ class RoutePiecesTest {
         assertEquals(emptyMap(), had, "and it is forgotten once it is built")
     }
 
+    /** T578b: a route's step failed at a block two areas were already building: one failure of the same tiles, not three. */
+    @Test
+    fun aFailureOfABlockHeldOutAlreadyIsTheSameFailure() {
+        val phone = Phone(Copy("t", map = true).fill(west, east))
+        val had = HashMap<Square, PieceRun.Fault>()
+        var now = 0L
+        fun build() = PieceRun(PieceStore(pieces), { failing(phone) { true } }, { TileService.kotlinDecoder }, Work(), clock = { now }, had = had).all(null, listOf(west)) {}.getValue(west)
+        val first = build()
+        now = RoutePieces.FAILED_MS - 1
+        assertSame(first, build(), "named by the second build as well, and its pause ends when it would have")
+        assertEquals(1, had.getValue(west).times)
+        now++
+        assertEquals(2, build().times, "tried after the pause: a failure of its own")
+    }
+
+    /** T578b: what another build found of a block holds for an area's or a map's too. */
+    @Test
+    fun aBuildSkipsWhatAnyOtherFailedAt() {
+        fun fault(at: Long) = PieceRun.Fault("tiles", java.io.IOException("a damaged file"), at)
+        val far = Square(west.x + 9, west.y)
+        val shared = mapOf(west to fault(5), far to fault(5))
+        fun skips(own: Map<Square, PieceRun.Fault> = emptyMap(), stamp: String? = "tiles", now: Long = 6) = RoutePieces.skips(both, own, shared, { stamp }, now).keys
+        assertEquals(setOf(west), skips(), "a route's failure, before this one ever failed; of its own blocks only")
+        assertEquals(setOf(west, east), skips(own = mapOf(east to fault(5))))
+        assertEquals(emptySet(), skips(stamp = "other tiles"))
+        assertEquals(emptySet(), skips(now = 5 + RoutePieces.FAILED_MS), "after the pause")
+        assertEquals(emptySet(), RoutePieces.skips(both, emptyMap(), mapOf(west to PieceRun.Fault("", PieceRun.Changing(west), 5)), { "tiles" }, 6).keys, "it only changed under the other: the download may be over")
+    }
+
     @Test
     fun aBlockWhoseReadFailedAsTheMapsWereReopenedIsTriedAgainAtOnce() {
         val phone = Phone(Copy("t", map = true).fill(west, east))
@@ -784,6 +813,35 @@ class RoutePiecesTest {
         assertEquals(listOf(east, west), work.built, "after the others, not ten minutes later")
         assertTrue(had.isEmpty())
         assertTrue(PieceRun.Fault("s", java.io.IOException("closed"), 5, reopened = true).over(5))
+    }
+
+    /** T578b: a route's step and an area's own build at the same block; and a block that is left out. */
+    @Test
+    fun aRoutesStepCountsThePiecesThatAreThereWhoeverMadeThem() {
+        val phone = Phone(Copy("src", map = false).fill(west, east))
+        val picked = failing(phone) { true }
+        val store = PieceStore(pieces)
+        val areas = Work()
+        val mine = Work()
+        val beside = object : PieceRun.Work by mine {
+            override fun turn(block: () -> Unit) { PieceRun(store, { picked }, { TileService.kotlinDecoder }, areas).all(null, listOf(east)) {}; block() }
+        }
+        fun step(vararg s: Square) = RouteAsk.State(s.toList(), RouteAsk.Plan(user = true))
+        val run = PieceRun(store, { picked }, { TileService.kotlinDecoder }, beside)
+        val before = PieceFinder(store, picked, setOf(east))
+        assertTrue(before.at(east).missing)
+
+        val out = step(west)
+        assertEquals(setOf(west), out.bring(run).keys)
+        assertEquals(Triple(0, "error", false), Triple(out.done, out.status, out.brought), "left out, and none made")
+
+        val some = step(west, east)
+        assertEquals(setOf(west), some.bring(run).keys)
+        assertEquals(listOf(east) to emptyList<Square>(), areas.built to mine.built)
+        assertEquals(Triple(1, "ready", true), Triple(some.done, some.status, some.brought), "the area's build made it")
+        assertTrue(before.at(east).missing, "one plan sees one state")
+        assertTrue(PieceFinder(store, picked, setOf(east)).has(east), "the next plan's network has it")
+        assertTrue(step(east).also { it.bring(run) }.brought, "made before the step began")
     }
 
     @Test
@@ -1122,6 +1180,14 @@ class RoutePiecesTest {
         val box = doubleArrayOf(-121.76, 46.78, -121.74, 46.80)
         assertEquals(listOf(Square(5, 5)), RoutePieces.orphans(setOf(west, Square(5, 5)), listOf(box)))
         assertContentEquals(emptyList<Square>().toTypedArray(), RoutePieces.orphans(emptySet(), emptyList()).toTypedArray())
+        // T578b: the area's tiles reach past its box, into the block east of it.
+        val phone = Phone(Copy("src", map = false).fill(west, east))
+        assertEquals(listOf(east), RoutePieces.orphans(setOf(west, east), listOf(box)))
+        assertEquals(listOf(Square(5, 5)), RoutePieces.orphans(setOf(west, east, Square(5, 5)), listOf(box), phone.picked::holds))
+        assertEquals(emptySet(), phone.asked, "no tile is read for it")
+        // Once the area is removed its pieces go, though a tile of the block viewed online is kept still.
+        val viewed = Phone(browsed = mapOf(Triple(14, east.x * 8, east.y * 8) to road(3, 3)))
+        assertEquals(setOf(west, east), RoutePieces.orphans(setOf(west, east), emptyList(), viewed.picked::holds).toSet())
     }
 
     @Test
