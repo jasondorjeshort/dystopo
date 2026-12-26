@@ -102,28 +102,6 @@ class MediumDetailTest {
     }
 
     @Test
-    fun theFullDetailEstimateFromZ14IsAboveTheMeasureAndNearIt() {
-        // Liechtenstein and Andorra: the full detail filled at z15 against the estimate from z14's cover.
-        for (code in listOf("LIE", "AND")) {
-            val c = Countries.byCode(code)!!
-            val m = countryArea(c, AreaDetail.MEDIUM)!!
-            assertEquals(13, m.demMaxZoom)
-            val medium = measureArea(m, m.demZooms(6, 15), m.osmZooms(14))
-            val full = countryArea(c, AreaDetail.FULL)!!.let { measureArea(it, 6..15, 8..14) }
-            val z14 = io.github.jasondorjeshort.dystopo.areas.TileCover.of(m, 14, 1).size
-            val est = estimateFull(medium, z14)
-            assertTrue(est.estimated)
-            assertTrue(est.bytes >= full.bytes && est.bytes < full.bytes * 1.3, "$code: estimate ${est.bytes / mb} MB, measure ${full.bytes / mb} MB")
-            assertTrue(medium.bytes in countryArea(c, AreaDetail.LESS)!!.let { measureArea(it, 6..13, 8..13) }.bytes..full.bytes)
-            // One cover per zoom serves all three details: the shared counts give the same measures.
-            val counts = HashMap<Int, Int>()
-            val shared = measureCounts(6..13, 8..14) { z -> counts.getOrPut(z) { io.github.jasondorjeshort.dystopo.areas.TileCover.of(m, z, 1).size } }
-            assertEquals(medium.bytes, shared.bytes)
-            assertEquals(medium.tiles, shared.tiles)
-        }
-    }
-
-    @Test
     fun aServerWithoutZoomCapsIsNotAskedForAMediumManifest() {
         assertEquals(emptyList(), serverZoomCapsOf(emptyMap()), "a server from before T157")
         assertEquals(listOf("dem"), serverZoomCapsOf(mapOf("zoomCaps" to listOf("dem"))))

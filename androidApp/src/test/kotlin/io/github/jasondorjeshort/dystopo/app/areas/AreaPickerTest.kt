@@ -75,17 +75,6 @@ class AreaPickerTest {
     }
 
     @Test
-    fun theFullDetailFloorIsBelowTheFullDetailMeasure() {
-        for (code in listOf("LIE", "AND", "SMR")) {
-            val c = Countries.byCode(code)!!
-            val less = countryArea(c, AreaPicker.LESS_MAX_ZOOM)!!.let { measureArea(it, 8..13, 8..13) }
-            val full = countryArea(c, AreaPicker.FULL_MAX_ZOOM)!!.let { measureArea(it, 8..15, 8..14) }
-            assertTrue(less.topTiles > 0)
-            assertTrue(fullAtLeast(less) in less.bytes..full.bytes, "$code: ${fullAtLeast(less)} within ${less.bytes}..${full.bytes}")
-        }
-    }
-
-    @Test
     fun everyCountryButAntarcticaIsAnArea() {
         val none = Countries.all.filter { countryArea(it, AreaPicker.LESS_MAX_ZOOM) == null }.map { it.code }
         assertEquals(listOf("ATA"), none, "Antarctica lies past 85.05 degrees and around the world; it is a greyed row")
@@ -103,12 +92,8 @@ class AreaPickerTest {
             val ms = System.currentTimeMillis() - t0
             assertFalse(m.tooLarge, code)
             assertTrue(AreaLimit.pastHeap(m.tiles.toLong(), heapTiles), "$code: ${m.tiles} tiles past $heapTiles")
-            // The estimate is the tiles times AreaManifest.estimate, per zoom and route.
-            val items = AreaManifest.tileItems(area, dem, osm)
-            assertEquals(items.sumOf { it.count }, m.tiles)
-            assertEquals(items.sumOf { i -> i.tiles.entries.sumOf { (z, t) -> t.size * AreaManifest.estimate(i.route, z) } }, m.bytes, code)
-            assertEquals(m.bytes, items.sumOf { it.bytesEstimate })
             // Rows, not tiles: the manifest's rows are a sliver of its tiles.
+            val items = AreaManifest.tileItems(area, dem, osm)
             val rows = items.sumOf { i -> i.tiles.values.sumOf { it.rowCount } }
             assertTrue(rows * 20 < m.tiles, "$code: $rows rows for ${m.tiles} tiles")
             println("T152 $code z8-$zoom: ${m.tiles} tiles, $rows rows, ${m.bytes / mb} MB estimated, measured in $ms ms (limit $heapTiles)")

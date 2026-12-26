@@ -125,8 +125,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *     in its order), each with `code`, `name`, `nameLong`, `continent`, the row's `detail` (`full`, `medium` or `less`: the
  *     deepest that fits the budget), `zooms`, `demMaxZoom`, `state` (`measuring`, `fits`, `over_budget`, `too_large`),
  *     `greyed`, `sizeText` (T157: the three sizes, "Less 28 MB · Medium 40 MB · Full 230 MB"), `sentence` (a greyed row's),
- *     `bytes`, `tiles`, `less`, `medium` and `full` (each `bytes`, `tiles`, `id`, `estimated`: the full detail is estimated
- *     from z14's cover when its floor is past the budget), `downloaded` (the row's mark) and `downloadedId`; with
+ *     `bytes`, `tiles`, `less`, `medium` and `full` (each `bytes`, `tiles`, `id`: what the download asks for), `downloaded` (the row's mark) and `downloadedId`; with
  *     `wait` it measures the rows first. At the top `measured`, `greyed`, `tooLargeNames`, `pinnedBytes`, `budgetMb`, `heapTiles`
  *     (T152: the tiles the tile cache index holds comfortably; said, never a refusal), T170 `coverCache` (`CountrySizes.coverStats`).
  *     `POST /areas/countries[?filter=text]` opens the list in the sheet with that filter.
@@ -512,7 +511,7 @@ object AreaRoutes {
             val e = sizes[c.code]
             val rec = records.firstOrNull { r -> e != null && r.id in e.ids }
             val row = countryRow(e, pinned, rec?.takeIf { it.pinned }?.bytes ?: 0L, budget, direct)
-            fun m(x: CountryMeasure?, id: String?) = x?.let { linkedMapOf("bytes" to it.bytes, "tiles" to it.tiles, "tooLarge" to it.tooLarge, "estimated" to it.estimated, "id" to id, "vectorTiles" to it.vectorTiles) }
+            fun m(x: CountryMeasure?, id: String?) = x?.let { linkedMapOf("bytes" to it.bytes, "tiles" to it.tiles, "tooLarge" to it.tooLarge, "id" to id, "vectorTiles" to it.vectorTiles) }
             val detail = AreaDetail.byKey(row.detail) ?: AreaDetail.LESS
             c to linkedMapOf(
                 "code" to c.code, "iso3" to c.iso3, "name" to c.name, "nameLong" to c.nameLong, "continent" to c.continent, "toleranceM" to c.toleranceM,

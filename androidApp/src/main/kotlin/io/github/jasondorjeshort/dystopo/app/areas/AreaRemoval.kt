@@ -191,7 +191,10 @@ fun Areas.droppedBytes(r: Record, dropped: List<TilesItem>, count: Boolean = tru
 
 /** T573a: about how many bytes the zooms of [dropped] take in an area that asks for [asked]. Pure, tested. */
 internal fun droppedEstimate(dropped: List<TilesItem>, asked: io.github.jasondorjeshort.dystopo.areas.BlockSet): Long =
-    dropped.sumOf { io.github.jasondorjeshort.dystopo.areas.DetailChange.estimateOf(it.route, it.tiles) }
+    io.github.jasondorjeshort.dystopo.areas.BlockLayer.entries.sumOf { layer ->
+        val zooms = dropped.filter { it.route == layer.route }.flatMapTo(HashSet()) { it.tiles.keys }
+        asked.tilesByZoom(layer).entries.sumOf { (z, n) -> if (z in zooms) n * io.github.jasondorjeshort.dystopo.areas.AreaManifest.estimate(layer.route, z) else 0L }
+    }
 
 /**
  * T386: [r] at [change]'s target, its shape kept: what the change frees is counted first (the cache's index waited for when it

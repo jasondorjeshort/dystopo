@@ -141,7 +141,7 @@ class DirectCapTest {
         val small = CountrySizes.Entry(CountryMeasure(1L shl 20, 900, false, vectorTiles = 400), CountryMeasure(5L shl 20, 9_000, false, vectorTiles = 3_500), "a1", "a2", CountryMeasure(3L shl 20, 4_000, false, vectorTiles = 3_500), "a3")
         assertEquals(DETAIL_LESS, countryRow(small, 0, 0, 1_000_000, direct = true).detail)
         assertEquals(DETAIL_FULL, countryRow(small, 0, 0, 1_000_000, direct = false).detail)
-        assertEquals(7 * 500L, measureCounts(8..15, 8..14) { 500 }.vectorTiles) // seven vector zooms of 500
+        assertEquals(3L + 4 * 85, measureCounts(8..15, 8..14, (6..11).associateWith { if (it < 11) 1 else 4 } + (13 to 9)).vectorTiles) // a tile at z8, z9 and z10, four blocks
     }
 
     @Test

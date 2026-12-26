@@ -177,6 +177,11 @@ class BlockSet internal constructor(private val sets: Map<Pair<BlockLayer, Int>,
 
     fun tiles(layer: BlockLayer): Long = tilesByZoom(layer).values.sum()
 
+    /** T573a: the tiles of [layer] at [zooms], each zoom's own: those of the deeper levels are written out. */
+    fun tileSets(layer: BlockLayer, zooms: Set<Int>): Map<Int, TileSet> = zooms.sorted().mapNotNull { z ->
+        sets[layer to z]?.takeIf { it.size > 0 }?.let { z to Blocks.descendants(it, maxOf(0, z - layer.root)) }
+    }.toMap()
+
     /** The estimated bytes of [layer], by [AreaManifest.estimate] a tile. */
     fun bytes(layer: BlockLayer): Long = tilesByZoom(layer).entries.sumOf { (z, n) -> n * AreaManifest.estimate(layer.route, z) }
 
