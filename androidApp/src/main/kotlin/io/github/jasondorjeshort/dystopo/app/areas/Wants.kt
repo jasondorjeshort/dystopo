@@ -174,6 +174,8 @@ internal class WantSaves(private val book: WantBook, private val save: (WantStor
         write()
     }
 
+    fun back(to: WantBook.State) = Unit
+
     /** The store as it is. */
     fun write() {
         val s = book.store
@@ -221,6 +223,9 @@ internal class WantBook(private val random: Random = Random.Default) {
         }
         return out
     }
+
+    class State
+    fun state() = State()
 
     /** The local id of the want record [recordId] shows, or null. */
     fun localIdOf(recordId: String): String? = localOf[recordId]

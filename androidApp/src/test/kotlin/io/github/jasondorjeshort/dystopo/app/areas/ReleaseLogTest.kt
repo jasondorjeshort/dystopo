@@ -28,6 +28,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** T573a: [ReleaseLog] with the real [BlockStore] and a list in files: killed, refused and out of room at each of its steps. */
@@ -76,10 +77,12 @@ class ReleaseLogTest {
         }
 
         val store = BlockStore(File(at, "blocks"), rename = { a, b -> hook("block renamed"); ReplaceFile.atomicRename(a, b) }, syncFolder = {}, step = { s, _ -> hook("block $s") }).also { stores += it }
-        val log = ReleaseLog(File(at, "releases"), this, evict = { evicted += it }, now = { 7 }, step = { s, _ -> hook("log $s") })
+        var woken = 0
+        val log = ReleaseLog(File(at, "releases"), this, wake = { woken++ }, evict = { evicted += it }, now = { 7 }, step = { s, _ -> hook("log $s") })
 
         override fun list() = ids.takeIf { readable }
-        override fun put(list: List<String>) { ids = list }
+        var last: List<String>? = null
+        override fun put(list: List<String>) { ids = list; last = list }
         override val nextCount get() = count + 1
         override fun saved() = onDisk.takeIf { readable }
         override val saveBytes = 100L
@@ -236,6 +239,55 @@ class ReleaseLogTest {
         p.hook = { if (it == "log ENTRY") throw IOException("refused") }
         assertIs<ReleaseLog.Outcome.Failed>(p.act(remove))
         assertEquals(0L, p.evicted)
+    }
+
+    /** Wherever an act fails, the very list it began from is put back, by which its owner takes back what the change did beside it; what follows an act is done under the lock. */
+    @Test
+    fun aFailedActPutsBackTheListItBeganFrom() {
+        val template = folder("t", "a", "b")
+        for (step in listOf("log ENTRY", "log ENTRY_RENAME", "list first", "list renamed", "list second")) {
+            val p = Phone(copy(template, "back-${step.replace(' ', '-')}"))
+            val before = p.ids()
+            var done = 0
+            p.hook = { if (it == step || it == "log SPARE") throw IOException("ENOSPC") }
+            assertIs<ReleaseLog.Outcome.Failed>(p.log.act(ReleaseLog.Kind.REMOVE, "a", done = { done++ }) { it - "a" }, step)
+            assertSame(before, p.last, step)
+            assertEquals(0, done, step)
+            p.hook = {}
+            assertIs<ReleaseLog.Outcome.Done>(p.log.act(ReleaseLog.Kind.REMOVE, "a", done = { if (Thread.holdsLock(p.lock) && p.ids() == listOf("b")) done++ }) { it - "a" }, step)
+            assertEquals(1, done, step)
+            p.close()
+        }
+    }
+
+    /** An entry kept for its act's caller: nobody is woken for it and nobody else runs it, until the caller is through; what stays of it is anyone's. */
+    @Test
+    fun aCallersEntryWaitsForItsCaller() {
+        val p = Phone(folder("t", "a", "b", "c"))
+        val a = (p.log.act(ReleaseLog.Kind.REMOVE, "a", byCaller = true) { it - "a" } as ReleaseLog.Outcome.Done).entry!!
+        assertEquals(0, p.woken)
+        assertEquals(emptyList(), p.log.waiting)
+        assertFalse(p.work())
+        assertEquals(depthsOf("a", "b", "c"), p.depths())
+        // Another's is no part of that.
+        assertIs<ReleaseLog.Outcome.Done>(p.log.act(ReleaseLog.Kind.REMOVE, "c") { it - "c" })
+        assertEquals(1, p.woken)
+        assertFalse(p.work())
+        assertEquals(depthsOf("a", "b"), p.depths())
+        p.log.finish(a) { false }
+        assertEquals(listOf(a), p.log.waiting)
+        assertAtRest(p, "taken over")
+        // Storage's in the same way, and one whose list was put back runs for no caller either.
+        val b = (p.log.release(ReleaseLog.Kind.STORAGE, wantedBy(listOf("b")), byCaller = true) as ReleaseLog.Outcome.Done).entry!!
+        assertEquals(1, p.woken)
+        p.log.finish(b) { freeNamed(p.store, it, p::plan, p.lock) }
+        assertAtRest(p, "an area wants them")
+        val again = (p.log.act(ReleaseLog.Kind.REMOVE, "b", byCaller = true) { it - "b" } as ReleaseLog.Outcome.Done).entry!!
+        p.put(listOf("b"))
+        p.save()
+        p.log.finish(again) { throw AssertionError("it is void") }
+        assertAtRest(p, "added again")
+        p.close()
     }
 
     @Test

@@ -70,6 +70,9 @@ internal class WantedBlocks(
     @Synchronized
     fun of(r: Areas.Record): BlockSet = if (r.pack != null || Areas.peakNames(r)) BlockSet.EMPTY else CellBlocks.wanted(listOf(askOf(r).most)).plus(loops(listOf(r)))
 
+    /** T573a: what the areas [of] want at most, whether or not they are on the list. */
+    fun most(of: List<Areas.Record>): BlockSet = loops(of)
+
     private fun loops(records: List<Areas.Record>): BlockSet = Blocks.wanted(records.mapNotNull(::keptAsk), Blocks.ELEVATION_TOP)
 
     /** T573a: what a download of [r] alone takes, as [Now.commits] counts it. */

@@ -17,9 +17,11 @@ import io.github.jasondorjeshort.dystopo.areas.BlockContent
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockRelease
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.BlockWant
+import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.TileCover
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
@@ -209,6 +211,33 @@ class AreaRemovalTest {
         assertEquals(heard.map { it.first }.sorted(), heard.map { it.first })
         phone.release { emptyList() }
         assertEquals(emptyList(), phone.store.all().map { it.id }, "with the last area everything goes")
+    }
+
+    /** T573a: what a Remove writes down is all that any download of the area may have brought, the whole cells of older ones too: what is not named stays for good. */
+    @Test
+    fun aRemoveNamesTheOlderReachToo() {
+        val (x, y) = square(330) to square(331)
+        val wants = WantedBlocks { listOf(x, y) }
+        fun rows(s: BlockSet) = s.walk().toMap()
+        assertEquals(rows(wants.now().most!!), rows(wants.most(listOf(x, y))))
+        assertEquals(rows(wants.of(x)), rows(wants.most(listOf(x))))
+        assertFalse(wants.most(listOf(x)).minus(Blocks.wanted(listOfNotNull(keptAsk(x)), Blocks.ELEVATION_TOP)).isEmpty, "cells reach further than blocks")
+        assertTrue(wants.most(listOf(x.copy(pack = "rainier"))).isEmpty)
+        assertTrue(wants.most(emptyList()).isEmpty)
+    }
+
+    /** T573a: an area leaves the list, or gets another id, through the log of releases alone; only a new one that did not fit goes without. */
+    @Test
+    fun onlyTheLogTakesAnAreaOffTheList() {
+        fun text(name: String) = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/$name.kt").readText()
+        fun String.times(of: String) = split(of).size - 1
+        assertEquals(0, text("AreaRemoval").times("records.remove(") + text("AreaRemoval").times("changed()"))
+        assertEquals(listOf(1, 1), text("Areas").let { listOf(it.times("records.remove("), it.times("records.clear()")) })
+        // Written down first, then the files.
+        val remove = text("AreaRemoval").substringAfter("fun Areas.remove(").substringBefore("\n}")
+        val order = listOf("letGo(", "AreaLoop.removed(", "manifestFile(r.id).delete()", "AreaLoop.free(", "cache.clearWhere(").map { remove.indexOf(it) }
+        assertEquals(order.sorted(), order)
+        assertTrue(order.first() >= 0)
     }
 
     @Test

@@ -582,6 +582,8 @@ internal class Reconciler(
         }
     }
 
+    fun carry(e: ReleaseLog.Entry, onChunk: (deleted: Int, total: Int) -> Unit = { _, _ -> }): Int { release(); return 0 }
+
     /** Why an area is passed. */
     enum class Cause {
         TAP,

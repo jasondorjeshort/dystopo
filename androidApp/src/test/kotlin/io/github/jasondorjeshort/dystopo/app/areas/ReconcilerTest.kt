@@ -298,6 +298,19 @@ class ReconcilerTest {
         fun removeFile(id: String) { if (recs.any { it.id == id }) releases.act(ReleaseLog.Kind.REMOVE, id, owner = id, files = filesOf(id)) { l -> l.filterNot { it.id == id } }; loop.cancel(id) }
         fun less(id: String, depth: Int) { if (recs.any { it.id == id }) releases.act(ReleaseLog.Kind.DETAIL, id) { l -> l.map { if (it.id == id) it.copy(id = "$id-", depth = depth) else it } } }
 
+        /** What the last act with the caller's own deletes heard. */
+        val heard = ArrayList<Pair<Int, Int>>()
+
+        /** As a row's Remove does it: the caller deletes, and says how far it is. The tiles that went. */
+        fun removeHere(id: String): Int = if (recs.none { it.id == id }) 0 else here(ReleaseLog.Kind.REMOVE, id, {}, { loop.removed(id) }) { l -> l.filterNot { it.id == id } }
+        fun lessHere(id: String, depth: Int): Int = if (recs.none { it.id == id }) 0 else here(ReleaseLog.Kind.DETAIL, id, { asks.rename(id, "$id-") }) { l -> l.map { if (it.id == id) it.copy(id = "$id-", depth = depth) else it } }
+        private fun here(kind: ReleaseLog.Kind, id: String, done: () -> Unit, then: () -> Unit = {}, change: (List<Rec>) -> List<Rec>): Int {
+            val out = releases.act(kind, id, byCaller = true, done = done, change = change)
+            if (out is ReleaseLog.Outcome.Failed) throw out.why
+            then()
+            return (out as ReleaseLog.Outcome.Done).entry?.let { loop.carry(it) { d, t -> heard += d to t } } ?: 0
+        }
+
         fun more(id: String, depth: Int) = change(id) { it.copy(id = "$id+", depth = depth, done = false) }
         /** "Later": the detail beyond [depth] waits. */
         fun later(id: String, depth: Int) = change(id) { it.copy(held = depth) }
@@ -442,6 +455,8 @@ class ReconcilerTest {
         Scenario("another address, the old one given up", { w.fill(this, a); w.name = "t"; w.givenUp = setOf("s/osm", "s/dem") }, { tap("a") }, { rest() }),
         Scenario("a download that goes on by itself", { add(a.copy(resumes = true)); w.automatic = true }, { loop.opened() }, { rest() }),
         Scenario("a tap while the maps are tidied", { w.fill(this, a); w.map = "v2"; w.gated = setOf("a") }, { tap("a") }, { rest() }, { w.gated = emptySet() }, { rest() }),
+        Scenario("removed by a caller that deletes itself", { w.fill(this, a, b) }, { removeHere("a") }, { rest() }),
+        Scenario("less detail by a caller that deletes itself", { w.fill(this, a.copy(depth = 13), b) }, { lessHere("a", 12) }, { rest() }, { tap("a-") }, { rest() }),
         Scenario("less detail, then removed", { w.fill(this, a.copy(depth = 13), b) }, { less("a", 12) }, { remove("a-") }, { rest() }),
         Scenario("a file's area with another over it", { w.unpack(this, "f", a) }, { add(a) }, { tap("a") }, { rest() }, { removeFile("f") }, { rest() }, { remove("a") }, { rest() }),
     )
@@ -1527,6 +1542,71 @@ class ReconcilerTest {
         p.rest()
         assertEquals(Reconciler.Cause.REFRESH, p.causes.last())
         p.assertMet("renewed")
+    }
+
+    private val Phone.savedTiles get() = store.all().filter { !it.staged }.sumOf { store.tilesOf(it).count }
+
+    /** The row's own Remove says how far it is, and deletes also while the loop is stopped; it begins nothing that was stopped. */
+    @Test
+    fun aCallerDeletesWhatItsActLetGo() {
+        for (stopped in listOf(false, true)) {
+            val w = World()
+            val p = phone(w)
+            w.fill(p, a.copy(depth = 13), b)
+            if (stopped) p.loop.pause(theUser = true)
+            var before = p.savedTiles
+            assertEquals(0, p.lessHere("a", 12).let { gone -> (before - p.savedTiles - gone).also { assertTrue(gone > 0) } }, "less, stopped $stopped")
+            assertEquals(0, p.heard.first().first)
+            assertEquals(1, p.heard.map { it.second }.distinct().size)
+            assertEquals(p.heard.last().second, p.heard.last().first)
+            p.heard.clear()
+            before = p.savedTiles
+            val gone = p.removeHere("a-")
+            assertEquals(listOf(before - p.savedTiles, 0 to gone, gone to gone), listOf(gone, p.heard.first(), p.heard.last()), "remove, stopped $stopped")
+            assertTrue(gone > 0)
+            assertEquals(asked(b).walk().map { it.first.toString() }.toSet(), p.store.all().map { it.key.toString() }.toSet())
+            assertEquals(emptyList(), p.releases.open)
+            assertEquals(stopped, p.loop.isStopped)
+            assertNotNull(p.queued, "the loop looks at the list again").run()
+            assertEquals(emptyList(), w.requests.toList())
+        }
+    }
+
+    /** What the caller could not delete, the loop does; and what came for the loop meanwhile was not lost. */
+    @Test
+    fun whatACallerLeavesTheLoopTakesUp() {
+        val c = Rec("c", place = 3)
+        val w = World()
+        val p = phone(w)
+        w.fill(p, a.copy(depth = 13), b, c)
+        var full = true
+        p.hook = { h, _ -> if (h == "WRITE" && full) { full = false; p.remove("c"); throw IOException("No space left on device") } }
+        p.lessHere("a", 12) // a cut is a write
+        assertFalse(full)
+        assertEquals(2, p.releases.open.size)
+        p.hook = { _, _ -> }
+        p.queued!!.run()
+        assertEquals(emptyList(), p.releases.open)
+        assertEquals(asked(a.copy(depth = 12), b).walk().toMap(), p.store.all().associate { it.key to it.copy.depth!! })
+        assertEquals(emptyList(), w.requests.toList())
+    }
+
+    /** Beside a pass over another area: the pass leaves the caller's entry alone, and ends whole. */
+    @Test
+    fun aPassGoesOnBesideACallersRelease() {
+        val w = World()
+        val p = phone(w)
+        w.fill(p, a)
+        p.add(b)
+        p.tap("b")
+        var entry: ReleaseLog.Entry? = null
+        w.script = { n -> if (n == 3) entry = (p.releases.act(ReleaseLog.Kind.REMOVE, "a", byCaller = true) { l -> l.filterNot { it.id == "a" } } as ReleaseLog.Outcome.Done).entry }
+        p.rest()
+        assertTrue(p.recs.single().done)
+        assertEquals(listOf(entry), p.releases.open)
+        val all = p.savedTiles
+        assertEquals(all, p.loop.carry(entry!!) + p.savedTiles)
+        assertEquals(asked(b).walk().map { it.first.toString() }.toSet(), p.store.all().map { it.key.toString() }.toSet())
     }
 
     /** Removed while it is at work: its pass ends and its tap goes along. */

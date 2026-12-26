@@ -341,4 +341,34 @@ class WantsTest {
         saves.write()
         assertEquals(1, n)
     }
+
+    /** T573a: a Remove or a change of detail that the disk refused: the wants are what they were, each with its own id, and are written once more, for the disk may have either. */
+    @Test
+    fun aListThatIsPutBackHasItsWantsBack() {
+        val dir = seed(WantsFixtures.releases.first())
+        val b = WantBook()
+        val shown = b.adopt(load(dir, WantsFixtures.releases.first()).store)
+        val f = files(dir)
+        var full = false
+        var n = 0
+        val saves = WantSaves(b) { s -> n++; f.save(s); if (full) throw java.io.IOException("full") }
+        saves.isSaved()
+        val area = shown.first { it.pack == null && it.opaque == null }
+        val local = b.localIdOf(area.id)
+        val wants = b.store
+        for (less in listOf(false, true)) {
+            val was = b.state()
+            full = true
+            if (less) b.rekeyed(area.id, "less")
+            assertFailsWith<java.io.IOException> { saves.write(if (less) shown.map { if (it === area) it.copy(id = "less") else it } else shown - area) }
+            full = false
+            n = 0
+            saves.back(was)
+            assertEquals(wants.wants, b.store.wants, "less $less")
+            assertEquals(listOf(local, null), listOf(b.localIdOf(area.id), b.localIdOf("less")), "less $less")
+            saves.write(shown)
+            assertEquals(1, n, "less $less")
+            assertEquals(wants.wants, WantStore.decode(File(dir, WantStore.FILE).readText()).wants, "less $less")
+        }
+    }
 }

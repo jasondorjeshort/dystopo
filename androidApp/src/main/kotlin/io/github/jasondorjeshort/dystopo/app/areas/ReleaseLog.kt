@@ -108,13 +108,15 @@ internal class ReleaseLog<L : Any>(
         }
     }
 
+    val waiting: List<Entry> get() = open
+
     val open: List<Entry> get() = synchronized(entries) { entries.values.toList() }
 
     /**
      * [change] made to the list, and what [record] lets go by it written down. [owner] and [files] are given where a file's area goes:
      * the blocks its files hold, made from them at the act.
      */
-    fun act(kind: Kind, record: String, owner: String? = null, files: BlockSet? = null, change: (L) -> L): Outcome {
+    fun act(kind: Kind, record: String, owner: String? = null, files: BlockSet? = null, byCaller: Boolean = false, done: () -> Unit = {}, change: (L) -> L): Outcome {
         val out = synchronized(list.lock) {
             val before = list.list() ?: return Outcome.Unreadable
             val after = change(before)
@@ -130,12 +132,13 @@ internal class ReleaseLog<L : Any>(
             }
             Outcome.Done(entry)
         }
+        done()
         wake()
         return out
     }
 
     /** Storage's Remove: [blocks], exactly what its confirmation counted. No area changes, and what one wants by then stays. */
-    fun release(kind: Kind, blocks: BlockSet): Outcome {
+    fun release(kind: Kind, blocks: BlockSet, byCaller: Boolean = false): Outcome {
         val entry = synchronized(list.lock) {
             val saved = list.saved() ?: return Outcome.Unreadable
             if (blocks.isEmpty) return Outcome.Done(null)
@@ -157,6 +160,8 @@ internal class ReleaseLog<L : Any>(
         spare()
         return open.isEmpty()
     }
+
+    fun finish(e: Entry, free: (Entry) -> Boolean) { work { it.name != e.name || free(it) } }
 
     private fun standingOf(e: Entry): Standing {
         val saved = list.saved() ?: return Standing.WAITS
