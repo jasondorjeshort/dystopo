@@ -169,7 +169,7 @@ internal fun freedBytes(store: BlockStore, gone: BlockSet, after: List<Areas.Rec
         Blocks.wanted(asks.values.filterNotNull(), 0, 0), 0L, System.currentTimeMillis(), copies = { emptyList() }, offer = { null },
         ownWanted = { id -> if (id in asks) Blocks.wanted(listOfNotNull(asks[id]), Blocks.ELEVATION_TOP) else null },
     )
-    val release = BlockRelease(gone, 0L)
+    val release = BlockRelease(0L, gone)
     return store.all().filter { isFreed(it, null) && gone.shallowest(it.key) != null }.sumOf { h ->
         when (val act = plan.act(release, h.key, h.copy)) {
             ReleaseAct.Keep -> 0L
