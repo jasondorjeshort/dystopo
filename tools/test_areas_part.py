@@ -922,6 +922,90 @@ class Joined(unittest.TestCase):  # T578d
             part.STEPS.update(steps)
 
 
+class ServerPieces(unittest.TestCase):  # T583a
+    BOX = [-121.95, 46.68, -121.45, 46.98]  # the Rainier map's (docs/reference/machines.md)
+
+    def server(self, box=None, pieces=True, roles=("dem", "vector"), **more):
+        ground = FakeServer()
+        files = [{"role": r, "file": f"rainier-{r}.pmtiles"} for r in roles]
+        state = {"enabled": True, "packs": [{"vector": "rainier-vector.pmtiles", "pieces": 9, "complete": True, **more}]} if pieces else None
+
+        def fetch(url):
+            self.assertTrue(url.startswith("http://127.0.0.1:8816/"), url)
+            for path, body in (("/catalog", {"packs": [{"id": "rainier", "bounds": box or self.BOX, "files": files}]}), ("/route/status", {"pieces": state} if pieces is not None else {})):
+                if url.endswith(path):
+                    return 200, json.dumps(body).encode(), None
+            return ground(url)
+        return fetch
+
+    def test_the_ground_of_the_step(self):
+        ctx = type("C", (), {"server": "http://10.0.2.2:8816"})()
+        self.assertIsNone(part.server_pieces_ground(ctx, self.server()))
+        for fetch, says in ((self.server(complete=False), "not all built yet"), (self.server(pieces=False), "gives no routing pieces"), (self.server(pieces=None), "gives no routing pieces"),
+                            (self.server(box=[-121.78, 46.68, -121.45, 46.98]), "no offline map"), (self.server(roles=("vector",)), "no offline map"), (lambda url: (None, b"", "refused"), "does not say")):
+            self.assertIn(says, part.server_pieces_ground(ctx, fetch))
+
+    def test_the_route_lies_in_its_circle_and_a_map_over_it(self):
+        w, s, e, n = part.circle_box("E")
+        for lat, lon in part.PIECES_ROUTE:
+            self.assertTrue(w < lon < e and s < lat < n)
+        self.assertTrue(part.whole_under(self.BOX, part.PIECES_E))
+        self.assertFalse(part.whole_under(self.BOX, part.PIECES_E | {"333/721"}))
+        self.assertFalse(part.whole_under(None, part.PIECES_E))
+
+    def test_the_figures_the_app_uses(self):
+        with open(os.path.join(part.HERE, "..", "androidApp", "src", "main", "kotlin", "io", "github", "jasondorjeshort", "dystopo", "app", "routing", "RoutePieces.kt"), encoding="utf-8") as f:
+            self.assertEqual(part.PIECES_ASKS_MOST, int(re.search(r"const val MOST = (\d+)", f.read()).group(1)))
+
+    def test_server_pieces_problems(self):
+        x = {"distanceM": 5000.0, "byServer": False, "routeS": 20.0, "error": None, "areaStatus": "ready", "blocks": 4, "fetched": 4, "built": 0, "lastBuilt": [], "holes": []}
+        built = {**x, "fetched": 0, "built": 4, "asks": 1, "routeS": 30.0}
+        good = {"ready": x, "older": built, "silent": {**built, "routeS": 36.0}, "pack": {"distanceM": 5100.0, "byServer": False}, "hostFetches": 0}
+        self.assertEqual(part.server_pieces_problems(good), [])
+        self.assertEqual(part.server_pieces_problems({**good, "pack": {"skipped": "there"}}), [])
+        for key, more, says in (("ready", {"built": 1, "lastBuilt": ["11/332/721"]}, "1 built on the phone for 4 blocks"), ("ready", {"fetched": 3}, "3 pieces from the server"), ("ready", {"byServer": True}, "the server planned"),
+                                ("older", {"distanceM": None, "error": "none"}, "older: no route"), ("older", {"distanceM": 4000.0}, "older: the route is 4000.0 m"), ("older", {"asks": 3}, "asked 3 times"), ("older", {"asks": 0}, "asked 0 times"),
+                                ("older", {"built": 3}, "older: 0 pieces"), ("silent", {"fetched": 1}, "silent: 1 pieces"), ("silent", {"asks": 0}, "not asked"), ("silent", {"routeS": 80.0}, "50 s later"), ("silent", {"areaStatus": "error"}, "routes are error"),
+                                ("silent", {"holes": ["11/331/721: cut"]}, "holes"), ("pack", {"distanceM": None}, "pack: no route")):
+            got = part.server_pieces_problems({**good, key: {**good[key], **more}})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(says, got[0])
+        for n, says in ((2, "2 tiles from the public map host"), (None, "does not say")):
+            self.assertIn(says, part.server_pieces_problems({**good, "hostFetches": n})[0])
+
+    def test_the_front_answers_for_the_pieces_alone(self):
+        """A server of this PC behind it; the phone's calls stand still."""
+        class Back(part.http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+        back = part.http.server.ThreadingHTTPServer(("127.0.0.1", 0), Back)
+        part.threading.Thread(target=back.serve_forever, daemon=True).start()
+        ctx = type("C", (), {"server": f"http://10.0.2.2:{back.server_address[1]}", "dev": None, "ready": lambda self: None})()
+        kept, part.pin_server, attach, part.attach = part.pin_server, (lambda c, u: None), part.attach, (lambda d: None)
+        try:
+            for how in ("older", "silent"):
+                with part.PieceFront(ctx, how) as front:
+                    at = part.on_pc(ctx.server)
+                    self.assertEqual(part.fetched(at + "/osm/14/1/1.pbf")[:2], (200, b"ok"))
+                    if how == "older":
+                        self.assertEqual(part.fetched(at + "/route/piece?x=1&y=2&key=k")[0], 404)
+                    else:
+                        with self.assertRaises(OSError):
+                            part.urllib.request.urlopen(at + "/route/piece?x=1&y=2&key=k", timeout=0.5)
+                    self.assertEqual(front.asks, 1)
+            self.assertEqual(ctx.server, f"http://10.0.2.2:{back.server_address[1]}")
+        finally:
+            part.pin_server, part.attach = kept, attach
+            back.shutdown()
+            back.server_close()
+
+
 class PiecesOnUse(unittest.TestCase):  # T578b
     def test_plans_problems(self):  # T578c
         bike = [{"cost": 200.0}, {"asked": 2, "last": False}, {"cost": 145.0}, {"asked": 8, "last": False}, {"cost": 145.0}]

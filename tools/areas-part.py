@@ -25,7 +25,9 @@ be is put back at the end):
   and elevation tiles it holds for the step's circles (`GET /live/sources`, which fetches none), and when one is lacking that step is
   skipped, with what is lacking as its reason. `joined` (T578d) is asked for in the same way: circles D and W, and the few z7 tiles
   between them; it is skipped too where a map in use lies over circle D, and
-  red when the server took a tile from the public map host meanwhile.
+  red when the server took a tile from the public map host meanwhile. `server-pieces` (T583a) needs an offline map with elevation on the
+  server over the whole of circle E's four blocks (that of Rainier, `docs/reference/machines.md`) and its routing pieces built, which the
+  server does by itself after its start (`GET /route/status` `pieces.packs[].complete`); it is skipped until then.
 - the public map host is never asked, so start the server cut off from it (Windows; DEVTOOL_OPTS is read by devtool.bat):
       DEVTOOL_OPTS=-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=9 -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=9
         "-Dhttp.nonProxyHosts=localhost|127.*|prd-tnm.s3.amazonaws.com|tnmaccess.nationalmap.gov|copernicus-dem-30m.s3.amazonaws.com"
@@ -4339,6 +4341,202 @@ def step_asks(ctx):
 # end T573c
 
 
+# T583a
+PIECES_ROUTE = (PIECES_HIKE[1], USE_HIKE[1])  # Reflection Lakes to the Muir trail above Paradise, both in circle E
+PIECES_ASKS_MOST = 2  # PieceAsks.MOST: asks under way at a server at once, of an area's build and a route's
+PIECES_SILENT_MOST_S = 40  # a silent server costs an area's build 5 s, a route 5 s, and once more after a minute
+
+
+def on_pc(server):
+    return server.replace("//10.0.2.2:", "//127.0.0.1:")
+
+
+def whole_under(box, blocks):
+    """Whether an offline map with bounds [box] has every z14 tile of [blocks]: it holds each tile that its box touches."""
+    if not isinstance(box, list) or len(box) != 4:
+        return False
+    n = 1 << 14
+    x0, x1 = (int((lon + 180) / 360 * n) for lon in (box[0], box[2]))
+    y0, y1 = (int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n) for lat in (box[3], box[1]))
+    return all(x0 <= x * 8 and x * 8 + 7 <= x1 and y0 <= y * 8 and y * 8 + 7 <= y1 for x, y in (map(int, b.split("/")) for b in blocks))
+
+
+def pieces_map(server, fetch=fetched):
+    """(the id of the server's offline map over the whole of circle E's blocks whose routing pieces are all ready, None), or (None, why there is none)."""
+    try:
+        maps = json.loads(fetch(f"{on_pc(server)}/catalog")[1])["packs"]
+        pieces = json.loads(fetch(f"{on_pc(server)}/route/status")[1]).get("pieces")
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        return None, f"the server does not say which offline maps it has: {type(e).__name__}"
+    if not pieces or not pieces.get("enabled"):
+        return None, "the server gives no routing pieces"
+    ready = {x.get("vector") for x in pieces.get("packs") or [] if x.get("complete") and x.get("pieces")}
+    over = [m for m in maps if whole_under(m.get("bounds"), PIECES_E) and {f.get("role") for f in m.get("files") or []} >= {"dem", "vector"}]
+    if not over:
+        return None, "the server has no offline map with elevation over the whole of circle E's blocks"
+    for m in over:
+        if ready & {f.get("file") for f in m["files"]}:
+            return m["id"], None
+    return None, "the server's routing pieces of circle E are not all built yet"
+
+
+def server_pieces_ground(ctx, fetch=fetched):
+    """Why `server-pieces` is skipped here, or None: asked before the part deletes anything."""
+    return pieces_map(ctx.server, fetch)[1] or "; ".join(ground_problems(ctx.server, ["E"], fetch)) or None
+
+
+def server_pieces_problems(r):
+    """What the server's ready routing pieces got wrong (tools/test_areas_part.py)."""
+    out = []
+    for what in ("ready", "older", "silent"):
+        x = r[what]
+        if not x["distanceM"]:
+            out.append(f"{what}: no route inside the circle: {x['error']}")
+        elif x["byServer"]:
+            out.append(f"{what}: the server planned the route, not the phone")
+        elif abs(x["distanceM"] - r["ready"]["distanceM"]) > 1 if r["ready"]["distanceM"] else False:
+            out.append(f"{what}: the route is {x['distanceM']} m, with the server's pieces {r['ready']['distanceM']} m")
+        if x["areaStatus"] != "ready":
+            out.append(f"{what}: the circle's routes are {x['areaStatus']}")
+        if x["holes"]:
+            out.append(f"{what}: holes: {x['holes']}")
+    x = r["ready"]
+    if x["built"] or x["fetched"] < max(1, x["blocks"]):
+        out.append(f"ready: {x['fetched']} pieces from the server and {x['built']} built on the phone for {x['blocks']} blocks: {x['lastBuilt']}")
+    for what in ("older", "silent"):
+        x = r[what]
+        if x["fetched"] or x["built"] < max(1, x["blocks"]):
+            out.append(f"{what}: {x['fetched']} pieces from the server and {x['built']} built on the phone for {x['blocks']} blocks")
+    if not 1 <= r["older"]["asks"] <= PIECES_ASKS_MOST:
+        out.append(f"older: a server without pieces was asked {r['older']['asks']} times")
+    if not r["silent"]["asks"]:
+        out.append("silent: the server was not asked: nothing was shown")
+    late = r["silent"]["routeS"] - r["older"]["routeS"] if r["silent"]["routeS"] and r["older"]["routeS"] else 0
+    if late > PIECES_SILENT_MOST_S:
+        out.append(f"silent: the first route came {late:.0f} s later than with a server without pieces")
+    p = r["pack"]
+    if not p.get("skipped") and (not p["distanceM"] or p["byServer"]):
+        out.append(f"pack: no route on the phone over the offline map of the same ground: {p}")
+    if r["hostFetches"] is None:
+        out.append("the server does not say how many tiles it took from the public map host (GET /stats)")
+    elif r["hostFetches"]:
+        out.append(f"the server took {r['hostFetches']} tiles from the public map host")
+    return out
+
+
+class PieceFront(Slow):
+    """T583a: the pinned server behind a port of this PC, all but its routing pieces: asked for one it answers as a server from before
+    they were (`older`), or never (`silent`). [asks]: how often it was asked for one."""
+
+    def __init__(self, ctx, how):
+        super().__init__(ctx, 0)
+        front, self.asks, self.over = self, 0, threading.Event()
+
+        class Handler(self.server.RequestHandlerClass):
+            def do_GET(self):
+                if self.path.split("?")[0] != "/route/piece":
+                    return self.go()
+                front.asks += 1
+                if how == "silent":
+                    front.over.wait(120)
+                    self.close_connection = True
+                    return
+                body = b'{"error": "no such route: /route/piece"}'
+                self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        self.server.RequestHandlerClass = Handler
+
+    def __exit__(self, *_):
+        self.over.set()
+        super().__exit__()
+
+
+def step_server_pieces(ctx):
+    """A circle downloaded from a server that has the routing pieces of its ground ready: they come from there and none is built, and
+    the time from the tap to the first route is taken, and beside it that of the offline map of the same ground from the same server.
+    Then the same circle with a server from before the pieces, and with one that never answers an ask for one: the phone builds."""
+    fetches = host_fetches(ctx.server)
+    name, why = pieces_map(ctx.server)
+    if not name:
+        raise RuntimeError(why)
+    (a, b), r = PIECES_ROUTE, {"map": name}
+
+    def status():
+        return ctx.ask("/route/status")
+
+    def fresh():
+        ctx.clear()
+        ctx.ask("/route/clear", "POST")
+        ctx.ask("/route/areas/reset?files=1", "POST", 60)
+
+    def route(t0, limit=600):
+        """The first route the phone finds, and the seconds since the tap at [t0]."""
+        while True:
+            _, j, err = ctx.dev.call(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait=120000", "POST", 150)
+            got = (j or {}).get("route") or {}
+            if got.get("distanceM") or time.time() - t0 > limit:
+                return {"distanceM": got.get("distanceM"), "byServer": bool((got.get("memory") or {}).get("remote")), "routeS": round(time.time() - t0, 1), "error": (j or {}).get("message") or (j or {}).get("error") or err}
+            time.sleep(0.5)
+
+    def circle(what):
+        fresh()
+        was = status()["pieces"]
+        area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("E"), "POST", 120)["id"]
+        t0 = time.time()
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+        ctx.whole(area, f"circle E ({what})")
+        tiles = round(time.time() - t0, 1)
+        x = route(t0)
+
+        def own():
+            return next((y for y in (status().get("areaRouting") or {}).get("areas") or [] if y.get("area") == area), {})
+        end = ctx.until(f"the routes of circle E ({what})", lambda: (lambda y: y if y.get("status") in ("ready", "refused", "error", "cancelled") else None)(own()), 600, 0.5)
+        now = status()["pieces"]
+        x.update({"tilesS": tiles, "areaReadyS": round(time.time() - t0, 1), "areaStatus": end.get("status"), "blocks": (end.get("partitions") or {}).get("count") or 0,
+                  **{k: now[k] - was[k] for k in ("fetched", "fetchedMs", "built", "builtMs")}, "lastFetched": now["lastFetched"], "lastBuilt": now["lastBuilt"] if now["built"] > was["built"] else [], "server": now["server"], "holes": now["holes"]})
+        x["png"] = ctx.window(f"server-pieces-{what}")
+        return x
+
+    def pack():
+        """The offline map [name] from the same server, unless one of its name is on the phone, which is not ours to delete."""
+        if name in fx.pack_names(ctx.ask("/packs"))[0]:
+            return {"skipped": f"an offline map of the name {name} is on the phone"}
+        fresh()
+        ctx.ask("/packs/catalog/refresh", "POST", 120)
+        try:
+            t0 = time.time()
+            ctx.ask(f"/packs/catalog/download?id={urllib.parse.quote(name)}", "POST", 120)
+
+            def job():
+                j = next((x for x in ctx.ask("/packs/download").get("jobs") or [] if x.get("name") == name), {})
+                return j if j.get("state") in ("done", "failed", "cancelled") else None
+            j = ctx.until(f"the offline map {name}", job, 900, 0.5)
+            if j["state"] != "done":
+                raise RuntimeError(f"the offline map {name}: {j['state']}: {j.get('error')}")
+            down = round(time.time() - t0, 1)
+            return {"downloadS": down, "bytes": j.get("bytesTotal"), **route(t0)}
+        finally:
+            ctx.ask(f"/packs/delete?name={urllib.parse.quote(name)}", "POST", 120)
+
+    try:
+        r["ready"] = circle("ready")
+        r["pack"] = pack()
+        for how in ("older", "silent"):
+            with PieceFront(ctx, how) as front:
+                r[how] = circle(how)
+                r[how]["asks"] = front.asks
+    finally:
+        ctx.ask("/route/clear", "POST")
+    now = host_fetches(ctx.server)
+    r["hostFetches"] = None if fetches is None or now is None else now - fetches
+    bad = server_pieces_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T583a
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
@@ -4355,6 +4553,7 @@ STEPS = {
     "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a
     "joined": step_joined,  # T578d
+    "server-pieces": step_server_pieces,  # T583a
     "pieces-on-use": step_pieces_on_use,  # T578b
     "pieces-waits": step_pieces_waits,  # T578b
     "pieces-plan": step_pieces_plan,  # T578b
@@ -4373,7 +4572,7 @@ HALVES = {"grant": ("tiles", "bytes"), "parts-older": ("moved", "public"), "asks
 def run(ctx, names):
     rep = {"schema": 1, "part": "areas", "server": ctx.server, "steps": [], "emuReboots": []}
     found = rep["setup"] = {}
-    for step, ground in (("route-pieces", lambda: pieces_ground(ctx)), ("joined", lambda: joined_ground(ctx))):  # T578c, T578d: before anything is deleted
+    for step, ground in (("route-pieces", lambda: pieces_ground(ctx)), ("joined", lambda: joined_ground(ctx)), ("server-pieces", lambda: server_pieces_ground(ctx))):  # T578c, T578d, T583a: before anything is deleted
         if step not in names:
             continue
         try:
