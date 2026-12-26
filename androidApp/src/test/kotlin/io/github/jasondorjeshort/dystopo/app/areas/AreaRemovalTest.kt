@@ -271,8 +271,8 @@ class AreaRemovalTest {
     fun bothListsPinWhileOneIsNotSaved() {
         val (x, y) = listOf(square(330), square(400))
         val less = square(330, top = 13, id = "less")
-        assertEquals(listOf(y, x), pinning(listOf(y), listOf(x, y)))
-        assertEquals(listOf(less, y, x), pinning(listOf(less, y), listOf(x, y)))
+        assertEquals(listOf(x, y), pinning(listOf(y), listOf(x, y)))
+        assertEquals(listOf(x, y, less), pinning(listOf(less, y), listOf(x, y)))
         assertEquals(listOf(x, y), pinning(listOf(x, y), listOf(x, y)))
         assertEquals(listOf(x, y), pinning(listOf(x, y), emptyList()))
     }
@@ -282,6 +282,7 @@ class AreaRemovalTest {
     fun anActOverACountryDoesNotHoldTheListLong() {
         fun of(code: String, d: AreaDetail) = square(330).copy(id = "$code-${d.key}", area = countryArea(io.github.jasondorjeshort.dystopo.boundaries.Countries.byCode(code)!!, d)!!)
         val said = ArrayList<String>()
+        var longest = 0L
         for (code in listOf("FRA", "USA")) {
             var recs = listOf(of(code, AreaDetail.FULL), of("AND", AreaDetail.FULL), square(330))
             val wants = WantedBlocks { recs }
@@ -305,14 +306,16 @@ class AreaRemovalTest {
             fun timed(what: String, record: String, change: (List<Areas.Record>) -> List<Areas.Record>) {
                 val t0 = System.nanoTime()
                 val e = (log.act(ReleaseLog.Kind.DETAIL, record, change = change) as ReleaseLog.Outcome.Done).entry!!
-                said += "$code $what ${(System.nanoTime() - t0) / 1_000_000} ms, entry ${File(at, "releases/${e.name}").length() / 1024} kB"
+                val ms = (System.nanoTime() - t0) / 1_000_000
+                longest = maxOf(longest, ms)
+                said += "$code $what $ms ms, entry ${File(at, "releases/${e.name}").length() / 1024} kB"
             }
             said += "$code its wants made first $first ms"
             val less = of(code, AreaDetail.MEDIUM)
             timed("less detail", "$code-full") { l -> l.map { if (it.id == "$code-full") less else it } }
             timed("Remove", less.id) { l -> l.filter { it.id != less.id } }
         }
-        assertTrue(said.isEmpty(), "$said")
+        assertTrue(longest < 2_000, "$said") // loose: a change of the cost, not the pace of the machine
     }
 
     @Test

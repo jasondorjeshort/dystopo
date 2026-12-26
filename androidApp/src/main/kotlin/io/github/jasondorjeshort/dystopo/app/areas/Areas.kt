@@ -920,18 +920,18 @@ object Areas : VersionPins {
      * contours, source and sizes carried over, [raise] set, no cursor, resume state or message; [manifest] written under the
      * new id and the old id's manifests deleted. No tile is touched (the pins follow the new zooms at once). The row keeps
      * its place and stays open. Refused when a record of that id is on the phone already (the same shape kept at that detail).
-     * T573a: with what less detail lets go, written down ([letGo]). A raise lets nothing go: the user may take it back.
+     * T573a: with what less detail lets go, written down ([letGo]). A raise lets nothing go, as it wants all that the area held; one that takes the place
+     * of a deeper raise lets go what only that one wanted.
      */
     internal fun rekey(old: Record, area: AreaOfInterest, manifest: AreaManifest, raise: Record.Raise?): Pair<Record, ReleaseLog.Entry?> {
         val id = area.id
         var n = old
         val entry = try {
-            letGo(ReleaseLog.Kind.DETAIL, old.id, lets = raise == null, done = { AreaLoop.renamed(old.id, id) }) { all -> // a tap that waits goes along
+            letGo(ReleaseLog.Kind.DETAIL, old.id, done = { coverMemo.remove(old.id); AreaLoop.renamed(old.id, id) }) { all -> // a tap that waits goes along
                 val now = checkNotNull(all.firstOrNull { it.id == old.id }) { "no area '${old.id}'" }
                 check(id == old.id || all.none { it.id == id }) { DETAIL_TAKEN }
                 n = now.copy(id = id, area = area.withName(now.name), state = "done", raise = raise, cursor = null, autoResume = null, error = null, cancelled = false, parts = null) // T417: a new detail is cut again at its next tap
                 book.rekeyed(old.id, id) // T444c: the same want, edited (its local id kept; a raise held in `holding`)
-                coverMemo.remove(old.id)
                 saveManifest(manifest)
                 if (old.id in detailOpen) detailOpen = detailOpen + id
                 all.map { if (it.id == old.id) n else it }
@@ -957,18 +957,28 @@ object Areas : VersionPins {
 
     /**
      * T573a: [change] made to the list, by the user or at a trip's end, after what the area [record] alone wanted is written down: a kill before the save
-     * leaves all as it was, and one after it ends as the act does. The entry says what may go now ([AreaLoop.free]); null: nothing, as where [lets] is
-     * false. [done] runs before anyone else can read the list. Where the phone cannot write, nothing is changed and [NOTHING_CHANGED] is thrown.
+     * leaves all as it was, and one after it ends as the act does. The entry says what may go now ([AreaLoop.free]), and is given back at the end ([AreaLoop.giveBack]);
+     * null: nothing. [done] runs before anyone else can read the list. Where the phone cannot write, nothing is changed and [NOTHING_CHANGED] is thrown.
      * Where an entry of the list cannot be read, nobody can say what that one wants: the list changes, and every block stays. Not called with a lock held.
      */
-    internal fun letGo(kind: ReleaseLog.Kind, record: String, lets: Boolean = true, done: () -> Unit = {}, change: (List<Record>) -> List<Record>): ReleaseLog.Entry? =
-        when (val out = AreaLoop.act(kind, record, lets, done, change)) {
+    internal fun letGo(kind: ReleaseLog.Kind, record: String, done: () -> Unit = {}, change: (List<Record>) -> List<Record>): ReleaseLog.Entry? =
+        when (val out = AreaLoop.act(kind, record, done, change)) {
             is ReleaseLog.Outcome.Done -> out.entry
             is ReleaseLog.Outcome.Failed -> throw IllegalStateException(NOTHING_CHANGED, out.why)
             ReleaseLog.Outcome.Unreadable -> synchronized(this) {
                 load()
-                releaseList.put(change(records.values.toList()))
-                saved = write(records.values.toList())
+                val before = records.values.toList()
+                val wants = book.state()
+                val after = change(before)
+                releaseList.put(after, before)
+                val failed = write(after)
+                saved = failed == null
+                if (failed != null) {
+                    wantSaves.back(wants)
+                    releaseList.put(before)
+                    throw IllegalStateException(NOTHING_CHANGED, failed)
+                }
+                releaseList.put(after)
                 done()
                 Log.w(TAG, "area $record: the list could not be read whole, so its blocks stay")
                 null
@@ -986,16 +996,20 @@ object Areas : VersionPins {
     @Volatile private var onPinsChanged: (() -> Unit)? = null
     private var pinCovers: List<Map<Int, TileSet>> = emptyList()
 
+    /** T573a: the list on the disk, while an act has another one in memory that is not saved yet ([ReleaseList.put]): its areas pin their tiles too. */
+    private var unsaved: List<Record> = emptyList()
+
     /** T569: whether the last [changed] that saved reached the disk (read under this object's lock, with the change). */
     internal var saved = true
         private set
 
     internal fun changed(save: Boolean = true) {
         val all = records.values.toList()
-        val pinned = all.filter { it.pinned && it.pack == null && !peakNames(it) } // T403: a peak names row pins apart ([peakPins])
-        val peakCovers = all.filter { it.pinned && peakNames(it) }.map { r -> coverMemo.getOrPut(r.id) { AreaPins.cover(r.area) } }
+        val pinning = pinning(all, unsaved)
+        val pinned = pinning.filter { it.pinned && it.pack == null && !peakNames(it) } // T403: a peak names row pins apart ([peakPins])
+        val peakCovers = pinning.filter { it.pinned && peakNames(it) }.map { r -> coverMemo.getOrPut(r.id) { AreaPins.cover(r.area) } }
         peakPins = AreaPins(peakCovers)
-        peakEach = all.filter { it.pinned && peakNames(it) }.zip(peakCovers) { r, c -> r.id to AreaPins(listOf(c)) } // T421b: per row
+        peakEach = pinning.filter { it.pinned && peakNames(it) }.zip(peakCovers) { r, c -> r.id to AreaPins(listOf(c)) } // T421b: per row
         // T140: an opaque record pins its box at the zooms the heap allows ([opaquePinArea]): a newer kind may be far larger.
         val covers = pinned.map { r -> coverMemo.getOrPut(r.id) { if (r.opaque != null) AreaPins.cover(opaquePinArea(r.area, AreaDownload.heapTiles())) else pinCover(r.area) } } + // T443b: whole cells
             transient.values.map { it.first }
@@ -1016,12 +1030,12 @@ object Areas : VersionPins {
         transientPins = if (transient.isEmpty()) AreaPins.NONE else AreaPins(transient.values.map { it.first }, transient.values.map { it.second })
         if (!same) onPinsChanged?.let { hook -> Thread(hook, "areas-recount").apply { isDaemon = true }.start() }
         list = all
-        if (save) saved = write(all)
+        if (save) saved = write(all) == null
     }
 
-    /** T572b: [all] written to the disk; false when it did not take it. */
-    private fun write(all: List<Record>): Boolean {
-        var ok = true
+    /** T572b: [all] written to the disk; what went wrong when it did not take it, else null. */
+    private fun write(all: List<Record>): Throwable? {
+        var failed: Throwable? = null
         if (legacy) runCatching {
             // T140 (ADR 0041 §2): the sibling first, so a record moving into it is never in neither file; each written whole.
             val files = AreaFiles(all, unreadable.toList())
@@ -1030,11 +1044,11 @@ object Areas : VersionPins {
             siblingText?.let { ReplaceFile.write(sibling, it) }
             ReplaceFile.write(file, files.mainText())
             if (siblingText == null) sibling.delete()
-        }.onFailure { ok = false; Log.w(TAG, "saving areas failed", it) }
+        }.onFailure { failed = it; Log.w(TAG, "saving areas failed", it) }
         // T444c: the records written into the want store, then the store and the stubs in their order ([WantFiles.save]).
-        if (!legacy && loaded) runCatching { wantSaves.write(all) }.onFailure { ok = false; Log.w(TAG, "saving the wants failed", it) }
-        if (ok) onDisk = ReleaseList.Saved(all.mapTo(HashSet()) { it.id }, book.store.saveCount)
-        return ok
+        if (!legacy && loaded) runCatching { wantSaves.write(all) }.onFailure { failed = it; Log.w(TAG, "saving the wants failed", it) }
+        if (failed == null) onDisk = ReleaseList.Saved(all.mapTo(HashSet()) { it.id }, book.store.saveCount)
+        return failed
     }
 
     private fun change(r: Record): Record? = update(r.id) { r }
@@ -1081,6 +1095,7 @@ object Areas : VersionPins {
         override fun has(list: List<Record>, record: String): Boolean = list.any { it.id == record }
         override fun put(list: List<Record>, beside: List<Record>?): Unit = synchronized(lock) {
             given?.takeIf { it.first === list }?.let { wantSaves.back(it.second) }
+            unsaved = beside.orEmpty()
             records.clear()
             for (r in list) records[r.id] = r
             changed(save = false)
@@ -1088,8 +1103,9 @@ object Areas : VersionPins {
 
         override val nextCount: Long get() = synchronized(lock) { book.store.saveCount + 1 }
         override fun save(): Unit = synchronized(lock) {
-            saved = write(records.values.toList())
-            if (!saved) throw listNotSaved(java.io.IOException())
+            val failed = write(records.values.toList())
+            saved = failed == null
+            if (failed != null) throw listNotSaved(failed)
         }
 
         override fun saved(): ReleaseList.Saved? = synchronized(lock) { load(); onDisk?.takeIf { listState().mayRelease } }
@@ -1206,7 +1222,7 @@ object Areas : VersionPins {
         val new = ids.mapNotNull { records[it] }.filter { !it.moved }
         if (new.isEmpty()) return true
         val marked = new.associate { it.id to it.copy(moved = true) }
-        saved = write(records.values.map { marked[it.id] ?: it })
+        saved = write(records.values.map { marked[it.id] ?: it }) == null
         if (!saved) return false // asked again at the next opening; the next save writes the records as they are
         records.putAll(marked)
         changed(save = false)
@@ -1684,16 +1700,19 @@ internal fun movedAtDownload(old: Areas.Record?, save: (Collection<String>) -> B
 }
 
 /** T573a: the area list did not get onto the disk, and [cause] says why: a full phone is told by it ([ReleaseLog.isFull]). */
-internal fun listNotSaved(cause: Throwable) = java.io.IOException("the area list could not be saved")
+internal fun listNotSaved(cause: Throwable) = java.io.IOException("the area list could not be saved", cause)
 
 /**
  * T573a: the records whose tiles are kept: those on the list [now], and those of the list [beside] it that an act took off or changed while it is not
  * known whether that reached the disk. A save that fails then finds every tile of the area it puts back. Pure.
  */
-internal fun pinning(now: List<Areas.Record>, beside: List<Areas.Record>): List<Areas.Record> = now
+internal fun pinning(now: List<Areas.Record>, beside: List<Areas.Record>): List<Areas.Record> {
+    val old = beside.associateBy { it.id }
+    return beside + now.filter { old[it.id] !== it } // in this order the pins are the same as before the act, and nothing is counted for it
+}
 
 /** T573a: a Remove or a change of detail that the phone could not write down. */
-internal const val NOTHING_CHANGED = "The phone could not save this change, so nothing was removed or changed. Check its free space, then try again."
+internal const val NOTHING_CHANGED = "The phone could not save this change. Check its free space, then try again."
 
 internal const val START_NOT_SAVED = "The phone could not save the start of this download. Check its free space, then try again."
 

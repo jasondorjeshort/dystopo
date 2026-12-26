@@ -144,12 +144,15 @@ internal object AreaLoop {
         jobs.stop(id)
     }
 
-    /** [Areas.letGo]'s act; its caller deletes what it let go ([free]). Not called with a lock held. */
-    fun act(kind: ReleaseLog.Kind, record: String, lets: Boolean, done: () -> Unit, change: (List<Areas.Record>) -> List<Areas.Record>): ReleaseLog.Outcome =
-        releases.act(kind, record, files = if (lets) null else BlockSet.EMPTY, byCaller = true, done = done, change = change)
+    /** [Areas.letGo]'s act; its caller deletes what it let go ([free]) and then gives it back ([giveBack]). Not called with a lock held. */
+    fun act(kind: ReleaseLog.Kind, record: String, done: () -> Unit, change: (List<Areas.Record>) -> List<Areas.Record>): ReleaseLog.Outcome =
+        releases.act(kind, record, byCaller = true, done = done, change = change)
 
     /** Deletes what [e] let go, as far as no area wants it now; the tiles that went. Not on the UI thread, nor with a lock held. */
     fun free(e: ReleaseLog.Entry, onChunk: (deleted: Int, total: Int) -> Unit): Int = loop.carry(e, onChunk)
+
+    /** The caller of the act that wrote [e] has ended, by whatever it was: the loop deletes what he left. */
+    fun giveBack(e: ReleaseLog.Entry) = releases.giveBack(e)
 
     /**
      * Storage's Remove: [unused], the blocks that no area used when its confirmation counted them; one that an area wants by now stays. Written down
@@ -186,6 +189,9 @@ internal object AreaLoop {
     }
 
     fun wake(why: String, by: Reconciler.Waker = Reconciler.Waker.OTHER) = loop.wake(why, by)
+
+    /** The user allows the offline maps more room: what the budget refused goes on. From any thread, the one that draws too. */
+    fun budgetRaised() = thread.execute { wake("budget", Reconciler.Waker.USER) }
 
     // ---- How it stands ----
 

@@ -68,11 +68,13 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
     val r = get(id) ?: throw NoSuchElementException("no area '$id'")
     io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.refreshing(r.id, auto = false) // T578b: what goes with it is the user's change
     val t0 = System.currentTimeMillis()
+    var letGo: ReleaseLog.Entry? = null
     try {
         val entry = letGo(ReleaseLog.Kind.REMOVE, r.id) { all ->
             removals = removals + Removal(r, t0) // before the record leaves [list], so the row never blinks
             all.filter { it.id != r.id }
         }
+        letGo = entry
         AreaLoop.removed(r.id) // T573a: its download ends, and its tap goes with it
         val m = manifest(r.id) ?: manifestOf(r) // T151: read before the file goes (it was deleted first, so the manifest was always remade)
         manifestFile(r.id).delete()
@@ -109,6 +111,7 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
         runCatching { RoadsRows.afterAreaRemoved(r) } // T434: a row its tap brought, not yet on the phone, goes with the last area
         return linkedMapOf("removed" to r.id, "tilesDeleted" to tilesDeleted + unheld + blockTiles, "blockTiles" to blockTiles, "pack" to pack, "ms" to System.currentTimeMillis() - t0)
     } finally {
+        letGo?.let(AreaLoop::giveBack)
         synchronized(this) { removals = removals.filter { it.record !== r } }
     }
 }
@@ -202,6 +205,7 @@ fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas
     val label = io.github.jasondorjeshort.dystopo.app.areas.detailLabel(target)
     val lowering = dropped.isNotEmpty()
     if (lowering) synchronized(this) { lowerings = lowerings + Lowering(target.id, label, t0) }
+    var letGo: ReleaseLog.Entry? = null
     try {
         val cache = OnlineService.get(app).cache
         val waitedForIndex = !cache.ready
@@ -213,6 +217,7 @@ fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas
         } else droppedBytes(r, dropped)
         val bytesBefore = r.bytes
         val (n, entry) = rekey(r, target, io.github.jasondorjeshort.dystopo.areas.DetailChange.rekeyed(old, change), raise)
+        letGo = entry
         var deleted = 0
         fun counting(done: Int, total: Int) = synchronized(this) { lowerings = lowerings.map { if (it.id == n.id) it.copy(done = done, total = total) else it } }
         val blockTiles = if (entry == null) 0 else AreaLoop.free(entry, ::counting) // as a removal's
@@ -236,6 +241,7 @@ fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas
             "dropped" to dropped.associate { it.route to it.tiles.keys.sorted() }, "ms" to System.currentTimeMillis() - t0,
         )
     } finally {
+        letGo?.let(AreaLoop::giveBack)
         if (lowering) synchronized(this) { lowerings = lowerings.filter { it.id != target.id } }
     }
 }

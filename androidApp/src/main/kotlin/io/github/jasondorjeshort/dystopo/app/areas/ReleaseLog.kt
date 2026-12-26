@@ -60,13 +60,15 @@ internal interface ReleaseList<L : Any> {
  *
  * **When the save fails** the list in memory is put back and the user is told, and the entry stays: a save is several files, and the
  * first may be on the disk. It does nothing until the list has been saved again; then its record is on it, and it is void. Should the
- * process end before that, the next start finds on the disk which of the two it was.
+ * process end before that, the next start finds on the disk which of the two it was. Another act of the same area drops it first: by that one the
+ * area may get another id, and the entry would run although its own act never happened.
  *
  * **A full phone.** A spare file lies in [dir], as large as an act needs. A write that finds no room is tried again without it, then once
- * more after [evict] has dropped tiles that were only looked at; then the act fails with nothing changed.
+ * more after [evict] has dropped tiles that were only looked at; then the act fails with nothing changed. Until the list is saved what its old state
+ * wants is kept beside what the new one does ([ReleaseList.put]), so that no tile of the area makes that room.
  *
  * [work] carries the entries out. Who acts for a row that says how far it is does that himself: his act is made `byCaller`, wakes nobody, and [work]
- * leaves its entry alone until he is through ([finish]). [step] is called before each write, rename and delete, for the tests.
+ * leaves its entry alone until he is through ([finish], [giveBack]). [step] is called before each write, rename and delete, for the tests.
  */
 internal class ReleaseLog<L : Any>(
     private val dir: File,
@@ -122,24 +124,26 @@ internal class ReleaseLog<L : Any>(
 
     /**
      * [change] made to the list, and what [record] lets go by it written down. [owner] and [files] are given where a file's area goes:
-     * the blocks its files hold, made from them at the act. [files] empty: whatever the list says, nothing is let go. [done]: after the save, before
+     * the blocks its files hold, made from them at the act. [done]: after the save, before
      * anyone else can read the list. An act that fails puts the very list back that it was given, by which the list's owner takes back what [change]
      * did beside it.
      */
     fun act(kind: Kind, record: String, owner: String? = null, files: BlockSet? = null, byCaller: Boolean = false, done: () -> Unit = {}, change: (L) -> L): Outcome {
         val out = synchronized(list.lock) {
             val before = list.list() ?: return Outcome.Unreadable
+            for (e in open) if (e.record != null && synchronized(entries) { e.name in unsure } && list.has(before, e.record)) drop(e)
             val after = change(before)
             val gone = files ?: list.wanted(before).minus(list.wanted(after)).intersect(list.wanted(before, record))
             val entry = if (gone.isEmpty && owner == null) null else entry(kind, list.nextCount, record, gone, owner)
             if (entry != null) write(entry, byCaller)?.let { list.put(before); return Outcome.Failed(it) }
-            list.put(after)
+            list.put(after, before)
             val failed = roomy { step(Step.LIST, dir); list.save() }
             if (failed != null) {
                 list.put(before)
                 if (entry != null) synchronized(entries) { unsure += entry.name; taken -= entry.name }
                 return Outcome.Failed(failed)
             }
+            if (after !== before) list.put(after)
             done()
             Outcome.Done(entry)
         }
@@ -174,8 +178,9 @@ internal class ReleaseLog<L : Any>(
         spare()
     }
 
-    /** The act's caller is through with [e], whatever came of it: what is left of it is [work]'s. */
+    /** The act's caller is through with [e], whatever came of it: what is left of it is [work]'s, which is woken for it. */
     fun giveBack(e: Entry) {
+        if (synchronized(entries) { taken -= e.name; e.name in entries }) wake()
     }
 
     private fun carry(e: Entry, free: (Entry) -> Boolean) {
@@ -235,7 +240,7 @@ internal class ReleaseLog<L : Any>(
     /** Makes the spare file where there is none, or it has become too small; a phone too full for it goes without. */
     fun spare() {
         val size = spareBytes()
-        if (spareFile.length() >= size) return
+        if (spareFile.length() >= size || dir.usableSpace < size) return
         try {
             step(Step.SPARE, spareFile)
             // Written and not only made long: a file system gives no room to bytes that never were.

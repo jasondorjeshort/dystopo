@@ -372,7 +372,7 @@ object TripCorridors {
         val job = AreaDownload.job?.takeIf { j -> r != null && j.id == r.id && j.running }
         return corridorStatus(
             width, tripId in notKept, tripId in queued, notes[tripId],
-            r?.let { RecordView(it.state, it.pinned, it.bytes, it.estimateBytes, it.error, TripCorridor.widthOf((it.area.shape as? AreaShape.Corridor)?.bufferM ?: 0.0)) },
+            r?.let { RecordView(it.state, it.pinned, it.bytes, it.estimateBytes, it.error, TripCorridor.widthOf((it.area.shape as? AreaShape.Corridor)?.bufferM ?: 0.0), it.wasRefused) },
             job?.let { it.done.get() to it.planned.get() }, units,
             offerBytes = offers[tripId]?.takeIf { it.first == want }?.second, // T369
         )
@@ -455,8 +455,11 @@ internal fun parseCorridorWidth(raw: Any?): Int? {
 internal fun corridorWidthError(raw: Any?): String =
     "tripCorridorM must be 0 (off) or ${TripCorridor.WIDTH_RANGE.first} to ${TripCorridor.WIDTH_RANGE.last} m (got $raw)"
 
-/** T130: what [corridorStatus] needs of a trip's area record. */
-internal data class RecordView(val state: String, val pinned: Boolean, val bytes: Long, val estimateBytes: Long, val error: String?, val widthM: Int, val refused: Boolean = false)
+/** T573a: whether the last word on [this] was a refusal, by the budget or for more map tiles than the public source allows. */
+private val Areas.Record.wasRefused: Boolean get() = autoResume?.stopped == AutoResume.STOP_REFUSED || autoResume?.stopped == AutoResume.STOP_CAP && error?.let(OfflineMapList::saysCap) == false
+
+/** T130: what [corridorStatus] needs of a trip's area record; [refused]: [error] says why it is not downloaded. */
+internal data class RecordView(val state: String, val pinned: Boolean, val bytes: Long, val estimateBytes: Long, val error: String?, val widthM: Int, val refused: Boolean)
 
 /** T130: the trip card's corridor line: [state] for scripts, [text] as shown, and the [actions] it offers (`keep`, `stop`, `retry`, `areas`). */
 data class CorridorStatus(val state: String, val text: String, val actions: List<String>) {
@@ -476,8 +479,9 @@ internal fun corridorStatus(widthM: Int, notKept: Boolean, queued: Boolean, note
         r != null && kept && (progress != null || r.state == "downloading") ->
             CorridorStatus("downloading", "Downloading, ${side(r.widthM)}: " + (progress?.let { (d, p) -> "$d of $p tiles" } ?: "starting"), listOf("stop"))
         r != null && kept && r.state == "done" -> CorridorStatus("kept", "Downloaded, ${side(r.widthM)}: ${aboutMb(r.bytes)}", listOf("stop"))
-        r != null && kept && r.bytes == 0L && r.error != null -> CorridorStatus("refused", "Not downloaded: ${r.error}", listOf("retry", "stop")) // T573a: refused at its turn
-        r != null && kept -> CorridorStatus("partial", "Downloaded in part, ${side(r.widthM)}" + (r.error?.let { ": $it" } ?: ""), listOf("retry", "stop"))
+        r != null && kept && r.bytes == 0L && r.refused && r.error != null -> CorridorStatus("refused", "Not downloaded: ${r.error}", listOf("retry", "stop")) // T573a: refused at its turn
+        // T573a: a line that names the row's Continue is not for the card, which has Retry.
+        r != null && kept -> CorridorStatus("partial", (if (r.bytes == 0L) "Not downloaded yet" else "Downloaded in part") + ", ${side(r.widthM)}" + (r.error?.takeIf { !OfflineMapList.saysCap(it) }?.let { ": $it" } ?: ""), listOf("retry", "stop"))
         offerBytes != null && widthM > 0 && note == null -> CorridorStatus("offer", "$CORRIDOR_OFFER, ${side(widthM)}: about ${aboutMb(offerBytes)}", listOf("keep")) // T369
         queued && widthM > 0 -> CorridorStatus("queued", "Waiting to download, ${side(widthM)}", listOf("stop"))
         note != null -> CorridorStatus("refused", "Not downloaded: $note", listOf("areas", "keep"))

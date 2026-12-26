@@ -387,7 +387,7 @@ object OfflineMapList {
         r.opaque == null && r.pack == null && r.raise == null && r.state == "partial" && r.autoResume?.stopped == AutoResume.STOP_CAP && r.error?.let(::saysCap) == true
 
     /** T573a: whether [line] is one of those with which an area waits for a tap: its 50 MB or its 3,000 tiles are spent, or it never had one. */
-    private fun saysCap(line: String): Boolean = line.startsWith(CAP_STOP_PREFIX) || line.startsWith(CAP_TILES_PREFIX) || line == WAITS_FOR_TAP
+    fun saysCap(line: String): Boolean = line.startsWith(CAP_STOP_PREFIX) || line.startsWith(CAP_TILES_PREFIX) || line == WAITS_FOR_TAP
 
     /** T464: the button that continues [r] stopped at the 50 MB ([capWaits]): "Continue part k" for an area in parts, else "Continue". */
     fun continueAction(r: Areas.Record): String = r.parts?.let { continuePart(it.saved + 1) } ?: CONTINUE
