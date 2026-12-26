@@ -1615,6 +1615,26 @@ class ReconcilerTest {
         assertEquals(emptyList(), w.requests.toList())
     }
 
+    /** What a Remove left goes while the loop is stopped too, and that begins no download that the user or the system stopped. */
+    @Test
+    fun whatIsLeftOfARemoveGoesWithoutLiftingAStop() {
+        for (theUser in listOf(true, false)) {
+            val w = World()
+            val p = phone(w)
+            w.fill(p, a)
+            p.add(b)
+            p.tap("b")
+            p.loop.pause(theUser)
+            val e = (p.releases.act(ReleaseLog.Kind.REMOVE, "a", byCaller = true) { l -> l.filterNot { it.id == "a" } } as ReleaseLog.Outcome.Done).entry!!
+            p.releases.giveBack(e)
+            p.rest(Reconciler.Waker.OTHER)
+            assertEquals(emptyList(), p.releases.open, "by the user $theUser")
+            assertEquals(listOf<Any>(true, 0, listOf("b")), listOf(p.loop.isStopped, w.requests.size, p.asks.all.map { it.area }), "by the user $theUser")
+            p.rest(Reconciler.Waker.USER)
+            assertTrue(p.recs.single().done, "by the user $theUser")
+        }
+    }
+
     /** Beside a pass over another area: the pass leaves the caller's entry alone, and ends whole. */
     @Test
     fun aPassGoesOnBesideACallersRelease() {
@@ -1823,6 +1843,26 @@ class ReconcilerTest {
         }
         w.map = "v2"
         p.loop.cost(a.kept).let { assertEquals(listOf<Any>(maps, false), listOf(it.mapTiles, it.elevationOnly)) }
+    }
+
+    /** A pass fetches a block as deep as anyone who asks wants it: so does the figure say, also while the deeper area beside it waits. */
+    @Test
+    fun aDeeperNeighbourThatWaitsCountsInTheBlocksShared() {
+        val w = World()
+        val deep = a.copy(depth = 14)
+        val p = phone(w, deep)
+        val ask = Rec("n", depth = 12).kept
+        fun tiles(depth: (BlockKey, Int) -> Int) = asked(Rec("n", depth = 12)).walk().sumOf { (k, d) -> BlockTiles.whole(k, depth(k, d)).count.toLong() }
+        val alone = tiles { _, d -> d }
+        val shared = tiles { k, d -> maxOf(d, asked(deep).depth(k) ?: d) }
+        assertTrue(shared > alone)
+        assertEquals(shared, p.loop.cost(ask).tiles)
+        p.cancel("a")
+        assertEquals(alone, p.loop.cost(ask).tiles, "one that is cancelled asks for nothing")
+        p.add(Rec("n", depth = 12))
+        p.tap("n")
+        p.rest()
+        assertEquals(alone, w.requests.size.toLong())
     }
 
     /** What a map has does not come, and it is said how much that is: it goes with the map. */

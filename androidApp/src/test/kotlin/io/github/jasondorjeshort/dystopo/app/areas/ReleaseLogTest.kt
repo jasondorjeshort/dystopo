@@ -300,6 +300,34 @@ class ReleaseLogTest {
         }
     }
 
+    /** Whatever is thrown out of an act, and not only what the disk says: before the save all is as it was, after it the act stands; its entry is the loop's either way. */
+    @Test
+    fun whateverIsThrownOutOfAnActLeavesOneListAndNoEntryBehind() {
+        val template = folder("t", "a", "b")
+        class Broken : IllegalStateException("broken")
+        fun thrown(name: String, before: Boolean, set: Phone.() -> Unit, change: (List<String>) -> List<String> = { it - "a" }, done: () -> Unit = {}) {
+            val p = Phone(copy(template, name))
+            p.set()
+            assertIs<Broken>(runCatching { p.log.act(ReleaseLog.Kind.REMOVE, "a", byCaller = true, done = done, change = change) }.exceptionOrNull(), name)
+            p.hook = {}
+            val ids = if (before) listOf("a", "b") else listOf("b")
+            assertEquals(listOf(ids, ids.toSet()), listOf(p.ids(), p.kept), name)
+            assertEquals(p.log.open, p.log.waiting, "$name: an entry is left to a caller who never heard of it")
+            if (before) {
+                p.work()
+                assertEquals(depthsOf("a", "b"), p.depths(), "$name: nothing goes")
+                assertIs<ReleaseLog.Outcome.Done>(p.act(remove), name)
+            }
+            assertAtRest(p, name)
+            p.close()
+        }
+        thrown("change", true, {}, change = { throw Broken() })
+        thrown("entry", true, { hook = { if (it == "log ENTRY_RENAME") throw Broken() } })
+        thrown("evict", true, { evicting = { throw Broken() }; hook = { if (it == "list first") throw IOException("ENOSPC") } })
+        thrown("save", true, { hook = { if (it == "list first") throw Broken() } })
+        thrown("done", false, {}, done = { throw Broken() })
+    }
+
     /** A Remove whose list could not be saved, and then another act by which the area has another id: the first one did not happen, and never does. */
     @Test
     fun anActThatFailedDoesNotRunWithTheNextOne() {
