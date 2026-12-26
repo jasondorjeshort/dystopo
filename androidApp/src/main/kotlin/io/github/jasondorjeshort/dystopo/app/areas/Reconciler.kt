@@ -152,6 +152,10 @@ internal interface LoopDay {
  * **A cancel** is in the area's record and stays, over a new day, the app's next opening and a restart, until the user taps the area
  * (Download, Update, Continue, Retry, a change of detail that is started) or it gets another record (another shape or detail).
  *
+ * **The overview above the trunk** (the map at z0 to z7, the elevation at z0 to z5) no area wants and nobody asks for; but older apps kept such tiles, and
+ * T572b's move put them into the store, where they are read first. One that is held stays, and a tap or the automatic
+ * refresh renews it with the area once it is stale. Nothing else counts it: it is never missing, in no row, and one the source refuses holds nothing back.
+ *
  * [run] takes one area at a time ([Pass]) until none is left that may be asked for; an area is passed once a run, so what fails is
  * tried again at the next wake and not at once. Within a pass a version never chases another: what was fetched since its cause (the tap,
  * the app's opening) is not fetched again, whatever the source announces meanwhile. An unfinished area that goes on by itself asks for what is
@@ -243,8 +247,11 @@ internal class Reconciler(
     /** The two sets of [BlockPlan], made from one state of the list; [asking]: the areas that count; [same]: one that differs in nothing they are made from. */
     private class Sets(val listing: LoopAreas.Listing, val top: Int, asking: Set<String>, same: Sets? = null) {
         val areas = listing.areas.associateBy { it.id }
-        val wanted: BlockSet = same?.wanted ?: Blocks.wanted(listing.areas.mapNotNull { it.kept }, Blocks.ELEVATION_TOP)
-        val asked: BlockSet = same?.asked ?: Blocks.wanted(listing.areas.filter { it.id in asking }.map { it.asked!! }, top)
+
+        /** Both with the overview above, where it is held ([above]). */
+        val wanted: BlockSet = same?.wanted ?: Blocks.wanted(listing.areas.mapNotNull { it.kept }, 0, 0)
+        val asked: BlockSet = same?.asked ?: Blocks.wanted(listing.areas.filter { it.id in asking }.map { it.asked!! }, 0, 0)
+        private val over: ConcurrentHashMap<String, List<BlockKey>> = same?.over ?: ConcurrentHashMap()
         private val own: ConcurrentHashMap<String, BlockSet> = same?.own ?: ConcurrentHashMap()
 
         /** What area [id] may ask for by itself; not what only the wider margin of the depth it holds reaches: that is not kept, nor missing. */
@@ -252,6 +259,12 @@ internal class Reconciler(
             val a = areas[id]
             Blocks.wanted(listOfNotNull(a?.asked), top).let { if (a == null || a.asked == a.kept) it else it.intersect(wanted) }
         }
+
+        /** Whether [key] lies above all that area [id] asks for of its layer. A roads row asks for z7 itself. */
+        fun isAbove(id: String, key: BlockKey) = key.z < (if (key.layer == BlockLayer.MAP) Blocks.TRUNK_TOP else top) && ownAsked(id).depth(key) == null
+
+        /** The overview above area [id], held or not. */
+        fun above(id: String): List<BlockKey> = over.getOrPut(id) { Blocks.wanted(listOfNotNull(areas[id]?.asked), 0, 0).walk().map { it.first }.filter { isAbove(id, it) }.toList() }
 
         /** What area [id] keeps; null when it is not on the list. */
         fun ownKept(id: String): BlockSet? = areas[id]?.let { a -> listing.files(id) ?: Blocks.wanted(listOfNotNull(a.kept), Blocks.ELEVATION_TOP) }
@@ -278,6 +291,10 @@ internal class Reconciler(
     private fun offersOf(src: LoopSource): Map<BlockLayer, SourceOffer> = BlockLayer.entries.associateWith { l ->
         BlockGather.metaOf(src.copyOf(l)).let { SourceOffer(it.dataset, it.version, if (src.public && l == BlockLayer.MAP) BlockPick.RANK_PUBLIC else null) }
     }
+
+    /** The overview above area [id] that an older app kept, and that is to be renewed. */
+    private fun olderAbove(s: Sets, id: String, plan: BlockPlan): List<BlockNeed> =
+        s.above(id).filter { k -> store.files(k).any { !it.staged } }.mapNotNull(plan::need).filter { it.state != BlockState.MET && it.state != BlockState.MISSING }
 
     private fun isHeldBack(key: BlockKey, offer: SourceOffer?) = offer != null && ledger.isHeldBack(key, offer.dataset, offer.version)
 
@@ -541,9 +558,10 @@ internal class Reconciler(
         val own = s.listing.areas.filter { may(it) && it.done && it.pinned && !it.cancelled && it.refreshes && it.id !in refreshed && it.id !in cancels }
         if (own.isEmpty()) return unsettled(s, src, passed)
         val offers = offersOf(src)
+        val blocks = plan(s, { offers[it.layer] })
         val plan = BlockRefreshPlan.plan(
             BlockRefreshInput(
-                own.map { it.want }, { s.ownAsked(it.id) }, plan(s, { offers[it.layer] }),
+                own.map { it.want }, { w -> s.ownAsked(w.id).plus(BlockSet.of(olderAbove(s, w.id, blocks).map { it.key })) }, blocks,
                 heldBack = { isHeldBack(it, offers[it.layer]) },
                 bytes = { n -> bytesOf(n, src) }, focus = under, trips = trips(), trigger = RefreshTrigger.Open, mode = RefreshMode.SERVER, allowance = allowance,
                 nowMs = now(), versionSeenMs = versionSeenMs(), heldBackTried = triedAgain,
@@ -639,7 +657,7 @@ internal class Reconciler(
         fun run(): Ended {
             var rounds = if (cause == Cause.SILENT) ROUNDS - 1 else 0 // what it finds lacking it leaves
             while (stopped.get() == null && rounds++ < ROUNDS) {
-                val todo = needs().orEmpty().filter { (n, back) -> !back || auto && triedAgain.add(n.key) }.map { it.first }.filter { mayTry(it.key) }
+                val todo = (needs().orEmpty().filter { (n, back) -> !back || auto && triedAgain.add(n.key) }.map { it.first } + above()).filter { mayTry(it.key) }
                 if (todo.isEmpty()) break
                 through(todo)
                 if (grantSpent || dayOver) break
@@ -727,6 +745,9 @@ internal class Reconciler(
             return all.sortedWith(order(own, plan)).map { it to isHeldBack(it.key, offers[it.key.layer]) }
         }
 
+        /** What there is to renew of the overview above, last of all. */
+        private fun above(): List<BlockNeed> = if (cause != Cause.TAP && !auto) emptyList() else goesOn()?.let { olderAbove(it, area.id, planNow(it)) }.orEmpty()
+
         /** Whether this pass sees to [n]. */
         private fun isDue(n: BlockNeed) = n.state != BlockState.MET && (n.state != BlockState.STALE || cause != Cause.RESUME)
 
@@ -769,6 +790,7 @@ internal class Reconciler(
             if (releases.open.any { it.name !in carried }) release()
             val s = goesOn() ?: return
             val need = planNow(s).need(key)?.takeIf(::isDue) ?: return // met meanwhile, or let go
+            if (s.isAbove(area.id, key) && need.state == BlockState.MISSING) return // only what is there is renewed
             val offer = offers.getValue(key.layer)
             val anew = need.state == BlockState.STALE && offer.version.name == null
             val lacks = anew || lacking(src.copyOf(key.layer), key, need.depth).isNotEmpty()
@@ -867,6 +889,7 @@ internal class Reconciler(
                 if (bounded(layer)) asks.got(area.id, HOST, n) else if (tap != null) asks.counted(area.id, if (src.public) ELEVATION_HOST else SERVER, n)
                 if (auto) day.count(n)
             }
+            if (f is Fetch.Unavailable && t.key.isTrunk && sets()?.isAbove(area.id, t.key) == true) return f // it says nothing of what the area needs
             if (f is Fetch.Unavailable) {
                 if (f.reached) refused.getValue(layer).incrementAndGet() else unheard += t.key
                 lastFailure = f.reason
