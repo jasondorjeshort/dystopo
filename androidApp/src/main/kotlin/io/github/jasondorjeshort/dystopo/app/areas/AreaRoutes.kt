@@ -138,7 +138,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   - `GET /areas/picker[?wait=ms]` (also `GET /areas/draw`): the editor's state: `mode`, `shape` (`polygon`, `circle`, `country`),
  *     `title`, `name`, `detail`, `planned` (the figures are of the shape in view), `fetchLine` (the live line, "Downloads about 128 MB
  *     (1,414 tiles)") and `fetch` (`tiles` and `bytes` to fetch, `heldTiles` of `areaTiles` on the phone, `mapTiles` of them only in a map, `areaBytes`, `heldKnown`), `details` (each
- *     of the four: `label`, `tiles`, `bytes`), `hint`, `timeLine`, `heldLine`, `nothingNew`, `refusal`, `parts`, `partsLine`, `button`,
+ *     of the four: `label`, `tiles`, `bytes`), `hint`, `timeLine`, `heldLine`, `nothingNew`, `refusal`, `taps`, `tapsLine`, `button`,
  *     `canDownload` (false while the shape in view is measured), `zooms`, `demMaxZoom`, `id`, `full`, `medium`, `less` and `roads` (the plans), `drawing`
  *     (`ring`, `vertices`, `areaKm2`, `canUndo`, gesture counters), `circle` (`lat`, `lon`, `radiusM`, `radiusText`, `handle`,
  *     `place`), `country`, `fit`. `wait` answers once `planned` (or the time is up).
@@ -213,10 +213,10 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   a large area holds its whole shape as a downloaded one does. With `older=dem` and `dem=1` the elevation tiles are copied and the
  *   manifest keeps the shape's estimated elevation item, so an Update's budget check counts the net change against real bytes. `GET /areas/rows`' row of such an area, older in `dem` alone with its vector tiles held, reads
  *   "Update available" (or "Update queued" while it waits) without the earlier run's reason, and its Update or Retry runs elevation only.
- * - T417 (ADR 0074), an area in parts in direct mode: `POST /areas/plan` `cap.parts` (how many parts the plan downloads in, 1 within the
- *   cap or with a server set) and `cap.partsLine` (the Download card's sentence); `GET /areas/picker` `parts`, `partsLine` and `button`
- *   ("Save in n parts"). `POST /areas/download?...&parts=save` saves an area over the cap in parts with none downloaded (the card's
- *   button; 409 within the cap or with a server set); `parts=before` records it as a build before T417 did (no `parts`, `state=`
+ * - T573b (ADR 0089), an area that takes several taps in direct mode: `POST /areas/plan` `cap.taps` (how many the whole area takes; null with a
+ *   server set and for what the cap refuses) and `cap.tapsLine` (the Download card's sentence, null for one tap); `GET /areas/picker` `taps` and
+ *   `tapsLine`, of what is not on the phone yet. `POST /areas/download` starts it, as the card does.
+ * - T417 (ADR 0074), an area an older app saved in parts: `POST /areas/download?...&parts=before` records it as a build before T417 did (no `parts`, `state=`
  *   done by default, nothing fetched), for the migration. Each record carries `parts` (`count`, `saved`, `started`, `updating`,
  *   `passVersions`) while it is in parts; `GET /areas/{id}` adds `partsDetail` (the record's figures, `states` per part: `saved`,
  *   the record's state for the part started, `waiting`; and the cut: `zoom`, `range`, per part `vectorTiles`, `vectorBytes`,
@@ -764,10 +764,8 @@ object AreaRoutes {
 
     private fun download(r: Request): Map<String, Any?> {
         val (tripId, area) = area(r)
-        // T417: `parts=save` saves an area over the cap in parts, none downloaded (the Download card's "Save in n parts");
-        // `parts=before` records it as a build before T417 left a large area (no `parts`, `state=` done by default), nothing fetched.
+        // T417: `parts=before` records it as a build before T417 left a large area (no `parts`, `state=` done by default), nothing fetched.
         when (r.query["parts"]) {
-            "save" -> return AreaDownload.saveInParts(area, r.query["name"] ?: area.name ?: defaultName(area, java.time.LocalDate.now()))
             "before" -> return recordBefore(area, r.query)
             "capped" -> return AreaDownload.recordCapped(area, r.query["name"] ?: area.name ?: "Stopped at the cap") // T464: the sweep's frame
         }

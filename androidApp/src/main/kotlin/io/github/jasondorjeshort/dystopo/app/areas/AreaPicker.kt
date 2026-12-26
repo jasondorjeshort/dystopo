@@ -66,6 +66,7 @@ import io.github.jasondorjeshort.dystopo.app.online.OnlineUi
 import io.github.jasondorjeshort.dystopo.app.online.OnlineView
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaDetail
+import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
@@ -104,10 +105,10 @@ import kotlin.concurrent.thread
  * line as it goes. Download waits for the line of the shape in view ([ready]): the refusals below are decided from the same count,
  * before anything is fetched.
  *
- * In Download's place: the budget's refusal ([budgetRefusalOf]; it counts what the line says), the public map source's cap where
- * parts do not lift it (T369), or that this very area is on the phone already ([nothingNewOf]; held by a map or another area it is
- * downloaded all the same: ADR 0089, an area keeps what it names). T417 (ADR 0074): with no server set,
- * an area over that cap is saved in parts ([partsOf], "Save in n parts"), each started by a tap on its row. T343: the card's first line
+ * In Download's place: the budget's refusal ([budgetRefusalOf]; it counts what the line says), the public map source's cap for a
+ * country's main roads (T369), or that this very area is on the phone already ([nothingNewOf]; held by a map or another area it is
+ * downloaded all the same: ADR 0089, an area keeps what it names). T573b: with no server set, any other area over that cap is
+ * downloaded by several taps, which the card says ([tapsLineOf]). T343: the card's first line
  * says what the phone holds here ([heldLineOf]). T152: the heap refuses nothing.
  */
 object AreaPicker {
@@ -444,29 +445,23 @@ object AreaPicker {
     fun ready(s: Summary?): Boolean = s != null && s.revision == asked && planOf(s) != null && fetchOf(s) != null &&
         !(s.fullPending && detailChoice == null) // a country's own detail is not known before its sizes: it would change under the tap
 
-    /**
-     * The budget's refusal at [detail] (T140's sentence), by what the live line says where that is more than the plan's own tiles.
-     * T417: an area in parts is refused by the budget as one area.
-     */
+    /** The budget's refusal at [detail] (T140's sentence), by what the live line says where that is more than the plan's own tiles: of the whole area, however many taps it takes. */
     private fun budgetRefusalOf(s: Summary, detail: String): String? {
         val p = s.plan(detail) ?: return null
         return areaBudgetError(p.pinnedBytes, maxOf(p.bytes, s.fetch[detail]?.bytes ?: 0L), p.alreadyBytes, p.budgetMb)
     }
 
-    /** Why the detail shown cannot be downloaded: nothing new (T343), the public map source's cap (T369; not in parts, T417), the budget. */
+    /** Why the detail shown cannot be downloaded: nothing new (T343), the public map source's cap (T369), the budget. */
     fun refusalOf(s: Summary?): String? {
         val p = planOf(s) ?: return null
-        return nothingNewOf(s) ?: (if (p.parts > 1) null else p.capRefusal) ?: budgetRefusalOf(s!!, detailOf(s))
+        return nothingNewOf(s) ?: p.capRefusal ?: budgetRefusalOf(s!!, detailOf(s))
     }
 
-    /** T417 (ADR 0074): the parts the detail shown downloads in with no server set (1: one download); more than one, [download] saves it in parts. */
-    fun partsOf(s: Summary?): Int = planOf(s)?.parts ?: 1
-
-    /** T417: the card's sentence for an area in parts, in the refusal's place ([partsCardLine]); null otherwise. */
-    fun partsLineOf(s: Summary?): String? = if (partsOf(s) > 1 && nothingNewOf(s) == null) planOf(s)?.partsLine else null
-
     /** T573b: the card's sentence for an area that takes more than one tap ([tapsCardLine]); null for any other. */
-    fun tapsLineOf(s: Summary?): String? = if (s == null) null else ""
+    fun tapsLineOf(s: Summary?): String? = tapsOf(s)?.let { f -> tapsCardLine(f.vectorTiles, f.vectorBytes) }
+
+    /** What the taps are counted of: the fetch shown, where the public map source brings it and Download is offered. */
+    private fun tapsOf(s: Summary?): AreaFetch? = if (planOf(s)?.direct == true && refusalOf(s) == null) fetchOf(s) else null
 
     /** T369: true when the refusal shown is the public vector source's cap ([AreaDownload.Plan.capRefusal]; `GET /areas/picker` `overCap`). */
     fun capRefusalOf(s: Summary?): Boolean = planOf(s)?.capRefusal.let { it != null && it == refusalOf(s) }
@@ -511,20 +506,19 @@ object AreaPicker {
     }
 
     /**
-     * Downloads the detail shown as an area of tiles (any thread but the UI's: it records the area); T417: over the public map source's
-     * cap, saves it in parts. Throws, with nothing recorded or fetched, while the shape in view is still counted and where it is refused.
+     * Downloads the detail shown as an area of tiles (any thread but the UI's: it records the area); T573b: over the public map source's
+     * cap, this tap's share of it. Throws, with nothing recorded or fetched, while the shape in view is still counted and where it is refused.
      */
     fun download(): Map<String, Any?> {
-        class Pick(val plan: AreaDownload.Plan?, val ready: Boolean, val label: String, val refusal: String?, val parts: Int)
+        class Pick(val plan: AreaDownload.Plan?, val ready: Boolean, val label: String, val refusal: String?)
         val app = DystopoApp.instance
-        val k = app.map.onMain { summary.let { s -> Pick(planOf(s), ready(s), name.trim(), refusalOf(s), partsOf(s)) } }
+        val k = app.map.onMain { summary.let { s -> Pick(planOf(s), ready(s), name.trim(), refusalOf(s)) } }
         val p = k.plan
         check(p != null && k.ready) { "nothing planned yet: the shape in view is still being measured" }
         k.refusal?.let { throw IllegalStateException(it) }
         return try {
             val n = k.label.ifEmpty { p.area.name ?: defaultName(p.area, java.time.LocalDate.now()) }
-            val started = if (k.parts > 1) AreaDownload.saveInParts(p.area.withName(n), n) else AreaDownload.start(p.area.withName(n), n)
-            started.also { app.map.onMain { close(); Areas.screenOpen = true } }
+            AreaDownload.start(p.area.withName(n), n).also { app.map.onMain { close(); Areas.screenOpen = true } }
         } catch (e: RuntimeException) {
             main.post { downloadError = e.message }
             throw e
@@ -547,7 +541,7 @@ object AreaPicker {
             "timeLine" to timeLineOf(s), "hint" to hintOf(s),
             "refusal" to refusalOf(s), "refused" to (refusalOf(s) != null), "canDownload" to (ready(s) && refusalOf(s) == null),
             "overCap" to capRefusalOf(s), "cap" to p?.json()?.get("cap"), // T369: the public vector source's cap, for the plan shown
-            "parts" to partsOf(s), "partsLine" to partsLineOf(s), "button" to if (partsOf(s) > 1) savePartsLabel(partsOf(s)) else "Download", // T417
+            "taps" to tapsOf(s)?.let { f -> AreaLimit.taps(f.vectorTiles, f.vectorBytes).count }, "tapsLine" to tapsLineOf(s), "button" to DOWNLOAD, // T573b
             // T343: what the phone holds here (the card's first line), the line in place of Download, and the rule's answer per detail.
             "heldLine" to heldLineOf(s), "nothingNew" to nothingNewOf(s), "held" to s?.held?.mapValues { it.value.json() },
             "pastHeapLimit" to p?.pastHeapLimit, "heapTiles" to p?.heapTiles, // T152: said, never a refusal
@@ -634,10 +628,11 @@ object AreaPicker {
 
 /**
  * T574: what a download of an area fetches now: [tiles] and their estimated [bytes] ([AreaManifest.estimate]), of [areaTiles] in all,
- * [heldTiles] of them on the phone ([heldKnown]: looked up), [mapTiles] of those only in a map; [areaBytes] the estimate of all.
+ * [heldTiles] of them on the phone ([heldKnown]: looked up), [mapTiles] of those only in a map; [areaBytes] the estimate of all. T573b:
+ * [vectorTiles] of the [tiles], about [vectorBytes], are the map's, which the public map source counts per tap.
  */
 class AreaFetch(val tiles: Long, val bytes: Long, val areaTiles: Long, val heldTiles: Long, val heldKnown: Boolean, val mapTiles: Long = 0L, val areaBytes: Long = bytes, val vectorTiles: Long = 0L, val vectorBytes: Long = 0L) {
-    fun json(): Map<String, Any?> = linkedMapOf("tiles" to tiles, "bytes" to bytes, "areaTiles" to areaTiles, "areaBytes" to areaBytes, "heldTiles" to heldTiles, "mapTiles" to mapTiles, "heldKnown" to heldKnown)
+    fun json(): Map<String, Any?> = linkedMapOf("tiles" to tiles, "bytes" to bytes, "areaTiles" to areaTiles, "areaBytes" to areaBytes, "heldTiles" to heldTiles, "mapTiles" to mapTiles, "heldKnown" to heldKnown, "vectorTiles" to vectorTiles, "vectorBytes" to vectorBytes)
 }
 
 /**
@@ -647,9 +642,9 @@ class AreaFetch(val tiles: Long, val bytes: Long, val areaTiles: Long, val heldT
 internal fun areaFetch(own: BlockSet, cost: LoopApp.Cost?): AreaFetch {
     val tiles = BlockLayer.entries.sumOf { own.tiles(it) }
     val bytes = BlockLayer.entries.sumOf { own.bytes(it) }
-    if (cost == null) return AreaFetch(tiles, bytes, tiles, 0L, heldKnown = false)
+    if (cost == null) return AreaFetch(tiles, bytes, tiles, 0L, heldKnown = false, vectorTiles = own.tiles(BlockLayer.MAP), vectorBytes = own.bytes(BlockLayer.MAP))
     // A block that its source gave deeper before is asked that deep again.
-    return AreaFetch(cost.tiles, cost.adds, tiles, maxOf(0L, tiles - cost.tiles), heldKnown = true, mapTiles = cost.ofMaps, areaBytes = bytes)
+    return AreaFetch(cost.tiles, cost.adds, tiles, maxOf(0L, tiles - cost.tiles), heldKnown = true, mapTiles = cost.ofMaps, areaBytes = bytes, vectorTiles = cost.mapTiles, vectorBytes = cost.mapBytes)
 }
 
 /** T574 (ADR 0031: the owner's words to adjust): the editor's live line, "Downloads about 128 MB (1,414 tiles)"; with nothing to fetch, "All 40 tiles are on this phone already", and "; Download keeps them" where a Download is offered ([keeps]) and does (a map's own tiles go with the map). Pure, tested. */
@@ -835,6 +830,8 @@ internal const val ROADS_DETAIL_HINT = "Major roads (motorways, trunk and primar
 
 /** T142: the list's button, and the titles by the entrance (T574: the polygon's is the map button's words). */
 internal const val DRAW_AREA = "Draw an area"
+/** The card's button. */
+private const val DOWNLOAD = "Download"
 internal const val DOWNLOAD_THIS_AREA = "Download this area"
 internal const val AROUND_HERE = "Download around here"
 internal const val AROUND_PLACE = "Download around"
@@ -1012,11 +1009,11 @@ private fun SummaryLines() {
     AreaPicker.timeLineOf(s)?.let { BasicText(it, style = TextStyle(color = Muted, fontSize = 12.sp)) }
     val refusal = AreaPicker.refusalOf(s).takeIf { current }
     refusal?.let { BasicText(it, style = TextStyle(color = Red, fontSize = 12.sp)) }
-    AreaPicker.partsLineOf(s)?.takeIf { current }?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 13.sp)) } // T417: saved in parts, each by a tap
+    AreaPicker.tapsLineOf(s)?.takeIf { current }?.let { BasicText(it, style = TextStyle(color = Ink, fontSize = 13.sp)) } // T573b: how many taps it takes
     if (refusal == null) {
         val ready = AreaPicker.ready(s) // T574: greyed while the shape in view is counted: its refusal is not known yet
         BasicText(
-            AreaPicker.partsOf(s).let { n -> if (n > 1) savePartsLabel(n) else "Download" }, // T417
+            DOWNLOAD,
             style = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold),
             modifier = Modifier.background(if (ready) Teal else Waiting, RoundedCornerShape(16.dp)).clickable(enabled = ready) {
                 if (io.github.jasondorjeshort.dystopo.app.tracking.NotificationPrompt.shouldAsk(context)) notificationAsk.launch(io.github.jasondorjeshort.dystopo.app.tracking.NotificationPrompt.PERMISSION)

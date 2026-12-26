@@ -92,16 +92,6 @@ class AreaPartsRowTest {
         assertEquals(listOf("saved", "waiting", "waiting"), Areas.Record.Parts(3, 1).states("partial"))
     }
 
-    @Test
-    fun theCardSaysTheParts() {
-        assertEquals(
-            "This area needs about 6,100 map tiles, and the public map source allows 3,000 map tiles and 50 MB a download, so it downloads in 3 parts, " +
-                "each started by a tap on its row in Offline maps; a part dense with detail, such as a city, may need more than one tap.", // T464
-            partsCardLine(6_042, 3),
-        )
-        assertEquals("Save in 3 parts", savePartsLabel(3))
-    }
-
     // T573b: an unfinished area reads what of it is saved.
 
     private val stop = AutoResume(stopped = AutoResume.STOP_CAP)

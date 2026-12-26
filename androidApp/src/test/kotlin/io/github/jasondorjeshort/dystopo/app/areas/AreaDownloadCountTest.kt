@@ -125,11 +125,6 @@ class AreaDownloadCountTest {
     @Test
     fun theStringsNoLongerPromiseOneTapAPartAndNameThe50Mb() {
         assertEquals(
-            "This area needs about 6,100 map tiles, and the public map source allows 3,000 map tiles and 50 MB a download, so it downloads in 3 parts, " +
-                "each started by a tap on its row in Offline maps; a part dense with detail, such as a city, may need more than one tap.",
-            partsCardLine(6_042, 3),
-        )
-        assertEquals(
             "In 3 parts, each started by a tap: the public map source allows 3,000 map tiles and 50 MB a download, so a part dense with detail may need more than one tap.",
             L.partsLine(3),
         )
@@ -137,7 +132,7 @@ class AreaDownloadCountTest {
             "Stopped at 50 MB, the most the public map source allows a download; the tiles fetched so far are kept. Continue fetches the rest as a new download.",
             capContinueLine(L.CONTINUE),
         )
-        for (s in listOf(partsCardLine(6_042, 3), L.partsLine(3), capContinueLine(L.CONTINUE), L.partCapped(2, 3), L.continuePart(2))) {
+        for (s in listOf(tapsCardLine(6_042, 60_000_000)!!, L.partsLine(3), capContinueLine(L.CONTINUE), L.partCapped(2, 3), L.continuePart(2))) {
             assertFalse("exactly" in s || "OpenFreeMap" in s || "OpenStreetMap" in s, s)
         }
         assertTrue(CAP_STOPPED.startsWith(CAP_STOP_PREFIX) && capStoppedLine(false).startsWith(CAP_STOP_PREFIX))

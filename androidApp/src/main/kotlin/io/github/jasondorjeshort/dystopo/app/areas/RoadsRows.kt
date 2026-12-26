@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
  *   ([AreaDownload.localManifest]). It is listed under "Downloaded by the app" ([OfflineMapList.roadsRow]) and is never a map for
  *   search or layer A ([io.github.jasondorjeshort.dystopo.app.search.AreaTiles.areas] leaves it out). [isRoadsRow] tells one by its
  *   id, which is the country polygon's own: one row per country, shared by every area in it.
- * - **A new area's tap** ([AreaDownload.start] of a new area by the user, [AreaDownload.saveInParts]) brings the rows of the countries
+ * - **A new area's tap** ([AreaDownload.start] of a new area by the user) brings the rows of the countries
  *   its shape touches ([afterAreaStart], [RoadsLayer.countriesTouching]) that the phone lacks: each recorded and queued behind the
  *   area's download, so the same tap starts them (one part each; a row in parts then offers its next part's button).
  * - **An area held from before** whose countries have no row offers each as [offers] ([OfflineMapList.ROADS_GET]: "Get (about 28

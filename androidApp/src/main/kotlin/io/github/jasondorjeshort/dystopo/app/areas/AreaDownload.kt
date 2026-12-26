@@ -241,16 +241,14 @@ object AreaDownload {
     ) {
         val bytes: Long get() = manifest.bytes
         val tiles: Int get() = manifest.tileCount
-        /** T369: the public vector source's refusal (no server set, over [AreaLimit.DIRECT_MAX_TILES] vector tiles); null otherwise. */
-        val capRefusal: String? get() = if (direct) capRefusalLine(manifest.vectorTileCount.toLong(), lessDetailHelps(area)) else null
+        /** Whether it is fetched tap by tap where the public vector source allows no more at once (T573b): a trip's corridor and main roads alone are not. */
+        private val byTaps: Boolean get() = userShape(area) && !io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(area)
+        /** T369: the public vector source's refusal (no server set, over [AreaLimit.DIRECT_MAX_TILES] vector tiles, not [byTaps]); null otherwise. */
+        val capRefusal: String? get() = if (direct && !byTaps) capRefusalLine(manifest.vectorTileCount.toLong(), lessDetailHelps(area)) else null
         /** T152: the budget's refusal: the heap no longer refuses an area ([AreaLimit]). T369: the cap's first, which no budget lifts. */
-        val refusal: String? get() = capRefusal ?: budgetRefusalOnly
-        /** T417: the budget's refusal alone (an area saved in parts is refused by the budget only: it sees the area as one). */
-        val budgetRefusalOnly: String? get() = if (userShape(area)) areaBudgetError(pinnedBytes, bytes, alreadyBytes, budgetMb) else budgetError(pinnedBytes, bytes, alreadyBytes, budgetMb)
-        /** T417 (ADR 0074): the parts this plan downloads in, with no server set ([AreaParts]; 1 within the cap or with a server). */
-        val parts: Int = if (direct) AreaParts.of(manifest).count else 1 // made with the plan, on its worker thread
-        /** T417: the Download card's sentence for an area in parts ([partsCardLine]); null for one download. */
-        val partsLine: String? get() = if (parts > 1) partsCardLine(manifest.vectorTileCount.toLong(), parts) else null
+        val refusal: String? get() = capRefusal ?: if (userShape(area)) areaBudgetError(pinnedBytes, bytes, alreadyBytes, budgetMb) else budgetError(pinnedBytes, bytes, alreadyBytes, budgetMb)
+        /** T573b: the taps the whole of it takes on the public vector source; null with a server set, and for what the cap refuses. */
+        val taps: Int? get() = if (!direct || capRefusal != null) null else AreaLimit.taps(manifest.vectorTileCount.toLong(), manifest.vectorBytes).count
         val pastHeapLimit: Boolean get() = AreaLimit.pastHeap(tiles.toLong(), heapTiles)
 
         fun json(): Map<String, Any?> = linkedMapOf(
@@ -266,7 +264,7 @@ object AreaDownload {
             "cap" to linkedMapOf(
                 "direct" to direct, "vectorTiles" to manifest.vectorTileCount, "maxTiles" to AreaLimit.DIRECT_MAX_TILES, "maxBytes" to AreaLimit.DIRECT_MAX_BYTES,
                 "over" to (capRefusal != null), "refusal" to capRefusal,
-                "parts" to parts, "partsLine" to partsLine, // T417
+                "taps" to taps, "tapsLine" to taps?.let { tapsCardLine(manifest.vectorTileCount.toLong(), manifest.vectorBytes) }, // T573b
             ),
             // T152: past the tile cache index's comfortable size the download still proceeds (ADR 0041 §3's T152 note).
             "pastHeapLimit" to pastHeapLimit, "heapTiles" to heapTiles.takeIf { it != Long.MAX_VALUE },
@@ -350,30 +348,6 @@ object AreaDownload {
     }
 
     // T417
-    /**
-     * T417: the record of an area over the cap saved in parts with none downloaded ("Part 0 of n saved", "Download part 1"): the
-     * Download card's choice for such an area in direct mode ([AreaPicker.download]). Its whole manifest is kept; nothing starts.
-     */
-    fun saveInParts(area: AreaOfInterest, name: String): Map<String, Any?> {
-        val fetcher = OnlineService.get(app).fetcher ?: throw IllegalStateException(NO_SOURCE)
-        check(fetcher.server == DirectSources.SERVER) { "an area is saved in parts only with no server set" }
-        check(Areas.get(area.id) == null) { "area ${area.id} is on the phone already" }
-        val whole = localManifest(area, fetcher.server)
-        val cut = AreaParts.of(whole)
-        check(cut.count > 1) { "this area is within the public map source's cap: download it whole" }
-        budgetRefusal(area, Areas.budgetBytes(), whole.bytes, 0L, AppSettings.pinnedCacheMb)?.let { throw BudgetRefused(it) }
-        Areas.saveManifest(whole)
-        Areas.put(
-            Areas.Record(
-                id = area.id, name = name, area = area.withName(name), createdAt = System.currentTimeMillis(), pinned = true, state = "partial",
-                source = fetcher.server, estimateBytes = whole.bytes, tiles = whole.tileCount, parts = Areas.Record.Parts(cut.count),
-            ),
-        )
-        Log.i(Areas.TAG, "area $name: saved in ${cut.count} parts (${whole.vectorTileCount} vector tiles)")
-        RoadsRows.afterAreaStart(area) // T434: the Download card's tap brings the roads rows too
-        return linkedMapOf("kind" to area.kind, "id" to area.id, "parts" to cut.json(), "record" to Areas.get(area.id)?.json())
-    }
-
     /** T417: where an earlier version's part under way kept its manifest (its tiles alone), beside the area's whole one. */
     fun partManifestFile(id: String): java.io.File = java.io.File(Areas.manifestFile(id).parentFile, "$id.part.json")
 
@@ -808,27 +782,19 @@ internal fun capRefusalLine(vectorTiles: Long, lessHelps: Boolean): String? {
     return "This area needs about ${n(roundTiles(vectorTiles))} map tiles, and the public map source allows ${n(AreaLimit.DIRECT_MAX_TILES)} a download. " + capRemedies(lessHelps)
 }
 
-/** T369: the remedies the cap's sentences offer: a smaller area, less detail (where it helps) or a server. Pure, tested. */
 /**
- * T417 (ADR 0074, ADR 0031): the Download card's sentence for an area over the public map source's cap with no server set, saved
- * in [parts] parts. T464 (ADR 0074's amendment): it names the 50 MB beside the 3,000 tiles and no longer promises one tap a part,
- * since a part dense with detail stops at the 50 MB and is continued by another: "This area needs about 9,100 map tiles, and the
- * public map source allows 3,000 map tiles and 50 MB a download, so it downloads in 4 parts, each started by a tap on its row in
- * Offline maps; a part dense with detail, such as a city, may need more than one tap."
+ * T573b (ADR 0089, ADR 0031): the Download card's sentence for an area that takes more than one tap on the public map source ([AreaLimit.taps]):
+ * "This area needs about 6,100 map tiles. The public map source allows 3,000 tiles or 50 MB per tap, so it takes about 3 taps. After each part, tap
+ * Continue on its row in Offline maps." Where the 50 MB decide, it needs "about 134 MB of map tiles", so that the sentence adds up. Null for one tap.
  */
-internal fun partsCardLine(vectorTiles: Long, parts: Int): String {
-    fun n(v: Long) = String.format(java.util.Locale.US, "%,d", v)
-    return "This area needs about ${n(roundTiles(vectorTiles))} map tiles, and the public map source allows ${n(AreaLimit.DIRECT_MAX_TILES)} map tiles and 50 MB a download, " +
-        "so it downloads in $parts parts, each started by a tap on its row in Offline maps; a part dense with detail, such as a city, may need more than one tap."
+internal fun tapsCardLine(vectorTiles: Long, vectorBytes: Long): String? {
+    val taps = AreaLimit.taps(vectorTiles, vectorBytes)
+    if (taps.count <= 1) return null
+    val needs = if (taps.byBytes) "${(vectorBytes + 999_999) / 1_000_000} MB of map tiles" else "${String.format(java.util.Locale.US, "%,d", roundTiles(vectorTiles))} map tiles"
+    return "This area needs about $needs. ${OfflineMapList.PER_TAP.removeSuffix(".")}, so it takes about ${taps.count} taps. After each part, tap ${OfflineMapList.CONTINUE} on its row in ${io.github.jasondorjeshort.dystopo.app.firstrun.Screens.OFFLINE_MAPS}."
 }
 
-/** T573b: the card's sentence for an area that takes several taps. */
-@Suppress("UNUSED_PARAMETER")
-internal fun tapsCardLine(vectorTiles: Long, vectorBytes: Long): String? = ""
-
-/** T417: the Download card's button for an area in parts: "Save in 4 parts". */
-internal fun savePartsLabel(parts: Int): String = "Save in $parts parts"
-
+/** T369: the remedies the cap's sentences offer: a smaller area, less detail (where it helps) or a server. Pure, tested. */
 internal fun capRemedies(lessHelps: Boolean): String =
     if (lessHelps) "Make the area smaller, choose less detail, or set a server in $CAP_SERVER_PLACE." else "Make the area smaller, or set a server in $CAP_SERVER_PLACE."
 
