@@ -3179,6 +3179,167 @@ def put_parts(dev, area):
 # end T573b
 
 
+# T573c
+ASKS_LINE = "46.853,-121.80;46.853,-121.90"  # from inside circle A to the west of it, over the public Rainier
+ASKS_BESIDE = "46.750,-121.812;46.786,-121.735"  # Longmire to Paradise, south of the circle and of the corridor
+ASKS_PEAKS = ((46.853, -121.76), (46.853, -121.60))  # two sky views whose discs overlap
+ASKS_PEAKS_KM = 10
+PEAK_TILE = re.compile(r"/peaks(@[^/]+)?/\d+/\d+/\d+\.pbf$")  # OnlinePeaks.ROUTE
+
+
+def asks_problems(r):
+    """What the app's own asks got wrong: two trips on one line, the reads ahead of a navigation, two sky views' names, a country's roads."""
+    out = []
+    t = r["trips"]
+    if not t["brought"]:
+        out.append("trips: the first brought no tile")
+    if t["asks"] != [2, 1]:
+        out.append(f"trips: {t['asks'][0]} trips ask for the corridor with both there, {t['asks'][1]} with one deleted")
+    if t["corridors"] != 1:
+        out.append(f"trips: {t['corridors']} corridors for two trips on one line")
+    out += [f"trips: {n} tiles more or fewer in blocks {when}" for when, n in t["changed"].items() if n]
+    for what, x in r["ahead"].items():
+        if not x["segments"] or x["failed"]:
+            out.append(f"ahead, {what}: {x['segments']} segments, {x['failed']} tiles failed")
+        if x["changed"]:
+            out.append(f"ahead, {what}: {x['changed']} tiles more or fewer in blocks")
+        if x["wants"]:
+            out.append(f"ahead, {what}: {x['wants']} areas more or fewer")
+    if r["ahead"]["saved"]["fetched"]:
+        out.append(f"ahead, saved: {r['ahead']['saved']['fetched']} tiles asked for on a line that is saved")
+    if not r["ahead"]["beside"]["fetched"]:
+        out.append("ahead, beside: nothing asked for on a line that is not saved")
+    k = r["peaks"]
+    if not k["first"] or not k["second"]:
+        out.append(f"peaks: the reads kept {k['first']} and {k['second']} tiles")
+    if not k["freed"] or k["lost"]:
+        out.append(f"peaks: the first's Remove freed {k['freed']} tiles and took {k['lost']} that the second holds")
+    if k["left"]:
+        out.append(f"peaks: {k['left']} tiles left after both were removed")
+    if k["changed"]:
+        out.append(f"peaks: {k['changed']} tiles more or fewer in blocks")
+    d = r["roads"]
+    if not d["brought"]:
+        out.append("roads: Get brought no tile")
+    if not d["listed"] or d["lost"]:
+        out.append(f"roads: with the last area removed the row is {'there' if d['listed'] else 'gone'} and {d['lost']} of its tiles are")
+    if d["left"]:
+        out.append(f"roads: {d['left']} tiles left after the last Remove")
+    return out
+
+
+def step_asks(ctx):
+    """What the app asks for by itself, each kind made and ended (ADR 0089 item 7), beside a circle the user has: its end frees what no other
+    ask wants, and nothing else. Two trips on one line share a corridor; a navigation reads ahead what is not on the phone, outside the blocks;
+    two sky views keep names that overlap; a country's roads stay when its last area goes, until their own Remove."""
+    r, trips, made = {}, [], []
+    apart = lambda a, b: len(less(a, b)) + len(less(b, a))
+    names = lambda: {k: v for k, v in ctx.store().items() if PEAK_TILE.search(k)}
+    wants = lambda: {w["id"]: w for w in ctx.ask("/wants")["wants"]}
+
+    def trip(name, line):
+        t = ctx.ask(f"/routes?points={line}&mode=crow&name={name}&wait=60000", "POST", 120)["id"]
+        trips.append(t)
+        made.append(t)
+        return t
+
+    def keep(t):
+        """Keep offline on the trip's card: its corridor, at the default width."""
+        ctx.ask(f"/routes/{t}/corridor?keep=1&wait=300000", "POST", 330)
+        return corridors()
+
+    def corridors():
+        """This step's trips' areas once their thread is done and the loop rests. The corridors stay off (setup): other trips on the phone get none."""
+        def settled():
+            c = [x for x in ctx.ask("/areas/trips?wait=60000", "POST", 90)["corridors"] if set(x["tripIds"]) & set(made)]
+            return c or [None] if loop_rests(ctx.ask("/areas/download").get("loop")) and all(x["state"] == "done" for x in c) else None
+        return [x for x in ctx.until("the trips' corridors", settled, 600, 1.0) if x]
+
+    def end(t):
+        ctx.ask(f"/routes/{t}", "DELETE", 120)
+        trips.remove(t)
+        return corridors()
+
+    def asked_by(area):
+        return sorted(a.get("tripId") or "" for w in wants().values() if w.get("recordId") == area for a in w["asks"] if a.get("reason") == "trip")
+
+    def ahead(t, at):
+        """A navigation along the trip [t] from [at], until the next three kilometres are read."""
+        blocks, was = ctx.blocks(), set(wants())
+        ctx.ask(f"/location?lat={at[0]}&lon={at[1]}&accuracy=5", "POST")
+        ctx.ask(f"/nav/start?route={t}", "POST")
+        try:
+            polls = ctx.ask("/areas/prefetch")["polls"]
+
+            def read():
+                a = ctx.ask("/areas/prefetch")
+                return a if a["navigating"] and a["segments"] and a["polls"] >= polls + 2 else None
+            a = ctx.until("the reads ahead", read, 180, 1.0)["segments"]
+        finally:
+            ctx.ask("/nav/stop", "POST")
+        ctx.until("the end of the reads ahead", lambda: not ctx.ask("/areas/prefetch")["navigating"], 60)
+        n = lambda k: sum(s[k] for s in a)
+        return {"segments": len(a), **{k: n(k) for k in ("tiles", "fetched", "alreadyCached", "inPacks", "failed", "bytes")},
+                "changed": apart(blocks, ctx.blocks()), "wants": len(was ^ set(wants()))}
+
+    circle = ctx.only("A")["A"]
+    alone = ctx.blocks()
+    try:
+        one = trip("T573c%20one", ASKS_LINE)
+        c = keep(one)
+        if len(c) != 1:
+            raise RuntimeError(f"the first trip has {len(c)} corridors: {ctx.ask('/areas/trips').get('notes')}")
+        area, with_one = c[0]["id"], ctx.blocks()
+        two = trip("T573c%20two", ASKS_LINE)
+        c = keep(two)
+        x = r["trips"] = {"brought": len(less(with_one, alone)), "corridors": len(c), "asks": [len(asked_by(area))], "changed": {"with the second": apart(with_one, ctx.blocks())}}
+        r["ahead"] = {"saved": ahead(two, ASKS_LINE.split(";")[0].split(","))}
+        end(one)
+        x["asks"].append(len(asked_by(area)))
+        x["changed"]["with the first deleted"] = apart(with_one, ctx.blocks())
+        end(two)
+        x["changed"]["with both deleted"] = apart(alone, ctx.blocks())
+        r["ahead"]["beside"] = ahead(trip("T573c%20beside", ASKS_BESIDE), ASKS_BESIDE.split(";")[0].split(","))
+    finally:
+        for t in list(trips):
+            ctx.ask(f"/routes/{t}", "DELETE", 120)
+
+    kept, rows = [], []
+    for lat, lon in ASKS_PEAKS:
+        on = (ctx.ask(f"/viewshed?lat={lat}&lon={lon}&km={ASKS_PEAKS_KM}", "POST", 300).get("result") or {}).get("peakOnline") or {}
+        ctx.ask("/viewshed/close", "POST")
+        if not on.get("area"):
+            raise RuntimeError(f"no names kept: {json.dumps(on)[:300]}")
+        rows.append(on)
+        kept.append(names())
+
+    def remove(i):
+        row = next(x["id"] for x in ctx.ask("/areas/rows")["rows"] if x.get("recordId") == rows[i]["area"])
+        ctx.ask(f"/areas/rows/action?id={urllib.parse.quote(row)}&action=Remove", "POST", 120)
+    shared = rows[1]["keptTiles"] - len(less(kept[1], kept[0]))
+    remove(0)
+    first = ctx.until("the first's Remove", lambda: (lambda n: n if len(n) <= rows[1]["keptTiles"] else None)(names()), 60)
+    r["peaks"] = {"first": len(kept[0]), "second": rows[1]["keptTiles"], "shared": shared, "freed": len(less(kept[1], first)), "lost": max(0, rows[1]["keptTiles"] - len(first))}
+    remove(1)
+    ctx.until("the second's Remove", lambda: not any(x.get("recordId") == rows[1]["area"] for x in ctx.ask("/areas/rows")["rows"]), 60)
+    r["peaks"].update(left=len(names()), changed=apart(alone, ctx.blocks()))
+
+    offer = next((o["country"] for o in ctx.ask("/areas/roads")["offers"]), None)
+    if not offer:
+        raise RuntimeError("no country's roads are offered for the circle")
+    row = ctx.ask(f"/areas/roads/get?country={offer}", "POST", 120)["id"]
+    ctx.whole(row, "the country's roads")
+    its = less(ctx.blocks(), alone)
+    ctx.ask(f"/areas/{circle}", "DELETE", 300)
+    after = ctx.blocks()
+    r["roads"] = {"brought": len(its), "lost": len(less(its, after)), "listed": any(a["id"] == row for a in ctx.tile_areas())}
+    ctx.ask(f"/areas/{row}", "DELETE", 300)
+    r["roads"]["left"] = len(ctx.blocks())
+    bad = asks_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T573c
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
@@ -3190,6 +3351,7 @@ STEPS = {
     "reconcile": step_reconcile,  # T573a
     "grant": step_grant,  # T573b
     "parts-older": step_parts_older,  # T573b
+    "asks": step_asks,  # T573c
     "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a
     "pieces-on-use": step_pieces_on_use,  # T578b

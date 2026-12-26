@@ -312,6 +312,33 @@ class Grant(unittest.TestCase):
         self.assertIsNone(part.with_parts(text, "a3"))
 
 
+class Asks(unittest.TestCase):
+    """T573c: what the step asks calls wrong."""
+    AHEAD = {"segments": 4, "tiles": 90, "fetched": 0, "alreadyCached": 90, "inPacks": 0, "failed": 0, "bytes": 0, "changed": 0, "wants": 0}
+    GOOD = {"trips": {"brought": 700, "corridors": 1, "asks": [2, 1], "changed": {"with the second": 0, "with the first deleted": 0, "with both deleted": 0}},
+            "ahead": {"saved": AHEAD, "beside": {**AHEAD, "fetched": 60, "alreadyCached": 30, "bytes": 900_000}},
+            "peaks": {"first": 40, "second": 42, "shared": 20, "freed": 20, "lost": 0, "left": 0, "changed": 0},
+            "roads": {"brought": 300, "lost": 0, "listed": True, "left": 0}}
+
+    def test_what_the_apps_own_asks_get_wrong(self):
+        self.assertEqual(part.asks_problems(self.GOOD), [])
+        of = lambda kind, **k: {**self.GOOD, kind: {**self.GOOD[kind], **k}}
+        ahead = lambda what, **k: of("ahead", **{what: {**self.GOOD["ahead"][what], **k}})
+        for r, says in ((of("trips", brought=0), "trips: the first brought no tile"), (of("trips", asks=[1, 1]), "trips: 1 trips ask"), (of("trips", asks=[2, 2]), "2 with one deleted"),
+                        (of("trips", corridors=2), "2 corridors for two trips"), (of("trips", changed={"with both deleted": 3}), "3 tiles more or fewer in blocks with both deleted"),
+                        (ahead("saved", fetched=2), "2 tiles asked for on a line that is saved"), (ahead("beside", fetched=0), "nothing asked for"), (ahead("beside", changed=84), "beside: 84 tiles"),
+                        (ahead("saved", wants=1), "1 areas more"), (ahead("beside", segments=0), "0 segments"), (ahead("beside", failed=1), "1 tiles failed"),
+                        (of("peaks", second=0), "kept 40 and 0"), (of("peaks", freed=0), "freed 0"), (of("peaks", lost=5), "took 5"), (of("peaks", left=1), "1 tiles left"), (of("peaks", changed=1), "peaks: 1 tiles more"),
+                        (of("roads", brought=0), "Get brought no tile"), (of("roads", listed=False), "the row is gone"), (of("roads", lost=9), "9 of its tiles"), (of("roads", left=2), "2 tiles left after the last")):
+            got = part.asks_problems(r)
+            self.assertEqual(len(got), 1, (says, got))
+            self.assertIn(says, got[0])
+
+    def test_a_name_kept_for_a_sky_view(self):
+        for key, is_one in (("/s/peaks/12/1/2.pbf", True), ("/s/peaks@v1/12/1/2.pbf", True), ("/s/osm@v1/12/1/2.pbf", False), ("/s/peaks/12/1/2.json", False)):
+            self.assertEqual(bool(part.PEAK_TILE.search(part.STORE + key)), is_one, key)
+
+
 class BlocksMove(unittest.TestCase):
     """T572b: what the steps blocks-move and blocks-move-long call wrong, and the reader of the block files."""
     ROUTE = {"loose": 0}
