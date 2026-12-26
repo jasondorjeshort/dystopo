@@ -414,7 +414,8 @@ class ReconcilerTest {
         Scenario("an update", { w.fill(this, a); w.map = "v2" }, { tap("a") }, { rest() }),
         Scenario("an update by itself, of two that overlap", { w.fill(this, a, b); w.map = "v2"; w.automatic = true }, { loop.opened() }, { rest() }),
         Scenario("a version in the middle", { w.fill(this, a); w.map = "v2"; w.script = { n -> if (n >= 3) map = "v3" } }, { tap("a") }, { rest() }, { tap("a") }, { rest() }),
-        Scenario("less detail", { w.fill(this, a.copy(depth = 13)) }, { less("a", 12) }, { rest() }),
+        // The wider margin of the lesser depth has blocks that nobody fetched yet: the tap does.
+        Scenario("less detail", { w.fill(this, a.copy(depth = 13)) }, { less("a", 12) }, { rest() }, { tap("a-") }, { rest() }),
         Scenario("a tile that fails and one that is none", { w.failing += "12/660/1440.pbf"; w.none += "12/661/1441.pbf" }, { add(a) }, { tap("a") }, { rest() }, { rest() }, { rest() }),
         Scenario("loose tiles, not yet moved", { w.loosen(a); add(a.copy(done = true, settled = false)); w.automatic = true }, { loop.opened() }, { rest() }),
         Scenario("the public host", { w.public = true; w.schema = MapSchema.PUBLIC }, { add(a) }, { tap("a") }, { rest() }),
@@ -802,6 +803,11 @@ class ReconcilerTest {
         val came = p.store.all().filter { !it.isTrunkFile }.sumOf { p.store.tilesOf(it).count }
         assertEquals(all.size - w.failing.size, came)
         assertEquals(1, p.asks.all.size)
+        // Nor does it keep another area from its turn, tapped later.
+        p.add(b.copy(place = 5))
+        p.tap("b")
+        repeat(2) { p.rest() }
+        assertEquals(listOf("a" to false, "b" to true), p.recs.map { it.id to it.done })
     }
 
     /** What throws ends the pass and not the app: the reason is kept, and the tap. */

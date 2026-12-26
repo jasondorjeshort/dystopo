@@ -483,7 +483,7 @@ internal class BlockGather(
         repeat(2) {
             var after = After.NOT_ASKED
             val new = try {
-                store.stage(content(block, keep)) { h -> checked(h, keep).also { after = it } == After.GOOD }
+                store.stage(content(block, keep), { h -> checked(h, keep).also { after = it } == After.GOOD }, block.since)
             } catch (e: IOException) {
                 failed = e.message
                 return@repeat

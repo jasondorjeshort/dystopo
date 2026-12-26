@@ -251,8 +251,9 @@ internal class ReleaseLog<L : Any>(
 }
 
 /**
- * T573a: deletes or cuts in [store] what [e] names and no area wants now ([freeBlocks]), and with a file's area its trunk files whole; whether
- * nothing is left of it. [plan] is made from the list as it is at each call, its generation the count of the list's last save.
+ * T573a: deletes or cuts in [store] what [e] names and no area wants now ([freeBlocks]), and with a file's area its trunk files, each whole and
+ * only once no other area wants a tile that lies in it; whether nothing is left of it. What another area still wants of the file, its trunk or a
+ * block, keeps the entry open: it goes in the run after nobody wants it any more. [plan] is made from the list as it is at each call, its generation the count of the list's last save.
  */
 internal fun freeNamed(store: BlockStore, e: ReleaseLog.Entry, plan: () -> BlockPlan, lock: Any): Boolean {
     val release = BlockRelease(e.generation, e.blocks)
@@ -261,8 +262,12 @@ internal fun freeNamed(store: BlockStore, e: ReleaseLog.Entry, plan: () -> Block
     fun trunks() = if (owner == null) emptyList() else store.all().filter { it.isTrunkFile && it.meta.owner == owner }
     if (owner != null && trunks().isNotEmpty()) synchronized(lock) {
         val now = plan()
-        if (now.wanted != null && now.generation >= e.generation && now.ownWanted(owner) == null) store.delete(trunks().map { it.id })
+        val wanted = now.wanted
+        if (wanted != null && now.generation >= e.generation && now.ownWanted(owner) == null) {
+            val used = wanted.walk().filter { (k, _) -> k.isTrunk }.flatMap { (k, _) -> store.copies(k) }.filter { it.inTrunkFile }.mapTo(HashSet()) { it.id.substringBeforeLast('#') }
+            store.delete(trunks().map { it.id } - used)
+        }
     }
     val now = plan()
-    return trunks().isEmpty() && store.all().none { h -> isFreed(h, owner) && e.blocks.shallowest(h.key) != null && now.act(release, h.key, h.copy) != ReleaseAct.Keep }
+    return trunks().isEmpty() && store.all().none { h -> isFreed(h, owner) && e.blocks.shallowest(h.key) != null && (owner != null && h.meta.owner == owner || now.act(release, h.key, h.copy) != ReleaseAct.Keep) }
 }

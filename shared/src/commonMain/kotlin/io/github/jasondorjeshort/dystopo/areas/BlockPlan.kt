@@ -169,7 +169,8 @@ class BlockPlan(
         if (held.any { it.origin == BlockOrigin.PACK && it.completeTo(to) }) return BlockState.MET
         val pick = BlockPick.pick(held, to)?.copy?.takeIf { it.completeTo(to) } ?: return BlockState.MISSING
         if (offer == null || worse(key)?.let { stands(it, offer, key) } == true) return BlockState.MET
-        val since = sinceMs != null && pick.fetchedAtMs >= sinceMs
+        // With the clock behind the app's build every date is later than the cause's: only what has one up to now was fetched since.
+        val since = sinceMs != null && pick.fetchedAtMs >= sinceMs && (!clock.behind || pick.fetchedAtMs <= nowMs)
         if (since && pick.dataset == offer.dataset) return BlockState.MET
         // Asked only for what a commit would keep: a block to this depth, at the source's rank, or at the pick's where that is not known.
         val gives = sourceRank(key, held, offer, to)

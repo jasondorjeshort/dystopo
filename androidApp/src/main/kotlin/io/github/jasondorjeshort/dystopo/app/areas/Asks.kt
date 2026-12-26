@@ -48,10 +48,14 @@ internal class Asks(
     @Synchronized
     fun of(area: String): Tap? = taps.firstOrNull { it.area == area }
 
-    /** A tap on [area], in the place of an older one of it and with a grant of its own. Thrown out of it: nothing is stored. */
+    /**
+     * A tap on [area], in the place of an older one of it and with a grant of its own; one [by] the app takes no other's place: what is there
+     * stays, with what it has spent. Thrown out of it: nothing is stored.
+     */
     @Synchronized
     @Throws(IOException::class)
     fun tap(area: String, by: By = By.USER): Tap {
+        if (by == By.APP) of(area)?.let { return it }
         val t = Tap(area, now(), by)
         write(taps.filterNot { it.area == area } + t)
         used.keys.removeAll { it.first == area }

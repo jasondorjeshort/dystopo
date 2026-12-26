@@ -619,11 +619,12 @@ class BlockStore internal constructor(
     /**
      * Keeps the tiles of a block a stop left unfinished. What was staged of the same delivery and is not in [block] is carried
      * over into the one file; another version's stays a file of its own, as does one a later app wrote. [safe] as [commit]'s. T573a: where
-     * the source names no version, a file with older tiles in it is no newer than they are.
+     * the source names no version, a file with older tiles in it is no newer than they are; what was staged before [since] stays a file of its
+     * own, so that it does not make what a refresh got older than the refresh.
      */
-    fun stage(block: BlockContent, safe: (Held) -> Boolean = { true }): Held = telling {
+    fun stage(block: BlockContent, safe: (Held) -> Boolean = { true }, since: Long = 0L): Held = telling {
         settle()
-        val before = staged(block.key).filter { it.meta == block.meta }.mapNotNull { h -> reading(h) { it.block?.forRewrite(skipDamaged = true) }.orNull()?.let { h to it } }
+        val before = staged(block.key).filter { it.meta == block.meta && it.fetchedAtMs >= since }.mapNotNull { h -> reading(h) { it.block?.forRewrite(skipDamaged = true) }.orNull()?.let { h to it } }
         val kept = before.fold(emptyMap<Int, BlockTile>()) { newest, (_, older) -> older.tiles + newest }
         val at = if (block.meta.version.name == null && kept.keys.any { it !in block.tiles }) minOf(block.fetchedAtMs, before.minOf { it.first.fetchedAtMs }) else block.fetchedAtMs
         val merged = if (kept.isEmpty()) block else BlockContent(block.key, block.meta, at, kept + block.tiles, block.rank.takeIf { block.key.layer != BlockLayer.MAP })

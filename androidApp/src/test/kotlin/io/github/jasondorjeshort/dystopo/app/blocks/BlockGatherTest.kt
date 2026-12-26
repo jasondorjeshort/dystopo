@@ -638,7 +638,7 @@ class BlockGatherTest {
         // What an older refresh left aside does not make the tiles of this one older: they are not asked for again after a stop.
         val x = world { version = "" }
         x.store.commit(content(dem, BlockGather.metaOf("s/dem"), tiles(dem)))
-        x.store.stage(content(dem, BlockGather.metaOf("s/dem"), tiles(dem).take(4), at = 500))
+        x.store.stage(content(dem, BlockGather.metaOf("s/dem"), tiles(dem).takeLast(4), at = 500))
         val h = x.gather()
         x.onAsk = { if (x.asked.size == 6) h.stop() }
         h.gather(want(dem), since = 1_000)

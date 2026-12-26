@@ -65,8 +65,11 @@ internal class LoopArea(
 ) {
     val id: String get() = want.id
 
-    /** Whether the loop may ask for it at all. */
-    val open: Boolean get() = asked != null && !gated && (done || !cancelled)
+    /** Whether anything may be asked for it now; for the user's tap that is enough. */
+    val askable: Boolean get() = asked != null && !gated
+
+    /** Whether the loop may ask for it by itself. */
+    val open: Boolean get() = askable && (done || !cancelled)
 }
 
 /** T573a: the area list, as the loop needs it. */
@@ -77,12 +80,16 @@ internal interface LoopAreas {
     /** Every area; null while any part of the list cannot be read. */
     fun list(): Listing?
 
-    /** RED: not called yet. */
+    /**
+     * Writes into the record of [id] whether it is cancelled ([on]); what it said before. The loop calls it for a tap, which takes a cancel back,
+     * and nobody else needs to; a cancel is in the record before [Reconciler.cancel]. Thrown out of it: nothing has changed.
+     */
+    @Throws(IOException::class)
     fun setCancelled(id: String, on: Boolean): Boolean
 
     /**
-     * A pass over [area] is about to begin, for [tap] or by itself: its record says so, one that may be cleared is pinned. False: refused (the
-     * budget), and its row says why.
+     * A pass over [area] is about to begin, for [tap] or by itself: its record says so, one that may be cleared is pinned. It does not touch the
+     * record's cancel, which may have come since [area] was read. False: refused (the budget), and its row says why.
      */
     fun began(area: LoopArea, tap: Asks.Tap?): Boolean
 
@@ -113,9 +120,6 @@ internal interface LoopSource {
 
     /** Around the gathering of each block. */
     fun <T> during(gather: () -> T): T = gather()
-
-    /** Whether nothing at all can be had from it now: that says nothing of the tile. */
-    fun isAway(f: Fetch.Unavailable): Boolean = f.reason.startsWith("server unreachable")
 }
 
 /** T573a: the day's limit on what the app fetches by itself. */
@@ -133,12 +137,19 @@ internal interface LoopDay {
  * list of jobs says so.
  *
  * **What causes a request:** a stored tap; on a server also an unfinished area that goes on by itself, and the automatic refresh. On the
- * public host never the state alone. **What deletes:** a recorded release, and a commit that takes an older copy's place; a list
+ * public host never the state alone. **What deletes:** a recorded release, and a commit that takes an older copy's place (or, after a kill
+ * between the two, the next pass, once the new copy is known to have all); a list
  * that cannot be read stops both and every fetch.
+ *
+ * **What causes a run:** [wake] alone; the loop never wakes itself. After a run that ended in [Reason.NETWORK] (48 tiles in a row that did not
+ * come, or a pass whose last word was a failure and no answer after it) the only wake that may come by itself is the owner's back-off: nothing
+ * in here bounds how often a source that is away is asked. Such an end holds no block back and takes no tap away; the area and the blocks
+ * that failed come last in the next run, so that what a source never gives does not keep the rest from coming.
  *
  * [run] takes one area at a time ([Pass]) until none is left that may be asked for; an area is passed once a run, so what fails is
  * tried again at the next wake and not at once. Within a pass a version never chases another: what was fetched since its cause (the tap,
- * the app's opening) is not fetched again, whatever the source announces meanwhile.
+ * the app's opening) is not fetched again, whatever the source announces meanwhile. An unfinished area that goes on by itself asks for what is
+ * missing or known to be worse, never for what is only older: that is the automatic refresh's, inside the day's limit, or a tap's.
  *
  * One run at a time; [wake] sees to it. [parallel] blocks are gathered at once, their tiles on [pool]; with 1 and no pool everything runs on
  * the caller's thread, in the same order each time (the tests').
@@ -190,6 +201,9 @@ internal class Reconciler(
         /** Too many tiles failed. */
         FAILING, FULL, DISK,
 
+        /** Something threw that is no fault of the disk ([Ended.why]). */
+        FAULT,
+
         /** The area list cannot be read. */
         UNREADABLE,
 
@@ -199,23 +213,29 @@ internal class Reconciler(
 
     /**
      * A pass's end. [left] blocks are still needed, [heldBack] more failed three times; null: not known. [fetched] tiles came over the
-     * network, [failed] tiles did not; [replaced] blocks took an older one's place.
+     * network, [failed] tiles did not; [replaced] blocks took an older one's place. [silent]: the pass was to ask nobody.
      */
-    class Ended(val reason: Reason, val tap: Asks.Tap?, val left: Int?, val heldBack: Int, val fetched: Int, val failed: Int, val replaced: Int, val looseLeft: Boolean, val why: String?) {
+    class Ended(
+        val reason: Reason, val tap: Asks.Tap?, val left: Int?, val heldBack: Int, val fetched: Int, val failed: Int, val replaced: Int, val looseLeft: Boolean, val why: String?,
+        val silent: Boolean = false,
+    ) {
         /** Nothing is needed any more: the area lies in blocks. */
         val whole: Boolean get() = left == 0 && heldBack == 0
 
         /** Every block was looked at: what is missing now was asked for and did not come. */
-        val looked: Boolean get() = reason == Reason.DONE && left != null
+        val looked: Boolean get() = reason == Reason.DONE && left != null && (!silent || left == 0)
     }
 
     // ---- What the areas want ----
 
-    /** The two sets of [BlockPlan], made from one state of the list; [same]: one that differs in nothing they are made from. */
-    private class Sets(val listing: LoopAreas.Listing, val top: Int, same: Sets? = null) {
+    /** Whether [a] may be asked for: by itself, or because the user [tapped] it, whatever its record says of an older cancel. */
+    private fun mayAsk(a: LoopArea, tapped: Boolean) = a.open || tapped && a.askable
+
+    /** The two sets of [BlockPlan], made from one state of the list; [asking]: the areas that count; [same]: one that differs in nothing they are made from. */
+    private class Sets(val listing: LoopAreas.Listing, val top: Int, asking: Set<String>, same: Sets? = null) {
         val areas = listing.areas.associateBy { it.id }
         val wanted: BlockSet = same?.wanted ?: Blocks.wanted(listing.areas.mapNotNull { it.kept }, Blocks.ELEVATION_TOP)
-        val asked: BlockSet = same?.asked ?: Blocks.wanted(listing.areas.filter { it.open && it.pinned }.map { it.asked!! }, top)
+        val asked: BlockSet = same?.asked ?: Blocks.wanted(listing.areas.filter { it.id in asking }.map { it.asked!! }, top)
         private val own: ConcurrentHashMap<String, BlockSet> = same?.own ?: ConcurrentHashMap()
 
         /** What area [id] may ask for by itself; not what only the wider margin of the depth it holds reaches: that is not kept, nor missing. */
@@ -233,8 +253,10 @@ internal class Reconciler(
     /** The sets of the list as it is now; null while it cannot be read. Made anew only when something they are made from differs. */
     private fun sets(): Sets? = synchronized(areas.lock) { areas.list() }?.let { l ->
         val top = if (source()?.public == false) Blocks.ELEVATION_TOP else Blocks.TRUNK_TOP
-        val from = listOf(top) + l.areas.map { listOf(it.id, it.kept, it.asked, it.open && it.pinned) }
-        synchronized(this) { Sets(l, top, made?.takeIf { it.first == from }?.second).also { made = from to it } }
+        val tapped = asks.all.filter { it.by == Asks.By.USER }.mapTo(HashSet()) { it.area }
+        val asking = l.areas.filter { it.pinned && mayAsk(it, it.id in tapped) }.mapTo(HashSet()) { it.id }
+        val from = listOf(top) + l.areas.map { listOf(it.id, it.kept, it.asked, it.id in asking) }
+        synchronized(this) { Sets(l, top, asking, made?.takeIf { it.first == from }?.second).also { made = from to it } }
     }
 
     private fun copies(key: BlockKey): List<BlockCopy> = store.copies(key).map { it.copy } + maps(key)
@@ -264,32 +286,55 @@ internal class Reconciler(
 
     /** Something changed: a tap, the list, the source, the time. Joined with a wake that has not begun. */
     fun wake(why: String) {
+        synchronized(pauses) { woken = true }
         coalescer.request(why)
     }
 
-    /** The user asks for area [id] ([by]). False: it could not be stored, and nothing happens. */
+    /**
+     * The user asks for area [id], or the app does ([by]). A user's tap takes an earlier cancel back, in the record too and before it is stored:
+     * a kill between the two leaves an area that is not cancelled, and a later cancel is never undone. False: it could not be stored, and nothing
+     * happens.
+     */
     fun tap(id: String, by: Asks.By = Asks.By.USER): Boolean {
+        var was = false
         try {
+            if (by == Asks.By.USER) was = areas.setCancelled(id, false)
             asks.tap(id, by)
         } catch (e: IOException) {
+            if (was) runCatching { areas.setCancelled(id, true) }
             return false
         }
+        if (by == Asks.By.USER) cancels -= id
         sets()?.ownAsked(id)?.let { own -> ledger.clear { own.depth(it) != null } }
         wake("tap")
         return true
     }
 
-    /** The user cancels area [id]: its record says so already, so that no kill brings it back. */
+    /** The user cancels area [id]: its record says so already, so that no kill brings it back. The automatic refresh leaves it alone until [opened]. */
     fun cancel(id: String) {
+        cancels += id // before the pass is looked for: one that begins just now sees it
         pass?.takeIf { it.area.id == id }?.stop(Reason.CANCELLED)
         asks.drop(id)
         wake("cancel")
     }
 
-    /** The system wants it to stop: what is under way ends, a tap stays. */
+    /**
+     * The system wants it to stop: what is under way ends, nothing else begins, also between two areas, and a tap stays. It holds until a run
+     * that a later [wake] asked for begins; a wake while the stopped run is still ending does not keep that one going.
+     */
     fun pause() {
+        synchronized(pauses) {
+            paused = true
+            woken = false
+        }
         pass?.stop(Reason.PAUSED)
     }
+
+    private val pauses = Any()
+    @Volatile private var paused = false
+
+    /** A wake came since [pause]. */
+    private var woken = false
 
     /** The app is opened, or a new day begins: a new automatic refresh, each area once. */
     fun opened() {
@@ -297,6 +342,7 @@ internal class Reconciler(
             openedMs = now()
             refreshed.clear()
             triedAgain.clear()
+            cancels.clear()
         }
         wake("opened")
     }
@@ -307,7 +353,17 @@ internal class Reconciler(
     private val refreshed: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val triedAgain: MutableSet<BlockKey> = ConcurrentHashMap.newKeySet()
 
-    /** RED: never set. */
+    /** The areas cancelled since [opened]: a finished one's record need not say so. */
+    private val cancels: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Blocks that failed just before a source went away: last in the next pass, so that one the source cannot give does not keep the others from coming. */
+    private val late: MutableSet<BlockKey> = ConcurrentHashMap.newKeySet()
+
+    /** The areas whose last pass a source that went away ended, with the count of such ends: behind the others, the longest ago first, so that one the source fails on for good does not keep the rest from their turn. */
+    private val stalls: MutableMap<String, Int> = ConcurrentHashMap()
+    private var stallCount = 0
+
+    /** Why the last run broke off, where something threw outside an area's pass; null after one that did not. */
     @Volatile var trouble: String? = null
         private set
 
@@ -331,47 +387,65 @@ internal class Reconciler(
 
     private val running = ReentrantLock()
 
-    /** One run, on the loop's thread: until nothing is left that may be done now. */
+    /**
+     * One run, on the loop's thread: until nothing is left that may be done now. What throws ends it, or the area's pass, with the reason kept
+     * ([trouble], [Ended.why]) and every tap where it was: the next wake tries again.
+     */
     fun run() {
         running.lock()
         try {
+            synchronized(pauses) { if (woken) paused = false }
+            if (paused) return
+            trouble = null
             store.warm() // and what a kill left twice is gone
             val passed = HashSet<String>()
             while (step(passed)) Unit
+        } catch (e: Exception) {
+            trouble = said(e)
         } finally {
             running.unlock()
         }
     }
 
+    private fun said(e: Throwable) = e.message ?: e.javaClass.simpleName
+
     /** The open releases, then one area. Whether another step may find something. */
     private fun step(passed: MutableSet<String>): Boolean {
+        if (paused) return false
         val s = sets() ?: return false
         carried.clear()
         release()
         ledger.retain { s.wanted.depth(it) != null }
         for (t in asks.all) if (t.area !in s.areas) asks.drop(t.area)
+        if (paused) return false
         val src = source() ?: return false
         if (!src.ready()) return false
-        val (area, tap, auto) = choose(s, src, passed) ?: return false
+        val (area, tap, cause) = choose(s, src, passed) ?: return false
+        if (paused) return false
         passed += area.id
-        if (auto) refreshed += area.id
         if (!areas.began(area, tap)) {
             asks.drop(area.id)
             return true
         }
-        val p = Pass(area, tap, auto, src)
+        if (cause == Cause.REFRESH) refreshed += area.id
+        val p = Pass(area, tap, cause, src)
         pass = p
         val end = try {
+            if (paused) p.stop(Reason.PAUSED) // it came before there was a pass to stop
             p.run()
+        } catch (e: Exception) {
+            p.broken(e)
         } finally {
             pass = null
         }
         areas.ended(area, end)
-        // After the record: killed between the two, the tap finds nothing to fetch and goes at the next start.
-        if (end.reason == Reason.DONE && end.left == 0 || end.reason == Reason.CANCELLED) asks.drop(area.id)
+        // After the record: killed between the two, the tap finds nothing to fetch and goes at the next start. One made meanwhile stays.
+        if (tap != null && end.reason == Reason.DONE && end.left == 0 && asks.of(area.id)?.atMs == tap.atMs) asks.drop(area.id)
         val rests = end.reason in setOf(Reason.PAUSED, Reason.NETWORK, Reason.FULL, Reason.DISK, Reason.UNREADABLE)
         if (rests) refreshed -= area.id // goes on at the next wake
-        return !rests
+        if (end.reason == Reason.NETWORK) stalls[area.id] = ++stallCount else if (end.reason != Reason.PAUSED) stalls -= area.id
+        // A few tiles that did not come may be all there is to it: the next area shows whether the source is away.
+        return !rests || end.reason == Reason.NETWORK && !p.stalled
     }
 
     private val releasing = ReentrantLock()
@@ -392,19 +466,33 @@ internal class Reconciler(
         }
     }
 
-    private data class Choice(val area: LoopArea, val tap: Asks.Tap?, val auto: Boolean)
+    /** Why an area is passed. */
+    private enum class Cause {
+        TAP,
+
+        /** Unfinished, it goes on by itself: what is missing or worse, not what is only older. */
+        RESUME,
+
+        /** The automatic refresh. */
+        REFRESH,
+
+        /** Only to write down that nothing is needed: nobody is asked, whatever is found. */
+        SILENT,
+    }
+
+    private data class Choice(val area: LoopArea, val tap: Asks.Tap?, val cause: Cause)
 
     /** Whose turn it is: the taps, that of the area under the map's middle first; then what goes on by itself; then the automatic refresh. */
     private fun choose(s: Sets, src: LoopSource, passed: Set<String>): Choice? {
-        fun may(a: LoopArea?) = a != null && a.open && a.id !in passed
+        fun may(a: LoopArea) = a.open && a.id !in passed
         val under = focus()
-        val taps = asks.all.filter { t -> may(s.areas[t.area]) && (!src.public || asks.left(t.area, HOST)) }
-        (taps.firstOrNull { it.area in under } ?: taps.firstOrNull())?.let { return Choice(s.areas.getValue(it.area), it, false) }
+        val taps = asks.all.filter { t -> t.area !in passed && s.areas[t.area]?.let { mayAsk(it, t.by == Asks.By.USER) } == true && (!src.public || asks.left(t.area, HOST)) }
+        taps.minWithOrNull(compareBy({ stalls[it.area] ?: 0 }, { it.area !in under }))?.let { return Choice(s.areas.getValue(it.area), it, Cause.TAP) }
         if (src.public) return unsettled(s, src, passed)
-        s.listing.areas.filter { may(it) && !it.done && it.resumes && it.pinned }.minWithOrNull(compareBy({ it.want.createdAt }, { it.id }))?.let { return Choice(it, null, false) }
+        s.listing.areas.filter { may(it) && !it.done && it.resumes && it.pinned && it.id !in cancels }.minWithOrNull(compareBy({ stalls[it.id] ?: 0 }, { it.want.createdAt }, { it.id }))?.let { return Choice(it, null, Cause.RESUME) }
         val allowance = day.allowance()
         if (!allowance.automatic) return unsettled(s, src, passed)
-        val own = s.listing.areas.filter { may(it) && it.done && it.pinned && !it.cancelled && it.refreshes && it.id !in refreshed }
+        val own = s.listing.areas.filter { may(it) && it.done && it.pinned && !it.cancelled && it.refreshes && it.id !in refreshed && it.id !in cancels }
         if (own.isEmpty()) return unsettled(s, src, passed)
         val offers = offersOf(src)
         val plan = BlockRefreshPlan.plan(
@@ -416,7 +504,7 @@ internal class Reconciler(
             ),
         )
         val full = day.reached()
-        return plan.automatic.firstOrNull { !full || it.bytes == 0L }?.let { Choice(s.areas.getValue(it.wantId), null, true) } ?: unsettled(s, src, passed)
+        return plan.automatic.filter { !full || it.bytes == 0L }.minByOrNull { stalls[it.wantId] ?: 0 }?.let { Choice(s.areas.getValue(it.wantId), null, Cause.REFRESH) } ?: unsettled(s, src, passed)
     }
 
     /** A finished area that needs nothing any more and was not told so: a kill came just before. Its pass asks for nothing. */
@@ -424,7 +512,7 @@ internal class Reconciler(
         val offers = offersOf(src)
         return s.listing.areas.firstOrNull { a ->
             a.open && a.done && a.pinned && !a.settled && a.id !in passed && plan(s, { offers[it.layer] }).let { p -> s.ownAsked(a.id).walk().all { (k, _) -> p.need(k)?.state == BlockState.MET } }
-        }?.let { Choice(it, null, false) }
+        }?.let { Choice(it, null, Cause.SILENT) }
     }
 
     /** What [n] costs of the network: nothing for a tile that the phone has, loose or kept aside. */
@@ -434,18 +522,24 @@ internal class Reconciler(
     }
 
     /**
-     * How often a block was gathered in a pass and how often that [failed]; [at]: how many answers had come at the first failure; [counts]: it
-     * failed for itself, and not because nothing could be had.
+     * How often a block was gathered in a pass and how often that [failed]; [at]: how many answers had come at the first failure; [answered]: the
+     * source itself said no to each tile that failed in one of them ([Fetch.Unavailable.reached]); [sure]: it is the block, whatever the network.
      */
-    private class Tries(var gathered: Int = 0, var failed: Int = 0, var at: Int = 0, var counts: Boolean = false)
+    private class Tries(var gathered: Int = 0, var failed: Int = 0, var at: Int = 0, var answered: Boolean = false, var sure: Boolean = false) {
+        /** Whether anything was heard of the source at or after the first failure, [answers] having come by now: else it may just be away. */
+        fun heard(answers: Int) = sure || answered || answers > at
+    }
 
     /**
-     * The blocks of one area, from one source, for one cause: [tap], an unfinished area that goes on, or [auto]matically. What the source
+     * The blocks of one area, from one source, for one [cause]; [tap] with [Cause.TAP]. What the source
      * announces is taken once, at the beginning; a block is judged again just before it is asked for, and after it came.
      */
-    private inner class Pass(val area: LoopArea, val tap: Asks.Tap?, val auto: Boolean, val src: LoopSource) {
+    private inner class Pass(val area: LoopArea, val tap: Asks.Tap?, val cause: Cause, val src: LoopSource) {
+        private val auto = cause == Cause.REFRESH
         private val offers = offersOf(src)
-        private val since = tap?.atMs ?: if (auto && openedMs > 0L) openedMs else now()
+
+        /** A cause dated while the clock was behind the app's build says nothing of what was fetched before it, once the clock is right. */
+        private val since = (tap?.atMs ?: if (auto && openedMs > 0L) openedMs else now()).let { if (it < builtMs) maxOf(it, now().takeIf { n -> n >= builtMs } ?: it) else it }
 
         private val stopped = AtomicReference<Reason>()
         @Volatile private var why: String? = null
@@ -456,12 +550,17 @@ internal class Reconciler(
         private val failedTiles = AtomicInteger()
         private val replaced = AtomicInteger()
 
-        /** The last tile that did not come failed for the source being away. */
-        @Volatile private var away = false
+        /** The blocks of which a tile did not come, and it was not the source that said so. */
+        private val unheard: MutableSet<BlockKey> = ConcurrentHashMap.newKeySet()
+        @Volatile private var lastFailure: String? = null
 
         /** Tiles in a row that did not come, and how many answers there were. */
         private val inARow = AtomicInteger()
         private val answers = AtomicInteger()
+
+        /** So many did not come in a row that the source is taken to be away. */
+        @Volatile var stalled = false
+            private set
 
         private val tries = ConcurrentHashMap<BlockKey, Tries>()
 
@@ -485,16 +584,40 @@ internal class Reconciler(
                 through(todo)
                 if (grantSpent || dayOver) break
             }
+            if (stopped.get() == null) endGivenUp()
             if (!area.settled && stopped.get() == null) tidy()
             gather.awaitClosed()
             val rest = needs()
-            for ((n, _) in rest.orEmpty()) tries[n.key]?.let { t ->
-                // Losing the network holds nothing back: only a block that failed for itself, or while others came.
-                if (t.failed > 0 && (t.counts || answers.get() > t.at)) offers[n.key.layer]?.let { ledger.failed(n.key, it.dataset, it.version) }
+            val failed = rest.orEmpty().mapNotNull { (n, _) -> tries[n.key]?.takeIf { it.failed > 0 }?.let { n.key to it } }
+            // Too few tiles were left for the stall, and nothing came after them: the source may be away as well.
+            if (!grantSpent && !dayOver && failed.any { (_, t) -> !t.heard(answers.get()) }) stop(Reason.NETWORK, lastFailure)
+            val away = stopped.get() == Reason.NETWORK
+            for ((key, t) in failed) {
+                // An outage holds nothing back, whatever the host's words for it, nor does a failure that was not tried once more.
+                if (t.sure || !away && t.failed >= 2 && t.heard(answers.get())) offers[key.layer]?.let { ledger.failed(key, it.dataset, it.version) }
+                if (away) late += key
             }
             val back = rest.orEmpty().count { (n, _) -> isHeldBack(n.key, offers[n.key.layer]) }
             val reason = stopped.get() ?: if (grantSpent) Reason.GRANT else if (dayOver) Reason.DAY else Reason.DONE
-            return Ended(reason, tap, rest?.let { it.size - back }, back, fetched.get(), failedTiles.get(), replaced.get(), looseLeft, why)
+            return Ended(reason, tap, rest?.let { it.size - back }, back, fetched.get(), failedTiles.get(), replaced.get(), looseLeft, why, silent = cause == Cause.SILENT)
+        }
+
+        /** The end of a pass that [e] was thrown out of; every block it had open is closed. */
+        fun broken(e: Exception) = Ended(if (e is IOException) Reason.DISK else Reason.FAULT, tap, null, 0, fetched.get(), failedTiles.get(), replaced.get(), looseLeft, said(e), silent = cause == Cause.SILENT)
+
+        /**
+         * The blocks of a dataset the user gave up go with the commit of what takes their place; a kill between the two left them, and nobody
+         * else looks for another dataset's copy. Only where a saved block of another has all that any area wants, reads back whole and is safe on the disk.
+         */
+        private fun endGivenUp() {
+            val s = goesOn() ?: return
+            for ((key, _) in s.ownAsked(area.id).walk()) {
+                val out = givenUp(key) - offers.getValue(key.layer).dataset
+                if (out.isEmpty()) continue
+                val (old, rest) = store.files(key).filter { !it.staged }.partition { it.meta.dataset in out }
+                val all = BlockTiles.whole(key, s.wanted.depth(key) ?: continue)
+                if (old.isNotEmpty() && rest.any { (all - store.tilesOf(it)).count == 0 && store.content(it) != null && store.secured(it) }) store.delete(old.map { it.id })
+            }
         }
 
         /** The loose copies of what a block of this area holds go, where a kill kept them: looked for once, before the area counts as in blocks. */
@@ -516,10 +639,12 @@ internal class Reconciler(
         /** The sets, where the pass may go on: the area is still to be asked for, and its tap was not taken back. */
         private fun goesOn(): Sets? {
             val s = sets()
+            val a = s?.areas?.get(area.id)
             when {
                 s == null -> stop(Reason.UNREADABLE)
-                s.areas[area.id]?.open != true -> stop(Reason.GONE)
-                tap != null && asks.of(area.id) == null -> stop(Reason.CANCELLED)
+                a == null || !a.askable -> stop(Reason.GONE)
+                tap != null -> if (asks.of(area.id) != null) return s else stop(Reason.CANCELLED)
+                cause != Cause.SILENT && (a.cancelled || a.id in cancels) -> stop(Reason.CANCELLED)
                 else -> return s
             }
             return null
@@ -530,13 +655,16 @@ internal class Reconciler(
             val s = goesOn() ?: return null
             val plan = planNow(s)
             val own = s.ownAsked(area.id)
-            val all = own.walk().mapNotNull { (k, _) -> plan.need(k) }.filter { it.state != BlockState.MET }.toList()
+            val all = own.walk().mapNotNull { (k, _) -> plan.need(k) }.filter(::isDue).toList()
             return all.sortedWith(order(own, plan)).map { it to isHeldBack(it.key, offers[it.key.layer]) }
         }
 
+        /** Whether this pass sees to [n]. */
+        private fun isDue(n: BlockNeed) = n.state != BlockState.MET && (n.state != BlockState.STALE || cause != Cause.RESUME)
+
         /**
          * The trunk first, so that the whole area is there coarsely; what is missing before what is only older; from the square under
-         * the map's middle outwards, a map block and then the elevation under it. What is older: the longest unchecked first.
+         * the map's middle outwards, a map block and then the elevation under it. What is older: the one fetched longest ago first.
          */
         private fun order(own: BlockSet, plan: BlockPlan): Comparator<BlockNeed> {
             fun square(k: BlockKey) = (k.z - BlockLayer.MAP.root).coerceAtLeast(0).let { k.x shr it to (k.y shr it) }
@@ -548,7 +676,7 @@ internal class Reconciler(
             fun checked(k: BlockKey) = seen.getOrPut(k) { plan.copies(k).maxOfOrNull { it.fetchedAtMs } ?: 0L }
             fun far(k: BlockKey) = square(k).let { (x, y) -> (x - middle.first).toLong().let { it * it } + (y - middle.second).toLong().let { it * it } }
             return compareBy<BlockNeed>(
-                { it.state == BlockState.STALE }, { !it.key.isTrunk }, { if (it.key.isTrunk) it.key.z else 0 }, { if (it.state == BlockState.STALE) checked(it.key) else 0L },
+                { it.key in late }, { it.state == BlockState.STALE }, { !it.key.isTrunk }, { if (it.key.isTrunk) it.key.z else 0 }, { if (it.state == BlockState.STALE) checked(it.key) else 0L },
                 { if (it.key.isTrunk) 0L else far(it.key) }, { square(it.key).second }, { square(it.key).first }, { it.key.layer.ordinal }, { it.key.y }, { it.key.x },
             )
         }
@@ -572,26 +700,22 @@ internal class Reconciler(
         private fun look(key: BlockKey) {
             if (releases.open.any { it.name !in carried }) release()
             val s = goesOn() ?: return
-            val need = planNow(s).need(key)?.takeIf { it.state != BlockState.MET } ?: return // met meanwhile, or let go
+            val need = planNow(s).need(key)?.takeIf(::isDue) ?: return // met meanwhile, or let go
             val offer = offers.getValue(key.layer)
             val anew = need.state == BlockState.STALE && offer.version.name == null
             val lacks = anew || lacking(src.copyOf(key.layer), key, need.depth).isNotEmpty()
-            if (lacks && tap == null && auto && day.reached()) { dayOver = true; return }
+            if (lacks && cause == Cause.SILENT) return // it needs something after all: for whoever may ask
+            if (lacks && auto && day.reached()) { dayOver = true; return }
             if (lacks && bounded(key.layer) && !asks.left(area.id, HOST)) { grantSpent = true; return }
             val want = BlockWant(key, BlockTiles.whole(key, need.depth))
-            val aside = ArrayList<String>()
             if (need.state == BlockState.MISSING && lacks) for (p in src.peers) {
                 val e = src.during { gather.gather(want, p) }
                 if (ended(key, e, offer, ofPeer = true)) return
                 if (planNow(sets()).need(key)?.state == BlockState.MET) return
-                if (e.state == BlockGather.State.STAGED) e.held?.let { aside += it.id }
             }
             val had = store.files(key).any { !it.staged }
             val e = src.during { gather.gather(want, since = if (anew) maxOf(1L, since) else 0L) }
-            if (e.state == BlockGather.State.COMMITTED) {
-                if (had) replaced.incrementAndGet()
-                if (aside.isNotEmpty()) store.delete(aside) // what a phone gave of it is there twice
-            }
+            if (e.state == BlockGather.State.COMMITTED && had) replaced.incrementAndGet()
             ended(key, e, offer, ofPeer = false)
         }
 
@@ -601,17 +725,21 @@ internal class Reconciler(
             if (e.looseLeft) looseLeft = true
             val t = tries.getOrPut(key) { Tries() }
             if (!ofPeer) t.gathered++
+            val unanswered = !ofPeer && unheard.remove(key)
             when (e.state) {
-                BlockGather.State.COMMITTED -> ledger.committed(key, offer.dataset)
+                BlockGather.State.COMMITTED -> {
+                    ledger.committed(key, offer.dataset)
+                    late -= key
+                }
                 BlockGather.State.DROPPED -> e.note?.let { ledger.refused(key, it) }
                 BlockGather.State.STAGED -> if (e.failed > 0 && !ofPeer) {
                     if (t.failed++ == 0) t.at = answers.get()
-                    t.counts = !away
+                    if (!unanswered) t.answered = true
                 }
                 BlockGather.State.FULL -> stop(Reason.FULL)
                 BlockGather.State.FAILED -> {
                     t.failed++
-                    t.counts = true
+                    t.sure = true
                     stop(Reason.DISK, e.why)
                 }
                 BlockGather.State.HELD, BlockGather.State.STOPPED -> Unit
@@ -619,7 +747,7 @@ internal class Reconciler(
             // Looked at as often as a pass may and still not met, though no tile failed: held back like one that fails.
             if (!mayTry(key) && t.failed == 0 && stopped.get() == null) {
                 t.failed++
-                t.counts = true
+                t.sure = true
             }
             return stopped.get() != null
         }
@@ -655,7 +783,7 @@ internal class Reconciler(
 
         /** The answer for [t], or null where it may not be asked for: the pass is stopped, or the grant does not cover it. */
         private fun ask(t: BlockGather.Tile): Fetch? {
-            if (stopped.get() != null) return null
+            if (stopped.get() != null || cause == Cause.SILENT) return null
             val layer = t.key.layer
             if (bounded(layer) && !asks.take(area.id, HOST)) {
                 grantSpent = true
@@ -672,9 +800,13 @@ internal class Reconciler(
                 if (auto) day.count(n)
             }
             if (f is Fetch.Unavailable) {
-                away = src.isAway(f)
+                if (!f.reached) unheard += t.key
+                lastFailure = f.reason
                 val all = failedTiles.incrementAndGet()
-                if (inARow.incrementAndGet() >= STALL_TILES) stop(Reason.NETWORK, f.reason) else if (all >= MAX_FAILED_TILES) stop(Reason.FAILING, f.reason)
+                if (inARow.incrementAndGet() >= STALL_TILES) {
+                    stalled = true
+                    stop(Reason.NETWORK, f.reason)
+                } else if (all >= MAX_FAILED_TILES) stop(Reason.FAILING, f.reason)
             } else {
                 inARow.set(0)
                 answers.incrementAndGet()
