@@ -247,7 +247,7 @@ class AreaRemovalTest {
     @Test
     fun anEntryIsGivenBackHoweverItsCallerEnds() {
         val text = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaRemoval.kt").readText()
-        for (of in listOf("fun Areas.remove(", "fun Areas.applyDetail(")) assertTrue("AreaLoop.giveBack(" in text.substringAfter(of).substringBefore("\n}").substringAfterLast("} finally {", ""), of)
+        for (of in listOf("fun Areas.remove(", "fun Areas.applyDetail(")) assertTrue("letGo?.let(AreaLoop::giveBack)" in text.substringAfter(of).substringBefore("\n}").substringAfterLast("} finally {", ""), of)
     }
 
     /** T573a: added detail that waited, and then the detail between: some comes and some goes. What goes is let go, as with less detail alone. */
