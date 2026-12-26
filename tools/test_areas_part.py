@@ -192,10 +192,19 @@ class Blocks(unittest.TestCase):
         self.assertIn("less detail", part.blocks_problems({**self.GOOD, "lessDetail": {**self.GOOD["lessDetail"], "osm": {**self.ROUTE, "inBlocks": 699}}})[0])
 
     def test_a_tile_loose_and_in_a_block_is_one(self):
-        c = part.Ctx(None, "", "", 1, 1)
+        c = part.Ctx(mock.Mock(), "", "", 1, 1)
+        c.dev.call.return_value = (200, {}, None)
         c.store = lambda: {part.STORE + "/s/osm@v1/11/1/2.pbf": (5, 4096), part.STORE + "/x": (1, 512)}
         c.ask = lambda path, *a, **k: {"tiles": {"s/osm@v1/11/1/2.pbf": 5, "s/osm@v1/12/2/4.pbf": 7}}
         self.assertEqual(part.total(c.everything()), {"tiles": 3, "bytes": 13, "diskBytes": 512})
+
+    def test_a_release_from_before_the_blocks_has_loose_tiles_alone(self):
+        c = part.Ctx(mock.Mock(), "", "", 1, 1)
+        c.store = lambda: {part.STORE + "/s/osm@v1/11/1/2.pbf": (5, 4096)}
+        c.dev.call.return_value = (404, None, "HTTP 404")
+        self.assertEqual(part.total(c.everything()), {"tiles": 1, "bytes": 5, "diskBytes": 4096})
+        c.dev.call.return_value = (500, None, "HTTP 500")
+        self.assertRaises(Exception, c.everything)
 
 
 class Reconcile(unittest.TestCase):
@@ -226,7 +235,8 @@ class Reconcile(unittest.TestCase):
 class BlocksMove(unittest.TestCase):
     """T572b: what the steps blocks-move and blocks-move-long call wrong, and the reader of the block files."""
     ROUTE = {"loose": 0}
-    ENDED = {"lost": 0, "changed": 0, "examples": [], "deep": 0, "unseen": 0, "state": "done", "why": None, "left": {},
+    STAY = {k: {"before": 0, "since": 0, "examples": []} for k in ("osm", "dem")}
+    ENDED = {"lost": 0, "changed": 0, "examples": [], "deep": 0, "unseen": 0, "state": "done", "why": None, "left": {}, "stay": STAY,
              "areas": {"finished": {"blocksOnly": True, "osm": ROUTE, "dem": ROUTE}, "stopped": {"blocksOnly": False, "osm": ROUTE, "dem": ROUTE}}}
     KILL = {"lost": 0, "changed": 0, "examples": [], "blocks": 150, "loose": 900, "both": 40}
     ROWS = [["T571 A", "cancelled"], ["T571 W", "done"]]
@@ -258,6 +268,24 @@ class BlocksMove(unittest.TestCase):
                            ({"older": {**self.GOOD["older"], "rows": []}}, "the older release lists []"), ({"twins": {**self.GOOD["twins"], "left": 7}}, "7 tiles are there twice"),
                            ({"twins": {**self.GOOD["twins"], "freed": {"tiles": 900}}}, "fetched 1400 tiles again"), ({"older": {**self.GOOD["older"], "fetchedAgain": 0}}, "fetched 0 tiles again")):
             got = part.move_problems({**self.GOOD, **more})
+            self.assertEqual(len(got), 1, (says, got))
+            self.assertIn(says, got[0])
+
+    def test_a_loose_tile_of_the_stopped_area_is_a_note_only_when_it_was_there_before_the_area(self):
+        key = lambda i, copy="dem@v1", ext="png": f"s/{copy}/15/{i}/7.{ext}"
+        there = lambda loose, *blocks: {"loose": loose, "blocks": list(blocks), "deep": 0}
+        now = {key(1): there("a"), key(2): there("b"), key(3): there(None, "c"), key(4): there("d", "d"), key(5, "contours-v2-m-512@v1", "pbf"): there("e")}
+        stay = part.stays({key(1), key(2), key(3)}, now)
+        self.assertEqual(stay, {"osm": {"before": 0, "since": 0, "examples": []}, "dem": {"before": 2, "since": 0, "examples": []}})
+        ended = lambda stay, name="stopped", n=2: {**self.GOOD, "after": {**self.ENDED, "stay": stay, "areas": {**self.ENDED["areas"], name: {**self.ENDED["areas"][name], "dem": {"loose": n}}}}}
+        self.assertEqual(part.move_problems(ended(stay)), [])
+        self.assertEqual(part.move_notes(ended(stay)), ["after: 2 dem tiles that were on the phone before the stopped area was made stay loose"])
+        self.assertEqual(part.move_notes(self.GOOD), [])
+        fetched = part.stays({key(1)}, now)
+        self.assertEqual(fetched["dem"], {"before": 1, "since": 1, "examples": [key(2)]})
+        for r, says in ((ended(fetched), f"after: 1 dem tiles fetched since the stopped area was made are loose: ['{key(2)}']"), (ended(fetched, n=0), "after: 1 dem tiles fetched since"),
+                        (ended(stay, n=3), "after: 1 dem tiles fetched since"), (ended(stay, "finished"), "2 dem tiles of the finished area are loose")):
+            got = part.move_problems(r)
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
 
@@ -303,6 +331,13 @@ class BlocksMove(unittest.TestCase):
                     self.assertIsNone(mv.tar)
                 else:
                     self.assertRaises(RuntimeError, mv.disk, whole=False)
+
+    def test_the_marks_of_one_area_are_its_own(self):
+        c = part.Ctx(mock.Mock(), "", "", 1, 1)
+        c.dev.runas.return_value = (0, '{"wants":[{"name":"T571 W","record":{"bytes":1}},{"name":"T571 A","record":{"moved":true}}]}')
+        mv = part.Move(c)
+        self.assertEqual((mv.marks(), mv.marks("T571 W"), mv.marks("T571 A")), (["moved"], [], ["moved"]))
+        self.assertRaises(RuntimeError, mv.marks, "T571 X")
 
     def test_a_tile_gone_leaves_the_phone_as_it_is(self):
         with tempfile.TemporaryDirectory() as d:
@@ -410,6 +445,17 @@ class BlocksMove(unittest.TestCase):
         there = lambda b: {"loose": hashlib.sha256(b).hexdigest(), "blocks": [], "deep": 0}
         got = part.kept({"s/osm@v1/12/662/1444.pbf": there(b"nw"), "s/osm@v1/13/1324/2888.pbf": there(b"deep"), "s/osm@v1/13/1324/2892.pbf": there(b"aside")}, now)
         self.assertEqual([got[k] for k in ("lost", "deep", "changed", "blocks", "examples")], [1, 1, 0, 2, ["s/osm@v1/13/1324/2888.pbf"]])
+
+    def test_a_staged_file_is_read_by_what_it_holds_whatever_depth_it_names(self):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w") as t:
+            data = self.block({0: b"root", 1: b"nw", 5: b"deep"}, y=722)
+            m = tarfile.TarInfo(f"{part.BLOCKS}/staging/osm/ab/11-331-722_12_2_9.dyb1")
+            m.size = len(data)
+            t.addfile(m, io.BytesIO(data))
+        before = {"s/osm@v1/13/1324/2888.pbf": {"loose": hashlib.sha256(b"deep").hexdigest(), "blocks": [], "deep": 0}}
+        got = part.kept(before, part.tiles_on_disk(out.getvalue()))
+        self.assertEqual([got[k] for k in ("lost", "deep", "blocks")], [0, 0, 1])
 
 
 class RoutePieces(unittest.TestCase):
