@@ -26,10 +26,11 @@ class PointRuleTest {
     }
 
     @Test
-    fun aHeldCellRanksAheadOnlyPastTheMapsDepth() {
-        assertEquals(12, PointRule.floor(11))
-        assertEquals(16, PointRule.floor(15))
-        assertEquals(0, PointRule.floor(null))
+    fun aViewedTileCountsForAViewToWhatTheSourceStoresWhileItMayBeAsked() {
+        fun online(allowed: Boolean) = io.github.jasondorjeshort.dystopo.packs.Holdings.Online(14, allowed, true, demMaxZoom = 12)
+        assertEquals(12, PointRule.viewedTo(online(allowed = true)))
+        assertEquals(PointRule.MAX_ZOOM, PointRule.viewedTo(online(allowed = false)))
+        assertEquals(PointRule.MAX_ZOOM, PointRule.viewedTo(null))
     }
 
     @Test
