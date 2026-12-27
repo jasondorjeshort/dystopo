@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-26 22:22, by D61 (main session, first checkout)
+Updated: 2026-12-26 22:25, by D61 (main session, first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 61 in `docs/TASKS.md`; on the first PC first `out/wave61-state.md` (gitignored; its last section "RESUME HERE" holds scripts, APKs, reviews, strings, agents)
 
@@ -12,12 +12,12 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 - T575 and T576: device turn done 22:19 on 2026-12-26, no kept tile lost, no app mend; Remove, Edit shape and the update beside an older area free exactly what they say. Tools mend 8869030b goes into the joined head with whatever its review asks. **T575 does not reach `main` without T576's line in `outgrown`** (an older area that the mover has finished counts with its whole cells), and T576's stored key `madeInBlocks` ships in the same release as the chain.
 - T572d is merged (f7aa20a5), its light line in the shade an open finding; the chain meets `docs/reference/android-online.md` as changed there.
 - T578d (93319db6): accepted, CI green, six reviews; its third device turn (`T578d/turn3.sh`, up to 2 h) follows T576's. Known: with 30 % of the pieces missing at random 10 of 68 drives are 25 to 115 % dearer than the best (`main` does worse there); the mend is T578e's.
-- **T583a's branch is the one joined head**: 31618307, CI green, holding T576 8777aee1, T578d 93319db6, `main` d43cf981, T610 774158e3 and T574 8c6b27f4 (scratchpad, `T583a/join-notes.md`; APK `T583a/joined.apk`). One Fable review of the join runs since 22:16 (`T583a/review-join/review.md`). Its own step `server-pieces` (`T583a/turn.sh`, 25 min) follows T578d's turn. A later mend means one more merge, CI and APK (35 min).
+- **T583a's branch is the one joined head**: 31618307, CI green, holding T576 8777aee1, T578d 93319db6, `main` d43cf981, T610 774158e3 and T574 8c6b27f4 (scratchpad, `T583a/join-notes.md`). Its Fable review: MERGE WITH NOTES, nothing blocking, no way found to lose a tile (`T583a/review-join/review.md`). A last round is on: 8869030b, a step's error is always red, a pass's end in a `finally`; then CI and the final APK. Its device turn on that head: `server-pieces`, then `blocks-move`, `blocks-move-long` and `parts-older` from v0.1.60, which no sweep runs.
 - T609 is merged (808bbe61): the chain meets `SearchShards.scan` and `PickedPlaces.kt` as changed there. T610 (the sweep made ready, cut from `task/T573c`): accepted at 774158e3, CI green; the sweep before the chain's merge proves it (scratchpad, `T610/what-to-read.md`).
 
 ## Next
 
-1. The one emulator, in this order: T578d's third turn (since 22:20 on 2026-12-26, up to 2 h); T583a's `server-pieces` (25 min); a slot of 10 min for T576's `asked-open` timing and `area-held-back`. APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
+1. The one emulator, in this order: T578d's third turn (since 22:20 on 2026-12-26, up to 2 h); T583a's turn (above); a slot of 10 min for T576's `asked-open` timing and `area-held-back`. APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
 2. T578d merges by itself after its turn. `tools/areas-part.py` conflicts between T578d and the chain (two steps side by side: keep both).
 3. The joined head (`task/T583a`): review, `server-pieces`, then the whole sweep with `areas`, `features`, `upgrade`, `network`, `two-maps`, then one merge into `main` (the merge bodies of each task are in the scratchpad), and the block alpha.
 4. Before that alpha, in a release build: the cold start of an edge tile (T600: about 430 ms in debug) and the listing of 5,000 blocks at a start (1.8 s in debug, limit 0.7); by hand, as the sweep skips them: `blocks-move`, `blocks-move-long`, `parts-older`, `search-other-server`.
