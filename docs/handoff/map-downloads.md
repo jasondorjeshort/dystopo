@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-27 10:25, by D61 (main session, first checkout)
+Updated: 2026-12-27 12:15, by D61 (main session, first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 61 in `docs/TASKS.md`; on the first PC first `out/wave61-state.md` (gitignored; its last section "RESUME HERE" holds scripts, APKs, reviews, strings, agents)
 
@@ -17,8 +17,8 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 
 ## Next
 
-1. The one emulator: T583a's agent has it. `asked-open` stays red by its own step: the size asked for during a download is not measured (its two areas share their blocks). APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
-2. The whole sweep of 74f3fef6 was cut at 10:11 on 2026-12-27 by a restart of the session; its results stand up to and with `recenter` (folder: state file). One red was the app's: `long-route`, a drive v0.1.60 made is refused; T613 mends it. `startup` (25 ms, ceilings stay) is T612, two small faults of areas T611; the rest were scripts, no kept tile lost. T611, T613 and the script patches are joined in `task/T583a-2` (from 2e187cd7, CI green); T612 merges after it.
+1. The one emulator: T583a's agent has it till about 15:00. `asked-open` stays red by its own step: the size asked for during a download is not measured (its two areas share their blocks). APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
+2. The whole sweep of 74f3fef6 was cut at 10:11 on 2026-12-27 by a restart of the session; its results stand up to and with `recenter` (folder: state file). One red was the app's, `long-route`: T613 mends it, green on a device. `startup` (25 ms, ceilings stay) is T612, two small faults of areas T611; the rest were scripts, no kept tile lost. T611, T613 and the script patches are joined in `task/T583a-2` (from 2e187cd7, CI green); T612 and T614 (a refused route says what to do again) merge after it.
 3. On `task/T583a-2`, begun 10:25, up to 3 h 35 min (scratchpad, `T583a/rerun.md`): the reds again, and the parts the cut sweep never ran (`permissions`, `diagnostics`, `upgrade`, `background`, `network`, `update`, `apk-strings`). Then one merge into `main`, and the block alpha.
 4. Before that alpha, in a measuring build (release settings with debug routes, never published): the cold start of an edge tile, and cold launches at 0 and 5,000 blocks (T612: the first tile can wait for the listing). By hand: `search-other-server`, the Panorama above; the move steps are green.
 5. T585, T586, T583b, T587, T589 to T591, the closing sweep, the last alpha. The sweep adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log, `route-build-notified`.

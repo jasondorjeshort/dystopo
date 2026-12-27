@@ -482,6 +482,13 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Done when:** tests red first; every other drive of the tour as long as before; on a device `long-route`, `roads-row` and `area-routes` green.
 **Checks:** none
 
+### T614. A route refused for want of memory says again what to do [a step back from v0.1.60, the reruns of 2026-12-27; before the block alpha]
+**Goal:** when the build a route waits for is refused by the heap guard, the card says "Routes in <name> need more memory than this phone has free" and stops there (`buildEndedLine`); v0.1.60 said of the same hike to plan between closer points, or as a drive on the major roads. The line names a way out again, in words the app already has (`MEMORY_SHORT`, `DISCS_APART`), and the drive only where a drive is an answer (not for a failed drive). The same for `RoutesOnUse.kt`'s "Preparing routes needs more memory than this phone has free". If no path of the app reaches `DISCS_APART` any more, it goes, with its reason code and tests; if one does, the report names it.
+**Owns:** `buildEndedLine` in `app/routing/RouteSession.kt`, the refused lines in `RoutesOnUse.kt`, `DISCS_APART` in `AreaRouting.kt` and where it is read (`LongRoutes.kt`), their tests; the line's constant in `tools/android-ui.py` (`area-routes`) with its test. Cut from `task/T583a-2`; merges after the chain.
+**Interacts with:** T612 (merges after the chain too, other files).
+**Done when:** tests red first, for foot, bike and car; the line fits the card at font scale 2.0 without being cut; on a device `area-routes` green, its frame `area-routes-apart-hike` looked at; the new strings are in the report.
+**Checks:** none
+
 ## Beside the waves: the home site
 
 ### T606. The home site behind a proxy on another machine, open to the LAN [the owner, 2026-12-25; not a wave 61 task]
