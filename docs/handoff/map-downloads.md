@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-27 04:02, by D61 (main session, first checkout)
+Updated: 2026-12-27 06:40, by D61 (main session, first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 61 in `docs/TASKS.md`; on the first PC first `out/wave61-state.md` (gitignored; its last section "RESUME HERE" holds scripts, APKs, reviews, strings, agents)
 
@@ -18,9 +18,9 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 ## Next
 
 1. The one emulator: the sweep has it. `asked-open` stays red by its own step: the size asked for during a download is not measured (its two areas share their blocks). APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
-2. The whole sweep of 74f3fef6 runs since 02:20 on 2026-12-27, to about 08:00 (Sonnet; brief `joined-sweep/brief.md` in the scratchpad; its folder in the state file). Two reds, neither stops the merge: `device-tour` run 1 (the step clears the cache too early; two mends in `android-check.py` after the sweep) and `startup` (two stages 25 ms slower, probably class loading; ceilings stay, mend on the board).
+2. The whole sweep of 74f3fef6 runs since 02:20 on 2026-12-27, to about 08:00 (brief `joined-sweep/brief.md` in the scratchpad; folder: state file). Four reds, none stops the merge: `device-tour` run 1 (the step clears the cache too early; two mends in `android-check.py` after the sweep) and `startup` (two stages 25 ms slower, probably class loading; ceilings stay, T612). `a11y` and `areas` (8 steps): scripts, patches accepted; no kept tile lost; two product faults, T611.
 3. The joined head (`task/T583a`): the whole sweep with `areas`, `features`, `upgrade`, `network`, `two-maps`, then one merge into `main`, and the block alpha.
-4. Before that alpha, in a measuring build (release settings with debug routes, never published): the cold start of an edge tile, and cold launches at 0 and 5,000 blocks (board, Later: the first tile can wait for the listing). By hand: `search-other-server`, the Panorama above; the move steps are green.
+4. Before that alpha, in a measuring build (release settings with debug routes, never published): the cold start of an edge tile, and cold launches at 0 and 5,000 blocks (T612: the first tile can wait for the listing). By hand: `search-other-server`, the Panorama above; the move steps are green.
 5. T585, T586, T583b, T587, T589 to T591, the closing sweep, the last alpha. The sweep adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log, `route-build-notified`.
 6. At the close: the update from the base (Hatchery `main` 8ff857e holds both carry-backs) and T595's follow-ups carried back. T608 (another session's) stays off `main` until the last alpha.
 7. Wave 62: this wave's bugs (the two ideas of 2026-12-26 on ground and shade among them) and T604. The scan: the predictions due are in `docs/ideas/2026-12-11-adr-predictions-due-checklist.md`, the coordinator's to run.
@@ -34,7 +34,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 
 ## Open findings
 
-- `docs/findings/2026-12-05-sky-agree-flying-spread-over-tolerance-at-one-zoom.md`: T572d mends it.
+- `docs/findings/2026-12-05-sky-agree-flying-spread-over-tolerance-at-one-zoom.md`: T572d.
 - `docs/findings/2026-12-22-the-app-gone-in-the-tours-quiet-wait.md`: the next tour that loses the app names the reason.
 - `docs/findings/2026-12-25-the-app-did-not-answer-once-in-a-search-step.md`: waits for the sweep's boot check.
 - `docs/findings/2026-12-24-maplibre-stops-drawing-before-the-picture-is-whole.md`: cause unknown; not seen again.
