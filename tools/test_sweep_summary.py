@@ -97,6 +97,9 @@ try:
                                                                            {"step": "blocks-move", "ok": None, "skipped": "no --old-apk"}]}))
     got = summary.PARTS["areas"](d, "areas")
     assert got == {"steps": {"blocks-area": True, "blocks-move": "skipped"}, "skippedSteps": {"blocks-move": "no --old-apk"}}, got
+    # T583a: one that ran in part and found a fault there is the part's error, and its reason stays named.
+    assert summary.ui_steps({"steps": [{"step": "pieces-on-use", "ok": False, "skipped": "in part: x", "error": "a hole was not built"}]}) == {
+        "steps": {"pieces-on-use": False}, "skippedSteps": {"pieces-on-use": "in part: x"}, "error": "pieces-on-use: a hole was not built"}
     with tempfile.TemporaryDirectory() as e:
         with open(os.path.join(e, "steps.tsv"), "w", encoding="utf-8") as f:
             f.write("areas\t0\t12.0\t\n")

@@ -613,6 +613,18 @@ class BlocksMove(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d, mock.patch.multiple(part, attach=lambda dev: None, run=lambda ctx, names: {"steps": steps + more}), mock.patch.object(part.fx, "Device"), mock.patch("builtins.print"):
                 self.assertEqual(part.main(["--serial", "emulator-1", "--server", "http://10.0.2.2:1", "--out", os.path.join(d, "a.json")]), code)
 
+    def test_a_step_with_an_error_is_red_whatever_else_it_says(self):
+        """T583a: pieces-on-use in part, with a fault found in the other part, left the part green."""
+        ran = {"step": "blocks-area", "ok": True, "error": None}
+        part_way = "in part: no round without a gain was seen"
+        for more, code in (({"ok": False, "skipped": part_way, "error": "a hole was not built"}, 1), ({"ok": True, "skipped": part_way, "error": "a hole was not built"}, 1), ({"ok": None, "skipped": "no --long", "error": "x"}, 1),
+                           ({"ok": True, "skipped": part_way, "error": None}, 0), ({"ok": True, "skipped": "no --other-server", "error": None}, 0), ({"ok": None, "skipped": "no --long", "error": None}, 0)):
+            with self.subTest(more), tempfile.TemporaryDirectory() as d, mock.patch.multiple(part, attach=lambda dev: None, run=lambda ctx, names: {"steps": [ran, {"step": "x", **more}]}), mock.patch.object(part.fx, "Device"), mock.patch("builtins.print"):
+                out = os.path.join(d, "a.json")
+                self.assertEqual(part.main(["--serial", "emulator-1", "--server", "http://10.0.2.2:1", "--out", out]), code)
+                with open(out, encoding="utf-8") as fh:
+                    self.assertEqual(json.load(fh)["ok"], code == 0)
+
     @staticmethod
     def block(tiles, layer=1, z=11, x=331, y=722, version="v1"):
         """A block file by docs/reference/block-format.md: [tiles] by their place, None where the source has none, no entry where absent."""
