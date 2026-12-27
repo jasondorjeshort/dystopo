@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-27 02:20, by D61 (main session, first checkout)
+Updated: 2026-12-27 04:02, by D61 (main session, first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 61 in `docs/TASKS.md`; on the first PC first `out/wave61-state.md` (gitignored; its last section "RESUME HERE" holds scripts, APKs, reviews, strings, agents)
 
@@ -9,7 +9,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 - 32 of 48 tasks are merged (T572d the last, f7aa20a5); each one's **Status:** line on the board is the record. No release between T573a's commits 6b and 7.
 - **The chain**, one merge: T572a, T572b, T573a, T573b, T573c (94a6a669; every device step green, no tile lost), with T574, then T575 and T576 on top. T576's branch is its head. Merge bodies: scratchpad, `T573b/`, `T573c/`, `T576/merge-body.txt`.
 - T574 (8c6b27f4): accepted, CI green; its device turn lost no tile, and the two mends it led to (the card's line about a coarser map; an Update counts as a download for the redraws) are proven on a device only by `two-maps` in the joined sweep (scratchpad, `T574/for-the-sweep.md`; the Panorama during an Update by hand).
-- T575 and T576: device turn done 22:19 on 2026-12-26, no kept tile lost, no app mend; Remove, Edit shape and the update beside an older area free exactly what they say. Tools mend 8869030b goes into the joined head with whatever its review asks. **T575 does not reach `main` without T576's line in `outgrown`** (an older area that the mover has finished counts with its whole cells), and T576's stored key `madeInBlocks` ships in the same release as the chain.
+- T575 and T576: device turn done 22:19 on 2026-12-26, no kept tile lost, no app mend; Remove, Edit shape and the update beside an older area free exactly what they say. **T575 does not reach `main` without T576's line in `outgrown`** (an older area that the mover has finished counts with its whole cells), and T576's stored key `madeInBlocks` ships in the same release as the chain.
 - T572d is merged (f7aa20a5), its light line in the shade an open finding; the chain meets `docs/reference/android-online.md` as changed there.
 - T578d (93319db6): accepted, device turn done 00:25 on 2026-12-27, no app fault; it merges with the joined head. Known, for T578e: with 30 % of the pieces missing at random 10 of 68 drives are 25 to 115 % dearer than the best (`main` does worse there); no "Try again" after 8 rounds. Not explained for certain: the first 146 km drive took 579 s against `main`'s 461 s, on a busier PC.
 - **T583a's branch is the one joined head**: 74f3fef6 (CI green), the app of 0203fdfa and `tools/` mends, holding T576 4436899f, T578d 93319db6, `main` d43cf981, T610 774158e3 and T574 8c6b27f4 (scratchpad, `T583a/join-notes.md`; APK `T583a/joined.apk`). Its Fable review: MERGE WITH NOTES, nothing blocking (`T583a/review-join/review.md`), mended. Device turn from v0.1.60: `blocks-move-long` (its first whole green) and `parts-older` green, no tile lost; `blocks-move` and `server-pieces` green after mends of their checks.
@@ -18,9 +18,9 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 ## Next
 
 1. The one emulator: the sweep has it. `asked-open` stays red by its own step: the size asked for during a download is not measured (its two areas share their blocks). APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
-2. The whole sweep of 74f3fef6 runs since 02:20 on 2026-12-27 (about 5 to 6 h; Sonnet, brief `joined-sweep/brief.md` in the scratchpad; folder `out/sweep-20261227-joined` in the worktree T583a).
+2. The whole sweep of 74f3fef6 runs since 02:20 on 2026-12-27, to about 08:00 (Sonnet; brief `joined-sweep/brief.md` in the scratchpad; its folder in the state file). Two reds, neither stops the merge: `device-tour` run 1 (the step clears the cache too early; two mends in `android-check.py` after the sweep) and `startup` (two stages 25 ms slower, probably class loading; ceilings stay, mend on the board).
 3. The joined head (`task/T583a`): the whole sweep with `areas`, `features`, `upgrade`, `network`, `two-maps`, then one merge into `main`, and the block alpha.
-4. Before that alpha, in a release build: the cold start of an edge tile (T600: about 430 ms in debug) and the listing of 5,000 blocks at a start (1.8 s in debug, limit 0.7); by hand, as the sweep skips them: `blocks-move`, `blocks-move-long`, `parts-older`, `search-other-server`.
+4. Before that alpha, in a measuring build (release settings with debug routes, never published): the cold start of an edge tile, and cold launches at 0 and 5,000 blocks (board, Later: the first tile can wait for the listing). By hand: `search-other-server`, the Panorama above; the move steps are green.
 5. T585, T586, T583b, T587, T589 to T591, the closing sweep, the last alpha. The sweep adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log, `route-build-notified`.
 6. At the close: the update from the base (Hatchery `main` 8ff857e holds both carry-backs) and T595's follow-ups carried back. T608 (another session's) stays off `main` until the last alpha.
 7. Wave 62: this wave's bugs (the two ideas of 2026-12-26 on ground and shade among them) and T604. The scan: the predictions due are in `docs/ideas/2026-12-11-adr-predictions-due-checklist.md`, the coordinator's to run.
