@@ -4424,9 +4424,9 @@ def step_list_states(ctx):
     def rows():
         return {x.get("recordId"): x for x in ctx.ask("/areas/rows", timeout=120)["rows"] if x.get("recordId")}
 
-    def put(name, x0, x1, made="&made=1"):
-        """An area in the square of circle A, its sides at the shares [x0] and [x1] of it, downloaded; what its row said meanwhile. [made] empty: as an older app recorded it."""
-        q = "ring=" + urllib.parse.quote(block_ring(CIRCLES["A"], x0, 0.3, x1, 0.7)) + "&detail=medium&name=" + urllib.parse.quote(name)
+    def put(name, x0, x1, made="&made=1", south=0):
+        """An area in the square of circle A, its sides at the shares [x0] and [x1] of it, or [south] squares south of it, downloaded; what its row said meanwhile. [made] empty: as an older app recorded it."""
+        q = "ring=" + urllib.parse.quote(block_ring(CIRCLES["A"], x0, south + 0.3, x1, south + 0.7)) + "&detail=medium&name=" + urllib.parse.quote(name)
         area = ctx.ask(f"/areas/download?parts=before{made}&state=partial&" + q, "POST", 120)["id"]
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
         said = set()
@@ -4502,7 +4502,7 @@ def step_list_states(ctx):
     d = put("T576 older", 1.1, 1.5, made="")
     r["older"] = {k: v for k, v in ctx.ask(f"/blocks?area={d}", timeout=120)["area"].items() if k in ("blocksOnly", "madeInBlocks")}
     was = ctx.blocks()
-    c = put("T576 far", 1.3, 2.2)  # past the older one's whole cells, which keep what is in them
+    c = put("T576 far", 1.3, 1.7, south=1)  # deeper there than the older one's whole cells, which keep what is in them
     r["removed"]["older"] = removed(c, d, "list-remove-older")
     now = ctx.blocks()
     r["older"].update(lost=len(less(was, now)), leftBeside=len(less(now, was)))  # Known: what stays beside an older area goes with its own Remove
