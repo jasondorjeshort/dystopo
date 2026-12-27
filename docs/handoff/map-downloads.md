@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-26 16:50, at commit 8718d334, by D61 (main session, first checkout)
+Updated: 2026-12-26 18:24, by D61 (main session, first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 61 in `docs/TASKS.md`; on the first PC first `out/wave61-state.md` (gitignored; its last section "RESUME HERE" holds scripts, APKs, reviews, strings, agents)
 
@@ -11,7 +11,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 - T574 (8146cfbb): its device turn runs since 18:13 on 2026-12-26.
 - T575 (7be3d1f4) accepted. T576 (080b3929, holds T575 and T573c): review 2 MERGE WITH NOTES (0 serious); three small mends before its device turn, so its head and APK change once more. **T575 does not reach `main` without T576's line in `outgrown`** (an older area that the mover has finished counts with its whole cells), and T576's stored key `madeInBlocks` ships in the same release as the chain.
 - T572d (ab9152d9): device turns over, nothing red; the faint seam past a map's box is on `main` too, so a finding (text in `T572d/finding.md`, filed with the merge). The timing on the PC that its Done when asks for is being made (four figures undecided on the emulator, +5 to +9 %); then it merges or gets a small mend.
-- T578d (41690d7f): the search back is out (T578e); the search forward notes the pieces missing at the end; no straight line in 68 replayed drives. Its memory guard ends a drive only within 15 MB of where `main` runs out. Waits for: CI, review 5, the third speed turn, the second table, the third device turn.
+- T578d (41690d7f): the search back is out (T578e); the search forward notes the pieces missing at the end; no straight line in 68 replayed drives. Its memory guard ends a drive only within 15 MB of where `main` runs out. Review 5: MERGE WITH NOTES, one serious being mended (a plan refused for memory answered "found"). Waits for: that, the third speed turn, the second table, the third device turn.
 - T583a (20f9a77f): reviewed twice, MERGE WITH NOTES. Takes T578d's new head and T573c's, then `server-pieces`, whose server runs without `--no-build-graphs` on a devtool built after T582.
 - T609 is merged (808bbe61): the chain meets `SearchShards.scan` and `PickedPlaces.kt` as changed there. T610 (the sweep made ready, cut from `task/T573c`): accepted at c1aba44c but for one change that saves about 35 minutes a sweep; the sweep before the chain's merge proves it.
 
