@@ -11,6 +11,7 @@ import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
 import io.github.jasondorjeshort.dystopo.app.routing.RoutePieces
+import io.github.jasondorjeshort.dystopo.app.terrain.PointRead
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
@@ -436,6 +437,8 @@ internal object AreaLoop {
             AreaDownload.isOver(j)
             Log.i(TAG, "area ${j.name}: ${j.state} (${end.reason.name.lowercase()}), ${j.fetched.get()} fetched, ${j.cached.get()} cached, ${j.failed.get()} failed, ${j.bytes.get()} bytes, ${end.left ?: "?"} left, ${end.edges} at the edge, ${j.finishedAt - j.startedAt} ms")
         }
+
+        override fun lookAgain() = PointRead.forget()
 
         /** The loop goes by the blocks; the share in the list, the sizes and a phone nearby still go by an area's list of tiles. */
         private fun keepManifest(r: Areas.Record, of: AreaOfInterest) {

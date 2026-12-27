@@ -212,8 +212,26 @@ internal class LoopRecords(
         }
     }
 
+    /** The record is written, then the app is told. T583a: it is told too where that throws, of a pass that left something, with the record as it stands. */
     override fun ended(area: LoopArea, end: Reconciler.Ended) {
         val auto = area.done && end.tap == null
+        val r = try {
+            write(area, end, auto)
+        } catch (e: Throwable) {
+            val fault = Reconciler.Ended(Reconciler.Reason.FAULT, end.tap, null, end.heldBack, end.fetched, end.failed, end.replaced, end.looseLeft, e.message ?: e.javaClass.simpleName, end.silent)
+            try { app.ended(area.id, runCatching { record(area.id) }.getOrNull(), fault, auto) } catch (also: Exception) { e.addSuppressed(also) }
+            throw e
+        }
+        try {
+            // T573b: a spent tap that came with another's stays: the next tap on that area gives it a grant again.
+            if (end.tap != null && r != null && (end.reason == Reconciler.Reason.GRANT && end.tap.with == null || !r.cancelled && r.autoResume?.stopped == AutoResume.STOP_FAILURES)) asks.drop(area.id, end.tap, unfinished = !r.isWhole)
+        } finally {
+            app.ended(area.id, r, end, auto)
+        }
+    }
+
+    /** The record of [area] after its pass. */
+    private fun write(area: LoopArea, end: Reconciler.Ended, auto: Boolean): Areas.Record? {
         val b = under.remove(area.id)
         val moved = b == null || b.versionChanges != app.versionChanges()
         val ms = if (b == null || auto) 0L else (now() - b.at).coerceAtLeast(0L)
@@ -221,13 +239,10 @@ internal class LoopRecords(
         val lost = end.reason == Reconciler.Reason.GONE || end.reason == Reconciler.Reason.UNREADABLE
         // Counting a large area takes a while, and is done before anybody has to wait for the list.
         val size = if (lost || auto && !whole) null else record(area.id)?.let { Size(app.held(it), app.estimate(it)) }
-        val r = if (lost) book.update(area.id, ::seen) else book.update(area.id) { r ->
+        return if (lost) book.update(area.id, ::seen) else book.update(area.id) { r ->
             val n = if (end.looked && !r.inBlocks) r.copy(byBlocks = true) else r
             if (size == null) n else if (whole) whole(n, size, moved, ms) else cut(n, size, end, ms)
         }
-        // T573b: a spent tap that came with another's stays: the next tap on that area gives it a grant again.
-        if (end.tap != null && r != null && (end.reason == Reconciler.Reason.GRANT && end.tap.with == null || !r.cancelled && r.autoResume?.stopped == AutoResume.STOP_FAILURES)) asks.drop(area.id, end.tap, unfinished = !r.isWhole)
-        app.ended(area.id, r, end, auto)
     }
 
     private class Size(val held: LoopApp.Held, val estimate: Long)

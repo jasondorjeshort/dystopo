@@ -25,6 +25,9 @@ internal class LoopJobs(private val progress: LoopProgress, private val app: Aro
         /** [j] is over and says how it ended; [r]: its record as it was written, null: the area went. */
         fun over(j: AreaDownload.Job, r: Areas.Record?, end: Reconciler.Ended)
 
+        /** T583a: what was read of the ground at a point may be finer now: the readout, which keeps it for a while, looks again. */
+        fun lookAgain()
+
         /** The routes of [id] are built if they are owed ([done]: the area has all), then [next] is called, at once or later, on any thread. */
         fun follow(id: String, done: Boolean, next: () -> Unit)
 
@@ -64,9 +67,18 @@ internal class LoopJobs(private val progress: LoopProgress, private val app: Aro
         try {
             if (r != null && end.reason == Reconciler.Reason.DONE && end.whole) finish(u, r)
         } finally {
-            progress.end(j, r, end)
-            under = null
-            try { app.over(j, r, end) } finally { j.handedOn = true }
+            // T583a: whatever throws, the job is over: the map's tiles and the views go by it ([AreaDownload.at]).
+            try {
+                progress.end(j, r, end)
+            } finally {
+                under = null
+                try {
+                    app.over(j, r, end)
+                } finally {
+                    j.handedOn = true
+                    app.lookAgain()
+                }
+            }
         }
         follow(id, j.state == "done")
     }

@@ -297,9 +297,12 @@ internal class LoopProgress(private val standing: (id: String) -> AreaStanding?,
         }
     }
 
-    /** The pass is over, and [r] is written; null: the area went. */
+    /** The pass is over, and [r] is written; null: the area went. T583a: it is over too where the count throws. */
     fun end(j: AreaDownload.Job, r: Areas.Record?, end: Reconciler.Ended) {
-        count(j, always = true)
+        try { count(j, always = true) } finally { over(j, r, end) }
+    }
+
+    private fun over(j: AreaDownload.Job, r: Areas.Record?, end: Reconciler.Ended) {
         j.finishedAt = now()
         j.error = r?.error
         if (end.reason == Reconciler.Reason.PAUSED) j.pausedBy = RESUME_PAUSED

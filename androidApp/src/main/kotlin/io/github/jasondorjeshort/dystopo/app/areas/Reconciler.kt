@@ -633,8 +633,7 @@ internal class Reconciler(
         } finally {
             pass = null
         }
-        pace?.ended(area, end)
-        areas.ended(area, end)
+        try { pace?.ended(area, end) } finally { areas.ended(area, end) } // T583a: the job of a pass ends with it
         // After the record: killed between the two, the tap finds nothing to fetch and goes at the next start. One made meanwhile stays.
         if (tap != null && end.reason == Reason.DONE && end.left == 0 && end.edges == 0) asks.drop(area.id, tap)
         val rests = end.reason in setOf(Reason.PAUSED, Reason.NETWORK, Reason.FULL, Reason.DISK, Reason.UNREADABLE)
