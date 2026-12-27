@@ -4328,6 +4328,9 @@ def upgraded_area(dev, args, new_apk, names):
         if not line or not line.startswith("Connected"):
             return fail(f"Settings > Sources: {line}")
         open_map(dev, *PARADISE, 13, cold=True)
+        card, _ = dev.wait_for("^Not now$", 10)  # "Not now" lasts one session: with no map yet the cold start shows the card again, over the middle
+        if card:
+            dev.tap(card)
         time.sleep(5)  # the link's camera move ends before the press
         w, h, _ = screen(dev)
         long_press(dev, w // 2, h // 2)
