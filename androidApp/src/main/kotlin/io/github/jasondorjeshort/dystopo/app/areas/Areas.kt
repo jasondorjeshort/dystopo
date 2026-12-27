@@ -19,7 +19,6 @@ import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.areas.TileSet
-import io.github.jasondorjeshort.dystopo.areas.TilesItem
 import io.github.jasondorjeshort.dystopo.areas.WantStore
 import io.github.jasondorjeshort.dystopo.packs.HeldHere
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
@@ -1341,9 +1340,24 @@ object Areas : VersionPins {
         return savedPart(own) { layer, z, y, x0, x1 -> here.getValue(layer).of(z, y, x0, x1) }
     }
 
+    /** [countedTiles] of an area, for [coverage]: by its id, with all that they were made for. */
+    private val countedMemo = HashMap<String, Pair<List<Any?>, Map<BlockLayer, Map<Int, TileSet>>>>()
+
+    private fun countedOf(r: Record, m: AreaManifest): Map<BlockLayer, Map<Int, TileSet>> {
+        val public = OnlineService.get(app).fetcher?.server == io.github.jasondorjeshort.dystopo.app.online.DirectSources.SERVER
+        val from = listOf(r.area, r.madeInBlocks, public, System.identityHashCode(m)) // the manifest is kept as read ([manifestMemo])
+        synchronized(countedMemo) { countedMemo[r.id] }?.takeIf { it.first == from }?.let { return it.second }
+        return countedTiles(r, m) { AreaLoop.asked(it) }.also {
+            synchronized(countedMemo) {
+                if (countedMemo.size > 100) countedMemo.clear()
+                countedMemo[r.id] = from to it
+            }
+        }
+    }
+
     /**
      * What of [r] is on the device now: tiles present (in a pack, or in the cache under the area's source) out of
-     * the manifest's tiles; a pack-backed area is complete while its pack is installed. T242: while the online cache's
+     * those it asks for (T611, [countedTiles]); a pack-backed area is complete while its pack is installed. T242: while the online cache's
      * index is built, `share` null, `why` [INDEXING] and `indexing` true, at once (it waited for the walk before).
      */
     fun coverage(r: Record): Map<String, Any?> {
@@ -1362,23 +1376,23 @@ object Areas : VersionPins {
         var olderOnly = 0L
         var rowCount = 0
         val perRoute = LinkedHashMap<String, Map<String, Long>>()
-        for (item in m.items.filterIsInstance<TilesItem>()) {
+        for ((layer, byZoom) in countedOf(r, m)) {
             var h = 0L
             var t = 0L
-            val here = RowsHere(item.route, item.ext, r.source)
-            for ((z, set) in item.tiles) set.forEachRow { y, x0, x1 ->
+            val here = RowsHere(layer.route, layer.ext, r.source)
+            for ((z, set) in byZoom) set.forEachRow { y, x0, x1 ->
                 rowCount++
                 t += x1 - x0 + 1
                 h += here.of(z, y, x0, x1)
             }
             inPacks += here.inPacks
             olderOnly += here.olderOnly
-            perRoute[item.route] = mapOf("have" to h, "tiles" to t)
+            perRoute[layer.route] = mapOf("have" to h, "tiles" to t)
             have += h
             total += t
         }
         return linkedMapOf(
-            "share" to if (total == 0L) null else Math.round(have * 1000.0 / total) / 1000.0, "have" to have, "tiles" to total, "inPacks" to inPacks,
+            "share" to coverageShare(have, total) { r.madeInBlocks && (standing(r) ?: AreaLoop.standing(r)).let { it != null && it.lacking > 0 } }, "have" to have, "tiles" to total, "inPacks" to inPacks,
             "atOlderVersion" to olderOnly, "routes" to perRoute, "rows" to rowCount, "ms" to Math.round((System.nanoTime() - t0) / 1e5) / 10.0,
         )
     }

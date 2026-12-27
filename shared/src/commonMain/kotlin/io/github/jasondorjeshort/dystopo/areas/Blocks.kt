@@ -279,6 +279,9 @@ class OwnGround(val ask: AreaAsk) {
     /** Beyond the deepest zoom of an area a tile is told by the one above it. */
     fun has(z: Int, x: Int, y: Int): Boolean = minOf(z, AreaOfInterest.MAX_ZOOM).let { at[it].value.contains(x shr (z - it), y shr (z - it)) }
 
+    /** T611: all of zoom [z]. */
+    fun tiles(z: Int): TileSet = at[z].value
+
     /** Those of [key] down to [depth]. */
     fun tiles(key: BlockKey, depth: Int): BlockTiles {
         var t = BlockTiles()

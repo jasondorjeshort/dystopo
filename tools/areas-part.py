@@ -137,11 +137,12 @@ def less(a, b):
     return {k: v for k, v in a.items() if k not in b}
 
 
-def overlap_problems(only_a, both, after):
+def overlap_problems(only_a, both, after, stands=()):
     """What the removal of B did wrong whatever the store's shape: a tile of A gone, nothing freed. What only B held and is
     still there is a figure (`leftBehind`), not a failure: before ADR 0089's blocks a removal deletes the tiles of the
-    area's plan and leaves the rest of the whole cells its download fetched to the cache budget, unpinned."""
-    out = []
+    area's plan and leaves the rest of the whole cells its download fetched to the cache budget, unpinned. [stands]: how the
+    area kept stood by the tiles it asks for (`ctx.stands`), {when: standing}."""
+    out = [f"{when}, the area kept is not whole by what it asks for: {json.dumps(s)[:300]}" for when, s in dict(stands).items() if not stands_whole(s)]
     gone = less(only_a, after)
     if not only_a:
         out.append("the first area holds nothing")
@@ -426,8 +427,8 @@ class Ctx:
         self.ask("/online/cache/clear", "POST", 300)
         return self.everything()
 
-    def look(self, zoom):
-        lat, lon = CIRCLES["A"]
+    def look(self, zoom, name="A"):
+        lat, lon = CIRCLES[name]
         self.ask(f"/camera?lat={lat}&lon={lon}&zoom={zoom}", "POST")
 
     def key(self):
@@ -612,19 +613,21 @@ def step_overlap_remove(ctx):
     runs, bad = [], []
     for i in range(ctx.circle_runs):
         a = ctx.only("A")["A"]
-        only_a = ctx.held()
+        only_a, stands = ctx.held(), {"before the second came": ctx.stands(a)}
         b, d = ctx.download("B")
         both, pinned = ctx.held(), ctx.pinned()
+        stands["before the removal"] = ctx.stands(a)
         gone = ctx.ask(f"/areas/{b}", "DELETE", 300)
         after = ctx.everything()
+        stands["after it"] = ctx.stands(a)
         cov = ctx.ask(f"/areas/{a}").get("coverage") or {}
-        problems = overlap_problems(only_a, both, after)
-        if cov.get("share") != 1.0:
+        problems = overlap_problems(only_a, both, after, stands)
+        if cov.get("share") != 1.0:  # T611: of the tiles it asks for; by the manifest it read 0.735
             problems.append(f"the area kept reads {cov.get('share')} of its tiles")
         runs.append({"first": total(only_a), "both": total(both), "after": total(after), "secondAlone": total(less(both, only_a)),
                      "freed": total(less(both, after)), "leftBehind": total(less(after, only_a)), "pinnedBefore": pinned, "pinnedAfter": ctx.pinned(),
                      "secondFetched": d.get("fetched"), "secondAlreadyHeld": d.get("alreadyCached"), "tilesDeleted": gone.get("tilesDeleted"),
-                     "removeMs": gone.get("ms"), "keptShare": cov.get("share")})
+                     "removeMs": gone.get("ms"), "keptShare": cov.get("share"), "keptStands": stands})
         bad += [f"run {i + 1}: {p}" for p in problems]
     return {"runs": runs, "error": "; ".join(bad) or None, "ok": not bad}
 
@@ -2613,15 +2616,27 @@ def stays(viewed, now):
     return out
 
 
+def manifest_held(name, names):
+    """T611: how many tiles that an older app's manifest of circle [name] lists are among [names] (as Ctx.everything has them): a release says its own
+    coverage of its own count of tiles, so two are compared by this."""
+    there = set()
+    for n in names:
+        copy, *at = n.rsplit(".", 1)[0].split("/")[-4:]
+        if copy.startswith(("osm", "dem")):
+            there.add((copy[:3], *(int(i) for i in at)))
+    return sum((k, z, x, y) in there for k, deepest in MOVE_DEEPEST.items() for z in range(8, deepest + 1) for x, y in circle_tiles(name, z))
+
+
 def shown_problems(was, now, when):
-    """What the app says of the areas otherwise than the earlier release did: their rows, coverage, and the chip and holders offline."""
+    """What the app says of the areas otherwise than the earlier release did: their rows, whether all of an area is there, and the chip and holders
+    offline; and how many of their tiles are there. Two releases count an area's tiles each their own way, so `have` and `share` are figures."""
     out = []
     for name, a in was["areas"].items():
         b = now["areas"].get(name)
         if b is None:
             out.append(f"{when}: no row for {name}")
             continue
-        out += [f"{when}: {name}: {k} {b.get(k)}, not {a.get(k)}" for k in ("state", "have", "share") if b.get(k) != a.get(k)]
+        out += [f"{when}: {name}: {k} {b.get(k)}, not {a.get(k)}" for k in ("state", "held", "whole") if b.get(k) != a.get(k)]
         if abs((b.get("bytes") or 0) - (a.get("bytes") or 0)) > MOVE_BYTES_SHARE * max(1, a.get("bytes") or 0):
             out.append(f"{when}: {name}: {b.get('bytes')} bytes, not {a.get('bytes')}")
     for zoom, a in was["views"].items():
@@ -2756,12 +2771,14 @@ class Move:
         return sum(1 for k in before if f"{STORE}/{k}" not in there)
 
     def areas(self):
-        """The areas as Offline maps and their coverage show them."""
+        """The areas as Offline maps and their coverage show them, and how many of their tiles are there."""
+        there, circles = self.ctx.everything(), {f"T571 {c}": c for c in MOVE_AREAS.values()}
         rows = {x.get("name"): x for x in self.ctx.ask("/areas/rows").get("rows") or [] if not x.get("pack")}
         out = {}
         for a in self.ctx.tile_areas():
             c, x = a.get("coverage") or {}, rows.get(a.get("name")) or {}
-            out[a.get("name")] = {"state": x.get("state"), "detail": x.get("detail"), "bytes": x.get("bytes"), "have": c.get("have"), "share": c.get("share")}
+            out[a.get("name")] = {"state": x.get("state"), "detail": x.get("detail"), "bytes": x.get("bytes"), "have": c.get("have"), "share": c.get("share"),
+                                   "whole": c.get("share") == 1.0, "held": manifest_held(circles[a["name"]], there) if a.get("name") in circles else None}
         return out
 
     def view(self, lat, lon, zoom):
@@ -3182,6 +3199,9 @@ def step_blocks_move_long(ctx):
 RECONCILE_SLOW_MS = 400  # the Remove's wait after each group of deletes, so that the kill lands in the middle
 
 
+ABOVE_A_MAP = 2  # the server has elevation from z6 and an offline map from z8: over circle S one tile of z6 and one of z7
+
+
 def reconcile_problems(r):
     """What the one loop got wrong: a removal, a removal cut by a kill, and an area on the ground of an offline map."""
     out = []
@@ -3203,14 +3223,16 @@ def reconcile_problems(r):
     if k["trouble"]:
         out.append(f"kill: the loop says {k['trouble']!r}")
     m = r["map"]
-    if m["maps"] and (m["state"] != "done" or m["fetched"]):
+    if m["maps"] and (m["state"] != "done" or m["fetched"] > ABOVE_A_MAP):
         out.append(f"on an offline map's ground: {m['state']}, {m['fetched']} tiles fetched")
     return out
 
 
 def step_reconcile(ctx):
     """What the loop deletes and what it leaves (ADR 0089): of two overlapping circles one is removed, then again with a kill in the
-    middle, which the next start finishes; and an area on the ground of an offline map asks the source for nothing."""
+    middle, which the next start finishes; and an area on the ground of an offline map asks the source for nothing that a map of its zooms could have.
+    That is circle S, whose blocks lie whole in the Rainier map's box. Circle A's reach over the box, and a block is asked for whole (ADR 0089 item 3):
+    what it fetches (`rim`; 29 tiles by T611's count) is a figure, not judged."""
     dev = ctx.dev
 
     def got():
@@ -3242,16 +3264,20 @@ def step_reconcile(ctx):
 
     r["map"] = {"maps": ctx.maps_here(), "state": None, "fetched": None}
     if r["map"]["maps"]:
+        def on_the_map(name):
+            ctx.clear()
+            ctx.look(14, name)
+            ctx.still()
+            area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + ctx.query(name, "less"), "POST", 120)["id"]
+            ctx.ask(f"/areas/{area}/retry", "POST", 120)
+            d = ctx.ended(area, f"circle {name} on the map's ground", 300)
+            return {**{k: d.get(k) for k in ("state", "fetched", "planned", "missing", "error")}, "share": (ctx.ask(f"/areas/{area}").get("coverage") or {}).get("share")}
         ctx.clear()
         switch = lambda off: [ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(m)}&off={off}", "POST") for m in ctx.maps_here()]
         try:
             switch(0)
-            ctx.look(14)
-            ctx.still()
-            area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("A", "less"), "POST", 120)["id"]
-            ctx.ask(f"/areas/{area}/retry", "POST", 120)
-            d = ctx.ended(area, "the area on the map's ground", 300)
-            r["map"].update({k: d.get(k) for k in ("state", "fetched", "planned", "missing", "error")})
+            r["map"].update(on_the_map("S"))
+            r["rim"] = on_the_map("A")
         finally:
             switch(1)
     bad = reconcile_problems(r)
@@ -4264,6 +4290,7 @@ def step_asks(ctx):
 
 # T575
 EDIT_OFF = 0.10  # how far the line shown before Save may be from what came and went
+EDIT_OVER = 0.25  # how far above what came the bytes shown for a download may be: 160 kB for each elevation tile, where these have some 135 to 175
 EDIT_TRIP_SAYS = "This area follows a trip. Change the trip's route or its width instead."
 
 
@@ -4297,7 +4324,7 @@ def edit_shape_problems(r):
         bad.append("grown: nothing came")
     elif abs(grown["came"] - grown["shown"]["downloadTiles"]) > EDIT_OFF * grown["came"]:
         bad.append(f"grown: {grown['shown']['downloadTiles']} tiles shown and {grown['came']} came")
-    if off(grown["shown"]["downloadBytes"], grown["cameBytes"]):
+    if not (1 - EDIT_OFF) * grown["cameBytes"] <= grown["shown"]["downloadBytes"] <= (1 + EDIT_OVER) * grown["cameBytes"]:
         bad.append(f"grown: {grown['shown']['downloadBytes']} bytes shown and {grown['cameBytes']} came")
     if off(grown["stored"], grown["cameBytes"] - grown["freedBytes"]):
         bad.append(f"grown: Storage counts {grown['stored']} bytes more, and {grown['cameBytes']} came")
@@ -4466,6 +4493,19 @@ def list_problems(r):
     return bad
 
 
+def counted_together(figure, count, tries=10, pause=1.0):
+    """[figure] and the [count] of the files of one moment: the same count before it and after. The map view may still fetch a tile, which then goes with
+    the area and was in no figure asked before it came."""
+    before = count()
+    for _ in range(tries):
+        f, now = figure(), count()
+        if now == before:
+            return f, now
+        before = now
+        time.sleep(pause)
+    raise RuntimeError(f"the tiles on the phone did not rest over {tries} counts")
+
+
 def step_list_states(ctx):
     """T576: what Offline maps and Storage say, against the phone: the closed row's line for each way a download ends, planted; a new area in
     blocks alone whatever a view left loose beside it; blocks that could not be fetched, on the row and on the map; the figure of Remove against what went, beside another area and alone; maps no saved area uses."""
@@ -4502,12 +4542,12 @@ def step_list_states(ctx):
 
     def removed(area, stays, name):
         """The question on the row, a frame of it, the Remove, and what went; [stays]: the tiles in blocks that another area keeps."""
+        ctx.still()
         ctx.ask("/packs/ui?show=true", "POST")
         ctx.ask(f"/areas/ui?remove={area}", "POST")
-        f = ctx.ask(f"/areas/{area}/remove", timeout=120)
         time.sleep(2.0)
         r["frames"].append(ctx.window(name))
-        before = on_disk()
+        f, before = counted_together(lambda: ctx.ask(f"/areas/{area}/remove", timeout=120), on_disk)
         ctx.ask(f"/areas/{area}", "DELETE", 300)
         lost = less(stays, ctx.blocks())  # by the tiles and at once: a count of them is made good by a tile that the map view fetches anew
         after = on_disk()

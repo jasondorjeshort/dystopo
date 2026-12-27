@@ -806,8 +806,8 @@ internal fun elevationOnlyUpdate(state: String, older: List<String>?, updating: 
     older == listOf(ELEVATION) && (state == "done" || updating || vectorHeld)
 
 /**
- * T413: whether [coverage] ([Areas.coverage]) holds an area's vector tiles: at least [VECTOR_HELD_SHARE] of its manifest's vector
- * tiles on the phone (a tile the source has none of, at sea or past its data, is never cached, so all of them cannot be asked).
+ * T413: whether [coverage] ([Areas.coverage]) holds an area's vector tiles: at least [VECTOR_HELD_SHARE] of the vector
+ * tiles it asks for on the phone (a tile the source has none of, at sea or past its data, is never cached, so all of them cannot be asked).
  * Null while it is not known (the cache's index being built, no manifest, no vector item). Pure, tested.
  */
 internal fun vectorHeld(coverage: Map<String, Any?>): Boolean? {
