@@ -333,7 +333,7 @@ class GraphBuildsTest {
             if (w.step(now) == ReplanStep.RUN) did += "shown" else settling.settle(w, how)
         }
         override fun downloaded(w: ReplanWait, how: GraphBuilds.End) { did += "downloaded" }
-        override fun say(w: ReplanWait, text: String?) { said += text }
+        override fun say(w: ReplanWait, how: GraphBuilds.End, text: String?) { said += text }
         override fun did(w: ReplanWait, how: GraphBuilds.End, what: String) { did += what }
         fun tick() { val a = again; again = null; a?.invoke() }
     }
@@ -394,6 +394,37 @@ class GraphBuildsTest {
         val cancelled = Phone(card(), pieces = 2)
         cancelled.settling.settle(waiting(), GraphBuilds.End.CANCELLED)
         assertEquals(listOf("said") to listOf<String?>(WAY_UNBUILT), cancelled.did to cancelled.said)
+    }
+
+    /** T614: a build refused the memory is said, not planned again, and the line says what to do: the drive only where a drive is an answer. */
+    @Test
+    fun aRouteRefusedTheMemorySaysWhatToDo() {
+        val foot = "Plan between closer points, or plan it as a drive on the major roads"
+        val area = "Routes in Rainier need more memory than this phone has free"
+        val ask = "Preparing routes needs more memory than this phone has free"
+        fun said(id: String, name: String, mode: TravelMode, failed: RouteFailure?): String? {
+            val p = Phone(card(phase = "failed", plan = null, mode = mode), pieces = 1)
+            p.settling.settle(ReplanWait(id, name, a1, b1, mode, "Route", null, AREA_BUILDING, standing = 1, failed = failed), GraphBuilds.End.REFUSED)
+            assertEquals(listOf("said"), p.did, "said, not planned")
+            return p.said.single()
+        }
+        for (mode in listOf(TravelMode.HIKE, TravelMode.BIKE)) {
+            assertEquals("$area. $foot", said("a0001", "Rainier", mode, RouteFailure.NOT_CONNECTED), "$mode")
+            assertEquals("$ask. $foot", said(RouteAsk.ID, ROUTE_ASK_NAME, mode, RouteFailure.NOT_CONNECTED), "$mode")
+        }
+        assertEquals("$area. Plan between closer points", said("a0001", "Rainier", TravelMode.DRIVE, RouteFailure.NOT_CONNECTED), "it is a drive")
+        assertEquals("$ask. Plan between closer points", said(RouteAsk.ID, ROUTE_ASK_NAME, TravelMode.DRIVE, RouteFailure.NOT_CONNECTED))
+        // No network at an end: a drive from there has none either, and closer points do not help.
+        for (mode in listOf(TravelMode.HIKE, TravelMode.BIKE, TravelMode.DRIVE)) for (failed in listOf(null, RouteFailure.START_OFF_NETWORK)) {
+            assertEquals("$area; try again in a minute", said(GraphBuilds.packId("Rainier"), "Rainier", mode, failed), "$mode, $failed")
+            assertEquals("$ask; try again in a minute", said(RouteAsk.ID, ROUTE_ASK_NAME, mode, failed), "$mode, $failed")
+        }
+        assertEquals("$ask; try again in a minute", noPiecesLine(null, GraphBuilds.End.REFUSED))
+        assertEquals(RouteFailure.NOT_CONNECTED, ReplanWait("a0001", "Rainier", a1, b1, TravelMode.HIKE, "Route", null, "line", failed = RouteFailure.NOT_CONNECTED).on(RouteAsk.ID, ROUTE_ASK_NAME).failed)
+        // A route that stands does without them, whatever the reason.
+        val stands = Phone(card(), pieces = 1)
+        stands.settling.settle(waiting(), GraphBuilds.End.REFUSED)
+        assertEquals(listOf<String?>(WAY_UNBUILT), stands.said)
     }
 
     /** T578c: Cancel in a last round of more pieces than a plan waits for, 90 of 120 of them there: the route stands, the next plan of the user's has them. */

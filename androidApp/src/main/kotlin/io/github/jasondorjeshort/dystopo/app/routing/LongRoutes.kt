@@ -343,9 +343,22 @@ object LongRoutes {
         }
     }
 
-    /** Pure: whether a failed route's card offers "Plan as a drive": not a drive, failed because only a drive crosses ([DRIVE_ONLY_REASON], end discs apart). */
+    /** The failure's reason code once the build it waited for has ended without a graph ([notBuilt]). */
+    const val NOT_BUILT_REASON = "area-not-built"
+
+    /** T614, pure (`LongRoutesTest`): [f] with [line], once the build it waited for has ended [how] (`ended` in its details). */
+    fun notBuilt(f: RouteResult.Failed, line: String, how: GraphBuilds.End): RouteResult.Failed =
+        f.copy(message = line, details = f.details + mapOf("reason" to NOT_BUILT_REASON, "ended" to how.name.lowercase()))
+
+    /**
+     * Pure: whether a failed route's card offers "Plan as a drive": not a drive, failed because only a drive crosses ([DRIVE_ONLY_REASON],
+     * end discs apart). T614: or because the memory was refused, where its line names the drive ([refusedWayOut]).
+     */
     fun offersDrive(mode: TravelMode, failure: RouteResult.Failed?): Boolean =
-        failure != null && mode != TravelMode.DRIVE && failure.details["reason"].let { it == DRIVE_ONLY_REASON || it == AreaRouting.DISCS_APART_REASON || it == AREA_SEARCH_LIMIT_REASON } // T472
+        failure != null && mode != TravelMode.DRIVE && failure.details["reason"].let {
+            it == DRIVE_ONLY_REASON || it == AreaRouting.DISCS_APART_REASON || it == AREA_SEARCH_LIMIT_REASON || // T472
+                it == NOT_BUILT_REASON && failure.details["ended"] == "refused" && refusedWayOut(mode, failure.reason) == PLAN_CLOSER_OR_DRIVE
+        }
 
     /** T465: the card's action (a new string, ADR 0031): the same ends planned as a drive, as the Drive chip's tap does. */
     const val PLAN_AS_DRIVE = "Plan as a drive"
