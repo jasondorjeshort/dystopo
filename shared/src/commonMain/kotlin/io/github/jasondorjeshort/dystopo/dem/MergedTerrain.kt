@@ -236,7 +236,8 @@ object MergedTerrain {
         val values = st.finish()
         tally?.let { t -> for ((si, s) in ordered.withIndex()) t.add(if (s.online) ONLINE else s.name, st.counts!![si]) }
         val maps = ordered.filter { !it.online }
-        for (s in maps) if (s.reach != null && s.reach != s.bounds) fill(w, values, lons, lats, s, s.reach, tally)
+        // T572d: not from a map whose whole tiles were asked first: they were asked for every cell still missing.
+        for (s in maps) if (s.reach != null && s.reach != s.bounds && first.none { it.whole && it.read === s.read }) fill(w, values, lons, lats, s, s.reach, tally)
         return values
     }
 
