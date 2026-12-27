@@ -435,7 +435,10 @@ object RouteSession {
         fromAs: RouteOrigin.End? = null, toAs: RouteOrigin.End? = null,
     ): RouteResult {
         waitingFor = -1
-        setEnds(fromAs ?: RouteOrigin.End(fromLat, fromLon), toAs ?: RouteOrigin.End(toLat, toLon))
+        val shown = plan.takeIf { phase == "route" }
+        val was = fromEnd to toEnd
+        val now = (fromAs ?: RouteOrigin.End(fromLat, fromLon)) to (toAs ?: RouteOrigin.End(toLat, toLon))
+        setEnds(now.first, now.second)
         everydayPoints = null
         val byMode = TripKinds.byMode(travel)
         // T276: no foot chip is lit while a route on foot is planning; the other modes' kind is their own.
@@ -449,7 +452,9 @@ object RouteSession {
             waitForBuilds(a, null, travel, name) // T559 (2)
             throw e
         }
-        val found = a.result as? RouteResult.Found
+        val kept = keptRoute(shown, was, now, travel, a.result) // T578d
+        val found = kept?.let { RouteResult.Found(it) } ?: a.result as? RouteResult.Found
+        val line = keptLine(a.line, short = true).takeIf { kept != null } ?: a.line
         if (found == null) {
             failed(a.result as RouteResult.Failed)
             waitForBuilds(a, null, travel, name)
@@ -462,7 +467,7 @@ object RouteSession {
         val compare = FuelComparison.of(found.plan, AppSettings.drivePreference)
         val sessionFuel = compare?.let { SessionFuel(found.plan.route.id, it) }
         persist(found.plan, kind, compare) // T108: outlives the process
-        uiq.publish(PUBLISH_MS) { phase = "route"; plan = found.plan; fuel = sessionFuel; tripKind = kind.kind; kindReason = kind.reason; message = a.line } // T119: before the caller answers
+        uiq.publish(PUBLISH_MS) { phase = "route"; plan = found.plan; fuel = sessionFuel; tripKind = kind.kind; kindReason = kind.reason; message = line } // T119: before the caller answers
         waitForBuilds(a, found.plan.route.id, travel, name) // T559 (2): after the card shows it, so a build ended meanwhile finds it
         if (compare?.wantsLeastTime == true) compareLater(found.plan, compare, fromLat, fromLon, toLat, toLon)
         avoidLater(found.plan, fromLat, fromLon, toLat, toLon) // T480: after the card shows the route
@@ -725,7 +730,7 @@ object RouteSession {
         if (p == null) {
             val f = a.result as? RouteResult.Failed
             // The route shown stays, and its line too while another build it waits for goes on.
-            if (w.planId != null) { if (a.waits.isEmpty()) say(w, keptLine(w.line)) }
+            if (w.planId != null) { if (a.waits.isEmpty()) say(w, keptLine(w.line, f != null && LongRoutes.short(f))) }
             else change(w) { if (f != null) failure = f; awaited = a.awaited; message = a.line ?: if (w.id == RouteAsk.ID) askEndedLine(GraphBuilds.End.FAILED, found = false) else buildEndedLine(w.name, GraphBuilds.End.FAILED, found = false) }
             did(w, how, if (w.planId != null) "kept" else "failed")
             waitForBuilds(a, w.planId, w.travel, w.routeName, if (w.planId != null) w.line else a.line)

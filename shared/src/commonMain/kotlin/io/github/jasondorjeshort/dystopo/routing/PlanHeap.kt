@@ -6,7 +6,8 @@ package io.github.jasondorjeshort.dystopo.routing
  *
  * [free]: the heap's bytes not in use, where garbage counts as used. So too little of it is no answer yet: then [collect] is run and
  * [free] read again; its argument is true the first time only, when the caches are to be dropped too. What is granted after that is
- * counted, so garbage made since does not call for a collection at each question. [given]: a number to hold each question against in
+ * counted, so garbage made since does not call for a collection at each question; and after [MOST_COLLECTIONS] in one plan that count
+ * alone decides, so that a plan near the end of the heap ends and does not crawl. [given]: a number to hold each question against in
  * place of the heap (a test's), or null.
  *
  * [KEEP_FREE_BYTES] stay free, for the other threads. Pure; one thread at a time.
@@ -21,9 +22,22 @@ class PlanHeap(private val free: () -> Long, private val collect: (first: Boolea
 
     fun fits(bytes: Long): Boolean {
         questions++
-        val fits = true // not built yet
+        val fits = given()?.let { bytes <= it } ?: inHeap(bytes)
         refused = if (fits) null else bytes
         return fits
+    }
+
+    private fun inHeap(bytes: Long): Boolean {
+        if (left < bytes && free() - bytes < KEEP_FREE_BYTES) {
+            if (collections == MOST_COLLECTIONS) return false
+            collect(collections++ == 0)
+            val now = free()
+            freeThen = now
+            left = now - KEEP_FREE_BYTES
+            if (left < bytes) return false
+        }
+        left -= bytes
+        return true
     }
 
     /** [collections] so far, the heap's bytes free after the last one, and what was asked for last and refused. */
@@ -31,5 +45,8 @@ class PlanHeap(private val free: () -> Long, private val collect: (first: Boolea
 
     companion object {
         const val KEEP_FREE_BYTES = 24L shl 20
+
+        /** One for each search of a plan (9 at most), and a few more. */
+        const val MOST_COLLECTIONS = 12
     }
 }

@@ -21,8 +21,10 @@ import kotlin.math.sin
  * - after a search that ended at its limit, all it met: each may join the two, or not;
  * - after any other failure, none: nothing is known.
  *
- * T578d: of a drive joined over the major roads ([JoinedRouter]) the same holds, but its search runs from the start alone: a tile at the
- * end is among them only where a way from the start came to it, and [left] is not known.
+ * T578d: a drive joined over the major roads ([JoinedRouter]) is searched for from the start alone. After a route was found, or a limit
+ * met, the same holds of the tiles a way from the start came to; another one at the end may better the route and is not among them.
+ * After a search that found no route, all it met: whether any of them could join the two is not known, as the end's side is not searched.
+ * [left] is not to be asked for one: it takes both sides to be searched.
  *
  * T578c: [left] names every missing tile a better route could run through, also those behind the ones met, which a search comes to
  * only once these are built.

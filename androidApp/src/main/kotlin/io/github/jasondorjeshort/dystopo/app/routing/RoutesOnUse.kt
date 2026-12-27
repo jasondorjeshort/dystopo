@@ -6,12 +6,15 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.online.HeapGuard
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import io.github.jasondorjeshort.dystopo.routing.GraphGone
 import io.github.jasondorjeshort.dystopo.routing.MetGaps
 import io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild
 import io.github.jasondorjeshort.dystopo.routing.PieceFile
+import io.github.jasondorjeshort.dystopo.routing.PlanHeap
+import io.github.jasondorjeshort.dystopo.routing.PlannedRoute
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
 import io.github.jasondorjeshort.dystopo.routing.TiledGraph
@@ -287,6 +290,9 @@ object RouteAsk {
 
         /** The blocks a step was refused the memory for. */
         val refused: MutableSet<Square> = ConcurrentHashMap.newKeySet()
+
+        /** T578d: what its long drives ask before they take more memory. */
+        val heap: PlanHeap by lazy { LongRoutes.heap() }
 
         /** How many steps it asked for. */
         @Volatile var asks = 0
@@ -980,7 +986,7 @@ const val HEADING_NOT_PLANNED = "Route not planned"
 const val MEMORY_SHORT = "This route needs more memory than this phone has free now. Close other apps and try again, or plan it in shorter parts."
 
 /** T578d: under a route that was found, when there was not enough memory to look for a better one. */
-const val MEMORY_KEPT = "Not enough free memory to look for a better route; close other apps and plan it again"
+const val MEMORY_KEPT = "Not enough free memory to look for a better route"
 
 /** Under a route that does without a piece still being built, on its way or beside an end. */
 const val WAY_PREPARING = "Part of the map is still being prepared; this route is planned again once it is"
@@ -988,10 +994,21 @@ const val WAY_PREPARING = "Part of the map is still being prepared; this route i
 /** Under a route that does without a piece nobody builds: it failed, or the user cancelled it. */
 const val WAY_UNBUILT = "Part of the map was not prepared; this route does without it"
 
-/** Pure, tested: the line of a route that stays when its next plan failed, where [line] stood under it: it is still the one that does without. */
-fun keptRoute(shown: io.github.jasondorjeshort.dystopo.routing.PlannedRoute?, was: Pair<RouteOrigin.End?, RouteOrigin.End?>, now: Pair<RouteOrigin.End, RouteOrigin.End>, travel: TravelMode, r: RouteResult?): io.github.jasondorjeshort.dystopo.routing.PlannedRoute? = null // not built yet
+/** Pure, tested: the line of a route that stays when its next plan failed, where [line] stood under it: it is still the one that does without. T578d: or that plan was [short] of memory. */
+fun keptLine(line: String?, short: Boolean = false): String? = if (short) MEMORY_KEPT else if (line == null || line == MAP_UPDATED) line else WAY_UNBUILT
 
-fun keptLine(line: String?, short: Boolean = false): String? = if (line == null || line == MAP_UPDATED) line else WAY_UNBUILT
+/**
+ * T578d, pure, tested: the route [shown], between the ends [was], that the card keeps when the user has the same way planned again, [now]
+ * in [travel], and [r] says there was not the memory for it; null: it has none, or that is another way. The phone's position is the same
+ * one within [SAME_FIX_M].
+ */
+fun keptRoute(shown: PlannedRoute?, was: Pair<RouteOrigin.End?, RouteOrigin.End?>, now: Pair<RouteOrigin.End, RouteOrigin.End>, travel: TravelMode, r: RouteResult?): PlannedRoute? {
+    fun same(a: RouteOrigin.End?, b: RouteOrigin.End) = a != null &&
+        TrackStats.distanceM(a.lat, a.lon, b.lat, b.lon) <= if (a.isFix && b.isFix) SAME_FIX_M else 0.0
+    return shown?.takeIf { r is RouteResult.Failed && LongRoutes.short(r) && it.mode == travel && same(was.first, now.first) && same(was.second, now.second) }
+}
+
+private const val SAME_FIX_M = 50.0
 
 /** A route whose pieces were built anew each time it was planned. */
 const val MAP_CHANGING = "The map changed while this route was planned; plan it again"

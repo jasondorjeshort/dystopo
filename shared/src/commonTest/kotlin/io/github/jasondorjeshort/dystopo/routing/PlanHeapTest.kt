@@ -56,6 +56,17 @@ class PlanHeapTest {
         assertFalse(h.ask(mb))
     }
 
+    /** Others take what each collection frees: the plan ends, and does not collect before each piece. */
+    @Test
+    fun aPlanCollectsAFewTimesAtMost() {
+        var free = 0L; var times = 0
+        val h = PlanHeap({ free }, { times++; free = PlanHeap.KEEP_FREE_BYTES + mb })
+        var granted = 0
+        while (h.fits(mb)) { granted++; free = 0; check(granted < 1000) }
+        assertEquals(PlanHeap.MOST_COLLECTIONS to PlanHeap.MOST_COLLECTIONS, times to granted)
+        assertEquals(times, h.json()["collections"])
+    }
+
     @Test
     fun aTestsNumberIsHeldAgainstEachQuestion() {
         val h = PlanHeap({ error("not read") }, { error("not collected") }) { 100L }

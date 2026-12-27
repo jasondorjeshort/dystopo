@@ -162,11 +162,10 @@ class JoinedRouter(
     /** T578d: the pieces still to be built that a route's search came to, as [TileRouter]'s: of the last route's last search. */
     val met: MetGaps? = null,
     /**
-     * T578d: how many junctions the join's search may settle, [maxSettled] at most, given the file bytes of all the pieces of the end's
-     * map, which it holds until it is over; 0: it does not begin. A search that ends there for want of memory fails as [NO_MEMORY].
+     * T578d: whether so many more bytes of heap are to be had for the join's search ([PlanHeap.fits]). It holds every piece of the end's
+     * map until it is over, and those it came to at the start; it asks before it reads the former, all at once, before it reads one of
+     * the latter, and before its arrays grow. At the first no it ends, as [NO_MEMORY].
      */
-    val room: (endBytes: Long) -> Int = { maxSettled },
-    /** T578d: whether so many more bytes of heap are to be had; not asked yet. */
     val fits: (bytes: Long) -> Boolean = { true },
 ) : Router {
     private val routers = HashMap<DetailLayer, TileRouter>()
@@ -220,14 +219,21 @@ class JoinedRouter(
             RouteFailure.ROADS_MISSING, "the start and the end are on different maps and the major roads between them are not on this phone",
             linkedMapOf("startMap" to sMap?.name, "endMap" to eMap?.name),
         )
-        val first = Join(sMap, eMap, b, fromLat, fromLon, toLat, toLon, maxSnapM, straightOut = false, straightIn = false)
-        val r = first.run(name, ids, retry = false)
-        if (r is RouteResult.Found || first.failedBefore != null) return r
-        val out = first.entries == 0
-        val `in` = first.exitCount == 0
-        if (!out && !`in` || short(r)) return r
-        return Join(sMap, eMap, b, fromLat, fromLon, toLat, toLon, maxSnapM, straightOut = out, straightIn = `in`).run(name, ids, retry = true)
+        // T578d: only what the first search says is kept, not the pieces it holds, or the second would have them beside its own.
+        fun search(out: Boolean, `in`: Boolean, retry: Boolean): Pair<RouteResult, Pair<Boolean, Boolean>> {
+            val j = Join(sMap, eMap, b, fromLat, fromLon, toLat, toLon, maxSnapM, straightOut = out, straightIn = `in`)
+            val r = j.run(name, ids, retry)
+            val last = r is RouteResult.Found || j.failedBefore != null || short(r)
+            return r to Pair(!last && j.entries == 0, !last && j.exitCount == 0)
+        }
+        val (r, none) = search(out = false, `in` = false, retry = false)
+        return if (none.first || none.second) search(none.first, none.second, retry = true).first else r
     }
+
+    /** T578d: the join's search ends for want of memory ([fits]) before it has or reads [what]. */
+    private class NoRoom(val what: String, val bytes: Long) : RuntimeException()
+
+    private fun need(bytes: Long, what: String) { if (!fits(bytes)) throw NoRoom(what, bytes) }
 
     /** One step of a joined route: part of an edge of a piece, or a connector line. */
     private sealed class JStep {
@@ -246,9 +252,17 @@ class JoinedRouter(
     )
 
     /** Pieces of one map, each tile looked up once (a search never meets one node in two reloaded copies). */
-    private class MapView(val map: DetailLayer) {
+    private inner class MapView(val map: DetailLayer) {
         private val memo = HashMap<Long, List<GraphPiece>>()
-        fun pieces(x: Int, y: Int): List<GraphPiece> = memo.getOrPut((y.toLong() shl 32) or (x.toLong() and 0xFFFFFFFFL)) { map.pieces.pieces(x, y) }
+        private fun key(x: Int, y: Int) = (y.toLong() shl 32) or (x.toLong() and 0xFFFFFFFFL)
+        private fun read(x: Int, y: Int) = memo.getOrPut(key(x, y)) { map.pieces.pieces(x, y) }
+        fun pieces(x: Int, y: Int): List<GraphPiece> {
+            if (key(x, y) !in memo) heapOf(x, y).let { if (it > 0) need(it, "a piece of ${map.name}") } // T578d
+            return read(x, y)
+        }
+
+        /** T578d: the heap the tile's pieces will take, by their headers: this reads none of them. */
+        private fun heapOf(x: Int, y: Int): Long = (map.pieces.fileBytes(x, y) * HEAP_PER_FILE_BYTE).toLong()
         private fun tiles(lonE6: Int, latE6: Int): List<Pair<Int, Int>> {
             val box = TiledGraph.around(latE6 / E6, lonE6 / E6, GraphPieces.JOIN_M * 2)
             return map.pieces.tilesIn(box[0], box[1], box[2], box[3])
@@ -262,12 +276,12 @@ class JoinedRouter(
         fun lacking(lonE6: Int, latE6: Int): List<Pair<Int, Int>> =
             tiles(lonE6, latE6).let { tl -> if (tl.size < 2) emptyList() else tl.filter { (x, y) -> map.pieces.lacks(x, y) } }
 
-        /** T578d: the file bytes of [all], by the pieces' headers: this reads none of them. */
-        fun fileBytes(): Long = map.bounds.let { b -> map.pieces.tilesIn(b[0], b[1], b[2], b[3]) }.sumOf { (x, y) -> map.pieces.fileBytes(x, y) }
         fun all(): List<GraphPiece> {
             val b = map.bounds
             val seen = LinkedHashSet<GraphPiece>()
-            for ((x, y) in map.pieces.tilesIn(b[0], b[1], b[2], b[3])) seen += pieces(x, y)
+            val tiles = map.pieces.tilesIn(b[0], b[1], b[2], b[3])
+            need(tiles.sumOf { (x, y) -> if (key(x, y) in memo) 0L else heapOf(x, y) }, "the pieces of ${map.name}") // T578d
+            for ((x, y) in tiles) seen += read(x, y)
             return seen.toList()
         }
     }
@@ -467,6 +481,7 @@ class JoinedRouter(
             if (n <= cap) return
             val c = maxOf(n, cap * 2, 64)
             val old = cap
+            need(growthBytes(old, c), "the search") // T578d
             distA = distA.copyOf(c).also { it.fill(Double.POSITIVE_INFINITY, old, c) }
             parent = parent.copyOf(c).also { it.fill(-1, old, c) }
             how = how.copyOf(c)
@@ -783,11 +798,17 @@ class JoinedRouter(
             for ((x, y) in view.lacking(g.nodeLon[n], g.nodeLat[n])) met!!.note(0, x, y, g.nodeLat[n] / E6, g.nodeLon[n] / E6, c, model.minWeight, t.snap.lat, t.snap.lon)
         }
 
-        /** T578d: a failure of [most] junctions for want of memory ([room]); it asks for no more pieces, which would need more of it. */
-        private fun noMemory(why: String, settled: Int, most: Int) =
-            RouteResult.Failed(RouteFailure.SEARCH_LIMIT, "$why ($most junctions)", linkedMapOf("reason" to NO_MEMORY, "expanded" to settled, "maxSettled" to most)).also { met?.begin() }
+        private var settled = 0
 
-        fun run(name: String, ids: UuidGenerator, retry: Boolean): RouteResult {
+        /** T578d: [search], or a failure for want of memory ([fits]); that one asks for no more pieces, which would need more of it. */
+        fun run(name: String, ids: UuidGenerator, retry: Boolean): RouteResult = try {
+            search(name, ids, retry)
+        } catch (e: NoRoom) {
+            met?.begin()
+            RouteResult.Failed(RouteFailure.SEARCH_LIMIT, "not enough free memory for ${e.what}", linkedMapOf("reason" to NO_MEMORY, "expanded" to settled, "needBytes" to e.bytes))
+        }
+
+        private fun search(name: String, ids: UuidGenerator, retry: Boolean): RouteResult {
             met?.begin()
             s = (if (sMap != null) snap(sView!!, sMap, fromLat, fromLon) else onB(fromLat, fromLon)) ?: return RouteResult.Failed(RouteFailure.START_OFF_NETWORK,
                 if (sMap != null) "no road open to cars within ${d(maxSnapM)} of the start on ${sMap.name}" else "the start is on no downloaded map and more than ${d(straightMaxM)} from the major roads",
@@ -795,22 +816,18 @@ class JoinedRouter(
             t = (if (eMap != null) snap(eView!!, eMap, toLat, toLon) else onB(toLat, toLon)) ?: return RouteResult.Failed(RouteFailure.END_OFF_NETWORK,
                 if (eMap != null) "no road open to cars within ${d(maxSnapM)} of the end on ${eMap.name}" else "the end is on no downloaded map and more than ${d(straightMaxM)} from the major roads",
                 linkedMapOf("maxSnapM" to maxSnapM)).also { failedBefore = it }
-            val most = minOf(maxSettled, room(eView?.fileBytes() ?: 0L)) // T578d: before [buildExits] reads them all
-            if (most <= 0) return noMemory("the pieces of ${eMap?.name ?: NO_MAP} do not fit the free memory", 0, most)
             if (sMap != null) destinationZone(s)
             if (eMap != null) destinationZone(t)
             grow(2)
             buildExits()
             distA[START] = 0.0
             heap.push(potential(START), START)
-            var settled = 0
             while (heap.size > 0) {
                 val u = heap.pop()
                 if (closed[u]) continue
                 closed[u] = true
                 if (u == GOAL) break
-                if (++settled > most && most < maxSettled) return noMemory("no route found within the free memory", settled, most)
-                if (settled > maxSettled) return RouteResult.Failed(RouteFailure.SEARCH_LIMIT,
+                if (++settled > maxSettled) return RouteResult.Failed(RouteFailure.SEARCH_LIMIT,
                     "no route found within the search limit ($maxSettled junctions settled) across the major roads",
                     linkedMapOf("expanded" to settled, "maxSettled" to maxSettled)).also { met?.limit() }
                 expand(u)
@@ -942,10 +959,20 @@ class JoinedRouter(
     }
 
     companion object {
-        /** T578d: `reason` in the details of a failure for want of memory ([room]). */
+        /** T578d: `reason` in the details of a failure for want of memory ([fits]). */
         const val NO_MEMORY = "memory"
+
+        /**
+         * T578d: the heap a piece takes once it is read, with the lists a search derives from it, by the bytes of its file: 222 MB for
+         * 72 MB of files, 411 pieces of a map of 3 by 3 degrees, on a PC.
+         */
         const val HEAP_PER_FILE_BYTE = 3.1
-        internal fun growthBytes(old: Int, new: Int): Long = 0 // not built yet
+
+        /**
+         * T578d: the most heap the join's arrays take over what they have while they grow from [old] to [new] junctions, 41 bytes each:
+         * they are copied one after the other, so before the last one, of 8 bytes, only that one is there twice.
+         */
+        internal fun growthBytes(old: Int, new: Int): Long = 41L * new - 33L * old
 
         /** T578d: whether [r] failed for want of memory. */
         fun short(r: RouteResult): Boolean = r is RouteResult.Failed && r.details["reason"] == NO_MEMORY
