@@ -909,7 +909,7 @@ assert ui.area_route_ends(_st) == ([("disc", 5000.0), ("area", None)], [{"area":
 assert ui.area_route_ends(None) == ([], []) and ui.area_route_ends({"areaRouting": {}}) == ([], [])
 assert len(ui.AREA_ROUTES_PAIRS) == 3 and ui.DISC_TOO_DENSE.startswith("This end is in a part of the map too dense")
 print("test_android_ui (T432): ok")
-assert ui.DISCS_APART.startswith("This area is too large to route across") and 70_000_000 < ui.AREA_ROUTES_APART_CAP < 80_000_000  # T432 FIX
+assert ui.AREA_NEEDS_MEMORY == "Routes in Rainier tiles need more memory than this phone has free" and 70_000_000 < ui.AREA_ROUTES_APART_CAP < 80_000_000  # T432 FIX
 # T578d: the guard's caps come from a build that measured the block of Paradise and Longmire, not from one a route had built it for.
 def _caps_area(x, tiles, dense, whole, status="ready"):
     return {"status": status, "guard": {"size": {"tiles": tiles, "estimateBytes": whole}},

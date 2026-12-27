@@ -6448,8 +6448,7 @@ AREA_ROUTES_PAIRS = (
     ("drive", (46.7399, -121.8263), (46.7703, -121.6846)),  # the edge pair
 )
 DISC_TOO_DENSE = "This end is in a part of the map too dense to route on this phone now; move the end or try again"  # AreaRouting.DISC_TOO_DENSE
-DISCS_APART = ("This area is too large to route across on this phone on foot or by bike; routes work near each end. Plan between "
-               "closer points, or plan it as a drive on the major roads")  # AreaRouting.DISCS_APART (the verifier's FIX; T465's words)
+AREA_NEEDS_MEMORY = f"Routes in {AREA_ROUTES_NAME} need more memory than this phone has free"  # RouteSession.buildEndedLine, a build the heap guard refused
 AREA_ROUTES_APART_CAP = 77_000_000  # a guard cap that leaves Paradise and Longmire small discs that do not join
 LONG_MISSING = "Long routes need the major roads between here and there. Get them in Offline maps."  # T448: LongRoutes.ROADS_MISSING_SENTENCE
 LONG_OFFER = r"^Roads for long routes: Get \(about [\d.]+ (MB|GB)\)$"  # T448: LongRoutes.offerLine
@@ -6495,8 +6494,8 @@ def area_routes_step(dev, args):
     /route/guard?maxBytes=` one byte under one pass's estimate (`guard.size.estimateBytes`) the graph is still built, by
     partitions (the densest partition's estimate, `peakPartitionBytes`, is admitted) and the drive routes on it in full detail
     (layer `area`); one byte under the densest partition's estimate the drive routes on end discs (layer `disc` with their
-    `radiusM`); at AREA_ROUTES_APART_CAP the discs do not join: a drive is joined across B and, with no roads row, says LONG_MISSING with the Get (T448); a hike says DISCS_APART
-    (reason `discs-apart`); with a 1 MB cap the card says DISC_TOO_DENSE. Frames: each route's card
+    `radiusM`); at AREA_ROUTES_APART_CAP the discs do not join: a drive is joined across B and, with no roads row, says LONG_MISSING with the Get (T448); a hike says that
+    the routes are being built, then AREA_NEEDS_MEMORY (reason `area-not-built`); with a 1 MB cap the card says DISC_TOO_DENSE. Frames: each route's card
     (`area-routes-drive`, `-hike`, `-edge`, `-partitioned`, `-disc`, `-apart`, `-dense`) and the area's row in Offline maps (`area-routes-row`)."""
     def body(fx):
         srv, area = fx["srv"], fx["area"]
@@ -6582,7 +6581,7 @@ def area_routes_step(dev, args):
         # The discs apart (the verifier's FIX): a cap that leaves each end a small disc (1.25 km at 77 MB here, about 6 km
         # apart). T448 (ADR 0073): a drive between them is joined across the major roads, and with no roads row held the card
         # says so and offers the Get (LONG_MISSING with LONG_OFFER on the card; `longRoutes.last` joined, `roads_missing`); a hike between
-        # the same discs is never joined and still says the area is too large to route across (DISCS_APART).
+        # the same discs is never joined and ends with the build that was refused (AREA_NEEDS_MEMORY).
         srv.call("POST", "/route/clear")
         srv.call("POST", f"/route/guard?maxBytes={AREA_ROUTES_APART_CAP}")
         srv.call("POST", "/route/areas/reset?files=1")
@@ -6601,15 +6600,17 @@ def area_routes_step(dev, args):
         srv.call("POST", "/route/areas/reset?files=1")
         code, r = srv.call("POST", f"/route?from={hike[1][0]},{hike[1][1]}&to={hike[2][0]},{hike[2][1]}&mode=hike", timeout=300)
         _, st = srv.call("GET", "/route/status")
-        # T578d: the answer comes while the area's build still waits for memory, and says so; once that is refused the card's route is planned again.
-        n, _nodes = dev.wait_for("^" + re.escape(DISCS_APART) + "$", 60)
+        # The answer comes while the area's build goes on, and says so; once that is refused the card says why, and the route is not
+        # planned again (GraphBuildsTest: "said, not planned").
+        n, _nodes = dev.wait_for("^" + re.escape(AREA_NEEDS_MEMORY) + "$", 60)
         first = {"reason": (r or {}).get("reason"), "message": (r or {}).get("message")}
         _, st = srv.call("GET", "/route/status")
+        did = (((st or {}).get("areaRouting") or {}).get("replan") or {}).get("card") or {}
         _, now = srv.call("GET", "/route")
         r = (now or {}).get("failure") or {}
         out["apartHike"] = {"code": code, "first": first, "reason": (r or {}).get("reason"), "message": (r or {}).get("message"),
-                            "outcome": (((st or {}).get("areaRouting") or {}).get("last") or {}).get("outcome"), "shown": bool(n)}
-        if (r or {}).get("reason") != "discs-apart" or (r or {}).get("message") != DISCS_APART or not n or out["apartHike"]["outcome"] != "discs-apart":
+                            "build": did.get("end"), "did": did.get("did"), "shown": bool(n), "png": dev.screencap("area-routes-apart-hike")[0]}
+        if code != 422 or first["reason"] != "area-building" or (r or {}).get("reason") != "area-not-built" or (r or {}).get("message") != AREA_NEEDS_MEMORY or not n or (did.get("end"), did.get("did")) != ("refused", "said"):
             errors.append(f"the discs apart (a hike): {out['apartHike']}")
         srv.call("POST", "/route/clear")
         srv.call("POST", "/route/guard?maxBytes=1048576")
