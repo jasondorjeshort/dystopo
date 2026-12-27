@@ -963,8 +963,8 @@ class CapSrv:
             return {"server": "http://10.0.2.2:8765"}
         if path == "/firstrun/direct":
             return {"enabled": False}
-        if path.startswith("/areas/draw?ring="):  # T574: over the cap an area is offered in parts
-            return {"parts": 3 if self.over else 1, "button": "Save in 3 parts" if self.over else "Download", "canDownload": True, "refusal": None}
+        if path.startswith("/areas/draw?ring="):  # T573b: over the cap the card says how many taps it takes
+            return {"taps": 3 if self.over else 1, "tapsLine": "so it takes about 3 taps" if self.over else None, "button": "Download", "canDownload": True, "refusal": None}
         if path.startswith("/routes?"):
             return {"id": "r-1"}
         if path.startswith("/areas/trips"):

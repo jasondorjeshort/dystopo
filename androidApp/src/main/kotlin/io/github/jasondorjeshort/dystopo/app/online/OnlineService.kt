@@ -54,10 +54,18 @@ class OnlineService private constructor(private val app: DystopoApp) {
     )
     init { io.github.jasondorjeshort.dystopo.app.StartupTrace.mark("OnlineService: after TileCache") } // T228
 
+    /** T570, T572a: the saved maps as files, one a block; its folder is listed on a thread of its own at the start. */
+    internal val blocks = io.github.jasondorjeshort.dystopo.app.blocks.BlockStore.of(File(app.noBackupFilesDir, io.github.jasondorjeshort.dystopo.app.blocks.BlockStore.DIR))
+        .also { s -> Thread({ runCatching { s.warm() } }, "blocks-start").apply { isDaemon = true }.start() }
+
+    /** T565a: the one door to the tiles held, for every reader of them; T572a: in blocks or loose. */
+    internal val heldReader: BothStores = BothStores(blocks, LooseTiles(cache) { marks() })
+    private fun marks(): SchemaMarks = cells
+
     /** T565b: which copy of a map or elevation block the phone uses, for every reader ([io.github.jasondorjeshort.dystopo.app.HeldPicks]). Before [cells], whose load asks it. */
     val picks: io.github.jasondorjeshort.dystopo.app.HeldPicks by lazy {
-        io.github.jasondorjeshort.dystopo.app.HeldPicks(io.github.jasondorjeshort.dystopo.app.areas.Areas::areaHoldings, loading = { !cache.ready }) { io.github.jasondorjeshort.dystopo.app.areas.Areas.run { isPinned(it) || isRecorded(it) } }.also { p -> // T569: an unpinned area's tiles too
-            cache.onIndex += p::indexChanged
+        io.github.jasondorjeshort.dystopo.app.HeldPicks(io.github.jasondorjeshort.dystopo.app.areas.Areas::areaHoldings, loading = { !cache.ready }) { io.github.jasondorjeshort.dystopo.app.areas.Areas.picksFrom(it) }.also { p -> // T569: an unpinned area's tiles too
+            cache.onIndex += heldReader.unlessMoved(p::indexChanged)
             cache.onPut = p::stored
         }
     }
@@ -73,16 +81,15 @@ class OnlineService private constructor(private val app: DystopoApp) {
     ).also { l ->
         cache.snapshotHooks += l
         cache.clearHooks += { l.cleared(cache.generation) }
-        cache.onIndex += l::indexChanged
+        cache.onIndex += heldReader.unlessMoved(l::indexChanged)
+        heldReader.follow(l::indexChanged) { key, again -> picks.blockChanged(key, again) }
+        blocks.onPlaced = { key -> picks.blockChanged(key, again = false) } // T572a: a pick may name a version whose block goes next
         l.onRecord = { picks.recordChanged(it) } // T565b: here, not by [picks]: the load below may make those before `cells` is set
-        cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { between, tile, other -> cache.forEachTile(between, tile, other) }; picks.reconsider() }, "cell-ledger-load").apply { isDaemon = true }.start() } // T565b: its marks and dates rank the copies
+        cache.whenReady("cell-ledger") { Thread({ l.load({ cache.generation }, cache.size) { between, tile, other -> cache.forEachTile(between, tile, other); between(); heldReader.forEachBlockKey(f = other) }; picks.reconsider() }, "cell-ledger-load").apply { isDaemon = true }.start() } // T565b: its marks and dates rank the copies
     }
 
-    /** T565a: the one door to the tiles held, for every reader of them. */
-    internal val heldReader: HeldReader = LooseTiles(cache) { cells }
-
     /** T565b: which copy answered each tile drawn; one for the app: after a reload MapLibre draws what it stored without asking again. */
-    internal val servedTiles = io.github.jasondorjeshort.dystopo.app.ServedTiles(sizeOf = { copy, z, x, y -> heldReader.size(copy, z, x, y, "png") })
+    internal val servedTiles = io.github.jasondorjeshort.dystopo.app.ServedTiles(sizeOf = { copy, z, x, y -> heldReader.stamp(copy, z, x, y, "png") })
 
     @Volatile var fetcher: OnlineFetcher? = null
         private set
@@ -99,7 +106,7 @@ class OnlineService private constructor(private val app: DystopoApp) {
      * T80: the phone's own readers of the elevation sources and OpenFreeMap, used when no server is set
      * ([DirectSources]); made on first use; declared before the init block that may use it (it points the shared readers' cache and HTTP at the app).
      */
-    val direct: DirectSources by lazy { DirectSources(app, app.cacheDir, cache).also { it.sessionCapBytes = DirectPrefs.sessionMb(app) * 1024 * 1024; it.maxZoom = DirectPrefs.maxZoom(app); it.firstZoom = DirectPrefs.firstZoom(app); it.onMobileData = DirectPrefs.onMobileData(app); it.osmBase = DirectPrefs.osmBase(app); it.onSourcesAnswered = ::sourcesAnswered } } // T123: osmBase, debug only; T155: the stall recovery's wake
+    val direct: DirectSources by lazy { DirectSources(app, app.cacheDir, cache).also { it.held = heldReader; it.sessionCapBytes = DirectPrefs.sessionMb(app) * 1024 * 1024; it.maxZoom = DirectPrefs.maxZoom(app); it.firstZoom = DirectPrefs.firstZoom(app); it.onMobileData = DirectPrefs.onMobileData(app); it.osmBase = DirectPrefs.osmBase(app); it.demBase = DirectPrefs.demBase(app); it.onSourcesAnswered = ::sourcesAnswered } } // T123: osmBase, debug only, as demBase (T573b); T155: the stall recovery's wake
 
     /** `/live/info` of the server (zooms, attribution), from the last successful check. */
     @Volatile var info: Map<String, Any?>? = null

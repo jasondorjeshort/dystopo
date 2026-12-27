@@ -165,6 +165,8 @@ class HeldTiles(
     private val mapCopy: (Holdings.Holding, Holdings.Role) -> String = { h, _ -> h.id },
     private val schemaOf: (copy: String, z: Int, x: Int, y: Int) -> MapSchema? = { _, _, _, _ -> null },
     private val onlineReads: (route: String, path: String) -> String? = { _, _ -> null },
+    /** T572a: moves with the tiles that move between places or versions ([io.github.jasondorjeshort.dystopo.app.online.settled]). */
+    private val moves: () -> Long = { 0L },
 ) {
     private val onlyMaps = maps.filter { it.kind == Holdings.Kind.MAP }
 
@@ -227,7 +229,7 @@ class HeldTiles(
      * online asks for `0..0`, then the network, then `1..MAX_UP`. Null when the phone holds nothing. Any thread but the UI's.
      */
     fun read(role: Holdings.Role, z: Int, x: Int, y: Int, ups: IntRange = 0..MAX_UP): HeldTile? {
-        for (d in ups) if (z - d >= 0) at(role, z - d, x shr d, y shr d, d).firstOrNull { it.bytes != null }?.let { return it }
+        for (d in ups) if (z - d >= 0) io.github.jasondorjeshort.dystopo.app.online.settled(moves) { at(role, z - d, x shr d, y shr d, d).firstOrNull { it.bytes != null } }?.let { return it }
         return null
     }
 
@@ -264,7 +266,9 @@ class HeldTiles(
      * is seen), and at a tile its box cuts, the next copy's whole tile is drawn with what it lacks added from the map; with no
      * other copy the map's part alone. [bytes]: only tiles that give their bytes, as [read]; else nothing is read, as [find].
      */
-    fun drawn(z: Int, x: Int, y: Int, bytes: Boolean = false): Drawn? {
+    fun drawn(z: Int, x: Int, y: Int, bytes: Boolean = false): Drawn? = io.github.jasondorjeshort.dystopo.app.online.settled(moves) { drawnNow(z, x, y, bytes) }
+
+    private fun drawnNow(z: Int, x: Int, y: Int, bytes: Boolean): Drawn? {
         val role = Holdings.Role.VECTOR
         val key = HeldBlock.keyOver(role.layer, z, x, y)
         val cut = if (z !in EDGE_ZOOMS) emptyList() else onlyMaps.filter { m ->
@@ -671,6 +675,7 @@ class TileService(
         readCopy = { copy, z, x, y, ext -> OnlineService.get().heldReader.read(copy, z, x, y, ext) },
         readMap = packs::read, mapCopy = packs::copyOf, schemaOf = { copy, z, x, y -> OnlineService.get().heldReader.schema(copy, z, x, y, "pbf") },
         onlineReads = { route, path -> online?.fetcher?.servedAt(route, path)?.get("key")?.toString()?.removeSuffix("/$path") },
+        moves = { OnlineService.get().heldReader.changes },
     ).also { h -> online?.held = h }
 
     /**
@@ -717,7 +722,7 @@ class TileService(
 
     /** The looks at what the phone holds under the tiles made here. A map's tile cut at its box counts to the box; while the network may be asked, which has the ground past it as deep, as it is stored. */
     val looks = ElevationLooks(
-        ::lowZoom, { z, x, y -> held.find(Holdings.Role.DEM, z, x, y) }, { h -> OnlineService.get().heldReader.size(h.copy, h.z, h.x, h.y, "png") },
+        ::lowZoom, { z, x, y -> held.find(Holdings.Role.DEM, z, x, y) }, { h -> OnlineService.get().heldReader.stamp(h.copy, h.z, h.x, h.y, "png") },
         { h -> if (online?.onlineMember()?.allowed == true) null else held.boxOf(h) }, ::holdsNow, { areasNow().isNotEmpty() }, packs::holdsWhole,
     ) { z, x, y -> DirectSources.contourOptions(contourOptions, online, z, x, y) }
 
@@ -791,12 +796,12 @@ class TileService(
      * The stored sizes of the tiles the copies of [t] gave, which tell a tile fetched again under the same name from the one before
      * it (0: a map's elevation, whose name has the archive's identity). T600: at a map's edge the whole tile's and the map's.
      */
-    private fun bytesHeld(t: ServedTiles.Tile): List<Long> {
+    private fun bytesHeld(t: ServedTiles.Tile): List<Any> {
         if (t.kind == "osm") return held.drawn(t.z, t.x, t.y)?.let { d -> listOfNotNull(d.tile, d.over) }.orEmpty().map { h ->
-            (if (h.ofMap) packs.sizeOf(h.copy, t.z, t.x, t.y) else OnlineService.get().heldReader.size(h.copy, t.z, t.x, t.y, "pbf")) ?: 0L
+            (if (h.ofMap) packs.sizeOf(h.copy, t.z, t.x, t.y) else OnlineService.get().heldReader.stamp(h.copy, t.z, t.x, t.y, "pbf")) ?: 0L
         }
         if (t.kind != "dem") return emptyList() // T568: in its elevation's name
-        return listOf(Triple(t.z, t.x, t.y)).map { (z, x, y) -> copyNow(Holdings.Role.DEM, z, x, y)?.takeIf { !it.startsWith(HeldTiles.MAP_COPY) }?.let { OnlineService.get().heldReader.size(it, z, x, y, "png") } ?: 0L }
+        return listOf(Triple(t.z, t.x, t.y)).map { (z, x, y) -> copyNow(Holdings.Role.DEM, z, x, y)?.takeIf { !it.startsWith(HeldTiles.MAP_COPY) }?.let { OnlineService.get().heldReader.stamp(it, z, x, y, "png") } ?: 0L }
     }
 
     /** An area is being downloaded over the view. */
@@ -1316,7 +1321,7 @@ class TileService(
         cliffs.orient(c.copy, z, x, y, bytes) { turning -> cliffGrounds.of(c, z, x, y, answers.asked("osm", z, x, y), turning) }
     }
 
-    private val cliffGrounds = CliffGrounds(looks, decoded, ::lowZoom, { c -> OnlineService.get().heldReader.size(c.copy, c.z, c.x, c.y, "pbf") }) { copy, z, x, y ->
+    private val cliffGrounds = CliffGrounds(looks, decoded, ::lowZoom, { c -> OnlineService.get().heldReader.stamp(c.copy, c.z, c.x, c.y, "pbf") }) { copy, z, x, y ->
         cliffDir(copy, z, x, y)?.let { dir -> dir to { cliffPyramid(z, x, y)!! } }
     }
 

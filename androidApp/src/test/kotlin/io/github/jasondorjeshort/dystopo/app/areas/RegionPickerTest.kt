@@ -1,8 +1,10 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,13 +36,12 @@ class RegionPickerTest {
             val now = EditorCamera(46.853, -121.76, zoom)
             val o = opening(now.corners(seenBand(pane, 150f, 130f), pane), zoom, 0.0, pane, viewBand(411f, 891f, 150f, 1f), 1.0) { now.corners(viewBand(411f, 891f, 150f, 1f), pane) }!!
             val a = regionArea(AreaDraw.area(o.ring).bounds, AreaDetail.byKey(detail)!!, null)
-            return fetchLine(areaFetch(AreaManifest.tileItems(a, a.demZooms(6, 15), a.osmZooms(14)), "s", direct = false, held = null))
+            return fetchLine(areaFetch(Blocks.wanted(listOf(AreaAsk.of(a)), Blocks.ELEVATION_TOP), null))
         }
-        assertEquals("Downloads about 98 MB (1,788 tiles)", line(10.0))
-        assertEquals("Downloads about 71 MB (1,206 tiles)", line(11.0))
-        assertEquals("Downloads about 100 MB (1,110 tiles)", line(12.0))
-        assertEquals("Downloads about 386 MB (3,676 tiles)", line(10.0, DETAIL_FULL))
-        assertEquals("Downloads about 174 MB (1,878 tiles)", line(11.0, DETAIL_FULL))
+        assertEquals(
+            listOf("Downloads about 39 MB (970 tiles)", "Downloads about 26 MB (646 tiles)", "Downloads about 42 MB (354 tiles)", "Downloads about 308 MB (2,730 tiles)", "Downloads about 118 MB (1,246 tiles)"),
+            listOf(line(10.0), line(11.0), line(12.0), line(10.0, DETAIL_FULL), line(11.0, DETAIL_FULL)),
+        )
     }
 
     @Test

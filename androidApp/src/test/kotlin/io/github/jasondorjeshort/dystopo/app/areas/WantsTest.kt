@@ -275,6 +275,26 @@ class WantsTest {
         assertEquals(listOf(Ask.trip("t3new")), book.store.wants.last().asks)
     }
 
+    /** T573c: a trip's corridor that an earlier release made is that trip's after the update: another trip may share it, and it goes with the last. */
+    @Test
+    fun anEarlierReleasesCorridorIsItsTrips() {
+        val d = seed("v0.1.54")
+        repeat(2) { n -> // from the list as v0.1.54 has it, then from the wants written of it: v0.1.60's, as their format is the same since
+            val book = WantBook(Random(9))
+            var all: List<Areas.Record> = book.adopt(load(d, "v0.1.54").store).toList()
+            val id = all.single { it.name == "Skyline Trail loop" }.id
+            fun rec() = all.single { it.id == id }
+            fun want() = book.store.wants.single { it.id == book.localIdOf(id) }
+            assertTrue(onlyTrip(rec(), want(), "t5k1l1ne") && tripsAlone(rec(), want()), "$n: ${want().asks}")
+            all = all.map { if (it.id == id) it.copy(tripId = "t2other") else it }
+            book.sync(all)
+            assertEquals(setOf("t5k1l1ne", "t2other"), tripsOf(rec(), want()))
+            all = assertNotNull(book.endTrips(all, id, setOf("t5k1l1ne")))
+            assertTrue(onlyTrip(rec(), want(), "t2other"))
+            assertNull(book.endTrips(all, id, setOf("t2other")), "its last trip's end is its own")
+        }
+    }
+
     @Test
     fun theReconcileGivesAPackFileItsWantAndTakesTheWantOfAFileThatWent() {
         for (release in WantsFixtures.releases) {
@@ -313,5 +333,62 @@ class WantsTest {
         assertFalse(book.setFileOnlyOff("matterhorn", true))
         assertTrue(book.setFileOnlyOff("matterhorn", false))
         assertFalse(book.setFileOnlyOff("rainier-z13", true), "a map a record names is set through its record")
+    }
+
+    /** T573a: a save that the disk refused is made up for by the next, also when that one brings nothing new. */
+    @Test
+    fun aSaveThatFailedIsMadeUpForByTheNext() {
+        val dir = seed(WantsFixtures.releases.first())
+        val b = WantBook()
+        val shown = b.adopt(load(dir, WantsFixtures.releases.first()).store)
+        val f = files(dir)
+        var full = false
+        var n = 0
+        val saves = WantSaves(b) { s -> if (full) throw java.io.IOException("full"); n++; f.save(s) }
+        fun onDisk() = WantStore.decode(File(dir, WantStore.FILE).readText())
+        saves.isSaved()
+        saves.write(shown)
+        assertEquals(0, n, "nothing changed")
+        val renamed = shown.map { if (it === shown.first()) it.copy(name = "Rainier again") else it }
+        full = true
+        assertFailsWith<java.io.IOException> { saves.write(renamed) }
+        assertFailsWith<java.io.IOException> { saves.write() }
+        full = false
+        saves.write(renamed)
+        assertEquals(1 to b.store.saveCount, n to onDisk().saveCount)
+        assertTrue(onDisk().wants.any { it.name == "Rainier again" })
+        saves.write(renamed)
+        saves.write()
+        assertEquals(1, n)
+    }
+
+    /** T573a: a Remove or a change of detail that the disk refused: the wants are what they were, each with its own id, and are written once more, for the disk may have either. */
+    @Test
+    fun aListThatIsPutBackHasItsWantsBack() {
+        val dir = seed(WantsFixtures.releases.first())
+        val b = WantBook()
+        val shown = b.adopt(load(dir, WantsFixtures.releases.first()).store)
+        val f = files(dir)
+        var full = false
+        var n = 0
+        val saves = WantSaves(b) { s -> n++; f.save(s); if (full) throw java.io.IOException("full") }
+        saves.isSaved()
+        val area = shown.first { it.pack == null && it.opaque == null }
+        val local = b.localIdOf(area.id)
+        val wants = b.store
+        for (less in listOf(false, true)) {
+            val was = b.state()
+            full = true
+            if (less) b.rekeyed(area.id, "less")
+            assertFailsWith<java.io.IOException> { saves.write(if (less) shown.map { if (it === area) it.copy(id = "less", area = it.area.withZooms(8, 12, 11)) else it } else shown - area) }
+            full = false
+            n = 0
+            saves.back(was)
+            assertEquals(wants.wants, b.store.wants, "less $less")
+            assertEquals(listOf(local, null), listOf(b.localIdOf(area.id), b.localIdOf("less")), "less $less")
+            saves.write(shown)
+            assertEquals(1, n, "less $less")
+            assertEquals("${wants.wants}", "${WantStore.decode(File(dir, WantStore.FILE).readText()).wants}", "less $less") // as text: a number read from the file may be of another type
+        }
     }
 }

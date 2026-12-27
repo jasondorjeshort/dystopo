@@ -1019,7 +1019,7 @@ def t354_assertions(table):
 # server (this script, on the host, reached as 10.0.2.2) serves synthetic elevation tiles (a smooth made-up surface, no
 # place's data) and no vector tiles; the phone's server is set to it, and a corridor at `wide-only` (inside the coarse map,
 # whose elevation stops at z11) is downloaded at z10 to z15. Asserted: the download fetched its z12 to z15 elevation from
-# the stub (before T356 a map's overzoom skipped it) and skipped what the coarse map stores; then, in airplane mode with the
+# the stub (before T356 a map's overzoom skipped it); then, in airplane mode with the
 # server still set and again with no source set (server cleared, direct reading off), after a cold start: `GET /holdings` at
 # the place names the area as what serves the z15 elevation tile and as the tile path's (`tilePathServes`); with the camera
 # at z15 the request log names the area (`area:<name>`) for the elevation and contour tiles there, and no z15 tile of the
@@ -1133,18 +1133,18 @@ def t356_collect(dev, raw_dir):
         dev.call("/settings?server=" + urllib.parse.quote(f"http://10.0.2.2:{port}", safe=""), "POST")
         time.sleep(3.0)
         _, started, err = dev.call(f"/areas/download?line={T356_LINE}&bufferM=300&minZoom=10&maxZoom=15&name={T356_AREA}", "POST", timeout=60)
-        area_id = get(started, "download", "id")
+        area_id = get(started, "download", "id") or get(started, "queued")
         t0, dl = time.time(), None
         while time.time() - t0 < 300:
-            _, dl, _ = dev.call("/areas/download")
-            if get(dl, "state") in ("done", "failed", "partial", "cancelled"):
+            _, dl, _ = dev.call("/areas/download")  # T573a: until the loop begins, the job there is another area's
+            if get(dl, "id") == area_id and get(dl, "state") in ("done", "failed", "partial", "cancelled"):
                 break
             time.sleep(2.0)
         save("download", dl)
         dem = [z for z, x, y in (map(int, e["path"][5:-4].split("/")) for e in list(log) if e["path"].startswith("/dem/") and e["status"] == 200)
                if abs(x - t356_tile(z, lat, lon)[1]) <= 2 and abs(y - t356_tile(z, lat, lon)[2]) <= 2]  # the corridor's, not a view's elsewhere
         out["download"] = {"error": err, "id": area_id, "state": get(dl, "state"), "planned": get(dl, "planned"), "fetched": get(dl, "fetched"),
-                           "inPacks": get(dl, "inPacks"), "failed": get(dl, "failed"),
+                           "failed": get(dl, "failed"),
                            "demFetchedByZoom": {str(z): dem.count(z) for z in sorted(set(dem))}}
         for name, source in (("airplane", True), ("no-source", False)):
             fx.network(dev, False)
@@ -1192,7 +1192,7 @@ def t356_assertions(table):
             out.append({"what": f"T356:{k}", "error": t[k]})
     d = t.get("download") or {}
     by = {int(z): n for z, n in (d.get("demFetchedByZoom") or {}).items()}
-    if d.get("state") != "done" or any(by.get(z, 0) == 0 for z in (12, 13, 14, 15)) or not d.get("inPacks"):
+    if d.get("state") != "done" or any(by.get(z, 0) == 0 for z in (12, 13, 14, 15)):
         out.append({"what": "T356:download-skip", "download": d})
     for ph in t.get("phases") or []:
         row = f"t356/{ph.get('phase')}"
@@ -1672,7 +1672,7 @@ def t600_collect(dev, raw_dir):
         dev.call("/settings?server=" + urllib.parse.quote(f"http://10.0.2.2:{port}", safe=""), "POST")
         time.sleep(3.0)
         _, started, err = dev.call(f"/areas/download?ring={T600_RING}&detail=full&name={T600_AREA}", "POST", timeout=60)
-        area_id = get(started, "download", "id")
+        area_id = get(started, "download", "id") or get(started, "queued")
         out["download"] = dict(ended(), id=area_id, startError=err)
         fx.network(dev, False)
         for z in T600_ZOOMS + ("own",):

@@ -147,6 +147,7 @@ class OfflineMapListTest {
             "Removing" to { removal != null || L.AREA + "a0001" in i.removing },
             "Needs a newer app" to { r!!.opaque != null },
             "Downloading 40%" to { i.areaJob?.running == true && i.areaJob.isNew },
+            "Downloading 40%" to { i.areaJob?.running == true && !i.areaJob.wasDone && r!!.state == "downloading" && r.id !in i.older }, // T573b: the rest of it
             "Updating 40%" to { i.areaJob?.running == true },
             "Update queued" to { "a0001" in i.areaQueued && r!!.state == "done" }, // T406
             "Waiting" to { "a0001" in i.areaQueued },
@@ -468,6 +469,22 @@ class OfflineMapListTest {
         assertTrue(L.rows(L.Inputs(packs = listOf(usable))).single().actions.none { it == DETAIL })
     }
 
+    /** T573c: an area is a trip's only while trips alone ask for it, and it waits only while each of them does. */
+    @Test
+    fun aUsersAreaThatATripJoinedStaysHis() {
+        val joined = Areas.Record(id = "a0005", name = "Muir", area = corridor, createdAt = 1, state = "done", tripId = "r1", source = "sources")
+        fun row(ofTrips: Set<String>, vararg queued: String) =
+            L.rows(L.Inputs(records = listOf(joined), queued = queued.toSet(), ofTrips = if (ofTrips.isEmpty()) emptyMap() else mapOf(joined.id to ofTrips))).single()
+        val his = row(emptySet(), "r1")
+        assertEquals(L.SAVED, his.state)
+        assertTrue(DETAIL in his.actions && TRIP_DETAIL_LINE !in his.detail, "${his.actions} ${his.detail}")
+        assertTrue(his.detail.any { it.startsWith("Corridor") } && his.detail.none { it.startsWith("Trip corridor") }, his.detail.toString())
+        val shared = row(setOf("r1", "r2"), "r1")
+        assertEquals(L.SAVED, shared.state, "the other trip has it")
+        assertTrue(DETAIL !in shared.actions && TRIP_DETAIL_LINE in shared.detail && shared.detail.any { it.startsWith("Trip corridor") }, "${shared.actions} ${shared.detail}")
+        assertEquals("Waiting", row(setOf("r1", "r2"), "r1", "r2").state)
+    }
+
     @Test
     fun aRaiseThatWaitsKeepsTheRowSavedWithStartAndItsLine() {
         val waits = drawnAt(D.MEDIUM, raise = Areas.Record.Raise.of(polygon.at(D.LESS), deferred = true))
@@ -671,71 +688,37 @@ class OfflineMapListTest {
     @Test
     fun anAreaHalfRefreshedSaysHowManyPlacesAreCurrent() {
         val r = rec("a0001", null, 1, "Paradise")
-        val half = io.github.jasondorjeshort.dystopo.areas.CurrentCells(12, 40)
-        // An Update cut short at half: Update available (it is older), and the places current.
-        val stopped = L.rows(L.Inputs(records = listOf(r), older = mapOf(r.id to false), current = mapOf(r.id to half))).single()
+        fun inputs(at: Int, job: L.AreaJob? = null) = L.Inputs(records = listOf(r), older = mapOf(r.id to false), standings = mapOf(r.id to stands(newer = 100 - at)), areaJob = job)
+        // An Update cut short: Update available (it is older), and the places current.
+        val stopped = L.rows(inputs(30)).single()
         assertEquals(L.UPDATE_AVAILABLE, stopped.state)
-        assertTrue("12 of 40 places current" in stopped.detail, stopped.detail.toString())
-        assertTrue(stopped.detail.indexOf(OLDER_NOTE) < stopped.detail.indexOf("12 of 40 places current"), "after the older line")
+        assertTrue("30 of 100 places current" in stopped.detail, stopped.detail.toString())
+        assertTrue(stopped.detail.indexOf(OLDER_NOTE) < stopped.detail.indexOf("30 of 100 places current"), "after the older line")
         assertEquals(L.UPDATE, stopped.actions.firstOrNull { it == L.UPDATE })
         // While it runs: the Update's word and the same line, from no place current on.
-        val running = L.rows(L.Inputs(records = listOf(r), older = mapOf(r.id to false), current = mapOf(r.id to io.github.jasondorjeshort.dystopo.areas.CurrentCells(0, 40)), areaJob = L.AreaJob(r.id, true, 3.0, isNew = false))).single()
-        assertEquals("Updating 3%", running.state)
-        assertTrue("0 of 40 places current" in running.detail, running.detail.toString())
+        val running = L.rows(inputs(0, L.AreaJob(r.id, true, 3.0, isNew = false, wasDone = true))).single()
+        assertEquals("Updating 0%", running.state)
+        assertTrue("0 of 100 places current" in running.detail, running.detail.toString())
         // No line when every place is current, when none is and nothing runs, for a first download, or without a summary.
-        for (c in listOf(io.github.jasondorjeshort.dystopo.areas.CurrentCells(40, 40), io.github.jasondorjeshort.dystopo.areas.CurrentCells(0, 40), null)) {
-            val row = L.rows(L.Inputs(records = listOf(r), older = mapOf(r.id to false), current = listOfNotNull(c?.let { r.id to it }).toMap())).single()
-            assertTrue(row.detail.none { it.endsWith("places current") }, "$c: ${row.detail}")
+        for (i in listOf(inputs(100), inputs(0), inputs(0).copy(standings = emptyMap()))) {
+            val row = L.rows(i).single()
+            assertTrue(row.detail.none { it.endsWith("places current") }, row.detail.toString())
         }
         assertNull(L.refreshingLine(io.github.jasondorjeshort.dystopo.areas.CurrentCells(0, 40), L.AreaJob(r.id, true, 3.0, isNew = true)), "a first download")
         assertEquals("1 of 2 places current", L.placesCurrentLine(1, 2))
     }
 
-    @Test
-    fun aWalksSummaryStartsFromTheWantAndMovesACellAtEachCellsEnd() {
-        val src = "10.0.2.2_8765"
-        val cells = io.github.jasondorjeshort.dystopo.areas.Cells.of(src, "osm", io.github.jasondorjeshort.dystopo.areas.TileCover.byZoom(box, 14..14, 0))
-        val m = cells.size
-        assertTrue(m > 4, "$m cells")
-        val now = mapOf("osm" to "o.2")
-        val held = { s: io.github.jasondorjeshort.dystopo.areas.CellVersionSummary -> s.sources.getValue(src).getValue("osm").map { it.version to it.cells } }
-        // A want with no summary (made from a v0.1.54 record): one version over its cells, given to fromProgress.
-        val keyless = mapOf<String, Any?>("versions" to mapOf(src to mapOf("osm" to "o.1")))
-        val start = Areas.cellSummaryAtStart(keyless, cells, src, mapOf("osm" to "o.1"), now, emptyMap())
-        assertEquals(listOf("o.1" to m), held(start))
-        // Cells another area made whole at the new version, present for this one too: counted current from the start.
-        val two = Areas.cellSummaryAtStart(keyless, cells, src, mapOf("osm" to "o.1"), now, mapOf("osm" to 2))
-        assertEquals(listOf("o.1" to m - 2, "o.2" to 2), held(two))
-        // Each cell's end moves one cell from its version before (or the oldest other one) to the new.
-        var s = two
-        s = Areas.cellMovedTo(s, src, "osm", "o.1", "o.2")
-        s = Areas.cellMovedTo(s, src, "osm", null, "o.2")
-        assertEquals(listOf("o.1" to m - 4, "o.2" to 4), held(s))
-        assertEquals(io.github.jasondorjeshort.dystopo.areas.CurrentCells(4, m), s.current(src, now))
-        assertEquals(listOf("osm"), s.older(src, now))
-        // A walk resumed: the summary kept (its counts add up) and the cells present now agree with it.
-        val kept = mapOf<String, Any?>(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY to s.json())
-        assertEquals(held(s), held(Areas.cellSummaryAtStart(kept, cells, src, mapOf("osm" to "o.1"), now, mapOf("osm" to 4))))
-        // Every cell moved: one version, current; nothing more moves.
-        repeat(m) { s = Areas.cellMovedTo(s, src, "osm", null, "o.2") }
-        assertEquals(listOf("o.2" to m), held(s))
-        assertEquals(emptyList(), s.older(src, now))
-        // A shape changed under a summary (its counts no longer add up): one version again over the cells walked.
-        val wrong = mapOf<String, Any?>(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY to io.github.jasondorjeshort.dystopo.areas.CellVersionSummary(mapOf(src to mapOf("osm" to listOf(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.Held("o.1", 3))))).json())
-        assertEquals(listOf("o.1" to m), held(Areas.cellSummaryAtStart(wrong, cells, src, mapOf("osm" to "o.1"), now, emptyMap())))
-    }
     // end T443c
 
     // T443d
     @Test
     fun anAreaWhoseAutomaticRefreshGoesOnOverDaysSaysSoAndOffersUpdateNow() {
         val r = rec("a0001", null, 1, "Paradise")
-        val half = io.github.jasondorjeshort.dystopo.areas.CurrentCells(12, 40)
         // Stopped at the day's limit: Update available, the places current, the days-left line, and Update now in place of Update.
-        val waiting = L.rows(L.Inputs(records = listOf(r), older = mapOf(r.id to false), current = mapOf(r.id to half), refreshDays = mapOf(r.id to 3))).single()
+        val waiting = L.rows(L.Inputs(records = listOf(r), older = mapOf(r.id to false), standings = mapOf(r.id to stands(newer = 70)), refreshDays = mapOf(r.id to 3))).single()
         assertEquals(L.UPDATE_AVAILABLE, waiting.state)
         assertTrue("Updating over about 3 days" in waiting.detail, waiting.detail.toString())
-        assertTrue(waiting.detail.indexOf("12 of 40 places current") < waiting.detail.indexOf("Updating over about 3 days"), "after the places line")
+        assertTrue(waiting.detail.indexOf("30 of 100 places current") < waiting.detail.indexOf("Updating over about 3 days"), "after the places line")
         assertTrue(L.UPDATE_NOW in waiting.actions && L.UPDATE !in waiting.actions, waiting.actions.toString())
         // While its automatic run goes on (the record downloading): the Update's word and the line; no button while it runs.
         val running = L.rows(L.Inputs(records = listOf(r.copy(state = "downloading")), older = mapOf(r.id to false), refreshDays = mapOf(r.id to 2), areaJob = L.AreaJob(r.id, true, 40.0, isNew = false))).single()
@@ -754,4 +737,189 @@ class OfflineMapListTest {
         assertEquals("Updating over about 1 day", RefreshCount.daysLine(1))
     }
     // end T443d
+
+    // T573a: tables.md's states, by the area's blocks
+
+    private val inBlocks = Areas.Record("a0001", "Rainier map", box, 3, state = "done", source = "sources", blocksOnly = true)
+
+    /** 100 blocks of ten tiles, [newer] of them newer at the source and [lacking] not there. */
+    private fun stands(newer: Int = 0, lacking: Int = 0, known: Boolean = true, speaks: Boolean = true) = AreaStanding(
+        100, lacking, lacking, newer, 0, 1000, 1000L - 10 * lacking, 1000L - 10 * (lacking + newer), if (!known) null else if (newer > 0) setOf(io.github.jasondorjeshort.dystopo.areas.BlockLayer.MAP) else emptySet(), speaks,
+    )
+
+    private fun rowOf(r: Areas.Record, s: AreaStanding?, i: L.Inputs = L.Inputs()) = L.rows(i.copy(records = listOf(r), standings = listOfNotNull(s?.let { r.id to it }).toMap())).single()
+
+    /** S-7: 3 of 100 blocks are newer, so its Update begins at 97%. */
+    @Test
+    fun anUpdateBeginsWhereItsBlocksAre() {
+        val old = mapOf("a0001" to false)
+        val before = rowOf(inBlocks, stands(newer = 3), L.Inputs(older = old))
+        assertEquals(L.UPDATE_AVAILABLE, before.state)
+        assertTrue(L.UPDATE in before.actions && OLDER_NOTE in before.detail && "97 of 100 places current" in before.detail, "$before")
+        fun job(isNew: Boolean = false, wasDone: Boolean = true) = L.Inputs(older = old, areaJob = L.AreaJob("a0001", true, 0.0, isNew = isNew, wasDone = wasDone))
+        val runs = inBlocks.copy(state = "downloading")
+        val row = rowOf(runs, stands(newer = 3, speaks = false), job())
+        assertEquals("Updating 97%", row.state)
+        assertTrue("97 of 100 places current" in row.detail, row.detail.toString())
+        assertEquals("Updating 95%", rowOf(runs, stands(newer = 3, lacking = 2, speaks = false), job()).state)
+        // The download's own percent: a first download, one that goes on unfinished, and one of which nobody knows what is newer.
+        assertEquals("Downloading 0%", rowOf(runs, stands(lacking = 3, speaks = false), job(isNew = true, wasDone = false)).state)
+        assertEquals("Updating 97%", rowOf(runs, stands(lacking = 3, speaks = false), job(wasDone = false).copy(coverage = mapOf("a0001" to 0.97))).state) // T573b: from what it has
+        assertEquals("Updating 0%", rowOf(runs, stands(lacking = 3, speaks = false), job(wasDone = false)).state, "and by no other count while nobody knows its share")
+        assertEquals("Updating 0%", rowOf(runs, stands(newer = 3, known = false, speaks = false), job()).state)
+        assertEquals("Updating 0%", rowOf(runs, null, job()).state)
+    }
+
+    /** S-3: what an upgrade, a damaged block or a removed map left out does not make it unfinished. */
+    @Test
+    fun aFinishedAreaWithoutItsEdgesReadsSaved() {
+        val row = rowOf(inBlocks, stands(lacking = 3))
+        assertEquals(L.SAVED, row.state)
+        assertTrue(L.SOME_MISSING in row.detail && row.detail.any { it.endsWith("97% on this phone") }, row.detail.toString())
+        assertTrue(L.UPDATE in row.actions && L.DOWNLOAD_AGAIN !in row.actions && L.RETRY !in row.actions, row.actions.toString())
+        assertTrue(row.detail.none { it.endsWith("places current") || it == OLDER_NOTE }, row.detail.toString())
+        // Never 100% of what lacks a tile.
+        assertTrue(rowOf(inBlocks, AreaStanding(1000, 1, 1, 0, 0, 10_000, 9_999, 9_999, emptySet(), true)).detail.any { it.endsWith("99% on this phone") })
+        // Where nobody can say what is newer, what is missing is known all the same; the record says the rest.
+        assertTrue(L.SOME_MISSING in rowOf(inBlocks, stands(lacking = 3, known = false)).detail)
+        assertEquals(L.UPDATE_AVAILABLE, rowOf(inBlocks, stands(lacking = 3, known = false), L.Inputs(older = mapOf("a0001" to false))).state)
+        // Not while its Update waits or runs.
+        assertTrue(L.SOME_MISSING !in rowOf(inBlocks, stands(lacking = 3), L.Inputs(areaQueued = setOf("a0001"))).detail)
+        // Only the margin around it lacks some: the user lost nothing, and is told nothing.
+        val edges = rowOf(inBlocks, AreaStanding(100, 0, 0, 0, 0, 1000, 1000, 1000, emptySet(), true, edges = 3))
+        assertEquals(rowOf(inBlocks, stands()), edges)
+        // S-1: all of it.
+        val whole = rowOf(inBlocks, stands())
+        assertEquals(L.SAVED, whole.state)
+        assertTrue(L.SOME_MISSING !in whole.detail && L.DOWNLOAD_AGAIN in whole.actions && whole.detail.any { it.endsWith("100% on this phone") }, "$whole")
+    }
+
+    /** S-9: the record was never touched; the row says what the blocks say. */
+    @Test
+    fun anAutomaticRefreshCutShortReadsSaved() {
+        val days = mapOf("a0001" to 3)
+        val some = rowOf(inBlocks, stands(newer = 40), L.Inputs(older = mapOf("a0001" to false), refreshDays = days))
+        assertEquals(L.UPDATE_AVAILABLE, some.state)
+        assertTrue("60 of 100 places current" in some.detail && RefreshCount.daysLine(3) in some.detail && L.UPDATE_NOW in some.actions, "$some")
+        // Its blocks all came, whatever the record's versions still say; or some lack.
+        for (s in listOf(stands(), stands(lacking = 1))) {
+            val row = rowOf(inBlocks, s, L.Inputs(older = mapOf("a0001" to false), refreshDays = days))
+            assertEquals(L.SAVED, row.state)
+            assertTrue(row.detail.none { it == OLDER_NOTE || it == RefreshCount.daysLine(3) || it.endsWith("places current") }, row.detail.toString())
+        }
+    }
+
+    /** S-4 and S-20: without its blocks' word, or unpinned, a row is what it was. */
+    @Test
+    fun anAreaNotYetMovedReadsItsRecord() {
+        for (old in listOf(emptyMap(), mapOf("a0001" to false), mapOf("a0001" to true))) for (r in listOf(inBlocks.copy(blocksOnly = false), inBlocks.copy(pinned = false), inBlocks.copy(state = "partial"))) {
+            val i = L.Inputs(older = old, coverage = mapOf("a0001" to 0.5))
+            assertEquals(rowOf(r, null, i), rowOf(r, stands(newer = 3, lacking = 3, speaks = false), i), "$old $r")
+        }
+    }
+
+    /** S-5: a tap on an area whose tiles are being moved waits, and says for what. */
+    @Test
+    fun aTapWaitsForTheTidying() {
+        val i = L.Inputs(areaQueued = setOf("a0001"), tidying = setOf("a0001"), indexing = true)
+        val row = rowOf(inBlocks, stands(speaks = false), i)
+        assertEquals(L.UPDATE_QUEUED, row.state)
+        assertTrue("Starts by itself once the maps on this phone are tidied." in row.detail && L.QUEUED_FOR_COUNT !in row.detail, row.detail.toString())
+        assertEquals(listOf(L.SHOW_ON_MAP, L.REMOVE), row.actions)
+        assertEquals(L.WAITING, rowOf(inBlocks.copy(state = "pending"), null, i).state)
+        assertTrue(L.QUEUED_FOR_TIDYING !in rowOf(inBlocks, null, i.copy(areaQueued = emptySet())).detail)
+        assertTrue("the disk is gone" in rowOf(inBlocks, stands(), L.Inputs(areaQueued = setOf("a0001"), trouble = "the disk is gone")).detail)
+    }
+
+    /** S-8: an Update cut short goes on by itself, and the row says why it stopped and when it goes on. */
+    @Test
+    fun anUpdateCutShortSaysWhyAndGoesOn() {
+        val r = inBlocks.copy(error = RESUME_STALLED)
+        val both = setOf("a0001")
+        assertEquals(both to both, L.waits(listOf("a0001"), listOf(r), emptySet()))
+        assertEquals(both to emptySet<String>(), L.waits(listOf("a0001"), listOf(inBlocks), emptySet()))
+        assertEquals(both to emptySet<String>(), L.waits(listOf("a0001"), listOf(r), both), "it waits for the tidying")
+        assertEquals(emptySet<String>() to emptySet<String>(), L.waits(listOf("a0001"), listOf(r.copy(state = "partial")), emptySet()), "S-16: its record says it")
+        assertEquals(emptySet<String>() to emptySet<String>(), L.waits(emptyList(), listOf(r), emptySet()))
+        val i = L.Inputs(areaQueued = both, areaCut = both, opensAt = 90_000L, now = 0L)
+        val row = rowOf(r, stands(newer = 3), i)
+        assertEquals(L.UPDATE_QUEUED, row.state)
+        assertTrue(RESUME_STALLED in row.detail && "Continues by itself in about 2 min" in row.detail, row.detail.toString())
+        assertEquals(listOf(L.SHOW_ON_MAP, L.UPDATE_NOW, L.REMOVE), row.actions)
+        // After a stop by the system it goes on with the system's job, else with the user: then no line says that it would.
+        fun line(byItself: Boolean) = rowOf(r.copy(error = RESUME_PAUSED), stands(newer = 3), i.copy(stopped = true, byItself = byItself)).detail
+        assertTrue(line(true).any { it.startsWith("Continues") } && RESUME_PAUSED in line(true))
+        assertTrue(line(false).none { it.startsWith("Continues") } && RESUME_PAUSED in line(false))
+        // S-16: the same for an unfinished one.
+        val open = inBlocks.copy(state = "partial", error = RESUME_STALLED)
+        assertTrue("Continues in about 2 min while Dystopo is open" in rowOf(open, null, L.Inputs(opensAt = 90_000L, now = 0L, byItself = false)).detail)
+        assertTrue(rowOf(open, null, L.Inputs(stopped = true, byItself = false)).detail.none { it.startsWith("Continues") })
+    }
+
+    /** S-11 and S-12: a finished area whose Update stopped for good has lost nothing: it reads Update available, with the reason. */
+    @Test
+    fun aStoppedUpdateReadsUpdateAvailable() {
+        for (line in listOf(capTilesLine(L.UPDATE), capContinueLine(L.UPDATE), UPDATE_STOPPED, "3 tiles could not be fetched.")) {
+            val r = inBlocks.copy(error = line, autoResume = AutoResume(stopped = AutoResume.STOP_CAP))
+            for (s in listOf(stands(newer = 3), stands(lacking = 3), stands(3, 3))) for (behind in listOf(emptySet(), setOf("a0001"))) {
+                val row = rowOf(r, s, L.Inputs(older = mapOf("a0001" to false), elevationBehind = behind))
+                assertEquals(L.UPDATE_AVAILABLE, row.state, "$line ${s.json()}")
+                assertTrue(line in row.detail && L.UPDATE in row.actions && L.RETRY !in row.actions && L.SOME_MISSING !in row.detail, "$row")
+            }
+            // Meanwhile all of it came another way, by another area's download.
+            val row = rowOf(r, stands())
+            assertEquals(L.SAVED, row.state)
+            assertTrue(line !in row.detail && L.DOWNLOAD_AGAIN in row.actions, "$row")
+        }
+    }
+
+    /** An area that the budget refused when its turn came: the reason, and a tap that tries again. */
+    @Test
+    fun aRefusedNewAreaStaysWithItsReason() {
+        val why = areaBudgetError(900L * 1_048_576, 200L * 1_048_576, 0L, 1024)!!
+        val r = inBlocks.copy(state = "partial", blocksOnly = false, error = why, autoResume = AutoResume(stopped = AutoResume.STOP_REFUSED, budgetMb = 1024))
+        val row = rowOf(r, null)
+        assertEquals(L.STOPPED, row.state)
+        assertTrue(why in row.detail && L.RETRY in row.actions && L.REMOVE in row.actions, "$row")
+        assertTrue(row.detail.none { it.startsWith("Continues") }, "$row")
+    }
+
+    /** An Update that the user cancelled is offered as before; nothing but a tap begins it. */
+    @Test
+    fun aCancelledUpdateIsStillOffered() {
+        for (s in listOf(stands(newer = 3), null)) {
+            val row = rowOf(inBlocks.copy(cancelled = true), s, L.Inputs(older = mapOf("a0001" to false)))
+            assertEquals(L.UPDATE_AVAILABLE, row.state)
+            assertTrue(L.UPDATE in row.actions && OLDER_NOTE in row.detail && row.detail.none { it.startsWith("Continues") }, "$row")
+        }
+    }
+
+    /** S-14 and S-15: on the public map source an unfinished area goes on with a tap, and does not say that it would by itself. */
+    @Test
+    fun anUnfinishedAreaWithoutATapWaitsForOne() {
+        for (line in listOf(WAITS_FOR_TAP, capTilesLine(L.CONTINUE), capContinueLine(L.CONTINUE))) {
+            val waits = inBlocks.copy(state = "partial", error = line, autoResume = AutoResume(stopped = AutoResume.STOP_CAP))
+            val row = rowOf(waits, stands(lacking = 30, speaks = false), L.Inputs(coverage = mapOf("a0001" to 0.6)))
+            assertEquals("60% saved", row.state) // T573b
+            assertEquals(L.PART_SAVED, rowOf(waits, stands(lacking = 30, speaks = false)).state, "by no other count while its share is not known")
+            assertTrue(line in row.detail && L.CONTINUE in row.actions && L.RETRY !in row.actions, "$row")
+            assertTrue(row.detail.none { it.startsWith("Continues") }, "$row")
+        }
+    }
+
+    /** Every record beside every standing gives one row of the table's words, and S 1 only where the row offers Update. */
+    @Test
+    fun everyRecordAndStandingHasOneRow() {
+        for (st in recordStates) for (err in listOf(null, "the connection dropped")) for (pin in listOf(false, true)) for (old in listOf(null, false, true)) for (queued in listOf(false, true))
+            for (job in listOf(null, L.AreaJob("a0001", true, 40.0, isNew = false, wasDone = st == "done"))) for (s in listOf(null, stands(), stands(newer = 3), stands(lacking = 3), stands(3, 3), stands(0, 3, known = false))) {
+                val r = inBlocks.copy(state = st, error = err, pinned = pin)
+                val t = s?.let { AreaStanding(it.blocks, it.missing, it.lacking, it.newer, 0, it.tiles, it.tilesHeld, it.tilesDone, it.newerIn, r.goesByBlocks) }
+                val row = rowOf(r, t, L.Inputs(older = old?.let { mapOf("a0001" to it) }.orEmpty(), areaQueued = if (queued) setOf("a0001") else emptySet(), areaJob = job))
+                val what = "$r $old $queued $job ${t?.json()}: $row"
+                assertTrue(L.AREA_WORDS.any { row.state.startsWith(it) } || Regex("\\d+% saved").matches(row.state), what)
+                if (L.SOME_MISSING in row.detail) assertTrue(row.state == L.SAVED && L.UPDATE in row.actions && t!!.speaks, what)
+                if (t?.speaks == true && job == null && !queued && err == null) assertEquals(if (if (t.newerIn == null) old != null else t.newer > 0) L.UPDATE_AVAILABLE else L.SAVED, row.state, what)
+            }
+    }
+    // end T573a
 }

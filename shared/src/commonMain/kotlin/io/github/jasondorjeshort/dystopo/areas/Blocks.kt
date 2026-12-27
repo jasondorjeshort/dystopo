@@ -11,8 +11,8 @@ import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
  * area asks for ([Blocks.wanted] stops at [deepest]) and no block needs to be complete.
  */
 enum class BlockLayer(val route: String, val root: Int, val deepest: Int, val maxAgeMs: Long, val holds: Int = deepest) {
-    MAP(AreaManifest.ROUTE_OSM, 11, 14, CellFreshness.VECTOR_MAX_AGE_MS, holds = 15),
-    ELEVATION(AreaManifest.ROUTE_DEM, 13, 15, CellFreshness.DEM_MAX_AGE_MS),
+    MAP(AreaManifest.ROUTE_OSM, 11, 14, 30L * 24 * 3600 * 1000, holds = 15),
+    ELEVATION(AreaManifest.ROUTE_DEM, 13, 15, 365L * 24 * 3600 * 1000),
 }
 
 /**
@@ -64,6 +64,18 @@ data class BlockTiles(val upper: Long = 0L, val deep: Long = 0L, val fifth: List
         index < FIFTH -> copy(deep = deep or (1L shl (index - DEEP)))
         else -> copy(fifth = List(4) { w -> (fifth.getOrNull(w) ?: 0L) or if (w == (index - FIFTH) shr 6) 1L shl ((index - FIFTH) and 63) else 0L })
     }
+
+    /** The tiles of either. */
+    operator fun plus(o: BlockTiles) = BlockTiles(
+        upper or o.upper, deep or o.deep,
+        if (fifth.isEmpty()) o.fifth else if (o.fifth.isEmpty()) fifth else fifth.zip(o.fifth) { a, b -> a or b },
+    )
+
+    /** T572a: these without the ones of [o]. */
+    operator fun minus(o: BlockTiles) = BlockTiles(
+        upper and o.upper.inv(), deep and o.deep.inv(),
+        (if (fifth.isEmpty() || o.fifth.isEmpty()) fifth else fifth.zip(o.fifth) { a, b -> a and b.inv() }).takeIf { w -> w.any { it != 0L } }.orEmpty(),
+    )
 
     /** The deepest zoom of [key] this is complete to, every level from the root down whole; null when the root is missing. */
     fun depth(key: BlockKey): Int? {
@@ -165,6 +177,19 @@ class BlockSet internal constructor(private val sets: Map<Pair<BlockLayer, Int>,
 
     fun tiles(layer: BlockLayer): Long = tilesByZoom(layer).values.sum()
 
+    /** T573b: the tiles of [layer] in rows, zoom by zoom. */
+    fun forEachRow(layer: BlockLayer, f: (z: Int, y: Int, x0: Int, x1: Int) -> Unit) {
+        for (z in 0..layer.deepest) {
+            val n = maxOf(0, z - layer.root)
+            sets[layer to z]?.forEachRow { y, x0, x1 -> for (i in 0 until (1 shl n)) f(z, (y shl n) + i, x0 shl n, ((x1 + 1) shl n) - 1) }
+        }
+    }
+
+    /** T573a: the tiles of [layer] at [zooms], each zoom's own: those of the deeper levels are written out. */
+    fun tileSets(layer: BlockLayer, zooms: Set<Int>): Map<Int, TileSet> = zooms.sorted().mapNotNull { z ->
+        sets[layer to z]?.takeIf { it.size > 0 }?.let { z to Blocks.descendants(it, maxOf(0, z - layer.root)) }
+    }.toMap()
+
     /** The estimated bytes of [layer], by [AreaManifest.estimate] a tile. */
     fun bytes(layer: BlockLayer): Long = tilesByZoom(layer).entries.sumOf { (z, n) -> n * AreaManifest.estimate(layer.route, z) }
 
@@ -172,6 +197,21 @@ class BlockSet internal constructor(private val sets: Map<Pair<BlockLayer, Int>,
     fun minus(other: BlockSet): BlockSet = BlockSet(
         sets.mapValues { (k, a) -> other.sets[k]?.let { minus(a, it) } ?: a }.filterValues { it.size > 0 },
     )
+
+    /** T573a: what both mean. */
+    fun intersect(other: BlockSet): BlockSet = minus(minus(other))
+
+    /** What either holds. */
+    fun plus(other: BlockSet): BlockSet = BlockSet(
+        (sets.keys + other.sets.keys).associateWith { at ->
+            val both = listOfNotNull(sets[at], other.sets[at])
+            TileSet(both.first().z).also { into -> both.forEach { s -> s.forEachRow { y, x0, x1 -> into.addRow(y, x0, x1) } } }
+        },
+    )
+
+    /** T573a: the rows, for a file ([parse]): under `<route>/<zoom>` three numbers a row, y, the first x and the last. */
+    fun json(): Map<String, List<Int>> = sets.filterValues { it.size > 0 }.entries.sortedWith(compareBy({ it.key.first }, { it.key.second }))
+        .associate { (k, set) -> "${k.first.route}/${k.second}" to ArrayList<Int>().also { out -> set.forEachRow { y, x0, x1 -> out += y; out += x0; out += x1 } } }
 
     override fun equals(other: Any?): Boolean = other is BlockSet && rows() == other.rows()
     override fun hashCode(): Int = rows().hashCode()
@@ -186,6 +226,22 @@ class BlockSet internal constructor(private val sets: Map<Pair<BlockLayer, Int>,
         fun of(keys: Iterable<BlockKey>): BlockSet {
             val out = HashMap<Pair<BlockLayer, Int>, TileSet>()
             for (k in keys) for (z in k.z..k.deepest) out.getOrPut(k.layer to z) { TileSet(k.z) }.add(k.x, k.y)
+            return BlockSet(out)
+        }
+
+        /** T573a: the set that [json] wrote; null when any of it is not one: a set read in part would be another set. */
+        fun parse(json: Map<*, *>): BlockSet? {
+            val out = HashMap<Pair<BlockLayer, Int>, TileSet>()
+            for ((name, value) in json) {
+                val at = (name as? String)?.split('/')?.takeIf { it.size == 2 } ?: return null
+                val layer = BlockLayer.entries.firstOrNull { it.route == at[0] } ?: return null
+                val zoom = at[1].toIntOrNull()?.takeIf { it in 0..layer.deepest } ?: return null
+                val rows = (value as? List<*>)?.map { n -> (n as? Number)?.toLong()?.takeIf { it in 0L until (1L shl minOf(zoom, layer.root)) }?.toInt() ?: return null } ?: return null
+                if (rows.size % 3 != 0) return null
+                val set = TileSet(minOf(zoom, layer.root))
+                for (i in rows.indices step 3) if (rows[i + 1] > rows[i + 2]) return null else set.addRow(rows[i], rows[i + 1], rows[i + 2])
+                out[layer to zoom] = set
+            }
             return BlockSet(out)
         }
 
@@ -208,43 +264,82 @@ class BlockSet internal constructor(private val sets: Map<Pair<BlockLayer, Int>,
     }
 }
 
+/**
+ * T573a: the tiles that [ask] reaches with its own shape: without the planner's margin, the rest of each block and the elevation that only
+ * fills the map's squares. What a row says of an area goes by them: what lacks beyond them is wanted and fetched, and nobody who looks at the
+ * area lacks it. Each zoom's cover is made when first asked for, once, whichever thread asks.
+ */
+class OwnGround(val ask: AreaAsk) {
+    constructor(area: AreaOfInterest) : this(AreaAsk.of(area))
+
+    private val deepest = maxOf(ask.mapDepth ?: 0, ask.elevationDepth ?: 0)
+    private val fill by lazy { TileCover.of(ask.area, deepest) }
+    private val at = List(AreaOfInterest.MAX_ZOOM + 1) { z -> lazy { if (z <= deepest) fill.ancestors(deepest - z) else TileCover.of(ask.area, z) } }
+
+    /** Beyond the deepest zoom of an area a tile is told by the one above it. */
+    fun has(z: Int, x: Int, y: Int): Boolean = minOf(z, AreaOfInterest.MAX_ZOOM).let { at[it].value.contains(x shr (z - it), y shr (z - it)) }
+
+    /** Those of [key] down to [depth]. */
+    fun tiles(key: BlockKey, depth: Int): BlockTiles {
+        var t = BlockTiles()
+        BlockTiles.forEach(key, depth) { z, x, y ->
+            if (has(z, x, y)) t = t.plus(BlockTiles.index(key, z, x, y))
+        }
+        return t
+    }
+}
+
 /** T563 (ADR 0089 item 3): what the saved areas want, computed and never stored. */
 object Blocks {
     /** The trunk's shallowest zoom. An area shallower still (the roads form, z7) wants its own zoom alone. */
     const val TRUNK_TOP = 8
 
+    /** T573a: the lowest zoom a server gives elevation from; elevation held there is wanted whatever the source is now (ADR 0089 item 3). */
+    const val ELEVATION_TOP = 6
+
     /**
-     * What [asks] want together. Per area and layer, from the cover at the area's depth with the planner's one-tile margin
-     * (none for the roads form, [RoadsLayer.MARGIN]):
+     * T573a: the margin around an area is one tile of this zoom, one distance on the ground for every depth and both layers, so less detail
+     * is always a part of more. A margin of a tile at each depth reached four times as far at z13 as at z15, and "Less" could be the larger
+     * download. One such tile is enough: contours, shade and cliff ticks look no further past the ground they draw.
+     */
+    private const val MARGIN_ZOOM = 15
+
+    /** The tiles of zoom [z] that [area] is saved with, its margin of one z15 tile among them; the roads form has none ([RoadsLayer.MARGIN]). */
+    fun reach(area: AreaOfInterest, z: Int = MARGIN_ZOOM): TileSet =
+        if (RoadsLayer.roadsOnly(area)) TileCover.of(area, z, RoadsLayer.MARGIN) else TileCover.of(area, MARGIN_ZOOM, 1).ancestors(MARGIN_ZOOM - z)
+
+    /**
+     * What [asks] want together. Per area and layer, from the area's cover with its margin ([reach]):
      * - the map from z11: every z11 square the cover reaches, to that depth;
      * - the elevation from z13: every z13 square the cover reaches, to that depth, and all sixteen z13 tiles of each z11 square
      *   the same area has the map of, so a routing piece never has heights for part of its roads. Elevation that stops
      *   shallower is trunk, and there too the whole of each of those squares (its four z12 tiles at z12);
      * - an area shallower than the root: the cover's tiles at its depth;
-     * - every ancestor of these up to [TRUNK_TOP].
+     * - every ancestor of these up to [TRUNK_TOP], of the elevation up to [elevationTop]: [ELEVATION_TOP] for what is kept, the
+     *   source's own lowest zoom for what is asked of it (T573a). [mapTop] and [elevationTop] 0: also the overview above, which no area
+     *   wants but older apps kept.
      *
      * Several areas: the deepest wins per square, whatever their order.
      */
-    fun wanted(asks: List<AreaAsk>): BlockSet {
+    fun wanted(asks: List<AreaAsk>, elevationTop: Int = TRUNK_TOP, mapTop: Int = TRUNK_TOP): BlockSet {
         val sets = HashMap<Pair<BlockLayer, Int>, TileSet>()
         fun add(layer: BlockLayer, zoom: Int, squares: TileSet) {
             val into = sets.getOrPut(layer to zoom) { TileSet(squares.z) }
             squares.forEachRow { y, x0, x1 -> into.addRow(y, x0, x1) }
         }
         for (ask in asks) {
-            val margin = if (RoadsLayer.roadsOnly(ask.area)) RoadsLayer.MARGIN else 1
             val mapDepth = ask.mapDepth?.coerceAtMost(BlockLayer.MAP.deepest)
             val demDepth = ask.elevationDepth?.coerceAtMost(BlockLayer.ELEVATION.deepest)
-            // One fill, at the deeper depth: a tile touches the area when a tile under it does.
-            val deeper = maxOf(mapDepth ?: demDepth ?: continue, demDepth ?: 0)
-            val fill = TileCover.of(ask.area, deeper)
-            fun cover(z: Int) = fill.ancestors(deeper - z).dilate(margin)
+            // One fill for every depth: a tile touches the area when a tile under it does.
+            val own = maxOf(mapDepth ?: demDepth ?: continue, demDepth ?: 0)
+            val reach = reach(ask.area, if (RoadsLayer.roadsOnly(ask.area)) own else MARGIN_ZOOM)
+            fun cover(z: Int) = reach.ancestors(reach.z - z)
 
             /** The squares of [layer] at depth [d], added to every level they have and to the trunk; the squares added. */
             fun put(layer: BlockLayer, d: Int, squares: TileSet): TileSet {
                 val roots = if (d > layer.root) squares.ancestors(d - layer.root) else squares
                 for (z in roots.z..d) add(layer, z, roots)
-                for (z in roots.z - 1 downTo TRUNK_TOP) add(layer, z, roots.ancestors(roots.z - z))
+                for (z in roots.z - 1 downTo if (layer == BlockLayer.ELEVATION) elevationTop else mapTop) add(layer, z, roots.ancestors(roots.z - z))
                 return roots
             }
 
@@ -260,7 +355,7 @@ object Blocks {
     }
 
     /** Every tile [levels] zooms under [squares]. */
-    private fun descendants(squares: TileSet, levels: Int): TileSet {
+    internal fun descendants(squares: TileSet, levels: Int): TileSet {
         val out = TileSet(squares.z + levels)
         squares.forEachRow { y, x0, x1 ->
             for (i in 0 until (1 shl levels)) out.addRow((y shl levels) + i, x0 shl levels, ((x1 + 1) shl levels) - 1)

@@ -87,11 +87,28 @@ class DetailChangeTest {
     fun theCapCountsTheAddedTilesAlone() {
         val c = change(AreaDetail.LESS, AreaDetail.MEDIUM)
         val medium = drawn.at(AreaDetail.MEDIUM)
-        val wholeVector = AreaManifest.tileItems(medium, null, medium.osmZooms()).single().count
+        val wholeVector = Blocks.wanted(listOf(AreaAsk.of(medium))).tiles(BlockLayer.MAP)
         val added = DetailChange.raiseManifest(c).vectorTileCount
-        assertEquals(TileCover.of(medium, 14, 1).size, added)
+        assertEquals(TileCover.of(medium, 15, 1).ancestors(4).size * 64, added, "the z14 of every z11 block")
         assertTrue(added < wholeVector, "the cap counts $added added tiles, not the area's $wholeVector")
         assertFalse(AreaLimit.overDirectCap(added.toLong()))
+    }
+
+    /** T573a: the size and the tiles that a raise shows, and that the limit of a tap counts, are those of the blocks that come. */
+    @Test
+    fun aRaiseBringsWhatTheNewDetailWantsAndTheOldHasNot() {
+        val far = AreaOfInterest(AreaShape.Corridor(listOf(AreaPoint(46.853, -121.760)), 20_000.0), 8, 15, "Rainier")
+        for (area in listOf(drawn, far)) for (lo in listOf(6, 8)) {
+            fun wanted(d: AreaDetail) = Blocks.wanted(listOf(AreaAsk.of(area.at(d))), elevationTop = lo)
+            for ((from, to) in listOf(AreaDetail.LESS to AreaDetail.MEDIUM, AreaDetail.MEDIUM to AreaDetail.FULL, AreaDetail.LESS to AreaDetail.FULL, AreaDetail.ROADS to AreaDetail.FULL)) {
+                val m = DetailChange.raiseManifest(DetailChange.of(area, from, to, lo))
+                for (layer in BlockLayer.entries) {
+                    val new = wanted(to).tilesByZoom(layer) - (if (from == AreaDetail.ROADS) emptySet() else wanted(from).tilesByZoom(layer).keys)
+                    assertEquals(new, m.tiles(layer.route)?.tiles.orEmpty().mapValues { it.value.size.toLong() }, "$from to $to, ${layer.route} from z$lo")
+                }
+                assertEquals(m.items.filterIsInstance<TilesItem>().sumOf { i -> i.tiles.entries.sumOf { (z, t) -> t.size * AreaManifest.estimate(i.route, z) } }, m.bytes)
+            }
+        }
     }
 
     @Test

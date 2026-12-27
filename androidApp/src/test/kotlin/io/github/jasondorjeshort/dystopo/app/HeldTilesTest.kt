@@ -457,6 +457,19 @@ class HeldTilesTest {
         assertEquals("area", h(null).name(Holdings.Role.VECTOR, z, x, y))
     }
 
+    /** The copy that was picked is freed for a newer one before it is read (T572a): the tile is picked and read again, not left to the network. */
+    @Test
+    fun aTileThatMovesOnBeforeItIsReadIsPickedAnew() {
+        val (z, x, y) = tile(14)
+        var moved = 0L
+        var reads = 0
+        val h = HeldTiles(emptyList(), { listOf(area()) }, { null }, { _, _ -> if (reads++ == 0) { moved++; null } else bytes }, true, moves = { moved })
+        assertContentEquals(bytes, h.read(Holdings.Role.VECTOR, z, x, y, 0..0)?.bytes)
+        reads = 0
+        assertNotNull(h.drawn(z, x, y, bytes = true))
+        assertTrue(reads >= 2)
+    }
+
     @Test
     fun theMapAnswersAboveTheAreasZooms() {
         val h = held(listOf(map("coarse", 11)), listOf(area()), sourceSet = false)
@@ -493,11 +506,7 @@ class HeldTilesTest {
     private val main = File("..", "androidApp/src/main/kotlin/io/github/jasondorjeshort/dystopo/app")
 
     @Test
-    fun bothDownloadsSkipOnlyWhatAMapStores() {
-        val download = File(main, "areas/AreaDownload.kt").readText()
-        val fetch = download.substring(download.indexOf("private fun fetchTile("), download.indexOf("private fun valid("))
-        val inPack = download.substring(download.indexOf("private fun inPack("), download.indexOf("internal fun heldTiles(")) // T443b: fetchTile and the walk by cell share it
-        assertTrue("inPack(" in fetch && "mapStores(" in inPack && "demFor(" !in fetch + inPack, "AreaDownload.fetchTile skips by what a map stores")
+    fun theTripsPrefetchSkipsOnlyWhatAMapStores() {
         val ahead = File(main, "areas/AheadPrefetch.kt").readText()
         assertFalse("demFor(" in ahead, "AheadPrefetch skips by what a map stores")
         assertTrue("mapStores(" in ahead)

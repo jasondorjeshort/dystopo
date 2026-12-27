@@ -31,7 +31,7 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
  *   T126 `navSpeech` (1/0, default 0): spoken turn directions while navigating ([io.github.jasondorjeshort.dystopo.app.nav.NavSpeech]),
  *   synced; also Settings › Navigation and tracking and `POST /nav/speech?enabled=`.
  *   T130 `tripCorridorM` (0 off, or 100 to 10000 m; default 1000): the corridor every trip keeps offline; T136: synced
- *   (`app.tripCorridorM`, the metres as a whole number). Raising `pinnedCacheMb` (T136) tries a refused trip corridor again.
+ *   (`app.tripCorridorM`, the metres as a whole number). Raising `pinnedCacheMb` (T136) tries a refused trip corridor again, and (T573a) any other refused area.
  *   T164 `paceStandard` (1/0, default 0: "Use the standard estimate"), `paceFit` (the fitted route times as their synced
  *   value, `1;hike:<peak m/s>,<width>,<peak grade>,<tracks>,<metres>,<spread>;...`, "" for none; set by the phone's refit,
  *   [io.github.jasondorjeshort.dystopo.app.routing.PaceSettings]) and `paceSince` (the reset: only tracks started at or after
@@ -310,7 +310,10 @@ class SettingsRoutes(private val app: DystopoApp) {
         parsed.pinnedCacheMb?.let { mb -> // T91: checked when an area downloads
             val raised = mb > AppSettings.pinnedCacheMb
             AppSettings.setPinnedCacheMb(mb)
-            if (raised) io.github.jasondorjeshort.dystopo.app.areas.TripCorridors.request("budget $mb MB") // T136: a corridor refused at the old budget is tried again
+            if (raised) {
+                io.github.jasondorjeshort.dystopo.app.areas.TripCorridors.request("budget $mb MB") // T136: a corridor refused at the old budget is tried again
+                io.github.jasondorjeshort.dystopo.app.areas.AreaLoop.budgetRaised() // T573a: and so is any other area
+            }
         }
         // T130, T136: a new corridor width is kept for every trip (through the parser, so it syncs)
         parsed[AppSettings.TRIP_CORRIDOR_M]?.let { if (it != corridorBefore) io.github.jasondorjeshort.dystopo.app.areas.TripCorridors.request("width $it") }

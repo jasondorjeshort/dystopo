@@ -148,7 +148,7 @@ object AreaRouting {
 
     private val BUSY = listOf("queued", "loading", "measuring", "waiting", "building", "paused") // T473: paused
 
-    internal fun stampOf(r: Areas.Record) = "${r.id}|${AreaTiles.versionsKeyOf(r.versions, null)}|${r.tiles}:${r.bytes}:${r.downloadMs}"
+    internal fun stampOf(r: Areas.Record) = "${r.id}|${AreaTiles.versionsKeyOf(r.versions, null)}|${AreaTiles.heldKey(r)}"
 
     private val worker = Executors.newSingleThreadExecutor { r ->
         Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "dystopo-area-routing").apply { isDaemon = true }
@@ -209,6 +209,14 @@ object AreaRouting {
     /** T578b: the blocks of area [id], kept while it is the same; none for one read above z11 or gone. */
     fun blocksOf(id: String): Set<Square> {
         val r = Areas.get(id) ?: return emptySet()
+        return blocksOf(r)
+    }
+
+    /** T573b: every block of area [id], also those that an unfinished one does not have whole yet: what its download or its removal changes. */
+    fun allBlocksOf(id: String): Set<Square> = Areas.get(id)?.let { if (AreaTiles.isUnfinished(it)) AreaTiles.whole.all(it) else blocksOf(it) }.orEmpty()
+
+    private fun blocksOf(r: Areas.Record): Set<Square> {
+        val id = r.id
         val stamp = stampOf(r)
         blockSets[id]?.takeIf { it.first == stamp }?.let { return it.second }
         val (z, squares) = runCatching { squaresOf(r) }.getOrNull() ?: return emptySet()
@@ -540,8 +548,9 @@ object AreaRouting {
      * [BuildMark.CANCELLED] or [BuildMark.REFUSED] at its content ([BuildMark.holds]: the stamp less its bytes and time, so an
      * automatic refresh that changes neither versions nor tiles keeps it); any other mark at another stamp is as none.
      * T559: a [BuildMark.BUILT] mark at the stamp but of another graph [format] than this app's ([GRAPH_FORMAT]) is owed as `format`.
+     * T573b: none for an area that is not finished: its pieces are built as a route uses them ([select]), and it is owed once, when it is.
      */
-    fun graphNeeded(records: List<Areas.Record>, files: Map<String, GraphFiles>, format: String = GRAPH_FORMAT): List<Owed> = records.mapNotNull { r ->
+    fun graphNeeded(records: List<Areas.Record>, files: Map<String, GraphFiles>, format: String = GRAPH_FORMAT): List<Owed> = records.filter(AreaTiles::keptAsTiles).mapNotNull { r ->
         val f = files[r.id] ?: GraphFiles(false, null)
         val mark = f.mark?.takeIf { it.stamp == stampOf(r) }
         when {
@@ -595,7 +604,7 @@ object AreaRouting {
         val byId = records.associateBy { it.id }
         // T578a: and an area whose mark stands while blocks of it are brought up to date for another copy's tiles
         val needed = graphNeeded(records, files)
-        val changed = records.filter { r -> needed.none { it.id == r.id } && states[r.id]?.let { it.stamp == stampOf(r) && it.busy && it.rebuildReason != null } == true }.map { Owed(it.id, "changed") }
+        val changed = records.filter { r -> AreaTiles.keptAsTiles(r) && needed.none { it.id == r.id } && states[r.id]?.let { it.stamp == stampOf(r) && it.busy && it.rebuildReason != null } == true }.map { Owed(it.id, "changed") }
         return (needed + changed).mapNotNull { o ->
             val r = byId.getValue(o.id)
             val s = states[r.id]?.takeIf { it.stamp == stampOf(r) }
@@ -925,6 +934,11 @@ object AreaRouting {
             // T559: a re-plan the app makes itself ([asks] false) leaves a build the user cancelled alone
             val pieces = blocksOf(r.id).isNotEmpty()
             val here = pieces && has(la, lo)
+            if (!AreaTiles.keptAsTiles(r)) { // T573b: what the route lacks there it has asked for itself ([RouteAsk]); the rest waits for the area's end
+                if (here) out += End(la, lo, "area", r)
+                else { out += End(la, lo, "disc", r, why = "unbuilt"); needDisc.getOrPut(r.id) { ArrayList() } += i }
+                continue
+            }
             if (!asks && readMark(app, r.id)?.let { it.word == BuildMark.CANCELLED && it.holds(r) } == true) {
                 if (here) { out += End(la, lo, "area", r, areaState = stateOf(r)); continue }
                 out += End(la, lo, "disc", r, why = "cancelled"); needDisc.getOrPut(r.id) { ArrayList() } += i
@@ -1066,8 +1080,15 @@ object AreaRouting {
         "replan" to GraphBuilds.replanJson(), // T559 (2)
     )
 
-    /** The areas' boxes (minLon, minLat, maxLon, maxLat), for the server fallback: an end in an area never goes to the server. */
-    fun boxes(): List<DoubleArray> = runCatching { AreaTiles.areas().map { r -> r.area.bounds.let { b -> doubleArrayOf(b.minLon, b.minLat, b.maxLon, b.maxLat) } } }.getOrDefault(emptyList())
+    /** The areas' boxes (minLon, minLat, maxLon, maxLat), for the server fallback: an end in an area never goes to the server. T573b: of an unfinished one what lies in each block it has whole. */
+    fun boxes(): List<DoubleArray> = runCatching {
+        AreaTiles.areas().flatMap { r ->
+            val b = r.area.bounds
+            if (AreaTiles.keptAsTiles(r)) return@flatMap listOf(doubleArrayOf(b.minLon, b.minLat, b.maxLon, b.maxLat))
+            AreaTiles.whole.of(r).squares.map { s -> io.github.jasondorjeshort.dystopo.packs.PackPrecedence.tileBounds(PartitionedGraphBuild.ZOOM, s.x, s.y) }.filter { it.minLon < b.maxLon && it.maxLon > b.minLon && it.minLat < b.maxLat && it.maxLat > b.minLat }
+                .map { t -> doubleArrayOf(maxOf(b.minLon, t.minLon), maxOf(b.minLat, t.minLat), minOf(b.maxLon, t.maxLon), minOf(b.maxLat, t.maxLat)) }
+        }
+    }.getOrDefault(emptyList())
 
     /** Drops every area graph and disc (`POST /route/build?areas=1` rebuilds on the next use). */
     /** Drops every area graph and disc held in memory; with [app], deletes the area graphs' files too, so the next route
@@ -1159,18 +1180,18 @@ object AreaRouting {
         fun archive(): GraphTileArchive? = state?.takeIf { it.status == "ready" }?.archive
 
         /**
-         * The z7 tiles the phone's areas hold now ([Areas.keptWhole] or with parts held; not a sky view's read; at z7 among their held
+         * The z7 tiles the phone's areas hold now ([Areas.keptWhole], or a part an older app saved; not a sky view's read; at z7 among their held
          * zooms, so the roads rows and the areas at z7 alone): each tile present under its record's keys, the first record that holds it.
          */
         fun held(): Held {
             val read = HashMap<Long, Pair<Areas.Record, List<String>>>()
             val versions = ArrayList<String>()
             val recs = Areas.all().filter { r ->
-                r.pack == null && r.opaque == null && !Areas.peakNames(r) && (Areas.keptWhole(r) || Areas.partsHeld(r)) &&
+                r.pack == null && r.opaque == null && !Areas.peakNames(r) && (Areas.keptWhole(r) || r.heldInPart) &&
                     r.heldArea.osmZooms()?.contains(RoadsLayer.ZOOM) == true
             }
             for (r in recs) {
-                val set = AreaTiles.vectorItem(r)?.tiles?.get(RoadsLayer.ZOOM) ?: continue
+                val set = AreaTiles.vectorItem(r, all = true)?.tiles?.get(RoadsLayer.ZOOM) ?: continue
                 val pre = AreaTiles.prefixes(r)
                 var n = 0
                 set.forEachRow { y, x0, x1 ->

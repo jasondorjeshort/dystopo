@@ -274,14 +274,14 @@ object BlockFile {
     internal class Entry(b: ByteArray, at: Int, dataFrom: Long, dataTo: Long) {
         val offset = getU64(b, at)
         val length = getU32(b, at + 8)
-        private val crc = getU32(b, at + 12)
+        val crc = getU32(b, at + 12)
         private val state = u8(b, at + 16)
         private val clipped = u8(b, at + 17) and 1 != 0
-        private val schema = SCHEMAS[u8(b, at + 18)] ?: MapSchema.UNKNOWN
+        val schema = SCHEMAS[u8(b, at + 18)] ?: MapSchema.UNKNOWN
         private val type = TileType.of(u8(b, at + 19))
         private val compression = Compression.of(u8(b, at + 20))
         private val hashBy = HashBy.entries.firstOrNull { it.code == u8(b, at + 21) } ?: HashBy.NONE
-        private val hash = if (hashBy == HashBy.NONE) null else b.copyOfRange(at + 24, at + 24 + HASH_BYTES)
+        val hash = if (hashBy == HashBy.NONE) null else b.copyOfRange(at + 24, at + 24 + HASH_BYTES)
 
         /** Not here, or in a state only a later version knows. */
         val absent: Boolean = state != HELD && state != NONE_AT_SOURCE
@@ -399,6 +399,12 @@ object BlockFile {
     internal fun getU64(b: ByteArray, at: Int): Long = (0 until 8).fold(0L) { v, i -> (v shl 8) or u8(b, at + i).toLong() }
 }
 
+/**
+ * T572a: a block's index entry: the stored size (null: the source has none there), the checksum of the stored bytes, the
+ * schema, whether it [counts] as held (not clipped) and the content hash if one is kept.
+ */
+class BlockTileInfo(val bytes: Long?, val crc: Long, val schema: MapSchema, val counts: Boolean, val hash: ByteArray?)
+
 /** T570: a block file whose head has been read and checked; a tile's bytes are read and checked one at a time. */
 class OpenBlock internal constructor(
     private val source: ByteRangeSource,
@@ -423,6 +429,9 @@ class OpenBlock internal constructor(
      * none. Throws [DamagedTileException] when that tile cannot be read; the others can.
      */
     fun tile(index: Int): BlockTile? = entries.getOrNull(index)?.read(source)
+
+    /** T572a: what the index says of the tile at [index], its bytes neither read nor checked; null when the block has nothing there. */
+    fun info(index: Int): BlockTileInfo? = entries.getOrNull(index)?.takeIf { !it.absent }?.let { BlockTileInfo(if (it.held) it.length else null, it.crc, it.schema, it.counts, it.hash) }
 
     /**
      * Every tile down to [depth], read and checked: to compare the block with what it was made from. A tile that cannot be read

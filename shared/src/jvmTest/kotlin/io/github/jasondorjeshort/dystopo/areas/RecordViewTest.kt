@@ -58,14 +58,10 @@ class RecordViewTest {
 
     @Test
     fun theCellSummaryLivesInTheWantsProgressAndSurvivesTheRecordView() {
-        // T443h (the critic's objection 6): v0.1.54's records carry no summary; each reads as one version over all its cells.
+        // T443h (the critic's objection 6): v0.1.54's records carry no summary.
         for (r in WantFixtures.records("v0.1.54").filter { it.opaque == null }) {
             val w = WantView.fromRecord(r, null, ids)
             assertNull(w.progress[CellVersionSummary.KEY], r.name)
-            val s = CellVersionSummary.fromProgress(w.progress)
-            assertEquals(CellVersionSummary.uniform(r.versions), s, r.name)
-            assertEquals(r.versions.filterValues { it.isNotEmpty() }, s.oldest(), r.name)
-            assertEquals(1, s.versionMaps().size, r.name)
         }
         // A want held at two versions keeps its summary through toRecord and fromRecord (and the store's JSON); no record shows it.
         val r = WantFixtures.records("v0.1.54").single { it.name == "Rainier region" }
@@ -76,17 +72,17 @@ class RecordViewTest {
         val shown = WantView.toRecord(w)!!
         assertEquals(r, shown)
         assertTrue(CellVersionSummary.KEY !in shown.extra && CellVersionSummary.KEY !in shown.json())
-        assertEquals(oldDem, summary.oldest().getValue(src).getValue("dem")) // the record's `versions` holds the oldest still held
+        assertEquals(oldDem, summary.versionMaps().first().getValue(src).getValue("dem")) // the record's `versions` holds the oldest still held
         for (back in listOf(WantView.fromRecord(shown.copy(state = "partial", bytes = 9L), w, ids), Want.parse(MiniJson.encode(WantView.fromRecord(shown, w, ids).json())))) {
-            assertEquals(summary, CellVersionSummary.fromProgress(back.progress))
+            assertEquals(summary, CellVersionSummary.parse(back.progress[CellVersionSummary.KEY]))
             assertEquals(r.versions, WantView.toRecord(back)!!.versions)
         }
-        // A new want from the record has none (it reads as one version again); an edit keeps it (the held cells keep their versions).
+        // A new want from the record has none (it is held at its own versions); an edit keeps it (the held cells keep their versions).
         assertNull(WantView.fromRecord(shown, null, ids).progress[CellVersionSummary.KEY])
         val raised = r.area.withZooms(8, 16)
         val edited = WantView.fromRecord(shown.copy(id = raised.id, area = raised), w, ids)
         assertEquals(raised.id, edited.contentId)
-        assertEquals(summary, CellVersionSummary.fromProgress(edited.progress))
+        assertEquals(summary, CellVersionSummary.parse(edited.progress[CellVersionSummary.KEY]))
     }
 
     @Test

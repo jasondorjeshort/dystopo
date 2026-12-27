@@ -195,6 +195,8 @@ internal fun rowAction(row: OfflineMapList.Row, action: String, inputs: OfflineM
         result.exceptionOrNull()?.let { android.util.Log.w(Areas.TAG, "${row.id}: $action failed", it) }
         app.map.onMain {
             if (action == OfflineMapList.REMOVE) removing(row.id, false)
+            // T573a: the row stands as it did, so it cannot say why.
+            result.exceptionOrNull()?.message?.takeIf { it == NOTHING_CHANGED }?.let { android.widget.Toast.makeText(app, it, android.widget.Toast.LENGTH_LONG).show() }
             done()
         }
     }
@@ -462,7 +464,8 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
     }
     val service = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app)
     val counted = records.filter { it.pack == null && it.opaque == null }.associate { it.id to Areas.coverage(it) }
-    val older = records.associate { it.id to Areas.older(it) }
+    val standings = records.mapNotNull { r -> Areas.standing(r)?.let { r.id to it } }.toMap() // T573a
+    val older = records.associate { it.id to (outdatedBy(standings[it.id]) ?: Areas.older(it)) }
     // T413: an area behind only in its elevation, with no elevation update under way (counted from the coverage just read)
     // T416: and, while the index is built, one an earlier whole-area run stopped (its vector tiles counted when its Update starts)
     val indexing = !service.cache.ready
@@ -470,12 +473,15 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         !AreaDownload.updatingElevation(r.id) &&
             (AreaDownload.elevationOnly(r, counted[r.id], older = older[r.id]) || behindWhileCounting(r, older[r.id], indexing))
     }.map { it.id }.toSet()
+    val tidying = records.map { it.id }.filterTo(HashSet()) { io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration.pending(it) } // T573a
+    val (queued, cut) = OfflineMapList.waits(AreaDownload.queued, records, tidying)
     return OfflineMapList.Inputs(
         packs = packs, records = records, removals = Areas.removals,
-        coverage = counted.mapValues { (_, c) -> (c["share"] as? Number)?.toDouble() },
+        coverage = counted.mapValues { (_, c) -> (c["share"] as? Number)?.toDouble() } +
+            records.filter { it.id in counted && !it.isWhole && it.raise == null && !Areas.peakNames(it) }.associate { it.id to Areas.savedShare(it) }, // T573b
         jobs = manager.downloads.snapshot().mapNotNull { OfflineMapList.Job.of(it) },
         regionJob = runCatching { OfflineMapList.RegionJob.of(service.region.json(), now) }.getOrNull(),
-        areaJob = AreaDownload.job?.let { j -> OfflineMapList.AreaJob(j.id, j.running, (j.json()["percent"] as? Number)?.toDouble(), j.isNew) },
+        areaJob = AreaDownload.job?.let { j -> OfflineMapList.AreaJob(j.id, j.running, (j.json()["percent"] as? Number)?.toDouble(), j.isNew, wasDone = j.stateBefore == "done") },
         queued = TripCorridors.queued,
         catalog = runCatching { manager.catalogClient.rows() }.getOrDefault(emptyList()).associate { it.pack.name to it.status },
         older = records.mapNotNull { r -> if (older[r.id].isNullOrEmpty()) null else r.id to Areas.fromOtherSource(r) }.toMap(),
@@ -484,7 +490,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         off = manager.offNames(), // T342
         lowerings = Areas.lowerings, // T386
         raiseBytes = records.filter { it.raise != null }.associate { r -> r.id to (Areas.raiseManifest(r.id)?.bytes ?: 0L) }, // T386
-        areaQueued = AreaDownload.queued.toSet(), // T406
+        areaQueued = queued, areaCut = cut, tidying = tidying, opensAt = AreaLoop.opensAt, stopped = AreaLoop.isStopped, trouble = AreaLoop.trouble, // T406, T573a
         elevationBehind = behind, // T413
         trip = AheadPrefetch.held(), // T421
         worldBytes = io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir).takeIf { it > 0 }, // T421
@@ -493,10 +499,12 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         // T434: the roads rows (those being removed too) and the countries an area touches without one
         roads = RoadsRows.rows(records + Areas.removals.map { it.record }).associate { (r, c) -> r.id to c.name },
         roadsOffers = runCatching { RoadsRows.offers(records) }.getOrDefault(emptyList()),
-        current = records.mapNotNull { r -> Areas.placesCurrent(r)?.let { r.id to it } }.toMap(), // T443c: "N of M places current"
         refreshDays = AutoRefresh.waiting(), // T443d: "Updating over about N days" with Update now
         routeBuilds = io.github.jasondorjeshort.dystopo.app.settings.BackgroundWorkState.rowRoutes(app, records), // T473; T478: every held area's routes state
         byItself = continuesByItself(android.os.Build.VERSION.SDK_INT, DownloadJobService.heldBy(app) != null), // T508
+        standings = standings, // T573a
+        ofTrips = records.filter(Areas::isTrips).associate { it.id to Areas.tripsFor(it) }, // T573c
+        public = service.fetcher?.server == io.github.jasondorjeshort.dystopo.app.online.DirectSources.SERVER, // T573b
     )
 }
 
@@ -557,9 +565,8 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
             plan.dismissRegion?.let { region.dismiss(it) }
             out
         }
-        // T417 (ADR 0074): an area in parts: the tap starts its next part, one download (queued behind another as Update is)
-        // T464 (ADR 0074's amendment): Continue (Continue part k) goes on from where the 50 MB stopped it, as a new download
-        else -> if (action.startsWith(OfflineMapList.DOWNLOAD_PART) || action.startsWith(OfflineMapList.UPDATE_PART) || action.startsWith(OfflineMapList.CONTINUE)) AreaDownload.startOrQueue(record())
+        // T464 (ADR 0074's amendment): Continue goes on from where the limit of one tap stopped it, as a new download
+        else -> if (action.startsWith(OfflineMapList.CONTINUE)) AreaDownload.startOrQueue(record())
             // T434 (ADR 0073): a roads row offered: Get records it and starts it (queued behind a download running)
             else if (action.startsWith(OfflineMapList.ROADS_GET) && row.id.startsWith(OfflineMapList.ROADS_OFFER)) RoadsRows.get(row.id.removePrefix(OfflineMapList.ROADS_OFFER))
             else throw IllegalArgumentException("'$action' is the sheet's own (Rename: POST /areas/{id}/rename)")

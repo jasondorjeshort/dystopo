@@ -3,6 +3,7 @@
 
     python -I tools/areas-part.py --serial emulator-5574 --port 9071 --server http://10.0.2.2:8698 [--steps circle-full,...]
                                   [--circle-runs 3] [--open-runs 3] [--out out/areas/areas.json]
+                                  [--old-apk <a debug APK of the last release>] [--long] [--half <half of the one step>]
 
 Prints one JSON object (and writes it to --out): `steps`, each with `step`, `ok`, `error` and its figures. Exit 0 when every
 step is ok. Emulators only: the part deletes the area records it finds that are no region map's.
@@ -14,7 +15,7 @@ in STEPS. **A step leans on no other**: it calls `ctx.only(...)` for the areas i
 What is pinned, since an earlier part or the clock could move a figure (`setup` in the report says what was found; what can
 be is put back at the end):
 - the source: --server, the direct sources off (`POST /firstrun/direct?on=0`) before it is set. No server is an error: the
-  part never reads the public map host.
+  part never reads the public map host. `grant` (T573b) has them on, each address pointed at a stand-in on this PC before that.
 - the maps over Rainier are switched off (a tile a map holds is not fetched), the trips' corridor width is 0 (a corridor is
   a pinned area too) and other tile areas are removed; the tile cache is emptied, pinned tiles too, before each circle.
 - the clock: an opening may refresh offline maps by itself, by the day's count (`keepMapsUpToDate`), which would fetch or load the
@@ -29,6 +30,8 @@ be is put back at the end):
   (one line): nothing listens on port 9, and only the elevation hosts are reached past it. Ask such a server for `/version` once: it
   then knows from its own copy which build of the vector map it holds, and until then it reports every cached tile as lacking.
 - text size, display size and rotation are what tools/sweep.ps1 sets; the day palette is set here (`cmd uimode night no`).
+- the block store (T572a): a download's tiles are in blocks, or kept aside; `held()` counts them with the loose ones, by tile. A
+  block no area wants after a clear is an orphan too.
 - the tile store's own state: files a clear leaves (tiles the index does not list) are deleted with the app stopped (`orphans`
   counts them), and the held view starts from a store made new. Before T593 a clear, the same tiles again and a kill left such
   files; `clear-restart` is that sequence.
@@ -38,13 +41,20 @@ be is put back at the end):
 """
 import argparse
 import base64
+import functools
+import hashlib
+import http.server
 import importlib.util
+import io
 import json
 import math
 import os
 import re
+import struct
 import subprocess
 import sys
+import tarfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -63,8 +73,11 @@ def _load(name, file):
 
 fx = _load("two_maps_fixture", "two-maps-fixture.py")
 emu_reboot = _load("android_emu_reboot", "android_emu_reboot.py")
+frames = _load("android_check", "android-check.py")  # T572b: its pictures' reader
+standin = _load("osm_standin", "osm-standin.py")  # T573b
 
 STORE = "no_backup/tiles"  # the tile cache under the app's data folder (OnlineService.storeDir)
+BLOCKS = "no_backup/blocks"  # T572a: the downloads' blocks (BlockStore.DIR)
 RADIUS_M = 5000
 DETAIL = "full"
 # Two circles in the public area `rainier` (areas.json), their centres 3.8 km apart, so they overlap.
@@ -76,9 +89,11 @@ CIRCLES = {"A": (46.853, -121.76), "B": (46.853, -121.71),
 CIRCLE_ZOOMS = {"D": (8, 14, 8)}
 PIECES_HIKE = ((46.7500, -121.8120), (46.7690, -121.7270))  # T578a: Longmire, in W alone, to Reflection Lakes, in E alone
 PIECES_HIKE_M = 9346  # its length on the Rainier map, by the Wonderland Trail
+FILL = 1400  # made-up tiles of clear-restart: about a circle's
 MAP_OWN = 100  # more tiles than the map on screen puts in the store by itself (50 the most seen)
 TILE_ROUTES = ("dem", "osm", "contours", "shade")
 ENDED = ("done", "partial", "failed", "refused", "cancelled")  # a partial would go on by itself minutes later: here it is a failure
+LOOP_RESTS_S = 10  # T573a: a tap that waits this long with the loop at rest is one that ended without all it asked for
 
 
 # ---------- pure helpers (tools/test_areas_part.py) ----------
@@ -93,10 +108,15 @@ def parse_store(text):
     return out
 
 
+def stat_all(root):
+    """The command that lists the files under [root] for [parse_store], in groups: one command line does not hold 80,000 names."""
+    return f'find {root} -type f | xargs -r -n 500 stat -c "%s %b %n"'
+
+
 def listing(code, text):
     """The files of a listing of the tile store. A failed one is an error, never an empty store, unless what is missing is the
     store itself or a file deleted while it ran ("No such file")."""
-    if code != 0 and "No such file" not in text:
+    if (code != 0 or re.search("^find: ", text, re.M)) and "No such file" not in text:  # the exit is that of xargs
         raise RuntimeError(f"listing the tile store: exit {code}: {text.strip()[-200:]}")
     return parse_store(text)
 
@@ -190,11 +210,19 @@ def clear_restart_problems(r):
         out.append("the start walked the store: it proves nothing about the journal")
     if r["indexEntries"] < r["filesAfter"]:
         out.append(f"the index lists {r['indexEntries']} of {r['filesAfter']} files")
-    if (r["pinnedAfter"]["tiles"] or 0) < r["planned"]:
-        out.append(f"{r['pinnedAfter']['tiles']} of the area's {r['planned']} tiles pinned after the start")
+    if r["filesAfter"] < r["planned"]:
+        out.append(f"{r['filesAfter']} of the {r['planned']} tiles written are there after the start")
     if r["leftByClear"] > MAP_OWN:
         out.append(f"{r['leftByClear']} files left by a clear")
     return out
+
+
+# T573a
+def tapped(d, area):
+    """Whether `GET /areas/download` [d] still holds a tap of [area]: the loop has not begun with it or it brought not everything. Until it
+    begins, the job the route gives is the area's last one. An older release, without the loop, has none."""
+    return any(t.get("area") == area for t in (d.get("loop") or {}).get("taps") or [])
+# end T573a
 
 
 def parse_steps(text):
@@ -207,11 +235,27 @@ def parse_steps(text):
 
 # ---------- the device ----------
 
+SEEN_LOG = re.compile(r"Dystopo(Areas|Loop|Online|Routing|Blocks|Wants|Corridors)\b|AndroidRuntime|FATAL")  # the app's lines on its downloads
+
+
+class Late(RuntimeError):
+    """T573b: a wait that ended without what it waited for; [seen] is what the phone then said (Ctx.seen)."""
+
+    def __init__(self, what, seen):
+        super().__init__(what)
+        self.seen = seen
+
+
 class Ctx:
-    def __init__(self, dev, server, out_dir, circle_runs, open_runs, other=""):
+    def __init__(self, dev, server, out_dir, circle_runs, open_runs, other="", old_apk="", long=False):
         self.dev, self.server, self.out_dir, self.circle_runs, self.open_runs = dev, server, out_dir, circle_runs, open_runs
         self.other = other  # T580: a second server, for `search-other-server`
+        self.old_apk, self.long = old_apk, long  # T572b: `blocks-move`, `blocks-move-long`
         self.orphans, self.maps_off = [], []
+        self.keep = None  # T572b: why the phone must stay as it is
+        self.names = dev and fx.ad.NamesOff(dev.exe, dev.serial)  # T573b: off before --old-apk is started (Move.install)
+        self.older = False  # --old-apk is the app on the phone
+        self.half = ""  # T573b: the one half of a step to run (HALVES); all without it
 
     def ask(self, path, method="GET", timeout=60):
         """The route's JSON; an error is raised, never read as an empty answer."""
@@ -227,12 +271,70 @@ class Ctx:
             if v:
                 return v
             if time.time() - t0 >= timeout:
-                raise RuntimeError(f"{what}: not within {timeout:g} s")
+                raise Late(f"{what}: not within {timeout:g} s", self.seen())
             time.sleep(poll)
 
+    def seen(self):
+        """T573b: what the phone says of its downloads, each read on its own, for a wait that ended without what it waited for."""
+        def ask(path):
+            st, j, err = self.dev.call(path, "GET", 15)
+            return j if j is not None else {"error": err or f"HTTP {st}"}
+
+        def log():
+            lines = self.dev.adb("logcat", "-d", "-t", "4000", timeout=30)[1].splitlines()
+            return [ln.strip()[:240] for ln in lines if SEEN_LOG.search(ln)][-40:]
+        short = lambda d, *keys: {k: d.get(k) for k in keys if d.get(k) is not None}
+        reads = {
+            "download": lambda: ask("/areas/download"),
+            "rows": lambda: [short(r, "id", "state", "detail", "actions") for r in ask("/areas/rows").get("rows") or [] if not r.get("pack")],
+            "records": lambda: [short(a, "id", "name", "state", "error", "parts", "autoResume", "progress", "cancelled") for a in ask("/areas").get("areas") or [] if not a.get("pack")],
+            "direct": lambda: short(ask("/firstrun/direct"), "active", "enabled", "osmBase", "demBase", "openFreeMapBuild", "error"),
+            "online": lambda: short(ask("/online").get("fetcher") or {}, "server", "state", "lastError"),
+            "move": lambda: short(ask("/blocks").get("move") or {}, "state", "why", "held", "movedTiles", "done", "of"),
+            "log": log,
+        }
+        out = {}
+        for k, read in reads.items():
+            try:
+                out[k] = read()
+            except Exception as e:
+                out[k] = f"{type(e).__name__}: {e}"[:200]
+        return out
+
+    def halves(self, r, parts):
+        """T573b: each of [parts], a half of a step by its name, run and judged in turn: what one shows stays, whatever the next one does. Its
+        function adds what is wrong to the list it is given. An error ends that half alone, and what it had found before stays; a lost tile
+        (TilesGone) ends all. What was wrong with any, named."""
+        bad, said = [], r.setdefault("halves", {})
+        for name, half in parts.items():
+            if self.half and name != self.half:
+                continue
+            t0, wrong = time.time(), []
+            try:
+                half(wrong)
+            except TilesGone:
+                raise
+            except Exception as e:
+                wrong.append(f"{type(e).__name__}: {e}"[:500])
+                if isinstance(e, Late):
+                    r.setdefault("seen", {})[name] = e.seen
+            said[name] = {"ok": not wrong, "wrong": wrong, "seconds": round(time.time() - t0, 1)}
+            print(f"half {name}: {json.dumps(said[name])}", file=sys.stderr, flush=True)
+            bad += [f"{name}: {x}" for x in wrong]
+        return bad
+
     def store(self):
-        code, out = self.dev.runas(f'find {STORE} -type f -exec stat -c "%s %b %n" {{}} +', timeout=180)
-        return listing(code, out)
+        return listing(*self.dev.runas(stat_all(STORE), timeout=300))
+
+    def blocks(self):
+        """T572a: the tiles in blocks and kept aside, under the names they would have loose (their bytes; no allocation of their own)."""
+        if self.dev.call("/blocks", "GET", 60)[0] == 404:
+            return {}  # a release from before the blocks, which held-view times beside this one
+        return {f"{STORE}/{k}": (n, 0) for k, n in self.ask("/blocks?tiles=1", timeout=120)["tiles"].items()}
+
+    def everything(self):
+        """Every tile on the phone, loose or in a block, once."""
+        return {**self.store(), **self.blocks()}
 
     def areas(self):
         return self.ask("/areas")
@@ -251,14 +353,17 @@ class Ctx:
             f = self.ask("/online").get("fetcher") or {}
             return f.get("server") == self.server and f.get("state") == "online"
         self.until(f"GET /online online at {self.server}", online, 60)
+        self.indexed()
+
+    def indexed(self):
         self.until("the tile store's index", lambda: (lambda c: c.get("pinsAttached") and (c.get("index") or {}).get("state") == "ready")(
             self.areas().get("cache") or {}), 120)
 
     def wipe(self):
-        """The tile store, its index and its cell ledger deleted with the app stopped, and the app started again."""
+        """The tile store, its index, its cell ledger and the blocks deleted with the app stopped, and the app started again."""
         self.dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)
-        code, out = self.dev.runas(f"rm -rf {STORE} {STORE}.*; ls no_backup", timeout=120)
-        if any(n.startswith("tiles") for n in out.split()):
+        code, out = self.dev.runas(f"rm -rf {STORE} {STORE}.* {BLOCKS}; ls no_backup", timeout=120)
+        if any(n.startswith("tiles") or n == "blocks" for n in out.split()):
             raise RuntimeError(f"the tile store is still there: {out.strip()[:200]}")
         self.dev.restart()
         self.ready()
@@ -276,10 +381,11 @@ class Ctx:
             if err and st != 404:
                 raise RuntimeError(f"removing area {r['id']}: {err}")
         self.until("every tile area gone", lambda: not self.tile_areas(), 60)
+        self.until("the loop's deletes", lambda: at_rest(self.ask("/areas/download")), 300, 0.5)
         self.ask("/online/cache/clear?pinned=1", "POST", 300)
-        left = len(self.store())
-        if left > MAP_OWN:
-            self.orphans.append(left)
+        left, blocks = len(self.store()), len(self.blocks())
+        if left > MAP_OWN or blocks:
+            self.orphans.append(left + blocks)
             self.wipe()
         self.look(14)
         self.still()
@@ -300,10 +406,19 @@ class Ctx:
         self.ask("/debug/cache/snapshot?save=1&force=1", "POST")
         self.until("the index's write", lambda: generation() > was, 60)
 
+    def fill(self, files):
+        """[files] made-up tiles put through the tile cache, under a server's name that no map reads."""
+        self.ask(f"/debug/cache/fill?files={files}&bytes=2000&sync=1", "POST")
+
+        def full():
+            f = self.ask("/debug/cache").get("fill") or {}
+            return f if f.get("running") is False else None
+        self.until(f"{files} made-up tiles", full, 300)
+
     def held(self):
-        """The store with only what an area holds: a tile the map asked for beside the areas is unpinned, and goes first."""
+        """Every tile with only what an area holds: a tile the map asked for beside the areas is unpinned, and goes first."""
         self.ask("/online/cache/clear", "POST", 300)
-        return self.store()
+        return self.everything()
 
     def look(self, zoom):
         lat, lon = CIRCLES["A"]
@@ -328,13 +443,27 @@ class Ctx:
         area = self.ask("/areas/download?parts=before&state=partial&" + self.query(name, detail), "POST", 120)["id"]
         self.ask(f"/areas/{area}/retry", "POST", 120)
 
-        def ended():
+        return area, self.whole(area, f"circle {name}", timeout)
+
+    def whole(self, area, what, timeout=900):
+        """The job of [area]'s last tap, which brought everything."""
+        d = self.ended(area, f"the download of {what}", timeout, 1.0)
+        if d["state"] != "done" or d.get("failed"):
+            raise RuntimeError(f"{what}: {d['state']}, failed {d.get('failed')}: {d.get('error')}")
+        return d
+
+    def ended(self, area, what, timeout, poll=0.5):
+        """The job of [area]'s last tap once it is over. One that did not get everything keeps its tap: it is over when the loop rests."""
+        rests = [None]
+
+        def read():
             d = self.ask("/areas/download")
-            return d if d.get("id") == area and d.get("state") in ENDED else None
-        d = self.until(f"the download of circle {name}", ended, timeout, 1.0)
-        if d["state"] != "done" or d.get("failed") or d.get("inPacks"):
-            raise RuntimeError(f"circle {name}: {d['state']}, failed {d.get('failed')}, in maps {d.get('inPacks')}: {d.get('error')}")
-        return area, d
+            if d.get("id") != area or d.get("state") not in ENDED or tapped(d, area) and d["loop"].get("busy"):
+                rests[0] = None
+                return None
+            rests[0] = rests[0] or time.time()
+            return d if not tapped(d, area) or time.time() - rests[0] >= LOOP_RESTS_S else None
+        return self.until(what, read, timeout, poll)
 
     def only(self, *names):
         """The tile store holds these circles and nothing else; {name: area id}."""
@@ -445,7 +574,7 @@ def step_circle_full(ctx):
     runs = []
     for _ in range(ctx.circle_runs):
         ctx.clear()
-        empty = ctx.store()
+        empty = ctx.everything()
         plan = ctx.ask("/areas/plan?" + ctx.query("A"), "POST", 120)
         area, d = ctx.download("A")
         files = ctx.held()
@@ -456,8 +585,8 @@ def step_circle_full(ctx):
     for i, r in enumerate(runs):
         if r["leftBefore"] > MAP_OWN:
             bad.append(f"run {i + 1}: {r['leftBefore']} tiles left after the clear")
-        if not r["planned"] or r["store"]["tiles"] < r["planned"] or (r["pinned"]["tiles"] or 0) < r["planned"]:
-            bad.append(f"run {i + 1}: {r['planned']} tiles planned, {r['store']['tiles']} on disk, {r['pinned']['tiles']} pinned")
+        if not r["planned"] or r["store"]["tiles"] < r["planned"]:  # T572a: in blocks, which need no pin
+            bad.append(f"run {i + 1}: {r['planned']} tiles planned, {r['store']['tiles']} on disk")
     ctx.look(12)
     ctx.still()  # T593: else the picture may show the wider zoom's contours in some tiles
     return {"runs": runs, "png": ctx.png("circle-full"), "error": "; ".join(bad) or None, "ok": not bad}
@@ -472,7 +601,7 @@ def step_overlap_remove(ctx):
         b, d = ctx.download("B")
         both, pinned = ctx.held(), ctx.pinned()
         gone = ctx.ask(f"/areas/{b}", "DELETE", 300)
-        after = ctx.store()
+        after = ctx.everything()
         cov = ctx.ask(f"/areas/{a}").get("coverage") or {}
         problems = overlap_problems(only_a, both, after)
         if cov.get("share") != 1.0:
@@ -516,7 +645,7 @@ def step_held_view(ctx):
                 return w if w.get("fullyLoadedMs") is not None and (ctx.ask("/health").get("map") or {}).get("idle") else None
             w = ctx.until("the held view drawn", drawn, 120)
             t = tiles_of(ctx.ask("/stats/requests?limit=4096").get("lines") or [], start)
-            cam, entries = ctx.ask("/camera"), (ctx.areas().get("cache") or {}).get("entries") or 0
+            cam, entries = ctx.ask("/camera"), ((ctx.areas().get("cache") or {}).get("entries") or 0) + len(ctx.blocks())
             online = ctx.ask("/online").get("fetcher") or {}
             source = next((s.get("key") for s in online.get("sources") or [] if s.get("url") == ctx.server), None)
             runs.append({"quiet": quiet.get("quiet"), "kind": w.get("kind"), "firstFrameMs": w.get("firstFrameMs"), "styleLoadedMs": w.get("styleLoadedMs"),
@@ -525,7 +654,7 @@ def step_held_view(ctx):
                          "fetches": online.get("fetches"), **t})
             bad += [f"run {i + 1}: {p}" for p in held_problems(t, source, online.get("fetches"))]
             if entries < planned:
-                bad.append(f"run {i + 1}: the store's index lists {entries} of the area's {planned} tiles")
+                bad.append(f"run {i + 1}: the stores list {entries} of the area's {planned} tiles")
             if w.get("kind") != "cold":
                 bad.append(f"run {i + 1}: the start was {w.get('kind')}, not cold")
             if abs((cam.get("zoom") or 0) - 14) > 0.01:
@@ -541,27 +670,30 @@ def step_held_view(ctx):
 
 # T593
 def step_clear_restart(ctx):
-    """A circle, every tile cleared, the same circle again, the process stopped before the index is written, and a start: the
+    """Loose tiles, every one cleared, the same tiles again, the process stopped before the index is written, and a start: the
     index lists every file of the store, nothing walked, and a clear then leaves none. Tried again when the app's own write of
-    the index (every 5 minutes) fell in between, since the start then reads no clear and proves nothing."""
+    the index (every 5 minutes) fell in between, since the start then reads no clear and proves nothing. T572a: made-up tiles, put
+    through the cache as the map's are, since a circle's are in blocks now."""
     runs, bad = [], ["the index was written between the clear and the stop each time"]
     for _ in range(3):
-        ctx.only("A")
+        ctx.clear()
+        ctx.fill(FILL)
         ctx.save_index()  # the journal starts here: on a new store there is none yet
         ctx.clear()
-        planned = ctx.download("A")[1]["planned"]
+        ctx.fill(FILL)
+        planned = FILL
         ctx.look(14)
         ctx.still()
-        files, pinned = ctx.store(), ctx.pinned()
+        files = ctx.store()
         ctx.dev.restart()
         ctx.ready()
         ctx.still()
         after, cache = ctx.store(), ctx.ask("/debug/cache")["online"]
         load = cache["snapshot"].get("journal", {}).get("load") or {}
         r = {"planned": planned, "files": len(files), "filesAfter": len(after), "indexEntries": cache["entries"], "replayed": load.get("records"),
-             "journals": load.get("journals"), "fromSnapshot": cache.get("fromSnapshot"), "pinnedBefore": pinned, "pinnedAfter": ctx.pinned()}
+             "journals": load.get("journals"), "fromSnapshot": cache.get("fromSnapshot")}
         runs.append(r)
-        if (r["replayed"] or 0) < 2 * planned:  # a removal and a put for each tile of the circle
+        if (r["replayed"] or 0) < 2 * planned:  # a removal and a put for each tile
             continue
         ctx.ask("/online/cache/clear?pinned=1", "POST", 300)
         r["leftByClear"] = len(ctx.store())
@@ -696,7 +828,7 @@ def step_area_readers(ctx):
         ctx.ready()
         area = ctx.ask(f"/areas/download?parts=before&state=partial&around={beyond[0]},{beyond[1]}&radiusM=4000&detail={DETAIL}&name=T567-edge", "POST", 120)["id"]
         ctx.ask(f"/areas/{area}/retry", "POST", 120)  # as Ctx.download: without the country's roads row
-        ctx.until("the area past the edge", lambda: (lambda d: d.get("id") == area and d.get("state") == "done")(ctx.ask("/areas/download")), 900, 1)
+        ctx.whole(area, "the area past the edge")
         fx.network(dev, False)
         ctx.ask("/settings?server=", "POST")
         dev.restart()
@@ -737,7 +869,7 @@ def step_area_readers(ctx):
         # A download cut short: its tiles are drawn, so they are credited. The camera goes there with the network off.
         area = ctx.ask("/areas/download?parts=before&state=partial&" + here, "POST", 120)["id"]
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
-        ctx.until("the first tiles, with water on the route", lambda: (ctx.ask("/areas/download").get("fetched") or 0) > 60 and water_count(), 120, 0.2)
+        ctx.until("the first tiles, with water on the route", lambda: (lambda d: d.get("id") == area and (d.get("fetched") or 0) > 60)(ctx.ask("/areas/download")) and water_count(), 120, 0.2)
         ctx.ask("/areas/download", "DELETE")
         ctx.until("the download's stop", lambda: ctx.ask("/areas/download").get("state") in ENDED, 60)
         time.sleep(6)  # the row asks every 2 s, and the answer under it is made again at most every 2 s
@@ -752,7 +884,7 @@ def step_area_readers(ctx):
         fx.network(dev, True)
         ctx.ready()
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
-        ctx.until("the area", lambda: (lambda d: d.get("id") == area and d.get("state") == "done")(ctx.ask("/areas/download")), 900, 1)
+        ctx.whole(area, "the area")
         ctx.ask("/online/cache/clear", "POST", 300)  # only what the area holds
         fx.network(dev, False)
         dev.restart()  # no tile fetched in this process: the credit has nothing but the copies to go by
@@ -1245,8 +1377,8 @@ def on_use_problems(r):
 class OnUse:
     """The hike of USE_HIKE over the circles W and E, and what the app shows and builds meanwhile."""
 
-    def __init__(self, ctx):
-        self.ctx, self.ids = ctx, ctx.only("W", "E")
+    def __init__(self, ctx, ids=None):
+        self.ctx, self.ids = ctx, ids or ctx.only("W", "E")
         self.had = set(USE_AREAS)  # the blocks that may have a piece: the areas' own, and each a route asked for
 
     def fresh(self):
@@ -1497,17 +1629,21 @@ def step_pieces_waits(ctx):
         ctx.ask("/route/clear", "POST")
         ctx.ask("/settings?keepMapsUpToDate=auto", "POST")  # setup's is tap, under which none runs
         for i in u.ids.values():
-            ctx.ask(f"/areas/fixture/older?id={i}&cells=1000", "POST", 120)
+            ctx.ask(f"/areas/fixture/older?id={i}&blocks=1000", "POST", 120)
         check = ctx.ask("/areas/refresh?now=1", "POST", 300)
-        ctx.until("the refresh's end", lambda: ctx.ask("/areas/download").get("state") in (None, "idle", *ENDED), 600, 1.0)
-        job = ctx.ask("/areas/download")
+
+        def renewed():
+            d = ctx.ask("/areas/download")
+            over = d.get("refresh") and d.get("state") in ENDED and not (d.get("loop") or {}).get("busy")
+            return d if over and all((ctx.ask(f"/areas/{i}").get("standing") or {}).get("newer") == 0 for i in u.ids.values()) else None
+        job = ctx.until("the refresh's end", renewed, 600, 1.0)
         ctx.ask("/settings?keepMapsUpToDate=tap", "POST")
         r["same"] = {"ran": bool(job.get("refresh")), "job": {k: job.get(k) for k in ("name", "state", "fetched", "alreadyCached", "missing", "refresh")}, "check": check.get("check"), **u.after(u.hike())}
 
         u.fixture("refreshed", USE_BLOCKS)
         for i in u.ids.values():
             ctx.ask(f"/areas/{i}/retry", "POST", 120)
-            ctx.until("the Update", lambda: (lambda d: d.get("id") == i and d.get("state") in ENDED)(ctx.ask("/areas/download")), 600, 1.0)
+            ctx.ended(i, "the Update", 600, 1.0)
         r["tapped"] = u.after(u.hike())
 
         ctx.ask("/route/clear", "POST")
@@ -1796,9 +1932,7 @@ class Search:
         ctx = self.ctx
         a = ctx.ask(f"/areas/download?parts=before&state=partial&around={centre[0]},{centre[1]}&radiusM={radius}&minZoom=8&maxZoom=14&demMaxZoom=8&name=T580", "POST", 120)["id"]
         ctx.ask(f"/areas/{a}/retry", "POST", 120)  # as Ctx.download: without the country's roads row
-        d = ctx.until("the circle's download", lambda: (lambda d: d if d.get("id") == a and d.get("state") in ENDED else None)(ctx.ask("/areas/download")), 900, 1)
-        if d["state"] != "done" or d.get("failed"):
-            raise RuntimeError(f"the circle: {d['state']}, failed {d.get('failed')}: {d.get('error')}")
+        ctx.whole(a, "the circle")
         return a
 
     def as_before(self, *queries):
@@ -2193,11 +2327,1917 @@ def step_search_other_server(ctx):
 # end T580
 
 
+# T572a
+OPEN_TILES = 3 * 85  # what a kill may lose: the three blocks in memory at once
+STOP_AT = 150  # tiles fetched before the stop and before the kill
+
+
+# Of a 5 km circle, the tiles below its own zooms (map 0 to 7, elevation 0 to 5): `GET /blocks?area=` counts them as wanted and `none`, as
+# the pins hold them when a view brought them; no download asks for them. T572b: those of a view lie loose, or the mover put them in blocks.
+OVERVIEW = {"osm": 56, "dem": 38}
+
+
+def blocks_problems(r):
+    """What a stopped, killed and finished download left wrong in its blocks."""
+    out = []
+    if r["stop"]["there"] < r["stop"]["fetched"]:
+        out.append(f"a stop kept {r['stop']['there']} of {r['stop']['fetched']} tiles fetched")
+    if r["kill"]["lost"]:
+        out.append(f"a kill lost {r['kill']['lost']} tiles that were in the store")
+    if r["fetchedInAll"] - r["tiles"] > OPEN_TILES:
+        out.append(f"{r['fetchedInAll']} tiles fetched for {r['tiles']}: more than a kill loses came twice")
+    for route in ("osm", "dem"):
+        a = r["area"].get(route) or {}
+        units = (a.get("blocks") or 0) + (a.get("trunkTiles") or 0)
+        if not units or a.get("whole") != units - (a.get("none") or 0) or a.get("staged") or (a.get("none") or 0) > OVERVIEW[route]:
+            out.append(f"{route}: {a.get('whole')} of {units} blocks whole, {a.get('staged')} aside, {a.get('none')} not there")
+        if (a.get("loose") or 0) > OVERVIEW[route]:  # that none of them is one the download takes, the mark below says
+            out.append(f"{route}: {a['loose']} tiles of the area are loose")
+        if len(a.get("versions") or {}) != 1:
+            out.append(f"{route}: held in the copies {sorted(a.get('versions') or {})}")
+    if r["area"].get("blocksOnly") is not True:
+        out.append("the area has no mark of being in blocks alone")
+    if r["again"].get("fetched") != 0:
+        out.append(f"the same area again fetched {r['again'].get('fetched')} tiles")
+    if abs((r["offline"]["routeM"] or 0) - PIECES_HIKE_M) > 0.02 * PIECES_HIKE_M:
+        out.append(f"with no network the hike is {r['offline']['routeM']} m, not {PIECES_HIKE_M}")
+    if not r["offline"]["found"]:
+        out.append("with no network the search finds nothing")
+    if r["viewed"]["before"] != r["viewed"]["after"]:
+        out.append("viewing inside the area changed what is used there")
+    less_ = r["lessDetail"]
+    if not less_["tilesDeleted"] or any(not 0 <= (less_[k].get("tiles") or 0) - (less_[k].get("inBlocks") or 0) <= OVERVIEW[k] for k in OVERVIEW):
+        out.append(f"less detail: {less_}")
+    if r["disk"]["listed"] != r["disk"]["files"]:
+        out.append(f"the blocks are {r['disk']['files']} bytes on disk and listed as {r['disk']['listed']}")
+    return out
+
+
+def step_blocks_area(ctx):
+    """An area downloaded into blocks, stopped and killed on the way: nothing fetched twice but what was in memory, everything of it in
+    blocks at the end; drawn, routed and searched with no network; viewing in it changes nothing; less detail cuts the blocks."""
+    dev = ctx.dev
+    ctx.clear()
+    area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("W"), "POST", 120)["id"]
+
+    def job():
+        d = ctx.ask("/areas/download")
+        return d if d.get("id") == area and not (d.get("state") in ENDED and tapped(d, area)) else {}
+
+    def going():
+        d = job()
+        if d.get("state") in ENDED:
+            raise RuntimeError(f"the download ended before the stop: {d.get('state')} {d.get('error')}")
+        return d if (d.get("fetched") or 0) >= STOP_AT else None
+
+    def start():
+        _, _, err = dev.call(f"/areas/{area}/retry", "POST", 120)
+        if err and not job():  # after a start the app may go on by itself in between
+            raise RuntimeError(f"the download's start: {err}")
+
+    def ended():
+        return ctx.ended(area, "the download's end", 900)
+
+    start()
+    ctx.until("the first tiles", going, 180, 0.2)
+    ctx.ask("/areas/download", "DELETE")
+    first = ended()
+    stop = {"state": first["state"], "fetched": first["fetched"], "there": len(ctx.blocks())}
+
+    start()
+    ctx.until("more tiles", going, 180, 0.2)
+    seen, last = ctx.blocks(), job()
+    dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)
+    dev.restart()
+    ctx.ready()
+    kill = {"fetched": last["fetched"], "lost": len(less(seen, ctx.blocks()))}
+    if not job():  # else the app went on by itself
+        start()
+    done = ended()
+    if done["state"] != "done" or done.get("failed"):
+        raise RuntimeError(f"after the kill: {done['state']}, failed {done.get('failed')}: {done.get('error')}")
+    r = {"stop": stop, "kill": kill, "fetchedInAll": first["fetched"] + last["fetched"] + done["fetched"], "tiles": len(ctx.blocks()), "standing": ctx.ask(f"/areas/{area}").get("standing"),
+         "area": ctx.ask(f"/blocks?area={area}", timeout=120)["area"]}
+    start()
+    r["again"] = {k: v for k, v in ended().items() if k in ("state", "fetched", "alreadyCached", "error")}
+
+    ctx.download("E")
+    a, b = PIECES_HIKE
+    net = fx.network(dev, False)
+    if not net["ok"]:
+        raise RuntimeError(f"the network is not off: {net}")
+    try:
+        ctx.ask(f"/camera?lat={a[0]}&lon={a[1]}&zoom=13", "POST")
+        ctx.still()
+        png = ctx.png("blocks-area")
+        j = ctx.ask(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait=300000", "POST", 330)
+        hits = ctx.until("a place found", lambda: (dev.call(f"/search?q=Longmire&lat={a[0]}&lon={a[1]}", "GET", 60)[1] or {}).get("hits"), 120, 2.0)  # 503 while the areas' index loads
+        r["offline"] = {"routeM": (j.get("route") or {}).get("distanceM"), "found": [h.get("name") for h in hits][:3]}
+        ctx.ask("/route/clear", "POST")
+    finally:
+        on = fx.network(dev, True)
+    if not on["ok"]:
+        raise RuntimeError("the network did not come back")
+    ctx.ready()
+
+    def used():
+        h = ctx.ask(f"/holdings?z=14&lat={a[0]}&lon={a[1]}")
+        return {k: [(h.get(k) or {}).get("serves"), ((h.get(k) or {}).get("pick") or {}).get("copy")] for k in ("vector", "dem")}, (ctx.ask("/route/status").get("pieces") or {}).get("built")
+    before = used()
+    for zoom in (15, 14, 12):
+        ctx.ask(f"/camera?lat={a[0]}&lon={a[1]}&zoom={zoom}", "POST")
+        ctx.still()
+    r["viewed"] = {"before": before, "after": used()}
+
+    files = sum(n for n, _ in listing(*dev.runas(stat_all(BLOCKS), timeout=120)).values())
+    s = ctx.ask("/blocks")
+    r["disk"] = {"files": files, "listed": s["osm"]["bytes"] + s["dem"]["bytes"] + s["staged"]["bytes"]}
+
+    cut = ctx.ask(f"/areas/{area}/detail?level=less", "POST", 300)
+    now = ctx.ask(f"/blocks?area={cut.get('id') or area}", timeout=120)["area"]
+    r["lessDetail"] = {"tilesDeleted": cut.get("tilesDeleted"), "osm": now["osm"], "dem": now["dem"]}
+    bad = blocks_problems(r)
+    return {**r, "png": png, "error": "; ".join(bad) or None, "ok": not bad}
+# end T572a
+
+
+# T572b
+MOVE_HOLD = 150  # loose tiles gone when the mover is held in the middle of a block, for a kill -9
+MOVE_VIEWS = (14, 13)  # the frames' zooms at circle W's centre: each view lies inside the circle
+MOVE_MARKS = ["blocksOnly", "moved"]  # of an area's record, once its tiles are in blocks
+MOVE_BYTES_SHARE = 0.02  # of an area's size that Offline maps may show otherwise after the move
+MOVE_FRAME_SHARE = 0.002  # of a frame's sampled points that may differ while the same tiles draw it
+MOVE_LONG = 5000  # blocks of the long step
+MOVE_WATCH_S = 120  # how long it is watched on and off the screen
+MOVED = ("done", "ended", "off", "failed")  # GET /blocks move.state: it does no more by itself
+
+
+def block_tiles(data):
+    """The tiles of a block file (docs/reference/block-format.md), read here and not by the app: [(z, x, y, ext, bytes)] and the copy's name."""
+    magic, version, kind, layer, z0, _, x0, y0 = struct.unpack(">4sIBBBBII", data[:20])
+    if magic != b"DYBK" or version != 1 or kind != 1:
+        raise ValueError(f"no block of version 1: {magic!r} {version} {kind}")
+    entry = struct.unpack(">H", data[22:24])[0]
+    length, entries, record, index = struct.unpack(">QIIQ", data[32:56])
+    if length != len(data):
+        raise ValueError(f"{len(data)} bytes of {length}")
+    meta = json.loads(data[index + entries * entry:index + entries * entry + record])
+    copy = meta["dataset"] + (f"@{meta['version']}" if meta.get("version") else "")
+    out, n, z = [], 0, z0
+    while n < entries:
+        side = 1 << (z - z0)
+        for i in range(side * side):
+            at, size, _, state = struct.unpack(">QIIB", data[index + (n + i) * entry:index + (n + i) * entry + 17])
+            if state == 1:
+                out.append((z, x0 * side + i % side, y0 * side + i // side, {1: "pbf", 2: "png"}[layer], data[at:at + size]))
+        n, z = n + side * side, z + 1
+    return copy, out
+
+
+def tiles_on_disk(tar):
+    """Every tile of a tar of the two stores (its bytes, or a stream of them) by the name it has loose: {key: {"loose": hash or None, "blocks": [hashes], "deep": n}}.
+    `deep` counts block files that have it below the depth their name says: the app does not read it there.
+    A staged file is read by its own index, whatever depth it names: it may hold tiles below it."""
+    out = {}
+
+    def at(key):
+        return out.setdefault(key, {"loose": None, "blocks": [], "deep": 0})
+    with tarfile.open(fileobj=io.BytesIO(tar) if isinstance(tar, bytes) else tar, mode="r|") as t:
+        for m in t:
+            if not m.isfile() or m.name.endswith(".tmp"):
+                continue
+            data = t.extractfile(m).read()
+            if m.name.startswith(STORE + "/"):
+                at(m.name[len(STORE) + 1:])["loose"] = hashlib.sha256(data).hexdigest()
+            elif m.name.startswith(BLOCKS + "/") and "/aside/" not in m.name and m.name.endswith(".dyb1"):
+                copy, tiles = block_tiles(data)
+                depth = m.name.rsplit("/", 1)[-1].split("_")[1]  # n: kept aside, read by what it holds
+                for z, x, y, ext, b in tiles:
+                    tile = at(f"{copy}/{z}/{x}/{y}.{ext}")
+                    if "/staging/" not in m.name and depth != "n" and z > int(depth):
+                        tile["deep"] += 1
+                    else:
+                        tile["blocks"].append(hashlib.sha256(b).hexdigest())
+    return out
+
+
+def kept(before, now):
+    """What became of the tiles [before] a move: gone, changed (other bytes alone, or any other bytes in a block, whatever lies loose beside
+    it: the app reads the block), where they are, and how many of those gone lie in a block below the depth its name says (`deep`): on the
+    disk, and lost to the app."""
+    lost, changed, loose, blocks, both, deep = [], [], 0, 0, 0, 0
+    for k, b in before.items():
+        want = {b["loose"], *b["blocks"]} - {None}
+        n = now.get(k) or {"loose": None, "blocks": []}
+        here = {n["loose"], *n["blocks"]} - {None}
+        if not here:
+            lost.append(k)
+            deep += bool(n.get("deep"))
+        elif not want & here or set(n["blocks"]) - want:
+            changed.append(k)
+        loose += n["loose"] is not None and not n["blocks"]
+        blocks += bool(n["blocks"]) and n["loose"] is None
+        both += bool(n["blocks"]) and n["loose"] is not None
+    return {"of": len(before), "lost": len(lost), "changed": len(changed), "examples": (lost + changed)[:5], "loose": loose, "blocks": blocks, "both": both, "deep": deep}
+
+
+def stays(viewed, now):
+    """The map and elevation tiles that lie loose and in no block, by route: how many of them the phone had before the stopped area was made
+    ([viewed], names as [tiles_on_disk] has them), and how many came since. The mover takes a stopped area's tiles where its download fetched
+    them; one that the map had fetched for a view stays loose. Contour tiles are no area's."""
+    out = {k: {"before": 0, "since": 0, "examples": []} for k in ("osm", "dem")}
+    for k, t in now.items():
+        if not t["loose"] or t["blocks"] or k.split("/")[-4].startswith("contours"):
+            continue
+        s = out["dem" if k.endswith(".png") else "osm"]
+        if k in viewed:
+            s["before"] += 1
+        else:
+            s["since"] += 1
+            s["examples"] = (s["examples"] + [k])[:3]
+    return out
+
+
+def shown_problems(was, now, when):
+    """What the app says of the areas otherwise than the earlier release did: their rows, coverage, and the chip and holders offline."""
+    out = []
+    for name, a in was["areas"].items():
+        b = now["areas"].get(name)
+        if b is None:
+            out.append(f"{when}: no row for {name}")
+            continue
+        out += [f"{when}: {name}: {k} {b.get(k)}, not {a.get(k)}" for k in ("state", "have", "share") if b.get(k) != a.get(k)]
+        if abs((b.get("bytes") or 0) - (a.get("bytes") or 0)) > MOVE_BYTES_SHARE * max(1, a.get("bytes") or 0):
+            out.append(f"{when}: {name}: {b.get('bytes')} bytes, not {a.get('bytes')}")
+    for zoom, a in was["views"].items():
+        b = now["views"].get(zoom) or {}
+        # the process that fetched an area's tile for a view calls it "viewed earlier" until it ends; the next one says where it is
+        out += [f"{when}, z{zoom}: the {k} is {b.get(k)}, not {a.get(k)}" for k in a if b.get(k) != a.get(k) and (k, a.get(k), b.get(k)) != ("chip's source", "viewed earlier", "on this phone")]
+    return out
+
+
+def move_problems(r):
+    """What the move of an earlier release's tiles got wrong (tools/test_areas_part.py)."""
+    out, o = [], r["older"]
+    if not r["before"]["loose"] or r["before"]["blocks"]:
+        out.append(f"the earlier release left {r['before']}: nothing to move")
+    for i, k in enumerate(r["kills"]):
+        if k["lost"] or k["changed"]:
+            out.append(f"kill {i + 1}: {k['lost']} tiles gone, {k['changed']} with other bytes: {k['examples']}")
+        if not k["blocks"] or not k["loose"] + k["both"]:
+            out.append(f"kill {i + 1} was not in the middle: {k['blocks']} tiles in blocks, {k['loose'] + k['both']} loose")
+    for when in ("after", "again"):
+        a = r[when]
+        if a["lost"] or a["changed"]:
+            out.append(f"{when}: {a['lost']} tiles gone, {a['changed']} with other bytes: {a['examples']}")
+        if a["unseen"]:
+            out.append(f"{when}: the app does not find {a['unseen']} of the tiles")
+        if a["state"] != "done" or a["left"]:
+            out.append(f"{when}: the move ended as {a['state']} ({a['why']}), left {a['left']}")
+        if a.get("loop"):
+            out.append(f"{when}: the loop did not come to rest after the move: {a['loop']}")
+        for route in ("osm", "dem"):
+            if a["areas"]["finished"][route]["loose"]:
+                out.append(f"{when}: {a['areas']['finished'][route]['loose']} {route} tiles of the finished area are loose")
+            s = a["stay"][route]
+            since = max(s["since"], a["areas"]["stopped"][route]["loose"] - s["before"])  # the files, and the app's own count
+            if since:
+                out.append(f"{when}: {since} {route} tiles fetched since the stopped area was made are loose: {s['examples']}")
+        if a["areas"]["finished"]["blocksOnly"] is not True:
+            out.append(f"{when}: the finished area has no mark of being in blocks alone")
+        if a["areas"]["stopped"]["blocksOnly"] is True:
+            out.append(f"{when}: the area stopped part way is marked as whole")
+    for when, now in r["shown"].items():
+        out += shown_problems(r["shown"]["before"], now, when)
+    if any(any(n.values()) for n in r["asked"]):
+        out.append(f"the phone asked for tiles after the upgrade: {r['asked']}, a process each")
+    if any(r["pieces"]):
+        out.append(f"routing pieces were built: {r['pieces']}, a process each")
+    if not r["searchHeld"]["planned"]:
+        out.append("no search shard before the move's end: it proves nothing of them")
+    for k, says in (("searchBuilt", "by the move"), ("searchAfter", "at the start after it")):
+        if r[k]["rebuilt"]:
+            out.append(f"{r[k]['rebuilt']} search shards built again {says}")
+    if not o["fetchedAgain"] or r["twins"]["freed"]["tiles"] < 0.9 * o["fetchedAgain"]:  # a view may load a few
+        out.append(f"the older release fetched {o['fetchedAgain']} tiles again, {r['twins']['freed']} went")
+    if r["twins"]["left"]:
+        out.append(f"{r['twins']['left']} tiles are there twice at the end")
+    for when, m in r["routeM"].items():
+        if not m or abs(m - r["routeM"]["before"]) > 1:
+            out.append(f"{when}: the hike is {m} m, not {r['routeM']['before']}")
+    if r["found"] != SHARDS_NAMES["W"]:
+        out.append(f"the search finds {r['found']}, not {SHARDS_NAMES['W']}")
+    for f in r["frames"]:
+        if f["differs"] > MOVE_FRAME_SHARE:
+            out.append(f"{f['when']}: the frame at z{f['zoom']} differs in {f['differs']:.1%} of its points")
+        out += [f"{f['when']}, z{f['zoom']}: {p}" for p in f["problems"]]
+    if o["crashes"] or not o["opened"]:
+        out.append(f"the older release over it: opened {o['opened']}, crashes {o['crashes'][:2]}")
+    if o["rows"] != r["rows"]:
+        out.append(f"the older release lists {o['rows']}, not {r['rows']}")
+    if o["cells"]["state"] != "ready" or not o["cells"]["records"]:
+        out.append(f"the older release reads the cell ledger as {o['cells']}")
+    if o["marks"]:
+        out.append(f"the older release's save kept the marks {o['marks']}: what it fetches would not be looked for")
+    for k, when in (("marks", "after the move"), ("marksAgain", "after the second upgrade")):
+        if r[k] != MOVE_MARKS:
+            out.append(f"the marks {when} are {r[k]}, not {MOVE_MARKS}")
+    return out
+
+
+def asked_of(f):
+    """What a process asked the source for ([f]: `GET /online` `fetcher`), by how it was answered, and `why` it failed. The looks whether the
+    source is there, or has a newer version, are no request for a tile."""
+    why = [e for e in f.get("recentErrors") or [] if not e.startswith(("unreachable: probe:", "unreachable: version:"))]
+    versions = sum(1 for e in f.get("recentErrors") or [] if e.startswith("unreachable: version:"))
+    return {"got": f["fetches"], "none": f["notFound"], "failed": max(0, f["errors"] - f["probeFailures"] - versions), "why": why}
+
+
+def at_rest(d):
+    """T573a: whether the loop that fetches and deletes ([d]: `GET /areas/download`) has nothing under way. An older release has no loop."""
+    loop = d.get("loop") or {}
+    return not loop.get("busy") and not loop.get("releases")
+
+
+def move_notes(r):
+    """What is no fault and worth a line: the viewed tiles in the stopped area that the mover leaves loose ([stays])."""
+    return [f"{when}: {s['before']} {route} tiles that were on the phone before the stopped area was made stay loose"
+            for when in ("after", "again") for route, s in r[when]["stay"].items() if s["before"]]
+
+
+class TilesGone(Exception):
+    """A tile the phone had is gone or has other bytes: the phone stays as it is, for whoever looks into it."""
+
+
+class Move:
+    """The mover, asked over the routes, and the phone's files, read past the app."""
+
+    def __init__(self, ctx):
+        self.ctx, self.dev, self.tar, self.twins, self.tiles = ctx, ctx.dev, None, None, None
+
+    def safe(self, before, when, whole=True):
+        """[kept] now, the app stopped. Where a tile is gone or changed the stores go to the PC, nothing on the phone is touched any more
+        (Ctx.keep) and the step ends."""
+        self.tiles = self.disk(whole)
+        k = kept(before, self.tiles)
+        if k["lost"] or k["changed"]:
+            self.ctx.keep = f"{when}: {k['lost']} tiles gone ({k['deep']} of them below their file's depth), {k['changed']} with other bytes: {k['examples']}"
+            if self.tar:
+                path = os.path.join(self.ctx.out_dir, "blocks-move-stores.tar")
+                with open(path, "wb") as fh:
+                    fh.write(self.tar)
+                self.ctx.keep += f"; the stores: {path}"
+            raise TilesGone(self.ctx.keep)
+        return k
+
+    def unseen(self, before):
+        """How many of the tiles the app itself does not list, loose or in a block."""
+        there = self.ctx.everything()
+        return sum(1 for k in before if f"{STORE}/{k}" not in there)
+
+    def areas(self):
+        """The areas as Offline maps and their coverage show them."""
+        rows = {x.get("name"): x for x in self.ctx.ask("/areas/rows").get("rows") or [] if not x.get("pack")}
+        out = {}
+        for a in self.ctx.tile_areas():
+            c, x = a.get("coverage") or {}, rows.get(a.get("name")) or {}
+            out[a.get("name")] = {"state": x.get("state"), "detail": x.get("detail"), "bytes": x.get("bytes"), "have": c.get("have"), "share": c.get("share")}
+        return out
+
+    def view(self, lat, lon, zoom):
+        """What the chip says of the view on the screen, and which kind of map answers for its middle."""
+        chip = self.ctx.ask("/online").get("chip") or {}
+        h = self.ctx.ask(f"/holdings?z={zoom}&lat={lat}&lon={lon}")
+        return {**{f"chip's {k}": chip.get(k) for k in ("word", "source", "dot")}, **{f"{k} holder": (h.get(k) or {}).get("servesKind") for k in ("vector", "dem")}}
+
+    def marks(self, area=None):
+        """Which marks any area has in the files of the list, or those of [area] (its name) alone, read past the app."""
+        if area:
+            code, out = self.dev.runas("cat files/areas/wants.json", timeout=60)
+            wants = [] if code else [w for w in json.loads(out).get("wants") or [] if w.get("name") == area]
+            if len(wants) != 1:
+                raise RuntimeError(f"{len(wants)} areas named {area} in wants.json, exit {code}")
+            return sorted(set(re.findall(r'"(blocksOnly|moved)": true', json.dumps(wants[0]))))
+        code, out = self.dev.runas("cat files/areas/*.json", timeout=60)
+        if code:
+            raise RuntimeError(f"reading the areas' files: {out.strip()[:200]}")
+        return sorted(set(re.findall(r'"(blocksOnly|moved)"\s*:\s*true', out)))
+
+    def now(self):
+        return self.ctx.ask("/blocks").get("move") or {}
+
+    def ended(self, timeout=1800):
+        return self.ctx.until("the move's end", lambda: (lambda m: m if m.get("state") in MOVED else None)(self.now()), timeout, 1.0)
+
+    def rested(self, timeout=120):
+        """T573a: the loop waits for the move and then looks at the areas: None once it rests, else what it is at after [timeout] seconds."""
+        end = time.time() + timeout
+        while True:
+            d = self.ctx.ask("/areas/download")
+            if at_rest(d):
+                return None
+            if time.time() > end:
+                return d["loop"]
+            time.sleep(0.5)
+
+    def disk(self, whole=True):
+        """[tiles_on_disk], the app stopped: nothing may be written meanwhile. [whole]: the tar is kept, in memory; else it is read as it comes."""
+        self.dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)
+        _, out = self.dev.runas(f"for d in {STORE} {BLOCKS}; do [ -d $d ] && echo $d; done", timeout=30)
+        roots = [d for d in (STORE, BLOCKS) if d in out.split()]
+        if STORE not in roots:
+            raise RuntimeError(f"no tile store on the phone: {out.strip()[:200]}")
+        cmd = [self.dev.exe, "-s", self.dev.serial, "exec-out", f"run-as {fx.PACKAGE} tar -cf - {' '.join(roots)}"]
+        if not whole:
+            self.tar, listed = None, self.ctx.store()
+            with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
+                now = tiles_on_disk(p.stdout)
+                p.stdout.read()  # what the tar pads its end with
+            short = [k for k in listed if (now.get(k[len(STORE) + 1:]) or {}).get("loose") is None]
+            if p.returncode or short:
+                raise RuntimeError(f"reading the stores: exit {p.returncode}, {len(short)} files of the list did not come: {short[:3]}")
+            return now
+        p = subprocess.run(cmd, capture_output=True, timeout=600)
+        if p.returncode or not p.stdout:
+            raise RuntimeError(f"reading the stores: exit {p.returncode} {p.stderr.decode('utf-8', 'replace')[:200]}")
+        self.tar = p.stdout
+        now = tiles_on_disk(p.stdout)
+        self.twins = sum(1 for t in now.values() if t["loose"] and (t["blocks"] or t["deep"]))
+        return now
+
+    def install(self, apk):
+        """[apk] over what is there, a lower version too, and started. The data stays. The older release only where no public host can be found
+        from the phone (T573b): it asks the public map's host for its description whatever address it was given."""
+        older = apk == self.ctx.old_apk
+        if older:
+            self.ctx.names.off()
+            self.ctx.older = True
+        code, out = self.dev.adb("install", "-r", "-d", apk, timeout=600)
+        if code or "Success" not in out:
+            raise RuntimeError(f"installing {os.path.basename(apk)}: {out.strip()[-300:]}")
+        self.ctx.older = older
+        self.dev.restart()
+
+    def installed(self):
+        """The APK on the phone, copied to the PC."""
+        _, out = self.dev.shell(f"pm path {fx.PACKAGE}", timeout=30)
+        paths = [ln[8:].strip() for ln in out.splitlines() if ln.startswith("package:")]
+        if len(paths) != 1:
+            raise RuntimeError(f"the installed APK: {out.strip()[:200]}")
+        apk = os.path.join(self.ctx.out_dir, "installed.apk")
+        code, out = self.dev.adb("pull", paths[0], apk, timeout=300)
+        if code:
+            raise RuntimeError(f"copying the installed APK: {out.strip()[-200:]}")
+        return apk
+
+    def hold(self):
+        """Held in the middle of a block."""
+        def asked():
+            st, j, err = self.dev.call(f"/blocks/move?holdAfter={MOVE_HOLD}", "POST", 30)
+            return j if st == 200 else None  # 409 before the first screen
+        self.ctx.until("the mover", asked, 60, 0.2)
+
+        def held():
+            m = self.now()
+            if m.get("state") in MOVED:
+                raise RuntimeError(f"the move was over before it was held: {m.get('state')} {m.get('why')}")
+            return m if m.get("held") else None
+        return self.ctx.until("the mover held", held, 600, 0.5)
+
+    def kill(self):
+        self.dev.runas(f"kill -9 $(pidof {fx.PACKAGE})", timeout=30)
+        self.ctx.until("the process gone", lambda: not fx.ad.app_pid(self.dev.exe, self.dev.serial, fx.PACKAGE), 20)
+
+    def used(self):
+        """What this process asked the source for, by how it was answered (the look whether it is there is no request for a tile), and the pieces it built."""
+        f, s = self.ctx.ask("/online").get("fetcher") or {}, self.ctx.ask("/route/status").get("pieces") or {}
+        return asked_of(f), s.get("built")
+
+    def tiles_since(self, ms):
+        """The map's own tile requests from the phone's clock [ms] on."""
+        lines = self.ctx.ask("/stats/requests?limit=4096").get("lines") or []
+        return [ln for ln in lines if ln.get("route") in ("dem", "osm") and iso_ms(ln["ts"]) >= ms]
+
+    def clock(self):
+        return int(self.dev.shell("date +%s%N", timeout=30)[1].strip()) / 1e6
+
+    def rows(self):
+        return sorted([r.get("name"), r.get("state")] for r in self.ctx.tile_areas())
+
+    def of(self, area):
+        a = self.ctx.ask(f"/blocks?area={area}", timeout=300)["area"]
+        return {"blocksOnly": a["blocksOnly"], **{k: {n: a[k].get(n) for n in ("tiles", "inBlocks", "aside", "loose", "whole", "staged", "none", "blocks", "trunkTiles")} for k in ("osm", "dem")}}
+
+
+def step_blocks_move(ctx):
+    """The tiles an earlier release (--old-apk, a debug build) left loose, into blocks: a finished area and one stopped part way, its
+    app upgraded, the process killed twice in the middle of a block. Every tile is there afterwards with its bytes, read from the files;
+    nothing is asked for, no routing piece built, no search index built again; the same frames, chip, rows and coverage. Then that release
+    over it, which drops the marks, and the upgrade once more. Without the option it does not run. A tile gone or changed ends the part,
+    and the phone is left as it is."""
+    if not ctx.old_apk:
+        return {"skipped": "no --old-apk", "error": None, "ok": None}
+    dev, mv = ctx.dev, Move(ctx)
+    lat, lon = CIRCLES["W"]
+    a, b = USE_IN_W
+
+    def look(zoom):
+        ctx.ask(f"/camera?lat={lat}&lon={lon}&zoom={zoom}", "POST")
+        ctx.still()
+
+    def hike():
+        j = ctx.ask(f"/route?from={a[0]},{a[1]}&to={b[0]},{b[1]}&mode=hike&wait=300000", "POST", 330)
+        ctx.ask("/route/clear", "POST")
+        return (j.get("route") or {}).get("distanceM")
+
+    ctx.clear()
+    ctx.wipe()
+    new = mv.installed()
+    r = {"kills": [], "asked": [], "pieces": [], "frames": [], "routeM": {}, "shown": {}}
+    first = {}
+
+    def pictures(when):
+        """The views with no network: against the first ones the new app drew, and every tile from the phone. The earlier release may draw
+        them otherwise, so its frames are kept to be looked at; what it says of the areas is what must stay ([shown_problems])."""
+        shown = r["shown"][when] = {"areas": mv.areas(), "views": {}}
+        net = fx.network(dev, False)
+        if not net["ok"]:
+            raise RuntimeError(f"the network is not off: {net}")
+        try:
+            for zoom in MOVE_VIEWS:
+                was = (ctx.ask("/online").get("fetcher") or {}).get("fetches")
+                since, t0 = mv.clock(), time.time()
+                look(zoom)
+                path = ctx.png(f"blocks-move-{when}-z{zoom}")
+                with open(path, "rb") as fh:
+                    shot = frames.decode_png(fh.read())
+                differs = 0.0 if when == "before" else frames.changed_share(first.setdefault(zoom, shot), shot)
+                shown["views"][str(zoom)] = mv.view(lat, lon, zoom)
+                now = (ctx.ask("/online").get("fetcher") or {}).get("fetches")
+                bad = {}
+                for ln in mv.tiles_since(since):
+                    if str(ln.get("status")) != "200" or ln.get("widerZoom") is not None:
+                        bad[ln.get("path")] = ln.get("status")
+                r["frames"].append({"when": when, "zoom": zoom, "differs": differs, "png": path, "ms": round((time.time() - t0) * 1000),
+                                    "problems": ([f"tiles not answered whole: {dict(list(bad.items())[:3])}"] if bad else []) + ([f"{now - was} tiles fetched"] if now != was else [])})
+            look(MOVE_VIEWS[0])
+        finally:
+            on = fx.network(dev, True)
+        if not on["ok"]:
+            raise RuntimeError("the network did not come back")
+
+    def count():
+        asked, built = mv.used()
+        r["asked"].append(asked)
+        r["pieces"].append(built)
+
+    def ledger():
+        """The cell ledger as the older release reads the one the new app wrote."""
+        c = ctx.until("the older release's cell ledger", lambda: (lambda c: c if c["state"] not in ("loading", "building") else None)(ctx.ask("/areas/cells")["ledger"]), 120)
+        return {"state": c["state"], "why": c.get("why"), "records": c.get("records"), "rebuilt": bool(c.get("rebuild"))}
+
+    def end(ids):
+        m = mv.ended()
+        loop = mv.rested()
+        out = {**{k: m.get(k) for k in ("state", "why", "left", "movedTiles", "saved", "staged", "lookMs", "p50Ms", "p95Ms", "maxMs", "largestBytes")},
+               "loop": loop, "areas": {n: mv.of(i) for n, i in ids.items()}}
+        return out
+
+    find = Search(ctx)
+    try:
+        mv.install(ctx.old_apk)
+        ctx.ready()
+        look(MOVE_VIEWS[0])
+        ids = {"finished": ctx.download("W")[0]}
+        viewed = {k[len(STORE) + 1:] for k in ctx.store()}  # just before the area that is stopped: its download fetches none of these
+        area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("A"), "POST", 120)["id"]
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+
+        def job():
+            d = ctx.ask("/areas/download")
+            return d if d.get("id") == area else {}
+
+        def going():
+            d = job()
+            if d.get("state") in ENDED:
+                raise RuntimeError(f"the second download ended before the stop: {d.get('state')} {d.get('error')}")
+            return (d.get("fetched") or 0) >= 2 * STOP_AT
+        ctx.until("tiles of the second circle", going, 180, 0.2)
+        ctx.ask("/areas/download", "DELETE")
+        ctx.until("the stop", lambda: job().get("state") in ENDED, 60)
+        ids["stopped"] = area
+        r["routeM"]["before"] = hike()
+        look(MOVE_VIEWS[0])
+        r["rows"] = mv.rows()
+        if len(r["rows"]) != 2:
+            raise RuntimeError(f"the earlier release has the areas {r['rows']}, not two")
+        pictures("before")
+        before = mv.disk()
+        r["before"] = {"loose": sum(1 for t in before.values() if t["loose"]), "blocks": sum(1 for t in before.values() if t["blocks"])}
+
+        mv.install(new)
+        for i in range(2):
+            m = mv.hold()
+            if i == 0:
+                pictures("held")
+                x = find.ran("the search shards with the move half done")  # the earlier release has none
+                r["searchHeld"] = {k: x["shards"][k] for k in ("rebuilt", "planned")}
+            r["routeM"][f"kill {i + 1}"] = hike()
+            count()
+            mv.kill()
+            r["kills"].append({**{k: m.get(k) for k in ("done", "of", "movedTiles")}, **mv.safe(before, f"kill {i + 1}")})
+            dev.restart()
+        ctx.ready()
+        r["after"] = end(ids)
+        pictures("after")
+        r["routeM"]["after"] = hike()
+        x = find.ran("the search index after the move")
+        r["searchBuilt"] = {"rebuilt": x["shards"]["rebuilt"], "planned": x["shards"]["planned"]}
+        count()
+        r["after"]["unseen"] = mv.unseen(before)
+        r["after"].update(mv.safe(before, "after"))
+        r["after"]["stay"] = stays(viewed, mv.tiles)
+        dev.restart()  # a start with everything in blocks builds nothing
+        ctx.ready()
+        x = find.ran("the search index at the next start")
+        r["searchAfter"] = {"rebuilt": x["shards"]["rebuilt"], "compared": x["shards"]["compared"]}
+        r["found"] = find.top("W")["W"]
+        r["secondLook"] = {k: mv.ended().get(k) for k in ("state", "of", "lookMs")}
+        count()
+        r["marks"] = mv.marks()
+
+        dev.adb("logcat", "-b", "crash", "-c", timeout=30)
+        mv.install(ctx.old_apk)
+        ctx.ready()
+        look(MOVE_VIEWS[0])
+        _, crash = dev.adb("logcat", "-b", "crash", "-d", timeout=60)
+        r["older"] = {"opened": bool(ctx.ask("/health").get("map")), "rows": mv.rows(), "crashes": [ln for ln in crash.splitlines() if "FATAL" in ln or fx.PACKAGE in ln],
+                      "cells": ledger(), "png": ctx.window("blocks-move-older")}
+        ctx.ask(f"/areas/{ids['finished']}/pin?on=1", "POST")  # a save of its list
+        r["older"]["marks"] = mv.marks("T571 W")  # the area it saved: one that it does not change keeps what it does not know
+        ctx.ask(f"/areas/{ids['finished']}/retry", "POST", 120)  # the area is on its list: a new one of that shape is refused
+        r["older"]["fetchedAgain"] = ctx.whole(ids["finished"], "circle W by the older release").get("fetched")  # it sees no block: every tile of the area is then there twice
+        doubled = total(ctx.store())
+        mv.install(new)
+        ctx.ready()
+        r["again"] = end(ids)
+        r["marksAgain"] = mv.marks()
+        pictures("again")
+        r["routeM"]["again"] = hike()
+        r["again"]["unseen"] = mv.unseen(before)
+        r["asked"].append(mv.used()[0])
+        r["again"].update(mv.safe(before, "again"))
+        r["again"]["stay"] = stays(viewed, mv.tiles)
+        dev.restart()
+        ctx.ready()
+        left = total(ctx.store())
+        r["twins"] = {"left": mv.twins, "freed": {k: doubled[k] - left[k] for k in doubled}}
+    except TilesGone as e:
+        return {**r, "error": str(e), "ok": False}
+    except Exception as e:  # what was measured until then stays in the report
+        return {**r, "error": f"{type(e).__name__}: {e}"[:500], "ok": False}
+    finally:
+        if not ctx.keep:
+            mv.install(new)  # whatever else happened, the build under test is what the next step finds
+            os.remove(new)
+            ctx.ready()
+    bad = move_problems(r)
+    return {**r, "notes": move_notes(r), "error": "; ".join(bad) or None, "ok": not bad}
+
+
+def spread(values):
+    v = sorted(values)
+    at = lambda q: v[int(q * (len(v) - 1))] if v else None
+    return {"count": len(v), "p50Ms": at(0.5), "p95Ms": at(0.95), "maxMs": v[-1] if v else None}
+
+
+def long_problems(r):
+    """What is wrong with a long move, beside its figures (tools/test_areas_part.py)."""
+    out = []
+    if r["end"]["state"] != "done" or r["end"]["left"]:
+        out.append(f"the move ended as {r['end']['state']} ({r['end']['why']}), left {r['end']['left']}")
+    k = r["kept"]
+    if not k["of"] or k["lost"] or k["changed"]:
+        out.append(f"of {k['of']} tiles {k['lost']} are gone, {k['changed']} with other bytes: {k['examples']}")
+    if r["unseen"]:
+        out.append(f"the app does not find {r['unseen']} of the tiles")
+    if r["area"]["blocksOnly"] is True:
+        out.append("an area that lacks a tile is marked as whole")
+    if r["area"]["osm"]["loose"] or r["area"]["dem"]["loose"]:
+        out.append(f"tiles of the area are loose: {r['area']}")
+    if not r["offScreen"]["notified"]:
+        out.append("no notification off the screen")
+    for k in ("onScreen", "offScreen"):
+        if not r[k]["blocks"]:
+            out.append(f"{k}: no block moved in {MOVE_WATCH_S} s")
+    if r["next"]["of"]:
+        out.append(f"the next opening looked at {r['next']['of']} blocks again")
+    for k in ("during", "after"):
+        if not r[k]["count"]:
+            out.append(f"no tile was asked for {k} the move")
+    return out
+
+
+def step_blocks_move_long(ctx):
+    """5,000 made-up blocks (--long): what a look costs at an opening, blocks a second on the screen and off it, memory, how fast the
+    map's tiles are answered while it moves and after, the largest file. One tile is taken away first, so the area never gets its mark and
+    `next` is what every later opening costs. Without the option it does not run."""
+    if not ctx.long:
+        return {"skipped": "no --long", "error": None, "ok": None}
+    dev, mv = ctx.dev, Move(ctx)
+    ctx.clear()
+    ctx.wipe()
+    dev.shell(f"pm grant {fx.PACKAGE} android.permission.POST_NOTIFICATIONS", timeout=30)
+    r = {"planted": ctx.ask(f"/blocks/move?plant={MOVE_LONG}", "POST", 1800)["planted"], "heapMb": 0}
+    dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)
+    side = max(1, int(math.sqrt(MOVE_LONG / 17)))
+    # one of the planted ground, where no view of the tour looks: the store has the map's own tiles of another place too
+    _, out = dev.runas(f'find {STORE} -path "*/osm*/14/{(376 + side - 1) * 8 + 4}/{(767 + side // 2) * 8 + 4}.pbf"', timeout=120)
+    hole = r["hole"] = out.strip()
+    if not hole.startswith(STORE + "/") or dev.runas(f"rm {hole}", timeout=30)[0]:
+        raise RuntimeError(f"no tile to take away: {hole[:200]}")
+    before = mv.disk(whole=False)
+
+    def tour():
+        """How long the tiles of twelve views in the planted ground took to be answered."""
+        since = mv.clock()
+        for i in range(12):
+            w, s, e, n = fx.tile_bounds(11, 376 + i % side, 767 + (5 * i) % side)
+            ctx.ask(f"/camera?lat={(s + n) / 2}&lon={(w + e) / 2}&zoom=13", "POST")
+            time.sleep(3)
+            r["heapMb"] = max(r["heapMb"], round(ctx.ask("/stats")["memory"]["javaHeapUsedBytes"] / 1e6))
+        return spread([ln.get("ms", 0) for ln in mv.tiles_since(since)])
+
+    def moving():
+        m = mv.now()
+        if m.get("state") in MOVED:
+            raise RuntimeError(f"the move was over before it was watched: {m.get('state')} {m.get('why')}")
+        return m if m.get("state") == "moving" and m.get("done") else None
+
+    def watch():
+        a, t0 = mv.now(), time.time()
+        time.sleep(MOVE_WATCH_S)
+        b = mv.now()
+        n, s = (b.get("done") or 0) - (a.get("done") or 0), time.time() - t0
+        return {"blocks": n, "seconds": round(s, 1), "perSecond": round(n / s, 2), "state": b.get("state"), "why": b.get("why"), "notified": b.get("notified")}
+
+    dev.restart()
+    ctx.ready()
+    m = ctx.until("the first blocks", moving, 600)
+    r["lookMs"] = m["lookMs"]
+    r["startMs"] = (ctx.ask("/debug/startup").get("window") or {}).get("firstFrameMs")
+    r["onScreen"] = watch()
+    r["during"] = tour()
+    ctx.window("blocks-move-long")
+    dev.shell("input keyevent KEYCODE_HOME", timeout=30)
+    time.sleep(5)
+    r["offScreen"] = watch()
+    dev.shell("cmd statusbar expand-notifications", timeout=30)
+    time.sleep(2)
+    r["notification"] = ctx.window("blocks-move-notification")
+    dev.shell("cmd statusbar collapse", timeout=30)
+    dev.adb("shell", "am", "start", "-W", "-n", fx.ad.activity(fx.PACKAGE), timeout=60)
+    t0 = time.time()
+    m = mv.ended(3600)
+    r["end"] = {**{k: m.get(k) for k in ("state", "why", "left", "movedTiles", "blocks", "saved", "staged", "p50Ms", "p95Ms", "maxMs", "largestBytes", "offScreenMs")}, "restSeconds": round(time.time() - t0)}
+    r["area"] = mv.of(r["planted"]["id"])
+    listed = {*ctx.store(), *(f"{STORE}/{k}" for k in ctx.ask("/blocks?tiles=1", timeout=1800)["tiles"])}
+    r["unseen"] = sum(1 for k in before if f"{STORE}/{k}" not in listed)
+    try:
+        r["kept"] = mv.safe(before, "after the long move", whole=False)
+    except TilesGone as e:
+        return {**r, "error": str(e), "ok": False}
+    dev.restart()
+    ctx.ready()
+    r["nextStartMs"] = (ctx.ask("/debug/startup").get("window") or {}).get("firstFrameMs")
+    r["next"] = {k: mv.ended().get(k) for k in ("state", "of", "lookMs")}
+    r["after"] = tour()
+    ctx.clear()
+    bad = long_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T572b
+
+
+# T573a
+RECONCILE_SLOW_MS = 400  # the Remove's wait after each group of deletes, so that the kill lands in the middle
+
+
+def reconcile_problems(r):
+    """What the one loop got wrong: a removal, a removal cut by a kill, and an area on the ground of an offline map."""
+    out = []
+    for what in ("overlap", "kill"):
+        x = r[what]
+        if x["lost"]:
+            out.append(f"{what}: {x['lost']} tiles of the area that stays are gone")
+        if x["left"]:
+            out.append(f"{what}: {x['left']} tiles that no area wants are still in blocks")
+        if not x["freed"]:
+            out.append(f"{what}: the removal freed nothing")
+    if any(r["overlap"]["asked"].values()):
+        out.append(f"overlap: the removal asked the source: {r['overlap']['asked']}")
+    k = r["kill"]
+    if not 0 < k["leftAtKill"] or k["leftAtKill"] >= k["tiles"]:
+        out.append(f"kill: not in the middle of the removal: {k['leftAtKill']} of {k['tiles']} tiles were left to delete")
+    if k["listed"]:
+        out.append("kill: the removed area is on the list again")
+    if k["trouble"]:
+        out.append(f"kill: the loop says {k['trouble']!r}")
+    m = r["map"]
+    if m["maps"] and (m["state"] != "done" or m["fetched"]):
+        out.append(f"on an offline map's ground: {m['state']}, {m['fetched']} tiles fetched")
+    return out
+
+
+def step_reconcile(ctx):
+    """What the loop deletes and what it leaves (ADR 0089): of two overlapping circles one is removed, then again with a kill in the
+    middle, which the next start finishes; and an area on the ground of an offline map asks the source for nothing."""
+    dev = ctx.dev
+
+    def got():
+        f = ctx.ask("/online").get("fetcher") or {}
+        return {"got": f["fetches"], "none": f["notFound"], "failed": max(0, f["errors"] - f["probeFailures"])}
+
+    def loop():
+        return ctx.ask("/areas/download").get("loop") or {}
+    a = ctx.only("A")["A"]
+    alone = ctx.blocks()
+    b, _ = ctx.download("B")
+    both, was = ctx.blocks(), got()
+    gone = ctx.ask(f"/areas/{b}", "DELETE", 300)
+    after, now = ctx.blocks(), got()
+    r = {"overlap": {"lost": len(less(alone, after)), "left": len(less(after, alone)), "freed": len(less(both, after)), "ms": gone.get("ms"), "asked": {k: now[k] - was[k] for k in now}}}
+
+    b, _ = ctx.download("B")
+    both = ctx.blocks()
+    threading.Thread(target=lambda: dev.call(f"/areas/{b}?chunkDelayMs={RECONCILE_SLOW_MS}", "DELETE", 300), daemon=True).start()
+    at_kill = ctx.until("the removal at work", lambda: (lambda t: t if len(t) < len(both) else None)(ctx.blocks()), 60, 0.05)
+    dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)
+    dev.restart()
+    t0 = time.time()
+    ctx.ready()
+    ctx.until("the removal finished by the next start", lambda: not loop().get("releases"), 120, 0.5)
+    seconds, after = round(time.time() - t0, 1), ctx.blocks()
+    r["kill"] = {"tiles": len(less(both, alone)), "leftAtKill": len(less(at_kill, alone)), "lost": len(less(alone, after)), "left": len(less(after, alone)), "freed": len(less(both, after)),
+                 "seconds": seconds, "trouble": loop().get("trouble"), "listed": any(x["id"] == b for x in ctx.tile_areas()), "keptShare": (ctx.ask(f"/areas/{a}").get("coverage") or {}).get("share")}
+
+    r["map"] = {"maps": ctx.maps_here(), "state": None, "fetched": None}
+    if r["map"]["maps"]:
+        ctx.clear()
+        switch = lambda off: [ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(m)}&off={off}", "POST") for m in ctx.maps_here()]
+        try:
+            switch(0)
+            ctx.look(14)
+            ctx.still()
+            area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("A", "less"), "POST", 120)["id"]
+            ctx.ask(f"/areas/{area}/retry", "POST", 120)
+            d = ctx.ended(area, "the area on the map's ground", 300)
+            r["map"].update({k: d.get(k) for k in ("state", "fetched", "planned", "missing", "error")})
+        finally:
+            switch(1)
+    bad = reconcile_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T573a
+
+
+# T573b
+GRANT_AT = (46.83, -121.70)  # the middle of an area around the public Rainier, some 55 km wide: more than one tap brings
+GRANT_WANTS = 4500  # the map tiles its download takes, whole blocks with their overview
+GRANT_VIEW = (40.75, -113.87)  # Bonneville: the map on the screen, so far off that its own requests are not the area's
+GRANT_NORTH = 44.0  # the area's tiles lie north of this, the view's south of it
+GRANT_TILES, GRANT_BYTES = 3_000, 50_000_000  # AreaLimit.DIRECT_MAX_TILES, DIRECT_MAX_BYTES
+GRANT_USED = {"tiles": 2_800, "bytes": 47_000_000}  # of these at least one is reached: a kill may lose a hundred requests, or two megabytes
+GRANT_RUNS = {"tiles": (2_000, 1_000), "bytes": (40_000, 400)}  # by what ends the tap: the size of a map tile, and the requests before the restart
+GRANT_QUIET_S = 10  # how long nothing may be asked without a tap
+GRANT_RESTART_QUIET_S = 45  # the same after a start: the loop may wait 30 s for the ledger by cell first (AreaLoop.LEDGER_WAIT_MS)
+GRANT_ROADS_Z = 7  # RoadsLayer.ZOOM: the row of the country's roads, which the tap on a new area brings; the area itself begins at z8
+SHARE = re.compile(r"^(\d{1,2})% saved$")  # OfflineMapList.savedShare
+TAPS_LINE = re.compile(r"^Continue \(about (\d+) more taps?\)$")  # OfflineMapList.tapsLine
+PER_TAP = "The public map source allows 3,000 tiles or 50 MB per tap."  # OfflineMapList.PER_TAP
+LIST = "files/areas/wants.json"  # the list of areas, in the last release too (WantFiles)
+PART_OF = {"count": 3, "saved": 1, "started": False, "updating": False}  # how the last release records an area saved in parts, one of three there
+
+
+def grant_asked(paths, size):
+    """What the stand-in was asked for ({path: times}), map tiles of [size] bytes each: the taps' (of them `roads`, the country's) and the view's
+    apart. A tile asked for twice is two requests."""
+    out = {"asked": 0, "bytes": 0, "view": 0, "roads": 0, "tiles": set()}
+    for path, n in paths.items():
+        m = re.fullmatch(r"/planet/[^/]+/(\d+)/(\d+)/(\d+)\.pbf", path)
+        if not m:
+            continue  # the source's description, an elevation file
+        z, x, y = map(int, m.groups())
+        if z == GRANT_ROADS_Z:
+            out["roads"] += n
+        elif math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + 0.5) / (1 << z))))) < GRANT_NORTH:
+            out["view"] += n
+            continue
+        out["asked"] += n
+        out["bytes"] += n * size
+        out["tiles"].add(f"{z}/{x}/{y}")
+    return out
+
+
+def share_of(row):
+    m = SHARE.match((row or {}).get("state") or "")
+    return int(m.group(1)) if m else None
+
+
+def taps_for(tiles, size):
+    """How many taps bring so many map tiles of [size] bytes."""
+    return max(-(-tiles // GRANT_TILES), -(-tiles * size // GRANT_BYTES))
+
+
+def loop_rests(loop):
+    """Whether `GET /areas/download` `loop` waits for nothing and does nothing: only then is no request a proof."""
+    return bool(loop) and not (loop.get("waitsFor") or loop.get("busy") or loop.get("building"))
+
+
+def capped_row(row):
+    """The taps that the row of an area which waits for one names; None where it is no such row."""
+    taps = [m for m in map(TAPS_LINE.match, row["detail"]) if m]
+    return int(taps[0].group(1)) if share_of(row) and "Continue" in row["actions"] and taps and PER_TAP in row["detail"] else None
+
+
+def grant_problems(runs):
+    """What a tap on the public host got wrong, by what its stand-in was asked."""
+    out = []
+    for what, x in runs.items():
+        if not 0 < x["atKill"] < x["asked"]:
+            out.append(f"{what}: the restart was not inside the grant: {x['atKill']} requests before it, {x['asked']} in all")
+        if x["asked"] > GRANT_TILES or x["bytes"] > GRANT_BYTES:
+            out.append(f"{what}: one tap asked for {x['asked']} tiles, {x['bytes']} bytes")
+        if x["asked"] < GRANT_USED["tiles"] and x["bytes"] < GRANT_USED["bytes"]:
+            out.append(f"{what}: the tap ended at {x['asked']} tiles, {x['bytes']} bytes: it proves nothing about the limit")
+        out += [f"{what}: {n} requests without a tap, {when}" for when, n in x["untapped"].items() if n]
+        left = x["wants"] - x["got"]
+        for when, row in x["rows"].items():
+            said = capped_row(row)
+            if said is None:
+                out.append(f"{what}: the row {when}: {row}")
+            elif abs(said - taps_for(left, x["size"])) > 1:
+                out.append(f"{what}: the row {when} says about {said} more taps, where {left} tiles take {taps_for(left, x['size'])}")
+        if x["roads"]:
+            out.append(f"{what}: {x['roads']} of the country's roads were asked for before the area had its own")
+    return out
+
+
+def continue_problems(rest, row):
+    """What the taps after the first got wrong; [row]: what the area's row said before them."""
+    out, said = [], capped_row(row or {"detail": [], "actions": []})
+    if not any(rest["taps"]):
+        out.append("Continue: no tile asked for")
+    if rest["state"] != "Saved":
+        out.append(f"Continue: the row says {rest['state']!r} after it")
+    out += [f"Continue: one tap asked for {n} tiles" for n in rest["taps"] if n > GRANT_TILES]
+    if said and len(rest["taps"]) > said + 1:
+        out.append(f"Continue: {len(rest['taps'])} taps, where the row said about {said}")
+    if not rest["roads"]:
+        out.append("Continue: no tile of the country's roads, which the area's tap brings")
+    elif rest["roadsRow"] != "Saved":
+        out.append(f"Continue: the country's roads say {rest['roadsRow']!r}")
+    if rest["again"]:
+        out.append(f"Continue: {rest['again']} tiles asked for that were on the phone")
+    return out
+
+
+PLANTED = "cache/sources/openfreemap/planet.json"  # DirectSources.openFreeMap
+
+
+class StandIn:
+    """The public vector source's stand-in on this PC, and the phone's direct mode pointed at it: nothing asks the source itself. The elevation
+    sources' reads go to it too, over a restart, and are told that there is no such file: the ground is then flat."""
+
+    def __init__(self, ctx, size, older=False):
+        self.ctx, self.made, self.build = ctx, standin.Made(size), f"made{size}"
+        self.read, self.older = False, older  # [older]: the app on the phone is a release that asks the public host alone for the source's description
+        self.server = standin.server(self.made, self.build, 0, other=410)
+        self.port = self.server.server_address[1]
+        self.url = f"http://10.0.2.2:{self.port}"
+
+    def __enter__(self):
+        ctx = self.ctx
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        try:
+            if self.older:
+                self.plant()
+            self.point()
+            ctx.ask("/settings?server=", "POST")
+            ctx.ask("/firstrun/direct?on=1", "POST")
+            ctx.until("direct mode", self.pointed, 60)
+            self.view()  # a map over what is on the phone asks for no tile, and the build is known from the first one
+            self.ready()
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        ctx = self.ctx
+        try:
+            attach(ctx.dev)
+            pin_server(ctx, ctx.server)  # before the sources have their own addresses again
+            if self.older:  # no app may take this for the public source's own
+                ctx.dev.runas(f"rm -f {PLANTED}", timeout=30)
+                if PLANTED in ctx.dev.runas(f"ls {PLANTED}", timeout=30)[1].splitlines():
+                    raise RuntimeError(f"{PLANTED} is still on the phone")
+            for route in ("osm-base", "dem-base"):
+                ctx.ask(f"/firstrun/direct/{route}?url=default", "POST")
+        finally:
+            self.server.shutdown()
+            self.server.server_close()
+
+    def plant(self):
+        """The source's description, as the release keeps the host's for a day: it then asks for none."""
+        text = base64.b64encode(standin.answer(self.made, self.build, "/planet", f"10.0.2.2:{self.port}")[1]).decode()
+        code, out = self.ctx.dev.runas(f"mkdir -p {os.path.dirname(PLANTED)} && echo {text} | base64 -d > {PLANTED}", timeout=30)
+        if code:
+            raise RuntimeError(f"writing {PLANTED}: {out.strip()[-200:]}")
+
+    def point(self):
+        """Both sources' addresses are here. A release before `keep` forgets the elevation's at its end."""
+        self.ctx.ask("/firstrun/direct/osm-base?url=" + urllib.parse.quote(self.url + "/planet", safe=""), "POST")
+        self.ctx.ask("/firstrun/direct/dem-base?keep=1&url=" + urllib.parse.quote(self.url, safe=""), "POST")
+
+    def pointed(self):
+        """What the phone says of direct mode once it is on; an error where it reads elsewhere than here."""
+        d = self.ctx.ask("/firstrun/direct")
+        if d.get("active") and (d.get("osmBase"), d.get("demBase")) != (self.url + "/planet", self.url):
+            raise RuntimeError(f"direct mode reads elsewhere: {d.get('osmBase')} {d.get('demBase')}")
+        return d if d.get("active") else None
+
+    def ready(self):
+        """The phone reads its sources here, elevation too, and its tile store's index is whole. The build is known from the first tile asked
+        for on: a process that rightly asks for nothing, after a restart with its view on the phone, knows none."""
+        def there():
+            d = self.pointed() or {}
+            build = d.get("openFreeMapBuild")
+            self.read = self.read or build == self.build
+            return d.get("active") and self.read and build in (None, self.build)
+        self.ctx.until("direct mode at the stand-in", there, 90)
+        self.ctx.indexed()
+
+    def view(self):
+        self.ctx.ask(f"/camera?lat={GRANT_VIEW[0]}&lon={GRANT_VIEW[1]}&zoom=8", "POST")
+        self.ctx.still()
+
+    def log(self, clear=False):
+        q = urllib.request.Request(f"http://127.0.0.1:{self.port}/_log" + ("/clear" if clear else ""), method="POST" if clear else "GET")
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(q, timeout=10) as a:
+            return json.loads(a.read())
+
+    def asked(self):
+        return grant_asked(self.log()["paths"], self.made.size)
+
+    def untapped(self, seconds=GRANT_QUIET_S):
+        """The requests for the area in a while in which nobody taps, the loop at rest at both ends of it: held up, it would ask for nothing either."""
+        rests = lambda: loop_rests(self.ctx.ask("/areas/download").get("loop"))
+        n = self.asked()["asked"]
+        self.ctx.until("the loop at rest", rests, 120)
+        time.sleep(seconds)
+        self.ctx.until("the loop at rest after the while", rests, 60)
+        return self.asked()["asked"] - n
+
+    def settled(self, area):
+        """The tap on [area] is over, with all that it brought: the loop at rest and nothing asked for, three looks long."""
+        looks = []
+
+        def over():
+            d = self.ctx.ask("/areas/download")
+            looks.append((loop_rests(d.get("loop")) and not tapped(d, area), self.asked()["asked"]))
+            return len(looks) > 2 and all(r for r, _ in looks[-3:]) and len({n for _, n in looks[-3:]}) == 1
+        self.ctx.until("the end of the tap", over, 600, 2.0)
+
+
+def row_of(ctx, area):
+    r = next((x for x in ctx.ask("/areas/rows").get("rows") or [] if x.get("id") == f"area:{area}"), None) or {}
+    return {"state": r.get("state"), "detail": r.get("detail") or [], "actions": r.get("actions") or []}
+
+
+def row_built(ctx, area):
+    """The row's state once the routes over [area] are built: with all its tiles there it reads as "Building" for these seconds, not yet as saved."""
+    return ctx.until("the end of the routes' build", lambda: (s := row_of(ctx, area)["state"]) != "Building" and (s or "no row"), 300)
+
+
+def on_phone(ctx):
+    """The map tiles of every block, z/x/y."""
+    return {"/".join(k.rsplit("/", 3)[1:])[:-4] for k in ctx.blocks() if k.endswith(".pbf")}
+
+
+def continued(ctx, at, area):
+    """Continue on [area]'s row until it reads as saved or a tap brings nothing, three times at most: what each tap asked the stand-in for."""
+    out = {"taps": [], "roads": 0, "again": 0}
+    while len(out["taps"]) < 3:
+        have = on_phone(ctx)
+        at.log(clear=True)
+        ctx.ask(f"/areas/rows/action?id=area:{area}&action=Continue", "POST", 120)
+        at.settled(area)
+        got = at.asked()
+        out["taps"].append(got["asked"])
+        out["roads"] += got["roads"]
+        out["again"] += len(got["tiles"] & have)
+        out["state"] = row_built(ctx, area)
+        if out["state"] == "Saved" or not got["asked"]:
+            break
+    return out
+
+
+def area_rows(ctx):
+    """The ids of the list's rows of areas; a country's roads, which come and go with an area, are none."""
+    return sorted(x["id"] for x in ctx.ask("/areas/rows").get("rows") or [] if str(x.get("id")).startswith("area:") and not str(x.get("name")).startswith(ROADS_TITLE))
+
+
+def pressed(ctx, at, area):
+    """Update and Retry on [area]'s row, a whole one: some of its blocks are made older, then some that three runs failed to renew. What each
+    press asked the stand-in for, and what the row says after it."""
+    out = {}
+    for action, fixture in (("Update", "older?blocks=2"), ("Retry", "cells?fail=2")):
+        ctx.ask(f"/areas/fixture/{fixture}&id={area}", "POST", 120)
+        offered = ctx.until(f"{action} on the row", lambda: (lambda a: action in a and a)(row_of(ctx, area)["actions"]), 60)
+        at.log(clear=True)
+        ctx.ask(f"/areas/rows/action?id=area:{area}&action={action}", "POST", 120)
+        at.settled(area)
+        out[action] = {"offered": offered, "asked": at.asked()["asked"], "state": row_built(ctx, area), "newer": (ctx.ask(f"/areas/{area}").get("standing") or {}).get("newer")}
+    return out
+
+
+def step_grant(ctx):
+    """What one tap may ask the public vector source for: 3,000 map tiles and 50 MB, over a restart in the middle of it, then nothing without
+    another tap, over a restart too; the next tap brings the rest alone. The source is a stand-in on this PC, and it is the one that counts.
+    Its halves: once with small tiles, whose number ends the tap (`tiles`), once with large ones (`bytes`). The first area is a new one, whose
+    tap brings its country's roads too, out of the same grant and after the area."""
+    dev, r = ctx.dev, {"runs": {}}
+
+    def capped(area):
+        a = ctx.ask(f"/areas/{area}")
+        return (a.get("autoResume") or {}).get("stopped") == "cap" and not tapped(ctx.ask("/areas/download"), area)
+
+    def tap(area):
+        ctx.ask(f"/areas/rows/action?id=area:{area}&action=Continue", "POST", 120)
+
+    def half(what, bad):
+        size, kill_at = GRANT_RUNS[what]
+        ctx.clear()
+        with StandIn(ctx, size) as at:
+            shape = lambda m: f"around={GRANT_AT[0]},{GRANT_AT[1]}&radiusM={m}&minZoom=8&maxZoom=14&demMaxZoom=8&name=T573b%20{what}"
+            wants = lambda m: ctx.ask("/areas/plan?" + shape(m), "POST", 120)["cap"]["fetchTiles"]
+            low, high = 10_000, 90_000
+            while high - low > 500:
+                mid = (low + high) // 2
+                low, high = (mid, high) if wants(mid) <= GRANT_WANTS else (low, mid)
+            new = what == "tiles"
+            x = r["runs"][what] = {"radiusM": low, "size": at.made.size, "wants": wants(low), "untapped": {}, "rows": {}}
+            if new:
+                area = ctx.ask("/areas/plan?" + shape(low), "POST", 120)["id"]
+            else:
+                area = ctx.ask("/areas/download?parts=before&state=partial&" + shape(low), "POST", 120)["id"]
+                dev.restart()  # such a record is there at an app's start, when the loop looks at it: writing it wakes nothing
+                at.ready()
+                ctx.until("the row that waits for a tap", lambda: capped(area), 60)
+            at.log(clear=True)
+            x["untapped"]["before the first"] = at.untapped()
+            if new:
+                ctx.ask("/areas/download?" + shape(low), "POST", 120)
+            else:
+                tap(area)
+
+            def going():
+                n = at.asked()["asked"]
+                if not n and capped(area):
+                    raise RuntimeError(f"the tap brought nothing: {row_of(ctx, area)}")
+                return n if n >= kill_at else None
+            ctx.until("the first requests", going, 180, 0.1)
+            dev.adb("shell", "am", "force-stop", fx.PACKAGE, timeout=30)
+            x["atKill"] = at.asked()["asked"]
+            dev.restart()
+            at.ready()
+            t0 = time.time()
+            ctx.until("the end of the tap", lambda: capped(area), 600, 1.0)
+            x["seconds"] = round(time.time() - t0, 1)
+            x["untapped"]["after it"] = at.untapped()
+            x["rows"]["after the tap"] = row_of(ctx, area)
+            dev.restart()
+            at.ready()
+            x["untapped"]["after a restart"] = at.untapped(GRANT_RESTART_QUIET_S)
+            x["rows"]["after a restart"] = row_of(ctx, area)
+            got = at.asked()
+            x.update({k: got[k] for k in ("asked", "bytes", "view", "roads")}, got=len(got["tiles"]), twice=got["asked"] - len(got["tiles"]))
+            bad += grant_problems({what: x})
+            if new:
+                r["png"] = ctx.png("grant")
+                roads = next((x["id"] for x in ctx.ask("/areas/roads").get("rows") or []), None)
+                r["rest"] = {**continued(ctx, at, area), "roadsRow": row_of(ctx, roads)["state"]}
+                bad += continue_problems(r["rest"], x["rows"]["after the tap"])
+    bad = ctx.halves(r, {what: functools.partial(half, what) for what in GRANT_RUNS})
+    ctx.clear()
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+
+
+def older_problems(r):
+    """What an area that the last release saved in parts lost at the update, or said wrong."""
+    out = []
+    says = [s for s in r["says"] if s["state"] != "Part saved"]  # while the share is not counted yet
+    shares = {share_of(s) for s in says}
+    if len(shares) != 1 or not shares - {None, 0}:
+        out.append(f"the row said {[s['state'] for s in r['says']]}, not one share")
+    if r["says"] and "before" not in {s["move"] for s in says}:
+        out.append("no share was read before the mover began")
+    if any("Continue" not in s["actions"] for s in says):
+        out.append(f"no Continue: {says}")
+    for when in ("killed", "moved"):
+        k = r[when]
+        if k["lost"] or k["changed"]:
+            out.append(f"{when}: {k['lost']} tiles gone, {k['changed']} with other bytes: {k['examples']}")
+    if not r["killed"]["blocks"] or not r["killed"]["loose"] + r["killed"]["both"]:
+        out.append(f"the kill was not in the middle: {r['killed']['blocks']} tiles in blocks, {r['killed']['loose']} loose")
+    if any(any(a.values()) for a in r["asked"]):
+        out.append(f"tiles asked for without a tap: {r['asked']}")
+    if r["state"] != "Saved":
+        out.append(f"after Continue the row says {r['state']!r}")
+    return out
+
+
+def step_parts_older(ctx):
+    """An area that the last release (--old-apk) left with one of three parts saved, its tiles loose: after the update it reads as its share
+    saved, the same before the mover has begun, while it works, over a kill in the middle of it and after it; every tile stays, nothing is
+    asked for without a tap, and Continue brings the rest (`moved`). The release cut an area in parts for the public source alone: this
+    area's tiles are the server's, and the record is given the parts in its file. The other half, `public`: an area that the release did save
+    in parts, from a stand-in for that source ([older_public])."""
+    if not ctx.old_apk:
+        return {"skipped": "no --old-apk", "error": None, "ok": None}
+    dev, mv = ctx.dev, Move(ctx)
+    new = mv.installed()
+    r = {"says": [], "asked": []}
+
+    def moved(bad):
+        def says(move):
+            r["says"].append({"move": move, **{k: v for k, v in row_of(ctx, area).items() if k != "detail"}})
+        ctx.clear()
+        ctx.wipe()
+        mv.install(ctx.old_apk)
+        ctx.ready()
+        ctx.still()  # what the map over the area shows is on the phone: else the update's map asks for it, and no tap did
+        area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("A"), "POST", 120)["id"]
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+
+        def job():
+            d = ctx.ask("/areas/download")
+            return d if d.get("id") == area else {}
+
+        def going():
+            d = job()
+            if d.get("state") in ENDED:
+                raise RuntimeError(f"the download ended before the stop: {d.get('state')} {d.get('error')}")
+            return (d.get("fetched") or 0) >= 2 * STOP_AT
+        ctx.until("tiles of the area", going, 180, 0.2)
+        ctx.ask("/areas/download", "DELETE")
+        ctx.until("the stop", lambda: job().get("state") in ENDED, 60)
+        before = mv.disk()  # the app is stopped from here on
+        put_parts(dev, area)
+        mv.install(new)
+
+        def counted():
+            """The mover switched off as soon as there is one, and the row read from the first moment on until its share is known."""
+            r["switch"] = dev.call("/blocks/move?on=0", "POST", 30)[0]  # 409 before the first screen
+            says("at work" if mv.now().get("movedTiles") else "before")
+            return r["switch"] == 200 and share_of(r["says"][-1]) is not None
+        ctx.until("the share of the area after the update", counted, 120, 0.2)
+        ctx.ask(f"/blocks/move?on=1&holdAfter={MOVE_HOLD}", "POST")
+        r["held"] = {k: mv.hold().get(k) for k in ("done", "of", "movedTiles")}
+        says("held")
+        r["asked"].append(mv.used()[0])
+        mv.kill()
+        r["killed"] = mv.safe(before, "killed")
+        dev.restart()
+        ctx.ready()
+        r["move"] = {k: mv.ended().get(k) for k in ("state", "why", "left", "movedTiles")}
+        says("ended")
+        r["asked"].append(mv.used()[0])
+        r["moved"] = mv.safe(before, "moved")
+        dev.restart()
+        ctx.ready()
+        says("the next start")
+        ctx.ask(f"/areas/rows/action?id=area:{area}&action=Continue", "POST", 120)
+        ctx.whole(area, "the rest of the area")
+        r["state"] = row_built(ctx, area)
+        bad += older_problems(r)
+
+    def public(bad):
+        if ctx.older:  # the other half ended before its update
+            mv.install(new)
+        ctx.clear()
+        ctx.wipe()
+        r["public"] = {"rows": {}}
+        older_public(ctx, mv, new, r["public"])
+        bad += public_problems(r["public"])
+
+    try:
+        bad = ctx.halves(r, {"moved": moved, "public": public})
+    except TilesGone as e:
+        return {**r, "error": str(e), "ok": False}
+    finally:
+        if not ctx.keep:
+            mv.install(new)
+            os.remove(new)
+            ctx.ready()
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+
+
+def public_problems(r):
+    """What the update did to an area that the last release saved the first part of from the public source."""
+    out = []
+    for when, row in r["rows"].items():
+        if not share_of(row) or "Continue" not in row["actions"] or when == "moved" and capped_row(row) is None:  # the taps left, once its tiles are in blocks
+            out.append(f"the row {when}: {row}")
+    if len({share_of(row) for row in r["rows"].values()}) != 1:
+        out.append(f"the row said {[row['state'] for row in r['rows'].values()]}, not one share")
+    if r["untapped"]:
+        out.append(f"{r['untapped']} requests without a tap")
+    if r["lost"]:
+        out.append(f"{r['lost']} tiles gone: {r['examples']}")
+    if r["changed"]:
+        out.append(f"{r['changed']} with other bytes: {r['examples']}")
+    if not any(r["taps"]):
+        out.append("Continue: no tile asked for")
+    out += [f"Continue: one tap asked for {n} tiles" for n in r["taps"] if n > GRANT_TILES]
+    if r["again"]:
+        out.append(f"Continue: {r['again']} tiles asked for that were on the phone")
+    if r["state"] != "Saved":
+        out.append(f"Continue: the row says {r['state']!r} after it")
+    for action, x in r["pressed"].items():
+        if x["state"] != "Saved" or x["newer"] or not x["asked"]:
+            out.append(f"{action}: {x}")
+    if len({tuple(ids) for ids in r["list"].values()}) != 1 or len(r["list"]["before"]) != 1:  # T573c: a release's row may have an id that its area does not have
+        out.append(f"the list's areas: {r['list']}")
+    return out
+
+
+def older_public(ctx, mv, new, r):
+    """The release's own first part of an area over the cap, from the stand-in; then the update; all into [r]. The release does not keep the
+    elevation's address over a start, so the update's first start is made offline, until the stand-in has both addresses again: nothing asks a
+    public host."""
+    mv.install(ctx.old_apk)
+    ctx.ready()
+    with StandIn(ctx, GRANT_RUNS["tiles"][0], older=True) as at:
+        shape = lambda m: f"around={GRANT_AT[0]},{GRANT_AT[1]}&radiusM={m}&minZoom=8&maxZoom=14&demMaxZoom=8&name=T573b%20parts"
+        wants = lambda m: ctx.ask("/areas/plan?" + shape(m), "POST", 120)["perRoute"]["osm"]["tiles"]
+        low, high = 10_000, 90_000
+        while high - low > 500:
+            mid = (low + high) // 2
+            low, high = (mid, high) if wants(mid) <= GRANT_WANTS else (low, mid)
+        area = ctx.ask("/areas/download?parts=before&state=partial&" + shape(low), "POST", 120)["id"]
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+        ctx.until("the first part's end", lambda: (lambda d: d.get("id") == area and d.get("state") in ENDED)(ctx.ask("/areas/download")), 900, 1.0)
+        parts = ctx.ask(f"/areas/{area}").get("parts") or {}
+        r.update(parts={k: parts.get(k) for k in ("count", "saved")}, asked=at.asked()["asked"])
+        if parts.get("saved") != 1 or parts.get("started"):
+            raise RuntimeError(f"the release did not save the first part alone: {parts} {ctx.ask('/areas/download').get('error')}")
+        before = mv.disk()  # the app is stopped from here on
+        fx.network(ctx.dev, False)
+        try:
+            mv.install(new)
+            ctx.indexed()
+            at.point()
+            ctx.until("the row after the update", lambda: share_of(row_of(ctx, area)), 120)
+            r["rows"]["offline"] = row_of(ctx, area)
+        finally:
+            fx.network(ctx.dev, True)
+        at.log(clear=True)
+        at.ready()
+        r["rows"]["at the source"] = row_of(ctx, area)
+        r["untapped"] = at.untapped(GRANT_RESTART_QUIET_S)
+        mv.ended()
+        r["rows"]["moved"] = row_of(ctx, area)
+        kept_now = mv.safe(before, "public")
+        r.update({k: kept_now[k] for k in ("lost", "changed", "examples")})
+        ctx.dev.restart()
+        at.ready()
+        r["list"] = {"before": area_rows(ctx)}
+        r.update(continued(ctx, at, area))
+        r["list"]["after Continue"] = area_rows(ctx)
+        r["pressed"] = pressed(ctx, at, area) if r["state"] == "Saved" else {}
+        r["list"]["after Update and Retry"] = area_rows(ctx)
+
+
+def with_parts(text, area):
+    """The text of the list ([LIST]), the area whose record has the id [area] in it recorded as between two parts."""
+    doc = json.loads(text)
+    mine = [w for w in doc.get("wants") or [] if w.get("contentId") == area]
+    if len(mine) != 1:
+        raise RuntimeError(f"{len(mine)} areas {area} in {LIST}")
+    got = mine[0].setdefault("progress", {})
+    for k in ("cancelled", "error", "cursor", "autoResume"):
+        got.pop(k, None)
+    got.update(state="partial", parts=PART_OF)
+    return json.dumps(doc, separators=(",", ":"))
+
+
+def put_parts(dev, area):
+    """[with_parts] in the phone's list, the app stopped. The files beside it (areas.json, areas2.json) are for older apps: no area is read from them."""
+    code, out = dev.runas(f"base64 {LIST}", timeout=30)
+    if code:
+        raise RuntimeError(f"reading {LIST}: {out.strip()[-200:]}")
+    text = with_parts(base64.b64decode("".join(out.split())).decode("utf-8"), area)
+    code, out = dev.runas(f"echo {base64.b64encode(text.encode('utf-8')).decode()} | base64 -d > {LIST}", timeout=30)
+    if code:
+        raise RuntimeError(f"writing {LIST}: {out.strip()[-200:]}")
+
+
+ROADS_TITLE = "Roads for long routes"  # OfflineMapList: a country's row
+HALF_DELAY_S = 0.6  # before each tile's answer: a whole circle then takes about two minutes, and what is left of W after its Cancel over 15 s
+HALF_AT_WORK_S = 15  # an unfinished area's blocks are looked through every 5 s (WholeBlocks.EVERY_MS)
+HALF_REST_S = 60  # what changed is looked for in the search shards this long after the last look (PlaceSearch.RECHECK_MS)
+HALF_WHOLE, HALF_LEFT = "330/722", "331/722"  # the halves of circle W: the one under the map comes first and is what the Cancel waits for
+HALF_W = (HALF_WHOLE, HALF_LEFT, "330/721", "331/721")  # with the slivers of its northern edge
+HALF_HIKE, HALF_NAME = ((46.7365, -121.8563), (46.7336, -121.8384)), "Tumtum Peak"  # Kautz Creek to Twin Firs, and a place: in HALF_WHOLE alone
+HALF_WAY = ((46.7684, -121.7313), (46.8105, -121.7270))  # Reflection Lakes and north, in circle E, over 331/722 and 331/721
+HALF_EAST = (46.75, -121.63)  # over the eastern edge of circle E: with the map there, 331/721 comes last
+
+
+def half_problems(r):
+    """What an area gave, and what was built for it, while it was not finished; then what its end brought (tools/test_areas_part.py)."""
+    out, h, way = [], r["half"], r["way"]
+    if HALF_WHOLE not in h["whole"] or HALF_LEFT in h["whole"]:
+        out.append(f"the Cancel was not in the middle: the whole map blocks are {h['whole']}")
+    if h["row"]["state"] in (None, "Saved") or any(d.startswith("Routes:") for d in h["row"]["detail"]):
+        out.append(f"the row after the Cancel: {h['row']}")
+    if not h["route"]["distanceM"] or h["route"]["server"]:
+        out.append(f"no route over its whole blocks: {h['route']['error'] or h['route']['message']!r}, by the server: {h['route']['server']}")
+    elif not h["route"]["built"]:
+        out.append("the route built no piece: they were there before anyone wanted them")
+    if h["found"] != HALF_NAME:
+        out.append(f"{HALF_NAME}, in a whole block of it, is not the first hit of its name but {h['found']}")
+    for what, w in r["work"].items():
+        if w["seconds"] < HALF_AT_WORK_S:
+            out.append(f"{what}: over in {w['seconds']} s: it proves nothing about what a download starts")
+        if w["runs"] > 2 + w["seconds"] / HALF_REST_S:  # its end has one of its own
+            out.append(f"{what}: {w['runs']} runs over the search shards in {w['seconds']} s")
+        if w["builds"]:
+            out.append(f"{what}: the area's routes were built {w['builds']} times before it was finished")
+    if way["replans"] != 1:
+        out.append(f"a route over ground that a download brought was planned again {way['replans']} times at its end")
+    if not way["distanceM"] or not way["again"] or abs(way["distanceM"] - way["again"]) > 1:
+        out.append(f"that route is then {way['distanceM']} m long, and asked anew {way['again']} m")
+    out += [f"circle {n}: its routes were built {b} times once it was finished" for n, b in r["builds"].items() if b > 1]
+    out += [f"circle {n}: its routes are not ready at the end: {x['detail']}" for n, x in r["rows"].items() if "Routes: ready" not in x["detail"]]
+    return out
+
+
+class Slow:
+    """The pinned server behind a port of this PC that lets each tile wait, so that a download can be met at work. The phone's server while it is open."""
+
+    def __init__(self, ctx, delay_s):
+        self.ctx, self.back = ctx, ctx.server
+        back = ctx.server.replace("10.0.2.2", "127.0.0.1")
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *_):
+                pass
+
+            def go(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if re.match(r"/(osm|dem)/\d+/", self.path):
+                    time.sleep(delay_s)
+                status, data, headers = standin.passed_on(back, self.command, self.path, body, self.headers)
+                try:
+                    self.send_response(status)
+                    for k, v in headers.items():
+                        self.send_header(k, v)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                except OSError:
+                    self.close_connection = True  # the phone went away
+            do_GET = do_POST = go
+
+        class Server(http.server.ThreadingHTTPServer):
+            daemon_threads, request_queue_size = True, 128
+        self.server = Server(("127.0.0.1", 0), Handler)
+
+    def __enter__(self):
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        try:
+            self.ctx.server = f"http://10.0.2.2:{self.server.server_address[1]}"
+            pin_server(self.ctx, self.ctx.server)
+            self.ctx.ready()
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        self.ctx.server = self.back
+        try:
+            attach(self.ctx.dev)
+            pin_server(self.ctx, self.back)
+        finally:
+            self.server.shutdown()
+            self.server.server_close()
+
+
+def built_early(log, name):
+    """How often a build of circle [name]'s own routes began between its last tap and its download's end, by the app's log."""
+    rest = log.rpartition(f"area T571 {name}: asked for by the user")[2]
+    return re.split(rf"area T571 {name}: (?:done|cancelled)", rest)[0].count(f"routes for T571 {name}: build started")
+
+
+def built(log, name):
+    """How often circle [name]'s own routes were made to the end with a piece built: a look that finds every piece there builds none. A build
+    that a route's own pieces go before starts again where it stopped."""
+    return len(re.findall(rf"routes for T571 {name}: \d+ pieces, [^\n]*; built [1-9]", log))
+
+
+def step_unfinished(ctx):
+    """An area whose download was cancelled in the middle is used by its whole blocks: a route builds the pieces it wants there, and a place is
+    found. While a download runs, nothing is built for its area and the search shards are not gone through each time a block comes in; a route
+    over ground that it still brings is planned again once, at its end. The area's own routes are built once, when it is finished."""
+    ctx.clear()
+    find, r = Search(ctx), {"work": {}, "builds": {}}
+
+    def log():
+        code, out = ctx.dev.adb("logcat", "-d", "-s", "DystopoRouting:I", "DystopoLoop:I", timeout=60)
+        if code:
+            raise RuntimeError(f"reading the log: exit {code} {out.strip()[-200:]}")
+        return out
+
+    def at_work(name, over, do=lambda: None):
+        """What is built and looked through from circle [name]'s tap until [over], a user searching all the while."""
+        was, t0 = find.index()["shards"]["runs"], time.time()
+        ctx.ask(f"/areas/{ids[name]}/retry", "POST", 120)
+        do()
+
+        def going():
+            find.hits(SHARDS_NAMES[name])
+            return over()
+        got = ctx.until(f"the download of circle {name}", going, 600, 0.3)
+        return got, {"seconds": round(time.time() - t0, 1), "runs": find.index()["shards"]["runs"] - was, "builds": built_early(log(), name)}
+
+    def whole(b):
+        """Whether map block [b] is saved with the heights over it that a road is given: what makes it whole for a route and a search."""
+        x, y = map(int, b.split("/"))
+        keys = [(f"osm/11/{b}", 14)] + [(f"dem/13/{4 * x + i}/{4 * y + j}", 13) for i in range(4) for j in range(4)]
+        return all(any((c.get("depth") or 0) >= d for c in ctx.ask(f"/blocks?key={k}")["copies"]) for k, d in keys)
+
+    def ended(name):
+        d = ctx.ask("/areas/download")
+        return d if d.get("id") == ids[name] and d.get("state") in ENDED and not tapped(d, ids[name]) else None
+
+    def unfinished(name):
+        """Circle [name] on the phone with nothing fetched. One that is there without a cancel is begun by the loop itself at the next end of a run."""
+        ids[name] = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query(name), "POST", 120)["id"]
+
+    with Slow(ctx, HALF_DELAY_S):
+        ids = {}
+        unfinished("W")
+        u = OnUse(ctx, ids)
+        try:
+            ctx.ask("/route/areas/reset?files=1", "POST", 60)
+            ctx.ask(f"/camera?lat={HALF_HIKE[0][0]}&lon={HALF_HIKE[0][1]}&zoom=13", "POST")
+            ctx.still()
+            _, r["work"]["to the Cancel"] = at_work("W", lambda: whole(HALF_WHOLE))
+            ctx.ask("/areas/download", "DELETE")
+            ctx.until("the Cancel", lambda: ctx.ask(f"/areas/{ids['W']}").get("state") == "cancelled", 60)
+            time.sleep(HALF_AT_WORK_S)
+            h = r["half"] = {"whole": [b for b in HALF_W if whole(b)]}
+            h["row"] = row_of(ctx, ids["W"])
+            h["route"] = u.hike(ends=HALF_HIKE)
+            find.ran("the shards of the whole blocks")
+            h["found"] = ((find.listed(HALF_NAME) or [{}])[0]).get("name")
+            h["png"] = ctx.window("unfinished-route")
+            ctx.ask("/route/clear", "POST")
+
+            ctx.ask(f"/camera?lat={HALF_EAST[0]}&lon={HALF_EAST[1]}&zoom=13", "POST")
+            ctx.still()
+            unfinished("E")
+
+            def on_the_way():
+                ctx.until("circle E at work", lambda: (lambda x: x.get("id") == ids["E"] and (x.get("done") or 0) > 20)(ctx.ask("/areas/download")), 120, 0.2)
+                r["way"] = {"first": u.hike(ends=HALF_WAY)}
+            _, r["work"]["circle E"] = at_work("E", lambda: ended("E"), on_the_way)
+            r["way"]["after"] = u.after(r["way"]["first"])
+            r["way"]["replans"] = log().count(f"route waiting for download:{ids['E']} (ready): planned")
+            r["way"]["distanceM"] = ((ctx.ask("/route?wait=0") or {}).get("route") or {}).get("distanceM")
+            r["way"]["png"] = ctx.window("unfinished-way")
+            ctx.ask("/route/clear", "POST")
+            r["way"]["again"] = u.hike(ends=HALF_WAY)["distanceM"]
+            ctx.ask("/route/clear", "POST")
+
+            _, r["work"]["to the end"] = at_work("W", lambda: ended("W"))
+            u.idle("the routes of both circles")
+            r["builds"] = {n: built(log(), n) for n in ids}
+            r["rows"] = {n: row_of(ctx, i) for n, i in ids.items()}
+        finally:
+            ctx.ask("/route/clear", "POST")
+            ctx.clear()
+    bad = half_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T573b
+
+
+# T573c
+ASKS_LINE = "46.853,-121.80;46.853,-121.90"  # from inside circle A to the west of it, over the public Rainier
+ASKS_BESIDE = "46.750,-121.812;46.786,-121.735"  # Longmire to Paradise, south of the circle and of the corridor
+ASKS_PEAKS = ((46.853, -121.76), (46.853, -121.60))  # two sky views whose discs overlap
+ASKS_PEAKS_KM = 10
+ASKS_CUT_AT = 20  # tiles of a download that is stopped in the middle
+ASKS_ROADS_LEAST = 300  # tiles of the country whose roads are cut (the United States have 331): fewer may all be here before the cancel comes
+CIRCLE_TOP = 15  # the deepest zoom of circle A at full detail
+PEAK_TILE = re.compile(r"/peaks(@[^/]+)?/\d+/\d+/\d+\.pbf$")  # OnlinePeaks.ROUTE
+
+
+def in_whole_cells(path, circle="A"):
+    """Until T576: whether the tile at [path] (.../<route>[@version]/z/x/y.ext) lies in a whole old-style cell that circle [circle] reaches with a
+    margin of a tile of that zoom (WantedBlocks.most by AreaPins.cover and Cells). A Remove or a trip's end beside the circle leaves such a tile."""
+    route, z, x, y = path.split("/")[-4:]
+    z, x, y, (lat, lon) = int(z), int(x), int(y.split(".")[0]), CIRCLES[circle]
+    shift = 0 if z < 10 else 2 if route.split("@")[0] == "dem" else 3  # Cells.shift
+    n, f = 1 << z, math.radians(lat)
+    cx, cy = (lon + 180) / 360 * n, (1 - math.asinh(math.tan(f)) / math.pi) / 2 * n
+    reach = RADIUS_M / (40_075_016.7 * math.cos(f)) * n  # in tiles
+    x0, y0 = x >> shift << shift, y >> shift << shift
+    gap = lambda c, a: max(a - 1 - c, 0, c - (a + (1 << shift) + 1))  # to the cell with a tile's margin around it
+    return z <= CIRCLE_TOP and math.hypot(gap(cx, x0), gap(cy, y0)) <= reach
+
+
+def left_beside(before, after):
+    """What a trip's end changed in blocks beside circle A: (tiles gone, or left outside the circle's whole cells; tiles left inside them)."""
+    more = less(after, before)
+    inside = [k for k in more if in_whole_cells(k)]
+    return len(less(before, after)) + len(more) - len(inside), len(inside)
+
+
+def trips_problems(r):
+    """What the app's own asks got wrong with two trips on one line, the reads ahead of a navigation, and a trip deleted while its corridor came."""
+    out = []
+    t = r["trips"]
+    if not t["brought"]:
+        out.append("trips: the first brought no tile")
+    if t["asks"] != [2, 1]:
+        out.append(f"trips: {t['asks'][0]} trips ask for the corridor with both there, {t['asks'][1]} with one deleted")
+    if t["corridors"] != 1:
+        out.append(f"trips: {t['corridors']} corridors for two trips on one line")
+    out += [f"trips: {n} tiles more or fewer in blocks {when}" for when, n in t["changed"].items() if n]
+    for what, x in r["ahead"].items():
+        if not x["segments"] or x["failed"]:
+            out.append(f"ahead, {what}: {x['segments']} segments, {x['failed']} tiles failed")
+        if x["changed"]:
+            out.append(f"ahead, {what}: {x['changed']} tiles more or fewer in blocks")
+        if x["wants"]:
+            out.append(f"ahead, {what}: {x['wants']} areas more or fewer")
+    c = r["cut"]
+    if not c["fetched"]:
+        out.append("cut: the corridor was not under way when its trip was deleted")
+    if c["corridors"]:
+        out.append(f"cut: {c['corridors']} corridors left of a trip deleted while its corridor came")
+    if c["changed"]:
+        out.append(f"cut: {c['changed']} tiles more or fewer in blocks after a trip was deleted while its corridor came")
+    if r["depth"]["corridor"] < r["depth"]["read"]:
+        out.append(f"ahead, saved: the line is saved to z{r['depth']['corridor']} and read ahead to z{r['depth']['read']}: it proves nothing of a line that is saved")
+    elif r["ahead"]["saved"]["fetched"]:
+        out.append(f"ahead, saved: {r['ahead']['saved']['fetched']} tiles asked for on a line that is saved")
+    if not r["ahead"]["beside"]["fetched"]:
+        out.append("ahead, beside: nothing asked for on a line that is not saved")
+    return out
+
+
+def peaks_problems(r):
+    """The same of two sky views' names."""
+    out, k = [], r["peaks"]
+    if not k["first"] or not k["second"]:
+        out.append(f"peaks: the reads kept {k['first']} and {k['second']} tiles")
+    if not k["freed"] or k["lost"]:
+        out.append(f"peaks: the first's Remove freed {k['freed']} tiles and took {k['lost']} that the second holds")
+    if k["over"]:
+        out.append(f"peaks: {k['over']} tiles left of the first's after its Remove that the second does not hold")
+    if k["left"]:
+        out.append(f"peaks: {k['left']} tiles left after both were removed")
+    if k["changed"]:
+        out.append(f"peaks: {k['changed']} tiles more or fewer in blocks")
+    return out
+
+
+def roads_problems(r):
+    """The same of a country's roads."""
+    out, d = [], r["roads"]
+    for what in ("part", "whole"):
+        x = d[what]
+        if not x["brought"]:
+            out.append(f"roads by Get, {what}: nothing was brought")
+        if not x["listed"] or x["lost"]:
+            out.append(f"roads by Get, {what}: with the last area removed the row is {'there' if x['listed'] else 'gone'} and {x['lost']} of its tiles are")
+    if not d["whole"]["isWhole"]:
+        out.append("roads by Get, whole: the row was not whole before the area went")
+    if d["left"]:
+        out.append(f"roads by Get: {d['left']} tiles left after the row's Remove")
+    x = d["came"]
+    if not x["brought"]:
+        out.append("roads that came with an area: nothing was brought")
+    if x["listed"] or x["left"]:
+        out.append(f"roads that came with an area: the row is {'there' if x['listed'] else 'gone'} with the last area, {x['left']} of its tiles left")
+    return out
+
+
+def roads_to_cut(offers):
+    """The country of [offers] with the most tiles; an error where its download would be over before it can be cut."""
+    o = max(offers, key=lambda o: o["tiles"], default=None)
+    if not o or o["tiles"] < ASKS_ROADS_LEAST:
+        raise RuntimeError(f"no country with {ASKS_ROADS_LEAST} tiles of roads is offered for the circle: {offers}")
+    return o["country"]
+
+
+def step_asks(ctx):
+    """What the app asks for by itself, each kind made and ended (ADR 0089 item 7), beside a circle the user has: its end frees what no other
+    ask wants, and nothing else. Two trips on one line share a corridor, and one deleted while its corridor comes leaves nothing; a navigation
+    reads ahead what is not on the phone, outside the blocks; two sky views overlap, the second keeping only what the first does not; a country's roads asked for by Get stay
+    when its last area goes, a part of them too, until their own Remove, and a part of those that came with an area goes with it."""
+    r, trips, made = {}, [], []
+    apart = lambda a, b: len(less(a, b)) + len(less(b, a))
+    names = lambda: {k: v for k, v in ctx.store().items() if PEAK_TILE.search(k)}
+    wants = lambda: {w["id"]: w for w in ctx.ask("/wants")["wants"]}
+
+    def trip(name, line):
+        t = ctx.ask(f"/routes?points={line}&mode=crow&name={name}&wait=60000", "POST", 120)["id"]
+        trips.append(t)
+        made.append(t)
+        return t
+
+    def keep(t):
+        """Keep offline on the trip's card: its corridor, at the default width."""
+        ctx.ask(f"/routes/{t}/corridor?keep=1&wait=300000", "POST", 330)
+        return corridors()
+
+    def corridors():
+        """This step's trips' areas once their thread is done and the loop rests. The corridors stay off (setup): other trips on the phone get none."""
+        def settled():
+            c = [x for x in ctx.ask("/areas/trips?wait=60000", "POST", 90)["corridors"] if set(x["tripIds"]) & set(made)]
+            return c or [None] if loop_rests(ctx.ask("/areas/download").get("loop")) and all(x["state"] == "done" for x in c) else None
+        return [x for x in ctx.until("the trips' corridors", settled, 600, 1.0) if x]
+
+    def end(t):
+        ctx.ask(f"/routes/{t}", "DELETE", 120)
+        trips.remove(t)
+        return corridors()
+
+    def asked_by(area):
+        return sorted(a.get("tripId") or "" for w in wants().values() if w.get("recordId") == area for a in w["asks"] if a.get("reason") == "trip")
+
+    def ahead(t, at):
+        """A navigation along the trip [t] from [at], until the next three kilometres are read."""
+        blocks, was = ctx.blocks(), set(wants())
+        ctx.ask(f"/location?lat={at[0]}&lon={at[1]}&accuracy=5", "POST")
+        ctx.ask(f"/nav/start?route={t}", "POST")
+        try:
+            polls = ctx.ask("/areas/prefetch")["polls"]
+
+            def read():
+                a = ctx.ask("/areas/prefetch")
+                return a if a["navigating"] and a["segments"] and a["polls"] >= polls + 2 else None
+            a = ctx.until("the reads ahead", read, 180, 1.0)["segments"]
+        finally:
+            ctx.ask("/nav/stop", "POST")
+        ctx.until("the end of the reads ahead", lambda: not ctx.ask("/areas/prefetch")["navigating"], 60)
+        n = lambda k: sum(s[k] for s in a)
+        return {"segments": len(a), **{k: n(k) for k in ("tiles", "fetched", "alreadyCached", "inPacks", "failed", "bytes")},
+                "changed": apart(blocks, ctx.blocks()), "wants": len(was ^ set(wants()))}
+
+    def under_way(its, what):
+        """How many tiles the download of area [its]() has brought, some and not all; 0: it was over before it was seen at work."""
+        def read():
+            d = ctx.ask("/areas/download")  # a country's roads that come with an area stand beside its job
+            of = its()
+            d = next((j for j in (d, d.get("roadsRow") or {}) if of and j.get("id") == of), None)
+            if d is None:
+                return None
+            return [0] if d.get("state") in ENDED else [d["fetched"]] if (d.get("fetched") or 0) >= ASKS_CUT_AT else None
+        return ctx.until(f"{what} at work", read, 600, 0.05)[0]
+
+    def cut_roads(row):
+        """The download of the roads row [row] cancelled in the middle; its tiles that are here."""
+        n = under_way(lambda: row, "the country's roads")
+        ctx.ask("/areas/download", "DELETE")
+        ctx.until("the roads' stop", lambda: loop_rests(ctx.ask("/areas/download").get("loop")), 120)
+        its = less(ctx.blocks(), alone)
+        a = next((a for a in ctx.tile_areas() if a["id"] == row), {})
+        if not n or not its or a.get("state") == "done":
+            raise RuntimeError(f"the country's roads were not cut in the middle: {n} fetched, {len(its)} here, {a.get('state')}")
+        return its
+
+    def without_area(a, its, row):
+        """The last area [a] removed: what is left of the roads row [row] that had [its] tiles."""
+        ctx.ask(f"/areas/{a}", "DELETE", 300)
+        after = ctx.blocks()
+        return {"brought": len(its), "lost": len(less(its, after)), "listed": any(x["id"] == row for x in ctx.tile_areas())}, len(after)
+
+    def the_trips(bad):
+        nonlocal alone
+        # A corridor kept by a tap brings the country's roads as any area of the user's does, and they stay with the circle: here before it.
+        row = ctx.ask(f"/areas/roads/get?country={roads_to_cut(ctx.ask('/areas/roads')['offers'])}", "POST", 120)["id"]
+        ctx.whole(row, "the country's roads")
+        alone = ctx.blocks()
+        beside_a = lambda: next({k: a.get(k) for k in ("blocksOnly", "byBlocks")} for a in ctx.tile_areas() if a["name"] == "T571 A")
+        try:
+            one = trip("T573c%20one", ASKS_LINE)
+            c = keep(one)
+            if len(c) != 1:
+                raise RuntimeError(f"the first trip has {len(c)} corridors: {ctx.ask('/areas/trips').get('notes')}")
+            area, with_one = c[0]["id"], ctx.blocks()
+            r["depth"] = {"corridor": next(a["zooms"][1] for a in ctx.tile_areas() if a["id"] == area), "read": ctx.ask("/areas/prefetch")["zooms"][1]}
+            two = trip("T573c%20two", ASKS_LINE)
+            c = keep(two)
+            x = r["trips"] = {"brought": len(less(with_one, alone)), "corridors": len(c), "asks": [len(asked_by(area))], "changed": {"with the second": apart(with_one, ctx.blocks())}}
+            r["ahead"] = {"saved": ahead(two, ASKS_LINE.split(";")[0].split(","))}
+            end(one)
+            x["asks"].append(len(asked_by(area)))
+            x["changed"]["with the first deleted"] = apart(with_one, ctx.blocks())
+            x["circle"] = beside_a()
+            end(two)
+            x["changed"]["with both deleted"], x["leftInCells"] = left_beside(alone, ctx.blocks())  # until T576
+            beside = trip("T573c%20beside", ASKS_BESIDE)
+            r["ahead"]["beside"] = ahead(beside, ASKS_BESIDE.split(";")[0].split(","))
+            ctx.ask(f"/routes/{beside}/corridor?keep=1", "POST", 120)
+            n = under_way(lambda: next((x["id"] for x in ctx.ask("/areas/trips")["corridors"] if beside in x["tripIds"]), None), "the corridor of the trip beside")
+            circle = beside_a()
+            r["cut"] = {"fetched": n, "circle": circle, "corridors": len(end(beside))}
+            r["cut"]["changed"], r["cut"]["leftInCells"] = left_beside(alone, ctx.blocks())  # until T576
+        finally:
+            for t in list(trips):
+                ctx.ask(f"/routes/{t}", "DELETE", 120)
+            ctx.ask(f"/areas/{row}", "DELETE", 300)
+        bad += trips_problems(r)
+
+    def the_peaks(bad):
+        nonlocal alone
+        alone = ctx.blocks()
+        kept, rows = [], []
+
+        def remove(i, what):
+            """Remove on the row; it is gone once its tiles are."""
+            row_of = lambda: next((x["id"] for x in ctx.ask("/areas/rows")["rows"] if x.get("recordId") == rows[i]["area"]), None)
+            ctx.ask(f"/areas/rows/action?id={urllib.parse.quote(row_of())}&action=Remove", "POST", 120)
+            ctx.until(f"the {what}'s Remove", lambda: not row_of(), 60)
+            return names()
+        try:
+            for lat, lon in ASKS_PEAKS:
+                on = (ctx.ask(f"/viewshed?lat={lat}&lon={lon}&km={ASKS_PEAKS_KM}", "POST", 300).get("result") or {}).get("peakOnline") or {}
+                ctx.ask("/viewshed/close", "POST")
+                if not on.get("area"):
+                    raise RuntimeError(f"no names kept: {json.dumps(on)[:300]}")
+                rows.append(on)
+                kept.append(names())
+            shared = rows[1]["keptTiles"] - len(less(kept[1], kept[0]))
+            first = remove(0, "first")
+            over = len(first) - rows[1]["keptTiles"]
+            r["peaks"] = {"first": len(kept[0]), "second": rows[1]["keptTiles"], "shared": shared, "freed": len(less(kept[1], first)), "lost": max(0, -over), "over": max(0, over)}
+            remove(1, "second")
+            r["peaks"].update(left=len(names()), changed=apart(alone, ctx.blocks()))
+        finally:
+            here = {a["id"] for a in ctx.tile_areas()}
+            for on in rows:
+                if on["area"] in here:
+                    ctx.ask(f"/areas/{on['area']}", "DELETE", 300)
+        bad += peaks_problems(r)
+
+    def the_roads(bad):
+        nonlocal alone
+        circle = ctx.only("A")["A"]
+        alone = ctx.blocks()
+        offer = roads_to_cut(ctx.ask("/areas/roads")["offers"])
+        row = ctx.ask(f"/areas/roads/get?country={offer}", "POST", 120)["id"]
+        d = r["roads"] = {"part": without_area(circle, cut_roads(row), row)[0]}
+        ctx.ask(f"/areas/{row}/retry", "POST", 120)
+        ctx.whole(row, "the country's roads")
+        circle = ctx.download("A")[0]
+        a = ctx.ask(f"/areas/{row}")
+        whole = a.get("state") == "done" and (a.get("coverage") or {}).get("share") == 1.0
+        d["whole"] = {**without_area(circle, less(ctx.blocks(), alone), row)[0], "isWhole": whole}
+        ctx.ask(f"/areas/{row}", "DELETE", 300)
+        d["left"] = len(ctx.blocks())
+        circle = ctx.ask("/areas/download?" + ctx.query("A"), "POST", 120)["download"]["id"]  # as its sheet's Download: the country's roads come with it
+        x, left = without_area(circle, cut_roads(row), row)
+        d["came"] = {"brought": x["brought"], "listed": x["listed"], "left": left}
+        bad += roads_problems(r)
+
+    alone = {}
+    ctx.only("A")
+    bad = ctx.halves(r, {"trips": the_trips, "peaks": the_peaks, "roads": the_roads})
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T573c
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
     "held-view": step_held_view,  # T571
     "clear-restart": step_clear_restart,  # T593
+    "blocks-area": step_blocks_area,  # T572a
+    "blocks-move": step_blocks_move,  # T572b
+    "blocks-move-long": step_blocks_move_long,  # T572b
+    "reconcile": step_reconcile,  # T573a
+    "grant": step_grant,  # T573b
+    "parts-older": step_parts_older,  # T573b
+    "unfinished": step_unfinished,  # T573b
+    "asks": step_asks,  # T573c
     "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a
     "pieces-on-use": step_pieces_on_use,  # T578b
@@ -2212,7 +4252,34 @@ STEPS = {
 }
 
 
+HALVES = {"grant": ("tiles", "bytes"), "parts-older": ("moved", "public"), "asks": ("trips", "peaks", "roads")}  # what --half runs alone
+
+
+def names_home(ctx):
+    """The end of a run, by an error or Ctrl-C too: name lookup as it was; it stays off while the older app is on the phone, and the line that says so."""
+    if ctx.names.found is None:
+        return None
+    if not ctx.older:
+        ctx.names.back()
+        return None
+    line = f"the older app is still on {ctx.dev.serial}, so its name lookup stays off: that app would read the public map. Install another build or take it off first. {fx.ad.names_on(ctx.dev.serial)}"
+    print(line, file=sys.stderr, flush=True)
+    return line
+
+
 def run(ctx, names):
+    """The steps [names], and name lookup put back whatever ends them ([names_home])."""
+    rep = {}
+    try:
+        rep = run_steps(ctx, names)
+    finally:
+        left = names_home(ctx)
+        if left:
+            rep["namesOff"] = left
+    return rep
+
+
+def run_steps(ctx, names):
     rep = {"schema": 1, "part": "areas", "server": ctx.server, "steps": [], "emuReboots": []}
     found = rep["setup"] = {}
     if "route-pieces" in names:  # T578c: before anything is deleted
@@ -2241,10 +4308,15 @@ def run(ctx, names):
                         pin_server(ctx, ctx.server)
                 s = STEPS[name](ctx)
             except Exception as e:
-                s = {"ok": False, "error": f"{type(e).__name__}: {e}"[:500]}
+                s = {"ok": False, "error": f"{type(e).__name__}: {e}"[:500], **({"seen": e.seen} if isinstance(e, Late) else {})}
             if ctx.orphans:
                 s["orphans"], ctx.orphans = ctx.orphans, []
             rep["steps"].append({"step": name, **s, "seconds": round(time.time() - t0, 1)})
+            if ctx.keep:  # T572b: a tile gone: nothing more is done to this phone, the restore's clear least of all
+                return {**rep, "keepPhone": ctx.keep, "restoreProblems": []}
+            if ctx.older:  # it would find the public host again
+                raise RuntimeError(f"{name} left the older app on the phone, which finds no host by its name until another one is installed")
+            ctx.names.back()
     except Exception as e:
         rep["error"] = f"setup: {type(e).__name__}: {e}"[:500]
     rep["restoreProblems"] = restore(ctx, found)
@@ -2257,19 +4329,26 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=8696)
     ap.add_argument("--server", required=True, help="the server the phone downloads from, as the phone names it (http://10.0.2.2:<port>)")
     ap.add_argument("--other-server", default="", help="a second server with other tiles, for search-other-server")
+    ap.add_argument("--old-apk", default="", help="a debug APK of the last published release, for blocks-move and parts-older")
+    ap.add_argument("--long", action="store_true", help="run blocks-move-long too (half an hour)")
     ap.add_argument("--steps", default="", help="comma-separated; default all: " + ", ".join(STEPS))
+    ap.add_argument("--half", default="", help="with one step of " + ", ".join(HALVES) + ": the one half of it to run: " + "; ".join(f"{k}: {', '.join(v)}" for k, v in HALVES.items()))
     ap.add_argument("--circle-runs", type=int, default=1, help="times each download or removal is measured")
     ap.add_argument("--open-runs", type=int, default=3, help="cold openings of the held view")
     ap.add_argument("--out", default=os.path.join("out", "areas", "areas.json"))
     a = ap.parse_args(argv)
     try:
         names = parse_steps(a.steps)
+        if a.half and (len(names) != 1 or a.half not in HALVES.get(names[0], ())):
+            raise ValueError(f"--half {a.half}: no half of --steps {a.steps or '(all)'}")
         if not re.fullmatch(r"emulator-\d+", a.serial):
             raise ValueError("emulators only: the part removes the areas it finds")
         if not re.fullmatch(r"http://10\.0\.2\.2:\d+", a.server):
             raise ValueError(f"--server must be the PC's own, http://10.0.2.2:<port>, not {a.server!r}")
         if a.other_server and (not re.fullmatch(r"http://10\.0\.2\.2:\d+", a.other_server) or a.other_server == a.server):
             raise ValueError(f"--other-server must be another of the PC's own, not {a.other_server!r}")
+        if a.old_apk and not os.path.isfile(a.old_apk):
+            raise ValueError(f"--old-apk: no file {a.old_apk!r}")
     except ValueError as e:
         ap.error(str(e))
     out_dir = os.path.dirname(os.path.abspath(a.out))
@@ -2277,11 +4356,14 @@ def main(argv=None):
     try:
         dev = fx.Device(a.serial, a.port)
         attach(dev)
-        rep = run(Ctx(dev, a.server, out_dir, a.circle_runs, a.open_runs, a.other_server), names)
+        ctx = Ctx(dev, a.server, out_dir, a.circle_runs, a.open_runs, a.other_server, a.old_apk, a.long)
+        ctx.half = a.half
+        rep = run(ctx, names)
     except Exception as e:
         rep = {"schema": 1, "part": "areas", "steps": [], "error": f"{type(e).__name__}: {e}"[:500]}
-    rep["ok"] = not rep.get("error") and not rep.get("restoreProblems") and all(s["ok"] for s in rep["steps"])
-    if not rep["ok"] and not rep.get("error") and rep.get("restoreProblems") and all(s["ok"] for s in rep["steps"]):
+    good = all(s["ok"] or s.get("skipped") for s in rep["steps"])  # T572b: a skipped step is not ok and turns nothing red
+    rep["ok"] = not rep.get("error") and not rep.get("restoreProblems") and good
+    if not rep["ok"] and not rep.get("error") and rep.get("restoreProblems") and good:
         rep["error"] = "restore: " + "; ".join(rep["restoreProblems"])
     with open(a.out, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(rep, fh, indent=1)

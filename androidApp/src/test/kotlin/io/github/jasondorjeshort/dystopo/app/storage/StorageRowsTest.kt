@@ -86,4 +86,11 @@ class StorageRowsTest {
         assertNull(clearCacheLine(Storage.PINNED, mapOf("moveState" to "copying")), "the Online tiles row only")
         assertEquals("Kept maps are in the cache on this phone; Android's Clear cache would remove them.", CLEAR_CACHE_LINE)
     }
+
+    /** T572a: the total is every row's bytes: it left out the search shards, the world overview and, from T572a, the blocks, which rows count. */
+    @Test
+    fun theTotalIsWhatTheRowsAddUpTo() {
+        val rows = listOf(100L, 20L, 7L, 5L, 3L).map { mapOf<String, Any?>("bytes" to it) }
+        assertEquals(135L + 2, Storage.totalOf(rows, derivedPinned = 2))
+    }
 }

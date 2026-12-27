@@ -3,7 +3,9 @@ quiet fixtures' tags, the Diagnostics row's reading and the corridor width case.
 
     python -I tools/test_android_ui.py
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -1105,6 +1107,11 @@ for _s in ("failed", "refused", "cancelled"):
 assert _end == "timeout" and _t >= 20
 (_dl, _end), _ = _poll([{"id": "other", "state": "done"}, _d("done", 10)])
 assert _end == "done" and _dl["id"] == "a1"  # another area's job is ignored
+_tap = lambda d, busy: dict(d, loop={"busy": busy, "taps": [{"area": "a1"}]})
+(_dl, _end), _t = _poll([_tap(_d("done", 10), False)] * 2 + [_tap(_d("tiles", 11), True)] * 3 + [_d("done", 20)])
+assert _end == "done" and _dl["done"] == 20  # T573a: the job of an earlier tap is not this one's end
+(_dl, _end), _t = _poll([_tap(_d("cancelled", 3), True)] * 5 + [_tap(_d("cancelled", 3), False)])
+assert _end == "cancelled" and 20 <= _t < 26  # a tap that stays with the loop at rest: ended
 print("test_android_ui (T489): ok")
 # end T489
 
@@ -2141,3 +2148,87 @@ assert ui.first_second_faults("down-beyond-open", "horizon", [_own, _none], True
 assert ui.first_second_faults("down-beyond-open", "horizon", [_own, {**_own, "fromM": 74890}], True, stands=False) == ["down-beyond-open: land swept 74890 m away drawn, past 50000 m"]
 print("test_android_ui (T534): ok")
 # end T534
+
+# T572b: an area the published build downloaded, across the upgrade.
+_kept = {"lost": 0, "changed": 0, "examples": [], "loose": 30, "blocks": 900, "both": 0}
+assert ui.moved_area_problems(930, _kept, ["Your areas", "Around here, 25 December", "12 MB"], ["Your areas", "Around here, 25 December", "11 MB"]) == []
+for _more, _rows, _before, _says in (({"lost": 1}, [], 930, "1 tiles gone"), ({"changed": 2}, [], 930, "2 with other bytes"), ({"both": 80}, [], 930, "110 loose"),
+                                     ({"blocks": 100}, [], 930, "100 of 930"), ({}, ["Your areas"], 930, "lost lines: ['Your areas']"), ({}, ["90 MB"], 930, "lost lines: ['90 MB']"), ({}, [], 40, "no area")):
+    _got = ui.moved_area_problems(_before, {**_kept, **_more}, _rows, [])
+    assert len(_got) == 1 and _says in _got[0], (_says, _got)
+# A size may be a little off, no more, and any other figure not at all; and a step that did not run is no ok, stops nothing after it and turns nothing red.
+for _after, _bad in (("91 MB", 0), ("Downloading 90 MB", 1), ("70 MB", 1)):
+    assert len(ui.moved_area_problems(930, _kept, ["90 MB"], [_after])) == _bad, _after
+for _was, _now, _bad in (("100% on this phone", "91% on this phone", 1), ("930 tiles", "929 tiles", 1), ("930 tiles, 90 MB", "930 tiles, 88 MB", 0), ("930 tiles, 90 MB", "929 tiles, 90 MB", 1),
+                         ("25 December", "24 December", 1), ("1.5 GB", "1.4 GB", 0), ("1.5 GB", "1.1 GB", 1), ("1.0 GB", "1020 MB", 0), ("900 kB", "1.2 MB", 0)):
+    assert len(ui.moved_area_problems(930, _kept, [_was], [_now])) == _bad, (_was, _now)
+_run = ui.Run()
+with contextlib.redirect_stderr(io.StringIO()) as _err:
+    assert _run.step("survived", lambda: {"ok": True}) and _run.step("area-previous", lambda: {"ok": None, "skipped": "no --server"})
+_rep = _run.report()
+assert _rep["ok"] and _rep["steps"][1]["ok"] is None and "area-previous: skipped: no --server" in _err.getvalue(), (_rep, _err.getvalue())
+print("test_android_ui (T572b): ok")
+# end T572b
+
+# T573b: the previous release is not installed where the phone can find the public map's host; it finds none while that release is there, and
+# again once the new build is, or the release is stopped at the part's end.
+_did = []
+
+
+class _Names:
+    found = None
+
+    def off(self):
+        if _public:
+            raise RuntimeError("the older app was not started: the phone can find the public map's host")
+        self.found = {}
+        _did.append("off")
+
+    def back(self):
+        self.found = None
+        _did.append("back")
+
+
+class _Phone:
+    exe, serial, out = "adb", "emulator-1", tempfile.gettempdir()
+
+    def adb(self, *a, **k):
+        _did.append("new" if a[-1] == "new.apk" else a[0])
+        return "Success"
+
+    def shell(self, *a, **k):
+        _did.append(a[1])
+
+
+_real = {k: getattr(ui, k) for k in ("device", "Run", "default_apk", "release_with_pack", "install", "version_of", "map_settled", "open_map", "alive_and_clean", "upgraded_area")}
+_real_names, _apk = ui.debug.NamesOff, os.path.abspath(ui.__file__)
+_args = type("A", (), {"prev_apk": _apk, "apk": "new.apk", "server": "http://10.0.2.2:1"})
+try:
+    ui.device, ui.Run, ui.debug.NamesOff = lambda a, b: _Phone(), lambda dev: _RunOf(), lambda exe, serial: _Names()
+    _RunOf = type("_RunOf", (_real["Run"],), {})
+    ui.release_with_pack = lambda *a, **k: _did.append("previous")
+    ui.version_of, ui.map_settled, ui.open_map, ui.alive_and_clean = lambda d: (1, "x"), lambda *a: {"ok": False, "error": "x"}, lambda *a, **k: None, lambda d: {"ok": True}
+    ui.upgraded_area = lambda *a: []
+    with contextlib.redirect_stderr(io.StringIO()):
+        for _public, _want in ((True, []), (False, ["off", "previous", "uninstall", "back"])):
+            _did.clear()
+            _rep = ui.part_upgrade(_args)
+            assert _did == _want and _rep["steps"][0]["ok"] is False, (_public, _did)
+            assert ("the older app was not started" in _rep["steps"][0]["error"]) == _public, _rep["steps"][0]
+        ui.upgraded_area, _public = _real["upgraded_area"], True
+        ui.install = lambda d, apk, **k: _did.append("previous")
+        _su, ui.has_su = ui.has_su, lambda d: True
+        _did.clear()
+        try:
+            dict(ui.upgraded_area(_Phone(), _args, "new.apk", _Names()))["area-previous"]()
+            raise AssertionError("the previous release was started")
+        except RuntimeError as _e:
+            assert "the older app was not started" in str(_e) and not _did, (_e, _did)
+        finally:
+            ui.has_su = _su
+finally:
+    ui.debug.NamesOff = _real_names
+    for _k, _v in _real.items():
+        setattr(ui, _k, _v)
+print("test_android_ui (T573b): ok")
+# end T573b

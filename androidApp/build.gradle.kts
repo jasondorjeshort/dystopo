@@ -229,6 +229,16 @@ android.sourceSets.getByName("debug").assets.srcDir(rootProject.file("shared/src
 tasks.withType<Test>().configureEach {
     dependsOn(bundleMapAssets)
     systemProperty("dystopo.mapAssets", mapAssetsDir.get().asFile.path) // BundledAssetsTest reads the bundled glyphs
+    // T573a: a failure on CI says what it found, as devtool's do, and a slow test how long it took.
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showStackTraces = false
+    }
+    afterTest(KotlinClosure2<TestDescriptor, TestResult, Unit>({ d, r ->
+        val ms = r.endTime - r.startTime
+        if (ms > 5_000) logger.lifecycle("slow test: ${d.className?.substringAfterLast('.')} > ${d.name}: $ms ms")
+    }))
 }
 // Lint reads the asset dirs too.
 tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") || it.name.startsWith("generate") && it.name.endsWith("Assets") || it.name.contains("lint", ignoreCase = true) }

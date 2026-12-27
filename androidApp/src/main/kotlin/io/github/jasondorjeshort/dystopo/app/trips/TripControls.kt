@@ -325,7 +325,7 @@ private fun TripCorridorLine(p: io.github.jasondorjeshort.dystopo.model.RoutePla
         for (a in st.actions) when (a) {
             "stop" -> Action(CORRIDOR_STOP) { Trips.background { c.keep(p.id, false) } }
             "keep" -> Action(CORRIDOR_KEEP) { Trips.background { c.keep(p.id, true) } }
-            "retry" -> Action(CORRIDOR_RETRY) { Trips.background { c.keep(p.id, true); io.github.jasondorjeshort.dystopo.app.areas.Areas.list.firstOrNull { it.tripId == p.id }?.let { r -> io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.start(r.area, r.name, r.tripId) } } }
+            "retry" -> Action(CORRIDOR_RETRY) { Trips.background { c.keep(p.id, true); io.github.jasondorjeshort.dystopo.app.areas.Areas.list.firstOrNull { p.id in io.github.jasondorjeshort.dystopo.app.areas.Areas.tripsFor(it) }?.let { r -> io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.start(r.area, r.name, r.tripId) } } }
             "areas" -> Action(CORRIDOR_AREAS) { io.github.jasondorjeshort.dystopo.app.areas.Areas.screenOpen = true }
         }
     }

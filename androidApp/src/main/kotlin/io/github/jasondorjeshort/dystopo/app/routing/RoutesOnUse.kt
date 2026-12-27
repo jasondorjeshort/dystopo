@@ -63,6 +63,9 @@ object RouteBlocks {
         return out
     }
 
+    /** Pure (`RoutesOnUseTest`): of the blocks on the straight [line] between two ends those a download brings: [asked] for by its area and not [whole] yet. */
+    fun coming(line: Collection<Square>, asked: Set<Square>, whole: Set<Square>): List<Square> = line.filter { it in asked && it !in whole }
+
     /** The answer of [chain]: the [blocks] in order, empty when there is no way; [gaveUp]: it looked at as many blocks as it may, and does not know. */
     class Chain(val blocks: List<Square>, val gaveUp: Boolean) {
         val found: Boolean get() = blocks.isNotEmpty()

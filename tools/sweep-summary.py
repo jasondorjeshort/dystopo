@@ -291,13 +291,13 @@ def first_run(d, part):
 def ui_steps(r):
     """T81: an android-ui.py report: per step ok, the known defects (filed follow-ups) and the first error."""
     steps = [s for s in r.get("steps") or [] if isinstance(s, dict)]
-    out = {"steps": {s.get("step"): s.get("ok") for s in steps}}
+    out = {"steps": {s.get("step"): "skipped" if s.get("skipped") and not s.get("ok") else s.get("ok") for s in steps}}
     if r.get("knownDefects"):
         out["knownDefects"] = r["knownDefects"]
     skipped = {s.get("step"): s["skipped"] for s in steps if s.get("skipped")}  # T305: a step passed over, with its reason
     if skipped:
         out["skippedSteps"] = skipped
-    bad = next((s for s in steps if not s.get("ok")), None)
+    bad = next((s for s in steps if not s.get("ok") and not s.get("skipped")), None)
     if bad or r.get("error"):
         out["error"] = f"{bad.get('step')}: {bad.get('error')}" if bad else r.get("error")
     return out
@@ -1137,7 +1137,7 @@ def known_red(part, entry, entries, wave, repo=REPO):
     return None, why
 
 
-UI_STEP_LINE = re.compile(r"^\[ui\] ([\w-]+): (?:ok|FAILED (.*))$")
+UI_STEP_LINE = re.compile(r"^\[ui\] ([\w-]+): (?:ok|skipped: .*|FAILED (.*))$")
 
 
 def timeout_known(d, part, entry, entries, wave, repo=REPO):
@@ -1320,6 +1320,8 @@ def head_line(summary):
     extra = "; ".join(x for x in (
         f"known-red: {', '.join(summary.get('knownRed') or [])}" if summary.get("knownRed") else "",
         f"flaked: {', '.join(summary.get('flaked') or [])}" if summary.get("flaked") else "") if x)
+    if summary.get("notRun"):  # T572b
+        extra = "; ".join(x for x in (extra, "not run: " + ", ".join(f"{p} {s}" for p, m in summary["notRun"].items() for s in m)) if x)
     v = summary.get("verdict")
     if v == "product-red":
         return f"PRODUCT RED (exit 1): {', '.join(summary.get('productRed') or [])}" + (
@@ -1454,7 +1456,7 @@ def main():
     steps = read_steps(d)
     # T481: the verdict and its lists first, so the summary's first lines say which gate the sweep met.
     summary = {"sweep": os.path.basename(os.path.normpath(d)).removeprefix("sweep-"), "verdict": None, "exit": None, "ok": True,
-               "knownRed": [], "flaked": [], "failed": [], "productRed": [], "toolRed": [], "wave": None, "skipped": [], "parts": {}}
+               "knownRed": [], "flaked": [], "failed": [], "productRed": [], "toolRed": [], "wave": None, "skipped": [], "notRun": {}, "parts": {}}
     meta = load(os.path.join(d, "meta.json"))
     if isinstance(meta, dict):
         summary.update({k: meta[k] for k in ("host", "machine", "commit", "noDevice", "startedAt") if k in meta})
@@ -1495,6 +1497,8 @@ def main():
                 entry["summaryError"] = str(e)[:200]
         entry["ok"] = ok  # the exit code decides; a part's own "ok" field never overrides it
         summary["parts"][name] = entry
+        if entry.get("skippedSteps"):  # T572b: green says nothing of them
+            summary["notRun"][name] = entry["skippedSteps"]
     if not steps:
         summary["failed"].append("no steps.tsv")
     # T481: kinds, known-red and flaked parts, the verdict and the exit; each flake goes into retries.json.

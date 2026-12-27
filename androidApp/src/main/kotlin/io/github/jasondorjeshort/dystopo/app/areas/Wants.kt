@@ -6,6 +6,7 @@ import io.github.jasondorjeshort.dystopo.app.gunzip
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaRecord
 import io.github.jasondorjeshort.dystopo.areas.Ask
+import io.github.jasondorjeshort.dystopo.areas.AskReason
 import io.github.jasondorjeshort.dystopo.areas.PackFile
 import io.github.jasondorjeshort.dystopo.areas.Want
 import io.github.jasondorjeshort.dystopo.areas.WantDepths
@@ -161,6 +162,34 @@ internal class WantFiles(val dir: File, private val clock: () -> Long = System::
     }
 }
 
+/** T573a: puts what [book] has on the disk ([save]); a save that failed is made up for by the next one, whether or not that changes anything. */
+internal class WantSaves(private val book: WantBook, private val save: (WantStore) -> Unit) {
+    private var onDisk: WantStore? = null
+
+    /** The store as it is on the disk now was read or written by somebody else. */
+    fun isSaved() { onDisk = book.store }
+
+    /** The [records] into the store and onto the disk. */
+    fun write(records: Collection<Areas.Record>) {
+        book.sync(records)
+        write()
+    }
+
+    /** T573a: the book is again what it was ([WantBook.back]); a save between the two may be on the disk, so the next one writes, whatever it brings. */
+    fun back(to: WantBook.State) {
+        book.back(to)
+        onDisk = null
+    }
+
+    /** The store as it is. */
+    fun write() {
+        val s = book.store
+        if (s === onDisk) return
+        save(s)
+        onDisk = s
+    }
+}
+
 /**
  * T444c (spec §7, the two-way view on the phone): the wants behind `Areas`' records. [records] is the area-shaped view of the
  * store (`WantView.toRecord`, one record per want with one; of two pack wants with one content id the newer), as `Areas` keeps
@@ -198,6 +227,19 @@ internal class WantBook(private val random: Random = Random.Default) {
             out += rec
         }
         return out
+    }
+
+    /** T573a: the book at one moment. */
+    class State internal constructor(internal val store: WantStore, internal val localOf: Map<String, String>, internal val memo: java.util.IdentityHashMap<Areas.Record, Want>)
+
+    fun state() = State(store, HashMap(localOf), memo) // [sync] makes a new memo and leaves this one
+
+    /** As it was at [to]: each want has its own id and asks again, which a record alone does not say. */
+    fun back(to: State) {
+        store = to.store
+        localOf.clear()
+        localOf.putAll(to.localOf)
+        memo = to.memo
     }
 
     /** The local id of the want record [recordId] shows, or null. */
@@ -254,6 +296,21 @@ internal class WantBook(private val random: Random = Random.Default) {
     }
 
     /**
+     * T573c: the trips [ended] ask for the area [id] no more: [records] without it, and their asks off its want. Its record names one of the
+     * trips that are left, or none. Null, and nothing changed, where nobody else asks for the area: then it goes whole.
+     */
+    fun endTrips(records: List<Areas.Record>, id: String, ended: Set<String>): List<Areas.Record>? {
+        val r = records.firstOrNull { it.id == id } ?: return null
+        val w = localOf[id]?.let { local -> store.wants.firstOrNull { it.id == local } }?.takeIf { it.opaque == null && it.record == null } ?: return null
+        val left = w.asks.filterNot { it.reason == AskReason.TRIP && it.tripId in ended }
+        if (left.isEmpty()) return null
+        if (left.size == w.asks.size) return records
+        val n = w.copy(asks = left)
+        store = store.copy(wants = store.wants.map { if (it === w) n else it }, saveCount = store.saveCount + 1)
+        return records.map { if (it === r) r.copy(tripId = n.tripId) else it } // not in [memo]: what else it says may not be in the store yet
+    }
+
+    /**
      * Spec §5's reconcile: [files] are the pack files on the phone now; a file without a want gets its own (off when [storedOff]
      * lists it), and a pack's want found by its file (no record, no area) whose file is gone goes. Returns whether it changed.
      */
@@ -280,24 +337,6 @@ internal class WantBook(private val random: Random = Random.Default) {
     /** The maps whose want is off (`PackSet.storeOff` lists each, so a downgraded build keeps it off). */
     fun offPacks(): Set<String> = offPacksOf(store)
 
-    // T443c
-    /**
-     * T443c: [values] put in the `progress` of the want [localId] (its own keys no record shows, `WantView.WANT_ONLY_KEYS`: the
-     * per-cell summary and the last fetched-at, which the walk writes at a cell's end); whether it changed (the save count then one more).
-     */
-    fun setWantOnly(localId: String, values: Map<String, Any?>): Boolean {
-        var changed = false
-        val out = store.wants.map { w ->
-            if (w.id != localId || w.opaque != null) w else {
-                val p = w.progress + values
-                if (p == w.progress) w else { changed = true; w.copy(progress = p) }
-            }
-        }
-        if (changed) store = store.copy(wants = out, saveCount = store.saveCount + 1)
-        return changed
-    }
-    // end T443c
-
     companion object {
         /** Spec §7's view as pairs: one record per want that has one; of two pack wants with one content id, the newer. */
         fun view(wants: List<Want>): List<Pair<Want, AreaRecord>> {
@@ -310,8 +349,11 @@ internal class WantBook(private val random: Random = Random.Default) {
             return shown.filter { (w, r) -> w.pack == null || newestPack[r.id] === w }
         }
 
-        /** The app's record of [ar] (through the JSON both write, so every field the app reads comes back as it reads it). */
-        fun recordOf(ar: AreaRecord): Areas.Record = Areas.Record.parse(MiniJson.parseObject(MiniJson.encode(ar.json())))
+        /**
+         * The app's record of [ar] (through the JSON both write, so every field the app reads comes back as it reads it); T572a: with
+         * the keys the shared record has no name for (`blocksOnly`), which the want's `progress` carries.
+         */
+        fun recordOf(ar: AreaRecord): Areas.Record = Areas.Record.parse(MiniJson.parseObject(MiniJson.encode(ar.extra + ar.json())))
 
         /** The pure record of the app's [r], the same way. */
         fun areaRecordOf(r: Areas.Record): AreaRecord = AreaRecord.parse(MiniJson.parseObject(MiniJson.encode(r.json())))
@@ -320,12 +362,14 @@ internal class WantBook(private val random: Random = Random.Default) {
          * T443c (spec §3, "a want holding two versions of one name writes one stub per version map"): [w]'s stubs' version maps:
          * with a per-cell summary holding a name at two versions or more, one map per version (`CellVersionSummary.versionMaps`: the
          * first each name's oldest, the record's `versions`; the next the newer ones), each over the want's own `versions` for the
-         * sources the summary does not name; otherwise the want's `versions` alone.
+         * sources the summary does not name; otherwise the want's `versions` alone. T573a: an app before the blocks wrote the summary; once
+         * its older version is not the want's own any more the area was renewed since, and it says nothing.
          */
         fun stubMaps(w: Want): List<Map<String, Map<String, String>>> {
             val summary = io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.parse(w.progress[io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY])
             if (summary == null || summary.sources.values.none { names -> names.values.any { it.size > 1 } }) return listOf(w.versions)
             val base = w.versions
+            if (summary.sources.any { (src, names) -> names.any { (name, held) -> held.size > 1 && held.first().version != base[src]?.get(name) } }) return listOf(base)
             return summary.versionMaps().map { m -> (base.keys + m.keys).associateWith { src -> base[src].orEmpty() + m[src].orEmpty() } }
         }
 

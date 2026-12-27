@@ -6,12 +6,17 @@ import io.github.jasondorjeshort.dystopo.app.areas.Areas.Lowering
 import io.github.jasondorjeshort.dystopo.app.areas.Areas.Record
 import io.github.jasondorjeshort.dystopo.app.areas.Areas.Removal
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.online.TileCache
 import io.github.jasondorjeshort.dystopo.app.packs.PackManager
+import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
+import io.github.jasondorjeshort.dystopo.areas.Ask
+import io.github.jasondorjeshort.dystopo.areas.AskReason
 import io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
+import io.github.jasondorjeshort.dystopo.areas.Want
 
 /*
  * T571: what unpins, removes and frees, moved out of [Areas] as it was: pin and unpin, Dismiss, Remove, a change of detail and
@@ -58,24 +63,37 @@ fun Areas.dropUnheld(): Int = runCatching { OnlineService.get(app).fetcher?.drop
  *
  * T221: the row stays, reading "Removing" with its progress ([removals]), until the tiles are gone; they go in chunks
  * with a counter ([TileCache.clearWhere]), and each chunk asks the pins again, so a tile another pinned area holds stays,
- * even one it pinned during the removal. The record leaves the areas file first and the removal is in memory only:
- * **a kill mid-removal** forgets the row, the area is gone from the list at the next launch, and the tiles not deleted
- * yet are no longer pinned, so they are ordinary entries the cache budget evicts, as a kill left them before T221.
+ * even one it pinned during the removal. **A kill mid-removal** (T573a): what the area alone wanted in blocks is written down before the
+ * record leaves the list ([Areas.letGo]), and the next start deletes the rest of it before anything is fetched. The row is in memory only and
+ * is gone by then; the loose tiles not deleted yet are no longer pinned, so they are ordinary entries the cache budget evicts, as a kill left
+ * them before T221. Where the phone cannot write, the area stays as it is and the reason is thrown ([NOTHING_CHANGED]).
  * [chunkDelayMs] waits after each chunk (`DELETE /areas/{id}?chunkDelayMs=` only), so a screenshot can catch the row.
+ * [ended] (T573c): not the user removes it, but these trips ask for it no more: where another trip or the user does, only their asks go (`kept`).
  */
-fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
+fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null): Map<String, Any?> {
     val r = get(id) ?: throw NoSuchElementException("no area '$id'")
-    AreaDownload.cancel(r.id)
-    io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.refreshing(r.id, auto = false) // T578b: what goes with it is the user's change
+    if (ended == null || (tripsFor(r) - ended).isEmpty()) io.github.jasondorjeshort.dystopo.app.routing.RoutePieces.refreshing(r.id, auto = false) // T578b: what goes with it is the user's change
     val t0 = System.currentTimeMillis()
-    synchronized(this) {
-        removals = removals + Removal(r, t0) // before the record leaves [list], so the row never blinks
-        records.remove(r.id)
-        changed()
-    }
+    var letGo: ReleaseLog.Entry? = null
+    var kept = false
     try {
-        val m = manifest(r.id) ?: manifestOf(r) // T151: read before the file goes (it was deleted first, so the manifest was always remade)
-        manifestFile(r.id).delete()
+        val entry = letGo(if (ended == null) ReleaseLog.Kind.REMOVE else ReleaseLog.Kind.TRIP, r.id) { all ->
+            val left = if (ended == null) all.filter { it.id != r.id } else withoutTrips(all, r.id, ended)
+            kept = left.any { it.id == r.id }
+            if (!kept) removals = removals + Removal(r, t0) // before the record leaves [list], so the row never blinks
+            left
+        }
+        letGo = entry
+        if (kept) return linkedMapOf("kept" to r.id, "ended" to ended?.toList(), "ms" to System.currentTimeMillis() - t0)
+        AreaLoop.removed(r.id) // T573a: its download ends, and its tap goes with it
+        val takeManifest = {
+            if (!ownManifest(r, all())) null else manifest(r.id).also { // T151: read before the file goes (it was deleted first, so the manifest was always remade)
+                manifestFile(r.id).delete()
+                java.io.File(manifestFile(r.id).path + io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile.TMP_SUFFIX).delete() // T573c: what a kill in its write left
+            }
+        }
+        // T573c: a sky view's read writes its manifest and its row under this lock, so the file here is the removed row's or, with a new row of its id, that one's.
+        val items = itemsAtRemove(r, if (peakNames(r)) synchronized(this) { takeManifest() } else takeManifest(), ::manifestOf)
         AreaDownload.fetchedFile(r.id).delete() // T443b
         raiseManifestFile(r.id).delete() // T386
         AreaDownload.updateManifestFile(r.id).delete() // T407
@@ -85,19 +103,19 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
         var pack: Map<String, Any?>? = null
         if (r.pack != null && PackManager.get(app).find(r.pack) != null) pack = runCatching { PackManager.get(app).delete(r.pack) }.getOrElse { mapOf("error" to it.message) }
         val cache = OnlineService.get(app).cache
-        if (m != null) {
+        // T572a: its blocks first, then what lies loose; the row counts both.
+        val blockTiles = if (entry == null) 0 else AreaLoop.free(entry) { done, total -> progress(r, done, total); if (chunkDelayMs > 0) Thread.sleep(chunkDelayMs) }
+        if (items != null) {
             // T151: one pass over the cache's index, each key looked up in the manifest's rows; before, every tile of the
             // manifest was a prefix scan of the whole index (123 s for a cancelled France download of 934 tiles).
-            val items = m.items.filterIsInstance<TilesItem>()
             val byPrefix = HashMap<String, TilesItem>()
             for (item in items) for (p in keyPrefixes(item.route, r.source)) byPrefix[p] = item
-            tilesDeleted = cache.clearWhere(
-                onChunk = { done, total ->
-                    progress(r, done, total)
-                    if (chunkDelayMs > 0 && total > 0) Thread.sleep(chunkDelayMs)
-                },
-                matches = removalMatcher(byPrefix, Areas::isPinned),
-            )
+            // T573c: a sky view's names stay where another view read them, or reads them while this runs.
+            val reads: (() -> List<Pair<Set<String>, Map<Int, TileSet>>>)? = if (peakNames(r)) ({ io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.heldWithout(r) }) else null
+            tilesDeleted = clearLeft(cache, byPrefix, reads, Areas::isPinned) { done, total ->
+                progress(r, blockTiles + done, blockTiles + total)
+                if (chunkDelayMs > 0 && total > 0) Thread.sleep(chunkDelayMs)
+            }
         }
         val unheld = dropUnheld() // T95: and its tiles of an older version that no other area holds
         // T434: a record that held z7 tiles (a roads row) leaves B's fingerprint: B is built again without them, or dropped.
@@ -105,10 +123,81 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0): Map<String, Any?> {
             runCatching { io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) }
         }
         runCatching { RoadsRows.afterAreaRemoved(r) } // T434: a row its tap brought, not yet on the phone, goes with the last area
-        return linkedMapOf("removed" to r.id, "tilesDeleted" to tilesDeleted + unheld, "pack" to pack, "ms" to System.currentTimeMillis() - t0)
+        return linkedMapOf("removed" to r.id, "tilesDeleted" to tilesDeleted + unheld + blockTiles, "blockTiles" to blockTiles, "pack" to pack, "ms" to System.currentTimeMillis() - t0)
     } finally {
+        letGo?.let(AreaLoop::giveBack)
         synchronized(this) { removals = removals.filter { it.record !== r } }
     }
+}
+
+/** Whether [key] is a tile that the [areas] hold, or one of the sky views' kept reads whose discs [peaks] are: those pin their own route alone (T403). */
+internal fun pinnedBy(key: String, areas: AreaPins, peaks: AreaPins): Boolean =
+    areas.isPinned(key) || (key.split('/').getOrNull(1) == io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE && peaks.isPinned(key))
+
+/** T573c: which of the tiles of an area that goes stay: those [pinned]; of a sky view's names those that the other kept [reads] hold, and no other. Pure, tested. */
+internal fun keptAtRemove(reads: List<Pair<Set<String>, Map<Int, TileSet>>>?, pinned: (String) -> Boolean): (String) -> Boolean =
+    if (reads == null) pinned else { key ->
+        val copy = key.split('/').dropLast(3)
+        val (z, x, y) = AreaPins.tileOf(key) ?: Triple(-1, 0, 0)
+        if (copy.lastOrNull()?.substringBefore('@') != io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE) pinned(key)
+        else reads.any { (copies, tiles) -> copy.joinToString("/") in copies && tiles[z]?.contains(x, y) == true }
+    }
+
+/** T573c: the tiles that the Remove of [r] looks for among the loose ones: those of its manifest [m], else of the one [made] for its shape; null for none.
+ *  Of a sky view without a manifest every name in its disc: the one made for its shape would list map tiles. Pure, tested. */
+internal fun itemsAtRemove(r: Areas.Record, m: AreaManifest?, made: (Areas.Record) -> AreaManifest?): List<TilesItem>? =
+    if (m == null && io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(r)) listOf(TilesItem(io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE, "pbf", "/osm/{z}/{x}/{y}.pbf", AreaPins.cover(r.area), 0))
+    else (m ?: made(r))?.items?.filterIsInstance<TilesItem>()
+
+/** T573c: the sky views whose names stay when the view [gone] goes, of the list [now]: all but itself. One of its id is another row, made again since. Pure, tested. */
+internal fun viewsWithout(gone: Areas.Record, now: List<Areas.Record>): List<Areas.Record> =
+    now.filter { it !== gone && io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(it) }
+
+/** T573c: whether the manifest under the id of [r], which goes, is its own to read and delete, by the list [now]: not where a sky view was made again under that id. Pure, tested. */
+internal fun ownManifest(r: Areas.Record, now: List<Areas.Record>): Boolean = !io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.isPeakRecord(r) || now.none { it.id == r.id }
+
+/** T573c: the loose tiles [byPrefix] of an area that goes leave the [cache], but for those that stay ([keptAtRemove]); the [reads] are asked again before each chunk, outside the cache's lock. Tested. */
+internal fun clearLeft(
+    cache: TileCache, byPrefix: Map<String, TilesItem>, reads: (() -> List<Pair<Set<String>, Map<Int, TileSet>>>)?, pinned: (String) -> Boolean,
+    chunk: Int = TileCache.CLEAR_CHUNK, onChunk: (Int, Int) -> Unit = { _, _ -> },
+): Int {
+    var stays = keptAtRemove(reads?.invoke(), pinned)
+    val next: (Int, Int) -> Unit = { done, total ->
+        onChunk(done, total)
+        if (reads != null) stays = keptAtRemove(reads(), pinned)
+    }
+    return cache.clearWhere(chunk, next, removalMatcher(byPrefix) { stays(it) })
+}
+
+/** T573c: the trips that ask for [r], by its want [w]; one without a want of its own shape is asked for by the trip it names. */
+internal fun tripsOf(r: Areas.Record, w: Want?): Set<String> = asksOf(w).filter { it.reason == AskReason.TRIP }.mapNotNullTo(HashSet()) { it.tripId }.also { s -> r.tripId?.let(s::add) }
+
+/** T573c: whether [trip] alone asks for [r]. No where its want is not known: nothing is then cancelled or unpinned that another may ask for. */
+internal fun onlyTrip(r: Areas.Record, w: Want?, trip: String): Boolean = asksOf(w).isNotEmpty() && tripsOf(r, w) == setOf(trip) && !othersAsk(r, w, trip)
+
+/** T573c: whether somebody other than [trip] is known to ask for [r]. */
+internal fun othersAsk(r: Areas.Record, w: Want?, trip: String): Boolean = asksOf(w).any { it.reason != AskReason.TRIP } || (tripsOf(r, w) - trip).isNotEmpty()
+
+/** T573c: whether [r] is a trip's corridor: trips ask for it and nobody else. An area that the user asked for stays his when a trip joins it. */
+internal fun tripsAlone(r: Areas.Record, w: Want?): Boolean = tripsOf(r, w).isNotEmpty() && asksOf(w).all { it.reason == AskReason.TRIP }
+
+/** T573c: who asks for [r] by its record alone, where its want is not known. */
+internal fun askByRecord(r: Areas.Record): Ask = r.tripId?.let(Ask::trip) ?: Ask.USER
+
+/** One that a newer app wrote names a trip in its record alone; its want's ask stands for nothing. */
+private fun asksOf(w: Want?): List<Ask> = w?.takeIf { it.opaque == null && it.record == null }?.asks.orEmpty()
+
+/** T573c: the trips [ended] ask for the area [id] no more; whether it went with them. Not on the UI thread. */
+internal fun Areas.endTrips(id: String, ended: Set<String>): Boolean = "removed" in remove(id, ended = ended)
+
+/** T573c: the list [all] once the trips [ended] ask for the area [id] no more: without it where nobody else does. */
+internal fun tripsEnded(all: List<Areas.Record>, id: String, ended: Set<String>, book: WantBook): List<Areas.Record> =
+    book.endTrips(all, id, ended) ?: all.filter { it.id != id }
+
+/** T572a: whether copy `<source>/<route>[@<version>]` is one [r]'s tiles may lie under. */
+private fun Areas.itsCopies(r: Record): (io.github.jasondorjeshort.dystopo.areas.BlockLayer, String) -> Boolean {
+    val of = io.github.jasondorjeshort.dystopo.areas.BlockLayer.entries.associateWith { keyPrefixes(it.route, r.source).toSet() }
+    return { layer, copy -> copy in of.getValue(layer) }
 }
 
 /** T221: the counter of [r]'s removal, from [TileCache.clearWhere]. */
@@ -150,19 +239,9 @@ private fun Areas.pinnedByOthers(id: String): AreaPins {
  */
 fun Areas.countBytes(r: Record): Long? = runCatching {
     val m = manifest(r.id) ?: return null
-    OnlineService.get(app).cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefixOf(m.items.filterIsInstance<TilesItem>(), r)) { false })
+    OnlineService.get(app).cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefixOf(m.items.filterIsInstance<TilesItem>(), r)) { false }) +
+        blockBytes(OnlineService.get(app).blocks, wantedBlocks.of(r), itsCopies(r)) // T572a
 }.onFailure { Log.w(TAG, "counting ${r.name} failed", it) }.getOrNull()
-
-/**
- * T413 (the owner's "count the net change"): the bytes of [r]'s elevation tiles in the cache (its manifest's `dem` item, at every
- * version it is kept at), what an elevation update replaces; 0 for a manifest with none, null when they cannot be counted now.
- * Waits for the cache's index (off the main thread).
- */
-fun Areas.elevationBytes(r: Record): Long? = runCatching {
-    val dem = (manifest(r.id) ?: return null).items.filterIsInstance<TilesItem>().filter { it.route == io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_DEM }
-    if (dem.isEmpty()) return 0L
-    OnlineService.get(app).cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefixOf(dem, r)) { false })
-}.onFailure { Log.w(TAG, "counting ${r.name}'s elevation failed", it) }.getOrNull()
 
 /**
  * T386: what freeing [dropped] of [r] takes, before anything changes: `own` the bytes of those tiles in the cache, `freed` the
@@ -177,19 +256,31 @@ fun Areas.droppedBytes(r: Record, dropped: List<TilesItem>, count: Boolean = tru
         val others = pinsWithout(r.id)
         val own = cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefix) { false })
         val freed = cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefix) { others.isPinned(it) })
-        return linkedMapOf("own" to own, "freed" to freed, "counted" to true)
+        // T572a: of its blocks the levels from the first dropped zoom on, and of those what no other area wants
+        val from = { layer: io.github.jasondorjeshort.dystopo.areas.BlockLayer -> dropped.filter { it.route == layer.route }.mapNotNull { it.tiles.keys.minOrNull() }.minOrNull() }
+        val blocks = OnlineService.get(app).blocks
+        val mine = wantedBlocks.of(r)
+        val rest = WantedBlocks { list.filter { it.id != r.id } }.now().most
+        return linkedMapOf("own" to own + blockBytes(blocks, mine, itsCopies(r), from), "freed" to freed + blockBytes(blocks, mine, itsCopies(r), from, other = rest), "counted" to true)
     }.onFailure { Log.w(TAG, "counting the tiles a change frees failed", it) }
-    val est = dropped.sumOf { io.github.jasondorjeshort.dystopo.areas.DetailChange.estimateOf(it.route, it.tiles) }
+    val est = droppedEstimate(dropped, AreaLoop.asked(io.github.jasondorjeshort.dystopo.areas.AreaAsk.of(r.area)))
     return linkedMapOf("own" to est, "freed" to est, "counted" to false)
 }
+
+/** T573a: about how many bytes the zooms of [dropped] take in an area that asks for [asked]. Pure, tested. */
+internal fun droppedEstimate(dropped: List<TilesItem>, asked: io.github.jasondorjeshort.dystopo.areas.BlockSet): Long =
+    io.github.jasondorjeshort.dystopo.areas.BlockLayer.entries.sumOf { layer ->
+        val zooms = dropped.filter { it.route == layer.route }.flatMapTo(HashSet()) { it.tiles.keys }
+        asked.tilesByZoom(layer).entries.sumOf { (z, n) -> if (z in zooms) n * io.github.jasondorjeshort.dystopo.areas.AreaManifest.estimate(layer.route, z) else 0L }
+    }
 
 /**
  * T386: [r] at [change]'s target, its shape kept: what the change frees is counted first (the cache's index waited for when it
  * is not whole: the row reads "Counting the map tiles" meanwhile, and a walk held while the app is off the screen waits, not
  * fails), then the record is re-keyed ([rekey], with [raise] for a raise) and the tiles of the dropped zooms that no other
  * area or pin holds leave the cache in chunks ([TileCache.clearWhere], the pins asked again for each chunk), then the area's
- * bytes are counted again. Nothing is fetched. A kill midway leaves the record re-keyed and the tiles not yet deleted
- * unpinned (the cache budget evicts them, as an area's removal leaves them). [chunkDelayMs] slows the deletes for a frame.
+ * bytes are counted again. Nothing is fetched. A kill midway leaves the record re-keyed; its blocks go at the next start and the loose tiles not
+ * yet deleted are unpinned, as an area's removal leaves them. [chunkDelayMs] slows the deletes for a frame.
  */
 fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas.DetailChange.Change, raise: Record.Raise?, chunkDelayMs: Long = 0): Pair<Record, Map<String, Any?>> {
     val t0 = System.currentTimeMillis()
@@ -199,6 +290,7 @@ fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas
     val label = io.github.jasondorjeshort.dystopo.app.areas.detailLabel(target)
     val lowering = dropped.isNotEmpty()
     if (lowering) synchronized(this) { lowerings = lowerings + Lowering(target.id, label, t0) }
+    var letGo: ReleaseLog.Entry? = null
     try {
         val cache = OnlineService.get(app).cache
         val waitedForIndex = !cache.ready
@@ -209,11 +301,14 @@ fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas
             throw IllegalStateException("the map tiles could not be counted: ${e.message}")
         } else droppedBytes(r, dropped)
         val bytesBefore = r.bytes
-        val n = rekey(r, target, io.github.jasondorjeshort.dystopo.areas.DetailChange.rekeyed(old, change), raise)
+        val (n, entry) = rekey(r, target, io.github.jasondorjeshort.dystopo.areas.DetailChange.rekeyed(old, change), raise)
+        letGo = entry
         var deleted = 0
-        if (lowering) deleted = cache.clearWhere(
+        fun counting(done: Int, total: Int) = synchronized(this) { lowerings = lowerings.map { if (it.id == n.id) it.copy(done = done, total = total) else it } }
+        val blockTiles = if (entry == null) 0 else AreaLoop.free(entry) { done, total -> counting(done, total); if (chunkDelayMs > 0) Thread.sleep(chunkDelayMs) } // as a removal's
+        if (lowering) deleted = blockTiles + cache.clearWhere(
             onChunk = { done, total ->
-                synchronized(this) { lowerings = lowerings.map { if (it.id == n.id) it.copy(done = done, total = total) else it } }
+                counting(blockTiles + done, blockTiles + total)
                 if (chunkDelayMs > 0 && total > 0) Thread.sleep(chunkDelayMs)
             },
             // Not [isPinned]: the area's own cover still holds the tiles below its new deepest zoom (an overzoomed view,
@@ -222,7 +317,7 @@ fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas
         )
         val m = manifest(n.id)
         val counted = if (lowering || raise != null) countBytes(n) else null
-        val after = update(n.id) { it.copy(bytes = counted ?: (it.bytes - ((before["own"] as? Long) ?: 0L)).coerceAtLeast(0L), tiles = m?.tileCount ?: it.tiles, estimateBytes = m?.bytes ?: it.estimateBytes) } ?: n
+        val after = update(n.id) { it.copy(bytes = counted ?: (it.bytes - ((before["own"] as? Long) ?: 0L)).coerceAtLeast(0L), tiles = m?.tileCount ?: it.tiles, estimateBytes = if (m == null) it.estimateBytes else areaFetch(askedOf(it.area, it.source), null).bytes) } ?: n
         val unheld = if (lowering) dropUnheld() else 0
         return after to linkedMapOf(
             "id" to after.id, "fromId" to r.id, "detail" to io.github.jasondorjeshort.dystopo.areas.AreaDetail.of(after.area)?.key, "zooms" to listOf(after.area.minZoom, after.area.maxZoom),
@@ -231,6 +326,7 @@ fun Areas.applyDetail(r: Record, change: io.github.jasondorjeshort.dystopo.areas
             "dropped" to dropped.associate { it.route to it.tiles.keys.sorted() }, "ms" to System.currentTimeMillis() - t0,
         )
     } finally {
+        letGo?.let(AreaLoop::giveBack)
         if (lowering) synchronized(this) { lowerings = lowerings.filter { it.id != target.id } }
     }
 }
@@ -344,11 +440,11 @@ internal fun removalJson(x: Areas.Removal, now: Long = System.currentTimeMillis(
 
 /**
  * T443b (T466's follow-up): [cover] with every z10-and-deeper tile set rounded out to whole 8 by 8 blocks of tiles (a vector cell; it holds
- * the DEM's 4 by 4 cells too), the shallower zooms as they are (a tile there is its own cell). Pure, tested.
+ * the DEM's 4 by 4 cells too), the shallower zooms as they are (a tile there is its own cell). Pure, tested. T572b: [s], the cells'
+ * shift, for a route's own ([WantedBlocks.takes]).
  */
-internal fun wholeCellCover(cover: Map<Int, TileSet>): Map<Int, TileSet> = cover.mapValues { (z, t) ->
+internal fun wholeCellCover(cover: Map<Int, TileSet>, s: Int = io.github.jasondorjeshort.dystopo.areas.Cells.VECTOR_SHIFT): Map<Int, TileSet> = cover.mapValues { (z, t) ->
     if (z < io.github.jasondorjeshort.dystopo.areas.Cells.MIN_CELL_ZOOM) t else TileSet(z).also { out ->
-        val s = io.github.jasondorjeshort.dystopo.areas.Cells.VECTOR_SHIFT
         t.forEachRow { y, x0, x1 ->
             val by = (y shr s) shl s
             for (yy in by until by + (1 shl s)) out.addRow(yy, (x0 shr s) shl s, (((x1 shr s) + 1) shl s) - 1)
