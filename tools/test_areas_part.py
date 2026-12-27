@@ -54,6 +54,30 @@ class Store(unittest.TestCase):
         self.assertIn("the second area added no tile", part.overlap_problems(a, a, a))
         self.assertIn("the first area holds nothing", part.overlap_problems({}, b, {}))
 
+    def test_the_area_kept_is_judged_by_what_it_asks_for(self):
+        a, both = {"1": (1, 1)}, {"1": (1, 1), "3": (3, 3)}
+        whole = {"tiles": 580, "tilesHeld": 580, "missing": 0, "lacking": 0}
+        self.assertEqual(part.overlap_problems(a, both, a, {"before": whole, "after it": whole}), [])
+        for s in ({**whole, "tilesHeld": 579, "missing": 1}, {**whole, "lacking": 1}, None):
+            got = part.overlap_problems(a, both, a, {"before": whole, "after it": s})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn("after it, the area kept is not whole", got[0])
+
+    def test_the_step_does_not_judge_by_the_manifests_share(self):
+        a, both = {"1": (1, 1)}, {"1": (1, 1), "3": (3, 3)}
+        whole = {"tiles": 580, "tilesHeld": 580, "missing": 0, "lacking": 0}
+        for last, ok in ((whole, True), ({**whole, "tilesHeld": 500, "missing": 80}, False)):
+            ctx = mock.Mock(circle_runs=1)
+            ctx.only.return_value, ctx.download.return_value = {"A": "a1"}, ("b1", {"fetched": 1})
+            ctx.held.side_effect, ctx.everything.return_value = [a, both], a
+            ctx.stands.side_effect = [whole, whole, last]
+            ctx.ask.side_effect = lambda path, *x, **k: {"coverage": {"share": 0.735}, "ms": 1}
+            with mock.patch.object(part, "total", len):
+                r = part.step_overlap_remove(ctx)
+            self.assertEqual(r["ok"], ok, r["error"])
+            self.assertEqual(r["runs"][0]["keptShare"], 0.735, "a figure still")
+            self.assertEqual(r["runs"][0]["keptStands"]["after it"], last)
+
     def test_circles_overlap_in_the_public_area(self):
         with open(os.path.join(os.path.dirname(HERE), "areas.json"), encoding="utf-8") as fh:
             w, s, e, n = json.load(fh)["areas"]["rainier-park"]["bbox"]
@@ -232,11 +256,12 @@ class Reconcile(unittest.TestCase):
     def test_what_the_loop_gets_wrong(self):
         self.assertEqual(part.reconcile_problems(self.GOOD), [])
         self.assertEqual(part.reconcile_problems({**self.GOOD, "map": {"maps": [], "state": None, "fetched": None}}), [], "no map on the phone")
+        self.assertEqual(part.reconcile_problems({**self.GOOD, "map": {**self.GOOD["map"], "fetched": 2}}), [], "z6 and z7, which no map has")
         of = lambda what, **k: {**self.GOOD, what: {**self.GOOD[what], **k}}
         for r, says in ((of("overlap", lost=2), "overlap: 2 tiles of the area that stays"), (of("overlap", left=3), "overlap: 3 tiles that no area wants"), (of("overlap", freed=0), "overlap: the removal freed nothing"),
                         (of("overlap", asked={"got": 1, "none": 0, "failed": 0}), "asked the source"), (of("kill", lost=1), "kill: 1 tiles of the area that stays"),
                         (of("kill", leftAtKill=0), "not in the middle"), (of("kill", leftAtKill=900), "not in the middle"), (of("kill", listed=True), "on the list again"),
-                        (of("kill", trouble="no room"), "the loop says 'no room'"), (of("map", fetched=4), "4 tiles fetched"), (of("map", state="partial"), "ground: partial")):
+                        (of("kill", trouble="no room"), "the loop says 'no room'"), (of("map", fetched=part.ABOVE_A_MAP + 1), "3 tiles fetched"), (of("map", fetched=33), "33 tiles fetched"), (of("map", state="partial"), "ground: partial")):
             got = part.reconcile_problems(r)
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
@@ -369,6 +394,11 @@ class EditShape(unittest.TestCase):
 
     def test_each_wrong_is_named(self):
         self.assertEqual(part.edit_shape_problems(self.GOOD), [])
+        bytes_ = lambda shown, came: {**self.GOOD, "grown": {**self.GOOD["grown"], "shown": {**self.SHOWN, "downloadTiles": 300, "downloadBytes": shown}, "cameBytes": came, "stored": came}}
+        for shown in (4630000, 4790000, 4950000):  # one new square beside another, with two, one and none of its elevation tiles on the phone already
+            self.assertEqual(part.edit_shape_problems(bytes_(shown, 4286358)), [], shown)
+        for shown in (3800000, 5400000):
+            self.assertEqual(len(part.edit_shape_problems(bytes_(shown, 4286358))), 1, shown)
         for of, more, says in (("grown", {"came": 260, "fetched": 260}, "300 tiles shown and 260 came"), ("grown", {"came": 0, "fetched": 0, "served": 0}, "nothing came"),
                                ("grown", {"shown": {**self.SHOWN, "downloadTiles": 300, "downloadBytes": 7000}}, "7000 bytes shown and 9000 came"), ("grown", {"stored": 4000}, "Storage counts 4000 bytes more"),
                                ("grown", {"served": 900}, "answered 900 tiles for 300"), ("grown", {"served": 200}, "answered 200 tiles for 300"), ("shrunk", {"stored": 0}, "Storage counts 0 bytes fewer"), ("less", {"served": 400}, "less: the server answered 400"),
@@ -1469,6 +1499,21 @@ class ListStates(unittest.TestCase):
             got = part.list_problems({**self.GOOD, **more})
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
+
+
+class CountedTogether(unittest.TestCase):
+    """T576: the figure of a Remove and the count that it is held against are of one moment."""
+
+    def test_a_tile_that_comes_after_the_figure_asks_it_again(self):
+        disk = iter([100, 180, 180])
+        figures = iter([100, 180])
+        with mock.patch.object(part.time, "sleep"):
+            self.assertEqual(part.counted_together(lambda: next(figures), lambda: next(disk)), (180, 180))
+
+    def test_a_store_that_never_rests_is_said(self):
+        n = iter(range(100))
+        with mock.patch.object(part.time, "sleep"), self.assertRaisesRegex(RuntimeError, "did not rest"):
+            part.counted_together(lambda: 0, lambda: next(n))
 
 
 class TheStandInIsRead(unittest.TestCase):

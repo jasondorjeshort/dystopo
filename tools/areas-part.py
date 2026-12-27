@@ -137,11 +137,13 @@ def less(a, b):
     return {k: v for k, v in a.items() if k not in b}
 
 
-def overlap_problems(only_a, both, after):
+def overlap_problems(only_a, both, after, stands=()):
     """What the removal of B did wrong whatever the store's shape: a tile of A gone, nothing freed. What only B held and is
     still there is a figure (`leftBehind`), not a failure: before ADR 0089's blocks a removal deletes the tiles of the
-    area's plan and leaves the rest of the whole cells its download fetched to the cache budget, unpinned."""
-    out = []
+    area's plan and leaves the rest of the whole cells its download fetched to the cache budget, unpinned. [stands]: how the
+    area kept stood by the tiles it asks for (`ctx.stands`), {when: standing}. Not its `coverage`: that goes by the manifest,
+    whose margin is a tile of each zoom, and reads about 0.735 for this circle whole."""
+    out = [f"{when}, the area kept is not whole by what it asks for: {json.dumps(s)[:300]}" for when, s in dict(stands).items() if not stands_whole(s)]
     gone = less(only_a, after)
     if not only_a:
         out.append("the first area holds nothing")
@@ -612,19 +614,19 @@ def step_overlap_remove(ctx):
     runs, bad = [], []
     for i in range(ctx.circle_runs):
         a = ctx.only("A")["A"]
-        only_a = ctx.held()
+        only_a, stands = ctx.held(), {"before the second came": ctx.stands(a)}
         b, d = ctx.download("B")
         both, pinned = ctx.held(), ctx.pinned()
+        stands["before the removal"] = ctx.stands(a)
         gone = ctx.ask(f"/areas/{b}", "DELETE", 300)
         after = ctx.everything()
+        stands["after it"] = ctx.stands(a)
         cov = ctx.ask(f"/areas/{a}").get("coverage") or {}
-        problems = overlap_problems(only_a, both, after)
-        if cov.get("share") != 1.0:
-            problems.append(f"the area kept reads {cov.get('share')} of its tiles")
+        problems = overlap_problems(only_a, both, after, stands)
         runs.append({"first": total(only_a), "both": total(both), "after": total(after), "secondAlone": total(less(both, only_a)),
                      "freed": total(less(both, after)), "leftBehind": total(less(after, only_a)), "pinnedBefore": pinned, "pinnedAfter": ctx.pinned(),
                      "secondFetched": d.get("fetched"), "secondAlreadyHeld": d.get("alreadyCached"), "tilesDeleted": gone.get("tilesDeleted"),
-                     "removeMs": gone.get("ms"), "keptShare": cov.get("share")})
+                     "removeMs": gone.get("ms"), "keptShare": cov.get("share"), "keptStands": stands})
         bad += [f"run {i + 1}: {p}" for p in problems]
     return {"runs": runs, "error": "; ".join(bad) or None, "ok": not bad}
 
@@ -3182,6 +3184,9 @@ def step_blocks_move_long(ctx):
 RECONCILE_SLOW_MS = 400  # the Remove's wait after each group of deletes, so that the kill lands in the middle
 
 
+ABOVE_A_MAP = 2  # the server has elevation from z6 and an offline map from z8: over circle A one tile of z6 and one of z7
+
+
 def reconcile_problems(r):
     """What the one loop got wrong: a removal, a removal cut by a kill, and an area on the ground of an offline map."""
     out = []
@@ -3203,14 +3208,14 @@ def reconcile_problems(r):
     if k["trouble"]:
         out.append(f"kill: the loop says {k['trouble']!r}")
     m = r["map"]
-    if m["maps"] and (m["state"] != "done" or m["fetched"]):
+    if m["maps"] and (m["state"] != "done" or m["fetched"] > ABOVE_A_MAP):
         out.append(f"on an offline map's ground: {m['state']}, {m['fetched']} tiles fetched")
     return out
 
 
 def step_reconcile(ctx):
     """What the loop deletes and what it leaves (ADR 0089): of two overlapping circles one is removed, then again with a kill in the
-    middle, which the next start finishes; and an area on the ground of an offline map asks the source for nothing."""
+    middle, which the next start finishes; and an area on the ground of an offline map asks the source for nothing that a map of its zooms could have."""
     dev = ctx.dev
 
     def got():
@@ -4264,6 +4269,7 @@ def step_asks(ctx):
 
 # T575
 EDIT_OFF = 0.10  # how far the line shown before Save may be from what came and went
+EDIT_OVER = 0.25  # how far above what came the bytes shown for a download may be: 160 kB for each elevation tile, where these have some 135 to 175
 EDIT_TRIP_SAYS = "This area follows a trip. Change the trip's route or its width instead."
 
 
@@ -4297,7 +4303,7 @@ def edit_shape_problems(r):
         bad.append("grown: nothing came")
     elif abs(grown["came"] - grown["shown"]["downloadTiles"]) > EDIT_OFF * grown["came"]:
         bad.append(f"grown: {grown['shown']['downloadTiles']} tiles shown and {grown['came']} came")
-    if off(grown["shown"]["downloadBytes"], grown["cameBytes"]):
+    if not (1 - EDIT_OFF) * grown["cameBytes"] <= grown["shown"]["downloadBytes"] <= (1 + EDIT_OVER) * grown["cameBytes"]:
         bad.append(f"grown: {grown['shown']['downloadBytes']} bytes shown and {grown['cameBytes']} came")
     if off(grown["stored"], grown["cameBytes"] - grown["freedBytes"]):
         bad.append(f"grown: Storage counts {grown['stored']} bytes more, and {grown['cameBytes']} came")
@@ -4466,6 +4472,19 @@ def list_problems(r):
     return bad
 
 
+def counted_together(figure, count, tries=10, pause=1.0):
+    """[figure] and the [count] of the files of one moment: the same count before it and after. The map view may still fetch a tile, which then goes with
+    the area and was in no figure asked before it came."""
+    before = count()
+    for _ in range(tries):
+        f, now = figure(), count()
+        if now == before:
+            return f, now
+        before = now
+        time.sleep(pause)
+    raise RuntimeError(f"the tiles on the phone did not rest over {tries} counts")
+
+
 def step_list_states(ctx):
     """T576: what Offline maps and Storage say, against the phone: the closed row's line for each way a download ends, planted; a new area in
     blocks alone whatever a view left loose beside it; blocks that could not be fetched, on the row and on the map; the figure of Remove against what went, beside another area and alone; maps no saved area uses."""
@@ -4502,12 +4521,12 @@ def step_list_states(ctx):
 
     def removed(area, stays, name):
         """The question on the row, a frame of it, the Remove, and what went; [stays]: the tiles in blocks that another area keeps."""
+        ctx.still()
         ctx.ask("/packs/ui?show=true", "POST")
         ctx.ask(f"/areas/ui?remove={area}", "POST")
-        f = ctx.ask(f"/areas/{area}/remove", timeout=120)
         time.sleep(2.0)
         r["frames"].append(ctx.window(name))
-        before = on_disk()
+        f, before = counted_together(lambda: ctx.ask(f"/areas/{area}/remove", timeout=120), on_disk)
         ctx.ask(f"/areas/{area}", "DELETE", 300)
         lost = less(stays, ctx.blocks())  # by the tiles and at once: a count of them is made good by a tile that the map view fetches anew
         after = on_disk()
