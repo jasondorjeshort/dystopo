@@ -4,6 +4,7 @@ import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
 import io.github.jasondorjeshort.dystopo.app.online.DirectSources
 import io.github.jasondorjeshort.dystopo.app.online.OnlineTiles
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
+import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
@@ -217,6 +218,21 @@ internal fun isFreed(h: BlockStore.Held, owner: String?): Boolean = !h.isTrunkFi
 
 /** The files asked and deleted while the area list is held: the longest that holds it is one folder's sync a few files. */
 private const val FREE_FILES = 8
+
+/**
+ * T615: the estimated bytes ([AreaManifest.estimate]) of the tiles that [store] has of what [set] names and [own] does not, each once however many
+ * files have it: the whole cells an older app fetched reach further than the blocks an area asks for, and [blockBytes] counts them.
+ */
+internal fun besideBytes(store: BlockStore, own: BlockSet, set: BlockSet, copies: (BlockLayer, String) -> Boolean): Long =
+    store.all().filter { !it.isTrunkFile && set.depth(it.key) != null && copies(it.layer, it.copyName) }.groupBy { it.key }.entries.sumOf { (key, files) ->
+        val from = own.depth(key) ?: -1
+        val to = set.depth(key)!!
+        if (to <= from) return@sumOf 0L
+        val there = files.fold(BlockTiles()) { t, h -> t + store.tilesOf(h) }
+        var n = 0L
+        BlockTiles.forEach(key, to) { z, x, y -> if (z > from && there.has(BlockTiles.index(key, z, x, y))) n += AreaManifest.estimate(key.layer.route, z) }
+        n
+    }
 
 /** T572a: the bytes [store] has of what [set] names, of the copies [copies]. */
 internal fun blockBytes(store: BlockStore, set: BlockSet, copies: (BlockLayer, String) -> Boolean): Long =

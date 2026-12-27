@@ -51,8 +51,9 @@ import kotlin.random.Random
  *   `loose` (tiles of it that lie loose), `versions` (tiles in blocks by copy); and `blocksOnly` and `madeInBlocks` (T576), the record's marks;
  * - T572a, `tiles=1`: every tile in a block or staged, as `<copy>/<z>/<x>/<y>.<ext>` with its bytes (0: the source has none);
  * - T572b, `move`, the loose tiles of the areas on their way into blocks ([BlockMoveDriver]; null before the first screen): `state` (`waiting`,
- *   `looking`, `moving`, `done`, `ended`, `off`, `failed`) and `why`; `done` of `of` blocks in this walk, `passes` (walks begun); `movedTiles`,
- *   `left` (tiles that stay loose, by reason), `saved` and `staged` (blocks written; a staged one lacks a tile), `largestBytes`; `lookMs`
+ *   `looking`, `moving`, `counting`, `done`, `ended`, `off`, `failed`) and `why`; `done` of `of` blocks in this walk, `passes` (walks begun); `movedTiles`,
+ *   `left` (tiles that stay loose, by reason), `saved` and `staged` (blocks written; a staged one lacks a tile), `largestBytes`;
+ *   `counted` (areas whose size was counted again after a walk, T615) and `toCount` (those still to count); `lookMs`
  *   (finding what is loose), `blocks`, `p50Ms`, `p95Ms`, `maxMs`, `sumMs` (the blocks' times); `notified`, `refused`, `offScreenMs` (today's work
  *   off the screen, an hour at most); `held` (it stands still, below).
  *

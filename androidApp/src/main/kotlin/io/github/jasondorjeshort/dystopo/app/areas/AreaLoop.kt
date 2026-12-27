@@ -388,7 +388,7 @@ internal object AreaLoop {
         override fun estimate(r: Areas.Record): Long = synchronized(sizes) {
             if (sizes.size > MOST_SIZES) sizes.clear()
             sizes.getOrPut(r.area.id to server) { areaFetch(askedOf(r.area, server), null).bytes }
-        }
+        } + Areas.besideBytes(r, server) // T615: [held] counts that too
 
         override val server: String? get() = service.fetcher?.server
         override val public: Boolean get() = server == DirectSources.SERVER

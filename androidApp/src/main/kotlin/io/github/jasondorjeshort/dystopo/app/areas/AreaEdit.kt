@@ -339,7 +339,8 @@ internal fun Areas.reshape(id: String, area: AreaOfInterest, name: String, chunk
         if (loose != null) dropUnheld()
         val m = manifest(n.id)
         val counted = countBytes(n)
-        after = update(n.id) { it.copy(bytes = counted ?: (it.bytes - cost.frees).coerceAtLeast(0L), tiles = m?.tileCount ?: it.tiles, estimateBytes = areaFetch(askedOf(it.area, it.source), null).bytes) } ?: n
+        val planned = plannedBytes(n) // T615
+        after = update(n.id) { it.copy(bytes = counted ?: (it.bytes - cost.frees).coerceAtLeast(0L), tiles = m?.tileCount ?: it.tiles, estimateBytes = planned) } ?: n
     } finally {
         letGo?.let(AreaLoop::giveBack)
         synchronized(this) { lowerings = lowerings.filter { it.id != e.id } }

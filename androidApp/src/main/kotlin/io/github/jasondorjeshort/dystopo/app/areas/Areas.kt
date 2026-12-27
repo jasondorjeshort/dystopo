@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.PackSet
+import io.github.jasondorjeshort.dystopo.app.blocks.MoveCounts
 import io.github.jasondorjeshort.dystopo.app.blocks.ext
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
@@ -1224,6 +1225,18 @@ object Areas : VersionPins {
         records.putAll(marked)
         changed(save = false)
         return true
+    }
+
+    /** T615: the size [s] counted of [r] onto its record ([MoveCounts]); a record that says so already is not written. */
+    @Synchronized
+    internal fun sized(r: Record, s: MoveCounts.Size, still: () -> Boolean): MoveCounts.Wrote {
+        load()
+        val n = MoveCounts.sized(records[r.id], r, s, still) ?: return MoveCounts.Wrote.CHANGED
+        if (n != r || !saved) {
+            records[r.id] = n
+            changed()
+        }
+        return if (saved) MoveCounts.Wrote.DONE else MoveCounts.Wrote.UNSAVED
     }
 
     // end T572a
