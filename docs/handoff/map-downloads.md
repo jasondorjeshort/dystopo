@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-27 01:31, by D61 (main session, first checkout)
+Updated: 2026-12-27 02:20, by D61 (main session, first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 61 in `docs/TASKS.md`; on the first PC first `out/wave61-state.md` (gitignored; its last section "RESUME HERE" holds scripts, APKs, reviews, strings, agents)
 
@@ -12,13 +12,13 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 - T575 and T576: device turn done 22:19 on 2026-12-26, no kept tile lost, no app mend; Remove, Edit shape and the update beside an older area free exactly what they say. Tools mend 8869030b goes into the joined head with whatever its review asks. **T575 does not reach `main` without T576's line in `outgrown`** (an older area that the mover has finished counts with its whole cells), and T576's stored key `madeInBlocks` ships in the same release as the chain.
 - T572d is merged (f7aa20a5), its light line in the shade an open finding; the chain meets `docs/reference/android-online.md` as changed there.
 - T578d (93319db6): accepted, device turn done 00:25 on 2026-12-27, no app fault; it merges with the joined head. Known, for T578e: with 30 % of the pieces missing at random 10 of 68 drives are 25 to 115 % dearer than the best (`main` does worse there); no "Try again" after 8 rounds. Not explained for certain: the first 146 km drive took 579 s against `main`'s 461 s, on a busier PC.
-- **T583a's branch is the one joined head**: ca68fdd2 (CI runs), the app of 0203fdfa (CI green) and `tools/` mends, holding T576 4436899f, T578d 93319db6, `main` d43cf981, T610 774158e3 and T574 8c6b27f4 (scratchpad, `T583a/join-notes.md`; APK `T583a/joined.apk`). Its Fable review: MERGE WITH NOTES, nothing blocking (`T583a/review-join/review.md`), mended. Device turn from v0.1.60: `blocks-move-long` (its first whole green) and `parts-older` green, no tile lost; `blocks-move` lost none, its check was wrong and is mended; it and `server-pieces` run once more.
+- **T583a's branch is the one joined head**: 74f3fef6 (CI green), the app of 0203fdfa and `tools/` mends, holding T576 4436899f, T578d 93319db6, `main` d43cf981, T610 774158e3 and T574 8c6b27f4 (scratchpad, `T583a/join-notes.md`; APK `T583a/joined.apk`). Its Fable review: MERGE WITH NOTES, nothing blocking (`T583a/review-join/review.md`), mended. Device turn from v0.1.60: `blocks-move-long` (its first whole green) and `parts-older` green, no tile lost; `blocks-move` and `server-pieces` green after mends of their checks.
 - T609 is merged (808bbe61): the chain meets `SearchShards.scan` and `PickedPlaces.kt` as changed there. T610 (the sweep made ready, cut from `task/T573c`): accepted at 774158e3, CI green; the sweep before the chain's merge proves it (scratchpad, `T610/what-to-read.md`).
 
 ## Next
 
-1. The one emulator: T583a's last two steps (above), then the sweep. `asked-open` stays red by its own step: the size asked for during a download is not measured (its two areas share their blocks). APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
-2. When the joined head's turn and CI are green, the sweep starts from ca68fdd2.
+1. The one emulator: the sweep has it. `asked-open` stays red by its own step: the size asked for during a download is not measured (its two areas share their blocks). APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
+2. The whole sweep of 74f3fef6 runs since 02:20 on 2026-12-27 (about 5 to 6 h; Sonnet, brief `joined-sweep/brief.md` in the scratchpad; folder `out/sweep-20261227-joined` in the worktree T583a).
 3. The joined head (`task/T583a`): the whole sweep with `areas`, `features`, `upgrade`, `network`, `two-maps`, then one merge into `main`, and the block alpha.
 4. Before that alpha, in a release build: the cold start of an edge tile (T600: about 430 ms in debug) and the listing of 5,000 blocks at a start (1.8 s in debug, limit 0.7); by hand, as the sweep skips them: `blocks-move`, `blocks-move-long`, `parts-older`, `search-other-server`.
 5. T585, T586, T583b, T587, T589 to T591, the closing sweep, the last alpha. The sweep adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log, `route-build-notified`.
