@@ -78,17 +78,19 @@ internal class WantedBlocks(
 
     // T575
     /**
-     * The blocks that the loop asks for by the area [record] of [before] and by none of [after], the list once its shape is changed or it is gone (T576). Another area that
-     * may have loose tiles, or whose older tiles were moved into blocks ([Areas.Record.moved]: it holds whole cells there, perhaps as the only copy), counts
-     * for all it may have brought ([most]): what it holds beyond its blocks goes with its own Remove. Any other in blocks alone counts
-     * for its blocks: a block that is there only as part of a whole cell goes, for the loop neither reads that by it nor asks for it. Its size
+     * The blocks that the loop asks for by the area [record] of [before] and by none of [after], the list once its shape is changed or it is gone (T576). Of
+     * one that is gone and may hold whole cells itself, all that it may have brought: no other entry names what lies beyond its blocks. Another area that is not
+     * [holdsBlocksAlone] counts for all it may have brought ([most]), perhaps the only copy: what it holds beyond its blocks goes with its own Remove. Any
+     * other counts for its blocks: a block that is there only as part of a whole cell goes, for the loop neither reads that by it nor asks for it. Its size
      * in the list is too large by that block until it is counted again, which a Remove does at once ([countedAnew]).
      */
     @Synchronized
     fun outgrown(before: List<Areas.Record>, after: List<Areas.Record>, record: String): BlockSet {
         val there = before.mapTo(HashSet()) { it.id }
-        val (old, exact) = after.partition { it.id in there && it.id != record && (!it.blocksOnly || it.moved) }
-        return loops(before.filter { it.id == record }).minus(loops(exact).plus(most(old)))
+        val (old, exact) = after.partition { it.id in there && it.id != record && !it.holdsBlocksAlone }
+        val its = before.filter { it.id == record }
+        val gone = after.none { it.id == record || it.id !in there } // else it is edited, under its id or a new one
+        return (if (gone && its.any { !it.holdsBlocksAlone }) most(its) else loops(its)).minus(loops(exact).plus(most(old)))
     }
     // end T575
 
@@ -144,6 +146,12 @@ internal class WantedBlocks(
         return Kept(from, if (whole) most else CellBlocks.Ask(tiles, demTop, whole = false), most) { loops(listOf(r)) }
     }
 }
+
+/**
+ * T576: whether this area holds no block but those that the loop asks for by it: this app made it, it is whole, and nothing an older app fetched was moved into
+ * its blocks. Whoever cannot say all three may hold whole cells.
+ */
+internal val Areas.Record.holdsBlocksAlone: Boolean get() = madeInBlocks && blocksOnly && !moved
 
 /**
  * T572a: deletes or cuts what [release] names in [store] and no area wants now, the staged files with the others; how many tiles went.

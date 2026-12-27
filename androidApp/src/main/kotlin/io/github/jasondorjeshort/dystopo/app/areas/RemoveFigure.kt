@@ -40,16 +40,17 @@ internal class RemoveFigure(val frees: Long, val shared: Long, val ofFile: Long,
 
 /**
  * T576: the [RemoveFigure] of [r]'s blocks in [store]: what the act itself would let go by the [list] as it is now ([letsGo]) and what the same plan
- * deletes of it ([releaseActs]). A block that [r] asks for and that is not let go stays and is counted as staying, whoever keeps it.
+ * deletes of it ([releaseActs]). A block that [r] asks for, or that its whole cells may have brought where it is not [holdsBlocksAlone], and that is
+ * not let go stays and is counted as staying, whoever keeps it.
  * Looks into the files to be cut: not for a thread that draws.
  */
 internal fun blocksAtRemove(store: BlockStore, list: ReleaseList<List<Areas.Record>>, r: Areas.Record): RemoveFigure {
-    val (after, gone) = synchronized(list.lock) {
+    val (after, gone, own) = synchronized(list.lock) {
         val before = list.list() ?: return RemoveFigure(0L, 0L, 0L, unreadable = true)
-        before.filter { it.id != r.id }.let { it to list.letsGo(before, it, r.id, ReleaseLog.Kind.REMOVE) }
+        val after = before.filter { it.id != r.id }
+        Triple(after, list.letsGo(before, after, r.id, ReleaseLog.Kind.REMOVE), if (r.holdsBlocksAlone) Blocks.wanted(listOfNotNull(keptAsk(r)), Blocks.ELEVATION_TOP) else list.wanted(before, r.id))
     }
     val act = releaseActs(gone, after)
-    val own = Blocks.wanted(listOfNotNull(keptAsk(r)), Blocks.ELEVATION_TOP)
     var frees = 0L
     var shared = 0L
     var ofFile = 0L
@@ -109,8 +110,15 @@ internal fun figureFrom(all: List<Areas.Record>, id: String): List<Any?> = all.m
 /** T576: how long the question's figure rests before the blocks are looked at again. */
 internal const val FIGURE_PAUSE_MS = 5_000L
 
-/** T576: the figure of an open question, worked out by [work] and shown. */
+/**
+ * T576: the figure of an open question, worked out by [work] and shown; again after a [pause] when the blocks on the phone changed ([changes]) since it was
+ * begun, as while a download writes. Runs until it is cancelled: the question is closed.
+ */
 internal suspend fun followFigure(changes: () -> Long, work: suspend () -> String, pause: suspend () -> Unit = { kotlinx.coroutines.delay(FIGURE_PAUSE_MS) }, show: (String) -> Unit) {
-    show(work())
+    while (true) {
+        val at = changes() // before the work: a change during it is seen next time
+        show(work())
+        do pause() while (changes() == at)
+    }
 }
 // end T576

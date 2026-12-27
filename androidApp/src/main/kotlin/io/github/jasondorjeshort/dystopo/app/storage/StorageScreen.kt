@@ -362,7 +362,7 @@ private fun OfflineMapsExtras(maps: OfflineMapsLine, act: (String, () -> String)
     val asked = StorageUi.unused
     val now = Storage.unused
     if (asked == null && now == null) return
-    BasicText(asked?.question ?: now!!.line, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = Ink, fontSize = 13.sp, fontWeight = if (asked != null) FontWeight.Bold else FontWeight.Normal))
+    BasicText(asked?.question ?: now!!.line, Modifier.semantics { if (asked != null) liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = Ink, fontSize = 13.sp, fontWeight = if (asked != null) FontWeight.Bold else FontWeight.Normal))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (asked == null) Chip("Remove", false) { StorageUi.unused = now } else {
             Chip("Cancel", false) { StorageUi.unused = null }

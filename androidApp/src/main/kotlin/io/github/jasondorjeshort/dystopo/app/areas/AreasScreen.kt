@@ -303,21 +303,25 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
 // T576
 /**
  * T576 (ADR 0089, ADR 0031): Remove's question on an area's row, with what it frees and what stays ([removeFigure], worked out off the UI thread,
- * once, and again when the list of areas changed: [figureFrom]). Remove never waits for the figure. `POST /areas/ui?remove=<id>` asks it, for frames.
+ * once, and again when the list of areas changed, [figureFrom], or the blocks did, [followFigure]). The first figure is spoken, a later one only shown. Remove never waits for the figure. `POST /areas/ui?remove=<id>` asks it, for frames.
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun RemoveAsk(id: String, name: String, onRemove: () -> Unit) {
     var line by remember(id) { mutableStateOf(RemoveFigure.WORKING) }
+    var told by remember(id) { mutableStateOf(0) }
     val all = Areas.list
     LaunchedEffect(remember(all, id) { figureFrom(all, id) }) {
-        line = withContext(Dispatchers.IO) {
-            runCatching { Areas.get(id)?.let { Areas.removeFigure(it).line } }.onFailure { android.util.Log.w(Areas.TAG, "$id: no figure", it) }.getOrNull() ?: RemoveFigure.UNKNOWN
-        }
+        val blocks = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get().blocks
+        followFigure({ blocks.changes }, {
+            withContext(Dispatchers.IO) {
+                runCatching { Areas.get(id)?.let { Areas.removeFigure(it).line } }.onFailure { android.util.Log.w(Areas.TAG, "$id: no figure", it) }.getOrNull() ?: RemoveFigure.UNKNOWN
+            }
+        }) { if (it != line) { line = it; told++ } }
     }
     Column(Modifier.fillMaxWidth().testTag("removeAsk:$id"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         BasicText(RemoveFigure.question(name), style = TextStyle(color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold))
-        BasicText(line, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = Muted, fontSize = 13.sp))
+        BasicText(line, Modifier.semantics { if (told <= 1) liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = Muted, fontSize = 13.sp))
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Action(OfflineMapList.REMOVE, Color(0xFFD73027)) { Areas.removeAsk = null; onRemove() }
             Action(CANCEL, Muted) { Areas.removeAsk = null }
