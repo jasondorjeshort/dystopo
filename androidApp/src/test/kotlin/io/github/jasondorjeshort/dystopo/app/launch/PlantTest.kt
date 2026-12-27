@@ -39,7 +39,7 @@ class PlantTest {
     }
 
     @Test fun theAreasLieApartAndAddUpToTheBlocksAsked() {
-        for ((blocks, areas) in listOf(5000 to 1, 5000 to 200, 100 to 1, 3400 to 400)) {
+        for ((blocks, areas) in listOf(5000 to 1, 5000 to 200, 100 to 1, 6000 to 400)) {
             val list = Plant.areas(blocks, areas)
             assertEquals(areas, list.map { it.id }.toSet().size, "$blocks blocks in $areas areas")
             val boxes = list.map { it.bounds }
@@ -47,10 +47,10 @@ class PlantTest {
                 boxes[i].minLon < boxes[j].maxLon && boxes[j].minLon < boxes[i].maxLon && boxes[i].minLat < boxes[j].maxLat && boxes[j].minLat < boxes[i].maxLat, "$i over $j",
             )
         }
-        val one = Plant.areas(5000, 1).single()
-        val wanted = Blocks.wanted(listOf(AreaAsk.of(one)))
-        val n = wanted.walk().count()
-        assertTrue(n in 4500..6000, "$n blocks")
+        for (areas in listOf(1, 200)) {
+            val n = Blocks.wanted(Plant.areas(5000, areas).map { AreaAsk.of(it) }).walk().count()
+            assertTrue(n in 4500..5500, "$n files in $areas areas")
+        }
     }
 
     @Test fun plantedFilesGoAgainAndTheOthersStay() {

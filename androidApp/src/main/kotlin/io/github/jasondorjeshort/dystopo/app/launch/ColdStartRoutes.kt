@@ -7,6 +7,7 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Request
 import io.github.jasondorjeshort.dystopo.app.Response
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.areas.askedRecord
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockRoutes
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
@@ -34,7 +35,7 @@ import java.util.zip.CRC32
  *   `waits` (each question to the store that came before the listing was made: `thread`, `atMs`, `ms`), `firstRead` and `firstTile`
  *   (the first read of a tile, and the first that gave one: `tile`, `thread`, `atMs`, `ms`, `found`), `planted` (the note, or null).
  * - `POST /debug/launch/plant?blocks=N&areas=M[&tileBytes=500]` (N to 6000, M 1 to 400): M finished areas side by side from the
- *   Bonneville salt flats on, of about N blocks together, in the store and the list the app itself uses, made-up tiles under the
+ *   Bonneville salt flats on, of about N files together (blocks and the single tiles above them), in the store and the list the app itself uses, made-up tiles under the
  *   names of the source in use. Answers what it `found` (`files`, `areas`, each with a checksum of the ids), what it planted
  *   (`files`, `blocks`, `areas`, `bytes`, `ms`) and `edge` (the paths of tiles at the planted ground's corner). 409 where something is
  *   planted already, a block there is held, an area there is on the list, or no source is set; nothing is changed then.
@@ -93,7 +94,7 @@ internal object ColdStartRoutes {
         val now = System.currentTimeMillis()
         val areas = Plant.areas(n, m)
         if (areas.any { a -> Areas.of(a) != null }) return refuse("an area there is on the list")
-        val records = areas.map { Areas.Record(it.id, it.name.orEmpty(), it, now, state = "done", source = source.url, versions = mapOf(source.key to source.versions.toMap()), blocksOnly = true, madeInBlocks = true) }
+        val records = areas.map { askedRecord(null, it, it.name.orEmpty(), source.url, now).copy(state = "done", versions = mapOf(source.key to source.versions.toMap()), blocksOnly = true) }
         val wanted = LinkedHashMap<BlockKey, Int>()
         for (a in records) for ((key, depth) in Areas.wantedBlocks.of(a).walk()) wanted.merge(key, depth) { x, y -> maxOf(x, y) }
         if (wanted.keys.any { s.files(it).isNotEmpty() }) return refuse("a block there is held")
@@ -162,14 +163,20 @@ internal object Plant {
     /** The debug and the measuring app, never the one users have. */
     fun mayPlantIn(applicationId: String): Boolean = applicationId.endsWith(".debug") || applicationId.endsWith(".measure")
 
-    /** [areas] boxes in rows, a z11 square apart, of about [blocks] blocks together: such a square is one map block and 16 of elevation. */
+    /** The files of one z11 square: a map block, 16 blocks of elevation, and about 6 single tiles of the zooms above. */
+    private const val PER_SQUARE = 23.0
+
+    /** How far inside its squares a box ends: more than the margin of a z15 tile an area is saved with (`Blocks.reach`), or it would want the next ones too. */
+    private const val INSET = 0.1
+
+    /** [areas] boxes in rows, a z11 square apart, of about [blocks] files together; each has at least one square. */
     fun areas(blocks: Int, areas: Int): List<AreaOfInterest> {
-        val side = maxOf(1, Math.round(Math.sqrt(blocks / 17.0 / areas)).toInt())
+        val side = maxOf(1, Math.round(Math.sqrt(blocks / PER_SQUARE / areas)).toInt())
         val columns = Math.ceil(Math.sqrt(areas.toDouble())).toInt()
         return (0 until areas).map { i ->
             val x = X + i % columns * (side + 1)
             val y = Y + i / columns * (side + 1)
-            val box = AreaShape.Box(WebMercator.xToLon(x + 0.01, 11), WebMercator.yToLat(y + side - 0.01, 11), WebMercator.xToLon(x + side - 0.01, 11), WebMercator.yToLat(y + 0.01, 11))
+            val box = AreaShape.Box(WebMercator.xToLon(x + INSET, 11), WebMercator.yToLat(y + side - INSET, 11), WebMercator.xToLon(x + side - INSET, 11), WebMercator.yToLat(y + INSET, 11))
             AreaOfInterest(box, 8, 14, "Planted ${i + 1}")
         }
     }

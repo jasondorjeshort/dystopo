@@ -78,7 +78,7 @@ def corner(path):
 def middle(planted_blocks, areas, edge):
     """(lat, lon) inside the planted ground: of one area its middle, of many the first one's square, from the edge tile's place."""
     z, x, y = edge.strip("/").split("/")[1:4]
-    side = max(1, round(math.sqrt(planted_blocks / 17.0 / areas)))
+    side = max(1, round(math.sqrt(planted_blocks / 23.0 / areas)))
     step = side * 4  # half of `side` z11 squares, each eight z14 tiles wide
     return corner(f"/osm/{z}/{int(x) + step}/{int(y.split('.')[0]) + step}.pbf")
 
@@ -288,7 +288,7 @@ def main(argv=None):
     ap.add_argument("--package", default="measure", help="measure (default) or debug")
     ap.add_argument("--scenes", default="empty,full,many,edge", help="some of empty, full, many, edge, in this order")
     ap.add_argument("--launches", type=int, default=3, help="cold launches of each scene")
-    ap.add_argument("--blocks", type=int, default=5000)
+    ap.add_argument("--blocks", type=int, default=5000, help="files planted, about: blocks and the single tiles above them")
     ap.add_argument("--areas", type=int, default=200, help="areas of the scene `many`")
     ap.add_argument("--drop-caches", action="store_true")
     ap.add_argument("--port", type=int, default=8699, help="host port forwarded to the app's debug server")
