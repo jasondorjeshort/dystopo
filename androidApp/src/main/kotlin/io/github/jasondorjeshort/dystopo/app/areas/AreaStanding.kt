@@ -1,5 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.app.HeldTiles
 import io.github.jasondorjeshort.dystopo.app.TileService
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockGather
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
@@ -9,6 +10,7 @@ import io.github.jasondorjeshort.dystopo.app.online.DirectSources
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
+import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.BlockClock
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
@@ -23,6 +25,8 @@ import io.github.jasondorjeshort.dystopo.areas.BlockState
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.OwnGround
 import io.github.jasondorjeshort.dystopo.areas.SourceOffer
+import io.github.jasondorjeshort.dystopo.areas.TileSet
+import io.github.jasondorjeshort.dystopo.areas.TilesItem
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
@@ -235,6 +239,13 @@ internal fun savedPart(own: BlockSet, held: (layer: BlockLayer, z: Int, y: Int, 
     return if (all == 0L) null else has.toDouble() / all
 }
 
+/** T611: the tiles that [Areas.coverage] counts of [r], by layer and zoom. */
+internal fun countedTiles(r: Areas.Record, manifest: AreaManifest, asked: (AreaAsk) -> BlockSet): Map<BlockLayer, Map<Int, TileSet>> =
+    manifest.items.filterIsInstance<TilesItem>().mapNotNull { i -> BlockLayer.entries.firstOrNull { it.route == i.route }?.let { it to i.tiles } }.toMap()
+
+/** T611: the share that [Areas.coverage] says where [have] of [of] tiles are on the phone; [lacks]: the loop finds a tile that is nowhere. */
+internal fun coverageShare(have: Long, of: Long, lacks: () -> Boolean): Double? = if (of == 0L) null else Math.round(have * 1000.0 / of) / 1000.0
+
 /**
  * T573b: the bytes of the tiles of [key] in its blocks, each tile's in the newest that has it; 0: there is none. Two files of a block lie side by side
  * after a commit whose folder could not be synced, and where the newer has not all that an area wants of the older ([BlockStore.commit]).
@@ -269,10 +280,11 @@ internal fun PackBounds.touches(o: PackBounds): Boolean = minLon < o.maxLon && o
 internal fun outdatedBy(s: AreaStanding?): List<String>? = s?.takeIf { it.speaks }?.newerIn?.mapNotNull { OnlineFetcher.VERSION_OF[it.route] }?.sorted()
 
 /** T573a: the maps [tiles] has open, those over [ground], as the downloads ask them for a tile they skip. */
-internal class MountedMaps(tiles: TileService, ground: PackBounds) : AreaStandings.Maps {
-    private val held = tiles.held
-    override val id: Any = System.identityHashCode(tiles) // not the maps themselves, which close
-    private val over = tiles.packs.regions.flatMap { r -> listOfNotNull(r.osmCoverage?.let { BlockLayer.MAP to it.bounds }, r.demCoverage?.let { BlockLayer.ELEVATION to it.bounds }) }.filter { it.second.touches(ground) }
+internal class MountedMaps(private val held: HeldTiles, override val id: Any, private val over: List<Pair<BlockLayer, PackBounds>>) : AreaStandings.Maps {
+    constructor(tiles: TileService, ground: PackBounds) : this(
+        tiles.held, System.identityHashCode(tiles), // not the maps themselves, which close
+        tiles.packs.regions.flatMap { r -> listOfNotNull(r.osmCoverage?.let { BlockLayer.MAP to it.bounds }, r.demCoverage?.let { BlockLayer.ELEVATION to it.bounds }) }.filter { it.second.touches(ground) },
+    )
 
     override fun stores(layer: BlockLayer, z: Int, x: Int, y: Int, ground: PackBounds): Boolean =
         PackPrecedence.tileBounds(z, x, y).let { t -> over.any { (l, b) -> l == layer && b.touches(t) } } && held.mapStores(Holdings.Role.of(layer), z, x, y, listOf(ground))
