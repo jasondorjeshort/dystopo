@@ -4,6 +4,7 @@ import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -14,18 +15,25 @@ internal class LoopJobsTest {
     private var goOn: (() -> Unit)? = null
     private var owed = false
     private var breaks = false
+    private var throwsAt: String? = null
+    private fun throwing(where: String) { if (where == throwsAt) throw IllegalStateException("a fault at the $where") }
+
+    /** Whether a job was at work each time the readout was told to look again. */
+    private val looked = ArrayList<Boolean>()
+    private var last: AreaDownload.Job? = null
     private var atContours: (AreaDownload.Job) -> Unit = {}
 
-    private val jobs: LoopJobs = LoopJobs(LoopProgress({ null }), object : LoopJobs.Around {
+    private val jobs: LoopJobs = LoopJobs(LoopProgress({ throwing("count"); null }), object : LoopJobs.Around {
         override val source = "home"
-        override fun begins(j: AreaDownload.Job) { told += "begins ${j.trigger}" }
-        override fun renewed(r: Areas.Record, newElevation: Boolean, gone: Set<String>) { told += "renewed $newElevation $gone" }
+        override fun begins(j: AreaDownload.Job) { last = j; told += "begins ${j.trigger}" }
+        override fun renewed(r: Areas.Record, newElevation: Boolean, gone: Set<String>) { told += "renewed $newElevation $gone"; throwing("renewed") }
         override fun contours(j: AreaDownload.Job) {
             told += "contours ${j.state} ${j.running}"
             if (breaks) error("no elevation")
             atContours(j)
         }
-        override fun over(j: AreaDownload.Job, r: Areas.Record?, end: Reconciler.Ended) { told += "over ${j.state} ${j.handedOn}" }
+        override fun over(j: AreaDownload.Job, r: Areas.Record?, end: Reconciler.Ended) { told += "over ${j.state} ${j.handedOn}"; throwing("over") }
+        override fun lookAgain() { looked += last!!.running }
         override fun follow(id: String, done: Boolean, next: () -> Unit) { told += "follow $done"; if (owed) goOn = next else next() }
         override fun wake() { told += "wake" }
     })
@@ -114,5 +122,35 @@ internal class LoopJobsTest {
     fun anAreaThatWentEndsItsJob() {
         assertEquals("over cancelled false", pass(rec(), null, end = end(Reconciler.Reason.GONE, left = 3)).first { it.startsWith("over") })
         assertEquals("follow false", told.last())
+    }
+
+    /** T583a: the map's tiles and the views go by the job at work ([AreaDownload.at]): one that never ends keeps them waiting until the next pass. */
+    @Test
+    fun whateverThrowsAtTheEndTheJobIsOver() {
+        for (where in listOf("count", "renewed", "over")) {
+            looked.clear()
+            jobs.began(rec(), Reconciler.Cause.TAP)
+            val j = jobs.job!!
+            throwsAt = where
+            assertEquals("a fault at the $where", assertFailsWith<IllegalStateException> { jobs.ended("a", rec(mapOf("home" to mapOf("osm" to "v2", "dem" to "d1"))), end()) }.message)
+            throwsAt = null
+            assertFalse(j.running, where)
+            assertTrue(j.handedOn, where)
+            assertNull(jobs.job, where)
+            assertEquals(listOf(false), looked, where)
+            assertEquals("follow true", pass(rec(), rec()).last(), "$where: the next pass is as any")
+        }
+    }
+
+    /** T583a: the readout keeps what it found at a point for a while; a pass that is over may have brought it finer ground. */
+    @Test
+    fun theReadoutLooksAgainOnceAPassIsOver() {
+        for (reason in listOf(Reconciler.Reason.DONE, Reconciler.Reason.PAUSED, Reconciler.Reason.CANCELLED)) {
+            looked.clear()
+            jobs.began(rec(), Reconciler.Cause.TAP)
+            assertEquals(emptyList(), looked, "$reason: not while it runs")
+            jobs.ended("a", rec(), end(reason, left = if (reason == Reconciler.Reason.DONE) 0 else 3))
+            assertEquals(listOf(false), looked, "$reason: once, after the job")
+        }
     }
 }

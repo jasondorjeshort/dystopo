@@ -70,7 +70,7 @@ class PointReadersTest {
     @Test
     fun everyCallerOfADelegateIsAReaderNamedHere() {
         val files = app.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
-        val named = (behind + held).keys + setOf("trips/Trips.kt", "terrain/TerrainRead.kt")
+        val named = (behind + held).keys + setOf("trips/Trips.kt", "terrain/TerrainRead.kt", "areas/AreaLoop.kt") // T583a: the loop reads no point, it says that a pass is over
         val delegates = mapOf(
             "Trips.elevationAt(" to setOf("aircraft/AircraftPoller.kt", "tracking/Tracking.kt", "horizon/ViewLocationHolder.kt"),
             "Trips.demSampler(" to setOf("routing/RoutePlanner.kt", "routing/AreaRouting.kt"),

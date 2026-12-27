@@ -690,4 +690,36 @@ internal class LoopRecordsTest {
         p.loop.ended(a, Reconciler.Ended(Reconciler.Reason.GONE, null, null, 0, 3, 0, 0, false, null))
         assertEquals(listOf<Pair<Areas.Record?, Boolean>>(null to false), p.app.ended)
     }
+
+    /** T583a: what goes with a pass ends with it, whatever throws while its end is written; as a rule after the record. */
+    @Test
+    fun whateverThrowsAtTheEndTheAppIsToldOnce() {
+        for (where in listOf(null, "count", "write")) {
+            val real = Book().also { it.all = listOf(rec("partial")) }
+            var writes = true
+            val book = object : AreaBook by real {
+                override fun update(id: String, by: (Areas.Record) -> Areas.Record): Areas.Record? = if (writes) real.update(id, by) else throw IOException("no room")
+            }
+            val told = ArrayList<List<Any?>>()
+            var counts = true
+            val app = object : LoopApp by App(real) {
+                override fun held(r: Areas.Record) = if (counts) LoopApp.Held(700L, 7, 7) else throw IOException("no room")
+                override fun ended(id: String, r: Areas.Record?, end: Reconciler.Ended, auto: Boolean) { told.add(listOf(id, r?.state, real.one().state, end.reason, end.whole, auto)) }
+            }
+            val asks = Asks(File(dir, "asks-$where"), now = { 1_000_000L })
+            val loop = LoopRecords(book, app, asks) { 1_000_000L }
+            val a = loop.list()!!.areas.single()
+            assertTrue(loop.began(a, null))
+            counts = where != "count"
+            writes = where != "write"
+            val end = Reconciler.Ended(Reconciler.Reason.DONE, null, 0, 0, 3, 0, 0, false, null)
+            if (where == null) {
+                loop.ended(a, end)
+                assertEquals(listOf(listOf<Any?>("a", "done", "done", Reconciler.Reason.DONE, true, false)), told, "the record, then the job")
+            } else {
+                assertEquals("no room", assertFailsWith<IOException> { loop.ended(a, end) }.message, where)
+                assertEquals(listOf(listOf<Any?>("a", "downloading", "downloading", Reconciler.Reason.FAULT, false, false)), told, "$where: not said to be whole, as the record is not")
+            }
+        }
+    }
 }

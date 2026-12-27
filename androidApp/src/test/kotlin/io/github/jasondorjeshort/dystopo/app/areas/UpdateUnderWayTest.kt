@@ -30,6 +30,7 @@ internal class UpdateUnderWayTest {
         override fun renewed(r: Areas.Record, newElevation: Boolean, gone: Set<String>) = Unit
         override fun contours(j: AreaDownload.Job) = Unit
         override fun over(j: AreaDownload.Job, r: Areas.Record?, end: Reconciler.Ended) = Unit
+        override fun lookAgain() = Unit
         override fun follow(id: String, done: Boolean, next: () -> Unit) = next()
         override fun wake() = Unit
     })
