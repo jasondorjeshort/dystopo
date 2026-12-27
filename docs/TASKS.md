@@ -462,10 +462,10 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Status:** merged 2026-12-24, MERGE WITH NOTES. Follow-ups: the first run on `main` fetches once and fills the layer; the caches of merged branches can be deleted, since only their own branch reads them; four failed tries end with Gradle's own error, without a line of ours.
 
 ### T611. An area on an offline map asks for nothing the map has, and counts itself by what it asks [the sweep of 2026-12-27]
-**Goal:** (1) an area on an offline map's ground no longer fetches tiles off its own ground or beside it that no rule asks for (31 of 92 in the sweep's `reconcile`): the loop and the area's standing change together; (2) `Areas.coverage` counts the tiles that the loop asks for, not the manifest with its old margin of a tile at every zoom (a whole area reads 0.735, and `dismiss` can write "partial" for it).
+**Goal:** (1) an area on an offline map's ground no longer fetches what the map holds whole over one square beside the area (4 of the 33 tiles in the sweep's `reconcile`); the other 29 are asked for by ADR 0089, item 3 (whole blocks at the map's rim, so that a route does not end there; z6 and z7), and stay; (2) `Areas.coverage` counts the tiles that the loop asks for, not the manifest with its old margin of a tile at every zoom (a whole area reads 0.735, and `dismiss` can write "partial" for it).
 **Owns:** `app/areas/LoopMaps.kt`, `AreaStanding.kt`, `coverage` and `dismiss` in `Areas.kt`, `mapStores` in `TileService.kt`, their tests; `docs/reference/` where they are described. After T583a's merge; cut from its head.
 **Interacts with:** T612 (`Areas.kt` is T611's; it leaves the start alone).
-**Done when:** tests red first, on the real `mapStores` rule and not a stand-in; no area whole before reads unfinished after, and none unfinished reads whole; on a device `reconcile` fetches at most the 2 tiles of z6 and z7, `overlap-remove` reads a share of 1.0, `blocks-area` and `list-states` stay green.
+**Done when:** tests red first, on the real `mapStores` rule and not a stand-in; no area whole before reads unfinished after, and none unfinished reads whole; on a device `reconcile`, moved to circle S inside the map, fetches at most the 2 tiles of z6 and z7, `overlap-remove` reads a share of 1.0, `blocks-area` and `list-states` stay green.
 **Checks:** none
 
 ### T612. The start with many blocks, measured, and its two slower stages [the sweep of 2026-12-27; before the block alpha]
