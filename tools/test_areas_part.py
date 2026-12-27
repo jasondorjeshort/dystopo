@@ -171,31 +171,33 @@ class ClearRestart(unittest.TestCase):
 
 class Blocks(unittest.TestCase):
     """T572a."""
-    # What the route answers of a whole area: the overview tiles below its zooms are wanted and in no block.
-    ROUTE, DEM = ({"blocks": 9, "trunkTiles": 3 + n, "whole": 12, "staged": 0, "none": n, "loose": 0, "tiles": 700 + n, "inBlocks": 700, "versions": {"s/osm@v1": 700}}
-                  for n in (part.OVERVIEW["osm"], part.OVERVIEW["dem"]))
+    # What the routes answer of a whole area: its whole cells hold more than it asks for, and by its standing nothing lacks.
+    ROUTE = DEM = {"blocks": 900, "trunkTiles": 59, "whole": 312, "staged": 0, "none": 647, "loose": 0, "tiles": 2100, "inBlocks": 700, "versions": {"s/osm@v1": 700}}
+    WHOLE = {"blocks": 312, "missing": 0, "lacking": 0, "newer": 0, "heldBack": 0, "tiles": 1400, "tilesHeld": 1400, "tilesDone": 1400}
     GOOD = {"stop": {"fetched": 170, "there": 170}, "kill": {"fetched": 160, "lost": 0}, "fetchedInAll": 1500, "tiles": 1400,
-            "area": {"osm": ROUTE, "dem": DEM, "blocksOnly": True}, "again": {"fetched": 0}, "offline": {"routeM": part.PIECES_HIKE_M + 20, "found": ["Longmire"]},
-            "viewed": {"before": 1, "after": 1}, "lessDetail": {"tilesDeleted": 300, "osm": ROUTE, "dem": DEM}, "disk": {"files": 5, "listed": 5}}
+            "standing": WHOLE, "area": {"osm": ROUTE, "dem": DEM, "blocksOnly": True}, "again": {"fetched": 0}, "offline": {"routeM": part.PIECES_HIKE_M + 20, "found": ["Longmire"]},
+            "viewed": {"before": 1, "after": 1}, "lessDetail": {"tilesDeleted": 300, "shallow": 0, "standing": WHOLE}, "disk": {"files": 5, "listed": 5}}
 
     def test_what_a_download_into_blocks_gets_wrong(self):
         self.assertEqual(part.blocks_problems(self.GOOD), [])
         area = lambda **k: {"area": {"osm": {**self.ROUTE, **k}, "dem": self.DEM, "blocksOnly": True}}
+        less_ = lambda **k: {"lessDetail": {**self.GOOD["lessDetail"], **k}}
         for more, says in (({"stop": {"fetched": 170, "there": 169}}, "a stop kept 169 of 170"), ({"kill": {"fetched": 1, "lost": 2}}, "a kill lost 2"),
-                           ({"fetchedInAll": 1656}, "came twice"), (area(whole=11, staged=1), "11 of 68 blocks whole"), (area(loose=57), "57 tiles of the area are loose"),
-                           (area(versions={"a": 1, "b": 1}), "held in the copies"), ({"area": {"osm": self.ROUTE, "dem": self.DEM}}, "no mark"), (area(none=57), "57 not there"),
+                           ({"fetchedInAll": 1656}, "came twice"), (area(staged=1), "osm: 1 blocks aside"), ({"standing": {**self.WHOLE, "tilesHeld": 1399}}, "not whole"), ({"standing": None}, "not whole"),
+                           ({"standing": {**self.WHOLE, "lacking": 1}}, "not whole"),
+                           (area(versions={"a": 1, "b": 1}), "held in the copies"), ({"area": {"osm": self.ROUTE, "dem": self.DEM}}, "no mark"),
                            ({"again": {"fetched": 1}}, "fetched 1 tiles"), ({"offline": {"routeM": None, "found": ["x"]}}, "the hike is None"),
                            ({"offline": {"routeM": part.PIECES_HIKE_M, "found": []}}, "finds nothing"), ({"viewed": {"before": 1, "after": 2}}, "viewing"),
-                           ({"lessDetail": {**self.GOOD["lessDetail"], "tilesDeleted": 0}}, "less detail"), ({"disk": {"files": 6, "listed": 5}}, "on disk")):
+                           (less_(tilesDeleted=0), "less detail"), (less_(shallow=1), "less detail"), (less_(standing={**self.WHOLE, "missing": 1}), "less detail"), ({"disk": {"files": 6, "listed": 5}}, "on disk")):
             got = part.blocks_problems({**self.GOOD, **more})
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
 
-    def test_overview_tiles_of_a_view_may_be_loose_or_moved(self):
-        for more in ({"loose": 7}, {"none": 49, "whole": 19, "inBlocks": 707}):
-            osm = {**self.ROUTE, **more}
-            self.assertEqual(part.blocks_problems({**self.GOOD, "area": {**self.GOOD["area"], "osm": osm}, "lessDetail": {**self.GOOD["lessDetail"], "osm": osm}}), [])
-        self.assertIn("less detail", part.blocks_problems({**self.GOOD, "lessDetail": {**self.GOOD["lessDetail"], "osm": {**self.ROUTE, "inBlocks": 699}}})[0])
+    def test_an_area_that_the_loop_has_not_read_yet_is_asked_again(self):
+        ctx = mock.Mock(ask=mock.Mock(side_effect=[{"ledger": {}}, {"standing": None}, {"standing": self.WHOLE}]))
+        with mock.patch.object(part.time, "sleep"):
+            self.assertEqual(part.Ctx.stands(ctx, "a:1"), self.WHOLE)
+        self.assertEqual(ctx.ask.call_args.args[0], "/areas/cells?id=a%3A1")
 
     def test_a_tile_loose_and_in_a_block_is_one(self):
         c = part.Ctx(mock.Mock(), "", "", 1, 1)

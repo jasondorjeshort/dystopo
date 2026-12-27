@@ -453,6 +453,15 @@ class Ctx:
             raise RuntimeError(f"{what}: {d['state']}, failed {d.get('failed')}: {d.get('error')}")
         return d
 
+    def stands(self, area, timeout=60):
+        """How [area] stands by the blocks it asks for, counted now (`GET /areas/<id>` may answer from an earlier count); None: the loop has none of it."""
+        end = time.time() + timeout
+        while True:
+            s = self.ask("/areas/cells?id=" + urllib.parse.quote(area), timeout=120).get("standing")
+            if s or time.time() > end:
+                return s
+            time.sleep(1.0)
+
     def ended(self, area, what, timeout, poll=0.5):
         """The job of [area]'s last tap once it is over. One that did not get everything keeps its tap: it is over when the loop rests."""
         rests = [None]
@@ -2335,7 +2344,9 @@ STOP_AT = 150  # tiles fetched before the stop and before the kill
 
 # Of a 5 km circle, the tiles below its own zooms (map 0 to 7, elevation 0 to 5): `GET /blocks?area=` counts them as wanted and `none`, as
 # the pins hold them when a view brought them; no download asks for them. T572b: those of a view lie loose, or the mover put them in blocks.
-OVERVIEW = {"osm": 56, "dem": 38}
+def stands_whole(s):
+    """Whether an area's standing (`GET /areas/cells?id=`) says that every tile it asks for is on the phone, in one version."""
+    return bool(s) and bool(s.get("tiles")) and s.get("tilesHeld") == s["tiles"] and not any(s.get(k) for k in ("missing", "lacking", "newer", "heldBack"))
 
 
 def blocks_problems(r):
@@ -2349,13 +2360,12 @@ def blocks_problems(r):
         out.append(f"{r['fetchedInAll']} tiles fetched for {r['tiles']}: more than a kill loses came twice")
     for route in ("osm", "dem"):
         a = r["area"].get(route) or {}
-        units = (a.get("blocks") or 0) + (a.get("trunkTiles") or 0)
-        if not units or a.get("whole") != units - (a.get("none") or 0) or a.get("staged") or (a.get("none") or 0) > OVERVIEW[route]:
-            out.append(f"{route}: {a.get('whole')} of {units} blocks whole, {a.get('staged')} aside, {a.get('none')} not there")
-        if (a.get("loose") or 0) > OVERVIEW[route]:  # that none of them is one the download takes, the mark below says
-            out.append(f"{route}: {a['loose']} tiles of the area are loose")
+        if a.get("staged"):
+            out.append(f"{route}: {a['staged']} blocks aside")
         if len(a.get("versions") or {}) != 1:
             out.append(f"{route}: held in the copies {sorted(a.get('versions') or {})}")
+    if not stands_whole(r["standing"]):  # the whole cells of /blocks?area= are more than the loop asks for (T573a)
+        out.append(f"the area is not whole: {json.dumps(r['standing'])}")
     if r["area"].get("blocksOnly") is not True:
         out.append("the area has no mark of being in blocks alone")
     if r["again"].get("fetched") != 0:
@@ -2367,8 +2377,8 @@ def blocks_problems(r):
     if r["viewed"]["before"] != r["viewed"]["after"]:
         out.append("viewing inside the area changed what is used there")
     less_ = r["lessDetail"]
-    if not less_["tilesDeleted"] or any(not 0 <= (less_[k].get("tiles") or 0) - (less_[k].get("inBlocks") or 0) <= OVERVIEW[k] for k in OVERVIEW):
-        out.append(f"less detail: {less_}")
+    if not less_["tilesDeleted"] or less_["shallow"] or not stands_whole(less_["standing"]):
+        out.append(f"less detail: {json.dumps(less_)}")
     if r["disk"]["listed"] != r["disk"]["files"]:
         out.append(f"the blocks are {r['disk']['files']} bytes on disk and listed as {r['disk']['listed']}")
     return out
@@ -2417,7 +2427,7 @@ def step_blocks_area(ctx):
     done = ended()
     if done["state"] != "done" or done.get("failed"):
         raise RuntimeError(f"after the kill: {done['state']}, failed {done.get('failed')}: {done.get('error')}")
-    r = {"stop": stop, "kill": kill, "fetchedInAll": first["fetched"] + last["fetched"] + done["fetched"], "tiles": len(ctx.blocks()), "standing": ctx.ask(f"/areas/{area}").get("standing"),
+    r = {"stop": stop, "kill": kill, "fetchedInAll": first["fetched"] + last["fetched"] + done["fetched"], "tiles": len(ctx.blocks()), "standing": ctx.stands(area),
          "area": ctx.ask(f"/blocks?area={area}", timeout=120)["area"]}
     start()
     r["again"] = {k: v for k, v in ended().items() if k in ("state", "fetched", "alreadyCached", "error")}
@@ -2458,8 +2468,8 @@ def step_blocks_area(ctx):
     ctx.ask(f"/areas/{area}/edit?wait=60000", "POST", 120)  # T576: the row's Edit shape is the one way to change its detail
     ctx.ask("/areas/picker?detail=less&wait=60000", "POST", 120)
     cut = ctx.ask("/areas/picker/download", "POST", 600)
-    now = ctx.ask(f"/blocks?area={cut.get('id') or area}", timeout=120)["area"]
-    r["lessDetail"] = {"tilesDeleted": len(less(had, ctx.blocks())), "osm": now["osm"], "dem": now["dem"]}
+    gone = less(had, ctx.blocks())
+    r["lessDetail"] = {"tilesDeleted": len(gone), "shallow": sum(1 for k in gone if int(k.rsplit("/", 3)[1]) <= 13), "standing": ctx.stands(cut.get("id") or area)}
     bad = blocks_problems(r)
     return {**r, "png": png, "error": "; ".join(bad) or None, "ok": not bad}
 # end T572a
@@ -4277,7 +4287,7 @@ def step_edit_shape(ctx):
     r = {"frames": []}
     ctx.only()
     q = "ring=" + urllib.parse.quote(block_ring(CIRCLES["A"], 0.45, 0.3, 0.8, 0.7)) + "&detail=medium&name=" + urllib.parse.quote("T575 area")
-    area = ctx.ask("/areas/download?parts=before&state=partial&" + q, "POST", 120)["id"]
+    area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + q, "POST", 120)["id"]
     ctx.ask(f"/areas/{area}/retry", "POST", 120)
     ctx.whole(area, "the area to edit")
     first = ctx.blocks()
@@ -4440,9 +4450,11 @@ def step_list_states(ctx):
         return {"files": sum(b[k]["bytes"] for k in ("osm", "dem", "staged")) + sum(v[0] for v in ctx.store().values()), "storage": sum(s["stores"][k]["bytes"] for k in ("pinned", "online"))}
 
     def held(area):
-        """How many tiles of [area] are here."""
-        a = ctx.ask(f"/blocks?area={area}", timeout=120)["area"]
-        return sum((a[k].get("inBlocks") or 0) + (a[k].get("loose") or 0) for k in ("osm", "dem"))
+        """How many of the tiles that [area] asks for are here. Not those of its whole cells: a Remove beside it takes what it does not ask for."""
+        s = ctx.stands(area)
+        if not s:
+            raise RuntimeError(f"{area} has no standing")
+        return s["tilesHeld"]
 
     def removed(area, stays, name):
         """The question on the row, a frame of it, the Remove, and what went."""
@@ -4458,7 +4470,7 @@ def step_list_states(ctx):
                 "storage": before["storage"] - after["storage"], "neighbourLost": max(0, had - held(stays))}
 
     a = put("T576 west", 0.05, 0.55)
-    b = put("T576 east", 0.45, 0.95)
+    b = put("T576 east", 0.45, 0.85)  # its margin stays in this square, so that all of the far one is its own
     marked = lambda: ctx.ask(f"/blocks?area={b}", timeout=120)["area"]["blocksOnly"]
     r["mark"] = {"made": marked()}  # the map lay over it meanwhile, and left tiles loose beside its blocks
     for zoom in range(8, 15):
@@ -4487,10 +4499,10 @@ def step_list_states(ctx):
     c = put("T576 far", 1.3, 1.7)
     r["removed"]["alone"] = removed(c, b, "list-remove-alone")
 
-    d = put("T576 older", 1.0, 1.4, made="")
+    d = put("T576 older", 1.1, 1.5, made="")
     r["older"] = {k: v for k, v in ctx.ask(f"/blocks?area={d}", timeout=120)["area"].items() if k in ("blocksOnly", "madeInBlocks")}
     was = ctx.blocks()
-    c = put("T576 far", 1.3, 1.7)
+    c = put("T576 far", 1.3, 2.2)  # past the older one's whole cells, which keep what is in them
     r["removed"]["older"] = removed(c, d, "list-remove-older")
     now = ctx.blocks()
     r["older"].update(lost=len(less(was, now)), leftBeside=len(less(now, was)))  # Known: what stays beside an older area goes with its own Remove
