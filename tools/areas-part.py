@@ -4900,7 +4900,8 @@ def main(argv=None):
         rep = run(ctx, names)
     except Exception as e:
         rep = {"schema": 1, "part": "areas", "steps": [], "error": f"{type(e).__name__}: {e}"[:500]}
-    good = all(s["ok"] or s.get("skipped") for s in rep["steps"])  # T572b: a skipped step is not ok and turns nothing red
+    # T572b: a skipped step is not ok and turns nothing red. T583a: one with an error does, also where it was skipped in part.
+    good = all(not s.get("error") and (s["ok"] or s.get("skipped")) for s in rep["steps"])
     rep["ok"] = not rep.get("error") and not rep.get("restoreProblems") and good
     if not rep["ok"] and not rep.get("error") and rep.get("restoreProblems") and good:
         rep["error"] = "restore: " + "; ".join(rep["restoreProblems"])

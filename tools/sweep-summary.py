@@ -291,13 +291,13 @@ def first_run(d, part):
 def ui_steps(r):
     """T81: an android-ui.py report: per step ok, the known defects (filed follow-ups) and the first error."""
     steps = [s for s in r.get("steps") or [] if isinstance(s, dict)]
-    out = {"steps": {s.get("step"): "skipped" if s.get("skipped") and not s.get("ok") else s.get("ok") for s in steps}}
+    out = {"steps": {s.get("step"): "skipped" if s.get("skipped") and not s.get("ok") and not s.get("error") else s.get("ok") for s in steps}}
     if r.get("knownDefects"):
         out["knownDefects"] = r["knownDefects"]
     skipped = {s.get("step"): s["skipped"] for s in steps if s.get("skipped")}  # T305: a step passed over, with its reason
     if skipped:
         out["skippedSteps"] = skipped
-    bad = next((s for s in steps if not s.get("ok") and not s.get("skipped")), None)
+    bad = next((s for s in steps if not s.get("ok") and (s.get("error") or not s.get("skipped"))), None)  # T583a: a fault in a step skipped in part
     if bad or r.get("error"):
         out["error"] = f"{bad.get('step')}: {bad.get('error')}" if bad else r.get("error")
     return out
