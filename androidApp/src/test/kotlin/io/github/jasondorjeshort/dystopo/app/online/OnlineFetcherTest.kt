@@ -470,4 +470,19 @@ class OnlineFetcherTest {
         assertIs<ConnectFailed>(served("") { it }.let { gone -> get.ask(gone, 5_000).failure() }, "nobody listens there any more")
         assertIs<IOException>(get.ask("http://8.8.8.8/route/piece", 5_000).failure(), "plain http leaves the home network never")
     }
+
+    /** T583a: the server goes after it took the connection: Java connects once more by itself, and is refused only while it waits for the answer. */
+    @Test
+    fun aServerThatGoesBeforeItsAnswerIsOneThatIsNotThere() {
+        val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getLoopbackAddress())
+        Thread {
+            runCatching {
+                val s = server.accept()
+                server.close()
+                s.getInputStream().read(ByteArray(8_192))
+                s.close()
+            }
+        }.apply { isDaemon = true }.start()
+        assertIs<ConnectFailed>(UrlConnectionPieceGet().ask("http://127.0.0.1:${server.localPort}/route/piece", 5_000).failure())
+    }
 }
