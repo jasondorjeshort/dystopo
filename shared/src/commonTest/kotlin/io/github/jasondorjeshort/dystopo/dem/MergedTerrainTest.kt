@@ -298,4 +298,33 @@ class MergedTerrainTest {
         val g = MergedTerrain.read(MercatorWindow(z, x * 256, y * 256, 256, 256), listOf(map, net)) { _, _, _ -> listOf(net) }
         assertTrue(g.values.all { it == 3f })
     }
+
+    /** T572d: past its box, a map whose whole tiles go first is read once: what is missing after that it does not have. */
+    @Test
+    fun aMapAskedFirstPastItsBoxIsNotReadTwiceForTheSameCells() {
+        val (x, y) = tileAt(46.60, -121.70)
+        val w = MercatorWindow(z, x * 256, y * 256, 64, 64) // one tile, past the box, within the map's reach
+        val asked = ArrayList<MercatorWindow>()
+        val split = w.lonAt(32) // the map's file has the west half alone
+        val fine = source("fine", 14, fineBox, 2f, reach = MergedTerrain.wholeTileReach(fineBox, 8), asked = asked) { _, lon -> lon < split }
+        val wide = ElevationSource("fine", 10, fineBox, fine.reach, whole = true, read = fine.read)
+        val g = MergedTerrain.read(w, listOf(fine)) { _, _, _ -> listOf(wide) }
+        assertEquals(List(64 * 64) { k -> if (k % 64 < 32) 2f else Float.NaN }, g.values.toList())
+        assertEquals(64 * 64, asked.sumOf { it.width * it.height }, "each cell asked of the map once: ${asked.map { "${it.width}x${it.height}" }}")
+    }
+
+    /** T572d: and a map that did not go first still fills from its reach what the first one lacks. */
+    @Test
+    fun aMapNotAskedFirstStillFillsFromItsReach() {
+        val (x, y) = tileAt(46.60, -121.70)
+        val w = MercatorWindow(z, x * 256, y * 256, 64, 64)
+        val split = w.lonAt(32)
+        val reach = MergedTerrain.wholeTileReach(fineBox, 8)
+        val fine = source("fine", 14, fineBox, 2f, reach = reach)
+        val other = source("other", 14, fineBox, 5f, reach = reach) { _, lon -> lon < split }
+        val wide = ElevationSource("other", 10, fineBox, reach, whole = true, read = other.read)
+        val g = MergedTerrain.read(w, listOf(fine, other)) { _, _, _ -> listOf(wide) }
+        assertEquals(List(64 * 64) { k -> if (k % 64 < 32) 5f else 2f }, g.values.toList())
+        assertTrue(MergedTerrain.read(w, listOf(fine)) { _, _, _ -> emptyList() }.values.all { it == 2f }, "nothing named first")
+    }
 }
