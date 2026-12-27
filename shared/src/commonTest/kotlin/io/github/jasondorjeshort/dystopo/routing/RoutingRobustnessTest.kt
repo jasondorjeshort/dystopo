@@ -18,6 +18,7 @@ import kotlin.math.round
 import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -361,5 +362,15 @@ class RoutingRobustnessTest {
         cache.forget(archive)
         assertNull(cache.get(archive, 0, last.x, last.y))
         assertEquals(2, reads)
+    }
+
+    /** T578d: a piece whose header cannot be read is one that cannot be read, as soon as something came to it. */
+    @Test
+    fun aPieceWithADamagedHeaderIsCorruptOnceItWasAskedFor() {
+        val file = PieceFile(327, 721) { _, _ -> ByteArray(0) }
+        val cache = GraphTileCache()
+        assertFalse(cache.isCorrupt(file), "nobody read it yet")
+        assertTrue(TiledGraph(emptyList(), cache, find = { x, y -> file.takeIf { x == it.x && y == it.y } }).pieces(327, 721).isEmpty())
+        assertTrue(cache.isCorrupt(file))
     }
 }

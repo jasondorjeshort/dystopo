@@ -6,6 +6,8 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Request
 import io.github.jasondorjeshort.dystopo.app.Response
 import io.github.jasondorjeshort.dystopo.app.SettingsRoutes
+import io.github.jasondorjeshort.dystopo.app.areas.removeUnused
+import io.github.jasondorjeshort.dystopo.app.areas.unusedMaps
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.TileCache
@@ -161,6 +163,7 @@ object Storage {
         val online = OnlineService.get(app).cache
         val pinned = online.pinnedBytes // T91
         val world = io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir) // T421: in the offline budget
+        val blocks = io.github.jasondorjeshort.dystopo.app.areas.Areas.blockTotals() // T572a: the areas' tiles in blocks, in the offline budget too
         val derived = ContourCache.get(app)
         // T242: while a cache's index is built its rows carry `indexing` (the screen says so where the figure goes), the
         // figures are what is indexed so far, and nothing here waits for the walk (the breakdowns read the whole index).
@@ -189,7 +192,7 @@ object Storage {
         }
         val packList = runCatching { io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).list() }.getOrDefault(emptyList())
         val areas = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.all() }.getOrDefault(emptyList())
-        val stores = linkedMapOf<String, Any?>(
+        val stores = linkedMapOf<String, Map<String, Any?>>(
             PACKS to linkedMapOf(
                 // T578a: and the routing pieces, which the maps' and areas' graph files became (they lay in these folders before)
                 "label" to STORE_OUTSIDE, "bytes" to packsWalk.apparentBytes + pieces.bytes() + searchShards, "budgetMb" to null, "clearable" to false,
@@ -207,11 +210,13 @@ object Storage {
                 "location" to online.moveJson()?.get("location"), "moveState" to online.moveJson()?.get("moveState"), // T267
             ) + budgetFields(CacheKind.ONLINE, onlineFetchedBytes),
             PINNED to linkedMapOf(
-                "label" to STORE_IN_BUDGET, "bytes" to pinned + world, "entries" to online.pinnedSize, "worldOverviewBytes" to world, "budgetMb" to AppSettings.pinnedCacheMb, // T421: the overview counts (ADR 0075)
+                "label" to STORE_IN_BUDGET, "bytes" to pinned + world + blocks.saved + blocks.staged, "entries" to online.pinnedSize, "worldOverviewBytes" to world,
+                "blocksBytes" to blocks.saved, "stagedBytes" to blocks.staged, // T572a: what stopped downloads left, not shown as saved
+                "budgetMb" to AppSettings.pinnedCacheMb, // T421: the overview counts (ADR 0075)
                 "setting" to "pinnedCacheMb", "clearable" to false, "areas" to areas.count { it.pinned && it.pack == null },
                 "holds" to if (onlineReady) onlineBreakdown(online, pinned = true) else null, // T95
                 "indexing" to !onlineReady, // T242
-                "olderThanSource" to areas.filter { it.pinned && it.id !in updating() && !io.github.jasondorjeshort.dystopo.app.areas.Areas.older(it).isNullOrEmpty() }.map { it.name }, // T95; T406: not while its update runs or waits
+                "olderThanSource" to areas.filter { it.pinned && it.id !in updating() && !io.github.jasondorjeshort.dystopo.app.areas.Areas.outdated(it).isNullOrEmpty() }.map { it.name }, // T95; T406: not while its update runs or waits
             ),
             DERIVED to linkedMapOf<String, Any?>(
                 // T112: from packs (the contour cache) and from downloaded DEM tiles (in the online cache).
@@ -227,7 +232,7 @@ object Storage {
                 "dirs" to dirsJson(SOURCES),
             ) + budgetFields(CacheKind.SOURCES, sourcesWalk.apparentBytes),
         )
-        val total = packsWalk.apparentBytes + pieces.bytes() + online.bytes + derived.bytes + sourcesWalk.apparentBytes // pinned included
+        val total = totalOf(stores.values, derivedPinned = derived.pinnedBytes)
         return linkedMapOf(
             "totalBytes" to total,
             "budget" to CacheBudget.json(), // T112
@@ -238,8 +243,14 @@ object Storage {
             "stores" to stores,
             "lastClear" to lastClear,
             "refresh" to refreshJson(), // T443d
+            // T576
+            "offlineMaps" to OfflineMapsLine.of(stores).let { linkedMapOf("bytes" to it.bytes, "filesBytes" to it.files, "line" to it.line, "filesLine" to it.filesLine) },
+            "unusedMaps" to runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.unusedMaps() }.getOrNull().also { unused = it }?.let { linkedMapOf("bytes" to it.bytes, "line" to it.line, "question" to it.question) },
         )
     }
+
+    /** T572a: every row of [stores] once, and the pinned contour tiles no row counts: what the app takes, so the rows never add up to more. */
+    internal fun totalOf(stores: Collection<Map<String, Any?>>, derivedPinned: Long): Long = stores.sumOf { it["bytes"] as Long } + derivedPinned
 
     // T443d
     /**
@@ -252,6 +263,22 @@ object Storage {
         "choicesMb" to AppSettings.BACKGROUND_UPDATE_CHOICES_MB,
     ) + io.github.jasondorjeshort.dystopo.app.areas.RefreshCount.json()
     // end T443d
+
+    // T576
+    /** T576: the maps no saved area uses, as [json] last counted them; null: none, or nobody can say. */
+    @Volatile internal var unused: io.github.jasondorjeshort.dystopo.app.areas.UnusedMaps? = null
+        private set
+
+    /** T576: frees exactly what [u] counted, less what an area wants by now; the line that says how much. Not on the UI thread. */
+    internal fun clearUnused(u: io.github.jasondorjeshort.dystopo.app.areas.UnusedMaps): String {
+        val at = System.currentTimeMillis()
+        val bytes = io.github.jasondorjeshort.dystopo.app.areas.Areas.removeUnused(u)
+        lastClear = mapOf("store" to UNUSED, "bytes" to bytes, "ms" to System.currentTimeMillis() - at, "at" to at)
+        return if (bytes > 0) io.github.jasondorjeshort.dystopo.app.areas.UnusedMaps.done(bytes) else io.github.jasondorjeshort.dystopo.app.areas.UnusedMaps.NONE
+    }
+
+    const val UNUSED = "unused"
+    // end T576
 
     @Volatile var lastClear: Map<String, Any?>? = null
         private set
@@ -337,6 +364,9 @@ object Storage {
  *   evicts down to it at once, derived first, never the view or the route ahead ([CacheBudget]); the answer is
  *   `GET /storage` plus `budgetRun` (bytes freed per kind, whether the kinds fit).
  * - `POST /storage/clear?store=online|derived|sources`: empties one store.
+ * - T576: `GET /storage` adds `offlineMaps` (`bytes`, `line`; `filesBytes`, `filesLine`: the map files) and `unusedMaps` (`bytes`, `line`,
+ *   `question`; null: none, or the area list cannot be read whole). `POST /storage/clear?store=unused` is the Remove of those maps, as confirmed:
+ *   `counted`, `line` and `cleared`. `POST /storage/ui?open=1&unused=1` asks its question.
  * - `POST /storage/ui?open=1|0[&custom=1]`: opens or closes the Storage screen (T112: `custom=1` with the custom size row open).
  */
 object StorageRoutes {
@@ -354,11 +384,19 @@ object StorageRoutes {
                     val run = if (r.query.keys.any { it in Storage.BUDGET_KEYS }) mapOf("budgetRun" to Storage.lastBudgetRun) else emptyMap()
                     Response.json(Storage.json(app) + run)
                 }
-                "POST" to "/storage/clear" -> Response.json(Storage.clear(app, r.query["store"] ?: ""))
+                "POST" to "/storage/clear" -> if (r.query["store"] == Storage.UNUSED) { // T576
+                    val u = io.github.jasondorjeshort.dystopo.app.areas.Areas.unusedMaps()
+                    Response.json(linkedMapOf("counted" to (u?.bytes ?: 0L), "line" to u?.let { Storage.clearUnused(it) }, "cleared" to u?.let { Storage.lastClear }))
+                } else Response.json(Storage.clear(app, r.query["store"] ?: ""))
                 "POST" to "/storage/ui" -> {
                     val open = r.query["open"] != "0"
                     val custom = r.query["custom"] == "1"
                     app.map.onMain { StorageUi.visible = open; StorageUi.custom = custom }
+                    if (open && r.query["unused"] == "1") { // T576: its question asked, after the screen's own opening
+                        Thread.sleep(500)
+                        val u = io.github.jasondorjeshort.dystopo.app.areas.Areas.unusedMaps()
+                        app.map.onMain { StorageUi.unused = u }
+                    }
                     Response.json(mapOf("open" to open, "custom" to custom))
                 }
                 else -> Response.notFound()

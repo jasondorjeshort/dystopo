@@ -500,6 +500,9 @@ class DirectSources(private val context: android.content.Context, private val ca
     /** T398: the cache key of DEM tile z/x/y at [demVersion], where the [OnlineFetcher] keeps it (`sources/dem@z12d14/z/x/y.png`). */
     fun demKey(z: Int, x: Int, y: Int): String = "$KEY/dem@$demVersion/$z/$x/$y.png"
 
+    /** T572a: where the elevation tiles rendered here are read from, in blocks or loose: every read of one ([demKey]) is by [held]; [cache] takes and drops the loose ones. */
+    @Volatile internal var held: HeldReader = LooseTiles(cache) { SchemaMarks.None }
+
     /**
      * T398: `version`, as a server's `GET /version`: `{"dem": "z12d14"}`. No network is a [ConnectFailed], as [info] says it,
      * so a check while offline does not mark the phone's readers reachable; nothing is fetched.
@@ -522,7 +525,7 @@ class DirectSources(private val context: android.content.Context, private val ca
 
     /** T554: the tile a render finished just before kept, for a job claimed after it; counted as made for a 503's reload, as [renderJob] does. */
     private fun keptRender(key: String): ByteArray? =
-        if (!cache.contains(key)) null else cachedRender(key)?.also { if (key in awaited) awaitedMade.incrementAndGet() }
+        if (!held.hasKey(key)) null else cachedRender(key)?.also { if (key in awaited) awaitedMade.incrementAndGet() }
 
     private fun dem(path: String): HttpReply {
         val t = parseTile(path, ".png") ?: return HttpReply(404, ByteArray(0))
@@ -602,7 +605,7 @@ class DirectSources(private val context: android.content.Context, private val ca
     private fun isRendered(t: TileId): Boolean {
         val key = demKey(t.z, t.x, t.y)
         if (synchronized(renderedKeys) { renderedKeys[key] } == true) return true
-        val png = cache.get(key) ?: return false
+        val png = held.readKey(key) ?: return false
         if (synthesizedFrom(png) != null) return false
         noteRendered(key)
         return true
@@ -683,7 +686,7 @@ class DirectSources(private val context: android.content.Context, private val ca
             val sources = if (next >= t.z) listOf(t) else synthesisSources(t, next)
             for (s in sources.sortedBy { if (inView(it)) 0 else 1 }) rendered(s, wanted)
             // The copy below [next] gives way: the map's next ask synthesizes from [next] (or finds the tile itself, rendered).
-            cache.get(key)?.let { png -> synthesizedFrom(png)?.let { if (it < next) cache.remove(key) } }
+            held.readKey(key)?.let { png -> synthesizedFrom(png)?.let { if (it < next) cache.remove(key) } }
             synchronized(sharpenByStage) { sharpenByStage[next] = (sharpenByStage[next] ?: 0) + 1 }
             sharpenLanded.incrementAndGet()
             sharpenLastLandedAt = System.currentTimeMillis()
@@ -731,7 +734,7 @@ class DirectSources(private val context: android.content.Context, private val ca
     private fun cachedRender(key: String): ByteArray? {
         // T398: a download takes a cached tile unless it is a view's copy from a coarser zoom (then it renders it). T404: a
         // view's too: this is the tile at its own zoom, never a copy.
-        val png = cache.get(key) ?: return null
+        val png = held.readKey(key) ?: return null
         if (synthesizedFrom(png) != null) return null
         noteRendered(key)
         return png
@@ -817,7 +820,7 @@ class DirectSources(private val context: android.content.Context, private val ca
         for (s in sources) failedRenders.forget(demKey(s.z, s.x, s.y))
         return try {
             val png = demFor(t)
-            if (!cache.contains(key)) cache.put(key, png) // a synthesized tile is kept by the fetcher, not by [synthesize]
+            if (!held.hasKey(key)) cache.put(key, png) // a synthesized tile is kept by the fetcher, not by [synthesize]
             lastOkAt = System.currentTimeMillis()
             true
         } catch (e: Exception) {
@@ -895,7 +898,7 @@ class DirectSources(private val context: android.content.Context, private val ca
             pyramids[top]?.let { return it }
             return io.github.jasondorjeshort.dystopo.tiles.DemPyramid(DEM_MIN_ZOOM, top, io.github.jasondorjeshort.dystopo.app.TileService.demDecoder(), cacheTiles = 32,
                 // T527 (D4): an ancestor of the top level only when the phone has it rendered already ([synthesisFetch]).
-                fetch = synthesisFetch(top, cached = { z, x, y -> cache.get(demKey(z, x, y))?.takeIf { synthesizedFrom(it) == null } }) { z, x, y ->
+                fetch = synthesisFetch(top, cached = { z, x, y -> held.readKey(demKey(z, x, y))?.takeIf { synthesizedFrom(it) == null } }) { z, x, y ->
                     try {
                         rendered(TileId(z, x, y))
                     } catch (e: Exception) {
@@ -1043,7 +1046,7 @@ class DirectSources(private val context: android.content.Context, private val ca
             val t = TileId(tz, tx, ty)
             if (packHas(t)) continue // T88: the pyramid reads it from the pack
             val key = demKey(tz, tx, ty)
-            cache.get(key)?.let { out[t] = it; contourDemCached.incrementAndGet(); continue }
+            held.readKey(key)?.let { out[t] = it; contourDemCached.incrementAndGet(); continue }
             val isCore = tile in core
             val want = { wanted(t, plan.z, isCore) }
             // T527: a render in flight is joined (its future, no thread spent waiting on it); this window's want joins its askers.
@@ -1118,7 +1121,7 @@ class DirectSources(private val context: android.content.Context, private val ca
             val (tz, tx, ty) = tile
             if (packHas(TileId(tz, tx, ty))) return@filter false
             val key = demKey(tz, tx, ty)
-            !cache.contains(key) && key !in renders && !wanted(TileId(tz, tx, ty), plan.z, false)
+            !held.hasKey(key) && key !in renders && !wanted(TileId(tz, tx, ty), plan.z, false)
         }
     }
 
@@ -1162,10 +1165,11 @@ class DirectSources(private val context: android.content.Context, private val ca
     /** The OpenFreeMap tile URL template and build id from its TileJSON (cached a day on disk; a stale copy offline). */
     fun openFreeMap(): Pair<String, String> {
         ofm?.let { return it }
-        val file = File(cacheRoot, "sources/openfreemap/planet.json")
-        val fresh = file.isFile && System.currentTimeMillis() - file.lastModified() < 24 * 3600_000L
+        val standIn = standInTilejson(osmBase)
+        val file = File(cacheRoot, "sources/openfreemap/${if (standIn != null) "stand-in" else "planet"}.json")
+        val fresh = standIn == null && file.isFile && System.currentTimeMillis() - file.lastModified() < 24 * 3600_000L
         val text = if (fresh) file.readText() else try {
-            val reply = ofmGet(OFM_TILEJSON) // T123: the stall guard, as the tiles
+            val reply = if (standIn == null) ofmGet(OFM_TILEJSON) else ofmGet(standIn) // T123: the stall guard, as the tiles
             if (reply.status != 200) throw IOException("OpenFreeMap TileJSON: HTTP ${reply.status}")
             gunzip(reply.body).decodeToString().also { t ->
                 file.parentFile?.mkdirs()
@@ -1191,9 +1195,13 @@ class DirectSources(private val context: android.content.Context, private val ca
     /**
      * T123, debug builds only: the scheme and host OpenFreeMap tiles are fetched from instead of the TileJSON's
      * (`POST /firstrun/direct/osm-base?url=`, [DirectPrefs.osmBase]); the TileJSON itself is still read from
-     * OpenFreeMap. A test points it at a host that accepts and never answers to see [ofmGet]'s stall guard.
+     * OpenFreeMap, unless the address ends in `/planet` (T572a, [standInTilejson]): then nothing is asked of the public host. A test points it at a host that accepts and never answers to see [ofmGet]'s stall guard.
      */
     @Volatile var osmBase: String? = null
+        set(v) {
+            field = v
+            ofm = null // the template and the build are the host's
+        }
 
     /**
      * T123: an OpenFreeMap request (a tile or the TileJSON) with a stall guard: no connection within
@@ -1693,6 +1701,9 @@ class DirectSources(private val context: android.content.Context, private val ca
         const val REFERENCE_LAT = 45.0
 
         const val OFM_TILEJSON = "https://tiles.openfreemap.org/planet"
+
+        /** T572a: the TileJSON of a stand-in for the whole vector source (a [base] ending in `/planet`); null: the public host's. */
+        fun standInTilejson(base: String?): String? = base?.trim()?.takeIf { it.endsWith("/planet") }
         val OSM_IDS = listOf("osm", "openmaptiles", "openfreemap")
 
         fun gunzip(bytes: ByteArray): ByteArray = OnlineFetcher.gunzipIfNeeded(bytes)
@@ -1788,7 +1799,7 @@ class DirectSources(private val context: android.content.Context, private val ca
             if (pick != null) return online.surface(pick) { tz, tx, ty -> window[TileId(tz, tx, ty)] }.pyramid
             return io.github.jasondorjeshort.dystopo.tiles.DemPyramid(DEM_MIN_ZOOM, d.maxZoom, io.github.jasondorjeshort.dystopo.app.TileService.demDecoder(), cacheTiles = 16) { tz, tx, ty ->
                 // T88: a DEM pack's tile where the pack has it (a contour tile across the pack's edge joins its contours).
-                window[TileId(tz, tx, ty)] ?: online.packDem(tz, tx, ty) ?: if (tz < plan.readZoom) d.cache.get(d.demKey(tz, tx, ty)) else null
+                window[TileId(tz, tx, ty)] ?: online.packDem(tz, tx, ty) ?: if (tz < plan.readZoom) d.held.readKey(d.demKey(tz, tx, ty)) else null
             }
         }
 

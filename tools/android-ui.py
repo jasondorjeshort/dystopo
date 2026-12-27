@@ -87,6 +87,9 @@ Parts:
                versionCode: the sweep builds it with -PdystopoVersionCode=<commit count> as release.yml does.
                T267: tiles planted as root in the old build's cache/online/tiles are all in no_backup/tiles after it,
                each with its size, and the old tree gone (`tilesMoved`; skipped on an image without su).
+               T572b, last, with --server and su: the previous build installed anew, no map pushed, an area around Paradise
+               downloaded from the server by taps (`area-previous`), and this build over it (`area-moved`): every tile it held is
+               there with its bytes, in blocks but for the few the map fetched for itself, and Offline maps lists the same rows.
   update       (T83) the in-app update by taps: --prev-apk (the published release) with the pack, a track and metric
                units, pointed at a mock releases API from its first start (update-api.txt in the app's external files
                dir; the mock on 127.0.0.1:--mock-port is 10.0.2.2 to the emulator; T99), whose own start-up check
@@ -235,16 +238,16 @@ class Run:
                 shot = False
         if self.dev is not None and shot and "png" not in r:
             try:
-                r["png"] = self.dev.screencap(name + ("" if r["ok"] else "-failed"))[0]
+                r["png"] = self.dev.screencap(name + ("" if r["ok"] or r.get("skipped") else "-failed"))[0]
             except Exception:
                 pass
         r = {"step": name, "s": round(time.time() - t0, 1), **r, **({"emuReboot": reboot} if reboot else {})}
         self.steps.append(r)
-        print(f"[ui] {name}: {'ok' if r['ok'] else 'FAILED ' + str(r.get('error'))}", file=sys.stderr)
-        return r["ok"]
+        print(f"[ui] {name}: {'ok' if r['ok'] else 'skipped: ' + str(r['skipped']) if r.get('skipped') else 'FAILED ' + str(r.get('error'))}", file=sys.stderr)
+        return bool(r["ok"] or r.get("skipped"))
 
     def report(self, **extra):
-        ok = bool(self.steps) and all(s["ok"] for s in self.steps)
+        ok = bool(self.steps) and all(s["ok"] or s.get("skipped") for s in self.steps)  # T572b: a skipped step is not ok and turns nothing red
         return {"ok": ok, **extra, "steps": self.steps,
                 "screenshots": [s["png"] for s in self.steps if s.get("png")]}
 
@@ -4127,6 +4130,14 @@ def plant_tiles(dev, n=200):
     return "planted" in su(dev, script, timeout=300)
 
 
+def names_back(dev, names):
+    """T573b: the end of a part, by a red or Ctrl-C too, that has the previous release on the phone: taken off, as it would find the public host again."""
+    if names.found is not None:
+        dev.adb("uninstall", PACKAGE, check_ok=False)
+        print(f"[ui] the previous release was taken off {dev.serial}, before its name lookup was put back", file=sys.stderr)
+        names.back()
+
+
 def part_upgrade(args):
     if not args.prev_apk or not os.path.isfile(args.prev_apk):
         return fail(f"--prev-apk not found: {args.prev_apk!r} (gh release download <previous tag> -p '*x86_64.apk')")
@@ -4134,8 +4145,10 @@ def part_upgrade(args):
     run = Run(dev)
     st = {}
     new_apk = args.apk or default_apk(dev)
+    names = debug.NamesOff(dev.exe, dev.serial)  # T573b: off while the previous release is there, which reads the public map with no server set
 
     def old():
+        names.off()
         release_with_pack(dev, args, apk=args.prev_apk)
         st["old"] = version_of(dev)
         r = map_settled(dev, "old-map")
@@ -4164,6 +4177,7 @@ def part_upgrade(args):
             hint = (" (a local build has versionCode 1: build with -PdystopoVersionCode=<git rev-list --count HEAD>)"
                     if "VERSION_DOWNGRADE" in out else " (signed with another key?)" if "UPDATE_INCOMPATIBLE" in out else "")
             return fail(f"install -r: {out.strip()[-200:]}{hint}")
+        names.back()
         st["new"] = version_of(dev)
         dev.adb("logcat", "-c", check_ok=False)
         open_map(dev, *PARADISE, 13, cold=True)
@@ -4224,12 +4238,127 @@ def part_upgrade(args):
                 **({} if ok else {"error": f"Offline maps lost lines at the upgrade: {lost[:5]}"})}
     # end T444c
 
-    for name, fn in (("install-previous", old), ("create-data", data), ("offline-before", offline_before), ("install-new", upgrade),
-                     ("survived", survived), ("offline-after", offline_after)):
-        if not run.step(name, fn):
-            break
-    run.step("alive", lambda: alive_and_clean(dev))
+    try:
+        for name, fn in (("install-previous", old), ("create-data", data), ("offline-before", offline_before), ("install-new", upgrade),
+                         ("survived", survived), ("offline-after", offline_after)):
+            if not run.step(name, fn):
+                break
+        run.step("alive", lambda: alive_and_clean(dev))
+        for name, fn in upgraded_area(dev, args, new_apk, names):  # T572b
+            if not run.step(name, fn):
+                break
+    finally:
+        names_back(dev, names)
     return run.report(previous=os.path.basename(args.prev_apk), apk=os.path.basename(new_apk))
+
+
+# T572b: a downloaded area across the upgrade: its loose tiles go into blocks. Read as root from the files (a release build has no
+# run-as), with the reader of tools/areas-part.py. No map is pushed: a tile a map holds is not fetched for an area.
+AREA_MOVING = r"^(Downloading|Waiting|Paused|Updating|Building|Preparing)"
+AREA_LOOSE = 100  # tiles the map may have fetched for itself: they are no area's and stay loose
+
+
+def stores_as_root(dev, areas_part):
+    """Every tile on the phone (tiles_on_disk), the app stopped."""
+    dev.shell("am", "force-stop", PACKAGE)
+    data = f"/data/data/{PACKAGE}"
+    roots = [d for d in (areas_part.STORE, areas_part.BLOCKS) if su(dev, f"[ -d {data}/{d} ] && echo there").strip() == "there"]
+    p = subprocess.run([dev.exe, "-s", dev.serial, "exec-out", f"su 0 tar -cf - -C {data} {' '.join(roots)}"], capture_output=True, timeout=600)
+    if p.returncode or not p.stdout or not roots:
+        raise RuntimeError(f"reading the stores {roots}: exit {p.returncode} {p.stderr.decode('utf-8', 'replace')[:200]}")
+    return areas_part.tiles_on_disk(p.stdout)
+
+
+def moved_area_problems(before, now, rows_before, rows_after):
+    """What the upgrade did wrong to a downloaded area (tools/test_android_ui.py): [now] is areas-part's `kept`."""
+    out = []
+    if before < 200:
+        out.append(f"the previous build holds {before} tiles: no area")
+    if now["lost"] or now["changed"]:
+        out.append(f"{now['lost']} tiles gone, {now['changed']} with other bytes: {now['examples']}")
+    if now["loose"] + now["both"] > AREA_LOOSE or now["blocks"] < before - AREA_LOOSE:
+        out.append(f"{now['blocks']} of {before} tiles are in blocks alone, {now['loose'] + now['both']} loose")
+
+    def close(a, b):
+        """The same line, but a size, counted anew, may be a tenth or 1 MB off. A share, a count of tiles or a date is the same."""
+        size = r"(\d+(?:\.\d+)?) (kB|MB|GB)\b"
+        x, y = ([float(n) * {"kB": 1 / 1024, "MB": 1, "GB": 1024}[u] for n, u in re.findall(size, t)] for t in (a, b))
+        return re.sub(size, "#", a) == re.sub(size, "#", b) and all(abs(p - q) <= max(1, 0.1 * p) for p, q in zip(x, y))
+    lost = [t for t in rows_before if not any(close(t, u) for u in rows_after)]
+    if lost:
+        out.append(f"Offline maps lost lines: {lost[:5]}")
+    return out
+
+
+def upgraded_area(dev, args, new_apk, names):
+    """The steps of [part_upgrade] for a downloaded area."""
+    areas_part = _load("areas_part", "areas-part.py")
+    st = {}
+
+    def rows(frame):
+        dev.tap_text(PACKS_CHIP, timeout=10)
+        time.sleep(2.5)
+        nodes = dev.nodes()
+        png = dev.screencap(frame)[0]
+        texts = [t.strip() for t in dev.texts(nodes) if t.strip()]
+        close_sheet(dev)
+        return texts, png
+
+    def still(what, read, timeout, quiet=20):
+        """[read]'s answer once it has stayed the same for [quiet] seconds."""
+        t0, was, since = time.time(), None, time.time()
+        while time.time() - t0 < timeout:
+            now = read()
+            if now != was:
+                was, since = now, time.time()
+            elif now and time.time() - since >= quiet:
+                return now
+            time.sleep(2)
+        raise RuntimeError(f"{what}: not still within {timeout} s ({was})")
+
+    def previous():
+        if not args.server or not has_su(dev):
+            st["skip"] = "no --server" if not args.server else "no su on this image: the stores cannot be read on a release build"
+            return {"ok": None, "skipped": st["skip"]}
+        names.off()  # T573b
+        install(dev, args.prev_apk)
+        dev.shell("am", "start", "-W", "-n", ACTIVITY, timeout=60)
+        dev.tap_text("^Not now$", timeout=15)
+        line = set_server(dev, args.server)
+        if not line or not line.startswith("Connected"):
+            return fail(f"Settings > Sources: {line}")
+        open_map(dev, *PARADISE, 13, cold=True)
+        time.sleep(5)  # the link's camera move ends before the press
+        w, h, _ = screen(dev)
+        long_press(dev, w // 2, h // 2)
+        dev.tap_text("^Download around here$", timeout=15)
+        dev.tap_text("^Download$", timeout=60)  # there once the sizes are known
+        n = still("the area's tiles", lambda: len(store_listing(dev, STORE_NEW)), 900)
+        texts, png = rows("upgrade-area-before")
+        if any(re.match(AREA_MOVING, t) for t in texts):
+            return fail(f"the area is not finished: {texts[:20]}")
+        st.update(before=stores_as_root(dev, areas_part), rows=texts)
+        return {"ok": True, "server": line, "tiles": n, "rows": texts[:40], "png": png}
+
+    def moved():
+        if st.get("skip"):
+            return {"ok": None, "skipped": st["skip"]}
+        out = dev.adb("install", "-r", new_apk, timeout=300, check_ok=False)
+        if "Success" not in out:
+            return fail(f"install -r: {out.strip()[-200:]}")
+        names.back()
+        dev.adb("logcat", "-c", "-b", "crash", check_ok=False)
+        open_map(dev, *PARADISE, 13, cold=True)
+        t0 = time.time()
+        blocks = f"/data/data/{PACKAGE}/{areas_part.BLOCKS}"
+        still("the move", lambda: (len(store_listing(dev, blocks)), len(store_listing(dev, STORE_NEW))) if store_listing(dev, blocks) else None, 900)
+        seconds = round(time.time() - t0)
+        texts, png = rows("upgrade-area-after")
+        now = areas_part.kept(st["before"], stores_as_root(dev, areas_part))
+        bad = moved_area_problems(len(st["before"]), now, st["rows"], texts)
+        return {"ok": not bad, "tiles": now, "seconds": seconds, "rows": texts[:40], "png": png, **({"error": "; ".join(bad)} if bad else {})}
+    return [("area-previous", previous), ("area-moved", moved), ("area-alive", lambda: alive_and_clean(dev))]
+# end T572b
 
 
 # --- permissions (c) -----------------------------------------------------------------------------------------------
@@ -5471,6 +5600,7 @@ def part_update(args):
     mock = MockReleases(args.mock_port)
     log = UpdaterLog(dev)
     st = {}
+    names = debug.NamesOff(dev.exe, dev.serial)  # T573b: off while the previous release is there; the mock is asked by its address
 
     def point_at_mock():
         # update-api.txt in the app's external files dir: kept by `install -r`, removed by an uninstall.
@@ -5487,6 +5617,7 @@ def part_update(args):
         # T143: the tag derived from the previous build (one patch below it), not a fixed v0.1.2-alpha.
         st["lowerPrev"] = mock.announce(tag_below(prev_name, BELOW["install-previous"][1]), args.prev_apk, code=prev_code)
         st["lowerPrev"]["buildVersionName"] = prev_name
+        names.off()
         release_with_pack(dev, args, apk=args.prev_apk, before_open=point_at_mock)
         st["prev"] = version_of(dev)
         r = map_settled(dev, "prev-map")
@@ -5517,6 +5648,7 @@ def part_update(args):
         out = dev.adb("install", "-r", "-g", apk, timeout=300, check_ok=False)
         if "Success" not in out:
             return fail(f"install -r: {out.strip()[-200:]}")
+        names.back()
         st["cur"] = version_of(dev)
         open_map(dev, *PARADISE, 13, cold=True)
         return {"version": st["cur"], "ok": st["cur"][0] == cur_code}
@@ -5628,11 +5760,12 @@ def part_update(args):
         mock.close()
         dev.shell("rm", "-f", UPDATE_API_FILE, check_ok=False)
         log.close()
+        names_back(dev, names)
     offered = {s["step"]: (s.get("announced") or {}).get("tag") for s in run.steps if s["step"] in ABOVE or s["step"] in BELOW}
-    names = {"previous": prev_name, "current": cur_name}
+    versions = {"previous": prev_name, "current": cur_name}
     return run.report(previous=os.path.basename(args.prev_apk), apk=os.path.basename(apk), newApk=os.path.basename(args.new_apk),
                       offeredTags={"buildVersionName": cur_name, "previousVersionName": prev_name, **offered,
-                                   "derived": derived_tags(offered, names)},
+                                   "derived": derived_tags(offered, versions)},
                       versions={"previous": [prev_code, prev_name], "current": [cur_code, cur_name], "new": [new_code, new_name]},
                       updaterLog=log.path, updaterLines=log.lines()[-60:], served=mock.served)  # T511: each file's bytes and linger
 
@@ -6049,7 +6182,7 @@ def main():
 TILE_AREA_NAME = "Paradise tiles"  # AreaRoutes.seedTileArea's default name
 SEARCH_TILES_AT = (46.7865, -121.7353)  # Paradise (the place point), inside the fixture's ring
 SEARCH_TILES_LINE = r"^With routing and place search$"  # OfflineMapList.HOLDS_TILES (T432; "Map and place search, no routes" before)
-DRAW_TILES_LINE = r"^A drawn area is kept as map tiles: place search and routes work in it\.$"  # AreaPicker.DRAW_TILES_LINE (T432)
+DRAW_HINT_LINE = r"^Tap the map to add a corner\. "  # AreaPicker.DRAW_HINT (T574: the line of what a drawn area is kept as went)
 # T391: the server the fixture pins on the debug build for its run: one that never answers (the host's port 9, where nothing
 # listens), so the steps read what the phone holds with the online source unreachable, whatever server an earlier part left
 # set (the closing sweep of wave 49 found the sweep's device server, stopped after the debug parts, still set there) and
@@ -6287,12 +6420,12 @@ def search_tiles_step(dev, args):
             _wait_gone(dev, "^Offline maps$", 10)
             code, _ = srv.call("POST", "/areas/draw")
             out["drawCodes"].append(code)
-            n, nodes = dev.wait_for(DRAW_TILES_LINE, 15)
+            n, nodes = dev.wait_for(DRAW_HINT_LINE, 15)
             if n:
                 break
         out["drawPng"] = dev.screencap("search-tiles-draw")[0]
         if not n:
-            errors.append("Draw an area does not say what a drawn area brings")
+            errors.append("Draw an area does not open the editor")
         srv.call("POST", "/areas/picker/close")
         return {"ok": not errors, **out, "png": out["boxPng"], **({"error": "; ".join(errors)} if errors else {})}
 
@@ -6308,14 +6441,14 @@ def search_tiles_step(dev, args):
 # --bbox -121.83,46.745,-121.70,46.80 --edge-roads` found the two nodes).
 AREA_ROUTES_RING = "46.738,-121.83;46.738,-121.68;46.80,-121.68;46.80,-121.83"
 AREA_ROUTES_NAME = "Rainier tiles"
+AREA_ROUTES_DENSEST = (331, 722)  # the z11 block of Paradise and Longmire: 48 of the area's 70 tiles
 AREA_ROUTES_PAIRS = (
     ("drive", (46.7864, -121.7366), (46.7500, -121.8120)),  # Paradise to Longmire
     ("hike", (46.7864, -121.7366), (46.7500, -121.8120)),
     ("drive", (46.7399, -121.8263), (46.7703, -121.6846)),  # the edge pair
 )
 DISC_TOO_DENSE = "This end is in a part of the map too dense to route on this phone now; move the end or try again"  # AreaRouting.DISC_TOO_DENSE
-DISCS_APART = ("This area is too large to route across on this phone on foot or by bike; routes work near each end. Plan between "
-               "closer points, or plan it as a drive on the major roads")  # AreaRouting.DISCS_APART (the verifier's FIX; T465's words)
+AREA_NEEDS_MEMORY = f"Routes in {AREA_ROUTES_NAME} need more memory than this phone has free"  # RouteSession.buildEndedLine, a build the heap guard refused
 AREA_ROUTES_APART_CAP = 77_000_000  # a guard cap that leaves Paradise and Longmire small discs that do not join
 LONG_MISSING = "Long routes need the major roads between here and there. Get them in Offline maps."  # T448: LongRoutes.ROADS_MISSING_SENTENCE
 LONG_OFFER = r"^Roads for long routes: Get \(about [\d.]+ (MB|GB)\)$"  # T448: LongRoutes.offerLine
@@ -6328,6 +6461,31 @@ def area_route_ends(status):
     return ends, ar.get("areas") or []
 
 
+AREA_ROUTES_ASIDE = ((46.7399, -121.8263), (46.7390, -121.8290))  # both in the area's south-west block, none of Paradise's or Longmire's
+
+
+def area_routes_caps(area):
+    """T578d, pure (test_android_ui.py): (one pass's estimate, the densest block's) of an area's state, or None: of a build that measured
+    the block of Paradise and Longmire itself. The area measures only what it builds, and a route builds the blocks at its ends."""
+    a = area or {}
+    size = (((a.get("guard") or {}).get("size")) or {}).get("estimateBytes")
+    dense = ((a.get("partitions") or {}).get("measure") or {}).get("densest") or {}
+    if a.get("status") != "ready" or (dense.get("x"), dense.get("y")) != AREA_ROUTES_DENSEST or not size or not dense.get("estimateBytes"):
+        return None
+    return (size, dense["estimateBytes"]) if dense["estimateBytes"] < size else None
+
+
+def _area_routes_state(srv, aid, wait_s=0):
+    """The area's state in `GET /route/status`; with [wait_s], once its build is over (T578b: no route waits for it)."""
+    end = time.time() + wait_s
+    while True:
+        _, st = srv.call("GET", "/route/status")
+        a = next((x for x in area_route_ends(st)[1] if x.get("area") == aid), None)
+        if (a or {}).get("status") in ("ready", "refused", "error", "cancelled") or time.time() >= end:
+            return a
+        time.sleep(1)
+
+
 def area_routes_step(dev, args):
     """T432 (ADR 0073, layer A): routes in an area kept as tiles with no pack (the Rainier pack off, the area seeded from its
     tiles at full detail with its elevation). Paradise to Longmire by car and on foot and the edge pair route on the area's
@@ -6336,8 +6494,8 @@ def area_routes_step(dev, args):
     /route/guard?maxBytes=` one byte under one pass's estimate (`guard.size.estimateBytes`) the graph is still built, by
     partitions (the densest partition's estimate, `peakPartitionBytes`, is admitted) and the drive routes on it in full detail
     (layer `area`); one byte under the densest partition's estimate the drive routes on end discs (layer `disc` with their
-    `radiusM`); at AREA_ROUTES_APART_CAP the discs do not join: a drive is joined across B and, with no roads row, says LONG_MISSING with the Get (T448); a hike says DISCS_APART
-    (reason `discs-apart`); with a 1 MB cap the card says DISC_TOO_DENSE. Frames: each route's card
+    `radiusM`); at AREA_ROUTES_APART_CAP the discs do not join: a drive is joined across B and, with no roads row, says LONG_MISSING with the Get (T448); a hike says that
+    the routes are being built, then AREA_NEEDS_MEMORY (reason `area-not-built`); with a 1 MB cap the card says DISC_TOO_DENSE. Frames: each route's card
     (`area-routes-drive`, `-hike`, `-edge`, `-partitioned`, `-disc`, `-apart`, `-dense`) and the area's row in Offline maps (`area-routes-row`)."""
     def body(fx):
         srv, area = fx["srv"], fx["area"]
@@ -6368,8 +6526,14 @@ def area_routes_step(dev, args):
         srv.call("POST", "/route/clear")
         mode, a, b = AREA_ROUTES_PAIRS[0]
         # T472: one pass's estimate refused (a cap one byte under it): the area is built by partitions and still routes on A.
-        est = (((out.get("area") or {}).get("guard") or {}).get("size") or {}).get("estimateBytes")
-        part_est = (out.get("area") or {}).get("peakPartitionBytes")
+        # T578d: the caps come from a build that measured that block: a route aside builds its own block, the area the others.
+        srv.call("POST", "/route/areas/reset?files=1")
+        (a0, b0) = AREA_ROUTES_ASIDE
+        srv.call("POST", f"/route?from={a0[0]},{a0[1]}&to={b0[0]},{b0[1]}&mode=drive", timeout=300)
+        whole = _area_routes_state(srv, area.get("id"), 60)
+        est, part_est = area_routes_caps(whole) or (None, None)
+        out["caps"] = {"onePassBytes": est, "densestBytes": part_est, "status": (whole or {}).get("status"), "partitions": (whole or {}).get("partitions")}
+        srv.call("POST", "/route/clear")
         if (out.get("area") or {}).get("build") != "partitioned" or not (out.get("area") or {}).get("readsOnDemand"):
             errors.append(f"the area's graph is not built by partitions and read on demand: {out.get('area')}")
         if est and part_est and part_est < est:
@@ -6417,7 +6581,7 @@ def area_routes_step(dev, args):
         # The discs apart (the verifier's FIX): a cap that leaves each end a small disc (1.25 km at 77 MB here, about 6 km
         # apart). T448 (ADR 0073): a drive between them is joined across the major roads, and with no roads row held the card
         # says so and offers the Get (LONG_MISSING with LONG_OFFER on the card; `longRoutes.last` joined, `roads_missing`); a hike between
-        # the same discs is never joined and still says the area is too large to route across (DISCS_APART).
+        # the same discs is never joined and ends with the build that was refused (AREA_NEEDS_MEMORY).
         srv.call("POST", "/route/clear")
         srv.call("POST", f"/route/guard?maxBytes={AREA_ROUTES_APART_CAP}")
         srv.call("POST", "/route/areas/reset?files=1")
@@ -6436,10 +6600,17 @@ def area_routes_step(dev, args):
         srv.call("POST", "/route/areas/reset?files=1")
         code, r = srv.call("POST", f"/route?from={hike[1][0]},{hike[1][1]}&to={hike[2][0]},{hike[2][1]}&mode=hike", timeout=300)
         _, st = srv.call("GET", "/route/status")
-        n, _nodes = dev.wait_for("^" + re.escape(DISCS_APART) + "$", 15)
-        out["apartHike"] = {"code": code, "reason": (r or {}).get("reason"), "message": (r or {}).get("message"),
-                            "outcome": (((st or {}).get("areaRouting") or {}).get("last") or {}).get("outcome"), "shown": bool(n)}
-        if (r or {}).get("reason") != "discs-apart" or (r or {}).get("message") != DISCS_APART or not n or out["apartHike"]["outcome"] != "discs-apart":
+        # The answer comes while the area's build goes on, and says so; once that is refused the card says why, and the route is not
+        # planned again (GraphBuildsTest: "said, not planned").
+        n, _nodes = dev.wait_for("^" + re.escape(AREA_NEEDS_MEMORY) + "$", 60)
+        first = {"reason": (r or {}).get("reason"), "message": (r or {}).get("message")}
+        _, st = srv.call("GET", "/route/status")
+        did = (((st or {}).get("areaRouting") or {}).get("replan") or {}).get("card") or {}
+        _, now = srv.call("GET", "/route")
+        r = (now or {}).get("failure") or {}
+        out["apartHike"] = {"code": code, "first": first, "reason": (r or {}).get("reason"), "message": (r or {}).get("message"),
+                            "build": did.get("end"), "did": did.get("did"), "shown": bool(n), "png": dev.screencap("area-routes-apart-hike")[0]}
+        if code != 422 or first["reason"] != "area-building" or (r or {}).get("reason") != "area-not-built" or (r or {}).get("message") != AREA_NEEDS_MEMORY or not n or (did.get("end"), did.get("did")) != ("refused", "said"):
             errors.append(f"the discs apart (a hike): {out['apartHike']}")
         srv.call("POST", "/route/clear")
         srv.call("POST", "/route/guard?maxBytes=1048576")
@@ -8690,10 +8861,10 @@ ROADS_GET = r"^Get \(about [\d.]+ (MB|GB)\)$"  # OfflineMapList.roadsGet
 ROADS_OFFER_SIZE = r"^About [\d.]+ (MB|GB) to get$"  # OfflineMapList.roadsOfferSize
 ROADS_LINE = "Major roads (motorways, trunk and primary roads) of the whole country"  # OfflineMapList.ROADS_LINE's start
 ROADS_PROBE = "around=46.7864,-121.7366&radiusM=800&detail=less&name=Roads%20probe"  # a disc at Paradise (areas.json rainier)
-# T464: a one-degree box around Rainier at z8 to z14, three parts in direct mode, recorded as its first part left it at the 50 MB
-PART_CAP_AREA = "ring=46.3,-122.3;46.3,-120.8;47.3,-120.8;47.3,-122.3&maxZoom=14&name=Rainier%20in%20parts"
-PART_CAP_ACTION = "^Continue part 1$"
-PART_CAP_STATE = "^Part 1 of [0-9]+ stopped at 50 MB$"
+# T464, T573b: a one-degree box around Rainier at z8 to z14, three taps in direct mode, recorded as its first tap left it at the 50 MB
+PART_CAP_AREA = "ring=46.3,-122.3;46.3,-120.8;47.3,-120.8;47.3,-122.3&maxZoom=14&name=Rainier%20by%20taps"
+PART_CAP_ACTION = "^Continue$"
+PART_CAP_STATE = "^(0% saved|Not finished), Continue for more$"  # T576: OfflineMapList.areaRow's stateLine; Not finished: its share is not counted yet
 # end T464
 
 
@@ -8792,12 +8963,12 @@ def roads_row_step(dev, args):
             if not n:
                 errors.append(f"Offline maps shows no {ROADS_TITLE!r} (texts: {texts[:30]})")
             srv.call("POST", "/areas/ui?open=0")
-            # T464 (ADR 0074's amendment): an area in parts whose first part stopped at the 50 MB offers "Continue part 1" (frame part-cap)
+            # T464, T573b: a large area whose first tap stopped at the 50 MB says its share and offers "Continue" (frame part-cap)
             code, capped = srv.call("POST", f"/areas/download?{PART_CAP_AREA}&parts=capped", timeout=120)
             cap_id = (capped or {}).get("id")
             n, out["partCapPng"], texts = _offline_frame(dev, srv, PART_CAP_ACTION, "part-cap", detail=f"area:{cap_id}" if cap_id else None)
             if code not in (200, 202) or not n or not dev.find(PART_CAP_STATE, dev.nodes()):
-                errors.append(f"the part stopped at the 50 MB shows no {PART_CAP_STATE!r} with {PART_CAP_ACTION!r} (code {code}, texts: {texts[:30]})")
+                errors.append(f"the area stopped at the 50 MB shows no {PART_CAP_STATE!r} with {PART_CAP_ACTION!r} (code {code}, texts: {texts[:30]})")
             srv.call("POST", "/areas/ui?open=0")
             if cap_id:
                 srv.call("DELETE", f"/areas/{cap_id}", timeout=120)
@@ -8810,7 +8981,7 @@ def roads_row_step(dev, args):
                 errors.append(f"after the row's Remove B is not missing with no file: {out['statusAfterRemove']}")
             # (4) a new area's tap brings the row, queued behind it
             code, started = srv.call("POST", f"/areas/download?{ROADS_PROBE}", timeout=60)
-            probe = ((started or {}).get("download") or {}).get("id")
+            probe = ((started or {}).get("download") or {}).get("id") or (started or {}).get("queued")
             out["probe"] = {"code": code, "id": probe}
             deadline = time.time() + 30
             rr = {}
@@ -8839,7 +9010,7 @@ def roads_row_step(dev, args):
 # On the wave's fixture (T377's: the Rainier pack off, Paradise kept as tiles, no network), the United States' roads row from the
 # pack's own z7 tile (T434's fixture) and two more areas kept as tiles from the pack, each on a major road: on SR 706 at the
 # Nisqually entrance and on US 12 by the Ohanapecosh junction, about 70 mi apart by road. (1) Nisqually to US 12 is a drive across
-# B (`route.layers` has `b`, `GET /route/status` `longRoutes.last.how` `joined`): the card's first line is ADR 0073's ("Detailed for
+# B (`route.layers` has `b`, `GET /route/status` `longRoutes.last.how` one of LONG_HOW): the card's first line is ADR 0073's ("Detailed for
 # the first ... In between, major roads from a coarse map: distance and time are approximate."), the overlay draws B dashed
 # (`ui.overlayStyles.dashed`; frame `long-route`); (2) US 12 to Paradise, where no major road reaches the Paradise area, takes
 # the named straight fallback (`straight` in the layers, the card's "The end is ... from the nearest major road on this map; that
@@ -8849,6 +9020,7 @@ LONG_DETAILED = r"^Detailed for the first [\d.]+ (mi|ft|km|m) and the last [\d.]
 LONG_STRAIGHT = r"^The end is [\d.]+ (mi|ft|km|m) from the nearest major road on this map; that stretch is a straight line\.$"  # LongRoutes.straightSentence
 LONG_MAPS = (("Nisqually tiles", "46.728,-121.935;46.728,-121.900;46.755,-121.900;46.755,-121.935"),  # SR 706 (primary) in the pack
              ("US 12 tiles", "46.680,-121.595;46.680,-121.560;46.705,-121.560;46.705,-121.595"))  # US 12 (trunk) in the pack
+LONG_HOW = ("joined", "joined-after-local")  # T578b: areas whose blocks touch try the one router first, then the major roads
 LONG_NISQUALLY = (46.7413, -121.9180)
 LONG_US12 = (46.6857, -121.5788)
 LONG_PARADISE = (46.7860, -121.7350)
@@ -8898,7 +9070,7 @@ def long_route_step(dev, args):
             code, r = _long_plan(srv, LONG_NISQUALLY, LONG_US12)
             out["across"] = r
             lines = (r.get("longRoute") or {}).get("lines") or []
-            if code != 200 or "b" not in r["layers"] or r["how"] != "joined":
+            if code != 200 or "b" not in r["layers"] or r["how"] not in LONG_HOW:
                 errors.append(f"Nisqually to US 12 is not a drive joined across B: {code} {r}")
             if not lines or not re.match(LONG_DETAILED, lines[0]):
                 errors.append(f"the card does not say where the route is detailed: {lines}")
@@ -8942,39 +9114,38 @@ def long_route_step(dev, args):
 
 # T443b
 def cells_resume_step(dev, args):
-    """T443b (ADR 0060, build step 3): the cell ledger and the walk by cell on the debug build, over T377's tile area fixture
-    (no network). `GET /areas/cells?id=` answers the ledger ready and the area's cells (T443g's summary, its tiles at least the
-    area's); `POST /areas/fixture/cells?fail=2` holds two cells back and the summary and `heldBack` name them; `GET /areas/resume`
-    carries `disagreements` (empty: no run's cursor is ahead of the ledger) and `chain.refusals`; `GET /debug/cache` has the
-    `ledger` block. Frame: Offline maps on the area (`cells-resume`)."""
+    """T443b, T573a (ADR 0089): how an area stands by its blocks, on the debug build over T377's tile area fixture (no network).
+    `GET /areas/cells?id=` answers the ledger ready and the area's `standing` (it asks for blocks, and holds the fixture's tiles);
+    `POST /areas/fixture/cells?fail=2` holds its map blocks back, two at most (the ring at Paradise lies in one or two), and
+    `standing.heldBack` and `heldBack` name them; `GET /areas/resume` carries `chain.refusals`; `GET /debug/cache` has the `ledger`
+    block. Frame: Offline maps on the area (`cells-resume`)."""
 
     def body(fx):
         srv, aid = fx["srv"], fx["area"]["id"]
         errors, out = [], {}
         code, cells = srv.call("GET", f"/areas/cells?id={urllib.parse.quote(aid)}", timeout=120)
         ledger = (cells or {}).get("ledger") or {}
-        summary = (cells or {}).get("cells") or {}
+        standing = (cells or {}).get("standing") or {}
         out["ledger"] = {k: ledger.get(k) for k in ("state", "why", "cells", "fileBytes", "head", "rebuild")}
-        out["before"] = summary
+        out["before"] = standing
         if code != 200 or ledger.get("state") != "ready":
             return fail(f"GET /areas/cells: the ledger is not ready: {code} {out['ledger']}", **out)
-        if not summary.get("cells") or (summary.get("tiles") or 0) < (summary.get("tilesPresent") or 0):
-            errors.append(f"the area wants no cells, or its tiles do not add up: {summary}")
+        if not standing.get("blocks") or not 0 < (standing.get("tilesHeld") or 0) <= (standing.get("tiles") or 0):
+            errors.append(f"the area asks for no blocks, or its tiles do not add up: {standing}")
         code, held = srv.call("POST", f"/areas/fixture/cells?id={urllib.parse.quote(aid)}&fail=2", timeout=120)
         out["fixture"] = held
-        if code != 200 or len((held or {}).get("cells") or []) != 2:
-            errors.append(f"POST /areas/fixture/cells did not hold two cells back: {code} {held}")
+        blocks = sorted((held or {}).get("blocks") or [])
+        if code != 200 or not 1 <= len(blocks) <= 2:
+            errors.append(f"POST /areas/fixture/cells held no block back: {code} {held}")
         code, after = srv.call("GET", f"/areas/cells?id={urllib.parse.quote(aid)}", timeout=120)
-        out["after"] = (after or {}).get("cells")
-        named = sorted(c.get("cell") or c.get("key") for c in ((after or {}).get("heldBack") or []))
-        out["heldBack"] = named
-        if ((after or {}).get("cells") or {}).get("heldBack") != 2 or named != sorted((held or {}).get("cells") or []):
-            errors.append(f"the summary does not hold the two cells back: {out['after']} {named}")
+        out["after"] = (after or {}).get("standing") or {}
+        out["heldBack"] = named = sorted((after or {}).get("heldBack") or [])
+        if out["after"].get("heldBack") != len(blocks) or named != blocks:
+            errors.append(f"the area does not hold the {len(blocks)} blocks back: {out['after']} {named}")
         code, resume = srv.call("GET", "/areas/resume", timeout=60)
-        out["disagreements"] = (resume or {}).get("disagreements")
         out["refusals"] = ((resume or {}).get("chain") or {}).get("refusals")
-        if out["disagreements"] != [] or not isinstance(out["refusals"], list):
-            errors.append(f"GET /areas/resume: disagreements {out['disagreements']}, chain.refusals {out['refusals']}")
+        if not isinstance(out["refusals"], list):
+            errors.append(f"GET /areas/resume: chain.refusals {out['refusals']}")
         code, cache = srv.call("GET", "/debug/cache", timeout=60)
         if ((cache or {}).get("ledger") or {}).get("state") != "ready":
             errors.append(f"GET /debug/cache has no ready ledger block: {(cache or {}).get('ledger')}")
@@ -9352,6 +9523,15 @@ def _rb_watch(dev, srv, until_states=("done",), timeout=240, shot=None, on_runni
     return {"states": seen, "counts": _rb_top_series(by_key), "countsByKey": by_key, "last": {k: b.get(k) for k in ("area", "done", "of", "state")}, "frames": {k: v[0] for k, v in frames.items()}}
 
 
+def _rb_note_line(card, at, phase, line):
+    """The card's [phase] and [line], read [at] seconds after the ask, into `lines` when either changed; the first line that says
+    its route still waits is `still`."""
+    if not card["lines"] or card["lines"][-1][1:] != [phase, line]:
+        card["lines"].append([at, phase, line])
+    if not card.get("still") and re.search(RB_STILL, line or ""):
+        card["still"] = line
+
+
 def _rb_save_dumpsys(dev, out):
     """T513: `dumpsys notification` and the routing log into the run's out dir on a failed check (T508 reads which id carried the 0)."""
     path = os.path.join(getattr(dev, "out", None) or ".", "route-build-dumpsys-notification.txt")
@@ -9421,7 +9601,7 @@ def route_build_notified_step(dev, args):
 
         # (1) the download, then its own build under its notification
         code, started = srv.call("POST", f"/areas/download?ring={RB_RING}&detail=full&name={urllib.parse.quote(RB_NAME)}", timeout=120)
-        area = ((started or {}).get("download") or {}).get("id")
+        area = ((started or {}).get("download") or {}).get("id") or (started or {}).get("queued")
         if code not in (200, 202) or not area:
             return fail(f"POST /areas/download: {code} {started}")
         # a graph left by an earlier run's area of the same id (removed areas' graphs are swept lazily) would be current: drop it
@@ -9501,19 +9681,30 @@ def route_build_notified_step(dev, args):
             res = {}
             srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_ROUTE_HOLD_MS}")
             card["heldMs"] = RB_ROUTE_HOLD_MS
-            th = threading.Thread(target=lambda: res.update(r=srv.call("POST", f"/route?from={RB_FROM[0]},{RB_FROM[1]}&to={RB_TO[0]},{RB_TO[1]}&mode=hike&wait=5000", timeout=120)))  # T578b: shorter than its own pieces take, held as each is
+            t0 = time.time()
+            card["lines"] = []  # [seconds after the ask, phase, line] at each change, and `answeredS`: a red run says when the line stood
+
+            def ask():
+                res["r"] = srv.call("POST", f"/route?from={RB_FROM[0]},{RB_FROM[1]}&to={RB_TO[0]},{RB_TO[1]}&mode=hike&wait=5000", timeout=120)  # T578b: shorter than its own pieces take, held as each is
+                card["answeredS"] = round(time.time() - t0, 1)
+
+            def read():
+                ui = (srv.call("GET", "/route?wait=0", timeout=30)[1] or {}).get("ui") or {}
+                _rb_note_line(card, round(time.time() - t0, 1), ui.get("phase"), ui.get("message"))
+                return ui
+
+            th = threading.Thread(target=ask)
             th.start()
             n, _nodes = dev.wait_for(RB_CARD, 10)
             card["line"] = n and n["text"]
             card["png"] = dev.screencap("route-build-card")[0]
             # the line stands from the route on the roads near each end until its own pieces are there and it is planned again; the ask
-            # is answered only after that, so the card is read meanwhile, by the app's own word
+            # may be answered before that or after, and before the frame above is stored: the card is read on both sides of the answer
             card["still"] = None
             until = time.time() + 120
             while card["still"] is None and th.is_alive() and time.time() < until:
-                said = (((srv.call("GET", "/route?wait=0", timeout=30)[1] or {}).get("ui") or {}).get("message")) or ""
-                if re.search(RB_STILL, said):
-                    card["still"] = said
+                read()
+                if card["still"]:
                     card["pngWait"] = dev.screencap("route-build-card-wait")[0]
                 time.sleep(0.2)
             th.join(150)
@@ -9521,7 +9712,9 @@ def route_build_notified_step(dev, args):
             # and then it goes: the route is planned again on its own pieces, some seconds after the answer when that was the first route
             until = time.time() + 60
             while True:
-                ui = (srv.call("GET", "/route?wait=0", timeout=30)[1] or {}).get("ui") or {}
+                ui = read()
+                if card["still"] and not card.get("pngWait"):
+                    card["pngWait"] = dev.screencap("route-build-card-wait")[0]
                 card["after"] = "the ask was not answered" if th.is_alive() else ui.get("message") or (ui.get("phase") != "route" and f"no route: {ui.get('phase')}") or None
                 if not card["after"] or time.time() > until:
                     break
@@ -11217,7 +11410,7 @@ def background_work_step(dev, args):
         srv.call("POST", "/areas/fixture/graph-stale?holdMs=0")
         srv.call("DELETE", "/areas/download")  # T489: a download still running from an earlier step would answer 409 'already running'
         code, started = srv.call("POST", f"/areas/download?ring={RB_RING}&detail=full&name={urllib.parse.quote(BW_NAME)}", timeout=120)
-        area = ((started or {}).get("download") or {}).get("id")
+        area = ((started or {}).get("download") or {}).get("id") or (started or {}).get("queued")
         if code not in (200, 202) or not area:
             return fail(f"POST /areas/download: {code} {started}")
         # a graph left by an earlier area of the same id (T473's step: removed areas' graphs are swept lazily) would be current
@@ -11853,19 +12046,27 @@ def route_map_switch_step(dev, args):
 # `partial` is final only when `done` has not grown for DL_PARTIAL_STALL_S. done, failed, refused and cancelled end the poll at once.
 DL_FINAL = ("done", "failed", "refused", "cancelled")
 DL_PARTIAL_STALL_S = 90
+DL_RESTS_S = 10
 
 
 def wait_download(call, area, timeout_s=600, stall_s=DL_PARTIAL_STALL_S, poll_s=2, clock=time.time, sleep=time.sleep):
     """Poll GET /areas/download (call(method, path) -> (code, json)) for `area` until a final state or the deadline. Returns
-    (dl, ended): ended is "done", "failed", "refused", "cancelled", "partial" (no growth of `done` for stall_s) or "timeout"."""
+    (dl, ended): ended is "done", "failed", "refused", "cancelled", "partial" (no growth of `done` for stall_s) or "timeout".
+    T573a: while `loop.taps` still holds the area's tap, an ended job may be the one of an earlier tap: it counts once the loop has
+    rested for DL_RESTS_S."""
     deadline = clock() + timeout_s
     dl = {}
-    best, since = None, clock()
+    best, since, rests = None, clock(), None
     while clock() < deadline:
         _, dl = call("GET", "/areas/download")
         dl = dl or {}
         if dl.get("id") == area:
-            state = dl.get("state")
+            state, loop = dl.get("state"), dl.get("loop") or {}
+            if state in DL_FINAL and any(t.get("area") == area for t in loop.get("taps") or []):
+                rests = None if loop.get("busy") else clock() if rests is None else rests
+                if rests is None or clock() - rests < DL_RESTS_S:
+                    sleep(poll_s)
+                    continue
             if state in DL_FINAL:
                 return dl, state
             done = dl.get("done") or 0

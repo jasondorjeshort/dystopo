@@ -12,6 +12,7 @@ import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
@@ -207,6 +208,21 @@ object OnlinePeaks {
         return left
     }
 
+    /** T573c: the kept reads but [id]: the copies each is read from, and its tiles; of one whose manifest is gone every tile that its disc pins. */
+    internal fun readsBut(id: String): List<Pair<Set<String>, Map<Int, TileSet>>> = readsOf(Areas.list.filter { it.id != id && isPeakRecord(it) })
+
+    private fun readsOf(views: List<Areas.Record>): List<Pair<Set<String>, Map<Int, TileSet>>> = views
+        .map { r -> Areas.copiesOf(r, ROUTE).toSet() to (Areas.manifest(r.id)?.tiles(ROUTE)?.tiles ?: AreaPins.cover(r.area)) }
+
+    /** T573c: the copy and the tiles of the read under way, which finds some of them here and lists them only at its end. */
+    @Volatile private var reading: Pair<Set<String>, Map<Int, TileSet>>? = null
+
+    /** T573c: what stays of the names when the kept read [gone] goes: what the others hold ([viewsWithout]) and what one under way asks for. */
+    internal fun heldWithout(gone: Areas.Record): List<Pair<Set<String>, Map<Int, TileSet>>> {
+        val now = reading // before the list: a read that ends in between is then in one of them
+        return readsOf(io.github.jasondorjeshort.dystopo.app.areas.viewsWithout(gone, Areas.list)) + listOfNotNull(now)
+    }
+
     /** T569, pure: the keys of [left] that none of [others] (the other kept reads: their copies and their tiles) reads; none unless the row was [saved]: after a restart the old one would read them. */
     internal fun unread(left: List<Pair<String, Tile>>, others: List<Pair<Set<String>, Map<Int, TileSet>>>, saved: Boolean = true): List<String> =
         if (!saved) emptyList() else left.filter { (copy, t) -> others.none { (copies, tiles) -> copy in copies && tiles[t.z]?.contains(t.x, t.y) == true } }.map { (copy, t) -> "$copy/${t.path}" }
@@ -240,7 +256,13 @@ object OnlinePeaks {
      * comment and keeps what it obtained; [label] names the record (the point's name). Any thread but the UI one.
      */
     @Synchronized
-    fun read(lat: Double, lon: Double, rangeM: Double, wanted: List<Tile>, label: String?, view: View = View.HORIZON): Result {
+    fun read(lat: Double, lon: Double, rangeM: Double, wanted: List<Tile>, label: String?, view: View = View.HORIZON): Result = try {
+        readNow(lat, lon, rangeM, wanted, label, view)
+    } finally {
+        reading = null
+    }
+
+    private fun readNow(lat: Double, lon: Double, rangeM: Double, wanted: List<Tile>, label: String?, view: View): Result {
         val t0 = SystemClock.elapsedRealtime()
         val service = OnlineService.get(app)
         val fetcher = service.fetcher
@@ -252,6 +274,7 @@ object OnlinePeaks {
         if (wanted.isEmpty()) return done(Result(0, 0, 0, 0, 0, 0, 0, SystemClock.elapsedRealtime() - t0, null, limitMb, null, null, 0, ua, direct))
         if (fetcher == null) return done(Result(wanted.size, 0, 0, 0, 0, 0, 0, SystemClock.elapsedRealtime() - t0, Refusal.NO_SOURCE, limitMb, null, null, 0, ua, direct))
 
+        reading = setOf(keyPrefix(fetcher)) to setsOf(wanted)
         // 1. What the phone holds already (no request): a kept read's tile, else the map's cached one (copied, left in place).
         val cache = service.cache
         val keyOf = { t: Tile -> "${keyPrefix(fetcher)}/${t.path}" }
@@ -266,7 +289,8 @@ object OnlinePeaks {
 
         // 2. Refused before any request.
         val area = areaFor(lat, lon, rangeM, wanted.minOf { it.z })
-        val old = Areas.get(area.id)?.takeIf { it.id == area.id && isPeakRecord(it) }
+        val old = Areas.of(area)?.takeIf { isPeakRecord(it) }
+        val id = old?.id ?: area.id // T573c: an earlier release's read may have another
         if (toFetch.isNotEmpty()) {
             val estimate = toFetch.sumOf { AreaManifest.estimate(AreaManifest.ROUTE_OSM, it.z) }
             val overBudget = runCatching {
@@ -349,15 +373,14 @@ object OnlinePeaks {
             sets.entries.sumOf { (z, s) -> s.size * AreaManifest.estimate(AreaManifest.ROUTE_OSM, z) }, fetchedBytes = allBytes,
         )
         val named = area.withName(name)
-        Areas.saveManifest(
-            AreaManifest(
-                area.id, name, named, AreaManifest.STATUS_READY, listOf(item), source = if (direct) "phone (public sources)" else "phone",
-                generatedAt = java.time.Instant.now().toString(),
-            ),
+        val manifest = AreaManifest(
+            id, name, named, AreaManifest.STATUS_READY, listOf(item), source = if (direct) "phone (public sources)" else "phone",
+            generatedAt = java.time.Instant.now().toString(),
         )
         val saved = synchronized(Areas) {
+            Areas.saveManifest(manifest) // T573c: with its row, for a Remove of the same view may be under way
             Areas.put(Areas.Record(
-                id = area.id, name = name, area = named, createdAt = old?.createdAt ?: System.currentTimeMillis(), pinned = true, state = "done",
+                id = id, name = name, area = named, createdAt = old?.createdAt ?: System.currentTimeMillis(), pinned = true, state = "done",
                 source = fetcher.server, bytes = allBytes, estimateBytes = allBytes, tiles = total, downloadMs = (old?.downloadMs ?: 0L) + ms,
                 versions = old?.versions?.takeIf { it.isNotEmpty() } ?: fetcher.currentVersions(),
             ))
@@ -365,9 +388,8 @@ object OnlinePeaks {
         }
         // T569: only now that the row reads the new ones; one another kept read still reads there stays.
         if (left.isNotEmpty()) {
-            val others = Areas.list.filter { it.id != area.id && isPeakRecord(it) }.map { r -> Areas.copiesOf(r, ROUTE).toSet() to Areas.manifest(r.id)?.tiles(ROUTE)?.tiles.orEmpty() }
-            for (key in unread(left, others, saved)) cache.remove(key)
+            for (key in unread(left, readsBut(id), saved)) cache.remove(key)
         }
-        return done(Result(wanted.size, fromCache, fetched.size, missing.get(), failed.get(), bytes.get(), maxInFlight.get(), ms, null, limitMb, area.id, name, total, ua, direct, capStopped.get(), lastError.get()))
+        return done(Result(wanted.size, fromCache, fetched.size, missing.get(), failed.get(), bytes.get(), maxInFlight.get(), ms, null, limitMb, id, name, total, ua, direct, capStopped.get(), lastError.get()))
     }
 }

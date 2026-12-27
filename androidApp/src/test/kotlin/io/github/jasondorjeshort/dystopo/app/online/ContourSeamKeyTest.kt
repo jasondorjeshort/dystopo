@@ -1,6 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.online
 
 import io.github.jasondorjeshort.dystopo.app.ContourCache
+import io.github.jasondorjeshort.dystopo.tiles.ContourTileOptions
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -63,5 +64,21 @@ class ContourSeamKeyTest {
     fun theDirectoriesOfThePickAreKeptWhicheverMapsAreThere() {
         val dirs = listOf(ContourCache.dirName("ft", 512, ContourCache.PICK), ContourCache.shadeDir("multi-1.0", ContourCache.PICK), ContourCache.cliffDir(ContourCache.PICK, ContourCache.PICK))
         for (d in dirs) assertTrue(ContourCache.keeps(d, emptySet()), d)
+    }
+
+    // ---- T572a: under a map's box ----
+
+    /**
+     * A map's box overlaps the tile and the map has no elevation there: the tile is the source's alone and kept under its plain key, which
+     * the next start looks for. It was neither looked for nor kept, and made anew at every ask.
+     */
+    @Test
+    fun aTileUnderAMapsBoxThatReadsNoMapIsFoundAfterARestart() {
+        val options = ContourTileOptions()
+        val read = ArrayList<Triple<Int, Int, Int>>()
+        assertTrue(OnlineTiles.ofSourceAlone(true, 12, 662, 1442, options) { z, x, y -> read += Triple(z, x, y); false })
+        assertTrue(read.size > 1, "its neighbours' cells are read too")
+        for (t in read) assertEquals(false, OnlineTiles.ofSourceAlone(true, 12, 662, 1442, options) { z, x, y -> Triple(z, x, y) == t }, "$t is the map's")
+        assertTrue(OnlineTiles.ofSourceAlone(false, 12, 662, 1442, options) { _, _, _ -> error("no map is near") })
     }
 }

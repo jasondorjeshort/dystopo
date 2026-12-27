@@ -281,6 +281,287 @@ class Wiring(unittest.TestCase):
         self.assertIn("'rainier-dem-small.pmtiles'", line)
 
 
+# T610: a boot that is a phone to test on, the areas part's own server, its ceiling.
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + (1080).to_bytes(4, "big") + (2400).to_bytes(4, "big") + b"\x08\x06\x00\x00\x00" + b"\0" * 4 \
+    + b"\0" * 64 + b"\0\0\0\0IEND\xaeB`\x82"
+EVENTS = "--------- beginning of events\n12-25 12:55:04.226   604   633 I boot_progress_enable_screen: 39915\n"
+OTHER_ANR = EVENTS + ("12-25 12:55:44.844   604  2356 I am_anr  : [0,2072,com.google.android.apps.messaging,952876613,Broadcast of Intent "
+                      "{ act=android.intent.action.SIM_STATE_CHANGED flg=0x15000010 cmp=com.android.systemui/.Receiver }]\n")
+UI_ANR = OTHER_ANR + ("12-25 12:56:32.545   604  2735 I am_anr  : [0,847,com.android.systemui,550026765,Broadcast of Intent "
+                      "{ act=android.intent.action.BOOT_COMPLETED flg=0x89000010 cmp=com.android.systemui/com.google.android.systemui.X }]\n")
+
+REBOOT = r"""param([string]$Sweep, [string]$Case)
+$ErrorActionPreference = 'Stop'
+$script:fake = Get-Content -Raw $Case | ConvertFrom-Json
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Sweep, [ref]$null, [ref]$null)
+$want = 'Ensure-Emulator', 'Test-Boot', 'Read-BootEvents', 'Settle-Boot', 'Part', 'Find-PictureFault', 'Find-SystemUiFault', '$bootPictureTries', '$bootSettleS', '$bootTries', '$inPartUptimeS'
+foreach ($a in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Parent -eq $ast.EndBlock }, $false)) {
+    if ($want -contains ('$' + $a.Left.VariablePath.UserPath)) { . ([scriptblock]::Create($a.Extent.Text)) } }
+foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { if ($want -contains $f.Name) { . ([scriptblock]::Create($f.Extent.Text)) } }
+$dev = Split-Path -Parent $Case; $serial = 'emulator-5640'; $Avd = 'x'; $EmuPort = 5640; $EmuRebootGB = 7; $slotWaitS = 0; $adbExe = 'adb'; $emuArgs = @('emu')
+$dem = 'd'; $osm = 'o'; $deviceServerArg = 'none'
+$script:emuBroken = ''; $script:emulatorStarted = $script:fake.own; $script:emuReboots = 0; $script:emuPhase = 'release'
+$script:did = New-Object System.Collections.Generic.List[string]; $script:boot = -1; $script:slept = 0
+$script:worked = 0; $script:t0 = [datetime]'2026-12-26T12:00:00'
+function Start-Sleep([double]$Seconds, [int]$Milliseconds) { $script:slept += $Seconds }
+function Get-Date([string]$Format) { $d = $script:t0.AddSeconds($script:slept + $script:worked); if ($Format) { $d.ToString($Format) } else { $d } }
+function Write-Host { }
+function Format-Gb($b) { "$b" }
+function Wait-ConsolePorts { '' }
+function Describe-PortHolder { 'nobody' }
+function Set-ScreenNormal { $script:did.Add('screen'); '' }
+function Read-EmuPrivate { if ($script:gone) { $null } else { $script:emuSeen = $true; $script:private } }
+function Run([string]$exe, [string[]]$argv, [string]$stdout, [string]$stderr, [int]$TimeoutS = 0, [switch]$Cleanup) {
+    if (-not $Cleanup -or $TimeoutS -le 0) { throw "unbounded: $argv" }
+    if ($argv -contains 'screencap') { [IO.File]::WriteAllBytes($stdout, [Convert]::FromBase64String($script:fake.boots[$script:boot].png)); return 0 }
+    if ($argv -contains '-Stop') { $script:did.Add('stop'); return 0 }
+    $script:did.Add('boot'); $script:boot++; $script:gone = $false; [IO.File]::WriteAllText($stdout, ''); $script:fake.boots[$script:boot].exit
+}
+function Tool-Text([string]$exe, [string[]]$argv, [int]$TimeoutS = 60, [switch]$Cleanup) {
+    if ($argv -contains '-d') { $script:did.Add('look'); $script:fake.boots[$script:boot].events } elseif ($argv -contains 'date') { "$($script:fake.guestS)" } else { '500.0 1.0' } }
+$script:private = 1.0; $script:gone = $false; $script:lines = @()
+if ($script:fake.runs) {
+    # Part itself, before which the emulator is past the line; each run of its body is (exit, seconds, what happens to the emulator).
+    $script:private = 9GB; $script:planned = @{}; $NoDevice = $false; $deviceParts = @('features'); $Out = $dev; $InjectHang = ''; $InjectSlow = ''; $script:run = -1
+    function Want { $true }
+    function Close-SystemDialogs { '' }
+    function Get-GuardLineCount { 0 }
+    function Describe-EmuLost { 'emulator-5640 stopped while the part ran, not by its guard' }
+    function Part-CeilingInfo { @{ ceilingS = 900; source = 'table' } }
+    function Add-TimesRecord { $script:did.Add('record') }
+    function Get-RetryReason([string]$name, $code, [string]$note) { $script:asked = @("$code", $note); if ("$code" -in 'emulator-gone', 'guard-stop') { @{ reason = "$code"; line = 'x'; file = 'steps.tsv' } } }
+    function Step([string]$name, $code, [double]$seconds, [string]$note) { $script:lines += , @("$code", $note) }
+    $r = @{ Ok = (Part 'features' {
+        $script:run++; $one = $script:fake.runs[$script:run]; $script:did.Add('run'); $script:private = 1.0; $script:worked += $one.s
+        if ($one.does -eq 'reboot') { $script:private = 9GB; $null = Ensure-Emulator "features's step x" -InPart; $script:private = 1.0 }
+        if ($one.does -eq 'lost') { $script:gone = $true }
+        $one.exit }); Note = '' }
+} else { $r = Ensure-Emulator 'features' 'a test' }
+@{ ok = $r.Ok; note = "$($r.Note)"; did = @($script:did); slept = $script:slept; broken = $script:emuBroken; lines = @($script:lines); asked = @($script:asked) } | ConvertTo-Json -Compress -Depth 4
+"""
+
+
+def boots(*each, own=True, runs=()):
+    """Ensure-Emulator of sweep.ps1 with a fake emulator whose boots are [each]: (exit, screenshot, event log); with [runs] Part,
+    before which it is rebooted: each run of its body is (exit, seconds) or (exit, seconds, 'reboot' or 'lost')."""
+    import base64
+    tmp = tempfile.mkdtemp(prefix="t610-boot-")
+    try:
+        case, script = os.path.join(tmp, "case.json"), os.path.join(tmp, "h.ps1")
+        with open(case, "w", encoding="utf-8") as f:
+            json.dump({"own": own, "guestS": GUEST_S, "runs": [dict(zip(("exit", "s", "does"), r)) for r in runs], "boots": [{"exit": e, "png": base64.b64encode(p).decode(), "events": ev} for e, p, ev in each]}, f)
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(REBOOT)
+        p = subprocess.run([PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Sweep", SWEEP, "-Case", case], capture_output=True, text=True, timeout=120)
+        assert p.returncode == 0, (p.stdout, p.stderr)
+        return json.loads(p.stdout.strip().splitlines()[-1])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+GOOD, NO_PICTURE, UI_HUNG = (0, PNG, OTHER_ANR), (0, b"", EVENTS), (0, PNG, UI_ANR)
+GUEST_S = 1766692560  # the guest's clock when a boot ends
+
+
+def ui_anr(after):
+    """An event log (logcat -v epoch) whose system UI line comes [after] seconds after the boot's end."""
+    return ("--------- beginning of events\n         %d.226   604   633 I boot_progress_enable_screen: 39915\n"
+            "         %d.545   604  2735 I am_anr  : [0,847,com.android.systemui,550026765,Broadcast of Intent { act=x }]\n" % (GUEST_S - 9, GUEST_S + after))
+
+
+EARLY, LATE = (0, PNG, ui_anr(72)), (0, PNG, ui_anr(95))
+
+
+class BootCheck(unittest.TestCase):  # T610 (1)
+    def test_picture(self):
+        tmp = tempfile.mkdtemp(prefix="t610-png-")
+        try:
+            files = {"good": PNG, "empty": b"", "text": b"\nTIMEOUT", "signature": PNG[:8], "cut": PNG[:-20], "nosize": PNG.replace((2400).to_bytes(4, "big"), b"\0" * 4)}
+            for n, b in files.items():
+                with open(os.path.join(tmp, n), "wb") as f:
+                    f.write(b)
+            names = list(files) + ["missing"]
+            r = dict(zip(names, ps_functions(["Find-PictureFault"], [{"fn": "Find-PictureFault", "args": [os.path.join(tmp, n)]} for n in names])))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        self.assertEqual(r.pop("good"), "")
+        for n, why in r.items():
+            self.assertIn("no picture from the phone", why, n)
+
+    def test_system_ui(self):
+        r = ps_functions(["Find-SystemUiFault"], [{"fn": "Find-SystemUiFault", "args": [t]} for t in (EVENTS, OTHER_ANR, UI_ANR, "")])
+        self.assertEqual(r[:2], ["", ""], "another app that did not answer is no fault of the boot, even where its line names the system UI")
+        self.assertIn("the system UI did not respond (am_anr com.android.systemui", r[2])
+        self.assertIn("event log was not read", r[3])
+
+    def test_a_good_boot_is_kept(self):
+        r = boots(GOOD)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["did"], ["stop", "boot", "look", "screen"])
+        self.assertGreaterEqual(r["slept"], 60 + 75, "the system UI's line came 72 s after the bad boot")
+
+    def test_a_bad_boot_is_stopped_and_done_again(self):
+        for bad, why in ((NO_PICTURE, "no picture from the phone"), (UI_HUNG, "the system UI did not respond")):
+            r = boots(bad, GOOD)
+            self.assertTrue(r["ok"], r)
+            self.assertEqual([d for d in r["did"] if d != "look"], ["stop", "boot", "stop", "boot", "screen"])
+            self.assertIn(why, r["note"])
+
+    def test_three_bad_boots_end_as_a_named_failure(self):
+        r = boots(UI_HUNG, NO_PICTURE, UI_HUNG)
+        self.assertFalse(r["ok"], r)
+        self.assertEqual(r["did"].count("boot"), 3, "booted again at most twice")
+        self.assertEqual(r["note"], r["broken"])
+        self.assertIn("no picture from the phone", r["note"])
+        self.assertIn("the system UI did not respond", r["note"])
+
+    def test_a_boot_that_fails_is_tried_twice_as_before(self):
+        r = boots((1, b"", ""), (1, b"", ""))
+        self.assertFalse(r["ok"], r)
+        self.assertEqual(r["did"], ["stop", "boot", "boot"])
+
+    def test_a_part_overlaps_the_wait(self):
+        r = boots(GOOD, runs=[(0, 300)])
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["did"], ["stop", "boot", "screen", "screen", "run", "look", "record"])
+        self.assertEqual(r["slept"], 60, "no wait but the one before a boot")
+        self.assertEqual([c for c, _ in r["lines"]], ["0"])
+
+    def test_a_short_part_waits_the_rest(self):
+        r = boots(GOOD, runs=[(0, 30)])
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["slept"], 60 + 50)
+
+    def test_a_part_on_a_bad_boot_is_run_again(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sweep_summary", os.path.join(here, "sweep-summary.py"))
+        summary = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(summary)
+        for first in (0, 1):  # a green one too
+            r = boots(EARLY, GOOD, runs=[(first, 300), (0, 300)])
+            self.assertTrue(r["ok"], r)
+            self.assertEqual([d for d in r["did"] if d != "screen"], ["stop", "boot", "run", "look", "stop", "boot", "look", "run"], "the second boot is waited for, and no time is recorded")
+            self.assertEqual([c for c, _ in r["lines"]], ["emulator-gone", "0"])
+            self.assertIn("the system UI did not respond (am_anr com.android.systemui, 72 s after the boot)", r["lines"][0][1])
+            self.assertIn(f"the part's own result: {first}", r["lines"][0][1])
+            why = summary.retry_reason(*r["asked"], [])
+            self.assertTrue(why["line"].startswith("a bad boot of emulator-5640, seen while the part ran: the system UI"), why)
+
+    def test_a_system_ui_line_after_the_80_s_is_no_boot_fault(self):
+        r = boots(LATE, runs=[(1, 300)])
+        self.assertEqual([c for c, _ in r["lines"]], ["1"], r)
+        self.assertEqual(r["did"].count("boot"), 1)
+
+    def test_three_bad_boots_with_a_part_between(self):
+        for each in ((EARLY, EARLY, EARLY), (EARLY, NO_PICTURE, EARLY), (NO_PICTURE, EARLY, EARLY)):
+            r = boots(*each, runs=[(0, 300)])
+            self.assertFalse(r["ok"], r)
+            self.assertEqual((r["did"].count("boot"), r["did"].count("run")), (3, 1), r)
+            self.assertEqual([c for c, _ in r["lines"]], ["emulator-gone", "error"])
+        r = boots(NO_PICTURE, NO_PICTURE, EARLY, runs=[(0, 300)])  # the third is waited for before any part
+        self.assertEqual((r["did"].count("boot"), r["did"].count("run"), r["lines"][0][0]), (3, 0, "error"), r)
+
+    def test_a_reboot_inside_the_part_looks_first(self):
+        r = boots(EARLY, GOOD, GOOD, runs=[(0, 300, "reboot"), (0, 300)])
+        self.assertTrue(r["ok"], r)
+        did = [d for d in r["did"] if d != "screen"]
+        self.assertEqual(did[:7], ["stop", "boot", "run", "look", "stop", "boot", "look"], "the log is read before the reboot takes it, and the new boot is waited for")
+        self.assertEqual([c for c, _ in r["lines"]], ["emulator-gone", "0"])
+
+    def test_a_lost_emulator_is_as_before(self):
+        r = boots(EARLY, GOOD, runs=[(1, 300, "lost"), (0, 300)])
+        self.assertTrue(r["ok"], r)
+        self.assertIn("stopped while the part ran", r["lines"][0][1])
+        self.assertEqual(r["did"].count("look"), 1, "no log of an emulator that is gone")
+
+    def test_an_emulator_of_another_is_left(self):
+        self.assertEqual(boots(own=False)["did"], [])
+
+    def test_device_boot_checks_its_own_boot(self):
+        with open(SWEEP, encoding="utf-8") as f:
+            src = f.read()
+        body = src[src.index("$booted = Part 'device-boot' {"):src.index("$deviceSkipNote = 'emulator did not boot'")]
+        check = body.index("Test-Boot 'device-boot'")
+        self.assertLess(body.index("return 'cap-refused'"), check)
+        self.assertIn("Ensure-EmulatorBetween 'device-boot' -Retry $fault -Tries ($bootTries - 1) -Full", body[check:])
+        self.assertIn("-Tries $Tries", src[src.index("function Ensure-EmulatorBetween("):src.index("function Answer-RebootRequest")])
+
+
+class AreasPart(unittest.TestCase):  # T610 (2) and (3)
+    def setUp(self):
+        with open(SWEEP, encoding="utf-8") as f:
+            self.src = f.read()
+
+    def test_server_of_its_own_cut_off_from_the_map_host(self):
+        [s] = ps_functions(["Get-AreasServer"], [{"fn": "Get-AreasServer", "args": [8988, "O/out", "O/sweep"]}])
+        self.assertEqual(s["argv"][:4], ["serve", "--live", "--port", "8988"])
+        self.assertNotIn("--no-build-graphs", s["argv"], "such a server never says that a map's pieces are complete")
+        self.assertTrue(s["argv"][s["argv"].index("--osm") + 1].endswith("rainier-outdoors.pmtiles"))
+        self.assertTrue(s["argv"][s["argv"].index("--dem") + 1].endswith("rainier-dem.pmtiles"))
+        opts = s["env"]["DEVTOOL_OPTS"]
+        for k in ("https", "http"):
+            self.assertIn(f"-D{k}.proxyHost=127.0.0.1 -D{k}.proxyPort=9", opts)
+        hosts = next(o for o in opts.split('"') if o.startswith("-Dhttp.nonProxyHosts=")).split("=", 1)[1].split("|")
+        with open(os.path.join(here, "areas-part.py"), encoding="utf-8") as f:
+            head = f.read().split('"-Dhttp.nonProxyHosts=', 1)[1].split('"', 1)[0]
+        self.assertEqual(hosts, head.split("|"), "as the head of areas-part.py says")
+        self.assertFalse([h for h in hosts if "openfreemap" in h])
+        self.assertNotEqual(s["env"]["DYSTOPO_SYNC_DB"], "")
+        self.assertEqual(s["phone"], "http://10.0.2.2:8988")
+
+    def test_dry_run_names_the_second_server_and_the_ceiling(self):
+        f = FakeRepo()
+        try:
+            f.put(f.data, "rainier-dem.pmtiles", "rainier-outdoors.pmtiles")
+            code, d, text = f.dry("-Only", "areas")
+            self.assertEqual(code, 0, text)
+            [s] = [x for x in d["servers"] if x["name"] == "areas-server"]
+            self.assertEqual((s["port"], s["run"]), (8988, True))
+            self.assertIn("serve --live --port 8988", s["command"])
+            self.assertIn("proxyPort=9", s["env"]["DEVTOOL_OPTS"])
+            c = d["areasCeiling"]
+            self.assertEqual(c["sumS"], sum(x["s"] for x in c["steps"]))
+            self.assertGreaterEqual(c["ceilingS"], 1.5 * c["sumS"])
+            self.assertLess(c["ceilingS"], 1.5 * c["sumS"] + 100)
+            self.assertEqual({x["name"]: x["run"] for x in f.dry("-Only", "areas", "-DeviceServer", "direct")[1]["servers"]}["areas-server"], False)
+            self.assertFalse([x for x in f.dry("-Only", "check")[1]["servers"] if x["run"]])
+        finally:
+            f.close()
+
+    def test_every_step_has_its_time(self):
+        import re
+        with open(os.path.join(here, "areas-part.py"), encoding="utf-8") as f:
+            steps = re.search(r"^STEPS = \{(.*?)^\}|^STEPS = \{(.*?)\}", f.read(), re.S | re.M)
+        names = set(re.findall(r'"([a-z-]+)":', steps.group(0)))
+        self.assertGreater(len(names), 20)
+        table = self.src[self.src.index("$areasSteps = "):self.src.index("# end T610 areas")]
+        known = set(re.findall(r"^ +'([a-z -]+)' = ", table, re.M)) | set(re.findall(r"'([a-z-]+)'", table[table.index("$areasNotRun = "):].split(")")[0]))
+        self.assertEqual(names - known, set(), "a new step of areas-part.py needs its seconds in $areasSteps (or a place in $areasNotRun)")
+        self.assertTrue({"server-pieces", "edit-shape", "list-states"} <= known, "steps of T583a, T575 and T576")
+        self.assertEqual(known - names, {"server and setup"}, "a row whose step is gone")
+
+    def test_part_refuses_an_install_that_is_not_of_this_commit(self):
+        start = self.src[self.src.index("function Start-AreasServer"):self.src.index("$null = Part 'areas' {")]
+        self.assertLess(start.index('if (-not $script:devtoolBuilt) { throw "refused: '), start.index("Start-Server 'areas-server'"))
+        self.assertLess(start.index("Start-Server 'areas-server'"), start.index("/version"))
+        self.assertLess(start.index("/version"), start.index("Wait-MapPieces"))
+        part = self.src[self.src.index("$null = Part 'areas' {"):self.src.index("# end T571\n        Stop-Server 'device-server'")]
+        self.assertLess(part.index("$as = Start-AreasServer"), part.index("tools/areas-part.py"))
+        self.assertIn("'--server', $as.phone", part)
+        self.assertIn("finally { Stop-Server 'areas-server' }", part)
+        install = self.src[self.src.index("if ($needDevtool) {"):]
+        self.assertIn("else { $script:devtoolBuilt = $meta.commit }", install[:install.index("# T436")])
+        self.assertIn("'areas-server' = $BasePort + 8", self.src)
+        self.assertRegex(self.src, r"'areas-server' = \$\(if \(\$DeviceServer -eq 'live'\) \{ @\('areas'\) \}")
+
+    def test_pieces_complete(self):
+        def st(**k):
+            return json.dumps({"pieces": {"enabled": True, "packs": [{"vector": "other.pmtiles", "complete": True}, {"vector": "rainier-outdoors.pmtiles", "pieces": 4, **k}]}})
+        r = ps_functions(["Find-PiecesState"], [{"fn": "Find-PiecesState", "args": [t, "rainier-outdoors.pmtiles"]} for t in
+                                                (st(complete=True), st(complete=False), json.dumps({"pieces": {"enabled": True, "packs": []}}), json.dumps({"graphs": 1}), "")])
+        self.assertEqual(r, ["complete", "building", "building", "none", "building"])
+
+
 if __name__ == "__main__":
     if not PS:
         print("skipped: needs Windows PowerShell (powershell) to run tools/sweep.ps1")

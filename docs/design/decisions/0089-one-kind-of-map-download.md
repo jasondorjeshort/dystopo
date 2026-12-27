@@ -41,6 +41,9 @@ Amended 2026-12-25 (T573a, the coordinator after the critic): every map ancestor
 up to the source's lowest elevation zoom (z6 from a server, z8 from the public one); elevation held at z6 and z7 stays wanted
 whatever the source is now. Without them shade and relief are gone offline at map zooms 5 and 6 and contours at 7 and 8;
 they cost 2 to 8 tiles for a 5 km circle.
+Amended 2026-12-26 (T573a, the coordinator): the margin is one z15 tile for every detail and both layers, and each zoom's squares are those
+over the cover with that margin, so Less is always a part of Medium and Medium of Full; a tile at each detail's own depth
+made Less the larger download, and contours, shade and cliff ticks look no further past the ground they draw. The roads form keeps none.
 
 **4. Block file.** One immutable, versioned file: a header (dataset, root, levels, depth, version, fetched-at), an index with,
 per tile, offset, length, CRC32C, the server's content hash and a mark "the source has none", then the tiles. The header also
@@ -73,6 +76,19 @@ Routing, search, Met and deletes keep the block's pick. A cut and join at the bo
   as their own area holds them; when that area goes and another still wants the ground, they become ordinary and the
   confirmation says so.
 - "Update from ..." names what is lost, fetches first, and releases the old blocks as each new one is committed.
+Amended 2026-12-26 (T573a), as built:
+- Complete and deeper come before the schema: a deeper public block does replace a shallower outdoors one; at equal depth it never does. A source's own
+  block held deeper than wanted is asked for to that depth. An older copy counts by the levels wanted alone.
+- A copy at another version name without a date is older at once. A block's staged tiles of an older version go when a newer saved one has every tile.
+- Only the source's own refusal counts toward "held back", not a lost network. The stop of a whole area at three runs counts both layers' tiles together.
+- A raise lets nothing go; a change that raises one layer and lowers the other lets go of what it drops. The names a lowering lets go of may include
+  edge blocks that were never held. A save that failed half-written may still end as the act at the next start.
+- The overview above the trunk that an older app stored is kept and renewed, never asked for and never missed.
+- An area over the public source's cap is fetched tap by tap; a trip's corridor, a roads row and a raise of detail over it are refused.
+- A cancel holds until a tap, for an Update too; a new area over the budget stays on the list and starts once the budget is raised.
+- What is drawn from elevation (contours, shade, cliff sides) is stored under the names of the tiles it was made from: a tile's checksum in a block, its
+  size as a loose tile. A loose tile that moves into a block with the same bytes so changes its name once, and what lies over it is made once more at its
+  first ask after the move. The other way, a checksum for each loose tile, would read all of them at every look.
 
 **7. Deleting.** Only what a recorded release names, or a copy that lost the pick to a committed block and is not
 protected. Acts that release: Remove, a smaller shape, less detail, "Update from ...", Remove on Storage (exactly the blocks
@@ -104,9 +120,15 @@ the rest it answers "unknown, version V", and the block refreshes whole.
 tiles and z13 heights, not the dataset's name, so a phone and a server with equal tiles have one key) and the builder's version,
 no neighbour: a piece is built from its own tiles alone (`partition()`), and pieces join at load (T577): within 2 m where the two
 ends lie within 1 m, share a way of one class and name, or are both cut at the border itself; within 3 m where one road's two cut
-ends agree in level, class and name. Built during the
+ends agree in level, class and name; and between pieces read at different zooms (T578d), whose tiles draw a road apart and leave out
+names, within 15 m where two cut ends on the shared border are plainly one road: level, class and the way cars go agree, and the name
+where both have one (a trail's two names count as one up to 5 m apart: z12 names it by its hiking route), each is the other's nearest,
+and neither has another within twice the distance. Known limits, both at z11, whose tiles have few names and no bridges: a road of two
+carriageways may join the wrong one where only one of them has an end on the other side, and a bridge cut on the border the road of its
+class under it. Nothing of the join is in a piece's file. Built during the
 download, nearest first, and on use; rebuilt on use at most once a day or after a tapped Update; the old piece answers
-meanwhile, and discs where there is none. A server's piece carries the same key. A route reaches its end or says where
+meanwhile, and discs where there is none. A route asks for the pieces its search met and lacked, a drive over the major roads
+on the maps of both its ends, first what gives it a way, then what it runs over, then the likeliest others while they make it cheaper (T578d). A server's piece carries the same key. A route reaches its end or says where
 it stops. Search keeps T460's shards over the pick.
 
 **12. What the user sees.** One entrance: the polygon editor, opened on the view, a search result, a country or "around

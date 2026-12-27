@@ -11,6 +11,7 @@ import io.github.jasondorjeshort.dystopo.app.TileService
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.gunzip
 import io.github.jasondorjeshort.dystopo.app.online.HeapGuard
+import io.github.jasondorjeshort.dystopo.app.online.settled
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.gpx.Gpx
 import io.github.jasondorjeshort.dystopo.gpx.GpxDocument
@@ -152,6 +153,7 @@ object RoutePlanner {
         @Volatile var lookMs: Long? = null
         val piecesBuilt = java.util.concurrent.atomic.AtomicInteger()
         val piecesAdopted = java.util.concurrent.atomic.AtomicInteger()
+        val piecesFetched = java.util.concurrent.atomic.AtomicInteger() // T583a
         @Volatile var nodes: Int? = null
         @Volatile var edges: Int? = null
 
@@ -175,7 +177,7 @@ object RoutePlanner {
             "buildMs" to buildMs, "loadMs" to loadMs, "lookMs" to lookMs, "decoder" to TileService.decoderName, "rebuildReason" to rebuildReason, "firstUse" to first, "error" to error, // T57: decoder; T578b: firstUse
             "nodes" to nodes, "edges" to edges,
             "graphTiles" to net?.files?.size, "tileZoom" to PartitionedGraphBuild.ZOOM.takeIf { net != null }, // T76
-            "pieces" to linkedMapOf("built" to piecesBuilt.get(), "adopted" to piecesAdopted.get(), "peakPieceBytes" to sizes?.densestEstimateBytes), // T578a
+            "pieces" to linkedMapOf("built" to piecesBuilt.get(), "adopted" to piecesAdopted.get(), "fetched" to piecesFetched.get(), "peakPieceBytes" to sizes?.densestEstimateBytes), // T578a
             "heapStartBytes" to heapStartBytes, "peakHeapBytes" to peakHeapBytes, // T149: the build's heap
             "guard" to (guard?.json().orEmpty() + mapOf("size" to size?.json())).takeIf { size != null || guard != null },
             "message" to when (status) { "refused" -> GRAPH_TOO_LARGE; "downloading" -> GRAPH_DOWNLOADING; SHALLOW -> ROUTE_TILES_ONLY.takeIf { net == null }; else -> null },
@@ -595,6 +597,7 @@ object RoutePlanner {
             override fun turn(block: () -> Unit) = HeapGuard.buildTurn(block)
             override fun built(q: Square, piece: PartitionedGraphBuild.Piece?, ms: Long) { s.piecesBuilt.incrementAndGet(); RoutePieces.noteBuilt(q, ms) }
             override fun adopted(q: Square, ms: Long) { s.piecesAdopted.incrementAndGet(); RoutePieces.noteAdopted(ms) }
+            override fun fetched(q: Square, ms: Long) { s.piecesFetched.incrementAndGet(); RoutePieces.noteFetched(q, ms) }
             override fun again(q: Square, why: java.io.IOException) = RoutePieces.noteAgain(s.buildName, q, why)
         })
         val lacking = squares.filter(run::lacks)
@@ -646,7 +649,7 @@ object RoutePlanner {
         s.edges = net.edges
         s.net = net
         s.status = "ready"
-        Log.i(TAG, "routes for ${s.pack}: ${net.files.size} pieces, ${s.nodes} nodes; built ${s.piecesBuilt}, taken over ${s.piecesAdopted}, in ${SystemClock.elapsedRealtime() - t0} ms (heap peak ${(s.peakHeapBytes ?: 0) shr 20} MB)")
+        Log.i(TAG, "routes for ${s.pack}: ${net.files.size} pieces, ${s.nodes} nodes; built ${s.piecesBuilt}, taken over ${s.piecesAdopted}, from the server ${s.piecesFetched}, in ${SystemClock.elapsedRealtime() - t0} ms (heap peak ${(s.peakHeapBytes ?: 0) shr 20} MB)")
     }
 
     /** T578a (debug, `POST /areas/fixture/old-graph?pack=`): pack [name]'s graph as the last release left it: one file of version 8, no mark, no piece. */
@@ -692,6 +695,8 @@ object RoutePlanner {
         val left: () -> List<MetGaps.Gap>? = { null },
         /** T578b: whether the user's server planned the last route: what the phone's pieces lack is then no matter. */
         val remote: () -> Boolean = { false },
+        /** T578d: the join over the major roads that the last route was asked of; null when the phone's network or the server answered. */
+        val crossed: () -> LongRoutes.Joined? = { null },
     )
 
     /**
@@ -750,6 +755,8 @@ object RoutePlanner {
         val beside: Boolean = false,
         /** The user's server planned the route that was found ([Network.remote]). */
         remote: Boolean = false,
+        /** T578d: the last plan ended for want of memory ([RouteSteps.Outcome.short]). */
+        val short: Boolean = false,
     ) {
         /** T578b: it does without a piece nobody builds, on its way or at an end ([AreaRouting.Selection.unbuilt]); never so of a server's route. */
         val unbuilt: Boolean = !remote && (unbuilt || beside || selection?.unbuilt == true)
@@ -841,16 +848,17 @@ object RoutePlanner {
                 LongRoutes.pieceMap(name, box, finder, around[i].take(1))
             },
             area?.ends?.map { e -> e.area?.let { LongRoutes.AREA_KEY + it.id } ?: if (e.layer == "pack") "pack:${regionAt(app, e.lat, e.lon)?.name}" else null } ?: listOf(null, null),
-            connected && whole(0) && whole(1) && archives.isEmpty(), deadline,
+            connected && whole(0) && whole(1) && archives.isEmpty(), deadline, met, plan?.heap ?: LongRoutes.heap(),
         )
         val busy = ask?.takeIf { it.busy }
         // T578c: over blocks that are held or have a graph, so for a walk or a bike route no more than the phone's own and those beside them; never asked for a drive ([RouteStop.left]).
         fun allLeft() = met?.left(passes = { x, y -> finder.at(Square(x, y)).let { it.held || it.file != null } }) { x, y -> finder.at(Square(x, y)).missing }
-        if (server == null) return Network(Measured(local), area, building, uncovered, finder, busy, holes, ended(), met = { met?.gaps.orEmpty() }, left = ::allLeft)
+        fun crossed() = (local as? LongRoutes.Joined)?.takeIf { it.crossed } // T578d
+        if (server == null) return Network(Measured(local), area, building, uncovered, finder, busy, holes, ended(), met = { met?.gaps.orEmpty() }, left = ::allLeft, crossed = ::crossed)
         val boxes = states.values.map { it.bounds } + AreaRouting.boxes()
-        val either = FallbackRouter(local, server) { lat, lon -> boxes.any { b -> lon in b[0]..b[2] && lat in b[1]..b[3] } }
+        val either = FallbackRouter(LongRoutes.Held(local), server) { lat, lon -> boxes.any { b -> lon in b[0]..b[2] && lat in b[1]..b[3] } }
         val byServer = { either.lastRemote?.get("found") == true }
-        return Network(Measured(either), area, building, uncovered, finder, busy, holes, ended(), met = { if (byServer()) emptyList() else met?.gaps.orEmpty() }, left = { if (byServer()) null else allLeft() }, remote = byServer)
+        return Network(Measured(either), area, building, uncovered, finder, busy, holes, ended(), met = { if (byServer()) emptyList() else met?.gaps.orEmpty() }, left = { if (byServer()) null else allLeft() }, remote = byServer, crossed = { if (byServer()) null else crossed() })
     }
 
     private fun State.holds(p: Pair<Double, Double>): Boolean = p.second in bounds[0]..bounds[2] && p.first in bounds[1]..bounds[3]
@@ -894,7 +902,7 @@ object RoutePlanner {
         val ext = io.github.jasondorjeshort.dystopo.app.search.AreaTiles.EXT
         val tiles = io.github.jasondorjeshort.dystopo.routing.RoadNameTiles { z, x, y ->
             packs?.let { app.leaseTiles().use { app.tiles.packs.osmCandidates(z, x, y).firstNotNullOfOrNull { it.tile(z, x, y) } } } // T578b: from the maps as they are open now: switching one closes those the plan began with
-                ?: held?.let { h -> prefixes.firstNotNullOfOrNull { p -> h.read(p, z, x, y, ext)?.let { io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.gunzipIfNeeded(it) } } }
+                ?: held?.let { h -> h.settled { prefixes.firstNotNullOfOrNull { p -> h.read(p, z, x, y, ext) } }?.let { io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.gunzipIfNeeded(it) } }
         }
         return io.github.jasondorjeshort.dystopo.routing.RoadNames(tiles).also { lastRoadNames = it }
     }
@@ -1024,11 +1032,13 @@ object RoutePlanner {
         val steps = object : RouteSteps.On<Network> { // T578b
             override fun network(checked: Set<Square>) = over(checked)
             override fun waiting(net: Network) = net.ask
-            override fun route(net: Network) = net.router.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM = snapM, name = name)
+            override fun route(net: Network) = LongRoutes.held(LongRoutes::free) { net.router.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM = snapM, name = name) } // T578d
+            override fun joined(net: Network, r: RouteResult) = net.finder?.let { f -> net.crossed()?.let { RouteStop.joined(r, it.pieces, f::at) } } // T578d
             // A drive that crossed the major roads is priced by time, whatever this one was to save.
             override fun gaps(net: Network, r: RouteResult) = net.finder?.let { RouteStop.gaps(r, net.met(), (r as? RouteResult.Found)?.plan?.join == null || AppSettings.drivePreference.metric == DriveMetric.TIME, it::at) }.orEmpty()
             override fun left(net: Network, r: RouteResult) = net.finder?.let { RouteStop.left(r, gaps(net, r), net.left, it::at) } // T578c
             override fun lacks(net: Network, blocks: Collection<Square>) = net.finder?.takeIf { !net.remote() }?.let { f -> blocks.filter { f.at(it).missing } }.orEmpty()
+            override fun stands(was: Network, r: RouteResult.Found, now: Network) = was.finder?.let { a -> now.finder?.let { b -> RouteStop.stands(r, a::at, b::at) } } == true // T578d
             override fun soon(blocks: Collection<Square>) = blocks.size * RouteBlocks.PIECE_MS <= left()
             override fun check(net: Network, r: RouteResult): PieceFinder.Check? = net.finder?.let { p ->
                 p.check(when (r) {
@@ -1039,18 +1049,26 @@ object RoutePlanner {
             override fun ask(blocks: Collection<Square>) = RouteAsk.ask(blocks, plan)
             override fun await(s: RouteAsk.State) = RouteAsk.await(s, left())
         }
-        val out = try { RouteSteps(steps, asks, before).run() } finally { plan.close() }
+        val drive = listOf(mode, RouteBlocks.at(fromLat, fromLon), RouteBlocks.at(toLat, toLon)) // T578d
+        val ground = standing()
+        val course = if (asks && settledDrives.has(drive, ground, RoutePieces.store.count())) RouteSteps.Course(over = true) else before
+        val out = try { RouteSteps(steps, asks, course).run() } finally { plan.close() }
+        if (mode == TravelMode.DRIVE && out.result is RouteResult.Found) settledDrives.note(drive, out.settled, ground, RoutePieces.store.count())
         planSteps = if (asks) out.did else planSteps + out.did // T578c: the user's plan, and the card's own after it
         val net = out.net
         val beside = net.finder?.let { RouteStop.beside(out.result, fromLat to fromLon, toLat to toLon, snapM, it::at) } == true
-        val f = out.result as? RouteResult.Failed ?: return Planned(out.result, net.selection, net.building, net.uncovered, out.ask, out.changed, net.holes.isNotEmpty() || out.gaps.isNotEmpty(), out.loading, course = out.course, beside = beside, remote = net.remote())
+        val f = out.result as? RouteResult.Failed ?: return Planned(out.result, net.selection, net.building, net.uncovered, out.ask, out.changed, net.holes.isNotEmpty() || out.gaps.isNotEmpty(), out.loading, course = out.course, beside = beside, remote = net.remote(), short = out.short)
+        if (out.short) return Planned(f, course = out.course) // T578d: a build at work goes on, and the next plan finds its pieces; this answer names none, so nothing plans again for them: that would need more memory still
         val explained = OffNetwork.explain(net.router, f, fromLat to fromLon, toLat to toLon, snapM, AppSettings.ROUTE_SNAP_RANGE.last.toDouble(), AppSettings.units, mode)
         val finder = net.finder ?: return Planned(explained, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading, ended = net.ended, course = out.course)
         val stopped = RouteStop.named(explained, finder::at, { s -> s in RoutePieces.leftOut(app, listOf(s)) }, { s -> s in plan.refused || RouteAsk.refused(s) }, { s -> s in out.ask?.blocks.orEmpty() }, ::nameNear, AppSettings.units, mode == TravelMode.DRIVE, out.gaps)
         return Planned(stopped, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading, ended = net.ended, course = out.course, beside = beside)
     }
 
-    /** T578c, `GET /route/status` `planSteps`: what the route planned last was planned and built in ([RouteSteps.Outcome.did]): `cost` of each plan (null: no route), `asked` pieces of each round, the `last` one named, `leftMs` the look for all that is left after a round that gained nothing. */
+    /** T578d: the long drives that a plan need not try to better again. */
+    private val settledDrives = DrivesSettled(::sameGround)
+
+    /** T578c, `GET /route/status` `planSteps`: what the route planned last was planned and built in ([RouteSteps.Outcome.did]): `cost` of each plan (null: no route), `asked` pieces of each round, the `last` one named, `leftMs` the look for all that is left after a round that gained nothing. T578d: of a joined drive each plan has `straight` and `unbuilt` ([RouteSteps.Joined], the blocks counted) and each round its `rule` (1, 2 or 3, [RouteSteps]) and its `blocks`. */
     @Volatile private var planSteps: List<Map<String, Any?>> = emptyList()
 
     /** The nearest named place within [NAME_M] of a point, for where a route stops. */

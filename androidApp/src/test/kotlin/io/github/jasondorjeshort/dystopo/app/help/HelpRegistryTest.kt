@@ -233,9 +233,6 @@ class HelpRegistryTest {
             // T360: the coverage panel.
             "online.coverage",
             // end T360
-            // T386: a saved area's Detail sheet.
-            "areas.detail",
-            // end T386
             // T383: each kind of mark the long-press card names.
             "map.marks.track", "map.marks.trip", "map.marks.route", "map.marks.water", "map.marks.nav", "map.marks.search",
             "map.marks.viewshed", "map.marks.wayDown",
@@ -336,6 +333,17 @@ class HelpRegistryTest {
         assertTrue("planes" in h.keywords && "aircraft" in h.keywords, "${h.keywords}")
     }
     // end T530
+
+    @Test
+    fun theCoverageHelpSaysWhatADownloadedAreaAnswers() { // T574: it said an area "has no trails to route on", untrue since T432
+        assertEquals(
+            "Search and routes work in offline maps and in the areas you downloaded. An area at Less detail has fewer places and lacks some paths; at Main roads only it serves " +
+                "long drives alone. Where you only viewed the map, search may find some places, but routes do not work. Tap Download this area on the map.",
+            HelpRegistry.byKey("search.offlineMap")!!.text(ContourUnits.METERS),
+        )
+        // Areas have routing too, so a map the budget never clears is named by what its row reads.
+        for (k in listOf("areas.offline", "storage.packs")) HelpRegistry.byKey(k)!!.text(ContourUnits.METERS).let { t -> assertTrue("Never cleared" in t && "with routing" !in t, "$k: $t") }
+    }
 
     @Test
     fun eachTextIsOneShortParagraph() {
@@ -537,17 +545,6 @@ class HelpRegistryTest {
         assertEquals(setOf("AreasScreen.kt"), references["areas.startHere"])
     }
     // end T361
-
-    // T386: the Detail sheet's help says the shape stays, what less and more do, and that search finds fewer places at less.
-    @Test
-    fun theDetailHelpSaysTheShapeStaysAndWhatEachWayDoes() {
-        val h = HelpRegistry.byKey(io.github.jasondorjeshort.dystopo.app.areas.DETAIL_HELP_KEY)!!
-        assertEquals("Detail", h.title)
-        val t = h.text(ContourUnits.METERS)
-        assertTrue("keeps its shape" in t && "frees space" in t && "only what it adds, now or later" in t && "fewer places" in t, t)
-        assertEquals(setOf("AreasScreen.kt"), references["areas.detail"])
-    }
-    // end T386
 
     // T383: every mark the long-press card names has its kind's help in the registry, beside its line in MapMarks.kt.
     @Test

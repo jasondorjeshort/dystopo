@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** T123: OpenFreeMap's stall guard and the debug base-URL override (finding 2026-10-16-cold-view-gap). */
@@ -17,6 +18,19 @@ class OsmStallGuardTest {
         assertEquals("http://10.0.2.2:8753/planet/20251015_001001_pt/{z}/{x}/{y}.pbf", DirectSources.withOsmBase(template, "http://10.0.2.2:8753"))
         assertEquals("http://10.0.2.2:8753/planet/20251015_001001_pt/{z}/{x}/{y}.pbf", DirectSources.withOsmBase(template, "http://10.0.2.2:8753/ignored/path"))
         assertFailsWith<IllegalArgumentException> { DirectSources.withOsmBase(template, "10.0.2.2:8753") }
+        // T572a: a stand-in for the whole source gives the TileJSON too; a host alone does not
+        assertNull(DirectSources.standInTilejson(null))
+        assertNull(DirectSources.standInTilejson("http://10.0.2.2:8753"))
+        assertEquals("http://10.0.2.2:8829/planet", DirectSources.standInTilejson("http://10.0.2.2:8829/planet"))
+        assertEquals("http://10.0.2.2:8829/planet/b/{z}/{x}/{y}.pbf", DirectSources.withOsmBase("http://10.0.2.2:8829/planet/b/{z}/{x}/{y}.pbf", "http://10.0.2.2:8829/planet"))
+    }
+
+    /** T572a: a release build asks the public host, whatever a debug build stored. */
+    @Test
+    fun aReleaseBuildHasNoOtherHost() {
+        assertEquals(null, DirectPrefs.osmBaseIn(debug = false) { "http://10.0.2.2:8829/planet" })
+        assertEquals("http://10.0.2.2:8829/planet", DirectPrefs.osmBaseIn(debug = true) { "http://10.0.2.2:8829/planet" })
+        assertEquals(null, DirectPrefs.osmBaseIn(debug = true) { " " })
     }
 
     @Test

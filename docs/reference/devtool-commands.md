@@ -112,9 +112,9 @@ devtool/build/install/devtool/bin/devtool shade --tile-bench --source out/rainie
 # T444: the pure want (ADR 0079 items 1 to 4; docs/design/proposals/0079-the-want-record-specification.md, pass 1; shared areas/Want.kt, WantUnion.kt, WantMigration.kt, unused by the app until T444c)
 ./gradlew :devtool:run --args="wants --parse out/wants/wants.json"   # the store read by the reading order (version, shape.kind, the layer names, each ask's reason, then the fields): per want `id` (local), `contentId` (today's area id, computed from the stored shape and triple; null for a pack found by its file), `kind` (area, pack, packFile, opaqueRecord, opaque, content), `asks`, `heading`, `depths`, `flags`, `bounds`, `maxZoom`, `holding`, `opaqueReason`; `unreadable`; `sameBytes` (written back byte for byte)
 ./gradlew :devtool:run --args="wants --migrate shared/src/commonTest/resources/areas --tag v0.1.53 --pack glacier-waterton=-114.05,48.92,-113.8,49.08,0,14 --write-store out/wants/wants.json"   # the import of areas(-<tag>).json and areas2(-<tag>).json (beside wants.json without --tag), --pack name=w,s,e,n,minZoom,maxZoom a pack file on the phone (repeat), --seed for the local ids: `counters` (recordsRead, wantsMade, recordsJoined, opaqueRecords, idMismatches (wants not carrying their record's id: 0), idsNotRecomputable (records kept under an id their stored shape does not compute), packWants, packRecordsFolded, packsWithoutRecord, packRecordsWithoutFile, stubsRead, stubsAdopted, stubsDropped, stubsRemoved, unreadable, storeLost), each want with its `shape`, `roadsOnly`, `cells` (its tiles in the union's cells, T466: each cell its cover reaches taken whole, with --source-key and --dem-min-zoom) and `wantedTiles` (those the union keeps after the packs' coverage), `roadsOnly` (T444h: the wants of the roads form, z7 alone, a roads row or a "Main roads only" area: `country` (a roads row's, else null), `asks`, `heading`, `elevation` (false), `manifestTiles` (margin 0), `tiles`, `wantedTiles` (equal: no pack subtracts from them), `stub` (false for a want asked only by roads rows)), `wanted`, `stubs`, `storeBytes`, `stubBytes`, `importMs`; --write-store writes the imported store for --parse. It prints shapes: fixtures of public places only, never a folder pulled from a phone. The v0.1.54 fixture: `--tag v0.1.54 --pack alps=0,40,20,52,0,14` (Switzerland's roads row: `roadsOnly.0.asks` `["roads"]`, 4 tiles kept beside the pack)
-./gradlew :devtool:run --args="wants --synthetic"          # the union (T466: whole cells, every cell a want's cover reaches asked whole, a cell asked at two depths held at the deeper) and both differences over Washington's outline (coarse) at 8-15, a box around Mount Hood across its southern border at 8-16 and the rainier box as a pack at 8-13, planned and not fetched (--source-key, --dem-min-zoom): `masks`, `union`, `removeHood`, `addHood`, `lowerStateToMedium` (each: wanted before and after, fetch and release in cells, tiles and estimated bytes, the fetch's vector tiles and `overCap`, T461: the act over the direct-mode cap by its fetch, not the whole want, ms; T461: a pack takes a want's cell whole or not at all, so the rainier box takes only the cells it covers whole); `idAfterSave`: of --shapes random corridors, circles past 20 km and boxes, how many get another content id when the area is saved (7 decimals) and read back (the id rounds to 6): why the want stores its content id (proposal 0079 §2, corrected)
+./gradlew :devtool:run --args="wants --synthetic"          # the union (T466: whole cells, every cell a want's cover reaches asked whole, a cell asked at two depths held at the deeper) and both differences over Washington's outline (coarse) at 8-15, a box around Mount Hood across its southern border at 8-16 and the rainier box as a pack at 8-13, planned and not fetched (--source-key, --dem-min-zoom): `masks`, `union`, `removeHood`, `addHood`, `lowerStateToMedium` (each: wanted before and after, fetch and release in cells, tiles and estimated bytes, the fetch's vector tiles and `overCap`, T461: the act over the direct-mode cap by its fetch, not the whole want, ms; T461: a pack takes a want's cell whole or not at all, so the rainier box takes only the cells it covers whole); `idAfterSave`: of --shapes random corridors, circles past 20 km and boxes, how many get another content id when the area is saved (7 decimals) and read back: none since T573c; the ids that earlier releases made did, which is why the want stores its id (proposal 0079 §2, corrected)
 # end T444
-# T563: the block grid (ADR 0089 item 3; shared areas/Blocks.kt, BlockPick.kt, BlockPlan.kt, unused by the app until T565b and T573a)
+# T563: the block grid (ADR 0089 item 3; shared areas/Blocks.kt, BlockPick.kt, BlockPlan.kt; the app picks by it since T565b and downloads by it since T573a)
 ./gradlew :devtool:run --args="blocks --area rainier"   # what circles of 5 and 20 km (--radii) want at Full (--detail full|medium|less|roads), around --at lat,lon (default the box's middle; for rainier the centre of proposal 0089's Question 2 table): per layer `blocks`, `trunkTiles`, `tiles`, `tilesByZoom`, `estimatedBytes` (tiles times AreaManifest.estimate's means; nothing read or fetched), and both layers' totals
 ./gradlew :devtool:run --args="blocks --synthetic"      # the largest country at Full: `wantedMs` (cold), `warmMs`, `withinBudget` (under 1000 ms), `planMs` (one walk of the plan with nothing held, `needs` units), `wanted`
 # end T563
@@ -357,29 +357,6 @@ gate's bypass; `render`'s `sourceCounters` gain `footprintGate.on` and `footprin
 and `best`'s own counters `rank.<layer>` (0 the top of the stack: `bev`, `swissalti3d`, `hrdem`, `3dep`, `kartverket`,
 `linz`, `copernicus`) and `<layer>.skippedFootprint`.
 <!-- end T446b -->
-<!-- T443i -->
-## The store-wide download ranker (T443i)
-
-```
-./gradlew -q :devtool:run --no-daemon --args="wants --plan --synthetic"   # T443i: RefreshPlan timed over Switzerland's outline at Full and 50 random wants in it (--seed, --source-key, --dem-min-zoom)
-```
-
-`shared/.../areas/RefreshPlan.kt` (pure, unused until T443d) plans one queue over every want's cells (ADR 0060's order as
-amended 2026-12-05): class 0 the tapped downloads and Updates in tap order, never counted (one ADR 0074 part a tap in
-direct mode); class 1 automatic, only with a server and "Automatically" on, by tier (T1 focus, T2 trips with the sooner
-first then saved routes and a want stale over 14 days, T3 the rest), a shared cell once at its best tier, a part-done want
-first, then the oldest cell to fetch, `Cells`' order within a want; a held-back cell once a new automatic run (Open,
-Daily); a pack's update one step at its wants' best tier; the day's limit less today's use, the cell in flight finished, a
-pack split mid-file, carried to the next local day. `CellProgress.next(after, order, heldBackTried)` walks in
-`RefreshPlan.order()`. The command builds a synthetic ledger (55% of the wanted cells stale, 25% current and held, 1% held
-back, the rest absent; the versions first seen a week ago), a pack's update of 400 MB (50 MB done), ten trips and one
-focus want, a 1 GB limit with 200 MB used, and prints `wanted`, `ledger`, `planMs` (the first, cold run) and `warmPlanMs`,
-`withinBudget` (`planMs` under `budgetMs`, 1000), `walk` (one pass of `next()` in the plan's order over the country want's
-cells: `walked`, `ms`), `designFigures` (the tiers, `promoteAfterDays` 14, `heldBackRetriesPerAutomaticRun` 1) and `plan`
-(`RefreshPlan.json`: `refused`, steps by class and tier, `heldBackRetried`, `todayCountedBytes`, `daysLeft`,
-`finishDay`, `byDay`, the first steps). Seed 1 on this PC: 6,826 cells wanted, 5,098 steps, `planMs` about 260 (warm
-160), `walk` 38 ms, 12 days at 1 GB.
-<!-- end T443i -->
 <!-- T456 -->
 ## The graph built by partitions (T456)
 

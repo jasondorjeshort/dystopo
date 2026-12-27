@@ -1282,9 +1282,9 @@ def end_recording_stale(c):
 
 # T343
 def scr_download_card(c):
-    """T343: the Download card ("Download this area", `POST /areas/region`) over the view at Mount Rainier's summit at z13: the
-    card opens with what the phone holds there (its first line, `GET /areas/picker` `heldLine`) and, where the phone holds every
-    tile at the detail shown, the line in place of Download (`nothingNew`); closed by end_download_card. The readout strip
+    """T343: the Download card ("Download this area", the polygon editor on the view: `POST /areas/draw?map=1`) over the view at Mount Rainier's summit at z13: the
+    card opens with what the phone holds there (its first line, `GET /areas/picker` `heldLine`), over the
+    live line and Download; closed by end_download_card. The readout strip
     under the card is one overlap line of the baseline: its climb is pinned to no reading (`POST /readout/reset`, then a fresh
     fix at Paradise), since a climb left by an earlier screen's fixes ("climb ↓1.2k ft/h") keyed apart; the pressure keys alike
     with a reading or without ("pressure – mbar", key_label)."""
@@ -1292,7 +1292,7 @@ def scr_download_card(c):
     c.srv.ok("POST", f"/location?lat={PARADISE[0]}&lon={PARADISE[1]}&accuracy=8")
     c.srv.ok("POST", f"/camera?lat={SUMMIT[0]}&lon={SUMMIT[1]}&zoom=13&bearing=0")
     time.sleep(2.0)
-    c.srv.ok("POST", "/areas/region?wait=60000", timeout=120.0)
+    c.srv.ok("POST", "/areas/draw?map=1&wait=60000", timeout=120.0)
     fix_feed_start(c)  # T360: the strip's caption held at "elevation" through the frame and the semantics
     time.sleep(1.5)
 
@@ -1302,6 +1302,20 @@ def end_download_card(c):
     c.srv.call("POST", "/areas/picker/close")
     c.srv.call("POST", f"/camera?lat={RAINIER_VIEW[0]}&lon={RAINIER_VIEW[1]}&zoom={RAINIER_VIEW[2]}")
 # end T343
+
+
+# T574
+def scr_around_circle(c):
+    """T574: "Download around here" at Mount Rainier's summit: the editor with a circle of 5 km, its handle on the map and its radius
+    as an adjustable line on the card (checked: `circle`). Pinned and closed as download-card is."""
+    c.srv.ok("POST", "/readout/reset")
+    c.srv.ok("POST", f"/location?lat={PARADISE[0]}&lon={PARADISE[1]}&accuracy=8")
+    j = c.srv.ok("POST", f"/areas/around?at={SUMMIT[0]},{SUMMIT[1]}&radiusM=5000&wait=60000", timeout=120.0) or {}
+    if j.get("shape") != "circle" or not j.get("circle"):
+        raise RuntimeError(f"no circle on the card: shape {j.get('shape')}, circle {j.get('circle')}, error {j.get('error')}")
+    fix_feed_start(c)
+    time.sleep(1.5)
+# end T574
 
 
 # T344
@@ -1485,18 +1499,26 @@ def direct_mode_back(c):
     c.srv.call("POST", f"/firstrun/direct?on={1 if direct else 0}")
 
 
+def box_ring(bbox):
+    """`west,south,east,north` as the `ring=` of its four corners (lat,lon, counter-clockwise from the south-west)."""
+    w, s, e, n = bbox.split(",")
+    return f"{s},{w};{s},{e};{n},{e};{n},{w}"
+
+
 def scr_download_card_over(c):
-    """T369: the Download card in direct mode over a 1 degree box at Mount Rainier at z10 (`POST /areas/region?bbox=`): full
-    detail, the pack path, over the public map source's 3,000 tiles a download: the cap's sentence in the refusal's slot and
-    no Download (checked: `GET /areas/picker` `overCap`). Planned only, nothing fetched. Pinned as download-card's: the
+    """T369, T574: the Download card in direct mode over a 1 degree box at Mount Rainier (`POST /areas/draw?ring=`) at Medium
+    (at Full its 2.8 GB of whole blocks is past the 2 GB offline budget, whose refusal stands in the sentence's place),
+    over the public map source's 3,000 tiles per tap: the sentence that says how many taps it takes, over Download
+    (checked: `GET /areas/picker` `taps`, `tapsLine`). Planned only, nothing fetched. Pinned as download-card's: the
     readout reset and a fresh fix at Paradise (no climb left by an earlier screen's fixes); the server and the phone's own
     reading as found are put back by end_download_card_over."""
     direct_mode(c)
     c.srv.ok("POST", "/readout/reset")
     c.srv.ok("POST", f"/location?lat={PARADISE[0]}&lon={PARADISE[1]}&accuracy=8")
-    j = c.srv.ok("POST", f"/areas/region?bbox={OVER_CAP_BOX}&zoom=10&wait=60000", timeout=120.0) or {}
-    if not j.get("overCap") or j.get("canDownload"):
-        raise RuntimeError(f"the card is not over the cap: overCap {j.get('overCap')}, refusal {j.get('refusal')}, cap {json.dumps(j.get('cap'))}")
+    c.srv.ok("POST", f"/areas/draw?ring={box_ring(OVER_CAP_BOX)}&map=1&wait=60000", timeout=120.0)
+    j = c.srv.ok("POST", "/areas/picker?detail=medium&wait=60000", timeout=120.0) or {}
+    if (j.get("taps") or 1) < 2 or not j.get("tapsLine") or not j.get("canDownload"):
+        raise RuntimeError(f"the card is not over the cap: taps {j.get('taps')}, button {j.get('button')}, refusal {j.get('refusal')}, cap {json.dumps(j.get('cap'))}")
     time.sleep(1.5)
 
 
@@ -1853,9 +1875,6 @@ def end_glance_clock(c):
 
 
 # T386
-DETAIL_ORDER = ["less", "medium", "full"]  # the sheet's choices, top to bottom
-
-
 def paradise_pack(c):
     """T386: the name of a pack on the phone whose bounds hold Paradise (`GET /areas/rows`), or None."""
     for r in (c.srv.ok("GET", "/areas/rows") or {}).get("rows") or []:
@@ -1863,36 +1882,6 @@ def paradise_pack(c):
         if r.get("pack") and len(b) == 4 and b[0] <= PARADISE[1] <= b[2] and b[1] <= PARADISE[0] <= b[3]:
             return r["pack"]
     return None
-
-
-def scr_area_detail(c):
-    """T386: the Offline maps list with a drawn area's row open on its Detail sheet (`POST /areas/ui?sheet=`): an area around
-    Paradise kept as tiles at medium detail, recorded from the Rainier pack's own vector tiles (T377's fixture, `POST
-    /areas/fixture/tiles`, no network), so the sheet lists Less (with its line on search), Medium (now) and Full, each with its
-    size, worked out first (checked: `GET /areas/{id}/detail` `options`). end_area_detail closes the sheet and deletes the area."""
-    pack = paradise_pack(c)
-    if not pack:
-        raise RuntimeError("no pack on the phone covers Paradise: the fixture copies its tiles")
-    seeded = c.srv.ok("POST", "/areas/fixture/tiles?pack=" + urllib.parse.quote(pack), timeout=120.0) or {}
-    c.detail_area = seeded.get("id")
-    if not c.detail_area:
-        raise RuntimeError(f"no area seeded: {json.dumps(seeded)[:200]}")
-    d = c.srv.ok("GET", f"/areas/{c.detail_area}/detail", timeout=120.0) or {}
-    opts = d.get("options") or []
-    if [o.get("detail") for o in opts] != DETAIL_ORDER or [o.get("now") for o in opts] != [False, True, False]:
-        raise RuntimeError(f"the sheet's choices are not Less, Medium (now), Full: {json.dumps(opts)[:300]}")
-    c.srv.ok("POST", "/packs/ui?show=true")
-    c.srv.ok("POST", f"/areas/ui?sheet={c.detail_area}")
-    time.sleep(2.5)  # the sheet works its sizes out off the UI thread
-
-
-def end_area_detail(c):
-    c.srv.call("POST", "/areas/ui?sheet=0")
-    aid = getattr(c, "detail_area", None)
-    if aid:
-        c.srv.call("DELETE", f"/areas/{aid}")
-    c.detail_area = None
-    c.srv.call("POST", "/packs/ui?show=false")
 # end T386
 
 
@@ -1991,6 +1980,9 @@ SCREENS = [
     # T343
     ("download-card", scr_download_card, end_download_card, "map"),
     # end T343
+    # T574
+    ("around-circle", scr_around_circle, end_download_card, "map"),
+    # end T574
     # T344
     ("panorama-list", scr_panorama_list, end_panorama_list, "screen"),
     # end T344
@@ -2023,7 +2015,6 @@ SCREENS = [
     ("glance-clock", scr_glance_clock, end_glance_clock, "screen"),
     # end T385
     # T386
-    ("area-detail", scr_area_detail, end_area_detail, "screen"),
     # end T386
     # T380
     ("kept-folder", scr_kept_folder, end_kept_folder, "screen"),
@@ -2109,47 +2100,178 @@ SCREENS = SCREENS + [("area-unreadable", scr_area_unreadable, end_area_unreadabl
 # end T444c
 
 
-# T443c: the Offline maps row of an area held at two versions, as an Update cut short at half leaves it: an area around Paradise kept
-# as tiles from the Rainier pack's own vector tiles (T377's fixture, no network), then half its cells marked older (`POST
-# /areas/fixture/older?cells=`, the ledger's records and the want's summary), opened, so it reads Update available with the line
-# "N of M places current" (at each font scale); end_area_refreshing removes it and closes the list.
-def scr_area_refreshing(c):
+# T576: a saved area's row in Offline maps. area-held-back: blocks that three runs could not fetch: the closed words under the size, and the row
+# open on its Retry. Its area around Paradise is downloaded from the phone's server with the maps off: a row goes by its blocks only once a download
+# has left them (T377's fixture does not say so while a tile of a view lies loose there), and a map over a block leaves nothing to fetch.
+# want-remove-confirm: the row's Remove asked, with what it frees and what stays, over T377's fixture (the Rainier pack's own tiles, no network).
+# Each removes its area, puts the maps back and closes the list.
+HELD_RING = "46.781,-121.752;46.781,-121.718;46.797,-121.718;46.797,-121.752"  # T377's ring around Paradise
+
+
+def listed_area(c, name):
     pack = paradise_pack(c)
     if not pack:
         raise RuntimeError("no pack on the phone covers Paradise: the fixture copies its tiles")
-    seeded = c.srv.ok("POST", "/areas/fixture/tiles?pack=" + urllib.parse.quote(pack) + "&name=" + urllib.parse.quote("Paradise, refreshing"), timeout=120.0) or {}
-    c.refreshing_area = seeded.get("id")
-    if not c.refreshing_area:
+    seeded = c.srv.ok("POST", "/areas/fixture/tiles?pack=" + urllib.parse.quote(pack) + "&name=" + urllib.parse.quote(name), timeout=120.0) or {}
+    c.listed_area = seeded.get("id")
+    if not c.listed_area:
         raise RuntimeError(f"no area seeded: {json.dumps(seeded)[:200]}")
-    cells = ((c.srv.ok("GET", f"/areas/cells?id={c.refreshing_area}", timeout=60.0) or {}).get("cells") or {}).get("cells") or 0
-    if cells < 2:
-        raise RuntimeError(f"the area has {cells} cells (is the cell ledger ready?)")
-    marked = c.srv.ok("POST", f"/areas/fixture/older?id={c.refreshing_area}&cells={cells // 2}", timeout=60.0) or {}
-    cur = marked.get("current") or {}
+    return c.listed_area
+
+
+def listed_row(c):
+    rows = (c.srv.ok("GET", "/areas/rows", timeout=60.0) or {}).get("rows") or []
+    return next((r for r in rows if r.get("recordId") == c.listed_area), None) or {}
+
+
+def in_blocks_area(c, name, timeout=180.0):
+    """An area around Paradise that a download left whole in its blocks, with the maps off and "Keep offline maps up to
+    date" on the tap (end_listed_area puts both back): the app's own refresh fetches a block made older, and one held back once more."""
+    c.keep_found = (c.srv.ok("GET", "/settings") or {}).get("keepMapsUpToDate") or "auto"
+    c.srv.ok("POST", "/settings?keepMapsUpToDate=tap")
+    c.maps_off = [r["id"] for r in (c.srv.ok("GET", "/areas/rows", timeout=60.0) or {}).get("rows") or [] if r.get("pack") and r.get("off") is False]
+    for m in c.maps_off:
+        c.srv.ok("POST", "/areas/rows/off?off=1&id=" + urllib.parse.quote(m), timeout=60.0)
+    c.listed_area = (c.srv.ok("POST", f"/areas/download?parts=before&made=1&state=partial&ring={HELD_RING}&detail=medium&name=" + urllib.parse.quote(name), timeout=120.0) or {}).get("id")
+    if not c.listed_area:
+        raise RuntimeError("no area was planted")
+    c.srv.ok("POST", f"/areas/{c.listed_area}/retry", timeout=120.0)
+    end = time.time() + timeout
+    while True:
+        got = c.srv.ok("GET", f"/areas/cells?id={c.listed_area}", timeout=60.0) or {}
+        s = got.get("standing") or {}
+        if got.get("state") == "done" and s.get("speaks") and s.get("tiles") and not any(s.get(k) for k in ("missing", "newer", "heldBack")):
+            return c.listed_area
+        if time.time() > end:
+            raise RuntimeError(f"the area did not come whole from the server: {got.get('state')}, {json.dumps(s)[:300]}")
+        time.sleep(1.0)
+
+
+def scr_area_held_back(c):
+    aid = in_blocks_area(c, "Paradise, not whole")
+    got = c.srv.ok("POST", f"/areas/fixture/cells?id={aid}&fail=2", timeout=60.0) or {}
+    n = len(got.get("blocks") or [])
+    if not n or sorted(got.get("heldBack") or []) != sorted(got["blocks"]):
+        raise RuntimeError(f"the fixture holds nothing back, or not what it made older: {json.dumps({k: got.get(k) for k in ('blocks', 'heldBack', 'standing')})[:400]}")
+    c.srv.ok("POST", "/packs/ui?show=true")
+    if not listed_row(c).get("detailOpen"):  # `detail=` toggles
+        c.srv.ok("POST", "/areas/ui?detail=area:" + aid)
+    time.sleep(2.0)
+    r = listed_row(c)
+    if r.get("stateLine") != f"{n} {'place' if n == 1 else 'places'} could not be fetched" or "Retry" not in (r.get("actions") or []):
+        now = (c.srv.ok("GET", f"/areas/cells?id={aid}", timeout=60.0) or {}).get("standing") or {}
+        if not now.get("heldBack"):
+            raise RuntimeError(f"nothing is held back any more, the app fetched them itself: {json.dumps(now)[:300]}")
+        raise RuntimeError(f"the row does not say what could not be fetched: {json.dumps(r)[:300]}")
+
+
+def scr_want_remove_confirm(c):
+    aid = listed_area(c, "Paradise")
+    f = c.srv.ok("GET", f"/areas/{aid}/remove", timeout=60.0) or {}
+    if not (f.get("line") or "").startswith("Frees ") or not f.get("frees"):
+        raise RuntimeError(f"Remove frees nothing of the area: {json.dumps(f)[:200]}")
+    c.srv.ok("POST", "/packs/ui?show=true")
+    c.srv.ok("POST", f"/areas/ui?remove={aid}")
+    time.sleep(2.5)  # the figure is worked out off the UI thread
+
+
+def end_listed_area(c):
+    c.srv.call("POST", "/areas/ui?remove=0")
+    aid = getattr(c, "listed_area", None)
+    if aid:
+        c.srv.call("DELETE", f"/areas/{aid}")
+    c.listed_area = None
+    for m in getattr(c, "maps_off", None) or []:
+        c.srv.call("POST", "/areas/rows/off?off=0&id=" + urllib.parse.quote(m))
+    c.maps_off = []
+    if getattr(c, "keep_found", None):
+        c.srv.call("POST", f"/settings?keepMapsUpToDate={c.keep_found}")
+    c.keep_found = None
+    c.srv.call("POST", "/packs/ui?show=false")
+
+
+SCREENS = SCREENS + [("area-held-back", scr_area_held_back, end_listed_area, "screen"), ("want-remove-confirm", scr_want_remove_confirm, end_listed_area, "screen")]
+# end T576
+
+
+# T575: "Edit shape". area-edit: the editor on an area's stored polygon, a corner chosen, so that the four steps and the spoken line show; the
+# record is planted and nothing is fetched. area-edit-refused: the open row of a line's corridor with the sentence that says what to do instead.
+def edit_plant(c, shape):
+    c.edited_area = (c.srv.ok("POST", "/areas/download?parts=before&state=partial&" + shape, timeout=60.0) or {}).get("id")
+    if not c.edited_area:
+        raise RuntimeError("no area was planted")
+    return c.edited_area
+
+
+def scr_area_edit(c):
+    lat, lon = SUMMIT
+    ring = ";".join(f"{lat + a * 0.02},{lon + b * 0.03}" for a, b in ((1, -1), (1, 1), (-1, 1), (-1, -1)))
+    aid = edit_plant(c, f"ring={ring}&detail=medium&name=Summit")
+    c.srv.ok("POST", "/readout/reset")
+    c.srv.ok("POST", f"/location?lat={PARADISE[0]}&lon={PARADISE[1]}&accuracy=8")
+    c.srv.ok("POST", f"/areas/{aid}/edit?wait=60000", timeout=120.0)
+    j = c.srv.ok("POST", "/areas/draw/point?go=next&wait=60000", timeout=120.0) or {}
+    if (j.get("editing") or {}).get("id") != aid or (j.get("drawing") or {}).get("pointLine") != "Point 1 of 4":
+        raise RuntimeError(f"the editor is not on the area with a corner chosen: {json.dumps(j)[:300]}")
+    fix_feed_start(c)
+    time.sleep(1.5)
+
+
+def scr_area_edit_refused(c):
+    aid = edit_plant(c, "line=46.78,-121.74;46.80,-121.72&bufferM=500&detail=less&name=Skyline")
+    c.srv.ok("POST", "/packs/ui?show=true")
+    row = "area:" + aid
+    c.srv.ok("POST", "/areas/ui?detail=" + urllib.parse.quote(row))
+    c.srv.call("POST", f"/areas/rows/action?id={urllib.parse.quote(row)}&action={urllib.parse.quote('Edit shape')}")  # 409, with the sentence
+    time.sleep(2.0)
+    j = c.srv.ok("GET", "/areas/picker") or {}
+    if "This area follows a trip" not in (j.get("editRefused") or ""):
+        raise RuntimeError(f"the row does not say why: {j.get('editRefused')}")
+
+
+def end_area_edit(c):
+    end_download_card(c)
+    c.srv.call("POST", "/packs/ui?show=false")
+    aid = getattr(c, "edited_area", None)
+    if aid:
+        c.srv.call("DELETE", f"/areas/{aid}")
+    c.edited_area = None
+
+
+SCREENS = SCREENS + [("area-edit", scr_area_edit, end_area_edit, "map"), ("area-edit-refused", scr_area_edit_refused, end_area_edit, "screen")]
+# end T575
+
+
+# T573a
+def standing_blocks(c, area):
+    """The blocks [area] asks for (`GET /areas/cells`), two at least."""
+    n = ((c.srv.ok("GET", f"/areas/cells?id={area}", timeout=60.0) or {}).get("standing") or {}).get("blocks") or 0
+    if n < 2:
+        raise RuntimeError(f"the area asks for {n} blocks (is the tile store read?)")
+    return n
+
+
+# T443c, T573a, T576: the Offline maps row of an area held at two versions, as an Update cut short at half leaves it: an area around Paradise
+# downloaded into its blocks with the maps off (in_blocks_area: an area seeded from the pack does not go by its blocks while a tile of a view
+# lies loose there), then half its blocks marked older (`POST /areas/fixture/older?blocks=`), opened, so it reads Update available with the
+# line "N of M places current" (at each font scale). end_listed_area removes the area, puts the maps back and closes the list.
+def scr_area_refreshing(c):
+    aid = in_blocks_area(c, "Paradise, refreshing")
+    marked = c.srv.ok("POST", f"/areas/fixture/older?id={aid}&blocks={standing_blocks(c, aid) // 2}", timeout=60.0) or {}
+    cur = marked.get("current")
+    if not cur:
+        raise RuntimeError(f"no count of its places, the area does not go by its blocks: {json.dumps(marked)[:400]}")
     line = f"{cur.get('current')} of {cur.get('cells')} places current"
     c.srv.ok("POST", "/packs/ui?show=true")
-    row_id = "area:" + c.refreshing_area
-
-    def row():
-        rows = (c.srv.ok("GET", "/areas/rows", timeout=60.0) or {}).get("rows") or []
-        return next((r for r in rows if r.get("id") == row_id), None) or {}
-    if not row().get("detailOpen"):  # `detail=` toggles: the row stays open from the screen's run at the other font scale
-        c.srv.ok("POST", "/areas/ui?detail=" + urllib.parse.quote(row_id))
+    if not listed_row(c).get("detailOpen"):  # `detail=` toggles: the row stays open from the screen's run at the other font scale
+        c.srv.ok("POST", "/areas/ui?detail=" + urllib.parse.quote("area:" + aid))
     time.sleep(2.0)
-    r = row()
+    r = listed_row(c)
     if line not in (r.get("detail") or []) or r.get("state") != "Update available" or not r.get("detailOpen"):
         raise RuntimeError(f"the row does not read Update available with '{line}': {json.dumps(r)[:400]}")
 
 
-def end_area_refreshing(c):
-    aid = getattr(c, "refreshing_area", None)
-    if aid:
-        c.srv.call("DELETE", f"/areas/{aid}")
-    c.refreshing_area = None
-    c.srv.call("POST", "/packs/ui?show=false")
-
-
-SCREENS = SCREENS + [("area-refreshing", scr_area_refreshing, end_area_refreshing, "screen")]
+SCREENS = SCREENS + [("area-refreshing", scr_area_refreshing, end_listed_area, "screen")]
 # end T443c
 
 
@@ -2184,9 +2306,7 @@ def scr_area_refresh_waiting(c):
     c.waiting_area = seeded.get("id")
     if not c.waiting_area:
         raise RuntimeError(f"no area seeded: {json.dumps(seeded)[:200]}")
-    cells = ((c.srv.ok("GET", f"/areas/cells?id={c.waiting_area}", timeout=60.0) or {}).get("cells") or {}).get("cells") or 0
-    if cells < 2:
-        raise RuntimeError(f"the area has {cells} cells (is the cell ledger ready?)")
+    standing_blocks(c, c.waiting_area)
     planned = c.srv.ok("POST", "/areas/refresh?now=1&start=0&asServer=1&limitBytes=0", timeout=60.0) or {}
     total = (((planned.get("check") or {}).get("plan") or {}).get("automatic") or {}).get("bytes") or 0
     if total < 3:

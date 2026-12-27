@@ -13,9 +13,9 @@ import java.util.zip.CRC32
  * 11.13 did not ask again when it had passed, seen on the emulator.) While a download runs over the view this is done at most
  * every [REDRAW_MS]. Pure, thread-safe, tested (`ServedTilesTest`).
  *
- * T568: [sizeOf] is the stored size of the browsed elevation tile z/x/y of a copy, from the store's index.
+ * T568: [sizeOf] is the stored size of the browsed elevation tile z/x/y of a copy, from the store's index; T572a: its checksum where it lies in a block (`HeldReader.stamp`).
  */
-class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String, z: Int, x: Int, y: Int) -> Long? = { _, _, _, _ -> null }) {
+class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String, z: Int, x: Int, y: Int) -> Any? = { _, _, _, _ -> null }) {
     data class Tile(val kind: String, val z: Int, val x: Int, val y: Int)
     /** What a tile was made from: nothing the phone held at its zoom, a map (the overview too), an area, or a tile kept from looking at the map online. */
     enum class Of { NOTHING, MAP, AREA, BROWSED }
@@ -279,8 +279,8 @@ class ServedTiles(private val keep: Int = 400, private val sizeOf: (copy: String
         /** Changes kept for [json]: a few views' worth. */
         private const val RECENT = 60
 
-        /** The `ETag` of a tile answered from [copy] whose stored tiles have [sizes]; T600: at a map's edge both copies' names and sizes, each apart. */
-        fun tag(copy: String, sizes: List<Long>): String = "\"%08x\"".format(CRC32().apply { update("$copy ${sizes.joinToString(" ")}".toByteArray()) }.value)
+        /** The `ETag` of a tile answered from [copy] whose stored tiles have [sizes] (T572a: or checksums); T600: at a map's edge both copies' names and sizes, each apart. */
+        fun tag(copy: String, sizes: List<Any>): String = "\"%08x\"".format(CRC32().apply { update("$copy ${sizes.joinToString(" ")}".toByteArray()) }.value)
 
         /** T568: the `ETag` of an answer that names no copy, to a map that has a tag; never one of [tag]'s, so the next ask is answered with bytes. */
         const val NO_TAG = "\"none\""

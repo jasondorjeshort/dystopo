@@ -44,7 +44,7 @@
 #                part's own restore): two-maps\restore-before.json and two-maps\restore.json; table.json's memory traces the
 #                emulator's private bytes and the app's PSS after each collector.
 #   areas        (T571, debug build, after two-maps, the last debug part) tools/areas-part.py: the offline areas kept as tiles,
-#                over Rainier from the sweep's own server: a 5 km circle at Full, one of two overlapping circles removed, the
+#                over Rainier from a server of its own (T610: -BasePort+8, cut off from the public map host, of the swept commit's devtool; refused without one): a 5 km circle at Full, one of two overlapping circles removed, the
 #                held z14 view opened cold with the network off, a circle cleared, downloaded again and read after a kill (T593). Report areas.json (one entry per step), pictures in areas\.
 #                Skipped with -DeviceServer other than live: the part never reads the public map host.
 #   bothunits    (T139, T129's follow-up; T147: in every device sweep, -NoBothUnits leaves it out) android-ui.py bothunits: the scale bar's Both units choice set on
@@ -217,7 +217,7 @@
 # second end there).
 #
 # Ports and processes. The script starts its own servers (demo-server.py on -BasePort, serve on +1, serve
-# --live on +2, for the live part and then for the debug device parts) and its own emulator (-Avd, console -EmuPort, debug forward -Port, release probe -Port+1),
+# --live on +2, for the live part and then for the debug device parts, and T610's of the part areas on +8) and its own emulator (-Avd, console -EmuPort, debug forward -Port, release probe -Port+1),
 # records their PIDs and stops exactly those (taskkill /T on the recorded PID), never by name. It refuses the
 # coordinator's ports (8765 for the live viewer, 8686/8687, console 5554) and any host port already listening.
 # The default AVD is new each day (dystopo35-sweep-<yyyyMMdd>) and is deleted afterwards (-KeepEmulator keeps it).
@@ -229,12 +229,16 @@
 # route writes graph and overlay files beside a pack, and a worktree's code must never write into the main out\.
 # Only those files are copied, so packs of other places in the main out\ never reach a worktree.
 # T498: rainier-dem-small.pmtiles is copied the same way when present (optional, never warned about). The plan (each file
-# present, copied from where, or absent) is made before the sweep's folder: -DryRun prints it with the closing rule's answer
-# and the parts as one JSON object and exits. A closing sweep (-Closing, or an -Out folder named -w<n>) whose parts hold
+# present, copied from where, or absent) is made before the sweep's folder: -DryRun prints it with the closing rule's answer,
+# the parts, the server of areas and its ceiling's sum (T610) as one JSON object and exits. A closing sweep (-Closing, or an -Out folder named -w<n>) whose parts hold
 # features refuses to start, "refused: driveFixtureMissing: ...", while the Mont Blanc pair is in none of those folders (the
 # owner, 2026-12-11; built once per PC by hand, docs/reference/machines.md); any other sweep warns and drives on rainier.
 # T594, before each device part and after every reboot: text size 1.0, the panel's own display size, upright with auto-rotate on;
 # what was not normal is named on the part's line (`before a11y: found text size 2.0; set to normal`; device\screen-normal.log).
+# T610, after every boot of the sweep's emulator: a whole screenshot must come and no am_anr line of the first 80 s name the system
+# UI, else it is stopped and booted again, at most twice; the reasons are on the part's line, and three bad boots are an error. The
+# am_anr lines of a reboot before a part are read when the part has ended; if one is there the part's result does not count, green
+# or red, and it is run once more as after a lost emulator (T292). Other boots (inside a part, before a second run) wait the 80 s.
 # T498, before each device part (after its reboot check): another app's error dialog on the sweep's emulator (an ANR, "keeps
 # stopping", "has stopped") is closed by its Close app button and named on the part's steps.tsv line, never a red; the app's
 # own is left and named (device\system-dialogs.log). After features' sync step or network's setup or sync-retry fails, the
@@ -441,9 +445,40 @@ if ($machineLabel -and $a11yCeilingByMachine.ContainsKey($machineLabel)) { $ceil
 # 140 s; 1500 s leaves room for a first build in a fresh checkout and a loaded emulator.
 $ceilings['two-maps'] = 1500
 # end T339
-# T571: areas took 389 s in T571's sweep on a new emulator, most of it downloads (1,414 and 352 tiles) and four cold
-# starts; 1200 s leaves room for a loaded PC and for the steps the wave's later tasks add.
-$ceilings['areas'] = 1200
+# T571, T610: the ceiling of areas is the sum of its steps' times, times 1.5 (T528's factor for a record), up to a whole 100 s:
+# a sum that nobody has to keep in step by hand, and -DryRun prints it. A step that tools/areas-part.py gains needs its line
+# here (tools/test_sweep_fixes.py says so). Seconds of the slowest whole run on dorje-pc's emulators, green unless said; `est`:
+# never run whole on a device, an estimate from the downloads and restarts in the step. Reboots inside the part are not counted.
+$areasSteps = [ordered]@{
+    'server and setup' = @{ s = 120; from = 'est: the server, its map pieces, the setup, the restore' }
+    'circle-full' = @{ s = 85; from = 'T571; T565a, T572a and T580 41 to 50' }
+    'overlap-remove' = @{ s = 65; from = 'T571; 47 to 62 since' }
+    'held-view' = @{ s = 207; from = 'T571; 117 to 149 since' }
+    'clear-restart' = @{ s = 93; from = 'T568; 346 once in T593, which tries up to three times' }
+    'blocks-area' = @{ s = 100; from = 'T572a' }
+    'reconcile' = @{ s = 300; from = 'est: three circles and a restart' }
+    'grant' = @{ s = 318; from = 'T573c, red runs that went to the end' }
+    'unfinished' = @{ s = 263; from = 'T573a' }
+    'asks' = @{ s = 116; from = 'T573c' }
+    'edit-shape' = @{ s = 300; from = 'est: T575, one area, three edits' }
+    'list-states' = @{ s = 420; from = 'est: T576, four downloads, removals and frames' }
+    'area-readers' = @{ s = 403; from = 'T567; T568 264 to 314' }
+    'route-pieces' = @{ s = 114; from = 'T578c; 146 in a red run' }
+    'server-pieces' = @{ s = 900; from = 'est: T583a, four circles with their routes and an offline map' }
+    'pieces-on-use' = @{ s = 146; from = 'T578c' }
+    'pieces-waits' = @{ s = 244; from = 'T578c' }
+    'pieces-plan' = @{ s = 266; from = 'T578c' }
+    'search-shards' = @{ s = 106; from = 'T580' }
+    'search-detail' = @{ s = 44; from = 'T580' }
+    'search-box' = @{ s = 91; from = 'T580' }
+    'search-map' = @{ s = 72; from = 'T580' }
+    'search-lakes' = @{ s = 65; from = 'T580, a red run; 25 green' }
+}
+# Skipped here, for they need an argument that the sweep does not pass (--old-apk, --long, --other-server).
+$areasNotRun = @('blocks-move', 'blocks-move-long', 'parts-older', 'search-other-server')
+$areasSumS = 0; foreach ($e in $areasSteps.Values) { $areasSumS += $e.s }
+$ceilings['areas'] = 100 * [int][math]::Ceiling(1.5 * $areasSumS / 100)
+# end T610 areas
 # end T571
 # T288: features took 322 to 421 s before its drive step; the step (Plan drives for, its help and three drives on the
 # montblanc pack, with the pack's push, a cold start and the phone's first routing graph) took 283 to 328 s alone on the
@@ -812,9 +847,24 @@ if ($closingWhy -and $noDrive.Count -and (Want 'features')) {
         "$($noDrive -join ', ') found in none of $($looked -join ', '). Build the pair once on this PC (docs/reference/machines.md, " +
         'The Mont Blanc drive pair), or pass -Skip features and say so in the log'
 }
+# T610: the server that the part areas has to itself, on -BasePort+8. The phone's vector tiles must come from what this PC holds,
+# never from the public map host, so every host is behind a proxy that nobody answers but the elevation sources' (the head of
+# tools/areas-part.py). With its graph pass on (no --no-build-graphs): only a server that has made its map's routes says that the
+# map's pieces are complete, which the step server-pieces needs. Its sync database is its own.
+$areasPort = $BasePort + 8
+function Get-AreasServer([int]$port, [string]$packDir, [string]$outDir) {
+    $dead = (@('https', 'http') | ForEach-Object { "-D$_.proxyHost=127.0.0.1 -D$_.proxyPort=9" }) -join ' '
+    [ordered]@{ name = 'areas-server'; port = $port; phone = "http://10.0.2.2:$port"
+        argv = @('serve', '--live', '--port', "$port", '--dem', (Join-Path $packDir 'rainier-dem.pmtiles'), '--osm', (Join-Path $packDir 'rainier-outdoors.pmtiles'))
+        env = @{ DEVTOOL_OPTS = $dead + ' "-Dhttp.nonProxyHosts=localhost|127.*|prd-tnm.s3.amazonaws.com|tnmaccess.nationalmap.gov|copernicus-dem-30m.s3.amazonaws.com"'
+            DYSTOPO_SYNC_DB = (Join-Path $outDir 'areas-server.db') } }
+}
 if ($DryRun) {
+    $as = Get-AreasServer $areasPort $localOut $Out
     [ordered]@{ dryRun = $true; out = $Out; closing = [bool]$closingWhy; closingWhy = $closingWhy; data = $dataPlan
         driveFixtureMissing = $noDrive; refused = $(if ($refusal) { $refusal } else { $null })
+        servers = @([ordered]@{ name = $as.name; port = $as.port; run = [bool]($DeviceServer -eq 'live' -and (Want 'areas')); command = "devtool.bat $($as.argv -join ' ')"; env = $as.env }) # T610
+        areasCeiling = [ordered]@{ sumS = $areasSumS; ceilingS = (Part-Ceiling 'areas'); steps = @($areasSteps.Keys | ForEach-Object { [ordered]@{ step = $_; s = $areasSteps[$_].s; from = $areasSteps[$_].from } }); notRun = $areasNotRun }
         parts = @($runOrder | ForEach-Object { [ordered]@{ name = $_; run = [bool](Want $_) } }) } | ConvertTo-Json -Depth 4 -Compress
     exit $(if ($refusal) { 1 } else { 0 })
 }
@@ -849,7 +899,8 @@ $serial = "emulator-$EmuPort"
 # --- ports: never the coordinator's, never one already in use ----------------------------------------------
 $reserved = @(8765, 8686, 8687)
 $ports = [ordered]@{ 'demo-server' = $BasePort; 'serve' = $BasePort + 1; 'serve-live' = $BasePort + 2; 'firstrun-server' = $BasePort + 3
-    'ui-server' = $BasePort + 4; 'network-server' = $BasePort + 5; 'network-proxy' = $BasePort + 6; 'update-mock' = $BasePort + 7 }
+    'ui-server' = $BasePort + 4; 'network-server' = $BasePort + 5; 'network-proxy' = $BasePort + 6; 'update-mock' = $BasePort + 7
+    'areas-server' = $BasePort + 8 } # T610
 if (-not $NoDevice) { $ports['debug-forward'] = $Port; $ports['release-probe'] = $Port + 1; $ports['bothunits-forward'] = $Port + 2 }
 if (-not $PhonePort) { $PhonePort = $Port + 3 } # T303
 if ($Phone) { $ports['phone-forward'] = $PhonePort }
@@ -862,7 +913,8 @@ if ($BothUnits -and $NoBothUnits) { throw '-BothUnits and -NoBothUnits together'
 # no selected part uses (-BasePort 8760 puts the network part's server on 8765, the coordinator's viewer).
 $portParts = @{ 'demo-server' = @('demo-static'); 'serve' = @('demo-serve'); 'firstrun-server' = @('first-run', 'bothunits')
     'serve-live' = @('live') + $(if ($DeviceServer -eq 'live') { $deviceParts } else { @() })
-    'ui-server' = @('features', 'features-routes', 'permissions'); 'network-server' = @('network'); 'network-proxy' = @('network'); 'update-mock' = @('update')
+    'ui-server' = @('features', 'features-routes', 'permissions', 'upgrade'); 'network-server' = @('network'); 'network-proxy' = @('network'); 'update-mock' = @('update')
+    'areas-server' = $(if ($DeviceServer -eq 'live') { @('areas') } else { @() }) # T610
     'debug-forward' = $deviceParts; 'release-probe' = $deviceParts; 'bothunits-forward' = @('bothunits'); 'phone-forward' = $phoneParts }
 # T191: whether a TCP port is taken. The listener table first; then a bind of the wildcard address with exclusive use,
 # which fails while any socket holds the port: inside the agents' sandbox the table leaves out listeners (a listener
@@ -1110,13 +1162,76 @@ function Describe-EmuLost {
     if ($g.Count) { "the emulator's guard stopped $serial while the part ran: $($g[-1])" }
     else { "$serial stopped while the part ran, not by its guard (no stop line in out\emulator-guard-$Avd.log)" }
 }
+# T610 (finding 2026-12-25-the-app-did-not-answer-once-in-a-search-step): a boot can end with sys.boot_completed and yet be no
+# phone to test on: its graphics never answered the host, so no app drew, `screencap` gave nothing, and the system UI was
+# reported 72 s after the boot. A boot is good only when a whole picture has come and no am_anr line of the event log names the
+# system UI. The line of another app (the messaging app has one after most good boots) is no fault.
+$bootPictureTries = 6 # 5 s apart
+$bootSettleS = 80     # from the end of the boot to the look at the event log
+$bootTries = 3        # the boot and at most two more
+function Find-PictureFault([string]$file) {
+    $b = [byte[]]@()
+    try { $b = [IO.File]::ReadAllBytes($file) } catch { }
+    $text = [Text.Encoding]::GetEncoding(28591).GetString($b)
+    $size = if ($text.Length -ge 24) { [int]$b[18] * 256 + $b[19]; [int]$b[22] * 256 + $b[23] } else { 0, 0 }
+    if ($size[0] -and $size[1] -and $text.StartsWith("$([char]0x89)PNG`r`n$([char]0x1a)`n", [StringComparison]::Ordinal) -and $text.Substring(12, 4) -ceq 'IHDR' -and
+        $text.Substring($text.Length - 8, 4) -ceq 'IEND') { return '' }
+    "no picture from the phone ($(if ($text.Length) { "$($text.Length) bytes that are no whole PNG" } else { 'empty' }))"
+}
+# $bootS: the guest's clock (epoch s) at the boot's end; a line later than $bootSettleS after it is no fault of the boot. Without a time it counts.
+function Find-SystemUiFault([string]$events, [long]$bootS = 0) {
+    if (-not $events.Trim()) { return 'the event log was not read' }
+    foreach ($m in [regex]::Matches($events, '(?m)^[ \t]*(?:(\d{9,})\.)?.*\bam_anr\s*:\s*\[\d+,\d+,com\.android\.systemui[,:\]]')) {
+        $after = if ($bootS -and $m.Groups[1].Success) { [long]$m.Groups[1].Value - $bootS } else { $null }
+        if ($null -eq $after -or $after -le $bootSettleS) { return "the system UI did not respond (am_anr com.android.systemui$(if ($null -ne $after) { ", $after s after the boot" }))" }
+    }
+    ''
+}
+# The check of the boot that has just ended: '' or what is wrong with it. Every wait is bounded; the picture and the event log
+# stay in device\ as <name>.png and <name>-events.log. -Later: only the picture now; Settle-Boot looks at the event log.
+$script:bootPending = $null
+function Test-Boot([string]$name, [switch]$Later) {
+    $boot = @{ name = $name; until = (Get-Date).AddSeconds($bootSettleS); guestS = 0 }
+    if ("$(Tool-Text $adbExe @('-s', $serial, 'shell', 'date', '+%s') 30 -Cleanup)" -match '^\d{9,}$') { $boot.guestS = [long]$Matches[0] }
+    $file = Join-Path $dev "$name.png"
+    foreach ($i in 1..$bootPictureTries) {
+        if ($i -gt 1) { Start-Sleep -Seconds 5 }
+        $null = Run $adbExe @('-s', $serial, 'exec-out', 'screencap', '-p') $file (Join-Path $dev "$name-picture.err.log") -Cleanup -TimeoutS 20
+        $fault = Find-PictureFault $file
+        if (-not $fault) { break }
+    }
+    if ($fault) { return "$fault, $bootPictureTries tries" }
+    if (-not $Later) { return Read-BootEvents $boot }
+    $null = Tool-Text $adbExe @('-s', $serial, 'logcat', '-b', 'events', '-G', '16M') 30 -Cleanup # so that a long part does not push the boot's lines out
+    $script:bootPending = $boot
+    ''
+}
+function Read-BootEvents($boot) {
+    Start-Sleep -Seconds ([math]::Max(0, [math]::Ceiling(($boot.until - (Get-Date)).TotalSeconds)))
+    $argv = @('-s', $serial, 'logcat', '-d', '-b', 'events', '-v', 'epoch')
+    $events = Tool-Text $adbExe $argv 60 -Cleanup
+    if (-not $events) { $events = Tool-Text $adbExe $argv 60 -Cleanup }
+    [IO.File]::WriteAllText((Join-Path $dev "$($boot.name)-events.log"), $events)
+    if ($boot.guestS -and $events -match '(?m)^[ \t]*(\d{9,})\.' -and [long]$Matches[1] -gt $boot.guestS + $bootSettleS) {
+        $script:partNote = (@($script:partNote, "the event log no longer held the first $bootSettleS s after the boot") | Where-Object { $_ }) -join '; ' }
+    Find-SystemUiFault $events $boot.guestS
+}
+# The look at the event log that Test-Boot -Later left: when the part has ended, or before a reboot inside it takes the log away.
+# The fault stays in $script:bootFault until Part reads it. A lost emulator has no log, and is T292's.
+function Settle-Boot {
+    $boot = $script:bootPending; $script:bootPending = $null
+    if ($boot -and $null -ne (Read-EmuPrivate)) { $script:bootFault = Read-BootEvents $boot }
+}
+# end T610
 # Before a device part or tour run: reboots the sweep's own emulator when it is past -EmuRebootGB or gone. Returns
 # @{ Ok; Note }: Note is the reboot's line ('' when none was needed); Ok false when the reboot failed.
 # T292: -Retry <reason> reboots whatever the private bytes: the part is run again after a device-class failure, and a fresh
 # boot is the state its first run should have had.
 # T492: -InPart, a reboot at a step boundary inside a part: always -BootOnly (the guest's disk keeps the builds, their
 # data and the part's packs; a full boot's install and push would undo what the part set up, two-maps' fixture among it).
-function Ensure-Emulator([string]$before, [string]$Retry = '', [switch]$InPart) {
+# T610: every boot is checked (Test-Boot); a bad one is stopped and booted again, at most $Tries boots in all, then the reboot has failed.
+# -Later (Part, before a part's first run): the look at the event log waits for the part's end; $script:bootLeft boots are left then.
+function Ensure-Emulator([string]$before, [string]$Retry = '', [switch]$InPart, [int]$Tries = $bootTries, [switch]$Later) {
     if ($script:emuBroken) { return @{ Ok = $false; Note = $script:emuBroken } }
     if (-not $script:emulatorStarted) { return @{ Ok = $true; Note = '' } } # one the sweep did not boot is left as it is
     $b = Read-EmuPrivate
@@ -1126,6 +1241,7 @@ function Ensure-Emulator([string]$before, [string]$Retry = '', [switch]$InPart) 
     $n = $script:emuReboots
     $sw = [Diagnostics.Stopwatch]::StartNew()
     Write-Host "[sweep] rebooting $serial before ${before}: $why"
+    Settle-Boot # T610: a reboot inside a part
     $null = Run 'powershell.exe' ($emuArgs + @('-Stop')) (Join-Path $dev "emu-reboot$n-stop.log") (Join-Path $dev "emu-reboot$n-stop.err.log") -Cleanup -TimeoutS 300
     # Two tries, each after 60 s (the finding of 2026-11-05: a boot within about 10 s of a kill can exit at once; 60 s
     # worked). In T233's measuring run one boot 60 s after a stop found the console ports listening again although the
@@ -1133,17 +1249,28 @@ function Ensure-Emulator([string]$before, [string]$Retry = '', [switch]$InPart) 
     $bootArgs = if ($InPart -or $script:emuPhase -eq 'release') { @('-BootOnly') } else { @('-Dem', $dem, '-Osm', $osm, '-Server', $deviceServerArg) }
     $fails = @()
     $after = $null
-    foreach ($try in 1, 2) {
+    $failed = 0
+    foreach ($try in 1..$Tries) {
         Start-Sleep -Seconds 60
         $w = Wait-ConsolePorts $EmuPort $Avd
         $log = Join-Path $dev "emu-reboot$n-$try"
         $c = if ($w) { $w } else { Run 'powershell.exe' ($emuArgs + $bootArgs) "$log.log" "$log.err.log" -Cleanup -TimeoutS (1500 + $slotWaitS) } # T375: plus the wait for its slot
         $after = Read-EmuPrivate
-        if ("$c" -eq '0' -and $null -ne $after) { break }
+        if ("$c" -eq '0' -and $null -ne $after) {
+            $script:bootLeft = $Tries - $try
+            $bad = Test-Boot "emu-reboot$n-$try" -Later:($Later -and $script:bootLeft -gt 0) # T610: the last boot is waited for
+            if (-not $bad) { break }
+            $fails += "try ${try}: a bad boot, $bad"
+            Write-Host "[sweep] reboot of $serial, $($fails[-1])"
+            $after = $null
+            if ($try -lt $Tries) { $null = Run 'powershell.exe' ($emuArgs + @('-Stop')) "$log-stop.log" "$log-stop.err.log" -Cleanup -TimeoutS 300 }
+            continue
+        }
         $first = @(Get-Content "$log.err.log" -ErrorAction SilentlyContinue | Where-Object { $_ -match '\S' }) | Select-Object -First 1
         $fails += "try $try$(if ($w) { ": $w" } else { ": android-emu.ps1 exit $c$(if ($first) { " ($($first.Trim()))" }), device\emu-reboot$n-$try.err.log; console ports held by $(Describe-PortHolder @($EmuPort, ($EmuPort + 1)) $EmuPort)" })"
         Write-Host "[sweep] reboot of $serial, $($fails[-1])"
         $after = $null
+        if (++$failed -ge 2) { break } # T233's two tries for a boot that does not come up
     }
     if ($null -eq $after) {
         $script:emuBroken = "the reboot of $serial before $before ($why) failed: $($fails -join '; ')"
@@ -1181,13 +1308,13 @@ function Ensure-Emulator([string]$before, [string]$Retry = '', [switch]$InPart) 
 # Inside a part, between two runs that each grow the emulator by about as much as a part (the device tour's runs, and
 # first-run's two installs): the same check, its reboot's minutes moving the part's deadline on, as the release build's
 # do. The reboot's line goes on the part's steps.tsv line. Returns false when the reboot failed.
-function Ensure-EmulatorBetween([string]$before, [switch]$InPart, [switch]$Full) {
+function Ensure-EmulatorBetween([string]$before, [switch]$InPart, [switch]$Full, [string]$Retry = '', [int]$Tries = $bootTries) {
     # T555 (finding 2026-12-14, and wave 59's closing sweep): the part's deadline is off while the reboot runs, as the release
     # build's is. Before, a reboot that began within about 150 s of the deadline met it in its own adb calls (the guest's
     # uptime poll, Tool-Text without -Cleanup): the ceiling counted the reboot's minutes so far, killed that adb, not the
     # part's program, and left the part's android-ui.py running on as an orphan waiting for the reboot's answer.
     $savedDeadline = $script:partDeadline; $script:partDeadline = $null; $tb = Get-Date
-    try { $r = Ensure-Emulator $before -InPart:$InPart }
+    try { $r = Ensure-Emulator $before -Retry $Retry -InPart:$InPart -Tries $Tries }
     finally { if ($savedDeadline) { $moved = (Get-Date) - $tb; $script:partDeadline = $savedDeadline + $moved; $script:partMovedS += $moved.TotalSeconds } } # T528: not counted
     if ($savedDeadline -and $r.Note) { $script:partReboots++ } # T555: the restarts inside the part, on its line
     if ($r.Note) { $script:partNote = (@($script:partNote, $r.Note) | Where-Object { $_ }) -join '; ' }
@@ -1428,12 +1555,13 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
     # T292: a device part whose first run failed for the machine's sake (Get-RetryReason) is run once more, after a reboot
     # of the sweep's emulator, with a fresh ceiling; each run has its steps.tsv line, the first one saying why it was retried.
     $retry = $null
+    $script:bootFault = ''; $tries = $bootTries # T610
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         $rebootNote = ''
         $dialogNote = ''
         $screenNote = ''
         if ($device -and $name -ne 'device-boot') {
-            $r = Ensure-Emulator $name $(if ($retry) { $retry.reason } else { '' })
+            $r = Ensure-Emulator $name $(if ($retry) { $retry.reason } else { '' }) -Tries $tries -Later:(-not $retry)
             if (-not $r.Ok) { Step $name 'error' 0 $r.Note; return $false }
             $rebootNote = $r.Note
             # T498: another app's error dialog closed first (a note, never a red; a check that fails is a note too).
@@ -1493,6 +1621,10 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
             $emuEnd = Read-EmuPrivate
             $script:emuWatch = $false
             if (-not $script:emuLost -and $script:emuSeen -and $null -eq $emuEnd -and $name -ne 'device-boot') { $script:emuLost = Describe-EmuLost }
+            # T610: a part that ran on a bad boot does not count, green or red: as with a lost emulator it is run once more (T292).
+            Settle-Boot
+            if ($script:bootFault -and -not $script:emuLost) { $script:emuLost = "a bad boot of $serial, seen while the part ran: $($script:bootFault)"; $tries = $script:bootLeft }
+            $script:bootFault = ''
             if ($script:emuLost) {
                 $how = if ($script:emuLost -match 'guard stopped') { 'guard-stop' } else { 'emulator-gone' }
                 $rest = if ("$code" -eq 'error') { $note.Replace($script:emuLost, '').TrimStart(';', ' ') } else { (@("the part's own result: $code", $note) | Where-Object { $_ }) -join '; ' }
@@ -1853,9 +1985,11 @@ try {
     # T436: roads-fitness runs devtool roads-survey
     if (Want 'roads-fitness') { $needDevtool = @($needDevtool) + 'roads-fitness' }
     # end T436
+    $script:devtoolBuilt = '' # T610: the commit the install was built from, by this sweep
     if ($needDevtool) {
         $code = Run $gradle @(':devtool:installDist') (Join-Path $Out 'devtool-install.log') (Join-Path $Out 'devtool-install.err.log')
         if ($code -ne 0) { Write-Host "[sweep] :devtool:installDist failed (exit $code); devtool parts will fail" }
+        else { $script:devtoolBuilt = $meta.commit }
     }
 
     # T436: layer B's fitness line (ADR 0073 task 5): one z7 region surveyed under the source's build stamp, judged against
@@ -1925,12 +2059,12 @@ try {
     $dev = Join-Path $Out 'device'
     New-Item -ItemType Directory -Force $dev | Out-Null
     # T492: the reboot at a step boundary, for the parts' programs (tools\android_emu_reboot.py; Answer-RebootRequest). Its
-    # wait: two tries of a stop, 60 s and a boot that may wait for its slot, as Ensure-Emulator's ceilings give them.
+    # wait: Ensure-Emulator's tries, each a stop, 60 s, a boot that may wait for its slot and its check (T610), by their ceilings.
     $script:rebootRequestFile = Join-Path $dev 'emu-reboot-request.json'
     $script:rebootDoneFile = Join-Path $dev 'emu-reboot-done.json'
     Remove-Item -LiteralPath $script:rebootRequestFile, $script:rebootDoneFile -Force -ErrorAction SilentlyContinue
     $env:DYSTOPO_EMU_REBOOT = ([ordered]@{ serial = $serial; lineGB = $EmuRebootGB; lockFile = $emuLockFile; request = $script:rebootRequestFile
-        done = $script:rebootDoneFile; timeoutS = 300 + 2 * (60 + 1500 + $slotWaitS) } | ConvertTo-Json -Compress)
+        done = $script:rebootDoneFile; timeoutS = 300 + $bootTries * (60 + 1500 + $slotWaitS + 600) } | ConvertTo-Json -Compress)
     $emuArgs = @('-ExecutionPolicy', 'Bypass', '-File', 'tools\android-emu.ps1', '-Avd', $Avd, '-EmuPort', "$EmuPort", '-Port', "$Port", '-Owner', "sweep-$Date")
     if ($AvdHome) { $emuArgs += @('-AvdHome', $AvdHome) }
     $emuArgs += $emuMemoryArgs
@@ -1980,6 +2114,15 @@ try {
             $script:partNote = (@($script:partNote, 'emulator cap reached: see device\emu.err.log for the holders') | Where-Object { $_ }) -join '; '
             $script:emulatorStarted = $false
             return 'cap-refused'
+        }
+        # T610: a boot that is no phone to test on is done again by the reboot's own way, at most twice; its reasons are on this line.
+        if ("$c" -eq '0') {
+            $fault = if ($already) { '' } else { Test-Boot 'device-boot' }
+            if ($fault) {
+                Write-Host "[sweep] a bad boot of ${serial}: $fault"
+                $r = Ensure-EmulatorBetween 'device-boot' -Retry $fault -Tries ($bootTries - 1) -Full
+                if (-not $r.Ok) { return 'error' } # the note names each boot's fault
+            }
         }
         $c
     }
@@ -2106,18 +2249,52 @@ try {
         # no line here. The phone downloads from the sweep's live server; without one there is nothing it may load, so it is skipped.
         # Its held view runs in airplane mode, which outlives a kill (its ceiling, the guard) and a reboot: -After turns the
         # network on for the release parts, on an emulator booted again first when the part lost it.
-        function Restore-AreasNetwork([string]$partExit) {
+        function Restore-AreasNetwork([string]$partExit, [string]$part = 'areas') { # T573b: name lookup too, which upgrade and update switch off
             if ($partExit -eq 'skip') { return @{ Ok = $true; Note = '' } }
             $boot = ''
-            if ($null -eq (Read-EmuPrivate)) { $e = Ensure-Emulator 'the areas network restore'; $boot = "$($e.Note)"; if (-not $e.Ok) { return @{ Ok = $false; Note = "areas network restore: no emulator ($boot)" } } }
-            $c = Run $py @('-I', 'tools/two-maps-fixture.py', 'network', '--serial', $serial, 'on') (Join-Path $Out 'areas-network.log') (Join-Path $Out 'areas-network.err.log') -Cleanup -TimeoutS 120
+            if ($null -eq (Read-EmuPrivate)) { $e = Ensure-Emulator "the $part network restore"; $boot = "$($e.Note)"; if (-not $e.Ok) { return @{ Ok = $false; Note = "$part network restore: no emulator ($boot)" } } }
+            $c = Run $py @('-I', 'tools/two-maps-fixture.py', 'network', '--serial', $serial, 'on') (Join-Path $Out "$part-network.log") (Join-Path $Out "$part-network.err.log") -Cleanup -TimeoutS 120
             $ok = "$c" -eq '0'
-            @{ Ok = $ok; Note = "areas network restore: $(if ($ok) { 'ok' } else { "failed (exit $c, areas-network.log)" })$(if ($boot) { " after $boot" })" }
+            @{ Ok = $ok; Note = "$part network restore: $(if ($ok) { 'ok' } else { "failed (exit $c, $part-network.log)" })$(if ($boot) { " after $boot" })" }
+        }
+        # T610: a map's routing pieces as /route/status has them: complete, building (or not yet known), or none (a server without them).
+        function Find-PiecesState([string]$json, [string]$vector) {
+            $j = try { $json | ConvertFrom-Json } catch { $null }
+            if (-not $j) { return 'building' }
+            if (-not $j.pieces -or -not $j.pieces.enabled) { return 'none' }
+            if (@($j.pieces.packs | Where-Object { $_.vector -eq $vector -and $_.complete -eq $true }).Count) { 'complete' } else { 'building' }
+        }
+        function Wait-MapPieces([int]$port, [string]$vector, [int]$timeoutS) {
+            $t = Get-Date
+            while ($true) {
+                $text = try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 "http://127.0.0.1:$port/route/status").Content } catch { '' }
+                $state = Find-PiecesState "$text" $vector
+                $s = [math]::Round(((Get-Date) - $t).TotalSeconds)
+                if ($state -eq 'complete') { return "the routing pieces of $vector complete after $s s" }
+                if ($state -eq 'none') { return "the server has no routing pieces, so server-pieces cannot run" }
+                if ($s -ge $timeoutS) { return "the routing pieces of $vector not complete after $s s, so server-pieces cannot run" }
+                Start-Sleep -Seconds 2
+            }
+        }
+        # Starts the server of Get-AreasServer from the install this sweep built, and leaves on the part's line what it holds.
+        function Start-AreasServer {
+            # An older install answers no /route/piece, and its figures would be another commit's.
+            if (-not $script:devtoolBuilt) { throw "refused: devtool was not built from the swept commit $($meta.commit) (devtool-install.err.log), and an older install is not used" }
+            $as = Get-AreasServer $areasPort $localOut $Out
+            Start-Server 'areas-server' $devtool $as.argv $as.port '/stats' 180 $as.env
+            # Asked once, it knows from its own copy which build of the vector map it holds; until then it reports every tile as lacking.
+            $held = try { "$(((Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 "http://127.0.0.1:$($as.port)/version").Content | ConvertFrom-Json).osm)" } catch { '' }
+            $pieces = Wait-MapPieces $as.port 'rainier-outdoors.pmtiles' 300
+            $script:partNote = "server $($as.phone) of its own (devtool of $($script:devtoolBuilt), cut off from the public map host; $(if ($held) { "map $held" } else { 'its /version names no map' }); $pieces)"
+            $as
         }
         $null = Part 'areas' {
             if ($DeviceServer -ne 'live') { $script:partNote = "no server of the sweep's own (-DeviceServer $DeviceServer)"; return 'skip' }
-            Run $py @('-I', 'tools/areas-part.py', '--serial', $serial, '--port', "$Port", '--server', $deviceServerArg,
-                '--out', (Join-Path $Out 'areas\areas.json')) (Join-Path $Out 'areas.json') (Join-Path $Out 'areas.err.log')
+            try {
+                $as = Start-AreasServer # T610: its own, not the debug parts'
+                Run $py @('-I', 'tools/areas-part.py', '--serial', $serial, '--port', "$Port", '--server', $as.phone,
+                    '--out', (Join-Path $Out 'areas\areas.json')) (Join-Path $Out 'areas.json') (Join-Path $Out 'areas.err.log')
+            } finally { Stop-Server 'areas-server' }
         } -After { param($code) Restore-AreasNetwork $code }
         # end T571
         Stop-Server 'device-server' # T105: the debug parts are done; the release build has no server unless a part types one
@@ -2232,9 +2409,17 @@ try {
             $abi = Tool-Text $adbExe @('-s', $serial, 'shell', 'getprop', 'ro.product.cpu.abi')
             # Alpha releases since v0.1.4 ship only the universal APK (owner's policy 2026-10-11); older ones have per-ABI files too.
             $prev = Get-PreviousApk $tag $prevDir @("*-$abi.apk", '*-universal.apk') (Join-Path $ui 'previous') # T91: pinned and checked
-            Run $py (@('-I', 'tools/android-ui.py', 'upgrade', '--serial', $serial, '--prev-apk', $prev.FullName, '--apk', (Release-Apk $serial), '--dem', $dem, '--osm', $osm,
-                    '--label', $tag, '--out', (Join-Path $ui 'upgrade')) + $knownArgs) (Join-Path $Out 'upgrade.json') (Join-Path $Out 'upgrade.err.log')
-        }
+            # T572b: the area it downloads before the upgrade comes from a server of its own; without one the area steps are skipped.
+            $upServer = ''
+            try {
+                Start-Server 'upgrade-server' (Join-Path $repo 'server\build\install\server\bin\server.bat') @('--config', (Server-Config (Join-Path $ui 'upgrade-server') ($BasePort + 4) @($dem, $osm))) ($BasePort + 4) '/healthz' 180
+                $upServer = "http://$(Lan-Address):$($BasePort + 4)"
+            } catch { $script:partNote = "$($script:partNote) no server for the area steps: $($_.Exception.Message)".Trim() }
+            try {
+                Run $py (@('-I', 'tools/android-ui.py', 'upgrade', '--serial', $serial, '--prev-apk', $prev.FullName, '--apk', (Release-Apk $serial), '--dem', $dem, '--osm', $osm,
+                        '--label', $tag, '--out', (Join-Path $ui 'upgrade')) + @(if ($upServer) { '--server'; $upServer }) + $knownArgs) (Join-Path $Out 'upgrade.json') (Join-Path $Out 'upgrade.err.log')
+            } finally { Stop-Server 'upgrade-server' }
+        } -After { param($code) Restore-AreasNetwork $code 'upgrade' }
         $null = Part 'background' {
             Build-Release
             Run $py (@('-I', 'tools/android-ui.py', 'background', '--serial', $serial, '--apk', (Release-Apk $serial), '--dem', $dem, '--osm', $osm,
@@ -2270,7 +2455,7 @@ try {
             Run $py (@('-I', 'tools/android-ui.py', 'update', '--serial', $serial, '--prev-apk', $prev.FullName, '--apk', (Join-Path $udir 'current.apk'),
                     '--new-apk', (Join-Path $udir 'next.apk'), '--mock-port', "$($BasePort + 7)", '--dem', $dem, '--osm', $osm,
                     '--label', $tag, '--out', $udir) + $knownArgs) (Join-Path $Out 'update.json') (Join-Path $Out 'update.err.log')
-        }
+        } -After { param($code) Restore-AreasNetwork $code 'update' }
         $null = Part 'matrix' {
             Build-Release
             $worst = 0

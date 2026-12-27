@@ -187,6 +187,7 @@ class GraphBuildsTest {
         assertEquals("No route" to AREA_BUILDING, says("failed", AREA_BUILDING), "nothing waits for it any more")
         assertEquals("No route" to askEndedLine(GraphBuilds.End.CANCELLED, found = false), says("failed", askEndedLine(GraphBuilds.End.CANCELLED, found = false)))
         assertEquals("No route" to "No trail near the start", says("failed", "No trail near the start", 1 to 2), "another reason, and another route's pieces")
+        assertEquals("Route not planned" to MEMORY_SHORT, says("failed", MEMORY_SHORT), "T578d: there may well be a route")
         // A route stands: its own name heads the card.
         assertEquals(null to WAY_PREPARING, says("route", WAY_PREPARING, 1 to 2))
         assertEquals(null to "Planning again...", says("route", WAY_PREPARING, again = true))
@@ -339,6 +340,16 @@ class GraphBuildsTest {
 
     private fun waiting(planId: String? = "r1", line: String = WAY_PREPARING, standing: Any? = 1, course: RouteSteps.Course = RouteSteps.Course(1)) = ReplanWait(RouteAsk.ID, ROUTE_ASK_NAME, a1, b1, TravelMode.HIKE, "Route", planId, line, standing = standing, course = course)
 
+    /** T573b: a route that a running download's ground was missing for is planned again when that ends, once, and not where nothing came. */
+    @Test
+    fun aRouteIsPlannedAgainWhenTheDownloadOnItsWayEnds() {
+        fun wait(brings: Boolean) = ReplanWait(GraphBuilds.downloadId("a0001"), ROUTE_ASK_NAME, a1, b1, TravelMode.HIKE, "Route", null, "No route", blamed = false, standing = 1, brings = brings)
+        fun did(brings: Boolean, now: Any?) = Phone(card(phase = "failed", plan = null), pieces = now).also { it.settling.settle(wait(brings), GraphBuilds.End.READY) }.did
+        assertEquals(listOf("plan", "shown"), did(brings = true, now = 2))
+        assertEquals(listOf("downloaded"), did(brings = true, now = 1))
+        assertEquals(listOf("downloaded"), did(brings = false, now = 2))
+    }
+
     @Test
     fun aRouteIsNotReplacedUntilNavigationHasEnded() {
         val p = Phone(card(busy = true), pieces = 2)
@@ -404,6 +415,7 @@ class GraphBuildsTest {
         assertEquals(WAY_UNBUILT, keptLine(packBuildingLine("Rainier")))
         assertEquals(MAP_UPDATED, keptLine(MAP_UPDATED))
         assertNull(keptLine(null))
+        for (line in listOf(WAY_PREPARING, MAP_UPDATED, null)) assertEquals("Not enough free memory to look for a better route", keptLine(line, short = true), "T578d: it was prepared, and the memory was short")
     }
 
     @Test

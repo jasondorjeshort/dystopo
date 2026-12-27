@@ -251,14 +251,22 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
 
     LaunchedEffect(refresh) {
         while (true) {
-            val i = withContext(Dispatchers.IO) { offlineMapInputs(app) }
+            val (i, held) = withContext(Dispatchers.IO) { offlineMapInputs(app).let { it to io.github.jasondorjeshort.dystopo.app.areas.heldOf(it) } }
             inputs = i
             val now = OfflineMapList.rows(i.copy(records = Areas.list, removals = Areas.removals))
-            AreaOutlines.show(Areas.list, now) // T235: every row's outline, a pack with no record by its bounds; T366: each by its row's level and off state
+            AreaOutlines.show(Areas.list, now, held) // T576: and its squares that could not be fetched; T235: every row's outline, a pack with no record by its bounds; T366: each by its row's level and off state
             io.github.jasondorjeshort.dystopo.app.Foreground.delay(if (now.any { it.tone == OfflineMapList.Tone.BUSY }) 700 else 1500) // T150: paused in the background
         }
     }
     LaunchedEffect(rows.size) { PacksUi.localRows = rows.size }
+    LaunchedEffect(Areas.rowWanted, yours.size, byApp.size) { // T576: a tap on the map asked for a row
+        val id = Areas.rowWanted ?: return@LaunchedEffect
+        val own = yours.indexOfFirst { it.recordId == id }
+        val app = byApp.indexOfFirst { it.recordId == id }
+        val first = ITEMS_BEFORE_ROWS + 1
+        if (own >= 0) listState.scrollToItem(first + own) else if (app >= 0) listState.scrollToItem(first + maxOf(1, yours.size) + 2 + app) else return@LaunchedEffect
+        Areas.rowWanted = null
+    }
     LaunchedEffect(listState.firstVisibleItemIndex) { PacksUi.firstVisibleItem = listState.firstVisibleItemIndex }
     // T235: the catalog opens with "From server" at the top of the lower list (T222's note: at font scale 2.0 its header sat
     // clipped below the window until the list scrolled). Rows that load above it later keep it there (the list keeps its key).
@@ -337,7 +345,7 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
             item(key = "pickers") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     PickerButton(CHOOSE_COUNTRY) { AreaPicker.openCountries() }
-                    PickerButton(DRAW_AREA) { AreaPicker.startDraw(null) }
+                    PickerButton(DRAW_AREA) { message = if (AreaPicker.startDraw(null)) null else io.github.jasondorjeshort.dystopo.app.online.OnlineUi.VIEW_CROSSES } // T574: at the 180th meridian it says why
                 }
             }
             item(key = "yours-heading") { SectionHeading(OfflineMapList.YOUR_AREAS) } // T421

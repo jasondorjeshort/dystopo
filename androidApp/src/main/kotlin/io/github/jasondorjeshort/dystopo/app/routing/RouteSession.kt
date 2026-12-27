@@ -435,26 +435,55 @@ object RouteSession {
         fromAs: RouteOrigin.End? = null, toAs: RouteOrigin.End? = null,
     ): RouteResult {
         waitingFor = -1
-        setEnds(fromAs ?: RouteOrigin.End(fromLat, fromLon), toAs ?: RouteOrigin.End(toLat, toLon))
+        val f = fromAs ?: RouteOrigin.End(fromLat, fromLon)
+        val t = toAs ?: RouteOrigin.End(toLat, toLon)
+        // T578d: the route shown, when this asks for the same way: it comes back if there is not the memory to plan it again.
+        shown = plan?.takeIf { phase == "route" }?.let { ShownRoute(it, fromEnd, toEnd, fuel, avoided, tripKind, kindReason, everyday, awaited) }?.takeIf { it.sameWay(f, t, travel, AppSettings.drivePreference) }
+        setEnds(f, t)
         everydayPoints = null
         val byMode = TripKinds.byMode(travel)
         // T276: no foot chip is lit while a route on foot is planning; the other modes' kind is their own.
-        dropCompare() // T285: the comparison of the route before is dropped
+        if (shown == null) dropCompare() // T285: the comparison of the route before is dropped; T578d: not yet where that may come back
         ui { phase = "planning"; mode = travel; plan = null; fuel = null; avoided = null; tripKind = byMode; kindReason = byMode?.let { KindReason.MODE }; message = PLANNING_ROUTE; fromOpen = false }
         overlay.show(null, start, end)
         val a = answer(fromLat, fromLon, toLat, toLon, travel, name, waitMs, fromAs, toAs)
         awaited = a.awaited // before the card shows it
         a.notReady?.let { e ->
+            dropCompare()
             uiq.publish(PUBLISH_MS) { phase = "failed"; message = a.line }
             waitForBuilds(a, null, travel, name) // T559 (2)
             throw e
         }
-        val found = a.result as? RouteResult.Found
-        if (found == null) {
-            failed(a.result as RouteResult.Failed)
-            waitForBuilds(a, null, travel, name)
-            return a.result
+        return PlanEnd(object : PlanEnd.On {
+            override fun found(p: PlannedRoute) = found(p, a, travel, name, fromLat, fromLon, toLat, toLon)
+            override fun putBack(s: ShownRoute, line: String) = RouteSession.putBack(line)
+            override fun failed(r: RouteResult.Failed) { RouteSession.failed(r) }
+            override fun wait(planId: String?, line: String?) = waitForBuilds(a, planId, travel, name, line)
+        }).end(a.result!!, a.line, shown)
+    }
+
+    /** T578d: the route shown before a plan of the same way, until that ends ([ShownRoute]); a comparison that ends meanwhile is noted here. */
+    @Volatile private var shown: ShownRoute? = null
+
+    /** T578d: the card as it was before the plan, with [line]; its saved file was not touched, the camera stays, and no second plan is started. */
+    private fun putBack(line: String) {
+        val s = shown ?: return
+        setEnds(s.from, s.to)
+        awaited = s.awaited
+        everydayPoints = if (s.everyday) s.plan.route.points else null
+        uiq.publish(PUBLISH_MS) {
+            val last = shown ?: s // with a comparison that ended meanwhile
+            phase = "route"; plan = s.plan; fuel = last.fuel; avoided = last.avoided; tripKind = s.kind; kindReason = s.reason; message = line
+            shown = null
         }
+        overlay.show(s.plan.route.points, null, null, s.plan.layers)
+    }
+
+    /** A plan's route [p] made the card's, and what follows from it. */
+    private fun found(p: PlannedRoute, a: Answer, travel: TravelMode, name: String, fromLat: Double, fromLon: Double, toLat: Double, toLon: Double) {
+        val found = RouteResult.Found(p)
+        shown = null
+        dropCompare() // T285: of the route before
         failure = null
         val kind = TripKinds.of(found.plan, tappedKind) // T276: the mode's, the tapped chip's, or the guess
         kindFor(found.plan, kind)
@@ -470,7 +499,6 @@ object RouteSession {
         // T49: show the whole route. T114: once the finished card has been measured (it grows by the numbers, the
         // trails and the actions after planning, and the fit used to leave the start, the phone's position, under it).
         main.postDelayed({ if (plan === found.plan) fitCamera(found.plan) }, FIT_AFTER_MS)
-        return found
     }
 
     /**
@@ -480,6 +508,9 @@ object RouteSession {
     private class Answer(val result: RouteResult?, val line: String?, val waits: List<Pair<String, String>> = emptyList(), val notReady: RoutePlanner.NotReady? = null) {
         /** T578b: the blocks to build once the download that [waits] names has ended ([RouteSteps.Outcome.loading]). */
         var loading: Set<Square> = emptySet()
+
+        /** T573b: of [waits] the download that still brings ground on the way ([RoutePieces.coming]): the route is planned again when it ends, and the card does not speak of it. */
+        var brings: String? = null
 
         /** T578b: what the phone had when this was planned ([RoutePlanner.standing]). */
         var standing: Any? = null
@@ -491,7 +522,7 @@ object RouteSession {
         val blamed: Boolean get() = notReady != null || (result as? RouteResult.Failed)?.details?.get("reason") == "area-building"
 
         /** T578c: [line], when a build goes on after which the app plans the route again; null when nothing is waited for, or the failure has a reason of its own. */
-        val awaited: String? get() = line.takeIf { blamed && waits.isNotEmpty() }
+        val awaited: String? get() = line.takeIf { blamed && waits.any { it.first != brings || loading.isNotEmpty() } }
     }
 
     /** [worded], and what the route waits for of a download at work under it. */
@@ -501,10 +532,12 @@ object RouteSession {
     ): Answer {
         var loading: Map<Square, String> = emptyMap()
         var course = before
+        val brings = runCatching { RoutePieces.coming(fromLat to fromLon, toLat to toLon) }.getOrNull()?.let(GraphBuilds::downloadId) // before the plan, as it may end meanwhile
         val standing = runCatching { RoutePlanner.standing() }.getOrNull() // before the plan: a build that ends during it changes this
         val a = worded(fromLat, fromLon, toLat, toLon, travel, name, waitMs, fromAs, toAs, asks, before) { loading = it.loading; course = it.course }.also { it.standing = standing; it.course = course }
-        if (loading.isEmpty() || a.waits.any { it.first == RouteAsk.ID }) return a // its own pieces come first, and it looks again then
-        return Answer(a.result, a.line, a.waits + loading.values.toSet().map { GraphBuilds.downloadId(it) to ROUTE_ASK_NAME }, a.notReady).also { it.loading = loading.keys; it.standing = standing; it.course = course }
+        val ends = loading.values.map(GraphBuilds::downloadId).toSet() + listOfNotNull(brings)
+        if (ends.isEmpty() || a.waits.any { it.first == RouteAsk.ID }) return a // its own pieces come first, and it looks again then
+        return Answer(a.result, a.line, a.waits + ends.map { it to ROUTE_ASK_NAME }, a.notReady).also { it.loading = loading.keys; it.brings = brings; it.standing = standing; it.course = course }
     }
 
     /** Plans and words the answer; touches neither the card, the saved route, the line nor the camera. Blocking. */
@@ -515,6 +548,10 @@ object RouteSession {
         fun no(f: RouteResult.Failed, waits: List<Pair<String, String>> = emptyList()) = Answer(f, f.message, waits)
         val planned = try {
             RoutePlanner.planned(fromLat, fromLon, toLat, toLon, travel, name, waitMs, asks = asks, before = before)
+        } catch (e: OutOfMemoryError) {
+            // T578d: outside the search ([LongRoutes.held]): in what a plan opens before it.
+            LongRoutes.free()
+            return no(LongRoutes.memoryShort(mapOf("outOfMemory" to true)))
         } catch (e: AreaRouting.DiscRefused) {
             // T432 (ADR 0073): an end's disc does not fit the heap even at 1 km.
             return no(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, DISC_TOO_DENSE, mapOf("reason" to "disc-refused", "disc" to e.plan.json())))
@@ -549,7 +586,8 @@ object RouteSession {
         // T578b: the route's own pieces come first, so where they are being built the route waits for them alone.
         val waits = planned.ask?.let { listOf(RouteAsk.ID to ROUTE_ASK_NAME) } ?: listOfNotNull(planned.packBuilding?.let { it to planned.packName.orEmpty() }, planned.areaBuilding?.let { it.id to it.name })
         val r = planned.result
-        if (r !is RouteResult.Failed) return Answer(r, foundLine(planned.changed, planned.ask != null, planned.packName, planned.areaBuilding?.name, planned.unbuilt), waits)
+        if (r !is RouteResult.Failed) return Answer(r, foundLine(planned.changed, planned.ask != null, planned.packName, planned.areaBuilding?.name, planned.unbuilt, planned.short), waits)
+        if (LongRoutes.short(r)) return no(r) // T578d: nothing that is being built would lift it
         // T114: an end that is the phone's position, off the network, is said so ("of your location").
         var result: RouteResult.Failed = r
         val drive = travel == TravelMode.DRIVE
@@ -593,6 +631,11 @@ object RouteSession {
         val token = compareToken.get()
         compareWorker.execute {
             if (token != compareToken.get()) { lastCompare = linkedMapOf("routeId" to p.route.id, "dropped" to "queued"); return@execute }
+            if (shown?.plan === p) { // T578d: the same way is planned now: no second search beside it, and none after it where [p] comes back
+                lastCompare = linkedMapOf("routeId" to p.route.id, "dropped" to "queued")
+                ui { if (token == compareToken.get()) noteFuel(p, first.copy(state = LineState.NONE)) }
+                return@execute
+            }
             val t0 = android.os.SystemClock.elapsedRealtime()
             val r = runCatching { RoutePlanner.planLeastTime(fromLat, fromLon, toLat, toLon) }
             val ms = android.os.SystemClock.elapsedRealtime() - t0
@@ -605,8 +648,16 @@ object RouteSession {
             lastCompare = linkedMapOf("routeId" to p.route.id, "ms" to ms, "searchBytes" to bytes, "expanded" to found?.expanded, "dropped" to if (dropped) "running" else null, "comparison" to done.json())
             Log.i(RoutePlanner.TAG, "least-time comparison of ${p.route.id}: ${done.percent} %, ${done.minutes} min, $ms ms, $bytes search bytes" + if (dropped) " (dropped)" else "")
             if (dropped) return@execute
-            ui { if (plan === p && token == compareToken.get()) fuel = SessionFuel(p.route.id, done) }
+            ui {
+                if (token != compareToken.get()) return@ui
+                noteFuel(p, done)
+            }
         }
+    }
+
+    /** [c] made [p]'s comparison: on the card, or in [shown] while the same way is planned again (T578d). Main thread. */
+    private fun noteFuel(p: PlannedRoute, c: FuelComparison) {
+        if (plan === p) fuel = SessionFuel(p.route.id, c) else shown = shown?.let { if (it.plan === p) it.copy(fuel = SessionFuel(p.route.id, c)) else it }
     }
 
     /**
@@ -616,12 +667,15 @@ object RouteSession {
     private fun avoidLater(p: PlannedRoute, fromLat: Double, fromLon: Double, toLat: Double, toLon: Double) {
         val token = compareToken.get()
         compareWorker.execute {
-            if (token != compareToken.get()) return@execute
+            if (token != compareToken.get() || shown?.plan === p) return@execute // T578d: nor beside a plan of the same way
             val c = runCatching { RoutePlanner.avoidedCheck(p, fromLat, fromLon, toLat, toLon) }
             lastAvoided = linkedMapOf<String, Any?>("routeId" to p.route.id) + (c.getOrNull()?.json() ?: mapOf("outcome" to "error", "error" to c.exceptionOrNull()?.message))
             val a = c.getOrNull()?.avoided ?: return@execute
             Log.i(RoutePlanner.TAG, "route ${p.route.id} avoids ${a.road} (${a.reason}, ratio ${a.ratio})")
-            ui { if (plan === p && token == compareToken.get()) avoided = SessionAvoided(p.route.id, a) }
+            ui {
+                if (token != compareToken.get()) return@ui
+                if (plan === p) avoided = SessionAvoided(p.route.id, a) else shown = shown?.let { if (it.plan === p) it.copy(avoided = SessionAvoided(p.route.id, a)) else it } // T578d
+            }
         }
     }
 
@@ -654,7 +708,7 @@ object RouteSession {
         val s = fromEnd ?: return
         val e = toEnd ?: return
         for ((id, build) in a.waits) {
-            val w = ReplanWait(id, build, s, e, travel, name, planId, line, blamed = planId != null || a.blamed, blocks = if (GraphBuilds.isDownload(id)) a.loading else emptySet(), standing = a.standing, course = a.course)
+            val w = ReplanWait(id, build, s, e, travel, name, planId, line, blamed = planId != null || a.blamed, blocks = if (GraphBuilds.isDownload(id)) a.loading else emptySet(), standing = a.standing, course = a.course, brings = id == a.brings)
             GraphBuilds.whenEnded(id) { how -> worker.execute { settle(w, how) } }
         }
     }
@@ -720,7 +774,7 @@ object RouteSession {
         if (p == null) {
             val f = a.result as? RouteResult.Failed
             // The route shown stays, and its line too while another build it waits for goes on.
-            if (w.planId != null) { if (a.waits.isEmpty()) say(w, keptLine(w.line)) }
+            if (w.planId != null) { if (a.waits.isEmpty()) say(w, keptLine(w.line, f != null && LongRoutes.short(f))) }
             else change(w) { if (f != null) failure = f; awaited = a.awaited; message = a.line ?: if (w.id == RouteAsk.ID) askEndedLine(GraphBuilds.End.FAILED, found = false) else buildEndedLine(w.name, GraphBuilds.End.FAILED, found = false) }
             did(w, how, if (w.planId != null) "kept" else "failed")
             waitForBuilds(a, w.planId, w.travel, w.routeName, if (w.planId != null) w.line else a.line)
@@ -750,6 +804,7 @@ object RouteSession {
     /** The failure made the session's: no plan, the message, the ends on the map. */
     private fun failed(result: RouteResult.Failed): RouteResult.Failed {
         failure = result
+        shown = null
         dropCompare() // T285
         persist(null)
         // T276: a failed route on foot lights the tapped chip, else Hike (no share to guess from).
@@ -851,6 +906,7 @@ object RouteSession {
 
     fun clear() {
         waitToken.incrementAndGet() // T114: a route to here stops waiting
+        shown = null
         dropCompare() // T285: the second plan's answer is dropped (before Clear deletes the session file)
         waitingFor = -1
         setEnds(null, null)
@@ -1059,8 +1115,8 @@ object RouteSession {
     /** T276: a card line of an everyday route in `GET /route` `card.lines`: not drawn, never computed. */
     val EVERYDAY_JSON: Map<String, Any?> = linkedMapOf("state" to LineState.NONE, "text" to null, "everyday" to true)
 
-    /** T448: failures the card's Try again lifts (B refused or still building; an end's disc too dense). */
-    val TRY_AGAIN_REASONS = setOf(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.REFUSED, ROADS_BUILDING_REASON, "disc-refused")
+    /** T448: failures the card's Try again lifts (B refused or still building; an end's disc too dense; T578d: the memory was short). */
+    val TRY_AGAIN_REASONS = setOf(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.REFUSED, ROADS_BUILDING_REASON, "disc-refused", io.github.jasondorjeshort.dystopo.routing.JoinedRouter.NO_MEMORY)
 
     /** How long a long-press waits for the graph to be built on first use. */
     const val WAIT_MS = 120_000L
@@ -1122,6 +1178,7 @@ object RouteSession {
                     is AreaRouting.Building -> Replan(null, AREA_BUILDING, "area-building", ms)
                     is AreaRouting.DiscRefused -> Replan(null, DISC_TOO_DENSE, "disc-refused", ms)
                     is LongRoutes.RoadsBuilding -> Replan(null, LongRoutes.ROADS_BUILDING, ROADS_BUILDING_REASON, ms)
+                    is OutOfMemoryError -> { LongRoutes.free(); Replan(null, MEMORY_SHORT, io.github.jasondorjeshort.dystopo.routing.JoinedRouter.NO_MEMORY, ms) } // T578d
                     is LongRoutes.RoadsRefused -> Replan(null, LongRoutes.refusedSentence(e.needBytes), "roads-refused", ms)
                     else -> Replan(null, reroute.NO_MAP, "error: ${e?.message}", ms)
                 }
@@ -1162,7 +1219,7 @@ interface ShippedGraphWait {
  * not where an area kept as tiles holds the end (it routes, [PlaceSearch.routeCoverage]); only map tiles seen earlier or cut
  * from a wider zoom, with no area behind them, still say it.
  */
-const val ROUTE_TILES_ONLY = "Routes need an offline map here; this area has map tiles only"
+const val ROUTE_TILES_ONLY = "Routes need an offline map or a downloaded area here; this view has map tiles only"
 
 /** T432 (ADR 0031: listed for the owner): the route card's line while an area's route network is still being built past the wait. */
 const val AREA_BUILDING = "The route network for this area is still being built; try again in a moment"
@@ -1204,9 +1261,9 @@ internal enum class ReplanStep { RUN, HOLD, DROP }
  * T559: the card's route when it was answered without build [id] ([name] as the user knows it): its ends, mode, route ([planId], null
  * for a failure) and [line]; [blamed]: the line says that a build goes on, not another reason. T578b: [blocks] to build before that,
  * where [id] is a download's ([GraphBuilds.downloadId]); [standing]: what it was planned on ([RoutePlanner.standing]); [course]: how far
- * it came in building what its searches met.
+ * it came in building what its searches met. T573b: [brings]: that download brings ground on its way ([RouteBlocks.coming]).
  */
-internal class ReplanWait(val id: String, val name: String, val from: RouteOrigin.End, val to: RouteOrigin.End, val travel: TravelMode, val routeName: String, val planId: String?, val line: String?, val blamed: Boolean = true, val blocks: Set<Square> = emptySet(), val standing: Any? = null, val course: RouteSteps.Course = RouteSteps.Course()) {
+internal class ReplanWait(val id: String, val name: String, val from: RouteOrigin.End, val to: RouteOrigin.End, val travel: TravelMode, val routeName: String, val planId: String?, val line: String?, val blamed: Boolean = true, val blocks: Set<Square> = emptySet(), val standing: Any? = null, val course: RouteSteps.Course = RouteSteps.Course(), val brings: Boolean = false) {
     /** The same route waiting for another build. */
     fun on(id: String, name: String) = ReplanWait(id, name, from, to, travel, routeName, planId, line, blamed, standing = standing, course = course)
 
@@ -1261,7 +1318,7 @@ internal class Settling(private val on: On) {
             ReplanStep.DROP -> on.did(w, how, "dropped")
             ReplanStep.HOLD -> { on.did(w, how, "held"); on.later { settle(w, how) } }
             ReplanStep.RUN ->
-                if (GraphBuilds.isDownload(w.id)) on.downloaded(w, how)
+                if (GraphBuilds.isDownload(w.id)) { if (w.brings && w.plansAgain(how, on.standing())) on.replan(w, how) else on.downloaded(w, how) }
                 else if (w.plansAgain(how, on.standing())) on.replan(w, how)
                 else if (how == GraphBuilds.End.READY || how == GraphBuilds.End.GONE) { // a build that brought nothing: another plan would end here again
                     if (w.line != MAP_UPDATED) on.say(w, askEndedLine(GraphBuilds.End.FAILED, found = w.planId != null))
@@ -1284,7 +1341,7 @@ private fun waitingArea(): String? = AreaRouting.waiting?.let { buildingRoutesLi
 const val ROADS_BUILDING_REASON = "roads-building"
 
 /** T255: the same where nothing on the phone covers an end ([MapCoverage.NO_MAP]). */
-const val ROUTE_NO_MAP = "Routes need an offline map here"
+const val ROUTE_NO_MAP = "Routes need an offline map or a downloaded area here"
 
 /** T255: the card's line for a route an end of which no offline map with a vector archive covers (pure, tested). */
 internal fun routeSentence(c: MapCoverage): String = if (c == MapCoverage.TILES_ONLY) ROUTE_TILES_ONLY else ROUTE_NO_MAP

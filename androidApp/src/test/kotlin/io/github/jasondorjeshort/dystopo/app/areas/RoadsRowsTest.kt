@@ -30,8 +30,8 @@ class RoadsRowsTest {
         AreaShape.Polygon(listOf(listOf(AreaPoint(48.7, -114.2), AreaPoint(48.7, -113.6), AreaPoint(49.2, -113.6), AreaPoint(49.2, -114.2)))), 8, 13, "Glacier",
     )
 
-    private fun rec(a: AreaOfInterest, name: String = a.name ?: a.id, state: String = "done", parts: Areas.Record.Parts? = null, bytes: Long = 30_000_000) =
-        Areas.Record(id = a.id, name = name, area = a, createdAt = 10, state = state, source = "x", bytes = bytes, estimateBytes = bytes, tiles = 331, parts = parts)
+    private fun rec(a: AreaOfInterest, name: String = a.name ?: a.id, state: String = "done", bytes: Long = 30_000_000) =
+        Areas.Record(id = a.id, name = name, area = a, createdAt = 10, state = state, source = "x", bytes = bytes, estimateBytes = bytes, tiles = 331)
 
     @Test
     fun aRoadsRowIsToldByItsIdAndNoOtherAreaIs() {
@@ -88,15 +88,65 @@ class RoadsRowsTest {
     }
 
     @Test
-    fun aRowInPartsOffersItsNextPartAndARemovalKeepsItsTitle() {
-        val waiting = rec(usRoads, us.name, state = "partial", parts = Areas.Record.Parts(2, saved = 1))
-        val row = L.rows(L.Inputs(records = listOf(waiting), roads = mapOf(usRoads.id to us.name))).single()
-        assertEquals("Part 1 of 2 saved", row.state)
-        assertTrue("Download part 2" in row.actions, "${row.actions}")
+    fun aRowThatWaitsOffersToContinueAndARemovalKeepsItsTitle() {
+        val waiting = rec(usRoads, us.name, state = "partial").copy(error = WAITS_FOR_TAP, autoResume = AutoResume(stopped = AutoResume.STOP_CAP))
+        val row = L.rows(L.Inputs(records = listOf(waiting), roads = mapOf(usRoads.id to us.name), coverage = mapOf(usRoads.id to 0.5))).single()
+        assertEquals("50% saved", row.state)
+        assertTrue(L.CONTINUE in row.actions, "${row.actions}")
         val gone = L.rows(L.Inputs(removals = listOf(Areas.Removal(rec(usRoads, us.name), 5)), roads = mapOf(usRoads.id to us.name))).single()
         assertEquals("Roads for long routes, United States of America", gone.name)
         assertEquals(L.Section.APP, gone.section)
         assertTrue(gone.state.startsWith(L.REMOVING))
+    }
+
+    /** T573b: an area an older app saved in parts is on the phone as far as it goes, so the roads of its country are offered beside it. */
+    @Test
+    fun anAreaHeldInPartIsOfferedItsRoads() {
+        val part = rec(paradise, "Paradise", state = "partial")
+        assertEquals(emptyList(), RoadsRows.holders(listOf(part.copy(bytes = 0))))
+        assertEquals(listOf(part.id), RoadsRows.holders(listOf(part.copy(bytes = 0, heldInPart = true))).map { it.id })
+        assertEquals(listOf(part.id), RoadsRows.holders(listOf(part)).map { it.id }, "and so is one of today's that stopped halfway")
+    }
+
+    /** T583a: "Edit shape" made a "Main roads only" area larger: long routes go over the roads it holds while the rest waits, and while it is fetched. */
+    @Test
+    fun anAreaMadeLargerKeepsItsLongRoutesWhileTheRestIsFetched() {
+        val roads = rec(paradise.withZooms(7, 7), "Paradise")
+        assertTrue(RoadsRows.feeds(roads))
+        assertTrue(RoadsRows.feeds(roads.copy(state = "partial")))
+        assertTrue(RoadsRows.feeds(roads.copy(state = "downloading")), "its pass runs")
+        assertFalse(RoadsRows.feeds(roads.copy(state = "downloading", bytes = 0)), "a new area holds nothing yet")
+        assertFalse(RoadsRows.feeds(roads.copy(state = "pending", bytes = 0)))
+        assertFalse(RoadsRows.feeds(rec(paradise, state = "downloading")), "no main roads of its own")
+        for (s in listOf("partial", "downloading")) assertFalse(RoadsRows.feeds(rec(usRoads, us.name, state = s)), "a country's roads count once they are whole: $s")
+        assertTrue(RoadsRows.feeds(rec(usRoads, us.name)))
+    }
+
+    /** T573c: a row goes with the last area of its country only while nothing of it is on the phone and nobody asked for the row itself. */
+    @Test
+    fun anUnfinishedRowThatCameWithAnAreaGoesWithTheLast() {
+        val waiting = rec(usRoads, us.name, state = "pending", bytes = 0)
+        fun gone(row: Areas.Record, vararg beside: Areas.Record, came: Boolean = true) = RoadsRows.leftBehind(listOf(row) + beside) { it == row.id && came }
+        assertEquals(listOf(waiting.id), gone(waiting))
+        assertEquals(emptyList(), gone(waiting, rec(paradise)), "another area touches the country")
+        assertEquals(listOf(waiting.id), gone(waiting, rec(paradise).copy(pack = "rainier")), "a map file asks for no roads")
+        val part = waiting.copy(state = "partial", bytes = 4_000)
+        assertEquals(listOf(part.id), gone(part), "a part of it is saved")
+        assertEquals(emptyList(), gone(part, rec(paradise)))
+        for (r in listOf(waiting, part)) assertEquals(emptyList(), gone(r, came = false), "asked for by Get, or no record how it came")
+        assertEquals(emptyList(), gone(rec(usRoads, us.name)), "whole")
+    }
+
+    /** T573c: a Remove cut by a kill after the area left the list: the next start takes its row, by the same rule, and never by a list that may lack an area. */
+    @Test
+    fun aStartTakesTheRowThatACutRemoveLeft() {
+        val part = rec(usRoads, us.name, state = "partial", bytes = 4_000)
+        fun left(vararg list: Areas.Record, ready: Boolean = true, partly: Boolean = false, unreadable: Int = 0, came: Boolean = true) =
+            RoadsRows.leftOver(ListState(list.toList(), ready, partly, unreadable)) { it == part.id && came }
+        assertEquals(listOf(part.id), left(part))
+        assertEquals(emptyList(), left(part, rec(paradise)))
+        assertEquals(emptyList(), left(part, came = false))
+        assertEquals(listOf(emptyList(), emptyList(), emptyList<String>()), listOf(left(part, ready = false), left(part, partly = true), left(part, unreadable = 1)))
     }
 
     @Test
@@ -118,20 +168,5 @@ class RoadsRowsTest {
         assertTrue(AreaDownload.neverStarted(pending))
         assertFalse(AreaDownload.neverStarted(pending.copy(state = "done")))
         assertFalse(AreaDownload.neverStarted(pending.copy(bytes = 10)))
-        assertFalse(AreaDownload.neverStarted(pending.copy(parts = Areas.Record.Parts(2))))
     }
-
-    // T443b
-    @Test
-    fun aZ7RowWalksByCellATileACell() {
-        val items = AreaDownload.localManifest(usRoads, "https://example.invalid").items.filterIsInstance<TilesItem>()
-        val (cells, whole) = walkCellsOf(items, "srv", direct = false)
-        assertTrue(whole)
-        val count = items.sumOf { it.count }
-        assertEquals(count.toLong(), cells.tileCount, "whole cells add nothing at z7")
-        assertEquals(count, cells.size, "each z7 tile its own cell")
-        assertTrue(cells.walk().all { it.key.z == RoadsLayer.ZOOM && it.whole && it.tiles == 1 })
-        assertEquals(cells, walkCellsOf(items, "srv", direct = true).first)
-    }
-    // end T443b
 }

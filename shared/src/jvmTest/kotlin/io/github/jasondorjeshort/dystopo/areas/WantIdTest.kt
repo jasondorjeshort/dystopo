@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
  * T444 (the want's specification §2 as corrected by T444): the content id is stored, never recomputed, so every record's id
  * comes back unchanged through the want, the store's JSON, the import and the record view, hand-written fixture ids
  * included; an edit of the shape or the triple gives [AreaOfInterest.id] of the new form, and a revert the stored one again.
- * [whyTheIdIsStored] measures the premise that failed. The local id is L1's, redrawn on a collision.
+ * [whyTheIdIsStored] measures the premise that failed, with the ids of the releases that made such records. The local id is L1's, redrawn on a collision.
  */
 class WantIdTest {
     private var n = 0L
@@ -72,9 +72,9 @@ class WantIdTest {
     }
 
     /**
-     * Why the id is stored: of 1,000 random circles past 20 km (a 48-vertex ring), 978 get another id once their area is
-     * written (7 decimals) and read back (the id rounds to 6); 741 of 1,000 corridors; no box. `devtool wants --synthetic`
-     * reports the same draw as `idAfterSave`.
+     * Why the id is stored: to v0.1.60, of 1,000 random circles past 20 km (a 48-vertex ring), 978 got another id once their
+     * area was written (7 decimals) and read back (the id rounds to 6); 741 of 1,000 corridors; no box. Phones hold such
+     * records. An id made now is the one read back (T573c, [AreaIdTest]): `devtool wants --synthetic` reports that as `idAfterSave`.
      */
     @Test
     fun whyTheIdIsStored() {
@@ -82,7 +82,9 @@ class WantIdTest {
         fun point() = AreaPoint(46.7 + rnd.nextDouble() * 0.3, -121.9 + rnd.nextDouble() * 0.4)
         val changed = linkedMapOf("corridor" to 0, "circle" to 0, "box" to 0)
         fun check(kind: String, a: AreaOfInterest) {
-            if (AreaOfInterest.parse(MiniJson.encode(a.json())).id != a.id) changed[kind] = changed.getValue(kind) + 1
+            val back = AreaOfInterest.parse(MiniJson.encode(a.json())).id
+            if (back != idToV0160(a)) changed[kind] = changed.getValue(kind) + 1
+            assertEquals(back, a.id, kind)
         }
         repeat(1000) {
             check("corridor", AreaOfInterest(AreaShape.Corridor(List(2 + rnd.nextInt(30)) { point() }, 1100.0), 8, 15))

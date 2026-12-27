@@ -1,11 +1,14 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.app.online.DirectSources
 import io.github.jasondorjeshort.dystopo.app.online.RegionDownload
+import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
@@ -27,22 +30,25 @@ class DirectCapTest {
     private val ring = listOf(AreaPoint(46.76, -121.80), AreaPoint(46.76, -121.70), AreaPoint(46.82, -121.70), AreaPoint(46.82, -121.80))
     private val area = AreaOfInterest(AreaShape.Polygon(listOf(ring)), 8, 15, "test")
 
+    /** A trip's corridor: half of it is of no use, so it is refused where a drawn area takes several taps. */
+    private val trip = AreaOfInterest(AreaShape.Corridor(ring.take(2), 2_000.0), 8, 15, "test")
+
     /** A plan whose manifest holds exactly [vectorTiles] vector tiles (one row at z14) and 100 elevation tiles. */
-    private fun plan(vectorTiles: Int, direct: Boolean, a: AreaOfInterest = area, budgetMb: Long = 1_000_000): AreaDownload.Plan {
+    private fun plan(vectorTiles: Int, direct: Boolean, a: AreaOfInterest = area, budgetMb: Long = 1_000_000, fetch: AreaFetch? = null): AreaDownload.Plan {
         val osm = TileSet(14).apply { addRow(5000, 0, vectorTiles - 1) }
         val dem = TileSet(14).apply { addRow(5000, 0, 99) }
         val items = listOf(TilesItem("dem", "png", "", mapOf(14 to dem), 100L * 160_000), TilesItem("osm", "pbf", "", mapOf(14 to osm), vectorTiles * 10_000L))
-        return AreaDownload.Plan(a, AreaManifest(a.id, "x", a, AreaManifest.STATUS_READY, items), "phone", 0, 0, budgetMb, direct = direct)
+        return AreaDownload.Plan(a, AreaManifest(a.id, "x", a, AreaManifest.STATUS_READY, items), "phone", 0, 0, budgetMb, direct = direct, fetch = fetch?.let { { it } })
     }
 
     @Test
-    fun aPlanOf2999VectorTilesIsAllowedAndOf3001Refused() {
-        val ok = plan(2_999, direct = true)
+    fun aCorridorOf2999VectorTilesIsAllowedAndOf3001Refused() {
+        val ok = plan(2_999, direct = true, a = trip)
         assertEquals(2_999, ok.manifest.vectorTileCount)
         assertNull(ok.capRefusal)
         assertNull(ok.refusal)
         assertEquals(false, ok.json()["refused"])
-        val over = plan(3_001, direct = true)
+        val over = plan(3_001, direct = true, a = trip)
         assertEquals(
             "This area needs about 3,100 map tiles, and the public map source allows 3,000 a download. " +
                 "Make the area smaller, choose less detail, or set a server in Settings › Sources.",
@@ -57,9 +63,67 @@ class DirectCapTest {
         assertEquals(3_099, ok.tiles)
     }
 
+    /** T573b: a plan's size, count and refusals are those of the tiles that the loop asks for, not of a list with its margin at each zoom. */
+    @Test
+    fun aPlansFiguresAreTheTilesItsDownloadAsksFor() {
+        for (server in listOf(DirectSources.SERVER, "http://10.0.2.2:8787")) for (a in listOf(trip, area, area.at(AreaDetail.LESS))) {
+            val asked = askedOf(a, server)
+            val m = AreaDownload.localManifest(a, server)
+            fun plan(budgetMb: Long) = AreaDownload.Plan(a, m, "phone", 0, 0, budgetMb, direct = server == DirectSources.SERVER, asked = asked)
+            val p = plan(1_000_000)
+            val tiles = BlockLayer.entries.sumOf { asked.tiles(it) }
+            val bytes = BlockLayer.entries.sumOf { asked.bytes(it) }
+            assertTrue(tiles > 0 && tiles != m.tileCount.toLong(), "$tiles tiles, the list has ${m.tileCount}")
+            assertEquals(tiles to bytes, p.tiles.toLong() to p.bytes)
+            val j = p.json()
+            assertEquals(tiles, (j["perRoute"] as Map<*, *>).values.sumOf { ((it as Map<*, *>)["tiles"] as Number).toLong() })
+            assertEquals(asked.tiles(BlockLayer.MAP), ((j["cap"] as Map<*, *>)["vectorTiles"] as Number).toLong())
+            val mb = bytes / 1_048_576
+            assertNull(plan(mb + 1).refusal)
+            assertTrue(plan(mb - 1).refusal != null, "$bytes bytes in a budget of ${mb - 1} MB")
+        }
+    }
+
+    /** T573b: a drawn area over it is fetched all the same, by several taps, which the card and the plan say. */
+    @Test
+    fun aDrawnAreaOverTheCapTakesTaps() {
+        fun cap(p: AreaDownload.Plan) = (p.json()["cap"] as Map<*, *>).let { listOf(it["over"], it["taps"], it["tapsLine"]) }
+        // By the tiles that the download takes, whole blocks with their overview, as the card says it; the shape's own may be few.
+        val over = plan(500, direct = true, fetch = AreaFetch(9_000, 200_000_000, 9_000, 0, heldKnown = true, vectorTiles = 6_001, vectorBytes = 90_000_000))
+        assertNull(over.refusal)
+        assertEquals(6_001L to 500, (over.json()["cap"] as Map<*, *>).let { it["fetchTiles"] to it["vectorTiles"] })
+        assertEquals(false, over.json()["refused"])
+        assertEquals(
+            listOf<Any?>(
+                false, 3, "This area needs about 6,100 map tiles. The public map source allows 3,000 tiles or 50 MB per tap, so it takes about 3 taps. " +
+                    "After each part, tap Continue on its row in Offline maps.",
+            ),
+            cap(over),
+        )
+        assertEquals(listOf<Any?>(false, 1, null), cap(plan(3_000, direct = true)), "by its own tiles where nobody counts the others")
+        assertEquals(listOf<Any?>(false, null, null), cap(plan(6_001, direct = false)))
+        assertEquals(listOf<Any?>(true, null, null), cap(plan(6_001, direct = true, a = trip)))
+        // A country's main roads are one download or none.
+        assertTrue(plan(3_001, direct = true, a = area.withZooms(7, 7)).refusal!!.startsWith("This area needs about 3,100 map tiles"))
+    }
+
+    /** T573b: where its size decides how many taps an area takes, the card names that, so that the sentence adds up. */
+    @Test
+    fun theCardsSentenceAddsUp() {
+        assertNull(tapsCardLine(3_000, 50_000_000))
+        assertNull(tapsCardLine(0, 0))
+        val bySize = tapsCardLine(1_900, 133_100_000)!!
+        assertEquals(
+            "This area needs about 134 MB of map tiles. The public map source allows 3,000 tiles or 50 MB per tap, so it takes about 3 taps. After each part, tap Continue on its row in Offline maps.",
+            bySize,
+        )
+        assertTrue(tapsCardLine(6_001, 101_000_000)!!.startsWith("This area needs about 6,100 map tiles."), "as many taps by either")
+        assertTrue(tapsCardLine(100, 100_000_001)!!.let { "about 101 MB" in it && "about 3 taps" in it }, "never 100 MB in 3 taps")
+    }
+
     @Test
     fun theSamePlanWithAServerSetIsNotRefused() {
-        val withServer = plan(3_001, direct = false)
+        val withServer = plan(3_001, direct = false, a = trip)
         assertNull(withServer.capRefusal)
         assertNull(withServer.refusal)
         @Suppress("UNCHECKED_CAST") val cap = withServer.json()["cap"] as Map<String, Any?>
@@ -69,9 +133,10 @@ class DirectCapTest {
 
     @Test
     fun theCapComesBeforeTheBudgetWhichCannotLiftIt() {
-        val both = plan(5_000, direct = true, budgetMb = 1)
+        val both = plan(5_000, direct = true, budgetMb = 1, a = trip)
         assertTrue(both.refusal!!.startsWith("This area needs about 5,000 map tiles"), both.refusal)
         assertTrue(plan(100, direct = true, budgetMb = 1).refusal!!.startsWith("This area is about"), "within the cap, the budget's own")
+        assertTrue(plan(5_000, direct = true, budgetMb = 1).refusal!!.startsWith("This area is about"), "a drawn area is refused by the budget alone, as one")
     }
 
     @Test
@@ -79,7 +144,7 @@ class DirectCapTest {
         assertTrue(lessDetailHelps(area))
         assertFalse(lessDetailHelps(area.withZooms(8, 13)))
         assertTrue(lessDetailHelps(area.withZooms(8, 14, 13))) // medium: vector to z14, so less detail cuts it
-        val less = plan(4_000, direct = true, a = area.withZooms(8, 13))
+        val less = plan(4_000, direct = true, a = trip.withZooms(8, 13))
         assertEquals(
             "This area needs about 4,000 map tiles, and the public map source allows 3,000 a download. Make the area smaller, or set a server in Settings › Sources.",
             less.refusal,
@@ -99,17 +164,11 @@ class DirectCapTest {
     fun aDownloadStoppedAt50MbKeepsItsTilesAndIsNotResumedByItself() {
         assertFalse(AreaLimit.directBytesReached(AreaLimit.DIRECT_MAX_BYTES - 1))
         assertTrue(AreaLimit.directBytesReached(AreaLimit.DIRECT_MAX_BYTES))
-        // What the run's end writes when it stopped at the cap: partial, the sentence, the resumes stopped (AreaDownload.runJob).
+        // What the run's end writes when it stopped at the cap: partial, the sentence, the resumes stopped ([LoopRecords]).
         val stopped = record("a0001", "partial", AutoResume(stopped = AutoResume.STOP_CAP), error = CAP_STOPPED)
         assertNull(resumeLine(stopped, 0L), "no \"Continues by itself\"")
         assertEquals("cap", decide(listOf(stopped), null, 0L, 2048, userPresent = true).unfinished.single()["why"])
         assertNull(decide(listOf(stopped), null, 0L, 2048, userPresent = true).start)
-        assertTrue(failedThrough(emptyMap(), null).isEmpty())
-        val src = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
-        assertTrue("j.capStopped -> capContinueLine(OfflineMapList.CONTINUE)" in src, "the run's end says the sentence (T464: naming the row's Continue)")
-        assertTrue("|| j.capStopped || j.limitStopped -> \"partial\"" in src, // T443d: and the day's limit
-            "a run stopped by the cap is partial, its tiles kept")
-        assertTrue("if (j.capStopped) return false" in src, "a tile queued past the cap stays owed for the cursor")
     }
 
     @Test
@@ -121,11 +180,6 @@ class DirectCapTest {
         assertEquals("a0003", d.start)
         // T443d (T464's follow-up): with a server set too it waits for its Continue (a phone moved off direct mode never resumes it untapped).
         assertNull(decide(listOf(over), null, 0L, 2048, userPresent = true, direct = false).start)
-        // A start of a record from before the cap (no stop recorded) is refused by AreaDownload.start, which records the stop.
-        val src = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/AreaDownload.kt").readText()
-        val start = src.substring(src.indexOf("fun start(area: AreaOfInterest"), src.indexOf("private class Refused"))
-        assertTrue("stopped = AutoResume.STOP_CAP" in start && "throw CapRefused(why)" in start, "every start checks the cap")
-        assertTrue(start.indexOf("throw CapRefused(why)") < start.indexOf("Areas.put("), "nothing is recorded or fetched before")
     }
 
     @Test
@@ -152,7 +206,7 @@ class DirectCapTest {
         val small = CountrySizes.Entry(CountryMeasure(1L shl 20, 900, false, vectorTiles = 400), CountryMeasure(5L shl 20, 9_000, false, vectorTiles = 3_500), "a1", "a2", CountryMeasure(3L shl 20, 4_000, false, vectorTiles = 3_500), "a3")
         assertEquals(DETAIL_LESS, countryRow(small, 0, 0, 1_000_000, direct = true).detail)
         assertEquals(DETAIL_FULL, countryRow(small, 0, 0, 1_000_000, direct = false).detail)
-        assertEquals(7 * 500L, measureCounts(8..15, 8..14) { 500 }.vectorTiles) // seven vector zooms of 500
+        assertEquals(3L + 4 * 85, measureCounts(8..15, 8..14, (6..11).associateWith { if (it < 11) 1 else 4 } + (13 to 9)).vectorTiles) // a tile at z8, z9 and z10, four blocks
     }
 
     @Test

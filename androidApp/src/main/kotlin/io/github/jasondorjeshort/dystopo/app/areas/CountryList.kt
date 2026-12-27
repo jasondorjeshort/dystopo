@@ -39,6 +39,8 @@ import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.TileCover
 import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.boundaries.Country
@@ -54,13 +56,12 @@ import io.github.jasondorjeshort.dystopo.app.objectStateOf
  * less detail (z8 to z13) unless its full-detail size (z8 to z15) fits the pinned budget: a departure from the catalogue
  * apps of the picker survey, which ship one fixed detail, because these tiles are pyramids eight times larger at z15.
  * T157: a row shows the three details' sizes ([rowSizes]: less, medium, full) and opens at the deepest that fits the
- * budget; the medium detail (elevation z13, vector z14) is measured with the less detail's covers plus z14's, and the full
- * detail, when its floor is past the budget, is estimated from z14's cover ([estimateFull]) instead of filled at z15.
+ * budget. T573a: all three follow from one fill at z15 ([reachCounts]) and are what the download asks for ([Blocks.wanted]).
  *
  * A row over the budget stays, greyed, with ADR 0041 §5's budget sentence; a country no area can hold (Antarctica; T152:
  * the heap no longer refuses one) stays, greyed, with [TOO_LARGE_ROW]. Sizes are
- * measured on the phone, off the UI thread ([CountrySizes]), over the same cover and estimate as the download's manifest.
- * T170 (T142's follow-up; T150 measured 60 s of CPU per list open): each country's cover counts per zoom are kept in
+ * measured on the phone, off the UI thread ([CountrySizes]), a row reading "Measuring" until then.
+ * T170 (T142's follow-up; T150 measured 60 s of CPU per list open): each country's counts are kept in
  * `files/areas/country-covers.txt` ([CoverCounts]) once measured, for the bundled set they were measured from, so a list
  * opened again (in this process or a later one) adds up sizes from stored counts instead of filling every cover again.
  * No sovereignty text anywhere: the list shows `NAME` and Natural Earth's continent, nothing else.
@@ -69,8 +70,7 @@ object CountrySizes {
     private const val TAG = "DystopoCountries"
 
     /**
-     * One country's sizes: at less detail, at full detail (T157: measured when its floor fits the budget, else estimated from
-     * z14's cover, [CountryMeasure.estimated]), and (T157) at medium detail; the area ids of each.
+     * One country's sizes: at less detail, at full detail and (T157) at medium detail; the area ids of each.
      */
     class Entry(
         val less: CountryMeasure, val full: CountryMeasure?, val lessId: String?, val fullId: String?,
@@ -201,27 +201,18 @@ object CountrySizes {
             return tooLarge
         }
         val ids = known ?: AreaDetail.MAPS.associateWith { real.getValue(it)!!.id }.also { store.putIds(c.code, it); coversDirty = true }
-        val pinned = runCatching { Areas.budgetBytes() }.getOrDefault(0L) // T421
-        // T157: every zoom's cover filled once for the three details (the shape is the same; only the zooms differ).
-        // T170: and kept for the next open; a zoom stored before is not filled again. The zooms come from the probe at
-        // the same detail (they depend on the detail and the server, not the shape).
-        val counts = HashMap<Int, Int>(store.of(c.code))
-        fun measured(d: AreaDetail) = AreaDownload.zooms(countryLessProbe.at(d), server).let { (dz, oz) ->
-            measureCounts(dz, oz) { z ->
-                counts[z]?.also { reused++ } ?: TileCover.of(real.getValue(d)!!, z, 1).size.also { n ->
-                    counts[z] = n
-                    store.put(c.code, z, n)
-                    coversDirty = true
-                    filled++
-                }
-            }
+        // T170, T573a: one fill for the three details (the shape is the same; only the zooms differ), kept for the next open. The
+        // zooms come from the probe at the same detail (they depend on the detail and the server, not the shape).
+        val stored = store.of(c.code)
+        val counts = if (REACH_ZOOMS.all { it in stored }) stored.also { reused++ } else reachCounts(real.getValue(AreaDetail.FULL)!!).also { made ->
+            for ((z, n) in made) store.put(c.code, z, n)
+            coversDirty = true
+            filled++
         }
+        fun measured(d: AreaDetail) = AreaDownload.zooms(countryLessProbe.at(d), server).let { (dz, oz) -> measureCounts(dz, oz, counts) }
         val less = measured(AreaDetail.LESS)
         val medium = measured(AreaDetail.MEDIUM)
-        // Full detail filled only when it might fit the budget (z15 costs four times z14's tiles): [fullAtLeast] first;
-        // else estimated from z14's cover.
-        val full = if (areaBudgetError(pinned, fullAtLeast(less), 0, AppSettings.pinnedCacheMb) == null) measured(AreaDetail.FULL)
-        else estimateFull(medium, counts[AreaDetail.MEDIUM.maxZoom] ?: 0)
+        val full = measured(AreaDetail.FULL)
         coverStats = coverStats + mapOf("filled" to filled, "reused" to reused)
         return Entry(less, full, ids[AreaDetail.LESS], ids[AreaDetail.FULL], medium, ids[AreaDetail.MEDIUM])
     }
@@ -240,8 +231,8 @@ object CountrySizes {
 }
 
 /**
- * T170: the cover counts of the bundled countries, per country code and zoom (the tiles of [TileCover.of] with margin 1 of
- * the country's polygon area; the same at every detail, since only the zooms differ), for the set [key] names
+ * T170: the counts of the bundled countries, per country code and zoom (T573a: [reachCounts] of the country's polygon area,
+ * the same at every detail), for the set [key] names
  * ([keyOf]: the codes, names, boxes and simplification tolerances of every country, and [VERSION]), and the area ids of
  * its three details ([AreaOfInterest.id] goes over every vertex). The text form, one country per line after a header line:
  * `country-covers <VERSION> <key>`, then `<code>\t<z>:<count>,<z>:<count>,...\t<id full>,<id medium>,<id less>` (the ids
@@ -280,8 +271,8 @@ internal class CoverCounts(val key: String) {
         const val FILE_NAME = "country-covers.txt"
         /** The ids field of a country no area can hold. */
         const val TOO_LARGE = "-"
-        /** Bumped when the cover rule changes (the margin, [TileCover]'s fill), so stored counts are measured again. */
-        const val VERSION = 1
+        /** Bumped when the cover rule changes (the margin, [TileCover]'s fill), so stored counts are measured again. 2: [reachCounts]. */
+        const val VERSION = 2
 
         /** The bundled set's fingerprint: what the covers depend on, without decoding a ring. Pure, tested. */
         fun keyOf(countries: List<Country>): String {
@@ -315,34 +306,12 @@ internal class CoverCounts(val key: String) {
     }
 }
 
-/**
- * T142: a country's tiles and estimated bytes at one detail, or [tooLarge] when no area can hold it (T152: never the heap);
- * [topTiles] is the cover's count at the deepest zoom. T157: [estimated] when not filled at every zoom ([estimateFull]).
- */
+/** T142: a country's tiles and estimated bytes at one detail, or [tooLarge] when no area can hold it (T152: never the heap). */
 class CountryMeasure(
-    val bytes: Long, val tiles: Int, val tooLarge: Boolean, val topTiles: Int = 0, val estimated: Boolean = false,
+    val bytes: Long, val tiles: Int, val tooLarge: Boolean,
     /** T369: the vector tiles alone, what the public vector source's cap counts. */
     val vectorTiles: Long = 0L,
 )
-
-/**
- * T157: the full detail from the medium detail's measure [medium] and its z14 cover's count [z14]: the medium detail plus the
- * DEM at z14 (the same cover) and at z15 (four tiles under each z14 one), so an estimate a little high (the margin is one
- * tile at each zoom, not four). Used when the full detail's floor is past the budget, so z15 is not filled. Pure, tested.
- */
-internal fun estimateFull(medium: CountryMeasure, z14: Int): CountryMeasure {
-    val z15 = 4L * z14
-    val bytes = medium.bytes + z14 * AreaManifest.estimate(AreaManifest.ROUTE_DEM, 14) + z15 * AreaManifest.estimate(AreaManifest.ROUTE_DEM, 15)
-    return CountryMeasure(bytes, (medium.tiles + z14 + z15).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), false, z15.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), estimated = true, vectorTiles = medium.vectorTiles)
-}
-
-/**
- * T142: a floor of the full-detail bytes from the less-detail measure [less]: every z13 tile has at least one tile under
- * it at z14 and z15 (DEM) and at z14 (vector), so full detail is at least that much more. A country whose floor is past
- * the budget is not measured at full detail (Switzerland's took 37 s on the emulator for 13.8 GB). Pure, tested.
- */
-internal fun fullAtLeast(less: CountryMeasure): Long =
-    less.bytes + less.topTiles.toLong() * (AreaManifest.estimate(AreaManifest.ROUTE_DEM, 14) + AreaManifest.estimate(AreaManifest.ROUTE_DEM, 15) + AreaManifest.estimate(AreaManifest.ROUTE_OSM, 14))
 
 /**
  * T142: [c] as a polygon area from z8 to [maxZoom], named by its `NAME`, its rings open and its simplification tolerance
@@ -358,27 +327,37 @@ internal fun countryArea(c: Country, maxZoom: Int): AreaOfInterest? = try {
 /** T157: [c] as a polygon area at [detail] (the medium detail's elevation cap included); null as [countryArea]. Pure, tested. */
 internal fun countryArea(c: Country, detail: AreaDetail): AreaOfInterest? = countryArea(c, maxOf(detail.maxZoom, AreaPicker.MIN_ZOOM))?.at(detail) // T449: Roads ends at z7
 
-/**
- * T142: the tiles and bytes of [area]'s manifest at DEM zooms [dem] and vector zooms [osm] with [margin] (the totals of
- * [AreaManifest.tileItems], each zoom's cover made once for both routes; T152: rows, so at any size). Pure, tested against
- * [AreaManifest.tileItems].
- */
-internal fun measureArea(area: AreaOfInterest, dem: IntRange?, osm: IntRange?, margin: Int = 1): CountryMeasure =
-    measureCounts(dem, osm) { z -> TileCover.of(area, z, margin).size }
+/** T573a: the zooms whose counts every size follows from: the overview's, the map blocks' root and the elevation blocks'. */
+internal val REACH_ZOOMS: List<Int> = (Blocks.ELEVATION_TOP..BlockLayer.MAP.root) + BlockLayer.ELEVATION.root
 
-/** T157: [measureArea] over the cover counts [count] gives per zoom (filled once and shared between details by the caller). Pure, tested. */
-internal fun measureCounts(dem: IntRange?, osm: IntRange?, count: (Int) -> Int): CountryMeasure {
-    var bytes = 0L
-    var tiles = 0
-    var top = 0
-    var vector = 0L // T369
-    for (z in (listOfNotNull(dem, osm).flatMap { it.toList() }).toSortedSet()) {
-        val n = count(z)
-        if (dem != null && z in dem) { tiles += n; bytes += n * AreaManifest.estimate(AreaManifest.ROUTE_DEM, z) }
-        if (osm != null && z in osm) { tiles += n; bytes += n * AreaManifest.estimate(AreaManifest.ROUTE_OSM, z); vector += n }
-        top = n
+/** T573a: how many tiles of each of the [REACH_ZOOMS] [area] is saved with, from one fill ([Blocks.reach]). Pure, tested. */
+internal fun reachCounts(area: AreaOfInterest): Map<Int, Int> {
+    val elevation = Blocks.reach(area, BlockLayer.ELEVATION.root)
+    return REACH_ZOOMS.associateWith { elevation.ancestors(elevation.z - it).size }
+}
+
+/** T142: the tiles and bytes that a download of [area] asks for at elevation zooms [dem] and map zooms [osm]. Pure, tested against [Blocks.wanted]. */
+internal fun measureArea(area: AreaOfInterest, dem: IntRange?, osm: IntRange?): CountryMeasure = measureCounts(dem, osm, reachCounts(area))
+
+/**
+ * T157, T573a: [measureArea] from the area's [counts] ([reachCounts]). A block is asked for whole: under a map block's square every
+ * tile of the map, and of the elevation to z13; deeper elevation under its own blocks' squares alone. Pure, tested.
+ */
+internal fun measureCounts(dem: IntRange?, osm: IntRange?, counts: Map<Int, Int>): CountryMeasure {
+    fun tiles(layer: BlockLayer, z: Int): Long {
+        val root = if (layer == BlockLayer.ELEVATION && z > layer.root) layer.root else BlockLayer.MAP.root
+        return counts.getValue(minOf(z, root)).toLong() shl 2 * maxOf(0, z - root)
     }
-    return CountryMeasure(bytes, tiles, false, top, vectorTiles = vector)
+    var bytes = 0L
+    var all = 0L
+    var map = 0L // T369
+    for ((layer, zooms) in listOf(BlockLayer.ELEVATION to dem, BlockLayer.MAP to osm)) zooms?.forEach { z ->
+        val n = tiles(layer, z)
+        all += n
+        bytes += n * AreaManifest.estimate(layer.route, z)
+        if (layer == BlockLayer.MAP) map += n
+    }
+    return CountryMeasure(bytes, all.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), false, map)
 }
 
 /** T142: a country row's state: being measured, downloadable, over the pinned budget, or too large for the heap. */

@@ -5,6 +5,8 @@ import io.github.jasondorjeshort.dystopo.app.areas.AreaDownload
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.online.settled
+import io.github.jasondorjeshort.dystopo.app.online.settledYes
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
@@ -25,8 +27,40 @@ import io.github.jasondorjeshort.dystopo.search.TileListSource
  * cache's files and the manifest are read).
  */
 object AreaTiles {
-    /** The areas kept as tiles (finished, no pack, readable): [Areas.lookupHoldings]' `Kind.AREA` set, as records. */
-    fun areas(): List<Areas.Record> = Areas.all().filter { keptAsTiles(it) && !Areas.peakNames(it) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(it) } // T403: a peak names row is no map; T434: nor a roads row (layer B's, never A's)
+    /** The areas kept as tiles (finished, no pack, readable): [Areas.lookupHoldings]' `Kind.AREA` set, as records. T573b: and those not finished that have a block whole ([whole]). */
+    fun areas(): List<Areas.Record> = Areas.all().filter { isMap(it) && (keptAsTiles(it) || it.pack == null && it.opaque == null && whole.of(it).squares.isNotEmpty()) }
+
+    private fun isMap(r: Areas.Record) = !Areas.peakNames(r) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(r) // T403: a peak names row is no map; T434: nor a roads row (layer B's, never A's)
+
+    @Volatile private var parts: Pair<List<Areas.Record>, List<Areas.Record>>? = null
+
+    /** T573b: whether [r] is an area of tiles that is not finished. */
+    fun isUnfinished(r: Areas.Record): Boolean = r.pack == null && r.opaque == null && !keptAsTiles(r) && isMap(r)
+
+    /** The areas of tiles that are not finished; the same list while [Areas.list] is. */
+    private fun unfinished(): List<Areas.Record> {
+        Areas.all() // read from the disk by now
+        val all = Areas.list
+        return parts?.takeIf { it.first === all }?.second ?: all.filter(::isUnfinished).also { parts = all to it }
+    }
+
+    /** T573b: the blocks that an unfinished area has whole: there it counts as a finished one does. */
+    val whole: WholeBlocks by lazy {
+        val app = io.github.jasondorjeshort.dystopo.app.DystopoApp.instance
+        WholeBlocks({ app.tiles.picks.block(it) }, { app.tiles.picks.generation }, ::unfinished, behind = { Thread(it, "dystopo-whole-blocks").apply { isDaemon = true }.start() })
+    }
+
+    /** Whether area [r] has all it asks of the map block [s]: a finished one does. */
+    fun holds(r: Areas.Record, s: io.github.jasondorjeshort.dystopo.app.routing.Square): Boolean = keptAsTiles(r) || s in whole.of(r).squares
+
+    /** What of [r]'s tiles is held, for the names of what is made from them: another when they are others. Of an unfinished one its whole blocks. */
+    fun heldKey(r: Areas.Record): String = if (keptAsTiles(r)) "${r.tiles}:${r.bytes}:${r.downloadMs}" else "${whole.of(r).name}::"
+
+    /**
+     * What the search was built from of [r]: another when a run is due at once. Of an unfinished one no more than that it is one: the blocks
+     * that a download brings are changes to what the phone holds, for which the runs rest ([ShardRules.due]).
+     */
+    fun searchKey(r: Areas.Record): String = "${r.id}|${versionsKey(r)}|${if (keptAsTiles(r)) heldKey(r) else "part"}"
 
     /**
      * Pure: [r] is an area kept as tiles (the filter [Areas.lookupHoldings] applies, [Areas.keptWhole]). T386: also while a raise
@@ -36,24 +70,15 @@ object AreaTiles {
      */
     fun keptAsTiles(r: Areas.Record): Boolean = Areas.keptWhole(r)
 
-    /** [r]'s vector tile item: its saved manifest's, else the one the phone makes for its shape; null when it has none. */
-    fun vectorItem(r: Areas.Record): TilesItem? {
-        val m = Areas.manifest(r.id) ?: runCatching { AreaDownload.localManifest(r.area, r.source) }.getOrNull() ?: return null
-        val item = m.items.filterIsInstance<TilesItem>().firstOrNull { it.route == AreaManifest.ROUTE_OSM } ?: return null
-        return heldParts(r, item)
-    }
-
     /**
-     * T417 (ADR 0074): [item] where [r]'s parts are held: the whole item for a record in one part or held whole, else the tiles of
-     * its saved parts alone, so a partly downloaded area is searched where it is held. Pure but for the cut ([Areas.partsOf]).
+     * [r]'s vector tile item: its saved manifest's, else the one the phone makes for its shape; null when it has none. T573b: of an unfinished area what lies
+     * in the blocks it has whole, null without one; with [all] its whole item.
      */
-    fun heldParts(r: Areas.Record, item: TilesItem): TilesItem {
-        val p = r.parts ?: return item
-        if (p.held >= p.count) return item
-        val cut = Areas.partsOf(r) ?: return item
-        val parts = (0 until p.held).map { cut.filter(item, it) }
-        val tiles = item.tiles.keys.associateWith { z -> TileSet(z).also { u -> parts.forEach { part -> part.tiles[z]?.forEachRow { y, x0, x1 -> u.addRow(y, x0, x1) } } } }.filterValues { it.size > 0 }
-        return TilesItem(item.route, item.ext, item.url, tiles, parts.sumOf { it.bytes })
+    fun vectorItem(r: Areas.Record, all: Boolean = false): TilesItem? {
+        val m = Areas.manifest(r.id) ?: runCatching { AreaDownload.localManifest(r.area, r.source) }.getOrNull() ?: return null
+        val item = m.items.filterIsInstance<TilesItem>().firstOrNull { it.route == AreaManifest.ROUTE_OSM }
+        if (item == null || all || keptAsTiles(r)) return item
+        return WholeBlocks.cut(item.tiles, whole.of(r).squares).takeIf { it.isNotEmpty() }?.let { item.copy(tiles = it) }
     }
 
     /** [r]'s vector tile rows per zoom (empty when it has no vector item). */
@@ -68,21 +93,19 @@ object AreaTiles {
      */
     fun vectorTile(r: Areas.Record, z: Int, x: Int, y: Int, prefixes: List<String> = prefixes(r), ext: String = EXT): ByteArray? {
         val held = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).heldReader
-        for (p in prefixes) held.read(p, z, x, y, ext)?.let { return OnlineFetcher.gunzipIfNeeded(it) }
-        return null
+        return held.settled { prefixes.firstNotNullOfOrNull { held.read(it, z, x, y, ext) } }?.let(OnlineFetcher::gunzipIfNeeded)
     }
 
     /** T405: the stored size of the vector tile [z]/[x]/[y] under the first of [prefixes] that holds it, or null when none does. */
     fun sizeOf(z: Int, x: Int, y: Int, prefixes: List<String>, ext: String = EXT): Long? {
         val held = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).heldReader
-        for (p in prefixes) held.size(p, z, x, y, ext)?.let { return it }
-        return null
+        return held.settled { prefixes.firstNotNullOfOrNull { held.size(it, z, x, y, ext) } }
     }
 
     /** Whether the cache holds [r]'s vector tile [z]/[x]/[y] under one of [prefixes]. */
     fun present(z: Int, x: Int, y: Int, prefixes: List<String>, ext: String = EXT): Boolean {
         val held = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance).heldReader
-        return prefixes.any { held.has(it, z, x, y, ext) }
+        return held.settledYes { prefixes.any { held.has(it, z, x, y, ext) } }
     }
 
     /**

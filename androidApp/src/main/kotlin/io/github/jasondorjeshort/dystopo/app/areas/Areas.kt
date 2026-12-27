@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.PackSet
+import io.github.jasondorjeshort.dystopo.app.blocks.ext
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.VersionPins
@@ -14,14 +15,16 @@ import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.areas.TileSet
-import io.github.jasondorjeshort.dystopo.areas.TilesItem
 import io.github.jasondorjeshort.dystopo.areas.WantStore
 import io.github.jasondorjeshort.dystopo.packs.HeldHere
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.io.File
 import io.github.jasondorjeshort.dystopo.app.objectStateOf
+import io.github.jasondorjeshort.dystopo.app.online.settledYes
 
 /**
  * T75: the phone's areas of interest (design principle 4). An area is a box or a route corridor with a zoom range
@@ -105,10 +108,34 @@ object Areas : VersionPins {
          */
         val raise: Raise? = null,
         /**
-         * T417 (ADR 0074): an area downloaded in parts in direct mode ([Parts]: how many, how many saved, whether the part after
-         * them is started). Written only when set; a record without it (every record before T417) is one part (ADR 0033).
+         * T572a (ADR 0089): every map and elevation tile of the area lies in blocks: no loose one is its own ([AreaCopies]) or
+         * pinned by it. Written only when set; a record without it (every one before T572a, and any an older app changed since:
+         * its save drops it, and its download makes loose tiles) may have loose tiles.
          */
-        val parts: Parts? = null,
+        val blocksOnly: Boolean = false,
+        /**
+         * T572b: tiles an app before the blocks fetched for this area moved into blocks, or may have: it holds the whole z10 squares such
+         * an app took, which are more than its shape wants. Saved before the first of them moves. Written only when set; an older app's
+         * save drops it, and the next look at the area sets it again. More areas may have it than need it.
+         */
+        val moved: Boolean = false,
+        /**
+         * T573a: its row goes by its blocks ([AreaStanding]) although it may have loose tiles, since a map that lay over it was removed
+         * ([leftByMap]). Written only when set; an older app's save drops it, and the row then reads the record alone, as before.
+         */
+        val byBlocks: Boolean = false,
+        /**
+         * T573b: an older app saved it in parts and at least one is on the phone. That app wrote down no more than which parts, so every loose tile
+         * where the area asks counts as its own ([AreaCopies]) until all of it is here. Written only when set.
+         */
+        val heldInPart: Boolean = false,
+        /**
+         * T576: this app made the record, and only its loop ever fetched for it: every tile that a download brought for the area went into a block.
+         * What lies loose beside the blocks it asks for came with a view, so it neither holds [blocksOnly] back ([WantedBlocks.mayLieLoose]) nor moves
+         * into blocks. Set where the record is made ([askedRecord], a roads row) and nowhere else: a record that is there may be an older app's, even
+         * one that says nothing was fetched. Written only when set; an older app's save drops it, and the area is an older one from then on.
+         */
+        val madeInBlocks: Boolean = false,
     ) {
         val kind: String get() = if (pack != null) "pack" else "tiles"
 
@@ -136,7 +163,11 @@ object Areas : VersionPins {
             if (contours) m["contours"] = true // T170: only when set, so other records are written as before
             if (off) m["off"] = true // T342: the same
             raise?.let { m["raise"] = it.json() } // T386: the same
-            parts?.let { m["parts"] = it.json() } // T417: the same
+            if (blocksOnly) m["blocksOnly"] = true // T572a: the same
+            if (moved) m["moved"] = true // T572b: the same
+            if (byBlocks) m["byBlocks"] = true // T573a: the same
+            if (heldInPart) m["heldInPart"] = true // T573b: the same
+            if (madeInBlocks) m["madeInBlocks"] = true // T576: the same
         }
 
         /** T140: an unreadable record's raw JSON and the sentence that refused it. */
@@ -163,43 +194,6 @@ object Areas : VersionPins {
             }
         }
 
-        /**
-         * T417 (ADR 0074): a large area in direct mode, cut into [count] parts ([io.github.jasondorjeshort.dystopo.areas.AreaParts],
-         * stable for the area). Parts are saved in order: the first [saved] are held; the part after them (index [saved]) is
-         * running or cut short when [started], else it waits for its tap ("Download part k+1"). [updating]: the pass is an Update
-         * of an area held whole (it stays whole meanwhile, at mixed versions until the last part); else the first download.
-         * [passVersions]: the source's versions when the pass's first part started; the last part records them only if the
-         * source still serves them. The part running has its manifest in `<id>.part.json` (its cursor's).
-         */
-        data class Parts(val count: Int, val saved: Int = 0, val started: Boolean = false, val updating: Boolean = false, val passVersions: Map<String, Map<String, String>>? = null) {
-            /** The parts the map and search read: all of them during an Update (the area is whole), else those saved. */
-            val held: Int get() = if (updating) count else saved
-
-            /** The state of each part: `saved`, then the record's [state] for a started part (else `waiting`), then `waiting`. */
-            fun states(state: String): List<String> = (0 until count).map { k ->
-                when {
-                    k < saved -> "saved"
-                    k == saved && started -> state
-                    else -> "waiting"
-                }
-            }
-
-            fun json(): Map<String, Any?> = linkedMapOf<String, Any?>("count" to count, "saved" to saved, "started" to started, "updating" to updating).also { m ->
-                passVersions?.let { m["passVersions"] = it }
-            }
-
-            companion object {
-                /** Null when [m] is not one (the record then reads as one part). */
-                fun parse(m: Map<*, *>): Parts? {
-                    val n = (m["count"] as? Number)?.toInt()?.takeIf { it > 0 } ?: return null
-                    val pv = (m["passVersions"] as? Map<*, *>)?.mapNotNull { (k, v) ->
-                        if (k !is String || v !is Map<*, *>) null else k to v.mapNotNull { (a, b) -> if (a is String && b is String) a to b else null }.toMap()
-                    }?.toMap()
-                    return Parts(n, ((m["saved"] as? Number)?.toInt() ?: 0).coerceIn(0, n), m["started"] == true, m["updating"] == true, pv)
-                }
-            }
-        }
-
         companion object {
             /**
              * T140 (ADR 0041 §2): checks the record's `version`, then its area's `kind`, then the fields. A record that
@@ -208,11 +202,30 @@ object Areas : VersionPins {
             @Suppress("UNCHECKED_CAST")
             fun parse(m: Map<String, Any?>): Record = try {
                 AreaManifest.checkVersion((m["version"] as? Number)?.toInt() ?: 1)
-                read(m, AreaOfInterest.parse(m["area"] as? Map<String, Any?> ?: throw IllegalArgumentException("area record without area")))
+                val r = read(m, AreaOfInterest.parse(m["area"] as? Map<String, Any?> ?: throw IllegalArgumentException("area record without area")))
+                (m["parts"] as? Map<*, *>)?.let { ofParts(r, it) } ?: r
             } catch (e: IllegalArgumentException) {
                 opaqueOf(m, e.message ?: "unreadable")
             } catch (e: ClassCastException) {
                 opaqueOf(m, "unreadable: ${e.message}")
+            }
+
+            /**
+             * T573b (ADR 0089): [r] with the [parts] in which an older app saved a large area (T417: `count`, how many are `saved`, whether the
+             * next one was `started`, whether they were those of an Update, `updating`), as one area. An Update leaves it whole, and what is
+             * still older is asked for again. Between two parts it waits for a tap, as it did; one under way is as any download cut short.
+             */
+            private fun ofParts(r: Record, parts: Map<*, *>): Record {
+                val count = (parts["count"] as? Number)?.toInt() ?: 0
+                if (count <= 0 || r.raise != null) return r
+                val saved = (parts["saved"] as? Number)?.toInt() ?: 0
+                if (parts["updating"] == true || saved >= count) return r.copy(state = "done", error = null, cursor = null, autoResume = null)
+                val n = r.copy(state = if (r.state == "done") "partial" else r.state, heldInPart = saved > 0 && !r.blocksOnly)
+                return when {
+                    r.cancelled -> n.copy(state = "cancelled")
+                    parts["started"] == true -> n
+                    else -> n.copy(state = "partial", autoResume = (r.autoResume ?: AutoResume()).copy(stopped = AutoResume.STOP_CAP, runFrom = null, nextAt = 0L))
+                }
             }
 
             /** T140: [m] kept as it is, pinned by its record-level `bounds` and `zooms`; throws when it has no id or bounds. */
@@ -252,7 +265,11 @@ object Areas : VersionPins {
                 contours = m["contours"] == true, // T170
                 off = m["off"] == true, // T342: absent reads on
                 raise = (m["raise"] as? Map<*, *>)?.let { Raise.parse(it) }, // T386: absent reads none
-                parts = (m["parts"] as? Map<*, *>)?.let { Parts.parse(it) }, // T417: absent reads one part
+                blocksOnly = m["blocksOnly"] == true, // T572a: absent reads loose tiles too
+                moved = m["moved"] == true, // T572b
+                byBlocks = m["byBlocks"] == true, // T573a
+                heldInPart = m["heldInPart"] == true, // T573b
+                madeInBlocks = m["madeInBlocks"] == true && m["parts"] == null, // T576: absent is an older one, and so is one in parts
             )
         }
     }
@@ -266,6 +283,10 @@ object Areas : VersionPins {
     private val wantFiles: WantFiles by lazy { WantFiles(dir) }
     /** T444c: the wants behind [records] ([WantBook]: the two-way view); written at every [changed] that saves. */
     private val book = WantBook()
+    /** T573a: [book]'s store onto the disk, once for each that differs; a save that failed is made up for by the next. */
+    private val wantSaves by lazy { WantSaves(book) { wantFiles.save(it) } }
+    /** T573a: the area list as it last reached the disk ([ReleaseList.saved]); null before it was read. */
+    private var onDisk: ReleaseList.Saved? = null
     /** T444c: what the import at this start did (`GET /wants`); null before it or when it failed ([legacy]). */
     @Volatile private var lastImport: WantFiles.Loaded? = null
     /** T444c: the import failed, so the records were read from and are saved to the old files as before (logged). */
@@ -281,6 +302,8 @@ object Areas : VersionPins {
      * cache's lock must not wait on).
      */
     @Volatile private var ready = false
+    /** T572a: [load] ended before every record was read: what the areas want is not known, so no block is saved or deleted for it. */
+    @Volatile private var partlyRead = false
     /** T332: the records have been read ([list] holds them); the map's message waits for it. */
     val isRead: Boolean get() = ready
     private val readyLatch = java.util.concurrent.CountDownLatch(1)
@@ -342,32 +365,38 @@ object Areas : VersionPins {
     fun isPinned(key: String): Boolean {
         awaitLoaded() // before the app is up (unit tests) nothing is pinned; T267: the records read, not only begun
         // T403: a peak names row pins only its own route's tiles (`<source>/peaks/...`), never the map's tiles in its disc.
-        return current.isPinned(key) || (key.split('/').getOrNull(1) == io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks.ROUTE && peakPins.isPinned(key))
+        return pinnedBy(key, current, peakPins)
     }
 
     /** T403: the covers of the peak names rows ([peakNames]), which pin their own route only ([isPinned]). */
     @Volatile internal var peakPins: AreaPins = AreaPins.NONE
 
     /** T236: the covers of the tile areas on the one list, built again only when [list] changes ([isRecorded]). */
-    @Volatile private var recordedPins: Pair<List<Record>, AreaPins>? = null
+    @Volatile private var recordedPins: Recorded? = null
+
+    /** T572a: the pins of [list]'s tile areas, and of those that may have loose tiles ([Record.blocksOnly]). */
+    private class Recorded(val list: List<Record>, val pins: AreaPins, val loose: AreaPins)
 
     /**
      * T236 (ADR 0056 B3): true when the cache entry [key] is a tile of an offline map on the list (a tile area, kept or
      * "May be cleared"), for the status chip's "on this phone". Unlike [isPinned] it asks the records' covers only, not
      * navigation's transient pins, which have no row to link to. Takes no lock; any thread (the chip asks from a worker).
      */
-    fun isRecorded(key: String): Boolean {
+    fun isRecorded(key: String): Boolean = recorded().pins.isPinned(key)
+
+    /** T572a: whether the loose tile [key] is one the picks may take ([io.github.jasondorjeshort.dystopo.app.HeldPicks]): an area asks for it, or the route ahead. */
+    fun picksFrom(key: String): Boolean = recorded().loose.asks(key) || transientPins.isPinned(key)
+
+    private fun recorded(): Recorded {
         awaitLoaded()
         val all = list
         val memo = recordedPins
-        val pins = if (memo != null && memo.first === all) memo.second else {
+        return if (memo != null && memo.list === all) memo else {
             val tiles = all.filter { it.pack == null && !peakNames(it) && !RoadsRows.routingOnly(it) } // T403: a peak names row is no map; T434: nor a roads row
-            AreaPins(
-                tiles.map { r -> if (r.opaque != null) AreaPins.cover(opaquePinArea(r.area, AreaDownload.heapTiles())) else pinCover(r.area) }, // T443b: whole cells
-                demTops = tiles.map { r -> r.area.demMaxZoom.takeIf { r.opaque == null } },
-            ).also { recordedPins = all to it }
+            val covers = tiles.map { r -> if (r.opaque != null) AreaPins.cover(opaquePinArea(r.area, AreaDownload.heapTiles())) else pinCover(r.area) } // T443b: whole cells
+            fun pins(of: List<Int>) = AreaPins(of.map { covers[it] }, demTops = of.map { i -> tiles[i].area.demMaxZoom.takeIf { tiles[i].opaque == null } })
+            Recorded(all, pins(tiles.indices.toList()), pins(tiles.indices.filter { !tiles[it].blocksOnly })).also { recordedPins = it }
         }
-        return pins.isPinned(key)
     }
 
     /** T343: the finished tile areas as holdings, built again only when [list] changes ([holdings]). */
@@ -392,17 +421,38 @@ object Areas : VersionPins {
         }
         awaitLoaded()
         val all = list
-        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { keptWhole(it) && !peakNames(it) && !RoadsRows.routingOnly(it) }.map { r -> // T403; T434: a roads row is routing data, no map
+        val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { byOutline(it) && !peakNames(it) && !RoadsRows.routingOnly(it) }.map { r -> // T403; T434: a roads row is routing data, no map; T572a: [areasByTiles]
             val sets = java.util.concurrent.ConcurrentHashMap<Int, TileSet>()
             val a = r.heldArea // T386: what it holds whole while a raise waits or runs
-            val parts = heldCells(r) // T417: an area in parts, where its parts are saved
             HeldHere.Holding(
                 r.name, HeldHere.Kind.AREA, a.bounds, a.maxZoom, a.demMaxZoom ?: a.maxZoom, routing = false,
-                cells = { z, x, y -> sets.getOrPut(z) { io.github.jasondorjeshort.dystopo.areas.TileCover.of(a, z) }.contains(x, y) && parts?.invoke(z, x, y) != false }, // T417
+                cells = { z, x, y -> sets.getOrPut(z) { io.github.jasondorjeshort.dystopo.areas.TileCover.of(a, z) }.contains(x, y) },
             )
         }.also { heldAreas = all to it }
-        return maps + areas
+        return maps + areas + areasByTiles(all)
     }
+
+    /** T572b: whether [r] counts for the chip at its outline, as every finished area did before the blocks; else by its tiles ([areasByTiles]). Pure. */
+    internal fun byOutline(r: Record): Boolean = keptWhole(r) && !r.blocksOnly
+
+    /**
+     * T572a: an area not held whole (its first download waits, runs or was cut short) holds for the chip and the Download button what
+     * its tiles say ([AreaCopies.byTiles]); before, it held nothing until it was finished. So does one in blocks alone, where one that
+     * was damaged is missing. Any other finished one is taken at its word, as before. T572b: on its own ground, in wide views too.
+     */
+    private fun areasByTiles(all: List<Record>): List<HeldHere.Holding> {
+        val open = all.filter { it.pack == null && it.opaque == null && !byOutline(it) && !peakNames(it) && !RoadsRows.routingOnly(it) }.associateBy { "area:${it.id}" }
+        tiledAreas.keep(open.keys)
+        if (open.isEmpty()) return emptyList()
+        val changes = OnlineService.get(app).heldReader.changes // before the look: what changes during it is looked up again
+        return areaHoldings().mapNotNull { h ->
+            val r = open[h.id] ?: return@mapNotNull null
+            val kept = keptWhole(r)
+            tiledAreas.holding(h, if (kept) r.heldArea else r.area, kept && r.blocksOnly, changes)
+        }
+    }
+
+    private val tiledAreas = TiledAreas()
 
     /** T565b: [areaHoldings] and what they were made from: the list, then what of it decides them, and the fetcher's versions. */
     private class AreaHoldings(val list: List<Record>, val versions: Any?, val from: List<Any?>, val holdings: List<io.github.jasondorjeshort.dystopo.packs.Holdings.Holding>)
@@ -425,7 +475,7 @@ object Areas : VersionPins {
         lookupAreas?.let { if (it.list === all && it.versions == versions) return it.holdings }
         val areas = all.filter { it.pack == null && it.opaque == null && !peakNames(it) && !RoadsRows.routingOnly(it) } // T403; T434: a roads row is routing data, no map
         val copies = areas.map { r -> listOf(AreaManifest.ROUTE_DEM, AreaManifest.ROUTE_OSM).associateWith { copiesOf(r, it) } }
-        val from = areas.mapIndexed { i, r -> listOf(r.id, r.name, r.area, copies[i]) }
+        val from = areas.mapIndexed { i, r -> listOf(r.id, r.name, r.area, copies[i], r.blocksOnly, keptWhole(r), r.raise, r.heldInPart) } // T572a: what decides whose a loose tile is
         val was = lookupAreas
         val holdings = if (was != null && was.from == from) was.holdings else areas.mapIndexed { i, r -> areaHolding(r, copies[i]) }
         lookupAreas = AreaHoldings(all, versions, from, holdings)
@@ -445,54 +495,12 @@ object Areas : VersionPins {
         return (own + now).distinct()
     }
 
-    private fun areaHolding(r: Record, copies: Map<String, List<String>>): io.github.jasondorjeshort.dystopo.packs.Holdings.Holding {
+    private fun areaHolding(r: Record, copies: Map<String, List<String>>): io.github.jasondorjeshort.dystopo.packs.Holdings.Holding = areaCopies(r, copies).holding()
+
+    /** T572a: which tiles on the phone are [r]'s ([AreaCopies]), by what the record says now. */
+    internal fun areaCopies(r: Record, copies: Map<String, List<String>> = listOf(AreaManifest.ROUTE_DEM, AreaManifest.ROUTE_OSM).associateWith { copiesOf(r, it) }, cover: () -> Map<Int, TileSet> = { pinCover(r.area) }): AreaCopies {
         val service = OnlineService.get(app)
-        val held = service.heldReader
-        val a = r.area
-        val cover by lazy { pinCover(a) }
-        fun route(role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role) = role.layer.route
-        fun ext(role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role) = if (role == io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM) "png" else "pbf"
-        fun covers(role: io.github.jasondorjeshort.dystopo.packs.Holdings.Role, z: Int, x: Int, y: Int) =
-            (role == io.github.jasondorjeshort.dystopo.packs.Holdings.Role.VECTOR || z <= (a.demMaxZoom ?: a.maxZoom)) && cover[z]?.contains(x, y) == true
-        // T403: an elevation cap below its first zoom (a kept peak names read, `OnlinePeaks.areaFor`) holds no elevation.
-        val dem = io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(a.minZoom, a.demMaxZoom ?: a.maxZoom, a.bounds).takeIf { a.demTop >= a.minZoom }
-        val id = "area:${r.id}"
-        return io.github.jasondorjeshort.dystopo.packs.Holdings.Holding(
-            r.name, io.github.jasondorjeshort.dystopo.packs.Holdings.Kind.AREA, io.github.jasondorjeshort.dystopo.packs.Holdings.Stored(a.minZoom, a.maxZoom, a.bounds), dem,
-            io.github.jasondorjeshort.dystopo.packs.VectorProfile.OPENMAPTILES,
-            cells = { role, z, x, y -> covers(role, z, x, y) && copies.getValue(route(role)).any { held.has(it, z, x, y, ext(role)) } },
-            dateMs = r.createdAt, id = id,
-            parts = parts@{ key ->
-                val role = io.github.jasondorjeshort.dystopo.packs.Holdings.Role.of(key.layer)
-                val top = minOf(key.holds, a.maxZoom)
-                if (role == io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM && dem == null) return@parts emptyList()
-                val mine = ArrayList<Triple<Int, Int, Int>>()
-                io.github.jasondorjeshort.dystopo.areas.BlockTiles.forEach(key, top) { z, x, y -> if (covers(role, z, x, y)) mine += Triple(z, x, y) }
-                if (mine.isEmpty()) return@parts emptyList()
-                copies.getValue(route(role)).mapNotNull { copy ->
-                    var tiles = io.github.jasondorjeshort.dystopo.areas.BlockTiles()
-                    var last: Triple<Int, Int, Int>? = null
-                    val has = held.hasEach(copy, mine, ext(role))
-                    for ((i, t) in mine.withIndex()) if (has[i]) {
-                        tiles = tiles.plus(io.github.jasondorjeshort.dystopo.areas.BlockTiles.index(key, t.first, t.second, t.third))
-                        last = t
-                    }
-                    val (z, x, y) = last ?: return@mapNotNull null
-                    val version = copy.substringAfter('@', "")
-                    val cell = service.cells.records(io.github.jasondorjeshort.dystopo.areas.Cells.keyOf(copy.substringBefore('/'), route(role), z, x, y)).firstOrNull { it.version == version }
-                    val rank = if (role == io.github.jasondorjeshort.dystopo.packs.Holdings.Role.DEM) dem!!.maxZoom
-                        else io.github.jasondorjeshort.dystopo.areas.BlockPick.schemaRank(key) { tz, tx, ty -> held.schema(copy, tz, tx, ty, ext(role)) }
-                    io.github.jasondorjeshort.dystopo.packs.HeldPart(
-                        io.github.jasondorjeshort.dystopo.areas.BlockCopy(
-                            copy, copy.substringBefore('@'), tiles.depth(key), rank,
-                            io.github.jasondorjeshort.dystopo.areas.BlockVersion(version.ifEmpty { null }, io.github.jasondorjeshort.dystopo.packs.PackPrecedence.versionMs(version)),
-                            cell?.fetchedAtMs?.takeIf { it > 0 } ?: r.createdAt,
-                        ),
-                        tiles, setOf(id),
-                    )
-                }
-            },
-        )
+        return AreaCopies(r, copies, service.heldReader, cover, { k -> service.cells.takeIf { it.ready }?.records(k) }, { AreaDownload.fetchedLogOf(r.id) }, keptWhole(r) || r.heldInPart)
     }
 
     /**
@@ -547,11 +555,8 @@ object Areas : VersionPins {
         val s = f.sourceList.firstOrNull { it.key == key } ?: return otherSourceNames(r.versions[key])
         val recorded = r.versions[key] ?: return null
         val current = HashMap(s.versions)
-        // T443c (ADR 0060, S1): by the want's per-cell summary ([cellSummary], never a ledger read: this runs during composition),
-        // which without its key reads as the record's versions over every cell.
-        val byCells = cellSummary(r)?.takeIf { key in it.sources }?.older(key, current) ?: AreaPins.older(recorded, current)
         // T398: an area the phone's readers filled before their DEM had a version holds z12 data copied deeper.
-        return (byCells + io.github.jasondorjeshort.dystopo.app.online.DirectSources.unversionedDemOlder(key, recorded, current)).distinct().sorted()
+        return (AreaPins.older(recorded, current) + io.github.jasondorjeshort.dystopo.app.online.DirectSources.unversionedDemOlder(key, recorded, current)).distinct().sorted()
     }
 
     /** T106: [r] was fetched from a source the phone no longer uses (its server changed, or no server became one). */
@@ -568,8 +573,10 @@ object Areas : VersionPins {
         dir // the app's files dir; throws before the app exists, leaving [loaded] false
         loaded = true
         loader = Thread.currentThread()
+        partlyRead = true
         try {
             loadRecords()
+            partlyRead = false
         } finally { // T267: the lookups waiting in awaitLoaded go on (with what was read, as before when it failed)
             ready = true
             loader = null
@@ -590,6 +597,8 @@ object Areas : VersionPins {
         lastImport = imported
         if (imported != null) {
             for (r in book.adopt(imported.store)) records[r.id] = r
+            wantSaves.isSaved()
+            onDisk = ReleaseList.Saved(records.keys.toSet(), book.store.saveCount)
             unreadable += imported.store.unreadable
             Log.i(TAG, "wants: ${imported.store.wants.size} (first import ${imported.first}, ${imported.ms} ms): ${MiniJson.encode(imported.counters.json())}")
         } else {
@@ -644,17 +653,6 @@ object Areas : VersionPins {
     }
 
     // T443b
-    /**
-     * T443b (ADR 0060, the walk by cell): the tiles of cell [key] the online cache holds under any of [prefixes] (`<source>/<route>[@<version>]`,
-     * [keyPrefixes]) with extension [ext], as the cell's mask ([io.github.jasondorjeshort.dystopo.areas.Cells.bit]), read from the index's
-     * rows ([CachedRows], built once the index is whole: call it off the main thread).
-     */
-    fun cellMask(prefixes: List<String>, ext: String, key: io.github.jasondorjeshort.dystopo.areas.CellKey): Long {
-        val held = OnlineService.get(app).heldReader
-        var m = 0L
-        for (p in prefixes) m = m or held.mask(p, ext, key)
-        return m
-    }
 
     /**
      * T443b (T466's follow-up: the walk fetches whole cells, so the pins hold them): [area]'s pinned cover ([AreaPins.cover]) with every
@@ -669,6 +667,12 @@ object Areas : VersionPins {
     }
 
     fun get(id: String): Record? = all().firstOrNull { it.id == id || (id.length >= 4 && it.id.startsWith(id)) }
+
+    /** T573c: the record that stands for [area], whatever its id ([recordFor]); null: none. */
+    fun of(area: AreaOfInterest): Record? = recordFor(all(), area)
+
+    /** T573c: the id that [area] has on the list, or would get. */
+    fun idOf(area: AreaOfInterest): String = of(area)?.id ?: area.id
 
     @Synchronized
     fun put(r: Record) {
@@ -704,8 +708,12 @@ object Areas : VersionPins {
     // T444c
     /** T444c: the want store saved as it is (a change no record shows: a pack's want found by its file). */
     private fun saveWants() {
-        if (!legacy && loaded) runCatching { wantFiles.save(book.store) }.onFailure { Log.w(TAG, "saving the wants failed", it) }
+        if (!legacy && loaded) saveStore()
     }
+
+    /** T573a: the want store onto the disk as it is; false where it did not take it. */
+    private fun saveStore(): Boolean = runCatching { wantSaves.write() }.onFailure { Log.w(TAG, "saving the wants failed", it) }.isSuccess
+        .also { if (it) onDisk = ReleaseList.Saved(onDisk?.ids.orEmpty(), book.store.saveCount) }
 
     /** T444c: the names of the pack files the last reconcile saw ([packsListed]). */
     @Volatile private var reconciledPacks: Set<String>? = null
@@ -804,263 +812,56 @@ object Areas : VersionPins {
         return records.keys.mapNotNull { id -> book.localIdOf(id)?.let { byLocal[it] }?.let { id to it } }.toMap()
     }
 
-    /** T443c: a walk by cell of an area's whole manifest under way, its summary moved at each cell's end ([cellEnded]). */
-    private class CellWalk(val source: String, val current: Map<String, String>) {
-        @Volatile var summary: io.github.jasondorjeshort.dystopo.areas.CellVersionSummary = io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.EMPTY
-        @Volatile var lastFetchedAt = 0L
-        @Volatile var savedAt = 0L
-        @Volatile var dirty = false
-    }
-
-    private val walks = java.util.concurrent.ConcurrentHashMap<String, CellWalk>()
-
-    /** T443c: how often a walk's summary is written into its want while it runs (and once at its end). */
-    const val SUMMARY_SAVE_MS = 2_000L
-
     /**
-     * T443c (T443h's follow-ups): the walk by cell of record [id]'s whole manifest starts ([AreaDownload]'s walk; not a part's nor a
-     * raise's, whose cells are a share of the area's). [wanted] are its cells from [source], [present] those present at [current]
-     * versions now. The summary starts from the want's own ([cellSummaryAtStart]: a want without the key has [wanted] passed to
-     * `fromProgress`), and each cell the walk makes whole moves one cell to the current version ([cellEnded]).
-     */
-    fun cellWalkStarted(id: String, source: String, wanted: io.github.jasondorjeshort.dystopo.areas.CellSet, present: Map<String, Int>, current: Map<String, String>) {
-        val w = CellWalk(source, current)
-        val want = wantMemo[id]
-        val recorded = get(id)?.versions?.get(source).orEmpty()
-        w.summary = cellSummaryAtStart(want?.progress.orEmpty(), wanted, source, recorded, current, present)
-        w.lastFetchedAt = (want?.progress?.get(io.github.jasondorjeshort.dystopo.areas.WantView.LAST_FETCHED_AT) as? Number)?.toLong() ?: 0L
-        w.dirty = true
-        walks[id] = w
-        saveWalk(id, w)
-    }
-
-    /**
-     * T443c: the walk of [id] made cell [key] whole at [version] at [fetchedAt] (the ledger's record): one cell moves to [version]
-     * from the version it was counted under (its newest before this, else the oldest other one held). Written into the want every
-     * [SUMMARY_SAVE_MS] and at the walk's end.
-     */
-    fun cellEnded(id: String, key: io.github.jasondorjeshort.dystopo.areas.CellKey, version: String, fetchedAt: Long) {
-        val w = walks[id] ?: return
-        if (key.source != w.source) return
-        val before = ledger?.records(key)?.filter { it.version != version && it.fetchedAtMs > 0 && !it.removed }?.maxByOrNull { it.fetchedAtMs }?.version
-        synchronized(w) {
-            w.summary = cellMovedTo(w.summary, w.source, key.route, before, version)
-            w.lastFetchedAt = maxOf(w.lastFetchedAt, fetchedAt)
-            w.dirty = true
-        }
-        if (fetchedAt - w.savedAt >= SUMMARY_SAVE_MS) saveWalk(id, w)
-    }
-
-    /** T443c: the walk of [id] ended: its summary written, the walk forgotten. */
-    fun cellWalkEnded(id: String) {
-        val w = walks.remove(id) ?: return
-        saveWalk(id, w)
-    }
-
-    private fun saveWalk(id: String, w: CellWalk) {
-        if (!w.dirty || legacy || !loaded) return
-        val values = synchronized(w) {
-            w.dirty = false
-            w.savedAt = System.currentTimeMillis()
-            linkedMapOf<String, Any?>(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY to w.summary.json()).also {
-                if (w.lastFetchedAt > 0) it[io.github.jasondorjeshort.dystopo.areas.WantView.LAST_FETCHED_AT] = w.lastFetchedAt
-            }
-        }
-        setWantOnly(id, values)
-    }
-
-    /** T443c: [values] (keys only the want holds) set in the want record [id] shows, and the store saved. */
-    @Synchronized
-    internal fun setWantOnly(id: String, values: Map<String, Any?>): Boolean {
-        load()
-        if (legacy) return false
-        val local = book.localIdOf(id) ?: return false
-        if (!book.setWantOnly(local, values)) return false
-        runCatching { wantFiles.save(book.store) }.onFailure { Log.w(TAG, "saving the wants failed", it) }
-        wantMemo = wantsByRecord()
-        return true
-    }
-
-    /**
-     * T443c: [r]'s per-cell summary: the walk's under way, else the one its want keeps (`cellVersions`); null without one (a want
-     * that never walked by cell since T443c, a pack's, an opaque one, the legacy files), and the readers keep the record's versions.
-     */
-    fun cellSummary(r: Record): io.github.jasondorjeshort.dystopo.areas.CellVersionSummary? =
-        walks[r.id]?.summary ?: wantMemo[r.id]?.progress?.get(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY)?.let { io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.parse(it) }
-
-    /**
-     * T443c: "N of M places current" for [r] from its summary alone (never the ledger): its source's cells, those at the version the
-     * source serves now; null without a summary or a source.
-     */
-    fun placesCurrent(r: Record): io.github.jasondorjeshort.dystopo.areas.CurrentCells? {
-        if (r.pack != null || r.source == null || r.opaque != null) return null
-        val f = runCatching { OnlineService.get(app).fetcher }.getOrNull() ?: return null
-        val key = OnlineFetcher.keyFor(r.source)
-        val s = f.sourceList.firstOrNull { it.key == key } ?: return null
-        val summary = cellSummary(r)?.takeIf { key in it.sources } ?: return null
-        return summary.current(key, HashMap(s.versions)).takeIf { it.cells > 0 }
-    }
-
-    /**
-     * T443c (T443j's follow-up): [r]'s last download: its want's `lastFetchedAt` (the ledger's fetched-at of the newest cell its own
-     * walk made whole), else the record's estimate ([io.github.jasondorjeshort.dystopo.app.online.CellLedger.lastDownloadAt]).
+     * [r]'s last download, by which the cell ledger dates loose tiles it has no record of: its want's `lastFetchedAt`, which the apps
+     * before the blocks wrote, else the record's estimate ([io.github.jasondorjeshort.dystopo.app.online.CellLedger.lastDownloadAt]).
      */
     fun lastDownloadAt(r: Record): Long =
-        (walks[r.id]?.lastFetchedAt?.takeIf { it > 0 } ?: (wantMemo[r.id]?.progress?.get(io.github.jasondorjeshort.dystopo.areas.WantView.LAST_FETCHED_AT) as? Number)?.toLong()?.takeIf { it > 0 })
+        (wantMemo[r.id]?.progress?.get(io.github.jasondorjeshort.dystopo.areas.WantView.LAST_FETCHED_AT) as? Number)?.toLong()?.takeIf { it > 0 }
             ?: io.github.jasondorjeshort.dystopo.app.online.CellLedger.lastDownloadAt(r.createdAt, r.downloadMs, r.cursor?.savedAt)
 
-    /**
-     * T443c: the summary a walk of [wanted] (cells from [source]) starts from, pure: the want's own ([progress]'s `cellVersions`, or
-     * without it one version over [wanted]: `fromProgress` given the cells); a name whose cell counts no longer add up to the cells
-     * walked (the shape changed) is one version again ([recorded]'s, else [current]'s). Then the cells [present] at the current
-     * version now (per name) are counted there: more than the summary has move from the oldest other versions; fewer move back to
-     * the oldest other version held (or [recorded]'s). Names not walked are kept as they were.
-     */
-    fun cellSummaryAtStart(
-        progress: Map<String, Any?>, wanted: io.github.jasondorjeshort.dystopo.areas.CellSet, source: String,
-        recorded: Map<String, String>, current: Map<String, String>, present: Map<String, Int>,
-    ): io.github.jasondorjeshort.dystopo.areas.CellVersionSummary {
-        val counts = HashMap<String, Int>()
-        wanted.forEach { c -> if (c.key.source == source) counts[c.key.route] = (counts[c.key.route] ?: 0) + 1 }
-        val base = io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.fromProgress(progress, wanted)
-        val names = LinkedHashMap(base.sources[source].orEmpty())
-        for ((name, m) in counts) {
-            val cur = current[name] ?: ""
-            var held = names[name].orEmpty().takeIf { h -> h.sumOf { it.cells } == m }?.toMutableList()
-                ?: mutableListOf(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.Held(recorded[name] ?: cur, m))
-            val p = (present[name] ?: 0).coerceIn(0, m)
-            var c = held.firstOrNull { it.version == cur }?.cells ?: 0
-            fun add(v: String, n: Int) {
-                val i = held.indexOfFirst { it.version == v }
-                if (i >= 0) held[i] = held[i].copy(cells = held[i].cells + n) else held.add(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.Held(v, n))
-            }
-            while (p > c) { // from the oldest other version
-                val i = held.indexOfFirst { it.version != cur && it.cells > 0 }
-                if (i < 0) break
-                val n = minOf(p - c, held[i].cells)
-                held[i] = held[i].copy(cells = held[i].cells - n)
-                add(cur, n)
-                c += n
-            }
-            if (p < c) {
-                val back = held.firstOrNull { it.version != cur && it.cells > 0 }?.version ?: recorded[name]?.takeIf { it != cur }
-                if (back != null) {
-                    add(cur, p - c)
-                    add(back, c - p)
-                }
-            }
-            held = held.filter { it.cells > 0 }.toMutableList()
-            names[name] = held.toList()
-        }
-        return io.github.jasondorjeshort.dystopo.areas.CellVersionSummary(mapOf(source to names.toMap()))
-    }
-
-    /**
-     * T443c: [s] with one cell of [name] at [source] moved to [to]: from [from] (the cell's newest version before) when [s] counts a
-     * cell there, else from the oldest other version it counts; unchanged when no other version has a cell left. Pure.
-     */
-    fun cellMovedTo(s: io.github.jasondorjeshort.dystopo.areas.CellVersionSummary, source: String, name: String, from: String?, to: String): io.github.jasondorjeshort.dystopo.areas.CellVersionSummary {
-        val held = s.sources[source]?.get(name).orEmpty()
-        val f = from?.takeIf { v -> v != to && held.any { it.version == v && it.cells > 0 } } ?: held.firstOrNull { it.version != to && it.cells > 0 }?.version ?: return s
-        return s.moved(source, name, f, to)
-    }
-
-    /**
-     * T443c's fixture (`POST /areas/fixture/older?id=&cells=<n>`, debug builds; for T457 and T458): the first [n] of record [id]'s
-     * cells (the walk's order) marked older: each cell's record at the version it must carry taken off the ledger and one appended
-     * at [version] (made whole an hour ago), and the want's summary moved to match, so the cells read stale and the row "N of M places
-     * current". The tiles stay where they are (an Update then records those cells again and fetches nothing). Answers what it did.
-     */
-    fun markCellsOlder(id: String, n: Int, version: String = "0"): Map<String, Any?> {
-        val r = get(id) ?: throw NoSuchElementException("no area '$id'")
-        val l = ledger?.takeIf { it.ready } ?: throw IllegalStateException("the cell ledger is ${ledger?.state ?: "not started"}")
-        val p = AreaDownload.cellProgressOf(r) ?: throw IllegalStateException("area ${r.name} has no manifest or no source")
-        val statuses = p.statuses().toList()
-        val source = statuses.firstOrNull()?.key?.source ?: throw IllegalStateException("area ${r.name} wants no cell")
-        val current = p.freshness.versions
-        val present = statuses.filter { it.state == io.github.jasondorjeshort.dystopo.areas.CellState.PRESENT }.groupingBy { it.key.route }.eachCount()
-        var summary = cellSummaryAtStart(wantMemo[r.id]?.progress.orEmpty(), p.wanted, source, r.versions[source].orEmpty(), current, present)
-        val at = System.currentTimeMillis() - 3_600_000L
-        val chosen = statuses.take(n)
-        for (s in chosen) {
-            val v = p.freshness.version(s.key)
-            l.records(s.key).filter { it.version == v && !it.removed }.forEach { rec -> l.append(io.github.jasondorjeshort.dystopo.areas.CellRecord(rec.key, rec.version, rec.fetchedAtMs, rec.failures, removed = true)) }
-            l.append(io.github.jasondorjeshort.dystopo.areas.CellRecord(s.key, version, at))
-            summary = cellMovedTo(summary, source, s.key.route, v, version)
-        }
-        // the older version first, as a summary lists its versions oldest first
-        summary = io.github.jasondorjeshort.dystopo.areas.CellVersionSummary(summary.sources.mapValues { (_, names) -> names.mapValues { (_, h) -> h.sortedBy { if (it.version == version) 0 else 1 } } })
-        l.flush()
-        setWantOnly(r.id, mapOf(io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY to summary.json()))
-        return linkedMapOf("id" to r.id, "cells" to chosen.map { it.key.toString() }, "older" to version, "summary" to summary.json(), "current" to placesCurrent(r)?.json(), "olderThanSource" to older(r))
-    }
     // end T443c
 
     // T443d
-    /** T443d: the wants of the store now and each record id to the want it shows (the opening's refresh plans over them); empty in a legacy read. */
-    fun wantsForRefresh(): Pair<List<io.github.jasondorjeshort.dystopo.areas.Want>, Map<String, io.github.jasondorjeshort.dystopo.areas.Want>> =
-        synchronized(this) { load(); if (legacy) emptyList<io.github.jasondorjeshort.dystopo.areas.Want>() to emptyMap() else book.store.wants to wantsByRecord() } // fresh: the memo follows the pins' rebuild
     // end T443d
 
     // T386
     /**
-     * T386: an area whose detail is being changed with tiles to free, for its row ([id] the new record's): the tiles freed so
+     * T386, T575: an area whose shape or detail is being changed, for its row ([id] the new record's): the tiles freed so
      * far of [total] (null until they are counted: the tile cache's index is walked first when it is not whole). In memory only.
      */
-    data class Lowering(val id: String, val to: String, val startedAt: Long, val done: Int = 0, val total: Int? = null)
+    data class Lowering(val id: String, val to: String, val startedAt: Long, val done: Int = 0, val total: Int? = null,
+        /** T575: the id the area has until the list is saved; the row it has by then says already that it is changed. */
+        val from: String? = null,
+        /** T575: an edit of the detail alone. */
+        val detailOnly: Boolean = false,
+    ) {
+        fun isOf(area: String): Boolean = id == area || from == area
+    }
 
     /** T386: the lowerings under way (Compose state, replaced on every chunk), for the rows and `GET /areas`. */
     var lowerings by objectStateOf<List<Lowering>>(emptyList())
         internal set
 
-    /** T386: the record whose Detail sheet is open on its row (screen state, never saved; null for none). */
-    var detailSheet by objectStateOf<String?>(null)
+    // T576
+    /** The record whose Remove asks on its row (screen state, never saved; null for none). */
+    var removeAsk by objectStateOf<String?>(null)
 
-    /** T386: the detail chosen on the open sheet ([io.github.jasondorjeshort.dystopo.areas.AreaDetail.key]; null: none yet), whose confirm shows. */
-    var detailChoice by objectStateOf<String?>(null)
+    /** The row that the list scrolls to: a square of its area was tapped on the map. */
+    var rowWanted by objectStateOf<String?>(null)
+    // end T576
 
     /**
      * T386: a record kept whole for the lookups: a finished one, or one whose raise waits or runs (at its held zooms, [Record.heldArea]).
      * T407: or one whose elevation update runs or waits to go on (its vector tiles current, its older elevation kept until then).
      */
-    fun keptWhole(r: Record): Boolean = r.pack == null && r.opaque == null && (r.state == "done" || r.raise != null || AreaDownload.updatingElevation(r.id) || partsHeld(r))
+    fun keptWhole(r: Record): Boolean = r.pack == null && r.opaque == null && (r.state == "done" || r.raise != null || AreaDownload.updatingElevation(r.id))
 
     /**
-     * T417: [r] is an area in parts with at least one part held ([Record.Parts.held]): the map and search read it where its parts
-     * are held ([heldCells]), whatever its state while the next part downloads.
+     * T583a: [r] is not finished and keeps what it holds: a part that an older app saved, or an area that waits for the rest or whose
+     * download runs ([unfinished]) with something of it on the phone. A new area that holds nothing yet is not one.
      */
-    fun partsHeld(r: Record): Boolean = r.pack == null && r.opaque == null && (r.parts?.held ?: 0) > 0
-
-    /** T417: the cut of [r]'s parts, made again only when its manifest changes; null for a record in one part. */
-    fun partsOf(r: Record): io.github.jasondorjeshort.dystopo.areas.AreaParts? {
-        val p = r.parts ?: return null
-        val m = manifest(r.id) ?: return null
-        synchronized(partsMemo) { partsMemo[r.id]?.takeIf { it.first === m }?.let { return it.second } }
-        val cut = io.github.jasondorjeshort.dystopo.areas.AreaParts.of(m).takeIf { it.count == p.count } ?: return null
-        synchronized(partsMemo) { partsMemo[r.id] = m to cut }
-        return cut
-    }
-
-    /** T417: [r]'s parts for the debug routes (`GET /areas/{id}` `partsDetail`): its figures, each part's state and the cut; null in one part. */
-    fun partsJson(r: Record): Map<String, Any?>? {
-        val p = r.parts ?: return null
-        return linkedMapOf<String, Any?>("count" to p.count, "saved" to p.saved, "started" to p.started, "updating" to p.updating, "held" to p.held, "states" to p.states(r.state)) +
-            (partsOf(r)?.json()?.minus("count") ?: mapOf("cut" to "no manifest, or its cut gives another count"))
-    }
-
-    private val partsMemo = HashMap<String, Pair<AreaManifest, io.github.jasondorjeshort.dystopo.areas.AreaParts>>()
-
-    /**
-     * T417: whether a tile z/x/y of [r] is held as far as its parts go, as a test made once (the cut read now): null for a record
-     * in one part or held whole, else true for a tile in a saved part.
-     */
-    fun heldCells(r: Record): ((Int, Int, Int) -> Boolean)? {
-        val p = r.parts ?: return null
-        if (p.held >= p.count) return null
-        if (p.held <= 0) return { _, _, _ -> false }
-        val cut = partsOf(r) ?: return null
-        return { z, x, y -> cut.held(z, x, y, p.held) }
-    }
+    fun heldInParts(r: Record): Boolean = r.pack == null && r.opaque == null && (r.heldInPart || unfinished(r) && r.bytes > 0)
 
     /**
      * T403: [r] keeps an online read of peak names (`OnlinePeaks.isPeakRecord`): a row of its own kind, listed in Offline maps
@@ -1092,38 +893,78 @@ object Areas : VersionPins {
      * T386: [old] under the id of [area] (its zooms changed, its shape kept): the name, creation time, pin, off state, versions,
      * contours, source and sizes carried over, [raise] set, no cursor, resume state or message; [manifest] written under the
      * new id and the old id's manifests deleted. No tile is touched (the pins follow the new zooms at once). The row keeps
-     * its place and stays open. Refused when a record of that id is on the phone already (the same shape kept at that detail).
+     * its place and stays open. Refused when another record stands for [area] already ([recordFor]: the same shape kept at that detail).
+     * T573a: with what less detail lets go, written down ([letGo]). A raise lets nothing go, as it wants all that the area held; one that takes the place
+     * of a deeper raise lets go what only that one wanted.
      */
-    fun rekey(old: Record, area: AreaOfInterest, manifest: AreaManifest, raise: Record.Raise?): Record {
+    internal fun rekey(
+        old: Record, area: AreaOfInterest, manifest: AreaManifest, raise: Record.Raise?, kind: ReleaseLog.Kind = ReleaseLog.Kind.DETAIL,
+        made: (Record) -> Record = { now -> // T575: an edit of the shape makes its own
+            now.copy(id = area.id, area = area.withName(now.name), state = "done", raise = raise, cursor = null, autoResume = null, error = null, cancelled = false, heldInPart = false)
+        },
+    ): Pair<Record, ReleaseLog.Entry?> {
         val id = area.id
-        val n: Record
-        synchronized(this) {
-            load()
-            check(records.containsKey(old.id)) { "no area '${old.id}'" }
-            check(id == old.id || !records.containsKey(id)) { DETAIL_TAKEN }
-            n = old.copy(id = id, area = area.withName(old.name), state = "done", raise = raise, cursor = null, autoResume = null, error = null, cancelled = false, parts = null) // T417: a new detail is cut again at its next tap
-            val kept = LinkedHashMap(records)
-            records.clear()
-            for ((k, v) in kept) if (k == old.id) records[id] = n else records[k] = v
-            book.rekeyed(old.id, id) // T444c: the same want, edited (its local id kept; a raise held in `holding`)
-            coverMemo.remove(old.id)
-            saveManifest(manifest)
-            if (old.id in detailOpen) detailOpen = detailOpen - old.id + id
-            if (detailSheet == old.id) detailSheet = null
-            changed()
+        var n = old
+        val entry = try {
+            letGo(kind, old.id, done = { coverMemo.remove(old.id); AreaLoop.renamed(old.id, id) }) { all -> // a tap that waits goes along
+                val (next, changed) = rekeyedList(all, old.id, area, made)
+                n = changed
+                book.rekeyed(old.id, id) // T444c: the same want, edited (its local id kept; a raise held in `holding`)
+                saveManifest(manifest)
+                if (old.id in detailOpen) detailOpen = detailOpen + id
+                next
+            }
+        } catch (e: IllegalStateException) {
+            if (get(id) == null) {
+                manifestFile(id).delete()
+                detailOpen = detailOpen - id
+            }
+            throw e
         }
         if (id != old.id) {
+            detailOpen = detailOpen - old.id
+            if (removeAsk == old.id) removeAsk = null // T576: the figure was the old shape's
             manifestFile(old.id).delete()
             raiseManifestFile(old.id).delete()
             AreaDownload.updateManifestFile(old.id).delete() // T407: an elevation update's rows were the old zooms'
             AreaDownload.partManifestFile(old.id).delete() // T417
             synchronized(manifestMemo) { manifestMemo.remove(old.id) }
         }
-        return n
+        return n to entry
     }
 
+    /**
+     * T573a: [change] made to the list, by the user or at a trip's end, after what the area [record] alone wanted is written down: a kill before the save
+     * leaves all as it was, and one after it ends as the act does. The entry says what may go now ([AreaLoop.free]), and is given back at the end ([AreaLoop.giveBack]);
+     * null: nothing. [done] runs before anyone else can read the list. Where the phone cannot write, nothing is changed and [NOTHING_CHANGED] is thrown.
+     * Where an entry of the list cannot be read, nobody can say what that one wants: the list changes, and every block stays. Not called with a lock held.
+     */
+    internal fun letGo(kind: ReleaseLog.Kind, record: String, done: () -> Unit = {}, change: (List<Record>) -> List<Record>): ReleaseLog.Entry? =
+        when (val out = AreaLoop.act(kind, record, done, change)) {
+            is ReleaseLog.Outcome.Done -> out.entry
+            is ReleaseLog.Outcome.Failed -> throw IllegalStateException(NOTHING_CHANGED, out.why)
+            ReleaseLog.Outcome.Unreadable -> synchronized(this) {
+                load()
+                val before = records.values.toList()
+                val wants = book.state()
+                val after = change(before)
+                releaseList.put(after, before)
+                val failed = write(after)
+                saved = failed == null
+                if (failed != null) {
+                    wantSaves.back(wants)
+                    releaseList.put(before)
+                    throw IllegalStateException(NOTHING_CHANGED, failed)
+                }
+                releaseList.put(after)
+                done()
+                Log.w(TAG, "area $record: the list could not be read whole, so its blocks stay")
+                null
+            }
+        }
+
     /** T386: what [current] was made from ([changed]): the pinned records' ids, then every cover (theirs, then navigation's). */
-    internal class PinInputs(val ids: List<String>, val covers: List<Map<Int, TileSet>>, val versions: List<Map<String, Map<String, String>>>, val demTops: List<Int?>, val shallow: List<Boolean> = emptyList())
+    internal class PinInputs(val ids: List<String>, val covers: List<Map<Int, TileSet>>, val versions: List<Map<String, Map<String, String>>>, val demTops: List<Int?>, val shallow: List<Boolean> = emptyList(), val inBlocks: List<Boolean> = emptyList())
 
     @Volatile internal var pinInputs = PinInputs(emptyList(), emptyList(), emptyList(), emptyList())
 
@@ -1133,36 +974,47 @@ object Areas : VersionPins {
     @Volatile private var onPinsChanged: (() -> Unit)? = null
     private var pinCovers: List<Map<Int, TileSet>> = emptyList()
 
+    /** T573a: the list on the disk, while an act has another one in memory that is not saved yet ([ReleaseList.put]): its areas pin their tiles too. */
+    private var unsaved: List<Record> = emptyList()
+
     /** T569: whether the last [changed] that saved reached the disk (read under this object's lock, with the change). */
     internal var saved = true
         private set
 
     internal fun changed(save: Boolean = true) {
-        if (save) saved = true
         val all = records.values.toList()
-        val pinned = all.filter { it.pinned && it.pack == null && !peakNames(it) } // T403: a peak names row pins apart ([peakPins])
-        val peakCovers = all.filter { it.pinned && peakNames(it) }.map { r -> coverMemo.getOrPut(r.id) { AreaPins.cover(r.area) } }
+        val pinning = pinning(all, unsaved)
+        val pinned = pinning.filter { it.pinned && it.pack == null && !peakNames(it) } // T403: a peak names row pins apart ([peakPins])
+        val peakCovers = pinning.filter { it.pinned && peakNames(it) }.map { r -> coverMemo.getOrPut(r.id) { AreaPins.cover(r.area) } }
         peakPins = AreaPins(peakCovers)
-        peakEach = all.filter { it.pinned && peakNames(it) }.zip(peakCovers) { r, c -> r.id to AreaPins(listOf(c)) } // T421b: per row
+        peakEach = pinning.filter { it.pinned && peakNames(it) }.zip(peakCovers) { r, c -> r.id to AreaPins(listOf(c)) } // T421b: per row
         // T140: an opaque record pins its box at the zooms the heap allows ([opaquePinArea]): a newer kind may be far larger.
         val covers = pinned.map { r -> coverMemo.getOrPut(r.id) { if (r.opaque != null) AreaPins.cover(opaquePinArea(r.area, AreaDownload.heapTiles())) else pinCover(r.area) } } + // T443b: whole cells
             transient.values.map { it.first }
-        val same = covers + peakCovers == pinCovers // T403: the peak names rows' covers count too (the pinned bytes)
+        // T572a: only while its download is done and no raise waits: until then what it will take from the loose tiles stays.
+        val inBlocks = pinned.map { it.needsNoLoose }
+        val same = covers + peakCovers == pinCovers && inBlocks == pinInputs.inBlocks // T403: the peak names rows' covers count too (the pinned bytes)
         pinCovers = covers + peakCovers
         // T95: with the versions; T170: and a medium area's elevation cap (DEM tiles past it are not pinned).
         val versions = pinned.map { it.versions } + transient.values.map { it.second }
         // T434: an area at z7 alone (a roads row) holds no elevation: it pins none, so an area removed beside it leaves none behind.
         val demTops = pinned.map { r -> if (r.opaque == null && io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.area)) -1 else r.area.demMaxZoom.takeIf { r.opaque == null } }
         val shallow = pinned.map { r -> r.opaque == null && io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.area) } // T434: no deeper tile
-        pinInputs = PinInputs(pinned.map { it.id }, covers, versions, demTops, shallow) // T386: before [current], which [pinnedByOthers] keys on
-        current = AreaPins(covers, versions, demTops, shallow, cellView) // T443c: the per-cell version is the truth for `holds`
+        pinInputs = PinInputs(pinned.map { it.id }, covers, versions, demTops, shallow, inBlocks) // T386: before [current], which [pinnedByOthers] keys on
+        current = AreaPins(covers, versions, demTops, shallow, cellView, inBlocks) // T443c: the per-cell version is the truth for `holds`
         wantMemo = wantsByRecord() // T443c
         // T421: the trip's stretch apart from the records, for its row's size ([tripBytes])
-        recordPins = AreaPins(covers.take(pinned.size), versions.take(pinned.size), demTops, shallow)
+        recordPins = AreaPins(covers.take(pinned.size), versions.take(pinned.size), demTops, shallow, inBlocks = inBlocks)
         transientPins = if (transient.isEmpty()) AreaPins.NONE else AreaPins(transient.values.map { it.first }, transient.values.map { it.second })
         if (!same) onPinsChanged?.let { hook -> Thread(hook, "areas-recount").apply { isDaemon = true }.start() }
         list = all
-        if (save && legacy) runCatching {
+        if (save) saved = write(all) == null
+    }
+
+    /** T572b: [all] written to the disk; what went wrong when it did not take it, else null. */
+    private fun write(all: List<Record>): Throwable? {
+        var failed: Throwable? = null
+        if (legacy) runCatching {
             // T140 (ADR 0041 §2): the sibling first, so a record moving into it is never in neither file; each written whole.
             val files = AreaFiles(all, unreadable.toList())
             // T592: a sibling no longer needed goes last, so a record moving out of it is in one of the two as well.
@@ -1170,10 +1022,107 @@ object Areas : VersionPins {
             siblingText?.let { ReplaceFile.write(sibling, it) }
             ReplaceFile.write(file, files.mainText())
             if (siblingText == null) sibling.delete()
-        }.onFailure { saved = false; Log.w(TAG, "saving areas failed", it) }
+        }.onFailure { failed = it; Log.w(TAG, "saving areas failed", it) }
         // T444c: the records written into the want store, then the store and the stubs in their order ([WantFiles.save]).
-        if (save && !legacy && loaded) runCatching { if (book.sync(all)) wantFiles.save(book.store) }.onFailure { saved = false; Log.w(TAG, "saving the wants failed", it) }
+        if (!legacy && loaded) runCatching { wantSaves.write(all) }.onFailure { failed = it; Log.w(TAG, "saving the wants failed", it) }
+        if (failed == null) onDisk = ReleaseList.Saved(all.mapTo(HashSet()) { it.id }, book.store.saveCount)
+        return failed
     }
+
+    private fun change(r: Record): Record? = update(r.id) { r }
+    private fun add(r: Record) = put(r)
+    private fun mark(id: String): Boolean = markMoved(listOf(id))
+    private val onTheDisk: Boolean get() = saved
+
+    /** T573a: the list as the loop's records read and write it ([LoopRecords]). */
+    internal val loopBook: AreaBook = object : AreaBook {
+        override val lock: Any get() = this@Areas
+        override fun records(): List<Record>? = synchronized(lock) { load(); listState().known }
+        override val count: Long get() = synchronized(lock) { book.store.saveCount }
+        override val saved: Boolean get() = synchronized(lock) { onTheDisk }
+        override fun update(id: String, by: (Record) -> Record): Record? = synchronized(lock) {
+            load()
+            val r = records[id] ?: return null
+            val n = by(r)
+            if (n == r && saved) return r
+            change(n)
+        }
+
+        override fun put(r: Record) = add(r)
+        override fun markMoved(id: String): Boolean = mark(id)
+        override fun remove(id: String) {
+            synchronized(lock) {
+                load()
+                if (records.remove(id) == null) return
+                changed()
+            }
+            manifestFile(id).delete()
+        }
+    }
+
+    /**
+     * T573a: the list as a release is written down against it ([ReleaseLog]). Where the area files are read as they were ([legacy]) nothing counts
+     * their saves: no area's entry is ever reached by the count, and nothing is deleted.
+     */
+    internal val releaseList: ReleaseList<List<Record>> = object : ReleaseList<List<Record>> {
+        /** The list an act began from, with the wants as they were: put back, they are too. */
+        private var given: Pair<List<Record>, WantBook.State>? = null
+
+        override val lock: Any get() = this@Areas
+        override fun list(): List<Record>? = synchronized(lock) { load(); listState().let { s -> s.known?.takeIf { s.mayRelease } }?.also { given = it to book.state() } }
+        override fun has(list: List<Record>, record: String): Boolean = list.any { it.id == record }
+        override fun put(list: List<Record>, beside: List<Record>?): Unit = synchronized(lock) {
+            given?.takeIf { it.first === list }?.let { wantSaves.back(it.second) }
+            unsaved = beside.orEmpty()
+            records.clear()
+            for (r in list) records[r.id] = r
+            changed(save = false)
+        }
+
+        override val nextCount: Long get() = synchronized(lock) { book.store.saveCount + 1 }
+        override fun save(): Unit = synchronized(lock) {
+            val failed = write(records.values.toList())
+            saved = failed == null
+            if (failed != null) throw listNotSaved(failed)
+        }
+
+        override fun saved(): ReleaseList.Saved? = synchronized(lock) { load(); onDisk?.takeIf { listState().mayRelease } }
+        override val saveBytes: Long get() = wantFiles.store.length()
+        override fun wanted(list: List<Record>): BlockSet = wantedBlocks.most(list)
+        override fun outgrown(before: List<Record>, after: List<Record>, record: String): BlockSet = wantedBlocks.outgrown(before, after, record) // T575
+        override fun wanted(list: List<Record>, record: String): BlockSet = wanted(list.filter { it.id == record })
+    }
+
+    private var shownWants: Pair<WantStore, Map<String, io.github.jasondorjeshort.dystopo.areas.Want>>? = null
+
+    /** T573a: the want behind the record [r], under the record's id. A record without one (the files were read as they were, or it is new) goes by itself ([askByRecord]). */
+    internal fun wantOf(r: Record): io.github.jasondorjeshort.dystopo.areas.Want {
+        val w = synchronized(this) {
+            if (legacy) null else (shownWants?.takeIf { it.first === book.store } ?: (book.store to wantsByRecord()).also { shownWants = it }).second[r.id]
+        }
+        return w?.copy(id = r.id) ?: io.github.jasondorjeshort.dystopo.areas.Want(
+            r.id, r.name, r.createdAt, listOf(askByRecord(r)), r.area.shape,
+            io.github.jasondorjeshort.dystopo.areas.ZoomTriple.of(r.area), flags = io.github.jasondorjeshort.dystopo.areas.WantFlags(keep = r.pinned),
+        )
+    }
+
+    /** T573c: the trips that ask for [r]; takes no lock, so the trip's card asks it too. */
+    internal fun tripsFor(r: Record): Set<String> = tripsOf(r, wantMemo[r.id])
+
+    /** T573c: whether the trip [trip] alone asks for [r]: nobody else misses it. No where that is not known. */
+    internal fun isOnlyFor(r: Record, trip: String): Boolean = onlyTrip(r, wantMemo[r.id], trip)
+
+    /** T573c: whether another than the trip [trip] is known to ask for [r]. */
+    internal fun othersAskFor(r: Record, trip: String): Boolean = othersAsk(r, wantMemo[r.id], trip)
+
+    /** T573c: whether [r] is a trip's corridor and not the user's own area ([tripsAlone]). */
+    internal fun isTrips(r: Record): Boolean = tripsAlone(r, wantMemo[r.id])
+
+    /** T573c: the trip [trip] asks for the area [id] as well, which is on the phone or on its way: nothing is fetched for it. */
+    internal fun joinTrip(id: String, trip: String): Record? = update(id) { it.copy(tripId = trip) } // the want keeps its other asks ([WantView.fromRecord])
+
+    /** T573c: [all] once the trips [ended] ask for the area [id] no more ([tripsEnded]). Called in a [letGo]. */
+    internal fun withoutTrips(all: List<Record>, id: String, ended: Set<String>): List<Record> = tripsEnded(all, id, ended, book)
 
     /** [AheadPrefetch]: pins [cover] (fetched at [versions], T95) under [key] until [unpinTransient]. */
     @Synchronized
@@ -1204,9 +1153,80 @@ object Areas : VersionPins {
      * stretch) and the world overview's copy on storage ([io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes]).
      * Before T421 the budget was the pinned tiles alone. Never waits.
      */
-    fun budgetBytes(): Long =
+    fun budgetBytes(): Long = blockTotals().let { it.saved + it.staged } + // T572a: the areas' blocks, and what a stopped download left
         OnlineService.get(app).cache.pinnedBytes + io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir)
     // end T421
+
+    // T572a
+    /** T572a: the bytes of the areas' blocks; nothing until they are listed at the start. Never waits. */
+    internal fun blockTotals(): io.github.jasondorjeshort.dystopo.app.blocks.BlockStore.Bytes = OnlineService.get(app).blocks.totals
+
+    /** T572a: what the areas want in blocks ([WantedBlocks]). */
+    internal val wantedBlocks = WantedBlocks { awaitLoaded(); listState().known }
+
+    /** T573a: how the areas stand by their blocks, for their rows. */
+    private val standings by lazy {
+        val service = OnlineService.get(app)
+        AreaStandings(
+            service.blocks, service.heldReader, wantedBlocks,
+            offered = {
+                runCatching { service.fetcher }.getOrNull()?.let { f -> f.sourceList.firstOrNull { it.key == f.serverKey } }?.let { s ->
+                    BlockLayer.entries.filter { !s.versions[OnlineFetcher.VERSION_OF.getValue(it.route)].isNullOrEmpty() }.associateWith { s.prefix(it.route) }
+                }.orEmpty()
+            },
+            maps = { ground -> runCatching { app.tiles }.getOrNull()?.takeIf { it.packs.regions.isNotEmpty() }?.let { MountedMaps(it, ground) } },
+            copiesOf = { r, layer -> copiesOf(r, layer.route) }, pending = { io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration.pending(it) },
+            loop = AreaLoop::standing, round = { AreaLoop.round },
+        )
+    }
+
+    /** T573a: how [r] stands by its blocks; null where its record alone says it. Reads files and may count for long: not on the UI thread. */
+    internal fun standing(r: Record): AreaStanding? = runCatching { standings.of(r) }.onFailure { Log.w(TAG, "the blocks of ${r.id} could not be looked at", it) }.getOrNull()
+
+    /** T573a: [older] for who shows it: by the blocks where they say it ([AreaStanding.newerIn]). What an Update fetches still goes by [older]. */
+    internal fun outdated(r: Record, standing: AreaStanding? = standing(r)): List<String>? = outdatedBy(standing) ?: older(r)
+
+    /** T573a: a map over [ground] is about to go: the finished areas beside it go by their blocks from now on ([leftByMap]). */
+    @Synchronized
+    internal fun mapGoes(ground: io.github.jasondorjeshort.dystopo.packs.PackBounds) {
+        load()
+        val ids = leftByMap(records.values.toList(), ground)
+        for (id in ids) records[id]?.let { records[id] = it.copy(byBlocks = true) }
+        if (ids.isNotEmpty()) changed()
+    }
+
+    internal fun listState() = ListState(list, ready, partlyRead, unreadable.size)
+
+    /**
+     * T572a: after a run of [id]'s download: an area held whole of whose tiles none is loose is in blocks alone ([Record.blocksOnly]).
+     * It is asked for each finished run, whatever that fetched. Of an area that this app made only the tiles it asks for count (T576). A run that ended otherwise never sets the mark, and takes it off
+     * where a loose tile could not be replaced ([looseLeft]): it may be the only copy, and must stay the area's.
+     */
+    internal fun markBlocks(id: String, looseLeft: Boolean) {
+        val r = get(id) ?: return
+        if (r.pack != null || r.opaque != null) return
+        val only = blocksOnlyAfter(r, looseLeft) { areaCopies(r).anyLoose { wantedBlocks.mayLieLoose(r, it) } }
+        if (only != r.blocksOnly) update(id) { it.copy(blocksOnly = only) }
+    }
+
+    /** T572b: the areas for the mover ([io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration]); null while the list is not read whole: what is loose may be an area's nobody knows of. */
+    internal fun forMoving(): List<Record>? = listState().let { s -> s.known.takeIf { s.mayRelease } }
+
+    /** T572b: [Record.moved] for the areas [ids], in one save; false where the disk did not take it, and then nothing of them may move. Nobody reads the mark before it is on the disk. */
+    @Synchronized
+    internal fun markMoved(ids: Collection<String>): Boolean {
+        load()
+        val new = ids.mapNotNull { records[it] }.filter { !it.moved }
+        if (new.isEmpty()) return true
+        val marked = new.associate { it.id to it.copy(moved = true) }
+        saved = write(records.values.map { marked[it.id] ?: it }) == null
+        if (!saved) return false // asked again at the next opening; the next save writes the records as they are
+        records.putAll(marked)
+        changed(save = false)
+        return true
+    }
+
+    // end T572a
 
     /**
      * The cache keys tile [path] of [route] may sit under: every source of the current fetcher with its content
@@ -1229,23 +1249,27 @@ object Areas : VersionPins {
 
     fun cached(route: String, path: String, source: String? = null): Boolean {
         val held = OnlineService.get(app).heldReader
-        return keyPrefixes(route, source).any { held.has(it, path) }
-    }
-
-    /** T95: whether tile [path] of [route] is cached at the current version of some source (not only at an older one a pin holds). */
-    fun cachedCurrent(route: String, path: String, source: String? = null): Boolean {
-        val held = OnlineService.get(app).heldReader
-        return keyPrefixes(route, source, held = false).any { held.has(it, path) }
+        val copies = keyPrefixes(route, source)
+        return held.settledYes { copies.any { held.has(it, path) } }
     }
 
     fun manifestFile(id: String) = File(dir, "$id.json")
 
+    /** T573c: one manifest is written at a time: two of one id would share the second file. */
+    private val manifestWrites = Any()
+
+    /** T573c: whole or not at all: where it cannot be written, or a kill falls in it, the file from before stands. */
     fun saveManifest(m: AreaManifest) {
-        runCatching {
-            val f = manifestFile(m.id)
-            f.writeText(MiniJson.encode(m.json()))
-            synchronized(manifestMemo) { manifestMemo[m.id] = Triple(f.lastModified(), f.length(), m) }
-        }.onFailure { Log.w(TAG, "saving manifest ${m.id} failed", it) }
+        val f = manifestFile(m.id)
+        synchronized(manifestWrites) {
+            runCatching {
+                ReplaceFile.write(f, MiniJson.encode(m.json()))
+                synchronized(manifestMemo) { manifestMemo[m.id] = Triple(f.lastModified(), f.length(), m) }
+            }.onFailure {
+                Log.w(TAG, "saving manifest ${m.id} failed", it)
+                File(f.path + ReplaceFile.TMP_SUFFIX).delete()
+            }
+        }
     }
 
     /** T151: the manifests read, by id, with the file's time and length they were read at (the sheet asked for each every 1.5 s, parsing it). */
@@ -1265,14 +1289,78 @@ object Areas : VersionPins {
     internal fun manifestOf(r: Record): AreaManifest? = if (r.pack != null || r.opaque != null) null else AreaDownload.localManifest(r.area, r.source)
 
     /**
-     * What of [r] is on the device now: tiles present (in a pack, or in the cache under the area's source) out of
-     * the manifest's tiles; a pack-backed area is complete while its pack is installed. T242: while the online cache's
-     * index is built, `share` null, `why` [INDEXING] and `indexing` true, at once (it waited for the walk before).
-     * T443b: [withCells] adds `cells`, the area's standing by cell (T443g's summary: cells present, absent, stale, held back, and
-     * their tiles) when the cell ledger is ready, else its state (`GET /areas/cells`); the share stays counted in tiles by row.
+     * T151: how many tiles of a row are on the device, of [route] and [source]: the x spans the packs overlap, the spans cached at the current
+     * version and those cached only at an older version a pin holds; their unions give what a walk by tile would count (a tile in a pack
+     * first, then cached now, then cached at the version it was fetched at), at the cost of rows and spans.
      */
-    fun coverage(r: Record, withCells: Boolean = false): Map<String, Any?> {
-        if (withCells) return coverage(r) + ("cells" to cellsCoverage(r)) // T443b
+    private class RowsHere(route: String, private val ext: String, source: String?) {
+        private val held = OnlineService.get(app).heldReader
+        private val current = keyPrefixes(route, source, held = false)
+        private val older = keyPrefixes(route, source, held = true) - current.toSet()
+        private val role = if (route == AreaManifest.ROUTE_OSM) io.github.jasondorjeshort.dystopo.packs.PackRoleZooms.VECTOR else io.github.jasondorjeshort.dystopo.packs.PackRoleZooms.DEM
+        private val covers = runCatching { app.tiles.packs }.getOrNull()?.regions?.mapNotNull {
+            when (route) { AreaManifest.ROUTE_DEM -> it.demCoverage; AreaManifest.ROUTE_OSM -> it.osmCoverage; else -> null }
+        }.orEmpty()
+        private val iv = SpanList()
+
+        /** Of those counted, in a pack; and T95: only at the version it was fetched at. */
+        var inPacks = 0L
+        var olderOnly = 0L
+
+        fun of(z: Int, y: Int, x0: Int, x1: Int): Long {
+            iv.clear()
+            for (c in covers) packSpan(c, role, z, y, x0, x1)?.let { iv.add(it.first, it.last) }
+            inPacks += iv.unionLength()
+            for (prefix in current) held.spans(prefix, ext, z, y, x0, x1, iv)
+            val now = iv.unionLength()
+            for (prefix in older) held.spans(prefix, ext, z, y, x0, x1, iv)
+            return iv.unionLength().also { olderOnly += it - now }
+        }
+    }
+
+    /** The tiles each unfinished area asks for, for [savedShare]: by its id, with the shape and the source they were made for. */
+    private val askedMemo = HashMap<String, Triple<AreaOfInterest, Boolean, BlockSet>>()
+
+    /**
+     * T573b: the part of unfinished [r] that is on the device ([savedPart]): of all tiles that its download asks for, whole blocks with their
+     * overview, which its taps are for too; not of the shape's own tiles as [coverage]. Null while the index is built, as there.
+     */
+    fun savedShare(r: Record): Double? {
+        val service = OnlineService.get(app)
+        val ask = keptAsk(r)
+        if (ask == null || !service.cache.ready) return null
+        val public = service.fetcher?.server == io.github.jasondorjeshort.dystopo.app.online.DirectSources.SERVER
+        val own = synchronized(askedMemo) { askedMemo[r.id] }?.takeIf { it.first === r.area && it.second == public }?.third ?: AreaLoop.asked(ask).also {
+            synchronized(askedMemo) {
+                if (askedMemo.size > 100) askedMemo.clear()
+                askedMemo[r.id] = Triple(r.area, public, it)
+            }
+        }
+        val here = BlockLayer.entries.associateWith { RowsHere(it.route, it.ext, r.source) }
+        return savedPart(own) { layer, z, y, x0, x1 -> here.getValue(layer).of(z, y, x0, x1) }
+    }
+
+    /** [countedTiles] of an area, for [coverage]: by its id, with all that they were made for. */
+    private val countedMemo = HashMap<String, Pair<List<Any?>, Map<BlockLayer, Map<Int, TileSet>>>>()
+
+    private fun countedOf(r: Record, m: AreaManifest): Map<BlockLayer, Map<Int, TileSet>> {
+        val public = OnlineService.get(app).fetcher?.server == io.github.jasondorjeshort.dystopo.app.online.DirectSources.SERVER
+        val from = listOf(r.area, r.madeInBlocks, public, System.identityHashCode(m)) // the manifest is kept as read ([manifestMemo])
+        synchronized(countedMemo) { countedMemo[r.id] }?.takeIf { it.first == from }?.let { return it.second }
+        return countedTiles(r, m) { AreaLoop.asked(it) }.also {
+            synchronized(countedMemo) {
+                if (countedMemo.size > 100) countedMemo.clear()
+                countedMemo[r.id] = from to it
+            }
+        }
+    }
+
+    /**
+     * What of [r] is on the device now: tiles present (in a pack, or in the cache under the area's source) out of
+     * those it asks for (T611, [countedTiles]); a pack-backed area is complete while its pack is installed. T242: while the online cache's
+     * index is built, `share` null, `why` [INDEXING] and `indexing` true, at once (it waited for the walk before).
+     */
+    fun coverage(r: Record): Map<String, Any?> {
         if (r.pack != null) {
             val p = PackManager.get(app).find(r.pack)
             return linkedMapOf("present" to (p != null), "share" to if (p != null) 1.0 else 0.0, "packBytes" to p?.files?.files?.sumOf { it.length() })
@@ -1282,59 +1370,31 @@ object Areas : VersionPins {
         val cache = OnlineService.get(app).cache
         // T242: no waiting for the cache's index (minutes over a large cache): the share is unknown until it is whole.
         if (!cache.ready) return linkedMapOf("share" to null, "why" to INDEXING, "indexing" to true)
-        val packs = runCatching { app.tiles.packs }.getOrNull()
-        val held = OnlineService.get(app).heldReader
         var have = 0L
         var total = 0L
         var inPacks = 0L
         var olderOnly = 0L
         var rowCount = 0
         val perRoute = LinkedHashMap<String, Map<String, Long>>()
-        val iv = SpanList()
-        // T151: row by row. Per manifest row, the x spans the packs overlap, the spans cached at the current version and
-        // those cached only at an older version a pin holds; their unions give what the per-tile walk counted (a tile in a
-        // pack first, then cached now, then cached at the version it was fetched at), at the cost of rows and spans.
-        for (item in m.items.filterIsInstance<TilesItem>()) {
+        for ((layer, byZoom) in countedOf(r, m)) {
             var h = 0L
             var t = 0L
-            val current = keyPrefixes(item.route, r.source, held = false)
-            val older = keyPrefixes(item.route, r.source, held = true) - current.toSet()
-            val (role, covers) = when (item.route) {
-                AreaManifest.ROUTE_DEM -> io.github.jasondorjeshort.dystopo.packs.PackRoleZooms.DEM to packs?.regions?.mapNotNull { it.demCoverage }.orEmpty()
-                AreaManifest.ROUTE_OSM -> io.github.jasondorjeshort.dystopo.packs.PackRoleZooms.VECTOR to packs?.regions?.mapNotNull { it.osmCoverage }.orEmpty()
-                else -> io.github.jasondorjeshort.dystopo.packs.PackRoleZooms.DEM to emptyList()
-            }
-            for ((z, set) in item.tiles) set.forEachRow { y, x0, x1 ->
+            val here = RowsHere(layer.route, layer.ext, r.source)
+            for ((z, set) in byZoom) set.forEachRow { y, x0, x1 ->
                 rowCount++
                 t += x1 - x0 + 1
-                iv.clear()
-                for (c in covers) packSpan(c, role, z, y, x0, x1)?.let { iv.add(it.first, it.last) }
-                val p = iv.unionLength()
-                for (prefix in current) held.spans(prefix, item.ext, z, y, x0, x1, iv)
-                val pc = iv.unionLength()
-                for (prefix in older) held.spans(prefix, item.ext, z, y, x0, x1, iv)
-                val all = iv.unionLength()
-                h += all
-                inPacks += p
-                olderOnly += all - pc // T95: kept at the version it was fetched at
+                h += here.of(z, y, x0, x1)
             }
-            perRoute[item.route] = mapOf("have" to h, "tiles" to t)
+            inPacks += here.inPacks
+            olderOnly += here.olderOnly
+            perRoute[layer.route] = mapOf("have" to h, "tiles" to t)
             have += h
             total += t
         }
         return linkedMapOf(
-            "share" to if (total == 0L) null else Math.round(have * 1000.0 / total) / 1000.0, "have" to have, "tiles" to total, "inPacks" to inPacks,
+            "share" to coverageShare(have, total) { r.madeInBlocks && (standing(r) ?: AreaLoop.standing(r)).let { it != null && it.lacking > 0 } }, "have" to have, "tiles" to total, "inPacks" to inPacks,
             "atOlderVersion" to olderOnly, "routes" to perRoute, "rows" to rowCount, "ms" to Math.round((System.nanoTime() - t0) / 1e5) / 10.0,
         )
-    }
-
-    /** T443b: [coverage]'s `cells`: the summary by cell, or the ledger's state while it is not ready. */
-    private fun cellsCoverage(r: Record): Map<String, Any?> {
-        val ledger = OnlineService.get(app).cells
-        if (!ledger.ready) return linkedMapOf("ledger" to ledger.state)
-        val t0 = System.nanoTime()
-        val p = runCatching { AreaDownload.cellProgressOf(r) }.getOrNull() ?: return linkedMapOf("ledger" to ledger.state, "why" to "no manifest or no source")
-        return linkedMapOf<String, Any?>("ledger" to ledger.state) + p.summary().json() + ("ms" to Math.round((System.nanoTime() - t0) / 1e5) / 10.0)
     }
 
     fun json(withCoverage: Boolean = true): Map<String, Any?> {
@@ -1344,7 +1404,8 @@ object Areas : VersionPins {
         val current = runCatching { service.fetcher?.sourceList?.map { it.key } }.getOrNull().orEmpty()
         return linkedMapOf(
             "areas" to all.map { r ->
-                r.json() + mapOf("olderThanSource" to older(r), "fromOtherSource" to fromOtherSource(r)) + shapeJson(r) +
+                val standing = standing(r)
+                r.json() + mapOf("olderThanSource" to outdated(r, standing), "fromOtherSource" to fromOtherSource(r), "standing" to standing?.json()) + shapeJson(r) +
                     mapOf("detailOpen" to (r.id in detailOpen), "detailLines" to areaDetailLines(r.area)) + // T221: behind a tap on the row
                     if (withCoverage) mapOf("coverage" to coverage(r)) else emptyMap()
             } + removals.map { removalJson(it) }, // T221: until its tiles are gone
@@ -1356,7 +1417,7 @@ object Areas : VersionPins {
             "cache" to cache.json(), "download" to AreaDownload.json(), "prefetch" to AheadPrefetch.json(),
             "cacheRows" to cacheRows?.second?.let { mapOf("tiles" to it.size, "spans" to it.spanCount) }, // T151: the cache's keys as rows (coverage)
             "outline" to AreaOutlines.json(all), // T106: the corridor polygons; T136: of every kept corridor, drawn or not
-            "lowerings" to lowerings.map { linkedMapOf("id" to it.id, "to" to it.to, "done" to it.done, "total" to it.total) }, // T386
+            "lowerings" to lowerings.map { linkedMapOf("id" to it.id, "from" to it.from, "to" to it.to, "done" to it.done, "total" to it.total) }, // T386
         )
     }
 }
@@ -1486,6 +1547,11 @@ internal class SpanList {
         if (hi < lo) return
         if (n == a.size) a = a.copyOf(n * 2)
         a[n++] = (lo.toLong() shl 32) or (hi.toLong() and 0xffffffffL) // x is never negative, so the order is by lo, then hi
+    }
+
+    /** T572b: the spans as they were added. */
+    fun forEach(f: (lo: Int, hi: Int) -> Unit) {
+        for (i in 0 until n) f((a[i] ushr 32).toInt(), a[i].toInt())
     }
 
     /** The tiles in the union of the spans held. */
@@ -1640,6 +1706,10 @@ internal class CachedRows {
         return m
     }
 
+    /** T572b: every key prefix a tile is cached under. */
+    @Synchronized
+    fun prefixes(): Set<String> = byKey.keys.mapTo(HashSet()) { it.substringBeforeLast('|') }
+
     /** Tiles and spans held (`GET /areas` reports them with the cache). */
     @get:Synchronized val size: Long get() = tiles
     @get:Synchronized val spanCount: Int get() = byKey.values.sumOf { rows -> rows.values.sumOf { it.n } }
@@ -1664,4 +1734,55 @@ internal fun packSpan(c: io.github.jasondorjeshort.dystopo.packs.PackCoverage, r
     n = 0
     while (hi >= lo && !ov(hi) && n++ < 3) hi--
     return if (lo <= hi && ov(lo) && ov(hi)) lo..hi else null
+}
+
+/**
+ * T572a: whether the pins leave the loose tiles of this area to the budget: it is in blocks alone, its download is done and no raise
+ * of its detail waits. Until then it may still take from the loose tiles, which must be there.
+ */
+internal val Areas.Record.needsNoLoose: Boolean get() = blocksOnly && state == "done" && raise == null
+
+/**
+ * T572b, pure: [Areas.Record.moved] for the record a download of [old]'s area begins with (null: a new area). It takes what lies loose into its
+ * blocks itself, and an area it leaves in blocks alone is never walked by the mover, so the mark is given here. As with the mover it is on the
+ * disk first ([save]: [Areas.markMoved]); where the disk does not take it, the download does not start.
+ */
+internal fun movedAtDownload(old: Areas.Record?, save: (Collection<String>) -> Boolean): Boolean {
+    if (old == null || !old.moved && (old.blocksOnly || old.madeInBlocks)) return false // T576: nothing an older app fetched is there to move
+    check(old.moved || save(listOf(old.id))) { START_NOT_SAVED }
+    return true
+}
+
+/** T573a: the area list did not get onto the disk, and [cause] says why: a full phone is told by it ([ReleaseLog.isFull]). */
+internal fun listNotSaved(cause: Throwable) = java.io.IOException("the area list could not be saved", cause)
+
+/**
+ * T573a: the records whose tiles are kept: those on the list [now], and those of the list [beside] it that an act took off or changed while it is not
+ * known whether that reached the disk. A save that fails then finds every tile of the area it puts back. Pure.
+ */
+internal fun pinning(now: List<Areas.Record>, beside: List<Areas.Record>): List<Areas.Record> {
+    val old = beside.associateBy { it.id }
+    return beside + now.filter { old[it.id] !== it } // in this order the pins are the same as before the act, and nothing is counted for it
+}
+
+/** T575: another record than [but] stands for [area] on the list [all] ([recordFor]). Pure. */
+internal fun isTaken(all: List<Areas.Record>, but: String, area: AreaOfInterest): Boolean = recordFor(all.filter { it.id != but }, area) != null
+
+/** T575: the list [all] with the area [from] as [made] makes it of [to], and that record. Thrown out of here nothing is written yet ([Areas.rekey]). Pure, tested. */
+internal fun rekeyedList(all: List<Areas.Record>, from: String, to: AreaOfInterest, made: (Areas.Record) -> Areas.Record): Pair<List<Areas.Record>, Areas.Record> {
+    val now = checkNotNull(all.firstOrNull { it.id == from }) { EDIT_GONE }
+    check(to.id == from || !isTaken(all, from, to)) { DETAIL_TAKEN }
+    val n = made(now)
+    return all.map { if (it.id == from) n else it } to n
+}
+
+/** T573a: a Remove or a change of detail that the phone could not write down. */
+internal const val NOTHING_CHANGED = "The phone could not save this change. Check its free space, then try again."
+
+internal const val START_NOT_SAVED = "The phone could not save the start of this download. Check its free space, then try again."
+
+/** Pure, tested: [Areas.markBlocks]' rule for [r] as its run left it; [anyLoose]: [AreaCopies.anyLoose]. */
+internal fun blocksOnlyAfter(r: Areas.Record, looseLeft: Boolean, anyLoose: () -> Boolean): Boolean {
+    val whole = r.state == "done" && r.raise == null
+    return if (whole) !anyLoose() else r.blocksOnly && !looseLeft
 }

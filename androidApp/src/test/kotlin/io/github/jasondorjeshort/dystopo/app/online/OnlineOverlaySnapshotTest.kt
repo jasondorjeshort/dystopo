@@ -215,8 +215,7 @@ class OnlineOverlaySnapshotTest {
         assertTrue(coarse.downloadEnabled)
         assertEquals("Download this area", coarse.downloadText)
         assertEquals("Online · on this phone", coarse.text)
-        assertEquals("On this phone at medium detail, with routing and place search", io.github.jasondorjeshort.dystopo.app.areas.heldLine(coarse.held))
-        assertNull(io.github.jasondorjeshort.dystopo.app.areas.nothingNewLine(coarse.held))
+        assertEquals("On this phone at medium detail", io.github.jasondorjeshort.dystopo.app.areas.heldLine(coarse.held))
         // A full-detail map: nothing new. The button names it and is disabled; the chip says on this phone.
         val fine = ui(OnlineTiles.PACK, held(map("rainier-fine", 14, 14)))
         assertTrue(fine.offerDownload)
@@ -225,7 +224,6 @@ class OnlineOverlaySnapshotTest {
         assertEquals(listOf("rainier-fine"), fine.alreadyIn)
         assertEquals("Online · on this phone", fine.text)
         assertEquals(OnlineUi.SAVED_OFFLINE_MAP, fine.sourceSentence)
-        assertEquals("Already on this phone in rainier-fine: nothing new at this detail", io.github.jasondorjeshort.dystopo.app.areas.nothingNewLine(fine.held))
         // T359: the chip names what serves by the lookup: a tile the cache serves (fetched behind the map) is not the map's, so
         // the button's "nothing new" (the phone holds the view at the detail) no longer makes the chip say on this phone.
         assertEquals("Online · viewed earlier", ui(OnlineService.CACHED, held(map("rainier-fine", 14, 14))).text)
@@ -274,28 +272,22 @@ class OnlineOverlaySnapshotTest {
         assertFalse(u.downloadEnabled, "nothing new at full detail")
         assertEquals("Already on this phone", u.downloadText)
         assertEquals(listOf("paradise-full"), u.alreadyIn)
-        // What T343's ask (routing on the pack path) said there: the download offered, the owner's report.
-        val before = io.github.jasondorjeshort.dystopo.packs.HeldHere.held(box, io.github.jasondorjeshort.dystopo.app.areas.regionAsk(box, "full"), listOf(full, less))
-        assertTrue(ui(OnlineService.CACHED, before).downloadEnabled)
         // Inside the less-detail area only: a finer download is still offered, and the card says what is held.
         val lessOnly = io.github.jasondorjeshort.dystopo.packs.HeldHere.held(box, ask, listOf(less))
         assertTrue(ui(OnlineService.CACHED, lessOnly).downloadEnabled)
         assertEquals("Download this area", ui(OnlineService.CACHED, lessOnly).downloadText)
-        assertEquals("On this phone at less detail, map only", io.github.jasondorjeshort.dystopo.app.areas.heldLine(lessOnly))
+        assertEquals("On this phone at less detail", io.github.jasondorjeshort.dystopo.app.areas.heldLine(lessOnly))
     }
 
     @Test
-    fun aRegionWantsRoutingOnlyOnThePackPath() {
-        assertTrue(io.github.jasondorjeshort.dystopo.app.areas.regionAsk(box, "full").routing)
-        assertFalse(io.github.jasondorjeshort.dystopo.app.areas.regionAsk(box, "medium").routing)
-        assertFalse(io.github.jasondorjeshort.dystopo.app.areas.regionAsk(io.github.jasondorjeshort.dystopo.packs.PackBounds(-125.0, 42.0, -117.0, 49.0), "full").routing)
+    fun theCardSaysPartWhereOnlyPartIsHeld() {
         // Part held: the card says part, at the finest holding's detail.
         val part = io.github.jasondorjeshort.dystopo.packs.HeldHere.held(
             io.github.jasondorjeshort.dystopo.packs.PackBounds(-121.72, 46.85, -121.64, 46.88), io.github.jasondorjeshort.dystopo.packs.HeldHere.Ask("less", false),
             listOf(io.github.jasondorjeshort.dystopo.packs.HeldHere.Holding("view-1", io.github.jasondorjeshort.dystopo.packs.HeldHere.Kind.AREA,
                 io.github.jasondorjeshort.dystopo.packs.PackBounds(-121.82, 46.80, -121.68, 46.90), 13, 13, routing = false)),
         )
-        assertEquals("Part of this area is on this phone at less detail, map only", io.github.jasondorjeshort.dystopo.app.areas.heldLine(part))
+        assertEquals("Part of this area is on this phone at less detail", io.github.jasondorjeshort.dystopo.app.areas.heldLine(part))
     }
 
     @Test

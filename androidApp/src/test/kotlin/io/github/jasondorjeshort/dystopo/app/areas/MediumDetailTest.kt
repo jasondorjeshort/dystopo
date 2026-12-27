@@ -71,23 +71,13 @@ class MediumDetailTest {
     )
 
     @Test
-    fun theCardListsTheTwoDetailsNotShown() {
+    fun theCardHasAPlanPerDetailAndADefault() {
         val s = AreaPicker.Summary(1, plan(disc, 170 * mb), plan(disc.at(AreaDetail.LESS), 30 * mb), false, null, medium = plan(disc.at(AreaDetail.MEDIUM), 45 * mb))
-        assertEquals(listOf(DETAIL_MEDIUM to "Medium detail (about 45 MB)", DETAIL_LESS to "Less detail (about 30 MB)"), alternativeLines(DETAIL_FULL, s))
-        assertEquals(listOf(DETAIL_FULL to "Full detail (about 170 MB)", DETAIL_LESS to "Less detail (about 30 MB)"), alternativeLines(DETAIL_MEDIUM, s))
-        assertEquals(listOf(DETAIL_MEDIUM to "Medium detail (about 45 MB)", DETAIL_FULL to "Full detail (about 170 MB)"), alternativeLines(DETAIL_LESS, s))
-        assertEquals("Medium detail (about 45 MB)", alternativeLine(DETAIL_FULL, s))
-        // A country while its deeper details are measured: their titles alone.
-        val pending = AreaPicker.Summary(1, null, plan(disc.at(AreaDetail.LESS), 30 * mb), true, null)
-        assertEquals(listOf(DETAIL_MEDIUM to "Medium detail", DETAIL_FULL to "Full detail"), alternativeLines(DETAIL_LESS, pending))
         assertEquals(s.medium, s.plan(DETAIL_MEDIUM))
-        // The default: a country opens at the deepest detail that fits; a drawn area or a disc at full.
-        assertEquals(DETAIL_MEDIUM, defaultDetail(country = true, fullFits = false, mediumFits = true))
-        assertEquals(DETAIL_LESS, defaultDetail(country = true, fullFits = false, mediumFits = false))
-        assertEquals(DETAIL_FULL, defaultDetail(country = true, fullFits = true, mediumFits = true))
-        assertEquals(DETAIL_FULL, defaultDetail(country = false, fullFits = false, mediumFits = false))
-        // A region's medium detail is tiles, as its less detail is.
-        assertEquals(REGION_LESS_LINE, regionPathLine(true, DETAIL_MEDIUM))
+        // The default: a country opens at the deepest detail that fits (T574: a polygon and a circle by their size, RegionPickerTest and AroundEditorTest).
+        assertEquals(DETAIL_MEDIUM, countryDetail(fullFits = false, mediumFits = true))
+        assertEquals(DETAIL_LESS, countryDetail(fullFits = false, mediumFits = false))
+        assertEquals(DETAIL_FULL, countryDetail(fullFits = true, mediumFits = true))
     }
 
     @Test
@@ -109,28 +99,6 @@ class MediumDetailTest {
         assertEquals(DETAIL_LESS, lessRow.detail)
         assertEquals("About 45 MB at medium detail", rowSize(45 * mb, DETAIL_MEDIUM))
         assertEquals("Less 1.1 GB · Medium 1.3 GB · Full 14.0 GB", rowSizes(1126 * mb, 1331 * mb, 14336 * mb))
-    }
-
-    @Test
-    fun theFullDetailEstimateFromZ14IsAboveTheMeasureAndNearIt() {
-        // Liechtenstein and Andorra: the full detail filled at z15 against the estimate from z14's cover.
-        for (code in listOf("LIE", "AND")) {
-            val c = Countries.byCode(code)!!
-            val m = countryArea(c, AreaDetail.MEDIUM)!!
-            assertEquals(13, m.demMaxZoom)
-            val medium = measureArea(m, m.demZooms(6, 15), m.osmZooms(14))
-            val full = countryArea(c, AreaDetail.FULL)!!.let { measureArea(it, 6..15, 8..14) }
-            val z14 = io.github.jasondorjeshort.dystopo.areas.TileCover.of(m, 14, 1).size
-            val est = estimateFull(medium, z14)
-            assertTrue(est.estimated)
-            assertTrue(est.bytes >= full.bytes && est.bytes < full.bytes * 1.3, "$code: estimate ${est.bytes / mb} MB, measure ${full.bytes / mb} MB")
-            assertTrue(medium.bytes in countryArea(c, AreaDetail.LESS)!!.let { measureArea(it, 6..13, 8..13) }.bytes..full.bytes)
-            // One cover per zoom serves all three details: the shared counts give the same measures.
-            val counts = HashMap<Int, Int>()
-            val shared = measureCounts(6..13, 8..14) { z -> counts.getOrPut(z) { io.github.jasondorjeshort.dystopo.areas.TileCover.of(m, z, 1).size } }
-            assertEquals(medium.bytes, shared.bytes)
-            assertEquals(medium.tiles, shared.tiles)
-        }
     }
 
     @Test

@@ -1,0 +1,132 @@
+{
+ "note": "T583a: what `devtool serve --live` over the Rainier map answered on 2026-12-27, for tools/test_areas_part.py: names in a test come from here, not from the test. /catalog whole; of /route/status the pieces, of /stats the count of the public map host.",
+ "/catalog": {
+  "version": 1,
+  "generatedAt": "2026-12-27T07:49:10.652562800Z",
+  "packs": [
+   {
+    "id": "rainier",
+    "name": "rainier",
+    "single": false,
+    "bounds": [
+     -121.95,
+     46.68,
+     -121.45,
+     46.98
+    ],
+    "center": [
+     -121.7,
+     46.83
+    ],
+    "minZoom": 8,
+    "maxZoom": 14,
+    "profile": "outdoors",
+    "bytes": 108879403,
+    "builtAt": "2026-10-26T07:06:42.521Z",
+    "provenance": [
+     "3dep",
+     "3dep-1m",
+     "geoid18",
+     "egm2008",
+     "osm",
+     "openmaptiles"
+    ],
+    "attribution": "Elevation: USGS 3D Elevation Program (3DEP) 1/3 arc-second DEM, courtesy of the U.S. Geological Survey (public domain). Elevation: USGS 3D Elevation Program (3DEP) 1 m lidar DEM, courtesy of the U.S. Geological Survey (public domain). Geoid: NGS GEOID18, courtesy of NOAA National Geodetic Survey (public domain), via PROJ-data. Geoid: EGM2008, courtesy of the U.S. National Geospatial-Intelligence Agency (public domain), via PROJ-data. © OpenStreetMap contributors (ODbL 1.0) © OpenMapTiles",
+    "license": "LicenseRef-US-Government-Public-Domain AND ODbL-1.0 AND BSD-3-Clause AND CC-BY-4.0",
+    "contentHash": "sha256:8f748ae9523c904c733f953d6c3be96d2106f0c84fe02cdca93b5228cda1db96",
+    "files": [
+     {
+      "role": "dem",
+      "file": "rainier-dem.pmtiles",
+      "url": "/out/rainier-dem.pmtiles",
+      "bytes": 106249344,
+      "tileType": "png",
+      "minZoom": 8,
+      "maxZoom": 14,
+      "bounds": [
+       -121.95,
+       46.68,
+       -121.45,
+       46.98
+      ],
+      "modified": "2026-10-26T07:06:42.521Z",
+      "sha256": "05b71bb8972d94ec955c705a8af7ae2cb98e0b9b33ad05de83e164b3f67e6697"
+     },
+     {
+      "role": "outdoors",
+      "file": "rainier-outdoors.pmtiles",
+      "url": "/out/rainier-outdoors.pmtiles",
+      "bytes": 2630059,
+      "tileType": "mvt",
+      "minZoom": 6,
+      "maxZoom": 14,
+      "bounds": [
+       -121.95,
+       46.68,
+       -121.45,
+       46.9799999
+      ],
+      "modified": "2026-10-26T02:12:35.582Z",
+      "sha256": "354091fe60ac5e56dac984fe6166a3156264b48b122eaee5e591eb5bd865d632"
+     }
+    ],
+    "derived": [
+     {
+      "kind": "graph",
+      "file": "rainier-outdoors-graph.idx",
+      "url": "/out/rainier-outdoors-graph.idx",
+      "bytes": 312356,
+      "sha256": "27f2723584d36833801e30bc1856d82a15fdc563f723a6425f767d2f71020407",
+      "sidecar": "rainier-outdoors-graph.idx.sha256",
+      "format": "DYSG",
+      "version": 9,
+      "key": {
+       "tileZoom": 11,
+       "fingerprint": "v1:2610018:666:666:127:3657:6-14",
+       "demFingerprint": "v1:106243449:664:664:127:1762:8-14"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "/route/status": {
+  "pieces": {
+   "enabled": true,
+   "state": "idle",
+   "paused": false,
+   "pass": null,
+   "queued": 0,
+   "maxQueued": 512,
+   "built": 0,
+   "lastMs": 0,
+   "meanMs": null,
+   "asks": {
+    "none": 1
+   },
+   "failed": {},
+   "packs": [
+    {
+     "vector": "rainier-outdoors.pmtiles",
+     "dir": "rainier-outdoors-pieces",
+     "pieces": 2,
+     "bytes": 69601,
+     "complete": true
+    }
+   ]
+  }
+ },
+ "/stats": {
+  "openfreemap": {
+   "fetches": 0,
+   "missing": 0,
+   "build": "20261220_080001_pt",
+   "tileJson": {
+    "requests": 0,
+    "readAtMs": 1798357708207,
+    "problem": null
+   },
+   "glacierFeaturesDropped": 54
+  }
+ }
+}

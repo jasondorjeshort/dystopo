@@ -28,12 +28,16 @@ class HeldBlock(val key: BlockKey, val parts: List<HeldPart>, val step: PickStep
     /**
      * Names what is held here: the copies in their order and each one's tiles. Whatever is made from this block's tiles can be
      * kept under it, also over a restart: it changes when another copy is picked and when a tile comes or goes. A copy whose name
-     * has no version may be fetched again under it, so the date it was fetched is named too.
+     * has no version may be fetched again under it, so the date it was fetched is named too. T572a: map tiles marked outdoors are
+     * read another way than the same tiles before the mark came, or with no mark, so that is named; every other mark is read as none.
      */
     val id: String by lazy {
         parts.joinToString(";") { p ->
             val t = p.tiles
-            (listOf(t.upper, t.deep) + t.fifth).joinToString(",", prefix = p.copy.id + (if (p.copy.origin != BlockOrigin.PACK && p.copy.version.name == null) "~${p.copy.fetchedAtMs}" else "") + "=") { it.toULong().toString(16) }
+            val fetched = p.copy.origin != BlockOrigin.PACK
+            val date = if (fetched && p.copy.version.name == null) "~${p.copy.fetchedAtMs}" else ""
+            val schema = if (fetched && key.layer == BlockLayer.MAP && p.copy.rank == BlockPick.RANK_OUTDOORS) "^o" else ""
+            (listOf(t.upper, t.deep) + t.fifth).joinToString(",", prefix = "${p.copy.id}$date$schema=") { it.toULong().toString(16) }
         }
     }
 
@@ -47,6 +51,9 @@ class HeldBlock(val key: BlockKey, val parts: List<HeldPart>, val step: PickStep
         /**
          * The pick over [parts], those of one copy joined first (two areas of one source share its tiles). [wantedDepth] only
          * names the step: a copy that reaches it is always deeper than one that does not, so it never changes the order.
+         *
+         * T572a: a joined copy whose name has no version has the date of its oldest part, so its name ([HeldBlock.id]) stays while
+         * its tiles move from the loose store into a block's file.
          */
         fun of(key: BlockKey, parts: List<HeldPart>, wantedDepth: Int? = null): HeldBlock {
             val held = parts.filter { it.tiles.count > 0 }
@@ -54,17 +61,12 @@ class HeldBlock(val key: BlockKey, val parts: List<HeldPart>, val step: PickStep
             val joined = held.groupBy { it.copy.id }.values.map { same ->
                 if (same.size == 1) return@map same[0]
                 val tiles = same.map { it.tiles }.reduce { a, b -> a + b }
-                val first = same.maxBy { it.copy.fetchedAtMs }.copy
+                val first = (if (same[0].copy.version.name == null) same.minBy { it.copy.fetchedAtMs } else same.maxBy { it.copy.fetchedAtMs }).copy
                 HeldPart(first.copy(depth = tiles.depth(key), rank = same.maxOf { it.copy.rank }), tiles, same.flatMap { it.holders }.toSet())
             }
             val picked = BlockPick.pick(joined.map { it.copy }, wantedDepth)!!
             val byId = joined.associateBy { it.copy.id }
             return HeldBlock(key, (listOf(picked.copy) + picked.others).map { byId.getValue(it.id) }, picked.step)
         }
-
-        private operator fun BlockTiles.plus(o: BlockTiles) = BlockTiles(
-            upper or o.upper, deep or o.deep,
-            if (fifth.isEmpty()) o.fifth else if (o.fifth.isEmpty()) fifth else fifth.zip(o.fifth) { a, b -> a or b },
-        )
     }
 }
