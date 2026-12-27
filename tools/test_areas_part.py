@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """T571: offline tests of tools/areas-part.py (the sweep's part areas); no device, no network."""
 import base64
+import copy
 import hashlib
 import importlib.util
 import io
@@ -899,14 +900,21 @@ class RoutePieces(unittest.TestCase):
 class ServerPieces(unittest.TestCase):  # T583a
     BOX = [-121.95, 46.68, -121.45, 46.98]  # the Rainier map's (docs/reference/machines.md)
 
-    def server(self, box=None, pieces=True, roles=("dem", "vector"), **more):
-        ground = FakeServer()
-        files = [{"role": r, "file": f"rainier-{r}.pmtiles"} for r in roles]
-        state = {"enabled": True, "packs": [{"vector": "rainier-vector.pmtiles", "pieces": 9, "complete": True, **more}]} if pieces else None
+    with open(os.path.join(part.HERE, "test-areas-server.json"), encoding="utf-8") as f:
+        SAID = json.load(f)  # a real server's own answers
+
+    def server(self, box=None, pieces=True, without=None, **more):
+        """What a real server answers, its map with another [box], [without] the file of a role, its pieces as [more] says or none."""
+        ground, said = FakeServer(), copy.deepcopy(self.SAID)
+        for m in said["/catalog"]["packs"]:
+            m.update(bounds=box or m["bounds"], files=[f for f in m["files"] if f["role"] != without])
+        for p in said["/route/status"]["pieces"]["packs"]:
+            p.update(more)
+        status = said["/route/status"] if pieces else {"pieces": None} if pieces is not None else {}
 
         def fetch(url):
             self.assertTrue(url.startswith("http://127.0.0.1:8816/"), url)
-            for path, body in (("/catalog", {"packs": [{"id": "rainier", "bounds": box or self.BOX, "files": files}]}), ("/route/status", {"pieces": state} if pieces is not None else {})):
+            for path, body in (("/catalog", said["/catalog"]), ("/route/status", status), ("/stats", said["/stats"])):
                 if url.endswith(path):
                     return 200, json.dumps(body).encode(), None
             return ground(url)
@@ -916,8 +924,26 @@ class ServerPieces(unittest.TestCase):  # T583a
         ctx = type("C", (), {"server": "http://10.0.2.2:8816"})()
         self.assertIsNone(part.server_pieces_ground(ctx, self.server()))
         for fetch, says in ((self.server(complete=False), "not all built yet"), (self.server(pieces=False), "gives no routing pieces"), (self.server(pieces=None), "gives no routing pieces"),
-                            (self.server(box=[-121.78, 46.68, -121.45, 46.98]), "no offline map"), (self.server(box=[-121.95, 46.81, -121.45, 46.98]), "no offline map"), (self.server(roles=("vector",)), "no offline map"), (lambda url: (None, b"", "refused"), "does not say")):
+                            (self.server(box=[-121.78, 46.68, -121.45, 46.98]), "no offline map"), (self.server(box=[-121.95, 46.81, -121.45, 46.98]), "no offline map"), (self.server(without="dem"), "no offline map"), (self.server(without="outdoors"), "no offline map"), (lambda url: (None, b"", "refused"), "does not say")):
             self.assertIn(says, part.server_pieces_ground(ctx, fetch))
+        self.assertEqual(part.pieces_map(ctx.server, self.server())[0]["id"], "rainier")
+        self.assertEqual(part.host_fetches(ctx.server, self.server()), 0)
+
+    def test_the_answers_kept_are_what_a_server_says_now(self):
+        """The names this step reads, where the server and the app write them."""
+        def src(*p):
+            with open(os.path.join(part.HERE, "..", *p), encoding="utf-8") as f:
+                return f.read()
+        kt = ("src", "main", "kotlin", "io", "github", "jasondorjeshort", "dystopo")
+        roles = set(re.findall(r'^    (?:DEM|VECTOR)\("(\w+)"\)', src("shared", "src", "commonMain", *kt[2:], "packs", "PackNames.kt"), re.M))
+        self.assertEqual(roles, {f["role"] for m in self.SAID["/catalog"]["packs"] for f in m["files"]})
+        server = src("serverlib", *kt, "server", "PieceRoutes.kt")
+        for name in (*self.SAID["/route/status"]["pieces"], *self.SAID["/route/status"]["pieces"]["packs"][0]):
+            self.assertIn(f'"{name}" to', server)
+        self.assertIn('none(ex, square, "key"', server)  # the count `refused` is of
+        app = src("androidApp", *kt, "app", "routing", "RoutePieces.kt") + src("androidApp", *kt, "app", "routing", "AreaRouting.kt")
+        for name in ("fetched", "fetchedMs", "lastFetched", "built", "builtMs", "lastBuilt", "holes", "server", "asks", "partitions", "count", "area", "status"):
+            self.assertIn(f'"{name}" to', app)
 
     def test_the_route_lies_in_its_circle_and_a_map_over_it(self):
         for name, blocks in (("S", part.PIECES_S), ("E", part.PIECES_E)):

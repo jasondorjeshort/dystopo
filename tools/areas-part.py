@@ -4574,7 +4574,7 @@ def pieces_map(server, fetch=fetched):
     if not pieces or not pieces.get("enabled"):
         return None, "the server gives no routing pieces"
     ready = {x.get("vector") for x in pieces.get("packs") or [] if x.get("complete") and x.get("pieces")}
-    over = [m for m in maps if whole_under(m.get("bounds"), PIECES_S) and {f.get("role") for f in m.get("files") or []} >= {"dem", "vector"}]
+    over = [m for m in maps if whole_under(m.get("bounds"), PIECES_S) and {f.get("role") for f in m.get("files") or []} >= {"dem", "outdoors"}]  # PackRole's labels
     if not over:
         return None, "the server has no offline map with elevation over the whole of circle S's blocks"
     for m in over:
