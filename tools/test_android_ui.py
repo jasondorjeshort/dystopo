@@ -1638,6 +1638,14 @@ try:
     _s = _px.stats()
     assert _s["connections"] == 1 and _s["last"][0]["first"] == "GET /packs/rainier.pmtiles HTTP/1.1", _s
     assert _s["last"][0]["up"] > 0 and _s["last"][0]["down"] == len(_got), _s
+    assert _px.sent_of("/packs/") == len(_got) and _px.sent_of("/dem/") == 0, _px.sent
+    _px.rate, _t = 100_000, time.time()  # the limit is one for every connection: 30 kB at 100 kB/s, in three turns
+    _turns = [_th.Thread(target=_px._wait_turn, args=(10_000,)) for _ in range(3)]
+    [x.start() for x in _turns], [x.join() for x in _turns]
+    assert 0.25 < time.time() - _t < 2, time.time() - _t
+    _row = lambda text, top, bottom: {"text": text, "bounds": [0, top, 500, bottom]}
+    assert ui.progress_seen([_row("Downloading 3%", 100, 140), _row("Downloading: 3.1 MB of 104.1 MB", 2390, 2430), _row("Downloading: 1 MB of 2 MB", 2390, 2400),
+                             _row("Saved", 200, 240), _row("Downloading", 300, 340)], 2400) == ["Downloading 3%"]
 finally:
     _px.close()
     _up.close()
