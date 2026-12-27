@@ -626,6 +626,11 @@ object RouteSession {
         val token = compareToken.get()
         compareWorker.execute {
             if (token != compareToken.get()) { lastCompare = linkedMapOf("routeId" to p.route.id, "dropped" to "queued"); return@execute }
+            if (shown?.plan === p) { // T578d: the same way is planned now: no second search beside it, and none after it where [p] comes back
+                lastCompare = linkedMapOf("routeId" to p.route.id, "dropped" to "queued")
+                ui { if (token == compareToken.get()) noteFuel(p, first.copy(state = LineState.NONE)) }
+                return@execute
+            }
             val t0 = android.os.SystemClock.elapsedRealtime()
             val r = runCatching { RoutePlanner.planLeastTime(fromLat, fromLon, toLat, toLon) }
             val ms = android.os.SystemClock.elapsedRealtime() - t0
@@ -640,9 +645,14 @@ object RouteSession {
             if (dropped) return@execute
             ui {
                 if (token != compareToken.get()) return@ui
-                if (plan === p) fuel = SessionFuel(p.route.id, done) else shown = shown?.let { if (it.plan === p) it.copy(fuel = SessionFuel(p.route.id, done)) else it } // T578d
+                noteFuel(p, done)
             }
         }
+    }
+
+    /** [c] made [p]'s comparison: on the card, or in [shown] while the same way is planned again (T578d). Main thread. */
+    private fun noteFuel(p: PlannedRoute, c: FuelComparison) {
+        if (plan === p) fuel = SessionFuel(p.route.id, c) else shown = shown?.let { if (it.plan === p) it.copy(fuel = SessionFuel(p.route.id, c)) else it }
     }
 
     /**
@@ -652,7 +662,7 @@ object RouteSession {
     private fun avoidLater(p: PlannedRoute, fromLat: Double, fromLon: Double, toLat: Double, toLon: Double) {
         val token = compareToken.get()
         compareWorker.execute {
-            if (token != compareToken.get()) return@execute
+            if (token != compareToken.get() || shown?.plan === p) return@execute // T578d: nor beside a plan of the same way
             val c = runCatching { RoutePlanner.avoidedCheck(p, fromLat, fromLon, toLat, toLon) }
             lastAvoided = linkedMapOf<String, Any?>("routeId" to p.route.id) + (c.getOrNull()?.json() ?: mapOf("outcome" to "error", "error" to c.exceptionOrNull()?.message))
             val a = c.getOrNull()?.avoided ?: return@execute
