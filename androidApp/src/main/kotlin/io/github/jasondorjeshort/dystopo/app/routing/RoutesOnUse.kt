@@ -14,11 +14,14 @@ import io.github.jasondorjeshort.dystopo.routing.MetGaps
 import io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild
 import io.github.jasondorjeshort.dystopo.routing.PieceFile
 import io.github.jasondorjeshort.dystopo.routing.PlanHeap
+import io.github.jasondorjeshort.dystopo.routing.DrivePreference
+import io.github.jasondorjeshort.dystopo.routing.KindReason
 import io.github.jasondorjeshort.dystopo.routing.PlannedRoute
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
 import io.github.jasondorjeshort.dystopo.routing.TiledGraph
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
+import io.github.jasondorjeshort.dystopo.routing.TripKind
 import java.util.PriorityQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -996,6 +999,56 @@ const val WAY_UNBUILT = "Part of the map was not prepared; this route does witho
 
 /** Pure, tested: the line of a route that stays when its next plan failed, where [line] stood under it: it is still the one that does without. T578d: or that plan was [short] of memory. */
 fun keptLine(line: String?, short: Boolean = false): String? = if (short) MEMORY_KEPT else if (line == null || line == MAP_UPDATED) line else WAY_UNBUILT
+
+/**
+ * T578d: what the card shows with a route, put back when the user has the same way planned again and there is not the memory for it. Of a
+ * drive [fuel] says what it was asked for.
+ */
+data class ShownRoute(
+    val plan: PlannedRoute, val from: RouteOrigin.End?, val to: RouteOrigin.End?, val fuel: SessionFuel? = null, val avoided: SessionAvoided? = null,
+    val kind: TripKind? = null, val reason: KindReason? = null, val everyday: Boolean = false, val awaited: String? = null,
+) {
+    /**
+     * Pure, tested: a plan from [f] to [t] in [travel], a drive as [prefer], would be the same way: the points are the same, the phone's
+     * position within [SAME_FIX_M]. A drive saved by an older app does not say what it was asked for, and counts as the same.
+     */
+    fun sameWay(f: RouteOrigin.End, t: RouteOrigin.End, travel: TravelMode, prefer: DrivePreference): Boolean =
+        plan.mode == travel && near(from, f) && near(to, t) // the preference: not yet
+
+    private fun near(a: RouteOrigin.End?, b: RouteOrigin.End) =
+        a != null && TrackStats.distanceM(a.lat, a.lon, b.lat, b.lon) <= if (a.isFix && b.isFix) SAME_FIX_M else 0.0
+}
+
+/**
+ * T578d: what the card does with the answer of a plan the user asked for, apart from the app (`RouteStepsTest`). Whoever asked is told
+ * that a plan failed also where the route before it stays: `routeStays` in the failure's details is that one's id.
+ */
+internal class PlanEnd(private val on: On) {
+    interface On {
+        /** The route made the card's: saved, drawn, the camera on it, the plans that follow it started. */
+        fun found(p: PlannedRoute)
+
+        /** The card as it was, with [line]: nothing saved, planned or moved. */
+        fun putBack(s: ShownRoute, line: String)
+        fun failed(r: RouteResult.Failed)
+
+        /** Plans again once the builds the answer waits for have ended, for the route [planId] or the failure (null) under [line]. */
+        fun wait(planId: String?, line: String?)
+    }
+
+    /** [r] with the card's [line]; [shown]: the route on the card before it, when that was of the same way. */
+    fun end(r: RouteResult, line: String?, shown: ShownRoute?): RouteResult = when (r) {
+        is RouteResult.Found -> { on.found(r.plan); r }
+        is RouteResult.Failed -> if (shown != null && LongRoutes.short(r)) {
+            on.found(shown.plan) // as RouteSession.plan does now
+            RouteResult.Found(shown.plan)
+        } else {
+            on.failed(r)
+            on.wait(null, line)
+            r
+        }
+    }
+}
 
 /**
  * T578d, pure, tested: the route [shown], between the ends [was], that the card keeps when the user has the same way planned again, [now]

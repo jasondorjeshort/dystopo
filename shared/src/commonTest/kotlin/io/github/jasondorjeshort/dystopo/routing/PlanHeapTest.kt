@@ -56,6 +56,19 @@ class PlanHeapTest {
         assertFalse(h.ask(mb))
     }
 
+    /** A plan of 13 searches, each where the one before, or the app, left garbage. */
+    @Test
+    fun eachSearchOfAPlanMayCollectOnce() {
+        val all = 200 * mb
+        var free = 10 * mb; var times = 0
+        val h = PlanHeap({ free }, { times++; free = all })
+        repeat(13) { n ->
+            assertTrue(h.fits(150 * mb), "search ${n + 1}")
+            free = 10 * mb
+        }
+        assertEquals(13, times)
+    }
+
     /** Others take what each collection frees: the plan ends, and does not collect before each piece. */
     @Test
     fun aPlanCollectsAFewTimesAtMost() {

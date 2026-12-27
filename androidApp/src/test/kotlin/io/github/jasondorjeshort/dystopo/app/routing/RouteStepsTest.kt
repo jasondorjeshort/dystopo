@@ -2,9 +2,11 @@ package io.github.jasondorjeshort.dystopo.app.routing
 
 import io.github.jasondorjeshort.dystopo.routing.Crow
 import io.github.jasondorjeshort.dystopo.routing.GraphGone
+import io.github.jasondorjeshort.dystopo.routing.PlannedRoute
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
+import io.github.jasondorjeshort.dystopo.routing.DrivePreference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -366,21 +368,55 @@ class RouteStepsTest {
     }
 
     /** T578d: the user has a route planned again, and there is not the memory for it: the card keeps the route it has, where it is the same way. */
-    @Test
-    fun aRouteStaysWhenTheUsersNextPlanOfItIsShortOfMemory() {
-        val own = line(46.84).plan
-        val short = LongRoutes.memoryShort()
-        val a = RouteOrigin.End(46.84, -121.7); val b = RouteOrigin.End(46.85, -121.6)
-        fun fix(lat: Double) = RouteOrigin.End(lat, -121.7, RouteOrigin.Fix(lat, -121.7, 0L, "device"))
-        assertSame(own, keptRoute(own, a to b, a to b, own.mode, short))
-        assertSame(own, keptRoute(own, fix(46.84) to b, fix(46.8402) to b, own.mode, short), "a fix 22 m on")
-        assertNull(keptRoute(own, fix(46.84) to b, fix(46.842) to b, own.mode, short), "a fix 220 m on")
-        assertNull(keptRoute(own, a to b, RouteOrigin.End(46.8402, -121.7) to b, own.mode, short), "a point the user moved")
-        assertNull(keptRoute(own, a to b, b to a, own.mode, short), "the way back")
-        assertNull(keptRoute(own, a to b, a to b, TravelMode.entries.first { it != own.mode }, short), "another mode")
-        assertNull(keptRoute(own, a to b, a to b, own.mode, stopped), "no route is another answer")
-        assertNull(keptRoute(null, a to b, a to b, own.mode, short))
+    /** The card, as [PlanEnd] has it do: what was done, in order. */
+    private class Card : PlanEnd.On {
+        val did = ArrayList<String>()
+        override fun found(p: PlannedRoute) { did += "found" }
+        override fun putBack(s: ShownRoute, line: String) { did += "back ${s.plan.route.id}: $line" }
+        override fun failed(r: RouteResult.Failed) { did += "failed: ${r.message}" }
+        override fun wait(planId: String?, line: String?) { did += "wait $planId: $line" }
     }
+
+    /** Whoever asked hears that the plan failed; the card has its route back, and nothing is saved, planned or moved as for a new one. */
+    @Test
+    fun aPlanShortOfMemoryIsAFailureAndTheRouteStays() {
+        val own = line(46.84).plan; val id = own.route.id
+        val shown = ShownRoute(own, a1, b1)
+        val short = LongRoutes.memoryShort()
+        val card = Card()
+        val r = PlanEnd(card).end(short, short.message, shown)
+        assertEquals(listOf("back $id: $MEMORY_KEPT", "wait $id: $MEMORY_KEPT"), card.did)
+        assertTrue(r is RouteResult.Failed && LongRoutes.short(r) && r.details["routeStays"] == id, "$r")
+        val none = Card()
+        assertEquals(short, PlanEnd(none).end(short, short.message, null))
+        assertEquals(listOf("failed: $MEMORY_SHORT", "wait null: $MEMORY_SHORT"), none.did, "no route of this way on the card")
+        val other = Card()
+        assertEquals(stopped, PlanEnd(other).end(stopped, "line", shown))
+        assertEquals(listOf("failed: ${stopped.message}", "wait null: line"), other.did, "no route is another answer")
+        val found = Card()
+        PlanEnd(found).end(line(46.84), null, shown)
+        assertEquals(listOf("found"), found.did)
+    }
+
+    @Test
+    fun theSameWayIsTheSameEndsModeAndPreference() {
+        val own = line(46.84).plan
+        fun fix(lat: Double) = RouteOrigin.End(lat, -121.7, RouteOrigin.Fix(lat, -121.7, 0L, "device"))
+        val time = DrivePreference.TIME
+        fun same(from: RouteOrigin.End, now: RouteOrigin.End, to: RouteOrigin.End = b1, mode: TravelMode = own.mode, asked: DrivePreference? = null) =
+            ShownRoute(own, from, b1, asked?.let { SessionFuel(own.route.id, FuelComparison(it, null, false, null, null)) }).sameWay(now, to, mode, time)
+        assertTrue(same(a1, a1))
+        assertTrue(same(fix(46.84), fix(46.8402)), "a fix 22 m on")
+        assertFalse(same(fix(46.84), fix(46.842)), "a fix 220 m on")
+        assertFalse(same(a1, RouteOrigin.End(46.8402, -121.7)), "a point the user moved")
+        assertFalse(same(a1, b1, a1), "the way back")
+        assertFalse(same(a1, a1, mode = TravelMode.entries.first { it != own.mode }), "another mode")
+        assertTrue(same(a1, a1, asked = time))
+        assertFalse(same(a1, a1, asked = DrivePreference.FUEL), "asked for least fuel then, for least time now")
+    }
+
+    private val a1 = RouteOrigin.End(46.84, -121.7)
+    private val b1 = RouteOrigin.End(46.85, -121.6)
 
     @Test
     fun aRouteThatStandsHasTheCardsLineWhereTheRoundsWereUsedUpOrAPieceFailed() {
