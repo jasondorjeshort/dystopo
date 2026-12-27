@@ -2098,9 +2098,14 @@ SCREENS = SCREENS + [("area-unreadable", scr_area_unreadable, end_area_unreadabl
 # end T444c
 
 
-# T576: a saved area's row in Offline maps, over T377's fixture (Paradise copied from the Rainier pack's own tiles, no network).
-# area-held-back: blocks that three runs could not fetch: the closed words under the size, and the row open on its Retry. want-remove-confirm:
-# the row's Remove asked, with what it frees and what stays. Each removes its area and closes the list.
+# T576: a saved area's row in Offline maps. area-held-back: blocks that three runs could not fetch: the closed words under the size, and the row
+# open on its Retry. Its area around Paradise is downloaded from the phone's server with the maps off: a row goes by its blocks only once a download
+# has left them (T377's fixture does not say so while a tile of a view lies loose there), and a map over a block leaves nothing to fetch.
+# want-remove-confirm: the row's Remove asked, with what it frees and what stays, over T377's fixture (the Rainier pack's own tiles, no network).
+# Each removes its area, puts the maps back and closes the list.
+HELD_RING = "46.781,-121.752;46.781,-121.718;46.797,-121.718;46.797,-121.752"  # T377's ring around Paradise
+
+
 def listed_area(c, name):
     pack = paradise_pack(c)
     if not pack:
@@ -2117,9 +2122,32 @@ def listed_row(c):
     return next((r for r in rows if r.get("recordId") == c.listed_area), None) or {}
 
 
+def in_blocks_area(c, name, timeout=180.0):
+    """An area around Paradise that a download left whole in its blocks, with the maps off (end_listed_area puts them back)."""
+    c.maps_off = [r["id"] for r in (c.srv.ok("GET", "/areas/rows", timeout=60.0) or {}).get("rows") or [] if r.get("pack") and r.get("off") is False]
+    for m in c.maps_off:
+        c.srv.ok("POST", "/areas/rows/off?off=1&id=" + urllib.parse.quote(m), timeout=60.0)
+    c.listed_area = (c.srv.ok("POST", f"/areas/download?parts=before&made=1&state=partial&ring={HELD_RING}&detail=medium&name=" + urllib.parse.quote(name), timeout=120.0) or {}).get("id")
+    if not c.listed_area:
+        raise RuntimeError("no area was planted")
+    c.srv.ok("POST", f"/areas/{c.listed_area}/retry", timeout=120.0)
+    end = time.time() + timeout
+    while True:
+        got = c.srv.ok("GET", f"/areas/cells?id={c.listed_area}", timeout=60.0) or {}
+        s = got.get("standing") or {}
+        if got.get("state") == "done" and s.get("speaks") and s.get("tiles") and not any(s.get(k) for k in ("missing", "newer", "heldBack")):
+            return c.listed_area
+        if time.time() > end:
+            raise RuntimeError(f"the area did not come whole from the server: {got.get('state')}, {json.dumps(s)[:300]}")
+        time.sleep(1.0)
+
+
 def scr_area_held_back(c):
-    aid = listed_area(c, "Paradise, not whole")
-    n = len((c.srv.ok("POST", f"/areas/fixture/cells?id={aid}&fail=2", timeout=60.0) or {}).get("blocks") or [])
+    aid = in_blocks_area(c, "Paradise, not whole")
+    got = c.srv.ok("POST", f"/areas/fixture/cells?id={aid}&fail=2", timeout=60.0) or {}
+    n = len(got.get("blocks") or [])
+    if not n or sorted(got.get("heldBack") or []) != sorted(got["blocks"]):
+        raise RuntimeError(f"the fixture holds nothing back, or not what it made older: {json.dumps({k: got.get(k) for k in ('blocks', 'heldBack', 'standing')})[:400]}")
     c.srv.ok("POST", "/packs/ui?show=true")
     if not listed_row(c).get("detailOpen"):  # `detail=` toggles
         c.srv.ok("POST", "/areas/ui?detail=area:" + aid)
@@ -2145,6 +2173,9 @@ def end_listed_area(c):
     if aid:
         c.srv.call("DELETE", f"/areas/{aid}")
     c.listed_area = None
+    for m in getattr(c, "maps_off", None) or []:
+        c.srv.call("POST", "/areas/rows/off?off=0&id=" + urllib.parse.quote(m))
+    c.maps_off = []
     c.srv.call("POST", "/packs/ui?show=false")
 
 

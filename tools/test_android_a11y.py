@@ -1298,22 +1298,25 @@ finally:
 # end T385
 
 
-# T576: area-held-back and want-remove-confirm: the pack over Paradise found from the rows, the fixture seeded from it, what the row says checked,
-# and the area removed at the end; a row that says something else fails the screen.
+# T576: area-held-back (its area downloaded with the maps off) and want-remove-confirm (seeded from the pack over Paradise): what the row says is
+# checked, the area removed and the maps put back at the end; a row that says something else fails the screen, and so does a fixture that holds
+# nothing back or an area that never came to go by its blocks, each by its own words.
 class ListSrv:
-    def __init__(self, line="2 places could not be fetched", frees=5000):
-        self.calls, self.line, self.frees = [], line, frees
+    def __init__(self, line="2 places could not be fetched", frees=5000, held=("osm/11/1/1", "osm/11/2/1"), speaks=True):
+        self.calls, self.line, self.frees, self.held, self.speaks = [], line, frees, list(held), speaks
 
     def ok(self, method, path, **kw):
         self.calls.append((method, path))
         if path == "/areas/rows":
-            return {"rows": [{"id": "pack:elsewhere", "pack": "elsewhere", "bounds": [10, 45, 11, 46]},
-                             {"id": "pack:rainier", "pack": "rainier", "bounds": [-121.9, 46.7, -121.5, 46.95]},
+            return {"rows": [{"id": "pack:elsewhere", "pack": "elsewhere", "bounds": [10, 45, 11, 46], "off": True},
+                             {"id": "pack:rainier", "pack": "rainier", "bounds": [-121.9, 46.7, -121.5, 46.95], "off": False},
                              {"id": "area:a1", "recordId": "a1", "stateLine": self.line, "actions": ["Retry"], "detailOpen": False}]}
-        if path.startswith("/areas/fixture/tiles"):
+        if path.startswith(("/areas/fixture/tiles", "/areas/download?")):
             return {"id": "a1"}
+        if path.startswith("/areas/cells?id=a1"):
+            return {"state": "done", "standing": {"speaks": self.speaks, "tiles": 123, "missing": 0, "newer": 0, "heldBack": 0}}
         if path.startswith("/areas/fixture/cells"):
-            return {"blocks": ["osm/11/1/1", "osm/11/2/1"]}
+            return {"blocks": ["osm/11/1/1", "osm/11/2/1"], "heldBack": self.held}
         if path.endswith("/remove"):
             return {"frees": self.frees, "line": "Frees 5.0 kB." if self.frees else "Frees nothing."}
         return {}
@@ -1325,22 +1328,42 @@ class ListSrv:
 
 a11y.time.sleep = lambda s: None
 try:
+    OFF = ("POST", "/areas/rows/off?off=1&id=pack%3Arainier")
     for name, wrong, opens in (("area-held-back", {"line": "Not finished"}, "/areas/ui?detail=area:a1"), ("want-remove-confirm", {"frees": 0}, "/areas/ui?remove=a1")):
         s = next(s for s in a11y.SCREENS if s[0] == name)
         assert s[3] == "screen", s
         ls = ListSrv()
         lctx = type("C", (), {"srv": ls})()
         s[1](lctx)
-        assert any(p.startswith("/areas/fixture/tiles?pack=rainier&") for _, p in ls.calls), ls.calls
+        held = name == "area-held-back"
+        if held:  # the maps that are on go off before the download, and the fixture comes after it
+            order = [p.split("?")[0] for _, p in ls.calls]
+            assert order.index("/areas/rows/off") < order.index("/areas/download") < order.index("/areas/a1/retry") < order.index("/areas/fixture/cells"), ls.calls
+            assert [x for x in ls.calls if "/rows/off" in x[1]] == [OFF], ls.calls
+        else:
+            assert any(p.startswith("/areas/fixture/tiles?pack=rainier&") for _, p in ls.calls), ls.calls
         assert ls.calls.index(("POST", "/packs/ui?show=true")) < ls.calls.index(("POST", opens)), ls.calls
         ls.calls.clear()
         s[2](lctx)
-        assert ls.calls == [("POST", "/areas/ui?remove=0"), ("DELETE", "/areas/a1"), ("POST", "/packs/ui?show=false")], ls.calls
+        back = [("POST", "/areas/rows/off?off=0&id=pack%3Arainier")] if held else []
+        assert ls.calls == [("POST", "/areas/ui?remove=0"), ("DELETE", "/areas/a1"), *back, ("POST", "/packs/ui?show=false")], ls.calls
         try:
             s[1](type("C", (), {"srv": ListSrv(**wrong)})())
         except RuntimeError:
             continue
         raise AssertionError(f"{name} passed on a row that says otherwise")
+    # the row's line is right in both: only the fixture's own answer, or the area's, tells
+    for wrong, words in (({"held": ()}, "holds nothing back"), ({"held": ("osm/11/1/1",)}, "holds nothing back"), ({"speaks": False}, "did not come whole")):
+        _now, ticks = a11y.time.time, iter(range(0, 100000, 50))
+        a11y.time.time = lambda: next(ticks)
+        try:
+            a11y.scr_area_held_back(type("C", (), {"srv": ListSrv(**wrong)})())
+        except RuntimeError as e:
+            assert words in str(e), e
+            continue
+        finally:
+            a11y.time.time = _now
+        raise AssertionError(f"area-held-back passed with {wrong}")
 finally:
     a11y.time.sleep = _sleep
 # end T576
