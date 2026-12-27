@@ -910,6 +910,15 @@ assert ui.area_route_ends(None) == ([], []) and ui.area_route_ends({"areaRouting
 assert len(ui.AREA_ROUTES_PAIRS) == 3 and ui.DISC_TOO_DENSE.startswith("This end is in a part of the map too dense")
 print("test_android_ui (T432): ok")
 assert ui.DISCS_APART.startswith("This area is too large to route across") and 70_000_000 < ui.AREA_ROUTES_APART_CAP < 80_000_000  # T432 FIX
+# T578d: the guard's caps come from a build that measured the block of Paradise and Longmire, not from one a route had built it for.
+def _caps_area(x, tiles, dense, whole, status="ready"):
+    return {"status": status, "guard": {"size": {"tiles": tiles, "estimateBytes": whole}},
+            "partitions": {"measure": {"densest": {"x": x, "y": 722, "estimateBytes": dense}}}}
+assert ui.area_routes_caps(_caps_area(331, 70, 78_764_472, 80_054_172)) == (80_054_172, 78_764_472)
+assert ui.area_routes_caps(_caps_area(330, 22, 76_338_972, 76_787_172)) is None  # the joined sweep of 2026-12-27
+assert ui.area_routes_caps(_caps_area(331, 70, 78_764_472, 80_054_172, "building")) is None and ui.area_routes_caps(None) is None
+assert ui.area_routes_caps(_caps_area(331, 48, 78_764_472, 78_764_472)) is None  # no cap lies between the two
+print("test_android_ui (T578d, area-routes): ok")
 # T439: the search-cache step runs in the map half, its row's words are the app's (CacheTiles.NAME).
 assert "search-cache" in ui.feature_half("map") and "search-cache" not in ui.feature_half("sky")
 with open(os.path.join(_app, "search", "CacheTiles.kt"), encoding="utf-8") as _f:
@@ -927,6 +936,10 @@ assert re.search(ui.ROADS_TITLE, "Roads for long routes, United States of Americ
 assert 'fun roadsOfferSize(bytes: Long): String = "About ${aboutSize(bytes)} to get"' in _oml and re.search(ui.ROADS_OFFER_SIZE, "About 32 MB to get")
 assert not re.search(ui.ROADS_GET, "Get (about 33 MB) now") and ui.ROADS_PROBE.startswith("around=46.7864,-121.7366")
 print("test_android_ui (T434): ok")
+# T576: a row stopped at the 50 MB reads its share and what goes on, and never as saved.
+assert re.search(ui.PART_CAP_STATE, "0% saved, Continue for more") and re.search(ui.PART_CAP_STATE, "Not finished, Continue for more")
+assert not any(re.search(ui.PART_CAP_STATE, x) for x in ("0% saved", "Part saved", "Saved", "Stopped: over the storage budget"))
+assert 'const val FOR_MORE = "$CONTINUE for more"' in _oml
 # end T434
 # T448: the long-route step runs in the map half right after roads-row; its sentences are the app's (LongRoutes).
 assert "long-route" in ui.feature_half("map") and "long-route" not in ui.feature_half("sky")
@@ -939,6 +952,7 @@ assert re.search(ui.LONG_DETAILED, "Detailed for the first 2.9 mi and the last 0
 assert re.search(ui.LONG_DETAILED, "Detailed for the first 4.7 km and the last 850 m. In between, major roads from a coarse map: distance and time are approximate.")
 assert re.search(ui.LONG_STRAIGHT, "The end is 6.4 mi from the nearest major road on this map; that stretch is a straight line.")
 assert not re.search(ui.LONG_STRAIGHT, "The start is 6.4 mi from the nearest major road on this map; that stretch is a straight line.")
+assert ui.LONG_HOW == ("joined", "joined-after-local") and all(f'"{x}"' in _lr for x in ui.LONG_HOW) and "local" not in ui.LONG_HOW  # T578b
 assert [n for n, _r in ui.LONG_MAPS] == ["Nisqually tiles", "US 12 tiles"] and all(len(r.split(";")) == 4 for _n, r in ui.LONG_MAPS)
 _w, _s, _e, _n = (-121.95, 46.68, -121.45, 46.98)  # the Rainier pack's bounds: every fixture point is inside it
 for _lat, _lon in [ui.LONG_NISQUALLY, ui.LONG_US12, ui.LONG_PARADISE] + [tuple(map(float, q.split(","))) for _n2, r in ui.LONG_MAPS for q in r.split(";")]:

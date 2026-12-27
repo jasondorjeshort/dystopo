@@ -6441,6 +6441,7 @@ def search_tiles_step(dev, args):
 # --bbox -121.83,46.745,-121.70,46.80 --edge-roads` found the two nodes).
 AREA_ROUTES_RING = "46.738,-121.83;46.738,-121.68;46.80,-121.68;46.80,-121.83"
 AREA_ROUTES_NAME = "Rainier tiles"
+AREA_ROUTES_DENSEST = (331, 722)  # the z11 block of Paradise and Longmire: 48 of the area's 70 tiles
 AREA_ROUTES_PAIRS = (
     ("drive", (46.7864, -121.7366), (46.7500, -121.8120)),  # Paradise to Longmire
     ("hike", (46.7864, -121.7366), (46.7500, -121.8120)),
@@ -6459,6 +6460,31 @@ def area_route_ends(status):
     ar = (status or {}).get("areaRouting") or {}
     ends = [(e.get("layer"), e.get("radiusM")) for e in ((ar.get("last") or {}).get("ends") or [])]
     return ends, ar.get("areas") or []
+
+
+AREA_ROUTES_ASIDE = ((46.7399, -121.8263), (46.7390, -121.8290))  # both in the area's south-west block, none of Paradise's or Longmire's
+
+
+def area_routes_caps(area):
+    """T578d, pure (test_android_ui.py): (one pass's estimate, the densest block's) of an area's state, or None: of a build that measured
+    the block of Paradise and Longmire itself. The area measures only what it builds, and a route builds the blocks at its ends."""
+    a = area or {}
+    size = (((a.get("guard") or {}).get("size")) or {}).get("estimateBytes")
+    dense = ((a.get("partitions") or {}).get("measure") or {}).get("densest") or {}
+    if a.get("status") != "ready" or (dense.get("x"), dense.get("y")) != AREA_ROUTES_DENSEST or not size or not dense.get("estimateBytes"):
+        return None
+    return (size, dense["estimateBytes"]) if dense["estimateBytes"] < size else None
+
+
+def _area_routes_state(srv, aid, wait_s=0):
+    """The area's state in `GET /route/status`; with [wait_s], once its build is over (T578b: no route waits for it)."""
+    end = time.time() + wait_s
+    while True:
+        _, st = srv.call("GET", "/route/status")
+        a = next((x for x in area_route_ends(st)[1] if x.get("area") == aid), None)
+        if (a or {}).get("status") in ("ready", "refused", "error", "cancelled") or time.time() >= end:
+            return a
+        time.sleep(1)
 
 
 def area_routes_step(dev, args):
@@ -6501,8 +6527,14 @@ def area_routes_step(dev, args):
         srv.call("POST", "/route/clear")
         mode, a, b = AREA_ROUTES_PAIRS[0]
         # T472: one pass's estimate refused (a cap one byte under it): the area is built by partitions and still routes on A.
-        est = (((out.get("area") or {}).get("guard") or {}).get("size") or {}).get("estimateBytes")
-        part_est = (out.get("area") or {}).get("peakPartitionBytes")
+        # T578d: the caps come from a build that measured that block: a route aside builds its own block, the area the others.
+        srv.call("POST", "/route/areas/reset?files=1")
+        (a0, b0) = AREA_ROUTES_ASIDE
+        srv.call("POST", f"/route?from={a0[0]},{a0[1]}&to={b0[0]},{b0[1]}&mode=drive", timeout=300)
+        whole = _area_routes_state(srv, area.get("id"), 60)
+        est, part_est = area_routes_caps(whole) or (None, None)
+        out["caps"] = {"onePassBytes": est, "densestBytes": part_est, "status": (whole or {}).get("status"), "partitions": (whole or {}).get("partitions")}
+        srv.call("POST", "/route/clear")
         if (out.get("area") or {}).get("build") != "partitioned" or not (out.get("area") or {}).get("readsOnDemand"):
             errors.append(f"the area's graph is not built by partitions and read on demand: {out.get('area')}")
         if est and part_est and part_est < est:
@@ -6569,8 +6601,13 @@ def area_routes_step(dev, args):
         srv.call("POST", "/route/areas/reset?files=1")
         code, r = srv.call("POST", f"/route?from={hike[1][0]},{hike[1][1]}&to={hike[2][0]},{hike[2][1]}&mode=hike", timeout=300)
         _, st = srv.call("GET", "/route/status")
-        n, _nodes = dev.wait_for("^" + re.escape(DISCS_APART) + "$", 15)
-        out["apartHike"] = {"code": code, "reason": (r or {}).get("reason"), "message": (r or {}).get("message"),
+        # T578d: the answer comes while the area's build still waits for memory, and says so; once that is refused the card's route is planned again.
+        n, _nodes = dev.wait_for("^" + re.escape(DISCS_APART) + "$", 60)
+        first = {"reason": (r or {}).get("reason"), "message": (r or {}).get("message")}
+        _, st = srv.call("GET", "/route/status")
+        _, now = srv.call("GET", "/route")
+        r = (now or {}).get("failure") or {}
+        out["apartHike"] = {"code": code, "first": first, "reason": (r or {}).get("reason"), "message": (r or {}).get("message"),
                             "outcome": (((st or {}).get("areaRouting") or {}).get("last") or {}).get("outcome"), "shown": bool(n)}
         if (r or {}).get("reason") != "discs-apart" or (r or {}).get("message") != DISCS_APART or not n or out["apartHike"]["outcome"] != "discs-apart":
             errors.append(f"the discs apart (a hike): {out['apartHike']}")
@@ -8826,7 +8863,7 @@ ROADS_PROBE = "around=46.7864,-121.7366&radiusM=800&detail=less&name=Roads%20pro
 # T464, T573b: a one-degree box around Rainier at z8 to z14, three taps in direct mode, recorded as its first tap left it at the 50 MB
 PART_CAP_AREA = "ring=46.3,-122.3;46.3,-120.8;47.3,-120.8;47.3,-122.3&maxZoom=14&name=Rainier%20by%20taps"
 PART_CAP_ACTION = "^Continue$"
-PART_CAP_STATE = "^(0% saved|Part saved)$"  # Part saved: its share is not counted yet
+PART_CAP_STATE = "^(0% saved|Not finished), Continue for more$"  # T576: OfflineMapList.areaRow's stateLine; Not finished: its share is not counted yet
 # end T464
 
 
@@ -8972,7 +9009,7 @@ def roads_row_step(dev, args):
 # On the wave's fixture (T377's: the Rainier pack off, Paradise kept as tiles, no network), the United States' roads row from the
 # pack's own z7 tile (T434's fixture) and two more areas kept as tiles from the pack, each on a major road: on SR 706 at the
 # Nisqually entrance and on US 12 by the Ohanapecosh junction, about 70 mi apart by road. (1) Nisqually to US 12 is a drive across
-# B (`route.layers` has `b`, `GET /route/status` `longRoutes.last.how` `joined`): the card's first line is ADR 0073's ("Detailed for
+# B (`route.layers` has `b`, `GET /route/status` `longRoutes.last.how` one of LONG_HOW): the card's first line is ADR 0073's ("Detailed for
 # the first ... In between, major roads from a coarse map: distance and time are approximate."), the overlay draws B dashed
 # (`ui.overlayStyles.dashed`; frame `long-route`); (2) US 12 to Paradise, where no major road reaches the Paradise area, takes
 # the named straight fallback (`straight` in the layers, the card's "The end is ... from the nearest major road on this map; that
@@ -8982,6 +9019,7 @@ LONG_DETAILED = r"^Detailed for the first [\d.]+ (mi|ft|km|m) and the last [\d.]
 LONG_STRAIGHT = r"^The end is [\d.]+ (mi|ft|km|m) from the nearest major road on this map; that stretch is a straight line\.$"  # LongRoutes.straightSentence
 LONG_MAPS = (("Nisqually tiles", "46.728,-121.935;46.728,-121.900;46.755,-121.900;46.755,-121.935"),  # SR 706 (primary) in the pack
              ("US 12 tiles", "46.680,-121.595;46.680,-121.560;46.705,-121.560;46.705,-121.595"))  # US 12 (trunk) in the pack
+LONG_HOW = ("joined", "joined-after-local")  # T578b: areas whose blocks touch try the one router first, then the major roads
 LONG_NISQUALLY = (46.7413, -121.9180)
 LONG_US12 = (46.6857, -121.5788)
 LONG_PARADISE = (46.7860, -121.7350)
@@ -9031,7 +9069,7 @@ def long_route_step(dev, args):
             code, r = _long_plan(srv, LONG_NISQUALLY, LONG_US12)
             out["across"] = r
             lines = (r.get("longRoute") or {}).get("lines") or []
-            if code != 200 or "b" not in r["layers"] or r["how"] != "joined":
+            if code != 200 or "b" not in r["layers"] or r["how"] not in LONG_HOW:
                 errors.append(f"Nisqually to US 12 is not a drive joined across B: {code} {r}")
             if not lines or not re.match(LONG_DETAILED, lines[0]):
                 errors.append(f"the card does not say where the route is detailed: {lines}")
