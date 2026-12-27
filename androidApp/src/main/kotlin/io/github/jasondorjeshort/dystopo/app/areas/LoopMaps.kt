@@ -2,6 +2,7 @@ package io.github.jasondorjeshort.dystopo.app.areas
 
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
@@ -9,8 +10,11 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * T573a: what the mounted maps have of a block, for the loop: the depth to which they answer every tile of it on the ground of every area
- * that reaches it. So a block at the edge of a map is fetched if any area needs the part beyond that edge. [open]: the maps; null without any;
- * [grounds]: the bounds of the areas that may do with a map (not a roads row: a map has no roads for long routes).
+ * that reaches it, or lies within a block of it, as the maps' own rule has it (`HeldTiles.mapStores`): the tile whole, or as much of it as lies on
+ * that ground; a tile beside the ground must be whole. So a block at the edge of a map is fetched if the map cuts any tile of it that an area needs,
+ * or one beside the area. T611: the elevation squares under a z11 square lie up to three from the area that asks for it; the map answers those that
+ * it has whole. [open]: the maps; null without any; [grounds]: the bounds of the areas that may do with a map (not a roads row: a map has no roads
+ * for long routes, so a square of the map's far from every area is none that a map answers).
  *
  * What it found is kept until the maps or the areas are others: the loop asks for each block many times.
  */
@@ -33,7 +37,7 @@ internal class LoopMaps(private val open: () -> AreaStandings.Maps?, private val
         val h = block.maxLat - block.minLat
         // Beyond an area's edge lies its margin: at most a block further.
         val near = all.filter { it.touches(block) }.ifEmpty { all.filter { it.touches(PackBounds(block.minLon - w, block.minLat - h, block.maxLon + w, block.maxLat + h)) } }
-        if (near.isEmpty()) return emptyList()
+            .ifEmpty { if (key.layer == BlockLayer.ELEVATION && all.isNotEmpty()) listOf(block) else return emptyList() } // T611: whole, or not at all
         var depth: Int? = null
         for (z in key.z..key.deepest) {
             val n = z - key.z

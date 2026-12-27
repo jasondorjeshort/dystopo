@@ -63,19 +63,19 @@ class Store(unittest.TestCase):
             self.assertEqual(len(got), 1, got)
             self.assertIn("after it, the area kept is not whole", got[0])
 
-    def test_the_step_does_not_judge_by_the_manifests_share(self):
+    def test_the_step_judges_by_the_tiles_asked_for_and_by_the_share(self):
         a, both = {"1": (1, 1)}, {"1": (1, 1), "3": (3, 3)}
         whole = {"tiles": 580, "tilesHeld": 580, "missing": 0, "lacking": 0}
-        for last, ok in ((whole, True), ({**whole, "tilesHeld": 500, "missing": 80}, False)):
+        for last, share, ok in ((whole, 1.0, True), ({**whole, "tilesHeld": 500, "missing": 80}, 1.0, False), (whole, 0.999, False)):
             ctx = mock.Mock(circle_runs=1)
             ctx.only.return_value, ctx.download.return_value = {"A": "a1"}, ("b1", {"fetched": 1})
             ctx.held.side_effect, ctx.everything.return_value = [a, both], a
             ctx.stands.side_effect = [whole, whole, last]
-            ctx.ask.side_effect = lambda path, *x, **k: {"coverage": {"share": 0.735}, "ms": 1}
+            ctx.ask.side_effect = lambda path, *x, **k: {"coverage": {"share": share}, "ms": 1}
             with mock.patch.object(part, "total", len):
                 r = part.step_overlap_remove(ctx)
             self.assertEqual(r["ok"], ok, r["error"])
-            self.assertEqual(r["runs"][0]["keptShare"], 0.735, "a figure still")
+            self.assertEqual(r["runs"][0]["keptShare"], share)
             self.assertEqual(r["runs"][0]["keptStands"]["after it"], last)
 
     def test_circles_overlap_in_the_public_area(self):
@@ -257,6 +257,7 @@ class Reconcile(unittest.TestCase):
         self.assertEqual(part.reconcile_problems(self.GOOD), [])
         self.assertEqual(part.reconcile_problems({**self.GOOD, "map": {"maps": [], "state": None, "fetched": None}}), [], "no map on the phone")
         self.assertEqual(part.reconcile_problems({**self.GOOD, "map": {**self.GOOD["map"], "fetched": 2}}), [], "z6 and z7, which no map has")
+        self.assertEqual(part.reconcile_problems({**self.GOOD, "rim": {"state": "done", "fetched": 29}}), [], "a circle at the map's edge is a figure")
         of = lambda what, **k: {**self.GOOD, what: {**self.GOOD[what], **k}}
         for r, says in ((of("overlap", lost=2), "overlap: 2 tiles of the area that stays"), (of("overlap", left=3), "overlap: 3 tiles that no area wants"), (of("overlap", freed=0), "overlap: the removal freed nothing"),
                         (of("overlap", asked={"got": 1, "none": 0, "failed": 0}), "asked the source"), (of("kill", lost=1), "kill: 1 tiles of the area that stays"),
@@ -487,7 +488,7 @@ class BlocksMove(unittest.TestCase):
     KILL = {"lost": 0, "changed": 0, "examples": [], "blocks": 150, "loose": 900, "both": 40}
     ROWS = [["T571 A", "cancelled"], ["T571 W", "done"]]
     QUIET = {"got": 0, "none": 0, "failed": 0}
-    SHOWN = {"areas": {"T571 A": {"state": "Paused", "bytes": 4000, "have": 300, "share": 0.3}, "T571 W": {"state": "Saved", "bytes": 90000, "have": 1600, "share": 1.0}},
+    SHOWN = {"areas": {"T571 A": {"state": "Paused", "bytes": 4000, "have": 300, "share": 0.3, "whole": False, "held": 300}, "T571 W": {"state": "Saved", "bytes": 90000, "have": 1600, "share": 1.0, "whole": True, "held": 1600}},
              "views": {"14": {"chip's word": "Offline", "vector holder": "area"}}}
     LEDGER = {"state": "ready", "why": None, "records": 12, "rebuilt": False}
     GOOD = {"before": {"loose": 1900, "blocks": 0}, "kills": [KILL, KILL], "after": ENDED, "again": ENDED, "asked": [QUIET] * 4, "pieces": [0, 0, 0, 0],
@@ -568,7 +569,7 @@ class BlocksMove(unittest.TestCase):
         self.assertEqual(part.shown_problems(self.SHOWN, self.SHOWN, "after"), [])
         whole = self.SHOWN["areas"]["T571 W"]
         area = lambda **k: {**self.SHOWN, "areas": {**self.SHOWN["areas"], "T571 W": {**whole, **k}}}
-        for now, says in ((area(state="Part saved"), "state Part saved, not Saved"), (area(have=1599), "have 1599, not 1600"), (area(share=0.9), "share 0.9"), (area(bytes=80000), "80000 bytes, not 90000"),
+        for now, says in ((area(state="Part saved"), "state Part saved, not Saved"), (area(held=1599), "held 1599, not 1600"), (area(whole=False), "whole False, not True"), (area(bytes=80000), "80000 bytes, not 90000"),
                           ({**self.SHOWN, "areas": {"T571 A": self.SHOWN["areas"]["T571 A"]}}, "no row for T571 W"),
                           ({**self.SHOWN, "views": {"14": {"chip's word": "Not on this phone", "vector holder": "area"}}}, "after, z14: the chip's word is Not on this phone, not Offline"),
                           ({**self.SHOWN, "views": {"14": {"chip's word": "Offline", "vector holder": "cache"}}}, "vector holder is cache")):
@@ -576,6 +577,14 @@ class BlocksMove(unittest.TestCase):
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
         self.assertEqual(part.shown_problems(self.SHOWN, area(bytes=90900), "after"), [], "a size counted anew")
+        self.assertEqual(part.shown_problems(self.SHOWN, area(have=900), "after"), [], "T611: another release counts other tiles")
+
+    def test_the_tiles_of_an_area_that_are_there(self):
+        listed = {(k, z, x, y) for k, deepest in part.MOVE_DEEPEST.items() for z in range(8, deepest + 1) for x, y in part.circle_tiles("W", z)}
+        names = [f"{part.STORE}/s/{k}@v1/{z}/{x}/{y}.{'pbf' if k == 'osm' else 'png'}" for k, z, x, y in listed]
+        self.assertEqual(part.manifest_held("W", names), len(listed))
+        self.assertEqual(part.manifest_held("W", names[1:] + [n.replace("@v1", "@v2") for n in names[2:]]), len(listed) - 1, "two versions of a tile are one")
+        self.assertEqual(part.manifest_held("W", [f"{part.STORE}/s/contours@v1/12/1/2.pbf", f"{part.STORE}/s/osm@v1/7/20/45.pbf"]), 0)
 
     def test_other_bytes_in_a_block_are_red_whatever_lies_loose_beside_them(self):
         before = {"a": {"loose": "1", "blocks": [], "deep": 0}, "b": {"loose": "2", "blocks": ["3"], "deep": 0}}

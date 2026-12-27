@@ -1357,7 +1357,7 @@ object Areas : VersionPins {
 
     /**
      * What of [r] is on the device now: tiles present (in a pack, or in the cache under the area's source) out of
-     * the manifest's tiles; a pack-backed area is complete while its pack is installed. T242: while the online cache's
+     * those it asks for (T611, [countedTiles]); a pack-backed area is complete while its pack is installed. T242: while the online cache's
      * index is built, `share` null, `why` [INDEXING] and `indexing` true, at once (it waited for the walk before).
      */
     fun coverage(r: Record): Map<String, Any?> {

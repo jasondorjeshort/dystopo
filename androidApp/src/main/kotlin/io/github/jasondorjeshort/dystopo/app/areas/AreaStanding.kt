@@ -239,12 +239,30 @@ internal fun savedPart(own: BlockSet, held: (layer: BlockLayer, z: Int, y: Int, 
     return if (all == 0L) null else has.toDouble() / all
 }
 
-/** T611: the tiles that [Areas.coverage] counts of [r], by layer and zoom. */
-internal fun countedTiles(r: Areas.Record, manifest: AreaManifest, asked: (AreaAsk) -> BlockSet): Map<BlockLayer, Map<Int, TileSet>> =
-    manifest.items.filterIsInstance<TilesItem>().mapNotNull { i -> BlockLayer.entries.firstOrNull { it.route == i.route }?.let { it to i.tiles } }.toMap()
+/**
+ * T611: the tiles that [Areas.coverage] counts of [r], by layer and zoom: for an area that this app made those the loop asks for ([asked], the source's
+ * own). An older app's was fetched by its [manifest], a margin of one tile at every zoom, which the loop neither asks for nor keeps: of that the tiles
+ * that the area reaches itself. So one that was whole by its manifest is whole still. An area that keeps nothing in blocks, or that this app cannot
+ * read, goes by its manifest.
+ */
+internal fun countedTiles(r: Areas.Record, manifest: AreaManifest, asked: (AreaAsk) -> BlockSet): Map<BlockLayer, Map<Int, TileSet>> {
+    val listed = manifest.items.filterIsInstance<TilesItem>().mapNotNull { i -> BlockLayer.entries.firstOrNull { it.route == i.route }?.let { it to i.tiles } }.toMap()
+    val ask = keptAsk(r)?.takeIf { r.opaque == null } ?: return listed
+    if (r.madeInBlocks) return asked(ask).let { own -> BlockLayer.entries.associateWith { own.tileSets(it, (0..it.deepest).toSet()) } }.filterValues { it.isNotEmpty() }
+    val ground = OwnGround(ask)
+    return listed.mapValues { (_, byZoom) -> byZoom.mapValues { (z, _) -> ground.tiles(z) } }
+}
 
-/** T611: the share that [Areas.coverage] says where [have] of [of] tiles are on the phone; [lacks]: the loop finds a tile that is nowhere. */
-internal fun coverageShare(have: Long, of: Long, lacks: () -> Boolean): Double? = if (of == 0L) null else Math.round(have * 1000.0 / of) / 1000.0
+/**
+ * T611: the share that [Areas.coverage] says where [have] of [of] tiles are on the phone, in thousandths; 1.0 only for all of them. [lacks], asked only
+ * then: the loop finds one that is nowhere (a map's cut tile counts as here).
+ */
+internal fun coverageShare(have: Long, of: Long, lacks: () -> Boolean): Double? = when {
+    of == 0L -> null
+    have < of -> minOf(0.999, Math.round(have * 1000.0 / of) / 1000.0)
+    lacks() -> 0.999
+    else -> 1.0
+}
 
 /**
  * T573b: the bytes of the tiles of [key] in its blocks, each tile's in the newest that has it; 0: there is none. Two files of a block lie side by side

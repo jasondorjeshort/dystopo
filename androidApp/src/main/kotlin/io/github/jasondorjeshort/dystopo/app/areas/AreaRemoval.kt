@@ -36,7 +36,7 @@ fun Areas.pin(id: String, on: Boolean): Record {
 
 /**
  * T106 (a T91 follow-up): Dismiss on an area whose download failed, was cut short or was refused: the message goes. An
- * area with nothing on the phone (no tile of its manifest) is removed; any other keeps what it has, `done` when every
+ * area with nothing on the phone (no tile that it asks for) is removed; any other keeps what it has, `done` when every
  * tile is there, else `partial` (Retry finishes it). Returns the record, or null when it was removed.
  */
 fun Areas.dismiss(id: String): Record? {
@@ -322,8 +322,8 @@ internal fun pinnedBySource(byKey: Map<String, Pair<Int, Long>>, current: Collec
     }
 
 /**
- * T106: the state an area takes when its failure is dismissed, from whether it is a pack, the share of its manifest's
- * tiles the map finds now ([share], null when unknown), the bytes it recorded and its [state]: `done` for a pack or a
+ * T106: the state an area takes when its failure is dismissed, from whether it is a pack, the share of the
+ * tiles it asks for that the map finds now ([share], null when unknown), the bytes it recorded and its [state]: `done` for a pack or a
  * whole corridor, `partial` for some tiles; null (remove it) when nothing of it was ever downloaded. An area whose tiles
  * the map does not find although it has bytes (fetched from another source, its Update refused) keeps them and its state.
  * Pure, tested.
