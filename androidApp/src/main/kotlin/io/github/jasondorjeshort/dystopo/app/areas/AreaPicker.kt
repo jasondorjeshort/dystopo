@@ -466,8 +466,16 @@ object AreaPicker {
     /** T343: [HeldHere]'s answer over the shape's box at the detail shown; null for a country and for main roads. */
     fun heldOf(s: Summary?): HeldHere.Held? = s?.held?.get(detailOf(s))
 
-    /** T343: the card's first line, what the phone holds here ([heldLine]); T574: none when the shape itself holds no tile of it. */
-    fun heldLineOf(s: Summary?): String? = heldLine(heldOf(s))?.takeUnless { fetchOf(s)?.let { it.heldKnown && it.heldTiles == 0L && nothingNewOf(s) == null } == true }
+    /**
+     * T343: the card's first line, what the phone holds here ([heldLine]). T574: none where what is held lies in the shape's box beside the
+     * shape itself, which has no tile of it; what holds the whole box holds the shape, also at less detail than is asked for.
+     */
+    fun heldLineOf(s: Summary?): String? {
+        val held = heldOf(s) ?: return null
+        val under = held.holders.any { it.share >= HeldHere.WHOLE } || held.verdict == HeldHere.Verdict.COARSER && held.share >= HeldHere.WHOLE
+        val beside = !under && fetchOf(s)?.let { it.heldKnown && it.heldTiles == 0L && nothingNewOf(s) == null } == true
+        return heldLine(held).takeUnless { beside }
+    }
 
     /** T343, T574: the line in place of Download where this very area is saved already ([alreadyKept]); held by another, it is still downloaded. */
     fun nothingNewOf(s: Summary?): String? = if (s != null && detailOf(s) in s.kept) NOTHING_NEW else null
