@@ -26,10 +26,12 @@ import urllib.request
 # release parts (taps only) use RELEASE_PACKAGE. The activity's class name is the Kotlin package's and does not change.
 RELEASE_PACKAGE = "io.github.jasondorjeshort.dystopo"
 DEBUG_PACKAGE = RELEASE_PACKAGE + ".debug"
+MEASURE_PACKAGE = RELEASE_PACKAGE + ".measure"  # T612: the release's settings with the debug routes on, never published (android-cold-start.py)
 PACKAGE = DEBUG_PACKAGE  # what this module's debug-port helpers look for
 MAIN_ACTIVITY = "io.github.jasondorjeshort.dystopo.app.MainActivity"
 RELEASE_TILE_PORT = 8686
 DEBUG_TILE_PORT = 8688
+MEASURE_TILE_PORT = 8690
 
 
 def activity(package):

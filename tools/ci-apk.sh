@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # The debug APK of a pushed commit, built by GitHub (T607, .github/workflows/debug-apk.yml) and signed here with this
 # PC's own debug key, so that it installs over a debug build made here. Runs no Gradle: the load gate is not asked.
-# Usage: bash tools/ci-apk.sh <commit> <out.apk>      (from any checkout; a short hash or a branch name will do)
+# Usage: bash tools/ci-apk.sh <commit> <out.apk> [measure]      (from any checkout; a short hash or a branch name will do)
+# T612: with `measure`, the measuring build (the release's settings, debug routes on, an app of its own), signed the same way.
 # Takes a running or finished run of that commit (its artifact is kept 3 days), else starts one; waits, a line a minute;
 # checks the download's sha256 and commit; signs; writes <out.apk> and <out.apk>.sha256. An <out.apk> already there is
-# deleted at the start, so after a failure there is none; only a usage error (not two arguments, or an output not named
+# deleted at the start, so after a failure there is none; only a usage error (too few or too many arguments, another kind, or an output not named
 # *.apk) touches nothing.
 # Exit 0 done; 1 something is missing on this PC, or GitHub cannot be asked; 2 bad arguments, or a commit that is not on
 # the remote; 3 the run is red, was cancelled or took too long; 4 the run or its artifact is not what it should be;
@@ -21,7 +22,8 @@ trap '[ -z "$tmp" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
 die() { local code=$1; shift; echo "ci-apk: $*; no APK written" >&2; exit "$code"; }
 
-[ $# = 2 ] || die 2 "usage: bash tools/ci-apk.sh <commit> <out.apk>"
+[ $# = 2 ] || [ "$#:${3:-}" = 3:measure ] || die 2 "usage: bash tools/ci-apk.sh <commit> <out.apk> [measure]"
+kind=${3:-debug}
 out=$2
 case "$out" in *.apk) ;; *) die 2 "the output must be named *.apk, not '$out'" ;; esac
 [ -d "$(dirname "$out")" ] || die 2 "no folder $(dirname "$out")"
@@ -57,17 +59,17 @@ git fetch -q origin || die 1 "git fetch failed"
 sha=$(git rev-parse --verify -q "$1^{commit}") || die 2 "'$1' names no commit here, nor on origin"
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die 2 "'$1' gave no full hash"
 [ -n "$(git for-each-ref --count=1 --contains "$sha" refs/remotes/origin)" ] || die 2 "$sha is on no branch of origin: push it first"
-name="debug-apk-$sha"
+name="$kind-apk-$sha"
 
 # Every run is named by its commit (run-name in the workflow), so another call's run is never taken for this one's. The
 # name alone proves nothing: a pull request from a fork runs its own copy of the workflow file, under any name and with
 # any artifact. So a run counts only when this repository's own push or start made it, as GitHub's record of it says.
 fields='"\(.id) \(.status) \(.conclusion // "-") \(.event) \(.head_sha) \(.head_branch // "-") \(.head_repository.full_name // "-") \(.display_title)"'
 ours() {  # <event> <head sha> <head branch> <head repository> <title>
-  [ "${4,,}" = "${repo,,}" ] && [ "$5" = "debug APK $sha" ] || return 1
+  [ "${4,,}" = "${repo,,}" ] || return 1
   case "$1" in
-    push) [ "$2" = "$sha" ] ;;
-    workflow_dispatch) [ "$3" = main ] ;;
+    push) [ "$2" = "$sha" ] && [ "$5" = "debug APK $sha" ] ;;  # builds both kinds, under this one name
+    workflow_dispatch) [ "$3" = main ] && [ "$5" = "$kind APK $sha" ] ;;
     *) return 1 ;;
   esac
 }
@@ -93,7 +95,9 @@ start=$SECONDS
 if [ -n "$id" ]; then
   echo "ci-apk: $sha has run $id already ($status)"
 else
-  gh workflow run "$WORKFLOW" -R "$repo" --ref main -f "commit=$sha" >/dev/null || die 1 "the workflow could not be started"
+  more=()
+  [ "$kind" = debug ] || more=(-f "kind=$kind")
+  gh workflow run "$WORKFLOW" -R "$repo" --ref main -f "commit=$sha" "${more[@]}" >/dev/null || die 1 "the workflow could not be started"
   while [ -z "$id" ]; do
     sleep $((poll_s < 5 ? poll_s : 5))
     while read -r r _; do
