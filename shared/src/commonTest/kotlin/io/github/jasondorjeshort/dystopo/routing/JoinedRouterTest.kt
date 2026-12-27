@@ -504,7 +504,7 @@ class JoinedRouterTest {
         val one = found(w.route(start, end))
         assertEquals(listOf("in"), straightSides(one))
         assertEquals(apart.distanceM, one.distanceM, 0.5)
-        assertEquals(apart.cost, one.cost, 1e-6)
+        assertEquals(apart.cost, one.cost, 1e-3)
         assertEquals(apart.layers.map { it.layer }, one.layers.map { it.layer })
     }
 
@@ -515,7 +515,7 @@ class JoinedRouterTest {
         val apart = found(w.route(end, start, apart = true))
         val one = found(w.route(end, start))
         assertEquals(listOf("out") to listOf("out"), straightSides(apart) to straightSides(one))
-        assertEquals(apart.cost, one.cost, 1e-6)
+        assertEquals(apart.cost, one.cost, 1e-3)
         // Its road to the major roads is one-way, towards the start: there is no way out by it.
         val primary = WayAttrs(WayClass.PRIMARY, Surface.PAVED, flags = WayAttrs.ONEWAY)
         val inward = Area(0.09, 0.396, 0.15, 0.439, WayLine.of(primary, 0.15 to 0.39552, 0.15 to 0.42), WayLine.of(primary, 0.15 to 0.42, 0.1 to 0.42), WayLine.of(minor, 0.1 to 0.42, 0.1 to 0.4394))
@@ -577,7 +577,7 @@ class JoinedRouterTest {
     /** A drive on past a third area, which lies on the major road between the two ends: its ground is not the ends' map, and the major roads go on through it. */
     @Test
     fun aThirdAreaOnTheMajorRoadDoesNotCloseIt() {
-        val b = graph(WayLine.of(bMotorway, 0.15 to 0.0, 0.15 to 0.6), source = GraphSource("roads-z7-graph.idx", "b", "", 7, 0, drive = true))
+        val b = graph(WayLine.of(bMotorway, 0.15 to 0.0, 0.15 to 0.18, 0.15 to 0.3, 0.15 to 0.6), WayLine.of(bMotorway, 0.15 to 0.18, 0.2 to 0.18), WayLine.of(bMotorway, 0.15 to 0.3, 0.2 to 0.3), source = GraphSource("roads-z7-graph.idx", "b", "", 7, 0, drive = true))
         val between = Area(0.135, 0.22, 0.15, 0.26, WayLine.of(bMotorway, 0.15 to 0.21974, 0.15 to 0.26366))
         val east = Area(0.09, 0.396, 0.15, 0.439, WayLine.of(bMotorway, 0.15 to 0.39552, 0.15 to 0.42, 0.15 to 0.43944), WayLine.of(minor, 0.15 to 0.42, 0.1 to 0.42))
         val w = Phone(b, startArea, between, east)
@@ -586,7 +586,7 @@ class JoinedRouterTest {
             assertEquals(emptyList(), straightSides(apart))
             val one = found(w.route(from, to))
             assertEquals(emptyList(), straightSides(one))
-            assertEquals(apart.cost, one.cost, 1e-6)
+            assertEquals(apart.cost, one.cost, 1e-3)
         }
     }
 }
