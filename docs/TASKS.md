@@ -513,6 +513,13 @@ skips are run by hand.
 **Done when:** tests red first, for foot, bike and car; the line fits the card at font scale 2.0 without being cut; on a device `area-routes` green, its frame `area-routes-apart-hike` looked at; the new strings are in the report.
 **Checks:** none
 
+### T615. An area's size is true once its map has moved into blocks [the release build's upgrade run of 2026-12-27; before the block alpha]
+**Goal:** after an update from v0.1.60 an area's row says what the phone holds for it. Now `bytes` is counted by the area's own pass, which can run in the middle of the move, and nobody counts again when the move ends: a row read 75 MB (56 MB before the update) where the phone held about 113 MB. The move's end counts each area it touched once more; a move or a count cut by a kill is made good at the next start; an area nothing was moved for is not written.
+**Owns:** `app/blocks/BlockMoveWork.kt`, `BlockMovePass.kt` and their tests; what it needs of `app/areas/AreaRemoval.kt` (`countBytes`) and `Areas.kt`; `docs/reference/android-debug-routes.md` if a route tells it.
+**Interacts with:** T614 (its branch holds the `upgrade` step of `tools/android-ui.py`, which will compare the row's size with the phone's bytes within 5 %); T612 (`Areas.kt`, the start).
+**Done when:** tests red first (a pass in the middle of the move, a kill between the move's end and the count, an area removed or edited meanwhile); the record, the row, Remove's question and the storage total agree, or the report says why not; no longer start and no wait on the UI thread; CI green; `upgrade` green on a release APK that holds it.
+**Checks:** none
+
 ## Beside the waves: the home site
 
 ### T606. The home site behind a proxy on another machine, open to the LAN [the owner, 2026-12-25; not a wave 61 task]
