@@ -197,7 +197,7 @@ class RemoveFigureTest {
         val ph = phone()
         val old = rec("a", 330.3, 720.3, 330.7, 720.7, blocksOnly = false)
         ph.add(old, ph.wants.most(listOf(old)))
-        assertTrue(ph.bytes() > ph.bytesOf(old), "it holds more than it asks for")
+        assertTrue(ph.depths().keys.any { ph.asked(old).depth(it) == null }, "it holds more than it asks for")
         val f = ph.removed(old, "an older area")
         assertEquals(0L, ph.bytes())
         assertEquals(0L, f.shared)
