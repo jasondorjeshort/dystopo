@@ -1831,6 +1831,97 @@ The before-and-after sheet is attached: 54 of 459 pairs changed, 7 by timing alo
 
 **2026-12-26: T572d merged: one rule for the elevation at a point.** (merge f7aa20a5; built by Opus 5.6, reviewed by Fable, MERGE WITH NOTES, two serious points mended.) The readout, the Horizon, the Panorama, the viewshed and the drawing now take a point's elevation at the deepest zoom at which a held tile counts there, and the readout names that zoom. On the emulator (API 35): `sky-agree` green at Rainier and Mont Blanc, online, offline and flying; near Mont Blanc over a coarse map the four heights are the same (1.9 m apart before); in flight west of Rainier, offline, the same (6.7 m apart before). The Done when's timing on the PC had not been made and was made last: views past a map's box and over the z14 map were 4 to 7.5 % slower, because the closing fill asked a map a second time for the same cells; one condition took that out, heights the same to the bit, and every view is now within 3.5 % of main. One figure stays over the 5 % and was accepted: the first point read in a tile past a map's box, 2 to 3 us more, every later one there 29 % faster. Horizon over a z11 map with z13 viewed takes 261 ms instead of 114 by design. A faint light line in the shade past a map's box, on main too, is an open finding.
 
+**2026-12-27: T610 merged: the sweep is ready for the block alpha.** (merge 28d395a76.) A boot counts as good only with a real screenshot and no "did not respond" of the system UI, else it
+is booted again; the part `areas` runs against a server of its own, cut off from the public map host; its ceiling is the sum of the steps' times. Its proof is
+the sweep of 74f3fef6: the areas part had its own server with the routing pieces complete, `server-pieces` ran and passed, and no boot was refused as bad. The
+part counted 2664 s under a ceiling of 7300 s, with 11 restarts not counted. blocks-move, blocks-move-long, parts-older and search-other-server need arguments
+and are not run by the sweep.
+
+**2026-12-27: T572a merged: downloads write map blocks.** (merge 28d395a76, one merge of 13 tasks from `task/T583a-2`.) A download gathers one block's tiles in memory and writes
+the block as one file; a block that cannot be completed yet is staged, and a restart reads it. On the emulator (debug build of T572b's head, which holds this
+task, local stand-ins for the sources): 1,206 of 1,222 tiles in blocks, a stop kept the 153 fetched, a kill lost none, a second download fetched 0; straight
+from the sources 2,999 of 2,999 tiles with at most 6 requests at once. v0.1.60 upgraded mid-download, put back and upgraded again lost no tile. A saved view
+was fully loaded in 7.8 s against 7.2 s on average; the first start after a download took 10.8 s and 14.7 s against 8.4 s and 8.7 s, cause not known. Listing
+5,000 more blocks at a start takes 1.8 s (the step allows 0.7 s), and the first picture came no later. One elevation tile was asked for twice during an Update
+in 2 of 3 runs; likely two callers, from reading, not proven.
+
+**2026-12-27: T572b merged: what today's areas hold moves into blocks.** (merge 28d395a76.) An app update moves the map and elevation tiles of kept areas into blocks in
+the background; a tile is deleted only after its block is written, synced and read back the same; nothing is downloaded again. On the emulator, blocks-move from
+v0.1.60 with 1,570 loose tiles and two kills lost none, and the app asked the source for nothing. blocks-move-long had its first whole green run on the joined
+head: 66,630 tiles, 64,675 into blocks, 1,955 loose, lost 0, changed 0; 42.05 blocks a second off screen and 5.49 on screen. In the rerun on the joined head
+(1589 tiles, lost 0, changed 0) a stopped area's row fell from 79% to 70% after the update: it is counted another way, with 419 tiles held before and after.
+That goes into the release notes. v0.1.60 put over the new app opens and lists the areas, does not see the blocks and fetches again what it needs.
+
+**2026-12-27: T573a merged: one loop compares what the areas want with the blocks held.** (merge 28d395a76.) Download, update, refresh, retry and the system's job go to one
+loop that fetches the difference, one area at a time, and deletes only what a recorded release names (Remove, less detail, a changed corridor, Storage's Remove);
+the three walks by row, cell and part are gone. The margin around an area is one z15 tile for every detail and both layers: a circle of 5 km radius has 726 tiles
+at Full (832 before), 326 at Medium (441), 134 at Less (260). On the emulator: an update from v0.1.60 with four areas moved 1,333 tiles in 72 s with none
+lost or fetched twice; Remove and less detail cut by a kill were whole 6.0 s and 6.7 s after the next start; in the background 30 requests, none after the
+system's stop; with the source off, timed tries 30 s and 120 s apart. An area of 1,984 blocks answered its list, a rename and a tap within 552 ms (build
+before the mend of the releases).
+
+**2026-12-27: T573b merged: one tap on the public map source grants 3,000 tiles or 50 MB.** (merge 28d395a76.) The grant is written down and spent as tiles are asked for, so
+a restart begins no new one; a country's roads that a tap brings are paid from it. The parts of before are gone: an area reads the share saved and Continue
+brings the next piece; an unfinished area serves routes and search block by block. On the emulator against a local stand-in (the public host was not reachable
+from the phone): by tiles one tap asked 2,982 times over a kill at 1,082; by bytes 1,242 requests and 49.68 MB of 50 over a kill at 419; nothing was asked for
+without a tap. A v0.1.60 area saved in parts read 47% before and after the update, and Continue brought 2,802 tiles. No kept tile was lost or changed.
+
+**2026-12-27: T573c merged: trips, sky views and a country's roads ask for blocks like any area.** (merge 28d395a76.) A trip's corridor, a country's roads row, the reads ahead
+and a sky view's names say who asks, and what ends frees what nobody else asks for. An older fault, in v0.1.60 too: a row's id could differ after a restart
+(nearly every circle over 20 km, one in ten of the smaller ones), so Continue made a second area of the same ground; an id is now made from the points as
+written, and no stored id changes. On the emulator: countries, 240 rows in 35.5 s, heap peak 91.7 MB of 604; parts-older left one row with the same id after
+Continue, Update and Retry; a kill in the middle of the move lost and changed none of 373 tiles. A roads row that an area's tap brought now waits for the
+area. Two commits carry other tasks' titles by mistake: b49e9b06c (step mends) and c686814d6 (the id's red tests).
+
+**2026-12-27: T574 merged: the editor as the one entrance.** (merge 28d395a76.) "Download this area", "Download around here", a search result and a country open one editor with a
+polygon, a circle or an outline, the detail and one line of what Download fetches; the choice between a pack and tiles is gone, with `POST /areas/region`.
+On the emulator each entrance downloads one area; line against fetched: view 1.4 MB and 1.0 MB, around 2 km 25.0 MB and 24.0 MB, search result 3.1 MB and
+2.9 MB, a country 14.7 MB and 12.6 MB (stand-in tiles). The area a phone's view of Rainier opens with, v0.1.60 then now: z10 139 MB then 39 MB, z11 57 MB then
+26 MB, z12 37 MB then 42 MB. An Update had left a finished area's record "done", so tiles had no tags and redraws no pause: mended, as was the line over a
+coarser map; two-maps was green in the sweep of 74f3fef6, and its points for these mends again on the merged head.
+
+**2026-12-27: T575 merged: "Edit shape" changes a downloaded area in the editor.** (merge 28d395a76.) A row's "Edit shape" opens the editor on the stored polygon, box or circle, with one
+line of what Save downloads and frees; Save writes the area under its new id, lets go of what it alone wanted and counts as a tap for what it lacks. Polygons
+have point controls for TalkBack and switch access. Areas that came as a file, trips, countries and roads rows are refused with a sentence. On the emulator
+(edit-shape): a grown area fetched 108 tiles, 4.3 MB against a line of 4.4 MB; a shrunk one freed what was said (4.3 MB), less detail freed 0.2 MB, an edit
+undone changed nothing, a trip's row answered 409. Found by the new tests and mended: a smaller shape lost loose tiles still wanted, and a Continue that was
+counting could put the old record back.
+
+**2026-12-27: T576 merged: the list, Remove and Storage say what is true.** (merge 28d395a76.) A closed row says something only while its map is not whole and current; Remove always
+asks, with what it frees and what stays; Storage has one line for offline maps, and maps no saved area uses get a figure and a Remove; the row's Detail sheet
+and `/areas/{id}/detail` are gone. An area this app makes is marked as in blocks alone by a new stored key, `madeInBlocks` (no stored record changes). On the
+emulator, in every Remove of an older area beside a new one the bytes said were the bytes freed, and no kept tile was lost in any step. Seen: an open question
+showed 8.6 MB where 9.9 MB was right after the map fetched loose tiles again; a row read 31 MB and its Remove freed 2.7 MB. One phone test is written in
+`docs/operator/` (a held view as fast as in the release before).
+
+**2026-12-27: T578d merged: a long drive asks for the pieces it met on both maps.** (merge 28d395a76.) A drive between two maps notes the missing pieces on both and asks in up to 8 rounds of at
+most 24; pieces of different zooms now join at load; a plan short of memory fails with a line and does not crash (main could). Replay on a PC, 70 drives, 68
+with a route: a straight line in none (main: in all 64 it finds), worst 6.2 % over the best cost (main 19.1 %), median 52 pieces and 4 rounds. On the emulator (heap 576 MB):
+first use of a 3 degree map 579 s for 146 km (main 461 s on a less busy PC, not explained for certain); a 909 km drive 22.4 s (main 21.8 s); a drive refused on
+a heap of 256 MB kept its route and the app lived. The search back from the far end ran out of memory on the emulator and went to T578e.
+
+**2026-12-27: T583a merged: a block's routing piece comes from the server when it has it ready.** (merge 28d395a76; also the wave's joined head: T576, T578d, T610, T574, main,
+then T611 and T613.) The phone asks the server a block's tiles came from for the piece by block and key, stores only a whole piece of that key, and otherwise
+builds it. On the emulator, tap to route: 22.5 s with the server's pieces, 24.1 s with an offline map, 23.9 s at the map's edge, 34.4 s with a server without
+pieces, 37.4 s with a silent one. The joined head's review was MERGE WITH NOTES, 0 blocking. The sweep of 74f3fef6 was cut by a restart at 10:11; its six red
+parts were placed and the reruns are green, but for startup (T612, not rerun). On the merged head
+permissions, diagnostics, background, update and apk-strings are green; two-maps (one check, the step's own stub, inferred), upgrade (v0.1.60's first-run
+card lay over the step's press) and network (a 109 MB map came whole before the kill) are red with no data lost. They run again before the alpha, which waits
+for the move of an area and a cut download on the release build. The a11y baseline took 7 new lines of kinds it held already ("List" and "Panorama" under the
+card, as in v0.1.60).
+
+**2026-12-27: T611 merged: an area on an offline map fetches nothing the map holds whole.** (merge 28d395a76.) Found by the sweep's `reconcile` and `overlap-remove`. The elevation squares under a
+z11 square lie up to three from the area that asks for it, so some the map held whole were fetched; rim squares stay asked for (ADR 0089 item 3). An area's
+share counted the manifest's old margin, so a whole area read about 0.735 and Dismiss could write "partial"; it now counts what the loop asks for. No tile of
+a kept area had been deleted. On the emulator in the rerun: reconcile on circle S fetched 2 of 96 planned tiles, overlap-remove read a share of 1.0, blocks-area
+834 of 834, list-states and blocks-move green.
+
+**2026-12-27: T613 merged: a drive to an end no major road reaches gets its straight line again.** (merge 28d395a76.) A step back from v0.1.60 found by the sweep: since
+T578b blocks that touch are one map, the ways in from the major roads were counted over all of it, and US 12 to Paradise was refused "not connected". A walk
+back from the end now decides whether the line is allowed, and a drive that finds nothing is searched once more with major roads cut only by the ground at each
+end. By its commit, 76 of 76 drives found before on real roads are the same. On the emulator: long-route 137304.1 m with a straight 10247 m (the wave 60 sweep:
+137304 m, 10.2 km), roads-row and area-routes green.
+
 Phase-0 algorithms live in `shared` from the start, so the same code runs on Android in phase 1. Their speed and memory on the JVM are measured, then checked again on a real device.
 **2026-10-24: v0.1.11-alpha published** (tag on ec44b866, versionCode 485; GitHub Releases: the universal APK, the server and devtool zips, `NOTICES.md`, `SHA256SUMS.txt`, `version.json` and the world tour sheet; published 13:34 UTC). The wave 18 sweep (`out/sweep-20261023-2206`, main at dd0383f1): 23 parts green and `device-tour` red on T127's direct step with a server, fixed by T135 and its `-Only device-boot,device-tour` rerun green. The Release workflow ran on the tag push and, with the `RELEASE_*` secrets still absent, produced a debug-signed APK (`-debugsigned`, CN=Android Debug) that a phone on 0.1.10 refused to install over (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`, caught by the upgrade check from the draft); the release was then built locally at the tag by the `release` skill's fallback as v0.1.10 was (`licenseCheck`, `assembleRelease`, the two `installDist`, 148 s; the world tour 32 of 32) and the draft's assets replaced, the debug-signed APK deleted. Verified from the draft itself: the release certificate (`47313810a431...`, CN=Dystopo release), versionName 0.1.11-alpha and versionCode 485, all six checksums, `version.json` against the APK, `NOTICES.md` byte-identical to the build's; on a fresh API 35 emulator the upgrade from the published v0.1.10-alpha (461 to 485) keeping the first-run state, contours, a track, a trip and metric units with 0 crash lines, features 13 of 13, the strings scan 0 term hits over 660,818 strings. No phone was connected; the real-phone checks are the owner's. The notes were written by hand from the changelog section and scanned. Restoring the secrets would let the workflow sign again.
 

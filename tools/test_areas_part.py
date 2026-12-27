@@ -54,6 +54,30 @@ class Store(unittest.TestCase):
         self.assertIn("the second area added no tile", part.overlap_problems(a, a, a))
         self.assertIn("the first area holds nothing", part.overlap_problems({}, b, {}))
 
+    def test_the_area_kept_is_judged_by_what_it_asks_for(self):
+        a, both = {"1": (1, 1)}, {"1": (1, 1), "3": (3, 3)}
+        whole = {"tiles": 580, "tilesHeld": 580, "missing": 0, "lacking": 0}
+        self.assertEqual(part.overlap_problems(a, both, a, {"before": whole, "after it": whole}), [])
+        for s in ({**whole, "tilesHeld": 579, "missing": 1}, {**whole, "lacking": 1}, None):
+            got = part.overlap_problems(a, both, a, {"before": whole, "after it": s})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn("after it, the area kept is not whole", got[0])
+
+    def test_the_step_judges_by_the_tiles_asked_for_and_by_the_share(self):
+        a, both = {"1": (1, 1)}, {"1": (1, 1), "3": (3, 3)}
+        whole = {"tiles": 580, "tilesHeld": 580, "missing": 0, "lacking": 0}
+        for last, share, ok in ((whole, 1.0, True), ({**whole, "tilesHeld": 500, "missing": 80}, 1.0, False), (whole, 0.999, False)):
+            ctx = mock.Mock(circle_runs=1)
+            ctx.only.return_value, ctx.download.return_value = {"A": "a1"}, ("b1", {"fetched": 1})
+            ctx.held.side_effect, ctx.everything.return_value = [a, both], a
+            ctx.stands.side_effect = [whole, whole, last]
+            ctx.ask.side_effect = lambda path, *x, **k: {"coverage": {"share": share}, "ms": 1}
+            with mock.patch.object(part, "total", len):
+                r = part.step_overlap_remove(ctx)
+            self.assertEqual(r["ok"], ok, r["error"])
+            self.assertEqual(r["runs"][0]["keptShare"], share)
+            self.assertEqual(r["runs"][0]["keptStands"]["after it"], last)
+
     def test_circles_overlap_in_the_public_area(self):
         with open(os.path.join(os.path.dirname(HERE), "areas.json"), encoding="utf-8") as fh:
             w, s, e, n = json.load(fh)["areas"]["rainier-park"]["bbox"]
@@ -232,11 +256,13 @@ class Reconcile(unittest.TestCase):
     def test_what_the_loop_gets_wrong(self):
         self.assertEqual(part.reconcile_problems(self.GOOD), [])
         self.assertEqual(part.reconcile_problems({**self.GOOD, "map": {"maps": [], "state": None, "fetched": None}}), [], "no map on the phone")
+        self.assertEqual(part.reconcile_problems({**self.GOOD, "map": {**self.GOOD["map"], "fetched": 2}}), [], "z6 and z7, which no map has")
+        self.assertEqual(part.reconcile_problems({**self.GOOD, "rim": {"state": "done", "fetched": 29}}), [], "a circle at the map's edge is a figure")
         of = lambda what, **k: {**self.GOOD, what: {**self.GOOD[what], **k}}
         for r, says in ((of("overlap", lost=2), "overlap: 2 tiles of the area that stays"), (of("overlap", left=3), "overlap: 3 tiles that no area wants"), (of("overlap", freed=0), "overlap: the removal freed nothing"),
                         (of("overlap", asked={"got": 1, "none": 0, "failed": 0}), "asked the source"), (of("kill", lost=1), "kill: 1 tiles of the area that stays"),
                         (of("kill", leftAtKill=0), "not in the middle"), (of("kill", leftAtKill=900), "not in the middle"), (of("kill", listed=True), "on the list again"),
-                        (of("kill", trouble="no room"), "the loop says 'no room'"), (of("map", fetched=4), "4 tiles fetched"), (of("map", state="partial"), "ground: partial")):
+                        (of("kill", trouble="no room"), "the loop says 'no room'"), (of("map", fetched=part.ABOVE_A_MAP + 1), "3 tiles fetched"), (of("map", fetched=33), "33 tiles fetched"), (of("map", state="partial"), "ground: partial")):
             got = part.reconcile_problems(r)
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
@@ -327,16 +353,20 @@ class Grant(unittest.TestCase):
         route = {"distanceM": 4100, "server": False, "built": 2, "error": None, "message": None}
         half = {"whole": ["330/722", "330/721"], "row": {"state": "44% saved", "detail": ["Zooms z8-15"], "actions": ["Continue"]}, "route": route, "found": "Tumtum Peak"}
         work = {"seconds": 40.0, "runs": 1, "builds": 0}
-        way = {"replans": 1, "distanceM": 12000.0, "again": 12000.4}
+        wait = lambda *what: {"waits": [{"for": w, "end": "ready", "at": "11:33:13.813"} for w in what]}
+        way = {**wait("download:e"), "quietS": 20.4, "shown": [[0.1, "route", 12000.0], [9.0, "route", 12000.6]], "distanceM": 12000.0, "again": 12000.4}
         ready = {"state": "Saved", "detail": ["Routes: ready"], "actions": []}
         good = {"half": half, "work": {"to the Cancel": work}, "way": way, "builds": {"W": 0, "E": 1}, "rows": {"W": ready, "E": ready}}
         self.assertEqual(part.half_problems(good), [])
+        self.assertEqual(part.half_problems({**good, "way": {**way, **wait("download:e", "e", "route")}}), [])  # each build once
         for more, wrong in (({"half": {**half, "whole": ["330/722", "331/722"]}}, "not in the middle"), ({"half": {**half, "whole": ["330/721"]}}, "not in the middle"),
                             ({"half": {**half, "row": {"state": "44% saved", "detail": ["Routes: building 4 %"], "actions": []}}}, "the row after the Cancel"),
                             ({"half": {**half, "route": {**route, "distanceM": None, "error": "no way"}}}, "no route over its whole blocks"), ({"half": {**half, "route": {**route, "server": True}}}, "by the server"),
                             ({"half": {**half, "route": {**route, "built": 0}}}, "built no piece"), ({"half": {**half, "found": None}}, "not the first hit"),
                             ({"work": {"x": {**work, "seconds": 4.0}}}, "proves nothing"), ({"work": {"x": {**work, "runs": 8}}}, "8 runs"), ({"work": {"x": {**work, "builds": 2}}}, "built 2 times before"),
-                            ({"way": {**way, "replans": 0}}, "again 0 times"), ({"way": {**way, "replans": 3}}, "again 3 times"), ({"way": {**way, "distanceM": 15000.0}}, "asked anew"), ({"way": {**way, "distanceM": None}}, "asked anew"),
+                            ({"way": {**way, **wait()}}, "again 0 times"), ({"way": {**way, **wait("download:e", "e", "e")}}, "again 3 times"), ({"way": {**way, **wait("download:e", "e", "route", "w")}}, "again 4 times"),
+                            ({"way": {**way, "quietS": 6.0}}, "looked at for 6.0 s"), ({"way": {**way, "shown": []}}, "did not stay"), ({"way": {**way, "shown": [[0.1, "route", 12000.0], [8.0, "planning", None]]}}, "did not stay"),
+                            ({"way": {**way, "shown": [[0.1, "route", 12000.0], [8.0, "route", 12900.0]]}}, "did not stay"), ({"way": {**way, "shown": [[0.1, "route", 15000.0]], "distanceM": 15000.0}}, "asked anew"), ({"way": {**way, "distanceM": None}}, "asked anew"),
                             ({"builds": {"W": 2, "E": 1}}, "circle W: its routes were built 2 times"), ({"rows": {"W": {**ready, "detail": []}}}, "circle W: its routes are not ready")):
             self.only(part.half_problems({**good, **more}), wrong)
 
@@ -348,6 +378,15 @@ class Grant(unittest.TestCase):
         self.assertEqual(part.built_early(start + go + go, "E"), 2)
         self.assertEqual(part.built(start + end + go + go + done + done.replace("E:", "W:"), "E"), 1)
         self.assertEqual(part.built(done + done.replace("built 2", "built 0"), "E"), 1, "a look that finds every piece there")
+        served = done.replace("built 2, taken over 0", "built 0, taken over 0, from the server 3")
+        self.assertEqual(part.built(served + served.replace("server 3", "server 0"), "E"), 1, "a server that has them ready")
+
+    def test_the_rows_are_read_once_their_routes_are_ready(self):
+        ready, yet = {"detail": ["Routes: ready"]}, {"detail": ["Routes: not built"]}
+        for says, ends in (([yet, yet, ready], ready), ([yet] * 9, yet)):  # the worker looks for its next build every 2 s; one that never comes is told by its row
+            clock = iter(range(0, 900, 30))
+            with mock.patch.object(part, "row_of", side_effect=says), mock.patch.object(part.time, "sleep"), mock.patch.object(part.time, "time", side_effect=lambda: next(clock)):
+                self.assertEqual(part.row_routes(None, "a1"), ends)
 
     def test_a_record_gets_its_parts(self):
         other = {"id": "w2", "contentId": "a2", "progress": {"state": "done"}}
@@ -369,6 +408,11 @@ class EditShape(unittest.TestCase):
 
     def test_each_wrong_is_named(self):
         self.assertEqual(part.edit_shape_problems(self.GOOD), [])
+        bytes_ = lambda shown, came: {**self.GOOD, "grown": {**self.GOOD["grown"], "shown": {**self.SHOWN, "downloadTiles": 300, "downloadBytes": shown}, "cameBytes": came, "stored": came}}
+        for shown in (4630000, 4790000, 4950000):  # one new square beside another, with two, one and none of its elevation tiles on the phone already
+            self.assertEqual(part.edit_shape_problems(bytes_(shown, 4286358)), [], shown)
+        for shown in (3800000, 5400000):
+            self.assertEqual(len(part.edit_shape_problems(bytes_(shown, 4286358))), 1, shown)
         for of, more, says in (("grown", {"came": 260, "fetched": 260}, "300 tiles shown and 260 came"), ("grown", {"came": 0, "fetched": 0, "served": 0}, "nothing came"),
                                ("grown", {"shown": {**self.SHOWN, "downloadTiles": 300, "downloadBytes": 7000}}, "7000 bytes shown and 9000 came"), ("grown", {"stored": 4000}, "Storage counts 4000 bytes more"),
                                ("grown", {"served": 900}, "answered 900 tiles for 300"), ("grown", {"served": 200}, "answered 200 tiles for 300"), ("shrunk", {"stored": 0}, "Storage counts 0 bytes fewer"), ("less", {"served": 400}, "less: the server answered 400"),
@@ -457,7 +501,7 @@ class BlocksMove(unittest.TestCase):
     KILL = {"lost": 0, "changed": 0, "examples": [], "blocks": 150, "loose": 900, "both": 40}
     ROWS = [["T571 A", "cancelled"], ["T571 W", "done"]]
     QUIET = {"got": 0, "none": 0, "failed": 0}
-    SHOWN = {"areas": {"T571 A": {"state": "Paused", "bytes": 4000, "have": 300, "share": 0.3}, "T571 W": {"state": "Saved", "bytes": 90000, "have": 1600, "share": 1.0}},
+    SHOWN = {"areas": {"T571 A": {"state": "Paused", "bytes": 4000, "have": 300, "share": 0.3, "whole": False, "held": 300}, "T571 W": {"state": "Saved", "bytes": 90000, "have": 1600, "share": 1.0, "whole": True, "held": 1600}},
              "views": {"14": {"chip's word": "Offline", "vector holder": "area"}}}
     LEDGER = {"state": "ready", "why": None, "records": 12, "rebuilt": False}
     GOOD = {"before": {"loose": 1900, "blocks": 0}, "kills": [KILL, KILL], "after": ENDED, "again": ENDED, "asked": [QUIET] * 4, "pieces": [0, 0, 0, 0],
@@ -538,7 +582,7 @@ class BlocksMove(unittest.TestCase):
         self.assertEqual(part.shown_problems(self.SHOWN, self.SHOWN, "after"), [])
         whole = self.SHOWN["areas"]["T571 W"]
         area = lambda **k: {**self.SHOWN, "areas": {**self.SHOWN["areas"], "T571 W": {**whole, **k}}}
-        for now, says in ((area(state="Part saved"), "state Part saved, not Saved"), (area(have=1599), "have 1599, not 1600"), (area(share=0.9), "share 0.9"), (area(bytes=80000), "80000 bytes, not 90000"),
+        for now, says in ((area(state="Part saved"), "state Part saved, not Saved"), (area(held=1599), "held 1599, not 1600"), (area(whole=False), "whole False, not True"), (area(bytes=80000), "80000 bytes, not 90000"),
                           ({**self.SHOWN, "areas": {"T571 A": self.SHOWN["areas"]["T571 A"]}}, "no row for T571 W"),
                           ({**self.SHOWN, "views": {"14": {"chip's word": "Not on this phone", "vector holder": "area"}}}, "after, z14: the chip's word is Not on this phone, not Offline"),
                           ({**self.SHOWN, "views": {"14": {"chip's word": "Offline", "vector holder": "cache"}}}, "vector holder is cache")):
@@ -546,6 +590,14 @@ class BlocksMove(unittest.TestCase):
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
         self.assertEqual(part.shown_problems(self.SHOWN, area(bytes=90900), "after"), [], "a size counted anew")
+        self.assertEqual(part.shown_problems(self.SHOWN, area(have=900), "after"), [], "T611: another release counts other tiles")
+
+    def test_the_tiles_of_an_area_that_are_there(self):
+        listed = {(k, z, x, y) for k, deepest in part.MOVE_DEEPEST.items() for z in range(8, deepest + 1) for x, y in part.circle_tiles("W", z)}
+        names = [f"{part.STORE}/s/{k}@v1/{z}/{x}/{y}.{'pbf' if k == 'osm' else 'png'}" for k, z, x, y in listed]
+        self.assertEqual(part.manifest_held("W", names), len(listed))
+        self.assertEqual(part.manifest_held("W", names[1:] + [n.replace("@v1", "@v2") for n in names[2:]]), len(listed) - 1, "two versions of a tile are one")
+        self.assertEqual(part.manifest_held("W", [f"{part.STORE}/s/contours@v1/12/1/2.pbf", f"{part.STORE}/s/osm@v1/7/20/45.pbf"]), 0)
 
     def test_other_bytes_in_a_block_are_red_whatever_lies_loose_beside_them(self):
         before = {"a": {"loose": "1", "blocks": [], "deep": 0}, "b": {"loose": "2", "blocks": ["3"], "deep": 0}}
@@ -1159,6 +1211,15 @@ class PiecesOnUse(unittest.TestCase):  # T578b
                 "ends": {k: {"replans": 0, "messageAfter": part.WAY_UNBUILT} for k in ("cancelled", "unread", "refused")}}
         self.assertEqual(part.waits_problems(good), [])
         self.assertEqual(part.waits_problems({**good, "late": {**good["late"], "message": part.WAY_PREPARING, "failure": None}}), [], "one round it is shown meanwhile")
+        # T583a, as on the emulator: no block round the failing one is held, and its one try is over before the first look at it
+        none = {"distanceM": None, "failure": "No route yet: the trails and roads to the end begin near Glacier Vista, 7.2 mi from the start. Part of the map could not be read."}
+        alone = {**good["fail"], **none, "built": 0, "asks": [], "second": {**none, "lines": [], "asks": []}}
+        self.assertEqual(part.waits_problems({**good, "fail": alone}), [])
+        self.assertEqual(part.waits_problems({**good, "tapped": {"built": 0, "builtAfter": 0, "brought": 3, "distanceM": 14000.0}}), [], "built at the Update's end, before the route")
+        for more, says in (({"failure": "no way"}, "the way round"), ({"second": {**alone["second"], "failure": "no way"}}, "the way round"), ({"second": {**alone["second"], "distanceM": 14000.0}}, "the way round"),
+                           ({"second": {**alone["second"], "asks": [[part.USE_WAY]]}}, "tried again at once"), ({"asks": [[part.USE_WAY], [part.USE_WAY]]}, "tried again at once")):
+            got = part.waits_problems({**good, "fail": {**alone, **more}})
+            self.assertTrue(len(got) == 1 and says in got[0], got)
         for key, more, says in (("late", {"failure": "the trail network is still being built (ready); try again in a moment"}, "past the wait: the card says"), ("late", {"phaseAfter": "failed"}, "not planned again"), ("late", {"end": [None, "Planning again..."]}, "is right says"),
                                 ("same", {"ran": False}, "no automatic refresh ran"), ("same", {"message": part.MAP_UPDATED}, "changed nothing"), ("tapped", {"builtAfter": 0}, "tapped Update"),
                                 ("cancel", {"builtAfter": 1}, "1 built"), ("cancel", {"failure": "no way"}, "says 'no way'"), ("cancel", {"again": {"distanceM": None, "asks": [["331/722"]], "had": []}}, "after Cancel"), ("cancel", {"again": {"distanceM": 14000.0, "asks": [["331/722", "330/720"]], "had": []}}, "after Cancel"), ("cancel", {"again": {"distanceM": 14000.0, "asks": [["331/722"]], "had": [], "server": True}}, "cancel: again: the server planned"),
@@ -1171,6 +1232,23 @@ class PiecesOnUse(unittest.TestCase):  # T578b
             self.assertEqual(len(got), 1, got)
             self.assertIn(says, got[0])
 
+
+    def test_no_worker_is_left_from_the_build_before(self):  # T583a: it looks for more for 2 s and would take the next route under its own notification
+        chains = [{"running": False, "build": {"running": True}}, {"running": True, "build": {"running": False}}, {"running": False, "build": {"running": False}}]
+        asked = []
+
+        class Ctx:
+            def ask(self, path):
+                asked.append(path)
+                return {"chain": chains[len(asked) - 1]}
+
+            def until(self, what, read, timeout, poll=0.5):
+                while not read():
+                    pass
+        u = part.OnUse.__new__(part.OnUse)
+        u.ctx = Ctx()
+        u.no_worker()
+        self.assertEqual(asked, ["/areas/resume"] * 3)
 
     def test_plan_problems(self):
         good = {"steps": {"distanceM": 14000.0, "asks": 2, "starts": 1, "lines": ["Preparing routes: 0 of 2 pieces", "Preparing routes: 1 of 2 pieces", "Preparing routes: 2 of 3 pieces"]},
@@ -1469,6 +1547,21 @@ class ListStates(unittest.TestCase):
             got = part.list_problems({**self.GOOD, **more})
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
+
+
+class CountedTogether(unittest.TestCase):
+    """T576: the figure of a Remove and the count that it is held against are of one moment."""
+
+    def test_a_tile_that_comes_after_the_figure_asks_it_again(self):
+        disk = iter([100, 180, 180])
+        figures = iter([100, 180])
+        with mock.patch.object(part.time, "sleep"):
+            self.assertEqual(part.counted_together(lambda: next(figures), lambda: next(disk)), (180, 180))
+
+    def test_a_store_that_never_rests_is_said(self):
+        n = iter(range(100))
+        with mock.patch.object(part.time, "sleep"), self.assertRaisesRegex(RuntimeError, "did not rest"):
+            part.counted_together(lambda: 0, lambda: next(n))
 
 
 class TheStandInIsRead(unittest.TestCase):

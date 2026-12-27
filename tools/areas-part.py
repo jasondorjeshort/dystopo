@@ -137,11 +137,12 @@ def less(a, b):
     return {k: v for k, v in a.items() if k not in b}
 
 
-def overlap_problems(only_a, both, after):
+def overlap_problems(only_a, both, after, stands=()):
     """What the removal of B did wrong whatever the store's shape: a tile of A gone, nothing freed. What only B held and is
     still there is a figure (`leftBehind`), not a failure: before ADR 0089's blocks a removal deletes the tiles of the
-    area's plan and leaves the rest of the whole cells its download fetched to the cache budget, unpinned."""
-    out = []
+    area's plan and leaves the rest of the whole cells its download fetched to the cache budget, unpinned. [stands]: how the
+    area kept stood by the tiles it asks for (`ctx.stands`), {when: standing}."""
+    out = [f"{when}, the area kept is not whole by what it asks for: {json.dumps(s)[:300]}" for when, s in dict(stands).items() if not stands_whole(s)]
     gone = less(only_a, after)
     if not only_a:
         out.append("the first area holds nothing")
@@ -426,8 +427,8 @@ class Ctx:
         self.ask("/online/cache/clear", "POST", 300)
         return self.everything()
 
-    def look(self, zoom):
-        lat, lon = CIRCLES["A"]
+    def look(self, zoom, name="A"):
+        lat, lon = CIRCLES[name]
         self.ask(f"/camera?lat={lat}&lon={lon}&zoom={zoom}", "POST")
 
     def key(self):
@@ -612,19 +613,21 @@ def step_overlap_remove(ctx):
     runs, bad = [], []
     for i in range(ctx.circle_runs):
         a = ctx.only("A")["A"]
-        only_a = ctx.held()
+        only_a, stands = ctx.held(), {"before the second came": ctx.stands(a)}
         b, d = ctx.download("B")
         both, pinned = ctx.held(), ctx.pinned()
+        stands["before the removal"] = ctx.stands(a)
         gone = ctx.ask(f"/areas/{b}", "DELETE", 300)
         after = ctx.everything()
+        stands["after it"] = ctx.stands(a)
         cov = ctx.ask(f"/areas/{a}").get("coverage") or {}
-        problems = overlap_problems(only_a, both, after)
-        if cov.get("share") != 1.0:
+        problems = overlap_problems(only_a, both, after, stands)
+        if cov.get("share") != 1.0:  # T611: of the tiles it asks for; by the manifest it read 0.735
             problems.append(f"the area kept reads {cov.get('share')} of its tiles")
         runs.append({"first": total(only_a), "both": total(both), "after": total(after), "secondAlone": total(less(both, only_a)),
                      "freed": total(less(both, after)), "leftBehind": total(less(after, only_a)), "pinnedBefore": pinned, "pinnedAfter": ctx.pinned(),
                      "secondFetched": d.get("fetched"), "secondAlreadyHeld": d.get("alreadyCached"), "tilesDeleted": gone.get("tilesDeleted"),
-                     "removeMs": gone.get("ms"), "keptShare": cov.get("share")})
+                     "removeMs": gone.get("ms"), "keptShare": cov.get("share"), "keptStands": stands})
         bad += [f"run {i + 1}: {p}" for p in problems]
     return {"runs": runs, "error": "; ".join(bad) or None, "ok": not bad}
 
@@ -1436,6 +1439,28 @@ class OnUse:
             raise RuntimeError(f"reading the log: exit {code} {out.strip()[-200:]}")
         return len(re.findall(r"route waiting for .*: " + did, out))
 
+    def waits(self):
+        """Each route planned again by itself since the app was started, by its log: what it had waited for (a download, an area's
+        routes, a route's own pieces), how that ended, and when (the phone's clock)."""
+        code, out = self.ctx.dev.adb("logcat", "-d", "-v", "threadtime", "-s", "DystopoRouting:I", timeout=60)
+        if code:
+            raise RuntimeError(f"reading the log: exit {code} {out.strip()[-200:]}")
+        return [{"for": m[2], "end": m[3], "at": m[1]} for m in re.finditer(r"^\S+ (\S+) .*route waiting for (.*) \((\w+)\): planned", out, re.M)]
+
+    def shown(self, x, stop):
+        """[x], the route on the card, is looked at until [stop]: each change of the card's phase or of the route's length, with the
+        seconds since the start. A look that fails is one of them."""
+        began = time.time()
+        while not stop.is_set():
+            try:
+                j = self.ctx.ask("/route?wait=0") or {}
+                now = [(j.get("ui") or {}).get("phase"), (j.get("route") or {}).get("distanceM")]
+            except Exception as e:
+                now = [f"{type(e).__name__}: {e}"[:200], None]
+            if not x or x[-1][1:] != now:
+                x.append([round(time.time() - began, 1), *now])
+            stop.wait(0.1)
+
     def hold(self, ms):
         self.ctx.ask(f"/areas/fixture/graph-stale?holdMs={ms}", "POST")
 
@@ -1450,6 +1475,14 @@ class OnUse:
             return (s["pieces"].get("ask") or {}).get("status") not in ("queued", "waiting", "building", "paused") and \
                 all(x.get("status") in (None, "ready", "refused", "error", "cancelled") for x in areas if x.get("area") in self.ids.values())
         self.ctx.until(what, read, 600, 1.0)
+
+    def no_worker(self):
+        """T583a: no worker is left of a build or a download. One stays up to 2 s for more (DownloadWorker.WATCH_MS) and would take the next
+        route's pieces under the notification it already shows, so that [starts] counts none."""
+        def read():
+            c = self.ctx.ask("/areas/resume")["chain"]
+            return not c["running"] and not c["build"]["running"]
+        self.ctx.until("the end of the builds' worker", read, 120, 0.5)
 
     def hike(self, shot=None, wait=300000, on_line=None, ends=USE_HIKE):
         """The hike asked, the lines the card showed while it waited, and the pieces built until it was there. on_line: called at the first line."""
@@ -1578,6 +1611,7 @@ def step_pieces_on_use(ctx):
 UNFINISHED = re.compile(r"^Preparing routes: [\d,]+ of [\d,]+ pieces; this route is planned once they are ready$")  # RoutesOnUse.kt stillPreparingLine
 WAY_PREPARING = "Part of the map is still being prepared; this route is planned again once it is"  # RoutesOnUse.kt
 WAY_UNBUILT = "Part of the map was not prepared; this route does without it"  # RoutesOnUse.kt WAY_UNBUILT
+UNREAD = "Part of the map could not be read"  # the end of a failure's line where a block's tiles cannot be read
 
 
 def waits_problems(r):
@@ -1595,7 +1629,7 @@ def waits_problems(r):
         out.append("no automatic refresh ran: its marks are not shown")
     if same["message"] or same["built"] or same["builtAfter"]:
         out.append(f"an automatic refresh that changed nothing: {same['message']!r}, {same['built'] + same['builtAfter']} pieces built")
-    if not tapped["built"] + tapped["builtAfter"]:
+    if not tapped["built"] + tapped["builtAfter"] + (tapped.get("brought") or 0):  # brought: by the areas' own builds at the Update's end
         out.append("a tapped Update left the pieces of an automatic refresh to wait")
     if cancel["built"] or cancel["builtAfter"] or "cancelled" not in (cancel["failure"] or cancel["message"] or "") and "not prepared" not in (cancel["failure"] or cancel["message"] or ""):
         out.append(f"Cancel on the route's pieces: {cancel['built'] + cancel['builtAfter']} built, the card says {cancel['failure'] or cancel['message']!r}")
@@ -1604,9 +1638,10 @@ def waits_problems(r):
     out += asked_problems("the route planned again after Cancel", cancel["again"])
     if [x.get("times") for x in fail["leftOut"]] != [1] or fail["leftOut"][0].get("pauseMs") != 600000:
         out.append(f"a block that fails is not left out once for 10 minutes: {fail['leftOut']}")
-    # the search goes round the block, so others it meets are built; the failing one is asked for once, and by the next route not at all
+    # the search goes round the block, so others it meets are built; the failing one is tried once (`leftOut`; it can be over before the
+    # first look at what is asked for), and by the next route not at all
     asked = [b for a in fail["asks"] for b in a]
-    if asked.count(USE_WAY) != 1 or fail["built"] > len(set(asked) - {USE_WAY}) or fail["second"]["lines"]:
+    if asked.count(USE_WAY) > 1 or fail["built"] > len(set(asked) - {USE_WAY}) or fail["second"]["lines"] or fail["second"].get("asks"):
         out.append(f"a block that failed was built or tried again at once: {fail['built']} built of {fail['asks']}, {fail['second']['lines']}")
     if not fail["mended"]["distanceM"]:
         out.append(f"no route once the block reads: {fail['mended']}")
@@ -1615,7 +1650,9 @@ def waits_problems(r):
     for what, x in whole.items():
         if not way or x["distanceM"] and abs(x["distanceM"] - way) > 1 or x is tapped and not x["distanceM"]:  # no route is said above for the others
             out.append(f"the route's length {what}: {x['distanceM']} m, not {way} m")
-    if not way or not fail["distanceM"] or fail["distanceM"] <= way or fail["second"]["distanceM"] != fail["distanceM"]:
+    # T583a: with one z15 tile of margin (ADR 0089) no block round it may be held: then there is no route, and the card says why, twice
+    told = all(not x["distanceM"] and UNREAD in (x.get("failure") or "") for x in (fail, fail["second"]))
+    if not way or not told and (not fail["distanceM"] or fail["distanceM"] <= way or fail["second"]["distanceM"] != fail["distanceM"]):
         out.append(f"the way round a block that fails: {fail['distanceM']} m, then {fail['second']['distanceM']} m, with the block {way} m")
     for what in ("message", "failure", "messageAfter"):
         if re.search("is planned again|still being prepared", fail.get(what) or ""):
@@ -1663,10 +1700,12 @@ def step_pieces_waits(ctx):
         r["same"] = {"ran": bool(job.get("refresh")), "job": {k: job.get(k) for k in ("name", "state", "fetched", "alreadyCached", "missing", "refresh")}, "check": check.get("check"), **u.after(u.hike())}
 
         u.fixture("refreshed", USE_BLOCKS)
+        was = u.pieces()["built"]
         for i in u.ids.values():
             ctx.ask(f"/areas/{i}/retry", "POST", 120)
             ctx.ended(i, "the Update", 600, 1.0)
-        r["tapped"] = u.after(u.hike())
+        brought = u.pieces()["built"] - was
+        r["tapped"] = {**u.after(u.hike()), "brought": brought}
 
         ctx.ask("/route/clear", "POST")
         u.fixture("hole", USE_WAY)
@@ -1680,8 +1719,8 @@ def step_pieces_waits(ctx):
         ctx.ask("/route/clear", "POST")
         u.fixture("fail", USE_WAY)
         r["fail"] = u.hike()
-        r["fail"]["leftOut"] = [x for x in u.pieces()["leftOut"] if x["block"].endswith(USE_WAY)]
         r["fail"]["second"] = u.hike()
+        r["fail"]["leftOut"] = [x for x in u.pieces()["leftOut"] if x["block"].endswith(USE_WAY)]  # after both: `times` is 2 if the second tried it
         r["fail"]["png"] = ctx.window("pieces-waits-unread")
         u.fixture("mend", USE_WAY)
         r["fail"]["mended"] = u.hike()
@@ -1761,6 +1800,7 @@ def step_pieces_plan(ctx):
         ctx.ask("/route/clear", "POST")
         u.fixture("hole", USE_BLOCKS)
         u.hold(USE_HOLD_MS)
+        u.no_worker()
         r["steps"] = u.hike(shot="pieces-plan-steps")
         r["steps"]["asks"] = ((u.pieces().get("ask") or {}).get("plan") or {}).get("asks") or 0
 
@@ -1818,7 +1858,7 @@ def step_pieces_plan(ctx):
 SHARDS_NAMES = {"W": "Longmire", "E": "Paradise"}  # each in one circle alone
 SHARDS_GONE = "Cougar Falls"  # east of circle E, in no tile of W, whose wide tiles at its edge have all names of circle E itself
 SHARDS_ROAD = "Longmire-to-Paradise Road"  # each circle has its own end of it
-SHARDS_EDGE = "Tongue Mountain"  # 37 km south of circle W: of all its tiles only a z10 one at the edge has the name
+SHARDS_EDGE = "Skate Mountain"  # 12 km south-east of W's middle, in block 331/723 that neither circle holds: of their tiles only z10 165/361 has the name
 SHARDS_BENCH = 1000
 SHARDS_MERGE_MS = 100
 
@@ -2613,15 +2653,27 @@ def stays(viewed, now):
     return out
 
 
+def manifest_held(name, names):
+    """T611: how many tiles that an older app's manifest of circle [name] lists are among [names] (as Ctx.everything has them): a release says its own
+    coverage of its own count of tiles, so two are compared by this."""
+    there = set()
+    for n in names:
+        copy, *at = n.rsplit(".", 1)[0].split("/")[-4:]
+        if copy.startswith(("osm", "dem")):
+            there.add((copy[:3], *(int(i) for i in at)))
+    return sum((k, z, x, y) in there for k, deepest in MOVE_DEEPEST.items() for z in range(8, deepest + 1) for x, y in circle_tiles(name, z))
+
+
 def shown_problems(was, now, when):
-    """What the app says of the areas otherwise than the earlier release did: their rows, coverage, and the chip and holders offline."""
+    """What the app says of the areas otherwise than the earlier release did: their rows, whether all of an area is there, and the chip and holders
+    offline; and how many of their tiles are there. Two releases count an area's tiles each their own way, so `have` and `share` are figures."""
     out = []
     for name, a in was["areas"].items():
         b = now["areas"].get(name)
         if b is None:
             out.append(f"{when}: no row for {name}")
             continue
-        out += [f"{when}: {name}: {k} {b.get(k)}, not {a.get(k)}" for k in ("state", "have", "share") if b.get(k) != a.get(k)]
+        out += [f"{when}: {name}: {k} {b.get(k)}, not {a.get(k)}" for k in ("state", "held", "whole") if b.get(k) != a.get(k)]
         if abs((b.get("bytes") or 0) - (a.get("bytes") or 0)) > MOVE_BYTES_SHARE * max(1, a.get("bytes") or 0):
             out.append(f"{when}: {name}: {b.get('bytes')} bytes, not {a.get('bytes')}")
     for zoom, a in was["views"].items():
@@ -2756,12 +2808,14 @@ class Move:
         return sum(1 for k in before if f"{STORE}/{k}" not in there)
 
     def areas(self):
-        """The areas as Offline maps and their coverage show them."""
+        """The areas as Offline maps and their coverage show them, and how many of their tiles are there."""
+        there, circles = self.ctx.everything(), {f"T571 {c}": c for c in MOVE_AREAS.values()}
         rows = {x.get("name"): x for x in self.ctx.ask("/areas/rows").get("rows") or [] if not x.get("pack")}
         out = {}
         for a in self.ctx.tile_areas():
             c, x = a.get("coverage") or {}, rows.get(a.get("name")) or {}
-            out[a.get("name")] = {"state": x.get("state"), "detail": x.get("detail"), "bytes": x.get("bytes"), "have": c.get("have"), "share": c.get("share")}
+            out[a.get("name")] = {"state": x.get("state"), "detail": x.get("detail"), "bytes": x.get("bytes"), "have": c.get("have"), "share": c.get("share"),
+                                   "whole": c.get("share") == 1.0, "held": manifest_held(circles[a["name"]], there) if a.get("name") in circles else None}
         return out
 
     def view(self, lat, lon, zoom):
@@ -3182,6 +3236,9 @@ def step_blocks_move_long(ctx):
 RECONCILE_SLOW_MS = 400  # the Remove's wait after each group of deletes, so that the kill lands in the middle
 
 
+ABOVE_A_MAP = 2  # the server has elevation from z6 and an offline map from z8: over circle S one tile of z6 and one of z7
+
+
 def reconcile_problems(r):
     """What the one loop got wrong: a removal, a removal cut by a kill, and an area on the ground of an offline map."""
     out = []
@@ -3203,14 +3260,16 @@ def reconcile_problems(r):
     if k["trouble"]:
         out.append(f"kill: the loop says {k['trouble']!r}")
     m = r["map"]
-    if m["maps"] and (m["state"] != "done" or m["fetched"]):
+    if m["maps"] and (m["state"] != "done" or m["fetched"] > ABOVE_A_MAP):
         out.append(f"on an offline map's ground: {m['state']}, {m['fetched']} tiles fetched")
     return out
 
 
 def step_reconcile(ctx):
     """What the loop deletes and what it leaves (ADR 0089): of two overlapping circles one is removed, then again with a kill in the
-    middle, which the next start finishes; and an area on the ground of an offline map asks the source for nothing."""
+    middle, which the next start finishes; and an area on the ground of an offline map asks the source for nothing that a map of its zooms could have.
+    That is circle S, whose blocks lie whole in the Rainier map's box. Circle A's reach over the box, and a block is asked for whole (ADR 0089 item 3):
+    what it fetches (`rim`; 29 tiles by T611's count) is a figure, not judged."""
     dev = ctx.dev
 
     def got():
@@ -3242,16 +3301,20 @@ def step_reconcile(ctx):
 
     r["map"] = {"maps": ctx.maps_here(), "state": None, "fetched": None}
     if r["map"]["maps"]:
+        def on_the_map(name):
+            ctx.clear()
+            ctx.look(14, name)
+            ctx.still()
+            area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + ctx.query(name, "less"), "POST", 120)["id"]
+            ctx.ask(f"/areas/{area}/retry", "POST", 120)
+            d = ctx.ended(area, f"circle {name} on the map's ground", 300)
+            return {**{k: d.get(k) for k in ("state", "fetched", "planned", "missing", "error")}, "share": (ctx.ask(f"/areas/{area}").get("coverage") or {}).get("share")}
         ctx.clear()
         switch = lambda off: [ctx.ask(f"/areas/rows/off?id=pack:{urllib.parse.quote(m)}&off={off}", "POST") for m in ctx.maps_here()]
         try:
             switch(0)
-            ctx.look(14)
-            ctx.still()
-            area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("A", "less"), "POST", 120)["id"]
-            ctx.ask(f"/areas/{area}/retry", "POST", 120)
-            d = ctx.ended(area, "the area on the map's ground", 300)
-            r["map"].update({k: d.get(k) for k in ("state", "fetched", "planned", "missing", "error")})
+            r["map"].update(on_the_map("S"))
+            r["rim"] = on_the_map("A")
         finally:
             switch(1)
     bad = reconcile_problems(r)
@@ -3476,6 +3539,17 @@ def row_of(ctx, area):
 def row_built(ctx, area):
     """The row's state once the routes over [area] are built: with all its tiles there it reads as "Building" for these seconds, not yet as saved."""
     return ctx.until("the end of the routes' build", lambda: (s := row_of(ctx, area)["state"]) != "Building" and (s or "no row"), 300)
+
+
+def row_routes(ctx, area, timeout=120):
+    """T583a: the row of [area] once it says that its routes are ready, else its last after [timeout] s: a download's end hands the area to
+    the build worker, which looks every 2 s (DownloadWorker.WATCH_MS), and until then the row says "Routes: not built"."""
+    end = time.time() + timeout
+    while True:
+        r = row_of(ctx, area)
+        if "Routes: ready" in r["detail"] or time.time() >= end:
+            return r
+        time.sleep(1)
 
 
 def on_phone(ctx):
@@ -3805,6 +3879,8 @@ def put_parts(dev, area):
 ROADS_TITLE = "Roads for long routes"  # OfflineMapList: a country's row
 HALF_DELAY_S = 0.6  # before each tile's answer: a whole circle then takes about two minutes, and what is left of W after its Cancel over 15 s
 HALF_AT_WORK_S = 15  # an unfinished area's blocks are looked through every 5 s (WholeBlocks.EVERY_MS)
+HALF_REPLANS = 3  # the download's end, the area's routes, the route's own pieces: each at most once
+HALF_QUIET_S = 20  # and none for this long after the last
 HALF_REST_S = 60  # what changed is looked for in the search shards this long after the last look (PlaceSearch.RECHECK_MS)
 HALF_WHOLE, HALF_LEFT = "330/722", "331/722"  # the halves of circle W: the one under the map comes first and is what the Cancel waits for
 HALF_W = (HALF_WHOLE, HALF_LEFT, "330/721", "331/721")  # with the slivers of its northern edge
@@ -3833,8 +3909,15 @@ def half_problems(r):
             out.append(f"{what}: {w['runs']} runs over the search shards in {w['seconds']} s")
         if w["builds"]:
             out.append(f"{what}: the area's routes were built {w['builds']} times before it was finished")
-    if way["replans"] != 1:
-        out.append(f"a route over ground that a download brought was planned again {way['replans']} times at its end")
+    # T578b answers early on the roads near the ends, and plans once more for each build that the answer waited for.
+    waits = [w["for"] for w in way["waits"]]
+    if not 1 <= len(waits) <= HALF_REPLANS or len(set(waits)) != len(waits):
+        out.append(f"a route over ground that a download brought was planned again {len(waits)} times at its end, after {waits}")
+    if way["quietS"] < HALF_QUIET_S:
+        out.append(f"that route was looked at for {way['quietS']} s after its last plan, not {HALF_QUIET_S}")
+    gone = [s for s in way["shown"] if s[1] != "route" or not s[2] or (way["distanceM"] and abs(s[2] - way["distanceM"]) > 1)]
+    if gone or not way["shown"]:
+        out.append(f"that route did not stay on the card as it was: {gone[:4]}")
     if not way["distanceM"] or not way["again"] or abs(way["distanceM"] - way["again"]) > 1:
         out.append(f"that route is then {way['distanceM']} m long, and asked anew {way['again']} m")
     out += [f"circle {n}: its routes were built {b} times once it was finished" for n, b in r["builds"].items() if b > 1]
@@ -3903,15 +3986,15 @@ def built_early(log, name):
 
 
 def built(log, name):
-    """How often circle [name]'s own routes were made to the end with a piece built: a look that finds every piece there builds none. A build
-    that a route's own pieces go before starts again where it stopped."""
-    return len(re.findall(rf"routes for T571 {name}: \d+ pieces, [^\n]*; built [1-9]", log))
+    """How often circle [name]'s own routes were made to the end with a piece built, or brought by a server that had it ready: a look that
+    finds every piece there makes none. A build that a route's own pieces go before starts again where it stopped."""
+    return len(re.findall(rf"routes for T571 {name}: \d+ pieces, [^\n]*; (?:built [1-9]|[^\n]*from the server [1-9])", log))
 
 
 def step_unfinished(ctx):
     """An area whose download was cancelled in the middle is used by its whole blocks: a route builds the pieces it wants there, and a place is
     found. While a download runs, nothing is built for its area and the search shards are not gone through each time a block comes in; a route
-    over ground that it still brings is planned again once, at its end. The area's own routes are built once, when it is finished."""
+    over ground that it still brings is planned again at its end, once for each build the answer waited for, and stays on the card. The area's own routes are built once, when it is finished."""
     ctx.clear()
     find, r = Search(ctx), {"work": {}, "builds": {}}
 
@@ -3948,11 +4031,11 @@ def step_unfinished(ctx):
         ids[name] = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query(name), "POST", 120)["id"]
 
     with Slow(ctx, HALF_DELAY_S):
-        ids = {}
+        ids, stop, look = {}, threading.Event(), None
         unfinished("W")
         u = OnUse(ctx, ids)
         try:
-            ctx.ask("/route/areas/reset?files=1", "POST", 60)
+            u.fresh()  # the reset alone leaves an unfinished area's pieces, which an earlier step may have built of the same tiles
             ctx.ask(f"/camera?lat={HALF_HIKE[0][0]}&lon={HALF_HIKE[0][1]}&zoom=13", "POST")
             ctx.still()
             _, r["work"]["to the Cancel"] = at_work("W", lambda: whole(HALF_WHOLE))
@@ -3970,13 +4053,25 @@ def step_unfinished(ctx):
             ctx.ask(f"/camera?lat={HALF_EAST[0]}&lon={HALF_EAST[1]}&zoom=13", "POST")
             ctx.still()
             unfinished("E")
+            planned = len(u.waits())
 
             def on_the_way():
+                nonlocal look
                 ctx.until("circle E at work", lambda: (lambda x: x.get("id") == ids["E"] and (x.get("done") or 0) > 20)(ctx.ask("/areas/download")), 120, 0.2)
-                r["way"] = {"first": u.hike(ends=HALF_WAY)}
+                r["way"] = {"first": u.hike(ends=HALF_WAY), "shown": []}
+                look = threading.Thread(target=u.shown, args=(r["way"]["shown"], stop))
+                look.start()
             _, r["work"]["circle E"] = at_work("E", lambda: ended("E"), on_the_way)
             r["way"]["after"] = u.after(r["way"]["first"])
-            r["way"]["replans"] = log().count(f"route waiting for download:{ids['E']} (ready): planned")
+            r["way"]["waits"], last = u.waits()[planned:], time.time()
+            while len(r["way"]["waits"]) <= HALF_REPLANS and time.time() - last < HALF_QUIET_S:
+                time.sleep(2)
+                now = u.waits()[planned:]
+                if len(now) != len(r["way"]["waits"]):
+                    r["way"]["waits"], last = now, time.time()
+            r["way"]["quietS"] = round(time.time() - last, 1)
+            stop.set()
+            look.join(60)
             r["way"]["distanceM"] = ((ctx.ask("/route?wait=0") or {}).get("route") or {}).get("distanceM")
             r["way"]["png"] = ctx.window("unfinished-way")
             ctx.ask("/route/clear", "POST")
@@ -3985,9 +4080,10 @@ def step_unfinished(ctx):
 
             _, r["work"]["to the end"] = at_work("W", lambda: ended("W"))
             u.idle("the routes of both circles")
+            r["rows"] = {n: row_routes(ctx, i) for n, i in ids.items()}
             r["builds"] = {n: built(log(), n) for n in ids}
-            r["rows"] = {n: row_of(ctx, i) for n, i in ids.items()}
         finally:
+            stop.set()
             ctx.ask("/route/clear", "POST")
             ctx.clear()
     bad = half_problems(r)
@@ -4264,6 +4360,7 @@ def step_asks(ctx):
 
 # T575
 EDIT_OFF = 0.10  # how far the line shown before Save may be from what came and went
+EDIT_OVER = 0.25  # how far above what came the bytes shown for a download may be: 160 kB for each elevation tile, where these have some 135 to 175
 EDIT_TRIP_SAYS = "This area follows a trip. Change the trip's route or its width instead."
 
 
@@ -4297,7 +4394,7 @@ def edit_shape_problems(r):
         bad.append("grown: nothing came")
     elif abs(grown["came"] - grown["shown"]["downloadTiles"]) > EDIT_OFF * grown["came"]:
         bad.append(f"grown: {grown['shown']['downloadTiles']} tiles shown and {grown['came']} came")
-    if off(grown["shown"]["downloadBytes"], grown["cameBytes"]):
+    if not (1 - EDIT_OFF) * grown["cameBytes"] <= grown["shown"]["downloadBytes"] <= (1 + EDIT_OVER) * grown["cameBytes"]:
         bad.append(f"grown: {grown['shown']['downloadBytes']} bytes shown and {grown['cameBytes']} came")
     if off(grown["stored"], grown["cameBytes"] - grown["freedBytes"]):
         bad.append(f"grown: Storage counts {grown['stored']} bytes more, and {grown['cameBytes']} came")
@@ -4466,6 +4563,19 @@ def list_problems(r):
     return bad
 
 
+def counted_together(figure, count, tries=10, pause=1.0):
+    """[figure] and the [count] of the files of one moment: the same count before it and after. The map view may still fetch a tile, which then goes with
+    the area and was in no figure asked before it came."""
+    before = count()
+    for _ in range(tries):
+        f, now = figure(), count()
+        if now == before:
+            return f, now
+        before = now
+        time.sleep(pause)
+    raise RuntimeError(f"the tiles on the phone did not rest over {tries} counts")
+
+
 def step_list_states(ctx):
     """T576: what Offline maps and Storage say, against the phone: the closed row's line for each way a download ends, planted; a new area in
     blocks alone whatever a view left loose beside it; blocks that could not be fetched, on the row and on the map; the figure of Remove against what went, beside another area and alone; maps no saved area uses."""
@@ -4502,12 +4612,12 @@ def step_list_states(ctx):
 
     def removed(area, stays, name):
         """The question on the row, a frame of it, the Remove, and what went; [stays]: the tiles in blocks that another area keeps."""
+        ctx.still()
         ctx.ask("/packs/ui?show=true", "POST")
         ctx.ask(f"/areas/ui?remove={area}", "POST")
-        f = ctx.ask(f"/areas/{area}/remove", timeout=120)
         time.sleep(2.0)
         r["frames"].append(ctx.window(name))
-        before = on_disk()
+        f, before = counted_together(lambda: ctx.ask(f"/areas/{area}/remove", timeout=120), on_disk)
         ctx.ask(f"/areas/{area}", "DELETE", 300)
         lost = less(stays, ctx.blocks())  # by the tiles and at once: a count of them is made good by a tile that the map view fetches anew
         after = on_disk()

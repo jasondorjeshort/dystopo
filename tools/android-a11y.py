@@ -2125,7 +2125,10 @@ def listed_row(c):
 
 
 def in_blocks_area(c, name, timeout=180.0):
-    """An area around Paradise that a download left whole in its blocks, with the maps off (end_listed_area puts them back)."""
+    """An area around Paradise that a download left whole in its blocks, with the maps off and "Keep offline maps up to
+    date" on the tap (end_listed_area puts both back): the app's own refresh fetches a block made older, and one held back once more."""
+    c.keep_found = (c.srv.ok("GET", "/settings") or {}).get("keepMapsUpToDate") or "auto"
+    c.srv.ok("POST", "/settings?keepMapsUpToDate=tap")
     c.maps_off = [r["id"] for r in (c.srv.ok("GET", "/areas/rows", timeout=60.0) or {}).get("rows") or [] if r.get("pack") and r.get("off") is False]
     for m in c.maps_off:
         c.srv.ok("POST", "/areas/rows/off?off=1&id=" + urllib.parse.quote(m), timeout=60.0)
@@ -2156,6 +2159,9 @@ def scr_area_held_back(c):
     time.sleep(2.0)
     r = listed_row(c)
     if r.get("stateLine") != f"{n} {'place' if n == 1 else 'places'} could not be fetched" or "Retry" not in (r.get("actions") or []):
+        now = (c.srv.ok("GET", f"/areas/cells?id={aid}", timeout=60.0) or {}).get("standing") or {}
+        if not now.get("heldBack"):
+            raise RuntimeError(f"nothing is held back any more, the app fetched them itself: {json.dumps(now)[:300]}")
         raise RuntimeError(f"the row does not say what could not be fetched: {json.dumps(r)[:300]}")
 
 
@@ -2178,6 +2184,9 @@ def end_listed_area(c):
     for m in getattr(c, "maps_off", None) or []:
         c.srv.call("POST", "/areas/rows/off?off=0&id=" + urllib.parse.quote(m))
     c.maps_off = []
+    if getattr(c, "keep_found", None):
+        c.srv.call("POST", f"/settings?keepMapsUpToDate={c.keep_found}")
+    c.keep_found = None
     c.srv.call("POST", "/packs/ui?show=false")
 
 
@@ -2242,52 +2251,27 @@ def standing_blocks(c, area):
     return n
 
 
-# T443c, T573a: the Offline maps row of an area held at two versions, as an Update cut short at half leaves it: an area around Paradise
-# kept as tiles from the Rainier pack's own (T377's fixture, no network), then half its blocks marked older (`POST
-# /areas/fixture/older?blocks=`), opened, so it reads Update available with the line "N of M places current" (at each font scale). The
-# pack is switched off for the screen: what a map holds is not older for the area. end_area_refreshing removes the area, puts the pack
-# back and closes the list.
+# T443c, T573a, T576: the Offline maps row of an area held at two versions, as an Update cut short at half leaves it: an area around Paradise
+# downloaded into its blocks with the maps off (in_blocks_area: an area seeded from the pack does not go by its blocks while a tile of a view
+# lies loose there), then half its blocks marked older (`POST /areas/fixture/older?blocks=`), opened, so it reads Update available with the
+# line "N of M places current" (at each font scale). end_listed_area removes the area, puts the maps back and closes the list.
 def scr_area_refreshing(c):
-    pack = paradise_pack(c)
-    if not pack:
-        raise RuntimeError("no pack on the phone covers Paradise: the fixture copies its tiles")
-    c.srv.ok("POST", "/areas/rows/off?off=1&id=" + urllib.parse.quote("pack:" + pack), timeout=60.0)
-    c.refreshing_pack = pack
-    seeded = c.srv.ok("POST", "/areas/fixture/tiles?dem=1&pack=" + urllib.parse.quote(pack) + "&name=" + urllib.parse.quote("Paradise, refreshing"), timeout=120.0) or {}
-    c.refreshing_area = seeded.get("id")
-    if not c.refreshing_area:
-        raise RuntimeError(f"no area seeded: {json.dumps(seeded)[:200]}")
-    blocks = standing_blocks(c, c.refreshing_area)
-    marked = c.srv.ok("POST", f"/areas/fixture/older?id={c.refreshing_area}&blocks={blocks // 2}", timeout=60.0) or {}
-    cur = marked.get("current") or {}
+    aid = in_blocks_area(c, "Paradise, refreshing")
+    marked = c.srv.ok("POST", f"/areas/fixture/older?id={aid}&blocks={standing_blocks(c, aid) // 2}", timeout=60.0) or {}
+    cur = marked.get("current")
+    if not cur:
+        raise RuntimeError(f"no count of its places, the area does not go by its blocks: {json.dumps(marked)[:400]}")
     line = f"{cur.get('current')} of {cur.get('cells')} places current"
     c.srv.ok("POST", "/packs/ui?show=true")
-    row_id = "area:" + c.refreshing_area
-
-    def row():
-        rows = (c.srv.ok("GET", "/areas/rows", timeout=60.0) or {}).get("rows") or []
-        return next((r for r in rows if r.get("id") == row_id), None) or {}
-    if not row().get("detailOpen"):  # `detail=` toggles: the row stays open from the screen's run at the other font scale
-        c.srv.ok("POST", "/areas/ui?detail=" + urllib.parse.quote(row_id))
+    if not listed_row(c).get("detailOpen"):  # `detail=` toggles: the row stays open from the screen's run at the other font scale
+        c.srv.ok("POST", "/areas/ui?detail=" + urllib.parse.quote("area:" + aid))
     time.sleep(2.0)
-    r = row()
+    r = listed_row(c)
     if line not in (r.get("detail") or []) or r.get("state") != "Update available" or not r.get("detailOpen"):
         raise RuntimeError(f"the row does not read Update available with '{line}': {json.dumps(r)[:400]}")
 
 
-def end_area_refreshing(c):
-    pack = getattr(c, "refreshing_pack", None)
-    if pack:
-        c.srv.call("POST", "/areas/rows/off?off=0&id=" + urllib.parse.quote("pack:" + pack))
-    c.refreshing_pack = None
-    aid = getattr(c, "refreshing_area", None)
-    if aid:
-        c.srv.call("DELETE", f"/areas/{aid}")
-    c.refreshing_area = None
-    c.srv.call("POST", "/packs/ui?show=false")
-
-
-SCREENS = SCREENS + [("area-refreshing", scr_area_refreshing, end_area_refreshing, "screen")]
+SCREENS = SCREENS + [("area-refreshing", scr_area_refreshing, end_listed_area, "screen")]
 # end T443c
 
 

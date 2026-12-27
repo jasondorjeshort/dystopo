@@ -1303,20 +1303,28 @@ finally:
 # checked, the area removed and the maps put back at the end; a row that says something else fails the screen, and so does a fixture that holds
 # nothing back or an area that never came to go by its blocks, each by its own words.
 class ListSrv:
-    def __init__(self, line="2 places could not be fetched", frees=5000, held=("osm/11/1/1", "osm/11/2/1"), speaks=True):
+    def __init__(self, line="2 places could not be fetched", frees=5000, held=("osm/11/1/1", "osm/11/2/1"), speaks=True, left=2, current=True):
         self.calls, self.line, self.frees, self.held, self.speaks = [], line, frees, list(held), speaks
+        self.left, self.current, self.planted = left, current, False
 
     def ok(self, method, path, **kw):
         self.calls.append((method, path))
         if path == "/areas/rows":
             return {"rows": [{"id": "pack:elsewhere", "pack": "elsewhere", "bounds": [10, 45, 11, 46], "off": True},
                              {"id": "pack:rainier", "pack": "rainier", "bounds": [-121.9, 46.7, -121.5, 46.95], "off": False},
-                             {"id": "area:a1", "recordId": "a1", "stateLine": self.line, "actions": ["Retry"], "detailOpen": False}]}
+                             {"id": "area:a1", "recordId": "a1", "stateLine": self.line, "actions": ["Retry"], "detailOpen": any("detail=area" in p for _, p in self.calls),
+                              "state": "Update available", "detail": ["1 of 3 places current"]}]}
+        if path == "/settings":
+            return {"keepMapsUpToDate": "auto"}
         if path.startswith(("/areas/fixture/tiles", "/areas/download?")):
             return {"id": "a1"}
         if path.startswith("/areas/cells?id=a1"):
-            return {"state": "done", "standing": {"speaks": self.speaks, "tiles": 123, "missing": 0, "newer": 0, "heldBack": 0}}
+            return {"state": "done", "standing": {"speaks": self.speaks, "tiles": 123, "missing": 0, "newer": 0, "blocks": 3, "heldBack": self.left if self.planted else 0}}
+        if path.startswith("/areas/fixture/older"):
+            self.planted = True
+            return {"blocks": ["osm/11/1/1"], "current": {"current": 1, "cells": 3} if self.current else None}
         if path.startswith("/areas/fixture/cells"):
+            self.planted = True
             return {"blocks": ["osm/11/1/1", "osm/11/2/1"], "heldBack": self.held}
         if path.endswith("/remove"):
             return {"frees": self.frees, "line": "Frees 5.0 kB." if self.frees else "Frees nothing."}
@@ -1330,6 +1338,7 @@ class ListSrv:
 a11y.time.sleep = lambda s: None
 try:
     OFF = ("POST", "/areas/rows/off?off=1&id=pack%3Arainier")
+    TAP, AUTO = ("POST", "/settings?keepMapsUpToDate=tap"), ("POST", "/settings?keepMapsUpToDate=auto")
     for name, wrong, opens in (("area-held-back", {"line": "Not finished"}, "/areas/ui?detail=area:a1"), ("want-remove-confirm", {"frees": 0}, "/areas/ui?remove=a1")):
         s = next(s for s in a11y.SCREENS if s[0] == name)
         assert s[3] == "screen", s
@@ -1341,12 +1350,13 @@ try:
             order = [p.split("?")[0] for _, p in ls.calls]
             assert order.index("/areas/rows/off") < order.index("/areas/download") < order.index("/areas/a1/retry") < order.index("/areas/fixture/cells"), ls.calls
             assert [x for x in ls.calls if "/rows/off" in x[1]] == [OFF], ls.calls
+            assert ls.calls.index(TAP) < ls.calls.index(("POST", "/areas/fixture/cells?id=a1&fail=2")), ls.calls  # else the app fetches them itself
         else:
             assert any(p.startswith("/areas/fixture/tiles?pack=rainier&") for _, p in ls.calls), ls.calls
         assert ls.calls.index(("POST", "/packs/ui?show=true")) < ls.calls.index(("POST", opens)), ls.calls
         ls.calls.clear()
         s[2](lctx)
-        back = [("POST", "/areas/rows/off?off=0&id=pack%3Arainier")] if held else []
+        back = [("POST", "/areas/rows/off?off=0&id=pack%3Arainier"), AUTO] if held else []
         assert ls.calls == [("POST", "/areas/ui?remove=0"), ("DELETE", "/areas/a1"), *back, ("POST", "/packs/ui?show=false")], ls.calls
         try:
             s[1](type("C", (), {"srv": ListSrv(**wrong)})())
@@ -1354,7 +1364,8 @@ try:
             continue
         raise AssertionError(f"{name} passed on a row that says otherwise")
     # the row's line is right in both: only the fixture's own answer, or the area's, tells
-    for wrong, words in (({"held": ()}, "holds nothing back"), ({"held": ("osm/11/1/1",)}, "holds nothing back"), ({"speaks": False}, "did not come whole")):
+    for wrong, words in (({"held": ()}, "holds nothing back"), ({"held": ("osm/11/1/1",)}, "holds nothing back"), ({"speaks": False}, "did not come whole"),
+                         ({"left": 0, "line": None}, "fetched them itself")):
         _now, ticks = a11y.time.time, iter(range(0, 100000, 50))
         a11y.time.time = lambda: next(ticks)
         try:
@@ -1365,6 +1376,22 @@ try:
         finally:
             a11y.time.time = _now
         raise AssertionError(f"area-held-back passed with {wrong}")
+    # area-refreshing: its area comes from a download too, and an answer without a count fails by its own words, not as "None of None"
+    s = next(s for s in a11y.SCREENS if s[0] == "area-refreshing")
+    ls = ListSrv()
+    lctx = type("C", (), {"srv": ls})()
+    s[1](lctx)
+    assert not any("/fixture/tiles" in p for _, p in ls.calls), ls.calls
+    assert ls.calls.index(TAP) < ls.calls.index(("POST", "/areas/fixture/older?id=a1&blocks=1")), ls.calls
+    ls.calls.clear()
+    s[2](lctx)
+    assert AUTO in ls.calls and ("DELETE", "/areas/a1") in ls.calls and ("POST", "/areas/rows/off?off=0&id=pack%3Arainier") in ls.calls, ls.calls
+    try:
+        s[1](type("C", (), {"srv": ListSrv(current=False)})())
+    except RuntimeError as e:
+        assert "does not go by its blocks" in str(e), e
+    else:
+        raise AssertionError("area-refreshing passed without a count")
 finally:
     a11y.time.sleep = _sleep
 # end T576
@@ -1545,7 +1572,7 @@ finally:
 _cg = dict(_e("a:1.0", "z#", [108, 771, 136, 786], "textOutside"), comesAndGoes="why")
 _seen = _e("a:1.0", "z#", [108, 771, 136, 786], "textOutside")
 assert a11y.compare([_cg], [_seen]) == ([], [], 1, []) and a11y.compare([_cg], []) == ([], [], 0, [])
-assert [e["label"] for e in a11y.load_baseline(os.path.join(here, "a11y-baseline.json")) if e.get("comesAndGoes")] == ["z#"]
+assert [e["label"] for e in a11y.load_baseline(os.path.join(here, "a11y-baseline.json")) if e.get("comesAndGoes")] == ["z#", "Recenter", "Heading up"]
 # end T541
 
 print("test_android_a11y: ok")

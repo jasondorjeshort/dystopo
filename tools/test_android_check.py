@@ -642,4 +642,82 @@ finally:
     ac.adb = _kept
 # end T595
 
+
+# T583a: the offline step's store and its second clear, against a stand-in for the phone. A tile fetched behind the overview lands
+# after the first clear (late), and the wide view over it then reads "viewed earlier" unless it is cleared again, offline.
+class _OfflinePhone:
+    def __init__(self, folder="no_backup/tiles", late="s/osm@v/5/16/11.pbf", written=None):
+        self.folder, self.late, self.written = folder, late, written
+        self.files, self.said, self.lines, self.air, self.cam = {"s/osm@v/14/1/1.pbf"}, [], [], False, None
+
+    def adb(self, exe, serial, *args, timeout=0, **kw):
+        assert args[:3] == ("shell", "run-as", ac.PACKAGE), args
+        if f"cd {self.folder} " not in args[-1]:
+            return 1, ""
+        return 0, "".join(f"./{f}\n" for f in sorted(self.files))
+
+    def airplane(self, exe, serial, on):
+        self.air = on
+        self.said.append("airplane on" if on else "airplane off")
+        return True
+
+    def json(self, path, method="GET", **kw):
+        if path == "/online/cache/clear":
+            self.said.append("clear")
+            self.files.clear()
+            return {"deleted": 1}
+        if path.startswith("/camera"):
+            self.cam = path.split("zoom=")[1].split("&")[0]
+            self.said.append(f"camera z{self.cam}")
+            if self.cam == "9":
+                self.files |= {"s/osm@v/9/265/182.pbf", self.late}
+            if self.cam == "14":
+                self.lines.append({"route": "osm", "path": "/osm/14/8508/5838.pbf", "status": 200, "widerZoom": 9})
+                if self.written:
+                    self.files.add(self.written)
+            return {}
+        if path == "/features":
+            return {"layers": {next(iter(ac.ROAD_LAYERS)): 3}}
+        if path == "/online":
+            return {"chip": {"source": "viewed earlier" if self.late in self.files else "from the world overview"}}
+        return {"lines": self.lines}
+
+    def get(self, path, **kw):
+        return b"png"
+
+
+def _offline(phone):
+    def world(server, wait_ms, shot):
+        server.json("/camera?lat=48&lon=9&zoom=5", method="POST")
+        chip = server.json("/online")["chip"]["source"]
+        return {"ok": chip == "from the world overview", "chip": chip}
+    want = f"9/{int(ac.lon_to_x(6.865, 9))}/{int(ac.lat_to_y(45.865, 9))}"
+    stand = {"adb": phone.adb, "airplane": phone.airplane, "loopback_quiet": lambda s, w: True, "request_log_total": lambda s: len(phone.lines),
+             "online_tiles_fetched": lambda s, base, z, w, t=None: {want}, "place_server": lambda *a: None, "world_views": world}
+    kept = {k: getattr(ac, k) for k in stand}
+    slept = ac.time.sleep
+    try:
+        for k, v in stand.items():
+            setattr(ac, k, v)
+        ac.time.sleep = lambda s: None
+        view = lambda z: {"view": f"{z}/45.865/6.865", "z": str(z), "lat": 45.865, "lon": 6.865}
+        with tempfile.TemporaryDirectory() as d:
+            return ac.offline_attempt(phone, "adb", "x", {"online": view(9), "offline": view(14)}, 1, 1, os.path.join(d, "a.png"))
+    finally:
+        ac.time.sleep = slept
+        for k, v in kept.items():
+            setattr(ac, k, v)
+
+
+_p = _OfflinePhone()
+_r = _offline(_p)
+assert _r["world"]["chip"] == "from the world overview" and _r["ok"], _r
+assert _p.said == ["airplane off", "clear", "camera z9", "airplane on", "camera z14", "clear", "camera z5", "airplane off"], _p.said
+assert _r["cacheWritesOffline"]["files"] == 0, _r
+_r = _offline(_OfflinePhone(written="s/osm@v/14/8508/5838.pbf"))
+assert _r["failed"] == ["cutTilesCached"], _r
+_r = _offline(_OfflinePhone(folder="somewhere/else"))
+assert _r["failed"] == ["onlineStoreNotRead"], _r
+# end T583a
+
 print("test_android_check: ok")

@@ -440,4 +440,153 @@ class JoinedRouterTest {
             assertEquals(plain.expanded to plain.memory, with.expanded to with.memory)
         }
     }
+
+    // ---- T613: areas in blocks that touch are one map on the phone ----
+
+    /** An area: its lines, on the z14 tiles from ([south], [west]) to ([north], [east]), which are about 0.022 degrees square here. */
+    private class Area(val south: Double, val west: Double, val north: Double, val east: Double, vararg val lines: WayLine) {
+        val tiles: List<Long> get() {
+            fun x(lon: Double) = floor(WebMercator.lonToX(lon, 14)).toInt()
+            fun y(lat: Double) = floor(WebMercator.latToY(lat, 14)).toInt()
+            return (x(west)..x(east)).flatMap { x -> (y(north)..y(south)).map { y -> TileIds.fromZxy(14, x, y) } }
+        }
+    }
+
+    /** [areas] as the phone holds them, in routing pieces: each a map of its own ([apart], as up to v0.1.60), or all one map, as blocks that touch make it. */
+    private inner class Phone(private val b: RoutingGraph, private vararg val areas: Area) {
+        private val files = GraphTiler.split(graph(*areas.flatMap { it.lines.toList() }.toTypedArray())).associate { t ->
+            val bytes = GraphTileFile.encode(GraphSource("piece-${t.x}-${t.y}", "p1-${t.x}-${t.y}", "", 14, 0L, drive = true), GraphTiler.ZOOM, listOf(t))
+            (t.x to t.y) to PieceFile(t.x, t.y) { offset, length -> bytes.copyOfRange(offset.toInt().coerceAtMost(bytes.size), minOf(bytes.size.toLong(), offset + length).toInt()) }
+        }
+        val built = files.keys.toMutableSet()
+
+        private fun pieces(of: Set<Pair<Int, Int>>) = TiledGraph(
+            emptyList(), find = { x, y -> files[x to y]?.takeIf { (x to y) in of && (x to y) in built } }, lacking = { x, y -> (x to y) in of && (x to y) in files && (x to y) !in built },
+        )
+
+        private fun blocks(a: Area) = a.tiles.map { TileIds.toZxy(it) }.map { (it.x shr 3) to (it.y shr 3) }.toSet()
+
+        fun route(from: Pair<Double, Double>, to: Pair<Double, Double>, apart: Boolean = false, maxSettled: Int = Router.DEFAULT_MAX_SETTLED, fits: (Long) -> Boolean = { true }): RouteResult {
+            val maps = if (apart) areas.mapIndexed { i, a -> DetailLayer("area $i", pieces(blocks(a)), 14, a.tiles) }
+            else listOf(DetailLayer("area 0", pieces(files.keys), 14, areas.flatMap { it.tiles }))
+            return JoinedRouter(maps, b, maxSettled = maxSettled, fits = fits).route(from.first, from.second, to.first, to.second, TravelMode.DRIVE)
+        }
+    }
+
+    private val oneway = WayAttrs(WayClass.MINOR, Surface.PAVED, flags = WayAttrs.ONEWAY)
+
+    /** The start: a minor road north to the motorway, which leaves the area east and west. Block 1024. */
+    private val startArea = Area(0.09, 0.045, 0.15, 0.13, WayLine.of(minor, 0.1 to 0.09, 0.15 to 0.09), WayLine.of(bMotorway, 0.15 to 0.04396, 0.15 to 0.09, 0.15 to 0.13182))
+    private val start = 0.1 to 0.09
+
+    /** An area on a branch of the major roads that ends in it. Block 1025. */
+    private val branchArea = Area(0.135, 0.22, 0.15, 0.26, WayLine.of(bMotorway, 0.1538 to 0.24, 0.14 to 0.24), WayLine.of(minor, 0.14 to 0.24, 0.14 to 0.25))
+
+    /** The end: minor roads alone, one of them to the west edge, some 17 km south of the major roads. Block 1026. */
+    private fun islandArea(vararg lines: WayLine) = Area(0.001, 0.396, 0.043, 0.439, *lines)
+    private val island = islandArea(WayLine.of(minor, 0.02 to 0.39552, 0.02 to 0.42), WayLine.of(minor, 0.02 to 0.42, 0.03 to 0.42))
+    private val end = 0.03 to 0.42
+
+    /** B: through the start's area, then along latitude 0.17 past the others, with the branch. */
+    private fun northRoads() = graph(
+        WayLine.of(bMotorway, 0.15 to 0.0, 0.15 to 0.16, 0.17 to 0.16, 0.17 to 0.24), WayLine.of(bMotorway, 0.17 to 0.24, 0.17 to 0.6), WayLine.of(bMotorway, 0.17 to 0.24, 0.14 to 0.24),
+        source = GraphSource("roads-z7-graph.idx", "b", "", 7, 0, drive = true),
+    )
+
+    private fun straightSides(p: PlannedRoute) = p.join!!.handovers.filter { it.straight }.map { it.side }
+
+    /** The red of the sweep of 2026-12-27: US 12 to Paradise with a third area beside them. The branch's exits led nowhere, and the end got no straight line. */
+    @Test
+    fun anEndNoMajorRoadReachesIsJoinedByAStraightLineBesideOtherAreasToo() {
+        val w = Phone(northRoads(), startArea, branchArea, island)
+        val apart = found(w.route(start, end, apart = true))
+        assertEquals(listOf("in"), straightSides(apart))
+        val one = found(w.route(start, end))
+        assertEquals(listOf("in"), straightSides(one))
+        assertEquals(apart.distanceM, one.distanceM, 0.5)
+        assertEquals(apart.cost, one.cost, 1e-3)
+        assertEquals(apart.layers.map { it.layer }, one.layers.map { it.layer })
+    }
+
+    /** The start has no such fault: the ways out are counted as the search comes to them, so those of other areas never were. */
+    @Test
+    fun aStartNoMajorRoadReachesIsJoinedByAStraightLineBesideOtherAreasToo() {
+        val w = Phone(northRoads(), startArea, branchArea, island)
+        val apart = found(w.route(end, start, apart = true))
+        val one = found(w.route(end, start))
+        assertEquals(listOf("out") to listOf("out"), straightSides(apart) to straightSides(one))
+        assertEquals(apart.cost, one.cost, 1e-3)
+        // Its road to the major roads is one-way, towards the start: there is no way out by it.
+        val primary = WayAttrs(WayClass.PRIMARY, Surface.PAVED, flags = WayAttrs.ONEWAY)
+        val inward = Area(0.09, 0.396, 0.15, 0.439, WayLine.of(primary, 0.15 to 0.39552, 0.15 to 0.42), WayLine.of(primary, 0.15 to 0.42, 0.1 to 0.42), WayLine.of(minor, 0.1 to 0.42, 0.1 to 0.4394))
+        val v = Phone(eastRoads(), startArea, branchArea, inward)
+        assertEquals(listOf("out"), straightSides(found(v.route(0.1 to 0.42, start))))
+        assertEquals(emptyList(), straightSides(found(v.route(start, 0.1 to 0.42))), "that way it is open")
+    }
+
+    /** [northRoads] with a second branch, to the west edge of an area at latitude 0.15 in block 1026. */
+    private fun eastRoads() = graph(
+        WayLine.of(bMotorway, 0.15 to 0.0, 0.15 to 0.16, 0.17 to 0.16, 0.17 to 0.24), WayLine.of(bMotorway, 0.17 to 0.24, 0.17 to 0.37), WayLine.of(bMotorway, 0.17 to 0.24, 0.14 to 0.24),
+        WayLine.of(bMotorway, 0.17 to 0.37, 0.15 to 0.38, 0.15 to 0.42),
+        source = GraphSource("roads-z7-graph.idx", "b", "", 7, 0, drive = true),
+    )
+
+    /** The walk from the end goes against the one-ways: a road that only leaves the end brings nobody to it, and one that leads to it does. */
+    @Test
+    fun theRoadsToTheEndAreFollowedAgainstTheirDirection() {
+        val primary = WayAttrs(WayClass.PRIMARY, Surface.PAVED)
+        fun east(link: WayLine) = Area(0.09, 0.396, 0.15, 0.439, WayLine.of(primary, 0.15 to 0.39552, 0.15 to 0.42), link, WayLine.of(minor, 0.1 to 0.42, 0.1 to 0.4394))
+        val to = 0.1 to 0.42
+        val leads = found(Phone(eastRoads(), startArea, branchArea, east(WayLine.of(oneway, 0.15 to 0.42, 0.1 to 0.42))).route(start, to))
+        assertEquals(emptyList(), straightSides(leads))
+        assertFalse(leads.join!!.straightRetry)
+        val leaves = found(Phone(eastRoads(), startArea, branchArea, east(WayLine.of(oneway, 0.1 to 0.42, 0.15 to 0.42))).route(start, to))
+        assertEquals(listOf("in"), straightSides(leaves))
+    }
+
+    /** Where the end's roads run into a block whose piece is still to be built, nobody knows yet that no major road reaches them. */
+    @Test
+    fun noStraightLineWhileTheRoadsToTheEndRunIntoAMissingPiece() {
+        val beside = Area(0.001, 0.33, 0.043, 0.35, WayLine.of(minor, 0.02 to 0.332, 0.02 to 0.39552))
+        val held = Area(0.001, 0.352, 0.043, 0.395)
+        val w = Phone(northRoads(), startArea, branchArea, island, beside, held)
+        assertEquals(listOf("in"), straightSides(found(w.route(start, end))))
+        w.built -= 1025 to 1023
+        val r = assertIs<RouteResult.Failed>(w.route(start, end))
+        assertEquals(RouteFailure.NOT_CONNECTED, r.reason)
+        assertEquals("missing", r.details["endRoads"])
+        assertEquals("no route across the major roads joins the two ends", r.message, "one map is not named twice")
+    }
+
+    /** At its bound, or with no memory to be had, the walk says so, and the answer is the one there was. */
+    @Test
+    fun aWalkFromTheEndThatIsCutShortAllowsNoStraightLine() {
+        val w = Phone(northRoads(), startArea, branchArea, island)
+        val long = islandArea(WayLine.of(minor, 0.02 to 0.39552, 0.02 to 0.42), *(0 until 60).map { WayLine.of(minor, 0.02 + it * 3e-4 to 0.42, 0.0203 + it * 3e-4 to 0.42) }.toTypedArray(),
+            *(1 until 60).map { WayLine.of(minor, 0.02 + it * 3e-4 to 0.42, 0.02 + it * 3e-4 to 0.4205) }.toTypedArray())
+        val r = assertIs<RouteResult.Failed>(Phone(northRoads(), startArea, branchArea, long).route(start, 0.037 to 0.42, maxSettled = 30))
+        assertEquals("limit", r.details["endRoads"])
+        var asked = 0
+        found(w.route(start, end, fits = { asked++; true }))
+        val ends = (0 until asked).map { n -> var k = 0; assertIs<RouteResult.Failed>(w.route(start, end, fits = { k++ != n }), "question $n") }
+        val walks = ends.filter { it.reason == RouteFailure.NOT_CONNECTED }
+        assertTrue(walks.isNotEmpty() && walks.all { it.details["endRoads"] == "memory" }, "$ends")
+        assertTrue((ends - walks.toSet()).all { JoinedRouter.short(it) }, "$ends")
+    }
+
+    /** A drive on past a third area, which lies on the major road between the two ends: its ground is not the ends' map, and the major roads go on through it. */
+    @Test
+    fun aThirdAreaOnTheMajorRoadDoesNotCloseIt() {
+        val b = graph(WayLine.of(bMotorway, 0.15 to 0.0, 0.15 to 0.18, 0.15 to 0.3, 0.15 to 0.6), WayLine.of(bMotorway, 0.15 to 0.18, 0.2 to 0.18), WayLine.of(bMotorway, 0.15 to 0.3, 0.2 to 0.3), source = GraphSource("roads-z7-graph.idx", "b", "", 7, 0, drive = true))
+        val between = Area(0.135, 0.22, 0.15, 0.26, WayLine.of(bMotorway, 0.15 to 0.21974, 0.15 to 0.26366))
+        val east = Area(0.09, 0.396, 0.15, 0.439, WayLine.of(bMotorway, 0.15 to 0.39552, 0.15 to 0.42, 0.15 to 0.43944), WayLine.of(minor, 0.15 to 0.42, 0.1 to 0.42))
+        val w = Phone(b, startArea, between, east)
+        for ((from, to) in listOf(start to (0.1 to 0.42), (0.1 to 0.42) to start)) {
+            val apart = found(w.route(from, to, apart = true))
+            assertEquals(emptyList(), straightSides(apart))
+            val one = found(w.route(from, to))
+            assertEquals(emptyList(), straightSides(one))
+            assertEquals(apart.cost, one.cost, 1e-3)
+        }
+    }
 }
