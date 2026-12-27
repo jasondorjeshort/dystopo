@@ -105,4 +105,12 @@ internal fun looseAtRemove(cache: io.github.jasondorjeshort.dystopo.app.online.T
 
 /** T576: what the figure of [id] on the list [all] is made from: while this is the same, so is the figure, and it is not worked out again. A download's progress is not in it. */
 internal fun figureFrom(all: List<Areas.Record>, id: String): List<Any?> = all.map { listOf(it.id, it.area, it.source, it.state, it.pinned, it.blocksOnly, it.moved, it.raise, it.opaque != null) } + listOf(id)
+
+/** T576: how long the question's figure rests before the blocks are looked at again. */
+internal const val FIGURE_PAUSE_MS = 5_000L
+
+/** T576: the figure of an open question, worked out by [work] and shown. */
+internal suspend fun followFigure(changes: () -> Long, work: suspend () -> String, pause: suspend () -> Unit = { kotlinx.coroutines.delay(FIGURE_PAUSE_MS) }, show: (String) -> Unit) {
+    show(work())
+}
 // end T576

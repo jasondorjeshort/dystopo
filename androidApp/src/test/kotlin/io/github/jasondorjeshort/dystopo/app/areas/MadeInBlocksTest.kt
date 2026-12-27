@@ -134,7 +134,8 @@ class MadeInBlocksTest {
             val c = AreaCopies(r, mapOf("osm" to names, "dem" to listOf(copy(BlockLayer.ELEVATION))), held, { Areas.pinCover(r.area) }, { emptyList() }, { null }, true)
             return blocksOnlyAfter(r, looseLeft = false) { c.anyLoose { w.mayLieLoose(r, it) } }
         }
-        fun save(bytes: ByteArray?) = store.commit(BlockContent(key, BlockMeta.of("s/osm", BlockVersion("v1")), 10, mapOf(i to BlockTile(bytes, MapSchema.OUTDOORS))))
+        fun block(bytes: ByteArray?, version: String = "v1") = BlockContent(key, BlockMeta.of("s/osm", BlockVersion(version)), 10, mapOf(i to BlockTile(bytes, MapSchema.OUTDOORS)))
+        fun save(bytes: ByteArray?) = store.commit(block(bytes))
         for (name in names) {
             cache.clear()
             cache.put("$name/${at.z}/${at.x}/${at.y}.pbf", byteArrayOf(1))
@@ -146,6 +147,12 @@ class MadeInBlocksTest {
             save(byteArrayOf(2))
             assertTrue(marked(r), name)
             assertFalse(marked(r.copy(madeInBlocks = false)), "$name, an older area")
+            store.delete(store.all().map { it.id })
+            store.stage(block(byteArrayOf(2)))
+            assertFalse(marked(r), "$name: a block kept aside is not saved yet")
+            store.delete(store.all().map { it.id })
+            store.commit(block(byteArrayOf(2), "v0"))
+            assertTrue(marked(r), "$name: an older block has it")
         }
     }
 

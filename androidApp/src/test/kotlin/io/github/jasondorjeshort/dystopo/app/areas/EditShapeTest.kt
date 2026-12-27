@@ -163,7 +163,7 @@ class EditShapeTest {
         fun get(id: String) = book.all.single { it.id == id }
 
         fun add(area: AreaOfInterest, tripId: String? = null): Areas.Record {
-            val r = Areas.Record(area.id, "Area ${book.all.size}", area, 500L + book.all.size, source = "home", tripId = tripId, blocksOnly = true)
+            val r = Areas.Record(area.id, "Area ${book.all.size}", area, 500L + book.all.size, source = "home", tripId = tripId, blocksOnly = true, madeInBlocks = true)
             book.put(r)
             onDisk()
             assertTrue(loop.tap(r.id))
@@ -289,7 +289,7 @@ class EditShapeTest {
     @Test
     fun whatAnOlderNeighbourMayHoldIsNotLetGo() {
         val wanted = WantedBlocks { emptyList() }
-        fun rec(a: AreaOfInterest, blocks: Boolean) = Areas.Record(a.id, "Paradise", a, 1, state = "done", blocksOnly = blocks)
+        fun rec(a: AreaOfInterest, blocks: Boolean) = Areas.Record(a.id, "Paradise", a, 1, state = "done", blocksOnly = blocks, madeInBlocks = blocks)
         val old = rec(poly(330.3, 720.3, 331.7, 720.7), true)
         val new = rec(one(), true)
         val beside = poly(332.3, 720.3, 332.7, 720.7)
@@ -299,6 +299,11 @@ class EditShapeTest {
         assertEquals(wanted.of(rec(beside, false)).depth(k)?.let { if (it >= 14) null else it + 1 } ?: 11, gone(rec(beside, false)))
         assertEquals(gone(rec(beside, false)), gone(rec(beside, true).copy(moved = true)), "its tiles were moved into blocks, whole cells of them")
         assertTrue(wanted.outgrown(listOf(old), listOf(old), old.id).isEmpty)
+        // An older area that is edited stays: what its whole cells brought beyond its outline goes with its Remove, not with the edit.
+        val older = old.copy(moved = true, madeInBlocks = false)
+        val far = BlockKey(BlockLayer.MAP, 11, 333, 720)
+        assertTrue(wanted.of(older).depth(far) != null)
+        assertEquals(null, wanted.outgrown(listOf(older, rec(beside, true)), listOf(new.copy(moved = true, madeInBlocks = false), rec(beside, true)), older.id).shallowest(far))
     }
 
     /** T576: an edit beside an older area whose tiles were moved into blocks takes none of what that one's whole cells brought. */

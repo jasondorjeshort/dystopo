@@ -20,6 +20,9 @@ import io.github.jasondorjeshort.dystopo.areas.TripCorridor
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -106,7 +109,7 @@ internal class BlockPhone(dir: File) {
         fun rec(id: String, x0: Double, y0: Double, x1: Double, y1: Double, d: AreaDetail = AreaDetail.MEDIUM, blocksOnly: Boolean = true, tripId: String? = null): Areas.Record {
             fun p(x: Double, y: Double) = AreaPoint(WebMercator.yToLat(y, 11), WebMercator.xToLon(x, 11))
             val a = AreaOfInterest(AreaShape.Polygon(listOf(listOf(p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)))), d.minZoom, d.maxZoom, "Paradise", d.demMaxZoom)
-            return Areas.Record(id, "Paradise", a, 1, state = "done", source = "s", tripId = tripId, blocksOnly = blocksOnly)
+            return Areas.Record(id, "Paradise", a, 1, state = "done", source = "s", tripId = tripId, blocksOnly = blocksOnly, madeInBlocks = blocksOnly)
         }
     }
 }
@@ -127,8 +130,11 @@ class RemoveFigureTest {
 
     private fun BlockPhone.figure(r: Areas.Record) = blocksAtRemove(store, list, r)
 
-    /** The bytes of the blocks that [r] asks for, as deep as it does. */
-    private fun BlockPhone.bytesOf(r: Areas.Record) = asked(r).let { w -> store.all().filter { !it.isTrunkFile }.sumOf { h -> w.depth(h.key)?.let { store.bytesOf(h, to = it) } ?: 0L } }
+    /** What [r] is on the phone for: the blocks that it asks for; of an older one all that its whole cells may have brought. */
+    private fun BlockPhone.its(r: Areas.Record) = if (r.madeInBlocks && r.blocksOnly && !r.moved) asked(r) else wants.most(listOf(r))
+
+    /** The bytes of the blocks of [r] ([its]), as deep as it has them. */
+    private fun BlockPhone.bytesOf(r: Areas.Record) = its(r).let { w -> store.all().filter { !it.isTrunkFile }.sumOf { h -> w.depth(h.key)?.let { store.bytesOf(h, to = it) } ?: 0L } }
 
     /** The figure, then the act: they are the same but for the few bytes of index of a file written anew. */
     private fun BlockPhone.removed(r: Areas.Record, what: String, kind: ReleaseLog.Kind = ReleaseLog.Kind.REMOVE): RemoveFigure {
@@ -141,7 +147,7 @@ class RemoveFigureTest {
         val stays = f.shared + f.beside + f.ofFile
         assertTrue(abs(stays - left) <= left / 50, "$what: it says that $stays stay, and $left are left")
         val others = asked(*all.toTypedArray())
-        val used = asked(r).let { w -> store.all().filter { !it.isTrunkFile }.sumOf { h -> val d = w.depth(h.key); val o = others.depth(h.key); if (d == null || o == null) 0L else store.bytesOf(h, to = minOf(d, o)) } }
+        val used = its(r).let { w -> store.all().filter { !it.isTrunkFile }.sumOf { h -> val d = w.depth(h.key); val o = others.depth(h.key); if (d == null || o == null) 0L else store.bytesOf(h, to = minOf(d, o)) } }
         assertTrue(abs(f.shared - used) <= left / 50, "$what: it says that others use ${f.shared}, and they ask for $used")
         return f
     }
@@ -218,6 +224,80 @@ class RemoveFigureTest {
             ph.remove(old)
             assertEquals(0L, ph.bytes(), "it goes with the older one")
         }
+    }
+
+    /** An older area, its tiles moved into blocks or not, beside a new one: what only its whole cells brought goes with it and is in its figure, for the new one asks for none of it. */
+    @Test
+    fun anOlderAreaLeavesNothingBesideANewOne() {
+        for (moved in listOf(true, false)) for (kind in listOf(ReleaseLog.Kind.REMOVE, ReleaseLog.Kind.TRIP)) {
+            val what = "moved $moved, ${kind.key}"
+            val ph = phone()
+            val old = rec("a", 330.3, 720.3, 330.7, 720.7, AreaDetail.FULL, blocksOnly = moved).copy(moved = moved, madeInBlocks = false)
+            ph.add(old, ph.wants.most(listOf(old)))
+            val b = ph.add(rec("b", 332.3, 720.3, 332.7, 720.7))
+            val asked = ph.asked(b)
+            val whole = ph.wants.most(listOf(b))
+            assertTrue(ph.depths().keys.any { ph.asked(old).depth(it) == null && asked.depth(it) == null && whole.depth(it) != null }, "$what: some lies in the whole cells of both")
+            val f = ph.removed(old, what, kind)
+            assertEquals(0L, f.beside, "$what: ${f.line}")
+            for ((k, d) in ph.depths()) assertTrue(d != null && d <= (asked.depth(k) ?: -1), "$what: $k is here to z$d, and the new one asks for z${asked.depth(k)}")
+        }
+    }
+
+    /** Beside one that may have brought them itself (an older one, a new one not whole yet, one of a newer app) the same blocks stay, and the line says so. */
+    @Test
+    fun whatAnOlderAreaMayShareWithOneThatHoldsWholeCellsStaysAndIsSaid() {
+        val b = rec("b", 332.3, 720.3, 332.7, 720.7)
+        val beside = listOf(
+            "older" to b.copy(blocksOnly = false, madeInBlocks = false), "older, moved" to b.copy(moved = true, madeInBlocks = false),
+            "new, not whole" to b.copy(blocksOnly = false, state = "partial"), "a newer app's" to b.copy(blocksOnly = false, madeInBlocks = false, opaque = Areas.Record.Opaque(mapOf("id" to "b"), "newer")),
+        )
+        for ((who, n) in beside) for (moved in listOf(true, false)) {
+            val what = "beside $who, moved $moved"
+            val ph = phone()
+            val old = rec("a", 330.3, 720.3, 330.7, 720.7, AreaDetail.FULL, blocksOnly = moved).copy(moved = moved, madeInBlocks = false)
+            ph.add(old, ph.wants.most(listOf(old)))
+            ph.add(n)
+            val had = ph.depths()
+            val whole = ph.wants.most(listOf(n))
+            val f = ph.removed(old, what)
+            assertTrue(f.beside > 0L && f.line.endsWith(" stays: it goes when a saved area beside it is removed."), "$what: ${f.line}")
+            for ((k, d) in had) whole.depth(k)?.let { assertTrue((ph.depths()[k] ?: -1) >= minOf(it, d!!), "$what: $k was here to z$d, is to z${ph.depths()[k]}, held to z$it") }
+        }
+    }
+
+    /** An area in blocks alone that does not say who made it may hold whole cells: no other area's Remove takes them. */
+    @Test
+    fun anAreaThatDoesNotSayWhoMadeItKeepsItsWholeCells() {
+        for (kind in listOf(ReleaseLog.Kind.REMOVE, ReleaseLog.Kind.TRIP)) {
+            val ph = phone()
+            val b = rec("b", 332.3, 720.3, 332.7, 720.7).copy(madeInBlocks = false)
+            ph.add(b, ph.wants.most(listOf(b)))
+            val had = ph.depths()
+            ph.removed(ph.add(rec("a", 330.3, 720.3, 331.7, 720.7, AreaDetail.FULL)), kind.key, kind)
+            for ((k, d) in had) assertTrue((ph.depths()[k] ?: -1) >= d!!, "${kind.key}: $k was here to z$d, is to z${ph.depths()[k]}")
+        }
+    }
+
+    /** While the question is open its figure follows the blocks on the phone, looked at every five seconds and not in between; once it is closed nothing is worked out. */
+    @Test
+    fun theFigureFollowsTheBlocksWhileTheQuestionIsOpen() = runBlocking {
+        var changes = 1L
+        var worked = 0
+        var looks = 0
+        val shown = ArrayList<String>()
+        lateinit var open: kotlinx.coroutines.Job
+        open = launch {
+            followFigure({ changes }, { if (++worked == 2) changes = 3L; "at $changes" }, pause = {
+                when (++looks) { 3 -> changes = 2L; 8 -> { changes = 4L; open.cancel() } }
+                yield()
+            }) { shown += it }
+        }
+        open.join()
+        assertEquals(listOf("at 1", "at 3", "at 3"), shown, "once for a store that rests, again after a change, and again for one that came while it was worked out")
+        assertEquals(3, worked)
+        assertEquals(8, looks)
+        assertEquals(5_000L, FIGURE_PAUSE_MS)
     }
 
     /** Whose size on the row is counted again after a Remove: every area in blocks alone that may count some of what went, one whose raise waits too. */
