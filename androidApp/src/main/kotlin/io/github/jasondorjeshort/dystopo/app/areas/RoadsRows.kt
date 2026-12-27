@@ -87,7 +87,7 @@ object RoadsRows {
      */
     fun holders(records: List<Areas.Record>): List<Areas.Record> = records.filter { r ->
         r.pack == null && r.opaque == null && r.area.shape !is AreaShape.Box && !RoadsLayer.roadsOnly(r.area) &&
-            !Areas.peakNames(r) && (Areas.keptWhole(r) || r.heldInPart || r.state == "partial" && r.bytes > 0)
+            !Areas.peakNames(r) && (Areas.keptWhole(r) || Areas.heldInParts(r))
     }
 
     /**
