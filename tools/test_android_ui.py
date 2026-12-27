@@ -909,7 +909,22 @@ assert ui.area_route_ends(_st) == ([("disc", 5000.0), ("area", None)], [{"area":
 assert ui.area_route_ends(None) == ([], []) and ui.area_route_ends({"areaRouting": {}}) == ([], [])
 assert len(ui.AREA_ROUTES_PAIRS) == 3 and ui.DISC_TOO_DENSE.startswith("This end is in a part of the map too dense")
 print("test_android_ui (T432): ok")
-assert ui.AREA_NEEDS_MEMORY == "Routes in Rainier tiles need more memory than this phone has free" and 70_000_000 < ui.AREA_ROUTES_APART_CAP < 80_000_000  # T432 FIX
+assert ui.AREA_NEEDS_MEMORY.startswith("Routes in Rainier tiles need more memory than this phone has free. ") and 70_000_000 < ui.AREA_ROUTES_APART_CAP < 80_000_000  # T432 FIX
+# T614: the refused hike's way out and its button are the app's words; a line in a scrolling card is whole when its parts are.
+with open(os.path.join(_app, "routing", "RoutesOnUse.kt"), encoding="utf-8") as _f:
+    _ro = _f.read()
+_closer = re.search(r'const val PLAN_CLOSER = "([^"]+)"', _ro).group(1)
+_drive = re.search(r'const val PLAN_CLOSER_OR_DRIVE = "\$PLAN_CLOSER([^"]+)"', _ro).group(1)
+assert ui.AREA_NEEDS_MEMORY == "Routes in Rainier tiles need more memory than this phone has free" + _closer + _drive
+with open(os.path.join(_app, "routing", "LongRoutes.kt"), encoding="utf-8") as _f:
+    assert f'const val PLAN_AS_DRIVE = "{ui.AREA_PLAN_AS_DRIVE}"' in _f.read()
+def _at(scroll, top, bottom, right=900):
+    return {"scroll": scroll, "bounds": [50, top, right, bottom], "size": [850, 300]}
+assert ui.line_shown([_at(0, 1000, 1300)]) and not ui.line_shown([]) and not ui.line_shown([_at(0, 1000, 1200)])
+assert ui.line_shown([_at(0, 1100, 1300), _at(150, 1000, 1250)])  # its first 200 px, then its last 250
+assert not ui.line_shown([_at(0, 1200, 1300), _at(350, 1000, 1250)])  # 50 px between the two never seen
+assert not ui.line_shown([_at(0, 1000, 1300, right=700)]) and not ui.line_shown([_at(0, 1300, 1300)])  # cut at the side; clipped away
+print("test_android_ui (T614): ok")
 # T578d: the guard's caps come from a build that measured the block of Paradise and Longmire, not from one a route had built it for.
 def _caps_area(x, tiles, dense, whole, status="ready"):
     return {"status": status, "guard": {"size": {"tiles": tiles, "estimateBytes": whole}},

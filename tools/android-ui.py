@@ -6448,7 +6448,10 @@ AREA_ROUTES_PAIRS = (
     ("drive", (46.7399, -121.8263), (46.7703, -121.6846)),  # the edge pair
 )
 DISC_TOO_DENSE = "This end is in a part of the map too dense to route on this phone now; move the end or try again"  # AreaRouting.DISC_TOO_DENSE
-AREA_NEEDS_MEMORY = f"Routes in {AREA_ROUTES_NAME} need more memory than this phone has free"  # RouteSession.buildEndedLine, a build the heap guard refused
+# RouteSession.buildEndedLine, a build the heap guard refused; T614: with the way out of a hike (RoutesOnUse's PLAN_CLOSER_OR_DRIVE)
+AREA_NEEDS_MEMORY = (f"Routes in {AREA_ROUTES_NAME} need more memory than this phone has free. "
+                     "Plan between closer points, or plan it as a drive on the major roads")
+AREA_PLAN_AS_DRIVE = "Plan as a drive"  # LongRoutes.PLAN_AS_DRIVE, the card's button
 AREA_ROUTES_APART_CAP = 77_000_000  # a guard cap that leaves Paradise and Longmire small discs that do not join
 LONG_MISSING = "Long routes need the major roads between here and there. Get them in Offline maps."  # T448: LongRoutes.ROADS_MISSING_SENTENCE
 LONG_OFFER = r"^Roads for long routes: Get \(about [\d.]+ (MB|GB)\)$"  # T448: LongRoutes.offerLine
@@ -6486,6 +6489,61 @@ def _area_routes_state(srv, aid, wait_s=0):
         time.sleep(1)
 
 
+def line_shown(readings):
+    """T614, pure (test_android_ui.py): whether every part of a text in a scrolling card was on the screen, from `readings` of it:
+    {"scroll": the card's scroll, "bounds": the text's as clipped (`GET /semantics`), "size": its own, all px}. A part is
+    where it lies in the unscrolled card; a text cut at the side is never whole."""
+    parts, height = [], 0
+    for r in readings:
+        (x0, y0, x1, y1), (w, h) = r["bounds"], r["size"]
+        if h > 0 and y1 > y0 and x1 - x0 >= w - 1:
+            parts.append((r["scroll"] + y0, r["scroll"] + y1))
+            height = max(height, h)
+    if not parts:
+        return False
+    parts.sort()
+    first, end = parts[0]
+    for a, b in parts:
+        if a > end + 1:
+            return False
+        end = max(end, b)
+    return end - first >= height - 1
+
+
+def _card_line_at_font2(dev, args, srv, line, button, shot):
+    """T614: the route card's `line` and `button` at font scale 2.0: the card scrolled from where it stands to its end by
+    short swipes, a frame at each stop (`<shot>`, `<shot>-2`, ...). Puts the font scale back."""
+    font = dev.shell("settings", "get", "system", "font_scale", check_ok=False).strip()
+    seen, fixed, out = {line: [], button: []}, [], {"frames": []}
+    try:
+        dev.shell("settings", "put", "system", "font_scale", "2.0")
+        time.sleep(4)
+        for i in range(12):
+            card = _rs_layout(srv)
+            scroll, end = card.get("routeCardScrollPx") or 0, card.get("routeCardScrollMaxPx") or 0
+            _, sem = srv.call("GET", "/semantics?tree=merged")
+            out["fontScale"] = (sem or {}).get("fontScale")
+            for w in (sem or {}).get("windows") or []:
+                for n in w.get("merged") or []:
+                    if n.get("text") in seen:
+                        seen[n["text"]].append({"scroll": scroll, "bounds": n["boundsPx"], "size": n["sizePx"]})
+            fixed.append(line_shown(seen[button][-1:]))  # the actions stay in view, or scroll with the rest: whole at one stop
+            out["frames"].append(dev.screencap(shot + (f"-{i + 1}" if i else ""))[0])
+            out["scroll"] = [scroll, end]
+            box = (card.get("routeCard") or {}).get("bodyPx")
+            if scroll >= end or not box:
+                break
+            x, mid, d = box[2] - 6, (box[1] + box[3]) // 2, (box[3] - box[1]) // 4  # at the thumb's edge, half the body a swipe
+            dev.shell("input", "swipe", str(x), str(mid + d), str(x), str(mid - d), "800")
+            time.sleep(1.5)
+    finally:
+        dev.shell(debug.screen_restore_command(args.serial, "font_scale", font), check_ok=False)
+        time.sleep(4)
+    out.update(line=seen[line], lineWhole=line_shown(seen[line]), buttonWhole=any(fixed))
+    out["ok"] = out.get("fontScale") == 2.0 and out["lineWhole"] and out["buttonWhole"]
+    return out
+
+
 def area_routes_step(dev, args):
     """T432 (ADR 0073, layer A): routes in an area kept as tiles with no pack (the Rainier pack off, the area seeded from its
     tiles at full detail with its elevation). Paradise to Longmire by car and on foot and the edge pair route on the area's
@@ -6495,8 +6553,9 @@ def area_routes_step(dev, args):
     partitions (the densest partition's estimate, `peakPartitionBytes`, is admitted) and the drive routes on it in full detail
     (layer `area`); one byte under the densest partition's estimate the drive routes on end discs (layer `disc` with their
     `radiusM`); at AREA_ROUTES_APART_CAP the discs do not join: a drive is joined across B and, with no roads row, says LONG_MISSING with the Get (T448); a hike says that
-    the routes are being built, then AREA_NEEDS_MEMORY (reason `area-not-built`); with a 1 MB cap the card says DISC_TOO_DENSE. Frames: each route's card
-    (`area-routes-drive`, `-hike`, `-edge`, `-partitioned`, `-disc`, `-apart`, `-dense`) and the area's row in Offline maps (`area-routes-row`)."""
+    the routes are being built, then AREA_NEEDS_MEMORY with its way out (reason `area-not-built`, `ended` `refused`) and the button
+    AREA_PLAN_AS_DRIVE, both whole at font scale 2.0 too (T614); with a 1 MB cap the card says DISC_TOO_DENSE. Frames: each route's card
+    (`area-routes-drive`, `-hike`, `-edge`, `-partitioned`, `-disc`, `-apart`, `-apart-hike`, `-apart-hike-font2`, `-dense`) and the area's row in Offline maps (`area-routes-row`)."""
     def body(fx):
         srv, area = fx["srv"], fx["area"]
         out = {"pack": fx["pack"], "seeded": {k: area.get(k) for k in ("id", "copied", "outsidePack", "bytes", "ms", "network")}}
@@ -6602,16 +6661,24 @@ def area_routes_step(dev, args):
         _, st = srv.call("GET", "/route/status")
         # The answer comes while the area's build goes on, and says so; once that is refused the card says why, and the route is not
         # planned again (GraphBuildsTest: "said, not planned").
-        n, _nodes = dev.wait_for("^" + re.escape(AREA_NEEDS_MEMORY) + "$", 60)
+        n, nodes = dev.wait_for("^" + re.escape(AREA_NEEDS_MEMORY) + "$", 60)
         first = {"reason": (r or {}).get("reason"), "message": (r or {}).get("message")}
         _, st = srv.call("GET", "/route/status")
         did = (((st or {}).get("areaRouting") or {}).get("replan") or {}).get("card") or {}
         _, now = srv.call("GET", "/route")
         r = (now or {}).get("failure") or {}
         out["apartHike"] = {"code": code, "first": first, "reason": (r or {}).get("reason"), "message": (r or {}).get("message"),
-                            "build": did.get("end"), "did": did.get("did"), "shown": bool(n), "png": dev.screencap("area-routes-apart-hike")[0]}
+                            "ended": r.get("ended"), "build": did.get("end"), "did": did.get("did"), "shown": bool(n),
+                            "button": bool(dev.find("^" + AREA_PLAN_AS_DRIVE + "$", nodes)),
+                            "actions": [x.get("id") for x in ((now or {}).get("card") or {}).get("actions") or []],
+                            "png": dev.screencap("area-routes-apart-hike")[0]}
         if code != 422 or first["reason"] != "area-building" or (r or {}).get("reason") != "area-not-built" or (r or {}).get("message") != AREA_NEEDS_MEMORY or not n or (did.get("end"), did.get("did")) != ("refused", "said"):
             errors.append(f"the discs apart (a hike): {out['apartHike']}")
+        if r.get("ended") != "refused" or not out["apartHike"]["button"] or "planAsDrive" not in out["apartHike"]["actions"]:  # T614
+            errors.append(f"the refused hike offers no drive: {out['apartHike']}")
+        big = out["apartHike"]["font2"] = _card_line_at_font2(dev, args, srv, AREA_NEEDS_MEMORY, AREA_PLAN_AS_DRIVE, "area-routes-apart-hike-font2")
+        if not big["ok"]:
+            errors.append(f"the refused hike's card at font scale 2.0: {big}")
         srv.call("POST", "/route/clear")
         srv.call("POST", "/route/guard?maxBytes=1048576")
         srv.call("POST", "/route/areas/reset?files=1")
