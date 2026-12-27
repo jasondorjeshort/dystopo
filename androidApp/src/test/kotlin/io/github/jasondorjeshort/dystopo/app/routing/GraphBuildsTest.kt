@@ -405,6 +405,7 @@ class GraphBuildsTest {
         assertEquals(WAY_UNBUILT, keptLine(packBuildingLine("Rainier")))
         assertEquals(MAP_UPDATED, keptLine(MAP_UPDATED))
         assertNull(keptLine(null))
+        for (line in listOf(WAY_PREPARING, MAP_UPDATED, null)) assertEquals("Not enough free memory to look for a better route", keptLine(line, short = true), "T578d: it was prepared, and the memory was short")
     }
 
     @Test

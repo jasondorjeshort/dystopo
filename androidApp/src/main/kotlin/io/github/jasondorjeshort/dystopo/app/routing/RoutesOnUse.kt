@@ -989,7 +989,9 @@ const val WAY_PREPARING = "Part of the map is still being prepared; this route i
 const val WAY_UNBUILT = "Part of the map was not prepared; this route does without it"
 
 /** Pure, tested: the line of a route that stays when its next plan failed, where [line] stood under it: it is still the one that does without. */
-fun keptLine(line: String?): String? = if (line == null || line == MAP_UPDATED) line else WAY_UNBUILT
+fun keptRoute(shown: io.github.jasondorjeshort.dystopo.routing.PlannedRoute?, was: Pair<RouteOrigin.End?, RouteOrigin.End?>, now: Pair<RouteOrigin.End, RouteOrigin.End>, travel: TravelMode, r: RouteResult?): io.github.jasondorjeshort.dystopo.routing.PlannedRoute? = null // not built yet
+
+fun keptLine(line: String?, short: Boolean = false): String? = if (line == null || line == MAP_UPDATED) line else WAY_UNBUILT
 
 /** A route whose pieces were built anew each time it was planned. */
 const val MAP_CHANGING = "The map changed while this route was planned; plan it again"

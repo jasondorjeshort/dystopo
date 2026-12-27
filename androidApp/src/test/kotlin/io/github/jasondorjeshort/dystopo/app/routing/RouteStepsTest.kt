@@ -4,6 +4,7 @@ import io.github.jasondorjeshort.dystopo.routing.Crow
 import io.github.jasondorjeshort.dystopo.routing.GraphGone
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
+import io.github.jasondorjeshort.dystopo.routing.TravelMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -362,6 +363,23 @@ class RouteStepsTest {
         assertTrue(r.short)
         assertEquals(24, app.asked.size, "the one round before it ran out")
         assertEquals(MEMORY_KEPT, foundLine(changed = false, preparing = false, pack = null, area = null, unbuilt = r.gaps.isNotEmpty(), short = r.short))
+    }
+
+    /** T578d: the user has a route planned again, and there is not the memory for it: the card keeps the route it has, where it is the same way. */
+    @Test
+    fun aRouteStaysWhenTheUsersNextPlanOfItIsShortOfMemory() {
+        val own = line(46.84).plan
+        val short = LongRoutes.memoryShort()
+        val a = RouteOrigin.End(46.84, -121.7); val b = RouteOrigin.End(46.85, -121.6)
+        fun fix(lat: Double) = RouteOrigin.End(lat, -121.7, RouteOrigin.Fix(lat, -121.7, 0L, "device"))
+        assertSame(own, keptRoute(own, a to b, a to b, own.mode, short))
+        assertSame(own, keptRoute(own, fix(46.84) to b, fix(46.8402) to b, own.mode, short), "a fix 22 m on")
+        assertNull(keptRoute(own, fix(46.84) to b, fix(46.842) to b, own.mode, short), "a fix 220 m on")
+        assertNull(keptRoute(own, a to b, RouteOrigin.End(46.8402, -121.7) to b, own.mode, short), "a point the user moved")
+        assertNull(keptRoute(own, a to b, b to a, own.mode, short), "the way back")
+        assertNull(keptRoute(own, a to b, a to b, TravelMode.entries.first { it != own.mode }, short), "another mode")
+        assertNull(keptRoute(own, a to b, a to b, own.mode, stopped), "no route is another answer")
+        assertNull(keptRoute(null, a to b, a to b, own.mode, short))
     }
 
     @Test

@@ -166,6 +166,8 @@ class JoinedRouter(
      * map, which it holds until it is over; 0: it does not begin. A search that ends there for want of memory fails as [NO_MEMORY].
      */
     val room: (endBytes: Long) -> Int = { maxSettled },
+    /** T578d: whether so many more bytes of heap are to be had; not asked yet. */
+    val fits: (bytes: Long) -> Boolean = { true },
 ) : Router {
     private val routers = HashMap<DetailLayer, TileRouter>()
 
@@ -942,6 +944,8 @@ class JoinedRouter(
     companion object {
         /** T578d: `reason` in the details of a failure for want of memory ([room]). */
         const val NO_MEMORY = "memory"
+        const val HEAP_PER_FILE_BYTE = 3.1
+        internal fun growthBytes(old: Int, new: Int): Long = 0 // not built yet
 
         /** T578d: whether [r] failed for want of memory. */
         fun short(r: RouteResult): Boolean = r is RouteResult.Failed && r.details["reason"] == NO_MEMORY

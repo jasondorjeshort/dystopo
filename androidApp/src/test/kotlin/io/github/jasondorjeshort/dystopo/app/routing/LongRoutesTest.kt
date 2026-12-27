@@ -3,9 +3,11 @@ package io.github.jasondorjeshort.dystopo.app.routing
 import io.github.jasondorjeshort.dystopo.app.nav.NavSpeech
 import io.github.jasondorjeshort.dystopo.model.RoutePath
 import io.github.jasondorjeshort.dystopo.model.RoutePoint
+import io.github.jasondorjeshort.dystopo.model.UuidGenerator
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import io.github.jasondorjeshort.dystopo.routing.Crow
+import io.github.jasondorjeshort.dystopo.routing.FallbackRouter
 import io.github.jasondorjeshort.dystopo.routing.Instruction
 import io.github.jasondorjeshort.dystopo.routing.JoinedRouter
 import io.github.jasondorjeshort.dystopo.routing.LayerSpan
@@ -15,6 +17,7 @@ import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
 import io.github.jasondorjeshort.dystopo.routing.RouteLayer
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
+import io.github.jasondorjeshort.dystopo.routing.Router
 import io.github.jasondorjeshort.dystopo.routing.TravelMode
 import io.github.jasondorjeshort.dystopo.routing.WayClass
 import kotlin.test.Test
@@ -217,17 +220,23 @@ class LongRoutesTest {
         assertEquals("With place search; routes plan in full detail near their ends, and drives cross it on the major roads", io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList.HOLDS_TILES_NEAR_ENDS)
     }
 
-    /** T578d: every piece of the end's map is held while a long drive is searched for, and what is left bounds the search. */
+    /** T578d: a plan that ran out of memory on the phone is the server's to make, where one is set; else it is a failed one. */
     @Test
-    fun aLongDriveSettlesWhatTheFreeMemoryHolds() {
-        val mb = 1L shl 20
-        val most = io.github.jasondorjeshort.dystopo.routing.Router.DEFAULT_MAX_SETTLED
-        assertEquals(most, LongRoutes.settles(4096 * mb, 40 * mb))
-        assertEquals(0, LongRoutes.settles(60 * mb, 40 * mb), "the pieces alone do not fit")
-        assertEquals(0, LongRoutes.settles(-10 * mb, 0))
-        val some = LongRoutes.settles(200 * mb, 10 * mb)
-        assertTrue(some in 1 until most, "$some")
-        assertTrue(LongRoutes.settles(200 * mb, 20 * mb) < some)
+    fun aServerIsAskedAfterAPlanThatRanOutOfMemory() {
+        class Answers(private val asked: () -> RouteResult) : Router {
+            var times = 0
+            override fun route(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, maxSnapM: Double, name: String, ids: UuidGenerator): RouteResult { times++; return asked() }
+            override fun nearest(lat: Double, lon: Double, maxDistanceM: Double) = null
+        }
+        var freed = 0
+        val phone = LongRoutes.Held(Answers { throw OutOfMemoryError("a test's") }) { freed++ }
+        fun ask(r: Router) = r.route(46.8, -121.7, 48.7, -113.8, TravelMode.DRIVE, 500.0, "Route", UuidGenerator())
+        val alone = ask(phone) as RouteResult.Failed
+        assertTrue(LongRoutes.short(alone))
+        assertEquals(MEMORY_SHORT, alone.message)
+        val server = Answers { RouteResult.Failed(RouteFailure.NOT_CONNECTED, "none") }
+        assertEquals(alone, ask(FallbackRouter(phone, server) { _, _ -> true }))
+        assertEquals(1 to 2, server.times to freed)
     }
 
     @Test

@@ -1,0 +1,35 @@
+package io.github.jasondorjeshort.dystopo.routing
+
+/**
+ * T578d: whether what a plan's search needs next fits the heap ([JoinedRouter.fits]), asked at the moment it is needed. One for a whole
+ * plan, however many times it searches.
+ *
+ * [free]: the heap's bytes not in use, where garbage counts as used. So too little of it is no answer yet: then [collect] is run and
+ * [free] read again; its argument is true the first time only, when the caches are to be dropped too. What is granted after that is
+ * counted, so garbage made since does not call for a collection at each question. [given]: a number to hold each question against in
+ * place of the heap (a test's), or null.
+ *
+ * [KEEP_FREE_BYTES] stay free, for the other threads. Pure; one thread at a time.
+ */
+class PlanHeap(private val free: () -> Long, private val collect: (first: Boolean) -> Unit, private val given: () -> Long? = { null }) {
+    /** What is surely still to be had since the last collection; 0 or less: not known. */
+    private var left = 0L
+    private var questions = 0
+    private var collections = 0
+    private var refused: Long? = null
+    private var freeThen: Long? = null
+
+    fun fits(bytes: Long): Boolean {
+        questions++
+        val fits = true // not built yet
+        refused = if (fits) null else bytes
+        return fits
+    }
+
+    /** [collections] so far, the heap's bytes free after the last one, and what was asked for last and refused. */
+    fun json(): Map<String, Any?> = linkedMapOf("questions" to questions, "collections" to collections, "freeBytes" to freeThen, "refusedBytes" to refused)
+
+    companion object {
+        const val KEEP_FREE_BYTES = 24L shl 20
+    }
+}

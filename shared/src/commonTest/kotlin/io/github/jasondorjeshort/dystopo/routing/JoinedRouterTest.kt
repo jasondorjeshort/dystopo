@@ -294,8 +294,8 @@ class JoinedRouterTest {
         private fun map(name: String, columns: IntRange, at: Long): DetailLayer = DetailLayer(name, TiledGraph(
             emptyList(), find = { x, y -> files[x to y]?.takeIf { x in columns && (x to y) in built } }, lacking = { x, y -> (x to y) in files && (x to y) !in built },
         ), 10, listOf(at))
-        fun route(toLon: Double = 1.3, met: MetGaps? = this.met, room: (Long) -> Int = { Router.DEFAULT_MAX_SETTLED }) =
-            JoinedRouter(listOf(map("start", 1024..1025, tile(0.1, 0.1)), map("end", 1030..1031, tile(0.1, 1.2))), b, met = met, room = room).route(0.1, 0.1, 0.1, toLon, TravelMode.DRIVE)
+        fun route(toLon: Double = 1.3, met: MetGaps? = this.met, fits: (Long) -> Boolean = { true }) =
+            JoinedRouter(listOf(map("start", 1024..1025, tile(0.1, 0.1)), map("end", 1030..1031, tile(0.1, 1.2))), b, met = met, fits = fits).route(0.1, 0.1, 0.1, toLon, TravelMode.DRIVE)
 
         /** The bytes of the pieces of the end's map, as their files' headers have them. */
         fun endBytes(): Long = built.filter { it.first >= 1030 }.sumOf { files.getValue(it).archive!!.entries.sumOf { e -> e.length.toLong() } }
@@ -395,18 +395,28 @@ class JoinedRouterTest {
         assertEquals(emptyList(), w.gaps())
     }
 
-    /** The search holds every piece of the end's map until it is over: how large they are is known from their headers, before one is read. */
+    /** Wherever the memory ends, the drive is a failed one and asks for no pieces; what is asked for the end's map, which is held whole, is all of it. */
     @Test
     fun aDriveThatDoesNotFitTheMemoryIsAFailedOneAndTheNextIsPlanned() {
         val w = Blocks(starts, ends)
         val whole = found(w.route())
-        for (room in listOf(0, 3)) {
-            val told = ArrayList<Long>()
-            val r = assertIs<RouteResult.Failed>(w.route(room = { told += it; room }), "$room junctions")
-            assertEquals(listOf(w.endBytes()), told)
+        val asked = ArrayList<Long>()
+        assertEquals(whole.cost, found(w.route(fits = { asked += it; true })).cost, 1e-6)
+        assertTrue(asked.size >= 4, "a piece at each end, the end's map and the arrays: $asked")
+        assertTrue(asked.all { it > 0 })
+        val end = (w.endBytes() * JoinedRouter.HEAP_PER_FILE_BYTE).toLong()
+        assertTrue(asked.any { a -> asked.any { b -> a + b in end - 4..end } }, "the end's map: $end in $asked")
+        w.built -= 1025 to 1023
+        asked.clear()
+        found(w.route(fits = { asked += it; true }))
+        assertEquals(listOf(1025 to 1023), w.gaps())
+        for (n in asked.indices) {
+            var k = 0
+            val r = assertIs<RouteResult.Failed>(w.route(fits = { k++ < n }), "question $n")
             assertEquals(RouteFailure.SEARCH_LIMIT to JoinedRouter.NO_MEMORY, r.reason to r.details["reason"])
+            assertEquals(n + 1, k, "nothing is searched after the first no")
+            assertEquals(emptyList(), w.gaps())
         }
-        assertEquals(whole.cost, found(w.route(room = { Int.MAX_VALUE })).cost, 1e-6)
     }
 
     @Test

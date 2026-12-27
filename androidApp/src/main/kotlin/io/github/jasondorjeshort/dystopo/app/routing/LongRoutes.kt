@@ -267,6 +267,13 @@ object LongRoutes {
         return now()
     }
 
+    /** [router], whose route is a failure for want of memory where it ran out of it ([held]): so a server that is set is asked after it. */
+    class Held(private val router: Router, private val free: () -> Unit = LongRoutes::free) : Router by router {
+        override fun route(
+            fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, maxSnapM: Double, name: String, ids: UuidGenerator,
+        ): RouteResult = router.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids) // not built yet
+    }
+
     /** Whether [r] failed for want of memory ([JoinedRouter.room], [held]). */
     fun short(r: RouteResult): Boolean = JoinedRouter.short(r)
 
