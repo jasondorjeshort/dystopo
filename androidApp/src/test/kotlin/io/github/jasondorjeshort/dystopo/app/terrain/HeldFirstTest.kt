@@ -4,6 +4,8 @@ import io.github.jasondorjeshort.dystopo.app.HeldPicks
 import io.github.jasondorjeshort.dystopo.app.HeldTile
 import io.github.jasondorjeshort.dystopo.app.HeldTiles
 import io.github.jasondorjeshort.dystopo.app.PackSet
+import io.github.jasondorjeshort.dystopo.app.PickRule
+import io.github.jasondorjeshort.dystopo.app.PickedElevation
 import io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
@@ -24,6 +26,9 @@ import io.github.jasondorjeshort.dystopo.packs.PackCoverage
 import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
 import io.github.jasondorjeshort.dystopo.packs.PackRoleZooms
 import io.github.jasondorjeshort.dystopo.packs.VectorProfile
+import io.github.jasondorjeshort.dystopo.pmtiles.ByteSink
+import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesWriter
+import io.github.jasondorjeshort.dystopo.pmtiles.TileType
 import io.github.jasondorjeshort.dystopo.tiles.DemPyramid
 import java.io.File
 import java.nio.file.Files
@@ -47,12 +52,12 @@ class HeldFirstTest {
     private fun overlaps(b: PackBounds, z: Int, x: Int, y: Int) = PackPrecedence.overlaps(PackCoverage("a", 0, 99, b), z, x, y, PackRoleZooms.DEM)
     private fun tile(z: Int, lon: Double = this.lon) = Triple(z, floor(WebMercator.lonToX(lon, z)).toInt(), floor(WebMercator.latToY(lat, z)).toInt())
 
-    private fun flat(name: String, value: Float, maxZoom: Int, b: PackBounds?, whole: Boolean = false, dateMs: Long = 0) =
-        ElevationSource(name, maxZoom, b, b?.let { MergedTerrain.wholeTileReach(it, 8) }, dateMs, whole) { w -> ElevationGrid(w.width, w.height, w.cellSizeMeters, FloatArray(w.width * w.height) { value }) }
+    private fun flat(name: String, value: Float, maxZoom: Int, b: PackBounds?, whole: Boolean = false, dateMs: Long = 0, from: Int = 8) =
+        ElevationSource(name, maxZoom, b, b?.let { MergedTerrain.wholeTileReach(it, from) }, dateMs, whole) { w -> ElevationGrid(w.width, w.height, w.cellSizeMeters, FloatArray(w.width * w.height) { value }) }
 
-    private inner class OneMap(val name: String, val value: Float, maxZoom: Int, b: PackBounds = box, dateMs: Long = 0, wholeTiles: Boolean = false) {
-        val holding = Holdings.Holding(name, Holdings.Kind.MAP, Holdings.Stored(8, 14, b), Holdings.Stored(8, maxZoom, b), VectorProfile.OPENMAPTILES, dateMs = dateMs)
-        val held = HeldMap(holding.id, 8, DemPyramid(8, maxZoom, { error("not read") }) { _, _, _ -> null }, flat(name, value, maxZoom, b, dateMs = dateMs), wholeTiles)
+    private inner class OneMap(val name: String, val value: Float, maxZoom: Int, b: PackBounds = box, dateMs: Long = 0, wholeTiles: Boolean = false, from: Int = 8) {
+        val holding = Holdings.Holding(name, Holdings.Kind.MAP, Holdings.Stored(8, 14, b), Holdings.Stored(from, maxZoom, b, wholeTiles), VectorProfile.OPENMAPTILES, dateMs = dateMs)
+        val held = HeldMap(holding.id, from, DemPyramid(from, maxZoom, { error("not read") }) { _, _, _ -> null }, flat(name, value, maxZoom, b, dateMs = dateMs, from = from), wholeTiles)
     }
 
     /** An area over [b] wanted to [wanted], its elevation held to [to]: it holds every tile [cells] touches, its box's own or, as on the phone, whole cells past it. */
@@ -81,7 +86,7 @@ class HeldFirstTest {
             maps.map { it.holding }, { areas.map { it.holding } }, { cache }, { _, _ -> byteArrayOf(1) }, sourceSet = true,
             picks = picks ?: { key -> Holdings.block(key, all) }, readMap = { _, _, _, _, _ -> byteArrayOf(1) },
         )
-        val first = HeldFirst(held, maps.map { it.held }, areas.associate { it.holding.id to it.source }, viewed, byDepth)
+        val first = HeldFirst(held, maps.map { it.held }, areas.associate { it.holding.id to it.source }, viewed, byDepth, areasFrom = 8)
         val sources = maps.map { it.held.source } + areas.map { it.source } + listOfNotNull(online)
 
         fun read(w: MercatorWindow) = MergedTerrain.read(w, sources, onlineByDepth = byDepth, first = first)
@@ -224,8 +229,8 @@ class HeldFirstTest {
         // A coarser map under it: the view there reads at the area's depth, as the map draws it.
         val coarse = Phone(listOf(OneMap("map", 1f, 12)), listOf(Area("area", 2f, 14, b = outline, cells = cells)))
         assertEquals(12, MergedTerrain.pointZoom(coarse.sources, lat, lon, 14))
-        assertEquals(14, coarse.first.areaZoom(lat, lon, 12, 14))
-        assertEquals(null, coarse.first.areaZoom(lat, east, 12, 14))
+        assertEquals(14, coarse.first.viewZoom(coarse.sources, lat, lon, 14))
+        assertEquals(12, coarse.first.viewZoom(coarse.sources, lat, east, 14))
     }
 
     @Test
@@ -241,9 +246,9 @@ class HeldFirstTest {
             // The network no member of the read: the tile viewed earlier fills it all the same.
             assertEquals(listOf(1f, 1f, 9f), row(Phone(map, emptyList(), browsed = setOf(tile(z)), online = null, viewed = net)), "z$z offline")
             assertEquals(listOf(1f, 1f, 9f), row(Phone(map, emptyList(), online = net)), "z$z, none browsed")
-            // An online source that stores deeper than the map ranks above it.
+            // T572d: an online source that stores deeper than the map has no more in a tile of a zoom the map stores: the map's cells still count.
             val deeper = flat(MergedTerrain.ONLINE, 9f, 15, null)
-            assertEquals(listOf(9f, 9f, 9f), row(Phone(map, emptyList(), browsed = setOf(tile(z)), online = deeper, byDepth = true)), "z$z, online deeper")
+            assertEquals(listOf(1f, 1f, 9f), row(Phone(map, emptyList(), browsed = setOf(tile(z)), online = deeper, byDepth = true)), "z$z, online deeper")
         }
     }
 
@@ -260,7 +265,7 @@ class HeldFirstTest {
             assertEquals(9f, Phone(map(), emptyList(), online = net).read(MercatorWindow(z, x * 256 + 300, y * 256 + 128, 1, 1)).values[0], "z$z, the next tile")
             // One that may be cut fades into the other over the last 300 m of its box.
             assertTrue(row(Phone(map(whole = false), emptyList(), browsed = setOf(tile(z)), online = net)).any { it > 1f && it < 9f }, "z$z, cut")
-            assertEquals(setOf(9f), row(Phone(map(), emptyList(), browsed = setOf(tile(z)), online = flat(MergedTerrain.ONLINE, 9f, 15, null), byDepth = true)), "z$z, online deeper")
+            assertEquals(setOf(1f), row(Phone(map(), emptyList(), browsed = setOf(tile(z)), online = flat(MergedTerrain.ONLINE, 9f, 15, null), byDepth = true)), "z$z, online deeper")
         }
         // Past the zoom the map stores the browsed tile is the deeper.
         val p = Phone(listOf(OneMap("map", 1f, 12, PackBounds(-122.5, 46.0, WebMercator.xToLon(tile(14).second + 0.75, 14), 47.5), wholeTiles = true)), emptyList(), browsed = setOf(tile(14)), online = net)
@@ -268,12 +273,11 @@ class HeldFirstTest {
     }
 
     /**
-     * What it does now, not a rule: two maps whose boxes both cut one tile. A viewed tile there takes nothing from maps that may be
-     * cut: they fade into each other and into it. Of maps whose edge tiles are whole the deeper answers alone in the whole tile,
-     * where without the viewed tile the two are joined.
+     * Two maps whose boxes both cut one tile fade into each other and into what lies past them, whether their edge tiles are whole
+     * or not and whether the tile was viewed online or not (T572d: of whole ones the deeper answered alone once it was).
      */
     @Test
-    fun twoMapsCuttingOneTileAreJoinedButWholeOnesNotOnceItWasViewed() {
+    fun twoMapsCuttingOneTileAreJoinedOnceItWasViewedToo() {
         val (z, x, y) = tile(13)
         fun box(part: Double) = PackBounds(-122.5, 46.0, WebMercator.xToLon(x + part, z), 47.5)
         fun row(whole: Boolean, viewed: Boolean): List<Float> {
@@ -288,7 +292,185 @@ class HeldFirstTest {
         joined(row(whole = false, viewed = true), "cut, viewed")
         joined(row(whole = false, viewed = false), "cut, not viewed")
         joined(row(whole = true, viewed = false), "whole, not viewed")
-        assertEquals(setOf(1f), row(whole = true, viewed = true).toSet(), "whole, viewed")
+        joined(row(whole = true, viewed = true), "whole, viewed")
+    }
+
+    /** What a map of whole edge tiles east of its box: its z9 tile reaches the point, its z10 one does not (`sky-agree`'s place in flight). */
+    private fun pastTheBox(maxZoom: Int = 14, wholeTiles: Boolean = true) =
+        OneMap("map", 1f, maxZoom, PackBounds(-122.5, 46.0, WebMercator.xToLon(tile(9).second + 0.3, 9), 47.5), wholeTiles = wholeTiles)
+
+    private fun point(p: Phone): HeldPoint = heldPoint(FoundTiles(p.held), p.first, p.maps.map { it.held }, lat, lon)
+
+    @Test
+    fun pastAMapsBoxThePointIsReadAtTheZoomOfTheTileThatReachesIt() {
+        assertTrue(lon > pastTheBox().held.source.bounds!!.maxLon)
+        val flown = Phone(listOf(pastTheBox()), emptyList(), browsed = setOf(tile(13)), online = net)
+        assertEquals(13, point(flown).zoom, "a tile viewed there is the deeper")
+        assertEquals(13, point(flown).held)
+        assertEquals(9, point(Phone(listOf(pastTheBox()), emptyList())).zoom, "none viewed: the map's own, by its zoom")
+        // Cut at the box, the tile may hold nothing there: any other comes first.
+        assertEquals(8, point(Phone(listOf(pastTheBox(wholeTiles = false)), emptyList(), browsed = setOf(tile(8)), online = net)).zoom)
+        assertEquals(9, point(Phone(listOf(pastTheBox(wholeTiles = false)), emptyList())).zoom)
+        assertEquals(null, point(Phone(emptyList(), emptyList())).zoom)
+        // Inside a coarser map the two are joined at the finer's box, so past it the coarser is the ground.
+        val both = Phone(listOf(pastTheBox(), OneMap("wide", 2f, 8, PackBounds(-122.6, 45.9, -121.0, 47.6))), emptyList())
+        assertEquals(8, point(both).zoom)
+        assertEquals(2f, both.height(9))
+    }
+
+    @Test
+    fun insideACoarseMapTheViewsReadTheDeeperTilesViewedThereAsThePointDoes() {
+        val p = Phone(listOf(OneMap("map", 1f, 11)), emptyList(), browsed = setOf(tile(13)), viewed = net)
+        assertEquals(13, point(p).zoom)
+        assertEquals(13, p.first.viewZoom(p.sources, lat, lon, 14))
+        assertEquals(9f, p.height(13))
+        assertEquals(11, p.first.viewZoom(p.sources, lat, -121.6, 14), "none viewed there")
+        // While tiles may be fetched, one deeper than the source stores is not a depth to read 30 km round it at.
+        assertEquals(12, Phone(listOf(OneMap("map", 1f, 11)), emptyList(), browsed = setOf(tile(12), tile(13)), online = net).let { it.first.viewZoom(it.sources, lat, lon, 14, viewedTo = 12) })
+    }
+
+    /** The tiles viewed earlier as a source: [value] in those of [tiles] and what lies under them, none shallower than `from`. */
+    private fun viewedTiles(value: Float, vararg tiles: Triple<Int, Int, Int>): (Int) -> ElevationSource {
+        val p = DemPyramid(4, 15, RawElevations) { z, x, y -> if (Triple(z, x, y) in tiles) RawElevations.encode(FloatArray(256 * 256) { value }) else null }
+        val from = HashMap<Int, ElevationSource>()
+        return { z -> from.getOrPut(z) { ElevationSource(MergedTerrain.ONLINE, 15, null) { w -> p.window(w.zoom, w.x0, w.y0, w.width, w.height, z) } } }
+    }
+
+    @Test
+    fun theViewsStandOnTheGroundThePointHasPastAMapsBoxToo() {
+        val map = pastTheBox()
+        val nothing: (Int) -> ElevationSource? = { null }
+        for ((viewedAt, whose) in listOf(8 to 1f, 13 to 9f)) { // coarser than the map's z9 tile there, and deeper
+            val viewed = viewedTiles(9f, tile(viewedAt))
+            val p = Phone(listOf(map), emptyList(), browsed = setOf(tile(viewedAt)), online = viewed(0))
+            assertEquals(maxOf(9, viewedAt), point(p).zoom)
+            for (offline in listOf(false, true)) {
+                val first = HeldFirst(p.held, listOf(map.held), emptyMap(), viewed(0), false, if (offline) nothing else viewed, viewed)
+                val sources = if (offline) listOf(map.held.source) else p.sources
+                val zoom = first.viewZoom(sources, lat, lon, 14)!!
+                assertEquals(14, zoom, "the windows reach into the map")
+                val got = tile(zoom).let { (z, x, y) -> MergedTerrain.read(MercatorWindow(z, x * 256 + 128, y * 256 + 128, 1, 1), sources, first = first).values[0] }
+                assertEquals(whose, got, "z$viewedAt viewed, ${if (offline) "the network no member" else "the network a member"}")
+            }
+        }
+    }
+
+    @Test
+    fun aDeeperTileViewedGoesBeforeACoarserMapUnderAWindowDeeperStill() {
+        val viewed = viewedTiles(9f, tile(13))
+        val p = Phone(listOf(OneMap("map", 1f, 11)), emptyList(), browsed = setOf(tile(13)), viewed = viewed(0))
+        val first = HeldFirst(p.held, p.maps.map { it.held }, emptyMap(), viewed(0), false, { null }, viewed)
+        fun at(z: Int, atLon: Double = lon) = tile(z, atLon).let { (_, x, y) -> MergedTerrain.read(MercatorWindow(z, x * 256 + 128, y * 256 + 128, 1, 1), p.sources, first = first).values[0] }
+        assertEquals(listOf(1f, 9f, 9f), listOf(12, 13, 14).map { at(it) })
+        assertEquals(1f, at(14, -121.6), "none viewed there")
+    }
+
+    /** A map beside the point: its tile of zoom [from] reaches the point, its tiles of the next one do not. */
+    private fun reachingOnlyBy(from: Int) = OneMap(
+        "map", 1f, 14, tile(from + 1).let { (z, x, _) -> (x xor 1).let { beside -> PackBounds(WebMercator.xToLon(beside + 0.2, z), 46.0, WebMercator.xToLon(beside + 0.8, z), 47.5) } }, wholeTiles = true, from = from,
+    )
+
+    @Test
+    fun aMapThatReachesByATileManyZoomsUpIsTheGroundOfTheViewsToo() {
+        for ((from, viewedAt, whose) in listOf(Triple(8, 8, 1f), Triple(8, 7, 1f), Triple(8, 10, 9f), Triple(4, 4, 1f), Triple(4, 7, 9f))) {
+            val what = "the map from z$from, z$viewedAt viewed"
+            val map = reachingOnlyBy(from)
+            val viewed = viewedTiles(9f, tile(viewedAt))
+            val p = Phone(listOf(map), emptyList(), browsed = setOf(tile(viewedAt)), online = viewed(0))
+            assertEquals(maxOf(from, viewedAt), point(p).zoom, what)
+            for (byDepth in listOf(false, true)) {
+                val first = HeldFirst(p.held, listOf(map.held), emptyMap(), viewed(0), byDepth, viewed, viewed)
+                assertEquals(14, first.viewZoom(p.sources, lat, lon, 14), "$what: 6 zooms or more above it")
+                for (z in from + 1..14) { // the Horizon's window, the plan zoom of the Panorama and the viewshed, and the rings
+                    val got = tile(z).let { (_, x, y) -> MergedTerrain.read(MercatorWindow(z, x * 256 + 128, y * 256 + 128, 1, 1), p.sources, onlineByDepth = byDepth, first = first).values[0] }
+                    if (z >= viewedAt) assertEquals(whose, got, "$what, a window of z$z")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun overAMapManyZoomsUpADeeperViewedTileIsTheGroundOfTheViewsToo() {
+        val viewed = viewedTiles(9f, tile(13))
+        val p = Phone(listOf(OneMap("map", 1f, 8)), emptyList(), browsed = setOf(tile(13)), viewed = viewed(0))
+        val first = HeldFirst(p.held, p.maps.map { it.held }, emptyMap(), viewed(0), false, { null }, viewed)
+        assertEquals(listOf(1f, 9f, 9f), listOf(12, 13, 14).map { z -> tile(z).let { (_, x, y) -> MergedTerrain.read(MercatorWindow(z, x * 256 + 128, y * 256 + 128, 1, 1), p.sources, first = first).values[0] } })
+    }
+
+    /** Up from the window's zoom to the first tile of a map or an area, and no further than any of them reaches. */
+    @Test
+    fun aTileOfAViewTakesNoMoreLookupsThanItsAnswerIsZoomsUp() {
+        fun lookups(p: Phone): Int = tile(14).let { (z, x, y) -> p.first(z, x, y); p.first.looked }
+        val far = PackBounds(-110.0, 46.0, -109.0, 47.0)
+        assertEquals(1, lookups(Phone(listOf(OneMap("map", 1f, 14)), emptyList(), online = net)), "a z14 map's own tile")
+        assertEquals(1, lookups(Phone(listOf(OneMap("map", 1f, 8)), emptyList(), browsed = setOf(tile(14)), online = net)), "the tile itself viewed, a z8 map under it")
+        assertEquals(4, lookups(Phone(listOf(OneMap("map", 1f, 11)), emptyList(), online = net)), "a z11 map's")
+        assertEquals(6, lookups(Phone(listOf(pastTheBox()), emptyList(), online = net)), "a map's z9 tile that reaches")
+        assertEquals(7, lookups(Phone(listOf(reachingOnlyBy(8)), emptyList(), online = net)), "a map's z8 tile that reaches")
+        assertEquals(3, lookups(Phone(emptyList(), listOf(Area("area", 2f, 14, to = 12)), online = net)), "an area held to z12")
+        // The map's zoom is needed behind a viewed one too: it says from where on the network may answer before the map.
+        assertEquals(4, lookups(Phone(listOf(OneMap("map", 1f, 11)), emptyList(), browsed = setOf(tile(13)), online = net)), "z13 viewed over a z11 map")
+        assertEquals(1, lookups(Phone(listOf(OneMap("map", 1f, 14, far)), emptyList(), online = net)), "nothing of a map or an area reaches")
+        assertEquals(7, lookups(Phone(emptyList(), listOf(Area("area", 2f, 14, b = far)), online = net)), "an area elsewhere, from z8")
+    }
+
+    /** What the app opens from a map's file (`PackSet`) says that its elevation is whole at the edge, so the door has it before a viewed tile. */
+    @Test
+    fun aMapsFileThatHoldsItsEdgeTilesWholeIsDrawnThereWhateverWasViewed() {
+        val (z, x, y) = tile(9)
+        val root = Files.createTempDirectory("whole").toFile()
+        try {
+            for ((says, how) in listOf(true to HeldTile.How.PICK, false to HeldTile.How.BROWSED)) {
+                val dir = File(root, "$says/${PackSet.PACKS_DIR}").apply { mkdirs() }
+                val w = PmtilesWriter(TileType.PNG)
+                w.addTile(z, x, y, byteArrayOf(1))
+                File(dir, "edge-dem.pmtiles").outputStream().use { o ->
+                    w.finish(ByteSink { o.write(it) }, """{"format":"png","encoding":"terrarium","wholeTiles":$says}""", minLon = -122.5, minLat = 46.0, maxLon = WebMercator.xToLon(x + 0.3, z), maxLat = 47.5)
+                }
+                val packs = PackSet.open(listOf(File(root, "$says")))
+                try {
+                    val maps = packs.holdings()
+                    val cache = Holdings.Holding("cache", Holdings.Kind.CACHE, Holdings.Stored(0, 14), Holdings.Stored(0, 14), cells = { _, tz, tx, ty -> Triple(tz, tx, ty) == Triple(z, x, y) })
+                    val held = HeldTiles(maps, { emptyList() }, { cache }, { _, _ -> byteArrayOf(9) }, sourceSet = true, picks = { key -> Holdings.block(key, maps) }, readMap = { copy, role, tz, tx, ty -> packs.read(copy, role, tz, tx, ty) })
+                    val t = held.read(Holdings.Role.DEM, z, x, y, HeldTiles.HERE)!!
+                    assertEquals(how, t.how, "wholeTiles $says")
+                    assertEquals(says, t.ofMap)
+                    assertEquals(if (says) null else "cache", held.ahead(Holdings.Role.DEM, z, x, y)?.let(held::nameOf), "what goes before the map in the drawing")
+                    // T568: lines, shade and cliff ticks are made from what the same door finds.
+                    val look = PickedElevation.of(listOf(PickedElevation.Window(z, x * 256, y * 256, 256)), z, { it.copy }) { tz, tx, ty -> held.find(Holdings.Role.DEM, tz, tx, ty) }
+                    assertEquals(how, look.at(z, x, y)?.how)
+                    assertEquals(says, PickRule(true, { true }, { _, _, _ -> true }).onlyMaps(look, inside = true), "the maps make the shade there by themselves")
+                } finally {
+                    packs.close()
+                }
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun theDepthAtAPointTakesFewLookups() {
+        fun lookups(p: Phone): Int = FoundTiles(p.held).let { f -> heldPoint(f, p.first, p.maps.map { it.held }, lat, lon); f.asked }
+        assertEquals(2, lookups(Phone(listOf(OneMap("map", 1f, 14)), emptyList())), "inside a z14 map: z15 and its own")
+        assertEquals(1, lookups(Phone(listOf(OneMap("map", 1f, 11)), emptyList(), browsed = setOf(tile(15)), viewed = net)), "a z15 tile viewed")
+        assertEquals(3, lookups(Phone(listOf(pastTheBox()), emptyList(), browsed = setOf(tile(13)), viewed = net)), "in flight, z13 viewed")
+        assertEquals(7, lookups(Phone(listOf(pastTheBox()), emptyList())), "past a box, z9 the first that reaches")
+        assertEquals(16, lookups(Phone(emptyList(), emptyList())), "nothing held")
+        // Points beside each other share them.
+        val p = Phone(listOf(pastTheBox()), emptyList())
+        val f = FoundTiles(p.held)
+        for (i in 0 until 10) heldPoint(f, p.first, p.maps.map { it.held }, lat, lon + i * 0.0005)
+        assertTrue(f.asked <= 9, "${f.asked} for ten points over 400 m")
+    }
+
+    @Test
+    fun aWholeElevationTileAtAMapsEdgeIsDownloadedAllTheSame() {
+        val (z, x, y) = tile(9)
+        val held = Phone(listOf(pastTheBox()), emptyList()).held
+        assertEquals(HeldTile.How.PICK, held.find(Holdings.Role.DEM, z, x, y)?.how)
+        assertFalse(held.mapStores(Holdings.Role.DEM, z, x, y))
+        assertTrue(held.mapStores(Holdings.Role.DEM, z + 2, (x shl 2), (y shl 2) + 1), "one inside its box is not")
     }
 
     @Test

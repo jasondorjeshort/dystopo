@@ -128,10 +128,13 @@ object PackPrecedence {
         return t.maxLon > b.minLon && t.minLon < b.maxLon && t.maxLat > b.minLat && t.minLat < b.maxLat
     }
 
-    /** The archive's copy of the tile is complete: the tile lies inside its box (or it keeps whole tiles and overlaps). */
+    /**
+     * The archive's copy of the tile is complete: the tile lies inside its box (or it keeps whole tiles and overlaps; T572d: elevation
+     * ones too, [wholeElevation]). The lines and shades made over a map's elevation ([PackRoleZooms.CONTOUR]) end at its box all the same.
+     */
     fun contains(c: PackCoverage, z: Int, x: Int, y: Int, role: PackRoleZooms): Boolean {
         if (!overlaps(c, z, x, y, role)) return false
-        if (c.wholeTiles && role == PackRoleZooms.VECTOR) return true
+        if (c.wholeTiles && role != PackRoleZooms.CONTOUR) return true
         val t = tileBounds(z, x, y)
         val b = c.bounds
         val e = EDGE_EPS_DEG

@@ -340,6 +340,29 @@ class HoldingsTest {
         assertEquals(listOf("wide", "cache", "fine"), names(listOf(map("fine", fineBox, 14, 14), cache, map("wide", wideBox, 13, 11))))
     }
 
+    // T572d
+    @Test
+    fun theDepthAtAPointIsTheDeepestZoomAtWhichAHeldTileCountsThere() {
+        fun depth(vararg tiles: Pair<Int, Holdings.PointTile>, inBox: Int? = null, viewedTo: Int = 15, cap: Int = 15) = Holdings.pointDepth(cap, inBox, viewedTo) { tiles.toMap()[it] }
+        val (area, viewed, map, cut) = Holdings.PointTile.entries
+        assertEquals(null, depth())
+        assertEquals(14, depth(inBox = 14))
+        assertEquals(12, depth(inBox = 14, cap = 12))
+        // Past a map's box: the zoom of its tile that reaches the point, and a tile viewed there where it is the deeper.
+        assertEquals(9, depth(9 to map, 8 to map))
+        assertEquals(13, depth(13 to viewed, 9 to map))
+        assertEquals(9, depth(9 to map, 8 to viewed))
+        assertEquals(11, depth(12 to map, inBox = 11), "inside another map: the two are joined at the finer's box")
+        // One its box cuts may hold nothing there: after every other, and only then.
+        assertEquals(8, depth(9 to cut, 8 to viewed))
+        assertEquals(9, depth(9 to cut, 8 to cut))
+        // Inside a coarse map.
+        assertEquals(13, depth(13 to viewed, inBox = 11))
+        assertEquals(15, depth(15 to area, 13 to viewed, inBox = 14))
+        assertEquals(12, depth(13 to viewed, 12 to viewed, inBox = 11, viewedTo = 12))
+        assertEquals(11, depth(13 to viewed, inBox = 11, viewedTo = 12))
+    }
+
     @Test
     fun thePointZoomIsTheDeepestMapHoldingItAndTheOnlineSourceBehindItsInput() {
         assertEquals(14, Holdings.pointZoom(listOf(11, 14), listOf(11, 14), 15, onlineByDepth = false, cap = 14))
@@ -348,6 +371,9 @@ class HoldingsTest {
         assertEquals(14, Holdings.pointZoom(emptyList(), listOf(14), 12, onlineByDepth = false, cap = 14), "past the boxes, inside a map's tiles")
         assertEquals(12, Holdings.pointZoom(emptyList(), emptyList(), 12, onlineByDepth = false, cap = 14))
         assertEquals(null, Holdings.pointZoom(emptyList(), emptyList(), null, onlineByDepth = false, cap = 14))
+        assertEquals(13, Holdings.pointZoom(listOf(11), listOf(11, 14), 12, onlineByDepth = false, cap = 14, held = 13), "T572d: no coarser than what is held at the point")
+        assertEquals(14, Holdings.pointZoom(emptyList(), listOf(14), null, onlineByDepth = false, cap = 14, held = 9), "past the box the windows reach into the map")
+        assertEquals(14, Holdings.pointZoom(emptyList(), emptyList(), null, onlineByDepth = false, cap = 14, held = 15))
         val h = pair(chosenWide = true)
         val on = Online(14, true, true, demMaxZoom = 12)
         assertEquals(14, Holdings.readZoom(h, on, summit.first, summit.second, 14))

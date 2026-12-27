@@ -175,7 +175,10 @@ class HeldTiles(
      */
     fun mapStores(role: Holdings.Role, z: Int, x: Int, y: Int, grounds: List<io.github.jasondorjeshort.dystopo.packs.PackBounds> = emptyList()): Boolean =
         onlyMaps.any { m ->
-            when (Holdings.tile(role, z, x, y, listOf(m), null).members.firstOrNull()?.how) {
+            val how = Holdings.tile(role, z, x, y, listOf(m), null).members.firstOrNull()?.how
+            // T572d: an elevation tile the map's box cuts is downloaded as before, though the map's own may be whole.
+            val cut = role == Holdings.Role.DEM && how == Holdings.How.STORES && m.stored(role)?.bounds?.let { io.github.jasondorjeshort.dystopo.packs.PackPrecedence.atEdge(it, z, x, y) } == true
+            when (if (cut) Holdings.How.EDGE else how) {
                 Holdings.How.STORES -> true
                 Holdings.How.EDGE -> {
                     val s = m.stored(role)

@@ -240,6 +240,35 @@ class MergedTerrainTest {
         assertEquals(ordered, MergedTerrain.putFirst(ordered, emptyList(), onlineByDepth = true))
     }
 
+    /** T572d: at a zoom the map stores a source that stores deeper has no more in the tile; past the map's depth it does. */
+    @Test
+    fun theOnlineSourceCountsNoDeeperThanTheWindow() {
+        val map = source("map", 12, wideBox, 1f)
+        val net = source("net", 15, null, 3f)
+        val held = ElevationSource(MergedTerrain.ONLINE, 15, null, whole = true) { null }
+        for ((zoom, names) in listOf(11 to listOf("map", "net"), 12 to listOf("map", "net"), 13 to listOf("net", "map"))) {
+            assertEquals(names, MergedTerrain.order(listOf(map, net), onlineByDepth = true, zoom = zoom).map { it.name }, "z$zoom")
+            assertEquals(names, MergedTerrain.putFirst(listOf(map, net), listOf(map), onlineByDepth = true, zoom = zoom).map { it.name }, "z$zoom, the map first")
+            // Held cells answer a shallower window as the mean of their own, at their own depth.
+            assertEquals(held, MergedTerrain.order(listOf(map, held), onlineByDepth = true, zoom = zoom).first(), "z$zoom, held")
+        }
+        fun cell(z: Int) = MercatorWindow(z, (WebMercator.lonToX(-121.76, z) * 256).toInt(), (WebMercator.latToY(46.85, z) * 256).toInt(), 1, 1)
+        assertEquals(listOf(1f, 3f), listOf(12, 13).map { MergedTerrain.read(cell(it), listOf(map, net), onlineByDepth = true).values[0] })
+    }
+
+    /** T572d: a tile past every box is asked about where a map's wide tiles reach it, and no further. */
+    @Test
+    fun aTilePastTheBoxesThatAMapReachesIsAskedAbout() {
+        val asked = ArrayList<Pair<Int, Int>>()
+        val ask = { _: Int, x: Int, y: Int -> asked += x to y; emptyList<ElevationSource>() }
+        val fine = source("fine", 14, fineBox, 2f, reach = MergedTerrain.wholeTileReach(fineBox, 8))
+        MergedTerrain.read(window(46.5, -121.75, size = 16), listOf(fine, source("net", 14, null, 3f)), first = ask)
+        assertTrue(asked.isNotEmpty())
+        asked.clear()
+        MergedTerrain.read(window(40.0, -100.0, size = 16), listOf(fine, source("net", 14, null, 3f)), first = ask)
+        assertTrue(asked.isEmpty(), "$asked")
+    }
+
     @Test
     fun aWindowCutByTheOrderReadsAsItDoesWhole() {
         // The same order in every tile, said with lists that differ: the values and the 300 m fade are the same.
@@ -268,5 +297,34 @@ class MergedTerrainTest {
         val net = source("net", 14, null, 3f)
         val g = MergedTerrain.read(MercatorWindow(z, x * 256, y * 256, 256, 256), listOf(map, net)) { _, _, _ -> listOf(net) }
         assertTrue(g.values.all { it == 3f })
+    }
+
+    /** T572d: past its box, a map whose whole tiles go first is read once: what is missing after that it does not have. */
+    @Test
+    fun aMapAskedFirstPastItsBoxIsNotReadTwiceForTheSameCells() {
+        val (x, y) = tileAt(46.60, -121.70)
+        val w = MercatorWindow(z, x * 256, y * 256, 64, 64) // one tile, past the box, within the map's reach
+        val asked = ArrayList<MercatorWindow>()
+        val split = w.lonAt(32) // the map's file has the west half alone
+        val fine = source("fine", 14, fineBox, 2f, reach = MergedTerrain.wholeTileReach(fineBox, 8), asked = asked) { _, lon -> lon < split }
+        val wide = ElevationSource("fine", 10, fineBox, fine.reach, whole = true, read = fine.read)
+        val g = MergedTerrain.read(w, listOf(fine)) { _, _, _ -> listOf(wide) }
+        assertEquals(List(64 * 64) { k -> if (k % 64 < 32) 2f else Float.NaN }, g.values.toList())
+        assertEquals(64 * 64, asked.sumOf { it.width * it.height }, "each cell asked of the map once: ${asked.map { "${it.width}x${it.height}" }}")
+    }
+
+    /** T572d: and a map that did not go first still fills from its reach what the first one lacks. */
+    @Test
+    fun aMapNotAskedFirstStillFillsFromItsReach() {
+        val (x, y) = tileAt(46.60, -121.70)
+        val w = MercatorWindow(z, x * 256, y * 256, 64, 64)
+        val split = w.lonAt(32)
+        val reach = MergedTerrain.wholeTileReach(fineBox, 8)
+        val fine = source("fine", 14, fineBox, 2f, reach = reach)
+        val other = source("other", 14, fineBox, 5f, reach = reach) { _, lon -> lon < split }
+        val wide = ElevationSource("other", 10, fineBox, reach, whole = true, read = other.read)
+        val g = MergedTerrain.read(w, listOf(fine, other)) { _, _, _ -> listOf(wide) }
+        assertEquals(List(64 * 64) { k -> if (k % 64 < 32) 5f else 2f }, g.values.toList())
+        assertTrue(MergedTerrain.read(w, listOf(fine)) { _, _, _ -> emptyList() }.values.all { it == 2f }, "nothing named first")
     }
 }

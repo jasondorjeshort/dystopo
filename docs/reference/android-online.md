@@ -113,7 +113,8 @@ Tiles stay keyed by the server's address. `/version` also names the server itsel
 `areas/BlockPick.kt`, app `HeldPicks.kt`). Which copy the phone uses is decided once per block (map: a z11 tile with what is
 under it; elevation: a z13 tile) and layer, from the tiles each copy holds whole: complete to the deepest zoom, then the better
 schema (elevation: the deepest zoom the copy stores), then the newer data, then the key. A map's tiles are those its directory
-lists inside its box (one clipped at the edge is drawn, never counted); an area's are the tiles of its cells that are on the
+lists inside its box (one clipped at the edge is drawn, never counted; T572d: an elevation map's that the box cuts counts too where the
+file holds its edge tiles whole, `PackPrecedence.wholeElevation`, so it goes before a browsed one; the downloads fetch such a tile as before); an area's are the tiles of its cells that are on the
 phone, whatever its download's state, so nothing by its outline nor what it skipped for a map. A copy is one source, layer and
 version, so an update still running is a copy beside the old one and takes a block over when it is complete there. T569: a map's
 elevation has one date, its DEM file's time (`PackSet.Region.dateMs`: the archive names no date of its data, and a copy without one
@@ -215,8 +216,8 @@ name, and the old tile is found again if the old elevation comes back before it 
   the phone holds. Tiles from the maps alone and from the online source alone are kept as before, so no warm-up is lost.
 - **What waits for the network** (`PickRule`): the looks never do. A tile whose own ground the maps have is made at once from what is held,
   though cells past the map, beside its ground, are not on the phone yet: `h` after its name, and no fade toward them. Any other tile
-  that misses elevation outside the maps asks for it and waits, as before T568. A map's edge tile looked at online too is still the map's
-  while its bytes are the same: known from T602's comparison (`ServedTiles.knownMapsOwn`), never read for an ask, and not looked up where no map is. After a start of the
+  that misses elevation outside the maps asks for it and waits, as before T568. A map's edge tile looked at online too is still the map's:
+  always where its file holds its edge tiles whole (T572d: the door has the map's first), else while its bytes are the same: known from T602's comparison (`ServedTiles.knownMapsOwn`), never read for an ask, and not looked up where no map is. After a start of the
   app, and after a copy was written again with another size (sharpened), it counts as another's until the look every 2 s has compared it.
 - **Not kept:** a tile made while its elevation changed (each tile really read, a fetched one too, must be the one the look after the making names),
   or from a tile whose file was gone or that will be sharpened, or one that read none of the elevation held under it. The first is noted
