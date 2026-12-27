@@ -5,6 +5,8 @@
 # T612: kind `measure` gives the measuring build instead (the release's settings, debug routes on, an app of its own;
 # androidApp/build.gradle.kts), as measure-apk-<commit>. A run by a push builds both, and only a push that changes this file
 # makes one: after a later push the branch's head has no APK until this file is on main and tools/ci-apk.sh can start it.
+# GitHub checks a started run's inputs against main's copy of this file, whatever commit it builds: while main's has no `kind`,
+# a start with it is refused (HTTP 422, "Unexpected inputs provided"), and only such a push gives a measuring build.
 name: Debug APK
 run-name: ${{ inputs.kind || 'debug' }} APK ${{ inputs.commit || github.sha }}
 
