@@ -150,6 +150,12 @@ object AreaDownload {
             if (j != null && Areas.get(j.id)?.let { RoadsRows.isRoadsRow(it) } != true) ownJob = j // T434
         }
 
+    /** The area at work now, an automatic refresh's too, until its record is written; null: none. Memory only: asked for every tile. */
+    val at: String? get() = job?.takeIf { it.running }?.id
+
+    /** The areas whose tiles may change now ([changing]). */
+    internal fun areasChanging(): List<Areas.Record> = at.let { at -> runCatching { Areas.list }.getOrDefault(emptyList()).filter { changing(it, at) } }
+
     /** T434: the last download of an area that is no roads row; `GET /areas/download` reports it while the rows its tap queued run. */
     @Volatile private var ownJob: Job? = null
 

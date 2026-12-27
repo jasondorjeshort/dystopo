@@ -1506,7 +1506,8 @@ def box_ring(bbox):
 
 
 def scr_download_card_over(c):
-    """T369, T574: the Download card in direct mode over a 1 degree box at Mount Rainier (`POST /areas/draw?ring=`): full detail,
+    """T369, T574: the Download card in direct mode over a 1 degree box at Mount Rainier (`POST /areas/draw?ring=`) at Medium
+    (at Full its 2.8 GB of whole blocks is past the 2 GB offline budget, whose refusal stands in the sentence's place),
     over the public map source's 3,000 tiles per tap: the sentence that says how many taps it takes, over Download
     (checked: `GET /areas/picker` `taps`, `tapsLine`). Planned only, nothing fetched. Pinned as download-card's: the
     readout reset and a fresh fix at Paradise (no climb left by an earlier screen's fixes); the server and the phone's own
@@ -1514,7 +1515,8 @@ def scr_download_card_over(c):
     direct_mode(c)
     c.srv.ok("POST", "/readout/reset")
     c.srv.ok("POST", f"/location?lat={PARADISE[0]}&lon={PARADISE[1]}&accuracy=8")
-    j = c.srv.ok("POST", f"/areas/draw?ring={box_ring(OVER_CAP_BOX)}&map=1&wait=60000", timeout=120.0) or {}
+    c.srv.ok("POST", f"/areas/draw?ring={box_ring(OVER_CAP_BOX)}&map=1&wait=60000", timeout=120.0)
+    j = c.srv.ok("POST", "/areas/picker?detail=medium&wait=60000", timeout=120.0) or {}
     if (j.get("taps") or 1) < 2 or not j.get("tapsLine") or not j.get("canDownload"):
         raise RuntimeError(f"the card is not over the cap: taps {j.get('taps')}, button {j.get('button')}, refusal {j.get('refusal')}, cap {json.dumps(j.get('cap'))}")
     time.sleep(1.5)

@@ -963,7 +963,7 @@ class CapSrv:
             return {"server": "http://10.0.2.2:8765"}
         if path == "/firstrun/direct":
             return {"enabled": False}
-        if path.startswith("/areas/draw?ring="):  # T573b: over the cap the card says how many taps it takes
+        if path.startswith("/areas/picker?detail=medium"):  # T573b: over the cap the card says how many taps it takes
             return {"taps": 3 if self.over else 1, "tapsLine": "so it takes about 3 taps" if self.over else None, "button": "Download", "canDownload": True, "refusal": None}
         if path.startswith("/routes?"):
             return {"id": "r-1"}
@@ -986,6 +986,7 @@ try:
     paths = [p for _m, p in cs.calls]
     assert paths[2:4] == ["/settings?server=", "/firstrun/direct?on=1"], paths
     assert "/areas/draw?ring=46.35,-122.26;46.35,-121.26;47.35,-121.26;47.35,-122.26&map=1&wait=60000" in paths, paths
+    assert paths[-1] == "/areas/picker?detail=medium&wait=60000", paths  # T574: at Full the budget's refusal stands in the sentence's place
     cs.calls.clear()
     cap["download-card-over"][2](cctx)
     assert cs.calls[0] == ("POST", "/areas/picker/close") and ("POST", "/settings?server=http%3A%2F%2F10.0.2.2%3A8765") in cs.calls \

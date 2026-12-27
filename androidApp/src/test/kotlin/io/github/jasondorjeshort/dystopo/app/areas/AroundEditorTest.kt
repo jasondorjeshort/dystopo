@@ -123,6 +123,20 @@ class AroundEditorTest {
         assertEquals("Part of this area is on this phone at full detail", AreaPicker.heldLineOf(summary(plan(60 * mb), AreaFetch(700, 60 * mb, 1_414, 714, true), held = held(0.5))))
     }
 
+    /** Main's rule (T343): a map that holds all of the box at less detail is told, though none of the area's own tiles are here. */
+    @Test
+    fun aCoarserMapUnderTheWholeShapeIsTold() {
+        val box = PackBounds(-121.80, 46.80, -121.70, 46.90)
+        fun line(vararg of: Pair<PackBounds, Int>): String? {
+            val held = HeldHere.held(box, HeldHere.Ask(DETAIL_FULL, false), of.mapIndexed { i, (b, z) -> HeldHere.Holding("m$i", HeldHere.Kind.MAP, b, z, z, routing = true) })
+            return AreaPicker.heldLineOf(summary(plan(60 * mb), AreaFetch(1_414, 128 * mb, 1_414, 0, true), held = held))
+        }
+        assertEquals("On this phone at low detail", line(box to 12))
+        val west = PackBounds(-121.80, 46.80, -121.75, 46.90)
+        assertEquals("On this phone at low detail", line(west to 14, box to 12), "a finer one beside the shape does not hide it")
+        assertNull(line(west to 12), "half the box, none of the shape")
+    }
+
     @Test
     fun onlyThisVeryAreaSavedAndDoneIsAlreadyKept() {
         val whole = AreaFetch(0, 0, 40, 40, true)

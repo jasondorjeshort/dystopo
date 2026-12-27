@@ -1603,11 +1603,12 @@ def t600_stub():
     srv, port, log = t356_stub()
     dem = t356_png(10, 0, 0)
     base = srv.RequestHandlerClass
-    state = {"version": "a", "y": 1000, "ref": "S1", "delay": 0.0, "osm": 0}
+    state = {"version": "a", "y": 1000, "ref": "S1", "delay": 0.0, "osm": 0, "t0": time.time(), "log": []}  # log: each request, seconds and path
 
     class H(base):
         def do_GET(self):
             p = self.path.split("?")[0]
+            state["log"].append([round(time.time() - state["t0"], 2), p])
             if p == "/version":
                 return self.reply(200, json.dumps({"dem": "1", "osm": state["version"]}).encode(), "application/json")
             if re.match(r"^/osm/\d+/\d+/\d+\.pbf$", p):
@@ -1630,6 +1631,37 @@ def t600_ask(dev, z, x, y, tag=None):
             return r.status, r.read(), r.headers.get("ETag")
     except urllib.error.HTTPError as e:
         return e.code, b"", e.headers.get("ETag")
+
+
+def t600_default(dumpsys):
+    """The phone's default network in `dumpsys connectivity`: (its number, its transport, whether it is validated); None without one."""
+    import re
+    m = re.search(r"Active default network: (\d+)", dumpsys)
+    if not m:
+        return None
+    line = next((s for s in dumpsys.splitlines() if "NetworkAgentInfo{" in s and re.search(rf"network\{{{m.group(1)}\}}", s)), "")
+    return m.group(1), "wifi" if re.search(r"ni\{WIFI|Transports: WIFI", line) else "other", "VALIDATED" in line
+
+
+def t600_settled(dev, stub, wait_s=90.0):
+    """Waits until the phone's network stands still: Wi-Fi (the emulator's own) the validated default for 5 s, and one tile request of the
+    app at the stub since. A download that starts as Android goes over from mobile data to Wi-Fi is paused by the app within half a second."""
+    t0, since, last, n = time.time(), None, None, 0
+    while time.time() - t0 < wait_s:
+        _, out = dev.shell("dumpsys connectivity", timeout=30)
+        last = t600_default(out)
+        if not last or last[1:] != ("wifi", True):
+            since = None
+        elif since is None or since[0] != last[0]:
+            since = (last[0], time.time())
+        elif time.time() - since[1] >= 5.0:
+            before, n = stub["osm"], n + 1
+            dev.call("/online/retry", "POST")
+            t600_ask(dev, 14, 100, 5000 + n + int(t0) % 3000)  # far from the area, another tile each time
+            if stub["osm"] > before:
+                return {"ok": True, "network": last, "seconds": round(time.time() - t0, 1)}
+        time.sleep(1.0)
+    return {"ok": False, "network": last, "seconds": round(time.time() - t0, 1)}
 
 
 def t600_collect(dev, raw_dir):
@@ -1671,6 +1703,7 @@ def t600_collect(dev, raw_dir):
         dev.call("/online/cache/clear", "POST", timeout=120)
         dev.call("/settings?server=" + urllib.parse.quote(f"http://10.0.2.2:{port}", safe=""), "POST")
         time.sleep(3.0)
+        out["settled"] = [t600_settled(dev, stub)]
         _, started, err = dev.call(f"/areas/download?ring={T600_RING}&detail=full&name={T600_AREA}", "POST", timeout=60)
         area_id = get(started, "download", "id") or get(started, "queued")
         out["download"] = dict(ended(), id=area_id, startError=err)
@@ -1688,12 +1721,13 @@ def t600_collect(dev, raw_dir):
                 row["tilePathServes"] = get(h, "vector", "tilePathServes")
             out["tiles"].append(row)
         fx.network(dev, True)
-        time.sleep(3.0)
+        out["settled"].append(t600_settled(dev, stub))
         out["unchanged"] = dict(again(), **ended())
         # The area's tiles change, one every 0.2 s, while the edge tile is asked for with the tag it got.
         stub.update(version="b", y=3000, ref="S2", delay=0.2)
         dev.restart()  # the source's version is read at the start
         time.sleep(5.0)
+        out["settled"].append(t600_settled(dev, stub))
         z, x, y = t356_tile(12, lat, lon)
         tag = [None]
 
@@ -1715,6 +1749,7 @@ def t600_collect(dev, raw_dir):
         except Exception as e:
             out["restoreError"] = f"{type(e).__name__}: {e}"[:300]
         srv.shutdown()
+    out["requests"] = stub["log"]
     if raw_dir:
         with open(os.path.join(raw_dir, "edge-trails.json"), "w", encoding="utf-8", newline="\n") as fh:
             json.dump(out, fh, indent=1)
@@ -1731,6 +1766,9 @@ def t600_assertions(table):
             out.append({"what": f"T600:{k}", "error": t[k]})
     if t.get("error"):
         return out
+    for s in t.get("settled") or []:
+        if not s.get("ok"):
+            out.append({"what": "T600:network-unsettled", "settled": s})
     if get(t, "download", "state") != "done":
         out.append({"what": "T600:download", "download": t.get("download")})
     fine = fx.MAPS[1]["name"]

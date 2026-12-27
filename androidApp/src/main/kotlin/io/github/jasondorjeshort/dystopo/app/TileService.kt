@@ -784,12 +784,12 @@ class TileService(
         return under.map { (z, x, y) -> packs.demFor(z, x, y)?.let { identities[it] } ?: return null }.joinToString(",", "made:")
     }
 
-    /** The areas being downloaded now: what answers a tile may change. */
-    private fun running() = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.list }.getOrDefault(emptyList()).filter { it.state == "downloading" && it.pack == null && it.opaque == null }
+    /** The areas a pass is under way over, a first download, an Update or an automatic refresh: what answers a tile may change. */
+    private fun running() = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.areasChanging()
 
     /**
      * Tile z/x/y of [kind] as [make] answers it, or 304 where [asked] (the map's `If-None-Match`) names the copy that still
-     * answers it. A copy's tag is only given while an area is being downloaded; an answer that names none tells an ask with a tag so ([ServedTiles.NO_TAG]).
+     * answers it. A copy's tag is only given while an area is being downloaded or updated; an answer that names none tells an ask with a tag so ([ServedTiles.NO_TAG]).
      */
     fun answer(kind: String, z: Int, x: Int, y: Int, asked: String?, make: () -> TileResult): TileResult = answers.answer(kind, z, x, y, asked, make)
 
@@ -807,7 +807,7 @@ class TileService(
         return listOf(Triple(t.z, t.x, t.y)).map { (z, x, y) -> copyNow(Holdings.Role.DEM, z, x, y)?.takeIf { !it.startsWith(HeldTiles.MAP_COPY) }?.let { OnlineService.get().heldReader.stamp(it, z, x, y, "png") } ?: 0L }
     }
 
-    /** An area is being downloaded over the view. */
+    /** An area is being downloaded or updated over the view. */
     fun downloadingInView(): Boolean = running().any { r -> val a = r.area.bounds; MapViewport.current?.let { v -> a.minLon < v.maxLon && v.minLon < a.maxLon && a.minLat < v.maxLat && v.minLat < a.maxLat } ?: true }
 
     @Volatile private var lookedAt = -1L // a new service looks at what is drawn already: its maps may be others
