@@ -42,4 +42,4 @@ search, of the app, or of the emulator?
    (`kill -3 <pid>`, then `/data/anr`), `/proc/pressure`, a screenshot and the emulator's private bytes. T578b's run does this.
 2. `tools/areas-part.py` does it by itself when a route times out (not built yet; T568's run has a script that does).
 3. A boot counts as good only when a real screenshot has come and no `am_anr` names the system UI; else the emulator is booted
-   again. T568's run does this now. It belongs in the shared boot of `tools/sweep.ps1` before the block alpha's sweep.
+   again. T568's run does this now. Built in T610 for every boot of `tools/sweep.ps1`'s own emulator (`Test-Boot`).
