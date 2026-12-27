@@ -224,11 +224,13 @@ class RemoveFigureTest {
     @Test
     fun theNeighboursAreCountedAnew() {
         val ph = phone()
-        val gone = ph.asked(rec("a", 330.3, 720.3, 331.7, 720.7))
+        val a = rec("a", 330.3, 720.3, 331.7, 720.7)
         val b = rec("b", 332.3, 720.3, 332.7, 720.7)
         val waits = b.copy(id = "w", raise = Areas.Record.Raise(8, 14, 13, deferred = true))
-        val far = rec("f", 340.3, 720.3, 341.7, 720.7)
+        val far = rec("f", 400.3, 720.3, 401.7, 720.7)
         val old = b.copy(id = "o", blocksOnly = false)
+        val left = listOf(b, waits, far)
+        val gone = ph.list.letsGo(left + a, left, a.id, ReleaseLog.Kind.REMOVE) // as the act writes it down: the overview that the far one asks for too is not in it
         assertEquals(listOf("b", "w"), countedAnew(listOf(b, waits, far, old), gone, ph.wants).map { it.id })
     }
 
