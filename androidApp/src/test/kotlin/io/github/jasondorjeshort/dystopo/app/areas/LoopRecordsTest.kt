@@ -97,7 +97,10 @@ internal class LoopRecordsTest {
         override fun want(r: Areas.Record) = Want(r.id, r.name, r.createdAt, asks)
         override fun pending(id: String) = gate
         override fun files(id: String): BlockSet? = null
-        override fun cost(r: Areas.Record) = cost
+
+        /** While what it takes is counted, and nobody holds the list. */
+        var counting: () -> Unit = {}
+        override fun cost(r: Areas.Record) = cost.also { counting() }
         override fun held(r: Areas.Record) = held.also { count() }
         override fun estimate(r: Areas.Record) = 900L.also { count() }
         override fun versions() = mapOf("home" to mapOf("osm" to version))
@@ -179,6 +182,20 @@ internal class LoopRecordsTest {
         assertNotNull(a.kept)
         assertNull(a.asked)
         assertFalse(a.askable || a.resumes || a.refreshes)
+    }
+
+    /** T576: stopped, continued and finished, a new area stays one and is never said to hold what an older app fetched; an older one stays that. */
+    @Test
+    fun aNewAreaStaysNewThroughItsRuns() {
+        for (made in listOf(true, false)) {
+            val p = phone(rec("partial", bytes = 5).copy(madeInBlocks = made))
+            assertEquals(made, p.pass(Reconciler.Reason.NETWORK, left = 3, fetched = 2, tap = true)!!.madeInBlocks)
+            assertEquals(made, p.pass(Reconciler.Reason.CANCELLED, left = 3, tap = true)!!.madeInBlocks)
+            val done = p.pass(Reconciler.Reason.DONE, tap = true)!!
+            assertEquals("done" to made, done.state to done.madeInBlocks)
+            assertEquals(made, p.pass(Reconciler.Reason.DONE, tap = true)!!.madeInBlocks, "an update")
+            assertEquals(!made, "a" in p.book.marks)
+        }
     }
 
     @Test

@@ -9,7 +9,7 @@ import kotlin.math.abs
 
 /**
  * T462 (ADR 0079 item 7 and its amendment of 2026-12-05; the pure parts of T445, T445b and T447b): the polygon editor's rules,
- * pure. Nothing in the app calls them yet: T575 takes the adds, frees and refusals. T574 took the vehicle rule out (a pack or tiles):
+ * pure. T575: the app's editor of a saved area asks [namedOf] alone; its figures and refusals are by blocks (the app's `AreaEdit.kt`). T574 took the vehicle rule out (a pack or tiles):
  * every shape downloads as an area of tiles (ADR 0089 item 12). Every reason here is a value the app turns into its own words (ADR 0031); none is a string.
  *
  * - **An edit's size** ([editSize]): what the edit adds (the edited want's own fetch, [WantUnion.fetchOf]: its cells less the

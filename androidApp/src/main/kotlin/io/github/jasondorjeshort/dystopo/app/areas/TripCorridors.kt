@@ -226,16 +226,17 @@ object TripCorridors {
             for ((p, want) in wants) if (join(p, want)) joined += p.id
             val todo = wants.filter { (p, want) ->
                 val mine = Areas.all().filter { p.id in Areas.tripsFor(it) }
+                val id = Areas.idOf(want) // T573c: an earlier release's corridor may have an id its shape does not have
                 // T136: an old corridor left unpinned by an edit is not current (an edit back to its shape makes it again).
                 // T151: "downloading" counts only while its job runs (a record left so by an ended process is repaired at start
                 // to partial, and the resume check carries it on from its cursor).
-                mine.none { it.id == want.id && (it.pinned || (it.state == "downloading" && AreaDownload.isUnderWay(it.id))) }.also { if (!it) { current++; tapped -= p.id } } // T369: a current corridor spends a tap left over (Pin)
+                mine.none { it.id == id && (it.pinned || (it.state == "downloading" && AreaDownload.isUnderWay(it.id))) }.also { if (!it) { current++; tapped -= p.id } } // T369: a current corridor spends a tap left over (Pin)
             }
             // T136: a trip whose corridor is current but was left downloading by a superseded run ([make]) drops its old ones once that is done.
             for ((p, want) in wants) {
                 if (todo.any { it.first.id == p.id }) continue
-                val now = Areas.get(want.id) ?: continue
-                val old = Areas.all().filter { p.id in Areas.tripsFor(it) && it.id != want.id && it.pack == null && (!it.pinned || Areas.othersAskFor(it, p.id)) }
+                val now = Areas.of(want) ?: continue
+                val old = Areas.all().filter { p.id in Areas.tripsFor(it) && it.id != now.id && it.pack == null && (!it.pinned || Areas.othersAskFor(it, p.id)) }
                 if (old.isEmpty()) continue
                 if (!now.isWhole) { if (AreaDownload.isUnderWay(now.id)) afterDownload(now.id); continue } // T573a: the old one stays until the new one is there
                 for (s in old) runCatching { Areas.endTrips(s.id, setOf(p.id)) }.onSuccess { released++ }
@@ -264,7 +265,7 @@ object TripCorridors {
 
     /** T573c: [p] asks for [want] too, which another ask has on the phone or on its way: no tap and no request for it. False: it is not there, or [p]'s already. */
     private fun join(p: RoutePlan, want: AreaOfInterest): Boolean {
-        val r = Areas.get(want.id)?.takeIf { it.id == want.id && it.pack == null && p.id !in Areas.tripsFor(it) } ?: return false
+        val r = Areas.of(want)?.takeIf { it.pack == null && p.id !in Areas.tripsFor(it) } ?: return false
         if (!r.pinned && !AreaDownload.isUnderWay(r.id)) return false
         Areas.joinTrip(r.id, p.id)
         refusals.remove(p.id)
@@ -278,7 +279,8 @@ object TripCorridors {
         // T369: no server set, a corridor starts only on the user's tap; until then it is offered, nothing else touched.
         if (!corridorMayStart(AreaDownload.direct(), p.id in tapped)) return offer(p, want)
         // end T369
-        val stale = Areas.all().filter { p.id in Areas.tripsFor(it) && it.id != want.id && it.pack == null }
+        val id = Areas.idOf(want)
+        val stale = Areas.all().filter { p.id in Areas.tripsFor(it) && it.id != id && it.pack == null }
         val its = stale.filter { Areas.isOnlyFor(it, p.id) } // T573c: one that others ask for goes on as it is
         refusals[p.id]?.let { f ->
             if (f.areaId == want.id && f.budgetMb == AppSettings.pinnedCacheMb && Areas.budgetBytes() >= f.pinnedBytes) return "refused (unchanged)"
@@ -313,8 +315,8 @@ object TripCorridors {
         }
         // T136: a newer ask (the trip edited again, another trip saved) ends the wait; the download goes on, and the next run
         // either finds it current (its old corridors go when it is done) or cancels it as stale.
-        if (waitFor(want.id, orPending = true)) return "superseded"
-        val done = Areas.get(want.id)
+        if (waitFor(id, orPending = true)) return "superseded"
+        val done = Areas.get(id)
         if (done == null) {
             setNote(p.id, AreaDownload.job?.error ?: "the download did not finish")
             return "gone: ${AreaDownload.job?.state}"
@@ -391,7 +393,7 @@ object TripCorridors {
         val recs = Areas.list.filter { tripId in Areas.tripsFor(it) && it.pack == null }
         val width = AppSettings.tripCorridorM
         val want = wantId(p, width)
-        val r = recs.firstOrNull { it.id == want } ?: recs.firstOrNull { it.pinned } ?: recs.firstOrNull()
+        val r = recs.firstOrNull { it.id == want } ?: recs.firstOrNull { it.pinned && it.area.id == want } ?: recs.firstOrNull { it.pinned } ?: recs.firstOrNull()
         val job = AreaDownload.job?.takeIf { j -> r != null && j.id == r.id && j.running }
         return corridorStatus(
             width, tripId in notKept, tripId in queued, notes[tripId],

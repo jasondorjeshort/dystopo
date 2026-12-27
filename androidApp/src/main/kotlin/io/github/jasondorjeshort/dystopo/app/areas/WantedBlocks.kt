@@ -76,6 +76,24 @@ internal class WantedBlocks(
     @Synchronized
     fun most(of: List<Areas.Record>): BlockSet = of.filter { it.pack == null && !Areas.peakNames(it) }.fold(BlockSet.EMPTY) { all, r -> all.plus(askOf(r).reach) }
 
+    // T575
+    /**
+     * The blocks that the loop asks for by the area [record] of [before] and by none of [after], the list once its shape is changed or it is gone (T576). Of
+     * one that is gone and may hold whole cells itself, all that it may have brought: no other entry names what lies beyond its blocks. Another area that is not
+     * [holdsBlocksAlone] counts for all it may have brought ([most]), perhaps the only copy: what it holds beyond its blocks goes with its own Remove. Any
+     * other counts for its blocks: a block that is there only as part of a whole cell goes, for the loop neither reads that by it nor asks for it. Its size
+     * in the list is too large by that block until it is counted again, which a Remove does at once ([countedAnew]).
+     */
+    @Synchronized
+    fun outgrown(before: List<Areas.Record>, after: List<Areas.Record>, record: String): BlockSet {
+        val there = before.mapTo(HashSet()) { it.id }
+        val (old, exact) = after.partition { it.id in there && it.id != record && !it.holdsBlocksAlone }
+        val its = before.filter { it.id == record }
+        val gone = after.none { it.id == record || it.id !in there } // else it is edited, under its id or a new one
+        return (if (gone && its.any { !it.holdsBlocksAlone }) most(its) else loops(its)).minus(loops(exact).plus(most(old)))
+    }
+    // end T575
+
     private fun loops(records: List<Areas.Record>): BlockSet = Blocks.wanted(records.mapNotNull(::keptAsk), Blocks.ELEVATION_TOP)
 
     /** T573a: what a download of [r] alone takes, as [Now.commits] counts it. */
@@ -93,6 +111,15 @@ internal class WantedBlocks(
     /** T572b: the same with every cell whole, near the cap too: a part of an area in parts may take them so. No download takes more. */
     @Synchronized
     fun takesAtMost(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> = tilesOf(r, askOf(r).most, layer)
+
+    /**
+     * T576: the tiles of [layer] of which a loose one may be [r]'s own. Of an area that this app made ([Areas.Record.madeInBlocks]) those that the loop
+     * asks for, block by block: beside them only a view leaves any. An older app took whole cells, and there each may be the only copy.
+     */
+    fun mayLieLoose(r: Areas.Record, layer: BlockLayer): Map<Int, TileSet> {
+        val most = takesAtMost(r, layer)
+        return if (r.madeInBlocks) loops(listOf(r)).tileSets(layer, most.keys) else most
+    }
 
     private fun tilesOf(r: Areas.Record, ask: CellBlocks.Ask, layer: BlockLayer): Map<Int, TileSet> {
         val top = if (layer == BlockLayer.MAP) layer.deepest else minOf(ask.demTop ?: -1, layer.deepest)
@@ -119,6 +146,12 @@ internal class WantedBlocks(
         return Kept(from, if (whole) most else CellBlocks.Ask(tiles, demTop, whole = false), most) { loops(listOf(r)) }
     }
 }
+
+/**
+ * T576: whether this area holds no block but those that the loop asks for by it: this app made it, it is whole, and nothing an older app fetched was moved into
+ * its blocks. Whoever cannot say all three may hold whole cells.
+ */
+internal val Areas.Record.holdsBlocksAlone: Boolean get() = madeInBlocks && blocksOnly && !moved
 
 /**
  * T572a: deletes or cuts what [release] names in [store] and no area wants now, the staged files with the others; how many tiles went.
@@ -185,12 +218,9 @@ internal fun isFreed(h: BlockStore.Held, owner: String?): Boolean = !h.isTrunkFi
 /** The files asked and deleted while the area list is held: the longest that holds it is one folder's sync a few files. */
 private const val FREE_FILES = 8
 
-/** T572a: the bytes [store] has of what [set] names, of the copies [copies]; [from] the shallowest zoom that counts in a layer, null: none of it. */
-internal fun blockBytes(store: BlockStore, set: BlockSet, copies: (BlockLayer, String) -> Boolean, from: (BlockLayer) -> Int? = { 0 }, other: BlockSet? = null): Long =
+/** T572a: the bytes [store] has of what [set] names, of the copies [copies]. */
+internal fun blockBytes(store: BlockStore, set: BlockSet, copies: (BlockLayer, String) -> Boolean): Long =
     store.all().filter { !it.isTrunkFile }.sumOf { h ->
         val to = set.depth(h.key) ?: return@sumOf 0L
-        val lo = from(h.layer) ?: return@sumOf 0L
-        if (!copies(h.layer, h.copyName)) return@sumOf 0L
-        val least = maxOf(lo, (other?.depth(h.key) ?: -1) + 1)
-        if (least > to) 0L else store.bytesOf(h, least, to)
+        if (copies(h.layer, h.copyName)) store.bytesOf(h, to = to) else 0L
     }

@@ -171,31 +171,33 @@ class ClearRestart(unittest.TestCase):
 
 class Blocks(unittest.TestCase):
     """T572a."""
-    # What the route answers of a whole area: the overview tiles below its zooms are wanted and in no block.
-    ROUTE, DEM = ({"blocks": 9, "trunkTiles": 3 + n, "whole": 12, "staged": 0, "none": n, "loose": 0, "tiles": 700 + n, "inBlocks": 700, "versions": {"s/osm@v1": 700}}
-                  for n in (part.OVERVIEW["osm"], part.OVERVIEW["dem"]))
+    # What the routes answer of a whole area: its whole cells hold more than it asks for, and by its standing nothing lacks.
+    ROUTE = DEM = {"blocks": 900, "trunkTiles": 59, "whole": 312, "staged": 0, "none": 647, "loose": 0, "tiles": 2100, "inBlocks": 700, "versions": {"s/osm@v1": 700}}
+    WHOLE = {"blocks": 312, "missing": 0, "lacking": 0, "newer": 0, "heldBack": 0, "tiles": 1400, "tilesHeld": 1400, "tilesDone": 1400}
     GOOD = {"stop": {"fetched": 170, "there": 170}, "kill": {"fetched": 160, "lost": 0}, "fetchedInAll": 1500, "tiles": 1400,
-            "area": {"osm": ROUTE, "dem": DEM, "blocksOnly": True}, "again": {"fetched": 0}, "offline": {"routeM": part.PIECES_HIKE_M + 20, "found": ["Longmire"]},
-            "viewed": {"before": 1, "after": 1}, "lessDetail": {"tilesDeleted": 300, "osm": ROUTE, "dem": DEM}, "disk": {"files": 5, "listed": 5}}
+            "standing": WHOLE, "area": {"osm": ROUTE, "dem": DEM, "blocksOnly": True}, "again": {"fetched": 0}, "offline": {"routeM": part.PIECES_HIKE_M + 20, "found": ["Longmire"]},
+            "viewed": {"before": 1, "after": 1}, "lessDetail": {"tilesDeleted": 300, "shallow": 0, "standing": WHOLE}, "disk": {"files": 5, "listed": 5}}
 
     def test_what_a_download_into_blocks_gets_wrong(self):
         self.assertEqual(part.blocks_problems(self.GOOD), [])
         area = lambda **k: {"area": {"osm": {**self.ROUTE, **k}, "dem": self.DEM, "blocksOnly": True}}
+        less_ = lambda **k: {"lessDetail": {**self.GOOD["lessDetail"], **k}}
         for more, says in (({"stop": {"fetched": 170, "there": 169}}, "a stop kept 169 of 170"), ({"kill": {"fetched": 1, "lost": 2}}, "a kill lost 2"),
-                           ({"fetchedInAll": 1656}, "came twice"), (area(whole=11, staged=1), "11 of 68 blocks whole"), (area(loose=57), "57 tiles of the area are loose"),
-                           (area(versions={"a": 1, "b": 1}), "held in the copies"), ({"area": {"osm": self.ROUTE, "dem": self.DEM}}, "no mark"), (area(none=57), "57 not there"),
+                           ({"fetchedInAll": 1656}, "came twice"), (area(staged=1), "osm: 1 blocks aside"), ({"standing": {**self.WHOLE, "tilesHeld": 1399}}, "not whole"), ({"standing": None}, "not whole"),
+                           ({"standing": {**self.WHOLE, "lacking": 1}}, "not whole"),
+                           (area(versions={"a": 1, "b": 1}), "held in the copies"), ({"area": {"osm": self.ROUTE, "dem": self.DEM}}, "no mark"),
                            ({"again": {"fetched": 1}}, "fetched 1 tiles"), ({"offline": {"routeM": None, "found": ["x"]}}, "the hike is None"),
                            ({"offline": {"routeM": part.PIECES_HIKE_M, "found": []}}, "finds nothing"), ({"viewed": {"before": 1, "after": 2}}, "viewing"),
-                           ({"lessDetail": {**self.GOOD["lessDetail"], "tilesDeleted": 0}}, "less detail"), ({"disk": {"files": 6, "listed": 5}}, "on disk")):
+                           (less_(tilesDeleted=0), "less detail"), (less_(shallow=1), "less detail"), (less_(standing={**self.WHOLE, "missing": 1}), "less detail"), ({"disk": {"files": 6, "listed": 5}}, "on disk")):
             got = part.blocks_problems({**self.GOOD, **more})
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])
 
-    def test_overview_tiles_of_a_view_may_be_loose_or_moved(self):
-        for more in ({"loose": 7}, {"none": 49, "whole": 19, "inBlocks": 707}):
-            osm = {**self.ROUTE, **more}
-            self.assertEqual(part.blocks_problems({**self.GOOD, "area": {**self.GOOD["area"], "osm": osm}, "lessDetail": {**self.GOOD["lessDetail"], "osm": osm}}), [])
-        self.assertIn("less detail", part.blocks_problems({**self.GOOD, "lessDetail": {**self.GOOD["lessDetail"], "osm": {**self.ROUTE, "inBlocks": 699}}})[0])
+    def test_an_area_that_the_loop_has_not_read_yet_is_asked_again(self):
+        ctx = mock.Mock(ask=mock.Mock(side_effect=[{"ledger": {}}, {"standing": None}, {"standing": self.WHOLE}]))
+        with mock.patch.object(part.time, "sleep"):
+            self.assertEqual(part.Ctx.stands(ctx, "a:1"), self.WHOLE)
+        self.assertEqual(ctx.ask.call_args.args[0], "/areas/cells?id=a%3A1")
 
     def test_a_tile_loose_and_in_a_block_is_one(self):
         c = part.Ctx(mock.Mock(), "", "", 1, 1)
@@ -298,10 +300,13 @@ class Grant(unittest.TestCase):
 
     def test_what_an_area_that_was_really_saved_in_parts_loses(self):
         row = {**self.ROW, "state": "61% saved"}
-        good = {"parts": {"count": 2, "saved": 1}, "rows": {"offline": row, "at the source": row, "moved": row}, "untapped": 0, "lost": 0, "changed": 0, "examples": [], "taps": [1700], "again": 0, "state": "Saved"}
+        good = {"parts": {"count": 2, "saved": 1}, "rows": {"offline": row, "at the source": row, "moved": row}, "untapped": 0, "lost": 0, "changed": 0, "examples": [], "taps": [1700], "again": 0, "state": "Saved",
+                "list": {"before": ["area:a1"], "after Continue": ["area:a1"]}, "pressed": {"Update": {"asked": 40, "state": "Saved", "newer": 0}}}
         self.assertEqual(part.public_problems(good), [])
         for more, wrong in (({"rows": {**good["rows"], "moved": {**row, "state": "60% saved"}}}, "not one share"), ({"rows": {"offline": {**row, "actions": ["Remove"]}}}, "the row offline"), ({"rows": {"moved": {**row, "detail": []}}}, "the row moved"),
                             ({"untapped": 3}, "3 requests without a tap"), ({"lost": 2}, "2 tiles gone"), ({"changed": 1}, "1 with other bytes"), ({"taps": [3001]}, "one tap asked for 3001"), ({"taps": []}, "no tile asked for"),
+                            ({"list": {"before": ["area:a1"], "after Continue": ["area:a1", "area:a2"]}}, "the list's areas"), ({"list": {"before": []}}, "the list's areas"),
+                            ({"pressed": {"Retry": {"asked": 0, "state": "Saved", "newer": 0}}}, "Retry: "), ({"pressed": {"Update": {"asked": 9, "state": "Saved", "newer": 2}}}, "Update: "),
                             ({"again": 5}, "5 tiles asked for that were on the phone"), ({"state": "90% saved"}, "says '90% saved'")):
             self.only(part.public_problems({**good, **more}), wrong)
 
@@ -352,6 +357,42 @@ class Grant(unittest.TestCase):
                 part.with_parts(text, none)
 
 
+class EditShape(unittest.TestCase):
+    """T575: what the step edit-shape calls wrong."""
+    SHOWN = {"downloadTiles": 0, "downloadBytes": 0, "freesBytes": 0}
+    GOOD = {"grown": {"shown": {**SHOWN, "downloadTiles": 300, "downloadBytes": 9500}, "came": 300, "fetched": 300, "lost": 0, "freedBytes": 0, "cameBytes": 9000, "stored": 9100, "served": 320},
+            "shrunk": {"shown": {**SHOWN, "freesBytes": 1000}, "came": 0, "lost": 300, "freedBytes": 1050, "changed": 0, "stored": -1060, "served": 12},
+            "less": {"shown": {**SHOWN, "freesBytes": 500}, "came": 0, "lost": 60, "freedBytes": 500, "shallow": 0, "stored": -510, "served": 0},
+            "undone": {"changed": False, "canSave": False, "blocks": 0, "same": True}, "refused": {"status": 409, "why": part.EDIT_TRIP_SAYS}}
+
+    def test_each_wrong_is_named(self):
+        self.assertEqual(part.edit_shape_problems(self.GOOD), [])
+        for of, more, says in (("grown", {"came": 260, "fetched": 260}, "300 tiles shown and 260 came"), ("grown", {"came": 0, "fetched": 0, "served": 0}, "nothing came"),
+                               ("grown", {"shown": {**self.SHOWN, "downloadTiles": 300, "downloadBytes": 7000}}, "7000 bytes shown and 9000 came"), ("grown", {"stored": 4000}, "Storage counts 4000 bytes more"),
+                               ("grown", {"served": 900}, "answered 900 tiles for 300"), ("grown", {"served": 200}, "answered 200 tiles for 300"), ("shrunk", {"stored": 0}, "Storage counts 0 bytes fewer"), ("less", {"served": 400}, "less: the server answered 400"),
+                                ("grown", {"fetched": 310}, "310 tiles fetched"), ("grown", {"lost": 2}, "2 tiles of the old ground"),
+                               ("shrunk", {"freedBytes": 0}, "shrunk: nothing freed"), ("shrunk", {"freedBytes": 2000, "stored": -2000}, "1000 bytes shown and 2000 freed"), ("shrunk", {"changed": 3}, "3 tiles more"),
+                               ("less", {"shallow": 1}, "1 tiles gone that Less"), ("less", {"came": 4}, "4 tiles came"), ("undone", {"canSave": True}, "undone"), ("undone", {"same": False}, "undone"),
+                               ("refused", {"why": None}, "refused")):
+            bad = part.edit_shape_problems({**self.GOOD, of: {**self.GOOD[of], **more}})
+            self.assertEqual(len(bad), 1, bad)
+            self.assertIn(says, bad[0])
+
+    def test_the_servers_count(self):
+        body = json.dumps({"tiles": {"osm": {"cache": {"count": 40}, "missing": {"count": 2}}, "dem": {"pack": {"count": 8}}, "glyphs": {"x": {"count": 9}}}})
+        seen = []
+        self.assertEqual(part.server_tiles("http://10.0.2.2:8698", lambda url: seen.append(url) or (200, body, None)), 50)
+        self.assertEqual(seen, ["http://127.0.0.1:8698/stats"])
+        with self.assertRaises(RuntimeError):
+            part.server_tiles("http://10.0.2.2:8698", lambda url: (0, b"", "refused"))
+
+    def test_the_shape_lies_in_one_square(self):
+        ring = [tuple(map(float, p.split(","))) for p in part.block_ring(part.CIRCLES["A"], 0.45, 0.3, 0.8, 0.7).split(";")]
+        self.assertEqual(len(ring), 4)
+        self.assertEqual({math.floor((lon + 180) / 360 * 2048) for _, lon in ring}, {math.floor((part.CIRCLES["A"][1] + 180) / 360 * 2048)})
+        self.assertEqual(max(range(4), key=lambda i: sum(ring[i])), 1, "the second point is the north-east corner")
+
+
 class Asks(unittest.TestCase):
     """T573c: what the step asks calls wrong."""
     AHEAD = {"segments": 4, "tiles": 90, "fetched": 0, "alreadyCached": 90, "inPacks": 0, "failed": 0, "bytes": 0, "changed": 0, "wants": 0}
@@ -379,7 +420,7 @@ class Asks(unittest.TestCase):
                         (of("trips", corridors=2), "2 corridors for two trips"), (of("trips", changed={"with both deleted": 3}), "3 tiles more or fewer in blocks with both deleted"),
                         (ahead("saved", fetched=2), "2 tiles asked for on a line that is saved"), (ahead("beside", fetched=0), "nothing asked for"), (ahead("beside", changed=84), "beside: 84 tiles"),
                         (ahead("saved", wants=1), "1 areas more"), (ahead("beside", segments=0), "0 segments"), (ahead("beside", failed=1), "1 tiles failed"),
-                        (of("peaks", second=0), "kept 40 and 0"), (of("peaks", freed=0), "freed 0"), (of("peaks", shared=0), "share no tile"),
+                        (of("peaks", second=0), "kept 40 and 0"), (of("peaks", freed=0), "freed 0"),
                         (shallow, "saved to z13 and read ahead to z15"), (of("cut", fetched=0), "was not under way"), (of("cut", corridors=1), "1 corridors left"), (of("cut", changed=7), "7 tiles more or fewer in blocks after"), (of("peaks", lost=5), "took 5"), (of("peaks", left=1), "1 tiles left"), (of("peaks", changed=1), "peaks: 1 tiles more"),
                         (roads("part", brought=0), "part: nothing was brought"), (roads("part", listed=False), "part: with the last area removed the row is gone"), (roads("whole", lost=9), "whole: with the last area removed the row is there and 9 of its tiles"),
                         (roads("whole", isWhole=False), "whole: the row was not whole before the area went"),
@@ -1398,6 +1439,35 @@ class AnOlderAppFindsNoPublicHost(unittest.TestCase):  # T573b
             self.assertEqual(ctx.names.backs, 1, "Ctrl-C")
         finally:
             part.setup, part.restore, part.emu_reboot.before, part.STEPS["held-view"] = kept
+
+
+class ListStates(unittest.TestCase):
+    """T576."""
+    GONE = {"frees": 5000, "shared": 900, "ofFile": 0, "unreadable": False, "freed": 5000, "storage": 5000, "neighbourLost": 0}
+    GOOD = {"states": {"full": "Stopped: the phone is full", "network": "Paused: the network stopped answering", "closed": "Paused at 99%", "failing": "Stopped: it kept failing",
+                       "budget": "Stopped: over the storage budget", "nosource": "Stopped: no map source", "cap": "99% saved, Continue for more",
+                       "raise": "Map ready, detail not added", "done": None},
+            "downloading": ["Downloading: 4%", "Downloading: 60%", "Waiting"], "mark": {"made": True, "looked around": True, "updated": True}, "heldBack": {"blocks": 1, "line": "1 place could not be fetched", "squares": 1},
+            "removed": {"beside": GONE, "alone": {**GONE, "shared": 0}, "older": GONE}, "older": {"blocksOnly": False, "madeInBlocks": False, "lost": 0, "leftBeside": 8}, "own": {"tiles": 700, "asked": 700}, "unused": {"counted": 7000, "freed": 7000, "left": None, "neighbourLost": 0}}
+
+    def test_what_the_list_and_storage_get_wrong(self):
+        self.assertEqual(part.list_problems(self.GOOD), [])
+        self.assertEqual(sorted(self.GOOD["states"]), sorted(part.LIST_SAYS))
+        states = lambda **k: {"states": {**self.GOOD["states"], **k}}
+        gone = lambda which, **k: {"removed": {**self.GOOD["removed"], which: {**self.GOOD["removed"][which], **k}}}
+        for more, says in ((states(done="Saved"), "done: the row says 'Saved'"), (states(full=None), "full: the row says None"), (states(closed="Paused at 100%"), "Paused at 100%"),
+                           ({"mark": {"made": True, "looked around": True, "updated": False}}, "not in blocks alone"),
+                           ({"older": {**self.GOOD["older"], "lost": 1}}, "of an older app"), ({"older": {**self.GOOD["older"], "madeInBlocks": True}}, "of an older app"),
+                           (gone("older", neighbourLost=1), "1 tiles of another area lost"), ({"downloading": ["Waiting"]}, "under way"), ({"downloading": ["Downloading: 4%", "Part saved"]}, "under way"),
+                           ({"heldBack": {"blocks": 3, "line": "3 place could not be fetched", "squares": 1}}, "held back"),
+                           ({"heldBack": {"blocks": 3, "line": "3 places could not be fetched", "squares": 0}}, "held back"),
+                           (gone("alone", freed=5100, storage=5000), "5000 bytes said and 5100 freed"), (gone("alone", storage=0), "Storage has 0 less"),
+                           (gone("beside", neighbourLost=2), "2 tiles of another area lost"), (gone("beside", shared=0), "nothing stays"),
+                           ({"unused": {**self.GOOD["unused"], "freed": 6999}}, "no saved area uses"), ({"unused": {**self.GOOD["unused"], "neighbourLost": 1}}, "no saved area uses"),
+                           ({"own": {"tiles": 699, "asked": 700}}, "own tiles are not known"), ({"own": {"tiles": 0, "asked": None}}, "own tiles are not known")):
+            got = part.list_problems({**self.GOOD, **more})
+            self.assertEqual(len(got), 1, (says, got))
+            self.assertIn(says, got[0])
 
 
 class TheStandInIsRead(unittest.TestCase):

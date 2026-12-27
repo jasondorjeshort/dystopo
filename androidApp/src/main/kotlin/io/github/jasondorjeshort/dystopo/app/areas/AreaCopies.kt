@@ -105,12 +105,25 @@ internal class AreaCopies(
     /**
      * Whether any tile that a download of this area takes ([takes]: [WantedBlocks.takesAtMost]) lies loose under a copy its tiles may be of,
      * whoever fetched it: until then it is not in blocks alone. It asks for a little more elevation than that, and what is loose there was
-     * only viewed: T572b, that alone does not count.
+     * only viewed: T572b, that alone does not count. T576: of an area that this app made ([Areas.Record.madeInBlocks]) neither does one that a saved
+     * block of any of these copies has: no download left it loose, so a view did (under another version, or before the source had said its own).
      */
     fun anyLoose(takes: (BlockLayer) -> Map<Int, TileSet>): Boolean {
         val spans = SpanList()
         for (layer in BlockLayer.entries) for (copy in copies[layer.route].orEmpty()) for ((z, tiles) in takes(layer)) {
             if (layer == BlockLayer.ELEVATION && (dem == null || z > dem.maxZoom)) continue
+            if (r.madeInBlocks) {
+                var own = false
+                tiles.forEachRow { y, x0, x1 ->
+                    if (own) return@forEachRow
+                    spans.clear()
+                    held.loose.spans(copy, ext(layer), z, y, x0, x1, spans)
+                    spans.forEach { lo, hi -> for (x in lo..hi) own = own || copies.getValue(layer.route).none { held.isSaved(it, z, x, y, ext(layer)) } }
+                }
+                if (own) return true
+                spans.clear()
+                continue
+            }
             tiles.forEachRow { y, x0, x1 -> held.loose.spans(copy, ext(layer), z, y, x0, x1, spans) }
             if (spans.unionLength() > 0) return true
         }

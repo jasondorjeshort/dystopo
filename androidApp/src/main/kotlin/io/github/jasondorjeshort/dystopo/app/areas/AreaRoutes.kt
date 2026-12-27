@@ -148,6 +148,15 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *     radius as TalkBack steps it); `POST /areas/picker/download` its Download (202, the download's start; 409 with the refusal, or
  *     while the shape in view is measured); `POST /areas/picker/close` Cancel.
  *   - `POST /areas/{id}/rename?name=`: the card's Rename.
+ * - T575 (ADR 0089): `POST /areas/{id}/edit[?wait=ms]` is the row's "Edit shape": the editor on the area's stored shape and detail; 409 with the
+ *   sentence for the user where that cannot be edited (a trip's, a country, a roads row, a kind of map without a shape). `GET /areas/picker` then
+ *   has `editing` (`id`, `name`, `detail`, `changed`, `newId`, `downloadBytes`, `downloadTiles`, `freesBytes`, `waits`: no source is set, `heldSquares`:
+ *   the squares tinted), `fetchLine` "Downloads 40 MB, frees 12 MB", `button` "Save", `canDownload` whether Save may go, `saving`; the routes above
+ *   change the shape and the detail, and `POST /areas/picker/download` is Save: it answers when what is freed is gone (`id`, `fromId`, `line`,
+ *   `downloadBytes`, `freedBytes`, `tilesDeleted`, `started`, or `why` the download did not start). With `ring=` or `detail=` or `name=` and
+ *   `save=1[&chunkDelayMs=N]` the edit is made at once, without the editor.
+ * - T575: `POST /areas/draw/point?go=next|previous|north|south|east|west`: the point controls; `drawing.point` and `drawing.pointLine` say which
+ *   corner and how far it has gone since it was chosen.
  * - T152 (ADR 0041 §3's T152 note): no heap refusal. Every plan (`POST /areas/plan`, the picker's `full` and `less`) carries
  *   its estimate (`bytes`, `estimated`, `sizeLine` "About ..."), `rows` (the rows of tiles its manifest covers), `refused` (the budget's
  *   refusal only), `pastHeapLimit` and `heapTiles` (past the tile cache index's comfortable size: said, and Download proceeds)
@@ -183,23 +192,14 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   T378: `dem=1` (default off) also copies the pack's elevation tiles of the area's elevation rows (its download's `dem` item,
  *   to the detail's elevation zoom) under the keys a download writes, and the manifest gets that item: the area then holds its
  *   terrain with the pack off and no network (the sky views' step); answers add `demCopied` per zoom and `demBytes`.
- * - T386, a saved area's detail changed with its shape kept (`DetailChange` in `shared`): `GET /areas/{id}/detail` gives
- *   `detail` (the recorded zooms' `full`, `medium`, `less`), `held` and `label` (what it holds whole: below `detail` while a raise
- *   waits or runs), `zooms`, `demMaxZoom`, `bytes`, `raise` (`minZoom`, `maxZoom`, `demMaxZoom` held, `deferred` after Later, the
- *   target's `label`, the added `tiles`, `vectorTiles`, `bytes`), `offered`, `refusal` (why no Detail: a trip's corridor "Its detail
- *   follows the trip.", a download running, not finished), `lowering` (`to`, `done`, `total`, `ms` while tiles are freed),
- *   `sheetOpen`, `choice`, and `options`: the sheet's three choices (`detail`, `label`, `now`, `pending`, `line`, `note`, `confirm`,
- *   `bytes`, `delta`, `freedBytes`, `counted`, `added` {`bytes`, `tiles`, `vectorTiles`}, `refusal`, `overCap`, `change` {`from`,
- *   `to`, `added` and `dropped` zooms per route, `fromId`, `toId`}, `id`). `POST /areas/{id}/detail?level=less|medium|full[&start=0]
- *   [&chunkDelayMs=]` makes the change as the sheet's confirm does and answers when it is made: a lower re-keys the record (the new
- *   `id`, `fromId`), frees the dropped zooms' tiles no other area or pin holds (`freedBytes`, `tilesDeleted`, `bytesBefore`,
- *   `bytes` counted again, `waitedForIndex`) and fetches nothing; a raise re-keys it with its `raise` and saves the added tiles'
- *   manifest (`raise`: `tiles`, `vectorTiles`, `bytes`, `perRoute` zooms, `deferred`), then starts their download (`download`), or
- *   with `start=0` ("Later") leaves it waiting, not started by the launch's resume check (`GET /areas/resume` `why` `deferred`).
- *   Over the public source's cap (direct mode, the added vector tiles alone) or the budget it answers 409 with the sentence and
- *   changes nothing. `POST /areas/rows/action?action=Start` starts a raise that waits; `action=Detail` opens the sheet.
- *   `POST /areas/ui?sheet=<id>` opens the row and its sheet (`sheet=0` closes it), `choose=less|medium|full` shows a choice's
- *   confirm. `GET /areas` adds `lowerings`; each record carries `raise` while one waits or runs.
+ * - T386, T576: an area with added detail that waits carries `raise` (`minZoom`, `maxZoom`, `demMaxZoom` held, `deferred`); `POST
+ *   /areas/rows/action?action=Start` starts it. Its shape and detail are changed by `POST /areas/{id}/edit` alone.
+ * - T576: `GET /areas/{id}/remove` is what the row's Remove says before it is made: `frees`, `shared` (stays, other saved areas use it), `beside` (goes with an area beside it), `ofFile`
+ *   (stays, a map file's), `unreadable`, `line`, `ms`. `POST /areas/ui?remove=<id>` opens the row with its question (`remove=0` takes it back).
+ *   `GET /areas/rows` gives each row's `stateLine`, what the closed row says (null: nothing), beside `state`. Debug builds: `POST
+ *   /areas/fixture/state?id=<area>&as=full|network|closed|failing|budget|nosource|cap|raise|done` writes the area's record as a download that ended
+ *   so leaves it, its tiles untouched, and answers its row; `POST /areas/fixture/unused?id=<area>` takes the area off the list and leaves its blocks,
+ *   as nothing else does: `unusedMaps` of `GET /storage` counts them.
  * - T407, a large area's Update: a start queued behind another download (T406) and refused at its turn says why on its row
  *   (the record's `error`) while the next queued one runs. The fixture takes `older=dem` (or `older=dem,osm`): the record holds the elevation as an area from before T398's
  *   content version did (`dem` ""), and with `osm` an older vector version too, so `olderThanSource` names them; its manifest then
@@ -218,7 +218,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   /areas/picker` `taps` and `tapsLine`, by the same count. `POST /areas/download` starts it, as the card does.
  * - T573b, an area an older app saved in parts (ADR 0074): its record is read as one area: `partial` and stopped for the `cap` between two parts,
  *   as any download when one was under way, `done` during an Update; `heldInPart` while some of it is on the phone. The fixtures: `POST
- *   /areas/download?...&parts=before` records the area as a build before there were parts did (`state=` done by default, nothing fetched), and
+ *   /areas/download?...&parts=before` records the area as a build before there were parts did (`state=` done by default, nothing fetched; T576: with `made=1` as this app makes a new one, `madeInBlocks`), and
  *   `parts=older[&count=3][&saved=1][&started=1][&updating=1]` as one with parts did.
  * - T434 (ADR 0073, the roads rows; [RoadsRows]): `GET /areas/roads` gives `rows` (each roads row on the phone: `country`, `name`,
  *   `id`, `state`, `bytes`, `tiles`, `error`), `offers` (each country an area touches with no row: `country`, `name`, `tiles`,
@@ -301,7 +301,7 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   notification N seconds, `cancel=1` cancels the job with the system.
  */
 object AreaRoutes {
-    private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/detail)?$") // T386: /detail
+    private val item = Regex("^/areas/(a[0-9a-f]{4,16})(/manifest|/pin|/retry|/dismiss|/rename|/edit|/remove)?$") // T575: /edit; T576: /remove
 
     fun handle(app: DystopoApp, r: Request): Response? {
         if (r.path != "/areas" && !r.path.startsWith("/areas/") && r.path != "/wants" && !r.path.startsWith("/wants/")) return null // T444c: /wants
@@ -324,6 +324,7 @@ object AreaRoutes {
         standingRoutes(r)?.let { return it } // T443b, T443c, T573a
         ledgerRoutes(r)?.let { return it } // T443j
         wantRoutes(r)?.let { return it } // T444c
+        pointRoute(app, r)?.let { return it } // T575
         picker(app, r)?.let { return it } // T142
         jobRoutes(app, r)?.let { return it } // T508
         when (r.method to r.path) {
@@ -352,14 +353,11 @@ object AreaRoutes {
                     Areas.screenOpen = open
                     // T221: as a tap on the row; T234: a row id of `GET /areas/rows` too (`pack:<name>`, `area:<id>`).
                     r.query["detail"]?.let { d -> Areas.get(d.removePrefix(OfflineMapList.AREA))?.let { Areas.toggleDetail(it.id) } ?: d.takeIf { it.startsWith(OfflineMapList.PACK) || it.startsWith(OfflineMapList.APP) }?.let { Areas.toggleDetail(it) } } // T421: `app:trip`, `app:world`
-                    // T386: `sheet=<id>` opens that area's row and its Detail sheet (`sheet=0` closes it), `choose=` picks a choice
-                    r.query["sheet"]?.let { s ->
+                    r.query["remove"]?.let { s -> // T576
                         val id = Areas.get(s.removePrefix(OfflineMapList.AREA))?.id
-                        if (id != null) Areas.detailOpen = Areas.detailOpen + id
-                        Areas.detailChoice = null
-                        Areas.detailSheet = id
+                        if (id != null) { Areas.detailOpen = Areas.detailOpen + id; Areas.rowWanted = id }
+                        Areas.removeAsk = id
                     }
-                    r.query["choose"]?.let { c -> Areas.detailChoice = c.takeIf { it in PICKER_DETAILS } }
                 }
                 return Response.json(mapOf("open" to open))
             }
@@ -395,12 +393,11 @@ object AreaRoutes {
             // T130: a trip's corridor removed by hand is not made again. T221: `chunkDelayMs` slows the deletes for a screenshot.
             "DELETE" to "" -> Response.json(TripCorridors.userRemove(rec.id, r.query["chunkDelayMs"]?.toLongOrNull()?.coerceIn(0, 10_000) ?: 0))
             "POST" to "/rename" -> Response.json(rename(rec.id, r.query["name"] ?: throw IllegalArgumentException("name=<new name>")).json()) // T142
-            "GET" to "/detail" -> Response.json(detailJson(rec)) // T386
-            "POST" to "/detail" -> { // T386: the sheet's choice, run here (answers when the tiles are freed or the raise is set)
-                val level = r.query["level"]?.let { AreaDetail.byKey(it) } ?: throw IllegalArgumentException("level must be ${DETAILS.joinToString(", ")}")
-                val start = r.query["start"] != "0"
-                Response.json(AreaDownload.changeDetail(rec.id, level, start, r.query["chunkDelayMs"]?.toLongOrNull()?.coerceIn(0, 10_000) ?: 0))
+            "GET" to "/remove" -> { // T576
+                val t0 = System.nanoTime()
+                Response.json(Areas.removeFigure(rec).json() + ("ms" to (System.nanoTime() - t0) / 1_000_000))
             }
+            "POST" to "/edit" -> editRoute(app, r, rec.id) // T575
             else -> Response.notFound()
         }
     }
@@ -462,7 +459,7 @@ object AreaRoutes {
                 val radius = q["radiusM"]?.let { it.toDoubleOrNull() ?: throw IllegalArgumentException("radiusM must be metres") }
                 val step = q["step"]?.also { require(it == "up" || it == "down") { "step must be up or down" } }
                 app.map.onMain {
-                    detail?.let { AreaPicker.detailChoice = it }
+                    detail?.let { AreaPicker.choose(it) }
                     q["name"]?.let { AreaPicker.name = it }
                     radius?.let { AreaPicker.setRadius(it) }
                     step?.let { AreaPicker.stepRadius(up = it == "up") }
@@ -483,7 +480,7 @@ object AreaRoutes {
     }
 
     /** The picker's state; with `wait=ms`, once the size line is of the shape in view (or the time is up). */
-    private fun pickerState(app: DystopoApp, q: Map<String, String>): Map<String, Any?> {
+    internal fun pickerState(app: DystopoApp, q: Map<String, String>): Map<String, Any?> {
         val until = System.currentTimeMillis() + (q["wait"]?.toLongOrNull() ?: 0L).coerceIn(0, 300_000)
         while (true) {
             val j = app.map.onMain { AreaPicker.json() }
@@ -737,26 +734,11 @@ object AreaRoutes {
         )
     }
 
-    /** T386: `GET /areas/{id}/detail` (see the object comment). */
-    private fun detailJson(rec: Areas.Record): Map<String, Any?> {
-        val refusal = AreaDownload.detailRefusal(rec)
-        val raise = Areas.raiseManifest(rec.id)
-        return linkedMapOf(
-            "id" to rec.id, "name" to rec.name, "detail" to AreaDetail.of(rec.area)?.key, "held" to AreaDetail.of(rec.heldArea)?.key, "label" to detailLabel(rec.heldArea),
-            "zooms" to listOf(rec.area.minZoom, rec.area.maxZoom), "demMaxZoom" to rec.area.demMaxZoom, "state" to rec.state, "bytes" to rec.bytes, "tiles" to rec.tiles,
-            "raise" to rec.raise?.json()?.plus(mapOf("label" to detailLabel(rec.area), "tiles" to raise?.tileCount, "vectorTiles" to raise?.vectorTileCount, "bytes" to raise?.bytes)),
-            "offered" to OfflineMapList.detailOffered(rec, Areas.isTrips(rec)), "refusal" to refusal,
-            "lowering" to Areas.lowerings.firstOrNull { it.id == rec.id }?.let { linkedMapOf("to" to it.to, "done" to it.done, "total" to it.total, "ms" to System.currentTimeMillis() - it.startedAt) },
-            "sheetOpen" to (Areas.detailSheet == rec.id), "choice" to Areas.detailChoice,
-            "options" to if (refusal == null) runCatching { AreaDownload.detailOptions(rec.id).map { it.json() } }.getOrElse { listOf(mapOf("error" to it.message)) } else null,
-        )
-    }
-
     /** T106: Retry on an area card: the same corridor downloaded again (a pack-backed area is a region pack: 409). */
     private fun retry(rec: Areas.Record): Map<String, Any?> {
         check(rec.pack == null) { "area ${rec.name} is the pack ${rec.pack}: download a region again from the pack list" }
         check(rec.opaque == null) { "area ${rec.name}: ${io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp.USER_SENTENCE}" } // T140
-        return AreaDownload.start(rec.area, rec.name, rec.tripId)
+        return AreaDownload.startOrQueue(rec)
     }
 
     private fun download(r: Request): Map<String, Any?> {
@@ -773,14 +755,14 @@ object AreaRoutes {
         return AreaDownload.start(area, r.query["name"], tripId, contours = r.query["contours"] == "1")
     }
 
-    /** T417: `POST /areas/download?parts=before`: [area] recorded as a build before there were parts did, its manifest saved, nothing fetched. */
+    /** T417: `POST /areas/download?parts=before`: [area] recorded as a build before there were parts did, its manifest saved, nothing fetched. T576: `made=1`: as this app makes a new one. */
     private fun recordBefore(area: AreaOfInterest, q: Map<String, String>): Map<String, Any?> {
         val fetcher = OnlineService.get(DystopoApp.instance).fetcher ?: throw IllegalStateException("no online source in use")
         check(Areas.get(area.id) == null) { "area ${area.id} is on the phone already" }
         val m = AreaDownload.localManifest(area, fetcher.server)
         val name = q["name"] ?: area.name ?: "Before parts"
         Areas.saveManifest(m)
-        Areas.put(Areas.Record(id = area.id, name = name, area = area.withName(name), createdAt = System.currentTimeMillis(), state = q["state"] ?: "done", source = fetcher.server, estimateBytes = m.bytes, tiles = m.tileCount))
+        Areas.put(Areas.Record(id = area.id, name = name, area = area.withName(name), createdAt = System.currentTimeMillis(), state = q["state"] ?: "done", source = fetcher.server, estimateBytes = m.bytes, tiles = m.tileCount, madeInBlocks = q["made"] == "1"))
         return linkedMapOf("id" to area.id, "vectorTiles" to m.vectorTileCount, "record" to Areas.get(area.id)?.json())
     }
 
@@ -841,10 +823,44 @@ private fun standingRoutes(r: Request): Response? {
     return Response.json(when (r.method to r.path) {
         "GET" to "/areas/cells" -> linkedMapOf<String, Any?>("ledger" to OnlineService.get().cells.json()) + r.query["id"]?.let { standingJson(it, r.query["tile"]) }.orEmpty()
         "POST" to "/areas/fixture/cells" -> makeOlder(id(), count("fail"), heldBack = true)
+        "POST" to "/areas/fixture/state" -> leaveAs(id(), r.query["as"] ?: throw IllegalArgumentException("as=full|network|closed|failing|budget|nosource|cap|raise|done")) // T576
+        "POST" to "/areas/fixture/unused" -> orphan(id()) // T576
         "POST" to "/areas/fixture/older" -> makeOlder(id(), count("blocks"), heldBack = false)
         else -> return null
     })
 }
+
+// T576
+/** [AreaRoutes]' comment. */
+private fun leaveAs(id: String, how: String): Map<String, Any?> {
+    check(io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG) { "debug builds only" }
+    val r = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
+    check(r.pack == null && r.opaque == null) { "not an area of tiles" }
+    val stop = AutoResume(failures = 3, stopped = AutoResume.STOP_FAILURES) // so that nothing goes on by itself under the picture
+    fun part(error: String?, resume: AutoResume = stop) = r.copy(state = "partial", error = error, autoResume = resume, raise = null)
+    val left = when (how) {
+        "full" -> part(PHONE_FULL)
+        "network" -> part(RESUME_STALLED)
+        "closed" -> part(RESUME_INTERRUPTED)
+        "failing" -> part(RESUME_STOPPED)
+        "budget" -> part(areaBudgetError(1L shl 40, 1L shl 30, 0L, 1024L))
+        "nosource" -> part(AreaDownload.NO_SOURCE)
+        "cap" -> part(CAP_STOP_PREFIX + ".", AutoResume(stopped = AutoResume.STOP_CAP))
+        "raise" -> r.copy(state = "done", error = null, autoResume = null, raise = Areas.Record.Raise(r.area.minZoom, r.area.maxZoom - 1, r.area.demMaxZoom, deferred = true))
+        "done" -> r.copy(state = "done", error = null, autoResume = null, raise = null)
+        else -> throw IllegalArgumentException("as=full|network|closed|failing|budget|nosource|cap|raise|done")
+    }
+    Areas.update(id) { left }
+    return linkedMapOf("as" to how, "row" to OfflineMapList.rows(offlineMapInputs()).firstOrNull { it.recordId == id }?.json())
+}
+
+private fun orphan(id: String): Map<String, Any?> {
+    check(io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG) { "debug builds only" }
+    if (Areas.get(id) == null) throw NoSuchElementException("no area '$id'")
+    Areas.loopBook.remove(id)
+    return linkedMapOf("left" to id, "unusedMaps" to Areas.unusedMaps()?.let { linkedMapOf("bytes" to it.bytes, "line" to it.line) })
+}
+// end T576
 
 private fun standingJson(id: String, tile: String?): Map<String, Any?> {
     val rec = Areas.get(id) ?: throw NoSuchElementException("no area '$id'")
@@ -1088,3 +1104,33 @@ private fun piecesRoute(app: DystopoApp, r: Request): Response? {
     return Response.json(linkedMapOf("do" to act, "blocks" to blocks.filter { pieces.fixture(app, it, act) }.map { "${it.x}/${it.y}" }))
 }
 // end T578b
+
+// T575
+/** `POST /areas/{id}/edit` ([AreaRoutes]' comment). */
+private fun editRoute(app: DystopoApp, r: Request, id: String): Response {
+    val q = r.query
+    if (q["save"] == "1") {
+        val rec = Areas.get(id) ?: throw NoSuchElementException(EDIT_GONE)
+        Areas.editRefusal(rec)?.let { throw IllegalStateException(it) }
+        val stored = rec.stored
+        val was = EditForm.of(stored.shape)!!
+        val now = q["ring"]?.let { s -> EditForm.of(AreaOfInterest.fromQuery(mapOf("ring" to s)).shape) } ?: was
+        val detail = q["detail"]?.let { AreaDetail.byKey(it) ?: throw IllegalArgumentException("detail must be ${PICKER_DETAILS.joinToString(", ")}") }
+        return Response.json(Areas.reshape(id, editedArea(stored, was, now, detail), q["name"].orEmpty(), q["chunkDelayMs"]?.toLongOrNull()?.coerceIn(0, 10_000) ?: 0))
+    }
+    AreaPicker.startEdit(id)
+    return Response.json(AreaRoutes.pickerState(app, q))
+}
+
+/** `POST /areas/draw/point` ([AreaRoutes]' comment); null for any other path. */
+private fun pointRoute(app: DystopoApp, r: Request): Response? {
+    if (r.method != "POST" || r.path != "/areas/draw/point") return null
+    val go = r.query["go"]
+    val side = PointStep.entries.firstOrNull { it.key == go }
+    require(side != null || go == "next" || go == "previous") { "go must be next, previous, north, south, east or west" }
+    check(app.map.onMain { AreaDraw.active && AreaDraw.ring.isNotEmpty() }) { "not drawing (POST /areas/draw first)" }
+    check(side == null || app.map.onMain { AreaDraw.chosen != null }) { "no point is chosen (go=next)" }
+    app.map.onMain { if (side == null) AreaDraw.choose(if (go == "next") 1 else -1) else AreaDraw.step(side, io.github.jasondorjeshort.dystopo.app.AppSettings.units) }
+    return Response.json(AreaRoutes.pickerState(app, r.query))
+}
+// end T575

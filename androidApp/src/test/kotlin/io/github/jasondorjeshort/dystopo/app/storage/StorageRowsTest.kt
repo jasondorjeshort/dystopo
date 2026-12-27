@@ -93,4 +93,22 @@ class StorageRowsTest {
         val rows = listOf(100L, 20L, 7L, 5L, 3L).map { mapOf<String, Any?>("bytes" to it) }
         assertEquals(135L + 2, Storage.totalOf(rows, derivedPinned = 2))
     }
+
+    /** T576: one line for the offline maps, whatever they lie in; a map file is outside the budget and says so while there is one. */
+    @Test
+    fun oneLineSaysWhatOfflineMapsTake() {
+        val mb = 1L shl 20
+        fun stores(packs: Long, pieces: Long, shards: Long, pinned: Long) = mapOf<String, Map<String, Any?>>(
+            Storage.PACKS to mapOf("bytes" to packs + pieces + shards, "routingPieces" to mapOf("bytes" to pieces, "files" to 2), "searchShardsBytes" to shards),
+            Storage.PINNED to mapOf("bytes" to pinned),
+        )
+        val none = OfflineMapsLine.of(stores(0L, 5 * mb, 2 * mb, 300 * mb))
+        assertEquals("Offline maps: 307 MB", none.line)
+        assertNull(none.filesLine)
+        val s = stores(1229 * mb, 5 * mb, 2 * mb, 300 * mb)
+        val some = OfflineMapsLine.of(s)
+        assertEquals("Offline maps: 307 MB", some.line)
+        assertEquals("Map files: 1.2 GB, outside the budget.", some.filesLine)
+        assertEquals(s.values.sumOf { it["bytes"] as Long }, some.bytes + some.files, "nothing is counted twice or left out")
+    }
 }

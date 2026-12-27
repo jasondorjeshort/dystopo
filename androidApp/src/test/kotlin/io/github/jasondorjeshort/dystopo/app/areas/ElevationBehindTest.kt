@@ -87,7 +87,7 @@ class ElevationBehindTest {
         val queued = row(queuedIn)
         assertEquals(L.UPDATE_QUEUED, queued.state)
         assertTrue(cap !in queued.detail)
-        assertEquals(listOf(L.SHOW_ON_MAP, L.REMOVE), queued.actions)
+        assertEquals(listOf(L.SHOW_ON_MAP, L.EDIT_SHAPE, L.REMOVE), queued.actions)
         assertTrue(L.REMOVE_STOPS_ONLY in queued.detail)
         // running: start wrote the record anew (state downloading, no error)
         val running = row(L.Inputs(records = listOf(left("partial").copy(state = "downloading", error = null, autoResume = AutoResume()), other), older = older, elevationBehind = behind, areaJob = L.AreaJob("a0001", true, 3.2, isNew = false)))

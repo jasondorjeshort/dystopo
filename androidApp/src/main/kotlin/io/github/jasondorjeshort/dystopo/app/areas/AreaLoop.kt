@@ -80,7 +80,7 @@ internal object AreaLoop {
         Reconciler(
             s.blocks, s.heldReader, records, releases, asks, BlockLedger(file(LEDGER)),
             source = ::source, dropLoose = { keys -> keys.forEach { s.cache.remove(it) } }, day = Day, maps = maps::copies, view = ::view, focus = ::focus, dateOf = ::dateOf,
-            before = { k -> if (jobs.job?.auto == true) RoutePieces.reached(k.layer.route, k.z, k.x, k.y) }, room = ::room, pool = pool, pace = pace,
+            before = { k -> if (jobs.job?.auto == true) RoutePieces.reached(k.layer.route, k.z, k.x, k.y) }, room = ::room, pool = pool, pace = pace, told = { Log.i(TAG, it) },
             execute = { r -> thread.execute { r.run(); over() } },
         )
     }
@@ -89,20 +89,27 @@ internal object AreaLoop {
 
     /**
      * The user, or the app ([by]), asks for [area]; what [AreaDownload.start] answers. A new area is on the list at once and brings the roads for long
-     * routes of its countries, if the user asked for it: they come [with] it and spend its grant.
+     * routes of its countries, if the user asked for it: they come [with] it and spend its grant. [of]: the ask is that row's own; once that row has
+     * left the list it starts nothing, and says so.
      */
-    fun start(area: AreaOfInterest, name: String?, tripId: String?, contours: Boolean, by: Asks.By, with: String? = null): Map<String, Any?> {
+    fun start(area: AreaOfInterest, name: String?, tripId: String?, contours: Boolean, by: Asks.By, with: String? = null, of: String? = null): Map<String, Any?> {
         val fetcher = service.fetcher ?: throw IllegalStateException(AreaDownload.NO_SOURCE)
-        val old = Areas.get(area.id)
-        check(old?.opaque == null) { "area ${old?.name}: ${NeedsNewerApp.USER_SENTENCE}" }
-        val label = name ?: area.name ?: old?.name ?: defaultName(area, java.time.LocalDate.now())
-        val r = askedRecord(old, area, label, fetcher.server, System.currentTimeMillis(), tripId, contours)
+        var old: Areas.Record? = null
+        val now = System.currentTimeMillis()
+        val today = java.time.LocalDate.now()
+        fun made(all: List<Areas.Record>): Areas.Record {
+            val was = recordFor(all, area, of).also { old = it }
+            check(of == null || was != null) { LoopTaps.CHANGED } // T575: nor does it go to a second row of the same ground
+            check(was?.opaque == null) { "area ${was?.name}: ${NeedsNewerApp.USER_SENTENCE}" }
+            return askedRecord(was, area, name ?: area.name ?: was?.name ?: defaultName(area, today), fetcher.server, now, tripId, contours)
+        }
+        val first = made(Areas.all())
         gate.tapped()
-        taps.start(r, by, counted = service.cache.ready && !AreaDownload.onMainThread(), with = with)
+        val r = taps.start(first, by, counted = service.cache.ready && !AreaDownload.onMainThread(), with = with, there = old != null, made = ::made)
         Log.i(TAG, "area ${r.name}: asked for by the ${by.key}")
         if (by == Asks.By.USER) {
             handOver(AreaDownload.TRIGGER_USER, r)
-            if (old == null || AreaDownload.neverStarted(old)) RoadsRows.afterAreaStart(area)
+            if (old?.let(AreaDownload::neverStarted) != false) RoadsRows.afterAreaStart(area, r.id)
         }
         return answer(r)
     }
@@ -156,6 +163,9 @@ internal object AreaLoop {
 
     /** Deletes what [e] let go, as far as no area wants it now; the tiles that went. Not on the UI thread, nor with a lock held. */
     fun free(e: ReleaseLog.Entry, onChunk: (deleted: Int, total: Int) -> Unit): Int = loop.carry(e, onChunk)
+
+    /** T576: an act's blocks are still to be deleted. */
+    val isReleasing: Boolean get() = releases.open.isNotEmpty()
 
     /** The caller of the act that wrote [e] has ended, by whatever it was: the loop deletes what he left. */
     fun giveBack(e: ReleaseLog.Entry) = releases.giveBack(e)
@@ -234,7 +244,10 @@ internal object AreaLoop {
 
     /** The blocks that [ask] means of the source in use, and what a pass over them would bring now ([Reconciler.cost]: not on a thread that draws). */
     fun asked(ask: AreaAsk): BlockSet = loop.asked(ask)
-    fun cost(ask: AreaAsk): LoopApp.Cost = loop.cost(ask)
+    fun cost(ask: AreaAsk, instead: String? = null): LoopApp.Cost = loop.cost(ask, instead)
+
+    /** T575: whether something that [ask] asks for is not on the phone ([Reconciler.lacks]). */
+    fun lacks(ask: AreaAsk): Boolean = loop.lacks(ask)
 
     /** For a debug route: what the automatic refresh would fetch now ([Reconciler.planned]), and that [keys] are held back. */
     fun planned(anyway: Boolean): Pair<BlockRefreshPlan, Map<String, Int>>? = loop.planned(anyway)

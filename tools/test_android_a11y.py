@@ -1041,6 +1041,43 @@ finally:
 # end T574
 
 
+# T575: "Edit shape": the editor with a corner chosen, and the row that says why not; both take their planted area away again.
+class EditSrv(RowsSrv):
+    def __init__(self, picker):
+        super().__init__([])
+        self.picker, self.gone = picker, []
+
+    def ok(self, method, path, *a, **kw):
+        super().ok(method, path, *a, **kw)
+        return {"id": "a0001"} if path.startswith("/areas/download") else self.picker if path.startswith(("/areas/draw/point", "/areas/picker")) else {}
+
+    def call(self, method, path, *a, **kw):
+        self.gone.append((method, path))
+
+
+ed = {s[0]: s for s in a11y.SCREENS if s[0].startswith("area-edit")}
+assert {k: v[3] for k, v in ed.items()} == {"area-edit": "map", "area-edit-refused": "screen"}, ed
+a11y.time.sleep = lambda s: None
+_feed = a11y.fix_feed_start, a11y.fix_feed_stop
+a11y.fix_feed_start = a11y.fix_feed_stop = lambda c: None
+try:
+    for name, good, wrong in (("area-edit", {"editing": {"id": "a0001"}, "drawing": {"pointLine": "Point 1 of 4"}}, {"editing": {"id": "a0001"}, "drawing": {}}),
+                              ("area-edit-refused", {"editRefused": "This area follows a trip. Change it there."}, {})):
+        c = type("C", (), {"srv": EditSrv(good)})()
+        ed[name][1](c)
+        ed[name][2](c)
+        assert ("DELETE", "/areas/a0001") in c.srv.gone, c.srv.gone
+        try:
+            ed[name][1](type("C", (), {"srv": EditSrv(wrong)})())
+            raise AssertionError(name + " passed without what it shows")
+        except RuntimeError:
+            pass
+finally:
+    a11y.time.sleep = _sleep
+    a11y.fix_feed_start, a11y.fix_feed_stop = _feed
+# end T575
+
+
 # T360: the coverage panel's screen waits for the card's panel to read steady with an offline map shown first, fails when it
 # does not; download-card and coverage-panel keep a fix coming every second from their setup to their end.
 class CoverageSrv:
@@ -1261,22 +1298,24 @@ finally:
 # end T385
 
 
-# T386: the area's Detail sheet: the pack over Paradise found from the rows, the fixture seeded from it, the sheet's three
-# choices checked before the list and the sheet open; its end closes the sheet and deletes the area; a wrong sheet fails it.
-class DetailSrv:
-    def __init__(self, options):
-        self.calls = []
-        self.options = options
+# T576: area-held-back and want-remove-confirm: the pack over Paradise found from the rows, the fixture seeded from it, what the row says checked,
+# and the area removed at the end; a row that says something else fails the screen.
+class ListSrv:
+    def __init__(self, line="2 places could not be fetched", frees=5000):
+        self.calls, self.line, self.frees = [], line, frees
 
     def ok(self, method, path, **kw):
         self.calls.append((method, path))
         if path == "/areas/rows":
             return {"rows": [{"id": "pack:elsewhere", "pack": "elsewhere", "bounds": [10, 45, 11, 46]},
-                             {"id": "pack:rainier", "pack": "rainier", "bounds": [-121.9, 46.7, -121.5, 46.95]}]}
+                             {"id": "pack:rainier", "pack": "rainier", "bounds": [-121.9, 46.7, -121.5, 46.95]},
+                             {"id": "area:a1", "recordId": "a1", "stateLine": self.line, "actions": ["Retry"], "detailOpen": False}]}
         if path.startswith("/areas/fixture/tiles"):
-            return {"id": "a00112233445566aa"}
-        if path.endswith("/detail"):
-            return {"options": self.options}
+            return {"id": "a1"}
+        if path.startswith("/areas/fixture/cells"):
+            return {"blocks": ["osm/11/1/1", "osm/11/2/1"]}
+        if path.endswith("/remove"):
+            return {"frees": self.frees, "line": "Frees 5.0 kB." if self.frees else "Frees nothing."}
         return {}
 
     def call(self, method, path, **kw):
@@ -1284,27 +1323,27 @@ class DetailSrv:
         return 200, {}
 
 
-SHEET = [{"detail": "less", "now": False}, {"detail": "medium", "now": True}, {"detail": "full", "now": False}]
-ad = next(s for s in a11y.SCREENS if s[0] == "area-detail")
-assert ad[3] == "screen", ad
 a11y.time.sleep = lambda s: None
 try:
-    ds = DetailSrv(SHEET)
-    dctx = type("C", (), {"srv": ds})()
-    ad[1](dctx)
-    assert ("POST", "/areas/fixture/tiles?pack=rainier") in ds.calls, ds.calls
-    assert ds.calls[-2:] == [("POST", "/packs/ui?show=true"), ("POST", "/areas/ui?sheet=a00112233445566aa")], ds.calls
-    ds.calls.clear()
-    ad[2](dctx)
-    assert ds.calls == [("POST", "/areas/ui?sheet=0"), ("DELETE", "/areas/a00112233445566aa"), ("POST", "/packs/ui?show=false")], ds.calls
-    try:
-        ad[1](type("C", (), {"srv": DetailSrv(SHEET[:2])})())
-        raise AssertionError("a sheet without its three choices should fail area-detail")
-    except RuntimeError as e:
-        assert "Less, Medium (now), Full" in str(e), e
+    for name, wrong, opens in (("area-held-back", {"line": "Not finished"}, "/areas/ui?detail=area:a1"), ("want-remove-confirm", {"frees": 0}, "/areas/ui?remove=a1")):
+        s = next(s for s in a11y.SCREENS if s[0] == name)
+        assert s[3] == "screen", s
+        ls = ListSrv()
+        lctx = type("C", (), {"srv": ls})()
+        s[1](lctx)
+        assert any(p.startswith("/areas/fixture/tiles?pack=rainier&") for _, p in ls.calls), ls.calls
+        assert ls.calls.index(("POST", "/packs/ui?show=true")) < ls.calls.index(("POST", opens)), ls.calls
+        ls.calls.clear()
+        s[2](lctx)
+        assert ls.calls == [("POST", "/areas/ui?remove=0"), ("DELETE", "/areas/a1"), ("POST", "/packs/ui?show=false")], ls.calls
+        try:
+            s[1](type("C", (), {"srv": ListSrv(**wrong)})())
+        except RuntimeError:
+            continue
+        raise AssertionError(f"{name} passed on a row that says otherwise")
 finally:
     a11y.time.sleep = _sleep
-# end T386
+# end T576
 
 
 # T383: the long-press screen fails on a point layer GET /map/marks lists as unnamed, before it presses.

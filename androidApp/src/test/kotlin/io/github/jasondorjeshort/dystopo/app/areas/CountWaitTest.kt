@@ -49,7 +49,7 @@ class CountWaitTest {
         val after = row(L.Inputs(records = listOf(done), older = older, indexing = true, elevationBehind = setOf("a0001"), areaQueued = setOf("a0001")), "a0001")
         assertEquals(L.UPDATE_QUEUED, after.state)
         assertTrue(L.QUEUED_FOR_COUNT in after.detail)
-        assertEquals(listOf(L.SHOW_ON_MAP, L.REMOVE), after.actions)
+        assertEquals(listOf(L.SHOW_ON_MAP, L.EDIT_SHAPE, L.REMOVE), after.actions)
         // queued behind another download, the index whole: no count line
         val behindJob = row(L.Inputs(records = listOf(done), older = older, elevationBehind = setOf("a0001"), areaQueued = setOf("a0001")), "a0001")
         assertEquals(L.UPDATE_QUEUED, behindJob.state)

@@ -451,8 +451,8 @@ class Ctx:
         return self.fetch(f"circle {name}", self.query(name, detail), timeout)
 
     def fetch(self, what, query, timeout=900):
-        """[download] of any area, by its [query]."""
-        area = self.ask("/areas/download?parts=before&state=partial&" + query, "POST", 120)["id"]
+        """[download] of any area, by its [query]. made=1 (T576): as the app under test makes it; an older app does not know the word."""
+        area = self.ask("/areas/download?parts=before&made=1&state=partial&" + query, "POST", 120)["id"]
         self.ask(f"/areas/{area}/retry", "POST", 120)
 
         return area, self.whole(area, what, timeout)
@@ -463,6 +463,15 @@ class Ctx:
         if d["state"] != "done" or d.get("failed"):
             raise RuntimeError(f"{what}: {d['state']}, failed {d.get('failed')}: {d.get('error')}")
         return d
+
+    def stands(self, area, timeout=60):
+        """How [area] stands by the blocks it asks for, counted now (`GET /areas/<id>` may answer from an earlier count); None: the loop has none of it."""
+        end = time.time() + timeout
+        while True:
+            s = self.ask("/areas/cells?id=" + urllib.parse.quote(area), timeout=120).get("standing")
+            if s or time.time() > end:
+                return s
+            time.sleep(1.0)
 
     def ended(self, area, what, timeout, poll=0.5):
         """The job of [area]'s last tap once it is over. One that did not get everything keeps its tap: it is over when the loop rests."""
@@ -2529,7 +2538,9 @@ STOP_AT = 150  # tiles fetched before the stop and before the kill
 
 # Of a 5 km circle, the tiles below its own zooms (map 0 to 7, elevation 0 to 5): `GET /blocks?area=` counts them as wanted and `none`, as
 # the pins hold them when a view brought them; no download asks for them. T572b: those of a view lie loose, or the mover put them in blocks.
-OVERVIEW = {"osm": 56, "dem": 38}
+def stands_whole(s):
+    """Whether an area's standing (`GET /areas/cells?id=`) says that every tile it asks for is on the phone, in one version."""
+    return bool(s) and bool(s.get("tiles")) and s.get("tilesHeld") == s["tiles"] and not any(s.get(k) for k in ("missing", "lacking", "newer", "heldBack"))
 
 
 def blocks_problems(r):
@@ -2543,13 +2554,12 @@ def blocks_problems(r):
         out.append(f"{r['fetchedInAll']} tiles fetched for {r['tiles']}: more than a kill loses came twice")
     for route in ("osm", "dem"):
         a = r["area"].get(route) or {}
-        units = (a.get("blocks") or 0) + (a.get("trunkTiles") or 0)
-        if not units or a.get("whole") != units - (a.get("none") or 0) or a.get("staged") or (a.get("none") or 0) > OVERVIEW[route]:
-            out.append(f"{route}: {a.get('whole')} of {units} blocks whole, {a.get('staged')} aside, {a.get('none')} not there")
-        if (a.get("loose") or 0) > OVERVIEW[route]:  # that none of them is one the download takes, the mark below says
-            out.append(f"{route}: {a['loose']} tiles of the area are loose")
+        if a.get("staged"):
+            out.append(f"{route}: {a['staged']} blocks aside")
         if len(a.get("versions") or {}) != 1:
             out.append(f"{route}: held in the copies {sorted(a.get('versions') or {})}")
+    if not stands_whole(r["standing"]):  # the whole cells of /blocks?area= are more than the loop asks for (T573a)
+        out.append(f"the area is not whole: {json.dumps(r['standing'])}")
     if r["area"].get("blocksOnly") is not True:
         out.append("the area has no mark of being in blocks alone")
     if r["again"].get("fetched") != 0:
@@ -2561,8 +2571,8 @@ def blocks_problems(r):
     if r["viewed"]["before"] != r["viewed"]["after"]:
         out.append("viewing inside the area changed what is used there")
     less_ = r["lessDetail"]
-    if not less_["tilesDeleted"] or any(not 0 <= (less_[k].get("tiles") or 0) - (less_[k].get("inBlocks") or 0) <= OVERVIEW[k] for k in OVERVIEW):
-        out.append(f"less detail: {less_}")
+    if not less_["tilesDeleted"] or less_["shallow"] or not stands_whole(less_["standing"]):
+        out.append(f"less detail: {json.dumps(less_)}")
     if r["disk"]["listed"] != r["disk"]["files"]:
         out.append(f"the blocks are {r['disk']['files']} bytes on disk and listed as {r['disk']['listed']}")
     return out
@@ -2573,7 +2583,7 @@ def step_blocks_area(ctx):
     blocks at the end; drawn, routed and searched with no network; viewing in it changes nothing; less detail cuts the blocks."""
     dev = ctx.dev
     ctx.clear()
-    area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("W"), "POST", 120)["id"]
+    area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + ctx.query("W"), "POST", 120)["id"]
 
     def job():
         d = ctx.ask("/areas/download")
@@ -2611,7 +2621,7 @@ def step_blocks_area(ctx):
     done = ended()
     if done["state"] != "done" or done.get("failed"):
         raise RuntimeError(f"after the kill: {done['state']}, failed {done.get('failed')}: {done.get('error')}")
-    r = {"stop": stop, "kill": kill, "fetchedInAll": first["fetched"] + last["fetched"] + done["fetched"], "tiles": len(ctx.blocks()), "standing": ctx.ask(f"/areas/{area}").get("standing"),
+    r = {"stop": stop, "kill": kill, "fetchedInAll": first["fetched"] + last["fetched"] + done["fetched"], "tiles": len(ctx.blocks()), "standing": ctx.stands(area),
          "area": ctx.ask(f"/blocks?area={area}", timeout=120)["area"]}
     start()
     r["again"] = {k: v for k, v in ended().items() if k in ("state", "fetched", "alreadyCached", "error")}
@@ -2648,9 +2658,12 @@ def step_blocks_area(ctx):
     s = ctx.ask("/blocks")
     r["disk"] = {"files": files, "listed": s["osm"]["bytes"] + s["dem"]["bytes"] + s["staged"]["bytes"]}
 
-    cut = ctx.ask(f"/areas/{area}/detail?level=less", "POST", 300)
-    now = ctx.ask(f"/blocks?area={cut.get('id') or area}", timeout=120)["area"]
-    r["lessDetail"] = {"tilesDeleted": cut.get("tilesDeleted"), "osm": now["osm"], "dem": now["dem"]}
+    had = ctx.blocks()
+    ctx.ask(f"/areas/{area}/edit?wait=60000", "POST", 120)  # T576: the row's Edit shape is the one way to change its detail
+    ctx.ask("/areas/picker?detail=less&wait=60000", "POST", 120)
+    cut = ctx.ask("/areas/picker/download", "POST", 600)
+    gone = less(had, ctx.blocks())
+    r["lessDetail"] = {"tilesDeleted": len(gone), "shallow": sum(1 for k in gone if int(k.rsplit("/", 3)[1]) <= 13), "standing": ctx.stands(cut.get("id") or area)}
     bad = blocks_problems(r)
     return {**r, "png": png, "error": "; ".join(bad) or None, "ok": not bad}
 # end T572a
@@ -3608,6 +3621,11 @@ def row_of(ctx, area):
     return {"state": r.get("state"), "detail": r.get("detail") or [], "actions": r.get("actions") or []}
 
 
+def row_built(ctx, area):
+    """The row's state once the routes over [area] are built: with all its tiles there it reads as "Building" for these seconds, not yet as saved."""
+    return ctx.until("the end of the routes' build", lambda: (s := row_of(ctx, area)["state"]) != "Building" and (s or "no row"), 300)
+
+
 def on_phone(ctx):
     """The map tiles of every block, z/x/y."""
     return {"/".join(k.rsplit("/", 3)[1:])[:-4] for k in ctx.blocks() if k.endswith(".pbf")}
@@ -3625,9 +3643,28 @@ def continued(ctx, at, area):
         out["taps"].append(got["asked"])
         out["roads"] += got["roads"]
         out["again"] += len(got["tiles"] & have)
-        out["state"] = row_of(ctx, area)["state"]
+        out["state"] = row_built(ctx, area)
         if out["state"] == "Saved" or not got["asked"]:
             break
+    return out
+
+
+def area_rows(ctx):
+    """The ids of the list's rows of areas; a country's roads, which come and go with an area, are none."""
+    return sorted(x["id"] for x in ctx.ask("/areas/rows").get("rows") or [] if str(x.get("id")).startswith("area:") and not str(x.get("name")).startswith(ROADS_TITLE))
+
+
+def pressed(ctx, at, area):
+    """Update and Retry on [area]'s row, a whole one: some of its blocks are made older, then some that three runs failed to renew. What each
+    press asked the stand-in for, and what the row says after it."""
+    out = {}
+    for action, fixture in (("Update", "older?blocks=2"), ("Retry", "cells?fail=2")):
+        ctx.ask(f"/areas/fixture/{fixture}&id={area}", "POST", 120)
+        offered = ctx.until(f"{action} on the row", lambda: (lambda a: action in a and a)(row_of(ctx, area)["actions"]), 60)
+        at.log(clear=True)
+        ctx.ask(f"/areas/rows/action?id=area:{area}&action={action}", "POST", 120)
+        at.settled(area)
+        out[action] = {"offered": offered, "asked": at.asked()["asked"], "state": row_built(ctx, area), "newer": (ctx.ask(f"/areas/{area}").get("standing") or {}).get("newer")}
     return out
 
 
@@ -3746,6 +3783,7 @@ def step_parts_older(ctx):
         ctx.wipe()
         mv.install(ctx.old_apk)
         ctx.ready()
+        ctx.still()  # what the map over the area shows is on the phone: else the update's map asks for it, and no tap did
         area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query("A"), "POST", 120)["id"]
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
 
@@ -3788,7 +3826,7 @@ def step_parts_older(ctx):
         says("the next start")
         ctx.ask(f"/areas/rows/action?id=area:{area}&action=Continue", "POST", 120)
         ctx.whole(area, "the rest of the area")
-        r["state"] = row_of(ctx, area)["state"]
+        r["state"] = row_built(ctx, area)
         bad += older_problems(r)
 
     def public(bad):
@@ -3833,6 +3871,11 @@ def public_problems(r):
         out.append(f"Continue: {r['again']} tiles asked for that were on the phone")
     if r["state"] != "Saved":
         out.append(f"Continue: the row says {r['state']!r} after it")
+    for action, x in r["pressed"].items():
+        if x["state"] != "Saved" or x["newer"] or not x["asked"]:
+            out.append(f"{action}: {x}")
+    if len({tuple(ids) for ids in r["list"].values()}) != 1 or len(r["list"]["before"]) != 1:  # T573c: a release's row may have an id that its area does not have
+        out.append(f"the list's areas: {r['list']}")
     return out
 
 
@@ -3876,7 +3919,11 @@ def older_public(ctx, mv, new, r):
         r.update({k: kept_now[k] for k in ("lost", "changed", "examples")})
         ctx.dev.restart()
         at.ready()
+        r["list"] = {"before": area_rows(ctx)}
         r.update(continued(ctx, at, area))
+        r["list"]["after Continue"] = area_rows(ctx)
+        r["pressed"] = pressed(ctx, at, area) if r["state"] == "Saved" else {}
+        r["list"]["after Update and Retry"] = area_rows(ctx)
 
 
 def with_parts(text, area):
@@ -3903,6 +3950,7 @@ def put_parts(dev, area):
         raise RuntimeError(f"writing {LIST}: {out.strip()[-200:]}")
 
 
+ROADS_TITLE = "Roads for long routes"  # OfflineMapList: a country's row
 HALF_DELAY_S = 0.6  # before each tile's answer: a whole circle then takes about two minutes, and what is left of W after its Cancel over 15 s
 HALF_AT_WORK_S = 15  # an unfinished area's blocks are looked through every 5 s (WholeBlocks.EVERY_MS)
 HALF_REST_S = 60  # what changed is looked for in the search shards this long after the last look (PlaceSearch.RECHECK_MS)
@@ -4144,8 +4192,6 @@ def peaks_problems(r):
     out, k = [], r["peaks"]
     if not k["first"] or not k["second"]:
         out.append(f"peaks: the reads kept {k['first']} and {k['second']} tiles")
-    elif not k["shared"]:
-        out.append("peaks: the two reads share no tile: it proves nothing of what both hold")
     if not k["freed"] or k["lost"]:
         out.append(f"peaks: the first's Remove freed {k['freed']} tiles and took {k['lost']} that the second holds")
     if k["over"]:
@@ -4189,7 +4235,7 @@ def roads_to_cut(offers):
 def step_asks(ctx):
     """What the app asks for by itself, each kind made and ended (ADR 0089 item 7), beside a circle the user has: its end frees what no other
     ask wants, and nothing else. Two trips on one line share a corridor, and one deleted while its corridor comes leaves nothing; a navigation
-    reads ahead what is not on the phone, outside the blocks; two sky views keep names that overlap; a country's roads asked for by Get stay
+    reads ahead what is not on the phone, outside the blocks; two sky views overlap, the second keeping only what the first does not; a country's roads asked for by Get stay
     when its last area goes, a part of them too, until their own Remove, and a part of those that came with an area goes with it."""
     r, trips, made = {}, [], []
     apart = lambda a, b: len(less(a, b)) + len(less(b, a))
@@ -4244,8 +4290,10 @@ def step_asks(ctx):
     def under_way(its, what):
         """How many tiles the download of area [its]() has brought, some and not all; 0: it was over before it was seen at work."""
         def read():
-            d = ctx.ask("/areas/download")
-            if not d.get("id") or d["id"] != its():
+            d = ctx.ask("/areas/download")  # a country's roads that come with an area stand beside its job
+            of = its()
+            d = next((j for j in (d, d.get("roadsRow") or {}) if of and j.get("id") == of), None)
+            if d is None:
                 return None
             return [0] if d.get("state") in ENDED else [d["fetched"]] if (d.get("fetched") or 0) >= ASKS_CUT_AT else None
         return ctx.until(f"{what} at work", read, 600, 0.05)[0]
@@ -4269,7 +4317,11 @@ def step_asks(ctx):
 
     def the_trips(bad):
         nonlocal alone
+        # A corridor kept by a tap brings the country's roads as any area of the user's does, and they stay with the circle: here before it.
+        row = ctx.ask(f"/areas/roads/get?country={roads_to_cut(ctx.ask('/areas/roads')['offers'])}", "POST", 120)["id"]
+        ctx.whole(row, "the country's roads")
         alone = ctx.blocks()
+        beside_a = lambda: next({k: a.get(k) for k in ("blocksOnly", "byBlocks")} for a in ctx.tile_areas() if a["name"] == "T571 A")
         try:
             one = trip("T573c%20one", ASKS_LINE)
             c = keep(one)
@@ -4284,16 +4336,20 @@ def step_asks(ctx):
             end(one)
             x["asks"].append(len(asked_by(area)))
             x["changed"]["with the first deleted"] = apart(with_one, ctx.blocks())
+            x["circle"] = beside_a()
             end(two)
             x["changed"]["with both deleted"] = apart(alone, ctx.blocks())
             beside = trip("T573c%20beside", ASKS_BESIDE)
             r["ahead"]["beside"] = ahead(beside, ASKS_BESIDE.split(";")[0].split(","))
             ctx.ask(f"/routes/{beside}/corridor?keep=1", "POST", 120)
             n = under_way(lambda: next((x["id"] for x in ctx.ask("/areas/trips")["corridors"] if beside in x["tripIds"]), None), "the corridor of the trip beside")
-            r["cut"] = {"fetched": n, "corridors": len(end(beside)), "changed": apart(alone, ctx.blocks())}
+            circle = beside_a()
+            r["cut"] = {"fetched": n, "circle": circle, "corridors": len(end(beside))}
+            r["cut"]["changed"] = apart(alone, ctx.blocks())
         finally:
             for t in list(trips):
                 ctx.ask(f"/routes/{t}", "DELETE", 120)
+            ctx.ask(f"/areas/{row}", "DELETE", 300)
         bad += trips_problems(r)
 
     def the_peaks(bad):
@@ -4343,7 +4399,7 @@ def step_asks(ctx):
         d["whole"] = {**without_area(circle, less(ctx.blocks(), alone), row)[0], "isWhole": whole}
         ctx.ask(f"/areas/{row}", "DELETE", 300)
         d["left"] = len(ctx.blocks())
-        circle = ctx.ask("/areas/download?" + ctx.query("A"), "POST", 120)["id"]  # as its sheet's Download: the country's roads come with it
+        circle = ctx.ask("/areas/download?" + ctx.query("A"), "POST", 120)["download"]["id"]  # as its sheet's Download: the country's roads come with it
         x, left = without_area(circle, cut_roads(row), row)
         d["came"] = {"brought": x["brought"], "listed": x["listed"], "left": left}
         bad += roads_problems(r)
@@ -4353,6 +4409,314 @@ def step_asks(ctx):
     bad = ctx.halves(r, {"trips": the_trips, "peaks": the_peaks, "roads": the_roads})
     return {**r, "error": "; ".join(bad) or None, "ok": not bad}
 # end T573c
+
+# T575
+EDIT_OFF = 0.10  # how far the line shown before Save may be from what came and went
+EDIT_TRIP_SAYS = "This area follows a trip. Change the trip's route or its width instead."
+
+
+def block_ring(at, x0, y0, x1, y1):
+    """A polygon in the z11 square that holds [at] (lat, lon), its sides in shares of that square: `lat,lon;...` from the north-west, clockwise."""
+    n = 1 << 11
+    lat, lon = at
+    x = math.floor((lon + 180) / 360 * n)
+    y = math.floor((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)
+    p = lambda fx, fy: "{:.6f},{:.6f}".format(math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + fy) / n)))), (x + fx) / n * 360 - 180)
+    return ";".join((p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)))
+
+
+def server_tiles(server, fetch=None):
+    """How many vector and elevation tiles [server] (as the phone names it) has answered since it started, by its own `GET /stats`."""
+    status, body, err = (fetch or fetched)(server.replace("//10.0.2.2:", "//127.0.0.1:") + "/stats")
+    if status != 200:
+        raise RuntimeError(f"GET /stats of the server: {err or f'HTTP {status}'}")
+    tiles = json.loads(body)["tiles"]
+    return sum(t["count"] for route in ("osm", "dem") for t in (tiles.get(route) or {}).values())
+
+
+def edit_shape_problems(r):
+    """What the edits of step edit-shape did wrong: the line shown before Save (typical bytes for what comes, the files' own for what goes) against the tiles
+    in the blocks before and after, the bytes that Storage counts (`stored`) and the tiles that the server answered (`served`; the map on screen may ask for some)."""
+    bad = []
+    off = lambda a, b: abs(a - b) > EDIT_OFF * abs(b)
+    grown, shrunk, less_ = r["grown"], r["shrunk"], r["less"]
+    if not grown["came"] or not grown["shown"]["downloadTiles"]:
+        bad.append("grown: nothing came")
+    elif abs(grown["came"] - grown["shown"]["downloadTiles"]) > EDIT_OFF * grown["came"]:
+        bad.append(f"grown: {grown['shown']['downloadTiles']} tiles shown and {grown['came']} came")
+    if off(grown["shown"]["downloadBytes"], grown["cameBytes"]):
+        bad.append(f"grown: {grown['shown']['downloadBytes']} bytes shown and {grown['cameBytes']} came")
+    if off(grown["stored"], grown["cameBytes"] - grown["freedBytes"]):
+        bad.append(f"grown: Storage counts {grown['stored']} bytes more, and {grown['cameBytes']} came")
+    if grown["served"] < grown["fetched"] or grown["served"] > (1 + EDIT_OFF) * grown["came"] + MAP_OWN:
+        bad.append(f"grown: the server answered {grown['served']} tiles for {grown['came']} new ones")
+    if grown["lost"] or grown["fetched"] > grown["came"]:
+        bad.append(f"grown: {grown['lost']} tiles of the old ground lost, {grown['fetched']} tiles fetched for {grown['came']} new ones")
+    for name, d in (("shrunk", shrunk), ("less", less_)):
+        if not d["freedBytes"]:
+            bad.append(f"{name}: nothing freed")
+        elif abs(d["freedBytes"] - d["shown"]["freesBytes"]) > EDIT_OFF * d["freedBytes"]:
+            bad.append(f"{name}: {d['shown']['freesBytes']} bytes shown and {d['freedBytes']} freed")
+        if d["freedBytes"] and off(-d["stored"], d["freedBytes"]):
+            bad.append(f"{name}: Storage counts {-d['stored']} bytes fewer, and {d['freedBytes']} were freed")
+        if d["came"] or d["shown"]["downloadTiles"]:
+            bad.append(f"{name}: {d['came']} tiles came")
+        if d["served"] > MAP_OWN:
+            bad.append(f"{name}: the server answered {d['served']} tiles")
+    if shrunk["changed"]:
+        bad.append(f"shrunk: {shrunk['changed']} tiles more or fewer than before it was grown")
+    if less_["shallow"]:
+        bad.append(f"less: {less_['shallow']} tiles gone that Less detail keeps")
+    u = r["undone"]
+    if u["changed"] or u["canSave"] or u["blocks"] or not u["same"]:
+        bad.append(f"undone: {json.dumps(u)}")
+    if r["refused"].get("why") != EDIT_TRIP_SAYS:
+        bad.append(f"refused: {json.dumps(r['refused'])[:200]}")
+    return bad
+
+
+def step_edit_shape(ctx):
+    """T575: an area at Mount Rainier edited as its row's Edit shape does: a corner taken into the next square by the card's point controls and
+    back again, then Less detail, each saved and compared with the line shown before; an edit undone; a trip's corridor refused."""
+    r = {"frames": []}
+    ctx.only()
+    q = "ring=" + urllib.parse.quote(block_ring(CIRCLES["A"], 0.45, 0.3, 0.8, 0.7)) + "&detail=medium&name=" + urllib.parse.quote("T575 area")
+    area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + q, "POST", 120)["id"]
+    ctx.ask(f"/areas/{area}/retry", "POST", 120)
+    ctx.whole(area, "the area to edit")
+    first = ctx.blocks()
+
+    def opened():
+        """The row's Edit shape, as a tap; the card once it has counted."""
+        row = next(x["id"] for x in ctx.ask("/areas/rows")["rows"] if x.get("recordId") == area)
+        ctx.ask(f"/areas/rows/action?id={urllib.parse.quote(row)}&action={urllib.parse.quote('Edit shape')}", "POST", 120)
+        return ctx.ask("/areas/picker?wait=60000", timeout=120)
+
+    def corner(side, over):
+        """The north-east corner in steps to [side] until its longitude is [over]; the card once it has counted."""
+        j = ctx.ask("/areas/draw/point?go=next", "POST")
+        while j["drawing"]["point"] != 2:
+            j = ctx.ask("/areas/draw/point?go=next", "POST")
+        for _ in range(80):
+            if over(j["drawing"]["ring"][1][1]):
+                return ctx.ask("/areas/picker?wait=60000", timeout=120)
+            j = ctx.ask(f"/areas/draw/point?go={side}", "POST")
+        raise RuntimeError(f"80 steps {side} did not take the corner over: {j['drawing']['pointLine']}")
+
+    def storage():
+        """The bytes of the areas' blocks as Settings › Storage has them."""
+        s = ctx.ask("/storage", timeout=120)["stores"]["pinned"]
+        return s["blocksBytes"] + s["stagedBytes"]
+
+    def saved(j, name):
+        """Save, and the download it starts: what the card showed, what came and what went, by the phone's own count and the server's."""
+        nonlocal area
+        r["frames"].append(ctx.window(name))
+        before, shown = ctx.blocks(), {**j["editing"], "line": j["fetchLine"]}
+        stored, served = storage(), server_tiles(ctx.server)
+        s = ctx.ask("/areas/picker/download", "POST", 600)
+        area = s["id"]
+        fetched = (ctx.whole(area, "the edited area").get("fetched") or 0) if s.get("started") else 0
+        after = ctx.blocks()
+        gone = less(before, after)
+        return {"shown": {k: shown.get(k) for k in ("line", "downloadTiles", "downloadBytes", "freesBytes", "heldSquares")}, "came": len(less(after, before)), "fetched": fetched, "lost": len(gone),
+                "cameBytes": sum(v[0] for v in less(after, before).values()), "freedBytes": sum(v[0] for v in gone.values()),
+                "stored": storage() - stored, "served": server_tiles(ctx.server) - served}, before, after
+
+    j = opened()
+    east = j["drawing"]["ring"][1][1]
+    edge = math.floor((CIRCLES["A"][1] + 180) / 360 * 2048 + 1) / 2048 * 360 - 180  # where the next square begins
+    j = corner("east", lambda lon: lon > edge + 0.03)
+    r["grown"], _, _ = saved(j, "edit-shape-grow")
+
+    opened()
+    j = corner("west", lambda lon: lon <= east + 0.01)
+    r["shrunk"], _, after = saved(j, "edit-shape-shrink")
+    r["shrunk"]["changed"] = len(less(first, after)) + len(less(after, first))
+
+    j = opened()
+    j = ctx.ask("/areas/picker?detail=less&wait=60000", "POST", 120)
+    r["less"], before, after = saved(j, "edit-shape-less")
+    r["less"]["shallow"] = sum(1 for k in less(before, after) if int(k.rsplit("/", 3)[1]) <= 13)
+
+    before = ctx.blocks()
+    opened()
+    ctx.ask("/areas/draw/point?go=next", "POST")
+    ctx.ask("/areas/draw/point?go=north", "POST")
+    j = ctx.ask("/areas/draw/undo?wait=60000", "POST", 120)
+    r["frames"].append(ctx.window("edit-shape-undone"))
+    r["undone"] = {"changed": j["editing"]["changed"], "canSave": j["canDownload"], "line": j["fetchLine"]}
+    ctx.ask("/areas/picker/cancel", "POST")
+    r["undone"].update(blocks=len(less(before, ctx.blocks())), same=any(a["id"] == area for a in ctx.tile_areas()))
+
+    line = ctx.ask("/areas/download?parts=before&state=partial&bufferM=500&detail=less&name=T575%20line&line=46.78,-121.74;46.80,-121.72", "POST", 120)["id"]
+    try:
+        row = next(x["id"] for x in ctx.ask("/areas/rows")["rows"] if x.get("recordId") == line)
+        ctx.ask("/areas/ui?show=true&detail=" + urllib.parse.quote(row), "POST")
+        st, j, err = ctx.dev.call(f"/areas/rows/action?id={urllib.parse.quote(row)}&action={urllib.parse.quote('Edit shape')}", "POST", 60)
+        r["refused"] = {"status": st, "why": (j or {}).get("error") or err}
+        time.sleep(1.5)
+        r["frames"].append(ctx.window("edit-shape-refused"))
+    finally:
+        ctx.ask(f"/areas/{line}", "DELETE", 120)
+        ctx.ask("/packs/ui?show=false", "POST")
+    bad = edit_shape_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T575
+
+
+# T576
+LIST_SAYS = {  # as= of the fixture: what the closed row says of an area a download that ended so left
+    "full": r"Stopped: the phone is full", "network": r"Paused: the network stopped answering", "closed": r"Paused at \d\d?%|Not finished",
+    "failing": r"Stopped: it kept failing", "budget": r"Stopped: over the storage budget", "nosource": r"Stopped: no map source",
+    "cap": r"(\d\d?% saved|Not finished), Continue for more", "raise": r"Map ready, detail not added", "done": None,
+}
+LIST_DOWNLOAD = re.compile(r"(Waiting|Downloading(: \d\d?%)?)$")
+LIST_HELD_BACK = 3
+LIST_CUT_BYTES = 0.002  # a block cut shorter is written anew, its index a few bytes shorter
+
+
+def list_problems(r):
+    """What the rows, the question of Remove and Storage's line said that was not so."""
+    bad = []
+    for name, want in LIST_SAYS.items():
+        got = r["states"].get(name, "not asked")
+        if got != want if want is None or got is None else not re.fullmatch(want, got):
+            bad.append(f"{name}: the row says {got!r}")
+    odd = [s for s in r["downloading"] if s and not LIST_DOWNLOAD.match(s)]
+    if not any("%" in s for s in r["downloading"] if s) or odd:
+        bad.append(f"a download under way: {r['downloading']}")
+    if list(r["mark"].values()) != [True] * 3:
+        bad.append(f"an area made by this app is not in blocks alone: {json.dumps(r['mark'])}")
+    h = r["heldBack"]
+    if h["line"] != f"{h['blocks']} place{'s' if h['blocks'] != 1 else ''} could not be fetched" or h["blocks"] < 1 or not h["squares"]:
+        bad.append(f"held back: {json.dumps(h)}")
+    if r["older"]["madeInBlocks"] or r["older"]["lost"]:
+        bad.append(f"beside an area of an older app: {json.dumps(r['older'])}")
+    if not r["own"]["tiles"] or r["own"]["tiles"] != r["own"]["asked"]:
+        bad.append(f"the neighbour's own tiles are not known, so none of them can be missed: {json.dumps(r['own'])}")
+    for what in ("beside", "alone", "older"):
+        x = r["removed"][what]
+        if x["unreadable"] or not x["frees"] or abs(x["frees"] - x["freed"]) > LIST_CUT_BYTES * x["freed"]:
+            bad.append(f"Remove, {what}: {x['frees']} bytes said and {x['freed']} freed")
+        if abs(x["frees"] - x["storage"]) > LIST_CUT_BYTES * x["freed"]:
+            bad.append(f"Remove, {what}: {x['frees']} bytes said and Storage has {x['storage']} less")
+        if x["neighbourLost"]:
+            bad.append(f"Remove, {what}: {x['neighbourLost']} tiles of another area lost")
+    if not r["removed"]["beside"]["shared"]:
+        bad.append("Remove, beside: nothing stays for the other area")
+    u = r["unused"]
+    if not u["counted"] or u["counted"] != u["freed"] or u["left"] or u["neighbourLost"]:
+        bad.append(f"maps no saved area uses: {json.dumps(u)}")
+    return bad
+
+
+def step_list_states(ctx):
+    """T576: what Offline maps and Storage say, against the phone: the closed row's line for each way a download ends, planted; a new area in
+    blocks alone whatever a view left loose beside it; blocks that could not be fetched, on the row and on the map; the figure of Remove against what went, beside another area and alone; maps no saved area uses."""
+    r = {"frames": [], "states": {}, "downloading": [], "removed": {}}
+    ctx.only()
+
+    def rows():
+        return {x.get("recordId"): x for x in ctx.ask("/areas/rows", timeout=120)["rows"] if x.get("recordId")}
+
+    def put(name, x0, x1, made="&made=1", south=0):
+        """An area in the square of circle A, its sides at the shares [x0] and [x1] of it, or [south] squares south of it, downloaded; what its row said meanwhile. [made] empty: as an older app recorded it."""
+        q = "ring=" + urllib.parse.quote(block_ring(CIRCLES["A"], x0, south + 0.3, x1, south + 0.7)) + "&detail=medium&name=" + urllib.parse.quote(name)
+        area = ctx.ask(f"/areas/download?parts=before{made}&state=partial&" + q, "POST", 120)["id"]
+        ctx.ask(f"/areas/{area}/retry", "POST", 120)
+        said = set()
+
+        def over():
+            d = ctx.ask("/areas/download")
+            row = rows().get(area) or {}
+            again = ctx.ask("/areas/download")
+            if d.get("state") not in ENDED and again.get("state") not in ENDED and d.get("id") == again.get("id") == area:
+                said.add(row.get("stateLine"))
+            return d.get("id") == area and d.get("state") in ENDED
+        ctx.until(f"the download of {name}", over, 900, 0.3)
+        ctx.whole(area, name)
+        r["downloading"] = sorted(set(r["downloading"]) | {s for s in said if s})
+        return area
+
+    def on_disk():
+        """The bytes of every tile and block file, as the phone's own count of its files has them, and Storage's."""
+        b = ctx.ask("/blocks", timeout=120)
+        s = ctx.ask("/storage", timeout=120)
+        return {"files": sum(b[k]["bytes"] for k in ("osm", "dem", "staged")) + sum(v[0] for v in ctx.store().values()), "storage": sum(s["stores"][k]["bytes"] for k in ("pinned", "online"))}
+
+    def removed(area, stays, name):
+        """The question on the row, a frame of it, the Remove, and what went; [stays]: the tiles in blocks that another area keeps."""
+        ctx.ask("/packs/ui?show=true", "POST")
+        ctx.ask(f"/areas/ui?remove={area}", "POST")
+        f = ctx.ask(f"/areas/{area}/remove", timeout=120)
+        time.sleep(2.0)
+        r["frames"].append(ctx.window(name))
+        before = on_disk()
+        ctx.ask(f"/areas/{area}", "DELETE", 300)
+        lost = less(stays, ctx.blocks())  # by the tiles and at once: a count of them is made good by a tile that the map view fetches anew
+        after = on_disk()
+        return {**{k: f.get(k) for k in ("frees", "shared", "beside", "ofFile", "unreadable", "line")}, "freed": before["files"] - after["files"],
+                "storage": before["storage"] - after["storage"], "neighbourLost": len(lost)}
+
+    b = put("T576 east", 0.45, 0.85)  # its margin stays in this square, so that all of the far one is its own
+    own = ctx.blocks()  # it alone is there: the tiles that it asks for
+    r["own"] = {"tiles": len(own), "asked": (ctx.stands(b) or {}).get("tiles")}
+    a = put("T576 west", 0.05, 0.55)
+    marked = lambda: ctx.ask(f"/blocks?area={b}", timeout=120)["area"]["blocksOnly"]
+    r["mark"] = {"made": marked()}  # the map lay over it meanwhile, and left tiles loose beside its blocks
+    for zoom in range(8, 15):
+        ctx.look(zoom)
+        ctx.still()
+    r["mark"]["looked around"] = marked()
+    ctx.ask(f"/areas/{b}/retry", "POST", 120)
+    ctx.whole(b, "the update after a look around")
+    r["mark"]["updated"] = marked()
+    ctx.ask("/packs/ui?show=true", "POST")
+    for name in LIST_SAYS:
+        ctx.ask(f"/areas/fixture/state?id={a}&as={name}", "POST", 120)
+        r["states"][name] = rows()[a].get("stateLine")
+        time.sleep(1.0)
+        r["frames"].append(ctx.window("list-" + name))
+
+    got = ctx.ask(f"/areas/fixture/cells?id={a}&fail={LIST_HELD_BACK}", "POST", 120)
+    ctx.ask("/areas/ui?detail=area:" + a, "POST")
+    time.sleep(2.0)
+    r["frames"].append(ctx.window("list-held-back"))
+    r["heldBack"] = {"blocks": len(got.get("blocks") or []), "line": rows()[a].get("stateLine"), "squares": (ctx.areas().get("outline") or {}).get("heldSquares")}
+    ctx.ask(f"/areas/{a}/retry", "POST", 120)
+    ctx.whole(a, "the area whose blocks were held back")
+
+    r["removed"]["beside"] = removed(a, own, "list-remove-beside")
+    c = put("T576 far", 1.3, 1.7)
+    r["removed"]["alone"] = removed(c, own, "list-remove-alone")
+
+    d = put("T576 older", 1.1, 1.5, made="")
+    r["older"] = {k: v for k, v in ctx.ask(f"/blocks?area={d}", timeout=120)["area"].items() if k in ("blocksOnly", "madeInBlocks")}
+    was = ctx.blocks()
+    c = put("T576 far", 1.3, 1.7, south=1)  # deeper there than the older one's whole cells, which keep what is in them
+    r["removed"]["older"] = removed(c, was, "list-remove-older")
+    now = ctx.blocks()
+    r["older"].update(lost=len(less(was, now)), leftBeside=len(less(now, was)))  # Known: what stays beside an older area goes with its own Remove
+    ctx.ask(f"/areas/{d}", "DELETE", 300)
+
+    c = put("T576 far", 1.3, 1.7)
+    ctx.ask(f"/areas/fixture/unused?id={c}", "POST", 120)
+    ctx.ask("/packs/ui?show=false", "POST")
+    ctx.ask("/storage/ui?open=1&unused=1", "POST")
+    time.sleep(2.0)
+    r["frames"].append(ctx.window("storage-unused"))
+    before, line = on_disk(), (ctx.ask("/storage", timeout=120).get("unusedMaps") or {}).get("line")
+    x = ctx.ask("/storage/clear?store=unused", "POST", 300)
+    lost = less(own, ctx.blocks())
+    r["unused"] = {"line": line, "said": x.get("line"), "counted": x["counted"], "freed": before["files"] - on_disk()["files"],
+                   "left": ctx.ask("/storage", timeout=120).get("unusedMaps"), "neighbourLost": len(lost)}
+    time.sleep(1.0)
+    r["frames"].append(ctx.window("storage-unused-removed"))
+    ctx.ask("/storage/ui?open=0", "POST")
+    bad = list_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T576
 
 
 # T583a
@@ -4582,6 +4946,8 @@ STEPS = {
     "parts-older": step_parts_older,  # T573b
     "unfinished": step_unfinished,  # T573b
     "asks": step_asks,  # T573c
+    "edit-shape": step_edit_shape,  # T575
+    "list-states": step_list_states,  # T576
     "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a
     "joined": step_joined,  # T578d

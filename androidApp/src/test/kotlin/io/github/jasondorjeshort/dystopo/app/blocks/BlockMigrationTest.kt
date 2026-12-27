@@ -1078,6 +1078,7 @@ class BlockMigrationTest {
         assertTrue(moved(old.copy(moved = true, blocksOnly = true), disk = false))
         assertFalse(moved(old.copy(blocksOnly = true), disk = false), "made in blocks by this app")
         assertFalse(moved(null, disk = false), "a new area")
+        assertFalse(moved(old.copy(madeInBlocks = true), disk = false), "one that this app made and did not finish") // T576
         assertEquals(1, saved.size)
     }
 
@@ -1146,6 +1147,7 @@ class BlockMigrationTest {
         val r = area()
         val not = mapOf(
             "a map file's" to r.copy(pack = "rainier"), "may be cleared" to r.copy(pinned = false), "a trip's corridor" to r.copy(tripId = "t"), "in blocks" to r.copy(blocksOnly = true),
+            "made by this app, what is loose there was viewed" to r.copy(madeInBlocks = true),
             "of a newer app" to r.copy(opaque = Areas.Record.Opaque(emptyMap(), "a newer version")),
         )
         for ((what, n) in not) {

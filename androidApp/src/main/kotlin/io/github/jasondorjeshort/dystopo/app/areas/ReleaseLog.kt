@@ -43,6 +43,9 @@ internal interface ReleaseList<L : Any> {
     fun wanted(list: L): BlockSet
     fun wanted(list: L, record: String): BlockSet
 
+    /** T575: the blocks that [record] of [before] asks for and no area of [after] does, where its shape was changed or it left the list ([WantedBlocks.outgrown]). */
+    fun outgrown(before: L, after: L, record: String): BlockSet = BlockSet.EMPTY
+
     class Saved(val ids: Set<String>, val count: Long)
 }
 
@@ -140,7 +143,7 @@ internal class ReleaseLog<L : Any>(
             }
             try {
                 val after = change(before)
-                val gone = files ?: list.wanted(before).minus(list.wanted(after)).intersect(list.wanted(before, record))
+                val gone = files ?: list.letsGo(before, after, record, kind)
                 made = if (gone.isEmpty && owner == null) null else entry(kind, list.nextCount, record, gone, owner)
                 made?.let { write(it, byCaller) }?.let { undo(); return Outcome.Failed(it) }
                 list.put(after, before)
@@ -308,3 +311,16 @@ internal fun freeNamed(store: BlockStore, e: ReleaseLog.Entry, plan: () -> Block
     val now = plan()
     return trunks().isEmpty() && store.all().none { h -> isFreed(h, owner) && e.blocks.shallowest(h.key) != null && (owner != null && h.meta.owner == owner || isLeft(store, h, now.act(release, h.key, h.copy))) }
 }
+
+// T575
+/**
+ * What an act of [kind] that makes [after] of the list [before] lets go by its [record]: what that alone wanted and wants no more. The act and the
+ * figure shown before it ([freedBytes]) both go by this. [ReleaseList.wanted] is what an area wants at most, whole cells, and the new shape's cells
+ * reach over the blocks beside it: a changed shape lets go of those it asks for no more as well ([ReleaseList.outgrown]), else they stay for nobody.
+ * T576: a removed area and an ended trip's corridor do the same beside a neighbour.
+ */
+internal fun <L : Any> ReleaseList<L>.letsGo(before: L, after: L, record: String, kind: ReleaseLog.Kind): BlockSet =
+    wanted(before).minus(wanted(after)).intersect(wanted(before, record)).let { if (kind in OUTGROWS) it.plus(outgrown(before, after, record)) else it }
+
+private val OUTGROWS = setOf(ReleaseLog.Kind.SHAPE, ReleaseLog.Kind.REMOVE, ReleaseLog.Kind.TRIP) // T576
+// end T575

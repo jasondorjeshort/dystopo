@@ -39,6 +39,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -50,7 +53,6 @@ import io.github.jasondorjeshort.dystopo.app.cachebudget.BudgetPlan
 import io.github.jasondorjeshort.dystopo.app.firstrun.Screens
 import io.github.jasondorjeshort.dystopo.app.help.HelpIcon
 import io.github.jasondorjeshort.dystopo.app.help.HelpText
-import io.github.jasondorjeshort.dystopo.app.packs.PacksUi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -67,6 +69,8 @@ object StorageUi {
     var revision by objectStateOf(0)
     /** T112: the custom budget row (a size, or a share of the free space) is open. */
     var custom by objectStateOf(false)
+    /** T576: the maps no saved area uses whose Remove asks now: exactly these go. */
+    internal var unused by objectStateOf<io.github.jasondorjeshort.dystopo.app.areas.UnusedMaps?>(null)
 }
 
 /**
@@ -80,6 +84,7 @@ fun StorageScreen() {
     if (!StorageUi.visible) return
     BackHandler { StorageUi.visible = false; io.github.jasondorjeshort.dystopo.app.SettingsUi.returnFromScreen() } // T470: back to Settings when it opened this
     var info by remember { mutableStateOf<Map<String, Any?>?>(null) }
+    LaunchedEffect(Unit) { StorageUi.unused = null } // T576: a question left when the screen closed
     LaunchedEffect(StorageUi.revision) {
         while (true) {
             info = withContext(Dispatchers.IO) { runCatching { Storage.json(DystopoApp.instance) }.getOrNull() }
@@ -133,7 +138,8 @@ fun StorageScreen() {
                 @Suppress("UNCHECKED_CAST")
                 val choices = (i["budgetChoicesMb"] as List<Long>)
                 val totalBytes = ((budget?.get("totalMb") as? Number)?.toLong() ?: 0L) * BudgetPlan.MB
-                for ((key, s) in stores) StoreRow(key, s, choices, totalBytes, (i["freeBytes"] as? Number)?.toLong() ?: 0L, ::act)
+                val free = (i["freeBytes"] as? Number)?.toLong() ?: 0L
+                for ((key, s) in stores) if (key != Storage.PACKS) StoreRow(key, s, choices, totalBytes, free, OfflineMapsLine.of(stores), ::act) // T576: the maps are one row
                 @Suppress("UNCHECKED_CAST")
                 (i["refresh"] as? Map<String, Any?>)?.let { RefreshSection(it, ::act) } // T443d
             }
@@ -254,7 +260,8 @@ private fun budgetKinds(stores: Map<String, Map<String, Any?>>): List<Pair<Strin
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StoreRow(key: String, s: Map<String, Any?>, choices: List<Long>, totalBytes: Long, freeBytes: Long, act: (String, () -> String) -> Unit) {
+private fun StoreRow(key: String, s: Map<String, Any?>, choices: List<Long>, totalBytes: Long, freeBytes: Long, maps: OfflineMapsLine, act: (String, () -> String) -> Unit) {
+    val offline = key == Storage.PINNED // T576
     val bytes = (s["bytes"] as? Number)?.toLong() ?: 0L
     val inBudget = s["inBudget"] == true
     val budget = (s["budgetMb"] as? Number)?.toLong()
@@ -265,10 +272,10 @@ private fun StoreRow(key: String, s: Map<String, Any?>, choices: List<Long>, tot
                     Box(Modifier.width(10.dp).height(10.dp).background(kindColor(key), RoundedCornerShape(2.dp)))
                     Spacer(Modifier.width(6.dp))
                 }
-                BasicText(s["label"] as String, Modifier.weight(1f, fill = false), style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium))
+                BasicText(if (offline && s["indexing"] != true) maps.line else s["label"] as String, Modifier.weight(1f, fill = false), style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium))
                 StoreHelp(key) // T115 (T109's follow-up)
             }
-            BasicText(
+            if (!offline || s["indexing"] == true) BasicText( // T576: the maps' line has its figure
                 when {
                     s["indexing"] == true -> io.github.jasondorjeshort.dystopo.app.online.TileCache.INDEXING_LINE // T242: the index is built
                     inBudget -> mb(bytes) // T112: the share goes under the bar (it squeezed the label at font scale 2.0)
@@ -297,8 +304,10 @@ private fun StoreRow(key: String, s: Map<String, Any?>, choices: List<Long>, tot
             Box(Modifier.fillMaxWidth().height(6.dp).background(Line, RoundedCornerShape(3.dp))) {
                 Box(Modifier.fillMaxWidth(share).height(6.dp).background(Accent, RoundedCornerShape(3.dp)))
             }
+            if (offline) BasicText("${mb(bytes)} of the ${size(budget)} budget", style = TextStyle(color = Muted, fontSize = 11.sp)) // T576
         }
         holdsLine(key, s)?.let { BasicText(it, style = TextStyle(color = Muted, fontSize = 11.sp)) }
+        if (offline) OfflineMapsExtras(maps, act) // T576
         // T249: Android's own Clear cache (in the app's settings) emptied the directory these two rows lived in; T267: said
         // only until the store has moved out of it (ADR 0060 W2).
         clearCacheLine(key, s)?.let { BasicText(it, style = TextStyle(color = Muted, fontSize = 11.sp)) }
@@ -330,11 +339,7 @@ private fun StoreRow(key: String, s: Map<String, Any?>, choices: List<Long>, tot
                     }
                 }
             }
-            // T235 (ADR 0056): both rows lead to the one list.
-            if (key == Storage.PACKS) Chip("${Screens.OFFLINE_MAPS} ›", false) {
-                StorageUi.visible = false
-                PacksUi.visible = true
-            }
+            // T235 (ADR 0056): to the one list.
             if (key == Storage.PINNED) Chip("${Screens.OFFLINE_MAPS} ›", false) {
                 StorageUi.visible = false
                 io.github.jasondorjeshort.dystopo.app.areas.Areas.screenOpen = true
@@ -342,6 +347,33 @@ private fun StoreRow(key: String, s: Map<String, Any?>, choices: List<Long>, tot
         }
     }
 }
+
+// T576
+/** T576: what rides under the offline maps' line: the map files with their help, and the maps no saved area uses, whose Remove asks with the figure. The question is spoken as it comes, and Cancel stands where Remove was, so that a double tap removes nothing. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OfflineMapsExtras(maps: OfflineMapsLine, act: (String, () -> String) -> Unit) {
+    maps.filesLine?.let {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicText(it, Modifier.weight(1f, fill = false), style = TextStyle(color = Ink, fontSize = 13.sp))
+            HelpIcon("storage.packs")
+        }
+    }
+    val asked = StorageUi.unused
+    val now = Storage.unused
+    if (asked == null && now == null) return
+    BasicText(asked?.question ?: now!!.line, Modifier.semantics { if (asked != null) liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = Ink, fontSize = 13.sp, fontWeight = if (asked != null) FontWeight.Bold else FontWeight.Normal))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (asked == null) Chip("Remove", false) { StorageUi.unused = now } else {
+            Chip("Cancel", false) { StorageUi.unused = null }
+            Chip("Remove", false) {
+                StorageUi.unused = null
+                act("Removing") { Storage.clearUnused(asked) }
+            }
+        }
+    }
+}
+// end T576
 
 // T443d
 /** T443d: the Storage screen's first refresh row, its two choices and the second row's heading (ADR 0060's refresh settings). */
@@ -414,7 +446,6 @@ private fun HeadingRow(content: @Composable () -> Unit) {
 @Composable
 private fun StoreHelp(key: String) {
     when (key) {
-        Storage.PACKS -> HelpIcon("storage.packs")
         Storage.ONLINE -> HelpIcon("storage.online")
         Storage.PINNED -> HelpIcon("storage.pinned")
         Storage.DERIVED -> HelpIcon("storage.derived")
@@ -436,8 +467,8 @@ internal val STORAGE_HELP: List<HelpText> = run {
                 "what is on the map or on the route ahead. A larger budget keeps more for use with no signal."
         },
         HelpText("storage.packs", STORE_OUTSIDE, at(STORE_OUTSIDE), show = show) {
-            "Offline maps from your server or a file, and others that read Never cleared: terrain, map data, trails for " +
-                "routes and places for search. They are never cleared to make room; remove one in ${Screens.OFFLINE_MAPS}."
+            "Offline maps that came as a file, from your server or one you opened, and read Never cleared. They are never " +
+                "cleared to make room and do not count in the budget; remove one in ${Screens.OFFLINE_MAPS}."
         },
         HelpText("storage.online", "Online tiles", at("Online tiles"), show = show) {
             "Map, terrain and label tiles downloaded while you looked at the map, from your server or the public " +
@@ -486,19 +517,38 @@ internal fun clearCacheLine(key: String, s: Map<String, Any?>): String? =
 /** T249: the budget legend's word for a kind whose index is being built. */
 internal const val INDEXING_SHORT = "counting"
 
-/** T237 (ADR 0056): the two stores of offline maps, named by their clearing rule (also `GET /storage`'s labels). */
-internal const val STORE_OUTSIDE = "Offline maps, outside the budget"
-internal const val STORE_IN_BUDGET = "Offline maps, in the budget"
+// T576
+/** T576: the one line of Storage over both stores of offline maps ([bytes]), and that over the map files ([files]) while there are any. */
+internal class OfflineMapsLine(val bytes: Long, val files: Long) {
+    val line: String get() = "$STORE_IN_BUDGET: ${sizeText(bytes)}"
+    val filesLine: String? get() = files.takeIf { it > 0L }?.let { "$STORE_OUTSIDE: ${sizeText(it)}, outside the budget." }
+
+    private fun sizeText(b: Long) = io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList.sizeText(b)
+
+    companion object {
+        /** The routes and places made from the maps are counted in `packs` but lie in no map file: they go with the offline maps. */
+        fun of(stores: Map<String, Map<String, Any?>>): OfflineMapsLine {
+            fun bytes(m: Any?) = ((m as? Map<*, *>)?.get("bytes") as? Number)?.toLong() ?: 0L
+            val packs = stores[Storage.PACKS]
+            val made = bytes(packs?.get("routingPieces")) + ((packs?.get("searchShardsBytes") as? Number)?.toLong() ?: 0L)
+            return OfflineMapsLine(bytes(stores[Storage.PINNED]) + made, bytes(packs) - made)
+        }
+    }
+}
+// end T576
+
+/** T576: the two stores of offline maps (also `GET /storage`'s labels): the files from a server or the user, and what the areas hold. */
+internal const val STORE_OUTSIDE = "Map files"
+internal const val STORE_IN_BUDGET = "Offline maps"
 
 /** One line on what a store holds (the map count, the kinds of tiles). */
 private fun holdsLine(key: String, s: Map<String, Any?>): String? {
-    if (key == Storage.PACKS) return "${s["count"]} on this phone; remove one in ${Screens.OFFLINE_MAPS}"
     if (key == Storage.SOURCES) return "Elevation data read by this phone when no server is set"
     @Suppress("UNCHECKED_CAST")
     val holds = s["holds"] as? Map<String, Map<String, Any?>>
     val kinds = holds?.entries?.joinToString(", ") { (k, v) -> "$k ${mb(v["bytes"])}" }
     // T95: what the pinned tiles are, as for the online row (which counts its unpinned tiles only).
-    if (key == Storage.PINNED) return "${s["areas"]} saved" + (kinds?.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: "") + "; in their own budget, apart from the cache budget, kept until removed"
+    if (key == Storage.PINNED) return "${s["areas"]} saved" + (kinds?.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: "") + ". Saved areas count toward the storage budget." // T576
     if (holds == null || s["indexing"] == true) return null // T249: not "Empty" while the index is built
     if (holds.isEmpty()) return "Empty"
     return kinds

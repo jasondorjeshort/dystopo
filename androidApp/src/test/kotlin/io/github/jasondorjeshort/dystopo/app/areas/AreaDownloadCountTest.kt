@@ -90,7 +90,7 @@ class AreaDownloadCountTest {
         val whole = row(record("partial", cursor, auto, capContinueLine(L.CONTINUE)))
         assertEquals(L.PART_SAVED, whole.state)
         assertEquals(OfflineMapList.Tone.PLAIN, whole.tone, "not a failure: it waits for a tap")
-        assertEquals(listOf(L.SHOW_ON_MAP, L.ALLOW_CLEARING, L.CONTINUE, L.DISMISS, L.RENAME, L.REMOVE), whole.actions)
+        assertEquals(listOf(L.SHOW_ON_MAP, L.ALLOW_CLEARING, L.CONTINUE, L.DISMISS, L.RENAME, L.EDIT_SHAPE, L.REMOVE), whole.actions)
         assertTrue(capContinueLine(L.CONTINUE) in whole.detail)
         // a record that an older build stopped, whole or in parts: the same offer, the line naming the button
         for (line in listOf(CAP_STOPPED, capContinueLine("Continue part 2"))) assertEquals(whole, row(record("partial", cursor, auto, line)), line)

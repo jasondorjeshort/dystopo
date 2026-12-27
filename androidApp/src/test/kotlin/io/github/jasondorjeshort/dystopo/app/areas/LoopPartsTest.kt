@@ -119,7 +119,9 @@ internal class LoopPartsTest {
         val asks = Asks(File(dir, "asks-${clock++}.json"), now = { clock })
         var disk = true
         val order = ArrayList<String>()
+        var tapping: () -> Unit = {}
         val taps = LoopTaps(book, app, LoopRecords(book, app, asks) { clock }) { id, by, with ->
+            tapping()
             order += "tap, the record is ${book.all.firstOrNull { it.id == id }?.state}"
             if (disk) asks.tap(id, by, with)
             disk
@@ -192,6 +194,47 @@ internal class LoopPartsTest {
         val p = Phone(rec()).also { it.book.readable = false }
         assertFailsWith<IllegalStateException> { p.taps.start(rec()) }
         assertNull(p.asks.of("a"))
+    }
+
+    /** T575: Continue counts for seconds, and an edit or a Remove may be through by then: the area as it was does not come back beside the new one. */
+    @Test
+    fun aTapDoesNotBringBackAnAreaThatWasChangedMeanwhile() {
+        val b = rec("done").copy(id = "b")
+        for (left in listOf(listOf(b), emptyList())) {
+            val counting = Phone(rec("partial"))
+            counting.app.counting = { counting.book.all = left }
+            assertFailsWith<IllegalStateException> { counting.taps.start(counting.book.one()) }
+            assertEquals(left, counting.book.all, "while it is counted")
+            assertEquals(emptyList(), counting.asks.all)
+            val storing = Phone(rec("partial"))
+            storing.disk = false
+            storing.tapping = { storing.book.all = left }
+            assertFailsWith<IllegalStateException> { storing.taps.start(storing.book.one()) }
+            assertEquals(left, storing.book.all, "the tap could not be stored")
+        }
+        val gone = Phone() // removed before the tap read the list
+        assertEquals(LoopTaps.CHANGED, assertFailsWith<IllegalStateException> { gone.taps.start(rec("partial"), there = true) }.message)
+        assertEquals(listOf(0, 0), listOf(gone.book.all.size, gone.asks.all.size))
+    }
+
+    /** T576: another tap, or a trip, put the area there while this one was counted: it goes on with that record, which may hold tiles, and does not write over it as new. */
+    @Test
+    fun aTapGoesOnWithARecordThatCameMeanwhile() {
+        fun made(all: List<Areas.Record>) = askedRecord(recordFor(all, box()), box(), "Rainier", "home", 7L)
+        val came = askedRecord(null, box(), "Trip", "home", 5L, tripId = "t").copy(state = "partial", bytes = 9 * mb, madeInBlocks = false)
+        for (other in listOf(came, came.copy(id = "an earlier release's"))) {
+            val p = Phone()
+            p.app.counting = { p.book.all = listOf(other) }
+            val r = p.taps.start(made(emptyList()), made = ::made)
+            assertEquals(listOf<Any?>(other.id, 5L, 9 * mb, "t", false), p.book.one().let { listOf(it.id, it.createdAt, it.bytes, it.tripId, it.madeInBlocks) })
+            assertEquals(other.id, r.id)
+            assertNotNull(p.asks.of(other.id))
+            val full = Phone()
+            full.disk = false
+            full.app.counting = { full.book.all = listOf(other) }
+            assertFailsWith<IllegalStateException> { full.taps.start(made(emptyList()), made = ::made) }
+            assertEquals(listOf(other), full.book.all, "a tap that is not stored leaves it as it was")
+        }
     }
 
     @Test

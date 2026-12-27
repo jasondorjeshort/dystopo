@@ -268,8 +268,8 @@ internal class WantBook(private val random: Random = Random.Default) {
                     val ar = areaRecordOf(r)
                     val existing = prev ?: (if (ar.opaque == null && ar.pack != null) set.byPack(ar.pack!!) else set.byContent(ar.id))?.takeIf { it.id !in next }
                     var x = WantView.fromRecord(ar, existing, ::newId)
-                    // The record is the truth for a raise (pass 2's writers never make a shape holding): none written, none held.
-                    if (ar.opaque == null && ar.raise == null) x.holding?.let { h -> if (h.shape == x.shape) x = x.completed() }
+                    // The record is the truth for a raise: none written, none held. T575: nor a shape: what an edited area holds of the new one its blocks say.
+                    if (ar.opaque == null && ar.raise == null) x.holding?.let { h -> if (h.shape == x.shape || x.contentId == ar.id) x = x.completed() }
                     x
                 }
             }

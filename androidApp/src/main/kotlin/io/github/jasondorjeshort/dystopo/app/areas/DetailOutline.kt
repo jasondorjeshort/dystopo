@@ -60,6 +60,12 @@ object DetailOutline {
         Level.DRAFT -> Look(if (night) "#4fd1be" else "#00796b", 3.5f, null, fill = 0.12f)
     }
 
+    /** T575: the squares of the map that the area being edited holds: a tint without an outline, under everything. No [Level]: no area is drawn so. */
+    fun held(night: Boolean): Look = Look(if (night) "#f0b35a" else "#b8660a", 0f, null, fill = 0.22f)
+
+    /** T575 (ADR 0031): their name in the card's key. */
+    const val HELD_LABEL = "On this phone"
+
     /** The casing under a saved outline: 1 dp of paper each side. */
     const val CASING_DP = 1f
     fun casingWidth(l: Look): Float = l.width + 2 * CASING_DP

@@ -96,7 +96,8 @@ None new: ADR 0079's surveys settled the model; `research-edit-area.md` found no
   stored shape the id changes for 978 of 1,000 random circles past 20 km, 741 of 1,000 corridors and no box
   (`WantIdTest.whyTheIdIsStored`; three of the v0.1.53 fixture's peak reads). Manifests, the id checks, peers and the
   stubs use the stored id. And a stub (section 3) is built from the record-level keys alone, so an opaque record's raw
-  `area` never reaches it.
+  `area` never reaches it. (T573c: since then an id is made from the points as they are written, so a new record's id is the
+  one its shape computes; records of releases to v0.1.60 keep theirs, and the id stays stored.)
 
 | | The local id's form | Cost |
 |---|---|---|
