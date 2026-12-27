@@ -859,6 +859,12 @@ object Areas : VersionPins {
     fun keptWhole(r: Record): Boolean = r.pack == null && r.opaque == null && (r.state == "done" || r.raise != null || AreaDownload.updatingElevation(r.id))
 
     /**
+     * T583a: [r] is not finished and keeps what it holds: a part that an older app saved, or an area that waits for the rest or whose
+     * download runs ([unfinished]) with something of it on the phone. A new area that holds nothing yet is not one.
+     */
+    fun heldInParts(r: Record): Boolean = r.pack == null && r.opaque == null && (r.heldInPart || unfinished(r) && r.bytes > 0)
+
+    /**
      * T403: [r] keeps an online read of peak names (`OnlinePeaks.isPeakRecord`): a row of its own kind, listed in Offline maps
      * (T421: under "Downloaded by the app", Show on map and Remove) and read by the sky views' names (`HorizonData.sourcesOf`), but no map: the holdings, the lookup,
      * the chip's "on this phone", search and the no-map message leave it out.
