@@ -106,8 +106,6 @@ class RoadsRowsTest {
         assertEquals(emptyList(), RoadsRows.holders(listOf(part.copy(bytes = 0))))
         assertEquals(listOf(part.id), RoadsRows.holders(listOf(part.copy(bytes = 0, heldInPart = true))).map { it.id })
         assertEquals(listOf(part.id), RoadsRows.holders(listOf(part)).map { it.id }, "and so is one of today's that stopped halfway")
-        assertEquals(listOf(part.id), RoadsRows.holders(listOf(part.copy(state = "downloading"))).map { it.id }, "and while the rest of it is fetched")
-        assertEquals(emptyList(), RoadsRows.holders(listOf(part.copy(state = "downloading", bytes = 0))), "a new area holds nothing yet")
     }
 
     /** T583a: "Edit shape" made a "Main roads only" area larger: long routes go over the roads it holds while the rest waits, and while it is fetched. */

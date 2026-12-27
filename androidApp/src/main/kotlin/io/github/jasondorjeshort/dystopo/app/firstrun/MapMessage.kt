@@ -66,8 +66,8 @@ enum class MapMessage(val code: String, val firstRun: Boolean, val hidesControls
             io.github.jasondorjeshort.dystopo.app.online.OnlineTiles.WIDER,
         )
 
-        /** Pure, tested: a downloaded area counts once it holds tiles: done, stopped part way, or, T583a, while the rest of it is fetched (an area that became a pack is a region). */
-        internal fun heldArea(r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record): Boolean = r.pack == null && (r.state == "done" || r.state == "partial" || io.github.jasondorjeshort.dystopo.app.areas.Areas.heldInParts(r))
+        /** Pure, tested: a downloaded area counts once it holds tiles: done, or stopped part way (an area that became a pack is a region). */
+        fun heldArea(state: String, isPack: Boolean): Boolean = !isPack && (state == "done" || state == "partial")
     }
 }
 

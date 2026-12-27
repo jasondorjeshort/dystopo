@@ -1,8 +1,5 @@
 package io.github.jasondorjeshort.dystopo.app.firstrun
 
-import io.github.jasondorjeshort.dystopo.app.areas.Areas
-import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
-import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -88,17 +85,12 @@ class MapMessageTest {
 
     @Test
     fun whichAreasCount() {
-        val area = AreaOfInterest(AreaShape.Box(-121.76, 46.77, -121.71, 46.80), 8, 14, "Paradise")
-        fun held(state: String, bytes: Long = 5_000_000, pack: String? = null) =
-            MapMessage.heldArea(Areas.Record(id = area.id, name = "Paradise", area = area, createdAt = 1, state = state, bytes = bytes, pack = pack))
-        assertTrue(held("done"))
-        assertTrue(held("partial"))
-        assertTrue(held("downloading"), "the rest of an area is being fetched: what is here is still here")
-        assertFalse(held("downloading", bytes = 0), "a new area: the card's progress line says so")
-        assertFalse(held("pending", bytes = 0))
-        assertFalse(held("failed"))
-        assertFalse(held("cancelled"))
-        assertFalse(held("done", pack = "rainier")) // a pack area is a region, counted there
+        assertTrue(MapMessage.heldArea("done", isPack = false))
+        assertTrue(MapMessage.heldArea("partial", isPack = false))
+        assertFalse(MapMessage.heldArea("tiles", isPack = false)) // still downloading: the card's progress line says so
+        assertFalse(MapMessage.heldArea("failed", isPack = false))
+        assertFalse(MapMessage.heldArea("cancelled", isPack = false))
+        assertFalse(MapMessage.heldArea("done", isPack = true)) // a pack area is a region, counted there
     }
 
     // T342: a map switched off is held and covers nothing: every map off never shows the first-run card; offline the view
