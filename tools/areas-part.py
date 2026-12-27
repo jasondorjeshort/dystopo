@@ -2571,18 +2571,23 @@ MOVE_AREAS = {"finished": "W", "stopped": "A"}  # blocks-move's areas, each a ci
 MOVE_DEEPEST = {"osm": 14, "dem": 15}
 
 
+def circle_tiles(name, z):
+    """The tiles (x, y) of zoom [z] within RADIUS_M of the middle of circle [name], and one more on each side (shared TileCover.kt)."""
+    n, (lat, lon) = 1 << z, CIRCLES[name]
+    cx, cy = (lon + 180) / 360 * n, (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n
+    r = RADIUS_M * n / (2 * math.pi * 6378137.0 * math.cos(math.radians(lat)))
+    near = {(x, y) for x in range(math.floor(cx - r), math.floor(cx + r) + 1) for y in range(math.floor(cy - r), math.floor(cy + r) + 1)
+            if math.hypot(max(x - cx, 0, cx - x - 1), max(y - cy, 0, cy - y - 1)) <= r}
+    return {(x + i, y + j) for x, y in near for i in (-1, 0, 1) for j in (-1, 0, 1) if 0 <= x + i < n and 0 <= y + j < n}
+
+
 def area_tiles(name, kind):
     """T583a: every tile, (z, x, y), that a download of circle [name] is made of, by the app's rule (shared TileCover.kt, Cells.kt): from zoom 0
     those within RADIUS_M of its middle and one more on each side, and from CELL_Z whole cells. Made here, not asked of the app: [move_problems]
     holds the app's own numbers against it."""
-    out, (lat, lon) = set(), CIRCLES[name]
+    out = set()
     for z in range(MOVE_DEEPEST[kind] + 1):
-        n = 1 << z
-        cx, cy = (lon + 180) / 360 * n, (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n
-        r = RADIUS_M * n / (2 * math.pi * 6378137.0 * math.cos(math.radians(lat)))
-        near = {(x, y) for x in range(math.floor(cx - r), math.floor(cx + r) + 1) for y in range(math.floor(cy - r), math.floor(cy + r) + 1)
-                if math.hypot(max(x - cx, 0, cx - x - 1), max(y - cy, 0, cy - y - 1)) <= r}
-        got = {(x + i, y + j) for x, y in near for i in (-1, 0, 1) for j in (-1, 0, 1) if 0 <= x + i < n and 0 <= y + j < n}
+        got = circle_tiles(name, z)
         if z >= CELL_Z:
             c = CELL[kind]
             got = {(x // c * c + i, y // c * c + j) for x, y in got for i in range(c) for j in range(c)}
@@ -4571,10 +4576,28 @@ def step_list_states(ctx):
 
 # T583a
 PIECES_S = {"331/721", "332/721"}  # the blocks of circle S
+ASK_MARGIN_ZOOM = 15  # shared Blocks.kt MARGIN_ZOOM: the margin of what an area asks for is one tile of this zoom
 PIECES_ROUTES = {"S": ((46.8880, -121.6110), (46.8655, -121.6586)),  # Fryingpan Creek to Summerland, over both blocks
                  "E": (PIECES_HIKE[1], USE_HIKE[1])}  # Reflection Lakes to the Muir trail above Paradise, from 722 into 721
 PIECES_ASKS_MOST = 2  # PieceAsks.MOST: asks under way at a server at once, of an area's build and a route's
 PIECES_SILENT_MOST_S = 40  # a silent server costs an area's build 5 s, a route 5 s, and once more after a minute
+
+
+def asked_blocks(name):
+    """The map blocks (z11) that a download of circle [name] asks for as this app makes it: those its shape and margin reach (shared Blocks.kt
+    `reach`). Fewer than the older apps' wider margin touched, which the area's own `partitions.count` still names."""
+    up = ASK_MARGIN_ZOOM - 11
+    return {f"{x >> up}/{y >> up}" for x, y in circle_tiles(name, ASK_MARGIN_ZOOM)}
+
+
+def tiles_in(names, blocks):
+    """The map tiles `z/x/y` among the files [names] that lie in one of [blocks]."""
+    out = set()
+    for m in (re.search(r"/osm@[^/]*/(\d+)/(\d+)/(\d+)\.pbf$", n) for n in names):
+        z, x, y = map(int, m.groups()) if m else (0, 0, 0)
+        if z >= 11 and f"{x >> z - 11}/{y >> z - 11}" in blocks:
+            out.add(f"{z}/{x}/{y}")
+    return sorted(out)
 
 
 def on_pc(server):
@@ -4641,8 +4664,11 @@ def server_pieces_problems(r):
         if x["holes"]:
             out.append(f"{what}: holes: {x['holes']}")
         want = sorted(r["inside"][what])  # the blocks the server has the very tiles of
-        if x["fetched"] != want or x["built"] != sorted(r["blocks"][what] - set(want)) or x["count"] != len(r["blocks"][what]):
-            out.append(f"{what}: pieces from the server for {x['fetched']} and built on the phone for {x['built']}, of {x['count']} blocks; the server has {want}")
+        needs = sorted(r["blocks"][what])
+        if x["fetched"] != want or x["built"] != sorted(set(needs) - set(want)):
+            out.append(f"{what}: pieces from the server for {x['fetched']} and built on the phone for {x['built']}; the circle asks for {needs}, the server has {want}")
+        if x["held"] != needs:
+            out.append(f"{what}: the phone holds the pieces of {x['held']}, the circle asks for {needs}")
     if r["ready"]["areaBuilt"]:
         out.append(f"ready: the circle's own build made {r['ready']['areaBuilt']} pieces")
     if r["edge"]["refused"] < len(r["blocks"]["edge"] - r["inside"]["edge"]):
@@ -4705,8 +4731,9 @@ def step_server_pieces(ctx):
     if not over:
         raise RuntimeError(why)
     name = over["id"]
-    inside = {b for b in PIECES_E if whole_under(over["bounds"], {b})}
-    r = {"map": name, "blocks": {"ready": PIECES_S, "edge": PIECES_E, "older": PIECES_S, "silent": PIECES_S}, "inside": {"ready": PIECES_S, "edge": inside, "older": set(), "silent": set()}}
+    s, e = asked_blocks("S"), asked_blocks("E")
+    inside = {b for b in e if whole_under(over["bounds"], {b})}
+    r = {"map": name, "blocks": {"ready": s, "edge": e, "older": s, "silent": s}, "inside": {"ready": s, "edge": inside, "older": set(), "silent": set()}}
 
     def status():
         return ctx.ask("/route/status")
@@ -4730,7 +4757,8 @@ def step_server_pieces(ctx):
     def circle(what, name="S"):
         fresh()
         was = status()["pieces"]
-        area = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query(name), "POST", 120)["id"]
+        others = piece_blocks(ctx.dev.runas(f"ls {was['dir']}", timeout=30)[1].split())  # of the offline map before it, of no block of a circle
+        area = ctx.ask("/areas/download?parts=before&made=1&state=partial&" + ctx.query(name), "POST", 120)["id"]  # as [Ctx.download] makes it
         t0 = time.time()
         ctx.ask(f"/areas/{area}/retry", "POST", 120)
         ctx.whole(area, f"circle {name} ({what})")
@@ -4743,10 +4771,13 @@ def step_server_pieces(ctx):
         now, parts = status()["pieces"], end.get("partitions") or {}
 
         def new(count, last):
-            """The circle's blocks among those the app names last, of the pieces since [was]: another holder's are not the circle's."""
+            """The blocks the app names last, of the pieces since [was]."""
             n = now[count] - was[count]
-            return sorted({b.split("/", 1)[1] for b in now[last][-n:]} & r["blocks"][what]) if n else []
-        x.update({"tilesS": tiles, "areaReadyS": round(time.time() - t0, 1), "areaStatus": end.get("status"), "count": parts.get("count") or 0, "areaBuilt": parts.get("built") or 0,
+            return sorted({b.split("/", 1)[1] for b in now[last][-n:]}) if n else []
+        files = piece_blocks(ctx.dev.runas(f"ls {now['dir']}", timeout=30)[1].split())
+        loose = ctx.dev.runas("find no_backup/tiles -name '*.pbf'", timeout=60)[1].split()
+        x.update({"tilesS": tiles, "areaReadyS": round(time.time() - t0, 1), "areaStatus": end.get("status"), "held": sorted(files - (others - PIECES_E - PIECES_S)), "areaBuilt": parts.get("built") or 0,
+                  "besideIt": tiles_in(loose, PIECES_E - r["blocks"][what]),  # what a view left in a block the circle does not ask for: no piece is made of it
                   "areaFetched": parts.get("fetched") or 0, "fetched": new("fetched", "lastFetched"), "built": new("built", "lastBuilt"), **{k: now[k] - was[k] for k in ("fetchedMs", "builtMs")},
                   "refused": ((now.get("server") or {}).get("asks") or {}).get("key") or 0, "server": now["server"], "holes": now["holes"]})
         x["png"] = ctx.window(f"server-pieces-{what}")

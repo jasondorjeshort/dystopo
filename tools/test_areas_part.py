@@ -2,6 +2,7 @@
 """T571: offline tests of tools/areas-part.py (the sweep's part areas); no device, no network."""
 import base64
 import copy
+import inspect
 import hashlib
 import importlib.util
 import io
@@ -972,8 +973,17 @@ class ServerPieces(unittest.TestCase):  # T583a
             self.assertIn(f'"{name}" to', server)
         self.assertIn('none(ex, square, "key"', server)  # the count `refused` is of
         app = src("androidApp", *kt, "app", "routing", "RoutePieces.kt") + src("androidApp", *kt, "app", "routing", "AreaRouting.kt")
-        for name in ("fetched", "fetchedMs", "lastFetched", "built", "builtMs", "lastBuilt", "holes", "server", "asks", "partitions", "count", "area", "status"):
+        for name in ("fetched", "fetchedMs", "lastFetched", "built", "builtMs", "lastBuilt", "holes", "server", "asks", "partitions", "dir", "area", "status"):
             self.assertIn(f'"{name}" to', app)
+        self.assertIn(f"private const val MARGIN_ZOOM = {part.ASK_MARGIN_ZOOM}\n", src("shared", "src", "commonMain", *kt[2:], "areas", "Blocks.kt"))
+        self.assertIn("&made=1&", inspect.getsource(part.step_server_pieces), "a circle as this app makes one, not as an older app's")
+
+    def test_the_blocks_a_circle_asks_for(self):
+        """On 2026-12-27 the step wished for a piece of 332/721 in circle E: the older apps' margin touches that block, the circle does not ask for it."""
+        self.assertEqual({c: part.asked_blocks(c) for c in "SEW"}, {"S": part.PIECES_S, "E": part.PIECES_E - {"332/721"}, "W": {"330/721", "330/722", "331/721", "331/722"}})
+        at = "no_backup/tiles/10.0.2.2_8861/"
+        names = [at + n for n in ("osm@v1/14/2656/5775.pbf", "osm@v1/11/332/721.pbf", "osm@v1/14/2655/5775.pbf", "osm@v1/10/166/360.pbf", "contours-v2-m-512@v1/14/2656/5775.pbf", "dem@v1/13/1328/2887.png")]
+        self.assertEqual(part.tiles_in(names, {"332/721"}), ["11/332/721", "14/2656/5775"])
 
     def test_the_route_lies_in_its_circle_and_a_map_over_it(self):
         for name, blocks in (("S", part.PIECES_S), ("E", part.PIECES_E)):
@@ -985,6 +995,7 @@ class ServerPieces(unittest.TestCase):  # T583a
             self.assertEqual(len(ends & blocks), 2, "from one block into another")
             d = 360 / (1 << 15)  # a download's margin: one z15 tile
             self.assertEqual(part.blocks_under([w - d, s - d * 0.69, e + d, n + d * 0.69]), blocks)
+            self.assertLessEqual(ends, part.asked_blocks(name))
         self.assertTrue(part.whole_under(self.BOX, part.PIECES_S))
         # Its south side cuts the last row of z14 tiles of the blocks in row 722 by 0.03 of a tile.
         self.assertEqual({b for b in part.PIECES_E if part.whole_under(self.BOX, {b})}, part.PIECES_S)
@@ -1004,16 +1015,16 @@ class ServerPieces(unittest.TestCase):  # T583a
             self.assertEqual(part.PIECES_ASKS_MOST, int(re.search(r"const val MOST = (\d+)", f.read()).group(1)))
 
     def test_server_pieces_problems(self):
-        s, south = sorted(part.PIECES_S), sorted(part.PIECES_E - part.PIECES_S)
-        x = {"distanceM": 5000.0, "byServer": False, "routeS": 20.0, "error": None, "areaStatus": "ready", "count": 2, "areaBuilt": 0, "fetched": s, "built": [], "refused": 0, "holes": []}
+        s, north, south = sorted(part.PIECES_S), ["331/721"], ["331/722", "332/722"]
+        x = {"distanceM": 5000.0, "byServer": False, "routeS": 20.0, "error": None, "areaStatus": "ready", "held": s, "areaBuilt": 0, "fetched": s, "built": [], "refused": 0, "holes": []}
         built = {**x, "fetched": [], "built": s, "areaBuilt": 1, "asks": 1, "routeS": 30.0}
-        sets = {"blocks": {"ready": part.PIECES_S, "edge": part.PIECES_E, "older": part.PIECES_S, "silent": part.PIECES_S}, "inside": {"ready": part.PIECES_S, "edge": part.PIECES_S, "older": set(), "silent": set()}}
-        good = {**sets, "ready": x, "edge": {**x, "distanceM": 7000.0, "count": 4, "built": south, "areaBuilt": 2, "refused": 2}, "older": built, "silent": {**built, "routeS": 36.0}, "pack": {"distanceM": 5100.0, "byServer": False}, "hostFetches": 0}
+        sets = {"blocks": {"ready": part.PIECES_S, "edge": part.asked_blocks("E"), "older": part.PIECES_S, "silent": part.PIECES_S}, "inside": {"ready": part.PIECES_S, "edge": set(north), "older": set(), "silent": set()}}
+        good = {**sets, "ready": x, "edge": {**x, "distanceM": 7000.0, "held": north + south, "fetched": north, "built": south, "areaBuilt": 2, "refused": 2}, "older": built, "silent": {**built, "routeS": 36.0}, "pack": {"distanceM": 5100.0, "byServer": False}, "hostFetches": 0}
         self.assertEqual(part.server_pieces_problems(good), [])
         self.assertEqual(part.server_pieces_problems({**good, "pack": {"skipped": "there"}}), [])
-        for key, more, says in (("ready", {"fetched": s[:1], "built": s[1:]}, "built on the phone for ['332/721'], of 2 blocks"), ("ready", {"fetched": s[:1]}, "ready: pieces from the server for ['331/721']"), ("ready", {"byServer": True}, "the server planned"),
-                                ("ready", {"count": 4}, "of 4 blocks"), ("ready", {"areaBuilt": 1}, "own build made 1 pieces"),
-                                ("edge", {"distanceM": None}, "edge: no route"), ("edge", {"refused": 1}, "edge: the server said of 1 blocks"), ("edge", {"fetched": s + south, "built": []}, "edge: pieces from the server for"), ("edge", {"built": south[:1]}, "edge: pieces"),
+        for key, more, says in (("ready", {"fetched": s[:1], "built": s[1:]}, "built on the phone for ['332/721']; the circle asks for"), ("ready", {"fetched": s[:1]}, "ready: pieces from the server for ['331/721']"), ("ready", {"byServer": True}, "the server planned"),
+                                ("ready", {"held": s[:1]}, "ready: the phone holds the pieces of ['331/721'], the circle asks for ['331/721', '332/721']"), ("edge", {"held": sorted(north + south + ["332/721"])}, "edge: the phone holds the pieces of"), ("ready", {"areaBuilt": 1}, "own build made 1 pieces"),
+                                ("edge", {"distanceM": None}, "edge: no route"), ("edge", {"refused": 1}, "edge: the server said of 1 blocks"), ("edge", {"built": sorted(south + ["332/721"])}, "edge: pieces"), ("edge", {"fetched": north + south, "built": []}, "edge: pieces from the server for"), ("edge", {"built": south[:1]}, "edge: pieces"),
                                 ("older", {"distanceM": None, "error": "none"}, "older: no route"), ("older", {"distanceM": 4000.0}, "older: the route is 4000.0 m"), ("older", {"asks": 3}, "asked 3 times"), ("older", {"asks": 0}, "asked 0 times"),
                                 ("older", {"built": s[1:]}, "older: pieces from the server for []"), ("silent", {"fetched": s[:1]}, "silent: pieces from the server for ['331/721']"), ("silent", {"asks": 0}, "not asked"), ("silent", {"routeS": 80.0}, "50 s later"), ("silent", {"areaStatus": "error"}, "routes are error"),
                                 ("silent", {"holes": ["11/331/721: cut"]}, "holes"), ("pack", {"distanceM": None}, "pack: no route")):
