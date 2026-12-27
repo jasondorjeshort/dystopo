@@ -519,6 +519,7 @@ skips are run by hand.
 **Interacts with:** T614 (its branch holds the `upgrade` step of `tools/android-ui.py`, which will compare the row's size with the phone's bytes within 5 %); T612 (`Areas.kt`, the start).
 **Done when:** tests red first (a pass in the middle of the move, a kill between the move's end and the count, an area removed or edited meanwhile); the record, the row, Remove's question and the storage total agree, or the report says why not; no longer start and no wait on the UI thread; CI green; `upgrade` green on a release APK that holds it.
 **Checks:** none
+**Status:** merged 2026-12-27 (9e5eda479), MERGE WITH NOTES; its device proof, `upgrade` on a release build that holds it, is a gate of the block alpha. Follow-ups: a move that ends on a full phone counts nothing until it can go on; an area whose edge blocks grow through a neighbour's move is not counted again; no test drives the mover's waits (`BlockMoveWork.mayCount`); the job's network estimate counts ground already on the phone (`DownloadJobService.kt`).
 
 ## Beside the waves: the home site
 
