@@ -98,6 +98,13 @@ jobs:
             *) echo "::error::no such kind"; exit 1 ;;
           esac
 
+      # T612: each kind is an app of its own, so neither can replace the one users have.
+      - name: Is it the app of that kind
+        run: |
+          id=$("$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)aapt2" dump packagename "androidApp/build/outputs/apk/$KIND/androidApp-$KIND.apk")
+          echo "$id"
+          test "$id" = "io.github.jasondorjeshort.dystopo.$KIND"
+
       - name: Lay out the artifact
         run: |
           mkdir "$RUNNER_TEMP/apk"

@@ -93,7 +93,7 @@ internal object ColdStartRoutes {
         val now = System.currentTimeMillis()
         val areas = Plant.areas(n, m)
         if (areas.any { a -> Areas.of(a) != null }) return refuse("an area there is on the list")
-        val records = areas.map { Areas.Record(it.id, it.name, it, now, state = "done", source = source.url, versions = mapOf(source.key to source.versions.toMap()), blocksOnly = true, madeInBlocks = true) }
+        val records = areas.map { Areas.Record(it.id, it.name.orEmpty(), it, now, state = "done", source = source.url, versions = mapOf(source.key to source.versions.toMap()), blocksOnly = true, madeInBlocks = true) }
         val wanted = LinkedHashMap<BlockKey, Int>()
         for (a in records) for ((key, depth) in Areas.wantedBlocks.of(a).walk()) wanted.merge(key, depth) { x, y -> maxOf(x, y) }
         if (wanted.keys.any { s.files(it).isNotEmpty() }) return refuse("a block there is held")
