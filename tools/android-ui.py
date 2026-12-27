@@ -9522,6 +9522,15 @@ def _rb_watch(dev, srv, until_states=("done",), timeout=240, shot=None, on_runni
     return {"states": seen, "counts": _rb_top_series(by_key), "countsByKey": by_key, "last": {k: b.get(k) for k in ("area", "done", "of", "state")}, "frames": {k: v[0] for k, v in frames.items()}}
 
 
+def _rb_note_line(card, at, phase, line):
+    """The card's [phase] and [line], read [at] seconds after the ask, into `lines` when either changed; the first line that says
+    its route still waits is `still`."""
+    if not card["lines"] or card["lines"][-1][1:] != [phase, line]:
+        card["lines"].append([at, phase, line])
+    if not card.get("still") and re.search(RB_STILL, line or ""):
+        card["still"] = line
+
+
 def _rb_save_dumpsys(dev, out):
     """T513: `dumpsys notification` and the routing log into the run's out dir on a failed check (T508 reads which id carried the 0)."""
     path = os.path.join(getattr(dev, "out", None) or ".", "route-build-dumpsys-notification.txt")
@@ -9671,19 +9680,30 @@ def route_build_notified_step(dev, args):
             res = {}
             srv.call("POST", f"/areas/fixture/graph-stale?holdMs={RB_ROUTE_HOLD_MS}")
             card["heldMs"] = RB_ROUTE_HOLD_MS
-            th = threading.Thread(target=lambda: res.update(r=srv.call("POST", f"/route?from={RB_FROM[0]},{RB_FROM[1]}&to={RB_TO[0]},{RB_TO[1]}&mode=hike&wait=5000", timeout=120)))  # T578b: shorter than its own pieces take, held as each is
+            t0 = time.time()
+            card["lines"] = []  # [seconds after the ask, phase, line] at each change, and `answeredS`: a red run says when the line stood
+
+            def ask():
+                res["r"] = srv.call("POST", f"/route?from={RB_FROM[0]},{RB_FROM[1]}&to={RB_TO[0]},{RB_TO[1]}&mode=hike&wait=5000", timeout=120)  # T578b: shorter than its own pieces take, held as each is
+                card["answeredS"] = round(time.time() - t0, 1)
+
+            def read():
+                ui = (srv.call("GET", "/route?wait=0", timeout=30)[1] or {}).get("ui") or {}
+                _rb_note_line(card, round(time.time() - t0, 1), ui.get("phase"), ui.get("message"))
+                return ui
+
+            th = threading.Thread(target=ask)
             th.start()
             n, _nodes = dev.wait_for(RB_CARD, 10)
             card["line"] = n and n["text"]
             card["png"] = dev.screencap("route-build-card")[0]
             # the line stands from the route on the roads near each end until its own pieces are there and it is planned again; the ask
-            # is answered only after that, so the card is read meanwhile, by the app's own word
+            # may be answered before that or after, and before the frame above is stored: the card is read on both sides of the answer
             card["still"] = None
             until = time.time() + 120
             while card["still"] is None and th.is_alive() and time.time() < until:
-                said = (((srv.call("GET", "/route?wait=0", timeout=30)[1] or {}).get("ui") or {}).get("message")) or ""
-                if re.search(RB_STILL, said):
-                    card["still"] = said
+                read()
+                if card["still"]:
                     card["pngWait"] = dev.screencap("route-build-card-wait")[0]
                 time.sleep(0.2)
             th.join(150)
@@ -9691,7 +9711,9 @@ def route_build_notified_step(dev, args):
             # and then it goes: the route is planned again on its own pieces, some seconds after the answer when that was the first route
             until = time.time() + 60
             while True:
-                ui = (srv.call("GET", "/route?wait=0", timeout=30)[1] or {}).get("ui") or {}
+                ui = read()
+                if card["still"] and not card.get("pngWait"):
+                    card["pngWait"] = dev.screencap("route-build-card-wait")[0]
                 card["after"] = "the ask was not answered" if th.is_alive() else ui.get("message") or (ui.get("phase") != "route" and f"no route: {ui.get('phase')}") or None
                 if not card["after"] or time.time() > until:
                     break
