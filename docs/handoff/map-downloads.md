@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-26 22:27, by D61 (main session, first checkout)
+Updated: 2026-12-26 22:22, by D61 (main session, first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 61 in `docs/TASKS.md`; on the first PC first `out/wave61-state.md` (gitignored; its last section "RESUME HERE" holds scripts, APKs, reviews, strings, agents)
 
@@ -9,7 +9,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 - 32 of 48 tasks are merged (T572d the last, f7aa20a5); each one's **Status:** line on the board is the record. No release between T573a's commits 6b and 7.
 - **The chain**, one merge: T572a, T572b, T573a, T573b, T573c (94a6a669; every device step green, no tile lost), with T574, then T575 and T576 on top. T576's branch is its head. Merge bodies: scratchpad, `T573b/`, `T573c/`, `T576/merge-body.txt`.
 - T574 (8c6b27f4): accepted, CI green; its device turn lost no tile, and the two mends it led to (the card's line about a coarser map; an Update counts as a download for the redraws) are proven on a device only by `two-maps` in the joined sweep (scratchpad, `T574/for-the-sweep.md`; the Panorama during an Update by hand).
-- T575 (7be3d1f4) accepted. T576 (d4d9a95e, holds T575 and T573c): review 2 MERGE WITH NOTES, its notes mended, CI green, review 3 accepted it; the turn's own loss check is being made stricter, then its device turn (`T576/turn.sh`, about 55 min) follows T574. **T575 does not reach `main` without T576's line in `outgrown`** (an older area that the mover has finished counts with its whole cells), and T576's stored key `madeInBlocks` ships in the same release as the chain.
+- T575 and T576: device turn done 22:19 on 2026-12-26, no kept tile lost, no app mend; Remove, Edit shape and the update beside an older area free exactly what they say. Tools mend 8869030b goes into the joined head with whatever its review asks. **T575 does not reach `main` without T576's line in `outgrown`** (an older area that the mover has finished counts with its whole cells), and T576's stored key `madeInBlocks` ships in the same release as the chain.
 - T572d is merged (f7aa20a5), its light line in the shade an open finding; the chain meets `docs/reference/android-online.md` as changed there.
 - T578d (93319db6): accepted, CI green, six reviews; its third device turn (`T578d/turn3.sh`, up to 2 h) follows T576's. Known: with 30 % of the pieces missing at random 10 of 68 drives are 25 to 115 % dearer than the best (`main` does worse there); the mend is T578e's.
 - **T583a's branch is the one joined head**: 31618307, CI green, holding T576 8777aee1, T578d 93319db6, `main` d43cf981, T610 774158e3 and T574 8c6b27f4 (scratchpad, `T583a/join-notes.md`; APK `T583a/joined.apk`). One Fable review of the join runs since 22:16 (`T583a/review-join/review.md`). Its own step `server-pieces` (`T583a/turn.sh`, 25 min) follows T578d's turn. A later mend means one more merge, CI and APK (35 min).
@@ -17,7 +17,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 
 ## Next
 
-1. The one emulator, in this order: T578d's third turn (since about 22:27 on 2026-12-26, up to 2 h); T583a's `server-pieces` (25 min); a slot of 10 min for T576's `asked-open` timing and `area-held-back`. APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
+1. The one emulator, in this order: T578d's third turn (since 22:20 on 2026-12-26, up to 2 h); T583a's `server-pieces` (25 min); a slot of 10 min for T576's `asked-open` timing and `area-held-back`. APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
 2. T578d merges by itself after its turn. `tools/areas-part.py` conflicts between T578d and the chain (two steps side by side: keep both).
 3. The joined head (`task/T583a`): review, `server-pieces`, then the whole sweep with `areas`, `features`, `upgrade`, `network`, `two-maps`, then one merge into `main` (the merge bodies of each task are in the scratchpad), and the block alpha.
 4. Before that alpha, in a release build: the cold start of an edge tile (T600: about 430 ms in debug) and the listing of 5,000 blocks at a start (1.8 s in debug, limit 0.7); by hand, as the sweep skips them: `blocks-move`, `blocks-move-long`, `parts-older`, `search-other-server`.
