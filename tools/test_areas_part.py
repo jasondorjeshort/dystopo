@@ -374,6 +374,15 @@ class Grant(unittest.TestCase):
         self.assertEqual(part.built_early(start + go + go, "E"), 2)
         self.assertEqual(part.built(start + end + go + go + done + done.replace("E:", "W:"), "E"), 1)
         self.assertEqual(part.built(done + done.replace("built 2", "built 0"), "E"), 1, "a look that finds every piece there")
+        served = done.replace("built 2, taken over 0", "built 0, taken over 0, from the server 3")
+        self.assertEqual(part.built(served + served.replace("server 3", "server 0"), "E"), 1, "a server that has them ready")
+
+    def test_the_rows_are_read_once_their_routes_are_ready(self):
+        ready, yet = {"detail": ["Routes: ready"]}, {"detail": ["Routes: not built"]}
+        for says, ends in (([yet, yet, ready], ready), ([yet] * 9, yet)):  # the worker looks for its next build every 2 s; one that never comes is told by its row
+            clock = iter(range(0, 900, 30))
+            with mock.patch.object(part, "row_of", side_effect=says), mock.patch.object(part.time, "sleep"), mock.patch.object(part.time, "time", side_effect=lambda: next(clock)):
+                self.assertEqual(part.row_routes(None, "a1"), ends)
 
     def test_a_record_gets_its_parts(self):
         other = {"id": "w2", "contentId": "a2", "progress": {"state": "done"}}
@@ -1198,6 +1207,15 @@ class PiecesOnUse(unittest.TestCase):  # T578b
                 "ends": {k: {"replans": 0, "messageAfter": part.WAY_UNBUILT} for k in ("cancelled", "unread", "refused")}}
         self.assertEqual(part.waits_problems(good), [])
         self.assertEqual(part.waits_problems({**good, "late": {**good["late"], "message": part.WAY_PREPARING, "failure": None}}), [], "one round it is shown meanwhile")
+        # T583a, as on the emulator: no block round the failing one is held, and its one try is over before the first look at it
+        none = {"distanceM": None, "failure": "No route yet: the trails and roads to the end begin near Glacier Vista, 7.2 mi from the start. Part of the map could not be read."}
+        alone = {**good["fail"], **none, "built": 0, "asks": [], "second": {**none, "lines": [], "asks": []}}
+        self.assertEqual(part.waits_problems({**good, "fail": alone}), [])
+        self.assertEqual(part.waits_problems({**good, "tapped": {"built": 0, "builtAfter": 0, "brought": 3, "distanceM": 14000.0}}), [], "built at the Update's end, before the route")
+        for more, says in (({"failure": "no way"}, "the way round"), ({"second": {**alone["second"], "failure": "no way"}}, "the way round"), ({"second": {**alone["second"], "distanceM": 14000.0}}, "the way round"),
+                           ({"second": {**alone["second"], "asks": [[part.USE_WAY]]}}, "tried again at once"), ({"asks": [[part.USE_WAY], [part.USE_WAY]]}, "tried again at once")):
+            got = part.waits_problems({**good, "fail": {**alone, **more}})
+            self.assertTrue(len(got) == 1 and says in got[0], got)
         for key, more, says in (("late", {"failure": "the trail network is still being built (ready); try again in a moment"}, "past the wait: the card says"), ("late", {"phaseAfter": "failed"}, "not planned again"), ("late", {"end": [None, "Planning again..."]}, "is right says"),
                                 ("same", {"ran": False}, "no automatic refresh ran"), ("same", {"message": part.MAP_UPDATED}, "changed nothing"), ("tapped", {"builtAfter": 0}, "tapped Update"),
                                 ("cancel", {"builtAfter": 1}, "1 built"), ("cancel", {"failure": "no way"}, "says 'no way'"), ("cancel", {"again": {"distanceM": None, "asks": [["331/722"]], "had": []}}, "after Cancel"), ("cancel", {"again": {"distanceM": 14000.0, "asks": [["331/722", "330/720"]], "had": []}}, "after Cancel"), ("cancel", {"again": {"distanceM": 14000.0, "asks": [["331/722"]], "had": [], "server": True}}, "cancel: again: the server planned"),
@@ -1210,6 +1228,23 @@ class PiecesOnUse(unittest.TestCase):  # T578b
             self.assertEqual(len(got), 1, got)
             self.assertIn(says, got[0])
 
+
+    def test_no_worker_is_left_from_the_build_before(self):  # T583a: it looks for more for 2 s and would take the next route under its own notification
+        chains = [{"running": False, "build": {"running": True}}, {"running": True, "build": {"running": False}}, {"running": False, "build": {"running": False}}]
+        asked = []
+
+        class Ctx:
+            def ask(self, path):
+                asked.append(path)
+                return {"chain": chains[len(asked) - 1]}
+
+            def until(self, what, read, timeout, poll=0.5):
+                while not read():
+                    pass
+        u = part.OnUse.__new__(part.OnUse)
+        u.ctx = Ctx()
+        u.no_worker()
+        self.assertEqual(asked, ["/areas/resume"] * 3)
 
     def test_plan_problems(self):
         good = {"steps": {"distanceM": 14000.0, "asks": 2, "starts": 1, "lines": ["Preparing routes: 0 of 2 pieces", "Preparing routes: 1 of 2 pieces", "Preparing routes: 2 of 3 pieces"]},

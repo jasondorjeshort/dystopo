@@ -1454,6 +1454,14 @@ class OnUse:
                 all(x.get("status") in (None, "ready", "refused", "error", "cancelled") for x in areas if x.get("area") in self.ids.values())
         self.ctx.until(what, read, 600, 1.0)
 
+    def no_worker(self):
+        """T583a: no worker is left of a build or a download. One stays up to 2 s for more (DownloadWorker.WATCH_MS) and would take the next
+        route's pieces under the notification it already shows, so that [starts] counts none."""
+        def read():
+            c = self.ctx.ask("/areas/resume")["chain"]
+            return not c["running"] and not c["build"]["running"]
+        self.ctx.until("the end of the builds' worker", read, 120, 0.5)
+
     def hike(self, shot=None, wait=300000, on_line=None, ends=USE_HIKE):
         """The hike asked, the lines the card showed while it waited, and the pieces built until it was there. on_line: called at the first line."""
         import threading
@@ -1581,6 +1589,7 @@ def step_pieces_on_use(ctx):
 UNFINISHED = re.compile(r"^Preparing routes: [\d,]+ of [\d,]+ pieces; this route is planned once they are ready$")  # RoutesOnUse.kt stillPreparingLine
 WAY_PREPARING = "Part of the map is still being prepared; this route is planned again once it is"  # RoutesOnUse.kt
 WAY_UNBUILT = "Part of the map was not prepared; this route does without it"  # RoutesOnUse.kt WAY_UNBUILT
+UNREAD = "Part of the map could not be read"  # the end of a failure's line where a block's tiles cannot be read
 
 
 def waits_problems(r):
@@ -1598,7 +1607,7 @@ def waits_problems(r):
         out.append("no automatic refresh ran: its marks are not shown")
     if same["message"] or same["built"] or same["builtAfter"]:
         out.append(f"an automatic refresh that changed nothing: {same['message']!r}, {same['built'] + same['builtAfter']} pieces built")
-    if not tapped["built"] + tapped["builtAfter"]:
+    if not tapped["built"] + tapped["builtAfter"] + (tapped.get("brought") or 0):  # brought: by the areas' own builds at the Update's end
         out.append("a tapped Update left the pieces of an automatic refresh to wait")
     if cancel["built"] or cancel["builtAfter"] or "cancelled" not in (cancel["failure"] or cancel["message"] or "") and "not prepared" not in (cancel["failure"] or cancel["message"] or ""):
         out.append(f"Cancel on the route's pieces: {cancel['built'] + cancel['builtAfter']} built, the card says {cancel['failure'] or cancel['message']!r}")
@@ -1607,9 +1616,10 @@ def waits_problems(r):
     out += asked_problems("the route planned again after Cancel", cancel["again"])
     if [x.get("times") for x in fail["leftOut"]] != [1] or fail["leftOut"][0].get("pauseMs") != 600000:
         out.append(f"a block that fails is not left out once for 10 minutes: {fail['leftOut']}")
-    # the search goes round the block, so others it meets are built; the failing one is asked for once, and by the next route not at all
+    # the search goes round the block, so others it meets are built; the failing one is tried once (`leftOut`; it can be over before the
+    # first look at what is asked for), and by the next route not at all
     asked = [b for a in fail["asks"] for b in a]
-    if asked.count(USE_WAY) != 1 or fail["built"] > len(set(asked) - {USE_WAY}) or fail["second"]["lines"]:
+    if asked.count(USE_WAY) > 1 or fail["built"] > len(set(asked) - {USE_WAY}) or fail["second"]["lines"] or fail["second"].get("asks"):
         out.append(f"a block that failed was built or tried again at once: {fail['built']} built of {fail['asks']}, {fail['second']['lines']}")
     if not fail["mended"]["distanceM"]:
         out.append(f"no route once the block reads: {fail['mended']}")
@@ -1618,7 +1628,9 @@ def waits_problems(r):
     for what, x in whole.items():
         if not way or x["distanceM"] and abs(x["distanceM"] - way) > 1 or x is tapped and not x["distanceM"]:  # no route is said above for the others
             out.append(f"the route's length {what}: {x['distanceM']} m, not {way} m")
-    if not way or not fail["distanceM"] or fail["distanceM"] <= way or fail["second"]["distanceM"] != fail["distanceM"]:
+    # T583a: with one z15 tile of margin (ADR 0089) no block round it may be held: then there is no route, and the card says why, twice
+    told = all(not x["distanceM"] and UNREAD in (x.get("failure") or "") for x in (fail, fail["second"]))
+    if not way or not told and (not fail["distanceM"] or fail["distanceM"] <= way or fail["second"]["distanceM"] != fail["distanceM"]):
         out.append(f"the way round a block that fails: {fail['distanceM']} m, then {fail['second']['distanceM']} m, with the block {way} m")
     for what in ("message", "failure", "messageAfter"):
         if re.search("is planned again|still being prepared", fail.get(what) or ""):
@@ -1666,10 +1678,12 @@ def step_pieces_waits(ctx):
         r["same"] = {"ran": bool(job.get("refresh")), "job": {k: job.get(k) for k in ("name", "state", "fetched", "alreadyCached", "missing", "refresh")}, "check": check.get("check"), **u.after(u.hike())}
 
         u.fixture("refreshed", USE_BLOCKS)
+        was = u.pieces()["built"]
         for i in u.ids.values():
             ctx.ask(f"/areas/{i}/retry", "POST", 120)
             ctx.ended(i, "the Update", 600, 1.0)
-        r["tapped"] = u.after(u.hike())
+        brought = u.pieces()["built"] - was
+        r["tapped"] = {**u.after(u.hike()), "brought": brought}
 
         ctx.ask("/route/clear", "POST")
         u.fixture("hole", USE_WAY)
@@ -1683,8 +1697,8 @@ def step_pieces_waits(ctx):
         ctx.ask("/route/clear", "POST")
         u.fixture("fail", USE_WAY)
         r["fail"] = u.hike()
-        r["fail"]["leftOut"] = [x for x in u.pieces()["leftOut"] if x["block"].endswith(USE_WAY)]
         r["fail"]["second"] = u.hike()
+        r["fail"]["leftOut"] = [x for x in u.pieces()["leftOut"] if x["block"].endswith(USE_WAY)]  # after both: `times` is 2 if the second tried it
         r["fail"]["png"] = ctx.window("pieces-waits-unread")
         u.fixture("mend", USE_WAY)
         r["fail"]["mended"] = u.hike()
@@ -1764,6 +1778,7 @@ def step_pieces_plan(ctx):
         ctx.ask("/route/clear", "POST")
         u.fixture("hole", USE_BLOCKS)
         u.hold(USE_HOLD_MS)
+        u.no_worker()
         r["steps"] = u.hike(shot="pieces-plan-steps")
         r["steps"]["asks"] = ((u.pieces().get("ask") or {}).get("plan") or {}).get("asks") or 0
 
@@ -1821,7 +1836,7 @@ def step_pieces_plan(ctx):
 SHARDS_NAMES = {"W": "Longmire", "E": "Paradise"}  # each in one circle alone
 SHARDS_GONE = "Cougar Falls"  # east of circle E, in no tile of W, whose wide tiles at its edge have all names of circle E itself
 SHARDS_ROAD = "Longmire-to-Paradise Road"  # each circle has its own end of it
-SHARDS_EDGE = "Tongue Mountain"  # 37 km south of circle W: of all its tiles only a z10 one at the edge has the name
+SHARDS_EDGE = "Skate Mountain"  # 12 km south-east of W's middle, in block 331/723 that neither circle holds: of their tiles only z10 165/361 has the name
 SHARDS_BENCH = 1000
 SHARDS_MERGE_MS = 100
 
@@ -3504,6 +3519,17 @@ def row_built(ctx, area):
     return ctx.until("the end of the routes' build", lambda: (s := row_of(ctx, area)["state"]) != "Building" and (s or "no row"), 300)
 
 
+def row_routes(ctx, area, timeout=120):
+    """T583a: the row of [area] once it says that its routes are ready, else its last after [timeout] s: a download's end hands the area to
+    the build worker, which looks every 2 s (DownloadWorker.WATCH_MS), and until then the row says "Routes: not built"."""
+    end = time.time() + timeout
+    while True:
+        r = row_of(ctx, area)
+        if "Routes: ready" in r["detail"] or time.time() >= end:
+            return r
+        time.sleep(1)
+
+
 def on_phone(ctx):
     """The map tiles of every block, z/x/y."""
     return {"/".join(k.rsplit("/", 3)[1:])[:-4] for k in ctx.blocks() if k.endswith(".pbf")}
@@ -3929,9 +3955,9 @@ def built_early(log, name):
 
 
 def built(log, name):
-    """How often circle [name]'s own routes were made to the end with a piece built: a look that finds every piece there builds none. A build
-    that a route's own pieces go before starts again where it stopped."""
-    return len(re.findall(rf"routes for T571 {name}: \d+ pieces, [^\n]*; built [1-9]", log))
+    """How often circle [name]'s own routes were made to the end with a piece built, or brought by a server that had it ready: a look that
+    finds every piece there makes none. A build that a route's own pieces go before starts again where it stopped."""
+    return len(re.findall(rf"routes for T571 {name}: \d+ pieces, [^\n]*; (?:built [1-9]|[^\n]*from the server [1-9])", log))
 
 
 def step_unfinished(ctx):
@@ -3978,7 +4004,7 @@ def step_unfinished(ctx):
         unfinished("W")
         u = OnUse(ctx, ids)
         try:
-            ctx.ask("/route/areas/reset?files=1", "POST", 60)
+            u.fresh()  # the reset alone leaves an unfinished area's pieces, which an earlier step may have built of the same tiles
             ctx.ask(f"/camera?lat={HALF_HIKE[0][0]}&lon={HALF_HIKE[0][1]}&zoom=13", "POST")
             ctx.still()
             _, r["work"]["to the Cancel"] = at_work("W", lambda: whole(HALF_WHOLE))
@@ -3996,13 +4022,14 @@ def step_unfinished(ctx):
             ctx.ask(f"/camera?lat={HALF_EAST[0]}&lon={HALF_EAST[1]}&zoom=13", "POST")
             ctx.still()
             unfinished("E")
+            planned = u.replans("planned")
 
             def on_the_way():
                 ctx.until("circle E at work", lambda: (lambda x: x.get("id") == ids["E"] and (x.get("done") or 0) > 20)(ctx.ask("/areas/download")), 120, 0.2)
                 r["way"] = {"first": u.hike(ends=HALF_WAY)}
             _, r["work"]["circle E"] = at_work("E", lambda: ended("E"), on_the_way)
             r["way"]["after"] = u.after(r["way"]["first"])
-            r["way"]["replans"] = log().count(f"route waiting for download:{ids['E']} (ready): planned")
+            r["way"]["replans"] = u.replans("planned") - planned  # after the download itself, or after the pieces the route then asked for
             r["way"]["distanceM"] = ((ctx.ask("/route?wait=0") or {}).get("route") or {}).get("distanceM")
             r["way"]["png"] = ctx.window("unfinished-way")
             ctx.ask("/route/clear", "POST")
@@ -4011,8 +4038,8 @@ def step_unfinished(ctx):
 
             _, r["work"]["to the end"] = at_work("W", lambda: ended("W"))
             u.idle("the routes of both circles")
+            r["rows"] = {n: row_routes(ctx, i) for n, i in ids.items()}
             r["builds"] = {n: built(log(), n) for n in ids}
-            r["rows"] = {n: row_of(ctx, i) for n, i in ids.items()}
         finally:
             ctx.ask("/route/clear", "POST")
             ctx.clear()
