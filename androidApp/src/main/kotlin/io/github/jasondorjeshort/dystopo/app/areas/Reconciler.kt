@@ -196,6 +196,8 @@ internal class Reconciler(
     private val pool: ExecutorService? = null,
     /** Spaces the runs that ask; null: the owner does. */
     private val pace: Pace? = null,
+    /** Hears, for the log, why a roads row that an area's tap brought goes on or waits; when that changes. */
+    private val told: (String) -> Unit = {},
     /** Hands a run to the loop's thread. */
     execute: (Runnable) -> Unit,
 ) {
@@ -730,7 +732,9 @@ internal class Reconciler(
         val under = focus()
         val open = asks.all.filter { t -> t.area !in passed && s.areas[t.area]?.let { mayAsk(it, t.by == Asks.By.USER) } == true && (!src.public || asks.left(t.area, HOST)) }
         // T573b: what an area's tap brought gets what the area leaves of the grant.
-        val taps = if (!src.public) open else open.filter { t -> open.none { it.area == t.with } }
+        val turns = if (src.public) open.filter { it.with != null }.associateWith { turnOf(it, open, s, passed) } else emptyMap()
+        tell(turns)
+        val taps = open.filter { turns[it]?.waits != true }
         taps.minWithOrNull(compareBy({ stalls[it.area] ?: 0 }, { it.area !in under }))?.let { return Choice(s.areas.getValue(it.area), it, Cause.TAP) }
         if (src.public) return unsettled(s, src, passed)
         s.listing.areas.filter { may(it) && !it.done && it.resumes && it.pinned && it.id !in cancels }.minWithOrNull(compareBy({ stalls[it.id] ?: 0 }, { it.want.createdAt }, { it.id }))?.let { return Choice(it, null, Cause.RESUME) }
@@ -741,6 +745,39 @@ internal class Reconciler(
         val plan = refreshPlan(s, src, own, allowance, under)
         val full = day.reached()
         return plan.automatic.filter { !full || it.bytes == 0L }.minByOrNull { stalls[it.wantId] ?: 0 }?.let { Choice(s.areas.getValue(it.wantId), null, Cause.REFRESH) } ?: unsettled(s, src, passed)
+    }
+
+    /** Whether a roads row waits for the area whose tap brought it, and why; [said] of it for the log. */
+    private enum class Turn(val waits: Boolean, val said: (area: String) -> String) {
+        AREA_FIRST(true, { "its area $it goes first" }),
+
+        /** T573c: nothing but the mover keeps the area from its turn ([LoopArea.gated]), which wakes the loop when it has passed it, however it ends. */
+        MOVER(true, { "the mover still has its area $it" }),
+        NO_TAP(false, { "no tap asks for its area $it now" }),
+        PASSED(false, { "its area $it had its turn in this run" }),
+        CLOSED(false, { "its area $it may not be asked for" }),
+    }
+
+    /** How it is with the row of [tap], one of [open], which came with an area: at the public source, where the two share a grant. */
+    private fun turnOf(tap: Asks.Tap, open: List<Asks.Tap>, s: Sets, passed: Set<String>): Turn {
+        val id = tap.with!!
+        if (open.any { it.area == id }) return Turn.AREA_FIRST
+        val of = asks.of(id) ?: return Turn.NO_TAP
+        if (id in passed) return Turn.PASSED
+        val a = s.areas[id]
+        val held = a != null && a.gated && a.asked != null && (of.by == Asks.By.USER || a.done || !a.cancelled)
+        return if (held && asks.left(id, HOST)) Turn.MOVER else Turn.CLOSED
+    }
+
+    /** What [told] heard last, by row. On the loop's thread only. */
+    private val saidOf = HashMap<String, String>()
+
+    private fun tell(turns: Map<Asks.Tap, Turn>) {
+        saidOf.keys.retainAll(turns.keys.mapTo(HashSet()) { it.area })
+        for ((t, turn) in turns) {
+            val said = "row ${t.area} ${if (turn.waits) "waits" else "may go"}: ${turn.said(t.with!!)}"
+            if (saidOf.put(t.area, said) != said) told(said)
+        }
     }
 
     /** Whether the automatic refresh keeps [a]. */
