@@ -124,7 +124,7 @@ object FirstRun {
      * lookup's areas: they are asked before the tiles' index is read, and by their boxes (`Areas.areaHoldings` goes by the tiles held).
      */
     private fun areaBoxes(): List<PackBounds> =
-        io.github.jasondorjeshort.dystopo.app.areas.Areas.list.filter { MapMessage.heldArea(it.state, it.pack != null) && !io.github.jasondorjeshort.dystopo.app.areas.Areas.peakNames(it) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(it) }.mapNotNull { runCatching { it.area.bounds }.getOrNull() } // T434: a roads row is no map of the place
+        io.github.jasondorjeshort.dystopo.app.areas.Areas.list.filter { MapMessage.heldArea(it) && !io.github.jasondorjeshort.dystopo.app.areas.Areas.peakNames(it) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(it) }.mapNotNull { runCatching { it.area.bounds }.getOrNull() } // T434: a roads row is no map of the place
 
     /**
      * T359: an online source draws the view: the lookup's online member ([io.github.jasondorjeshort.dystopo.app.online.OnlineTiles.onlineMember])

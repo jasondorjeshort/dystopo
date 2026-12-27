@@ -90,6 +90,15 @@ object RoadsRows {
             !Areas.peakNames(r) && (Areas.keptWhole(r) || r.heldInPart || r.state == "partial" && r.bytes > 0)
     }
 
+    /**
+     * Whether the main roads that [r] holds make long routes: [Areas.keptWhole], or a part an older app saved, or, T575, what is here of an
+     * unfinished area that is no country's roads row: a "Main roads only" area that was made larger keeps its routes until the rest has
+     * come; not a sky view's read; at z7 among its held zooms, so the roads rows and the areas at z7 alone.
+     */
+    fun feeds(r: Areas.Record): Boolean =
+        r.pack == null && r.opaque == null && !Areas.peakNames(r) && (Areas.keptWhole(r) || r.heldInPart || r.state == "partial" && r.bytes > 0 && countryOf(r) == null) &&
+            r.heldArea.osmZooms()?.contains(RoadsLayer.ZOOM) == true
+
     /** The roads rows among [records], with their countries. */
     fun rows(records: List<Areas.Record>): List<Pair<Areas.Record, Country>> = records.mapNotNull { r -> countryOf(r)?.let { r to it } }
 

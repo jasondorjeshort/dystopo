@@ -67,7 +67,7 @@ enum class MapMessage(val code: String, val firstRun: Boolean, val hidesControls
         )
 
         /** Pure, tested: a downloaded area counts once it holds tiles: done, or stopped part way (an area that became a pack is a region). */
-        fun heldArea(state: String, isPack: Boolean): Boolean = !isPack && (state == "done" || state == "partial")
+        internal fun heldArea(r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record): Boolean = r.pack == null && (r.state == "done" || r.state == "partial")
     }
 }
 

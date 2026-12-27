@@ -106,6 +106,22 @@ class RoadsRowsTest {
         assertEquals(emptyList(), RoadsRows.holders(listOf(part.copy(bytes = 0))))
         assertEquals(listOf(part.id), RoadsRows.holders(listOf(part.copy(bytes = 0, heldInPart = true))).map { it.id })
         assertEquals(listOf(part.id), RoadsRows.holders(listOf(part)).map { it.id }, "and so is one of today's that stopped halfway")
+        assertEquals(listOf(part.id), RoadsRows.holders(listOf(part.copy(state = "downloading"))).map { it.id }, "and while the rest of it is fetched")
+        assertEquals(emptyList(), RoadsRows.holders(listOf(part.copy(state = "downloading", bytes = 0))), "a new area holds nothing yet")
+    }
+
+    /** T583a: "Edit shape" made a "Main roads only" area larger: long routes go over the roads it holds while the rest waits, and while it is fetched. */
+    @Test
+    fun anAreaMadeLargerKeepsItsLongRoutesWhileTheRestIsFetched() {
+        val roads = rec(paradise.withZooms(7, 7), "Paradise")
+        assertTrue(RoadsRows.feeds(roads))
+        assertTrue(RoadsRows.feeds(roads.copy(state = "partial")))
+        assertTrue(RoadsRows.feeds(roads.copy(state = "downloading")), "its pass runs")
+        assertFalse(RoadsRows.feeds(roads.copy(state = "downloading", bytes = 0)), "a new area holds nothing yet")
+        assertFalse(RoadsRows.feeds(roads.copy(state = "pending", bytes = 0)))
+        assertFalse(RoadsRows.feeds(rec(paradise, state = "downloading")), "no main roads of its own")
+        for (s in listOf("partial", "downloading")) assertFalse(RoadsRows.feeds(rec(usRoads, us.name, state = s)), "a country's roads count once they are whole: $s")
+        assertTrue(RoadsRows.feeds(rec(usRoads, us.name)))
     }
 
     /** T573c: a row goes with the last area of its country only while nothing of it is on the phone and nobody asked for the row itself. */

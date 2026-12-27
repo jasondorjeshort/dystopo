@@ -19,7 +19,6 @@ import io.github.jasondorjeshort.dystopo.routing.GraphTileFile
 import io.github.jasondorjeshort.dystopo.routing.GraphTiler
 import io.github.jasondorjeshort.dystopo.routing.PartitionedGraphBuild
 import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
-import io.github.jasondorjeshort.dystopo.routing.RoadsRow
 import io.github.jasondorjeshort.dystopo.routing.RoutingGraphBuilder
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -1183,17 +1182,12 @@ object AreaRouting {
         fun archive(): GraphTileArchive? = state?.takeIf { it.status == "ready" }?.archive
 
         /**
-         * The z7 tiles the phone's areas hold now ([Areas.keptWhole], or a part an older app saved, or, T575, what is here of an unfinished area that is no
-         * country's roads row: a "Main roads only" area that was made larger keeps its routes until the rest has come; not a sky
-         * view's read; at z7 among their held zooms, so the roads rows and the areas at z7 alone): each tile present under its record's keys, the first record that holds it.
+         * The z7 tiles the phone's areas hold now ([io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.feeds]): each tile present under its record's keys, the first record that holds it.
          */
         fun held(): Held {
             val read = HashMap<Long, Pair<Areas.Record, List<String>>>()
             val versions = ArrayList<String>()
-            val recs = Areas.all().filter { r ->
-                r.pack == null && r.opaque == null && !Areas.peakNames(r) && (Areas.keptWhole(r) || r.heldInPart || r.state == "partial" && r.bytes > 0 && RoadsRow.countryOf(r.id, r.area, r.name) == null) &&
-                    r.heldArea.osmZooms()?.contains(RoadsLayer.ZOOM) == true
-            }
+            val recs = Areas.all().filter(io.github.jasondorjeshort.dystopo.app.areas.RoadsRows::feeds)
             for (r in recs) {
                 val set = AreaTiles.vectorItem(r, all = true)?.tiles?.get(RoadsLayer.ZOOM) ?: continue
                 val pre = AreaTiles.prefixes(r)
