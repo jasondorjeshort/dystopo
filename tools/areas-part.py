@@ -2567,20 +2567,44 @@ def kept(before, now):
     return {"of": len(before), "lost": len(lost), "changed": len(changed), "examples": (lost + changed)[:5], "loose": loose, "blocks": blocks, "both": both, "deep": deep}
 
 
+MOVE_AREAS = {"finished": "W", "stopped": "A"}  # blocks-move's areas, each a circle
+MOVE_DEEPEST = {"osm": 14, "dem": 15}
+
+
+def area_tiles(name, kind):
+    """T583a: every tile, (z, x, y), that a download of circle [name] is made of, by the app's rule (shared TileCover.kt, Cells.kt): from zoom 0
+    those within RADIUS_M of its middle and one more on each side, and from CELL_Z whole cells. Made here, not asked of the app: [move_problems]
+    holds the app's own numbers against it."""
+    out, (lat, lon) = set(), CIRCLES[name]
+    for z in range(MOVE_DEEPEST[kind] + 1):
+        n = 1 << z
+        cx, cy = (lon + 180) / 360 * n, (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n
+        r = RADIUS_M * n / (2 * math.pi * 6378137.0 * math.cos(math.radians(lat)))
+        near = {(x, y) for x in range(math.floor(cx - r), math.floor(cx + r) + 1) for y in range(math.floor(cy - r), math.floor(cy + r) + 1)
+                if math.hypot(max(x - cx, 0, cx - x - 1), max(y - cy, 0, cy - y - 1)) <= r}
+        got = {(x + i, y + j) for x, y in near for i in (-1, 0, 1) for j in (-1, 0, 1) if 0 <= x + i < n and 0 <= y + j < n}
+        if z >= CELL_Z:
+            c = CELL[kind]
+            got = {(x // c * c + i, y // c * c + j) for x, y in got for i in range(c) for j in range(c)}
+        out |= {(z, x, y) for x, y in got}
+    return out
+
+
 def stays(viewed, now):
-    """The map and elevation tiles that lie loose and in no block, by route: how many of them the phone had before the stopped area was made
-    ([viewed], names as [tiles_on_disk] has them), and how many came since. The mover takes a stopped area's tiles where its download fetched
-    them; one that the map had fetched for a view stays loose. Contour tiles are no area's."""
-    out = {k: {"before": 0, "since": 0, "examples": []} for k in ("osm", "dem")}
+    """The map and elevation tiles that lie loose and in no block, by route, as `z/x/y`: those the phone had `before` the stopped area was made
+    ([viewed], names as [tiles_on_disk] has them), those that came `since`, and those `elsewhere`, on neither area's list ([area_tiles]): the map
+    fetched them for a view across an edge. `own`: how many of them are on each area's list. The mover takes a stopped area's tiles where its
+    download fetched them; one that the map had fetched for a view stays loose. Contour tiles are no area's."""
+    lists = {k: {what: area_tiles(c, k) for what, c in MOVE_AREAS.items()} for k in ("osm", "dem")}
+    out = {k: {"before": [], "since": [], "elsewhere": [], "own": {what: 0 for what in MOVE_AREAS}, "listed": {what: len(t) for what, t in lists[k].items()}} for k in lists}
     for k, t in now.items():
         if not t["loose"] or t["blocks"] or k.split("/")[-4].startswith("contours"):
             continue
-        s = out["dem" if k.endswith(".png") else "osm"]
-        if k in viewed:
-            s["before"] += 1
-        else:
-            s["since"] += 1
-            s["examples"] = (s["examples"] + [k])[:3]
+        route, name = "dem" if k.endswith(".png") else "osm", "/".join(k.rsplit(".", 1)[0].split("/")[-3:])
+        owners = [what for what, t in lists[route].items() if tuple(int(n) for n in name.split("/")) in t]
+        for what in owners:
+            out[route]["own"][what] += 1
+        out[route]["elsewhere" if not owners else "before" if k in viewed else "since"].append(name)
     return out
 
 
@@ -2626,9 +2650,14 @@ def move_problems(r):
             if a["areas"]["finished"][route]["loose"]:
                 out.append(f"{when}: {a['areas']['finished'][route]['loose']} {route} tiles of the finished area are loose")
             s = a["stay"][route]
-            since = max(s["since"], a["areas"]["stopped"][route]["loose"] - s["before"])  # the files, and the app's own count
-            if since:
-                out.append(f"{when}: {since} {route} tiles fetched since the stopped area was made are loose: {s['examples']}")
+            if s["since"]:
+                out.append(f"{when}: {len(s['since'])} {route} tiles fetched since the stopped area was made are loose: {s['since'][:3]}")
+            for what, own in s["own"].items():  # T583a: the files by the step's own list, and what the app says of the same area
+                says = a["areas"][what][route]
+                if own != says["loose"]:
+                    out.append(f"{when}: {own} {route} tiles of the {what} area lie loose, the app says {says['loose']}")
+                if s["listed"][what] != says["tiles"]:
+                    out.append(f"{when}: the {what} area has {says['tiles']} {route} tiles, not the {s['listed'][what]} of this step's list: it does not tell whose a loose tile is")
         if a["areas"]["finished"]["blocksOnly"] is not True:
             out.append(f"{when}: the finished area has no mark of being in blocks alone")
         if a["areas"]["stopped"]["blocksOnly"] is True:
@@ -2686,9 +2715,9 @@ def at_rest(d):
 
 
 def move_notes(r):
-    """What is no fault and worth a line: the viewed tiles in the stopped area that the mover leaves loose ([stays])."""
-    return [f"{when}: {s['before']} {route} tiles that were on the phone before the stopped area was made stay loose"
-            for when in ("after", "again") for route, s in r[when]["stay"].items() if s["before"]]
+    """What is no fault and worth a line: the viewed tiles in the stopped area, and those of neither area, that the mover leaves loose ([stays])."""
+    return [f"{when}: {len(s[k])} {route} tiles {says} stay loose: {' '.join(s[k])}" for when in ("after", "again") for route, s in r[when]["stay"].items()
+            for k, says in (("before", "that were on the phone before the stopped area was made"), ("elsewhere", "of neither area")) if s[k]]
 
 
 class TilesGone(Exception):

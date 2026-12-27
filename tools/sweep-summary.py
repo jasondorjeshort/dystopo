@@ -297,6 +297,9 @@ def ui_steps(r):
     skipped = {s.get("step"): s["skipped"] for s in steps if s.get("skipped")}  # T305: a step passed over, with its reason
     if skipped:
         out["skippedSteps"] = skipped
+    notes = {s.get("step"): s["notes"] for s in steps if s.get("notes")}  # T583a: no fault, but a number to be seen growing
+    if notes:
+        out["notes"] = notes
     bad = next((s for s in steps if not s.get("ok") and (s.get("error") or not s.get("skipped"))), None)  # T583a: a fault in a step skipped in part
     if bad or r.get("error"):
         out["error"] = f"{bad.get('step')}: {bad.get('error')}" if bad else r.get("error")

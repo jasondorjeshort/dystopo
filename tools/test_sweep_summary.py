@@ -100,6 +100,9 @@ try:
     # T583a: one that ran in part and found a fault there is the part's error, and its reason stays named.
     assert summary.ui_steps({"steps": [{"step": "pieces-on-use", "ok": False, "skipped": "in part: x", "error": "a hole was not built"}]}) == {
         "steps": {"pieces-on-use": False}, "skippedSteps": {"pieces-on-use": "in part: x"}, "error": "pieces-on-use: a hole was not built"}
+    # T583a: what a green step noted is named with it
+    assert summary.ui_steps({"steps": [{"step": "blocks-move", "ok": True, "notes": ["after: 3 tiles stay loose: a b c"]}, {"step": "grant", "ok": True, "notes": []}]}) == {
+        "steps": {"blocks-move": True, "grant": True}, "notes": {"blocks-move": ["after: 3 tiles stay loose: a b c"]}}
     with tempfile.TemporaryDirectory() as e:
         with open(os.path.join(e, "steps.tsv"), "w", encoding="utf-8") as f:
             f.write("areas\t0\t12.0\t\n")
