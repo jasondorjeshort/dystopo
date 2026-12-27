@@ -17,9 +17,9 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 
 ## Next
 
-1. The one emulator, in this order: a slot of 10 to 15 min for T576's `asked-open` and `area-held-back` (its tools mend 4436899f, local, is pushed when green); T583a's turn (above). APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
+1. The one emulator: T583a's last two steps (above), then the sweep. `asked-open` stays red by its own step: the size asked for during a download is not measured (its two areas share their blocks). APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
 2. When the joined head's turn and CI are green, the sweep starts from ca68fdd2.
-3. The joined head (`task/T583a`): review, `server-pieces`, then the whole sweep with `areas`, `features`, `upgrade`, `network`, `two-maps`, then one merge into `main`, and the block alpha.
+3. The joined head (`task/T583a`): the whole sweep with `areas`, `features`, `upgrade`, `network`, `two-maps`, then one merge into `main`, and the block alpha.
 4. Before that alpha, in a release build: the cold start of an edge tile (T600: about 430 ms in debug) and the listing of 5,000 blocks at a start (1.8 s in debug, limit 0.7); by hand, as the sweep skips them: `blocks-move`, `blocks-move-long`, `parts-older`, `search-other-server`.
 5. T585, T586, T583b, T587, T589 to T591, the closing sweep, the last alpha. The sweep adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log, `route-build-notified`.
 6. At the close: the update from the base (Hatchery `main` 8ff857e holds both carry-backs) and T595's follow-ups carried back. T608 (another session's) stays off `main` until the last alpha.
