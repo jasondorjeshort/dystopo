@@ -174,13 +174,16 @@ class BlockMigrationTest {
 
         var writes = 0
         /** The count after a walk; [during]: what happens while an area is counted. */
-        fun count(quiet: () -> Boolean = { true }, wait: () -> Boolean = { true }, disk: Boolean = true, during: (Areas.Record) -> Unit = {}): Int = MoveCounts(
-            notes, { list }, { store.changes }, { r -> size(r).also { during(r) } }, quiet, wait,
-        ) { r, s, still ->
-            val n = MoveCounts.sized(list!!.firstOrNull { it.id == r.id }, r, s, still)
-            if (n != null && n != r) { writes++; change(r.id) { n } }
-            if (n == null) MoveCounts.Wrote.CHANGED else if (disk) MoveCounts.Wrote.DONE else MoveCounts.Wrote.UNSAVED
-        }.run()
+        fun count(quiet: () -> Boolean = { true }, wait: () -> Boolean = { true }, disk: Boolean = true, during: (Areas.Record) -> Unit = {}): Int {
+            store.all() // listed before the walk, as the driver has it: the listing itself counts as a change
+            return MoveCounts(
+                notes, { list }, { store.changes }, { r -> size(r).also { during(r) } }, quiet, wait,
+            ) { r, s, still ->
+                val n = MoveCounts.sized(list!!.firstOrNull { it.id == r.id }, r, s, still)
+                if (n != null && n != r) { writes++; change(r.id) { n } }
+                if (n == null) MoveCounts.Wrote.CHANGED else if (disk) MoveCounts.Wrote.DONE else MoveCounts.Wrote.UNSAVED
+            }.run()
+        }
 
         /** What the areas' tiles of [key] are known by. */
         fun id(key: BlockKey) = HeldBlock.of(key, list!!.flatMap { copies(it).partsOf(key) }).id
