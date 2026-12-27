@@ -641,6 +641,7 @@ The owner's to-do list; the coordinator adds to it whenever a task leaves someth
 
 ## Later
 
+- From T573c's device turns (2026-12-26): the app's record of a start fails with an `UnsupportedOperationException` (seen on API 35), since `StartupTrace.kt` sorts the platform's `startupTimestamps.entries`, whose set gives no array (`readStartInfo`; copy the pairs first; on `main` too); "stand-in.json could not be saved": several threads write one temporary file; `/areas` gave a coverage of 0.749 for an area with 580 of 580 tiles held.
 - From wave 60's close (2026-12-23), sweep and tool steps: `features-sky`'s `peaks-online` wants a first fetch and is red when an earlier step filled the cache (T535's run and the draft check); the accessibility pass opens no Flights page in Settings, and the refresh row's help still counts how long a day's requests last (`AircraftText.kt`, T316), to be read against T530's rule of time and distance; a SyntaxWarning in `tools/android-ui.py` near line 7748; T561's hook test timing on an idle PC; the `wave` skill's length.
 - From wave 60's close (2026-12-23), the app: "No land data here" does not say when the reason is no connection or the user's own server not answering (T594 (a)); a muted layer's reason that lands below the visible part is brought into view (T594 (b)); T534's follow-ups are its own line below.
 - From wave 60 (2026-12-22), a carry-back to Hatchery: T561's hook tests in parts, with T562's cases AM08, AM13 and AM14.
