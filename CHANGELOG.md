@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-26
 
+- T572d: One rule for the elevation at a point (from T569; taken out of T572a on 2026-12-25)
 - T609: A place at an area's edge stays found beside a deeper area (from T580)
 - T578c: A route planned no more than it must, and a card that says what the app does
 - T568: Contours, shade and the cliff side on the pick
