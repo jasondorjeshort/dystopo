@@ -21,9 +21,12 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.MainActivity
 import io.github.jasondorjeshort.dystopo.app.areas.AreaDownload
+import io.github.jasondorjeshort.dystopo.app.areas.AreaLoop
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.areas.CHANNEL_NAME
 import io.github.jasondorjeshort.dystopo.app.areas.DownloadWorker
+import io.github.jasondorjeshort.dystopo.app.areas.countBytes
+import io.github.jasondorjeshort.dystopo.app.areas.plannedBytes
 import io.github.jasondorjeshort.dystopo.app.nav.NavSession
 import io.github.jasondorjeshort.dystopo.app.online.CellLedger
 import io.github.jasondorjeshort.dystopo.app.online.DirectSources
@@ -223,8 +226,9 @@ internal class BlockMoveDriver(private val app: DystopoApp, private val ahead: M
                 over("waiting", "the app is not on the screen")
                 Foreground.block()
             }
-            !quiet() -> {
-                over("waiting", busy())
+            // The loop's run too: a pass that asks nobody has no job, and one that began before the last block moved must have written its count.
+            !quiet() || AreaLoop.busy -> {
+                over("waiting", busy() ?: "the areas are being looked at")
                 Thread.sleep(500)
             }
             else -> {
