@@ -235,8 +235,10 @@
 # owner, 2026-12-11; built once per PC by hand, docs/reference/machines.md); any other sweep warns and drives on rainier.
 # T594, before each device part and after every reboot: text size 1.0, the panel's own display size, upright with auto-rotate on;
 # what was not normal is named on the part's line (`before a11y: found text size 2.0; set to normal`; device\screen-normal.log).
-# T610, after every boot of the sweep's emulator: a whole screenshot must come and no am_anr line name the system UI (80 s after the
-# boot), else it is stopped and booted again, at most twice; the reasons are on the part's line, and three bad boots are an error.
+# T610, after every boot of the sweep's emulator: a whole screenshot must come and no am_anr line of the first 80 s name the system
+# UI, else it is stopped and booted again, at most twice; the reasons are on the part's line, and three bad boots are an error. The
+# am_anr lines of a reboot before a part are read when the part has ended; if one is there the part's result does not count, green
+# or red, and it is run once more as after a lost emulator (T292). Other boots (inside a part, before a second run) wait the 80 s.
 # T498, before each device part (after its reboot check): another app's error dialog on the sweep's emulator (an ANR, "keeps
 # stopping", "has stopped") is closed by its Close app button and named on the part's steps.tsv line, never a red; the app's
 # own is left and named (device\system-dialogs.log). After features' sync step or network's setup or sync-retry fails, the
@@ -467,11 +469,11 @@ $areasSteps = [ordered]@{
     'pieces-on-use' = @{ s = 146; from = 'T578c' }
     'pieces-waits' = @{ s = 244; from = 'T578c' }
     'pieces-plan' = @{ s = 266; from = 'T578c' }
-    'search-shards' = @{ s = 106; from = 'T579' }
-    'search-detail' = @{ s = 44; from = 'T579' }
-    'search-box' = @{ s = 91; from = 'T579' }
-    'search-map' = @{ s = 72; from = 'T579' }
-    'search-lakes' = @{ s = 65; from = 'T579, a red run; 25 green' }
+    'search-shards' = @{ s = 106; from = 'T580' }
+    'search-detail' = @{ s = 44; from = 'T580' }
+    'search-box' = @{ s = 91; from = 'T580' }
+    'search-map' = @{ s = 72; from = 'T580' }
+    'search-lakes' = @{ s = 65; from = 'T580, a red run; 25 green' }
 }
 # Skipped here, for they need an argument that the sweep does not pass (--old-apk, --long, --other-server).
 $areasNotRun = @('blocks-move', 'blocks-move-long', 'parts-older', 'search-other-server')
@@ -1177,29 +1179,49 @@ function Find-PictureFault([string]$file) {
         $text.Substring($text.Length - 8, 4) -ceq 'IEND') { return '' }
     "no picture from the phone ($(if ($text.Length) { "$($text.Length) bytes that are no whole PNG" } else { 'empty' }))"
 }
-function Find-SystemUiFault([string]$events) {
+# $bootS: the guest's clock (epoch s) at the boot's end; a line later than $bootSettleS after it is no fault of the boot. Without a time it counts.
+function Find-SystemUiFault([string]$events, [long]$bootS = 0) {
     if (-not $events.Trim()) { return 'the event log was not read' }
-    $m = [regex]::Match($events, '(?m)^(\S+ \S+)?.*\bam_anr\s*:\s*\[\d+,\d+,com\.android\.systemui[,:\]]')
-    if ($m.Success) { return "the system UI did not respond (am_anr com.android.systemui$(if ($m.Groups[1].Value) { " at $($m.Groups[1].Value)" }))" }
+    foreach ($m in [regex]::Matches($events, '(?m)^[ \t]*(?:(\d{9,})\.)?.*\bam_anr\s*:\s*\[\d+,\d+,com\.android\.systemui[,:\]]')) {
+        $after = if ($bootS -and $m.Groups[1].Success) { [long]$m.Groups[1].Value - $bootS } else { $null }
+        if ($null -eq $after -or $after -le $bootSettleS) { return "the system UI did not respond (am_anr com.android.systemui$(if ($null -ne $after) { ", $after s after the boot" }))" }
+    }
     ''
 }
 # The check of the boot that has just ended: '' or what is wrong with it. Every wait is bounded; the picture and the event log
-# stay in device\ as <name>.png and <name>-events.log.
-function Test-Boot([string]$name) {
+# stay in device\ as <name>.png and <name>-events.log. -Later: only the picture now; Settle-Boot looks at the event log.
+$script:bootPending = $null
+function Test-Boot([string]$name, [switch]$Later) {
+    $boot = @{ name = $name; until = (Get-Date).AddSeconds($bootSettleS); guestS = 0 }
+    if ("$(Tool-Text $adbExe @('-s', $serial, 'shell', 'date', '+%s') 30 -Cleanup)" -match '^\d{9,}$') { $boot.guestS = [long]$Matches[0] }
     $file = Join-Path $dev "$name.png"
-    $waited = 0
     foreach ($i in 1..$bootPictureTries) {
-        if ($i -gt 1) { Start-Sleep -Seconds 5; $waited += 5 }
+        if ($i -gt 1) { Start-Sleep -Seconds 5 }
         $null = Run $adbExe @('-s', $serial, 'exec-out', 'screencap', '-p') $file (Join-Path $dev "$name-picture.err.log") -Cleanup -TimeoutS 20
         $fault = Find-PictureFault $file
         if (-not $fault) { break }
     }
     if ($fault) { return "$fault, $bootPictureTries tries" }
-    Start-Sleep -Seconds ([math]::Max(0, $bootSettleS - $waited))
-    $events = Tool-Text $adbExe @('-s', $serial, 'logcat', '-d', '-b', 'events') 30 -Cleanup
-    if (-not $events) { $events = Tool-Text $adbExe @('-s', $serial, 'logcat', '-d', '-b', 'events') 30 -Cleanup }
-    [IO.File]::WriteAllText((Join-Path $dev "$name-events.log"), $events)
-    Find-SystemUiFault $events
+    if (-not $Later) { return Read-BootEvents $boot }
+    $null = Tool-Text $adbExe @('-s', $serial, 'logcat', '-b', 'events', '-G', '16M') 30 -Cleanup # so that a long part does not push the boot's lines out
+    $script:bootPending = $boot
+    ''
+}
+function Read-BootEvents($boot) {
+    Start-Sleep -Seconds ([math]::Max(0, [math]::Ceiling(($boot.until - (Get-Date)).TotalSeconds)))
+    $argv = @('-s', $serial, 'logcat', '-d', '-b', 'events', '-v', 'epoch')
+    $events = Tool-Text $adbExe $argv 60 -Cleanup
+    if (-not $events) { $events = Tool-Text $adbExe $argv 60 -Cleanup }
+    [IO.File]::WriteAllText((Join-Path $dev "$($boot.name)-events.log"), $events)
+    if ($boot.guestS -and $events -match '(?m)^[ \t]*(\d{9,})\.' -and [long]$Matches[1] -gt $boot.guestS + $bootSettleS) {
+        $script:partNote = (@($script:partNote, "the event log no longer held the first $bootSettleS s after the boot") | Where-Object { $_ }) -join '; ' }
+    Find-SystemUiFault $events $boot.guestS
+}
+# The look at the event log that Test-Boot -Later left: when the part has ended, or before a reboot inside it takes the log away.
+# The fault stays in $script:bootFault until Part reads it. A lost emulator has no log, and is T292's.
+function Settle-Boot {
+    $boot = $script:bootPending; $script:bootPending = $null
+    if ($boot -and $null -ne (Read-EmuPrivate)) { $script:bootFault = Read-BootEvents $boot }
 }
 # end T610
 # Before a device part or tour run: reboots the sweep's own emulator when it is past -EmuRebootGB or gone. Returns
@@ -1209,7 +1231,8 @@ function Test-Boot([string]$name) {
 # T492: -InPart, a reboot at a step boundary inside a part: always -BootOnly (the guest's disk keeps the builds, their
 # data and the part's packs; a full boot's install and push would undo what the part set up, two-maps' fixture among it).
 # T610: every boot is checked (Test-Boot); a bad one is stopped and booted again, at most $Tries boots in all, then the reboot has failed.
-function Ensure-Emulator([string]$before, [string]$Retry = '', [switch]$InPart, [int]$Tries = $bootTries) {
+# -Later (Part, before a part's first run): the look at the event log waits for the part's end; $script:bootLeft boots are left then.
+function Ensure-Emulator([string]$before, [string]$Retry = '', [switch]$InPart, [int]$Tries = $bootTries, [switch]$Later) {
     if ($script:emuBroken) { return @{ Ok = $false; Note = $script:emuBroken } }
     if (-not $script:emulatorStarted) { return @{ Ok = $true; Note = '' } } # one the sweep did not boot is left as it is
     $b = Read-EmuPrivate
@@ -1219,6 +1242,7 @@ function Ensure-Emulator([string]$before, [string]$Retry = '', [switch]$InPart, 
     $n = $script:emuReboots
     $sw = [Diagnostics.Stopwatch]::StartNew()
     Write-Host "[sweep] rebooting $serial before ${before}: $why"
+    Settle-Boot # T610: a reboot inside a part
     $null = Run 'powershell.exe' ($emuArgs + @('-Stop')) (Join-Path $dev "emu-reboot$n-stop.log") (Join-Path $dev "emu-reboot$n-stop.err.log") -Cleanup -TimeoutS 300
     # Two tries, each after 60 s (the finding of 2026-11-05: a boot within about 10 s of a kill can exit at once; 60 s
     # worked). In T233's measuring run one boot 60 s after a stop found the console ports listening again although the
@@ -1234,7 +1258,8 @@ function Ensure-Emulator([string]$before, [string]$Retry = '', [switch]$InPart, 
         $c = if ($w) { $w } else { Run 'powershell.exe' ($emuArgs + $bootArgs) "$log.log" "$log.err.log" -Cleanup -TimeoutS (1500 + $slotWaitS) } # T375: plus the wait for its slot
         $after = Read-EmuPrivate
         if ("$c" -eq '0' -and $null -ne $after) {
-            $bad = Test-Boot "emu-reboot$n-$try" # T610
+            $script:bootLeft = $Tries - $try
+            $bad = Test-Boot "emu-reboot$n-$try" -Later:($Later -and $script:bootLeft -gt 0) # T610: the last boot is waited for
             if (-not $bad) { break }
             $fails += "try ${try}: a bad boot, $bad"
             Write-Host "[sweep] reboot of $serial, $($fails[-1])"
@@ -1531,12 +1556,13 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
     # T292: a device part whose first run failed for the machine's sake (Get-RetryReason) is run once more, after a reboot
     # of the sweep's emulator, with a fresh ceiling; each run has its steps.tsv line, the first one saying why it was retried.
     $retry = $null
+    $script:bootFault = ''; $tries = $bootTries # T610
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         $rebootNote = ''
         $dialogNote = ''
         $screenNote = ''
         if ($device -and $name -ne 'device-boot') {
-            $r = Ensure-Emulator $name $(if ($retry) { $retry.reason } else { '' })
+            $r = Ensure-Emulator $name $(if ($retry) { $retry.reason } else { '' }) -Tries $tries -Later:(-not $retry)
             if (-not $r.Ok) { Step $name 'error' 0 $r.Note; return $false }
             $rebootNote = $r.Note
             # T498: another app's error dialog closed first (a note, never a red; a check that fails is a note too).
@@ -1596,6 +1622,10 @@ function Part([string]$name, [scriptblock]$body, [scriptblock]$Before = $null, [
             $emuEnd = Read-EmuPrivate
             $script:emuWatch = $false
             if (-not $script:emuLost -and $script:emuSeen -and $null -eq $emuEnd -and $name -ne 'device-boot') { $script:emuLost = Describe-EmuLost }
+            # T610: a part that ran on a bad boot does not count, green or red: as with a lost emulator it is run once more (T292).
+            Settle-Boot
+            if ($script:bootFault -and -not $script:emuLost) { $script:emuLost = "a bad boot of $serial, seen while the part ran: $($script:bootFault)"; $tries = $script:bootLeft }
+            $script:bootFault = ''
             if ($script:emuLost) {
                 $how = if ($script:emuLost -match 'guard stopped') { 'guard-stop' } else { 'emulator-gone' }
                 $rest = if ("$code" -eq 'error') { $note.Replace($script:emuLost, '').TrimStart(';', ' ') } else { (@("the part's own result: $code", $note) | Where-Object { $_ }) -join '; ' }
