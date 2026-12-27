@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.app.routing
 import android.os.SystemClock
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
+import io.github.jasondorjeshort.dystopo.app.online.HeapGuard
 import io.github.jasondorjeshort.dystopo.model.UuidGenerator
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
@@ -148,10 +149,11 @@ object LongRoutes {
             }
             val details = maps.filterNotNull().distinctBy { it.key }.mapNotNull { it.layer() }
             val roads = roadsGraph()
-            val joined = JoinedRouter(details, roads, io.github.jasondorjeshort.dystopo.app.AppSettings.units, roadNames = RoutePlanner::roadNames, met = met) // T476, T578d
+            val joined = JoinedRouter(details, roads, io.github.jasondorjeshort.dystopo.app.AppSettings.units, roadNames = RoutePlanner::roadNames, met = met, room = ::settlesNow) // T476, T578d
             val t1 = SystemClock.elapsedRealtime()
             crossed = true
-            val r = joined.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
+            lastRoom = null
+            val r = held(::free) { joined.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids) } // T578d: a failure, so a server set may still plan it
             note(if (apart) "joined" else "joined-after-local", t0, t1, r, details, tried)
             return r
         }
@@ -177,6 +179,7 @@ object LongRoutes {
                 "localFailure" to tried?.reason?.code, "bOpenMs" to bOpenMs, "prepMs" to t1?.let { it - t0 }, "routeMs" to now - (t1 ?: t0),
                 "result" to when (r) { is RouteResult.Found -> "found"; is RouteResult.Failed -> r.reason.code },
                 "layers" to (r as? RouteResult.Found)?.plan?.layers?.map { it.json() }, "join" to (r as? RouteResult.Found)?.plan?.join?.json(),
+                "room" to t1?.let { lastRoom }, "memoryShort" to short(r), // T578d
             )
         }
     }
@@ -237,14 +240,55 @@ object LongRoutes {
 
     // ---- T578d: the memory a long drive needs ----
 
-    /** Pure (`LongRoutesTest`): how many junctions a joined drive may settle with [spareBytes] free, whose end's map is [endBytes] of files. */
-    fun settles(spareBytes: Long, endBytes: Long): Int = Router.DEFAULT_MAX_SETTLED
+    /**
+     * The heap a piece takes once it is read, with the lists a search derives from it, by the bytes of its file: 222 MB for 72 MB of files,
+     * 411 pieces of a map of 3 by 3 degrees, on a PC. A junction settled takes [AreaRouting.SEARCH_BYTES_PER_SETTLE] here too: with
+     * both, that map's drive of 909 km was planned or refused, and never out of memory, in heaps from 256 to 576 MB.
+     */
+    const val HEAP_PER_FILE_BYTE = 3.2
 
-    /** Whether [r] failed for want of memory. */
-    fun short(r: RouteResult): Boolean = false
+    /** Pure (`LongRoutesTest`): how many junctions a joined drive may settle with [spareBytes] free, whose end's map is [endBytes] of files; 0: that map alone does not fit. */
+    fun settles(spareBytes: Long, endBytes: Long): Int =
+        ((spareBytes - endBytes * HEAP_PER_FILE_BYTE) / AreaRouting.SEARCH_BYTES_PER_SETTLE).coerceIn(0.0, Router.DEFAULT_MAX_SETTLED.toDouble()).toInt()
 
-    /** [route], and where the memory does not suffice for it a failed route, after [free]. */
-    inline fun held(free: () -> Unit, route: () -> RouteResult): RouteResult = route()
+    /** What the last joined drive was given ([settlesNow]), for its [note]. */
+    @Volatile private var lastRoom: Map<String, Any?>? = null
+
+    /** [settles] now; where that is fewer than a drive may ever settle, asked again once what can be dropped is. */
+    private fun settlesNow(endBytes: Long): Int {
+        fun now(): Int {
+            val spare = RoutePlanner.guardMaxBytes ?: HeapGuard.Heap.now().spareBytes
+            return settles(spare, endBytes).also { lastRoom = linkedMapOf("spareBytes" to spare, "endFileBytes" to endBytes, "settles" to it) }
+        }
+        val n = now()
+        if (n == Router.DEFAULT_MAX_SETTLED || RoutePlanner.guardMaxBytes != null) return n
+        RoutePlanner.tileCache.clear() // its pieces are among those counted by their files
+        HeapGuard.trim("before a long drive")
+        return now()
+    }
+
+    /** Whether [r] failed for want of memory ([JoinedRouter.room], [held]). */
+    fun short(r: RouteResult): Boolean = JoinedRouter.short(r)
+
+    /** The failure for want of memory, for the card ([MEMORY_SHORT]); [details]: what the search says of it. */
+    fun memoryShort(details: Map<String, Any?> = emptyMap()) = RouteResult.Failed(RouteFailure.SEARCH_LIMIT, MEMORY_SHORT, details + ("reason" to JoinedRouter.NO_MEMORY))
+
+    /**
+     * [route], and where the memory does not suffice for it a failed route: the search said so, or ran out of it. Then nothing holds any
+     * more what it held, and [free] drops what else can be, before anything answers. It is the last net: another thread may meet the full heap too.
+     */
+    inline fun held(free: () -> Unit, route: () -> RouteResult): RouteResult = try {
+        route().let { r -> if (r is RouteResult.Failed && short(r)) memoryShort(r.details) else r }
+    } catch (e: OutOfMemoryError) {
+        free()
+        memoryShort(mapOf("outOfMemory" to true))
+    }
+
+    /** What a route that ran out of memory leaves: the pieces read, and every cache that refills itself. */
+    fun free() {
+        RoutePlanner.tileCache.clear()
+        HeapGuard.trim("a route ran out of memory")
+    }
 
     /** [EndMap.key]'s prefix of a detail made of routing pieces. */
     const val PIECES_KEY = "pieces:"

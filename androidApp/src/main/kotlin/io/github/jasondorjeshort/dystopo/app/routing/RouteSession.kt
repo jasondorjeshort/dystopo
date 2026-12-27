@@ -515,6 +515,10 @@ object RouteSession {
         fun no(f: RouteResult.Failed, waits: List<Pair<String, String>> = emptyList()) = Answer(f, f.message, waits)
         val planned = try {
             RoutePlanner.planned(fromLat, fromLon, toLat, toLon, travel, name, waitMs, asks = asks, before = before)
+        } catch (e: OutOfMemoryError) {
+            // T578d: outside the search ([LongRoutes.held]): in what a plan opens before it.
+            LongRoutes.free()
+            return no(LongRoutes.memoryShort(mapOf("outOfMemory" to true)))
         } catch (e: AreaRouting.DiscRefused) {
             // T432 (ADR 0073): an end's disc does not fit the heap even at 1 km.
             return no(RouteResult.Failed(RouteFailure.EMPTY_GRAPH, DISC_TOO_DENSE, mapOf("reason" to "disc-refused", "disc" to e.plan.json())))
@@ -549,7 +553,8 @@ object RouteSession {
         // T578b: the route's own pieces come first, so where they are being built the route waits for them alone.
         val waits = planned.ask?.let { listOf(RouteAsk.ID to ROUTE_ASK_NAME) } ?: listOfNotNull(planned.packBuilding?.let { it to planned.packName.orEmpty() }, planned.areaBuilding?.let { it.id to it.name })
         val r = planned.result
-        if (r !is RouteResult.Failed) return Answer(r, foundLine(planned.changed, planned.ask != null, planned.packName, planned.areaBuilding?.name, planned.unbuilt), waits)
+        if (r !is RouteResult.Failed) return Answer(r, foundLine(planned.changed, planned.ask != null, planned.packName, planned.areaBuilding?.name, planned.unbuilt, planned.short), waits)
+        if (LongRoutes.short(r)) return no(r) // T578d: nothing that is being built would lift it
         // T114: an end that is the phone's position, off the network, is said so ("of your location").
         var result: RouteResult.Failed = r
         val drive = travel == TravelMode.DRIVE
@@ -1059,8 +1064,8 @@ object RouteSession {
     /** T276: a card line of an everyday route in `GET /route` `card.lines`: not drawn, never computed. */
     val EVERYDAY_JSON: Map<String, Any?> = linkedMapOf("state" to LineState.NONE, "text" to null, "everyday" to true)
 
-    /** T448: failures the card's Try again lifts (B refused or still building; an end's disc too dense). */
-    val TRY_AGAIN_REASONS = setOf(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.REFUSED, ROADS_BUILDING_REASON, "disc-refused")
+    /** T448: failures the card's Try again lifts (B refused or still building; an end's disc too dense; T578d: the memory was short). */
+    val TRY_AGAIN_REASONS = setOf(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.REFUSED, ROADS_BUILDING_REASON, "disc-refused", io.github.jasondorjeshort.dystopo.routing.JoinedRouter.NO_MEMORY)
 
     /** How long a long-press waits for the graph to be built on first use. */
     const val WAIT_MS = 120_000L
@@ -1122,6 +1127,7 @@ object RouteSession {
                     is AreaRouting.Building -> Replan(null, AREA_BUILDING, "area-building", ms)
                     is AreaRouting.DiscRefused -> Replan(null, DISC_TOO_DENSE, "disc-refused", ms)
                     is LongRoutes.RoadsBuilding -> Replan(null, LongRoutes.ROADS_BUILDING, ROADS_BUILDING_REASON, ms)
+                    is OutOfMemoryError -> { LongRoutes.free(); Replan(null, MEMORY_SHORT, io.github.jasondorjeshort.dystopo.routing.JoinedRouter.NO_MEMORY, ms) } // T578d
                     is LongRoutes.RoadsRefused -> Replan(null, LongRoutes.refusedSentence(e.needBytes), "roads-refused", ms)
                     else -> Replan(null, reroute.NO_MAP, "error: ${e?.message}", ms)
                 }
