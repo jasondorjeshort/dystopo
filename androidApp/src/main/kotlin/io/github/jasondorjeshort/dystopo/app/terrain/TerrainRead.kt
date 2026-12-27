@@ -246,7 +246,7 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
     }
 
     /**
-     * T569: one downloaded area as [Epoch] remembers it: [of] its shape, versions and state (not its name), [running] whether its download runs.
+     * T569: one downloaded area as [Epoch] remembers it: [of] its shape, versions and state (not its name), [running] whether a pass over it runs (a download, an Update).
      * A kept view is read again once when an area is finished, stopped, removed or changed, wherever it lies; not for each tile
      * of a running download. Cheap, for the UI thread too: no pick is asked.
      */
@@ -260,19 +260,22 @@ class TerrainRead private constructor(private val lease: AutoCloseable, val tile
                 return (old.keys + new.keys).any { id -> new[id]?.running != true && new[id] != old[id] }
             }
 
-            internal fun of(r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record) =
-                AreaMark(r.id, listOf(r.area.copy(name = null), r.versions, r.state), r.state == "downloading")
+            /** [r] while the area [at] is at work. */
+            internal fun of(r: io.github.jasondorjeshort.dystopo.app.areas.Areas.Record, at: String? = null) =
+                AreaMark(r.id, listOf(r.area.copy(name = null), r.versions, r.state), io.github.jasondorjeshort.dystopo.app.areas.changing(r, at))
 
-            @Volatile private var last: Pair<List<Any>, List<AreaMark>>? = null
+            /** The marks of a list while an area was at work: a pass that begins or ends need not change the list. */
+            @Volatile private var last: Triple<List<Any>, String?, List<AreaMark>>? = null
 
             /** The areas now; the peak names kept for a view (each read adds one) and the routing rows hold no map. */
             internal fun now(): List<AreaMark>? = runCatching {
                 val areas = io.github.jasondorjeshort.dystopo.app.areas.Areas
                 if (!areas.isRead) return null
+                val at = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.at
                 val all = areas.list
-                last?.takeIf { it.first === all }?.second ?: all
+                last?.takeIf { it.first === all && it.second == at }?.third ?: all
                     .filter { it.pack == null && it.opaque == null && !areas.peakNames(it) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(it) }
-                    .map { of(it) }.also { last = all to it }
+                    .map { of(it, at) }.also { last = Triple(all, at, it) }
             }.getOrNull()
         }
     }

@@ -214,6 +214,12 @@ internal fun askedRecord(old: Areas.Record?, area: AreaOfInterest, name: String,
     )
 }
 
+/**
+ * T574: whether tiles of [r] may change now by a pass over it; [at]: the area at work ([AreaDownload.at]). What answers the map ([io.github.jasondorjeshort.dystopo.app.TileService])
+ * and the views ([io.github.jasondorjeshort.dystopo.app.terrain.TerrainRead.AreaMark]) both go by this. Pure.
+ */
+internal fun changing(r: Areas.Record, at: String?): Boolean = r.pack == null && r.opaque == null && r.state == "downloading"
+
 /** T573a: the areas whose tap waits for its turn, the oldest first; [at]: the one at work; [there]: whether an area is on the list. Pure. */
 internal fun waitingTaps(taps: List<Asks.Tap>, at: String?, there: (String) -> Boolean): List<String> = taps.map { it.area }.filter { it != at && there(it) }
 
