@@ -267,5 +267,10 @@
 {"screen": "route-naming:2.0", "kind": "overlap", "label": "Show # directions", "boundsDp": [22, 532, 221, 570]},
 {"screen": "route-naming:2.0", "kind": "textOutside", "label": "?", "boundsDp": [355, 596, 368, 627]},
 {"screen": "want-remove-confirm:1.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
-{"screen": "want-remove-confirm:2.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]}
+{"screen": "want-remove-confirm:2.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
+{"screen": "area-edit-refused:1.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
+{"screen": "area-edit-refused:2.0", "kind": "covered", "label": "map controls under the screen", "boundsDp": [0, 0, 411, 914]},
+{"screen": "area-edit:1.0", "kind": "unlabelled", "label": "-", "boundsDp": [22, 66, 214, 84]},
+{"screen": "area-edit:2.0", "kind": "textOutside", "label": "List", "boundsDp": [296, 847, 328, 870]},
+{"screen": "area-edit:2.0", "kind": "unlabelled", "label": "-", "boundsDp": [22, 66, 199, 88]}
 ]}

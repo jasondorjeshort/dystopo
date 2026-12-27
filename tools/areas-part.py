@@ -4232,12 +4232,13 @@ def block_ring(at, x0, y0, x1, y1):
 
 
 def server_tiles(server, fetch=None):
-    """How many vector and elevation tiles [server] (as the phone names it) has answered since it started, by its own `GET /stats`."""
+    """How many vector and elevation tiles [server] (as the phone names it) has answered since it started, by its own `GET /stats`
+    (`count` by source; the live server calls it `tiles`)."""
     status, body, err = (fetch or fetched)(server.replace("//10.0.2.2:", "//127.0.0.1:") + "/stats")
     if status != 200:
         raise RuntimeError(f"GET /stats of the server: {err or f'HTTP {status}'}")
     tiles = json.loads(body)["tiles"]
-    return sum(t["count"] for route in ("osm", "dem") for t in (tiles.get(route) or {}).values())
+    return sum(t["count"] if "count" in t else t["tiles"] for route in ("osm", "dem") for t in (tiles.get(route) or {}).values())
 
 
 def edit_shape_problems(r):
@@ -4299,12 +4300,14 @@ def step_edit_shape(ctx):
         return ctx.ask("/areas/picker?wait=60000", timeout=120)
 
     def corner(side, over):
-        """The north-east corner in steps to [side] until its longitude is [over]; the card once it has counted."""
+        """The north-east corner, wherever the record's ring has it, in steps to [side] until its longitude is [over]; the card once it has counted."""
         j = ctx.ask("/areas/draw/point?go=next", "POST")
-        while j["drawing"]["point"] != 2:
+        ring = j["drawing"]["ring"]
+        ne = max(range(len(ring)), key=lambda i: sum(ring[i]))
+        while j["drawing"]["point"] != ne + 1:
             j = ctx.ask("/areas/draw/point?go=next", "POST")
         for _ in range(80):
-            if over(j["drawing"]["ring"][1][1]):
+            if over(j["drawing"]["ring"][ne][1]):
                 return ctx.ask("/areas/picker?wait=60000", timeout=120)
             j = ctx.ask(f"/areas/draw/point?go={side}", "POST")
         raise RuntimeError(f"80 steps {side} did not take the corner over: {j['drawing']['pointLine']}")
@@ -4330,7 +4333,7 @@ def step_edit_shape(ctx):
                 "stored": storage() - stored, "served": server_tiles(ctx.server) - served}, before, after
 
     j = opened()
-    east = j["drawing"]["ring"][1][1]
+    east = max(p[1] for p in j["drawing"]["ring"])
     edge = math.floor((CIRCLES["A"][1] + 180) / 360 * 2048 + 1) / 2048 * 360 - 180  # where the next square begins
     j = corner("east", lambda lon: lon > edge + 0.03)
     r["grown"], _, _ = saved(j, "edit-shape-grow")
