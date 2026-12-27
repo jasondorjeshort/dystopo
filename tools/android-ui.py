@@ -4269,9 +4269,47 @@ def stores_as_root(dev, areas_part):
     return areas_part.tiles_on_disk(p.stdout)
 
 
-def moved_area_problems(before, now, rows_before, rows_after):
-    """What the upgrade did wrong to a downloaded area (tools/test_android_ui.py): [now] is areas-part's `kept`."""
+def sheet_rows(texts):
+    """The lines of Offline maps from "Your areas" on: the map behind the sheet has its own, and is another one after the upgrade."""
+    return texts[texts.index("Your areas"):] if "Your areas" in texts else texts
+
+
+def told_bytes(opened):
+    """(the size an opened area's row gives, as its text; in bytes; whether it says that all of it is here) of "56 MB downloaded (about ...) · 100% on this phone"."""
+    for t in opened:
+        m = re.match(r"((\d+(?:\.\d+)?) (kB|MB|GB)) downloaded\b", t)
+        if m:
+            return m[1], float(m[2]) * {"kB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30}[m[3]], "100% on this phone" in t
+    return None, None, False
+
+
+def area_bytes(loose, blocks):
+    """The bytes the phone holds for the area: every map and elevation tile in a block, or loose before the move ({path: bytes} of store_listing), but the
+    roads for long routes, which are all the map's zoom 7. After the move what lies loose was looked at, and is no area's: [loose] is then empty."""
+    n = 0
+    for path, size in loose.items():  # <server>/<route>@<version>/<z>/<x>/<y>.<ext>
+        p = path.split("/")
+        n += size if len(p) == 5 and (p[1].startswith("dem@") or p[1].startswith("osm@") and p[2] != "7") else 0
+    for path, size in blocks.items():  # <layer>/<copy>/<z>-<x>-<y>_...
+        p = path.split("/")
+        n += size if len(p) == 3 and (p[0] == "dem" or p[0] == "osm" and not p[2].startswith("7-")) else 0
+    return n
+
+
+def moved_area_problems(before, now, rows_before, rows_after, sizes=None):
+    """What the upgrade did wrong to a downloaded area (tools/test_android_ui.py): [now] is areas-part's `kept`. [sizes]: the area's opened row
+    and what the phone holds of it, {"was": text, "says": text, "bytes": n, "held": n, "whole": bool}."""
     out = []
+    rows_before, rows_after = sheet_rows(rows_before), sheet_rows(rows_after)
+    if sizes:
+        if not sizes["says"]:
+            out.append("the area's opened row gives no size")
+        elif abs(sizes["bytes"] - sizes["held"]) > 0.05 * sizes["held"]:
+            out.append(f"the area's row says {sizes['says']}, the phone holds {sizes['held'] / (1 << 20):.0f} MB for it")
+        if not sizes["whole"]:
+            out.append("the area's opened row does not say 100% on this phone")
+        # T576: a whole and current area says nothing where it said "Saved"; its size is held to the phone's above, not to the older build's count.
+        rows_before = [t for t in rows_before if not (t == "Saved" and sizes["whole"]) and t != sizes["was"]]
     if before < 200:
         out.append(f"the previous build holds {before} tiles: no area")
     if now["lost"] or now["changed"]:
@@ -4301,8 +4339,12 @@ def upgraded_area(dev, args, new_apk, names):
         nodes = dev.nodes()
         png = dev.screencap(frame)[0]
         texts = [t.strip() for t in dev.texts(nodes) if t.strip()]
+        dev.tap_text("^Around here", timeout=5)  # its opened row: the size, and how much of it is here
+        time.sleep(1.5)
+        opened = [t.strip() for t in dev.texts(dev.nodes()) if t.strip()]
+        dev.screencap(frame + "-opened")
         close_sheet(dev)
-        return texts, png
+        return texts, opened, png
 
     def still(what, read, timeout, quiet=20):
         """[read]'s answer once it has stayed the same for [quiet] seconds."""
@@ -4337,11 +4379,12 @@ def upgraded_area(dev, args, new_apk, names):
         dev.tap_text("^Download around here$", timeout=15)
         dev.tap_text("^Download$", timeout=60)  # there once the sizes are known
         n = still("the area's tiles", lambda: len(store_listing(dev, STORE_NEW)), 900)
-        texts, png = rows("upgrade-area-before")
+        texts, opened, png = rows("upgrade-area-before")
         if any(re.match(AREA_MOVING, t) for t in texts):
             return fail(f"the area is not finished: {texts[:20]}")
-        st.update(before=stores_as_root(dev, areas_part), rows=texts)
-        return {"ok": True, "server": line, "tiles": n, "rows": texts[:40], "png": png}
+        st.update(before=stores_as_root(dev, areas_part), rows=texts, was=told_bytes(opened)[0])
+        held = area_bytes(store_listing(dev, STORE_NEW), store_listing(dev, f"/data/data/{PACKAGE}/{areas_part.BLOCKS}"))
+        return {"ok": True, "server": line, "tiles": n, "size": {"says": st["was"], "held": held}, "rows": sheet_rows(texts)[:40], "opened": sheet_rows(opened)[:40], "png": png}
 
     def moved():
         if st.get("skip"):
@@ -4356,10 +4399,12 @@ def upgraded_area(dev, args, new_apk, names):
         blocks = f"/data/data/{PACKAGE}/{areas_part.BLOCKS}"
         still("the move", lambda: (len(store_listing(dev, blocks)), len(store_listing(dev, STORE_NEW))) if store_listing(dev, blocks) else None, 900)
         seconds = round(time.time() - t0)
-        texts, png = rows("upgrade-area-after")
+        texts, opened, png = rows("upgrade-area-after")
         now = areas_part.kept(st["before"], stores_as_root(dev, areas_part))
-        bad = moved_area_problems(len(st["before"]), now, st["rows"], texts)
-        return {"ok": not bad, "tiles": now, "seconds": seconds, "rows": texts[:40], "png": png, **({"error": "; ".join(bad)} if bad else {})}
+        says, told, whole = told_bytes(opened)
+        sizes = {"was": st["was"], "says": says, "bytes": told, "held": area_bytes({}, store_listing(dev, blocks)), "whole": whole}
+        bad = moved_area_problems(len(st["before"]), now, st["rows"], texts, sizes)
+        return {"ok": not bad, "tiles": now, "seconds": seconds, "size": sizes, "rows": sheet_rows(texts)[:40], "opened": sheet_rows(opened)[:40], "png": png, **({"error": "; ".join(bad)} if bad else {})}
     return [("area-previous", previous), ("area-moved", moved), ("area-alive", lambda: alive_and_clean(dev))]
 # end T572b
 

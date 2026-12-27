@@ -2199,6 +2199,21 @@ for _after, _bad in (("91 MB", 0), ("Downloading 90 MB", 1), ("70 MB", 1)):
 for _was, _now, _bad in (("100% on this phone", "91% on this phone", 1), ("930 tiles", "929 tiles", 1), ("930 tiles, 90 MB", "930 tiles, 88 MB", 0), ("930 tiles, 90 MB", "929 tiles, 90 MB", 1),
                          ("25 December", "24 December", 1), ("1.5 GB", "1.4 GB", 0), ("1.5 GB", "1.1 GB", 1), ("1.0 GB", "1020 MB", 0), ("900 kB", "1.2 MB", 0)):
     assert len(ui.moved_area_problems(930, _kept, [_was], [_now])) == _bad, (_was, _now)
+# The map behind the sheet is another one after the upgrade. "Saved" may go only where the opened row says that all is here, and the area's size is held to
+# what the phone has of it, 5 % either way; any other line lost is a red by its name.
+_opened = "113 MB downloaded (about 65 MB planned) \u00b7 100% on this phone"
+assert ui.told_bytes(["Zooms z8-15", _opened]) == ("113 MB", 113 * (1 << 20), True)
+assert ui.told_bytes(["31 MB downloaded (about 65 MB planned) \u00b7 70% on this phone"])[2] is False and ui.told_bytes(["26 MB"]) == (None, None, False)
+_sheet = ["Scale 2 mi", "Download this area", "Your areas", "Around here", "Saved", "56 MB", "Roads for long routes"]
+_after = ["Scale 0.2 mi", "Your areas", "Around here", "113 MB", "Roads for long routes"]
+_sizes = {"was": "56 MB", "says": "113 MB", "bytes": 113 * (1 << 20), "held": 118_900_000, "whole": True}
+assert ui.moved_area_problems(930, _kept, _sheet, _after, _sizes) == []
+for _change, _rows, _says in (({"says": "75 MB", "bytes": 75 * (1 << 20)}, _after, "says 75 MB, the phone holds 113 MB"), ({"whole": False}, _after, "100% on this phone"),
+                              ({}, _after[:-1], "lost lines: ['Roads for long routes']"), ({"says": None, "bytes": None}, _after, "gives no size")):
+    _got = ui.moved_area_problems(930, _kept, _sheet, _rows, {**_sizes, **_change})
+    assert _got and any(_says in g for g in _got) and len(_got) == (2 if "whole" in _change else 1), (_says, _got)
+assert ui.area_bytes({"h/dem@v/13/1/2.png": 5, "h/osm@v/7/1/2.pbf": 100, "h/osm@v/14/1/2.pbf": 7, "h/contours@v/9/1/2.pbf": 100},
+                     {"dem/k/13-1-2_15_15_1.dyb1": 11, "osm/k/7-1-2_7_0_1.dyb1": 100, "osm/k/11-1-2_14_0_1.dyb1": 13, "staging/dem/x/y.dyb1": 100}) == 36
 _run = ui.Run()
 with contextlib.redirect_stderr(io.StringIO()) as _err:
     assert _run.step("survived", lambda: {"ok": True}) and _run.step("area-previous", lambda: {"ok": None, "skipped": "no --server"})
