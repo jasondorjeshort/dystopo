@@ -30,6 +30,7 @@ import java.io.File
  * - `POST /debug/launch/delay?stage=<name>&ms=0..120000`: holds that stage that long at the next launch (before its body, on its
  *   own thread), once; `ms=0` forgets it. A file, so a force-stop keeps it. `POST /debug/tracking/delay` is the alias for
  *   `stage=tracking`; `stage=cacheIndex` is `POST /debug/cache/hold` (the walk held at its first file).
+ * - T612: `/debug/launch/cold` and `/debug/launch/plant`, a cold start over a full store ([io.github.jasondorjeshort.dystopo.app.launch.ColdStartRoutes]).
  */
 object StartupRoutes {
     private const val FILE = ".startup-test"
@@ -46,7 +47,7 @@ object StartupRoutes {
         "POST" to "/debug/startup/thresholds" -> thresholds(app, r)
         "GET" to "/debug/launch" -> Response.json(io.github.jasondorjeshort.dystopo.app.launch.AppLaunch.json(app)) // T266
         "POST" to "/debug/launch/delay" -> delay(app, r) // T266
-        else -> null
+        else -> io.github.jasondorjeshort.dystopo.app.launch.ColdStartRoutes.handle(app, r) // T612
     }
 
     /** T266: `POST /debug/launch/delay?stage=&ms=`. */

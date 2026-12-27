@@ -169,6 +169,27 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
      */
     @Volatile var open: ((copy: String, key: BlockKey, index: Int) -> BlockTile?)? = null
 
+    /** T612: a read of a tile: which, by which thread, when ([System.nanoTime]), how long, and whether it gave bytes. */
+    class Read(val tile: String, val thread: String, val from: Long, val ns: Long, val found: Boolean)
+
+    /** T612: the first read that ended in this process, and the first that gave bytes: what a cold start's first tile waited. */
+    @Volatile var firstRead: Read? = null
+        private set
+    @Volatile var firstTile: Read? = null
+        private set
+
+    private inline fun noted(tile: () -> String, read: () -> ByteArray?): ByteArray? {
+        if (firstTile != null) return read()
+        val from = System.nanoTime()
+        val b = read()
+        val r = Read(tile(), Thread.currentThread().name, from, System.nanoTime() - from, b != null)
+        synchronized(this) {
+            if (firstRead == null) firstRead = r
+            if (r.found && firstTile == null) firstTile = r
+        }
+        return b
+    }
+
     private fun inMemory(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? {
         val o = open ?: return null
         val key = BlockKey.of(layerOf(copy, ext) ?: return null, z, x, y) ?: return null
@@ -208,7 +229,9 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
         }
     }
 
-    override fun read(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? =
+    override fun read(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? = noted({ "$copy/$z/$x/$y.$ext" }) { readNow(copy, z, x, y, ext) }
+
+    private fun readNow(copy: String, z: Int, x: Int, y: Int, ext: String): ByteArray? =
         settled { inMemory(copy, z, x, y, ext) ?: files(copy, z, x, y, ext).firstNotNullOfOrNull { (blocks.tile(it, z, x, y) as? TileAnswer.Here)?.tile?.bytes } ?: loose.read(copy, z, x, y, ext) }
 
     override fun has(copy: String, z: Int, x: Int, y: Int, ext: String): Boolean = settledYes { files(copy, z, x, y, ext).isNotEmpty() || loose.has(copy, z, x, y, ext) }
@@ -298,9 +321,11 @@ internal class BothStores(private val blocks: BlockStore, val loose: HeldReader)
     }
 
     // Where the store was empty the loose tiles are asked as text; the first block may come meanwhile, so on a miss it is asked again.
-    override fun read(copy: String, path: String): ByteArray? {
-        tileOf(copy, path)?.let { (z, x, y) -> return read(copy, z, x, y, path.substringAfterLast('.')) }
-        return loose.read(copy, path) ?: tileOf(copy, path)?.let { (z, x, y) -> read(copy, z, x, y, path.substringAfterLast('.')) }
+    override fun read(copy: String, path: String): ByteArray? = noted({ "$copy/$path" }) { readNow(copy, path) }
+
+    private fun readNow(copy: String, path: String): ByteArray? {
+        tileOf(copy, path)?.let { (z, x, y) -> return readNow(copy, z, x, y, path.substringAfterLast('.')) }
+        return loose.read(copy, path) ?: tileOf(copy, path)?.let { (z, x, y) -> readNow(copy, z, x, y, path.substringAfterLast('.')) }
     }
 
     override fun has(copy: String, path: String): Boolean {

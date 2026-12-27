@@ -236,6 +236,28 @@ class BlockStore internal constructor(
     @Volatile var scanMs: Long? = null
         private set
 
+    /** T612: when the last listing began and ended ([System.nanoTime]); 0: not yet. */
+    @Volatile var listingFrom = 0L
+        private set
+    @Volatile var listingTo = 0L
+        private set
+
+    /** T612: a question asked before the first listing was made: by which thread, when, and how long until it had its answer. */
+    class Wait(val thread: String, val from: Long, val ns: Long)
+
+    private val waited = ArrayList<Wait>()
+
+    /** T612: the first [WAITS_KEPT] of them, in the order they were answered. */
+    val waits: List<Wait> get() = synchronized(waited) { waited.toList() }
+
+    /** [body] under the lock, the files listed; a wait for the first listing is noted. */
+    private inline fun <T> whenListed(body: () -> T): T {
+        val from = if (listingTo == 0L) System.nanoTime() else 0L
+        val answer = synchronized(lock) { scan(); body() }
+        if (from != 0L) synchronized(waited) { if (waited.size < WAITS_KEPT) waited += Wait(Thread.currentThread().name, from, System.nanoTime() - from) }
+        return answer
+    }
+
     // ---- What is held ----
 
     private fun code(k: BlockKey): Long = (k.layer.ordinal.toLong() shl 62) or (k.z.toLong() shl 58) or (k.x.toLong() shl 29) or k.y.toLong()
@@ -268,8 +290,7 @@ class BlockStore internal constructor(
     fun all(): List<Held> = synchronized(lock) { scan(); blocks.values.flatten() + trunks + staging.values.flatten() }
 
     /** T572a: the files of [key], the last fetched first and the staged ones last: [copies] without the trunk files, so nothing is opened. */
-    fun files(key: BlockKey): List<Held> = synchronized(lock) {
-        scan()
+    fun files(key: BlockKey): List<Held> = whenListed {
         val c = code(key)
         newestFirst(blocks[c].orEmpty()) + newestFirst(staging[c].orEmpty())
     }
@@ -277,7 +298,7 @@ class BlockStore internal constructor(
     private fun newestFirst(files: List<Held>) = if (files.size < 2) files else clock().let { c -> files.sortedByDescending { c.date(it.fetchedAtMs) } }
 
     /** T572a: whether it holds neither a block nor a trunk tile, staged ones included. */
-    val isEmpty: Boolean get() = synchronized(lock) { scan(); blocks.isEmpty() && staging.isEmpty() }
+    val isEmpty: Boolean get() = whenListed { blocks.isEmpty() && staging.isEmpty() }
 
     /**
      * T572a: the tiles [held] holds, those found damaged left out. By its name; a staged file is opened for it once in the process.
@@ -889,6 +910,7 @@ class BlockStore internal constructor(
     private fun scan() {
         if (ready) return
         val t0 = System.nanoTime()
+        listingFrom = t0
         ready = true
         scanning = true
         File(root, ASIDE).listFiles().orEmpty().sorted().forEach { aside += "$ASIDE/${it.name}" }
@@ -897,7 +919,9 @@ class BlockStore internal constructor(
             for (dir in base.listFiles { f -> f.isDirectory }.orEmpty().sorted()) scan(dir, layer, staged)
         }
         scanning = false
-        scanMs = (System.nanoTime() - t0) / 1_000_000
+        val t1 = System.nanoTime()
+        scanMs = (t1 - t0) / 1_000_000
+        listingTo = t1
     }
 
     private fun scan(dir: File, layer: BlockLayer, staged: Boolean) {
@@ -944,6 +968,9 @@ class BlockStore internal constructor(
     companion object {
         /** Files held open at once: a screen of tiles lies in a handful of blocks; the process has about 1,000 descriptors. */
         const val MAX_OPEN = 32
+
+        /** T612: [waits] kept. */
+        const val WAITS_KEPT = 32
         const val STAGING = "staging"
         const val ASIDE = "aside"
 

@@ -431,4 +431,16 @@ class HeldReaderTest {
         cache.put("s/dem@v1/13/1321/2880.png", ByteArray(3))
         assertEquals(3, b.readKey("s/dem@v1/13/1321/2880.png")?.size)
     }
+
+    /** T612: what a cold start's report reads: the first read of all, and the first that gave a tile, by numbers or by path. */
+    @Test
+    fun theFirstReadAndTheFirstTileAreKept() = saved("first", 1).use { store ->
+        val b = BothStores(store, loose)
+        assertNull(b.read("s/dem@v1", "13/1321/2880.png"))
+        assertEquals(listOf<Any?>("s/dem@v1/13/1321/2880.png", false, null), listOf(b.firstRead?.tile, b.firstRead?.found, b.firstTile))
+        assertNotNull(b.read("s/dem@v1", "13/1320/2880.png"))
+        b.read("s/dem@v1", 13, 1320, 2880, "png")
+        assertEquals(listOf<Any?>("s/dem@v1/13/1320/2880.png", true, Thread.currentThread().name), listOf(b.firstTile?.tile, b.firstTile?.found, b.firstTile?.thread))
+        assertEquals("s/dem@v1/13/1321/2880.png", b.firstRead?.tile)
+    }
 }

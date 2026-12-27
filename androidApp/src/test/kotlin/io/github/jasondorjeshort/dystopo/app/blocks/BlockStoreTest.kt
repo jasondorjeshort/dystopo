@@ -765,4 +765,20 @@ class BlockStoreTest {
         assertNotNull(s.tile(s.copies(keys[0]).single(), 11, keys[0].x, keys[0].y).here().bytes)
         assertEquals(emptyList(), s.trouble().aside)
     }
+
+    /** T612: what a cold start's report reads: the listing's begin and end, and who waited for it. */
+    @Test
+    fun aQuestionBeforeTheListingIsNotedWithItsWaitAndNoneAfter() {
+        store().commit(block(map, v1, 1))
+        val s = store()
+        assertEquals(listOf<Any>(0L, 0L, 0), listOf<Any>(s.listingFrom, s.listingTo, s.waits.size))
+        assertFalse(s.isEmpty) // makes the listing itself
+        assertTrue(s.listingFrom != 0L && s.listingTo >= s.listingFrom)
+        val w = s.waits.single()
+        assertEquals(Thread.currentThread().name, w.thread)
+        assertTrue(w.from <= s.listingFrom && w.from + w.ns >= s.listingTo)
+        s.files(map)
+        s.isEmpty
+        assertEquals(1, s.waits.size)
+    }
 }
