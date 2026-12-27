@@ -1646,6 +1646,10 @@ try:
     _row = lambda text, top, bottom: {"text": text, "bounds": [0, top, 500, bottom]}
     assert ui.progress_seen([_row("Downloading 3%", 100, 140), _row("Downloading: 3.1 MB of 104.1 MB", 2390, 2430), _row("Downloading: 1 MB of 2 MB", 2390, 2400),
                              _row("Saved", 200, 240), _row("Downloading", 300, 340)], 2400) == ["Downloading 3%"]
+    # Progress is one that goes up: a row that stands at 0 %, one that falls and a single reading are none, and MB is not held to percent.
+    for _told, _up_ in ((["Downloading 0%", "Downloading 1%"], True), (["Downloading 0%"] * 5, False), (["Downloading 4%", "Downloading 2%"], False), (["Downloading 3%"], False),
+                        ([], False), (["Downloading 2%", "Downloading: 3.1 MB of 104.1 MB"], False), (["Downloading: 3.1 MB of 104.1 MB", "Downloading: 4 MB of 104.1 MB"], True)):
+        assert ui.progress_moved([{"s": 1, "told": []}] + [{"s": 2, "told": [t]} for t in _told]) is _up_, _told
 finally:
     _px.close()
     _up.close()
@@ -2204,14 +2208,32 @@ for _was, _now, _bad in (("100% on this phone", "91% on this phone", 1), ("930 t
 _opened = "113 MB downloaded (about 65 MB planned) \u00b7 100% on this phone"
 assert ui.told_bytes(["Zooms z8-15", _opened]) == ("113 MB", 113 * (1 << 20), True)
 assert ui.told_bytes(["31 MB downloaded (about 65 MB planned) \u00b7 70% on this phone"])[2] is False and ui.told_bytes(["26 MB"]) == (None, None, False)
-_sheet = ["Scale 2 mi", "Download this area", "Your areas", "Around here", "Saved", "56 MB", "Roads for long routes"]
-_after = ["Scale 0.2 mi", "Your areas", "Around here", "113 MB", "Roads for long routes"]
-_sizes = {"was": "56 MB", "says": "113 MB", "bytes": 113 * (1 << 20), "held": 118_900_000, "whole": True}
+_sheet = ["Scale 2 mi", "Download this area", "Your areas", "Around here Dec 27, 2026", "Saved", "\u25b8", "Full detail \u00b7", "56 MB", "Off", "Downloaded by the app",
+          "Roads for long routes", "Saved", "\u25b8", "26 MB", "World overview (built in)"]
+_after = ["Scale 0.2 mi", "Your areas", "Around here Dec 27, 2026", "\u25b8", "Full detail \u00b7", "113 MB", "Off", "Downloaded by the app",
+          "Roads for long routes", "\u25b8", "26 MB", "World overview (built in)", "\u25b8", "1.7 MB"]
+assert ui.row_size(ui.sheet_rows(_sheet)) == "56 MB" and ui.row_size(_after) == "113 MB" and ui.row_size(["Your areas", "26 MB"]) is None
+_sizes = {"was": "56 MB", "row": "113 MB", "says": "113 MB", "bytes": 113 * (1 << 20), "held": 118_900_000, "whole": True}
 assert ui.moved_area_problems(930, _kept, _sheet, _after, _sizes) == []
-for _change, _rows, _says in (({"says": "75 MB", "bytes": 75 * (1 << 20)}, _after, "says 75 MB, the phone holds 113 MB"), ({"whole": False}, _after, "100% on this phone"),
-                              ({}, _after[:-1], "lost lines: ['Roads for long routes']"), ({"says": None, "bytes": None}, _after, "gives no size")):
+for _change, _rows, _says in (({"says": "75 MB", "row": "75 MB", "bytes": 75 * (1 << 20)}, ["75 MB" if t == "113 MB" else t for t in _after], "says 75 MB, the phone holds 113 MB"), ({"whole": False}, _after, "100% on this phone"),
+                              ({}, [t for t in _after if t != "Roads for long routes"], "lost lines: ['Roads for long routes']"), ({"says": None, "bytes": None}, _after, "gives no size"),
+                              ({"row": "75 MB"}, ["75 MB" if t == "113 MB" else t for t in _after], "says 75 MB closed and 113 MB opened")):
     _got = ui.moved_area_problems(930, _kept, _sheet, _rows, {**_sizes, **_change})
-    assert _got and any(_says in g for g in _got) and len(_got) == (2 if "whole" in _change else 1), (_says, _got)
+    assert _got and any(_says in g for g in _got) and len(_got) == 1, (_says, _got)
+# Each row is held to itself: "Saved" may go when nothing stands in its place, another state there is red by name, in the roads' row as in the area's.
+_put = lambda rows, name, *more: [u for t in rows for u in ((t, *more) if t.startswith(name) else (t,))]
+for _name in ("Roads", "Around here"):
+    _got = ui.moved_area_problems(930, _kept, _sheet, _put(_after, _name, "Not finished"), _sizes)
+    assert len(_got) == 1 and _name in _got[0] and "says 'Not finished' where it said 'Saved'" in _got[0], _got
+    assert ui.moved_area_problems(930, _kept, _sheet, _put(_after, _name, "Saved"), _sizes) == []
+_got = ui.moved_area_problems(930, _kept, _put(_sheet, "World", "\u25b8"), _put(_after, "World", "Waiting"), _sizes)
+assert len(_got) == 1 and "World overview (built in)" in _got[0] and "'Waiting', and said nothing before" in _got[0], _got
+# Only the area's own row may have another size: a roads row of the area's old size keeps it, or is red.
+_same = ["56 MB" if t == "26 MB" else t for t in _sheet]
+assert ui.moved_area_problems(930, _kept, _same, ["56 MB" if t == "26 MB" else t for t in _after], _sizes) == []
+for _rows in ([t for t in _after if t != "26 MB"], _after):
+    _got = ui.moved_area_problems(930, _kept, _same, _rows, _sizes)
+    assert len(_got) == 1 and "lost lines: ['56 MB']" in _got[0], _got
 assert ui.area_bytes({"h/dem@v/13/1/2.png": 5, "h/osm@v/7/1/2.pbf": 100, "h/osm@v/14/1/2.pbf": 7, "h/contours@v/9/1/2.pbf": 100},
                      {"dem/k/13-1-2_15_15_1.dyb1": 11, "osm/k/7-1-2_7_0_1.dyb1": 100, "osm/k/11-1-2_14_0_1.dyb1": 13, "staging/dem/x/y.dyb1": 100}) == 36
 _run = ui.Run()

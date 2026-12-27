@@ -4269,9 +4269,18 @@ def stores_as_root(dev, areas_part):
     return areas_part.tiles_on_disk(p.stdout)
 
 
+AREA_NAME = r"^Around here"  # the area the upgrade part downloads
+
+
 def sheet_rows(texts):
     """The lines of Offline maps from "Your areas" on: the map behind the sheet has its own, and is another one after the upgrade."""
     return texts[texts.index("Your areas"):] if "Your areas" in texts else texts
+
+
+def row_size(rows):
+    """The size the downloaded area's closed row gives, as its text."""
+    name = next((i for i, t in enumerate(rows) if re.match(AREA_NAME, t)), len(rows))
+    return next((t for t in rows[name + 1:] if re.fullmatch(r"\d+(?:\.\d+)? (kB|MB|GB)", t)), None)
 
 
 def told_bytes(opened):
@@ -4296,9 +4305,44 @@ def area_bytes(loose, blocks):
     return n
 
 
+ROW_FOLDS = ("\u25b8", "\u25be")  # a row reads: its name, its state if it has one, this mark, its details, its size
+
+
+def row_states(before, after):
+    """T576: a whole and current row says nothing where it said "Saved". The rows of [before] and [after] (sheet_rows) held to each other by
+    name: (what is wrong, [before] without its rows' "Saved", [after] likewise). "Saved" may go when nothing stands in its place; a row that
+    says another state than before is wrong."""
+    out, gone, seen = [], set(), {}
+    for i, t in enumerate(before):
+        if t not in ROW_FOLDS or i == 0:
+            continue
+        saved = before[i - 1] == "Saved" and i > 1
+        name = before[i - 2] if saved else before[i - 1]
+        if saved:
+            gone.add(i - 1)
+        seen[name] = nth = seen.get(name, 0) + 1  # two rows of one name: the first held to the first
+        at = [j for j, u in enumerate(after) if u == name]
+        if len(at) < nth:
+            continue  # the row itself is gone: a lost line
+        rest = after[at[nth - 1] + 1:]
+        fold = next((j for j, u in enumerate(rest) if u in ROW_FOLDS), 1)  # a row the screen's edge cuts: its next line
+        now = [u for u in rest[:fold] if u != "Saved"]
+        if now:
+            out.append(f"the row {name!r} says {', '.join(now)!r}" + (" where it said 'Saved'" if saved else ", and said nothing before"))
+    return out, [t for i, t in enumerate(before) if i not in gone], [t for i, t in enumerate(after) if not (t == "Saved" and after[i + 1:i + 2] and after[i + 1] in ROW_FOLDS)]
+
+
+def without_size(rows, size):
+    """[rows] without [size] in the downloaded area's own row alone: from its mark to the next row's."""
+    name = next((i for i, t in enumerate(rows) if re.match(AREA_NAME, t)), None)
+    folds = [i for i, t in enumerate(rows) if name is not None and i > name and t in ROW_FOLDS] + [len(rows)] * 2
+    at = next((i for i in range(folds[0], folds[1]) if rows[i] == size), None)
+    return [t for i, t in enumerate(rows) if i != at]
+
+
 def moved_area_problems(before, now, rows_before, rows_after, sizes=None):
     """What the upgrade did wrong to a downloaded area (tools/test_android_ui.py): [now] is areas-part's `kept`. [sizes]: the area's opened row
-    and what the phone holds of it, {"was": text, "says": text, "bytes": n, "held": n, "whole": bool}."""
+    and what the phone holds of it, {"was": text, "says": text, "row": the closed row's size, "bytes": n, "held": n, "whole": bool}."""
     out = []
     rows_before, rows_after = sheet_rows(rows_before), sheet_rows(rows_after)
     if sizes:
@@ -4306,10 +4350,14 @@ def moved_area_problems(before, now, rows_before, rows_after, sizes=None):
             out.append("the area's opened row gives no size")
         elif abs(sizes["bytes"] - sizes["held"]) > 0.05 * sizes["held"]:
             out.append(f"the area's row says {sizes['says']}, the phone holds {sizes['held'] / (1 << 20):.0f} MB for it")
+        if sizes["says"] and sizes["row"] != sizes["says"]:
+            out.append(f"the area's row says {sizes['row']} closed and {sizes['says']} opened")
         if not sizes["whole"]:
             out.append("the area's opened row does not say 100% on this phone")
-        # T576: a whole and current area says nothing where it said "Saved"; its size is held to the phone's above, not to the older build's count.
-        rows_before = [t for t in rows_before if not (t == "Saved" and sizes["whole"]) and t != sizes["was"]]
+        # The area's own size is held to the phone's above, not to the older build's count; another row's of the same text stays.
+        rows_before, rows_after = without_size(rows_before, sizes["was"]), without_size(rows_after, sizes["row"])
+        states, rows_before, rows_after = row_states(rows_before, rows_after)
+        out += states
     if before < 200:
         out.append(f"the previous build holds {before} tiles: no area")
     if now["lost"] or now["changed"]:
@@ -4339,7 +4387,7 @@ def upgraded_area(dev, args, new_apk, names):
         nodes = dev.nodes()
         png = dev.screencap(frame)[0]
         texts = [t.strip() for t in dev.texts(nodes) if t.strip()]
-        dev.tap_text("^Around here", timeout=5)  # its opened row: the size, and how much of it is here
+        dev.tap_text(AREA_NAME, timeout=5)  # its opened row: the size, and how much of it is here
         time.sleep(1.5)
         opened = [t.strip() for t in dev.texts(dev.nodes()) if t.strip()]
         dev.screencap(frame + "-opened")
@@ -4402,7 +4450,7 @@ def upgraded_area(dev, args, new_apk, names):
         texts, opened, png = rows("upgrade-area-after")
         now = areas_part.kept(st["before"], stores_as_root(dev, areas_part))
         says, told, whole = told_bytes(opened)
-        sizes = {"was": st["was"], "says": says, "bytes": told, "held": area_bytes({}, store_listing(dev, blocks)), "whole": whole}
+        sizes = {"was": row_size(sheet_rows(st["rows"])), "row": row_size(sheet_rows(texts)), "says": says, "bytes": told, "held": area_bytes({}, store_listing(dev, blocks)), "whole": whole}
         bad = moved_area_problems(len(st["before"]), now, st["rows"], texts, sizes)
         return {"ok": not bad, "tiles": now, "seconds": seconds, "size": sizes, "rows": sheet_rows(texts)[:40], "opened": sheet_rows(opened)[:40], "png": png, **({"error": "; ".join(bad)} if bad else {})}
     return [("area-previous", previous), ("area-moved", moved), ("area-alive", lambda: alive_and_clean(dev))]
@@ -4948,6 +4996,19 @@ def progress_seen(nodes, height):
     return [n["text"] for n in nodes if re.match(r"^Downloading\b.*\d", n["text"] or "") and n["bounds"] and n["bounds"][3] - n["bounds"][1] >= 20 and n["bounds"][3] <= height]
 
 
+def progress_moved(reads):
+    """Whether a progress on the screen went up between two [reads]: one that stands at "Downloading 0%" is none. MB and percent each to its own kind."""
+    was = {}
+    for r in reads:
+        for t in r["told"]:
+            n = re.search(r"\d+(?:\.\d+)?", t)
+            kind, v = "%" if "%" in t else "MB", float(n[0])
+            if v > was.setdefault(kind, v):
+                return True
+            was[kind] = min(was[kind], v)
+    return False
+
+
 # T222's "Download stopped: the connection dropped." as well as the older failure lines.
 FAILED = r"(?i)(fail|error|could not|couldn.t|interrupted|refused|unreachable|timed out|timeout|reset|stopped)"
 
@@ -5060,10 +5121,10 @@ def part_network(args):
         n, nodes = dev.wait_for(FAILED, args.fail_timeout)
         png = dev.screencap("download-killed")[0]
         alive = app_pid(dev)
-        told = any(r["told"] for r in reads if r["s"] >= 5)  # progress stands somewhere on the screen, without a scroll
+        told = progress_moved(reads)  # somewhere on the screen, without a scroll
         ok = bool(n) and bool(alive) and told
         return {"ok": ok, "throttle": st["throttle"], "killedAt": killed_at, "killedMb": killed_mb, "reads": reads, "message": n and n["text"], "png": png,
-                **({} if ok else {"error": "the app died" if not alive else "no failure shown after the server died" if not n else "no progress of the download on the screen",
+                **({} if ok else {"error": "the app died" if not alive else "no failure shown after the server died" if not n else f"the download's progress did not go up on the screen (last: {killed_at})",
                                    "texts": dev.texts(nodes)[:25]})}
 
     def retry_download():
