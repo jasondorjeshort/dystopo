@@ -1439,6 +1439,28 @@ class OnUse:
             raise RuntimeError(f"reading the log: exit {code} {out.strip()[-200:]}")
         return len(re.findall(r"route waiting for .*: " + did, out))
 
+    def waits(self):
+        """Each route planned again by itself since the app was started, by its log: what it had waited for (a download, an area's
+        routes, a route's own pieces), how that ended, and when (the phone's clock)."""
+        code, out = self.ctx.dev.adb("logcat", "-d", "-v", "threadtime", "-s", "DystopoRouting:I", timeout=60)
+        if code:
+            raise RuntimeError(f"reading the log: exit {code} {out.strip()[-200:]}")
+        return [{"for": m[2], "end": m[3], "at": m[1]} for m in re.finditer(r"^\S+ (\S+) .*route waiting for (.*) \((\w+)\): planned", out, re.M)]
+
+    def shown(self, x, stop):
+        """[x], the route on the card, is looked at until [stop]: each change of the card's phase or of the route's length, with the
+        seconds since the start. A look that fails is one of them."""
+        began = time.time()
+        while not stop.is_set():
+            try:
+                j = self.ctx.ask("/route?wait=0") or {}
+                now = [(j.get("ui") or {}).get("phase"), (j.get("route") or {}).get("distanceM")]
+            except Exception as e:
+                now = [f"{type(e).__name__}: {e}"[:200], None]
+            if not x or x[-1][1:] != now:
+                x.append([round(time.time() - began, 1), *now])
+            stop.wait(0.1)
+
     def hold(self, ms):
         self.ctx.ask(f"/areas/fixture/graph-stale?holdMs={ms}", "POST")
 
@@ -3857,6 +3879,8 @@ def put_parts(dev, area):
 ROADS_TITLE = "Roads for long routes"  # OfflineMapList: a country's row
 HALF_DELAY_S = 0.6  # before each tile's answer: a whole circle then takes about two minutes, and what is left of W after its Cancel over 15 s
 HALF_AT_WORK_S = 15  # an unfinished area's blocks are looked through every 5 s (WholeBlocks.EVERY_MS)
+HALF_REPLANS = 3  # the download's end, the area's routes, the route's own pieces: each at most once
+HALF_QUIET_S = 20  # and none for this long after the last
 HALF_REST_S = 60  # what changed is looked for in the search shards this long after the last look (PlaceSearch.RECHECK_MS)
 HALF_WHOLE, HALF_LEFT = "330/722", "331/722"  # the halves of circle W: the one under the map comes first and is what the Cancel waits for
 HALF_W = (HALF_WHOLE, HALF_LEFT, "330/721", "331/721")  # with the slivers of its northern edge
@@ -3885,8 +3909,15 @@ def half_problems(r):
             out.append(f"{what}: {w['runs']} runs over the search shards in {w['seconds']} s")
         if w["builds"]:
             out.append(f"{what}: the area's routes were built {w['builds']} times before it was finished")
-    if way["replans"] != 1:
-        out.append(f"a route over ground that a download brought was planned again {way['replans']} times at its end")
+    # T578b answers early on the roads near the ends, and plans once more for each build that the answer waited for.
+    waits = [w["for"] for w in way["waits"]]
+    if not 1 <= len(waits) <= HALF_REPLANS or len(set(waits)) != len(waits):
+        out.append(f"a route over ground that a download brought was planned again {len(waits)} times at its end, after {waits}")
+    if way["quietS"] < HALF_QUIET_S:
+        out.append(f"that route was looked at for {way['quietS']} s after its last plan, not {HALF_QUIET_S}")
+    gone = [s for s in way["shown"] if s[1] != "route" or not s[2] or (way["distanceM"] and abs(s[2] - way["distanceM"]) > 1)]
+    if gone or not way["shown"]:
+        out.append(f"that route did not stay on the card as it was: {gone[:4]}")
     if not way["distanceM"] or not way["again"] or abs(way["distanceM"] - way["again"]) > 1:
         out.append(f"that route is then {way['distanceM']} m long, and asked anew {way['again']} m")
     out += [f"circle {n}: its routes were built {b} times once it was finished" for n, b in r["builds"].items() if b > 1]
@@ -3963,7 +3994,7 @@ def built(log, name):
 def step_unfinished(ctx):
     """An area whose download was cancelled in the middle is used by its whole blocks: a route builds the pieces it wants there, and a place is
     found. While a download runs, nothing is built for its area and the search shards are not gone through each time a block comes in; a route
-    over ground that it still brings is planned again once, at its end. The area's own routes are built once, when it is finished."""
+    over ground that it still brings is planned again at its end, once for each build the answer waited for, and stays on the card. The area's own routes are built once, when it is finished."""
     ctx.clear()
     find, r = Search(ctx), {"work": {}, "builds": {}}
 
@@ -4000,7 +4031,7 @@ def step_unfinished(ctx):
         ids[name] = ctx.ask("/areas/download?parts=before&state=partial&" + ctx.query(name), "POST", 120)["id"]
 
     with Slow(ctx, HALF_DELAY_S):
-        ids = {}
+        ids, stop, look = {}, threading.Event(), None
         unfinished("W")
         u = OnUse(ctx, ids)
         try:
@@ -4022,14 +4053,25 @@ def step_unfinished(ctx):
             ctx.ask(f"/camera?lat={HALF_EAST[0]}&lon={HALF_EAST[1]}&zoom=13", "POST")
             ctx.still()
             unfinished("E")
-            planned = u.replans("planned")
+            planned = len(u.waits())
 
             def on_the_way():
+                nonlocal look
                 ctx.until("circle E at work", lambda: (lambda x: x.get("id") == ids["E"] and (x.get("done") or 0) > 20)(ctx.ask("/areas/download")), 120, 0.2)
-                r["way"] = {"first": u.hike(ends=HALF_WAY)}
+                r["way"] = {"first": u.hike(ends=HALF_WAY), "shown": []}
+                look = threading.Thread(target=u.shown, args=(r["way"]["shown"], stop))
+                look.start()
             _, r["work"]["circle E"] = at_work("E", lambda: ended("E"), on_the_way)
             r["way"]["after"] = u.after(r["way"]["first"])
-            r["way"]["replans"] = u.replans("planned") - planned  # after the download itself, or after the pieces the route then asked for
+            r["way"]["waits"], last = u.waits()[planned:], time.time()
+            while len(r["way"]["waits"]) <= HALF_REPLANS and time.time() - last < HALF_QUIET_S:
+                time.sleep(2)
+                now = u.waits()[planned:]
+                if len(now) != len(r["way"]["waits"]):
+                    r["way"]["waits"], last = now, time.time()
+            r["way"]["quietS"] = round(time.time() - last, 1)
+            stop.set()
+            look.join(60)
             r["way"]["distanceM"] = ((ctx.ask("/route?wait=0") or {}).get("route") or {}).get("distanceM")
             r["way"]["png"] = ctx.window("unfinished-way")
             ctx.ask("/route/clear", "POST")
@@ -4041,6 +4083,7 @@ def step_unfinished(ctx):
             r["rows"] = {n: row_routes(ctx, i) for n, i in ids.items()}
             r["builds"] = {n: built(log(), n) for n in ids}
         finally:
+            stop.set()
             ctx.ask("/route/clear", "POST")
             ctx.clear()
     bad = half_problems(r)

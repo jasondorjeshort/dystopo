@@ -353,16 +353,20 @@ class Grant(unittest.TestCase):
         route = {"distanceM": 4100, "server": False, "built": 2, "error": None, "message": None}
         half = {"whole": ["330/722", "330/721"], "row": {"state": "44% saved", "detail": ["Zooms z8-15"], "actions": ["Continue"]}, "route": route, "found": "Tumtum Peak"}
         work = {"seconds": 40.0, "runs": 1, "builds": 0}
-        way = {"replans": 1, "distanceM": 12000.0, "again": 12000.4}
+        wait = lambda *what: {"waits": [{"for": w, "end": "ready", "at": "11:33:13.813"} for w in what]}
+        way = {**wait("download:e"), "quietS": 20.4, "shown": [[0.1, "route", 12000.0], [9.0, "route", 12000.6]], "distanceM": 12000.0, "again": 12000.4}
         ready = {"state": "Saved", "detail": ["Routes: ready"], "actions": []}
         good = {"half": half, "work": {"to the Cancel": work}, "way": way, "builds": {"W": 0, "E": 1}, "rows": {"W": ready, "E": ready}}
         self.assertEqual(part.half_problems(good), [])
+        self.assertEqual(part.half_problems({**good, "way": {**way, **wait("download:e", "e", "route")}}), [])  # each build once
         for more, wrong in (({"half": {**half, "whole": ["330/722", "331/722"]}}, "not in the middle"), ({"half": {**half, "whole": ["330/721"]}}, "not in the middle"),
                             ({"half": {**half, "row": {"state": "44% saved", "detail": ["Routes: building 4 %"], "actions": []}}}, "the row after the Cancel"),
                             ({"half": {**half, "route": {**route, "distanceM": None, "error": "no way"}}}, "no route over its whole blocks"), ({"half": {**half, "route": {**route, "server": True}}}, "by the server"),
                             ({"half": {**half, "route": {**route, "built": 0}}}, "built no piece"), ({"half": {**half, "found": None}}, "not the first hit"),
                             ({"work": {"x": {**work, "seconds": 4.0}}}, "proves nothing"), ({"work": {"x": {**work, "runs": 8}}}, "8 runs"), ({"work": {"x": {**work, "builds": 2}}}, "built 2 times before"),
-                            ({"way": {**way, "replans": 0}}, "again 0 times"), ({"way": {**way, "replans": 3}}, "again 3 times"), ({"way": {**way, "distanceM": 15000.0}}, "asked anew"), ({"way": {**way, "distanceM": None}}, "asked anew"),
+                            ({"way": {**way, **wait()}}, "again 0 times"), ({"way": {**way, **wait("download:e", "e", "e")}}, "again 3 times"), ({"way": {**way, **wait("download:e", "e", "route", "w")}}, "again 4 times"),
+                            ({"way": {**way, "quietS": 6.0}}, "looked at for 6.0 s"), ({"way": {**way, "shown": []}}, "did not stay"), ({"way": {**way, "shown": [[0.1, "route", 12000.0], [8.0, "planning", None]]}}, "did not stay"),
+                            ({"way": {**way, "shown": [[0.1, "route", 12000.0], [8.0, "route", 12900.0]]}}, "did not stay"), ({"way": {**way, "shown": [[0.1, "route", 15000.0]], "distanceM": 15000.0}}, "asked anew"), ({"way": {**way, "distanceM": None}}, "asked anew"),
                             ({"builds": {"W": 2, "E": 1}}, "circle W: its routes were built 2 times"), ({"rows": {"W": {**ready, "detail": []}}}, "circle W: its routes are not ready")):
             self.only(part.half_problems({**good, **more}), wrong)
 
