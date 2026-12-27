@@ -1255,7 +1255,7 @@ class ListStates(unittest.TestCase):
                        "budget": "Stopped: over the storage budget", "nosource": "Stopped: no map source", "cap": "99% saved, Continue for more",
                        "raise": "Map ready, detail not added", "done": None},
             "downloading": ["Downloading: 4%", "Downloading: 60%", "Waiting"], "mark": {"made": True, "looked around": True, "updated": True}, "heldBack": {"blocks": 1, "line": "1 place could not be fetched", "squares": 1},
-            "removed": {"beside": GONE, "alone": {**GONE, "shared": 0}, "older": GONE}, "older": {"blocksOnly": False, "madeInBlocks": False, "lost": 0, "leftBeside": 8}, "unused": {"counted": 7000, "freed": 7000, "left": None, "neighbourLost": 0}}
+            "removed": {"beside": GONE, "alone": {**GONE, "shared": 0}, "older": GONE}, "older": {"blocksOnly": False, "madeInBlocks": False, "lost": 0, "leftBeside": 8}, "own": {"tiles": 700, "asked": 700}, "unused": {"counted": 7000, "freed": 7000, "left": None, "neighbourLost": 0}}
 
     def test_what_the_list_and_storage_get_wrong(self):
         self.assertEqual(part.list_problems(self.GOOD), [])
@@ -1270,7 +1270,8 @@ class ListStates(unittest.TestCase):
                            ({"heldBack": {"blocks": 3, "line": "3 places could not be fetched", "squares": 0}}, "held back"),
                            (gone("alone", freed=5100, storage=5000), "5000 bytes said and 5100 freed"), (gone("alone", storage=0), "Storage has 0 less"),
                            (gone("beside", neighbourLost=2), "2 tiles of another area lost"), (gone("beside", shared=0), "nothing stays"),
-                           ({"unused": {**self.GOOD["unused"], "freed": 6999}}, "no saved area uses"), ({"unused": {**self.GOOD["unused"], "neighbourLost": 1}}, "no saved area uses")):
+                           ({"unused": {**self.GOOD["unused"], "freed": 6999}}, "no saved area uses"), ({"unused": {**self.GOOD["unused"], "neighbourLost": 1}}, "no saved area uses"),
+                           ({"own": {"tiles": 699, "asked": 700}}, "own tiles are not known"), ({"own": {"tiles": 0, "asked": None}}, "own tiles are not known")):
             got = part.list_problems({**self.GOOD, **more})
             self.assertEqual(len(got), 1, (says, got))
             self.assertIn(says, got[0])

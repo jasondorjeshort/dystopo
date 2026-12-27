@@ -4399,6 +4399,8 @@ def list_problems(r):
         bad.append(f"held back: {json.dumps(h)}")
     if r["older"]["madeInBlocks"] or r["older"]["lost"]:
         bad.append(f"beside an area of an older app: {json.dumps(r['older'])}")
+    if not r["own"]["tiles"] or r["own"]["tiles"] != r["own"]["asked"]:
+        bad.append(f"the neighbour's own tiles are not known, so none of them can be missed: {json.dumps(r['own'])}")
     for what in ("beside", "alone", "older"):
         x = r["removed"][what]
         if x["unreadable"] or not x["frees"] or abs(x["frees"] - x["freed"]) > LIST_CUT_BYTES * x["freed"]:
@@ -4449,28 +4451,24 @@ def step_list_states(ctx):
         s = ctx.ask("/storage", timeout=120)
         return {"files": sum(b[k]["bytes"] for k in ("osm", "dem", "staged")) + sum(v[0] for v in ctx.store().values()), "storage": sum(s["stores"][k]["bytes"] for k in ("pinned", "online"))}
 
-    def held(area):
-        """How many of the tiles that [area] asks for are here. Not those of its whole cells: a Remove beside it takes what it does not ask for."""
-        s = ctx.stands(area)
-        if not s:
-            raise RuntimeError(f"{area} has no standing")
-        return s["tilesHeld"]
-
     def removed(area, stays, name):
-        """The question on the row, a frame of it, the Remove, and what went."""
+        """The question on the row, a frame of it, the Remove, and what went; [stays]: the tiles in blocks that another area keeps."""
         ctx.ask("/packs/ui?show=true", "POST")
         ctx.ask(f"/areas/ui?remove={area}", "POST")
         f = ctx.ask(f"/areas/{area}/remove", timeout=120)
         time.sleep(2.0)
         r["frames"].append(ctx.window(name))
-        had, before = held(stays), on_disk()
+        before = on_disk()
         ctx.ask(f"/areas/{area}", "DELETE", 300)
+        lost = less(stays, ctx.blocks())  # by the tiles and at once: a count of them is made good by a tile that the map view fetches anew
         after = on_disk()
         return {**{k: f.get(k) for k in ("frees", "shared", "beside", "ofFile", "unreadable", "line")}, "freed": before["files"] - after["files"],
-                "storage": before["storage"] - after["storage"], "neighbourLost": max(0, had - held(stays))}
+                "storage": before["storage"] - after["storage"], "neighbourLost": len(lost)}
 
-    a = put("T576 west", 0.05, 0.55)
     b = put("T576 east", 0.45, 0.85)  # its margin stays in this square, so that all of the far one is its own
+    own = ctx.blocks()  # it alone is there: the tiles that it asks for
+    r["own"] = {"tiles": len(own), "asked": (ctx.stands(b) or {}).get("tiles")}
+    a = put("T576 west", 0.05, 0.55)
     marked = lambda: ctx.ask(f"/blocks?area={b}", timeout=120)["area"]["blocksOnly"]
     r["mark"] = {"made": marked()}  # the map lay over it meanwhile, and left tiles loose beside its blocks
     for zoom in range(8, 15):
@@ -4495,15 +4493,15 @@ def step_list_states(ctx):
     ctx.ask(f"/areas/{a}/retry", "POST", 120)
     ctx.whole(a, "the area whose blocks were held back")
 
-    r["removed"]["beside"] = removed(a, b, "list-remove-beside")
+    r["removed"]["beside"] = removed(a, own, "list-remove-beside")
     c = put("T576 far", 1.3, 1.7)
-    r["removed"]["alone"] = removed(c, b, "list-remove-alone")
+    r["removed"]["alone"] = removed(c, own, "list-remove-alone")
 
     d = put("T576 older", 1.1, 1.5, made="")
     r["older"] = {k: v for k, v in ctx.ask(f"/blocks?area={d}", timeout=120)["area"].items() if k in ("blocksOnly", "madeInBlocks")}
     was = ctx.blocks()
     c = put("T576 far", 1.3, 1.7, south=1)  # deeper there than the older one's whole cells, which keep what is in them
-    r["removed"]["older"] = removed(c, d, "list-remove-older")
+    r["removed"]["older"] = removed(c, was, "list-remove-older")
     now = ctx.blocks()
     r["older"].update(lost=len(less(was, now)), leftBeside=len(less(now, was)))  # Known: what stays beside an older area goes with its own Remove
     ctx.ask(f"/areas/{d}", "DELETE", 300)
@@ -4514,10 +4512,11 @@ def step_list_states(ctx):
     ctx.ask("/storage/ui?open=1&unused=1", "POST")
     time.sleep(2.0)
     r["frames"].append(ctx.window("storage-unused"))
-    had, before, line = held(b), on_disk(), (ctx.ask("/storage", timeout=120).get("unusedMaps") or {}).get("line")
+    before, line = on_disk(), (ctx.ask("/storage", timeout=120).get("unusedMaps") or {}).get("line")
     x = ctx.ask("/storage/clear?store=unused", "POST", 300)
+    lost = less(own, ctx.blocks())
     r["unused"] = {"line": line, "said": x.get("line"), "counted": x["counted"], "freed": before["files"] - on_disk()["files"],
-                   "left": ctx.ask("/storage", timeout=120).get("unusedMaps"), "neighbourLost": max(0, had - held(b))}
+                   "left": ctx.ask("/storage", timeout=120).get("unusedMaps"), "neighbourLost": len(lost)}
     time.sleep(1.0)
     r["frames"].append(ctx.window("storage-unused-removed"))
     ctx.ask("/storage/ui?open=0", "POST")
