@@ -81,6 +81,8 @@ class UrlConnectionPieceGet : PieceGet {
                 val conn = io.github.jasondorjeshort.dystopo.app.firstrun.CleartextPolicy.open(url)
                 open.set(conn)
                 try { reply.complete(read(conn, silenceMs.toInt(), heard, left)) } finally { conn.disconnect() }
+            } catch (e: java.net.ConnectException) { // it was let in and dropped; Java's own second try found nobody
+                reply.completeExceptionally(ConnectFailed("${e.javaClass.simpleName}: ${e.message}", e))
             } catch (e: Throwable) { // no memory for the body, too: the caller builds the piece itself
                 reply.completeExceptionally(e as? IOException ?: IOException(e.toString(), e))
             }
