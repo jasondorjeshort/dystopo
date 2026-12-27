@@ -3,7 +3,8 @@
 # that PC's own debug key. The runner signs with a throwaway key it makes itself; no secret is used here.
 # Artifact debug-apk-<commit>, kept 3 days: app.apk, app.apk.sha256, commit.txt.
 # T612: kind `measure` gives the measuring build instead (the release's settings, debug routes on, an app of its own;
-# androidApp/build.gradle.kts), as measure-apk-<commit>. A run by a push builds both.
+# androidApp/build.gradle.kts), as measure-apk-<commit>. A run by a push builds both, and only a push that changes this file
+# makes one: after a later push the branch's head has no APK until this file is on main and tools/ci-apk.sh can start it.
 name: Debug APK
 run-name: ${{ inputs.kind || 'debug' }} APK ${{ inputs.commit || github.sha }}
 
