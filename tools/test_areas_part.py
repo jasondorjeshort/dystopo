@@ -383,6 +383,8 @@ class EditShape(unittest.TestCase):
         seen = []
         self.assertEqual(part.server_tiles("http://10.0.2.2:8698", lambda url: seen.append(url) or (200, body, None)), 50)
         self.assertEqual(seen, ["http://127.0.0.1:8698/stats"])
+        live = json.dumps({"tiles": {"osm": {"live": {"tiles": 7, "cached": 3}}, "dem": {"live": {"tiles": 5, "cached": 5}}}})
+        self.assertEqual(part.server_tiles("http://10.0.2.2:8698", lambda url: (200, live, None)), 12)
         with self.assertRaises(RuntimeError):
             part.server_tiles("http://10.0.2.2:8698", lambda url: (0, b"", "refused"))
 
