@@ -18,7 +18,8 @@ Prints one JSON object: per scene `planted`, `launches` and `medians`, in ms sin
 `tilesMs`, `onlineMs`, `pendingMs` (the stages' own length), `classesEndMs`, `firstFrameMs`, `mapDrawnMs`, `listingStartMs`,
 `listingEndMs`, `listingMs`, `firstTileMs` (when the first tile of a store was in hand), `firstTileWaitMs` (how long its read took, a
 wait for the listing in it), `longestWaitMs` (of the questions asked before the listing was made), `edgeMs` (per route, the request
-as the PC sees it). Exit 1 when something planted is left or a launch gave no figures.
+as the PC sees it). Exit 1 when something planted is left, a launch gave no figures, an edge tile's answer is not 200 with bytes,
+`empty` lists more than a handful of files (`HANDFUL`), or a full store lists fewer than were planted or was planted far short of `--blocks`.
 
 `--drop-caches` empties the page cache before each launch (`adb root`, an emulator without Play), as after a reboot. On an
 emulator with `-gpu host` run at most six cold launches a boot (`android-startup.py`): one `--scenes` each, and a boot between.
@@ -51,6 +52,8 @@ SCENES = ("empty", "full", "many", "edge")
 NO_SERVER = "http://127.0.0.1:9"  # the discard port: refused at once
 STAGES = ("tiles", "online", "pending")
 EDGE_ROUTES = ("osm", "dem", "contours")
+HANDFUL = 10  # block files an empty store may have
+PLANTED_SHARE = 0.8  # of --blocks, which the app plants "about": whole squares of 23 files
 FAULTS = (RuntimeError, OSError, ValueError, urllib.error.URLError)
 
 
@@ -116,6 +119,19 @@ def medians(lines):
     return out
 
 
+def wrong_store(name, planted, files, asked):
+    """Why a launch did not start over the store its scene names, by the files its listing found: its times then say nothing."""
+    if name == "empty":
+        return [f"the store lists {files} files, not an empty one"] if (files or 0) > HANDFUL else []
+    want = (planted or {}).get("files") or 0
+    out = []
+    if want < (asked or 0) * PLANTED_SHARE or not want:
+        out.append(f"{want} files were planted of about {asked}")
+    if (files or 0) < want:
+        out.append(f"the store lists {files} files of the {want} planted")
+    return out
+
+
 def problems(report):
     """What makes the run red: a launch without its figures, something planted that is left, a setting not put back."""
     out = []
@@ -126,6 +142,12 @@ def problems(report):
                 lacks.append("firstTileMs")
             if lacks:
                 out.append(f"{name}, launch {i}: no {', '.join(lacks)}")
+            out += [f"{name}, launch {i}: {p}" for p in wrong_store(name, s.get("planted"), ln.get("files"), report.get("blocks"))]
+            if name == "edge":
+                for r in EDGE_ROUTES:
+                    a = (ln.get("edge") or {}).get(r) or {}
+                    if a.get("status") != 200 or not a.get("bytes"):
+                        out.append(f"{name}, launch {i}: the {r} tile's answer is {a.get('status')} with {a.get('bytes')} bytes")
     for c in report["cleared"]:
         if c.get("asFound") is not True:
             out.append(f"what was planted is not all gone, or the store is not as found: {json.dumps(c)}")
@@ -247,7 +269,7 @@ def scene(app, name, args, report, state):
 
 def run(args, app):
     """The scenes, and in every case the way back."""
-    report = {"package": app.package, "scenes": {}, "cleared": [], "restored": False}
+    report = {"package": app.package, "blocks": args.blocks, "scenes": {}, "cleared": [], "restored": False}
     state = {}
     before = camera = None
     try:

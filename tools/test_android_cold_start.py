@@ -51,7 +51,7 @@ class Fake(m.App):
             self.planted = path
             if self.fail == "plant":
                 raise OSError("gone")
-            return {"found": {"files": "0:0", "areas": "0:0"}, "planted": {"blocks": 5000}, "edge": EDGE}
+            return {"found": {"files": "0:0", "areas": "0:0"}, "planted": {"files": 5012, "blocks": 3700}, "edge": EDGE}
         if method == "DELETE":
             if not self.keep:
                 self.planted = None
@@ -70,7 +70,8 @@ class Fake(m.App):
         self.launches += 1
         if self.fail == self.launches:
             raise OSError("the device went away")
-        return m.line_of({"amTotalMs": 900, "launchState": "COLD"}, TRACE, LAUNCH, COLD,
+        cold = COLD if self.planted else dict(COLD, listing=dict(COLD["listing"], files=0))
+        return m.line_of({"amTotalMs": 900, "launchState": "COLD"}, TRACE, LAUNCH, cold,
                          {r: {"status": 200, "bytes": 5, "ms": 100.0 + self.launches} for r in m.EDGE_ROUTES} if edge else None)
 
 
@@ -144,6 +145,37 @@ class ColdStart(unittest.TestCase):
         r = m.run(args("full", 1), Fake())
         r["scenes"]["full"]["launches"][0]["firstTileMs"] = None
         self.assertEqual(m.problems(r), ["full, launch 1: no firstTileMs"])
+
+    def test_an_edge_tile_that_is_no_tile_is_red(self):
+        r = m.run(args("edge", 1), Fake())
+        ln = r["scenes"]["edge"]["launches"][0]
+        ln["edge"]["dem"] = {"status": 404, "bytes": 9, "ms": 3.0}
+        ln["edge"]["contours"] = {"status": 200, "bytes": 0, "ms": 3.0}
+        self.assertEqual(m.problems(r), ["edge, launch 1: the dem tile's answer is 404 with 9 bytes",
+                                         "edge, launch 1: the contours tile's answer is 200 with 0 bytes"])
+        ln["edge"] = None
+        self.assertEqual(len(m.problems(r)), 3)
+
+    def test_an_empty_store_that_holds_files_is_red(self):
+        r = m.run(args("empty", 1), Fake())
+        ln = r["scenes"]["empty"]["launches"][0]
+        ln["files"] = m.HANDFUL
+        self.assertEqual(m.problems(r), [])
+        ln["files"] = m.HANDFUL + 1
+        self.assertEqual(m.problems(r), ["empty, launch 1: the store lists 11 files, not an empty one"])
+
+    def test_a_full_store_that_lists_fewer_than_planted_is_red(self):
+        for name in ("full", "many"):
+            with self.subTest(name):
+                r = m.run(args(name, 1), Fake())
+                self.assertEqual(m.problems(r), [])
+                r["scenes"][name]["launches"][0]["files"] = 5011
+                self.assertEqual(m.problems(r), [f"{name}, launch 1: the store lists 5011 files of the 5012 planted"])
+
+    def test_a_planting_far_short_of_the_asked_is_red(self):
+        r = m.run(args("full", 1), Fake())
+        r["scenes"]["full"]["planted"] = {"files": 500}
+        self.assertEqual(m.problems(r), ["full, launch 1: 500 files were planted of about 5000"])
 
 
 if __name__ == "__main__":
