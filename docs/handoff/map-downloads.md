@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-26 20:36, by D61 (main session, first checkout)
+Updated: 2026-12-26 21:15, by D61 (main session, first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 61 in `docs/TASKS.md`; on the first PC first `out/wave61-state.md` (gitignored; its last section "RESUME HERE" holds scripts, APKs, reviews, strings, agents)
 
@@ -8,7 +8,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 
 - 32 of 48 tasks are merged (T572d the last, f7aa20a5); each one's **Status:** line on the board is the record. No release between T573a's commits 6b and 7.
 - **The chain**, one merge: T572a, T572b, T573a, T573b, T573c (94a6a669; every device step green, no tile lost), with T574, then T575 and T576 on top. T576's branch is its head. Merge bodies: scratchpad, `T573b/`, `T573c/`, `T576/merge-body.txt`.
-- T574 (8146cfbb): its device turn ended 20:28 on 2026-12-26 with no tile lost. Two mends are being made on its branch: the card keeps its line about a coarser map, and an Update of a whole area counts as a download for the redraws (`TileService.running`, a fault of the chain that `T600:redraw` found). Then one more merge into the joined head.
+- T574 (8c6b27f4): accepted, CI green; its device turn lost no tile, and the two mends it led to (the card's line about a coarser map; an Update counts as a download for the redraws) are proven on a device only by `two-maps` in the joined sweep (scratchpad, `T574/for-the-sweep.md`; the Panorama during an Update by hand).
 - T575 (7be3d1f4) accepted. T576 (d4d9a95e, holds T575 and T573c): review 2 MERGE WITH NOTES, its notes mended, CI green, review 3 accepted it; the turn's own loss check is being made stricter, then its device turn (`T576/turn.sh`, about 55 min) follows T574. **T575 does not reach `main` without T576's line in `outgrown`** (an older area that the mover has finished counts with its whole cells), and T576's stored key `madeInBlocks` ships in the same release as the chain.
 - T572d is merged (f7aa20a5), its light line in the shade an open finding; the chain meets `docs/reference/android-online.md` as changed there.
 - T578d (93319db6): accepted, CI green, six reviews; its third device turn (`T578d/turn3.sh`, up to 2 h) follows T576's. Known: with 30 % of the pieces missing at random 10 of 68 drives are 25 to 115 % dearer than the best (`main` does worse there); the mend is T578e's.
