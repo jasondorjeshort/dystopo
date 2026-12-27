@@ -127,6 +127,8 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T570 (the store); T565b (the generation); T577 (the content hash: pieces and shards keep their keys).
 **Done when:** a new Rainier area lies in blocks only (`GET /blocks`), draws, routes and searches; viewing online inside an area changes neither its pick nor a route's climb and rebuilds no piece; a stop keeps every tile fetched; Storage's total is the disk's within 1%; `features`, `network` green; `check` green.
 **Checks:** `{"checks":[{"name":"commit-tests","run":["{wt}/gradlew.bat",":shared:jvmTest","--tests","*CellLedgerFormat*",":androidApp:testDebugUnitTest","--tests","*CellLedger*","--tests","*BlockStore*","--tests","*HeldReader*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-27 (28d395a76), MERGE WITH NOTES; merged with the chain. Follow-ups: one tile asked for twice while the map moves during an Update; the listing at a start holds
+the block store's lock (up to 1.8 s with 5,000 more blocks, debug build; T612 measures a release build); 4 contour tiles made at the first start after a download against v0.1.60's 1.
 
 ### T572b. What today's areas hold moves into blocks (second half)
 **Goal:** in the background, resumable, with a notification: a complete square becomes a block, an incomplete one goes to staging, is still drawn, and is fetched like any missing one (from the public host only under the area's next tap); a loose file goes only after its block is read back. The app before it, after a downgrade, shows a moved area with 0% on the phone and does not crash (it may fetch the area again by its own refresh; that app is published and stays as it is). Areas marked "May be cleared" are not moved, since no budget evicts a block (decided 2026-12-25 on the design); T573a reads them loose.
@@ -134,6 +136,8 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T578a, T580 (their keys), T573b (a paused area's grant).
 **Done when:** step `blocks-move`, from the last published release's APK (named in the report) on an image that allows a downgrade: a finished area and one paused part-way are upgraded, killed twice during the move, and end with every tile they had (hashes before and after), the same offline frames, no graph or search index rebuilt (`GET /route/status`, `/search/status`) and no request made; the older app installed over it opens and lists the areas with 0% on the phone; a second upgrade after that ends in the same state; `upgrade` green; `check` green.
 **Checks:** `{"checks":[{"name":"move-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*BlockMigration*","--tests","*FrozenV055*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-27 (28d395a76), MERGE WITH NOTES. Follow-ups: less detail leaves a staged file named for depth 14 with its z15 tiles (`BlockPlan.kt`, read, not tried); the cost of
+opening with 5,000 blocks and an area without a mark is not measured (release build, before the block alpha); the release note on a stopped area's share.
 
 ### T572d. One rule for the elevation at a point (from T569; taken out of T572a on 2026-12-25)
 **Goal:** the readout, the Horizon, the Panorama, the viewshed and the drawing take the elevation of a point by one rule: the deepest zoom at which a held tile counts there, named as the zoom it was read at.
@@ -163,6 +167,8 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T563, T572a; T575 (a reshape is a changed area, nothing more).
 **Done when:** invariants 3, 4 and 5 in `ReconcilerTest` with a stop and a kill at every step; step `reconcile`: removing one of two overlapping areas fetches 0 bytes and frees exactly the blocks outside the other, a kill refetches at most the blocks in flight and a stop none, an unreadable area list deletes nothing, an area inside a mounted pack fetches 0 bytes; work queued by the last release does not crash; T571's 5 km circle takes under 75% of its bytes, both from the sweep's server; `check` green.
 **Checks:** `{"checks":[{"name":"reconcile-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*Reconciler*","--tests","*ReleaseLog*","--tests","*Resume*","--tests","*AreaRemoval*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-27 (28d395a76), MERGE WITH NOTES. Follow-ups: tiles deeper than v0.1.60's areas asked for stay aside until the last area that wants their block goes; on a full
+phone a cut frees nothing until there is room for the shorter file; the budget sentence counts more than the rows show.
 
 ### T573b. The public host's grant (item 9)
 **Goal:** one tap grants at most 3,000 tiles and 50 MB, stored and spent, never exceeded by a restart; the row reads "60% saved. Continue (about 3 more taps)", a held-back block "N places could not be fetched" with Retry, a refused background start "Continues when Dystopo is open" (the owner's answer, T443e). `AreaParts.kt` and its uses go; an area saved in parts by an older app reads as its share saved.
@@ -170,6 +176,8 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T572b (a paused area crosses the upgrade); T574 (`AreaPicker.kt`, `EditRules.kt`: merged before).
 **Done when:** invariant 10; step `grant` against a local stand-in for the public host, never the host: a restart during a grant ends within 3,000 tiles and 50 MB, no request without a tap, an area paused by the last release keeps its tiles and reads "N% saved. Continue"; the strings in the report; `check` green.
 **Checks:** `{"checks":[{"name":"grant-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*DirectCap*","--tests","*AreaPartsRow*","--tests","*AreaBudget*","--tests","*Resume*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-27 (28d395a76), MERGE WITH NOTES. Follow-ups: a roads row handed on after a restart may spend one more grant; only blocks on the straight line between a route's
+ends bring its new plan at a download's end; heights that fail at the source keep a block unfinished until the area is done.
 
 ### T573c. Trips, reads ahead, roads rows and peak names through the reconciler
 **Goal:** the app's own asks are areas with a reason, met and released by the same loop: a trip's corridor, a read ahead of a navigation, the roads rows, a sky view's peak names (T444f's work).
@@ -177,6 +185,8 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T573a (releases).
 **Done when:** each kind made and ended on an emulator frees exactly what no other ask wants (`GET /wants`, `/blocks`); then T572a to T573c merge as one, after `sweep.ps1` with `areas`, `features`, `upgrade`, `network` and `two-maps` green on the branch; `check` green.
 **Checks:** `{"checks":[{"name":"asks-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*TripCorridor*","--tests","*AheadPrefetch*","--tests","*RoadsRows*","--tests","*OnlinePeaks*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-27 (28d395a76), MERGE WITH NOTES. Follow-ups: on a full phone a sky view that reads more keeps its old list of tiles; a half-written list (`.json.tmp`) goes only with the
+next save or Remove of that area; a Remove cut by a kill leaves its roads row until the next start; two trips on one corridor keep the first one's name.
 
 ### T574. The editor as the one entrance (ADR 0089 item 12)
 **Goal:** "Download this area" opens the polygon editor on the view, as everywhere else (the owner); "Keep offline around here", a search result and a country open the same editor with a circle or the country's outline drawn. A circle has one drag handle and its radius as text; the chips and the typed radius go (the owner, 2026-12-05: "Remove both"). A country's outline is shown and its detail chosen there, its points not draggable. The detail choice sits in the editor with one live line of what it downloads. Every shape downloads as an area of tiles; no choice between a pack and tiles, and the "Map only" and "With routing and place search" texts go. `EditRules.vehicle` and `PackLimits` go. `Mode.Region` and `POST /areas/region` go, their drivers rewritten.
@@ -184,6 +194,8 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T575 (opens it on a saved shape). Until T567 and T578a merge an area gives less than a pack did, so T574 merges after both.
 **Done when:** on a debug emulator the four entrances open the editor with the right shape (`GET /areas/picker` `shape`, `circle.radiusM`), a drag changes the line, and each downloads one area; a thin polygon routes and searches; `sweep.ps1 -Only two-maps` green; a11y `download-card`, `download-card-over`, `around-circle`; before and after frames and the strings in the report; `check` green.
 **Checks:** `{"checks":[{"name":"picker-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*AreaPicker*","--tests","*AroundEditor*","--tests","*RegionPicker*","--no-daemon"],"exit":0,"timeout":2400},{"name":"two-maps-tool","run":["python","-I","tools/test_two_maps.py"],"exit":0},{"name":"a11y-tool","run":["python","-I","tools/test_android_a11y.py"],"exit":0}]}`
+**Status:** merged 2026-12-27 (28d395a76), merged with the chain. Follow-ups: at text size 2.0, and with the phone on its side, the card must be scrolled to reach Download; the radius shows no mark
+when a keyboard reaches it; a download skips tiles a map holds, so removing that map leaves holes until a refresh or an Update (T587); a short network blink pauses a download (idea of 2026-12-26).
 
 ### T575. Edit shape
 **Goal:** a saved area's row opens the editor on its stored shape and detail, with "Downloads 40 MB, frees 12 MB" live from T563's plan and the held squares tinted; Save stores the changed area and the reconciler does the rest. Refused with a sentence that says what to do: a trip's corridor, a country, a roads row, a pack's row (until T587), a record from a newer app. Deletes the idea "edit and resize a downloaded area".
@@ -192,6 +204,8 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T573a; T576 (the row's look).
 **Done when:** step `edit-shape`: a Rainier area grown on one side fetches only the new blocks, one shrunk frees only the dropped ones, less detail frees the deeper levels, each equal to the line shown within 10%; an edit undone before Save changes nothing; the refusals in frames; `check` green.
 **Checks:** `{"checks":[{"name":"edit-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*EditShape*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-27 (28d395a76), MERGE WITH NOTES. Follow-ups: a loose tile in the margin of a new shape's blocks has no pin until the loop takes it into a block; the roads for long
+routes stay as they were where the download after an edit does not end; areas from a file cannot be edited until T585.
 
 ### T576. The list, Remove and Storage say what is true
 **Goal:** area rows read name, detail, size and a state only when something is not current ("Map ready, adding detail: 60%"); the Detail sheet of an area goes (detail is in the editor); Remove says what it frees and what stays and why; Storage lists "Maps no saved area uses" with Remove; held-back squares show on the outline with Retry. Pack rows stay as they are until T587.
@@ -200,6 +214,8 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T573a (the figures), T575.
 **Done when:** step `list-states` shows each state with its debug fixture; Remove's figure equals the bytes freed (`GET /storage` before and after); the unused maps' Remove deletes exactly the blocks counted; a11y screens at font 1 and 2; before and after frames and all strings in the report; `check` green.
 **Checks:** `{"checks":[{"name":"list-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*OfflineMapList*","--tests","*LargeAreaUpdate*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-27 (28d395a76), merged with the chain. Follow-ups: the open Remove question's figure does not follow loose tiles; a row's size can be far above what Remove frees beside an
+older area; an opened row with places held back says so twice; after a kill in a Remove a neighbour's size reads high until its next whole update; the phone test in `docs/operator/`.
 
 ### T577. The routing piece: its key, and many of them read as one map (ADR 0089 item 11; step 10)
 **Goal:** in `shared` and `devtool`: a content hash of a tile (decoded, order-stable, without the builder's ids), one function for phone and server; the piece's key from the hashes of its block's map tiles and z13 heights and the builder's version; `TiledGraph` reads a thousand piece files through an index by square with a bounded number open, in place of asking every archive per tile.
@@ -247,9 +263,11 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T583a (the pieces' build); T574 (`RouteSession.kt`, not touched here).
 **Done when:** with inner pieces missing and no changed piece on the way, a drive between two areas ends at the length it has with every piece there, without the areas' own build; while a piece the search met is missing the card never gives "No route" as its last word; a bound on rounds and time, and the card's line when it is reached; no slower with nothing missing (the 146 km drive, warm and cold); the new step `joined` and `pieces-on-use` green, and T578c's untested case `paused` (a paused download's pieces stay, and go when it is removed); `check` green.
 **Checks:** none beyond `check`: the steps above are its device run.
+**Status:** merged 2026-12-27 (28d395a76), MERGE WITH NOTES. Follow-ups: T578e (the far end; no "Try again" after 8 rounds; with 30 % of pieces missing 10 of 68 drives end 25 to 115 % dearer with no
+line on the card); a straight line of some kilometres can stand with no word (idea of 2026-12-26); memory running out mid-search and a round refused with a route shown are covered by tests only.
 
 ### T578e. A long drive also asks for the pieces it would meet at its far end
-**Goal:** the part taken out of T578d: a search back from the end of a drive between two maps, so that the pieces missing on the end's map are asked for, not only those its own route runs over. In arrays of its own (cost and closed, once, at the end map's node count; T578d's plan reckons some 10 MB against 200 to 300 MB, not yet shown), skipped where the heap has no room; the rounds end after two without gain if the replay still says so. Also the pieces that `MapView` keeps past its cache until a plan ends.
+**Goal:** the part taken out of T578d: a search back from the end of a drive between two maps, so that the pieces missing on the end's map are asked for, not only those its own route runs over. In arrays of its own (cost and closed, once, at the end map's node count; T578d's plan reckons some 10 MB against 200 to 300 MB, not yet shown), skipped where the heap has no room; the rounds end after two without gain if the replay still says so. From T613's review (2026-12-27, by reading): a piece only the walk back from the end meets (`JoinedRouter.kt`) is asked for by nobody, so the drive is refused; and a drive that fails can search three times, to be timed. Also the pieces that `MapView` keeps past its cache until a plan ends.
 **Owns:** `shared/.../routing/JoinedRouter.kt`, `MetGaps.kt`; `app/routing/LongRoutes.kt`, `RoutesOnUse.kt`; their tests; `tools/areas-part.py` (step `joined`). After T578d; not needed for the block alpha.
 **Interacts with:** T578d (the guard, the rounds); T583a (the pieces' build).
 **Done when:** in the replay the search back's peak heap is under 20 MB over the drive without it with all 421 pieces there; step `joined`, where "every piece there" means every block the drive can meet, ends at one length with and without holes; `warm` no slower than on `main`; `check` green.
@@ -288,6 +306,8 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T582, T578a, T573a.
 **Done when:** a new area over a server pack routes with no piece built on the phone, its time from the tap in the report beside a pack's; an older server works as before; `check` green.
 **Checks:** `{"checks":[{"name":"server-piece-tests","run":["{wt}/gradlew.bat",":androidApp:testDebugUnitTest","--tests","*RoutePieces*","--no-daemon"],"exit":0,"timeout":2400}]}`
+**Status:** merged 2026-12-27 (28d395a76), MERGE WITH NOTES. Follow-ups: a server is known by its address alone; a server with users gives tiles but no pieces (read, not run); after an automatic
+refresh a changed block keeps its old piece for a day; two card gaps in a finding of 2026-12-27 (wave 62).
 
 ### T583b. A refresh fetches only what changed
 **Goal:** a refresh asks T581's listing, fetches the tiles that differ and rewrites the block; "unknown" refreshes the whole block when the version is newer. Savings only: with T581 the first to be dropped if the wave runs long.
@@ -321,6 +341,8 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T573b (the ceiling, the network restore) and T572b (the server of `upgrade`): cut from `task/T573c`, merged with the chain.
 **Done when:** each of the three has a test without a device (an empty screenshot, an `am_anr` line of the system UI, one of another app; the server's command line and environment); `sweep.ps1 -DryRun` names the second server; the boot check and the part `areas` run once on the emulator, in the coordinator's order; `check` green.
 **Checks:** none beyond `check`.
+**Status:** merged 2026-12-27 (28d395a76), merged with the chain. Follow-ups: the check of a boot's event log that no longer holds its first 80 s was never seen to fire; the steps the sweep
+skips are run by hand.
 
 ### T585. A file you open becomes an area
 **Goal:** the import picker, the first run and "open with" copy the file, record its area first ("Adding the file: 40%"), then unpack; each import its own protected dataset, so one never replaces another. It draws from the copy until the account is complete, and the copy goes at the next start after a second account. The row shows the file's age and "Update from <the source>" with what is lost, the replaced blocks released one by one as the new ones are committed. A file that cannot be read whole stays, with a sentence saying why. The user's original is never touched.
@@ -467,6 +489,7 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T612 (`Areas.kt` is T611's; it leaves the start alone).
 **Done when:** tests red first, on the real `mapStores` rule and not a stand-in; no area whole before reads unfinished after, and none unfinished reads whole; on a device `reconcile`, moved to circle S inside the map, fetches at most the 2 tiles of z6 and z7, `overlap-remove` reads a share of 1.0, `blocks-area` and `list-states` stay green.
 **Checks:** none
+**Status:** merged 2026-12-27 (28d395a76), MERGE WITH NOTES; merged with the chain. Follow-ups: the areas steps' checks made weaker (circle A on the map has neither state nor ceiling judged; edit-shape allows 25 %).
 
 ### T612. The start with many blocks, measured, and its two slower stages [the sweep of 2026-12-27; before the block alpha]
 **Goal:** (1) the stages `tiles` (82 ms, ceiling 78) and `pending` (51 ms, ceiling 43) back under their ceilings, which stay: the new classes loaded on a worker during the earlier stages, `BlockMoveDriver` built in its own thread; (2) a measuring build (release settings, debug routes on, never published) and a script that starts the app cold at 0 and at 5,000 blocks in the real store, and with many areas: `tiles`, `online`, `pending`, first frame, the listing's start and end, the first tile's time and wait, the cold start of an edge tile.
@@ -481,6 +504,7 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Interacts with:** T578d (the loop of asking for pieces: a missing piece is no last word).
 **Done when:** tests red first; every other drive of the tour as long as before; on a device `long-route`, `roads-row` and `area-routes` green.
 **Checks:** none
+**Status:** merged 2026-12-27 (28d395a76), MERGE WITH NOTES; merged with the chain. Follow-ups, for T578e: a piece only the walk back from the end meets is asked for by nobody (inferred); a failing drive searches up to three times, not timed.
 
 ### T614. A route refused for want of memory says again what to do [a step back from v0.1.60, the reruns of 2026-12-27; before the block alpha]
 **Goal:** when the build a route waits for is refused by the heap guard, the card says "Routes in <name> need more memory than this phone has free" and stops there (`buildEndedLine`); v0.1.60 said of the same hike to plan between closer points, or as a drive on the major roads. The line names a way out again, in words the app already has (`MEMORY_SHORT`, `DISCS_APART`), and the drive only where a drive is an answer (not for a failed drive). The same for `RoutesOnUse.kt`'s "Preparing routes needs more memory than this phone has free". If no path of the app reaches `DISCS_APART` any more, it goes, with its reason code and tests; if one does, the report names it.
@@ -670,7 +694,7 @@ The owner's to-do list; the coordinator adds to it whenever a task leaves someth
 
 ## Later
 
-- From T573c's device turns (2026-12-26): the app's record of a start fails with an `UnsupportedOperationException` (seen on API 35), since `StartupTrace.kt` sorts the platform's `startupTimestamps.entries`, whose set gives no array (`readStartInfo`; copy the pairs first; on `main` too); "stand-in.json could not be saved": several threads write one temporary file; `/areas` gave a coverage of 0.749 for an area with 580 of 580 tiles held.
+- From T573c's device turns (2026-12-26): the app's record of a start fails with an `UnsupportedOperationException` (seen on API 35), since `StartupTrace.kt` sorts the platform's `startupTimestamps.entries`, whose set gives no array (`readStartInfo`; copy the pairs first; on `main` too); "stand-in.json could not be saved": several threads write one temporary file.
 - From T583a (2026-12-26): a "Main roads only" area that was made larger and then stopped by the user has no long-route roads until it is continued or finished, though they are on the phone (`areas/ResumeCheck.kt`, `unfinished`, asked by `Areas.heldInParts`).
 - From T583a (2026-12-26), by reading: while an area that is saved in part is made larger or continued, its "Get" offer for a country's roads goes away (`RoadsRows.holders`), and a phone with no other map reads as holding none, so the first-run card can come back (`MapMessage.heldArea`). A record does not tell a first download, where both are decisions (T434, T332), from a continued one; `AreaDownload.job.isNew` may.
 - From T574 (2026-12-26): with a keyboard, the radius control of "Around a point" shows no focus mark, and Tab from the map stops in the search box, whose keyboard covers the card (the second is likely older than T574, not tested).
@@ -782,4 +806,6 @@ The owner's to-do list; the coordinator adds to it whenever a task leaves someth
 - T560, wave 60 (`docs/tasks/wave-60.md`): Follow-ups: a tag pushed on an ancestor while the APK builds refuses a right APK (red, a rerun clears it); `--apk` and `{wt}` under a path with a space are not proven by a run.
 - T561, wave 60 (`docs/tasks/wave-60.md`): Follow-ups: a left-out case whose id is a digit prefix of another's is not missed (T562); the idle-PC figure at the wave's close; the carry-back to Hatchery (ADR 0038's row, "to send"); a template repository for the PV, GW and PJ cases would save about 11 git starts each (base-owned; for the carry-back).
 - T562, wave 60 (`docs/tasks/wave-60.md`): Follow-ups: the 10 hook ids that are both a case and a family need a mark in the harness's "elsewhere:" line (base-owned); the carry-back of AM08, AM13 and AM14 (ADR 0038's row, with the agent-meter row); AM13 can go red if the measured start is about 1 s slower than both starts beside it.
-- From the sweep of the joined head (2026-12-27): `tools/android-check.py`: clear the cache again in airplane mode before the world views; `cache_files` lists a folder the store left at T267, so `cacheWritesOffline` checks nothing. The question of Remove refreshes its figure only when blocks change (`AreasScreen.kt`), so a loose tile that comes meanwhile leaves it too low. For the seconds between a download's end and its routes' build the row says "Routes: not built" ("Waiting" would be truer). The blue of Recenter and Heading up is just under the contrast of 4.5 on a card.
+- From the sweep of the joined head (2026-12-27): the question of Remove refreshes its figure only when blocks change (`AreasScreen.kt`), so a loose tile that comes meanwhile leaves it too low. For the seconds between a download's end and its routes' build the row says "Routes: not built" ("Waiting" would be truer). The blue of Recenter and Heading up is just under the contrast of 4.5 on a card.
+- From the review of the chain (2026-12-27), checks its script mends made weaker, for the closing sweep's task: in `tools/areas-part.py`, `reconcile`'s circle A on the map is judged by neither state nor ceiling, `tapped` passes on pieces an area's build brought, no route on both asks passes where the card says a part could not be read, `edit-shape` allows 25 % (was 10 %); no device step reaches the card of discs that do not join (`tools/android-ui.py`).
+- From the chain (2026-12-27): "Close other apps" in `MEMORY_SHORT` and `GRAPH_TOO_LARGE` does not help, since the limit is the app's own heap (the wording is T614's kind); `RouteStop`'s clause names no way out; two callers can ask for one tile twice during an Update (T572a, by reading); after a first download the first start makes 4 contour tiles, v0.1.60 made 1; a loose tile in the margin of an edited shape has no pin until the loop takes it into a block (T575).
