@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-27 06:40, by D61 (main session, first checkout)
+Updated: 2026-12-27 07:45, by D61 (main session, first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 61 in `docs/TASKS.md`; on the first PC first `out/wave61-state.md` (gitignored; its last section "RESUME HERE" holds scripts, APKs, reviews, strings, agents)
 
@@ -18,7 +18,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 ## Next
 
 1. The one emulator: the sweep has it. `asked-open` stays red by its own step: the size asked for during a download is not measured (its two areas share their blocks). APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
-2. The whole sweep of 74f3fef6 runs since 02:20 on 2026-12-27, to about 08:00 (brief `joined-sweep/brief.md` in the scratchpad; folder: state file). Four reds, none stops the merge: `device-tour` run 1 (the step clears the cache too early; two mends in `android-check.py` after the sweep) and `startup` (two stages 25 ms slower, probably class loading; ceilings stay, T612). `a11y` and `areas` (8 steps): scripts, patches accepted; no kept tile lost; two product faults, T611.
+2. The whole sweep of 74f3fef6 runs since 02:20 on 2026-12-27, to about 08:00 (brief `joined-sweep/brief.md` in the scratchpad; folder: state file). Reds: `features`, `long-route`: **the merge waits for T613** (a drive v0.1.60 made is refused). The others are scripts, patches accepted for after the sweep (state file): `device-tour`, `a11y`, `areas` (8 steps, no kept tile lost); `startup` (25 ms, ceilings stay) is T612, two small faults of areas T611. All three are under way, CI only.
 3. The joined head (`task/T583a`): the whole sweep with `areas`, `features`, `upgrade`, `network`, `two-maps`, then one merge into `main`, and the block alpha.
 4. Before that alpha, in a measuring build (release settings with debug routes, never published): the cold start of an edge tile, and cold launches at 0 and 5,000 blocks (T612: the first tile can wait for the listing). By hand: `search-other-server`, the Panorama above; the move steps are green.
 5. T585, T586, T583b, T587, T589 to T591, the closing sweep, the last alpha. The sweep adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log, `route-build-notified`.

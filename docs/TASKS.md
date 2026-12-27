@@ -475,6 +475,13 @@ T565a waits for T564 and T571; T572a for T567 to T570, T578b and T580; T587 for 
 **Done when:** `startup` green on a device, with a run before and after; the measuring build cannot reach a release (a test or the release workflow says so); the figures against 0.7 s for the listing are in the report, and what the first tile waits.
 **Checks:** none
 
+### T613. A drive that ends where no major road reaches is made again [a step back from v0.1.60, the sweep of 2026-12-27; before the chain's merge]
+**Goal:** a drive between saved areas in touching blocks, whose end has no way from the major roads, gets its named straight line at the end again, as in v0.1.60 (US 12 to Paradise: 137.3 km then, refused "not connected" now, since T578b makes one map of blocks that hang together). The card names no map twice.
+**Owns:** `shared/.../routing/JoinedRouter.kt` and `JoinedRouterTest.kt`, the card's sentence in `app/routing/LongRoutes.kt`, `tools/android-ui.py` (`area-routes`, `roads-row`, `long-route`) with its test. Cut from T583a's head; joined into it before the merge.
+**Interacts with:** T578d (the loop of asking for pieces: a missing piece is no last word).
+**Done when:** tests red first; every other drive of the tour as long as before; on a device `long-route`, `roads-row` and `area-routes` green.
+**Checks:** none
+
 ## Beside the waves: the home site
 
 ### T606. The home site behind a proxy on another machine, open to the LAN [the owner, 2026-12-25; not a wave 61 task]
