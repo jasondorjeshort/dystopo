@@ -129,15 +129,17 @@ class PickedPlaces(
         val plan = SearchShards.plan(blocks, trunk, previous, budget)
         val holders = HashMap<String, MutableSet<ShardKey>>()
         for (s in plan.shards) for (key in plan.units(s.key)) for (h in over[key].orEmpty()) holders.getOrPut(h) { LinkedHashSet() } += s.key
-        return Look(plan, plan.shards.associate { s -> s.key to stamp(plan.units(s.key).map { it to stamps[it] }) }, holders, holdings.associate { it.id to it.name }, present, blocks.size, (System.nanoTime() - t0) / 1_000_000, ground)
+        return Look(plan, plan.shards.associate { s -> s.key to stamp(plan, s.key) { stamps[it] } }, holders, holdings.associate { it.id to it.name }, present, blocks.size, (System.nanoTime() - t0) / 1_000_000, ground)
     }
 
     /** What shard [key]'s tiles are told by now: as [Look.stamps] had it while the same copies hold the same tiles there. */
-    fun stamp(plan: SearchShardPlan, key: ShardKey): String = stamp(plan.units(key).map { it to At(it).stamp })
+    fun stamp(plan: SearchShardPlan, key: ShardKey): String = stamp(plan, key) { At(it).stamp }
 
-    private fun stamp(units: List<Pair<BlockKey, String?>>): String = hex(MessageDigest.getInstance("SHA-256").apply {
+    /** T609: a wide tile that says what is there is marked: it may begin or cease to while the same tiles are held. */
+    private fun stamp(plan: SearchShardPlan, key: ShardKey, of: (BlockKey) -> String?): String = hex(MessageDigest.getInstance("SHA-256").apply {
         update(RULES.toByteArray())
-        for ((k, s) in units) update("|$k=$s".toByteArray())
+        val says = plan.trunk(key).filter { it.leaf }.mapTo(HashSet()) { BlockKey(BlockLayer.MAP, it.z, it.x, it.y) }
+        for (k in plan.units(key)) update("|$k${if (k in says) "*" else ""}=${of(k)}".toByteArray())
     })
 
     /** [shard]'s tiles as the index builder reads them: at [zooms], and named by what was read ([Tiles.fingerprint]). [step] is called at each tile. */
@@ -197,7 +199,7 @@ class PickedPlaces(
     /**
      * What is held at [key]: each copy's tiles, those a map's box cuts among them, and the [stamp] that names them. [lesser]: the
      * tiles of a copy again, down to where one of its holders ends or is whole to, when the copy goes deeper: two areas of one
-     * source share a copy. T609: [SearchShards.scan] tells the same without them; they still are in the [stamp].
+     * source share a copy. T609: [SearchShards.scan] tells the same without them, so they are not in the [stamp].
      */
     private inner class At(key: BlockKey) {
         val copies: List<Copy>
@@ -215,7 +217,7 @@ class PickedPlaces(
             copies = b.parts.map { p -> cut.remove(p.copy.id).let { c -> Copy(p.copy.id, if (c == null) p.tiles else p.tiles.with(c.tiles), p.holders) } } + cut.values
             val less = if (key.isTrunk) emptyList() else copies.map { c -> c.holders.mapNotNull { ends[it] }.distinct().sorted().filter { it < SearchShards.DEEPEST && SearchShards.upTo(key, c.tiles, it) != SearchShards.upTo(key, c.tiles, SearchShards.DEEPEST) } }
             lesser = copies.zip(less).flatMap { (c, zs) -> zs.map { SearchShards.upTo(key, c.tiles, it) } }
-            stamp = hex(sha((b.id + less.joinToString("") { if (it.isEmpty()) "" else "|to $it" } + cut.values.joinToString("") { "|cut ${it.id}=${it.tiles}" } + "|" + copies.joinToString { "${it.tiles.count}" }).toByteArray()))
+            stamp = hex(sha((b.id + cut.values.joinToString("") { "|cut ${it.id}=${it.tiles}" } + "|" + copies.joinToString { "${it.tiles.count}" }).toByteArray()))
         }
     }
 

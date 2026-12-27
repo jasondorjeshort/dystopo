@@ -200,22 +200,24 @@ class SearchShardsAppTest {
     }
 
     /**
-     * The same tiles, of which one more says what is there: another index, so another key. T609: in a block that cannot be: what says
+     * The same tiles, of which one more says what is there: another index, so another key and another stamp. T609: in a block that cannot be: what says
      * what is there follows from the tiles held, so a second area at less detail over them changes nothing. A wide tile is one
      * only where a map or an area ends at it.
      */
     @Test
     fun aShardIsNamedByItsLeavesToo() {
         val more = Copy("Paradise tiles", of = "tiles").put(paradise)
-        class Named(val tiles: Map<Int, List<Long>>, val key: String)
-        fun named(p: PickedPlaces) = p.look(emptyList(), 1L shl 20).let { l -> l.plan.shards.single().let { s -> Named(l.plan.tiles(s.key), p.tiles(l.plan, s).key()) } }
+        class Named(val tiles: Map<Int, List<Long>>, val key: String, val stamp: String)
+        fun named(p: PickedPlaces) = p.look(emptyList(), 1L shl 20).let { l -> l.plan.shards.single().let { s -> Named(l.plan.tiles(s.key), p.tiles(l.plan, s).key(), l.stamps.getValue(s.key)) } }
         val one = named(Phone(listOf(more)).picked)
         val less = named(Phone(listOf(more, Copy("Around Rainier", of = "tiles", to = 12).put(paradise))).picked)
         assertEquals(one.tiles, less.tiles)
         assertEquals(one.key, less.key)
+        assertEquals(one.stamp, less.stamp, "no tile is read to find that out")
         val wide = named(Phone(listOf(more, Copy("Washington", of = "tiles", to = 10).put(paradise))).picked)
         assertEquals(one.tiles, wide.tiles)
         assertNotEquals(one.key, wide.key)
+        assertNotEquals(one.stamp, wide.stamp)
     }
 
     /** T569: an area fetched from another server than the one set now is searched as any other. */
