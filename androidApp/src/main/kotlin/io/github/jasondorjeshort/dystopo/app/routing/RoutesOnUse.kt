@@ -1013,7 +1013,7 @@ data class ShownRoute(
      * position within [SAME_FIX_M]. A drive saved by an older app does not say what it was asked for, and counts as the same.
      */
     fun sameWay(f: RouteOrigin.End, t: RouteOrigin.End, travel: TravelMode, prefer: DrivePreference): Boolean =
-        plan.mode == travel && near(from, f) && near(to, t) // the preference: not yet
+        plan.mode == travel && near(from, f) && near(to, t) && (fuel?.comparison?.prefer ?: prefer) == prefer
 
     private fun near(a: RouteOrigin.End?, b: RouteOrigin.End) =
         a != null && TrackStats.distanceM(a.lat, a.lon, b.lat, b.lon) <= if (a.isFix && b.isFix) SAME_FIX_M else 0.0
@@ -1040,25 +1040,15 @@ internal class PlanEnd(private val on: On) {
     fun end(r: RouteResult, line: String?, shown: ShownRoute?): RouteResult = when (r) {
         is RouteResult.Found -> { on.found(r.plan); r }
         is RouteResult.Failed -> if (shown != null && LongRoutes.short(r)) {
-            on.found(shown.plan) // as RouteSession.plan does now
-            RouteResult.Found(shown.plan)
+            on.putBack(shown, MEMORY_KEPT)
+            on.wait(shown.plan.route.id, MEMORY_KEPT)
+            r.copy(details = r.details + ("routeStays" to shown.plan.route.id))
         } else {
             on.failed(r)
             on.wait(null, line)
             r
         }
     }
-}
-
-/**
- * T578d, pure, tested: the route [shown], between the ends [was], that the card keeps when the user has the same way planned again, [now]
- * in [travel], and [r] says there was not the memory for it; null: it has none, or that is another way. The phone's position is the same
- * one within [SAME_FIX_M].
- */
-fun keptRoute(shown: PlannedRoute?, was: Pair<RouteOrigin.End?, RouteOrigin.End?>, now: Pair<RouteOrigin.End, RouteOrigin.End>, travel: TravelMode, r: RouteResult?): PlannedRoute? {
-    fun same(a: RouteOrigin.End?, b: RouteOrigin.End) = a != null &&
-        TrackStats.distanceM(a.lat, a.lon, b.lat, b.lon) <= if (a.isFix && b.isFix) SAME_FIX_M else 0.0
-    return shown?.takeIf { r is RouteResult.Failed && LongRoutes.short(r) && it.mode == travel && same(was.first, now.first) && same(was.second, now.second) }
 }
 
 private const val SAME_FIX_M = 50.0

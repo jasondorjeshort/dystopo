@@ -1055,7 +1055,7 @@ object RoutePlanner {
         val net = out.net
         val beside = net.finder?.let { RouteStop.beside(out.result, fromLat to fromLon, toLat to toLon, snapM, it::at) } == true
         val f = out.result as? RouteResult.Failed ?: return Planned(out.result, net.selection, net.building, net.uncovered, out.ask, out.changed, net.holes.isNotEmpty() || out.gaps.isNotEmpty(), out.loading, course = out.course, beside = beside, remote = net.remote(), short = out.short)
-        if (out.short) return Planned(f, course = out.course) // T578d: whatever is still being built is kept for the next plan; more pieces would need more memory, so none waits for it
+        if (out.short) return Planned(f, course = out.course) // T578d: a build at work goes on, and the next plan finds its pieces; this answer names none, so nothing plans again for them: that would need more memory still
         val explained = OffNetwork.explain(net.router, f, fromLat to fromLon, toLat to toLon, snapM, AppSettings.ROUTE_SNAP_RANGE.last.toDouble(), AppSettings.units, mode)
         val finder = net.finder ?: return Planned(explained, net.selection, net.building, net.uncovered, out.ask, out.changed, loading = out.loading, ended = net.ended, course = out.course)
         val stopped = RouteStop.named(explained, finder::at, { s -> s in RoutePieces.leftOut(app, listOf(s)) }, { s -> s in plan.refused || RouteAsk.refused(s) }, { s -> s in out.ask?.blocks.orEmpty() }, ::nameNear, AppSettings.units, mode == TravelMode.DRIVE, out.gaps)

@@ -435,31 +435,55 @@ object RouteSession {
         fromAs: RouteOrigin.End? = null, toAs: RouteOrigin.End? = null,
     ): RouteResult {
         waitingFor = -1
-        val shown = plan.takeIf { phase == "route" }
-        val was = fromEnd to toEnd
-        val now = (fromAs ?: RouteOrigin.End(fromLat, fromLon)) to (toAs ?: RouteOrigin.End(toLat, toLon))
-        setEnds(now.first, now.second)
+        val f = fromAs ?: RouteOrigin.End(fromLat, fromLon)
+        val t = toAs ?: RouteOrigin.End(toLat, toLon)
+        // T578d: the route shown, when this asks for the same way: it comes back if there is not the memory to plan it again.
+        shown = plan?.takeIf { phase == "route" }?.let { ShownRoute(it, fromEnd, toEnd, fuel, avoided, tripKind, kindReason, everyday, awaited) }?.takeIf { it.sameWay(f, t, travel, AppSettings.drivePreference) }
+        setEnds(f, t)
         everydayPoints = null
         val byMode = TripKinds.byMode(travel)
         // T276: no foot chip is lit while a route on foot is planning; the other modes' kind is their own.
-        dropCompare() // T285: the comparison of the route before is dropped
+        if (shown == null) dropCompare() // T285: the comparison of the route before is dropped; T578d: not yet where that may come back
         ui { phase = "planning"; mode = travel; plan = null; fuel = null; avoided = null; tripKind = byMode; kindReason = byMode?.let { KindReason.MODE }; message = PLANNING_ROUTE; fromOpen = false }
         overlay.show(null, start, end)
         val a = answer(fromLat, fromLon, toLat, toLon, travel, name, waitMs, fromAs, toAs)
         awaited = a.awaited // before the card shows it
         a.notReady?.let { e ->
+            dropCompare()
             uiq.publish(PUBLISH_MS) { phase = "failed"; message = a.line }
             waitForBuilds(a, null, travel, name) // T559 (2)
             throw e
         }
-        val kept = keptRoute(shown, was, now, travel, a.result) // T578d
-        val found = kept?.let { RouteResult.Found(it) } ?: a.result as? RouteResult.Found
-        val line = keptLine(a.line, short = true).takeIf { kept != null } ?: a.line
-        if (found == null) {
-            failed(a.result as RouteResult.Failed)
-            waitForBuilds(a, null, travel, name)
-            return a.result
+        return PlanEnd(object : PlanEnd.On {
+            override fun found(p: PlannedRoute) = found(p, a, travel, name, fromLat, fromLon, toLat, toLon)
+            override fun putBack(s: ShownRoute, line: String) = RouteSession.putBack(line)
+            override fun failed(r: RouteResult.Failed) { RouteSession.failed(r) }
+            override fun wait(planId: String?, line: String?) = waitForBuilds(a, planId, travel, name, line)
+        }).end(a.result!!, a.line, shown)
+    }
+
+    /** T578d: the route shown before a plan of the same way, until that ends ([ShownRoute]); a comparison that ends meanwhile is noted here. */
+    @Volatile private var shown: ShownRoute? = null
+
+    /** T578d: the card as it was before the plan, with [line]; its saved file was not touched, the camera stays, and no second plan is started. */
+    private fun putBack(line: String) {
+        val s = shown ?: return
+        setEnds(s.from, s.to)
+        awaited = s.awaited
+        everydayPoints = if (s.everyday) s.plan.route.points else null
+        uiq.publish(PUBLISH_MS) {
+            val last = shown ?: s // with a comparison that ended meanwhile
+            phase = "route"; plan = s.plan; fuel = last.fuel; avoided = last.avoided; tripKind = s.kind; kindReason = s.reason; message = line
+            shown = null
         }
+        overlay.show(s.plan.route.points, null, null, s.plan.layers)
+    }
+
+    /** A plan's route [p] made the card's, and what follows from it. */
+    private fun found(p: PlannedRoute, a: Answer, travel: TravelMode, name: String, fromLat: Double, fromLon: Double, toLat: Double, toLon: Double) {
+        val found = RouteResult.Found(p)
+        shown = null
+        dropCompare() // T285: of the route before
         failure = null
         val kind = TripKinds.of(found.plan, tappedKind) // T276: the mode's, the tapped chip's, or the guess
         kindFor(found.plan, kind)
@@ -467,7 +491,7 @@ object RouteSession {
         val compare = FuelComparison.of(found.plan, AppSettings.drivePreference)
         val sessionFuel = compare?.let { SessionFuel(found.plan.route.id, it) }
         persist(found.plan, kind, compare) // T108: outlives the process
-        uiq.publish(PUBLISH_MS) { phase = "route"; plan = found.plan; fuel = sessionFuel; tripKind = kind.kind; kindReason = kind.reason; message = line } // T119: before the caller answers
+        uiq.publish(PUBLISH_MS) { phase = "route"; plan = found.plan; fuel = sessionFuel; tripKind = kind.kind; kindReason = kind.reason; message = a.line } // T119: before the caller answers
         waitForBuilds(a, found.plan.route.id, travel, name) // T559 (2): after the card shows it, so a build ended meanwhile finds it
         if (compare?.wantsLeastTime == true) compareLater(found.plan, compare, fromLat, fromLon, toLat, toLon)
         avoidLater(found.plan, fromLat, fromLon, toLat, toLon) // T480: after the card shows the route
@@ -475,7 +499,6 @@ object RouteSession {
         // T49: show the whole route. T114: once the finished card has been measured (it grows by the numbers, the
         // trails and the actions after planning, and the fit used to leave the start, the phone's position, under it).
         main.postDelayed({ if (plan === found.plan) fitCamera(found.plan) }, FIT_AFTER_MS)
-        return found
     }
 
     /**
@@ -615,7 +638,10 @@ object RouteSession {
             lastCompare = linkedMapOf("routeId" to p.route.id, "ms" to ms, "searchBytes" to bytes, "expanded" to found?.expanded, "dropped" to if (dropped) "running" else null, "comparison" to done.json())
             Log.i(RoutePlanner.TAG, "least-time comparison of ${p.route.id}: ${done.percent} %, ${done.minutes} min, $ms ms, $bytes search bytes" + if (dropped) " (dropped)" else "")
             if (dropped) return@execute
-            ui { if (plan === p && token == compareToken.get()) fuel = SessionFuel(p.route.id, done) }
+            ui {
+                if (token != compareToken.get()) return@ui
+                if (plan === p) fuel = SessionFuel(p.route.id, done) else shown = shown?.let { if (it.plan === p) it.copy(fuel = SessionFuel(p.route.id, done)) else it } // T578d
+            }
         }
     }
 
@@ -631,7 +657,10 @@ object RouteSession {
             lastAvoided = linkedMapOf<String, Any?>("routeId" to p.route.id) + (c.getOrNull()?.json() ?: mapOf("outcome" to "error", "error" to c.exceptionOrNull()?.message))
             val a = c.getOrNull()?.avoided ?: return@execute
             Log.i(RoutePlanner.TAG, "route ${p.route.id} avoids ${a.road} (${a.reason}, ratio ${a.ratio})")
-            ui { if (plan === p && token == compareToken.get()) avoided = SessionAvoided(p.route.id, a) }
+            ui {
+                if (token != compareToken.get()) return@ui
+                if (plan === p) avoided = SessionAvoided(p.route.id, a) else shown = shown?.let { if (it.plan === p) it.copy(avoided = SessionAvoided(p.route.id, a)) else it } // T578d
+            }
         }
     }
 
@@ -760,6 +789,7 @@ object RouteSession {
     /** The failure made the session's: no plan, the message, the ends on the map. */
     private fun failed(result: RouteResult.Failed): RouteResult.Failed {
         failure = result
+        shown = null
         dropCompare() // T285
         persist(null)
         // T276: a failed route on foot lights the tapped chip, else Hike (no share to guess from).
@@ -861,6 +891,7 @@ object RouteSession {
 
     fun clear() {
         waitToken.incrementAndGet() // T114: a route to here stops waiting
+        shown = null
         dropCompare() // T285: the second plan's answer is dropped (before Clear deletes the session file)
         waitingFor = -1
         setEnds(null, null)

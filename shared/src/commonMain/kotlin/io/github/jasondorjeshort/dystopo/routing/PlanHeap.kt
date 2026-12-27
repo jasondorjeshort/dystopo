@@ -46,7 +46,7 @@ class PlanHeap(private val free: () -> Long, private val collect: (first: Boolea
     companion object {
         const val KEEP_FREE_BYTES = 24L shl 20
 
-        /** One for each search of a plan (9 at most), and a few more. */
-        const val MOST_COLLECTIONS = 12
+        /** One for each search of a plan, and a few more: 13 at most, the first, 2 on what came, 8 rounds, 2 on newer and changed pieces. */
+        const val MOST_COLLECTIONS = 16
     }
 }
