@@ -187,6 +187,7 @@ class GraphBuildsTest {
         assertEquals("No route" to AREA_BUILDING, says("failed", AREA_BUILDING), "nothing waits for it any more")
         assertEquals("No route" to askEndedLine(GraphBuilds.End.CANCELLED, found = false), says("failed", askEndedLine(GraphBuilds.End.CANCELLED, found = false)))
         assertEquals("No route" to "No trail near the start", says("failed", "No trail near the start", 1 to 2), "another reason, and another route's pieces")
+        assertEquals("Route not planned" to MEMORY_SHORT, says("failed", MEMORY_SHORT), "T578d: there may well be a route")
         // A route stands: its own name heads the card.
         assertEquals(null to WAY_PREPARING, says("route", WAY_PREPARING, 1 to 2))
         assertEquals(null to "Planning again...", says("route", WAY_PREPARING, again = true))
@@ -414,6 +415,7 @@ class GraphBuildsTest {
         assertEquals(WAY_UNBUILT, keptLine(packBuildingLine("Rainier")))
         assertEquals(MAP_UPDATED, keptLine(MAP_UPDATED))
         assertNull(keptLine(null))
+        for (line in listOf(WAY_PREPARING, MAP_UPDATED, null)) assertEquals("Not enough free memory to look for a better route", keptLine(line, short = true), "T578d: it was prepared, and the memory was short")
     }
 
     @Test

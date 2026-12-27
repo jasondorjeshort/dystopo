@@ -351,6 +351,9 @@ class GraphTileArchive internal constructor(
 
     fun has(x: Int, y: Int): Boolean = key(x, y) in byKey
 
+    /** T578d: the bytes of tile ([x], [y]) in the file, 0 when it has none: known from the header. */
+    fun bytes(x: Int, y: Int): Int = byKey[key(x, y)]?.length ?: 0
+
     /** Reads and decodes tile ([x], [y]); null when the archive has none there. Throws IllegalArgumentException when it is corrupt. */
     fun tile(x: Int, y: Int): RoutingGraph? {
         val e = byKey[key(x, y)] ?: return null

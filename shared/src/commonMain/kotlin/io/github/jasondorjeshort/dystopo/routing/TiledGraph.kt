@@ -309,6 +309,9 @@ interface GraphPieces {
     /** T578b: whether the ground of tile ([x], [y]) is held and its piece is still to be built, so that a road into it goes on nowhere yet ([MetGaps]). */
     fun lacks(x: Int, y: Int): Boolean = false
 
+    /** T578d: the bytes of tile ([x], [y]) in every graph file that has one, by their headers: no piece is read for it. 0: this source has no files. */
+    fun fileBytes(x: Int, y: Int): Long = 0
+
     /** Tiles at [tileZoom] that may hold network within the box, as (x, y). */
     fun tilesIn(west: Double, south: Double, east: Double, north: Double): List<Pair<Int, Int>> {
         val z = tileZoom
@@ -555,6 +558,8 @@ class TiledGraph(
         numbered(index)?.let { cache.get(it, index, x, y) }
 
     override fun lacks(x: Int, y: Int): Boolean = lacking != null && x in 0 until SIDE && y in 0 until SIDE && lacking.invoke(x, y) && archives.none { it.has(x, y) }
+
+    override fun fileBytes(x: Int, y: Int): Long { var n = 0L; at(x, y) { _, a -> n += a.bytes(x, y) }; return n }
 
     /** Whole-network figures: what keeping every tile in memory would take (the T76 comparison; without what [find] gives). */
     fun wholeBytes(): Long = (archives + files.mapNotNull { it.archive }).sumOf { a -> a.entries.sumOf { e -> a.tile(e.x, e.y)?.let { g -> g.adjStart; g.nearest(0.0, 0.0, 1.0); g.approxBytes() } ?: 0L } }

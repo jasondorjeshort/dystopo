@@ -62,7 +62,8 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   <n> MB ..."); still building, `reason` `roads-building`. `POST /route/tryagain[?wait=1]` is the card's Try again (B's refusal
  *   asked again now), `POST /route/roads/get` the card's Get (each offered row fetched; answers what started). `GET /route/status`
  *   `longRoutes`: the last join (`how` `joined|joined-after-local|local`, `apart`, `maps`, `details`, `bOpenMs`, `prepMs`,
- *   `routeMs`, `result`, `layers`, `join`). `GET /nav` `options` has `approximateAlongM`, `approximateOffRouteM` (150),
+ *   `routeMs`, `result`, `layers`, `join`; T578d: `room`, what it asked of the heap, and `memoryShort`; `POST /route` answers 422 with
+ *   `reason` `memory`, and with `routeStays`, the id, where the card keeps the route it had). `GET /nav` `options` has `approximateAlongM`, `approximateOffRouteM` (150),
  *   `approximateBackOnRouteM` (100) and `offRouteMNow`; `GET /nav/speech` has `skippedOnRoads`.
  * - T465 (the owner's report on v0.1.54): a drive's end on no map joins B by a straight line (`join.endMap` or `startMap`
  *   `no map`, the card's "No map is downloaded at the end; ..."). A walk, hike or bike route whose ends lie on maps apart (or one

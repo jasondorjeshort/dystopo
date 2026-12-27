@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.app.routing
 import android.os.SystemClock
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
+import io.github.jasondorjeshort.dystopo.app.online.HeapGuard
 import io.github.jasondorjeshort.dystopo.model.UuidGenerator
 import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
@@ -11,6 +12,7 @@ import io.github.jasondorjeshort.dystopo.routing.GraphTileArchive
 import io.github.jasondorjeshort.dystopo.routing.GraphTileCache
 import io.github.jasondorjeshort.dystopo.routing.JoinedRouter
 import io.github.jasondorjeshort.dystopo.routing.MetGaps
+import io.github.jasondorjeshort.dystopo.routing.PlanHeap
 import io.github.jasondorjeshort.dystopo.routing.PlannedRoute
 import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
@@ -86,14 +88,14 @@ object LongRoutes {
      * to the other; without them (a disc, an area read above z11) two maps that come near each other may join. T578d: [met]: [local]'s own
      * account of the pieces a search came to, which the join's search then keeps.
      */
-    fun of(local: Router, ends: List<Pair<Double, Double>>, maps: List<EndMap?>, holders: List<String?>, connected: Boolean, waitUntil: Long, met: MetGaps? = null): Router {
+    fun of(local: Router, ends: List<Pair<Double, Double>>, maps: List<EndMap?>, holders: List<String?>, connected: Boolean, waitUntil: Long, met: MetGaps? = null, heap: PlanHeap = heap()): Router {
         if (ends.size != 2 || maps.size != 2) return local
         val (a, b) = maps
         return when (joins(maps.map { it?.key }, holders, connected) { near(a!!.box, b!!.box, NEAR_M) }) {
             Join.ONE -> local
-            Join.AREA -> SameArea(local, ends, waitUntil) // T472
-            Join.BESIDE -> Joined(local, maps, apart = false, waitUntil, met)
-            Join.APART -> Joined(local, maps, apart = true, waitUntil, met)
+            Join.AREA -> SameArea(local, ends, waitUntil, heap) // T472
+            Join.BESIDE -> Joined(local, maps, apart = false, waitUntil, met, heap)
+            Join.APART -> Joined(local, maps, apart = true, waitUntil, met, heap)
         }
     }
 
@@ -124,7 +126,7 @@ object LongRoutes {
     }
 
     /** The join around the packs' and areas' own router (see the object comment). */
-    class Joined(private val local: Router, private val maps: List<EndMap?>, val apart: Boolean, private val waitUntil: Long, val met: MetGaps? = null) : Router by local {
+    class Joined(private val local: Router, private val maps: List<EndMap?>, val apart: Boolean, private val waitUntil: Long, val met: MetGaps? = null, private val heap: PlanHeap = heap()) : Router by local {
         /** T578d: whether the last route was asked of the major roads, and not answered by [local]. */
         @Volatile var crossed = false
             private set
@@ -148,10 +150,10 @@ object LongRoutes {
             }
             val details = maps.filterNotNull().distinctBy { it.key }.mapNotNull { it.layer() }
             val roads = roadsGraph()
-            val joined = JoinedRouter(details, roads, io.github.jasondorjeshort.dystopo.app.AppSettings.units, roadNames = RoutePlanner::roadNames, met = met) // T476, T578d
+            val joined = JoinedRouter(details, roads, io.github.jasondorjeshort.dystopo.app.AppSettings.units, roadNames = RoutePlanner::roadNames, met = met, fits = heap::fits) // T476, T578d
             val t1 = SystemClock.elapsedRealtime()
             crossed = true
-            val r = joined.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
+            val r = held(::free) { joined.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids) } // T578d: a failure, and its note
             note(if (apart) "joined" else "joined-after-local", t0, t1, r, details, tried)
             return r
         }
@@ -177,6 +179,7 @@ object LongRoutes {
                 "localFailure" to tried?.reason?.code, "bOpenMs" to bOpenMs, "prepMs" to t1?.let { it - t0 }, "routeMs" to now - (t1 ?: t0),
                 "result" to when (r) { is RouteResult.Found -> "found"; is RouteResult.Failed -> r.reason.code },
                 "layers" to (r as? RouteResult.Found)?.plan?.layers?.map { it.json() }, "join" to (r as? RouteResult.Found)?.plan?.join?.json(),
+                "room" to t1?.let { heap.json() }, "memoryShort" to short(r), // T578d
             )
         }
     }
@@ -199,7 +202,7 @@ object LongRoutes {
      * as before T472 for an area too large to build (a disc around each end, joined on B: [AreaRouting.fallbackEnds], [Joined]),
      * a walk, hike or bike route to [AREA_SEARCH_LIMIT] (reason [AREA_SEARCH_LIMIT_REASON], with "Plan as a drive").
      */
-    class SameArea(private val local: Router, private val ends: List<Pair<Double, Double>>, private val waitUntil: Long) : Router by local {
+    class SameArea(private val local: Router, private val ends: List<Pair<Double, Double>>, private val waitUntil: Long, private val heap: PlanHeap) : Router by local {
         override fun route(
             fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, maxSnapM: Double, name: String, ids: UuidGenerator,
         ): RouteResult {
@@ -216,7 +219,7 @@ object LongRoutes {
             val discEnds = AreaRouting.fallbackEnds(area, ends)
             val maps = discEnds.map { AreaRouting.endMap(it) }
             if (discEnds.size != 2 || maps.any { it == null }) return r
-            val out = Joined(local, maps, apart = true, waitUntil).route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
+            val out = Joined(local, maps, apart = true, waitUntil, heap = heap).route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids)
             lastAreaFallback = linkedMapOf(
                 "mode" to mode.label, "maxSettled" to settled, "fallback" to "discs-and-roads", "discs" to discEnds.map { it.disc?.key },
                 "result" to when (out) { is RouteResult.Found -> "found"; is RouteResult.Failed -> out.reason.code }, "ms" to SystemClock.elapsedRealtime() - t0,
@@ -234,6 +237,52 @@ object LongRoutes {
     /** A map for the join from one graph file [a] whose detail is tiles [tiles] at [zoom]. */
     fun detail(name: String, a: GraphTileArchive, zoom: Int, tiles: Collection<Long>): DetailLayer =
         DetailLayer(name, TiledGraph(listOf(a), RoutePlanner.tileCache), zoom, tiles)
+
+    // ---- T578d: the memory a long drive needs ----
+
+    /**
+     * How one plan asks the heap ([PlanHeap]): where too little is free, the pieces read and every cache that refills itself are dropped,
+     * once a plan, as that costs the map its tiles; after that only the pieces and the garbage. [RoutePlanner.guardMaxBytes], a test's, is
+     * held against each question alone: it shows what a refusal does, not that the heap is read rightly.
+     */
+    fun heap(): PlanHeap = PlanHeap(
+        free = { HeapGuard.Heap.now().let { it.maxBytes - it.usedBytes } },
+        collect = { first ->
+            RoutePlanner.tileCache.clear()
+            if (first) HeapGuard.trim("a long drive") else { System.gc(); System.runFinalization() }
+        },
+        given = { RoutePlanner.guardMaxBytes },
+    )
+
+    /** [router], whose route is a failure for want of memory where it ran out of it ([held]): so a server that is set is asked after it. */
+    class Held(private val router: Router, private val free: () -> Unit = LongRoutes::free) : Router by router {
+        override fun route(
+            fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, mode: TravelMode, maxSnapM: Double, name: String, ids: UuidGenerator,
+        ): RouteResult = held(free) { router.route(fromLat, fromLon, toLat, toLon, mode, maxSnapM, name, ids) }
+    }
+
+    /** Whether [r] failed for want of memory ([JoinedRouter.fits], [held]). */
+    fun short(r: RouteResult): Boolean = JoinedRouter.short(r)
+
+    /** The failure for want of memory, for the card ([MEMORY_SHORT]); [details]: what the search says of it. */
+    fun memoryShort(details: Map<String, Any?> = emptyMap()) = RouteResult.Failed(RouteFailure.SEARCH_LIMIT, MEMORY_SHORT, details + ("reason" to JoinedRouter.NO_MEMORY))
+
+    /**
+     * [route], and where the memory does not suffice for it a failed route: the search said so, or ran out of it. Then nothing holds any
+     * more what it held, and [free] drops what else can be, before anything answers. It is the last net: another thread may meet the full heap too.
+     */
+    inline fun held(free: () -> Unit, route: () -> RouteResult): RouteResult = try {
+        route().let { r -> if (r is RouteResult.Failed && short(r)) memoryShort(r.details) else r }
+    } catch (e: OutOfMemoryError) {
+        free()
+        memoryShort(mapOf("outOfMemory" to true))
+    }
+
+    /** What a route that ran out of memory leaves: the pieces read, and every cache that refills itself. */
+    fun free() {
+        RoutePlanner.tileCache.clear()
+        HeapGuard.trim("a route ran out of memory")
+    }
 
     /** [EndMap.key]'s prefix of a detail made of routing pieces. */
     const val PIECES_KEY = "pieces:"

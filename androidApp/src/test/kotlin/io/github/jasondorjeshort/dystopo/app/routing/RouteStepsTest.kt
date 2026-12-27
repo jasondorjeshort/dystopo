@@ -2,8 +2,11 @@ package io.github.jasondorjeshort.dystopo.app.routing
 
 import io.github.jasondorjeshort.dystopo.routing.Crow
 import io.github.jasondorjeshort.dystopo.routing.GraphGone
+import io.github.jasondorjeshort.dystopo.routing.PlannedRoute
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
+import io.github.jasondorjeshort.dystopo.routing.TravelMode
+import io.github.jasondorjeshort.dystopo.routing.DrivePreference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -46,21 +49,19 @@ class RouteStepsTest {
         private val onCheck = check
         private val onWaiting = waiting
         private val onJoined = joined
-        /** T578d: of each joined drive that was found, whether the search back from its end was made. */
-        val back = ArrayList<Boolean>()
         val did = ArrayList<String>()
         val asked = ArrayList<Square>()
         val pieces = held.toMutableSet()
         var routes = 0
         override fun network(checked: Set<Square>) = checked
         override fun waiting(net: Set<Square>) = onWaiting(this)
-        override fun route(net: Set<Square>, wants: (RouteResult.Found) -> Boolean): RouteResult {
+        override fun route(net: Set<Square>): RouteResult {
             routes++
             did += "route"
-            return onRoute(this, net).also { if (it is RouteResult.Found && joined(net, it) != null) back += wants(it) }
+            return onRoute(this, net)
         }
         override fun joined(net: Set<Square>, r: RouteResult) = onJoined(this, net)
-        override fun gaps(net: Set<Square>, r: RouteResult) = if (r is RouteResult.Failed) onGaps(this, net) else if (back.lastOrNull() == false) emptyList() else onBetter(this, net)
+        override fun gaps(net: Set<Square>, r: RouteResult) = if (r is RouteResult.Failed) onGaps(this, net) else onBetter(this, net)
         override fun left(net: Set<Square>, r: RouteResult) = onLeft(this, net)
         override fun lacks(net: Set<Square>, blocks: Collection<Square>) = blocks.filter { it !in pieces }
         override fun soon(blocks: Collection<Square>) = soon && steps <= soonFor
@@ -207,7 +208,7 @@ class RouteStepsTest {
         assertEquals(listOf(b), shown.ask?.blocks)
         assertNull(shown.course.last)
         // T578d: the rules of a joined drive are not its own, nor is what such a one has tried.
-        assertTrue(out.did.none { "rule" in it } && app.back.isEmpty())
+        assertTrue(out.did.none { "rule" in it })
         assertEquals(listOf(b), App({ long }, better = { listOf(b) }, left = { null }).also { it.run(user = false, before = RouteSteps.Course(1, tried = setOf(b), settled = 1.0)) }.asked)
     }
 
@@ -231,7 +232,6 @@ class RouteStepsTest {
         assertEquals(listOf(1, 2, 24, 24), out.did.mapNotNull { it["asked"] })
         assertEquals(5, app.routes, "the last round gained nothing")
         assertEquals(emptyList(), out.gaps, "so the card has no line, whatever the search still meets")
-        assertEquals(listOf(true, false, true, true, false), app.back, "no search back where the way itself is asked for, nor once a round gained nothing")
         assertEquals(listOf(true, false, false, false, false), out.did.filter { "cost" in it }.map { it["straight"] })
         assertEquals(listOf(0, 2, 0, 0, 0), out.did.filter { "cost" in it }.map { it["unbuilt"] })
         val none = App({ stopped }, joined = { clear() }, gaps = { listOf(Square(300 + routes, 700)).filter { routes < 3 } }).run()
@@ -246,13 +246,11 @@ class RouteStepsTest {
             App({ long }, joined = { joined() }, better = { listOf(Square(400 + n++, 700)) }, failing = failing, cancelled = cancelled)
         val first = app()
         assertTrue(first.run().settled)
-        assertEquals(listOf(true, false), first.back)
         val over = RouteSteps.Course(over = true)
         val again = app()
         val out = again.run(before = over)
         assertEquals(emptyList(), again.asked, "nothing is asked for")
-        assertEquals(1, again.routes)
-        assertEquals(listOf(false), again.back, "and one search does")
+        assertEquals(1, again.routes, "and one search does")
         assertTrue(out.settled, "so the third time is as the second")
         assertEquals(emptyList(), out.gaps, "the card has no line")
         val own = app().also { it.run(user = false, before = out.course) }
@@ -261,7 +259,6 @@ class RouteStepsTest {
         // The way itself is still built, and what lies beside it is looked for again after that.
         val way = app({ clear(listOf(b).filter { it !in pieces }) })
         assertEquals(listOf(2, 3), rules(way.run(before = over)))
-        assertEquals(listOf(false, true, false), way.back)
         val line = App({ long }, joined = { if (routes == 1) straight else clear() }, better = { if (routes == 1) listOf(a) else emptyList() })
         assertEquals(listOf(1), rules(line.run(before = over)))
 
@@ -345,6 +342,82 @@ class RouteStepsTest {
         assertSame(stopped, gone.result, "its ground left the phone, or its pieces are others now: there is no route")
     }
 
+    /** T578d: more pieces need more memory, not less: a plan that ran out of it asks for none, and is over. */
+    @Test
+    fun aPlanThatRanOutOfMemoryIsAFailedOneAndTheNextIsPlanned() {
+        var freed = 0
+        val refused = RouteResult.Failed(RouteFailure.SEARCH_LIMIT, MEMORY_SHORT, mapOf("reason" to io.github.jasondorjeshort.dystopo.routing.JoinedRouter.NO_MEMORY))
+        for ((times, out) in listOf<Pair<Int, () -> RouteResult>>(0 to { refused }, 1 to { throw OutOfMemoryError("a test's") })) {
+            val app = App({ LongRoutes.held({ freed++ }) { out() } }, joined = { clear() }, gaps = { far(60) })
+            val r = app.run()
+            assertEquals(MEMORY_SHORT, assertIs<RouteResult.Failed>(r.result).message)
+            assertTrue(LongRoutes.short(r.result) && r.short)
+            assertEquals(times, freed, "what it held is freed before it answers")
+            assertEquals(listOf("route"), app.did, "it asks for no piece and is planned once")
+            assertEquals(emptyList(), r.gaps)
+            assertSame(found, App({ LongRoutes.held({ freed++ }) { found } }).run().result)
+        }
+        // A route found before stands, and its line says what it is.
+        val own = line(46.84)
+        val app = App({ LongRoutes.held({ freed++ }) { if (routes == 1) own else throw OutOfMemoryError("a test's") } }, joined = { clear() }, better = { far(60) }, gaps = { far(60) })
+        val r = app.run()
+        assertSame(own, r.result)
+        assertTrue(r.short)
+        assertEquals(24, app.asked.size, "the one round before it ran out")
+        assertEquals(MEMORY_KEPT, foundLine(changed = false, preparing = false, pack = null, area = null, unbuilt = r.gaps.isNotEmpty(), short = r.short))
+    }
+
+    /** T578d: the user has a route planned again, and there is not the memory for it: the card keeps the route it has, where it is the same way. */
+    /** The card, as [PlanEnd] has it do: what was done, in order. */
+    private class Card : PlanEnd.On {
+        val did = ArrayList<String>()
+        override fun found(p: PlannedRoute) { did += "found" }
+        override fun putBack(s: ShownRoute, line: String) { did += "back ${s.plan.route.id}: $line" }
+        override fun failed(r: RouteResult.Failed) { did += "failed: ${r.message}" }
+        override fun wait(planId: String?, line: String?) { did += "wait $planId: $line" }
+    }
+
+    /** Whoever asked hears that the plan failed; the card has its route back, and nothing is saved, planned or moved as for a new one. */
+    @Test
+    fun aPlanShortOfMemoryIsAFailureAndTheRouteStays() {
+        val own = line(46.84).plan; val id = own.route.id
+        val shown = ShownRoute(own, a1, b1)
+        val short = LongRoutes.memoryShort()
+        val card = Card()
+        val r = PlanEnd(card).end(short, short.message, shown)
+        assertEquals(listOf("back $id: $MEMORY_KEPT", "wait $id: $MEMORY_KEPT"), card.did)
+        assertTrue(r is RouteResult.Failed && LongRoutes.short(r) && r.details["routeStays"] == id, "$r")
+        val none = Card()
+        assertEquals(short, PlanEnd(none).end(short, short.message, null))
+        assertEquals(listOf("failed: $MEMORY_SHORT", "wait null: $MEMORY_SHORT"), none.did, "no route of this way on the card")
+        val other = Card()
+        assertEquals(stopped, PlanEnd(other).end(stopped, "line", shown))
+        assertEquals(listOf("failed: ${stopped.message}", "wait null: line"), other.did, "no route is another answer")
+        val found = Card()
+        PlanEnd(found).end(line(46.84), null, shown)
+        assertEquals(listOf("found"), found.did)
+    }
+
+    @Test
+    fun theSameWayIsTheSameEndsModeAndPreference() {
+        val own = line(46.84).plan
+        fun fix(lat: Double) = RouteOrigin.End(lat, -121.7, RouteOrigin.Fix(lat, -121.7, 0L, "device"))
+        val time = DrivePreference.TIME
+        fun same(from: RouteOrigin.End, now: RouteOrigin.End, to: RouteOrigin.End = b1, mode: TravelMode = own.mode, asked: DrivePreference? = null) =
+            ShownRoute(own, from, b1, asked?.let { SessionFuel(own.route.id, FuelComparison(it, null, false, null, null)) }).sameWay(now, to, mode, time)
+        assertTrue(same(a1, a1))
+        assertTrue(same(fix(46.84), fix(46.8402)), "a fix 22 m on")
+        assertFalse(same(fix(46.84), fix(46.842)), "a fix 220 m on")
+        assertFalse(same(a1, RouteOrigin.End(46.8402, -121.7)), "a point the user moved")
+        assertFalse(same(a1, b1, a1), "the way back")
+        assertFalse(same(a1, a1, mode = TravelMode.entries.first { it != own.mode }), "another mode")
+        assertTrue(same(a1, a1, asked = time))
+        assertFalse(same(a1, a1, asked = DrivePreference.FUEL), "asked for least fuel then, for least time now")
+    }
+
+    private val a1 = RouteOrigin.End(46.84, -121.7)
+    private val b1 = RouteOrigin.End(46.85, -121.6)
+
     @Test
     fun aRouteThatStandsHasTheCardsLineWhereTheRoundsWereUsedUpOrAPieceFailed() {
         val own = line(46.84)
@@ -370,7 +443,6 @@ class RouteStepsTest {
         val out = way.run()
         assertEquals(listOf(b) + far(3), way.asked)
         assertEquals(listOf(2, 3), rules(out), "its own block failed: the likeliest others")
-        assertEquals(listOf(false, true, false), way.back)
         assertEquals(listOf(b), out.gaps)
         val line = App({ long }, joined = { straight }, better = { listOf(b) }, failing = setOf(b))
         assertEquals(listOf(b), line.run().gaps)
