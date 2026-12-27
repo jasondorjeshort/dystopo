@@ -258,6 +258,17 @@ fun Areas.countBytes(r: Record): Long? = runCatching {
 
 // end T386
 
+/**
+ * T615: the estimate beside [countBytes], of the same ground: all that a download of [r] asks [server] for, and what the blocks hold for it beyond that
+ * ([besideBytes]). Without the second part an area whose tiles an older app fetched reads as nearly twice its plan or more.
+ */
+internal fun Areas.plannedBytes(r: Record, server: String? = r.source): Long = areaFetch(askedOf(r.area, server), null).bytes + besideBytes(r, server)
+
+/** T615: the second part of [plannedBytes]. Looks into the files: not for a thread that draws. */
+internal fun Areas.besideBytes(r: Record, server: String? = r.source): Long = runCatching {
+    besideBytes(OnlineService.get(app).blocks, askedOf(r.area, server), wantedBlocks.of(r), itsCopies(r))
+}.onFailure { Log.w(TAG, "the plan of ${r.name} without what lies beside it", it) }.getOrDefault(0L)
+
 // T421 (ADR 0075, "Every holding listed"): what the pins hold, by kind
 @Volatile private var tripMemo: Triple<AreaPins, Long, Long>? = null
 

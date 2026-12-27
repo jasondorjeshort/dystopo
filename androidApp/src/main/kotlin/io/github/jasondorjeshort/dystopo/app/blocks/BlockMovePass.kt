@@ -77,6 +77,8 @@ internal class BlockMovePass(
         }
         if (walked.isEmpty()) return Stop.NOTHING
         if (!begin(walked.keys)) return Stop.UNSAVED
+        val before = notes.owed()
+        val ids = walked.keys.toSet()
         val order = ordered(walked.values.flatMapTo(HashSet()) { it.left })
         var stop = Stop.DONE
         ahead.during(walked.keys.toList()) { passed ->
@@ -93,8 +95,12 @@ internal class BlockMovePass(
                 over(key)
             }
         }
+        notes.paid(ids - before - touched) // nothing went into a block for these: their size is what it was
         return stop
     }
+
+    /** T615: the areas something was moved for in this walk. */
+    private val touched = HashSet<String>()
 
     /** Moves block [key], again where the areas changed under it; null when the walk goes on. */
     private fun one(key: BlockKey, done: Int, of: Int, walked: MutableMap<String, Walked>, passed: (String) -> Unit): Stop? {
@@ -104,7 +110,10 @@ internal class BlockMovePass(
             if (!follow(walked, passed)) return Stop.UNSURE
             val on = walked.values.filter { key in it.left }
             if (on.isEmpty()) return null
+            val ids = on.map { it.area.r.id }
+            notes.owe(ids) // before a tile goes: a kill from here on leaves them to be counted
             val ends = mover.move(key, on.map { it.area })
+            if (ends.any { it.moved > 0 || it.held != null }) touched += ids
             ends.forEach(told)
             for (w in on) {
                 if (ends.any { it.state == State.BAD || it.state == State.UNSYNCED || Left.UNREADABLE in it.left || Left.UNSYNCED in it.left }) w.again = true
@@ -166,13 +175,74 @@ internal class BlockMovePass(
 }
 
 /**
- * T572b: what the mover keeps between two starts, in [file]: of each area what its last whole walk left loose ([MovingArea.Rest.sum]), and
- * how long it worked on which day with the app off the screen. Lost, it costs one more look and gives a day's hour again.
+ * T615: the sizes of the areas a walk moved something for, counted once it is over ([run]). A pass, an edit or a Remove counts in the
+ * middle of the move, when a part of what the area holds lies loose where no list of its names it (an older app fetched whole cells), and
+ * nobody would count again. Which areas are left to count is on the disk ([MoveNotes.owed]), so a kill at any point leaves them to the next start.
+ *
+ * A count takes a while and holds no lock. It is written only over the record it was made of, and only if meanwhile no block came or went and
+ * nobody else was at work who counts at his own end ([write]'s `still`); else it is made again, and after [TRIES] left for the next start.
+ */
+internal class MoveCounts(
+    private val notes: MoveNotes,
+    /** The areas now; null while some may be missing. */
+    private val records: () -> List<Areas.Record>?,
+    /** [BlockStore.changes]. */
+    private val changes: () -> Long,
+    /** What the phone holds of an area; null: it cannot be counted now. */
+    private val size: (Areas.Record) -> Size?,
+    /** Whether no download, Remove or edit is at work. */
+    private val quiet: () -> Boolean,
+    /** Waits until it may count, [quiet] then; false: stop here. */
+    private val wait: () -> Boolean,
+    /** [Areas.sized]. */
+    private val write: (r: Areas.Record, size: Size, still: () -> Boolean) -> Wrote,
+) {
+    /** [bytes] as [Areas.Record.bytes], [planned] as [Areas.Record.estimateBytes]. */
+    data class Size(val bytes: Long, val planned: Long)
+
+    enum class Wrote { DONE, CHANGED, UNSAVED }
+
+    /** How many areas were counted. */
+    fun run(): Int {
+        var n = 0
+        for (id in notes.owed()) for (t in 1..TRIES) {
+            if (!wait()) return n
+            val r = (records() ?: return n).firstOrNull { it.id == id }
+            if (r == null) { // removed, or an edit made another of it and counted that
+                notes.paid(listOf(id))
+                break
+            }
+            val at = changes()
+            val s = size(r) ?: break
+            val wrote = write(r, s) { quiet() && changes() == at }
+            if (wrote == Wrote.UNSAVED) return n
+            if (wrote == Wrote.CHANGED) continue
+            notes.paid(listOf(id))
+            n++
+            break
+        }
+        return n
+    }
+
+    companion object {
+        const val TRIES = 3
+
+        /** [now], the record on the list, with the size [s] that was counted of [r]; null where it is another by now, or gone, or the count no longer holds. Pure. */
+        fun sized(now: Areas.Record?, r: Areas.Record, s: Size, still: () -> Boolean): Areas.Record? =
+            if (now != r || !still()) null else r.copy(bytes = s.bytes, estimateBytes = s.planned)
+    }
+}
+
+/**
+ * T572b: what the mover keeps between two starts, in [file]: of each area what its last whole walk left loose ([MovingArea.Rest.sum]),
+ * how long it worked on which day with the app off the screen, and (T615) the areas whose size is to be counted once the walk is over
+ * ([MoveCounts]). Lost, it costs one more look and gives a day's hour again, and a size stays as it is until the area's next pass.
  */
 internal class MoveNotes(private val file: File) {
     private val rests = HashMap<String, Long>()
     private var day = ""
     private var ms = 0L
+    private val owed = LinkedHashSet<String>()
 
     init {
         runCatching {
@@ -180,7 +250,22 @@ internal class MoveNotes(private val file: File) {
             (m["rests"] as? Map<*, *>)?.forEach { (k, v) -> rests[k as String] = (v as String).toULong(16).toLong() }
             day = m["day"] as? String ?: ""
             ms = (m["ms"] as? Number)?.toLong() ?: 0L
+            (m["owed"] as? List<*>)?.forEach { owed += it as String }
         }
+    }
+
+    /** T615: the areas something was moved for since they were last counted. */
+    @Synchronized
+    fun owed(): Set<String> = LinkedHashSet(owed)
+
+    @Synchronized
+    fun owe(ids: Collection<String>) {
+        if (owed.addAll(ids)) save()
+    }
+
+    @Synchronized
+    fun paid(ids: Collection<String>) {
+        if (owed.removeAll(ids.toSet())) save()
     }
 
     @Synchronized
@@ -211,7 +296,7 @@ internal class MoveNotes(private val file: File) {
     private fun save() {
         runCatching {
             file.absoluteFile.parentFile?.mkdirs()
-            ReplaceFile.write(file, MiniJson.encode(linkedMapOf("rests" to rests.toSortedMap().mapValues { it.value.toULong().toString(16) }, "day" to day, "ms" to ms)))
+            ReplaceFile.write(file, MiniJson.encode(linkedMapOf("rests" to rests.toSortedMap().mapValues { it.value.toULong().toString(16) }, "day" to day, "ms" to ms) + if (owed.isEmpty()) emptyMap() else mapOf("owed" to owed.toList())))
         }
     }
 }

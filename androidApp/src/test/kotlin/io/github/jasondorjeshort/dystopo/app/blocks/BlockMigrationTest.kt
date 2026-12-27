@@ -7,6 +7,10 @@ import io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList
 import io.github.jasondorjeshort.dystopo.app.areas.TiledAreas
 import io.github.jasondorjeshort.dystopo.app.areas.WantBook
 import io.github.jasondorjeshort.dystopo.app.areas.WantedBlocks
+import io.github.jasondorjeshort.dystopo.app.areas.areaFetch
+import io.github.jasondorjeshort.dystopo.app.areas.askedOf
+import io.github.jasondorjeshort.dystopo.app.areas.besideBytes
+import io.github.jasondorjeshort.dystopo.app.areas.blockBytes
 import io.github.jasondorjeshort.dystopo.app.areas.blocksOnlyAfter
 import io.github.jasondorjeshort.dystopo.app.areas.START_NOT_SAVED
 import io.github.jasondorjeshort.dystopo.app.areas.movedAtDownload
@@ -20,6 +24,7 @@ import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
 import io.github.jasondorjeshort.dystopo.app.online.TileCache
 import io.github.jasondorjeshort.dystopo.app.options.FastPng
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
+import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
@@ -157,6 +162,29 @@ class BlockMigrationTest {
             ).run()
         }
 
+        val notes get() = MoveNotes(File(dir, "no_backup/blocks-move.json"))
+
+        /** What a pass, an edit or the walk's end counts for [r]: its listed tiles that lie loose, and what the blocks have for it. */
+        fun size(r: Areas.Record): MoveCounts.Size {
+            val listed = AreaPins.cover(r.area, margin = 0)
+            val loose = cache.bytesWhere(pinned = null) { k -> AreaPins.tileOf(k)!!.let { (z, x, y) -> z >= r.area.minZoom && listed[z]?.contains(x, y) == true } }
+            val own = askedOf(r.area, r.source)
+            return MoveCounts.Size(loose + blockBytes(store, wants.of(r)) { _, _ -> true }, areaFetch(own, null).bytes + besideBytes(store, own, wants.of(r)) { _, _ -> true })
+        }
+
+        var writes = 0
+        /** The count after a walk; [during]: what happens while an area is counted. */
+        fun count(quiet: () -> Boolean = { true }, wait: () -> Boolean = { true }, disk: Boolean = true, during: (Areas.Record) -> Unit = {}): Int {
+            store.all() // listed before the walk, as the driver has it: the listing itself counts as a change
+            return MoveCounts(
+                notes, { list }, { store.changes }, { r -> size(r).also { during(r) } }, quiet, wait,
+            ) { r, s, still ->
+                val n = MoveCounts.sized(list!!.firstOrNull { it.id == r.id }, r, s, still)
+                if (n != null && n != r) { writes++; change(r.id) { n } }
+                if (n == null) MoveCounts.Wrote.CHANGED else if (disk) MoveCounts.Wrote.DONE else MoveCounts.Wrote.UNSAVED
+            }.run()
+        }
+
         /** What the areas' tiles of [key] are known by. */
         fun id(key: BlockKey) = HeldBlock.of(key, list!!.flatMap { copies(it).partsOf(key) }).id
 
@@ -186,7 +214,7 @@ class BlockMigrationTest {
         fun killed(): Phone {
             val to = Files.createTempDirectory("block-move").toFile()
             dir.copyRecursively(to, overwrite = true) { _, _ -> OnErrorAction.SKIP }
-            return Phone(to).also { it.list = list; it.osm = osm; it.demCopies = demCopies }
+            return Phone(to).also { it.list = list; it.osm = osm; it.demCopies = demCopies; it.wholeCells = wholeCells }
         }
 
         fun close() {
@@ -1307,6 +1335,142 @@ class BlockMigrationTest {
         q.onStep = { _, _ -> }
         q.pass()
         assertEquals(emptySet(), q.loose())
+    }
+
+    // ---- T615: the sizes after a walk ----
+
+    /** A phone with finished areas an older app fetched in whole cells, at [at] in the square, each with a size that app wrote. */
+    private fun older(vararg at: Double) = Phone().also { p ->
+        p.wholeCells = true
+        p.list = at.map { small(at = it).copy(bytes = 7, estimateBytes = 7) }
+        p.list!!.forEach { p.downloaded(it) }
+    }
+
+    private fun Phone.sizes() = list!!.map { it.bytes }
+
+    /** The area's own pass counts in the middle of the move: too little, and nobody but the walk's end counts again. */
+    @Test
+    fun aPassInTheMiddleOfTheMoveIsCountedOver() {
+        val p = older(0.3)
+        val id = p.list!!.single().id
+        p.next = { done, of ->
+            if (done == of / 2) p.list = p.list!!.map { r -> p.size(r).let { r.copy(bytes = it.bytes, estimateBytes = it.planned) } }
+            true
+        }
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        val held = p.store.all().sumOf { it.bytes }
+        val middle = p.sizes().single()
+        assertTrue(middle in 8 until held, "the pass counted $middle of $held")
+        assertEquals(setOf(id), p.notes.owed())
+        assertEquals(1, p.count())
+        assertEquals(listOf(held), p.sizes())
+        assertEquals(emptySet(), p.notes.owed())
+        // Nothing is counted at any later start.
+        val q = p.settle().killed()
+        assertEquals(BlockMovePass.Stop.NOTHING, q.pass())
+        assertEquals(0, q.count { error("counted") })
+    }
+
+    /** A kill in the walk, between its end and the count, or in the count: the next start counts, and only what is left. */
+    @Test
+    fun aKillBeforeTheCountIsMadeGood() {
+        val p = older(0.3, 3.3)
+        p.next = { done, _ -> done < 3 }
+        assertEquals(BlockMovePass.Stop.STOPPED, p.pass())
+        assertTrue(p.notes.owed().isNotEmpty())
+        val q = p.settle().killed()
+        assertEquals(BlockMovePass.Stop.DONE, q.pass())
+        val r = q.settle().killed()
+        assertEquals(BlockMovePass.Stop.NOTHING, r.pass())
+        var asked = 0
+        assertEquals(1, r.count(wait = { asked++ == 0 }))
+        assertEquals(1, r.sizes().count { it == 7L })
+        assertEquals(0, r.count(disk = false), "what the disk did not take is still to count")
+        assertEquals(1, r.notes.owed().size)
+        val s = r.killed()
+        assertEquals(1, s.count())
+        assertEquals(s.list!!.map { s.size(it).bytes }, s.sizes())
+        assertEquals(emptySet(), s.notes.owed())
+    }
+
+    /** Removed while it is counted, it does not come back; changed, it is counted again as it is now, or left where that never ends. */
+    @Test
+    fun aCountNeverGoesOverANewerRecord() {
+        val p = older(0.3, 3.3)
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        val (a, b) = p.list!!.map { it.id }
+        var n = 0
+        assertEquals(1, p.count { r ->
+            if (r.id == a) {
+                p.list = p.list!!.filter { it.id != a }
+            } else if (n++ == 0) {
+                p.list = p.list!!.map { it.copy(name = "Another", bytes = 9) }
+            }
+        })
+        assertEquals(listOf(b to "Another"), p.list!!.map { it.id to it.name })
+        assertEquals(2, n)
+        assertEquals(p.size(p.list!!.single()).bytes, p.sizes().single())
+        assertEquals(emptySet(), p.notes.owed())
+        // A block that comes or goes, or another at work who counts at his own end.
+        for (how in listOf("block", "work")) {
+            val q = older(0.3)
+            q.pass()
+            var busy = false
+            n = 0
+            assertEquals(0, q.count(quiet = { !busy }) {
+                n++
+                busy = how == "work"
+                if (!busy) q.store.delete(q.store.all().first { !it.isTrunkFile }.id)
+            })
+            assertEquals(MoveCounts.TRIES, n)
+            assertEquals(listOf(7L), q.sizes(), how)
+            assertEquals(1, q.notes.owed().size)
+        }
+    }
+
+    /** An area nothing went into a block for is not counted, and one whose size is right is not written. */
+    @Test
+    fun onlyWhatMovedIsCounted() {
+        val p = older(0.3)
+        val still = small(at = 3.3).copy(bytes = 5, blocksOnly = true)
+        p.list = p.list!! + still
+        p.room = 0
+        assertEquals(BlockMovePass.Stop.FULL, p.pass())
+        assertEquals(emptySet(), p.notes.owed(), "nothing went into a block")
+        p.room = 1L shl 40
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        p.list = p.list!!.map { r -> if (r.id == still.id) r else p.size(r).let { r.copy(bytes = it.bytes, estimateBytes = it.planned) } }
+        assertEquals(1, p.count())
+        assertEquals(0, p.writes)
+        assertEquals(5L, p.list!!.last().bytes)
+    }
+
+    /** The estimate is of the ground the size is of: the whole cells an older app fetched are in both, once. */
+    @Test
+    fun theEstimateCountsTheSameGround() {
+        val p = older(0.3)
+        val r = p.list!!.single()
+        val asked = areaFetch(askedOf(r.area, r.source), null).bytes
+        assertEquals(asked, p.size(r).planned, "nothing is in blocks yet")
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        val planned = p.size(r).planned
+        assertTrue(planned > asked * 5 / 4, "$planned beside $asked")
+        val keys = p.store.all().groupBy { it.key }
+        fun BlockTiles.estimate(key: BlockKey) = ArrayList<Long>().also { l -> BlockTiles.forEach(key, key.holds) { z, x, y -> if (has(BlockTiles.index(key, z, x, y))) l += AreaManifest.estimate(key.layer.route, z) } }.sum()
+        val held = keys.entries.sumOf { (k, f) -> f.fold(BlockTiles()) { t, h -> t + p.store.tilesOf(h) }.estimate(k) }
+        assertTrue(planned >= held, "$planned of $held held")
+        assertTrue(planned - held < asked / 4, "what is asked for and not held is little: $planned, $held, $asked")
+    }
+
+    /** The driver counts after the walk, before it says that it is done; which areas, the walk wrote down before their first tile went. */
+    @Test
+    fun theDriverCountsAtTheEnd() {
+        val drive = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/blocks/BlockMoveWork.kt").readText().substringAfter("BlockMovePass.Stop.NOTHING, BlockMovePass.Stop.DONE ->")
+        assertTrue(drive.indexOf("count(service)") in 0 until drive.indexOf("over(\"done\", null)"))
+        val p = older(0.3)
+        p.onStep = { s, _ -> if (s == "REMOVED") assertEquals(setOf(p.list!!.single().id), p.notes.owed()) }
+        assertEquals(BlockMovePass.Stop.DONE, p.pass())
+        assertEquals(emptySet(), p.loose())
     }
 
     @Test

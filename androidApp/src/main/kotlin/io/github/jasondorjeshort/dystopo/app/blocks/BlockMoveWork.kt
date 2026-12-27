@@ -21,9 +21,12 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.MainActivity
 import io.github.jasondorjeshort.dystopo.app.areas.AreaDownload
+import io.github.jasondorjeshort.dystopo.app.areas.AreaLoop
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.areas.CHANNEL_NAME
 import io.github.jasondorjeshort.dystopo.app.areas.DownloadWorker
+import io.github.jasondorjeshort.dystopo.app.areas.countBytes
+import io.github.jasondorjeshort.dystopo.app.areas.plannedBytes
 import io.github.jasondorjeshort.dystopo.app.nav.NavSession
 import io.github.jasondorjeshort.dystopo.app.online.CellLedger
 import io.github.jasondorjeshort.dystopo.app.online.DirectSources
@@ -127,6 +130,7 @@ internal class BlockMoveDriver(private val app: DystopoApp, private val ahead: M
     @Volatile private var staged = 0
     @Volatile private var committed = 0
     @Volatile private var largest = 0L
+    @Volatile private var counted = 0
     private val left = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     private fun now() = System.nanoTime() / 1_000_000
@@ -196,11 +200,43 @@ internal class BlockMoveDriver(private val app: DystopoApp, private val ahead: M
                 BlockMovePass.Stop.UNSURE -> return over("ended", "the areas cannot all be read")
                 BlockMovePass.Stop.UNSAVED -> return over("ended", "the areas could not be saved")
                 BlockMovePass.Stop.NOTHING, BlockMovePass.Stop.DONE -> {
+                    count(service)
+                    if (!on) return over("off", null)
                     Areas.forMoving()?.let { all -> notes.keep(all.mapTo(HashSet()) { it.id }) }
                     return over("done", null)
                 }
             }
         }
+    }
+
+    /** T615: the sizes of the areas something was moved for, now that nothing of theirs is on its way. */
+    private fun count(service: OnlineService) {
+        counted += MoveCounts(
+            notes, Areas::forMoving, { service.blocks.changes }, { r -> Areas.countBytes(r)?.let { MoveCounts.Size(it, Areas.plannedBytes(r)) } },
+            ::quiet, ::mayCount, Areas::sized,
+        ).run()
+    }
+
+    private fun quiet() = AreaDownload.job?.running != true && Areas.removals.isEmpty() && Areas.lowerings.isEmpty()
+
+    /** On the screen only, as the mover's notification is gone by now; and after whoever counts at his own end. */
+    private fun mayCount(): Boolean {
+        while (on) when {
+            !Foreground.started -> {
+                over("waiting", "the app is not on the screen")
+                Foreground.block()
+            }
+            // The loop's run too: a pass that asks nobody has no job, and one that began before the last block moved must have written its count.
+            !quiet() || AreaLoop.busy -> {
+                over("waiting", busy() ?: "the areas are being looked at")
+                Thread.sleep(500)
+            }
+            else -> {
+                over("counting", null)
+                return true
+            }
+        }
+        return false
     }
 
     private fun pass(service: OnlineService, t0: Long): BlockMovePass {
@@ -308,7 +344,7 @@ internal class BlockMoveDriver(private val app: DystopoApp, private val ahead: M
         fun at(q: Double) = if (t.isEmpty()) null else t[(q * (t.size - 1)).toInt()]
         return linkedMapOf(
             "state" to state, "why" to why, "on" to on, "held" to held, "passes" to passes, "done" to done, "of" to of, "notified" to notified, "refused" to refused,
-            "movedTiles" to moved, "left" to left.toSortedMap(), "saved" to committed, "staged" to staged, "largestBytes" to largest, "lookMs" to lookMs,
+            "movedTiles" to moved, "left" to left.toSortedMap(), "saved" to committed, "staged" to staged, "largestBytes" to largest, "counted" to counted, "toCount" to notes.owed().size, "lookMs" to lookMs,
             "blocks" to t.size, "p50Ms" to at(0.5), "p95Ms" to at(0.95), "maxMs" to t.lastOrNull(), "sumMs" to t.sum(), "offScreenMs" to notes.spent(LocalDate.now().toString()) + unsaved,
         )
     }
