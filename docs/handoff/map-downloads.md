@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-26 22:17, by D61 (main session, first checkout)
+Updated: 2026-12-26 22:27, by D61 (main session, first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 61 in `docs/TASKS.md`; on the first PC first `out/wave61-state.md` (gitignored; its last section "RESUME HERE" holds scripts, APKs, reviews, strings, agents)
 
@@ -17,7 +17,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 
 ## Next
 
-1. The one emulator, in this order: T575 and T576 together (since 20:29 on 2026-12-26, about 1 h; `edit-shape`, `list-states`, `blocks-area`, `asks`, `parts-older`, the a11y screens; T576's APK); T578d's third turn; T583a's `server-pieces`. APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
+1. The one emulator, in this order: T578d's third turn (since about 22:27 on 2026-12-26, up to 2 h); T583a's `server-pieces` (25 min); a slot of 10 min for T576's `asked-open` timing and `area-held-back`. APKs by `bash tools/ci-apk.sh <commit> <out.apk>`, no build on the PC.
 2. T578d merges by itself after its turn. `tools/areas-part.py` conflicts between T578d and the chain (two steps side by side: keep both).
 3. The joined head (`task/T583a`): review, `server-pieces`, then the whole sweep with `areas`, `features`, `upgrade`, `network`, `two-maps`, then one merge into `main` (the merge bodies of each task are in the scratchpad), and the block alpha.
 4. Before that alpha, in a release build: the cold start of an edge tile (T600: about 430 ms in debug) and the listing of 5,000 blocks at a start (1.8 s in debug, limit 0.7); by hand, as the sweep skips them: `blocks-move`, `blocks-move-long`, `parts-older`, `search-other-server`.
