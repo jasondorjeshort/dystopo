@@ -52,9 +52,7 @@ import java.util.concurrent.atomic.AtomicLong
  * (`update = true`) fetches only the archives whose content changed, then closes the pack, swaps the
  * files in and reopens it, so the map never mixes old and new archives.
  *
- * T78: a URL `peer://<host:port>/peer/file/<file>` is a nearby phone's archive ([io.github.jasondorjeshort.dystopo.app.share.PeerFiles]):
- * the same loop asks it for the bytes from the part file's length on, over the encrypted LAN link in chunks, with
- * the same plan, resume and SHA-256 check; only the transport differs ([RangeConn]).
+ * T586: a URL `peer://...`, a nearby phone's archive that an older app began to fetch, is refused: phones share areas by their blocks.
  *
  * T189 (ADR 0049's B): a catalog download may carry the routing graph the server shipped with the pack ([DerivedFile],
  * the catalog's `derived` or the manifest's `graph` item) as a role-less file job ([FileJob.role] null, `kind: graph`).
@@ -549,7 +547,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
         }
     }
 
-    /** T78: one ranged GET as the download loop sees it: [HttpConn] for HTTP(S), a peer phone's sealed link for `peer://`. */
+    /** T78: one ranged GET as the download loop sees it: [HttpConn]. */
     interface RangeConn : java.io.Closeable {
         /** The status after redirects were looked at (reading it sends the request). */
         val status: Int
@@ -585,7 +583,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
     }
 
     private fun open(url: String, have: Long, ifRange: String?, f: FileJob): RangeConn =
-        if (url.startsWith(io.github.jasondorjeshort.dystopo.app.share.PeerSources.SCHEME)) io.github.jasondorjeshort.dystopo.app.share.PeerFiles.open(url, have, f.expectSha256)
+        if (url.startsWith(io.github.jasondorjeshort.dystopo.app.share.PeerSources.SCHEME)) throw IOException("map files no longer come from another phone; get its map areas on the Share screen") // T586: one that an older app began
         else HttpConn(url, have, ifRange, f)
 
     /** Internal for the tests (T450: `PackDownloadResumeTest`). */
@@ -606,7 +604,7 @@ class PackDownloader(private val manager: PackManager, private val dir: File) {
             }
             f.done.set(have)
             f.status = "downloading"
-            val conn = open(url, have, ifRange, f) // T78: a peer's first request is sent when the status is read, inside the retries
+            val conn = open(url, have, ifRange, f)
             try {
                 val next = conn.redirect
                 if (next != null) {

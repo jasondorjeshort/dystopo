@@ -205,7 +205,7 @@ internal fun tripsEnded(all: List<Areas.Record>, id: String, ended: Set<String>,
 
 /** T572a: whether copy `<source>/<route>[@<version>]` is one [r]'s tiles may lie under. */
 private fun Areas.itsCopies(r: Record): (io.github.jasondorjeshort.dystopo.areas.BlockLayer, String) -> Boolean {
-    val of = io.github.jasondorjeshort.dystopo.areas.BlockLayer.entries.associateWith { keyPrefixes(it.route, r.source).toSet() }
+    val of = io.github.jasondorjeshort.dystopo.areas.BlockLayer.entries.associateWith { (keyPrefixes(it.route, r.source) + phoneCopies(r, it.route)).toSet() } // T586
     return { layer, copy -> copy in of.getValue(layer) }
 }
 

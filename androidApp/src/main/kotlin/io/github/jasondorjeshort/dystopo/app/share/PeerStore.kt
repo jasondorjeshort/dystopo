@@ -1,7 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.share
 
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
-import io.github.jasondorjeshort.dystopo.packs.PackCatalog
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.io.File
 
@@ -13,12 +12,11 @@ import java.io.File
  * {"version": 1, "codes": ["7K3MQW2D9XHPT4CA"], "via": {"10.0.2.16:8841": "10.0.2.2:8842"},
  *  "refused": {"7K3MQW2D9XHPT4CA": ["a:10.0.2.16:8841", "n:Dystopo Pixel 6 3f2a", "d:3f2a91c0"]},
  *  "peers": [{"addr": "10.0.2.16:8841", "code": "7K3MQW2D9XHPT4CA", "name": "Dystopo Pixel 6 3f2a", "device": "3f2a91c0",
- *             "nsdName": "...", "auto": false, "addedAt": 1791..., "helloAt": 1791..., "lastSeenAt": 1791..., "catalogAt": 1791...,
- *             "catalog": {<the peer's catalog, PackCatalog.json()>}, "areas": [{"id": ..., "name": ..., ...}]}]}
+ *             "nsdName": "...", "auto": false, "addedAt": 1791..., "helloAt": 1791..., "lastSeenAt": 1791...}]}
  * ```
  * The address and the share code are all the sealed link needs ([io.github.jasondorjeshort.dystopo.sync.crypto.SealedLink]
  * derives each frame's key from the code and the frame's own salt; nothing else about a link is kept between
- * requests). The catalog is kept so the list shows the peer's packs before it answers again. T96: `refused` is which
+ * requests). T586: what a peer has is not kept (its areas' ids last no longer than its app runs); the `catalog` and `areas` of an older file are passed over. T96: `refused` is which
  * phone (address, NSD name, device id: [PeerCodes.Phone.keys]) refused which known code, so a relaunch does not send a
  * code again to a phone that refused it (a kept peer whose own code is there comes back `codeChanged`); a file without
  * it (T90) reads as no refusals. A file that does not parse is ignored (the phone starts with no peers), never a crash.
@@ -56,8 +54,7 @@ internal object PeerStore {
 
     private fun peerJson(p: PeerSources.Peer): Map<String, Any?> = linkedMapOf(
         "addr" to p.addr, "code" to p.code, "name" to p.name, "device" to p.device, "nsdName" to p.nsdName, "auto" to p.auto,
-        "addedAt" to p.addedAt, "helloAt" to p.helloAt, "lastSeenAt" to p.lastSeenAt, "catalogAt" to p.catalogAt,
-        "catalog" to p.catalog?.json(), "areas" to p.areas,
+        "addedAt" to p.addedAt, "helloAt" to p.helloAt, "lastSeenAt" to p.lastSeenAt,
     )
 
     private fun peer(m: Map<String, Any?>): PeerSources.Peer {
@@ -72,11 +69,6 @@ internal object PeerStore {
             long("addedAt")?.let { addedAt = it }
             helloAt = long("helloAt")
             lastSeenAt = long("lastSeenAt")
-            catalogAt = long("catalogAt")
-            @Suppress("UNCHECKED_CAST")
-            catalog = (m["catalog"] as? Map<String, Any?>)?.let { PackCatalog.parse(it) }
-            @Suppress("UNCHECKED_CAST")
-            areas = (m["areas"] as? List<Map<String, Any?>>).orEmpty()
             restored = true
         }
     }

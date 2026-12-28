@@ -159,7 +159,7 @@ internal val Areas.Record.holdsBlocksAlone: Boolean get() = madeInBlocks && bloc
  * [plan] is asked again for every few files, and those are deleted under [lock], the area list's: an area is on the list before its
  * download looks at what is held, so nothing it saw goes. A cut is a long write and made without the lock; before the whole file goes
  * the plan is asked once more. A kill leaves files that nothing wants and no budget evicts: they go by the entry that names them ([ReleaseLog]).
- * Only the sources' files, and (T573a) those of the file area [owner] that the release is for.
+ * Only the sources' files and other phones', and (T573a) those of the file area [owner] that the release is for.
  */
 internal fun freeBlocks(store: BlockStore, release: BlockRelease, plan: () -> BlockPlan, lock: Any, only: (BlockStore.Held) -> Boolean = { true }, onChunk: (deleted: Int, total: Int) -> Unit = { _, _ -> }, owner: String? = null): Int {
     val files = store.all().filter { isFreed(it, owner) && release.blocks.shallowest(it.key) != null && only(it) }
@@ -213,8 +213,8 @@ internal fun isLeft(store: BlockStore, h: BlockStore.Held, act: ReleaseAct): Boo
     is ReleaseAct.Cut -> h.copy.depth != null || store.listed(h).let { it == null || h.staged && it.count == 0 || (it - BlockTiles.whole(h.key, act.depth)).count > 0 }
 }
 
-/** T573a: whether a release for the file area [owner] (null: for none) may free [h] at all: a source's file, or one of that area's. */
-internal fun isFreed(h: BlockStore.Held, owner: String?): Boolean = !h.isTrunkFile && (h.meta.origin == BlockOrigin.SOURCE || owner != null && h.meta.owner == owner)
+/** T573a: whether a release for the file area [owner] (null: for none) may free [h] at all: a source's file, one another phone sent (T586), or one of that area's. */
+internal fun isFreed(h: BlockStore.Held, owner: String?): Boolean = !h.isTrunkFile && (h.meta.origin == BlockOrigin.SOURCE || h.meta.origin == BlockOrigin.PEER || owner != null && h.meta.owner == owner)
 
 /** The files asked and deleted while the area list is held: the longest that holds it is one folder's sync a few files. */
 private const val FREE_FILES = 8
