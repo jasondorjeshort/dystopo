@@ -68,6 +68,9 @@ object PeerSources {
 
         val url: String get() = SCHEME + addr
 
+        /** T586: what [PeerTransfers] knows the phone by: the same when it comes back at another address. */
+        val id: String get() = device ?: addr
+
         /**
          * T90: `connected` (answered since the app started), `saved` (restored, being tried), `unreachable` (restored, did not
          * answer, retried), `codeChanged` (its code no longer opens: not retried, not a source; T96: also for a peer that was
@@ -83,15 +86,9 @@ object PeerSources {
         /** T96: this peer as [PeerCodes] knows a phone (its address, NSD name and device id). */
         internal val phone: PeerCodes.Phone get() = PeerCodes.Phone(addr, nsdName, device)
 
-        /** T96: when [state] last changed; the Share screen does not show a download that failed before it. */
-        @Volatile var stateAt = System.currentTimeMillis()
-
-        /** T96: sets [error] and [restored], noting [stateAt] when that changes [state]. */
         internal fun setState(error: String?, restored: Boolean = this.restored) {
-            val before = state
             this.error = error
             this.restored = restored
-            if (state != before) stateAt = System.currentTimeMillis()
         }
 
         fun json(): Map<String, Any?> = linkedMapOf(
@@ -99,7 +96,7 @@ object PeerSources {
             "state" to state, "lastSeenAt" to lastSeenAt, "retries" to retries, "nextRetryAt" to nextRetryAt, // T90
             "discoveredAt" to discoveredAt, "resolvedAt" to resolvedAt, "addedAt" to addedAt, "helloAt" to helloAt, "listedAt" to listedAt,
             "listedAfterDiscoveryMs" to discoveredAt?.let { d -> listedAt?.let { it - d } },
-            "older" to older, "areas" to areas.map { it + ("number" to PeerTransfers.number(addr, it["id"] as String)) },
+            "older" to older, "areas" to areas.map { it + ("number" to PeerTransfers.number(id, it["id"] as String)) },
             "error" to error,
         )
     }
@@ -384,7 +381,7 @@ object PeerSources {
         p.areas = if (p.older) emptyList() else (m["areas"] as? List<*>).orEmpty().take(MAX_AREAS).mapNotNull { a ->
             (a as? Map<*, *>)?.takeIf { (it["id"] as? String)?.matches(TOKEN) == true }?.entries?.mapNotNull { (k, v) -> (k as? String)?.takeIf { it in ROW }?.let { it to v } }?.toMap()
         }
-        p.areas.forEach { PeerTransfers.number(p.addr, it["id"] as String) }
+        p.areas.forEach { PeerTransfers.number(p.id, it["id"] as String) }
         p.listedAt = System.currentTimeMillis()
         return p
     }
@@ -451,7 +448,7 @@ object PeerSources {
     fun area(key: String, id: String): PeerTransfers.Job {
         val p = find(key) ?: throw NoSuchElementException("no peer '$key'; POST /share/peers/add first")
         if (p.restored || p.error == CODE_CHANGED) reach(p)
-        return PeerTransfers.start(p.addr, id)
+        return PeerTransfers.start(p.id, id)
     }
 
     fun json(): Map<String, Any?> = linkedMapOf(

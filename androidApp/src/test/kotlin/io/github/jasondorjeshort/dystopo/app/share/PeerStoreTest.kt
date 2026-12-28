@@ -84,13 +84,8 @@ class PeerStoreTest {
         assertTrue(peerSeenLine(p, now).startsWith("Its code changed"))
         p.restored = false
         assertEquals("codeChanged", p.state, "T96: also for a peer that was connected when its code changed")
-        p.stateAt = 1_000
         p.setState(null)
         assertEquals("connected", p.state)
-        assertTrue(p.stateAt > 1_000, "a state change is noted")
-        val changedAt = p.stateAt
-        p.setState(null)
-        assertEquals(changedAt, p.stateAt, "no change, no new time")
         assertEquals("just now", ago(1_000))
         assertEquals("2 h ago", ago(2 * 3_600_000L))
     }

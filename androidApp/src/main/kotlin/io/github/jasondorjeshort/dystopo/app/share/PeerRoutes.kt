@@ -60,7 +60,7 @@ object PeerRoutes {
             "POST" to "/share/peers/refresh" -> Response.json(PeerSources.reach(peer()).json())
             "DELETE" to "/share/peers" -> Response.json(mapOf("removed" to PeerSources.remove(r.query["peer"] ?: peer().addr)))
             "POST" to "/share/peers/area" -> Response.json(PeerSources.area(peer().addr, r.query["id"] ?: return Response.json(mapOf("error" to "pass id=<area id>"), 400)).json())
-            "DELETE" to "/share/peers/area" -> Response.json(mapOf("cancelled" to PeerTransfers.cancel(peer().addr, r.query["id"] ?: return Response.json(mapOf("error" to "pass id=<area id>"), 400))))
+            "DELETE" to "/share/peers/area" -> Response.json(mapOf("cancelled" to PeerTransfers.cancel(peer().id, r.query["id"] ?: return Response.json(mapOf("error" to "pass id=<area id>"), 400))))
             "GET" to "/share/peers/ask" -> {
                 val a = PeerSources.request(peer().addr, peer().code, "GET", r.query["path"]?.takeIf { it.startsWith("/peer/") } ?: return Response.json(mapOf("error" to "pass path=/peer/..."), 400))
                 Response.json(mapOf("status" to a.status, "contentType" to a.contentType, "bytes" to a.body.size, "text" to a.body.decodeToString().take(100_000).takeIf { a.contentType.startsWith("application/json") }))

@@ -7,8 +7,9 @@ off, draws it, plans a hike on it and finds a place in it. Then B asks as an old
     python -I tools/android-two-phones.py --a emulator-5660:8710 --b emulator-5662:8712 --server http://10.0.2.2:8765 --out out/two-phones
     ... --old-apk <a published app's APK>    # that app on B asks A and is asked by A (its screens by taps); may be given more than once
 
-Both emulators run this branch's debug app (`tools/android-emu.ps1`); the host port of each is the forward to its debug server. The link between the
-phones goes through the PC (`--link`, a forward to A's share port), so that the script can cut it. As `verify-task.ps1 -Scenario`: A is
+Both emulators run this branch's debug app (`tools/android-emu.ps1`); the host port of each is the forward to its debug server. B is told A's
+address as the PC's forward to A's share port (`--link`); with its Share screen open it finds A on the emulators' shared Wi-Fi by itself and goes on
+there. The transfer is cut at the first address and goes on at the second. As `verify-task.ps1 -Scenario`: A is
 VERIFY_SERIAL and VERIFY_PORT, B is TWO_PHONES_B (`<serial>:<port>`), the output VERIFY_OUT. Emulators only: the areas on both are removed.
 """
 import argparse
@@ -77,6 +78,18 @@ class Phone:
             fh.write(self.taps.capture())
         return path.replace("\\", "/")
 
+    def scroll(self, rows):
+        """The Share screen at its top, or (rows) at the phones whose maps this one uses."""
+        for _ in range(3):
+            self.taps.shell("input", "swipe", "540", "900", "540", "2000", "200")
+        if rows:
+            self.taps.shell("input", "swipe", "540", "1900", "540", "900", "800")
+        time.sleep(1)
+
+    def rows(self, what):
+        self.scroll(True)
+        return self.frame(what)
+
     def says(self, text, timeout=20):
         return bool(self.taps.wait_for(re.escape(text), timeout)[0])
 
@@ -140,28 +153,35 @@ def passing(a, b, link, r):
     peer = b.ask(f"/share/peers/add?addr={link.addr}&code={code}", "POST")
     r["offered"] = peer.get("areas")
     b.ask("/share/start", "POST")
-    r["frames"].append(b.frame("b-offer"))
+    r["frames"].append(b.rows("b-offer"))
     r["namesNothing"] = NAME not in json.dumps(peer) and "Longmire" not in json.dumps(peer)
     rows = peer.get("areas") or []
     if len(rows) != 1:
         raise RuntimeError(f"A offers {len(rows)} areas, not 1")
-    get = f"/share/peers/area?peer={urllib.parse.quote(link.addr)}&id={rows[0]['id']}"
+    get = f"/share/peers/area?peer={urllib.parse.quote(peer['device'])}&id={rows[0]['id']}"  # by the phone: its address changes
 
     b.ask(get, "POST")
     until("the first blocks", lambda: (transfer(b).get("written") or 0) >= 3 or transfer(b).get("state") in OVER, 120, 0.05)
     b.ask(get, "DELETE")
     r["stopped"] = until("the stop", lambda: (lambda t: t if t.get("state") in OVER else None)(transfer(b)), 60)
-    r["frames"].append(b.frame("b-stopped"))
+    r["frames"].append(b.rows("b-stopped"))
 
+    # Again, at the PC's address, with no Share screen open. The way there is cut; the open screen then finds A at its own address.
+    b.ask("/share/stop", "POST")
+    b.ask(f"/share/peers/add?addr={link.addr}&code={code}", "POST")
     b.ask(get, "POST")
     had = r["stopped"].get("written") or 0
     until("more blocks", lambda: (transfer(b).get("written") or 0) >= 3 or transfer(b).get("state") in OVER, 120, 0.05)
     link.down()
     r["cut"] = until("the wait for the other phone", lambda: (lambda t: t if t.get("state") in ("waiting",) + OVER else None)(transfer(b)), 60, 0.1)
-    r["frames"].append(b.frame("b-waiting"))
-    link.up()
+    time.sleep(6)
+    b.dev.shell("svc wifi disable")
+    b.ask("/share/start", "POST")
+    r["frames"].append(b.rows("b-waiting"))
+    b.dev.shell("svc wifi enable")
     end = r["end"] = until("the transfer's end", lambda: (lambda t: t if t.get("state") in OVER else None)(transfer(b)), 600)
-    r["frames"] += [b.frame("b-done"), a.frame("a-serving")]
+    r["frames"] += [b.rows("b-done"), a.frame("a-serving")]
+    r["moved"] = [r["cut"].get("peer"), end.get("peer")]
     r["serving"] = a.ask("/share/status").get("serving")
     bad = []
     if r["stopped"].get("state") != "cancelled":
@@ -172,6 +192,8 @@ def passing(a, b, link, r):
         bad.append(f"the cut transfer was {r['cut'].get('state')}, not waiting")
     if end.get("state") != "done" or not end.get("whole") or end.get("bad") or end.get("missing") or not end.get("cuts"):
         bad.append(f"the transfer ended {json.dumps({k: end.get(k) for k in ('state', 'whole', 'bad', 'missing', 'cuts', 'error')})}")
+    if r["moved"][0] == r["moved"][1]:
+        bad.append(f"the transfer went on at the same address, {r['moved'][0]}: following a phone to another one was not seen")
     if not r["namesNothing"]:
         bad.append("the list named the area")
     return bad
@@ -179,7 +201,7 @@ def passing(a, b, link, r):
 
 def older_ask(a, b, link, r):
     """What an app from before the blocks gets, asked by this one."""
-    ask = lambda path: b.ask(f"/share/peers/ask?peer={urllib.parse.quote(link.addr)}&path={urllib.parse.quote(path, safe='')}")
+    ask = lambda path: b.ask(f"/share/peers/ask?path={urllib.parse.quote(path, safe='')}")
     r["olderAsk"] = {p: ask(p) for p in ("/peer/areas", "/peer/catalog")}
     r["olderSaidHere"] = a.says(UPDATE_THERE)
     r["frames"].append(a.frame("a-older-asked"))
@@ -256,9 +278,9 @@ def older_app(a, b, link, apk):
         def see(pattern, swipes=6):
             for i in range(swipes + 1):
                 n, nodes = t.wait_for(pattern, 4)
-                if n:
+                if n and n["bounds"] and n["bounds"][3] < 2100:  # clear of the buttons at the screen's end
                     return n
-                t.shell("input", "swipe", "540", "1700", "540", "900", "300")
+                t.shell("input", "swipe", "540", "1700", "540", "1100", "500")
             raise RuntimeError(f"{name} does not show {pattern!r} (texts: {t.texts(nodes)[:40]})")
 
         def frame(what):
@@ -279,6 +301,7 @@ def older_app(a, b, link, apk):
             time.sleep(3)
             frame("tapped-get")
             o["afterGet"] = [x for x in t.texts() if "area" in x.lower() or "Update" in x or "HTTP" in x]
+        a.scroll(False)
         o["newSays"] = a.says(UPDATE_THERE)
         o["frames"].append(a.frame(f"new-asked-by-{name}"))
 

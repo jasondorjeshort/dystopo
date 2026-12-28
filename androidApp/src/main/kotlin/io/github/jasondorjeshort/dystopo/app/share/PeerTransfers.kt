@@ -48,7 +48,11 @@ object PeerTransfers {
     internal const val NOT_FINISHED = "Not finished: the other phone stopped sending. Get it again on the Share screen, or tap Continue for the rest from your map source."
     internal const val NOT_ALL = "The other phone did not have all of it. Tap Continue for the rest from your map source."
 
-    class Job internal constructor(val addr: String, val token: String, val number: Int) {
+    class Job internal constructor(/** [PeerSources.Peer.id]: the phone keeps it where the network gives it another address. */ val phone: String, val token: String, val number: Int) {
+        /** Where the phone was last. */
+        @Volatile var addr: String = phone
+            internal set
+
         /** `queued`, `running`, `waiting` (the other phone does not answer now), `done`, `stopped`, `cancelled`, `failed`. */
         val state: String get() = ended ?: if (startedAt == null) "queued" else if (intake?.waiting == true) "waiting" else "running"
         val active: Boolean get() = ended == null
@@ -92,10 +96,10 @@ object PeerTransfers {
     private val service: OnlineService get() = OnlineService.get(app)
 
     @Synchronized
-    fun number(addr: String, token: String): Int = numbers.getOrPut(addr) { LinkedHashMap() }.let { n -> n.getOrPut(token) { n.size + 1 } }
+    fun number(phone: String, token: String): Int = numbers.getOrPut(phone) { LinkedHashMap() }.let { n -> n.getOrPut(token) { n.size + 1 } }
 
     @Synchronized
-    fun of(addr: String, token: String): Job? = jobs["$addr $token"]
+    fun of(phone: String, token: String): Job? = jobs["$phone $token"]
 
     @Synchronized
     fun all(): List<Job> = jobs.values.toList()
@@ -103,16 +107,17 @@ object PeerTransfers {
     val busy: Boolean get() = all().any { it.active }
 
     @Synchronized
-    fun start(addr: String, token: String): Job {
-        jobs["$addr $token"]?.takeIf { it.active }?.let { return it }
-        val j = Job(addr, token, number(addr, token))
-        jobs["$addr $token"] = j
+    fun start(phone: String, token: String): Job {
+        jobs["$phone $token"]?.takeIf { it.active }?.let { return it }
+        val j = Job(phone, token, number(phone, token))
+        PeerSources.find(phone)?.let { j.addr = it.addr }
+        jobs["$phone $token"] = j
         worker.execute { run(j) }
         return j
     }
 
-    fun cancel(addr: String, token: String): Boolean {
-        val j = of(addr, token)?.takeIf { it.active } ?: return false
+    fun cancel(phone: String, token: String): Boolean {
+        val j = of(phone, token)?.takeIf { it.active } ?: return false
         j.cancel = true
         return true
     }
@@ -121,6 +126,12 @@ object PeerTransfers {
         j.startedAt = System.currentTimeMillis()
         val host = Host(j)
         val intake = PeerIntake(service.blocks, { path ->
+            val p = PeerSources.find(j.phone)
+            if (p == null) { // forgotten on the Share screen
+                j.cancel = true
+                throw IOException("no such phone")
+            }
+            j.addr = p.addr
             val code = PeerSources.codeFor(j.addr) ?: throw ShareClient.WrongCodeException(PeerSources.CODE_CHANGED)
             PeerSources.request(j.addr, code, "GET", path).let { PeerReply(it.status, it.contentType, it.body) }
         }, host, cancelled = { j.cancel })
@@ -185,7 +196,7 @@ object PeerTransfers {
             val clock = BlockClock(System.currentTimeMillis(), BlockClock.WRITTEN_MS)
             val most = PeerNames.mostly(key, listing, clock)
             val versions = old?.versions?.get(key)?.takeIf { it.isNotEmpty() } ?: BlockLayer.entries.associate { l -> nameOf(l).let { it to (most[l] ?: current[it].orEmpty()) } }
-            val names = PeerNames(PeerSources.find(job.addr)?.device ?: job.addr, key, BlockLayer.entries.associateWith { l -> setOf(versions[nameOf(l)].orEmpty(), current[nameOf(l)].orEmpty()) })
+            val names = PeerNames(job.phone, key, BlockLayer.entries.associateWith { l -> setOf(versions[nameOf(l)].orEmpty(), current[nameOf(l)].orEmpty()) })
             val more = listOfNotNull(names.phoneKey to BlockLayer.entries.associate { nameOf(it) to "" }, key?.let { it to versions }).toMap()
             val new = Areas.Record(
                 id = area.id, name = record.name, area = area.withName(record.name), createdAt = System.currentTimeMillis(), state = "partial", source = f?.server, error = NOT_FINISHED,

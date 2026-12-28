@@ -361,16 +361,16 @@ class PeerBlocksTest {
     @Test
     fun whatTheScreensSay() {
         assertEquals("Update Dystopo on this phone to get maps from the other one", PeerServe.UPDATE_HERE)
-        val row = mapOf("id" to "x", "bytes" to 420_000_000L, "detail" to 15, "dataMs" to 1_793_700_000_000, "whole" to true)
+        val row = mapOf("id" to "x", "bytes" to 420L shl 20, "detail" to 15, "dataMs" to 1_793_700_000_000, "whole" to true)
         assertEquals("Map area 2 · 420 MB · detail to zoom 15 · data from 3 Nov 2026", PeerTransfers.offerLine(2, row, ZoneOffset.UTC))
         assertEquals("Map area 1", PeerTransfers.offerLine(1, emptyMap()))
-        assertEquals("Rainier: 300 of 420 MB", PeerTransfers.jobLine("running", "Rainier", false, 300_000_000, 420_000_000, null))
-        assertEquals("Rainier: waiting for the other phone… 200 kB of 420 MB", PeerTransfers.jobLine("waiting", "Rainier", false, 200_000, 420_000_000, null))
-        assertEquals("Rainier: stopped. 300 of 420 MB kept.", PeerTransfers.jobLine("stopped", "Rainier", false, 300_000_000, 420_000_000, null))
+        assertEquals("Rainier: 300 of 420 MB", PeerTransfers.jobLine("running", "Rainier", false, 300L shl 20, 420L shl 20, null))
+        assertEquals("Rainier: waiting for the other phone… 200 kB of 420 MB", PeerTransfers.jobLine("waiting", "Rainier", false, 200L shl 10, 420L shl 20, null))
+        assertEquals("Rainier: stopped. 300 of 420 MB kept.", PeerTransfers.jobLine("stopped", "Rainier", false, 300L shl 20, 420L shl 20, null))
         assertEquals("Rainier: on this phone", PeerTransfers.jobLine("done", "Rainier", true, 1, 1, null))
         assertEquals("Pixel 6: Update Dystopo on that phone to get maps from this one", servedLine("Pixel 6", 0, 0, older = true))
         assertEquals("Pixel 6: Update Dystopo on that phone to get maps from this one (3 tiles)", servedLine("Pixel 6", 0, 3, older = true))
-        assertEquals("Pixel 6: map areas, 12 MB; 1 tile", servedLine("Pixel 6", 12_000_000, 1, older = false))
+        assertEquals("Pixel 6: map areas, 12 MB; 1 tile", servedLine("Pixel 6", 12L shl 20, 1, older = false))
         assertEquals("A phone: connected", servedLine(null, 0, 0, older = false))
     }
 }

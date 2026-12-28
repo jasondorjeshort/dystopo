@@ -359,12 +359,8 @@ internal const val OLDER_THERE = "Update Dystopo on that phone to get maps from 
 /** T586: on the phone that asks, under an older app. Its tiles still draw this phone's map. */
 internal const val OLDER_HERE = "Update Dystopo on the other phone to get maps from it"
 
-internal fun mb(bytes: Long): String = when {
-    bytes < 1_000_000 -> "${(bytes + 999) / 1000} kB"
-    bytes < 10_000_000 -> "%.1f MB".format(java.util.Locale.ROOT, bytes / 1e6)
-    bytes < 1_000_000_000 -> "${bytes / 1_000_000} MB"
-    else -> "%.1f GB".format(java.util.Locale.ROOT, bytes / 1e9)
-}
+/** A size as Offline maps shows it: the same area reads the same on both screens. */
+internal fun mb(bytes: Long): String = io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList.sizeText(bytes)
 
 /**
  * T78: maps from nearby phones. "Use its maps" adds the phone in the fields as a map source. T586: each lists its map areas, without name or place,
@@ -422,13 +418,13 @@ private fun PeerMapsSection(tick: Any?, addr: String, code: String) {
 @Composable
 private fun PeerAreaRow(p: PeerSources.Peer, row: Map<String, Any?>, run: (() -> String?) -> Unit) {
     val id = row["id"] as String
-    val number = PeerTransfers.number(p.addr, id)
-    val job = PeerTransfers.of(p.addr, id)
+    val number = PeerTransfers.number(p.id, id)
+    val job = PeerTransfers.of(p.id, id)
     val line = job?.let { PeerTransfers.jobLine(it.state, it.name ?: "Map area $number", it.whole, it.doneBytes, it.totalBytes, it.error) } ?: PeerTransfers.offerLine(number, row)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        BasicText(line, Modifier.weight(1f), style = TextStyle(color = if (job?.state == "failed") Bad else Ink, fontSize = 14.sp))
+        BasicText(line, Modifier.weight(1f).padding(end = 8.dp), style = TextStyle(color = if (job?.state == "failed") Bad else Ink, fontSize = 14.sp))
         when {
-            job?.active == true -> Chip("Stop") { PeerTransfers.cancel(p.addr, id) }
+            job?.active == true -> Chip("Stop") { PeerTransfers.cancel(p.id, id) }
             job?.state != "done" || !job.whole -> Chip("Get") { run { PeerSources.area(p.addr, id); null } }
         }
     }
