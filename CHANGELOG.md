@@ -4,8 +4,11 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+## v0.1.61-alpha (2026-12-28)
+
 ### 2026-12-28
 
+- T617: An area counted anew keeps its "Routes: ready" [`upgrade` of 2026-12-28; before the block alpha]
 - T616: `upgrade` allows the heading's size its small change too [its run of 2026-12-28; before the block alpha]
 - T612: The start with many blocks, measured, and its two slower stages [the sweep of 2026-12-27; before the block alpha]
 

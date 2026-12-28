@@ -537,6 +537,7 @@ skips are run by hand.
 **Interacts with:** T615 (the count this follows).
 **Done when:** tests red first: a count after the graph was built, before it, while it builds, and a kill between the count and what follows; a graph that is truly stale stays so; a debug build updated from v0.1.60 on an emulator, network off, says "Routes: ready" after the move and the count, before any route is asked, and still after a cold start, with no search run and no graph built by the count; CI green.
 **Checks:** none
+**Status:** merged 2026-12-28 (830755209), MERGE WITH NOTES after one FIX. Accepted against the goal's words: one search run may follow a new size, which builds nothing. Follow-ups: with the network on the row says "Routes: not built" for 1 to 2 s while the old graph is taken over ("building" would be true); no test drives the calls from the count, Remove and the opening, nor the real piece check; the look runs on the thread that looks up routes, so a large area could delay a route by seconds (by reading, not measured); the write of a mark can overwrite a Cancel that falls between its read and its write.
 
 ## Beside the waves: the home site
 
