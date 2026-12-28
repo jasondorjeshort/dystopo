@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-27
 
+- T614: A route refused for want of memory says again what to do [a step back from v0.1.60, the reruns of 2026-12-27; before the block alpha]
 - T615: An area's size is true once its map has moved into blocks [the release build's upgrade run of 2026-12-27; before the block alpha]
 - T613: A drive that ends where no major road reaches is made again [a step back from v0.1.60, the sweep of 2026-12-27; before the chain's merge]
 - T611: An area on an offline map asks for nothing the map has, and counts itself by what it asks [the sweep of 2026-12-27]

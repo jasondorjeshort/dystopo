@@ -512,6 +512,7 @@ skips are run by hand.
 **Interacts with:** T612 (merges after the chain too, other files).
 **Done when:** tests red first, for foot, bike and car; the line fits the card at font scale 2.0 without being cut; on a device `area-routes` green, its frame `area-routes-apart-hike` looked at; the new strings are in the report.
 **Checks:** none
+**Status:** merged 2026-12-27 (62d83a8ea), MERGE WITH NOTES. Follow-ups: "try again in a minute" cannot help where a map can never be prepared; after a server's death a map's row says "Downloading" for about 40 s while the pill says "Server offline" (the read's timeout, as in v0.1.60 by reading); `upgrade`, `network` and `two-maps` run again before the block alpha.
 
 ### T615. An area's size is true once its map has moved into blocks [the release build's upgrade run of 2026-12-27; before the block alpha]
 **Goal:** after an update from v0.1.60 an area's row says what the phone holds for it. Now `bytes` is counted by the area's own pass, which can run in the middle of the move, and nobody counts again when the move ends: a row read 75 MB (56 MB before the update) where the phone held about 113 MB. The move's end counts each area it touched once more; a move or a count cut by a kill is made good at the next start; an area nothing was moved for is not written.
