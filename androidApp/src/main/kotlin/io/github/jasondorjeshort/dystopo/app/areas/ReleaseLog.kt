@@ -292,7 +292,7 @@ internal class ReleaseLog<L : Any>(
 
 /**
  * T573a: deletes or cuts in [store] what [e] names and no area wants now ([freeBlocks]), and with a file's area its trunk files, each whole and
- * only once no other area wants a tile that lies in it; whether nothing is left of it. What another area still wants of the file, its trunk or a
+ * only once no other area wants a tile that lies in it and (T585) in no other file; whether nothing is left of it. What another area still wants of the file, its trunk or a
  * block, keeps the entry open: it goes in the run after nobody wants it any more. [onChunk] hears the blocks' tiles. [plan] is made from the list as it is at each call, its generation the count of the list's last save.
  */
 internal fun freeNamed(store: BlockStore, e: ReleaseLog.Entry, plan: () -> BlockPlan, lock: Any, onChunk: (deleted: Int, total: Int) -> Unit = { _, _ -> }): Boolean {
@@ -304,7 +304,9 @@ internal fun freeNamed(store: BlockStore, e: ReleaseLog.Entry, plan: () -> Block
         val now = plan()
         val wanted = now.wanted
         if (wanted != null && now.generation >= e.generation && now.ownWanted(owner) == null) {
-            val used = wanted.walk().filter { (k, _) -> k.isTrunk }.flatMap { (k, _) -> store.copies(k) }.filter { it.inTrunkFile }.mapTo(HashSet()) { it.id.substringBeforeLast('#') }
+            val used = wanted.walk().filter { (k, _) -> k.isTrunk }.map { (k, _) -> store.copies(k) }
+                .filter { all -> all.none { !it.staged && it.copy.depth != null && !(it.inTrunkFile && it.meta.owner == owner) } } // T585: after "Update from" the new area has its own
+                .flatten().filter { it.inTrunkFile }.mapTo(HashSet()) { it.id.substringBeforeLast('#') }
             store.delete(trunks().map { it.id } - used)
         }
     }

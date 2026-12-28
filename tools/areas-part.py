@@ -5073,7 +5073,8 @@ def step_import_area(ctx):
         return next((a for a in ctx.ask("/areas/files")["areas"] if a["id"] == area), None)
 
     def rows():
-        return sorted((x for x in ctx.ask("/areas/rows", timeout=120)["rows"] if x.get("recordId")), key=lambda x: x["name"])
+        """The user's own areas; not the country's roads, which come with a new download."""
+        return sorted((x for x in ctx.ask("/areas/rows", timeout=120)["rows"] if x.get("recordId") and x.get("section") == "yours"), key=lambda x: x["name"])
 
     def tiles(area):
         """The tiles that the store has of the area's files."""
@@ -5193,11 +5194,12 @@ def step_import_area(ctx):
         new = ctx.until("the area in the file's place", lambda: next((x["recordId"] for x in rows() if x["recordId"] != area), None), 60)
 
         def replaced():
+            """The new area whole and the file's gone. By the row: the last job is the country's roads by then."""
+            row = next((x for x in rows() if x["recordId"] == new), {})
             least.append(len(ctx.blocks()))
-            return note(area) is None and at_rest(ctx.ask("/areas/download"))
-        d = ctx.whole(new, "Update from")
-        ctx.until("the end of the file's map", replaced, 300, 0.5)
-        r["update"] = {"action": action, "whole": d["state"] == "done", "left": note(area), "old": tiles(area), "names": [x["name"] for x in rows()], "least": min(least),
+            return row if row.get("state") == "Saved" and note(area) is None and at_rest(ctx.ask("/areas/download")) else None
+        row = ctx.until("the new area in the file's place, whole", replaced, 600, 0.5)
+        r["update"] = {"action": action, "whole": row["stateLine"] is None, "left": note(area), "old": tiles(area), "names": [x["name"] for x in rows()], "least": min(least),
                        "fetched": server_tiles(ctx.server) - before, "tiles": len(ctx.blocks())}
         time.sleep(1.0)
         r["frames"].append(ctx.window("import-updated"))

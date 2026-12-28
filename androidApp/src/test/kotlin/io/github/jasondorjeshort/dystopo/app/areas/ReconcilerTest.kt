@@ -363,7 +363,7 @@ class ReconcilerTest {
          * [f] is about to be deleted. By the list as the disk has it: a file nobody wants goes when a release names its block; else each tile
          * that is wanted lies in another file. A saved one also leaves a saved copy that is no worse: as deep as is wanted, of no lower rank and
          * no older version, unless it did not have all that is wanted, or its dataset was given up. A trunk file goes with its area alone, and
-         * only when nobody wants a tile that lies in it.
+         * only when nobody wants a tile that lies in it and in no other saved file.
          */
         private fun watch(f: File) {
             val name = BlockName.parse(f.name) ?: return
@@ -373,7 +373,7 @@ class ReconcilerTest {
             if (name.trunkFile) {
                 val owner = store.all().first { of(it) == f }.meta.owner
                 assertTrue(list.none { it.id == owner } && releases.open.any { it.owner == owner }, "$label: the trunk file of $owner goes, and no release says so")
-                val used = alone(f) { s -> kept.walk().map { it.first }.filter { k -> k.isTrunk && s.copies(k).any { it.inTrunkFile } }.toList() }
+                val used = alone(f) { s -> kept.walk().map { it.first }.filter { k -> k.isTrunk && s.copies(k).any { it.inTrunkFile } && store.copies(k).none { h -> !h.staged && h.copy.depth != null && !(h.inTrunkFile && h.meta.owner == owner) } }.toList() }
                 assertEquals(emptyList(), used, "$label: the trunk file of $owner goes, and these are wanted")
                 return
             }
@@ -2355,6 +2355,28 @@ class ReconcilerTest {
         val saved = p.store.all().filter { !it.staged }
         assertEquals(listOf("s/osm@v1" to keyOf("t/osm@v1/12/660/1440.pbf")), saved.filter { it.copyName.startsWith("s/") }.map { it.copyName to it.key })
         assertEquals(asked(a).walk().count(), saved.size)
+    }
+
+    /** T585: "Update from ..." of a file's area: once the area in its place is whole, the file's trunk goes too, and a tile that did not come keeps it. */
+    @Test
+    fun aFilesTrunkGoesOnceTheAreaInItsPlaceHasItsOwn() {
+        for (fails in listOf(false, true)) {
+            val w = World().apply { public = true; schema = MapSchema.PUBLIC }
+            val p = phone(w)
+            w.unpack(p, "f", a)
+            w.givenUp = setOf("hash")
+            val trunk = asked(a).walk().map { it.first }.first { it.isTrunk && it.layer == BlockLayer.MAP }
+            if (fails) w.failing += "${trunk.z}/${trunk.x}/${trunk.y}.pbf"
+            p.add(a)
+            p.tap("a")
+            p.rest()
+            p.removeFile("f")
+            p.rest()
+            assertEquals(if (fails) listOf<String?>("f") else emptyList(), p.state().getValue("files"), "fails: $fails")
+            assertEquals(if (fails) 1 else 0, p.releases.open.size)
+            assertTrue(p.store.copies(trunk).isNotEmpty())
+            if (!fails) p.assertMet("in the file's place")
+        }
     }
 
     // ---- With its threads ----
