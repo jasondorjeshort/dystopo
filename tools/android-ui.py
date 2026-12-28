@@ -4269,9 +4269,95 @@ def stores_as_root(dev, areas_part):
     return areas_part.tiles_on_disk(p.stdout)
 
 
-def moved_area_problems(before, now, rows_before, rows_after):
-    """What the upgrade did wrong to a downloaded area (tools/test_android_ui.py): [now] is areas-part's `kept`."""
+AREA_NAME = r"^Around here"  # the area the upgrade part downloads
+
+
+def sheet_rows(texts):
+    """The lines of Offline maps from "Your areas" on: the map behind the sheet has its own, and is another one after the upgrade."""
+    return texts[texts.index("Your areas"):] if "Your areas" in texts else texts
+
+
+def row_size(rows):
+    """The size the downloaded area's closed row gives, as its text."""
+    name = next((i for i, t in enumerate(rows) if re.match(AREA_NAME, t)), len(rows))
+    return next((t for t in rows[name + 1:] if re.fullmatch(r"\d+(?:\.\d+)? (kB|MB|GB)", t)), None)
+
+
+def told_bytes(opened):
+    """(the size an opened area's row gives, as its text; in bytes; whether it says that all of it is here) of "56 MB downloaded (about ...) · 100% on this phone"."""
+    for t in opened:
+        m = re.match(r"((\d+(?:\.\d+)?) (kB|MB|GB)) downloaded\b", t)
+        if m:
+            return m[1], float(m[2]) * {"kB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30}[m[3]], "100% on this phone" in t
+    return None, None, False
+
+
+def area_bytes(loose, blocks):
+    """The bytes the phone holds for the area: every map and elevation tile in a block, or loose before the move ({path: bytes} of store_listing), but the
+    roads for long routes, which are all the map's zoom 7. After the move what lies loose was looked at, and is no area's: [loose] is then empty."""
+    n = 0
+    for path, size in loose.items():  # <server>/<route>@<version>/<z>/<x>/<y>.<ext>
+        p = path.split("/")
+        n += size if len(p) == 5 and (p[1].startswith("dem@") or p[1].startswith("osm@") and p[2] != "7") else 0
+    for path, size in blocks.items():  # <layer>/<copy>/<z>-<x>-<y>_...
+        p = path.split("/")
+        n += size if len(p) == 3 and (p[0] == "dem" or p[0] == "osm" and not p[2].startswith("7-")) else 0
+    return n
+
+
+ROW_FOLDS = ("\u25b8", "\u25be")  # a row reads: its name, its state if it has one, this mark, its details, its size
+
+
+def row_states(before, after):
+    """T576: a whole and current row says nothing where it said "Saved". The rows of [before] and [after] (sheet_rows) held to each other by
+    name: (what is wrong, [before] without its rows' "Saved", [after] likewise). "Saved" may go when nothing stands in its place; a row that
+    says another state than before is wrong."""
+    out, gone, seen = [], set(), {}
+    for i, t in enumerate(before):
+        if t not in ROW_FOLDS or i == 0:
+            continue
+        saved = before[i - 1] == "Saved" and i > 1
+        name = before[i - 2] if saved else before[i - 1]
+        if saved:
+            gone.add(i - 1)
+        seen[name] = nth = seen.get(name, 0) + 1  # two rows of one name: the first held to the first
+        at = [j for j, u in enumerate(after) if u == name]
+        if len(at) < nth:
+            continue  # the row itself is gone: a lost line
+        rest = after[at[nth - 1] + 1:]
+        fold = next((j for j, u in enumerate(rest) if u in ROW_FOLDS), 1)  # a row the screen's edge cuts: its next line
+        now = [u for u in rest[:fold] if u != "Saved"]
+        if now:
+            out.append(f"the row {name!r} says {', '.join(now)!r}" + (" where it said 'Saved'" if saved else ", and said nothing before"))
+    return out, [t for i, t in enumerate(before) if i not in gone], [t for i, t in enumerate(after) if not (t == "Saved" and after[i + 1:i + 2] and after[i + 1] in ROW_FOLDS)]
+
+
+def without_size(rows, size):
+    """[rows] without [size] in the downloaded area's own row alone: from its mark to the next row's."""
+    name = next((i for i, t in enumerate(rows) if re.match(AREA_NAME, t)), None)
+    folds = [i for i, t in enumerate(rows) if name is not None and i > name and t in ROW_FOLDS] + [len(rows)] * 2
+    at = next((i for i in range(folds[0], folds[1]) if rows[i] == size), None)
+    return [t for i, t in enumerate(rows) if i != at]
+
+
+def moved_area_problems(before, now, rows_before, rows_after, sizes=None):
+    """What the upgrade did wrong to a downloaded area (tools/test_android_ui.py): [now] is areas-part's `kept`. [sizes]: the area's opened row
+    and what the phone holds of it, {"was": text, "says": text, "row": the closed row's size, "bytes": n, "held": n, "whole": bool}."""
     out = []
+    rows_before, rows_after = sheet_rows(rows_before), sheet_rows(rows_after)
+    if sizes:
+        if not sizes["says"]:
+            out.append("the area's opened row gives no size")
+        elif abs(sizes["bytes"] - sizes["held"]) > 0.05 * sizes["held"]:
+            out.append(f"the area's row says {sizes['says']}, the phone holds {sizes['held'] / (1 << 20):.0f} MB for it")
+        if sizes["says"] and sizes["row"] != sizes["says"]:
+            out.append(f"the area's row says {sizes['row']} closed and {sizes['says']} opened")
+        if not sizes["whole"]:
+            out.append("the area's opened row does not say 100% on this phone")
+        # The area's own size is held to the phone's above, not to the older build's count; another row's of the same text stays.
+        rows_before, rows_after = without_size(rows_before, sizes["was"]), without_size(rows_after, sizes["row"])
+        states, rows_before, rows_after = row_states(rows_before, rows_after)
+        out += states
     if before < 200:
         out.append(f"the previous build holds {before} tiles: no area")
     if now["lost"] or now["changed"]:
@@ -4301,8 +4387,12 @@ def upgraded_area(dev, args, new_apk, names):
         nodes = dev.nodes()
         png = dev.screencap(frame)[0]
         texts = [t.strip() for t in dev.texts(nodes) if t.strip()]
+        dev.tap_text(AREA_NAME, timeout=5)  # its opened row: the size, and how much of it is here
+        time.sleep(1.5)
+        opened = [t.strip() for t in dev.texts(dev.nodes()) if t.strip()]
+        dev.screencap(frame + "-opened")
         close_sheet(dev)
-        return texts, png
+        return texts, opened, png
 
     def still(what, read, timeout, quiet=20):
         """[read]'s answer once it has stayed the same for [quiet] seconds."""
@@ -4328,17 +4418,21 @@ def upgraded_area(dev, args, new_apk, names):
         if not line or not line.startswith("Connected"):
             return fail(f"Settings > Sources: {line}")
         open_map(dev, *PARADISE, 13, cold=True)
+        card, _ = dev.wait_for("^Not now$", 10)  # "Not now" lasts one session: with no map yet the cold start shows the card again, over the middle
+        if card:
+            dev.tap(card)
         time.sleep(5)  # the link's camera move ends before the press
         w, h, _ = screen(dev)
         long_press(dev, w // 2, h // 2)
         dev.tap_text("^Download around here$", timeout=15)
         dev.tap_text("^Download$", timeout=60)  # there once the sizes are known
         n = still("the area's tiles", lambda: len(store_listing(dev, STORE_NEW)), 900)
-        texts, png = rows("upgrade-area-before")
+        texts, opened, png = rows("upgrade-area-before")
         if any(re.match(AREA_MOVING, t) for t in texts):
             return fail(f"the area is not finished: {texts[:20]}")
-        st.update(before=stores_as_root(dev, areas_part), rows=texts)
-        return {"ok": True, "server": line, "tiles": n, "rows": texts[:40], "png": png}
+        st.update(before=stores_as_root(dev, areas_part), rows=texts, was=told_bytes(opened)[0])
+        held = area_bytes(store_listing(dev, STORE_NEW), store_listing(dev, f"/data/data/{PACKAGE}/{areas_part.BLOCKS}"))
+        return {"ok": True, "server": line, "tiles": n, "size": {"says": st["was"], "held": held}, "rows": sheet_rows(texts)[:40], "opened": sheet_rows(opened)[:40], "png": png}
 
     def moved():
         if st.get("skip"):
@@ -4353,10 +4447,12 @@ def upgraded_area(dev, args, new_apk, names):
         blocks = f"/data/data/{PACKAGE}/{areas_part.BLOCKS}"
         still("the move", lambda: (len(store_listing(dev, blocks)), len(store_listing(dev, STORE_NEW))) if store_listing(dev, blocks) else None, 900)
         seconds = round(time.time() - t0)
-        texts, png = rows("upgrade-area-after")
+        texts, opened, png = rows("upgrade-area-after")
         now = areas_part.kept(st["before"], stores_as_root(dev, areas_part))
-        bad = moved_area_problems(len(st["before"]), now, st["rows"], texts)
-        return {"ok": not bad, "tiles": now, "seconds": seconds, "rows": texts[:40], "png": png, **({"error": "; ".join(bad)} if bad else {})}
+        says, told, whole = told_bytes(opened)
+        sizes = {"was": row_size(sheet_rows(st["rows"])), "row": row_size(sheet_rows(texts)), "says": says, "bytes": told, "held": area_bytes({}, store_listing(dev, blocks)), "whole": whole}
+        bad = moved_area_problems(len(st["before"]), now, st["rows"], texts, sizes)
+        return {"ok": not bad, "tiles": now, "seconds": seconds, "size": sizes, "rows": sheet_rows(texts)[:40], "opened": sheet_rows(opened)[:40], "png": png, **({"error": "; ".join(bad)} if bad else {})}
     return [("area-previous", previous), ("area-moved", moved), ("area-alive", lambda: alive_and_clean(dev))]
 # end T572b
 
@@ -4774,11 +4870,26 @@ class StallProxy:
         self.conns = []
         self.closed = False
         self.log = []  # T511: one entry per relayed connection, {at, up, down, error}: what reached the server and the phone
+        self.rate = None  # bytes a second to the phone, over every connection; None: no limit
+        self.sent = {}  # bytes to the phone by the path asked for (the query left out)
+        self.pace, self.free = threading.Lock(), 0.0
         threading.Thread(target=self._accept, daemon=True).start()
 
     def stats(self, last=8):
         """T511: the connections relayed so far (count) and the last few, each with its bytes up and down."""
         return {"connections": len(self.log), "last": [dict(e) for e in self.log[-last:]]}
+
+    def sent_of(self, prefix):
+        """The bytes relayed to the phone for the paths that begin with [prefix]."""
+        return sum(n for p, n in list(self.sent.items()) if p.startswith(prefix))
+
+    def _wait_turn(self, n):
+        rate = self.rate
+        if rate:
+            with self.pace:
+                self.free = max(self.free, time.time()) + n / rate
+                until = self.free
+            time.sleep(max(0.0, until - time.time()))
 
     def arm(self, prefix):
         self.stalled.clear()
@@ -4804,6 +4915,7 @@ class StallProxy:
             return
         self.conns += [c, u]
         stall = {"on": False}
+        asked = {"path": ""}
 
         def up():
             try:
@@ -4816,6 +4928,8 @@ class StallProxy:
                         e["first"] = line[:120]
                     e["up"] += len(b)
                     parts = line.split(" ")
+                    if len(parts) >= 3 and parts[2].startswith("HTTP/"):
+                        asked["path"] = parts[1].split("?")[0]
                     if self.armed and len(parts) >= 2 and parts[1].startswith(self.armed):
                         stall["on"], self.armed = True, None
                     u.sendall(b)
@@ -4825,7 +4939,7 @@ class StallProxy:
         def down():
             try:
                 while True:
-                    b = u.recv(65536)
+                    b = u.recv(16384 if self.rate else 65536)
                     if not b:
                         break
                     if stall["on"]:
@@ -4834,8 +4948,10 @@ class StallProxy:
                         self.stalled.set()
                         self.release.wait()
                         return
+                    self._wait_turn(len(b))
                     c.sendall(b)
                     e["down"] += len(b)
+                    self.sent[asked["path"]] = self.sent.get(asked["path"], 0) + len(b)
             except OSError as x:
                 e["error"] = e["error"] or f"down: {x}"
             finally:
@@ -4869,7 +4985,28 @@ class StallProxy:
 def throttle(dev, speed, delay):
     a = dev.adb("emu", "network", "speed", speed, check_ok=False).strip()
     b = dev.adb("emu", "network", "delay", delay, check_ok=False).strip()
-    return {"speed": speed, "delay": delay, "accepted": a.startswith("OK") and b.startswith("OK")}
+    return {"speed": speed, "delay": delay, "accepted": a.startswith("OK") and b.startswith("OK"), "answers": [a[:200], b[:200]]}
+
+
+DOWNLOAD_BYTES_S = 400_000  # the network part's limit in its own proxy: the emulator's let 109 MB through in seconds
+
+
+def progress_seen(nodes, height):
+    """The texts on screen that tell a download's progress: "Downloading: 3.1 MB of 104.1 MB", "Downloading 3%"."""
+    return [n["text"] for n in nodes if re.match(r"^Downloading\b.*\d", n["text"] or "") and n["bounds"] and n["bounds"][3] - n["bounds"][1] >= 20 and n["bounds"][3] <= height]
+
+
+def progress_moved(reads):
+    """Whether a progress on the screen went up between two [reads]: one that stands at "Downloading 0%" is none. MB and percent each to its own kind."""
+    was = {}
+    for r in reads:
+        for t in r["told"]:
+            n = re.search(r"\d+(?:\.\d+)?", t)
+            kind, v = "%" if "%" in t else "MB", float(n[0])
+            if v > was.setdefault(kind, v):
+                return True
+            was[kind] = min(was[kind], v)
+    return False
 
 
 # T222's "Download stopped: the connection dropped." as well as the older failure lines.
@@ -4882,6 +5019,8 @@ RETRY_START_S = 60
 PACKS_CHIP = r"^(Packs|Offline maps)$"
 ADD_FOLD = r"^[▸▾] More ways to add a map$"
 FROM_SERVER = r"^([▸▾] )?From server$"
+PACK_PATH = "/out/"  # the server's address of a map's file
+ROW_STATE = r"^(Downloading|Waiting|Paused|Saved|Not finished|Download stopped)"
 
 
 def pack_saved(texts, saved_before=0):
@@ -4954,33 +5093,45 @@ def part_network(args):
         d, nodes = packs_screen()
         if not d:
             return fail("no Download button in Offline maps > From server", texts=dev.texts(nodes)[:25])
+        if proxy:
+            proxy.rate = DOWNLOAD_BYTES_S
+        saved_before = dev.texts(nodes).count("Saved")
+        base = proxy.sent_of(PACK_PATH) if proxy else 0
+        height = screen(dev)[1]
         dev.tap(d)
         t0 = time.time()
-        seen = None
+        seen, reads = None, []  # one read of the screen: seconds from the tap, MB the proxy has relayed of the map, what it says of progress
+        got = lambda: round((proxy.sent_of(PACK_PATH) - base) / 1e6, 1) if proxy else None
         while time.time() - t0 < 120:
-            n = dev.find(r"^Downloading: [\d.]+ MB")
-            if n:
-                mb = float(re.search(r"([\d.]+) MB", n["text"]).group(1))
-                seen = n["text"]
-                if mb >= args.kill_after_mb:
-                    break
-            time.sleep(0.5)
+            nodes = dev.nodes()
+            told = progress_seen(nodes, height)
+            reads.append({"s": round(time.time() - t0, 1), "mb": got(), "told": told, "rows": [t for t in dev.texts(nodes) if re.match(ROW_STATE, t)][:4]})
+            seen = told[0] if told else seen
+            if pack_saved(dev.texts(nodes), saved_before):
+                return fail("the download ended before the kill: the limit did not hold", throttle=st["throttle"], reads=reads, proxy=proxy and proxy.stats())
+            m = re.search(r"^Downloading: ([\d.]+) MB", seen or "")
+            if (got() if proxy else float(m.group(1)) if m else 0.0) >= args.kill_after_mb and time.time() - t0 >= 12:
+                break
+            time.sleep(0.3)
         else:  # T511: the host's and the guest's state while it stalls, before the frame
-            return fail(f"the download did not reach {args.kill_after_mb} MB in 120 s (last: {seen})", proxy=proxy and proxy.stats(),
-                        stall=stall_evidence(dev, "download-killed", (args.proxy_port, target_port)))
+            return fail(f"the download did not reach {args.kill_after_mb} MB in 120 s (last: {seen}, {got()} MB relayed)", throttle=st["throttle"], reads=reads,
+                        proxy=proxy and proxy.stats(), stall=stall_evidence(dev, "download-killed", (args.proxy_port, target_port)))
         srv.kill()
-        killed_at = seen
+        killed_at, killed_mb = seen, got()
         n, nodes = dev.wait_for(FAILED, args.fail_timeout)
         png = dev.screencap("download-killed")[0]
         alive = app_pid(dev)
-        ok = bool(n) and bool(alive)
-        return {"ok": ok, "throttle": st["throttle"], "killedAt": killed_at, "message": n and n["text"], "png": png,
-                **({} if ok else {"error": "no failure shown after the server died" if alive else "the app died",
+        told = progress_moved(reads)  # somewhere on the screen, without a scroll
+        ok = bool(n) and bool(alive) and told
+        return {"ok": ok, "throttle": st["throttle"], "killedAt": killed_at, "killedMb": killed_mb, "reads": reads, "message": n and n["text"], "png": png,
+                **({} if ok else {"error": "the app died" if not alive else "no failure shown after the server died" if not n else f"the download's progress did not go up on the screen (last: {killed_at})",
                                    "texts": dev.texts(nodes)[:25]})}
 
     def retry_download():
         srv.start()
         throttle(dev, "full", "none")
+        if proxy:
+            proxy.rate = None
         dev.wait_for("^(Download|Resume|Retry)$", 20)
         # T438: once the area has a row of its own under "Your areas", the catalog's row sits below the sheet's edge: its
         # button is dumped cut to the edge, and a tap at its centre reached nothing, so the retry never started (the red
@@ -6448,7 +6599,10 @@ AREA_ROUTES_PAIRS = (
     ("drive", (46.7399, -121.8263), (46.7703, -121.6846)),  # the edge pair
 )
 DISC_TOO_DENSE = "This end is in a part of the map too dense to route on this phone now; move the end or try again"  # AreaRouting.DISC_TOO_DENSE
-AREA_NEEDS_MEMORY = f"Routes in {AREA_ROUTES_NAME} need more memory than this phone has free"  # RouteSession.buildEndedLine, a build the heap guard refused
+# RouteSession.buildEndedLine, a build the heap guard refused; T614: with the way out of a hike (RoutesOnUse's PLAN_CLOSER_OR_DRIVE)
+AREA_NEEDS_MEMORY = (f"Routes in {AREA_ROUTES_NAME} need more memory than this phone has free. "
+                     "Plan between closer points, or plan it as a drive on the major roads")
+AREA_PLAN_AS_DRIVE = "Plan as a drive"  # LongRoutes.PLAN_AS_DRIVE, the card's button
 AREA_ROUTES_APART_CAP = 77_000_000  # a guard cap that leaves Paradise and Longmire small discs that do not join
 LONG_MISSING = "Long routes need the major roads between here and there. Get them in Offline maps."  # T448: LongRoutes.ROADS_MISSING_SENTENCE
 LONG_OFFER = r"^Roads for long routes: Get \(about [\d.]+ (MB|GB)\)$"  # T448: LongRoutes.offerLine
@@ -6486,6 +6640,61 @@ def _area_routes_state(srv, aid, wait_s=0):
         time.sleep(1)
 
 
+def line_shown(readings):
+    """T614, pure (test_android_ui.py): whether every part of a text in a scrolling card was on the screen, from `readings` of it:
+    {"scroll": the card's scroll, "bounds": the text's as clipped (`GET /semantics`), "size": its own, all px}. A part is
+    where it lies in the unscrolled card; a text cut at the side is never whole."""
+    parts, height = [], 0
+    for r in readings:
+        (x0, y0, x1, y1), (w, h) = r["bounds"], r["size"]
+        if h > 0 and y1 > y0 and x1 - x0 >= w - 1:
+            parts.append((r["scroll"] + y0, r["scroll"] + y1))
+            height = max(height, h)
+    if not parts:
+        return False
+    parts.sort()
+    first, end = parts[0]
+    for a, b in parts:
+        if a > end + 1:
+            return False
+        end = max(end, b)
+    return end - first >= height - 1
+
+
+def _card_line_at_font2(dev, args, srv, line, button, shot):
+    """T614: the route card's `line` and `button` at font scale 2.0: the card scrolled from where it stands to its end by
+    short swipes, a frame at each stop (`<shot>`, `<shot>-2`, ...). Puts the font scale back."""
+    font = dev.shell("settings", "get", "system", "font_scale", check_ok=False).strip()
+    seen, fixed, out = {line: [], button: []}, [], {"frames": []}
+    try:
+        dev.shell("settings", "put", "system", "font_scale", "2.0")
+        time.sleep(4)
+        for i in range(12):
+            card = _rs_layout(srv)
+            scroll, end = card.get("routeCardScrollPx") or 0, card.get("routeCardScrollMaxPx") or 0
+            _, sem = srv.call("GET", "/semantics?tree=merged")
+            out["fontScale"] = (sem or {}).get("fontScale")
+            for w in (sem or {}).get("windows") or []:
+                for n in w.get("merged") or []:
+                    if n.get("text") in seen:
+                        seen[n["text"]].append({"scroll": scroll, "bounds": n["boundsPx"], "size": n["sizePx"]})
+            fixed.append(line_shown(seen[button][-1:]))  # the actions stay in view, or scroll with the rest: whole at one stop
+            out["frames"].append(dev.screencap(shot + (f"-{i + 1}" if i else ""))[0])
+            out["scroll"] = [scroll, end]
+            box = (card.get("routeCard") or {}).get("bodyPx")
+            if scroll >= end or not box:
+                break
+            x, mid, d = box[2] - 6, (box[1] + box[3]) // 2, (box[3] - box[1]) // 4  # at the thumb's edge, half the body a swipe
+            dev.shell("input", "swipe", str(x), str(mid + d), str(x), str(mid - d), "800")
+            time.sleep(1.5)
+    finally:
+        dev.shell(debug.screen_restore_command(args.serial, "font_scale", font), check_ok=False)
+        time.sleep(4)
+    out.update(line=seen[line], lineWhole=line_shown(seen[line]), buttonWhole=any(fixed))
+    out["ok"] = out.get("fontScale") == 2.0 and out["lineWhole"] and out["buttonWhole"]
+    return out
+
+
 def area_routes_step(dev, args):
     """T432 (ADR 0073, layer A): routes in an area kept as tiles with no pack (the Rainier pack off, the area seeded from its
     tiles at full detail with its elevation). Paradise to Longmire by car and on foot and the edge pair route on the area's
@@ -6495,8 +6704,9 @@ def area_routes_step(dev, args):
     partitions (the densest partition's estimate, `peakPartitionBytes`, is admitted) and the drive routes on it in full detail
     (layer `area`); one byte under the densest partition's estimate the drive routes on end discs (layer `disc` with their
     `radiusM`); at AREA_ROUTES_APART_CAP the discs do not join: a drive is joined across B and, with no roads row, says LONG_MISSING with the Get (T448); a hike says that
-    the routes are being built, then AREA_NEEDS_MEMORY (reason `area-not-built`); with a 1 MB cap the card says DISC_TOO_DENSE. Frames: each route's card
-    (`area-routes-drive`, `-hike`, `-edge`, `-partitioned`, `-disc`, `-apart`, `-dense`) and the area's row in Offline maps (`area-routes-row`)."""
+    the routes are being built, then AREA_NEEDS_MEMORY with its way out (reason `area-not-built`, `ended` `refused`) and the button
+    AREA_PLAN_AS_DRIVE, both whole at font scale 2.0 too (T614); with a 1 MB cap the card says DISC_TOO_DENSE. Frames: each route's card
+    (`area-routes-drive`, `-hike`, `-edge`, `-partitioned`, `-disc`, `-apart`, `-apart-hike`, `-apart-hike-font2`, `-dense`) and the area's row in Offline maps (`area-routes-row`)."""
     def body(fx):
         srv, area = fx["srv"], fx["area"]
         out = {"pack": fx["pack"], "seeded": {k: area.get(k) for k in ("id", "copied", "outsidePack", "bytes", "ms", "network")}}
@@ -6602,16 +6812,24 @@ def area_routes_step(dev, args):
         _, st = srv.call("GET", "/route/status")
         # The answer comes while the area's build goes on, and says so; once that is refused the card says why, and the route is not
         # planned again (GraphBuildsTest: "said, not planned").
-        n, _nodes = dev.wait_for("^" + re.escape(AREA_NEEDS_MEMORY) + "$", 60)
+        n, nodes = dev.wait_for("^" + re.escape(AREA_NEEDS_MEMORY) + "$", 60)
         first = {"reason": (r or {}).get("reason"), "message": (r or {}).get("message")}
         _, st = srv.call("GET", "/route/status")
         did = (((st or {}).get("areaRouting") or {}).get("replan") or {}).get("card") or {}
         _, now = srv.call("GET", "/route")
         r = (now or {}).get("failure") or {}
         out["apartHike"] = {"code": code, "first": first, "reason": (r or {}).get("reason"), "message": (r or {}).get("message"),
-                            "build": did.get("end"), "did": did.get("did"), "shown": bool(n), "png": dev.screencap("area-routes-apart-hike")[0]}
+                            "ended": r.get("ended"), "build": did.get("end"), "did": did.get("did"), "shown": bool(n),
+                            "button": bool(dev.find("^" + AREA_PLAN_AS_DRIVE + "$", nodes)),
+                            "actions": [x.get("id") for x in ((now or {}).get("card") or {}).get("actions") or []],
+                            "png": dev.screencap("area-routes-apart-hike")[0]}
         if code != 422 or first["reason"] != "area-building" or (r or {}).get("reason") != "area-not-built" or (r or {}).get("message") != AREA_NEEDS_MEMORY or not n or (did.get("end"), did.get("did")) != ("refused", "said"):
             errors.append(f"the discs apart (a hike): {out['apartHike']}")
+        if r.get("ended") != "refused" or not out["apartHike"]["button"] or "planAsDrive" not in out["apartHike"]["actions"]:  # T614
+            errors.append(f"the refused hike offers no drive: {out['apartHike']}")
+        big = out["apartHike"]["font2"] = _card_line_at_font2(dev, args, srv, AREA_NEEDS_MEMORY, AREA_PLAN_AS_DRIVE, "area-routes-apart-hike-font2")
+        if not big["ok"]:
+            errors.append(f"the refused hike's card at font scale 2.0: {big}")
         srv.call("POST", "/route/clear")
         srv.call("POST", "/route/guard?maxBytes=1048576")
         srv.call("POST", "/route/areas/reset?files=1")

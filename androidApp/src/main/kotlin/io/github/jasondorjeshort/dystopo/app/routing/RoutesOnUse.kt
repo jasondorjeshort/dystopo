@@ -1103,11 +1103,30 @@ fun stillPreparingLine(done: Int, total: Int): String = preparingLine(done, tota
 
 private const val ONCE_READY = "; this route is planned once they are ready"
 
-/** Pure, tested: the card's line once the building of a route's pieces has ended without them ([buildEndedLine]'s, for no one map). */
-fun askEndedLine(how: GraphBuilds.End, found: Boolean): String = when {
+/**
+ * T614: the end of a line that says the memory was refused, by whether another route is an answer ([refusedWayOut]). No "close other apps":
+ * what is short is this app's own heap, whose limit the phone sets for each app.
+ */
+internal const val TRY_LATER = "; try again in a minute"
+internal const val PLAN_CLOSER = ". Plan between closer points"
+internal const val PLAN_CLOSER_OR_DRIVE = "$PLAN_CLOSER, or plan it as a drive on the major roads"
+
+/**
+ * T614, pure, tested: what to do about a route in [mode] whose pieces the memory was refused for, in the words of [DISCS_APART] and
+ * [GRAPH_TOO_LARGE]. [failed]: why it found no way on what there is; null: there was nothing to plan on. Where its ends had a network each
+ * that did not join, closer ends share one, and a drive crosses between them ([LongRoutes]); where an end had none, a drive has none there either.
+ */
+fun refusedWayOut(mode: TravelMode, failed: RouteFailure?): String = when {
+    failed !in RouteStop.UNJOINED -> TRY_LATER
+    mode == TravelMode.DRIVE -> PLAN_CLOSER
+    else -> PLAN_CLOSER_OR_DRIVE
+}
+
+/** Pure, tested: the card's line once the building of a route's pieces has ended without them ([buildEndedLine]'s, for no one map). T614: [wayOut]: [refusedWayOut]. */
+fun askEndedLine(how: GraphBuilds.End, found: Boolean, wayOut: String = TRY_LATER): String = when {
     found -> WAY_UNBUILT
     how == GraphBuilds.End.CANCELLED -> "Preparing routes was cancelled; plan the route again to go on"
-    how == GraphBuilds.End.REFUSED -> "Preparing routes needs more memory than this phone has free"
+    how == GraphBuilds.End.REFUSED -> "Preparing routes needs more memory than this phone has free$wayOut"
     else -> "Routes here could not be prepared"
 }
 

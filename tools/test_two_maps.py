@@ -336,6 +336,15 @@ assert part.t368_assertions({}) == []
 t368_bad = {"phases": [ph(1, started=24, landed=20, inFlight=4, recent=[{"ended": "style changed"}], refreshes=1, serves="rainier-wide"), ph(0, started=3)]}
 whats = sorted(f["what"] for f in part.t368_assertions({"t368": t368_bad}))
 assert whats == sorted(["T368:fetch-behind", "T368:refresh", "T368:holdings-on", "T368:upgraded", "T368:setting-off-fetched"]), whats
+assert [part.t368_phase_red(p) for p in t368_good["phases"] + t368_bad["phases"]] == [False, False, True, True]
+seen = []
+said = lambda errors, ago: {"fetcher": {"errors": errors, "msSinceFailure": ago, "lastError": "unreachable: x", "backoffMs": 5000, "backoffSkips": 15}}
+for on, now in ((said(0, None), 100.0), (None, 101.0), (said(1, 500), 102.0), (said(1, 1500), 103.0), (said(3, 200), 104.0)):
+    part.t368_failure(seen, on, now)
+assert [(f["at"], f["errors"]) for f in seen] == [(101.5, 1), (103.8, 3)] and seen[0]["lastError"] == "unreachable: x", seen
+stub = part.t356_stub()[0]
+assert stub.request_queue_size == 128
+stub.shutdown()
 # end T368
 
 # T359's block: the chip, the button, search and the first-run rule against GET /holdings, the network off and on.

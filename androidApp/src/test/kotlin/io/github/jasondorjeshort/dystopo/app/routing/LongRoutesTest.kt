@@ -206,6 +206,18 @@ class LongRoutesTest {
         assertEquals(listOf("tryCrow", "cancel"), CardActions.of("failed", canTryCrow = true).map { it.id })
     }
 
+    /** T614: the card's line names the drive once the memory was refused, and its action is there with it. */
+    @Test
+    fun aRouteRefusedTheMemoryOffersTheDrive() {
+        fun ended(how: GraphBuilds.End, why: RouteFailure = RouteFailure.NOT_CONNECTED) = LongRoutes.notBuilt(RouteResult.Failed(why, AREA_BUILDING, mapOf("reason" to "area-building")), "line", how)
+        val refused = ended(GraphBuilds.End.REFUSED)
+        assertEquals(listOf("line", "area-not-built", "refused"), listOf(refused.message, refused.details["reason"], refused.details["ended"]))
+        for (mode in listOf(TravelMode.HIKE, TravelMode.BIKE)) assertTrue(LongRoutes.offersDrive(mode, refused), "$mode")
+        assertFalse(LongRoutes.offersDrive(TravelMode.DRIVE, refused))
+        assertFalse(LongRoutes.offersDrive(TravelMode.HIKE, ended(GraphBuilds.End.CANCELLED)), "planned again, it is built")
+        assertFalse(LongRoutes.offersDrive(TravelMode.HIKE, ended(GraphBuilds.End.REFUSED, RouteFailure.START_OFF_NETWORK)), "the line names no drive")
+    }
+
     @Test
     fun noRouteFailureAdvisesASmallerArea() {
         // The owner: "how would download a smaller area help with routing across the country?"

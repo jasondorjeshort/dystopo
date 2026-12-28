@@ -1085,7 +1085,12 @@ def t356_stub():
                 return self.reply(200, t356_png(*(int(g) for g in m.groups())), "image/png")
             return self.reply(404)
 
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    class Stub(ThreadingHTTPServer):
+        # The map asks for a view's tiles at once; with the default queue of 5 a connect waited up to 1.6 s on a quiet PC, and the app
+        # gives a connect 3 s, then skips the server for 5 s and fails every fetch that waits.
+        daemon_threads, request_queue_size = True, 128
+
+    srv = Stub(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, srv.server_address[1], log
 
@@ -1227,11 +1232,24 @@ def t356_assertions(table):
 # onlineDetail) read first and put back. It reads the clock only in its waits (the refresh is held until the camera rests and
 # the batch settles: up to 60 s for `behind.dem` to show nothing in flight or waiting and no refresh running); it depends on
 # no earlier part, only on the fixture this part installed.
-def t368_behind(dev, max_s=60.0):
+# When a check of a phase fails, the phase keeps why its fetches did (`fetcher`: `lastError`, `recentErrors`, `backoffSkips`; `failures`:
+# when the app noted a failed request, read once a second) and the emulator's log since the phase's restart (raw/t368-detail<n>-logcat.txt).
+def t368_failure(seen, on, now):
+    """Adds to `seen` the failed request `/online`'s answer `on` tells of, if it is a new one: the PC's time of it, the text, the counts."""
+    f = get(on, "fetcher") or {}
+    if f.get("msSinceFailure") is None or (seen and seen[-1]["errors"] == f.get("errors")):
+        return
+    seen.append({"at": round(now - f["msSinceFailure"] / 1000.0, 1), "errors": f.get("errors"), "lastError": f.get("lastError"),
+                 "backoffMs": f.get("backoffMs"), "backoffSkips": f.get("backoffSkips")})
+
+
+def t368_behind(dev, max_s=60.0, failures=None):
     t0 = time.time()
     b = None
     while time.time() - t0 < max_s:
         _, on, _ = dev.call("/online")
+        if failures is not None:
+            t368_failure(failures, on, time.time())
         b = get(on, "behind") or {}
         d = b.get("dem") or {}
         # T467: and none deferred (`deferred`: fetches waiting for the launch's map to be fully loaded); on a busy host the map took
@@ -1261,12 +1279,15 @@ def t368_collect(dev, raw_dir):
             dev.call("/camera?lat=46.85&lon=-121.76&zoom=9&bearing=0", "POST")
             time.sleep(2.0)
             dev.call("/online/cache/clear", "POST", timeout=120)
+            since = fx.ad.device_now(dev.exe, dev.serial)
             dev.restart()
             time.sleep(4.0)
             _, b0, _ = dev.call("/online")
             _, pre, _ = dev.call("/stats/requests?limit=1")
             dev.call(f"/camera?lat={lat}&lon={lon}&zoom=14&bearing=0", "POST")
-            b = t368_behind(dev)
+            failures = []
+            b = t368_behind(dev, failures=failures)
+            _, on1, _ = dev.call("/online")
             _, req, e1 = dev.call("/stats/requests?limit=1500")
             _, h, e2 = dev.call(f"/holdings?z=14&lat={lat}&lon={lon}")
             before = get(b0, "behind", "dem") or {}
@@ -1276,7 +1297,8 @@ def t368_collect(dev, raw_dir):
                   "failed": (d.get("failed") or 0) - (before.get("failed") or 0), "inFlight": d.get("inFlight"), "waiting": d.get("waiting"),
                   "refreshes": (d.get("refreshes") or 0) - (before.get("refreshes") or 0),
                   "recent": [r for r in ((b or {}).get("recent") or []) if r.get("ended") or r.get("skipped")][-4:],
-                  "serves": get(h, "dem", "serves")}
+                  "serves": get(h, "dem", "serves"), "failures": failures,
+                  "fetcher": {k: get(on1, "fetcher", k) for k in ("errors", "backoffSkips", "lastError", "recentErrors")}}
             req = req or {}
             new = (req.get("lines") or [])[-max(0, req.get("total", 0) - (pre or {}).get("total", 0)):]
             _, cx, cy = t356_tile(15, lat, lon)
@@ -1293,6 +1315,11 @@ def t368_collect(dev, raw_dir):
                 with open(os.path.join(raw_dir, f"t368-detail{detail}.json"), "w", encoding="utf-8", newline="\n") as fh:
                     json.dump({"behind": b, "holdings": h, "z15": seen}, fh, indent=1)
             out["phases"].append(ph)
+            if raw_dir and t368_phase_red(ph):
+                _, text = dev.adb("logcat", "-d", "-v", "time", *(("-t", since) if since else ()), timeout=60)
+                ph["logcat"] = f"t368-detail{detail}-logcat.txt"
+                with open(os.path.join(raw_dir, ph["logcat"]), "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(text)
     except Exception as e:
         out["error"] = f"{type(e).__name__}: {e}"[:300]
     finally:
@@ -1304,6 +1331,11 @@ def t368_collect(dev, raw_dir):
             out["restoreError"] = f"{type(e).__name__}: {e}"[:300]
         srv.shutdown()
     return out
+
+
+def t368_phase_red(ph):
+    """True when a check of this one phase fails (the other phase's absence is none of its own)."""
+    return any(f["what"] != "T368:phases" for f in t368_assertions({"t368": {"phases": [ph]}}))
 
 
 def t368_assertions(table):

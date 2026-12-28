@@ -909,7 +909,22 @@ assert ui.area_route_ends(_st) == ([("disc", 5000.0), ("area", None)], [{"area":
 assert ui.area_route_ends(None) == ([], []) and ui.area_route_ends({"areaRouting": {}}) == ([], [])
 assert len(ui.AREA_ROUTES_PAIRS) == 3 and ui.DISC_TOO_DENSE.startswith("This end is in a part of the map too dense")
 print("test_android_ui (T432): ok")
-assert ui.AREA_NEEDS_MEMORY == "Routes in Rainier tiles need more memory than this phone has free" and 70_000_000 < ui.AREA_ROUTES_APART_CAP < 80_000_000  # T432 FIX
+assert ui.AREA_NEEDS_MEMORY.startswith("Routes in Rainier tiles need more memory than this phone has free. ") and 70_000_000 < ui.AREA_ROUTES_APART_CAP < 80_000_000  # T432 FIX
+# T614: the refused hike's way out and its button are the app's words; a line in a scrolling card is whole when its parts are.
+with open(os.path.join(_app, "routing", "RoutesOnUse.kt"), encoding="utf-8") as _f:
+    _ro = _f.read()
+_closer = re.search(r'const val PLAN_CLOSER = "([^"]+)"', _ro).group(1)
+_drive = re.search(r'const val PLAN_CLOSER_OR_DRIVE = "\$PLAN_CLOSER([^"]+)"', _ro).group(1)
+assert ui.AREA_NEEDS_MEMORY == "Routes in Rainier tiles need more memory than this phone has free" + _closer + _drive
+with open(os.path.join(_app, "routing", "LongRoutes.kt"), encoding="utf-8") as _f:
+    assert f'const val PLAN_AS_DRIVE = "{ui.AREA_PLAN_AS_DRIVE}"' in _f.read()
+def _at(scroll, top, bottom, right=900):
+    return {"scroll": scroll, "bounds": [50, top, right, bottom], "size": [850, 300]}
+assert ui.line_shown([_at(0, 1000, 1300)]) and not ui.line_shown([]) and not ui.line_shown([_at(0, 1000, 1200)])
+assert ui.line_shown([_at(0, 1100, 1300), _at(150, 1000, 1250)])  # its first 200 px, then its last 250
+assert not ui.line_shown([_at(0, 1200, 1300), _at(350, 1000, 1250)])  # 50 px between the two never seen
+assert not ui.line_shown([_at(0, 1000, 1300, right=700)]) and not ui.line_shown([_at(0, 1300, 1300)])  # cut at the side; clipped away
+print("test_android_ui (T614): ok")
 # T578d: the guard's caps come from a build that measured the block of Paradise and Longmire, not from one a route had built it for.
 def _caps_area(x, tiles, dense, whole, status="ready"):
     return {"status": status, "guard": {"size": {"tiles": tiles, "estimateBytes": whole}},
@@ -1623,6 +1638,18 @@ try:
     _s = _px.stats()
     assert _s["connections"] == 1 and _s["last"][0]["first"] == "GET /packs/rainier.pmtiles HTTP/1.1", _s
     assert _s["last"][0]["up"] > 0 and _s["last"][0]["down"] == len(_got), _s
+    assert _px.sent_of("/packs/") == len(_got) and _px.sent_of("/dem/") == 0, _px.sent
+    _px.rate, _t = 100_000, time.time()  # the limit is one for every connection: 30 kB at 100 kB/s, in three turns
+    _turns = [_th.Thread(target=_px._wait_turn, args=(10_000,)) for _ in range(3)]
+    [x.start() for x in _turns], [x.join() for x in _turns]
+    assert 0.25 < time.time() - _t < 2, time.time() - _t
+    _row = lambda text, top, bottom: {"text": text, "bounds": [0, top, 500, bottom]}
+    assert ui.progress_seen([_row("Downloading 3%", 100, 140), _row("Downloading: 3.1 MB of 104.1 MB", 2390, 2430), _row("Downloading: 1 MB of 2 MB", 2390, 2400),
+                             _row("Saved", 200, 240), _row("Downloading", 300, 340)], 2400) == ["Downloading 3%"]
+    # Progress is one that goes up: a row that stands at 0 %, one that falls and a single reading are none, and MB is not held to percent.
+    for _told, _up_ in ((["Downloading 0%", "Downloading 1%"], True), (["Downloading 0%"] * 5, False), (["Downloading 4%", "Downloading 2%"], False), (["Downloading 3%"], False),
+                        ([], False), (["Downloading 2%", "Downloading: 3.1 MB of 104.1 MB"], False), (["Downloading: 3.1 MB of 104.1 MB", "Downloading: 4 MB of 104.1 MB"], True)):
+        assert ui.progress_moved([{"s": 1, "told": []}] + [{"s": 2, "told": [t]} for t in _told]) is _up_, _told
 finally:
     _px.close()
     _up.close()
@@ -2176,6 +2203,39 @@ for _after, _bad in (("91 MB", 0), ("Downloading 90 MB", 1), ("70 MB", 1)):
 for _was, _now, _bad in (("100% on this phone", "91% on this phone", 1), ("930 tiles", "929 tiles", 1), ("930 tiles, 90 MB", "930 tiles, 88 MB", 0), ("930 tiles, 90 MB", "929 tiles, 90 MB", 1),
                          ("25 December", "24 December", 1), ("1.5 GB", "1.4 GB", 0), ("1.5 GB", "1.1 GB", 1), ("1.0 GB", "1020 MB", 0), ("900 kB", "1.2 MB", 0)):
     assert len(ui.moved_area_problems(930, _kept, [_was], [_now])) == _bad, (_was, _now)
+# The map behind the sheet is another one after the upgrade. "Saved" may go only where the opened row says that all is here, and the area's size is held to
+# what the phone has of it, 5 % either way; any other line lost is a red by its name.
+_opened = "113 MB downloaded (about 65 MB planned) \u00b7 100% on this phone"
+assert ui.told_bytes(["Zooms z8-15", _opened]) == ("113 MB", 113 * (1 << 20), True)
+assert ui.told_bytes(["31 MB downloaded (about 65 MB planned) \u00b7 70% on this phone"])[2] is False and ui.told_bytes(["26 MB"]) == (None, None, False)
+_sheet = ["Scale 2 mi", "Download this area", "Your areas", "Around here Dec 27, 2026", "Saved", "\u25b8", "Full detail \u00b7", "56 MB", "Off", "Downloaded by the app",
+          "Roads for long routes", "Saved", "\u25b8", "26 MB", "World overview (built in)"]
+_after = ["Scale 0.2 mi", "Your areas", "Around here Dec 27, 2026", "\u25b8", "Full detail \u00b7", "113 MB", "Off", "Downloaded by the app",
+          "Roads for long routes", "\u25b8", "26 MB", "World overview (built in)", "\u25b8", "1.7 MB"]
+assert ui.row_size(ui.sheet_rows(_sheet)) == "56 MB" and ui.row_size(_after) == "113 MB" and ui.row_size(["Your areas", "26 MB"]) is None
+_sizes = {"was": "56 MB", "row": "113 MB", "says": "113 MB", "bytes": 113 * (1 << 20), "held": 118_900_000, "whole": True}
+assert ui.moved_area_problems(930, _kept, _sheet, _after, _sizes) == []
+for _change, _rows, _says in (({"says": "75 MB", "row": "75 MB", "bytes": 75 * (1 << 20)}, ["75 MB" if t == "113 MB" else t for t in _after], "says 75 MB, the phone holds 113 MB"), ({"whole": False}, _after, "100% on this phone"),
+                              ({}, [t for t in _after if t != "Roads for long routes"], "lost lines: ['Roads for long routes']"), ({"says": None, "bytes": None}, _after, "gives no size"),
+                              ({"row": "75 MB"}, ["75 MB" if t == "113 MB" else t for t in _after], "says 75 MB closed and 113 MB opened")):
+    _got = ui.moved_area_problems(930, _kept, _sheet, _rows, {**_sizes, **_change})
+    assert _got and any(_says in g for g in _got) and len(_got) == 1, (_says, _got)
+# Each row is held to itself: "Saved" may go when nothing stands in its place, another state there is red by name, in the roads' row as in the area's.
+_put = lambda rows, name, *more: [u for t in rows for u in ((t, *more) if t.startswith(name) else (t,))]
+for _name in ("Roads", "Around here"):
+    _got = ui.moved_area_problems(930, _kept, _sheet, _put(_after, _name, "Not finished"), _sizes)
+    assert len(_got) == 1 and _name in _got[0] and "says 'Not finished' where it said 'Saved'" in _got[0], _got
+    assert ui.moved_area_problems(930, _kept, _sheet, _put(_after, _name, "Saved"), _sizes) == []
+_got = ui.moved_area_problems(930, _kept, _put(_sheet, "World", "\u25b8"), _put(_after, "World", "Waiting"), _sizes)
+assert len(_got) == 1 and "World overview (built in)" in _got[0] and "'Waiting', and said nothing before" in _got[0], _got
+# Only the area's own row may have another size: a roads row of the area's old size keeps it, or is red.
+_same = ["56 MB" if t == "26 MB" else t for t in _sheet]
+assert ui.moved_area_problems(930, _kept, _same, ["56 MB" if t == "26 MB" else t for t in _after], _sizes) == []
+for _rows in ([t for t in _after if t != "26 MB"], _after):
+    _got = ui.moved_area_problems(930, _kept, _same, _rows, _sizes)
+    assert len(_got) == 1 and "lost lines: ['56 MB']" in _got[0], _got
+assert ui.area_bytes({"h/dem@v/13/1/2.png": 5, "h/osm@v/7/1/2.pbf": 100, "h/osm@v/14/1/2.pbf": 7, "h/contours@v/9/1/2.pbf": 100},
+                     {"dem/k/13-1-2_15_15_1.dyb1": 11, "osm/k/7-1-2_7_0_1.dyb1": 100, "osm/k/11-1-2_14_0_1.dyb1": 13, "staging/dem/x/y.dyb1": 100}) == 36
 _run = ui.Run()
 with contextlib.redirect_stderr(io.StringIO()) as _err:
     assert _run.step("survived", lambda: {"ok": True}) and _run.step("area-previous", lambda: {"ok": None, "skipped": "no --server"})
