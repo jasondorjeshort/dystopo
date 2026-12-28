@@ -250,7 +250,7 @@ that name, asks no source for it and shows it as not on the phone. A list that l
 
 "Update from ..." starts the new area first, takes the file's record off the list and notes the new area under `updating`. The
 file's datasets are then given up (`ReleaseLog`), so each block goes as its new one is committed; the rest goes when the new area is
-whole, or was removed.
+whole, or was removed. A trunk file goes once every tile of it that an area still wants lies in another saved file too.
 
 ## Why it is laid out so
 

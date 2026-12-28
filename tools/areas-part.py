@@ -4939,6 +4939,7 @@ def step_server_pieces(ctx):
 IMPORT_NAME = "t585"  # the map's name in the files' own names
 IMPORT_BY = {"dem": "T585 survey of the heights", "outdoors": "T585 survey of the paths"}  # who the made files name as their source, and nobody else does
 IMPORT_ZOOMS = {"dem": range(8, 14), "outdoors": range(8, 15)}  # elevation to z13, so that "Update from" has more to bring than it loses
+IMPORT_TRUNK = {"dem": 12, "outdoors": 10}  # down to these a file's tiles lie in its trunk file, which `/blocks?tiles=1` does not list
 IMPORT_DATE = "2026-11-05T00:00:00Z"
 IMPORT_ADDING = re.compile(r"Adding the file(: \d+%)?")
 
@@ -5010,7 +5011,7 @@ def import_area_problems(r):
     """What step import-area found that was not so."""
     bad = []
     f, again, other, cut = r["first"], r["again"], r["other"], r["cut"]
-    if f["accounts"] != [True, True] or f["copies"] != 2 or f["tiles"] != f["asked"]:
+    if f["accounts"] != [True, True] or f["copies"] != 2 or f["tiles"] != f["asked"] or f["trunks"] != 2:
         bad.append(f"after the import: {json.dumps(f)}")
     if [s for s in f["said"] if s and not IMPORT_ADDING.fullmatch(s)]:
         bad.append(f"while the file was added the row said {f['said']}")
@@ -5024,7 +5025,7 @@ def import_area_problems(r):
         bad.append(f"a truncated file: {json.dumps(cut)}")
     for when in ("later", "lost"):
         x = r[when]
-        if x["copies"] or x["gone"] != [True, True] or x["tiles"] != f["tiles"]:
+        if x["copies"] or x["gone"] != [True, True] or x["tiles"] != f["tiles"] or x["trunks"] != 2:
             bad.append(f"{when}: {json.dumps(x)}")
         if x["area"] != f["area"] or x["names"] != [IMPORT_NAME] or x["line"] is not None:
             bad.append(f"{when}: the list has {x['names']}, its line {x['line']!r}")
@@ -5041,7 +5042,7 @@ def import_area_problems(r):
     if not r["original"]:
         bad.append("the user's own file is not what it was")
     u = r["update"]
-    if u["left"] or u["old"] or u["names"] != [IMPORT_NAME] or not u["fetched"] or not u["whole"]:
+    if u["left"] or u["old"] or u["trunks"] or u["names"] != [IMPORT_NAME] or not u["fetched"] or not u["whole"]:
         bad.append(f"Update from: {json.dumps(u)}")
     if u["least"] < 1:
         bad.append("Update from: the ground had no map for a moment")
@@ -5077,9 +5078,13 @@ def step_import_area(ctx):
         return sorted((x for x in ctx.ask("/areas/rows", timeout=120)["rows"] if x.get("recordId") and x.get("section") == "yours"), key=lambda x: x["name"])
 
     def tiles(area):
-        """The tiles that the store has of the area's files."""
-        ids = {s["id"] for s in ctx.ask("/blocks", timeout=120)["sets"] if s["owner"] == area}
-        return sum(1 for k in ctx.blocks() if any(i in k for i in ids)) if ids else 0
+        """The tiles that the store has in blocks of the area's files."""
+        of = {s["dataset"] for s in ctx.ask("/blocks", timeout=120)["sets"] if s["owner"] == area}
+        return sum(1 for k in ctx.blocks() if any(f"/{d}/" in k for d in of))
+
+    def trunks():
+        b = ctx.ask("/blocks", timeout=120)
+        return sum(b[layer]["trunkFiles"] for layer in ("dem", "osm"))
 
     def added(area, what):
         """Waits for the first account of all its files; what its row said meanwhile."""
@@ -5097,7 +5102,7 @@ def step_import_area(ctx):
     def stands(area):
         n = note(area)
         row = next((x for x in rows() if x["recordId"] == area), {})
-        return {"area": area, "copies": n["copies"], "gone": [x["gone"] for x in n["archives"]], "tiles": tiles(area), "names": [x["name"] for x in rows()],
+        return {"area": area, "copies": n["copies"], "gone": [x["gone"] for x in n["archives"]], "tiles": tiles(area), "trunks": trunks(), "names": [x["name"] for x in rows()],
                 "line": row.get("stateLine")}
 
     def later(what, area):
@@ -5113,8 +5118,8 @@ def step_import_area(ctx):
             raise RuntimeError(f"the import: {err}")
         area = got["area"]
         n, said = added(area, "the file's first account")
-        r["first"] = {"area": area, "accounts": [bool(x["first"]) for x in n["archives"]], "copies": n["copies"], "said": said, "tiles": tiles(area),
-                      "asked": sum(len(tiles_under(11, 0, 0, z)) for z in IMPORT_ZOOMS.values())}
+        r["first"] = {"area": area, "accounts": [bool(x["first"]) for x in n["archives"]], "copies": n["copies"], "said": said, "tiles": tiles(area), "trunks": trunks(),
+                      "asked": sum(len(tiles_under(11, 0, 0, [z for z in zooms if z > IMPORT_TRUNK[role]])) for role, zooms in IMPORT_ZOOMS.items())}
         ctx.look(13)
         ctx.still()
         time.sleep(3)  # the credit line narrows 1.5 s after the camera's rest
@@ -5199,7 +5204,7 @@ def step_import_area(ctx):
             least.append(len(ctx.blocks()))
             return row if row.get("state") == "Saved" and note(area) is None and at_rest(ctx.ask("/areas/download")) else None
         row = ctx.until("the new area in the file's place, whole", replaced, 600, 0.5)
-        r["update"] = {"action": action, "whole": row["stateLine"] is None, "left": note(area), "old": tiles(area), "names": [x["name"] for x in rows()], "least": min(least),
+        r["update"] = {"action": action, "whole": row["stateLine"] is None, "left": note(area), "old": tiles(area), "trunks": trunks(), "names": [x["name"] for x in rows()], "least": min(least),
                        "fetched": server_tiles(ctx.server) - before, "tiles": len(ctx.blocks())}
         time.sleep(1.0)
         r["frames"].append(ctx.window("import-updated"))

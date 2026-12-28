@@ -462,7 +462,7 @@ $areasSteps = [ordered]@{
     'asks' = @{ s = 116; from = 'T573c' }
     'edit-shape' = @{ s = 300; from = 'est: T575, one area, three edits' }
     'list-states' = @{ s = 420; from = 'est: T576, four downloads, removals and frames' }
-    'import-area' = @{ s = 240; from = 'est: T585, a small file, four starts, one download' }
+    'import-area' = @{ s = 275; from = 'T585: 122 to 275 s in three runs' }
     'area-readers' = @{ s = 403; from = 'T567; T568 264 to 314' }
     'route-pieces' = @{ s = 114; from = 'T578c; 146 in a red run' }
     'server-pieces' = @{ s = 900; from = 'est: T583a, four circles with their routes and an offline map' }
