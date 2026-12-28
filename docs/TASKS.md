@@ -540,6 +540,15 @@ skips are run by hand.
 **Checks:** none
 **Status:** merged 2026-12-28 (830755209), MERGE WITH NOTES after one FIX. Accepted against the goal's words: one search run may follow a new size, which builds nothing. Follow-ups: with the network on the row says "Routes: not built" for 1 to 2 s while the old graph is taken over ("building" would be true); no test drives the calls from the count, Remove and the opening, nor the real piece check; the look runs on the thread that looks up routes, so a large area could delay a route by seconds (by reading, not measured); the write of a mark can overwrite a Cancel that falls between its read and its write.
 
+### T618. Offline maps shows its rows at once [a bug, the owner on v0.1.61-alpha, 2026-12-28; before the last alpha]
+
+**Goal:** the owner: "when I open the offline maps section, it takes...like 10 seconds...before anything shows". The sheet draws no row until `offlineMapInputs` has returned whole (`PacksScreen.kt`, `inputs` starts null at every opening), and that waits for each area's count: `Areas.coverage` (kept by nothing, counted anew at every poll), `Areas.savedShare` and `Areas.standing`. The phone holds a very large area whose download is unfinished. Rows come from the records at once, with name, detail and the size and state last known; counts fill in behind them, and a row whose count is under way says so rather than a wrong figure. A second opening starts from the last list. The counts of an unchanged area are kept, and the poll rests in proportion to what a count takes, as `AreaStandings` does.
+**First:** measure which count takes the time, on an emulator with at least 15,000 blocks and one unfinished area of that size (synthetic, or a public place); that is read from the code, not measured yet.
+**Owns:** `app/packs/PacksScreen.kt` (the load), `app/areas/AreasScreen.kt` (`offlineMapInputs`), `Areas.kt` (`coverage`, `savedShare`), `AreaStanding.kt`, `OfflineMapList.kt` (a row not counted yet), their tests; `tools/areas-part.py` (step `list-opens`). Cut from `main` after T585's merge; before T587.
+**Interacts with:** T585 (the same files, merges first); T587 and T589 (the pack rows go: they rebase on this).
+**Done when:** in that store the first rows are drawn within 1 s of the tap, on a first and on a second opening, and no row says a state that its finished count contradicts, but for "counting"; while the sheet stays open the counts take under a tenth of the time; the figures before and after are in the report; step `list-opens` checks the first; the frames of both moments are viewed.
+**Checks:** none beyond `check` and the step.
+
 ## Beside the waves: the home site
 
 ### T606. The home site behind a proxy on another machine, open to the LAN [the owner, 2026-12-25; not a wave 61 task]

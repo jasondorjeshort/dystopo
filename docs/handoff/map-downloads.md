@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-28 15:25, by D61 (main session, first checkout)
+Updated: 2026-12-28 15:50, by D61 (main session, first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 61 in `docs/TASKS.md`; on the first PC first `out/wave61-state.md` (gitignored; its last section "RESUME HERE" holds scripts, APKs, reviews, strings, agents)
 
@@ -15,7 +15,7 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 1. The owner's look at the alpha: T574's default detail, the new strings, what the loop changes (below).
 2. The cleanup chore's rest: worktrees and branches T583a (on `task/T616`), T583a-join, and AVDs `dystopo35-T578b`, `dystopo35-T583a`.
 3. T585 and T586 are being built (launched 2026-12-28), each on its branch.
-4. After them: T583b, T587, T589 to T591, T578e, the closing sweep, the last alpha. The sweep adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log; and the checks in the board's Later that were made weaker.
+4. After them: T618 (Offline maps stays blank about 10 s on the owner's phone; after T585), T583b, T587, T589 to T591, T578e, the closing sweep, the last alpha. The sweep adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log; and the checks in the board's Later that were made weaker.
 5. At the close: the update from the base (Hatchery `main` 8ff857e holds both carry-backs) and T595's follow-ups carried back. T608 (another session's) stays off `main` until the last alpha.
 6. Wave 62: this wave's bugs (the two ideas of 2026-12-26 on ground and shade, the route card's two gaps) and T604. The scan: the predictions due are in `docs/ideas/2026-12-11-adr-predictions-due-checklist.md`, the coordinator's to run.
 
