@@ -88,7 +88,7 @@ calling a sub-day 429 the day's limit, the request moves from the deprecated `/v
 
 | Item | Trigger |
 |---|---|
-| The `vessel` kind | The owner asks for ships and a feed passes the registry (Digitraffic, CC BY 4.0, covers Finnish waters only; no global keyless feed found, 2026-12-18) |
+| The `vessel` kind | The owner asks for ships and a feed passes the registry (corrected 2026-12-27: the 2026-12-18 note that no global keyless feed exists was wrong. Candidate: Open Waters AIS, https://openwaters.io/api/ais/, anonymous, `/v1/vessels?bbox=`, free open-source apps allowed, licence and credit per record; its AISHub share may not be passed on raw from 2027-01-01; coverage being measured. Fallback: Digitraffic, CC BY 4.0, Finnish waters only) |
 | The key row of section 7 (shape settled there) | The operators' answer (Owner actions), a 429 outside the day's count in the field, the 10 s measurement answering 429, or the feed requiring a key |
 | Two centres or a covering circle | A reader of the fix's aircraft while the views stand elsewhere |
 | A captioned share image | The owner asks for one tap in place of the system screenshot |
