@@ -523,6 +523,20 @@ skips are run by hand.
 **Checks:** none
 **Status:** merged 2026-12-27 (9e5eda479), MERGE WITH NOTES; its device proof, `upgrade` on a release build that holds it, is a gate of the block alpha. Follow-ups: a move that ends on a full phone counts nothing until it can go on; an area whose edge blocks grow through a neighbour's move is not counted again; no test drives the mover's waits (`BlockMoveWork.mayCount`); the job's network estimate counts ground already on the phone (`DownloadJobService.kt`).
 
+### T616. `upgrade` allows the heading's size its small change too [its run of 2026-12-28; before the block alpha]
+**Goal:** the step was red by itself: a size may be a tenth off, but "Downloaded by the app · 30 MB" has a no-break space before the unit and was held to the letter.
+**Owns:** `tools/android-ui.py` (`moved_area_problems`), `tools/test_android_ui.py`.
+**Interacts with:** none
+**Done when:** the test is red without the mend; `upgrade` with this tool green on a release APK of `main`, `area-alive` in it.
+**Checks:** none
+
+### T617. An area counted anew keeps its "Routes: ready" [`upgrade` of 2026-12-28; before the block alpha]
+**Goal:** after an update from v0.1.60 a saved area says "Routes: not built" though its routes are there and work offline. Its graph's mark holds the area's bytes (`AreaTiles.heldKey`), and T615's count writes new bytes, so a good graph reads as stale until the next route looks at it. A count of what was there all along makes neither the graph nor the search index stale: the row says "ready" throughout, nothing is built again, no search run follows.
+**Owns:** `app/routing/AreaRouting.kt` (its mark and state), `app/search/AreaTiles.kt`, `PlaceSearch.kt` where the key is held, `Areas.sized` in `Areas.kt`, `app/blocks/BlockMoveWork.kt` and `BlockMovePass.kt` (the count), their tests.
+**Interacts with:** T615 (the count this follows).
+**Done when:** tests red first: a count after the graph was built, before it, while it builds, and a kill between the count and what follows; a graph that is truly stale stays so; a debug build updated from v0.1.60 on an emulator, network off, says "Routes: ready" after the move and the count, before any route is asked, and still after a cold start, with no search run and no graph built by the count; CI green.
+**Checks:** none
+
 ## Beside the waves: the home site
 
 ### T606. The home site behind a proxy on another machine, open to the LAN [the owner, 2026-12-25; not a wave 61 task]
