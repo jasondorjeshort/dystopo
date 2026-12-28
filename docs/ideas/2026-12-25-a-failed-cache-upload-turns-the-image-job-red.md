@@ -12,3 +12,11 @@ since each one waits for a green head.
 
 The `gha` cache backend of `buildx` takes `ignore-error=true` in `cache-to` (`.github/workflows/ci.yml`, the image job). To
 check when building: that a build error still fails the job, and that the smoke steps after the build run.
+
+Plan: one small pass, one line. In `.github/workflows/ci.yml`, step "Build the image", `cache-to` becomes
+`type=gha,scope=server-image,mode=max,ignore-error=true`, with a comment that a lost cache costs time only. It is the only
+use of the `gha` cache backend in the workflows.
+Verify: a CI run of the task branch is green and its smoke steps after the build ran; on a throwaway branch a `RUN false` in
+`server/Dockerfile` still turns the job red (delete that branch after). A lost connection to the cache service cannot be made
+to happen on demand: the report says so.
+Out of scope: the `actions/cache` steps, and a limit on how long the upload may take. No open task of wave 61 owns `ci.yml`.
