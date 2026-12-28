@@ -4367,7 +4367,7 @@ def moved_area_problems(before, now, rows_before, rows_after, sizes=None):
 
     def close(a, b):
         """The same line, but a size, counted anew, may be a tenth or 1 MB off. A share, a count of tiles or a date is the same."""
-        size = r"(\d+(?:\.\d+)?) (kB|MB|GB)\b"
+        size = r"(\d+(?:\.\d+)?)[ \u00a0](kB|MB|GB)\b"  # the app's heading has a no-break space before the unit (T616)
         x, y = ([float(n) * {"kB": 1 / 1024, "MB": 1, "GB": 1024}[u] for n, u in re.findall(size, t)] for t in (a, b))
         return re.sub(size, "#", a) == re.sub(size, "#", b) and all(abs(p - q) <= max(1, 0.1 * p) for p, q in zip(x, y))
     lost = [t for t in rows_before if not any(close(t, u) for u in rows_after)]
