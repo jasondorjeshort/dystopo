@@ -116,7 +116,10 @@ fun Areas.remove(id: String, chunkDelayMs: Long = 0, ended: Set<String>? = null)
             }
         }
         val unheld = dropUnheld() // T95: and its tiles of an older version that no other area holds
-        if (entry != null) for (n in countedAnew(all(), entry.blocks, wantedBlocks)) countBytes(n)?.let { b -> update(n.id) { it.copy(bytes = b) } } // T576
+        if (entry != null) {
+            for (n in countedAnew(all(), entry.blocks, wantedBlocks)) countBytes(n)?.let { b -> update(n.id) { it.copy(bytes = b) } } // T576
+            io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.counted("a Remove") // T617
+        }
         // T434: a record that held z7 tiles (a roads row) leaves B's fingerprint: B is built again without them, or dropped.
         if (r.pack == null && r.area.osmZooms()?.contains(io.github.jasondorjeshort.dystopo.routing.RoadsLayer.ZOOM) == true) {
             runCatching { io.github.jasondorjeshort.dystopo.app.routing.AreaRouting.Roads.changed(app) }

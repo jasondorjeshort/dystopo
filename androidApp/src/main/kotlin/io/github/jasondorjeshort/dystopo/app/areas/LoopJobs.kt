@@ -33,6 +33,9 @@ internal class LoopJobs(private val progress: LoopProgress, private val app: Aro
 
         /** The loop may go on. */
         fun wake()
+
+        /** T617: a pass that asked nobody is over: it brought nothing, but may have written another size of its area. */
+        fun counted()
     }
 
     /** The area that the next one waits for: its routes are being built. */
@@ -62,7 +65,7 @@ internal class LoopJobs(private val progress: LoopProgress, private val app: Aro
     }
 
     fun ended(id: String, r: Areas.Record?, end: Reconciler.Ended) {
-        val u = under?.takeIf { it.job.id == id } ?: return
+        val u = under?.takeIf { it.job.id == id } ?: return if (r != null && end.silent) app.counted() else Unit
         val j = u.job
         try {
             if (r != null && end.reason == Reconciler.Reason.DONE && end.whole) finish(u, r)

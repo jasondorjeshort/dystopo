@@ -1,5 +1,8 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.app.blocks.MoveCounts
+import io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
+import io.github.jasondorjeshort.dystopo.app.routing.MarkLook
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
@@ -137,6 +140,35 @@ internal class LoopRecordsTest {
     private fun rec(state: String = "done", bytes: Long = 0L) = Areas.Record("a", "Rainier", box(), 5L, state = state, bytes = bytes, versions = if (state == "pending") emptyMap() else mapOf("home" to mapOf("osm" to "v0")))
     private fun phone(vararg r: Areas.Record) = Phone(Book().also { it.all = r.toList() })
     private val raise = Areas.Record.Raise(8, 12, 11, deferred = false)
+
+    /**
+     * T617: an area moved into blocks by a phone that is online. Its pass fetches nothing and writes another size, in the middle of the move or between
+     * its end and the count; then the count writes one more. After each the graph is looked at, and is current, though nothing was built.
+     */
+    @Test
+    fun aPassThatFetchesNothingAndTheCountLeaveTheGraphCurrent() {
+        for ((held, silent) in listOf(75L to true, 75L to false, 113L to true, 113L to false)) {
+            val p = phone(rec(bytes = 56).copy(tiles = 7))
+            val built = AreaRouting.BuildMark(AreaRouting.stampOf(p.book.one()), AreaRouting.BuildMark.BUILT, AreaRouting.GRAPH_FORMAT)
+            var mark = built
+            val looks = MarkLook({ p.book.all }, { mark }, { true }, { _, _, m -> mark = m }, { false }, { it.run() }, AreaRouting.GRAPH_FORMAT)
+            fun owed() = AreaRouting.graphNeeded(p.book.all, mapOf("a" to AreaRouting.GraphFiles(true, mark))).map { it.why }
+            p.app.held = LoopApp.Held(held, 7, 7)
+            assertNotNull(p.pass(Reconciler.Reason.DONE, fetched = 0, silent = silent))
+            assertEquals(held, p.book.one().bytes)
+            looks.run {}
+            assertEquals(emptyList(), owed(), "after the pass, $held, silent $silent")
+            p.book.update("a") { now -> MoveCounts.sized(now, now, MoveCounts.Size(113, 200)) { true }!! }
+            looks.run {}
+            assertEquals(113, p.book.one().bytes)
+            assertEquals(emptyList(), owed(), "after the count, $held, silent $silent")
+            // Killed before any look: the next start has the mark of before both, and looks once.
+            mark = built
+            assertEquals(listOf("stale"), owed())
+            MarkLook({ p.book.all }, { mark }, { true }, { _, _, m -> mark = m }, { false }, { it.run() }, AreaRouting.GRAPH_FORMAT).run {}
+            assertEquals(emptyList(), owed())
+        }
+    }
 
     @Test
     fun aListThatCannotBeReadIsNoList() {

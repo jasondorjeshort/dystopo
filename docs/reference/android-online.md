@@ -184,6 +184,10 @@ the walk over the areas, `BlockMoveWork.kt` its thread, gate and notification). 
   for is counted again (`MoveCounts`), on the mover's thread, with the app on the screen and no download, Remove or edit at work. Which are left to count is in
   `no_backup/blocks-move.json` (`owed`) before their first tile goes, so a kill leaves them to the next start and no other start counts any. The estimate beside
   the size (`Areas.plannedBytes`) is of the same ground: the blocks the area asks for, and what the blocks hold for it beyond those.
+  T617: the mark of an area's graph and the key the search was brought up to date by hold the area's bytes, so a new size leaves both behind, whoever counted
+  (this, a pass that found nothing to do, a neighbour's Remove). The graphs are then looked at (`routing/MarkLook.kt`): one whose pieces are all current gets
+  its mark at the new size, with nothing built and no notification, and its row says "Routes: ready" meanwhile; for another the notified build is asked. An
+  opening looks the same way first (`GET /areas/resume` `chain.build.lastAsk`: `looks first at ...`), so a kill between is made good. The search makes one run, which compares and builds no shard.
 - **The chip and a marked area**: it counts by its tiles (`AreaCopies.byTiles`), each square by the area's own ground in it, from z8 views on;
   so a whole area reads as held to its edge, and one that lost a block does not. Kept until the block store changes (`TiledAreas`).
 - **When**: from each opening, on its own thread in the background, one block at a time; on the screen it rests as long as the block took. It waits for a
