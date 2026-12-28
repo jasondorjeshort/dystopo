@@ -497,6 +497,7 @@ skips are run by hand.
 **Interacts with:** T611 (`Areas.kt`).
 **Done when:** `startup` green on a device, with a run before and after; the measuring build cannot reach a release (a test or the release workflow says so); the figures against 0.7 s for the listing are in the report, and what the first tile waits.
 **Checks:** none
+**Status:** merged 2026-12-28 (3d54d6462), MERGE WITH NOTES; `pending` mended, `tiles` not (78 and 79 ms, ceiling 78), so a sweep's `startup` can be red by `tiles` alone within a few ms: read it against this. Follow-ups: whether loading the classes of `tiles` ahead is worth keeping, as no gain shows; `online` triples with 200 areas; a mover that cannot be made is only a log line, `/debug/launch` should show it; `android-release.ps1` does not run `check-release-apks.sh`; a build of the measuring and the release type in one Gradle call is not refused (nothing leaks); `LaunchClassesTest` misses lazy values and initialisers; `StartupTrace.readStartInfo` failed once with UnsupportedOperationException on a release build.
 
 ### T613. A drive that ends where no major road reaches is made again [a step back from v0.1.60, the sweep of 2026-12-27; before the chain's merge]
 **Goal:** a drive between saved areas in touching blocks, whose end has no way from the major roads, gets its named straight line at the end again, as in v0.1.60 (US 12 to Paradise: 137.3 km then, refused "not connected" now, since T578b makes one map of blocks that hang together). The card names no map twice.

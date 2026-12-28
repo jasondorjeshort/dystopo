@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-28
+
+- T612: The start with many blocks, measured, and its two slower stages [the sweep of 2026-12-27; before the block alpha]
+
 ### 2026-12-27
 
 - T614: A route refused for want of memory says again what to do [a step back from v0.1.60, the reruns of 2026-12-27; before the block alpha]
