@@ -1,6 +1,6 @@
 # Map downloads
 
-Updated: 2026-12-28 05:25, by D61 (main session, first checkout)
+Updated: 2026-12-28 06:35, by D61 (main session, first checkout)
 Summary: active; the final map download design is ADR 0089; wave 61 builds it, one long wave with an alpha inside
 Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task.md` (first section), the `wave` skill, wave 61 in `docs/TASKS.md`; on the first PC first `out/wave61-state.md` (gitignored; its last section "RESUME HERE" holds scripts, APKs, reviews, strings, agents)
 
@@ -8,12 +8,14 @@ Resume: ADR 0089, `docs/reference/machines.md`, `docs/reference/verifying-a-task
 
 - **The chain and the three late tasks are merged:** the chain (28d395a7), T615 (9e5eda47, an area's true size after the move), T614 (62d83a8e, the refused route's advice), T612 (3d54d646, 2026-12-28, the start measured). No kept tile was lost in any run.
 - **T612's figures** (quiet PC, 2026-12-28): `pending` mended (17 and 26 ms, ceiling 43); `tiles` not (78 and 79, ceiling 78, 75 and 76 before), so a sweep's `startup` can be red by `tiles` alone. The block listing: 0.43 s at the slowest, bound 0.7.
-- T583a's agent runs the last gates on a RELEASE APK of `main` (its AVD `dystopo35-T583a`): `upgrade` with `area-previous`, `area-moved` and `area-alive`, then `two-maps`. `network` is met (6 of 6).
+- Gates of the block alpha, on a RELEASE APK of `main`: `network` met; `upgrade` met on 3d54d646 with T616's tool (213f9830; 1,890 tiles, 0 lost, the size right), once more when T617 is in. Routes work offline right after the update.
+- **T617** (an Opus agent, `task/T617`, no emulator): the row says "Routes: not built" though they work, when T615's count ends after the routes' work. Its device proof is T583a's agent's rig (`t2c`, debug builds, network off).
+- T583a's agent (AVD `dystopo35-T583a`) goes on: that line after a cold start, T615's kill, `two-maps`, the two looks by hand.
 - `two-maps`: T368 was red once at the step's own stub (its queue of 5, inferred). Red again with the queue of 128 means the app's 5 s skip of a server after one failed connect (`docs/ideas/2026-12-27-one-slow-connect-fails-every-tile-that-waits.md`).
 
 ## Next
 
-1. Judge the two runs. `upgrade` also looks at T615: the debug route's `move` reaches `done` with `toCount` 0, and a kill while it says `counting` is made good.
+1. T617: read, a judge, merge; then the offline update once more and `upgrade` on a release APK that holds it. Read `two-maps`.
 2. By hand: `search-other-server`, the Panorama during an Update. `asked-open` stays red by its own step.
 3. The block alpha (`release` skill). Its notes: a stopped area's row can fall from 79% to 70% after the update, nothing is lost; areas an older version saved show a larger size, the map around their edge counted now.
 4. T585, T586, T583b, T587, T589 to T591, T578e, the closing sweep, the last alpha. The sweep adds: the update from v0.1.60, a graph rebuild on a device, a two-phone run, nav-landscape, summit-log; and the checks in the board's Later that were made weaker.

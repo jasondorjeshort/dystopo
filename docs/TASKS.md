@@ -529,6 +529,7 @@ skips are run by hand.
 **Interacts with:** none
 **Done when:** the test is red without the mend; `upgrade` with this tool green on a release APK of `main`, `area-alive` in it.
 **Checks:** none
+**Status:** merged 2026-12-28 (213f98301), MERGE; `upgrade` green on the release APK of 3d54d6462, run once more with T617 in it before the block alpha.
 
 ### T617. An area counted anew keeps its "Routes: ready" [`upgrade` of 2026-12-28; before the block alpha]
 **Goal:** after an update from v0.1.60 a saved area says "Routes: not built" though its routes are there and work offline. Its graph's mark holds the area's bytes (`AreaTiles.heldKey`), and T615's count writes new bytes, so a good graph reads as stale until the next route looks at it. A count of what was there all along makes neither the graph nor the search index stale: the row says "ready" throughout, nothing is built again, no search run follows.

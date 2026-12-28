@@ -6,6 +6,7 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ### 2026-12-28
 
+- T616: `upgrade` allows the heading's size its small change too [its run of 2026-12-28; before the block alpha]
 - T612: The start with many blocks, measured, and its two slower stages [the sweep of 2026-12-27; before the block alpha]
 
 ### 2026-12-27
