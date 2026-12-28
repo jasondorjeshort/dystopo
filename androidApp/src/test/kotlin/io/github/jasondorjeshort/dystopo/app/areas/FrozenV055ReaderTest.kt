@@ -1,7 +1,6 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
 import io.github.jasondorjeshort.dystopo.app.PackSet
-import io.github.jasondorjeshort.dystopo.app.blocks.MoveCounts
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
@@ -153,13 +152,13 @@ class FrozenV055ReaderTest {
     fun aMovedAreaReads() {
         val area = AreaOfInterest(AreaShape.Box(-121.75, 46.77, -121.72, 46.8), 8, 14, "Paradise")
         val r = Areas.Record(area.id, "Paradise", area, 5, state = "done", source = "s", versions = mapOf("s" to mapOf("osm" to "v1")))
-        val moved = r.copy(moved = true, blocksOnly = true).let { MoveCounts.sized(it, it, MoveCounts.Size(9, 0)) { true }!! } // T617: counted too
+        val moved = r.copy(moved = true, blocksOnly = true)
         val old = V055.Record.parse(MiniJson.parseObject(MiniJson.encode(moved.json())))
         assertNull(old.opaque)
-        assertEquals(V055.Record.parse(MiniJson.parseObject(MiniJson.encode(r.copy(bytes = 9).json()))).json(), old.json())
+        assertEquals(V055.Record.parse(MiniJson.parseObject(MiniJson.encode(r.json()))).json(), old.json())
         assertFalse(V055.unfinished(old), "it fetches nothing by itself for it")
         val back = Areas.Record.parse(MiniJson.parseObject(MiniJson.encode(old.json())))
-        assertEquals(r.copy(bytes = 9).json(), back.json(), "as before the move: its loose tiles are looked for again")
+        assertEquals(r.json(), back.json(), "as before the move: its loose tiles are looked for again")
     }
 
     // T443c

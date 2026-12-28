@@ -53,12 +53,8 @@ object AreaTiles {
     /** Whether area [r] has all it asks of the map block [s]: a finished one does. */
     fun holds(r: Areas.Record, s: io.github.jasondorjeshort.dystopo.app.routing.Square): Boolean = keptAsTiles(r) || s in whole.of(r).squares
 
-    /**
-     * What of [r]'s tiles is held, for the names of what is made from them: another when they are others. Of an unfinished one its whole blocks.
-     * The bytes tell a refresh that brought others under the same count, version and time (an automatic one writes no time); T617: a mere count
-     * of what was there does not change them here ([Areas.Record.keyBytes]).
-     */
-    fun heldKey(r: Areas.Record): String = if (keptAsTiles(r)) "${r.tiles}:${r.keyBytes}:${r.downloadMs}" else "${whole.of(r).name}::"
+    /** What of [r]'s tiles is held, for the names of what is made from them: another when they are others. Of an unfinished one its whole blocks. */
+    fun heldKey(r: Areas.Record): String = if (keptAsTiles(r)) "${r.tiles}:${r.bytes}:${r.downloadMs}" else "${whole.of(r).name}::"
 
     /**
      * What the search was built from of [r]: another when a run is due at once. Of an unfinished one no more than that it is one: the blocks

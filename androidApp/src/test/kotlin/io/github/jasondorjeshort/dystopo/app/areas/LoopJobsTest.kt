@@ -36,6 +36,7 @@ internal class LoopJobsTest {
         override fun lookAgain() { looked += last!!.running }
         override fun follow(id: String, done: Boolean, next: () -> Unit) { told += "follow $done"; if (owed) goOn = next else next() }
         override fun wake() { told += "wake" }
+        override fun counted() { told += "counted" }
     })
 
     private val old = mapOf("home" to mapOf("osm" to "v1", "dem" to "d1"))
@@ -65,7 +66,9 @@ internal class LoopJobsTest {
 
     @Test
     fun aPassThatAsksNobodyShowsNothing() {
-        assertEquals(emptyList(), pass(rec(), rec(), Reconciler.Cause.SILENT))
+        val silent = Reconciler.Ended(Reconciler.Reason.DONE, null, 0, 0, 0, 0, 0, false, null, silent = true)
+        assertEquals(listOf("counted"), pass(rec(), rec(), Reconciler.Cause.SILENT, silent), "but its area may have another size now")
+        assertEquals(emptyList(), pass(rec(), null, Reconciler.Cause.SILENT, silent), "the area went")
         assertNull(jobs.job)
     }
 

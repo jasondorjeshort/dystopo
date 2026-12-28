@@ -149,7 +149,6 @@ object AreaRouting {
 
     private val BUSY = listOf("queued", "loading", "measuring", "waiting", "building", "paused") // T473: paused
 
-    /** What [r]'s graph is current for: its id, versions, tiles, bytes (T617: [Areas.Record.keyBytes], which a mere count leaves) and download. */
     internal fun stampOf(r: Areas.Record) = "${r.id}|${AreaTiles.versionsKeyOf(r.versions, null)}|${AreaTiles.heldKey(r)}"
 
     private val worker = Executors.newSingleThreadExecutor { r ->
@@ -259,7 +258,7 @@ object AreaRouting {
                 // T472: opened for ranged reads (its header now, its z11 tiles as routes reach them), not read whole.
                 val opened = runCatching { AreaGraphFiles.open(s.file) }.getOrNull()
                 val a = opened?.first
-                if (a != null && a.source.fingerprint == scan.source.fingerprint && a.source.demFingerprint == demKey(r) && a.tileZoom == GraphTiler.ZOOM) {
+                if (a != null && isOf(a, r, scan)) {
                     s.archive = a
                     s.source = opened.second
                     s.loadMs = SystemClock.elapsedRealtime() - t0
@@ -584,11 +583,56 @@ object AreaRouting {
         runCatching {
             val f = markFile(s.file, s.record.id)
             val m = BuildMark(s.stamp, word, GRAPH_FORMAT) // T559: the format too
-            if (f.isFile && BuildMark.parse(f.readText()) == m) return
-            f.parentFile?.mkdirs()
-            f.writeText(m.text())
+            if (!f.isFile || BuildMark.parse(f.readText()) != m) {
+                f.parentFile?.mkdirs()
+                f.writeText(m.text())
+            }
         }.onFailure { Log.w(RoutePlanner.TAG, "the build mark of ${s.record.name}", it) }
+        if (word == BuildMark.BUILT && Areas.get(s.record.id)?.let { stampOf(it) != s.stamp } == true) counted("${s.record.name} was counted while its routes were made") // T617
     }
+
+    // T617
+    /** The areas' graphs whose marks a mere count of the area may have left behind. */
+    internal val marks: MarkLook by lazy {
+        val app = DystopoApp.instance
+        MarkLook(
+            { runCatching { AreaTiles.areas().filter(AreaTiles::keptAsTiles) }.getOrDefault(emptyList()) }, { readMark(app, it) }, { steadily(app) { isCurrent(app, it) } },
+            { id, was, now -> runCatching { if (readMark(app, id) == was) markFile(fileFor(app, id), id).writeText(now.text()) }.onFailure { Log.w(RoutePlanner.TAG, "the build mark of $id", it) } },
+            { states[it]?.busy == true }, RoutePieces.looker, GRAPH_FORMAT,
+        )
+    }
+
+    /** [look], again where it says no, or fails, and the maps were opened anew or changed under it. */
+    private fun steadily(app: DystopoApp, look: () -> Boolean): Boolean {
+        repeat(MARK_LOOKS) {
+            val seen = RoutePieces.seen(app)
+            if (runCatching(look).getOrDefault(false)) return true
+            if (RoutePieces.seen(app) == seen) return false
+        }
+        return false
+    }
+
+    private const val MARK_LOOKS = 3
+
+    /** Whether [r]'s graph on storage is of the tiles held now, as [run] finds it. Reads files; builds nothing. */
+    private fun isCurrent(app: DystopoApp, r: Areas.Record): Boolean {
+        val (zoom, squares) = squaresOf(r) ?: return false
+        if (zoom >= PartitionedGraphBuild.ZOOM) return kept(app, r) && RoutePieces.lacking(app, squares).isEmpty()
+        val scan = AreaTiles.source(r) ?: return false
+        val (a, source) = runCatching { AreaGraphFiles.open(fileFor(app, r.id)) }.getOrNull() ?: return false
+        return source.use { isOf(a, r, scan) }
+    }
+
+    private fun isOf(a: GraphTileArchive, r: Areas.Record, scan: AreaTiles.Scan): Boolean =
+        a.source.fingerprint == scan.source.fingerprint && a.source.demFingerprint == demKey(r) && a.tileZoom == GraphTiler.ZOOM
+
+    /** An area's size was counted anew ([why]): graphs that are current get their marks ([MarkLook]); for one that is not the notified build is asked, on the screen. */
+    fun counted(why: String) {
+        runCatching {
+            marks.run { stale -> if (stale && io.github.jasondorjeshort.dystopo.app.Foreground.started) runCatching { io.github.jasondorjeshort.dystopo.app.areas.DownloadWorker.askBuild(why) } }
+        }.onFailure { Log.w(RoutePlanner.TAG, "the routes after a count ($why)", it) }
+    }
+    // end T617
 
     /** T473: [r]'s cancel mark goes (a route asks for its graph, or the row's Build): the build is owed again. */
     fun clearCancel(app: DystopoApp, r: Areas.Record) {

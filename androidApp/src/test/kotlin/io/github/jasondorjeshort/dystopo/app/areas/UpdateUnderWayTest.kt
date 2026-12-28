@@ -33,6 +33,7 @@ internal class UpdateUnderWayTest {
         override fun lookAgain() = Unit
         override fun follow(id: String, done: Boolean, next: () -> Unit) = next()
         override fun wake() = Unit
+        override fun counted() = Unit
     })
     private val versions = mapOf("home" to mapOf("osm" to "v1"))
     private val book = LoopRecordsTest.Book().also {

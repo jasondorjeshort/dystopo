@@ -32,6 +32,7 @@ import io.github.jasondorjeshort.dystopo.app.online.CellLedger
 import io.github.jasondorjeshort.dystopo.app.online.DirectSources
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
 import io.github.jasondorjeshort.dystopo.app.routing.GraphBuilds
 import io.github.jasondorjeshort.dystopo.app.search.PlaceSearch
 import io.github.jasondorjeshort.dystopo.app.tracking.TrackingUiState
@@ -211,10 +212,12 @@ internal class BlockMoveDriver(private val app: DystopoApp, private val ahead: M
 
     /** T615: the sizes of the areas something was moved for, now that nothing of theirs is on its way. */
     private fun count(service: OnlineService) {
-        counted += MoveCounts(
+        val n = MoveCounts(
             notes, Areas::forMoving, { service.blocks.changes }, { r -> Areas.countBytes(r)?.let { MoveCounts.Size(it, Areas.plannedBytes(r)) } },
             ::quiet, ::mayCount, Areas::sized,
         ).run()
+        counted += n
+        if (n > 0) AreaRouting.counted("the sizes after the move") // T617: their graphs' marks hold the sizes from before
     }
 
     private fun quiet() = AreaDownload.job?.running != true && Areas.removals.isEmpty() && Areas.lowerings.isEmpty()

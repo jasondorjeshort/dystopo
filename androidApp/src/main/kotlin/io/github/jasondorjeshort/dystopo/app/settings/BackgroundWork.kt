@@ -201,6 +201,7 @@ object BackgroundWorkState {
             s?.status == "refused" || s?.status == "error" -> BackgroundWork.NOT_BUILT
             mark?.word == AreaRouting.BuildMark.REFUSED && mark.holds(r) -> BackgroundWork.NOT_BUILT
             AreaRouting.current(app, r) -> BackgroundWork.READY // T578a
+            r.id in AreaRouting.marks.looking -> BackgroundWork.READY // T617: built, and only its area was counted anew, as far as is known
             else -> BackgroundWork.NOT_BUILT
         }
         val busy = state == BackgroundWork.BUILDING || state == BackgroundWork.PAUSED

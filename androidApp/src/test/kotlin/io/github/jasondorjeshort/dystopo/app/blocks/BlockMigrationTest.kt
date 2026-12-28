@@ -23,8 +23,6 @@ import io.github.jasondorjeshort.dystopo.app.online.Fetch
 import io.github.jasondorjeshort.dystopo.app.online.LooseTiles
 import io.github.jasondorjeshort.dystopo.app.online.TileCache
 import io.github.jasondorjeshort.dystopo.app.options.FastPng
-import io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
-import io.github.jasondorjeshort.dystopo.app.search.AreaTiles
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
@@ -42,7 +40,6 @@ import io.github.jasondorjeshort.dystopo.areas.Cells
 import io.github.jasondorjeshort.dystopo.areas.MapSchema
 import io.github.jasondorjeshort.dystopo.areas.TileCover
 import io.github.jasondorjeshort.dystopo.areas.TileSet
-import io.github.jasondorjeshort.dystopo.areas.WantStore
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
 import io.github.jasondorjeshort.dystopo.packs.HeldBlock
 import io.github.jasondorjeshort.dystopo.packs.HeldHere
@@ -60,7 +57,6 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
@@ -1395,92 +1391,6 @@ class BlockMigrationTest {
         assertEquals(1, s.count())
         assertEquals(s.list!!.map { s.size(it).bytes }, s.sizes())
         assertEquals(emptySet(), s.notes.owed())
-    }
-
-    // ---- T617: what was made from the tiles, after the count ----
-
-    /** The list as the next start reads it from the disk. */
-    private fun Phone.reread() { list = WantBook().adopt(WantStore.decode(WantBook().also { it.sync(list!!) }.store.encode())) }
-
-    private fun owed(r: Areas.Record, mark: String) =
-        AreaRouting.graphNeeded(listOf(r), mapOf(r.id to AreaRouting.GraphFiles(true, AreaRouting.BuildMark(mark, AreaRouting.BuildMark.BUILT, AreaRouting.GRAPH_FORMAT)))).map { it.why }
-
-    /** The count writes another size, and the graph and the search are as current as before it: one built before, one that is being built, one built after; also at the next start. */
-    @Test
-    fun aCountMakesNothingStale() {
-        val p = older(0.3)
-        val before = p.list!!.single()
-        val mark = "${before.id}||0:7:null" // as v0.1.60 wrote it
-        val building = AreaRouting.AreaState(before, File("a-graph.idx"))
-        val search = AreaTiles.searchKey(before)
-        assertEquals(BlockMovePass.Stop.DONE, p.pass())
-        assertEquals(1, p.count())
-        repeat(2) { start ->
-            val r = p.list!!.single()
-            assertTrue(r.bytes > 7, "${r.bytes}")
-            assertEquals(p.size(r).bytes, r.bytes)
-            assertEquals(emptyList(), owed(r, mark), "start $start")
-            assertEquals(building.stamp, AreaRouting.stampOf(r))
-            assertEquals(search, AreaTiles.searchKey(r))
-            assertEquals(listOf("stale"), owed(r, "${before.id}||0:6:null"), "what was stale stays stale")
-            // Other tiles under the same count, versions and time, and a count after that.
-            val other = r.copy(bytes = r.bytes + 1)
-            assertEquals(listOf("stale"), owed(other, mark))
-            assertNotEquals(search, AreaTiles.searchKey(other))
-            val again = MoveCounts.sized(other, other, MoveCounts.Size(99, 99)) { true }!!
-            assertEquals(99, again.bytes)
-            assertEquals(AreaRouting.stampOf(other), AreaRouting.stampOf(again))
-            // Counted twice, and back at the first size.
-            for (n in listOf(99L, 7L)) assertEquals(mark, AreaRouting.stampOf(MoveCounts.sized(r, r, MoveCounts.Size(n, n)) { true }!!))
-            p.reread()
-        }
-    }
-
-    /** The routes' work and the count end in either order: the mark the work leaves is current, now, at the next start, and after one more count. */
-    @Test
-    fun theGraphIsCurrentWhicheverEndsLast() {
-        for (routesLast in listOf(false, true)) for (begunBefore in listOf(true, false)) {
-            if (!routesLast && !begunBefore) continue // it cannot end before the count and begin after it
-            val p = older(0.3)
-            fun work() = AreaRouting.AreaState(p.list!!.single(), File("a-graph.idx"))
-            assertEquals(BlockMovePass.Stop.DONE, p.pass())
-            val early = work()
-            var mark = if (routesLast) null else early.stamp
-            assertEquals(1, p.count())
-            if (mark == null) mark = (if (begunBefore) early else work()).stamp
-            val why = "routes last $routesLast, begun before the count $begunBefore"
-            assertTrue(p.sizes().single() > 7)
-            assertEquals(emptyList(), owed(p.list!!.single(), mark), why)
-            p.reread()
-            val r = p.list!!.single()
-            assertEquals(emptyList(), owed(r, mark), why)
-            assertEquals(emptyList(), owed(MoveCounts.sized(r, r, MoveCounts.Size(99, 99)) { true }!!, mark), why)
-        }
-        // Counted by the app before T617, which kept no key: a mark written after that count holds the new bytes and stays, one from before it is stale until a route looks.
-        val old = older(0.3).list!!.single()
-        val counted = old.copy(bytes = 50)
-        val now = MoveCounts.sized(counted, counted, MoveCounts.Size(60, 60)) { true }!!
-        for (r in listOf(counted, now)) {
-            assertEquals(emptyList(), owed(r, "${old.id}||0:50:null"))
-            assertEquals(listOf("stale"), owed(r, AreaRouting.stampOf(old)))
-        }
-    }
-
-    /** Killed between the walk and the count, or after it: the next start counts what is left, and the graph's mark holds at each. */
-    @Test
-    fun aKillAroundTheCountLeavesTheGraphCurrent() {
-        val p = older(0.3)
-        val mark = AreaRouting.stampOf(p.list!!.single())
-        assertEquals(BlockMovePass.Stop.DONE, p.pass())
-        val q = p.settle().killed().also { it.reread() }
-        assertEquals(emptyList(), owed(q.list!!.single(), mark))
-        // The record is written and the note that it is paid is not.
-        assertEquals(0, q.count(disk = false))
-        val r = q.settle().killed().also { it.reread() }
-        assertEquals(1, r.notes.owed().size)
-        assertEquals(1, r.count())
-        assertEquals(emptyList(), owed(r.list!!.single(), mark))
-        assertTrue(r.sizes().single() > 7)
     }
 
     /** Removed while it is counted, it does not come back; changed, it is counted again as it is now, or left where that never ends. */

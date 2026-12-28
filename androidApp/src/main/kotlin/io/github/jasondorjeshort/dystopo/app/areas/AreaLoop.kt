@@ -448,5 +448,6 @@ internal object AreaLoop {
 
         override fun follow(id: String, done: Boolean, next: () -> Unit) = DownloadWorker.afterDownload(id, done, next)
         override fun wake() = AreaLoop.wake("built", Reconciler.Waker.OTHER)
+        override fun counted() = AreaRouting.counted("a look at an area")
     }
 }

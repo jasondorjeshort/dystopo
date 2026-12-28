@@ -227,9 +227,9 @@ internal class MoveCounts(
     companion object {
         const val TRIES = 3
 
-        /** [now], the record on the list, with the size [s] that was counted of [r]; null where it is another by now, or gone, or the count no longer holds. T617: nothing was fetched, so what was made from its tiles stays as current as it was. Pure. */
+        /** [now], the record on the list, with the size [s] that was counted of [r]; null where it is another by now, or gone, or the count no longer holds. Pure. */
         fun sized(now: Areas.Record?, r: Areas.Record, s: Size, still: () -> Boolean): Areas.Record? =
-            if (now != r || !still()) null else r.recounted(s.bytes).copy(estimateBytes = s.planned)
+            if (now != r || !still()) null else r.copy(bytes = s.bytes, estimateBytes = s.planned)
     }
 }
 

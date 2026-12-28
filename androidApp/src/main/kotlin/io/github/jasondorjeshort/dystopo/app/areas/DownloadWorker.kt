@@ -447,6 +447,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         fun askBuild(why: String): String {
             val owed = GraphBuilds.owed(app as DystopoApp)
             if (owed.isEmpty()) return "nothing owed".also { lastAsk = "$why: $it" }
+            // T617: where each may be owed only because its area was counted anew, they are looked at before a notification is shown.
+            val looks = AreaRouting.marks.due().map { it.id }
+            if (owed.all { it.id in looks } && AreaRouting.marks.run { askBuild(why) }) return "looks first at ${owed.joinToString { it.name }}".also { lastAsk = "$why: $it" }
             // A run under way may have passed this area already (dropped and asked again): one more run goes after it.
             val running = runCatching { WorkManager.getInstance(app).getWorkInfosForUniqueWork(BUILD_UNIQUE).get(2, TimeUnit.SECONDS) }.getOrDefault(emptyList()).any { it.state == WorkInfo.State.RUNNING }
             WorkManager.getInstance(app).enqueueUniqueWork(BUILD_UNIQUE, if (running) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP, buildRequest())
