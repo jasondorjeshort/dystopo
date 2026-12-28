@@ -168,4 +168,8 @@ Predictions (the trigger scan reads these).
   on and with it off.
 - Prediction, check by 2027-02-28 on the owner's phone: a held z14 view shows its last tile within 0.2 s of the time the
   release before took. If not, SQLite is measured on that phone.
+  **Held, 2026-12-28:** from the app's first frame to the last scattered change of the map 0.60 s in the release before (0.55, 0.60, 0.62)
+  and 0.49 s in v0.1.61-alpha (0.43, 0.49, 0.49), with several thousand blocks on the phone; read off the owner's screen recordings by
+  frame differences. The views after were other places than before; the same place was opened only while the tiles still moved into
+  blocks: 0.49, 0.93 and 1.67 s. SQLite is not measured.
 - Prediction, check two releases after packs are unpacked: no report of a map that vanished without a tap.
