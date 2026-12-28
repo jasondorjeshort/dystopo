@@ -149,6 +149,7 @@ object AreaRouting {
 
     private val BUSY = listOf("queued", "loading", "measuring", "waiting", "building", "paused") // T473: paused
 
+    /** What [r]'s graph is current for: its id, versions, tiles, bytes (T617: [Areas.Record.keyBytes], which a mere count leaves) and download. */
     internal fun stampOf(r: Areas.Record) = "${r.id}|${AreaTiles.versionsKeyOf(r.versions, null)}|${AreaTiles.heldKey(r)}"
 
     private val worker = Executors.newSingleThreadExecutor { r ->

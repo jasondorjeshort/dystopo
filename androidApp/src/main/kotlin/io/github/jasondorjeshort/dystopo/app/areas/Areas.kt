@@ -137,8 +137,19 @@ object Areas : VersionPins {
          * one that says nothing was fetched. Written only when set; an older app's save drops it, and the area is an older one from then on.
          */
         val madeInBlocks: Boolean = false,
+        /** T617: set by a count of what was on the phone all along ([recounted]), and read through [keyBytes] alone. Written only when set; an older app's save drops it. */
+        val recount: Recount? = null,
     ) {
         val kind: String get() = if (pack != null) "pack" else "tiles"
+
+        /**
+         * T617: [bytes] as what is made from the area's tiles is known by (`AreaTiles.heldKey`: its graph, the search): after a mere [recounted] the bytes from
+         * before it. Whoever else writes other [bytes] ends that without knowing of it, since [recount] holds for the bytes it wrote and no others.
+         */
+        val keyBytes: Long get() = recount?.takeIf { it.bytes == bytes }?.key ?: bytes
+
+        /** T617: this area with the size [now], counted of tiles that were there all along: what was made from them stays current, or stale. */
+        fun recounted(now: Long): Record = if (now == bytes) this else copy(bytes = now, recount = Recount(now, keyBytes).takeIf { it.key != now })
 
         /** T386: the area at the zooms it holds whole: [area] at [Raise]'s zooms while a raise waits or runs, else [area]. */
         val heldArea: AreaOfInterest get() = raise?.let { area.withZooms(it.minZoom, it.maxZoom, it.demMaxZoom) } ?: area
@@ -169,6 +180,14 @@ object Areas : VersionPins {
             if (byBlocks) m["byBlocks"] = true // T573a: the same
             if (heldInPart) m["heldInPart"] = true // T573b: the same
             if (madeInBlocks) m["madeInBlocks"] = true // T576: the same
+            recount?.let { m["recount"] = linkedMapOf("bytes" to it.bytes, "key" to it.key) } // T617: the same
+        }
+
+        /** T617: the size a count wrote, and the one the area's tiles are still known by. */
+        data class Recount(val bytes: Long, val key: Long) {
+            companion object {
+                fun parse(m: Map<*, *>): Recount? = (m["bytes"] as? Number)?.let { b -> (m["key"] as? Number)?.let { Recount(b.toLong(), it.toLong()) } }
+            }
         }
 
         /** T140: an unreadable record's raw JSON and the sentence that refused it. */
@@ -271,6 +290,7 @@ object Areas : VersionPins {
                 byBlocks = m["byBlocks"] == true, // T573a
                 heldInPart = m["heldInPart"] == true, // T573b
                 madeInBlocks = m["madeInBlocks"] == true && m["parts"] == null, // T576: absent is an older one, and so is one in parts
+                recount = (m["recount"] as? Map<*, *>)?.let { Recount.parse(it) }, // T617
             )
         }
     }
@@ -1227,7 +1247,7 @@ object Areas : VersionPins {
         return true
     }
 
-    /** T615: the size [s] counted of [r] onto its record ([MoveCounts]); a record that says so already is not written. */
+    /** T615: the size [s] counted of [r] onto its record ([MoveCounts]), in one write with what keeps its graph and the search current ([Record.recounted]); a record that says so already is not written. */
     @Synchronized
     internal fun sized(r: Record, s: MoveCounts.Size, still: () -> Boolean): MoveCounts.Wrote {
         load()

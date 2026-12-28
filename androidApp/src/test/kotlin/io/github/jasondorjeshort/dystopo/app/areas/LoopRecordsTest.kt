@@ -1,5 +1,7 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.app.blocks.MoveCounts
+import io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
 import io.github.jasondorjeshort.dystopo.areas.AreaAsk
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
@@ -137,6 +139,19 @@ internal class LoopRecordsTest {
     private fun rec(state: String = "done", bytes: Long = 0L) = Areas.Record("a", "Rainier", box(), 5L, state = state, bytes = bytes, versions = if (state == "pending") emptyMap() else mapOf("home" to mapOf("osm" to "v0")))
     private fun phone(vararg r: Areas.Record) = Phone(Book().also { it.all = r.toList() })
     private val raise = Areas.Record.Raise(8, 12, 11, deferred = false)
+
+    /** T617: after a mere count ([MoveCounts]) a refresh that brings other bytes, and writes neither a time nor a version, still makes the graph stale; one that brings none does not. */
+    @Test
+    fun aRefreshAfterACountStillMakesTheGraphStale() {
+        for ((held, same) in listOf(700L to true, 701L to false)) {
+            val old = rec(bytes = 500).copy(tiles = 7, versions = mapOf("home" to mapOf("osm" to "v1")))
+            val p = phone(MoveCounts.sized(old, old, MoveCounts.Size(700, 900)) { true }!!)
+            p.app.held = LoopApp.Held(held, 7, 7)
+            val r = p.pass(Reconciler.Reason.DONE, fetched = if (same) 0 else 1)!!
+            assertEquals(held to old.downloadMs, r.bytes to r.downloadMs)
+            assertEquals(same, AreaRouting.stampOf(old) == AreaRouting.stampOf(r), "$held")
+        }
+    }
 
     @Test
     fun aListThatCannotBeReadIsNoList() {

@@ -184,6 +184,9 @@ the walk over the areas, `BlockMoveWork.kt` its thread, gate and notification). 
   for is counted again (`MoveCounts`), on the mover's thread, with the app on the screen and no download, Remove or edit at work. Which are left to count is in
   `no_backup/blocks-move.json` (`owed`) before their first tile goes, so a kill leaves them to the next start and no other start counts any. The estimate beside
   the size (`Areas.plannedBytes`) is of the same ground: the blocks the area asks for, and what the blocks hold for it beyond those.
+  T617: such a count makes no graph and no search shard stale. Their keys hold the area's bytes (`AreaTiles.heldKey`), so the count writes beside the new `bytes`
+  the ones the key keeps (`recount`, `{bytes, key}`, in the same save; `Areas.Record.keyBytes`). It holds only while `bytes` is what the count wrote: a refresh, an edit or
+  a Remove that writes other bytes changes the key as before. An older app's save drops it, and the graph is then looked at once more.
 - **The chip and a marked area**: it counts by its tiles (`AreaCopies.byTiles`), each square by the area's own ground in it, from z8 views on;
   so a whole area reads as held to its edge, and one that lost a block does not. Kept until the block store changes (`TiledAreas`).
 - **When**: from each opening, on its own thread in the background, one block at a time; on the screen it rests as long as the block took. It waits for a
