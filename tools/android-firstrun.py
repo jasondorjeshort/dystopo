@@ -687,7 +687,7 @@ def run(args):
             t0 = time.time()
             while time.time() - t0 < 180:
                 texts = dev.texts()
-                msg = next((t for t in texts if t.startswith(("Imported", "Import failed"))), None)
+                msg = next((t for t in texts if t.startswith(("Added ", "This file is on the phone already", "Import failed"))), None)
                 if msg and msg.startswith("Import failed"):
                     return {"ok": False, "error": msg, "png": dev.screencap("import-failed")[0]}
                 if "No map on this phone yet" not in texts and "Importing" not in " ".join(texts):

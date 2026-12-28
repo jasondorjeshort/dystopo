@@ -64,7 +64,11 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   which is how "pinned areas survive a trim" is checked.
  * - `GET /areas/prefetch`, `POST /areas/prefetch?on=0|1`: "ahead on the route" while navigating ([AheadPrefetch]).
  * - `POST /areas/ui?open=1|0`: the Areas screen. T221: `detail=<id>` taps that area's row (its zooms and bounds open or close);
- *   T234: or a row id of `GET /areas/rows` (`pack:<name>`, `area:<id>`).
+ *   T234: or a row id of `GET /areas/rows` (`pack:<name>`, `area:<id>`). T585: `updateFrom=<id>` opens the row of an opened file's area on
+ *   the question of "Update from ..." (`updateFrom=0` takes it back); the action itself is `POST /areas/rows/action` with the row's own word.
+ * - T585: `GET /areas/files`, the areas made of opened files ([io.github.jasondorjeshort.dystopo.app.packs.FileAreas]): per area its note
+ *   (`archives`: `dataset`, `first` and `second` account, `gone`, `stays` why the copy stays, `unread`, `need`, `tries`; `updating`, `removed`) and
+ *   `copies`, how many of its files' copies are on the phone; `progress`, `source`, this `start`, `unreadable` notes.
  * - T234 (ADR 0056, B1a), the one list of offline maps ([OfflineMapList]): `GET /areas/rows` gives
  *   `{rows:[{id,name,bytes,state,tone,detail,actions,pack,recordId,bounds,detailOpen}],count,ms}`, in the sheet's order, one row per
  *   pack name (`pack:<name>`: on the phone, named by a record, downloading, the region job's) and one per record with no pack or
@@ -358,9 +362,15 @@ object AreaRoutes {
                         if (id != null) { Areas.detailOpen = Areas.detailOpen + id; Areas.rowWanted = id }
                         Areas.removeAsk = id
                     }
+                    r.query["updateFrom"]?.let { s -> // T585
+                        val id = Areas.get(s.removePrefix(OfflineMapList.AREA))?.id
+                        if (id != null) { Areas.detailOpen = Areas.detailOpen + id; Areas.rowWanted = id }
+                        Areas.updateAsk = id
+                    }
                 }
                 return Response.json(mapOf("open" to open))
             }
+            "GET" to "/areas/files" -> return Response.json(io.github.jasondorjeshort.dystopo.app.packs.MapFiles.json()) // T585
             "GET" to "/areas/rows" -> return Response.json(rowsJson()) // T234
             "POST" to "/areas/rows/off" -> { // T342: a map's "Use on this phone"
                 val name = r.query["name"] ?: r.query["id"]?.removePrefix(OfflineMapList.PACK)?.takeIf { r.query["id"]!!.startsWith(OfflineMapList.PACK) }

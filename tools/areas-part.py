@@ -44,6 +44,7 @@ be is put back at the end):
 import argparse
 import base64
 import functools
+import gzip
 import hashlib
 import http.server
 import importlib.util
@@ -387,6 +388,8 @@ class Ctx:
             st, _, err = self.dev.call(f"/areas/{r['id']}", "DELETE", 300)
             if err and st != 404:
                 raise RuntimeError(f"removing area {r['id']}: {err}")
+        for f in (self.dev.call("/areas/files", "GET", 60)[1] or {}).get("areas") or []:  # T585: opened files' areas; an older app has none
+            self.dev.call(f"/areas/{f['id']}", "DELETE", 300)
         self.until("every tile area gone", lambda: not self.tile_areas(), 60)
         self.until("the loop's deletes", lambda: at_rest(self.ask("/areas/download")), 300, 0.5)
         self.ask("/online/cache/clear?pinned=1", "POST", 300)
@@ -4932,6 +4935,282 @@ def step_server_pieces(ctx):
 # end T583a
 
 
+# T585
+IMPORT_NAME = "t585"  # the map's name in the files' own names
+IMPORT_BY = {"dem": "T585 survey of the heights", "outdoors": "T585 survey of the paths"}  # who the made files name as their source, and nobody else does
+IMPORT_ZOOMS = {"dem": range(8, 14), "outdoors": range(8, 15)}  # elevation to z13, so that "Update from" has more to bring than it loses
+IMPORT_DATE = "2026-11-05T00:00:00Z"
+IMPORT_ADDING = re.compile(r"Adding the file(: \d+%)?")
+
+
+def tiles_under(z, x, y, zooms):
+    """The tiles of [zooms] over the square of tile z/x/y: those that hold it, itself, those in it."""
+    out = []
+    for w in zooms:
+        k = 1 << max(0, w - z)
+        x0, y0 = (x >> z - w, y >> z - w) if w <= z else (x * k, y * k)
+        out += [(w, x0 + i, y0 + j) for i in range(k) for j in range(k)]
+    return out
+
+
+def write_map(path, tiles, meta, kind, box):
+    """A map file (PMTiles v3, one directory) of {(z, x, y): bytes}, stored as they are; [kind]: `mvt` or `png`."""
+    def varints(numbers):
+        out = bytearray()
+        for n in numbers:
+            while n > 127:
+                out.append(n & 127 | 128)
+                n >>= 7
+            out.append(n)
+        return bytes(out)
+    rows = sorted((standin.tile_id(*k), v) for k, v in tiles.items())
+    ids = [i for i, _ in rows]
+    root = gzip.compress(varints([len(rows)] + [b - a for a, b in zip([0] + ids, ids)] + [1] * len(rows) + [len(v) for _, v in rows] +
+                                 [1] + [0] * (len(rows) - 1)), mtime=0)  # each tile right after the one before
+    text, data = gzip.compress(json.dumps(meta).encode(), mtime=0), b"".join(v for _, v in rows)
+    at, zooms, e7 = 127, sorted({k[0] for k in tiles}), [round(v * 1e7) for v in box]
+    head = b"PMTiles\x03" + struct.pack("<11Q", at, len(root), at + len(root), len(text), 0, 0, at + len(root) + len(text), len(data), *[len(rows)] * 3)
+    head += bytes([1, 2, *((1, 2) if kind == "png" else (2, 1)), zooms[0], zooms[-1]]) + struct.pack("<4i", *e7)  # a PNG as it is, a map tile gzipped
+    head += bytes([zooms[-1]]) + struct.pack("<2i", (e7[0] + e7[2]) // 2, (e7[1] + e7[3]) // 2)
+    with open(path, "wb") as fh:
+        fh.write(head + root + text + data)
+
+
+def import_files(server, folder, fetch=fetched):
+    """The two files of one map over circle A's z11 square, made of the server's own tiles, and a second map file of the same name and another date;
+    {role: path}, and the square's box."""
+    lat, lon = CIRCLES["A"]
+    n = 1 << 11
+    x, y = math.floor((lon + 180) / 360 * n), math.floor((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)
+    north, south = (math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + k) / n)))) for k in (0, 1))
+    box = [x / n * 360 - 180, south, (x + 1) / n * 360 - 180, north]
+    out = {}
+    for role, route, ext, kind in (("dem", "dem", "png", "png"), ("outdoors", "osm", "pbf", "mvt")):
+        tiles = {}
+        for z, i, j in tiles_under(11, x, y, IMPORT_ZOOMS[role]):
+            status, body, err = fetch(f"{on_pc(server)}/{route}/{z}/{i}/{j}.{ext}")
+            if status != 200 or not body:
+                raise RuntimeError(f"the server's {route} tile of z{z}: {err or f'HTTP {status}, {len(body)} bytes'}")
+            tiles[z, i, j] = body if kind == "png" or body[:2] == b"\x1f\x8b" else gzip.compress(body, mtime=0)
+        meta = {"name": IMPORT_NAME, "attribution": IMPORT_BY[role], "planetiler:osm:osmosisreplicationtime": IMPORT_DATE}
+        out[role] = os.path.join(folder, f"{IMPORT_NAME}-{role}.pmtiles")
+        write_map(out[role], tiles, meta, kind, box)
+        if kind == "mvt":
+            os.makedirs(os.path.join(folder, "other"), exist_ok=True)
+            out["other"] = os.path.join(folder, "other", os.path.basename(out[role]))
+            write_map(out["other"], tiles, {**meta, "planetiler:osm:osmosisreplicationtime": IMPORT_DATE.replace("11-05", "11-06")}, kind, box)
+    out["cut"] = os.path.join(folder, "cut", os.path.basename(out["dem"]))
+    os.makedirs(os.path.dirname(out["cut"]), exist_ok=True)
+    with open(out["dem"], "rb") as a, open(out["cut"], "wb") as b:
+        b.write(a.read()[:-1000])
+    return out, box
+
+
+def import_area_problems(r):
+    """What step import-area found that was not so."""
+    bad = []
+    f, again, other, cut = r["first"], r["again"], r["other"], r["cut"]
+    if f["accounts"] != [True, True] or f["copies"] != 2 or f["tiles"] != f["asked"]:
+        bad.append(f"after the import: {json.dumps(f)}")
+    if [s for s in f["said"] if s and not IMPORT_ADDING.fullmatch(s)]:
+        bad.append(f"while the file was added the row said {f['said']}")
+    if not again["again"] or again["area"] != f["area"] or again["areas"] != 1:
+        bad.append(f"the same file twice: {json.dumps(again)}")
+    if other["area"] == f["area"] or other["names"] != [IMPORT_NAME, IMPORT_NAME + " 2"]:
+        bad.append(f"another file of the same name: {json.dumps(other)}")
+    if other["firstTiles"] != f["tiles"]:
+        bad.append(f"after the other file's area was removed the first has {other['firstTiles']} of {f['tiles']} tiles")
+    if cut["status"] != 400 or "incomplete" not in (cut["error"] or "") or not cut["kept"] or cut["areas"] != 1:
+        bad.append(f"a truncated file: {json.dumps(cut)}")
+    for when in ("later", "lost"):
+        x = r[when]
+        if x["copies"] or x["gone"] != [True, True] or x["tiles"] != f["tiles"]:
+            bad.append(f"{when}: {json.dumps(x)}")
+        if x["area"] != f["area"] or x["names"] != [IMPORT_NAME] or x["line"] is not None:
+            bad.append(f"{when}: the list has {x['names']}, its line {x['line']!r}")
+    if not r["lost"]["storeLost"]:
+        bad.append(f"the area list lost: {json.dumps(r['lost'])}")
+    v = r["offline"]
+    if set(v["statuses"]) - {"200", "204"} or not {"dem", "osm"} <= set(v["answers"]) or v["fetches"]:
+        bad.append(f"offline, without the copies: {json.dumps(v)}")
+    for who in IMPORT_BY.values():
+        if who not in r["credits"]["row"] or who not in r["credits"]["map"]:
+            bad.append(f"{who!r} is not named: {json.dumps(r['credits'])}")
+    if r["asked"] != 0:
+        bad.append(f"the server answered {r['asked']} tiles while the file's area was added again, looked at by the refresh, asked anew and restarted")
+    if not r["original"]:
+        bad.append("the user's own file is not what it was")
+    u = r["update"]
+    if u["left"] or u["old"] or u["names"] != [IMPORT_NAME] or not u["fetched"] or not u["whole"]:
+        bad.append(f"Update from: {json.dumps(u)}")
+    if u["least"] < 1:
+        bad.append("Update from: the ground had no map for a moment")
+    return bad
+
+
+def step_import_area(ctx):
+    """T585: a map file of the user's, made here of the server's own tiles, becomes an area: added, added again, another of its name beside it and gone
+    again, a truncated one refused; drawn from the store alone after a later start, offline; left alone by a refresh and a Retry, with no tile asked
+    of the server; back by its name after the area list was lost; and replaced by "Update from your server"."""
+    dev, r = ctx.dev, {"frames": []}
+    folder = os.path.join(ctx.out_dir, "import")
+    os.makedirs(folder, exist_ok=True)
+    ctx.only()
+    files, box = import_files(ctx.server, folder)
+    there = f"{fx.EXTERNAL}/t585"
+    dev.shell(f"rm -rf {there}; mkdir -p {there}/other {there}/cut", timeout=30)
+    for role, path in files.items():
+        sub = role + "/" if role in ("other", "cut") else ""
+        dev.adb("push", path, f"{there}/{sub}{os.path.basename(path)}", timeout=120)
+    sums = lambda: dev.shell(f"md5sum {there}/*.pmtiles {there}/*/*.pmtiles; ls -l {there}", timeout=60)[1]
+    was = sums()
+    at = lambda role, sub="": f"t585/{sub}{IMPORT_NAME}-{role}.pmtiles"
+
+    def put(dem, osm=None):
+        return dev.call("/packs/import?" + urllib.parse.urlencode({"dem": dem, **({"osm": osm} if osm else {})}), "POST", 120)
+
+    def note(area):
+        return next((a for a in ctx.ask("/areas/files")["areas"] if a["id"] == area), None)
+
+    def rows():
+        return sorted((x for x in ctx.ask("/areas/rows", timeout=120)["rows"] if x.get("recordId")), key=lambda x: x["name"])
+
+    def tiles(area):
+        """The tiles that the store has of the area's files."""
+        ids = {s["id"] for s in ctx.ask("/blocks", timeout=120)["sets"] if s["owner"] == area}
+        return sum(1 for k in ctx.blocks() if any(i in k for i in ids)) if ids else 0
+
+    def added(area, what):
+        """Waits for the first account of all its files; what its row said meanwhile."""
+        said = set()
+
+        def done():
+            row = next((x for x in rows() if x["recordId"] == area), {})
+            n = note(area)
+            if not all(x["first"] for x in n["archives"]):
+                said.add(row.get("stateLine"))
+                return None
+            return n
+        return ctx.until(what, done, 180, 0.3), sorted(s for s in said if s)
+
+    def stands(area):
+        n = note(area)
+        row = next((x for x in rows() if x["recordId"] == area), {})
+        return {"area": area, "copies": n["copies"], "gone": [x["gone"] for x in n["archives"]], "tiles": tiles(area), "names": [x["name"] for x in rows()],
+                "line": row.get("stateLine")}
+
+    def later(what, area):
+        """A start of the app after this one, the work on the files over."""
+        dev.restart()
+        ctx.ready()
+        ctx.until(what, lambda: all(x["gone"] for x in (note(area) or {"archives": [{"gone": False}]})["archives"]), 180, 0.5)
+
+    try:
+        ctx.look(13)
+        status, got, err = put(at("dem"), at("outdoors"))
+        if status != 200:
+            raise RuntimeError(f"the import: {err}")
+        area = got["area"]
+        n, said = added(area, "the file's first account")
+        r["first"] = {"area": area, "accounts": [bool(x["first"]) for x in n["archives"]], "copies": n["copies"], "said": said, "tiles": tiles(area),
+                      "asked": sum(len(tiles_under(11, 0, 0, z)) for z in IMPORT_ZOOMS.values())}
+        ctx.look(13)
+        ctx.still()
+        time.sleep(3)  # the credit line narrows 1.5 s after the camera's rest
+        ctx.ask("/packs/ui?show=true", "POST")
+        ctx.ask("/areas/ui?detail=area:" + area, "POST")
+        time.sleep(2.0)
+        r["frames"].append(ctx.window("import-row"))
+        row = next(x for x in rows() if x["recordId"] == area)
+        r["credits"] = {"row": json.dumps(row["detail"]), "map": json.dumps(ctx.ask("/attribution"))}
+        ctx.ask("/packs/ui?show=false", "POST")
+
+        _, got, _ = put(at("dem"), at("outdoors"))
+        r["again"] = {"again": got.get("again"), "area": got.get("area"), "areas": len(rows())}
+        status, got, err = put(at("dem", "cut/"))
+        size = dev.shell(f"stat -c %s {there}/cut/{IMPORT_NAME}-dem.pmtiles", timeout=30)[1].strip()
+        r["cut"] = {"status": status, "error": (got or {}).get("error") or err, "kept": size == str(os.path.getsize(files["cut"])), "areas": len(rows())}
+        _, got, _ = put(at("dem"), at("outdoors", "other/"))
+        second = got["area"]
+        added(second, "the other file's first account")
+        r["other"] = {"area": second, "names": [x["name"] for x in rows()]}
+        ctx.ask("/packs/ui?show=true", "POST")
+        time.sleep(1.0)
+        r["frames"].append(ctx.window("import-two"))
+        ctx.ask("/packs/ui?show=false", "POST")
+        ctx.ask(f"/areas/{second}", "DELETE", 300)
+        ctx.until("the other file's removal", lambda: note(second) is None and at_rest(ctx.ask("/areas/download")), 120)
+        r["other"]["firstTiles"] = tiles(area)
+
+        # From here the map asks nothing new: the view stays, and what is beside the file is in the cache.
+        ctx.look(13)
+        ctx.still()
+        before = server_tiles(ctx.server)
+        later("the copies' delete at a later start", area)
+        r["later"] = stands(area)
+        dev.call(f"/areas/{area}/retry", "POST", 120)  # whatever it answers, nothing may come of it
+        ctx.ask(f"/areas/refresh?now=1&clockMs={int((time.time() + 90 * 86400) * 1000)}", "POST", 120)
+        time.sleep(5.0)
+        ctx.until("the loop's rest", lambda: at_rest(ctx.ask("/areas/download")), 120)
+        ctx.ask("/areas/refresh?clockMs=0", "POST", 60)
+        ctx.still()
+        r["asked"] = server_tiles(ctx.server) - before
+        r["refreshed"] = stands(area) == r["later"]
+
+        net = fx.network(dev, False)
+        if not net["ok"]:
+            raise RuntimeError(f"the network is not off: {net}")
+        try:
+            dev.restart()
+            ctx.indexed()
+            ctx.look(14)
+            time.sleep(2.0)
+            ctx.still()
+            t = tiles_of(ctx.ask("/stats/requests?limit=4096").get("lines") or [], 0)
+            r["offline"] = {"statuses": t["statuses"], "answers": t["answers"], "from": t["from"], "fetches": (ctx.ask("/online").get("fetcher") or {}).get("fetches")}
+            r["frames"].append(ctx.png("import-offline"))
+        finally:
+            on = fx.network(dev, True)
+            if not on["ok"]:
+                raise RuntimeError("the network did not come back")
+
+        ctx.ready()
+        ctx.ask("/wants/fixture/unreadable?lose=1", "POST", 60)
+        dev.restart()
+        ctx.ready()
+        lost = ctx.ask("/wants", timeout=60).get("storeLost")
+        ctx.until("the file's area back on the list", lambda: any(x["recordId"] == area for x in rows()), 60)
+        r["lost"] = {**stands(area), "storeLost": lost}
+        r["original"] = sums() == was
+
+        ctx.ask("/packs/ui?show=true", "POST")
+        ctx.ask("/areas/ui?updateFrom=" + area, "POST")
+        time.sleep(2.0)
+        r["frames"].append(ctx.window("import-update-from"))
+        action = next(a for x in rows() if x["recordId"] == area for a in x["actions"] if a.startswith("Update from "))
+        before, least = server_tiles(ctx.server), []
+        ctx.ask(f"/areas/rows/action?id=area:{area}&action={urllib.parse.quote(action)}", "POST", 120)
+        new = ctx.until("the area in the file's place", lambda: next((x["recordId"] for x in rows() if x["recordId"] != area), None), 60)
+
+        def replaced():
+            least.append(len(ctx.blocks()))
+            return note(area) is None and at_rest(ctx.ask("/areas/download"))
+        d = ctx.whole(new, "Update from")
+        ctx.until("the end of the file's map", replaced, 300, 0.5)
+        r["update"] = {"action": action, "whole": d["state"] == "done", "left": note(area), "old": tiles(area), "names": [x["name"] for x in rows()], "least": min(least),
+                       "fetched": server_tiles(ctx.server) - before, "tiles": len(ctx.blocks())}
+        time.sleep(1.0)
+        r["frames"].append(ctx.window("import-updated"))
+        ctx.ask("/packs/ui?show=false", "POST")
+    finally:
+        dev.shell(f"rm -rf {there}", timeout=30)
+    bad = import_area_problems(r)
+    if not r["refreshed"]:
+        bad.append("a refresh or a Retry changed the file's area")
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T585
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
@@ -4947,6 +5226,7 @@ STEPS = {
     "asks": step_asks,  # T573c
     "edit-shape": step_edit_shape,  # T575
     "list-states": step_list_states,  # T576
+    "import-area": step_import_area,  # T585
     "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a
     "server-pieces": step_server_pieces,  # T583a

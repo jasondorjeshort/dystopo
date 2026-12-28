@@ -16,7 +16,7 @@ package io.github.jasondorjeshort.dystopo.app
  *   or `error`); a pack's `import` (`started`); `error` for an unreadable or empty intent.
  * - `packImport`: while `last` is a pack, the import's state (`GET /packs/import`: `state` `copying`, `verifying`, `done` with
  *   `name`, or `failed` with `error`; `bytesDone`, `bytesTotal`).
- * - `importLine`: the Offline maps list's import line now ("Importing <file>: 3 of 9 MB", "Imported <name>", "Import failed: ...").
+ * - `importLine`: the Offline maps list's import line now ("Importing <file>: 3 of 9 MB", "Added <name>", "Import failed: ...").
  * - `offlineMapsOpen`: the Offline maps list is up.
  *
  * `POST /openwith/hold?msPerMb=N` (0 to 10000): the next pack copy waits N ms at each MB it has copied, so a frame catches the

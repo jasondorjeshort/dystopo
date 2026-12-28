@@ -84,7 +84,7 @@ internal class ReleaseLog<L : Any>(
     enum class Step { ENTRY, ENTRY_RENAME, LIST, DROP, SPARE, SPARE_DROP }
 
     /** Said in the file only; nothing is decided by it. */
-    enum class Kind(val key: String) { REMOVE("remove"), SHAPE("shape"), DETAIL("detail"), STORAGE("storage"), TRIP("trip"), AHEAD("ahead"), VIEW("view") }
+    enum class Kind(val key: String) { REMOVE("remove"), SHAPE("shape"), DETAIL("detail"), STORAGE("storage"), TRIP("trip"), AHEAD("ahead"), VIEW("view"), FILE("file") }
 
     /** [record]: the area's id before the act; null when no area changed. [owner]: the area of an unpacked file that goes with all it brought. */
     class Entry(val name: String, val kind: String, val at: Long, val generation: Long, val record: String?, val blocks: BlockSet, val owner: String?) {
@@ -161,12 +161,12 @@ internal class ReleaseLog<L : Any>(
         return out
     }
 
-    /** Storage's Remove: [blocks], exactly what its confirmation counted. No area changes, and what one wants by then stays. */
-    fun release(kind: Kind, blocks: BlockSet, byCaller: Boolean = false): Outcome {
+    /** Storage's Remove: [blocks], exactly what its confirmation counted. No area changes, and what one wants by then stays. T585: [owner], a file's area that has left the list, with its trunk files. */
+    fun release(kind: Kind, blocks: BlockSet, byCaller: Boolean = false, owner: String? = null): Outcome {
         val entry = synchronized(list.lock) {
             val saved = list.saved() ?: return Outcome.Unreadable
-            if (blocks.isEmpty) return Outcome.Done(null)
-            entry(kind, saved.count, null, blocks, null).also { e -> write(e, byCaller)?.let { return Outcome.Failed(it) } }
+            if (blocks.isEmpty && owner == null) return Outcome.Done(null)
+            entry(kind, saved.count, null, blocks, owner).also { e -> write(e, byCaller)?.let { return Outcome.Failed(it) } }
         }
         if (!byCaller) wake()
         return Outcome.Done(entry)

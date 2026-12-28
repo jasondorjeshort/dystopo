@@ -3,8 +3,11 @@ package io.github.jasondorjeshort.dystopo.app.areas
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
 import io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.packs.FileAreas
+import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
 import io.github.jasondorjeshort.dystopo.areas.BlockFile
 import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.ReleaseAct
@@ -87,6 +90,7 @@ internal fun cutBytes(store: BlockStore, h: BlockStore.Held, depth: Int): Long {
  */
 internal fun Areas.removeFigure(r: Areas.Record): RemoveFigure {
     val service = OnlineService.get(io.github.jasondorjeshort.dystopo.app.DystopoApp.instance)
+    if (FileAreas.isMount(r.pack)) return fileAtRemove(service.blocks, releaseList, r, MapFiles.files.copiesBytes(r.id)) // T585
     val f = blocksAtRemove(service.blocks, releaseList, r)
     if (f.unreadable) return f
     val items = itemsAtRemove(r, manifest(r.id), ::manifestOf) ?: return f
@@ -96,6 +100,25 @@ internal fun Areas.removeFigure(r: Areas.Record): RemoveFigure {
     val stays = keptAtRemove(if (peakNames(r)) OnlinePeaks.heldWithout(r) else null) { k -> pinnedByOthers(r.id).isPinned(k) }
     val (goes, left) = looseAtRemove(cache, byPrefix, stays)
     return RemoveFigure(f.frees + goes, f.shared + left, f.ofFile, beside = f.beside)
+}
+
+/** T585: the same of a file's area: its blocks and the [copies] of its files. What another area wants of the ground stays, as that area's. */
+internal fun fileAtRemove(store: BlockStore, list: ReleaseList<List<Areas.Record>>, r: Areas.Record, copies: Long): RemoveFigure {
+    val after = list.list()?.filter { it.id != r.id } ?: return RemoveFigure(0L, 0L, 0L, unreadable = true)
+    val mine = store.all().filter { it.meta.owner == r.id }
+    val act = releaseActs(BlockSet.of(mine.filter { !it.isTrunkFile }.map { it.key }), after)
+    var frees = copies
+    var shared = 0L
+    for (h in mine) {
+        val goes = if (h.isTrunkFile) h.bytes else when (val does = act(h)) {
+            ReleaseAct.Keep -> 0L
+            ReleaseAct.Delete -> h.bytes
+            is ReleaseAct.Cut -> cutBytes(store, h, does.depth)
+        }
+        frees += goes
+        shared += h.bytes - goes
+    }
+    return RemoveFigure(frees, shared, 0L)
 }
 
 /** T576: the bytes of the loose tiles [byPrefix] of an area that its Remove deletes ([clearLeft]), and of those that stay. */

@@ -220,6 +220,38 @@ a plan by its owner alone and is not among what is wanted, so nothing is fetched
 its area exists, whatever that set says (it may have been made before the block was written), and one that names no area always:
 no commit and no release of another area deletes or cuts it. Only "Update from ...", which names the copies, takes it before.
 
+## The area of a file (`area.json`)
+
+A map file the user opens is an area of its own (T585, ADR 0089 items 6 to 8; `androidApp/.../packs/FileAreas.kt`, wired by
+`MapFiles.kt`). The user's file is only read. The app's copies lie in `no_backup/imports/<area id>/` with the routing graph that
+came along and `area.json`, the one place that knows how far each copy is: JSON, `version` 1, `id`, `name`, `mount`, `box`, zooms,
+`dataMs`, `updating`, `removed`, and per file under `archives` its `layer`, `copy`, `display`, `dataset` (SHA-256), `bytes` and
+`modified` as they were when it was hashed, the archive's `header`, `attribution`, `first` and `second` account (each with the
+hash and the app start it was made in), `gone`, `stays`, `unread`, `need`, `tries`. The area's id is made of the hashes, so the
+same files are the same area.
+
+| Step | What is on the phone | Drawn from |
+|---|---|---|
+| Copied to a temporary name and checked | nothing of it yet; a kill leaves a part or a `new-` folder, deleted at the next start | |
+| The folder renamed into place, then the area's record saved | copies, note, record | the copy |
+| Unpacked, the area as its owner | copies and blocks | the copy |
+| First account complete, its hash noted | the same | the store |
+| At a **later start**: the copy hashed again, the same hash; a second account, complete; noted | the same | the store |
+| Copy deleted | blocks and note | the store |
+
+The copy stays, and `stays` says why, when a tile cannot be read (`damaged`), the archive cannot be cut (`refused`), the copy is
+not the file that was hashed (`changed`), space is short (`space`: tried again), or a write failed (`failed`: five tries). An area
+list that cannot be read whole, or is without the area, deletes and unpacks nothing. A second account that is not complete takes the
+first back. Length and date are looked at first and the bytes hashed when either differs; before the delete they are always hashed.
+One unpacking runs at a time. An archive's `copy` may be a whole path, so the same steps take a map pack's file (T587).
+
+The area's record in the want store is an ordinary one whose `pack` is `<name> (file)`. An app before this one finds no pack of
+that name, asks no source for it and shows it as not on the phone. A list that lost the area gets it back from the note at the next start.
+
+"Update from ..." starts the new area first, takes the file's record off the list and notes the new area under `updating`. The
+file's datasets are then given up (`ReleaseLog`), so each block goes as its new one is committed; the rest goes when the new area is
+whole, or was removed.
+
 ## Why it is laid out so
 
 - **Big-endian**, as the cell ledger is.

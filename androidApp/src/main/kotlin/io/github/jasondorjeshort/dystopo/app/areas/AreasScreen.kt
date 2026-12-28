@@ -46,6 +46,8 @@ import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.help.HelpIcon
 import io.github.jasondorjeshort.dystopo.app.help.HelpText
+import io.github.jasondorjeshort.dystopo.app.packs.FileAreas
+import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
 import io.github.jasondorjeshort.dystopo.app.packs.PackManager
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
@@ -128,7 +130,7 @@ private fun AreasSheet() {
         // T366: every map's outline by its level, read off the UI thread (the list's poll redraws them while it is up)
         if (open) withContext(Dispatchers.IO) { AreaOutlines.showAll(app) } else AreaOutlines.show(emptyList())
         if (!open && AreaPicker.mode != null) AreaPicker.close() // T142: closed from elsewhere (help, settings): the picker goes too
-        if (!open) Areas.removeAsk = null // T576
+        if (!open) { Areas.removeAsk = null; Areas.updateAsk = null } // T576, T585
     }
     if (!open) return
     // T142: drawing, around a point and a country's summary are a card over the map; the country list is a sheet of its own.
@@ -274,7 +276,10 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
         // T576: Remove's question in place of the row's lines and actions while it is asked
         val asks = row.recordId?.takeIf { open && it == Areas.removeAsk && OfflineMapList.asksBeforeRemove(row) }
         if (asks != null) RemoveAsk(asks, row.name) { onAction(OfflineMapList.REMOVE) }
-        if (open && asks == null) {
+        val updates = row.recordId?.takeIf { asks == null && open && it == Areas.updateAsk } // T585
+        val update = row.actions.firstOrNull { it.startsWith(OfflineMapList.UPDATE_FROM) }
+        if (updates != null && update != null) UpdateAsk(updates, row.name, update.removePrefix(OfflineMapList.UPDATE_FROM)) { onAction(update) }
+        if (open && asks == null && (updates == null || update == null)) {
             for (line in row.detail) {
                 if (line == OfflineMapList.STARTS_HERE) Row(verticalAlignment = Alignment.CenterVertically) { // T361; T366: never cut
                     BasicText(line, Modifier.weight(1f, fill = false), style = TextStyle(color = Muted, fontSize = 12.sp))
@@ -290,7 +295,7 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
                         Action(a) { onAction(a) }
                         if (startHelp) HelpIcon("areas.startHere", flat = true) // [START_HERE_KEY]
                     }
-                    else -> Action(a) { onAction(a) }
+                    else -> Action(a) { if (a.startsWith(OfflineMapList.UPDATE_FROM)) Areas.updateAsk = row.recordId else onAction(a) } // T585
                 }
             }
             AreaPicker.editRefused?.takeIf { it.first == row.id }?.let { (_, why) -> // T575
@@ -329,6 +334,21 @@ private fun RemoveAsk(id: String, name: String, onRemove: () -> Unit) {
     }
 }
 // end T576
+
+/** T585: the question of "Update from ..." on a file's area: what comes and what goes. `POST /areas/ui?updateFrom=<id>` asks it, for frames. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun UpdateAsk(id: String, name: String, source: String, onUpdate: () -> Unit) {
+    val line = remember(id) { MapFiles.files.get(id)?.let { OfflineMapList.updateLoses(it, MapFiles.successorOf(it)) } } ?: return
+    Column(Modifier.fillMaxWidth().testTag("updateAsk:$id"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        BasicText(OfflineMapList.updateQuestion(name, source), style = TextStyle(color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold))
+        BasicText(line, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = Muted, fontSize = 13.sp))
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Action(OfflineMapList.UPDATE) { Areas.updateAsk = null; onUpdate() }
+            Action(CANCEL, Muted) { Areas.updateAsk = null }
+        }
+    }
+}
 
 /**
  * T342: the row's switch, "Use on this phone", on by default; the whole line toggles it (a 48 dp target, role Switch). Off, the
@@ -447,6 +467,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         byItself = continuesByItself(android.os.Build.VERSION.SDK_INT, DownloadJobService.heldBy(app) != null), // T508
         standings = standings, // T573a
         ofTrips = records.filter(Areas::isTrips).associate { it.id to Areas.tripsFor(it) }, // T573c
+        files = MapFiles.progress().let { p -> MapFiles.files.all().associate { it.id to OfflineMapList.FileRow(it, p?.takeIf { (id, _) -> id == it.id }?.second) } }, updateFrom = MapFiles.sourceName(), // T585
         public = service.fetcher?.server == io.github.jasondorjeshort.dystopo.app.online.DirectSources.SERVER, // T573b
     )
 }
@@ -514,6 +535,7 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
         }
         // T464 (ADR 0074's amendment): Continue goes on from where the limit of one tap stopped it, as a new download
         else -> if (action.startsWith(OfflineMapList.CONTINUE)) AreaDownload.startOrQueue(record())
+            else if (action.startsWith(OfflineMapList.UPDATE_FROM)) MapFiles.update(record().id) // T585
             // T434 (ADR 0073): a roads row offered: Get records it and starts it (queued behind a download running)
             else if (action.startsWith(OfflineMapList.ROADS_GET) && row.id.startsWith(OfflineMapList.ROADS_OFFER)) RoadsRows.get(row.id.removePrefix(OfflineMapList.ROADS_OFFER))
             else throw IllegalArgumentException("'$action' is the sheet's own (Rename: POST /areas/{id}/rename)")
@@ -567,7 +589,7 @@ private const val COUNTRY_SHEET = 0.8f
 fun rename(id: String, name: String): Areas.Record {
     val n = name.trim()
     require(n.isNotEmpty()) { "a name is needed" }
-    return Areas.update(Areas.get(id)?.id ?: throw NoSuchElementException("no area '$id'")) { it.copy(name = n, area = it.area.withName(n)) }!!
+    return Areas.update(Areas.get(id)?.id ?: throw NoSuchElementException("no area '$id'")) { it.copy(name = n, area = it.area.withName(n)) }!!.also { if (FileAreas.isMount(it.pack)) MapFiles.rename(it.id, n) }
 }
 
 /** T95: an area whose source serves a newer version than its tiles were fetched at. */

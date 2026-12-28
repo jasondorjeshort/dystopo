@@ -167,6 +167,7 @@ class DystopoApp : Application(), androidx.work.Configuration.Provider {
         io.github.jasondorjeshort.dystopo.app.areas.ResumeCheck.install()
         io.github.jasondorjeshort.dystopo.app.areas.ResumeCheck.request(io.github.jasondorjeshort.dystopo.app.areas.ResumeCheck.TRIGGER_START)
         io.github.jasondorjeshort.dystopo.app.areas.TripCorridors.request("start")
+        io.github.jasondorjeshort.dystopo.app.packs.MapFiles.begin() // T585: the opened files, on its own thread
         // T572b: the areas' loose tiles into blocks, on its own thread. T612: its driver is made on a thread too: its classes and its notes' file cost this stage
         Thread({
             runCatching { io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration.start(this) }
@@ -208,7 +209,7 @@ class DystopoApp : Application(), androidx.work.Configuration.Provider {
     /** The `packs` stage's body (T266), and a reload's first half. */
     private fun openPacks(skip: Set<String> = emptySet()): PackSet {
         StartupTrace.mark("PackSet.open")
-        val packs = PackSet.open(packRoots(), skip) // T41: every usable pack
+        val packs = PackSet.open(packRoots(), skip, mounts = io.github.jasondorjeshort.dystopo.app.packs.MapFiles.files.mounts()) // T41: every usable pack; T585: and the opened files
         // T33: the first pack opened seeds the units preference (once; see AppSettings.seedUnits).
         packs.dem?.header?.let { h -> AppSettings.seedUnits((h.minLat + h.maxLat) / 2, (h.minLon + h.maxLon) / 2, "pack:${packs.name ?: "default"}") }
         collectContourGarbage()
@@ -225,7 +226,7 @@ class DystopoApp : Application(), androidx.work.Configuration.Provider {
     /** T41: contour (and T49 cliff) caches of every pack file on the device stay (switches, restarts); only orphans go (background). */
     fun collectContourGarbage() {
         StartupTrace.mark("collectContourGarbage's identities")
-        val identities = PackSet.catalog(packRoots()).flatMap { it.files }.map(::packIdentity).toSet()
+        val identities = PackSet.catalog(packRoots()).flatMap { it.files }.map(::packIdentity).toSet() + io.github.jasondorjeshort.dystopo.app.packs.MapFiles.files.identities()
         StartupTrace.mark("ContourCache.collectGarbage")
         ContourCache.collectGarbage(this, identities)
     }

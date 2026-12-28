@@ -2,7 +2,10 @@ package io.github.jasondorjeshort.dystopo.app.areas
 
 import io.github.jasondorjeshort.dystopo.app.horizon.OnlinePeaks
 import io.github.jasondorjeshort.dystopo.app.packs.DownloadStatus
+import io.github.jasondorjeshort.dystopo.app.packs.FileAreas
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.areas.TripCorridor
@@ -20,6 +23,7 @@ import kotlin.math.floor
  * **The join**, one row per pack name and one per record without a pack:
  * - `pack:P` for every name P that a pack on the phone, a record, a download, the region job or a removal names; named by
  *   the newest record naming P, else P. Its state comes from the removal, then the download, then the pack itself.
+ * - T585: `area:<id>` too for the area of an opened file, whose `pack` is a name of its own ([FileAreas.isMount]).
  * - `area:<id>` for a record with no pack (a drawn area, a disc, a corridor, a trip's), and for every unreadable record
  *   ([Areas.Record.opaque]), whatever it names.
  *
@@ -202,6 +206,10 @@ object OfflineMapList {
         val trouble: String? = null,
         /** T573b: the tiles come from the public map source, which is asked for so much per tap: a row that waits for one says how many it still takes. */
         val public: Boolean = false,
+        /** T585: per record id of an opened file's area, what is known of its files ([io.github.jasondorjeshort.dystopo.app.packs.MapFiles]). */
+        val files: Map<String, FileRow> = emptyMap(),
+        /** T585: what the source is called that such an area can be updated from; null: there is none. */
+        val updateFrom: String? = null,
         /** T573c: per record that trips alone ask for, those trips; an area that the user asked for as well is his and not here. */
         val ofTrips: Map<String, Set<String>> = records.mapNotNull { r -> r.tripId?.let { r.id to setOf(it) } }.toMap(),
     )
@@ -240,6 +248,83 @@ object OfflineMapList {
         if (b.state == "running") io.github.jasondorjeshort.dystopo.app.settings.BackgroundWork.BUILDING else b.state, b.done, b.total,
     )
     // end T473
+
+    // T585 (ADR 0031, listed for the owner)
+    /** An opened file's area: its note, and the percent while its file is unpacked. */
+    data class FileRow(val area: FileAreas.Area, val percent: Int? = null)
+
+    const val ADDING_FILE = "Adding the file"
+    const val UPDATE_FROM = "Update from "
+    const val FILE_WHOLE = "The app keeps its copy of the whole file and draws the map from it."
+    const val FILE_CHANGED = "The app's copy of this file is not the one that was added. Remove this map and open the file again."
+    const val FILE_MISSING = "The app's copy of this file is gone. Open the file again."
+    const val FILE_REFUSED = "This file cannot be split into parts"
+    const val FILE_WAITS = "Adding the file stopped. It goes on by itself."
+    const val FILE_STOPPED = "Adding the file did not finish"
+
+    /** "Needs 1.2 GB free to finish. The map works meanwhile." */
+    fun fileSpaceLine(needBytes: Long): String = "Needs ${sizeText(needBytes)} free to finish. The map works meanwhile."
+
+    /** "12 tiles of the file cannot be read". */
+    fun fileUnreadLine(n: Long): String = if (n == 1L) "1 tile of the file cannot be read" else String.format(Locale.US, "%,d tiles of the file cannot be read", n)
+
+    /** The closed row's line of a file's area, with its tone; null: all of it is in the app's store. */
+    fun fileLine(f: FileRow): Pair<String, Tone>? {
+        if (f.percent != null) return percentLine(ADDING_FILE, f.percent.toDouble()) to Tone.BUSY
+        val open = f.area.archives.filter { it.first == null || it.stays == FileAreas.Stays.CHANGED }
+        val x = open.firstOrNull { it.stays != null } ?: return if (open.isEmpty()) null else ADDING_FILE to Tone.BUSY
+        return when (x.stays!!) {
+            FileAreas.Stays.SPACE -> fileSpaceLine(x.need) to Tone.PLAIN
+            FileAreas.Stays.DAMAGED -> fileUnreadLine(open.sumOf { it.unread }) to Tone.PLAIN
+            FileAreas.Stays.REFUSED -> FILE_REFUSED to Tone.PLAIN
+            FileAreas.Stays.CHANGED -> FILE_CHANGED to Tone.BAD
+            FileAreas.Stays.MISSING -> FILE_MISSING to Tone.BAD
+            FileAreas.Stays.FAILED -> if (x.tries < FileAreas.MOST_TRIES) FILE_WAITS to Tone.BUSY else FILE_STOPPED to Tone.PLAIN
+        }
+    }
+
+    /** "Map data of 20 Dec 2026", or, of a file that does not say it, "File of 20 Dec 2026". */
+    fun fileDateLine(a: FileAreas.Area, locale: Locale = Locale.getDefault(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String =
+        (if (a.dataMs != null) "Map data of " else "File of ") +
+            java.time.Instant.ofEpochMilli(a.dateMs).atZone(zone).format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withLocale(locale))
+
+    private fun fileRow(r: Areas.Record, i: Inputs): Row {
+        val f = i.files[r.id] ?: return Row(
+            AREA + r.id, r.name, 0L, NOT_ON_PHONE, Tone.BAD, areaDetailLines(r.area), listOf(SHOW_ON_MAP, REMOVE), r.area.bounds.toList(), null, r.id, r.createdAt, level = recordLevel(r),
+        )
+        val a = f.area
+        val map = a.archive(BlockLayer.MAP)
+        val dem = a.archive(BlockLayer.ELEVATION)
+        val said = fileLine(f)
+        val stays = a.archives.any { it.first == null && it.stays in KEPT_WHOLE }
+        val detail = arrayListOf(if (map != null && dem != null) HOLDS_ALL else if (map != null) HOLDS_VECTOR else HOLDS_TERRAIN)
+        if (stays) detail += FILE_WHOLE
+        detail += "From the file ${a.archives.joinToString(" and ") { it.display }}"
+        detail += fileDateLine(a)
+        detail += NEVER_CLEARED
+        detail += areaDetailLines(r.area)
+        a.archives.map { it.attribution }.filter { it.isNotEmpty() }.distinct().forEach { detail += it }
+        val actions = arrayListOf(SHOW_ON_MAP)
+        if (f.percent == null) i.updateFrom?.let { actions += UPDATE_FROM + it }
+        actions += listOf(RENAME, EDIT_SHAPE, REMOVE)
+        return Row(
+            AREA + r.id, r.name, a.bytes, said?.first ?: SAVED, said?.second ?: Tone.GOOD, detail, actions, r.area.bounds.toList(), null, r.id, r.createdAt, stateLine = said?.first,
+            level = DetailOutline.levelOf(map?.maxZoom, dem?.maxZoom),
+        )
+    }
+
+    /** What makes the copy stay for good. */
+    private val KEPT_WHOLE = setOf(FileAreas.Stays.DAMAGED, FileAreas.Stays.REFUSED)
+
+    fun updateQuestion(name: String, source: String) = "Update $name from $source?"
+
+    /** What "Update from ..." does and what goes by it: the file's [a], in favour of [new]. */
+    fun updateLoses(a: FileAreas.Area, new: AreaOfInterest, locale: Locale = Locale.getDefault(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+        val deeper = a.archives.filter { it.maxZoom > new.maxZoom }.maxOfOrNull { it.maxZoom }
+        return "The new map is downloaded first. The file's own map goes part by part as the new parts arrive: ${fileDateLine(a, locale, zone).replaceFirstChar { it.lowercase() }}, ${sizeText(a.bytes)}." +
+            (deeper?.let { " Its detail past zoom ${new.maxZoom} goes for good." } ?: "") + " To have it back, open the file again."
+    }
+    // end T585
 
     /**
      * T421: the trip's stretch: [bytes] only its pins hold (null while the cache's index is built), the route's [name], the box of
@@ -486,20 +571,22 @@ object OfflineMapList {
         val removals = i.removals.filter { it.record.id !in live }
         val names = LinkedHashSet<String>()
         i.packs.forEach { names += it.name }
-        i.records.forEach { r -> if (r.opaque == null) r.pack?.let { names += it } }
+        i.records.forEach { r -> if (r.opaque == null && !ofFile(r)) r.pack?.let { names += it } }
         i.jobs.filter { it.shown }.forEach { names += it.name }
         i.regionJob?.takeIf { it.shown }?.let { names += it.name }
-        removals.forEach { x -> if (x.record.opaque == null) x.record.pack?.let { names += it } }
+        removals.forEach { x -> if (x.record.opaque == null && !ofFile(x.record)) x.record.pack?.let { names += it } }
         val out = ArrayList<Row>()
         for (p in names) out += packRow(p, i, removals)
-        for (r in i.records) if (r.pack == null || r.opaque != null) out += areaRow(r, i)
-        for (x in removals) if (x.record.pack == null || x.record.opaque != null) out += removingAreaRow(x, i)
+        for (r in i.records) if (r.pack == null || r.opaque != null) out += areaRow(r, i) else if (ofFile(r)) out += fileRow(r, i) // T585
+        for (x in removals) if (x.record.pack == null || x.record.opaque != null || ofFile(x.record)) out += removingAreaRow(x, i)
         for ((k, row) in out.withIndex()) if (row.id in i.removing && !row.state.startsWith(REMOVING)) out[k] = row.copy(state = REMOVING, tone = Tone.BUSY, actions = emptyList(), stateLine = REMOVING)
         val order = compareByDescending<Row> { it.tone == Tone.BUSY && !it.state.startsWith(REMOVING) }.thenByDescending { it.sortAt }.thenBy { it.id }
         // T421: the user's rows, then the app's: its kept reads in the same order, then the trip's and the overview's
         val (app, yours) = out.partition { it.section == Section.APP }
         return yours.sortedWith(order) + app.sortedWith(order) + appRows(i)
     }
+
+    private fun ofFile(r: Areas.Record) = r.opaque == null && FileAreas.isMount(r.pack)
 
     /** T421: the app's rows that are no record, in their order (a new kind of holding is one more line here). */
     private fun appRows(i: Inputs): List<Row> = i.roadsOffers.map { roadsOfferRow(it) } + listOfNotNull(i.trip?.let { tripRow(it, i.units) }, i.worldBytes?.let { worldRow(it) })

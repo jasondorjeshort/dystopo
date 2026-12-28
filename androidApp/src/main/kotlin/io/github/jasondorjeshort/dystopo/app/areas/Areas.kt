@@ -10,6 +10,8 @@ import io.github.jasondorjeshort.dystopo.app.blocks.ext
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.VersionPins
+import io.github.jasondorjeshort.dystopo.app.packs.FileAreas
+import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
 import io.github.jasondorjeshort.dystopo.app.packs.PackManager
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
@@ -420,6 +422,10 @@ object Areas : VersionPins {
                 l.info.name, HeldHere.Kind.MAP, box, l.info.vector?.maxZoom, l.info.dem?.maxZoom, routing = l.info.vector != null, off = l.info.name in off,
             )
         }
+        val filed = MapFiles.files.all().filter { it.mount in inUse && it.updating == null }.map { a -> // T585
+            val map = a.archive(BlockLayer.MAP)?.maxZoom
+            HeldHere.Holding(a.mount, HeldHere.Kind.MAP, a.box, map, a.archive(BlockLayer.ELEVATION)?.maxZoom, routing = map != null)
+        }
         awaitLoaded()
         val all = list
         val areas = heldAreas?.takeIf { it.first === all }?.second ?: all.filter { byOutline(it) && !peakNames(it) && !RoadsRows.routingOnly(it) }.map { r -> // T403; T434: a roads row is routing data, no map; T572a: [areasByTiles]
@@ -430,7 +436,7 @@ object Areas : VersionPins {
                 cells = { z, x, y -> sets.getOrPut(z) { io.github.jasondorjeshort.dystopo.areas.TileCover.of(a, z) }.contains(x, y) },
             )
         }.also { heldAreas = all to it }
-        return maps + areas + areasByTiles(all)
+        return maps + filed + areas + areasByTiles(all)
     }
 
     /** T572b: whether [r] counts for the chip at its outline, as every finished area did before the blocks; else by its tiles ([areasByTiles]). Pure. */
@@ -682,6 +688,13 @@ object Areas : VersionPins {
         changed()
     }
 
+    /** T585: [put], and whether the disk took it. */
+    @Synchronized
+    internal fun putSaved(r: Record): Boolean {
+        put(r)
+        return saved
+    }
+
     @Synchronized
     fun update(id: String, f: (Record) -> Record): Record? {
         load()
@@ -848,6 +861,9 @@ object Areas : VersionPins {
     /** The record whose Remove asks on its row (screen state, never saved; null for none). */
     var removeAsk by objectStateOf<String?>(null)
 
+    /** T585: the same of "Update from ...". */
+    var updateAsk by objectStateOf<String?>(null)
+
     /** The row that the list scrolls to: a square of its area was tapped on the map. */
     var rowWanted by objectStateOf<String?>(null)
     // end T576
@@ -938,10 +954,13 @@ object Areas : VersionPins {
      * T573a: [change] made to the list, by the user or at a trip's end, after what the area [record] alone wanted is written down: a kill before the save
      * leaves all as it was, and one after it ends as the act does. The entry says what may go now ([AreaLoop.free]), and is given back at the end ([AreaLoop.giveBack]);
      * null: nothing. [done] runs before anyone else can read the list. Where the phone cannot write, nothing is changed and [NOTHING_CHANGED] is thrown.
+     * [owner], [files]: a file's area that goes with all its blocks (T585, [ReleaseLog.act]).
      * Where an entry of the list cannot be read, nobody can say what that one wants: the list changes, and every block stays. Not called with a lock held.
      */
-    internal fun letGo(kind: ReleaseLog.Kind, record: String, done: () -> Unit = {}, change: (List<Record>) -> List<Record>): ReleaseLog.Entry? =
-        when (val out = AreaLoop.act(kind, record, done, change)) {
+    internal fun letGo(
+        kind: ReleaseLog.Kind, record: String, owner: String? = null, files: BlockSet? = null, done: () -> Unit = {}, change: (List<Record>) -> List<Record>,
+    ): ReleaseLog.Entry? =
+        when (val out = AreaLoop.act(kind, record, owner, files, done, change)) {
             is ReleaseLog.Outcome.Done -> out.entry
             is ReleaseLog.Outcome.Failed -> throw IllegalStateException(NOTHING_CHANGED, out.why)
             ReleaseLog.Outcome.Unreadable -> synchronized(this) {
@@ -1154,7 +1173,8 @@ object Areas : VersionPins {
      * stretch) and the world overview's copy on storage ([io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes]).
      * Before T421 the budget was the pinned tiles alone. Never waits.
      */
-    fun budgetBytes(): Long = blockTotals().let { it.saved + it.staged } + // T572a: the areas' blocks, and what a stopped download left
+    fun budgetBytes(): Long = blockTotals().let { it.saved - MapFiles.blockBytes() + it.staged } + // T585: what files brought is outside of it, as a map file is
+        // T572a: the areas' blocks, and what a stopped download left
         OnlineService.get(app).cache.pinnedBytes + io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir)
     // end T421
 
@@ -1374,6 +1394,7 @@ object Areas : VersionPins {
      * index is built, `share` null, `why` [INDEXING] and `indexing` true, at once (it waited for the walk before).
      */
     fun coverage(r: Record): Map<String, Any?> {
+        if (FileAreas.isMount(r.pack)) return MapFiles.files.get(r.id).let { a -> linkedMapOf("present" to (a != null), "share" to if (a != null) 1.0 else 0.0, "packBytes" to a?.bytes) } // T585
         if (r.pack != null) {
             val p = PackManager.get(app).find(r.pack)
             return linkedMapOf("present" to (p != null), "share" to if (p != null) 1.0 else 0.0, "packBytes" to p?.files?.files?.sumOf { it.length() })

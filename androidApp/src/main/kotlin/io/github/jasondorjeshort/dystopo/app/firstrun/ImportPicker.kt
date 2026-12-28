@@ -16,7 +16,7 @@ import io.github.jasondorjeshort.dystopo.app.objectIntStateOf
 /**
  * T79: "Import pack files": the system file picker (several files at once: the `-dem.pmtiles` and the
  * optional `-outdoors.pmtiles`, from Downloads, a USB stick or a cloud drive), then
- * [PackManager.importFiles] on a background thread. The picker is launched by [ImportPickerHost], drawn once
+ * [PackManager.importArea] on a background thread (T585: the files become an area). The picker is launched by [ImportPickerHost], drawn once
  * in the map screen; anything may ask for it through [request] (the first-run card, the pack list,
  * `POST /packs/import/pick` in debug builds).
  */
@@ -45,7 +45,7 @@ object ImportPicker {
         val app = DystopoApp.instance
         val sources = uris.map { uri ->
             val (name, size) = io.github.jasondorjeshort.dystopo.app.OpenWith.nameAndSize(uri) // T505: the reader Open with shares
-            PackManager.ImportSource(name ?: uri.lastPathSegment ?: "file.pmtiles", size) {
+            PackManager.ImportSource(name ?: uri.lastPathSegment ?: "file.pmtiles", size, io.github.jasondorjeshort.dystopo.app.OpenWith.dateOf(uri)) {
                 app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("cannot open $name")
             }
         }
@@ -61,14 +61,14 @@ object ImportPicker {
             return f
         }
         val files = listOfNotNull(file(dem), osm?.let(::file), graph?.let(::file)) // T189: and the optional routing graph
-        return PackManager.get(app).importFiles(files.map { f -> PackManager.ImportSource(f.name, f.length()) { FileInputStream(f) } }, name)
+        return PackManager.get(app).importArea(files.map { f -> PackManager.ImportSource(f.name, f.length(), f.lastModified()) { FileInputStream(f) } }, name)
     }
 
     /**
      * T505: the one entry for files from the picker and from Open with: on a thread of its own, the download path's storage check
      * on the known sizes ([io.github.jasondorjeshort.dystopo.app.packs.PackDownloader.shortBy]), then the copy as a job the user
      * sees ([io.github.jasondorjeshort.dystopo.app.OpenWith.VisibleCopy]: its figures on the import line, paused while no screen
-     * of the app is up, ADR 0071), then [PackManager.importFiles].
+     * of the app is up, ADR 0071), then [PackManager.importArea].
      */
     fun importSources(sources: List<PackManager.ImportSource>) = start(sources)
 
@@ -82,14 +82,14 @@ object ImportPicker {
                     throw java.io.IOException(io.github.jasondorjeshort.dystopo.app.packs.DownloadStatus.spaceSentence(short))
                 }
                 val seen = sources.map { s ->
-                    PackManager.ImportSource(s.displayName, s.size) {
+                    PackManager.ImportSource(s.displayName, s.size, s.modified) {
                         io.github.jasondorjeshort.dystopo.app.OpenWith.VisibleCopy(s.open()) { done, paused ->
                             FirstRun.message = io.github.jasondorjeshort.dystopo.app.OpenWithRule.progressLine(s.displayName, done, s.size, paused)
                         }
                     }
                 }
-                val r = manager.importFiles(seen)
-                "Imported ${r["name"]}" + (if (r["vectorKept"] != null) " (terrain only; the old map file is kept)" else "") + // T592
+                val r = manager.importArea(seen)
+                (if (r["again"] == true) "This file is on the phone already: ${r["name"]}" else "Added ${r["name"]}") +
                     if (r["labels"] == false) " (no label fonts on this phone yet: set a server in ${Screens.SETTINGS} › ${Screens.SOURCES} to fetch them)" else ""
             } catch (e: Exception) {
                 "Import failed: ${e.message ?: e.javaClass.simpleName}"

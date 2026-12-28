@@ -634,7 +634,7 @@ class TileService(
     private val intervalTag = contourOptions.interval?.let { "-i" + MapOptions.fmt(it) } ?: "" // T47
 
     /** T41: each DEM pack's identity, part of its contour cache directory. */
-    private val identities: Map<Pack, String> = packs.demPacks.associateWith { packIdentity(it.file) }
+    private val identities: Map<Pack, String> = packs.demPacks.associateWith { it.identity }
 
     /** All DEM packs' identities together, in the style's tile URLs (MapLibre's own cache never serves a replaced pack's tiles). */
     val demIdentity: String = when (identities.size) {
@@ -644,7 +644,7 @@ class TileService(
     }
 
     /** The contour cache directory of [p]'s tiles in the current unit (see [ContourCache]). */
-    fun contourDir(p: Pack): String = contourDir(identities[p] ?: packIdentity(p.file))
+    fun contourDir(p: Pack): String = contourDir(p.identity)
 
     /** T357: the contour cache directory of tiles made from the maps of [identity] (one map's, or an edge tile's [MergedTile.key]). */
     fun contourDir(identity: String): String = ContourCache.dirName(contourOptions.units.symbol, contourOptions.tileSize, identity, intervalTag) // end T357
@@ -920,10 +920,10 @@ class TileService(
         val over = dems.filter { z >= it.header.minZoom - 1 && io.github.jasondorjeshort.dystopo.dem.EdgeBlend.overlaps(boxOf(it), ext) }
         if (over.size < 2 || !MergedTile.joins(over.map(::boxOf), ext)) return null
         val pyramids = over.map(::pyramid) // the maps' own pyramids, made again when the LRU dropped one
-        val id = over.joinToString(MergedTile.KEY_JOIN) { identities[it] ?: packIdentity(it.file) }
+        val id = over.joinToString(MergedTile.KEY_JOIN) { it.identity }
         return synchronized(edgeTiles) {
             edgeTiles[id]?.takeIf { m -> m.sources.all { s -> pyramids.any { it === s.pyramid } } } ?: MergedTile(
-                over.mapIndexed { i, pk -> MergedTile.Source(packs.packOf(pk) ?: pk.name, identities[pk] ?: packIdentity(pk.file), boxOf(pk), pk.header.minZoom, pk.header.maxZoom, pyramids[i], dateMs = packs.regions.firstOrNull { it.dem === pk }?.dateMs ?: 0L) },
+                over.mapIndexed { i, pk -> MergedTile.Source(packs.packOf(pk) ?: pk.name, pk.identity, boxOf(pk), pk.header.minZoom, pk.header.maxZoom, pyramids[i], dateMs = packs.regions.firstOrNull { it.dem === pk }?.dateMs ?: 0L) },
                 cacheTiles = EDGE_CACHE_TILES,
             ).also { edgeTiles[id] = it }
         }
@@ -975,7 +975,7 @@ class TileService(
     private val pyramid: DemPyramid? get() = packs.dem?.let(::pyramid)
 
     /** T47: hillshade and slope raster tiles from the DEM for the map options ([ShadeService]). */
-    val shade = ShadeService(cacheDir, demIdentity, { z, x, y -> packs.demFor(z, x, y)?.let { pyramid(it) to (identities[it] ?: packIdentity(it.file)) } }, online, contourPermits, counters = counters.shade, edgeFor = ::edgeFor) // T41: the pack under each tile; T49: its identity; T65: cumulative counters; T357: edge tiles
+    val shade = ShadeService(cacheDir, demIdentity, { z, x, y -> packs.demFor(z, x, y)?.let { pyramid(it) to (it.identity) } }, online, contourPermits, counters = counters.shade, edgeFor = ::edgeFor) // T41: the pack under each tile; T49: its identity; T65: cumulative counters; T357: edge tiles
 
     /** Contour requests from the map currently in [contourTile]; the warm-up pauses while any are. */
     private val foregroundContours = AtomicInteger()
@@ -1143,7 +1143,7 @@ class TileService(
         "permits" to contourPermits,
         "waitedForSameTile" to contourWaits.get(),
         "cacheVersion" to contourCacheVersion,
-        "demPack" to packs.dem?.let { p -> mapOf("bytes" to p.file.length(), "mtime" to p.file.lastModified(), "identity" to identities[p]) },
+        "demPack" to packs.dem?.let { p -> mapOf("bytes" to p.bytes, "mtime" to p.modifiedMs, "identity" to identities[p]) },
         "demPacks" to packs.demPacks.map { mapOf("pack" to packs.packOf(it), "identity" to identities[it], "cacheDir" to contourDir(it)) }, // T41
         "staleCacheFilesDeleted" to ContourCache.staleFilesDeleted.get(),
         "noDemOverPack" to counters.contourNoDemOverPack.json(), // T98: should stay 0

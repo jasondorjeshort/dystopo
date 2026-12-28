@@ -127,6 +127,7 @@ internal fun editedArea(stored: AreaOfInterest, was: EditForm, now: EditForm, de
  */
 internal fun editRefusal(r: Areas.Record, trips: Boolean, roads: Boolean, going: Boolean, file: Boolean): String? = when {
     r.opaque != null -> NeedsNewerApp.USER_SENTENCE
+    io.github.jasondorjeshort.dystopo.app.packs.FileAreas.isMount(r.pack) -> EDIT_FILE // T585
     r.pack != null || Areas.peakNames(r) -> EDIT_PACK
     going -> EDIT_GOING
     roads -> EDIT_ROADS

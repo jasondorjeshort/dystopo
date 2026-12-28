@@ -27,6 +27,7 @@ import io.github.jasondorjeshort.dystopo.areas.OwnGround
 import io.github.jasondorjeshort.dystopo.areas.SourceOffer
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.TilesItem
+import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
@@ -301,7 +302,8 @@ internal fun outdatedBy(s: AreaStanding?): List<String>? = s?.takeIf { it.speaks
 internal class MountedMaps(private val held: HeldTiles, override val id: Any, private val over: List<Pair<BlockLayer, PackBounds>>) : AreaStandings.Maps {
     constructor(tiles: TileService, ground: PackBounds) : this(
         tiles.held, System.identityHashCode(tiles), // not the maps themselves, which close
-        tiles.packs.regions.flatMap { r -> listOfNotNull(r.osmCoverage?.let { BlockLayer.MAP to it.bounds }, r.demCoverage?.let { BlockLayer.ELEVATION to it.bounds }) }.filter { it.second.touches(ground) },
+        tiles.packs.regions.filter { !MapFiles.isGivenUp(it.name) }.flatMap { r -> // T585: not a file's map that is updated from the source
+            listOfNotNull(r.osmCoverage?.let { BlockLayer.MAP to it.bounds }, r.demCoverage?.let { BlockLayer.ELEVATION to it.bounds }) }.filter { it.second.touches(ground) },
     )
 
     override fun stores(layer: BlockLayer, z: Int, x: Int, y: Int, ground: PackBounds): Boolean =

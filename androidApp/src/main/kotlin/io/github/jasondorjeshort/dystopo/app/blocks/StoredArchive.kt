@@ -1,0 +1,65 @@
+package io.github.jasondorjeshort.dystopo.app.blocks
+
+import io.github.jasondorjeshort.dystopo.app.PackTiles
+import io.github.jasondorjeshort.dystopo.app.gunzip
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
+import io.github.jasondorjeshort.dystopo.pmtiles.Compression
+import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
+import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesHeader
+import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
+
+/**
+ * T585: the tiles of an archive that [Unpacker] put into [store], read as the archive gave them: those of [dataset] and [owner] alone. [header] is
+ * the archive's, given by the caller, so that a pack is opened without listing the store. Never closes the store, which is the app's.
+ */
+internal class StoredArchive(private val store: BlockStore, private val layer: BlockLayer, private val dataset: String, private val owner: String, override val header: PmtilesHeader) : PackTiles {
+    /** The trunk file, with the store's [BlockStore.changes] it was found at. */
+    private var trunk: Pair<Long, BlockStore.Held?>? = null
+
+    private fun isOurs(h: BlockStore.Held) = h.layer == layer && !h.staged && h.meta.origin == BlockOrigin.FILE && h.meta.dataset == dataset && h.meta.owner == owner
+
+    private fun trunk(): BlockStore.Held? {
+        val at = store.changes
+        trunk?.takeIf { it.first == at }?.let { return it.second }
+        return store.all().filter { it.isTrunkFile && isOurs(it) }.maxByOrNull { it.fetchedAtMs }.also { trunk = at to it }
+    }
+
+    private fun block(key: BlockKey): BlockStore.Held? = store.files(key).filter { !it.isTrunkFile && !it.inTrunkFile && isOurs(it) }.maxByOrNull { it.fetchedAtMs }
+
+    private fun held(z: Int, x: Int, y: Int): BlockStore.Held? = BlockKey.of(layer, z, x, y).let { if (it == null || it.isTrunk) trunk() else block(it) }
+
+    private fun stored(z: Int, x: Int, y: Int): ByteArray? = held(z, x, y)?.let { store.tile(it, z, x, y) as? TileAnswer.Here }?.tile?.bytes
+
+    override fun tile(z: Int, x: Int, y: Int): ByteArray? = stored(z, x, y)?.let { if (header.tileCompression == Compression.GZIP) gunzip(it) else it }
+
+    override fun sizeOf(z: Int, x: Int, y: Int): Long? {
+        val h = held(z, x, y) ?: return null
+        return (if (h.isTrunkFile) null else store.info(h, z, x, y)?.bytes) ?: stored(z, x, y)?.size?.toLong()
+    }
+
+    override fun has(z: Int, x: Int, y: Int): Boolean {
+        val h = held(z, x, y) ?: return false
+        return if (h.isTrunkFile) store.trunkFile(h) { it.counts(z, x, y) } != null else store.tilesOf(h).has(BlockTiles.index(h.key, z, x, y))
+    }
+
+    override fun metadata(): Map<String, Any?> {
+        val b = trunk()?.let { h -> store.trunkFile(h) { it.archiveMetadata } } ?: return emptyMap()
+        return MiniJson.parseObject((if (header.internalCompression == Compression.GZIP) gunzip(b) else b).decodeToString())
+    }
+
+    override fun ids(z: Int): Sequence<Long> {
+        val ids = java.util.TreeSet<Long>() // the order of the archive's directory
+        trunk()?.let { h -> store.trunkFile(h) { t -> t.forEach { tz, x, y -> if (tz == z) ids += TileIds.fromZxy(tz, x, y) } } }
+        for (key in store.all().filter { !it.isTrunkFile && isOurs(it) && z in it.key.z..it.key.holds }.mapTo(HashSet()) { it.key }) {
+            val h = block(key) ?: continue
+            val tiles = store.tilesOf(h)
+            BlockTiles.forEach(key, z) { tz, x, y -> if (tz == z && tiles.has(BlockTiles.index(key, tz, x, y))) ids += TileIds.fromZxy(tz, x, y) }
+        }
+        return ids.asSequence()
+    }
+
+    override fun close() = Unit
+}
