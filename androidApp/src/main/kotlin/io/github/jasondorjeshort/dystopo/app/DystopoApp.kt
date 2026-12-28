@@ -52,6 +52,7 @@ class DystopoApp : Application(), androidx.work.Configuration.Provider {
         // T266: the launch's list and runner are made on a thread of their own while the system installs the content providers,
         // so onCreate finds them made (their classes' loading cost the main thread about 12 ms on the emulator).
         Thread({ AppLaunch.runner }, "launch-make").apply { isDaemon = true }.start()
+        Thread({ io.github.jasondorjeshort.dystopo.app.launch.LaunchClasses.load() }, "launch-classes").apply { isDaemon = true }.start() // T612: the same for what the online and tiles stages make
         growFdTable() // T280
     }
 
@@ -166,7 +167,11 @@ class DystopoApp : Application(), androidx.work.Configuration.Provider {
         io.github.jasondorjeshort.dystopo.app.areas.ResumeCheck.install()
         io.github.jasondorjeshort.dystopo.app.areas.ResumeCheck.request(io.github.jasondorjeshort.dystopo.app.areas.ResumeCheck.TRIGGER_START)
         io.github.jasondorjeshort.dystopo.app.areas.TripCorridors.request("start")
-        io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration.start(this) // T572b: the areas' loose tiles into blocks, on its own thread
+        // T572b: the areas' loose tiles into blocks, on its own thread. T612: its driver is made on a thread too: its classes and its notes' file cost this stage
+        Thread({
+            runCatching { io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration.start(this) }
+                .onFailure { Log.w(LocalServer.TAG, "the mover of loose tiles did not start", it) }
+        }, "blocks-move-start").apply { isDaemon = true }.start()
     }
 
     /** T57: the debug server (null with [fixedDebugPort] or in release builds). */

@@ -172,7 +172,7 @@ object BlockRoutes {
     }
 
     /** A made-up tile the map can draw: flat ground at 1,285 m whose last digits are noise, or a map tile of one layer without a feature. */
-    private fun loose(layer: BlockLayer, z: Int, x: Int, y: Int, n: Int): ByteArray {
+    internal fun loose(layer: BlockLayer, z: Int, x: Int, y: Int, n: Int): ByteArray {
         val random = Random((z * 31 + x) * 31 + y)
         if (layer == BlockLayer.ELEVATION) {
             val step = maxOf(1, 2 * 256 * 256 / n)

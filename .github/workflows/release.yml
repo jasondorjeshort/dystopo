@@ -100,6 +100,10 @@ jobs:
           (cd out/release && sha256sum * > SHA256SUMS.txt)
           ls -l out/release
 
+      # T612: a debug or measuring build has another application id; nothing but the app users have is published.
+      - name: Is every APK the app users have
+        run: bash tools/check-release-apks.sh out/release
+
       - name: World tour contact sheet (z9, from the network)
         timeout-minutes: 20
         continue-on-error: true

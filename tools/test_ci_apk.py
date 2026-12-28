@@ -3,7 +3,7 @@ origin named on github.com, a stand-in for gh (a folder of files says which runs
 artifact holds) and one for apksigner. Good: a finished run is taken, a missing one is started with the full hash, a run
 of another commit is not taken. Bad, each with its exit code and no APK, an older one deleted: a wrong commit, one that is
 not pushed, a red or cancelled run, one that takes too long, a pull request's or a fork's run and a push run of another
-commit under this one's name, a missing artifact, a wrong sha256, an artifact of another commit, a failed signature. Needs Git
+commit under this one's name, a run of the other kind (T612: `measure`), a missing artifact, a wrong sha256, an artifact of another commit, a failed signature. Needs Git
 Bash on Windows (found beside git) or bash elsewhere; skipped without one.
 
     python -I tools/test_ci_apk.py
@@ -30,7 +30,7 @@ echo "$*" >> "$d/asked"
 case "$1 $2" in
   "workflow run") cat "$d/runs" >> "$d/next"; mv "$d/next" "$d/runs" ;;
   "run view") echo "build	step	it broke" ;;
-  "run download") [ -d "$d/artifact" ] || exit 1
+  "run download") [ -d "$d/artifact" ] || exit 1; [ ! -e "$d/named" ] || case " $* " in *" $(cat "$d/named") "*) ;; *) exit 1 ;; esac
     while [ "$1" != -D ]; do shift; done; cp "$d/artifact/"* "$2/" ;;
   "api repos/example/repo/actions/workflows/debug-apk.yml/runs"*) cat "$d/runs" ;;
   "api "*/artifacts) if [ -d "$d/artifact" ]; then echo 1; fi ;;
@@ -128,10 +128,10 @@ class CiApk(unittest.TestCase):
         self.write(os.path.join(self.state, "next"), (start or self.run_line(99)) + "\n")
 
     def run_line(self, id, commit=None, state="completed success", event="workflow_dispatch", head=None, branch="main",
-                 repo="example/repo"):
+                 repo="example/repo", kind="debug"):
         """A run named by `commit` (self.sha); a start's head is main's, a push's the commit pushed."""
         commit = commit or self.sha
-        return f"{id} {state} {event} {head or (commit if event == 'push' else self.other)} {branch} {repo} debug APK {commit}"
+        return f"{id} {state} {event} {head or (commit if event == 'push' else self.other)} {branch} {repo} {kind} APK {commit}"
 
     def artifact(self, commit, sha256=None):
         d = os.path.join(self.state, "artifact")
@@ -211,6 +211,19 @@ class CiApk(unittest.TestCase):
         self.succeeds(99, "main", self.out)  # a branch name is resolved to its full hash
         self.assertIn(f"workflow run debug-apk.yml -R example/repo --ref main -f commit={self.sha}", self.asked())
 
+    def test_the_measuring_build_is_asked_for_and_taken_by_its_own_name(self):
+        self.write(os.path.join(self.state, "named"), f"measure-apk-{self.sha}")
+        self.runs(self.run_line(8), start=self.run_line(99, kind="measure"))  # a debug run of the commit is not one
+        self.succeeds(99, self.sha, self.out, "measure")
+        self.assertIn(f"--ref main -f commit={self.sha} -f kind=measure", self.asked())
+        self.runs(self.run_line(7, event="push", branch="task/T1"))  # a push builds both
+        self.succeeds(7, self.sha, self.out, "measure")
+
+    def test_a_measuring_run_is_no_debug_run(self):
+        self.runs(self.run_line(8, kind="measure"))
+        self.succeeds(99)
+        self.assertNotIn("kind=", self.asked())
+
     def test_a_wrong_commit(self):
         self.fails(2, "names no commit", "0" * 40, self.out)
         self.write(self.out, "an older APK")
@@ -219,7 +232,7 @@ class CiApk(unittest.TestCase):
         self.assertEqual(self.asked(), "")
 
     def test_bad_arguments_delete_nothing(self):
-        for args in ((self.sha,), (self.out, self.sha)):
+        for args in ((self.sha,), (self.out, self.sha), (self.sha, self.out, "release"), (self.sha, self.out, "measure", "x")):
             self.assertEqual(self.run_script(*args)[0], 2)
         self.assertTrue(os.path.isfile(self.out))
 

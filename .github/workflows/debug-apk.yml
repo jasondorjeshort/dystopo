@@ -2,8 +2,13 @@
 # Started by tools/ci-apk.sh, which finds its run by the run's name, downloads the artifact, checks it and signs the APK with
 # that PC's own debug key. The runner signs with a throwaway key it makes itself; no secret is used here.
 # Artifact debug-apk-<commit>, kept 3 days: app.apk, app.apk.sha256, commit.txt.
+# T612: kind `measure` gives the measuring build instead (the release's settings, debug routes on, an app of its own;
+# androidApp/build.gradle.kts), as measure-apk-<commit>. A run by a push builds both, and only a push that changes this file
+# makes one: after a later push the branch's head has no APK until this file is on main and tools/ci-apk.sh can start it.
+# GitHub checks a started run's inputs against main's copy of this file, whatever commit it builds: while main's has no `kind`,
+# a start with it is refused (HTTP 422, "Unexpected inputs provided"), and only such a push gives a measuring build.
 name: Debug APK
-run-name: debug APK ${{ inputs.commit || github.sha }}
+run-name: ${{ inputs.kind || 'debug' }} APK ${{ inputs.commit || github.sha }}
 
 on:
   workflow_dispatch:
@@ -12,6 +17,12 @@ on:
         description: 'Full hash (40 hex digits) of a pushed commit'
         required: true
         type: string
+      kind:
+        description: 'debug, or measure (cold starts with the settings of a release)'
+        required: false
+        default: debug
+        type: choice
+        options: [debug, measure]
   # workflow_dispatch only reaches workflows on the default branch, so a task branch that changes this file gets a run of
   # its own head (as in nightly.yml).
   push:
@@ -19,7 +30,7 @@ on:
     paths: ['.github/workflows/debug-apk.yml']
 
 concurrency:
-  group: debug-apk-${{ inputs.commit || github.sha }}
+  group: ${{ inputs.kind || 'debug' }}-apk-${{ inputs.commit || github.sha }}
   cancel-in-progress: false
 
 permissions:
@@ -28,12 +39,17 @@ permissions:
 jobs:
   # Named as ci.yml's job: setup-gradle looks for a saved Gradle home of the same job name first.
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: ${{ fromJSON(inputs.kind && format('["{0}"]', inputs.kind) || '["debug","measure"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       DYSTOPO_CACHE: ${{ github.workspace }}/cache
       # The input reaches the scripts only through this variable, never as text inside one.
       COMMIT: ${{ inputs.commit || github.sha }}
+      KIND: ${{ matrix.kind }}
     steps:
       - name: Check the commit
         run: |
@@ -76,15 +92,26 @@ jobs:
           path: cache/glyphs
           key: ${{ steps.glyphkey.outputs.key }}
 
-      - name: Build the debug APK
+      - name: Build the APK
         run: |
           chmod +x gradlew
-          ./gradlew :androidApp:assembleDebug --console=plain
+          case "$KIND" in
+            debug) ./gradlew :androidApp:assembleDebug --console=plain ;;
+            measure) ./gradlew :androidApp:assembleMeasure --console=plain ;;
+            *) echo "::error::no such kind"; exit 1 ;;
+          esac
+
+      # T612: each kind is an app of its own, so neither can replace the one users have.
+      - name: Is it the app of that kind
+        run: |
+          id=$("$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)aapt2" dump packagename "androidApp/build/outputs/apk/$KIND/androidApp-$KIND.apk")
+          echo "$id"
+          test "$id" = "io.github.jasondorjeshort.dystopo.$KIND"
 
       - name: Lay out the artifact
         run: |
           mkdir "$RUNNER_TEMP/apk"
-          cp androidApp/build/outputs/apk/debug/androidApp-debug.apk "$RUNNER_TEMP/apk/app.apk"
+          cp "androidApp/build/outputs/apk/$KIND/androidApp-$KIND.apk" "$RUNNER_TEMP/apk/app.apk"
           cd "$RUNNER_TEMP/apk"
           sha256sum app.apk > app.apk.sha256
           echo "$COMMIT" > commit.txt
@@ -92,7 +119,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: debug-apk-${{ env.COMMIT }}
+          name: ${{ matrix.kind }}-apk-${{ env.COMMIT }}
           path: ${{ runner.temp }}/apk/
           retention-days: 3
           if-no-files-found: error

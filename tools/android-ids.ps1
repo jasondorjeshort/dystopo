@@ -5,12 +5,14 @@
 # port 8688, the release's on 8686. The activity's class name is the Kotlin package's and does not change.
 $DystopoReleasePackage = 'io.github.jasondorjeshort.dystopo'
 $DystopoDebugPackage = "$DystopoReleasePackage.debug"
+$DystopoMeasurePackage = "$DystopoReleasePackage.measure"  # T612: the measuring build (tools/android-cold-start.py), never published
 $DystopoMainActivity = 'io.github.jasondorjeshort.dystopo.app.MainActivity'
 $DystopoReleaseTilePort = 8686
 $DystopoDebugTilePort = 8688
+$DystopoMeasureTilePort = 8690
 
 # The launcher activity's component for `am start -n`.
 function Get-DystopoActivity([string]$package) { "$package/$DystopoMainActivity" }
 
 # A regex that matches the package's name in a log line but not the other build's (the release id is a prefix of the debug's).
-function Get-DystopoPackagePattern([string]$package) { [regex]::Escape($package) + '(?!\.debug)' }
+function Get-DystopoPackagePattern([string]$package) { [regex]::Escape($package) + '(?!\.(debug|measure))' }

@@ -14,6 +14,14 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// T612: the measuring build, for cold starts as users have them (tools/android-cold-start.py): the release's settings with the
+// debug routes on. It is there only when a task of the call names it (:androidApp:assembleMeasure), it is an app of its own signed
+// with the debug key, and a call that also makes a release, or gives a release's version, is refused: nothing of it can be published.
+val measuring = gradle.startParameter.taskNames.any { it.contains("Measure") }
+if (measuring && (project.hasProperty("dystopoVersion") || gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) })) {
+    throw GradleException("the measuring build is never part of a release: build it alone, without a version")
+}
+
 android {
     namespace = "io.github.jasondorjeshort.dystopo.app"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
@@ -66,6 +74,15 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
+        if (measuring) create("measure") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".measure"
+            buildConfigField("boolean", "DEBUG_ENDPOINTS", "true")
+            buildConfigField("int", "SERVER_PORT", "8690") // beside the release's 8686 and the debug build's 8688
+            manifestPlaceholders["appLabel"] = "Dystopo measure"
         }
     }
 
@@ -256,7 +273,7 @@ kotlin {
 // reference" on every internal top-level function the tests call (finding
 // docs/findings/2026-10-14-debug-test-compile-loses-internal-after-cache-hit.md). Compiling instead costs about 21 s
 // per variant on a fresh checkout (a cache hit took 0.5 s); incremental builds in a checkout are unchanged.
-tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().matching { it.name == "compileDebugKotlin" || it.name == "compileReleaseKotlin" }
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().matching { it.name == "compileDebugKotlin" || it.name == "compileReleaseKotlin" || it.name == "compileMeasureKotlin" }
     .configureEach { outputs.cacheIf("the module file of a restored entry can be partial (T105)") { false } }
 
 dependencies {
