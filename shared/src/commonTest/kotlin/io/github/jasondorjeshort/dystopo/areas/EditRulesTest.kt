@@ -1,14 +1,10 @@
 package io.github.jasondorjeshort.dystopo.areas
 
-import io.github.jasondorjeshort.dystopo.areas.EditRules.PackLimits
 import io.github.jasondorjeshort.dystopo.areas.EditRules.RefusalReason
-import io.github.jasondorjeshort.dystopo.areas.EditRules.TilesBecause
-import io.github.jasondorjeshort.dystopo.areas.EditRules.Vehicle
 import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.boundaries.Regions
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import io.github.jasondorjeshort.dystopo.routing.RoadsLayer
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,112 +13,15 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * T462: the editor's rules, pure. The vehicle rule (a box-filling rectangle within the server's limits is a pack, a thin
- * diagonal shape is tiles, a circle is a pack, a state is tiles, no server is tiles), an edit's adds and frees over a grown
- * and a shrunk shape at `rainier`, each refusal, and Washington's polygon and size from T447's mask. Public places only.
+ * T462: the editor's rules, pure: an edit's adds and frees over a grown and a shrunk shape at `rainier`, each refusal, and Washington's polygon and size from T447's mask. Public places only.
  */
 class EditRulesTest {
-    private val server = PackLimits()
-
     /** The `rainier` test area's box (areas.json). */
     private val rainier = PackBounds(-121.86, 46.78, -121.66, 46.93)
 
     private fun ring(s: Double, w: Double, n: Double, e: Double) = listOf(AreaPoint(s, w), AreaPoint(s, e), AreaPoint(n, e), AreaPoint(n, w))
 
     private fun full(shape: AreaShape) = AreaOfInterest(shape, 8, 15, "Rainier").at(AreaDetail.FULL)
-
-    // --- The vehicle rule ---
-
-    @Test
-    fun aBoxFillingRectangleWithinTheLimitsIsAPack() {
-        val box = full(AreaShape.Box(rainier.minLon, rainier.minLat, rainier.maxLon, rainier.maxLat))
-        val v = EditRules.vehicle(box, server)
-        assertEquals(Vehicle.PACK, v.vehicle)
-        assertNull(v.because)
-        assertEquals(1.0, v.fill)
-        assertTrue(v.packTiles in 1..server.maxTiles, "the Rainier box takes ${v.packTiles} tiles")
-        // The editor's default shape, a four-vertex polygon on the view's rectangle, fills its box as the box does.
-        val drawn = full(AreaShape.Polygon(listOf(ring(rainier.minLat, rainier.minLon, rainier.maxLat, rainier.maxLon))))
-        val d = EditRules.vehicle(drawn, server)
-        assertEquals(Vehicle.PACK, d.vehicle)
-        assertTrue(abs(d.fill - 1.0) < 1e-9, "a rectangle drawn as a polygon fills ${d.fill}")
-        assertEquals(v.packTiles, d.packTiles)
-        // The count is the server's: per zoom z8 to z14 the box's tile range, once for elevation and once for vector tiles.
-        assertEquals(2 * (8..14).sumOf { z -> rangeTiles(rainier, z) }, v.packTiles)
-    }
-
-    @Test
-    fun aThinDiagonalShapeIsTiles() {
-        // A strip about 750 m wide from the box's south-west corner to its north-east corner.
-        val strip = listOf(AreaPoint(46.78, -121.86), AreaPoint(46.78, -121.85), AreaPoint(46.93, -121.66), AreaPoint(46.93, -121.67))
-        val v = EditRules.vehicle(full(AreaShape.Polygon(listOf(strip))), server)
-        assertEquals(Vehicle.TILES, v.vehicle)
-        assertEquals(TilesBecause.THIN, v.because)
-        assertTrue(v.fill < 0.1, "the strip fills ${v.fill}")
-        assertTrue(v.packTiles <= server.maxTiles, "the box itself would fit")
-        // A triangle on the box's diagonal fills half: the figure's edge.
-        val tri = listOf(AreaPoint(46.78, -121.86), AreaPoint(46.78, -121.66), AreaPoint(46.93, -121.66))
-        val t = EditRules.vehicle(full(AreaShape.Polygon(listOf(tri))), server)
-        assertTrue(abs(t.fill - 0.5) < 0.01, "a half-box triangle fills ${t.fill}")
-    }
-
-    @Test
-    fun aCircleIsAPack() {
-        val centre = AreaPoint(46.85, -121.76)
-        // Up to 20 km a circle is the one-point corridor (the `around` kind); its disc fills a little under pi / 4 of its box.
-        val small = full(AreaOfInterest.around(centre, 5_000.0).shape)
-        val v = EditRules.vehicle(small, server)
-        assertEquals(Vehicle.PACK, v.vehicle)
-        assertTrue(v.fill > 0.75 && v.fill < PI / 4, "a 5 km circle fills ${v.fill}")
-        // Past 20 km it is a 48-vertex polygon drawn just outside the disc: still a pack.
-        val large = full(AreaOfInterest.around(centre, 25_000.0).shape)
-        assertTrue(large.shape is AreaShape.Polygon)
-        val l = EditRules.vehicle(large, server)
-        assertEquals(Vehicle.PACK, l.vehicle, "a 25 km circle: ${l.json()}")
-        assertTrue(l.fill > 0.75 && l.fill < 0.8, "a 25 km circle fills ${l.fill}")
-    }
-
-    @Test
-    fun aStateIsTilesWhateverTheLimits() {
-        val wa = EditRules.stateArea(Regions.byId("US-WA")!!, AreaDetail.FULL, demMinZoom = 6)!!.area
-        val huge = PackLimits(maxSpanDeg = 90.0, maxTiles = Long.MAX_VALUE)
-        val v = EditRules.vehicle(wa, huge)
-        assertEquals(Vehicle.TILES, v.vehicle)
-        assertEquals(TilesBecause.NAMED_REGION, v.because, "found from the shape alone")
-        assertTrue(v.fill >= EditRules.MIN_FILL, "Washington fills ${v.fill}: only the name makes it tiles")
-        // Not named, the same shape would be a pack of its box under such limits; under the server's it is too wide.
-        assertEquals(Vehicle.PACK, EditRules.vehicle(wa, huge, named = false).vehicle)
-        assertEquals(TilesBecause.BOX_TOO_WIDE, EditRules.vehicle(wa, server, named = false).because)
-        // A country written as the picker writes it (its tolerance as the buffer) is named too.
-        val ch = Countries.byCode("CHE")!!
-        val che = AreaOfInterest(AreaShape.Polygon(ch.rings.map { AreaOfInterest.openRing(it) }, ch.toleranceM), 8, 15, ch.name)
-        assertEquals(TilesBecause.NAMED_REGION, EditRules.vehicle(che, huge).because)
-    }
-
-    @Test
-    fun noServerIsTiles() {
-        val box = full(AreaShape.Box(rainier.minLon, rainier.minLat, rainier.maxLon, rainier.maxLat))
-        val v = EditRules.vehicle(box, limits = null)
-        assertEquals(Vehicle.TILES, v.vehicle)
-        assertEquals(TilesBecause.NO_SERVER, v.because)
-        assertEquals(0L, v.packTiles)
-    }
-
-    @Test
-    fun theOtherReasonsForTiles() {
-        val box = AreaShape.Box(rainier.minLon, rainier.minLat, rainier.maxLon, rainier.maxLat)
-        // A pack is built at the full detail alone.
-        assertEquals(TilesBecause.NOT_FULL_DETAIL, EditRules.vehicle(AreaOfInterest(box, 8, 15).at(AreaDetail.MEDIUM), server).because)
-        assertEquals(TilesBecause.NOT_FULL_DETAIL, EditRules.vehicle(AreaOfInterest(box, 8, 15).at(AreaDetail.ROADS), server).because)
-        // A trip's corridor along a line is no drawn shape.
-        val line = AreaShape.Corridor(listOf(AreaPoint(46.78, -121.86), AreaPoint(46.93, -121.66)), 500.0)
-        assertEquals(TilesBecause.NOT_DRAWN, EditRules.vehicle(full(line), server).because)
-        // Past the server's span, and past its tiles (the Rainier box at a small limit).
-        assertEquals(TilesBecause.BOX_TOO_WIDE, EditRules.vehicle(full(AreaShape.Box(-122.0, 46.0, -118.5, 47.0)), server).because)
-        val few = EditRules.vehicle(full(box), PackLimits(maxTiles = 100))
-        assertEquals(TilesBecause.BOX_TOO_MANY_TILES, few.because)
-        assertTrue(few.packTiles > 100)
-    }
 
     // --- Adds and frees ---
 
@@ -275,12 +174,5 @@ class EditRulesTest {
         assertEquals(2, f.area.manifestVersion)
         assertEquals(mask.size.toLong() * 256, f.demTiles[15])
         assertNotNull(f.json()["bytes"])
-    }
-
-    private fun rangeTiles(b: PackBounds, z: Int): Long {
-        val n = 1 shl z
-        fun x(lon: Double) = kotlin.math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.lonToX(lon, z)).toInt().coerceIn(0, n - 1)
-        fun y(lat: Double) = kotlin.math.floor(io.github.jasondorjeshort.dystopo.geo.WebMercator.latToY(lat, z)).toInt().coerceIn(0, n - 1)
-        return (x(b.maxLon) - x(b.minLon) + 1).toLong() * (y(b.minLat) - y(b.maxLat) + 1)
     }
 }

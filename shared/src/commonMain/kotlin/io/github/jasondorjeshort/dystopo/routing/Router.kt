@@ -1092,7 +1092,7 @@ class TileRouter(
     /** T578b: a node settled in direction [d] at cost [c], with the tiles [near] it: those still to be built are met there. [other]: the end the search has yet to reach, [least] the least cost of a metre. */
     internal fun noteGaps(near: List<Pair<Int, Int>>, d: Int, c: Double, least: Double, lonE6: Int, latE6: Int, other: EdgeSnap) {
         if (met == null || near.size < 2) return // alone, it is the node's own
-        for ((x, y) in near) if (tiles.lacks(x, y)) met.note(d, x, y, c + least * TrackStats.distanceM(latE6 / E6, lonE6 / E6, other.lat, other.lon))
+        for ((x, y) in near) if (tiles.lacks(x, y)) met.note(d, x, y, latE6 / E6, lonE6 / E6, c, least, other.lat, other.lon)
     }
 
     /** T290: the trace a plan keeps ([keepTrace]): the search's [steps] as run made them, its ends and its view's end areas. */
@@ -1474,8 +1474,9 @@ class TileRouter(
         private fun neighbourPieces(lonE6: Int, latE6: Int, d: Int = -1, c: Double = 0.0): List<GraphPiece> {
             val box = TiledGraph.around(latE6 / E6, lonE6 / E6, GraphPieces.JOIN_M * 2)
             val tl = tiles.tilesIn(box[0], box[1], box[2], box[3])
-            if (d >= 0) noteGaps(tl, d, c, hw, lonE6, latE6, if (d == 0) t.snap else s.snap)
-            return if (tl.size == 1) view.pieces(tl[0].first, tl[0].second) else tl.flatMap { (x, y) -> view.pieces(x, y) }
+            val near = if (tl.size == 1) view.pieces(tl[0].first, tl[0].second) else tl.flatMap { (x, y) -> view.pieces(x, y) }
+            if (d >= 0) noteGaps(tl, d, c, hw, lonE6, latE6, if (d == 0) t.snap else s.snap) // T578d: once they are read: one that cannot be is missing too
+            return near
         }
 
         fun run(name: String, ids: UuidGenerator): RouteResult {

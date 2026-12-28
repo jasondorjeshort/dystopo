@@ -202,18 +202,17 @@ assert [f["what"] for f in part.t342_assertions(t418_both_off(False, "Offline ma
 assert [f["what"] for f in part.t342_assertions(t418_both_off(True, None))] == ["T342:both-off-message"]
 # end T342
 
-# T343's block: the three cards (held coarser, nothing new, nothing held) and the chip and the button agreeing in every row.
+# T343's block: the three cards (held coarser, held whole, nothing held) and the chip and the button agreeing in every row.
 def t343_card(case, held=None, nothing_new=None, can=True, source="on this phone", enabled=True):
     return {"case": case, "errors": [], "heldLine": held, "nothingNew": nothing_new, "canDownload": can, "source": source,
             "button": {"shown": True, "enabled": enabled}}
-t343_good = {"cards": [t343_card("coarser", held="On this phone at low detail, with routing and place search"),
-                       t343_card("nothing-new", held="On this phone at full detail", nothing_new=f"Already on this phone in {F}: nothing new at this detail",
-                                 can=False, enabled=False),
+t343_good = {"cards": [t343_card("coarser", held="On this phone at low detail"),
+                       t343_card("held", held="On this phone at full detail", enabled=False),
                        t343_card("nothing", source="no data here")]}
 assert part.t343_assertions({"t343": t343_good}) == [], part.t343_assertions({"t343": t343_good})
 assert part.t343_assertions({}) == [], "a table without the block's cards asserts nothing"
-t343_bad = {"cards": [t343_card("coarser"), t343_card("nothing-new", can=True), t343_card("nothing", held="On this phone at low detail")]}
-assert sorted(f["what"] for f in part.t343_assertions({"t343": t343_bad})) == ["T343:coarser", "T343:nothing", "T343:nothing-new"], part.t343_assertions({"t343": t343_bad})
+t343_bad = {"cards": [t343_card("coarser"), t343_card("held", can=False), t343_card("nothing", held="On this phone at low detail")]}
+assert sorted(f["what"] for f in part.t343_assertions({"t343": t343_bad})) == ["T343:coarser", "T343:held", "T343:nothing"], part.t343_assertions({"t343": t343_bad})
 import tempfile
 with tempfile.TemporaryDirectory() as raw:
     with open(os.path.join(raw, "on-inside-both-online.json"), "w", encoding="utf-8") as fh:
@@ -221,7 +220,52 @@ with tempfile.TemporaryDirectory() as raw:
     rows = [{"network": "on", "place": "inside-both", "summary": {"chip": {"source": "from public sources", "text": "Online · from public sources"}}}]
     whats = sorted(f["what"] for f in part.t343_assertions({"rows": rows, "t343": {"cards": t343_good["cards"], "rawDir": raw}}))
     assert whats == ["T343:already-not-on-phone", "T343:off-phone-not-offered"], whats
+# T574: the cards are opened as the map's button does, the polygon editor on the view, and closed after.
+class T343Dev:
+    def __init__(self):
+        self.calls = []
+
+    def restart(self):
+        self.calls.append("restart")
+
+    def call(self, path, method="GET", **kw):
+        self.calls.append(path)
+        return 200, {"chip": {}, "shape": "polygon", "fetchLine": "Downloads about 1 MB (9 tiles)"}, None
+
+
+_net, _wait = part.fx.network, part.time.sleep
+part.fx.network, part.time.sleep = (lambda dev, on: {"on": on}), (lambda s: None)
+try:
+    t343_dev = T343Dev()
+    t343_out = part.t343_collect(t343_dev, None)
+finally:
+    part.fx.network, part.time.sleep = _net, _wait
+assert "error" not in t343_out and [c.get("fetchLine") for c in t343_out["cards"]] == ["Downloads about 1 MB (9 tiles)"] * 3, t343_out
+assert t343_dev.calls.count("/areas/draw?map=1&wait=60000") == 3 and not [p for p in t343_dev.calls if "/areas/region" in p], t343_dev.calls
+assert t343_dev.calls[-1] == "/areas/picker/close", t343_dev.calls
 # end T343
+
+# T574's block: the four entrances, a drag and a step.
+def t574_row(entrance, shape, radius=None, tiles=1500, line="Downloads about 90 MB (1,500 tiles)", **kw):
+    return {"entrance": entrance, "shape": shape, "title": "Download this area", "fetchLine": line, "fetch": {"areaTiles": tiles}, "circle": {"radiusM": radius} if radius else None, **kw}
+t574_around = t574_row("around", "circle", 4000, dragged=t574_row(None, "circle", 2500, 900, "Downloads about 60 MB (900 tiles)"), stepped=t574_row(None, "circle", 3000, 1000))
+t574_view = t574_row("view", "polygon", camera={"handlesInReach": True}, zooms=[12, 10.9, 12.0], backLatLon=[46.0, -121.7, 46.0, -121.7])
+t574_good = {"entrances": [t574_view, t574_around, t574_row("search", "circle", 5000, title=f"Download around {part.T574_NAME}"), t574_row("country", "country")]}
+assert part.t574_assertions({"t574": t574_good}) == [], part.t574_assertions({"t574": t574_good})
+assert part.t574_assertions({}) == []
+assert [f["what"] for f in part.t574_assertions({"t574": {"entrances": [dict(t574_view, zooms=[12, 12, 12])] + t574_good["entrances"][1:]}})] == ["T574:frame"], "the camera did not go out"
+assert [f["what"] for f in part.t574_assertions({"t574": {"entrances": [dict(t574_view, zooms=[12, 10.9, 10.9])] + t574_good["entrances"][1:]}})] == ["T574:cancel"], "Cancel left the camera out"
+t574_bad = {"entrances": [dict(t574_view, shape="circle"), dict(t574_around, dragged=dict(t574_around, circle={"radiusM": 4000}), stepped=t574_row(None, "circle", 4000)), t574_row("search", "circle", 5000)]}
+assert [f["what"] for f in part.t574_assertions({"t574": t574_bad})] == ["T574:entrance", "T574:entrance", "T574:missing", "T574:drag", "T574:step"], part.t574_assertions({"t574": t574_bad})
+part.fx.network, part.time.sleep = (lambda dev, on: {"on": on}), (lambda s: None)
+try:
+    t574_dev = T343Dev()
+    t574_out = part.t574_collect(t574_dev, None)
+finally:
+    part.fx.network, part.time.sleep = _net, _wait
+assert "error" not in t574_out and [r["entrance"] for r in t574_out["entrances"]] == [e for e, _s in part.T574_ENTRANCES], t574_out
+assert [p for p in t574_dev.calls if p.startswith("/areas/draw/touch?op=drag&to=46.0,-121.66")] and t574_dev.calls[-1] == "/areas/picker/close" and "/areas/picker/cancel?wait=5000" in t574_dev.calls, t574_dev.calls
+# end T574
 
 # T341's block: GET /why and the chip at the overview's zooms, offline and online.
 def t341_read(net, z, cause, serves, column, fetch_behind=False, errors=None):
@@ -274,10 +318,10 @@ t356_seen = part.t356_here([{"path": "/dem/15/0/0.png"}] + lines, 1, 5, 46.73, -
 assert [h["kind"] for h in t356_seen] == ["dem", "contours"], t356_seen
 assert part.t356_here(lines, 5, 5, 46.73, -121.56) == [], "nothing new"
 ph = lambda name, serves="t356-held", z15=None: {"phase": name, "errors": [], "dem": {"serves": serves, "tilePathServes": serves}, "z15Here": z15 if z15 is not None else t356_seen}
-t356_good = {"download": {"state": "done", "inPacks": 30, "demFetchedByZoom": {"12": 4, "13": 6, "14": 9, "15": 20}}, "phases": [ph("airplane"), ph("no-source")]}
+t356_good = {"download": {"state": "done", "demFetchedByZoom": {"12": 4, "13": 6, "14": 9, "15": 20}}, "phases": [ph("airplane"), ph("no-source")]}
 assert part.t356_assertions({"t356": t356_good}) == [], part.t356_assertions({"t356": t356_good})
 assert part.t356_assertions({}) == []
-t356_bad = {"download": {"state": "done", "inPacks": 30, "demFetchedByZoom": {"12": 4}},  # the old skip: nothing past the map's z11 inside it
+t356_bad = {"download": {"state": "done", "demFetchedByZoom": {"12": 4}},  # the old skip: nothing past the map's z11 inside it
             "phases": [ph("airplane", serves="rainier-wide"), ph("no-source", z15=[{"kind": "dem", "pack": None, "status": 404}])]}
 whats = sorted(f["what"] for f in part.t356_assertions({"t356": t356_bad}))
 assert whats == sorted(["T356:download-skip", "T356:holdings", "T356:request-log", "T356:z15-404"]), whats
@@ -292,6 +336,15 @@ assert part.t368_assertions({}) == []
 t368_bad = {"phases": [ph(1, started=24, landed=20, inFlight=4, recent=[{"ended": "style changed"}], refreshes=1, serves="rainier-wide"), ph(0, started=3)]}
 whats = sorted(f["what"] for f in part.t368_assertions({"t368": t368_bad}))
 assert whats == sorted(["T368:fetch-behind", "T368:refresh", "T368:holdings-on", "T368:upgraded", "T368:setting-off-fetched"]), whats
+assert [part.t368_phase_red(p) for p in t368_good["phases"] + t368_bad["phases"]] == [False, False, True, True]
+seen = []
+said = lambda errors, ago: {"fetcher": {"errors": errors, "msSinceFailure": ago, "lastError": "unreachable: x", "backoffMs": 5000, "backoffSkips": 15}}
+for on, now in ((said(0, None), 100.0), (None, 101.0), (said(1, 500), 102.0), (said(1, 1500), 103.0), (said(3, 200), 104.0)):
+    part.t368_failure(seen, on, now)
+assert [(f["at"], f["errors"]) for f in seen] == [(101.5, 1), (103.8, 3)] and seen[0]["lastError"] == "unreachable: x", seen
+stub = part.t356_stub()[0]
+assert stub.request_queue_size == 128
+stub.shutdown()
 # end T368
 
 # T359's block: the chip, the button, search and the first-run rule against GET /holdings, the network off and on.

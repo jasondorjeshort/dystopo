@@ -13,10 +13,12 @@ import java.net.HttpURLConnection
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 
 /** One HTTP response: status, body (empty for errors) and (T74) the response headers the fetcher reads, lower-case names. */
@@ -50,6 +52,99 @@ class UrlConnectionGet(private val connectTimeoutMs: Int = 3_000, private val re
         } finally {
             conn.disconnect()
         }
+    }
+}
+
+/**
+ * T583a: one request for a server's routing piece on its way. [reply] ends with the answer, whatever its status, or with an
+ * [IOException]; [heard]: the server has begun to answer; [close] gives the request up, from any thread and without waiting for it.
+ */
+class PieceCall(val reply: CompletableFuture<HttpReply>, val heard: () -> Boolean = { reply.isDone }, val close: () -> Unit = {})
+
+/** T583a: begins a GET at once and does not wait; no byte for [silenceMs] ends it. */
+fun interface PieceGet {
+    fun ask(url: String, silenceMs: Long): PieceCall
+}
+
+/**
+ * T583a: [PieceGet] over [HttpURLConnection]. Unlike a tile's GET ([UrlConnectionGet]) it keeps the words of a refusal and
+ * `Retry-After`, which say when to ask again, and its caller can leave at any moment.
+ */
+class UrlConnectionPieceGet : PieceGet {
+    override fun ask(url: String, silenceMs: Long): PieceCall {
+        val reply = CompletableFuture<HttpReply>()
+        val heard = AtomicBoolean()
+        val left = AtomicBoolean()
+        val open = AtomicReference<HttpURLConnection?>()
+        threads.execute {
+            try {
+                val conn = io.github.jasondorjeshort.dystopo.app.firstrun.CleartextPolicy.open(url)
+                open.set(conn)
+                try { reply.complete(read(conn, silenceMs.toInt(), heard, left)) } finally { conn.disconnect() }
+            } catch (e: java.net.ConnectException) { // it was let in and dropped; Java's own second try found nobody
+                reply.completeExceptionally(ConnectFailed("${e.javaClass.simpleName}: ${e.message}", e))
+            } catch (e: Throwable) { // no memory for the body, too: the caller builds the piece itself
+                reply.completeExceptionally(e as? IOException ?: IOException(e.toString(), e))
+            }
+        }
+        return PieceCall(reply, heard::get) {
+            left.set(true)
+            open.get()?.let { c -> threads.execute { runCatching { c.disconnect() } } } // it may wait for the read it ends
+        }
+    }
+
+    private fun read(conn: HttpURLConnection, silenceMs: Int, heard: AtomicBoolean, left: AtomicBoolean): HttpReply {
+        fun stay() { if (left.get()) throw IOException("given up") }
+        conn.connectTimeout = minOf(CONNECT_MS, silenceMs)
+        conn.readTimeout = silenceMs
+        conn.instanceFollowRedirects = false // a sign-in page is no piece
+        conn.useCaches = false
+        stay()
+        try { conn.connect() } catch (e: IOException) { throw ConnectFailed("${e.javaClass.simpleName}: ${e.message}", e) }
+        stay()
+        val status = conn.responseCode
+        heard.set(true)
+        val headers = conn.getHeaderField(RETRY_AFTER)?.let { mapOf(RETRY_AFTER to it) }.orEmpty()
+        val most = if (status == 200) MOST_BYTES else MOST_WORDS
+        val said = conn.contentLength
+        if (said > most) return HttpReply(status, ByteArray(0), headers) // no piece is that long, nor a refusal
+        val body = if (status < 400) conn.inputStream else conn.errorStream
+        if (said > 0) { // one buffer: a piece may be megabytes, and it lies beside a build's memory
+            val all = ByteArray(said)
+            var at = 0
+            body?.use { from ->
+                while (at < said) {
+                    val n = from.read(all, at, minOf(16_384, said - at))
+                    if (n < 0) break
+                    stay()
+                    at += n
+                }
+            }
+            if (at < said) throw IOException("cut off after $at of $said bytes")
+            return HttpReply(status, all, headers)
+        }
+        val out = java.io.ByteArrayOutputStream()
+        body?.use { from ->
+            val part = ByteArray(16_384)
+            while (true) {
+                val n = from.read(part)
+                if (n < 0) break
+                stay()
+                if (out.size() + n > most) return HttpReply(status, ByteArray(0), headers)
+                out.write(part, 0, n)
+            }
+        }
+        return HttpReply(status, out.toByteArray(), headers)
+    }
+
+    companion object {
+        const val RETRY_AFTER = "retry-after"
+        const val CONNECT_MS = 3_000
+
+        /** More than any piece has, so that an answer without an end does not fill the memory. */
+        const val MOST_BYTES = 32 shl 20
+        private const val MOST_WORDS = 64 shl 10
+        private val threads = Executors.newCachedThreadPool { r -> Thread(r, "dystopo-piece-ask").apply { isDaemon = true } }
     }
 }
 
@@ -88,9 +183,14 @@ interface SchemaMarks {
  */
 sealed class Fetch {
     /** T78: [source] is the cache key of the source that answered (a server, the phone's readers, or a peer phone). */
-    class Hit(val bytes: ByteArray, val cached: Boolean, val source: String? = null) : Fetch()
+    class Hit(
+        val bytes: ByteArray, val cached: Boolean, val source: String? = null,
+        /** T572a, of a tile for a block: the copy it is of, `<source>/<route>[@<version>]`, and a map tile's schema. */
+        val copy: String? = null, val schema: MapSchema? = null,
+    ) : Fetch()
     object Missing : Fetch()
-    class Unavailable(val reason: String) : Fetch()
+    /** T573a: [reached]: the source itself answered, and it was no: so it is this tile and not the network. False where nobody knows. */
+    class Unavailable(val reason: String, val reached: Boolean = false) : Fetch()
 }
 
 /**
@@ -299,16 +399,7 @@ class OnlineFetcher(
     fun get(route: String, path: String, transform: (ByteArray) -> ByteArray = { it }, fresh: Boolean = false): Fetch {
         requests.incrementAndGet()
         for (s in sourceList) maybeCheckVersions(s)
-        for (s in sourceList) {
-            held.read(s.prefix(route), path)?.let {
-                if (!(it.isEmpty() && route in EMPTY_IS_MISS)) {
-                    cacheHits.incrementAndGet()
-                    s.cacheHits.incrementAndGet()
-                    return Fetch.Hit(it, cached = true, source = s.key)
-                }
-            }
-        }
-        if (!fresh) pinnedVersion(route, path)?.let { return it }
+        held.settled { currentVersion(route, path) ?: if (fresh) null else pinnedVersion(route, path) }?.let { return it }
         var unavailable: Fetch.Unavailable? = null
         for (s in networkOrder) {
             when (val f = getFrom(s, route, path, transform)) {
@@ -325,7 +416,9 @@ class OnlineFetcher(
      * pinned areas hold; null otherwise. Never the network, and nothing is recorded: no request, no negative-cache entry
      * (the wider-zoom fallback asks for the ancestors of a tile it could not fetch, [WiderZoom]).
      */
-    fun cachedOnly(route: String, path: String): ByteArray? {
+    fun cachedOnly(route: String, path: String): ByteArray? = held.settled { cachedNow(route, path) }
+
+    private fun cachedNow(route: String, path: String): ByteArray? {
         for (s in sourceList) {
             held.read(s.prefix(route), path)?.let { if (!(it.isEmpty() && route in EMPTY_IS_MISS)) return it }
         }
@@ -342,9 +435,28 @@ class OnlineFetcher(
 
     /** T254: true when [cachedOnly] would find tile [path] of [route] (the current versions without reading the bytes). */
     fun hasCached(route: String, path: String): Boolean =
-        sourceList.any { held.has(it.prefix(route), path) } || (!pins.pins().isEmpty && cachedOnly(route, path) != null)
+        held.settledYes { sourceList.any { held.has(it.prefix(route), path) } || (!pins.pins().isEmpty && cachedNow(route, path) != null) }
 
-    private fun getFrom(s: Source, route: String, path: String, transform: (ByteArray) -> ByteArray): Fetch {
+    /**
+     * T572a: tile [path] of [route] from [source] (its key) alone, at the version it has now, for a download that saves it in a
+     * block: held already, else over the network and **not stored here**. The answer says which copy it is of and its schema.
+     * T573a: [fresh]: over the network although it is held, for the refresh of a block whose source names no version.
+     */
+    fun getForBlock(source: String, route: String, path: String, fresh: Boolean = false): Fetch {
+        val s = sourceList.firstOrNull { it.key == source } ?: return Fetch.Unavailable("no source $source")
+        requests.incrementAndGet()
+        maybeCheckVersions(s)
+        val copy = s.prefix(route)
+        if (!fresh) held.read(copy, path)?.let {
+            cacheHits.incrementAndGet()
+            s.cacheHits.incrementAndGet()
+            return Fetch.Hit(it, cached = true, source = s.key, copy = copy, schema = held.schema(copy, path))
+        }
+        return getFrom(s, route, path, { b -> if (route == "osm") gunzipIfNeeded(b) else b }, store = false)
+    }
+
+    /** [store] false: the bytes are only given back. A view that shares the flight of such a request stores nothing either. */
+    private fun getFrom(s: Source, route: String, path: String, transform: (ByteArray) -> ByteArray, store: Boolean = true): Fetch {
         val tile = "$route/$path"
         val now = clock()
         s.missingUntil[tile]?.let { if (now < it) { negativeHits.incrementAndGet(); return Fetch.Missing } else s.missingUntil.remove(tile) }
@@ -367,7 +479,7 @@ class OnlineFetcher(
             }
         }
         try {
-            val result = fetch(s, route, path, transform)
+            val result = fetch(s, route, path, transform, store)
             mine.complete(result)
             return result
         } catch (e: Throwable) {
@@ -378,7 +490,7 @@ class OnlineFetcher(
         }
     }
 
-    private fun fetch(s: Source, route: String, path: String, transform: (ByteArray) -> ByteArray): Fetch {
+    private fun fetch(s: Source, route: String, path: String, transform: (ByteArray) -> ByteArray, store: Boolean): Fetch {
         val tile = "$route/$path"
         val url = "${s.base()}/$route/$path"
         permits.acquire()
@@ -404,12 +516,16 @@ class OnlineFetcher(
                         return Fetch.Missing
                     }
                     val bytes = transform(reply.body)
-                    val key = "${s.prefix(route)}/$path"
-                    cache.put(key, bytes)
-                    if (route == "osm") schemas.mark(key, CellSchemas.ofKey(reply.headers[SCHEMA_HEADER.lowercase()])) // T564
+                    val schema = if (route == "osm") CellSchemas.ofKey(reply.headers[SCHEMA_HEADER.lowercase()]) else null // T564
+                    // T572a: of the version its own answer names, though another answer moved the source on meanwhile.
+                    val copy = reply.headers[VERSION_HEADER.lowercase()]?.takeIf { !store && route in VERSION_OF && SAFE_VERSION.matches(it) }?.let { s.prefixAt(route, it) } ?: s.prefix(route)
+                    if (store) {
+                        cache.put("$copy/$path", bytes)
+                        if (schema != null) schemas.mark("$copy/$path", schema)
+                    }
                     s.fetched.incrementAndGet()
                     s.bytes.addAndGet(reply.body.size.toLong())
-                    Fetch.Hit(bytes, cached = false, source = s.key)
+                    Fetch.Hit(bytes, cached = false, source = s.key, copy = copy, schema = schema)
                 }
                 404, 410 -> {
                     notFound.incrementAndGet()
@@ -419,7 +535,7 @@ class OnlineFetcher(
                 else -> {
                     noteError(s, "HTTP ${reply.status} for $url")
                     s.failedUntil[tile] = clock() + failureTtlMs
-                    Fetch.Unavailable("HTTP ${reply.status}")
+                    Fetch.Unavailable("HTTP ${reply.status}", reached = reply.status !in AWAY)
                 }
             }
         } catch (e: ConnectFailed) {
@@ -436,6 +552,20 @@ class OnlineFetcher(
             maxFetchMs.accumulateAndGet(ms, ::maxOf)
             permits.release()
         }
+    }
+
+    /** Tile [path] of [route] as the phone holds it at the version a source has now, or null. */
+    private fun currentVersion(route: String, path: String): Fetch.Hit? {
+        for (s in sourceList) {
+            held.read(s.prefix(route), path)?.let {
+                if (!(it.isEmpty() && route in EMPTY_IS_MISS)) {
+                    cacheHits.incrementAndGet()
+                    s.cacheHits.incrementAndGet()
+                    return Fetch.Hit(it, cached = true, source = s.key)
+                }
+            }
+        }
+        return null
     }
 
     /** T95: tile [path] of [route] under a version a pinned area holds (not the current one), or null. T443c: the newest first ([heldOrder]). */
@@ -475,7 +605,9 @@ class OnlineFetcher(
      * T443c (`GET /areas/cells` `servedAt`): where [get] reads tile [path] of [route] now with no network: the source, the version
      * (`current` when it is the source's current one) and the cache key; null when the phone holds it at no version.
      */
-    fun servedAt(route: String, path: String): Map<String, Any?>? {
+    fun servedAt(route: String, path: String): Map<String, Any?>? = held.settled { servedNow(route, path) }
+
+    private fun servedNow(route: String, path: String): Map<String, Any?>? {
         val name = VERSION_OF[route]
         for (s in sourceList) {
             val c = s.prefix(route)
@@ -804,6 +936,9 @@ class OnlineFetcher(
         const val SERVERS_KEY = "@servers"
         private const val TAG = "Dystopo"
         private val SAFE_SERVER_ID = Regex("[A-Za-z0-9_-]{8,64}")
+
+        /** T573a: answers that a source gives, or something before it, while it is not there: they say nothing of the tile. */
+        private val AWAY = setOf(408, 429, 502, 503, 504)
 
         /** T74: which content version a route's tiles depend on. */
         val VERSION_OF = mapOf("dem" to "dem", "osm" to "osm", "glyphs" to "assets")

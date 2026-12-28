@@ -58,6 +58,28 @@ object ContourCache {
 
     fun key(dir: String, z: Int, x: Int, y: Int) = "$dir/$z/$x/$y.pbf"
 
+    /**
+     * T568: stands for the elevation's identity in the name of a directory whose tiles are made from the pick ([PickedElevation]:
+     * an area's elevation, alone or beside a map's). What each is made from is in its file's name ([pickedKey]).
+     */
+    const val PICK = "pick"
+
+    /** T568: in a file's name, before [PickedElevation.name]. */
+    const val PICK_INFIX = ".pick-"
+
+    /** T568: [key] (a tile's, in a directory of [PICK]'s) made from the elevation [name] names. */
+    fun pickedKey(key: String, name: String) = "${key.substringBeforeLast('.')}$PICK_INFIX$name.${key.substringAfterLast('.')}"
+
+    /**
+     * T568: stores a tile made from the pick and drops the ones made at [key] before from other elevation: one is kept for each tile, so
+     * a download, whose every tile that lands is another name, does not fill the cache.
+     */
+    fun putPicked(cache: TileCache, key: String, name: String, bytes: ByteArray) {
+        val file = pickedKey(key, name)
+        cache.put(file, bytes)
+        cache.clearVariants(key, file, PICK_INFIX)
+    }
+
     /** T49: first part of the shade tile directories ([io.github.jasondorjeshort.dystopo.app.options.ShadeService]). */
     const val SHADE_VERSION = "shade1"
 
@@ -77,13 +99,14 @@ object ContourCache {
 
     /**
      * Whether a directory named [name] can still be used: this version, and a pack identity in [identities];
-     * a cliff directory ([cliffDir]) needs both its vector and its DEM archive in [identities].
+     * a cliff directory ([cliffDir]) needs both its vector and its DEM archive in [identities]. T568: the pick's ([PICK]) stay: a tile
+     * in them is found while what it was made from is held, and one that no longer is goes as the least recently used.
      */
     fun keeps(name: String, identities: Set<String>): Boolean {
         val parts = name.split('-')
         // T357: an edge tile's identity names every map it is made from ([io.github.jasondorjeshort.dystopo.dem.MergedTile.key]): kept while all are on the phone.
-        fun known(id: String) = id.split(io.github.jasondorjeshort.dystopo.dem.MergedTile.KEY_JOIN).all { it in identities }
-        if (parts[0] == CLIFF_VERSION) return parts.size == 3 && parts[1] in identities && known(parts[2])
+        fun known(id: String) = id == PICK || id.split(io.github.jasondorjeshort.dystopo.dem.MergedTile.KEY_JOIN).all { it in identities }
+        if (parts[0] == CLIFF_VERSION) return parts.size == 3 && (parts[1] == PICK || parts[1] in identities) && known(parts[2])
         if (parts[0] == SHADE_VERSION) return parts.size == 3 && known(parts[2])
         return parts.size >= 4 && parts[0] == VERSION && known(parts.last())
     }

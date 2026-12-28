@@ -8,9 +8,11 @@ import io.github.jasondorjeshort.dystopo.routing.MetGaps
 import io.github.jasondorjeshort.dystopo.routing.PieceFile
 import io.github.jasondorjeshort.dystopo.routing.RouteFailure
 import io.github.jasondorjeshort.dystopo.routing.RouteResult
+import io.github.jasondorjeshort.dystopo.routing.TravelMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -66,6 +68,15 @@ class RoutesOnUseTest {
         assertFalse(RouteBlocks.awaits(drive = true, connected = false, pieces = 11, leftMs = ten), "a drive crosses on the major roads")
         assertTrue(RouteBlocks.awaits(drive = true, connected = false, pieces = 10, leftMs = ten))
         assertTrue(RouteBlocks.awaits(drive = true, connected = true, pieces = 10, leftMs = ten))
+    }
+
+    /** T573b: what a download still brings on the straight way between the ends, and only that. */
+    @Test
+    fun theGroundThatADownloadBringsOnTheWay() {
+        val line = (0..5).map { sq(it, 0) }
+        val asked = setOf(sq(1, 0), sq(2, 0), sq(3, 0), sq(2, 1))
+        assertEquals(listOf(sq(2, 0), sq(3, 0)), RouteBlocks.coming(line, asked, whole = setOf(sq(1, 0))))
+        assertEquals(emptyList(), RouteBlocks.coming(line, asked, whole = asked))
     }
 
     @Test
@@ -148,6 +159,22 @@ class RoutesOnUseTest {
         assertEquals(listOf("unbuilt", "unread", "refused", "preparing", "ends"), listOf(said(), said(leftOut = true), said(refused = true), said(building = true), said(gaps = emptyList())).map { it.details["stopWhy"] })
         for (r in listOf(said(), said(leftOut = true), said(refused = true), said(building = true))) assertTrue(r.message.startsWith("No route yet: ") && "art of the map" in r.message, r.message)
         assertTrue(said(gaps = emptyList()).message.startsWith("No way through: "))
+        // T578d: it ended for want of memory, whatever pieces it met until then.
+        val short = f.copy(reason = RouteFailure.SEARCH_LIMIT, message = MEMORY_SHORT, details = mapOf("reason" to "memory"))
+        assertSame(short, RouteStop.named(short, at(Ground("##")), { false }, { false }, { false }, { _, _ -> null }, ContourUnits.METERS, drive = true, gaps = listOf(sq(2, 1))))
+    }
+
+    /** T578c. */
+    @Test
+    fun allThatIsLeftIsByTheSearchsBoundWhereItHolds() {
+        val g = Ground("##.", "ooo", "##o")
+        val far = listOf(MetGaps.Gap(302, 701, 10.0), MetGaps.Gap(300, 700, 11.0), MetGaps.Gap(302, 702, 12.0))
+        val route = RouteResult.Found(Crow.plan(46.78, -121.74, 46.79, -121.73, null).copy(mode = TravelMode.BIKE))
+        assertEquals(listOf(sq(2, 1), sq(2, 2), sq(0, 1)), RouteStop.left(route, listOf(sq(2, 1), sq(0, 1)), { far }, at(g)), "those that were met with them, none that has its piece")
+        assertNull(RouteStop.left(route, listOf(sq(2, 1)), { null }, at(g)), "it was cut short: not known to be all")
+        // A drive's bound is a motorway's all the way, and of one joined over the major roads it does not know the ends: it keeps to what it meets, and nothing is looked for.
+        assertNull(RouteStop.left(RouteResult.Found(route.plan.copy(mode = TravelMode.DRIVE)), listOf(sq(2, 1)), { error("not asked") }, at(g)))
+        assertNull(RouteStop.left(RouteResult.Failed(RouteFailure.NOT_CONNECTED, "stopped"), listOf(sq(2, 1)), { error("not asked") }, at(g)))
     }
 
     /** T578b: a search that ended at its limit, or a drive with no major roads to go on over, may have met what joins the ends. */
@@ -168,6 +195,55 @@ class RoutesOnUseTest {
         assertEquals(listOf("unbuilt", "unread", "refused", "preparing"), listOf(said(), said(leftOut = true), said(refused = true), said(building = true)).map { it.details["stopWhy"] })
         assertEquals("the search's words", said().details["search"])
         assertSame(f, said(gaps = emptyList()), "too long, or not joined: its own words")
+    }
+
+    /** T578d: the blocks to build that a joined drive runs over: from each end on, as far as the ground there is held, in its order. */
+    @Test
+    fun aJoinedDrivesOwnBlocksAreThoseOfTheMapsAtItsEnds() {
+        fun mid(x: Int) = WebMercator.yToLat(700.5, 11) to WebMercator.xToLon(300.5 + x, 11)
+        fun unbuilt(vararg rows: String, start: Boolean = true, end: Boolean = true): List<Square> {
+            val (a, b) = mid(0) to mid(rows[0].length - 1)
+            val r = RouteResult.Found(Crow.plan(a.first, a.second, b.first, b.second, null))
+            return RouteStop.joined(r, listOf(start, end), at(Ground(*rows))).also { assertFalse(it.straight) }.unbuilt
+        }
+        assertEquals(listOf(sq(1, 0), sq(3, 0), sq(6, 0)), unbuilt("#o#o..o#"))
+        assertEquals(listOf(sq(1, 0)), unbuilt("#o.o.##"), "another map's ground on the way does not hang together with either end")
+        assertEquals(listOf(sq(5, 0)), unbuilt("#o...o#", start = false), "nor is there anything to build at an end whose map is no pieces")
+        assertEquals(emptyList(), unbuilt("##..##"))
+        // The ground of an end's map that the route leaves and comes back to hangs together beside it.
+        assertEquals(listOf(sq(1, 0), sq(3, 0), sq(6, 0)), unbuilt("#o.o..o#", "####...."))
+        assertEquals(listOf(sq(3, 0), sq(5, 0)), unbuilt("#..o.o#", "...oooo", start = false))
+        val failed = RouteStop.joined(RouteResult.Failed(RouteFailure.NOT_CONNECTED, "no route"), listOf(true, true), at(Ground("#o")))
+        assertEquals(false to emptyList<Square>(), failed.straight to failed.unbuilt)
+    }
+
+    /** T578d: a route found before goes on standing only on the pieces it was planned on: an area removed or a piece built anew may have taken its way. */
+    @Test
+    fun aRouteStandsWhileThePiecesItRunsOnAreThere() {
+        fun mid(x: Int) = WebMercator.yToLat(700.5, 11) to WebMercator.xToLon(300.5 + x, 11)
+        val (a, b) = mid(0) to mid(4)
+        val r = RouteResult.Found(Crow.plan(a.first, a.second, b.first, b.second, null))
+        fun over(rows: String, key: String = "k1"): (Square) -> PieceFinder.At = at(Ground(rows)).let { g -> { s -> g(s).let { PieceFinder.At(it.held, it.file, key) } } }
+        val was = over("##..#")
+        assertTrue(RouteStop.stands(r, was, over("##..#")))
+        assertTrue(RouteStop.stands(r, was, over("####o")).not(), "a piece it ran on is gone")
+        assertTrue(RouteStop.stands(r, was, over("#####")), "pieces that came beside those it ran on")
+        assertFalse(RouteStop.stands(r, was, over("##...")), "the area at its end was removed")
+        assertFalse(RouteStop.stands(r, was, over("##..#", key = "k2")), "built anew of other tiles")
+    }
+
+    /** T578d: a drive between two maps apart knows no place where its way stops, and says "No route" for good only with every piece it met. */
+    @Test
+    fun aDriveOverTheMajorRoadsSaysWhatIsMissing() {
+        val g = Ground("##.", "ooo", "##o")
+        val f = RouteResult.Failed(RouteFailure.NOT_CONNECTED, "no route across the major roads joins A and B", mapOf("expanded" to 277_125, "entries" to 85, "exits" to 4))
+        assertEquals(listOf(sq(2, 1)), RouteStop.gaps(f, listOf(MetGaps.Gap(302, 701, 10.0)), true, at(g)))
+        fun said(refused: Boolean = false, building: Boolean = false, gaps: List<Square> = listOf(sq(2, 1))) =
+            RouteStop.named(f, at(g), { false }, { refused }, { building }, { _, _ -> error("no place to name") }, ContourUnits.METERS, drive = true, gaps = gaps)
+        assertEquals("No route yet. Part of the map was not prepared; plan the route again to go on.", said().message)
+        assertEquals(listOf("unbuilt", "refused", "preparing"), listOf(said(), said(refused = true), said(building = true)).map { it.details["stopWhy"] })
+        assertEquals(f.message, said().details["search"])
+        assertSame(f, said(gaps = emptyList()))
     }
 
     @Test

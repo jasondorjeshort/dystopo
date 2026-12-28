@@ -63,10 +63,13 @@ object DetailChange {
     /** The tiles [change] fetches over its target's shape, each zoom's cover grown by [margin] tiles as a download's are. */
     fun addedItems(change: Change, margin: Int = 1): List<TilesItem> = items(change.target, change.added, margin)
 
-    /** The manifest a raise downloads: [change]'s added tiles alone, under the target's id ([AreaManifest.vectorTileCount] is what the cap counts). */
-    fun raiseManifest(change: Change, source: String? = null, generatedAt: String? = null, margin: Int = 1): AreaManifest =
+    /**
+     * What a raise downloads: [change]'s added zooms alone, under the target's id ([AreaManifest.vectorTileCount] is what the cap counts).
+     * T573a: of the blocks that the target asks for ([Blocks.wanted]), which is what comes; the area's own manifest ([rekeyed]) keeps its cover.
+     */
+    fun raiseManifest(change: Change, source: String? = null, generatedAt: String? = null): AreaManifest =
         AreaManifest(
-            change.target.id, change.target.name ?: change.target.id, change.target, AreaManifest.STATUS_READY, addedItems(change, margin),
+            change.target.id, change.target.name ?: change.target.id, change.target, AreaManifest.STATUS_READY, wantedItems(change.target, change.added),
             source = source, generatedAt = generatedAt, notes = listOf("the tiles a change of detail adds"),
         )
 
@@ -101,13 +104,26 @@ object DetailChange {
     /** The estimated bytes of [tiles] of [route] ([AreaManifest.estimate] per zoom). */
     fun estimateOf(route: String, tiles: Map<Int, TileSet>): Long = tiles.entries.sumOf { (z, s) -> s.size * AreaManifest.estimate(route, z) }
 
+    private fun wantedItems(area: AreaOfInterest, zooms: Map<String, Set<Int>>): List<TilesItem> {
+        val lo = zooms[AreaManifest.ROUTE_DEM]?.minOrNull() ?: Blocks.TRUNK_TOP
+        val wanted = Blocks.wanted(listOf(AreaAsk.of(area)), elevationTop = minOf(lo, Blocks.TRUNK_TOP))
+        return ROUTES.mapNotNull { route ->
+            val tiles = wanted.tileSets(BlockLayer.entries.first { it.route == route }, zooms[route].orEmpty())
+            if (tiles.isEmpty()) null else item(route, tiles)
+        }
+    }
+
     private fun items(area: AreaOfInterest, zooms: Map<String, Set<Int>>, margin: Int): List<TilesItem> {
         val covers = HashMap<Int, TileSet>() // a zoom both routes need is filled once, as AreaManifest.tileItems does
         return ROUTES.mapNotNull { route ->
             val zs = zooms[route]?.sorted()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val tiles = zs.associateWith { z -> covers.getOrPut(z) { TileCover.of(area, z, margin) } }
-            val (ext, url) = if (route == AreaManifest.ROUTE_DEM) "png" to "/dem/{z}/{x}/{y}.png" else "pbf" to "/osm/{z}/{x}/{y}.pbf"
-            TilesItem(route, ext, url, tiles, estimateOf(route, tiles))
+            item(route, tiles)
         }
+    }
+
+    private fun item(route: String, tiles: Map<Int, TileSet>): TilesItem {
+        val (ext, url) = if (route == AreaManifest.ROUTE_DEM) "png" to "/dem/{z}/{x}/{y}.png" else "pbf" to "/osm/{z}/{x}/{y}.pbf"
+        return TilesItem(route, ext, url, tiles, estimateOf(route, tiles))
     }
 }

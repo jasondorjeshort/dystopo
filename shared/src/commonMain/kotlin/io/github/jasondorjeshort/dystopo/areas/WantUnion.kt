@@ -200,11 +200,11 @@ class WantUnion(
 
     /** One act's sets and their estimates. */
     class Diff(val wantedBefore: CellSet, val wantedAfter: CellSet, val fetch: CellSet, val release: CellSet, val fetchBytes: Long, val releaseBytes: Long) {
-        /** The vector tiles of the fetch: what the public vector source's cap counts (ADR 0074, spec §8; [AreaParts.vectorTiles]). */
-        val fetchVectorTiles: Long get() = AreaParts.vectorTiles(fetch)
+        /** The vector tiles of the fetch: what the public vector source's cap counts (ADR 0074, spec §8). */
+        val fetchVectorTiles: Long get() = vectorTiles(fetch)
 
-        /** T461: the act is over the direct-mode cap by its fetch, not by the whole want ([AreaParts.neededFor]). */
-        val overCap: Boolean get() = AreaParts.neededFor(fetch)
+        /** T461: the act is over the direct-mode cap by its fetch's own vector tiles or bytes, not by the whole want. */
+        val overCap: Boolean get() = AreaLimit.overDirectCap(fetchVectorTiles) || vectorBytes(fetch) > AreaLimit.DIRECT_MAX_BYTES
 
         fun json(): Map<String, Any?> = linkedMapOf(
             "wantedBefore" to counts(wantedBefore), "wantedAfter" to counts(wantedAfter),
@@ -216,6 +216,20 @@ class WantUnion(
     companion object {
         /** The cache route of a sky view's kept read (T403), until T444b. */
         const val ROUTE_PEAKS = "peaks"
+
+        /** T461: the vector tiles of an act's [fetch]: every route but the elevation's (a view's tiles are the public vector source's too). */
+        fun vectorTiles(fetch: CellSet): Long {
+            var n = 0L
+            fetch.forEach { c -> if (c.key.route != AreaManifest.ROUTE_DEM) n += c.tiles }
+            return n
+        }
+
+        /** T461: the estimated bytes of [fetch]'s vector tiles ([AreaManifest.estimate] of the vector route per zoom). */
+        fun vectorBytes(fetch: CellSet): Long {
+            var n = 0L
+            fetch.forEach { c -> if (c.key.route != AreaManifest.ROUTE_DEM) n += c.tiles * AreaManifest.estimate(AreaManifest.ROUTE_OSM, c.key.z) }
+            return n
+        }
 
         /** The tiles of both sets. */
         fun intersect(a: CellSet, b: CellSet): CellSet = Cells.minus(a, Cells.minus(a, b))

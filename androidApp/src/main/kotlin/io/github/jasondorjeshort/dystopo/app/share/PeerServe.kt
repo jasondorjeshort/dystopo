@@ -6,6 +6,7 @@ import io.github.jasondorjeshort.dystopo.app.Request
 import io.github.jasondorjeshort.dystopo.app.Response
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.online.settled
 import io.github.jasondorjeshort.dystopo.app.packs.PackManager
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.CellSchemas
@@ -210,9 +211,10 @@ class PeerServe(private val app: DystopoApp, private val publisher: () -> Map<St
         } ?: run {
             val online = OnlineService.get(app)
             val ext = if (route == "dem") "png" else "pbf"
-            Areas.keyPrefixes(route).firstNotNullOfOrNull { c ->
+            val copies = Areas.keyPrefixes(route)
+            online.heldReader.settled { copies.firstNotNullOfOrNull { c ->
                 online.heldReader.read(c, z, x, y, ext)?.also { schema = online.heldReader.schema(c, z, x, y, ext) ?: MapSchema.UNKNOWN }
-            }
+            } }
         } ?: return Response.json(mapOf("error" to "not on this phone"), 404)
         f.tiles.incrementAndGet()
         f.lastWhat = "$route tiles"

@@ -3,6 +3,8 @@ package io.github.jasondorjeshort.dystopo.app.areas
 import io.github.jasondorjeshort.dystopo.app.PackSet
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.Want
 import io.github.jasondorjeshort.dystopo.areas.WantMigration
 import io.github.jasondorjeshort.dystopo.areas.WantStubs
@@ -145,6 +147,20 @@ class FrozenV055ReaderTest {
         }
     }
 
+    /** T572b: an app before the blocks reads an area whose tiles moved as the finished one it is; only its own save drops what it does not know. */
+    @Test
+    fun aMovedAreaReads() {
+        val area = AreaOfInterest(AreaShape.Box(-121.75, 46.77, -121.72, 46.8), 8, 14, "Paradise")
+        val r = Areas.Record(area.id, "Paradise", area, 5, state = "done", source = "s", versions = mapOf("s" to mapOf("osm" to "v1")))
+        val moved = r.copy(moved = true, blocksOnly = true)
+        val old = V055.Record.parse(MiniJson.parseObject(MiniJson.encode(moved.json())))
+        assertNull(old.opaque)
+        assertEquals(V055.Record.parse(MiniJson.parseObject(MiniJson.encode(r.json()))).json(), old.json())
+        assertFalse(V055.unfinished(old), "it fetches nothing by itself for it")
+        val back = Areas.Record.parse(MiniJson.parseObject(MiniJson.encode(old.json())))
+        assertEquals(r.json(), back.json(), "as before the move: its loose tiles are looked for again")
+    }
+
     // T443c
     /**
      * T443c (spec §3: "a want holding two versions of one name writes one stub per version map"): a want mid-refresh, its vector tiles
@@ -196,6 +212,9 @@ class FrozenV055ReaderTest {
             assertEquals(store.wants.map { it.id }, back.store.wants.map { it.id }, release)
             assertEquals(summary, io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.parse(back.store.wants.single { it.id == w.id }.progress[io.github.jasondorjeshort.dystopo.areas.CellVersionSummary.KEY]), "$release: the summary kept")
             assertEquals(listOf(w0.versions), WantBook.stubMaps(w0), release)
+            // T573a: the loop renewed the area since; nothing takes the older app's summary away, and it says nothing any more.
+            val renewed = w.copy(progress = w.progress + ("versions" to w.versions + (source to w.versions.getValue(source) + ("osm" to newV))))
+            assertEquals(listOf(renewed.versions), WantBook.stubMaps(renewed), release)
             // The old build's Remove of the newer row alone leaves the want (its first stub still there; the save count read back).
             val files = V055.AreaFiles(old.records.filter { it.id != "${w.contentId}.2" })
             val removedTwo = WantMigration.import(store.encode(), files.mainText(), files.siblingText(), Random(4), WantsFixtures.packs(release), WantsFixtures.storedOff(release))

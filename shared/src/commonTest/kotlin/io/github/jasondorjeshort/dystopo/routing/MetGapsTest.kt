@@ -1,18 +1,22 @@
 package io.github.jasondorjeshort.dystopo.routing
 
 import io.github.jasondorjeshort.dystopo.geo.WebMercator
+import io.github.jasondorjeshort.dystopo.gpx.TrackStats
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** T578b: the blocks still to be built that a search meets ([MetGaps]), on synthetic roads over z11 blocks, each block its own piece. */
 class MetGapsTest {
     /** Roads given by their corners in blocks (x to the east, y to the south, from a corner far from any real place's data), and the pieces that are [built]. */
-    private class World(roads: List<Pair<WayClass, List<Pair<Double, Double>>>>) {
+    private class World(roads: List<Pair<WayClass, List<Pair<Double, Double>>>>, flags: (Int) -> Int = { 0 }, heights: ElevationSampler? = null) {
         private val files: Map<Pair<Int, Int>, PieceFile>
         init {
             val lines = roads.mapIndexed { i, (cls, corners) ->
@@ -21,9 +25,9 @@ class MetGapsTest {
                     val n = max(1, (max(abs(b.first - a.first), abs(b.second - a.second)) * 8).roundToInt())
                     for (k in (if (p.isEmpty()) 0 else 1)..n) p += (a.first + (b.first - a.first) * k / n) to (a.second + (b.second - a.second) * k / n)
                 }
-                WayLine(p.map { lon(it.first) }.toDoubleArray(), p.map { lat(it.second) }.toDoubleArray(), WayAttrs(cls, name = "Road $i"))
+                WayLine(p.map { lon(it.first) }.toDoubleArray(), p.map { lat(it.second) }.toDoubleArray(), WayAttrs(cls, flags = flags(i), name = "Road $i"))
             }
-            val whole = RoutingGraphBuilder().build(lines, GraphSource("grid", "one", "", 14, 0L, drive = true))
+            val whole = RoutingGraphBuilder(heights).build(lines, GraphSource("grid", "one", "", 14, 0L, drive = true))
             files = GraphTiler.split(whole).associate { t ->
                 val bytes = GraphTileFile.encode(GraphSource("piece-${t.x}-${t.y}", "p1-${t.x}-${t.y}", "", 14, 0L, drive = true), GraphTiler.ZOOM, listOf(t))
                 (t.x - X0 to t.y - Y0) to PieceFile(t.x, t.y) { offset, length -> bytes.copyOfRange(offset.toInt().coerceAtMost(bytes.size), minOf(bytes.size.toLong(), offset + length).toInt()) }
@@ -40,6 +44,9 @@ class MetGapsTest {
         )
 
         fun gaps() = met.gaps.map { it.x - X0 to it.y - Y0 }
+
+        /** T578c. */
+        fun left() = met.left(passes = { x, y -> (x - X0 to y - Y0) in held }, lacks = { x, y -> (x - X0 to y - Y0).let { it in held && it !in built } })?.map { it.x - X0 to it.y - Y0 }
     }
 
     /** A plan, the blocks it met built, planned again, until it meets none: the last result, how often blocks were built, and which. */
@@ -123,10 +130,14 @@ class MetGapsTest {
     }
 
     /** 20 by 14 blocks, a road through the middle of each row and column, every third a fast one. */
-    private fun grid() = World(
+    private fun grid(flags: (Int) -> Int = { 0 }, heights: ElevationSampler? = null) = World(
         (0 until 14).map { (if (it % 3 == 0) WayClass.PRIMARY else WayClass.TERTIARY) to listOf(0.125 to it + 0.5, 19.875 to it + 0.5) } +
             (0 until 20).map { (if (it % 3 == 0) WayClass.PRIMARY else WayClass.TERTIARY) to listOf(it + 0.5 to 0.125, it + 0.5 to 13.875) },
+        flags, heights,
     )
+
+    /** T578c: [grid] with its slower rows one-way, each other one westwards, over hills of some 400 m, a few to a block. */
+    private fun hillyGrid() = grid({ i -> if (i >= 14 || i % 3 == 0) 0 else if (i % 2 == 0) WayAttrs.ONEWAY else WayAttrs.ONEWAY_REVERSE }) { lat, lon -> 1000 + 200 * sin(lat * 97) + 200 * cos(lon * 61) }
     private val a = 5.5 to 6.3
     private val b = 13.5 to 7.7
 
@@ -173,6 +184,108 @@ class MetGapsTest {
             assertEquals(best.cost, found(r.result).cost, best.cost * 1e-6, name)
             assertTrue(r.asked.none { it in off } && r.rounds in 0..6, "$name: ${r.asked} in ${r.rounds} rounds")
         }
+    }
+
+    /**
+     * T578c: all that is left, asked for at once: the route planned after it is the one with every piece there. In each mode, on one-way
+     * roads and over hills too, and from three first guesses of the blocks to build.
+     */
+    @Test
+    fun theRouteAfterAllThatIsLeftIsTheOneWithEveryPiece() {
+        for ((ground, world) in listOf("flat" to { grid() }, "hills and one-way roads" to { hillyGrid() })) for (i in searches(grid()).indices) {
+            val full = world()
+            full.built += full.held
+            val (name, by) = searches(full)[i]
+            val best = found(by.second.route(lat(a.second), lon(a.first), lat(b.second), lon(b.first), by.first))
+            val guesses = listOf(
+                (5..13).map { it to 6 } + (13 to 7), listOf(5 to 6) + (5..13).map { it to 7 },
+                listOf(5 to 6, 5 to 7) + (5..13).map { it to 8 } + (13 to 7),
+            )
+            for ((g, guess) in guesses.withIndex()) {
+                val what = "$name, $ground, guess $g"
+                val w = world()
+                w.built += guess
+                val router = searches(w)[i].second.second
+                var r = router.route(lat(a.second), lon(a.first), lat(b.second), lon(b.first), by.first)
+                while (r !is RouteResult.Found) { // no route bounds nothing yet
+                    assertNull(w.left(), "$what: not known to be all")
+                    assertTrue(w.gaps().isNotEmpty(), what)
+                    w.built += w.gaps()
+                    r = router.route(lat(a.second), lon(a.first), lat(b.second), lon(b.first), by.first)
+                }
+                val left = w.left()!!
+                assertTrue(left.containsAll(w.gaps()) && left.none { it in w.built }, what)
+                // A drive's bound takes the fastest road there is all the way, one over hills none of the climb: they leave out less.
+                if (ground == "flat" && by.first != TravelMode.DRIVE) assertTrue(left.size < w.held.size * 2 / 3, "$what: ${left.size} of ${w.held.size} blocks")
+                w.built += left
+                assertEquals(best.cost, found(router.route(lat(a.second), lon(a.first), lat(b.second), lon(b.first), by.first)).cost, best.cost * 1e-6, what)
+            }
+        }
+    }
+
+    /** T578c: the shorter way runs through five missing blocks in a row; a search meets the outer ones alone. */
+    @Test
+    fun aMissingBlockBehindAnotherIsLeftToo() {
+        val roads = listOf(
+            WayClass.TERTIARY to listOf(0.5 to 1.5, 0.5 to 3.5, 4.5 to 3.5, 4.5 to 1.5), WayClass.TERTIARY to listOf(0.5 to 1.5, 0.5 to 0.5, 4.5 to 0.5, 4.5 to 1.5),
+            WayClass.TERTIARY to listOf(4.5 to 3.5, 9.5 to 3.5),
+        )
+        for (mode in modes) for (quick in if (mode == TravelMode.DRIVE) listOf(false, true) else listOf(false)) {
+            val w = World(roads)
+            w.built += w.held.filter { it.second != 0 && it.first < 8 }
+            fun route() = found(w.router(quick).route(lat(1.5), lon(0.5), lat(1.5), lon(4.5), mode))
+            val far = route()
+            assertTrue(w.gaps().size < 5, "$mode: ${w.gaps()}")
+            val row = (0..4).map { it to 0 }.toSet()
+            if (mode == TravelMode.DRIVE) assertTrue(w.left()!!.containsAll(row), "$mode: ${w.left()}") // its bound is that of a motorway
+            else assertEquals(row, w.left()!!.toSet(), "$mode: not the road that leads away")
+            w.built += w.left()!!
+            assertEquals(0.75, route().distanceM / far.distanceM, 0.02, "$mode")
+            assertTrue(w.left()!!.none { it.second == 0 }, "$mode: ${w.left()}")
+        }
+    }
+
+    /** T578c: a block through which no route can cost less than the one there is, though one could cost the same, is not asked for. */
+    @Test
+    fun aBlockWhoseBoundIsTheRoutesCostIsNotLeft() {
+        val m = MetGaps()
+        fun left(cost: Double?): Pair<List<Pair<Int, Int>>, Double> {
+            m.begin()
+            m.note(0, X0, Y0, lat(0.5), lon(0.0), 1_000.0, 1.0, lat(0.5), lon(6.0))
+            val bound = m.least(X0 + 2, Y0 + 3)
+            m.found(cost ?: bound)
+            return m.left(passes = { _, _ -> true }, lacks = { _, _ -> true })!!.map { it.x - X0 to it.y - Y0 } to bound
+        }
+        val (at, bound) = left(null)
+        assertTrue(0 to 0 in at && 2 to 3 !in at && 2 to 2 in at, "$at")
+        assertTrue(2 to 3 in left(bound + 0.01).first)
+        assertTrue(bound > 1_000 + TrackStats.distanceM(lat(0.5), lon(0.0), lat(0.5), lon(6.0)), "it lies off the straight way")
+    }
+
+    /** T578c: what is left is all of it, or nothing is said: a list cut short would pass for the last blocks there are. */
+    @Test
+    fun aListThatWasCutIsNone() {
+        val m = MetGaps()
+        fun left(most: Int) = m.left(most, passes = { _, _ -> true }, lacks = { _, _ -> true })
+        m.begin()
+        m.note(0, X0, Y0, lat(0.5), lon(0.0), 1_000.0, 1.0, lat(0.5), lon(6.0))
+        assertNull(left(MetGaps.MOST_LOOKED), "no route was found")
+        m.found(m.least(X0 + 2, Y0 + 3))
+        val all = left(MetGaps.MOST_LOOKED)!!
+        assertNull(left(all.size - 1))
+        assertNull(left(1))
+        assertEquals(all, left(4 * all.size), "with the tiles beside them")
+    }
+
+    @Test
+    fun theWayToATileIsNeverSaidTooLong() {
+        for ((x, y) in listOf(2.5 to 2.5, -3.0 to 0.5, 9.0 to -4.0, 40.0 to 30.0, -200.0 to 150.0, 2.2 to 90.0, 500.0 to 1.0)) {
+            val said = MetGaps.toTile(lat(y), lon(x), X0 + 2, Y0 + 2)
+            val least = (0..200).flatMap { k -> listOf(2 + k / 200.0 to 2.0, 2 + k / 200.0 to 3.0, 2.0 to 2 + k / 200.0, 3.0 to 2 + k / 200.0) }
+                .minOf { (bx, by) -> TrackStats.distanceM(lat(y), lon(x), lat(by), lon(bx)) }
+            if (x in 2.0..3.0 && y in 2.0..3.0) assertEquals(0.0, said) else assertTrue(said <= least + 0.01 && said > least * 0.999, "$x, $y: $said, not $least")
+        }
+        assertEquals(0.0, MetGaps.toTile(10.0, 100.0, X0, Y0), "the other side of the globe")
     }
 
     /** Two large networks and one column of blocks between them: neither is searched to its end before the limit, and what would join them was met. */

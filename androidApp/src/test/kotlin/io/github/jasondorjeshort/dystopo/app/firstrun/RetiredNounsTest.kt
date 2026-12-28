@@ -82,7 +82,7 @@ class RetiredNounsTest {
         assertEquals("keep offline", retired("Trips are not kept offline automatically"))
         assertEquals("keep offline", retired("Keep each trip offline:"))
         assertEquals("region", retired("Download this region"))
-        assertEquals(null, retired("Offline maps, in the budget"))
+        assertEquals(null, retired("Offline maps"))
         assertEquals(null, retired("Packages and backpacks"))
     }
 

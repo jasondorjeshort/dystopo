@@ -480,7 +480,7 @@ object PeerSources {
             Areas.put(Areas.Record(id = m.id, name = m.name, area = m.area, createdAt = System.currentTimeMillis(), pinned = true, state = "done", source = p.url, pack = packItem.pack, bytes = m.bytes, estimateBytes = m.bytes))
             return linkedMapOf("kind" to "pack", "area" to m.id, "download" to job.json())
         }
-        return linkedMapOf("kind" to "corridor", "area" to m.id, "manifestTiles" to m.tileCount) + AreaDownload.start(m.area, m.name)
+        return linkedMapOf("kind" to "corridor", "area" to Areas.idOf(m.area), "manifestTiles" to m.tileCount) + AreaDownload.start(m.area, m.name)
     }
 
     fun json(): Map<String, Any?> = linkedMapOf(

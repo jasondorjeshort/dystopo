@@ -60,6 +60,15 @@ class OnlineFetcherTest {
         assertEquals(2, calls.get(), "asked again after the TTL")
     }
 
+    /** T573a: what the source itself refuses is told from an outage, whatever stands in between answers for it. */
+    @Test
+    fun aRefusalIsToldFromAnOutage() {
+        fun reached(answer: () -> HttpReply) = assertIs<Fetch.Unavailable>(fetcher { answer() }.get("dem", "9/1/1.png")).reached
+        for (status in listOf(400, 401, 403, 500)) assertTrue(reached { HttpReply(status, ByteArray(0)) }, "$status")
+        for (status in listOf(408, 429, 502, 503, 504)) assertFalse(reached { HttpReply(status, ByteArray(0)) }, "$status")
+        assertFalse(reached { throw IOException("timeout") })
+    }
+
     @Test
     fun aViewChangeRetriesOldNegativeEntriesOnly() {
         var status = 404
@@ -273,6 +282,38 @@ class OnlineFetcherTest {
 
     // ---- T564 ----
 
+    @Test
+    fun aTileForABlockIsGivenBackAndNotStored() { // T572a
+        var version = "v1"
+        val cache = TileCache(dir, 1 shl 20) { now }
+        val f = OnlineFetcher("http://10.0.2.2:8765", cache, { url ->
+            when {
+                url.endsWith("/version") -> HttpReply(200, "{\"osm\":\"$version\"}".toByteArray())
+                url.endsWith("/9.pbf") -> HttpReply(404, ByteArray(0))
+                else -> { calls.incrementAndGet(); HttpReply(200, byteArrayOf(7), mapOf("x-dystopo-version" to version, "x-dystopo-schema" to MapSchema.OUTDOORS.key)) }
+            }
+        }, clock = { now })
+        val marks = Marks()
+        f.schemas = marks
+        val hit = assertIs<Fetch.Hit>(f.getForBlock("10.0.2.2_8765", "osm", "14/3/4.pbf"))
+        assertContentEquals(byteArrayOf(7), hit.bytes)
+        assertEquals(listOf<Any?>(false, "10.0.2.2_8765/osm@v1", MapSchema.OUTDOORS), listOf(hit.cached, hit.copy, hit.schema))
+        assertEquals(0, cache.size)
+        assertTrue(marks.seen.isEmpty())
+        // The version moved on: the answer says so.
+        version = "v2"
+        assertEquals("10.0.2.2_8765/osm@v2", assertIs<Fetch.Hit>(f.getForBlock("10.0.2.2_8765", "osm", "14/3/5.pbf")).copy)
+        assertIs<Fetch.Missing>(f.getForBlock("10.0.2.2_8765", "osm", "14/3/9.pbf"))
+        assertIs<Fetch.Unavailable>(f.getForBlock("another", "osm", "14/3/4.pbf"))
+        // One a view has stored is not asked again.
+        assertIs<Fetch.Hit>(f.get("osm", "14/3/6.pbf"))
+        assertEquals(1, cache.size)
+        val before = calls.get()
+        val there = assertIs<Fetch.Hit>(f.getForBlock("10.0.2.2_8765", "osm", "14/3/6.pbf"))
+        assertEquals(listOf<Any?>(true, "10.0.2.2_8765/osm@v2", MapSchema.OUTDOORS), listOf(there.cached, there.copy, there.schema))
+        assertEquals(before, calls.get())
+    }
+
     private class Marks : SchemaMarks {
         val seen = LinkedHashMap<String, MapSchema>()
         override fun mark(tileKey: String, schema: MapSchema) { seen[tileKey] = schema }
@@ -364,5 +405,84 @@ class OnlineFetcherTest {
             file.delete()
             tmp.delete()
         }
+    }
+
+    /** T583a: a server on this machine that writes [answer] to every request and, when [hangs], leaves the connection open. */
+    private fun <T> served(answer: String, hangs: Boolean = false, use: (String) -> T): T {
+        val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getLoopbackAddress())
+        val open = java.util.Collections.synchronizedList(ArrayList<java.net.Socket>())
+        Thread {
+            while (true) {
+                val s = runCatching { server.accept() }.getOrNull() ?: break
+                open += s
+                runCatching {
+                    val from = s.getInputStream().bufferedReader()
+                    while (from.readLine().orEmpty().isNotEmpty()) { /* the request's head */ }
+                    s.getOutputStream().run { write(answer.toByteArray()); flush() }
+                    if (!hangs) s.close()
+                }
+            }
+        }.apply { isDaemon = true }.start()
+        try { return use("http://127.0.0.1:${server.localPort}/route/piece") } finally { server.close(); open.forEach { runCatching { it.close() } } }
+    }
+
+    private fun PieceCall.answer(): HttpReply = reply.get(20, TimeUnit.SECONDS)
+    private fun PieceCall.failure(): Throwable? = kotlin.test.assertFailsWith<java.util.concurrent.ExecutionException> { answer() }.cause
+
+    @Test
+    fun anAskForAPieceKeepsWhatARefusalSays() {
+        val get = UrlConnectionPieceGet()
+        val body = "{\"state\": \"none\"}"
+        served("HTTP/1.0 404 Not Found\r\nContent-Length: ${body.length}\r\n\r\n$body") { url ->
+            val r = get.ask(url, 5_000).answer()
+            assertEquals(Triple(404, body, emptyMap<String, String>()), Triple(r.status, r.body.decodeToString(), r.headers))
+            assertEquals(0, UrlConnectionGet().get(url).body.size, "a tile's request keeps no error's body, as before")
+        }
+        served("HTTP/1.0 202 Accepted\r\nRetry-After: 2\r\nContent-Length: 2\r\n\r\n{}") { url ->
+            val r = get.ask(url, 5_000).answer()
+            assertEquals(Triple(202, "{}", mapOf("retry-after" to "2")), Triple(r.status, r.body.decodeToString(), r.headers))
+        }
+        served("HTTP/1.0 302 Found\r\nLocation: http://127.0.0.1:1/x\r\nContent-Length: 0\r\n\r\n") { url -> assertEquals(302, get.ask(url, 5_000).answer().status, "not followed") }
+    }
+
+    @Test
+    fun anAskForAPieceEndsWhereTheAnswerDoesNotCome() {
+        val get = UrlConnectionPieceGet()
+        served("HTTP/1.0 200 OK\r\nContent-Length: 50\r\n\r\nhalf") { url -> assertIs<IOException>(get.ask(url, 5_000).failure()) }
+        served("HTTP/1.0 200 OK\r\nContent-Length: ${UrlConnectionPieceGet.MOST_BYTES + 1}\r\n\r\nx") { url -> assertEquals(0, get.ask(url, 5_000).answer().body.size, "longer than any piece: not read") }
+        served("", hangs = true) { url ->
+            val c = get.ask(url, 300)
+            assertIs<IOException>(c.failure())
+            assertFalse(c.heard())
+        }
+        served("HTTP/1.0 200 OK\r\nContent-Length: 50\r\n\r\nhalf", hangs = true) { url ->
+            val c = get.ask(url, 300)
+            assertIs<IOException>(c.failure())
+            assertTrue(c.heard())
+        }
+        served("", hangs = true) { url ->
+            val c = get.ask(url, 10_000)
+            Thread.sleep(200)
+            val t0 = System.nanoTime()
+            c.close()
+            assertTrue((System.nanoTime() - t0) / 1_000_000 < 2_000, "the caller does not wait for the end")
+        }
+        assertIs<ConnectFailed>(served("") { it }.let { gone -> get.ask(gone, 5_000).failure() }, "nobody listens there any more")
+        assertIs<IOException>(get.ask("http://8.8.8.8/route/piece", 5_000).failure(), "plain http leaves the home network never")
+    }
+
+    /** T583a: the server goes after it took the connection: Java connects once more by itself, and is refused only while it waits for the answer. */
+    @Test
+    fun aServerThatGoesBeforeItsAnswerIsOneThatIsNotThere() {
+        val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getLoopbackAddress())
+        Thread {
+            runCatching {
+                val s = server.accept()
+                server.close()
+                s.getInputStream().read(ByteArray(8_192))
+                s.close()
+            }
+        }.apply { isDaemon = true }.start()
+        assertIs<ConnectFailed>(UrlConnectionPieceGet().ask("http://127.0.0.1:${server.localPort}/route/piece", 5_000).failure())
     }
 }

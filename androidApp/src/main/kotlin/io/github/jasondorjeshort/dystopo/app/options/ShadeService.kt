@@ -2,11 +2,13 @@ package io.github.jasondorjeshort.dystopo.app.options
 
 import io.github.jasondorjeshort.dystopo.app.AppSettings
 import io.github.jasondorjeshort.dystopo.app.ContourCache
+import io.github.jasondorjeshort.dystopo.app.PickedTile
 import io.github.jasondorjeshort.dystopo.app.SourceCounters
 import io.github.jasondorjeshort.dystopo.app.TileResult
 import io.github.jasondorjeshort.dystopo.app.TileService
 import io.github.jasondorjeshort.dystopo.app.online.OnlineTiles
 import io.github.jasondorjeshort.dystopo.app.online.TileCache
+import io.github.jasondorjeshort.dystopo.dem.DepthBlend
 import io.github.jasondorjeshort.dystopo.dem.MergedTile
 import io.github.jasondorjeshort.dystopo.tiles.DemPyramid
 import io.github.jasondorjeshort.dystopo.tiles.ShadeOptions
@@ -38,6 +40,10 @@ import java.util.concurrent.atomic.AtomicLong
  * disk-cached (their DEM may still be arriving). T104: such a tile over a DEM pack's edge whose zoom is above the
  * pack's first zoom reads at that first zoom ([OnlineTiles.shadeReadZoom]; `packFloorReads`, and `blankAtPackFloor`
  * for one that still came out with no data at all, which should stay 0).
+ *
+ * T568: a tile over or beside an area's ground is made from the pick ([PickedTile]) and kept under the name of the elevation it was made
+ * from. Where the depth held changes under it, it is drawn once for each depth and mixed ([DepthBlend.depths]): a depth has its own
+ * sample zoom and exaggeration, so a tile drawn for the area's beside one drawn for the map's showed the border as a line.
  *
  * T188: also T181's sun-and-shade tiles for `/shade/sun/{z}/{x}/{y}.png?m=<epoch minute>` ([ShadeService.sunTile]; the
  * instant is in the URL, so a tile never answers for another time than its request names), cached the same way under
@@ -83,11 +89,6 @@ class ShadeService(
     private val cache: () -> TileCache = { ContourCache.get() },
     /** T65: the `/stats` counters, owned by the app ([io.github.jasondorjeshort.dystopo.app.TileCounters]) so they stay cumulative across tile service reopens. */
     val counters: ShadeCounters = ShadeCounters(),
-    /**
-     * T356 (ADR 0066 decision 1): with no source set, the pyramid over what the phone holds (an area's cells where they are
-     * deeper than the maps), for a tile the caller says the maps do not make ([tile]'s `packCovers` false).
-     */
-    private val heldPyramid: () -> DemPyramid? = { null },
     // ---- T357 (ADR 0066 decision 4): the maps tile z/x/y is composed from across a finer map's edge, or null where one map
     // makes it; asked in the maps' branch only, after the held and online paths, so a deeper held tile answers whole.
     private val edgeFor: (Int, Int, Int) -> MergedTile? = { _, _, _ -> null },
@@ -120,17 +121,17 @@ class ShadeService(
 
     /**
      * Shade tile z/x/y as PNG: the pack's (cached) where its DEM covers the tile, else the online DEM's, else
-     * a 404. Flat ground and areas without data give a transparent tile. T356: [packCovers] false with no source set: made
-     * from what the phone holds ([heldPyramid]), not kept (an area's cells deeper than the maps, or no map at all).
+     * a 404. Flat ground and areas without data give a transparent tile. T568: [pick]: made from what the phone holds there, an
+     * area's elevation (T356) or online tiles beside a map's among it, and kept under its name; with the network's tiles where it asks.
      */
-    fun tile(z: Int, x: Int, y: Int, packCovers: Boolean): TileResult {
+    fun tile(z: Int, x: Int, y: Int, packCovers: Boolean, pick: PickedTile? = null): TileResult {
         val o = options ?: return notFound()
         try {
-            val held = if (!packCovers && online == null) heldPyramid() else null // T356
-            val bytes = if (held != null) {
-                generate(held, o, z, x, y)
+            val draw = { s: DepthBlend -> depthBytes(s, z, x, y) { d -> drawShade(s.pyramid, o, z, x, y, d) } }
+            val bytes = if (pick != null) {
+                picked(pick, o.key, z, x, y, cacheHits, draw)
             } else if (packCovers || online == null) {
-                edgeFor(z, x, y)?.let { m -> cachedOrGenerate(o.key, m.key, z, x, y, cacheHits) { edgeBytes(m, z, x, y) { d -> drawShade(m, o, z, x, y, d) } } } // T357
+                edgeFor(z, x, y)?.let { m -> cachedOrGenerate(o.key, m.key, z, x, y, cacheHits) { edgeBytes(m, z, x, y) { d -> drawShade(m.pyramid, o, z, x, y, d) } } } // T357
                     ?: run {
                         val (p, identity) = pyramidFor(z, x, y) ?: return notFound()
                         cachedOrGenerate(p, identity, o, z, x, y)
@@ -163,7 +164,11 @@ class ShadeService(
             hits.incrementAndGet()
             return it
         }
-        val key = "$optionsKey/$identity/$z/$x/$y"
+        return once("$optionsKey/$identity/$z/$x/$y") { make().also { c.put(file, it) } }
+    }
+
+    /** [make], once however many requests for [key] wait. */
+    private fun once(key: String, make: () -> ByteArray): ByteArray {
         val mine = CompletableFuture<ByteArray>()
         val running = inFlight.putIfAbsent(key, mine)
         if (running != null) {
@@ -176,7 +181,6 @@ class ShadeService(
         }
         try {
             val bytes = make()
-            c.put(file, bytes)
             mine.complete(bytes)
             return bytes
         } catch (e: Throwable) {
@@ -222,7 +226,10 @@ class ShadeService(
     private fun edgeBytes(m: MergedTile, z: Int, x: Int, y: Int, draw: (Int) -> IntArray): ByteArray {
         val byDepth = HashMap<Int, IntArray>()
         val layers = m.depths.map { d -> byDepth.getOrPut(d) { draw(d) } }
-        val argb = if (byDepth.size == 1) layers[0] else MergedTile.mix(layers, m.shares(z, x, y, ShadeTiles.TILE_SIZE))
+        return png(if (byDepth.size == 1) layers[0] else MergedTile.mix(layers, m.shares(z, x, y, ShadeTiles.TILE_SIZE)))
+    }
+
+    private fun png(argb: IntArray): ByteArray {
         if (argb.all { it == 0 }) {
             transparent.incrementAndGet()
             return emptyPng
@@ -230,14 +237,38 @@ class ShadeService(
         return encode(argb, ShadeTiles.TILE_SIZE)
     }
 
-    /** The shade of tile z/x/y from [m]'s composed pyramid as a map of depth [depth] draws it (timed into [stats]). */
-    private fun drawShade(m: MergedTile, o: ShadeOptions, z: Int, x: Int, y: Int, depth: Int): IntArray {
+    /** T568: tile z/x/y of the surface [s], [draw]n once for each depth held under it and mixed by their shares. */
+    private fun depthBytes(s: DepthBlend, z: Int, x: Int, y: Int, draw: (Int) -> IntArray): ByteArray {
+        val depths = s.depths(z, x, y, ShadeTiles.TILE_SIZE)
+        if (depths.isEmpty()) return if (z < s.minZoom) png(draw(s.minZoom)) else emptyPng // wider than anything held: averaged from its shallowest zoom
+        val layers = depths.map { draw(it.zoom) }
+        return png(if (layers.size == 1) layers[0] else MergedTile.mix(layers, depths.map { it.share!! }))
+    }
+
+    /**
+     * T568: tile z/x/y of option set [optionsKey] as [pick] has it: the kept one of its name, else [draw]n and kept, by the online path
+     * where the network is asked for elevation nobody holds.
+     */
+    private fun picked(pick: PickedTile, optionsKey: String, z: Int, x: Int, y: Int, hits: AtomicLong, draw: (DepthBlend) -> ByteArray): ByteArray {
+        val key = ContourCache.shadeKey(ContourCache.shadeDir(optionsKey, ContourCache.PICK), z, x, y)
+        cache().get(ContourCache.pickedKey(key, pick.name))?.let {
+            pick.found = true
+            hits.incrementAndGet()
+            return it
+        }
+        val keep = { name: String, b: ByteArray -> ContourCache.putPicked(cache(), key, name, b) }
+        if (pick.asks) return online!!.shadeTile(optionsKey, z, x, y, pick, keep) { _, _ -> draw(online.surface(pick)) }
+        return once("$key/${pick.name}") { draw(pick.surface()).also { b -> pick.keepAs()?.let { keep(it, b) } } }
+    }
+
+    /** The shade of tile z/x/y from the composed pyramid [p] as a map of depth [depth] draws it (timed into [stats]). */
+    private fun drawShade(p: DemPyramid, o: ShadeOptions, z: Int, x: Int, y: Int, depth: Int): IntArray {
         val requested = System.nanoTime()
         slots.acquire()
         try {
             val started = System.nanoTime()
             val plan = ShadeTiles.plan(z, x, y, depth)
-            val grid = ShadeTiles.sample(m.pyramid, plan)
+            val grid = ShadeTiles.sample(p, plan)
             val sampled = System.nanoTime()
             val tile = ShadeTiles.render(grid, plan, o)
             val done = System.nanoTime()
@@ -248,12 +279,12 @@ class ShadeService(
         }
     }
 
-    /** The sun's shade of tile z/x/y from [m]'s composed pyramid as a map of depth [depth] draws it. */
-    private fun drawSun(m: MergedTile, o: SunShadeOptions, z: Int, x: Int, y: Int, depth: Int): IntArray {
+    /** The sun's shade of tile z/x/y from the composed pyramid [p] as a map of depth [depth] draws it. */
+    private fun drawSun(p: DemPyramid, o: SunShadeOptions, z: Int, x: Int, y: Int, depth: Int): IntArray {
         slots.acquire()
         try {
             val plan = ShadeTiles.sunPlan(z, x, y, depth, o)
-            return ShadeTiles.sunRender(ShadeTiles.sunSample(m.pyramid, plan), plan, o).argb
+            return ShadeTiles.sunRender(ShadeTiles.sunSample(p, plan), plan, o).argb
         } finally {
             slots.release()
         }
@@ -263,19 +294,21 @@ class ShadeService(
     /** T188: the `v` of the sun tiles' URL: the pack and the server's content version (the instant is `m`). */
     fun sunUrlVersion(): String = demIdentity + (online?.fetcher?.contentTag?.takeIf { it.isNotEmpty() }?.let { "-$it" } ?: "")
 
+    /** What sun tile of the epoch minute [minute] draws. */
+    fun sunOptions(minute: Long) = SunShadeOptions(minute * 60_000L)
+
     /**
      * T188: sun-and-shade tile z/x/y for the epoch minute [minute] as PNG: the pack's (cached) where its DEM covers the
      * tile, else the online DEM's, else a 404; a tile without data, or all in sun, is transparent.
      */
-    fun sunTile(z: Int, x: Int, y: Int, minute: Long, packCovers: Boolean): TileResult {
-        val o = SunShadeOptions(minute * 60_000L)
+    fun sunTile(z: Int, x: Int, y: Int, minute: Long, packCovers: Boolean, pick: PickedTile? = null): TileResult {
+        val o = sunOptions(minute)
         val sv = counters.sunServed
         try {
-            val held = if (!packCovers && online == null) heldPyramid() else null // T356
-            val bytes = if (held != null) {
-                generateSun(held, o, z, x, y).first
+            val bytes = if (pick != null) { // T568
+                picked(pick, o.key, z, x, y, counters.sunCacheHits) { s -> depthBytes(s, z, x, y) { d -> drawSun(s.pyramid, o, z, x, y, d) } }
             } else if (packCovers || online == null) {
-                edgeFor(z, x, y)?.let { m -> cachedOrGenerate(o.key, m.key, z, x, y, counters.sunCacheHits) { edgeBytes(m, z, x, y) { d -> drawSun(m, o, z, x, y, d) } } } // T357
+                edgeFor(z, x, y)?.let { m -> cachedOrGenerate(o.key, m.key, z, x, y, counters.sunCacheHits) { edgeBytes(m, z, x, y) { d -> drawSun(m.pyramid, o, z, x, y, d) } } } // T357
                     ?: run {
                         val (p, identity) = pyramidFor(z, x, y) ?: run {
                             sv.notFound.incrementAndGet()

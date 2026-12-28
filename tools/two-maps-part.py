@@ -41,6 +41,7 @@ One JSON object on stdout (the table without the raw answers); exit 0 when every
 import argparse
 import importlib.util
 import json
+import math
 import os
 import sys
 import time
@@ -395,6 +396,7 @@ def run(dev, out_path, wait_ms, from_dir=None, keep=False):
         mark("t342")
         between(dev, table, "t343")
         table["t343"] = t343_collect(dev, raw_dir)  # T343: the Download card at three places (its block, below)
+        table["t574"] = t574_collect(dev, raw_dir)  # T574: the editor's four entrances and a drag that moves its line (its block, below)
         mark("t343")
         between(dev, table, "t341")
         table["t341"] = t341_collect(dev, raw_dir)  # T341: GET /why and the chip at the overview's zooms (its block, below)
@@ -513,6 +515,7 @@ def assertions(table):
     # end T342
     # T343
     out += t343_assertions(table)
+    out += t574_assertions(table)  # T574
     # end T343
     # T341
     out += t341_assertions(table)
@@ -641,15 +644,15 @@ def t342_assertions(table):
 
 
 # T343
-# The status chip, the map's "Download this area" button and the Download card follow one rule (HeldHere over the view's box at
+# The status chip, the map's "Download this area" button and the Download card follow one rule (HeldHere over the box of the polygon the card opens with at
 # the detail the card opens at). In every one of the eight rows, from its `GET /online` answer: a button that reads "Already on
 # this phone" goes with the chip's "on this phone", and a chip that says the view is not on the phone goes with a button that
 # offers the download. Then, with the network on and a cold start (whatever the phases and T342's rows left), the card is opened
-# (`POST /areas/region`) at three views and its lines read (`GET /areas/picker`): the wide map only at z12 (held coarser: the
-# card says what is held and offers Download), the summit at z13 inside the fine map (nothing new: no Download, the line names
-# the fine map) and outside both (nothing held: no line, Download). Depends on nothing an earlier part leaves: it switches the
+# as the button opens it (T574: the polygon editor on the view, `POST /areas/draw?map=1`) at three views and its lines read (`GET /areas/picker`): the wide map only at z12 (held coarser: the
+# card says what is held and offers Download), the summit at z13 inside the fine map (held whole: the button says "Already on this
+# phone"; the card, opened all the same, says so and offers Download, since an area keeps what it names whatever becomes of the map) and outside both (nothing held: no line, Download). Depends on nothing an earlier part leaves: it switches the
 # network on and restarts the app itself, and the maps T342 switched off are back on by then.
-T343_VIEWS = [("wide-only", 12, "coarser"), ("inside-both", 13, "nothing-new"), ("outside", 12, "nothing")]
+T343_VIEWS = [("wide-only", 12, "coarser"), ("inside-both", 13, "held"), ("outside", 12, "nothing")]
 
 
 def t343_collect(dev, raw_dir):
@@ -663,12 +666,12 @@ def t343_collect(dev, raw_dir):
             dev.call(f"/camera?lat={place['lat']}&lon={place['lon']}&zoom={zoom}&bearing=0", "POST")
             time.sleep(4.0)
             _, on, err1 = dev.call("/online")
-            _, opened, err2 = dev.call("/areas/region?wait=60000", "POST", timeout=120)
+            _, opened, err2 = dev.call("/areas/draw?map=1&wait=60000", "POST", timeout=120)
             _, pk, err3 = dev.call("/areas/picker")
             card = {"case": case, "place": pid, "zoom": zoom, "errors": [e for e in (err1, err2, err3) if e],
                     "chip": get(on, "chip", "text"), "source": get(on, "chip", "source"), "button": get(on, "chip", "download"),
                     "verdict": get(on, "chip", "held", "verdict")}
-            card.update({k: (pk or {}).get(k) for k in ("detail", "heldLine", "nothingNew", "canDownload", "sizeLine")})
+            card.update({k: (pk or {}).get(k) for k in ("shape", "detail", "heldLine", "nothingNew", "canDownload", "fetchLine")})
             if raw_dir:
                 with open(os.path.join(raw_dir, f"t343-{case}.json"), "w", encoding="utf-8", newline="\n") as fh:
                     json.dump({"online": on, "picker": pk}, fh, indent=1)
@@ -715,13 +718,100 @@ def t343_assertions(table):
             out.append({"what": "T343:unread", "case": case, "errors": c["errors"]})
         if case == "coarser" and not (c.get("heldLine") and c.get("canDownload") and c.get("button", {}).get("enabled")):
             out.append({"what": "T343:coarser", "card": c})
-        if case == "nothing-new" and not (c.get("nothingNew") and "rainier-fine" in c["nothingNew"] and c.get("canDownload") is False
-                                         and c.get("source") == "on this phone" and (c.get("button") or {}).get("enabled") is False):
-            out.append({"what": "T343:nothing-new", "card": c})
+        if case == "held" and not (str(c.get("heldLine") or "").startswith("On this phone at full detail") and c.get("canDownload") and not c.get("nothingNew")
+                                  and c.get("source") == "on this phone" and (c.get("button") or {}).get("enabled") is False):
+            out.append({"what": "T343:held", "card": c})
         if case == "nothing" and (c.get("heldLine") or c.get("nothingNew") or not c.get("canDownload")):
             out.append({"what": "T343:nothing", "card": c})
     return out
 # end T343
+
+
+# T574
+# One editor behind four entrances (ADR 0089 item 12), read at the place outside both maps with the network on: the map's button
+# (`POST /areas/draw?map=1`: a polygon on the view), "Download around here" (`POST /areas/around?at=`: a circle), a search result
+# (the same with its name, which the title says) and a country (`POST /areas/country`: its outline, at main roads only, so it is
+# measured in a moment). Then the circle's handle is dragged in from 4 km to 2.5 km, and stepped up once as TalkBack does: the radius
+# and the live line follow each. The view's polygon is what the user saw: wider than the card leaves room for, so the camera goes out
+# (`camera.handlesInReach`), and Cancel (`POST /areas/picker/cancel`) puts it back. Nothing is downloaded. Saves the reads under `<raw>/t574-<entrance>.json`.
+T574_ENTRANCES = [("view", "polygon"), ("around", "circle"), ("search", "circle"), ("country", "country")]
+T574_NAME = "Goat Rocks"  # a public place's name for the search result's entrance
+
+
+def t574_collect(dev, raw_dir):
+    out = {"entrances": []}
+    place = next(p for p in fx.PLACES if p["id"] == "outside")
+    at = f"{place['lat']},{place['lon']}"
+    paths = {"view": "/areas/draw?map=1&wait=60000", "around": f"/areas/around?at={at}&radiusM=4000&wait=60000",
+             "search": f"/areas/around?at={at}&name={T574_NAME.replace(' ', '%20')}&wait=60000", "country": "/areas/country?code=LIE&detail=roads&wait=60000"}
+
+    def read(j):
+        return {k: (j or {}).get(k) for k in ("shape", "title", "detail", "fetchLine", "fetch", "canDownload", "refusal", "error", "circle", "camera")}
+
+    try:
+        out["network"] = fx.network(dev, True)
+        for name, _shape in T574_ENTRANCES:
+            dev.call("/areas/picker/close", "POST")
+            dev.call(f"/camera?lat={place['lat']}&lon={place['lon']}&zoom=12&bearing=0", "POST")
+            time.sleep(2.0)
+            _, j, err = dev.call(paths[name], "POST", timeout=120)
+            row = {"entrance": name, "err": err, **read(j)}
+            if name == "view":
+                _, there, _ = dev.call("/camera")
+                dev.call("/areas/picker/cancel?wait=5000", "POST")
+                _, back, _ = dev.call("/camera")
+                row["zooms"] = [12, (there or {}).get("zoom"), (back or {}).get("zoom")]
+                row["backLatLon"] = [(back or {}).get("lat"), (back or {}).get("lon"), place["lat"], place["lon"]]
+            if raw_dir:
+                with open(os.path.join(raw_dir, f"t574-{name}.json"), "w", encoding="utf-8", newline="\n") as fh:
+                    json.dump(j, fh, indent=1)
+            if name == "around":
+                time.sleep(3.0)  # the camera's fit: the handle and the target on screen
+                lon = place["lon"] + 2500 / (111195 * math.cos(math.radians(place["lat"])))
+                _, d, e1 = dev.call(f"/areas/draw/touch?op=drag&to={place['lat']},{lon:.6f}&wait=60000", "POST", timeout=120)
+                _, s, e2 = dev.call("/areas/picker?step=up&wait=60000", "POST", timeout=120)
+                row.update(dragged={"err": e1, **read(d)}, stepped={"err": e2, **read(s)})
+            out["entrances"].append(row)
+    except Exception as e:
+        out["error"] = f"{type(e).__name__}: {e}"[:300]
+    finally:
+        dev.call("/areas/picker/close", "POST")
+    return out
+
+
+def t574_assertions(table):
+    t = table.get("t574")
+    if not isinstance(t, dict):
+        return []
+    out = [{"what": "T574:error", "error": t["error"]}] if t.get("error") else []
+    rows = {r.get("entrance"): r for r in t.get("entrances") or []}
+    for name, shape in T574_ENTRANCES:
+        r = rows.get(name)
+        if r is None:
+            out.append({"what": "T574:missing", "entrance": name})
+        elif r.get("shape") != shape or not r.get("fetchLine") or (name == "search" and T574_NAME not in str(r.get("title"))):
+            out.append({"what": "T574:entrance", "entrance": name, "row": r})
+    v = rows.get("view")
+    if v:
+        z, at = v.get("zooms") or [], v.get("backLatLon") or []
+        if get(v, "camera", "handlesInReach") is not True or len(z) != 3 or None in z or not z[1] < z[0] - 0.5:
+            out.append({"what": "T574:frame", "zooms": z, "camera": v.get("camera")})
+        elif abs(z[2] - z[0]) > 0.02 or None in at or abs(at[0] - at[2]) > 1e-3 or abs(at[1] - at[3]) > 1e-3:
+            out.append({"what": "T574:cancel", "zooms": z, "at": at})
+    a = rows.get("around")
+    if a:
+        def radius(x):
+            return get(x, "circle", "radiusM") or 0
+
+        def tiles(x):
+            return get(x, "fetch", "areaTiles") or 0
+        d, s = a.get("dragged") or {}, a.get("stepped") or {}
+        if not (2300 <= radius(d) <= 2700 and 0 < tiles(d) < tiles(a) and d.get("fetchLine") != a.get("fetchLine")):
+            out.append({"what": "T574:drag", "before": a.get("fetchLine"), "after": d})
+        if not radius(s) > radius(d):
+            out.append({"what": "T574:step", "before": radius(d), "after": s})
+    return out
+# end T574
 
 
 # T341
@@ -929,7 +1019,7 @@ def t354_assertions(table):
 # server (this script, on the host, reached as 10.0.2.2) serves synthetic elevation tiles (a smooth made-up surface, no
 # place's data) and no vector tiles; the phone's server is set to it, and a corridor at `wide-only` (inside the coarse map,
 # whose elevation stops at z11) is downloaded at z10 to z15. Asserted: the download fetched its z12 to z15 elevation from
-# the stub (before T356 a map's overzoom skipped it) and skipped what the coarse map stores; then, in airplane mode with the
+# the stub (before T356 a map's overzoom skipped it); then, in airplane mode with the
 # server still set and again with no source set (server cleared, direct reading off), after a cold start: `GET /holdings` at
 # the place names the area as what serves the z15 elevation tile and as the tile path's (`tilePathServes`); with the camera
 # at z15 the request log names the area (`area:<name>`) for the elevation and contour tiles there, and no z15 tile of the
@@ -995,7 +1085,12 @@ def t356_stub():
                 return self.reply(200, t356_png(*(int(g) for g in m.groups())), "image/png")
             return self.reply(404)
 
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    class Stub(ThreadingHTTPServer):
+        # The map asks for a view's tiles at once; with the default queue of 5 a connect waited up to 1.6 s on a quiet PC, and the app
+        # gives a connect 3 s, then skips the server for 5 s and fails every fetch that waits.
+        daemon_threads, request_queue_size = True, 128
+
+    srv = Stub(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, srv.server_address[1], log
 
@@ -1043,18 +1138,18 @@ def t356_collect(dev, raw_dir):
         dev.call("/settings?server=" + urllib.parse.quote(f"http://10.0.2.2:{port}", safe=""), "POST")
         time.sleep(3.0)
         _, started, err = dev.call(f"/areas/download?line={T356_LINE}&bufferM=300&minZoom=10&maxZoom=15&name={T356_AREA}", "POST", timeout=60)
-        area_id = get(started, "download", "id")
+        area_id = get(started, "download", "id") or get(started, "queued")
         t0, dl = time.time(), None
         while time.time() - t0 < 300:
-            _, dl, _ = dev.call("/areas/download")
-            if get(dl, "state") in ("done", "failed", "partial", "cancelled"):
+            _, dl, _ = dev.call("/areas/download")  # T573a: until the loop begins, the job there is another area's
+            if get(dl, "id") == area_id and get(dl, "state") in ("done", "failed", "partial", "cancelled"):
                 break
             time.sleep(2.0)
         save("download", dl)
         dem = [z for z, x, y in (map(int, e["path"][5:-4].split("/")) for e in list(log) if e["path"].startswith("/dem/") and e["status"] == 200)
                if abs(x - t356_tile(z, lat, lon)[1]) <= 2 and abs(y - t356_tile(z, lat, lon)[2]) <= 2]  # the corridor's, not a view's elsewhere
         out["download"] = {"error": err, "id": area_id, "state": get(dl, "state"), "planned": get(dl, "planned"), "fetched": get(dl, "fetched"),
-                           "inPacks": get(dl, "inPacks"), "failed": get(dl, "failed"),
+                           "failed": get(dl, "failed"),
                            "demFetchedByZoom": {str(z): dem.count(z) for z in sorted(set(dem))}}
         for name, source in (("airplane", True), ("no-source", False)):
             fx.network(dev, False)
@@ -1102,7 +1197,7 @@ def t356_assertions(table):
             out.append({"what": f"T356:{k}", "error": t[k]})
     d = t.get("download") or {}
     by = {int(z): n for z, n in (d.get("demFetchedByZoom") or {}).items()}
-    if d.get("state") != "done" or any(by.get(z, 0) == 0 for z in (12, 13, 14, 15)) or not d.get("inPacks"):
+    if d.get("state") != "done" or any(by.get(z, 0) == 0 for z in (12, 13, 14, 15)):
         out.append({"what": "T356:download-skip", "download": d})
     for ph in t.get("phases") or []:
         row = f"t356/{ph.get('phase')}"
@@ -1137,11 +1232,24 @@ def t356_assertions(table):
 # onlineDetail) read first and put back. It reads the clock only in its waits (the refresh is held until the camera rests and
 # the batch settles: up to 60 s for `behind.dem` to show nothing in flight or waiting and no refresh running); it depends on
 # no earlier part, only on the fixture this part installed.
-def t368_behind(dev, max_s=60.0):
+# When a check of a phase fails, the phase keeps why its fetches did (`fetcher`: `lastError`, `recentErrors`, `backoffSkips`; `failures`:
+# when the app noted a failed request, read once a second) and the emulator's log since the phase's restart (raw/t368-detail<n>-logcat.txt).
+def t368_failure(seen, on, now):
+    """Adds to `seen` the failed request `/online`'s answer `on` tells of, if it is a new one: the PC's time of it, the text, the counts."""
+    f = get(on, "fetcher") or {}
+    if f.get("msSinceFailure") is None or (seen and seen[-1]["errors"] == f.get("errors")):
+        return
+    seen.append({"at": round(now - f["msSinceFailure"] / 1000.0, 1), "errors": f.get("errors"), "lastError": f.get("lastError"),
+                 "backoffMs": f.get("backoffMs"), "backoffSkips": f.get("backoffSkips")})
+
+
+def t368_behind(dev, max_s=60.0, failures=None):
     t0 = time.time()
     b = None
     while time.time() - t0 < max_s:
         _, on, _ = dev.call("/online")
+        if failures is not None:
+            t368_failure(failures, on, time.time())
         b = get(on, "behind") or {}
         d = b.get("dem") or {}
         # T467: and none deferred (`deferred`: fetches waiting for the launch's map to be fully loaded); on a busy host the map took
@@ -1171,12 +1279,15 @@ def t368_collect(dev, raw_dir):
             dev.call("/camera?lat=46.85&lon=-121.76&zoom=9&bearing=0", "POST")
             time.sleep(2.0)
             dev.call("/online/cache/clear", "POST", timeout=120)
+            since = fx.ad.device_now(dev.exe, dev.serial)
             dev.restart()
             time.sleep(4.0)
             _, b0, _ = dev.call("/online")
             _, pre, _ = dev.call("/stats/requests?limit=1")
             dev.call(f"/camera?lat={lat}&lon={lon}&zoom=14&bearing=0", "POST")
-            b = t368_behind(dev)
+            failures = []
+            b = t368_behind(dev, failures=failures)
+            _, on1, _ = dev.call("/online")
             _, req, e1 = dev.call("/stats/requests?limit=1500")
             _, h, e2 = dev.call(f"/holdings?z=14&lat={lat}&lon={lon}")
             before = get(b0, "behind", "dem") or {}
@@ -1186,7 +1297,8 @@ def t368_collect(dev, raw_dir):
                   "failed": (d.get("failed") or 0) - (before.get("failed") or 0), "inFlight": d.get("inFlight"), "waiting": d.get("waiting"),
                   "refreshes": (d.get("refreshes") or 0) - (before.get("refreshes") or 0),
                   "recent": [r for r in ((b or {}).get("recent") or []) if r.get("ended") or r.get("skipped")][-4:],
-                  "serves": get(h, "dem", "serves")}
+                  "serves": get(h, "dem", "serves"), "failures": failures,
+                  "fetcher": {k: get(on1, "fetcher", k) for k in ("errors", "backoffSkips", "lastError", "recentErrors")}}
             req = req or {}
             new = (req.get("lines") or [])[-max(0, req.get("total", 0) - (pre or {}).get("total", 0)):]
             _, cx, cy = t356_tile(15, lat, lon)
@@ -1203,6 +1315,11 @@ def t368_collect(dev, raw_dir):
                 with open(os.path.join(raw_dir, f"t368-detail{detail}.json"), "w", encoding="utf-8", newline="\n") as fh:
                     json.dump({"behind": b, "holdings": h, "z15": seen}, fh, indent=1)
             out["phases"].append(ph)
+            if raw_dir and t368_phase_red(ph):
+                _, text = dev.adb("logcat", "-d", "-v", "time", *(("-t", since) if since else ()), timeout=60)
+                ph["logcat"] = f"t368-detail{detail}-logcat.txt"
+                with open(os.path.join(raw_dir, ph["logcat"]), "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(text)
     except Exception as e:
         out["error"] = f"{type(e).__name__}: {e}"[:300]
     finally:
@@ -1214,6 +1331,11 @@ def t368_collect(dev, raw_dir):
             out["restoreError"] = f"{type(e).__name__}: {e}"[:300]
         srv.shutdown()
     return out
+
+
+def t368_phase_red(ph):
+    """True when a check of this one phase fails (the other phase's absence is none of its own)."""
+    return any(f["what"] != "T368:phases" for f in t368_assertions({"t368": {"phases": [ph]}}))
 
 
 def t368_assertions(table):
@@ -1513,11 +1635,12 @@ def t600_stub():
     srv, port, log = t356_stub()
     dem = t356_png(10, 0, 0)
     base = srv.RequestHandlerClass
-    state = {"version": "a", "y": 1000, "ref": "S1", "delay": 0.0, "osm": 0}
+    state = {"version": "a", "y": 1000, "ref": "S1", "delay": 0.0, "osm": 0, "t0": time.time(), "log": []}  # log: each request, seconds and path
 
     class H(base):
         def do_GET(self):
             p = self.path.split("?")[0]
+            state["log"].append([round(time.time() - state["t0"], 2), p])
             if p == "/version":
                 return self.reply(200, json.dumps({"dem": "1", "osm": state["version"]}).encode(), "application/json")
             if re.match(r"^/osm/\d+/\d+/\d+\.pbf$", p):
@@ -1540,6 +1663,37 @@ def t600_ask(dev, z, x, y, tag=None):
             return r.status, r.read(), r.headers.get("ETag")
     except urllib.error.HTTPError as e:
         return e.code, b"", e.headers.get("ETag")
+
+
+def t600_default(dumpsys):
+    """The phone's default network in `dumpsys connectivity`: (its number, its transport, whether it is validated); None without one."""
+    import re
+    m = re.search(r"Active default network: (\d+)", dumpsys)
+    if not m:
+        return None
+    line = next((s for s in dumpsys.splitlines() if "NetworkAgentInfo{" in s and re.search(rf"network\{{{m.group(1)}\}}", s)), "")
+    return m.group(1), "wifi" if re.search(r"ni\{WIFI|Transports: WIFI", line) else "other", "VALIDATED" in line
+
+
+def t600_settled(dev, stub, wait_s=90.0):
+    """Waits until the phone's network stands still: Wi-Fi (the emulator's own) the validated default for 5 s, and one tile request of the
+    app at the stub since. A download that starts as Android goes over from mobile data to Wi-Fi is paused by the app within half a second."""
+    t0, since, last, n = time.time(), None, None, 0
+    while time.time() - t0 < wait_s:
+        _, out = dev.shell("dumpsys connectivity", timeout=30)
+        last = t600_default(out)
+        if not last or last[1:] != ("wifi", True):
+            since = None
+        elif since is None or since[0] != last[0]:
+            since = (last[0], time.time())
+        elif time.time() - since[1] >= 5.0:
+            before, n = stub["osm"], n + 1
+            dev.call("/online/retry", "POST")
+            t600_ask(dev, 14, 100, 5000 + n + int(t0) % 3000)  # far from the area, another tile each time
+            if stub["osm"] > before:
+                return {"ok": True, "network": last, "seconds": round(time.time() - t0, 1)}
+        time.sleep(1.0)
+    return {"ok": False, "network": last, "seconds": round(time.time() - t0, 1)}
 
 
 def t600_collect(dev, raw_dir):
@@ -1581,8 +1735,9 @@ def t600_collect(dev, raw_dir):
         dev.call("/online/cache/clear", "POST", timeout=120)
         dev.call("/settings?server=" + urllib.parse.quote(f"http://10.0.2.2:{port}", safe=""), "POST")
         time.sleep(3.0)
+        out["settled"] = [t600_settled(dev, stub)]
         _, started, err = dev.call(f"/areas/download?ring={T600_RING}&detail=full&name={T600_AREA}", "POST", timeout=60)
-        area_id = get(started, "download", "id")
+        area_id = get(started, "download", "id") or get(started, "queued")
         out["download"] = dict(ended(), id=area_id, startError=err)
         fx.network(dev, False)
         for z in T600_ZOOMS + ("own",):
@@ -1598,12 +1753,13 @@ def t600_collect(dev, raw_dir):
                 row["tilePathServes"] = get(h, "vector", "tilePathServes")
             out["tiles"].append(row)
         fx.network(dev, True)
-        time.sleep(3.0)
+        out["settled"].append(t600_settled(dev, stub))
         out["unchanged"] = dict(again(), **ended())
         # The area's tiles change, one every 0.2 s, while the edge tile is asked for with the tag it got.
         stub.update(version="b", y=3000, ref="S2", delay=0.2)
         dev.restart()  # the source's version is read at the start
         time.sleep(5.0)
+        out["settled"].append(t600_settled(dev, stub))
         z, x, y = t356_tile(12, lat, lon)
         tag = [None]
 
@@ -1625,6 +1781,7 @@ def t600_collect(dev, raw_dir):
         except Exception as e:
             out["restoreError"] = f"{type(e).__name__}: {e}"[:300]
         srv.shutdown()
+    out["requests"] = stub["log"]
     if raw_dir:
         with open(os.path.join(raw_dir, "edge-trails.json"), "w", encoding="utf-8", newline="\n") as fh:
             json.dump(out, fh, indent=1)
@@ -1641,6 +1798,9 @@ def t600_assertions(table):
             out.append({"what": f"T600:{k}", "error": t[k]})
     if t.get("error"):
         return out
+    for s in t.get("settled") or []:
+        if not s.get("ok"):
+            out.append({"what": "T600:network-unsettled", "settled": s})
     if get(t, "download", "state") != "done":
         out.append({"what": "T600:download", "download": t.get("download")})
     fine = fx.MAPS[1]["name"]

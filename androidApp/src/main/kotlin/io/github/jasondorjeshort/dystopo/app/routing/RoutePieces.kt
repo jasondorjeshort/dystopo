@@ -11,7 +11,11 @@ import io.github.jasondorjeshort.dystopo.app.TileService
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
 import io.github.jasondorjeshort.dystopo.app.filled
 import io.github.jasondorjeshort.dystopo.app.hash
+import io.github.jasondorjeshort.dystopo.app.online.ConnectFailed
 import io.github.jasondorjeshort.dystopo.app.online.HeapGuard
+import io.github.jasondorjeshort.dystopo.app.online.HttpReply
+import io.github.jasondorjeshort.dystopo.app.online.PieceGet
+import io.github.jasondorjeshort.dystopo.app.online.UrlConnectionPieceGet
 import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
@@ -23,6 +27,7 @@ import io.github.jasondorjeshort.dystopo.packs.HeldPart
 import io.github.jasondorjeshort.dystopo.packs.Holdings
 import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
 import io.github.jasondorjeshort.dystopo.packs.VectorProfile
+import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
 import io.github.jasondorjeshort.dystopo.routing.GraphTileArchive
 import io.github.jasondorjeshort.dystopo.routing.GraphTileFile
@@ -36,11 +41,15 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.lang.ref.SoftReference
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
 
 /** One map block's square at z11 ([PartitionedGraphBuild.ZOOM]). */
@@ -204,12 +213,7 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
     fun current(s: Square, stamp: String): Piece? = keyAt(s, stamp)?.let { get(s, it) }
 
     /** Why [p]'s file is not a whole piece of its name, or null: read from the disk, its roads too. */
-    private fun fault(p: Piece): String? = try {
-        val a = PieceFile(p.square.x, p.square.y) { o, n -> readRange(p.path, o, n) }.let { it.archive ?: return it.error }
-        if (a.source.fingerprint != p.key) "another piece's key" else if (a.fileBytes != p.path.length()) "its length" else { a.tile(p.square.x, p.square.y); null }
-    } catch (e: IllegalArgumentException) {
-        e.message ?: e.toString()
-    }
+    private fun fault(p: Piece): String? = fault(p.square, p.key, p.path.length()) { o, n -> readRange(p.path, o, n) }
 
     /** Puts [bytes] in place as [s]'s piece of [key] and reads it back; throws an [IOException] when it is not there whole. */
     fun put(s: Square, key: String, bytes: ByteArray): Piece = synchronized(writing) {
@@ -230,14 +234,15 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
         p
     }
 
-    /** Reads the piece of [s] with [key] again from the disk (a route found it damaged): deleted unless it is whole after all. */
+    /** Reads the piece of [s] with [key] again from the disk (a route found it damaged): deleted unless it is whole after all, and then it answers again (T578d). */
     @Synchronized
     fun distrust(s: Square, key: String) {
         val p = pieces[s]?.get(key) ?: return
-        if (fault(p) == null) return
+        val whole = fault(p) == null
+        p.graph.archive?.let(forget)
+        if (whole) return
         pieces[s]?.remove(key)
         changes++
-        p.graph.archive?.let(forget)
         p.path.delete()
     }
 
@@ -283,6 +288,20 @@ class PieceStore(val dir: File, private val forget: (GraphTileArchive) -> Unit =
     fun count(): Int { load(); return pieces.values.sumOf { it.size } }
 
     companion object {
+        private fun fault(s: Square, key: String, length: Long, read: (Long, Int) -> ByteArray): String? = try {
+            val a = PieceFile(s.x, s.y, read).let { it.archive ?: return it.error }
+            if (a.source.fingerprint != key) "another piece's key" else if (a.fileBytes != length) "its length" else { a.tile(s.x, s.y); null }
+        } catch (e: IllegalArgumentException) {
+            e.message ?: e.toString()
+        }
+
+        /** T583a: why [bytes], as a server sent them, are not the whole piece of [s] with [key], or null. */
+        fun fault(s: Square, key: String, bytes: ByteArray): String? = try {
+            fault(s, key, bytes.size.toLong()) { o, n -> bytes.copyOfRange(o.coerceIn(0L, bytes.size.toLong()).toInt(), (o + n).coerceIn(0L, bytes.size.toLong()).toInt()) }
+        } catch (e: RuntimeException) {
+            e.toString()
+        }
+
         const val STAMPS = "stamps.txt"
         private const val PART = ".part"
         private val NAME = Regex("""^(\d+)-(\d+)-(p\d+-[0-9a-f]{32})\.idx$""")
@@ -342,10 +361,13 @@ class RefreshMarks(
 
     /** A download of area [id] begins, or its removal; [auto]: by a refresh nobody asked for. Reads no stamp. */
     fun began(id: String, auto: Boolean): Future<*>? {
-        if (!auto) return blocksOf(id).toSet().let { free { s -> s in it } }
+        if (!auto) return changed(blocksOf(id).toSet())
         now = Run(id).also { runs += it }
         return null
     }
+
+    /** The user's own act changes tiles of [blocks]. */
+    fun changed(blocks: Set<Square>): Future<*> = free { s -> s in blocks }
 
     /** The refresh at work comes to a tile of [s], which has not changed yet: any thread, and the stamp is read once. */
     fun reached(s: Square) {
@@ -428,6 +450,10 @@ class SquareTiles(
 ) {
     val ids: List<Long> get() = map.map { (x, y) -> TileIds.fromZxy(z, x, y) }
 
+    /** T583a: the copies ([HeldTile.copy]) the tiles the key names are of; empty where nobody said. */
+    var copies: Set<String> = emptySet()
+        internal set
+
     /** Where the tiles of a block come from. */
     interface Source {
         /** The block's tiles, hashed; null when no map tile is held there. */
@@ -480,17 +506,22 @@ class SquareTiles(
  * [kept] may answer a block's [stamp] from before while nothing the phone holds changed, and [hash] a
  * tile's, told the [generation] read before any tile of the block was.
  * With [only] and [zoom], the map tiles of one copy alone at one zoom: what a graph built before there were pieces was built from.
+ * T573b: the map tiles that only the holders named by [without] hold in a block count for nothing: areas that have it not whole.
  */
 class PickedTiles(
     private val held: HeldTiles, private val pick: (BlockKey) -> HeldBlock, private val mapsOver: (Square) -> List<String> = { emptyList() },
     private val drives: (copy: String) -> Boolean = { true }, private val only: (HeldTile) -> Boolean = { true }, private val zoom: Int? = null,
     private val kept: (Square, () -> String?) -> String? = { _, work -> work() }, private val generation: () -> Long = { 0 },
-    private val hash: (at: Long, HeldTile) -> ByteArray? = { _, t -> t.hash() },
+    private val hash: (at: Long, HeldTile) -> ByteArray? = { _, t -> t.hash() }, private val without: (Square) -> Set<String> = { emptySet() },
 ) : SquareTiles.Source {
-    private fun tile(role: Holdings.Role, z: Int, x: Int, y: Int): HeldTile? = held.filled(role, z, x, y, NOT_KEPT) { role == Holdings.Role.DEM || only(it) }
+    private fun tile(role: Holdings.Role, z: Int, x: Int, y: Int): HeldTile? = held.filled(role, z, x, y, NOT_KEPT) { role == Holdings.Role.DEM || only(it) && counts(it) }
+
+    private fun counts(t: HeldTile): Boolean = (t.z - PartitionedGraphBuild.ZOOM).let { up -> up < 0 || t.holders.isEmpty() || !without(Square(t.x shr up, t.y shr up)).containsAll(t.holders) }
+
+    private fun mapBlock(s: Square): HeldBlock = io.github.jasondorjeshort.dystopo.app.search.WholeBlocks.without(pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y)), without(s))
 
     /** The same door, the map tiles of the copies [only] takes, at [zoom]. */
-    fun of(zoom: Int, only: (HeldTile) -> Boolean) = PickedTiles(held, pick, mapsOver, drives, only, zoom, kept, generation, hash)
+    fun of(zoom: Int, only: (HeldTile) -> Boolean) = PickedTiles(held, pick, mapsOver, drives, only, zoom, kept, generation, hash, without)
     override fun mapTile(z: Int, x: Int, y: Int): ByteArray? = tile(Holdings.Role.VECTOR, z, x, y)?.bytes
     override fun height(z: Int, x: Int, y: Int): ByteArray? = tile(Holdings.Role.DEM, z, x, y)?.bytes
 
@@ -498,17 +529,18 @@ class PickedTiles(
     override fun tiles(s: Square): SquareTiles? {
         if (zoom != null && zoom < PartitionedGraphBuild.ZOOM) return null
         val at = generation()
-        val b = pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))
+        val b = mapBlock(s)
         val z = zoom ?: zoomOf(s, b) ?: return null
         val read = HashMap<Pair<Int, Int>, Pair<String, MapSchema?>>()
+        val high = HashMap<Triple<Int, Int, Int>, String>()
         val tops = PieceKey.MAX_HEIGHT_ZOOM downTo LEAST_HEIGHT_ZOOM
         val top = tops.firstOrNull { hz -> PieceKey.tiles(s.x, s.y, hz).any { (x, y) -> tile(Holdings.Role.DEM, hz, x, y) != null } }
         return SquareTiles.of(
             s, z, { x, y -> tile(Holdings.Role.VECTOR, z, x, y)?.let { t -> read[x to y] = t.copy to t.schema; hash(at, t) } },
-            top, { hz, x, y -> tile(Holdings.Role.DEM, hz, x, y)?.let { hash(at, it) } },
+            top, { hz, x, y -> tile(Holdings.Role.DEM, hz, x, y)?.let { t -> high[Triple(hz, x, y)] = t.copy; hash(at, t) } },
             openMapTiles = { x, y -> read.getValue(x to y).let { (copy, schema) -> openMapTiles(copy, schema) } },
             drive = { read.values.map { it.first }.toSet().all { !it.startsWith(HeldTiles.MAP_COPY) || drives(it) } },
-        )
+        )?.also { t -> t.copies = t.map.mapTo(HashSet()) { read.getValue(it).first }.also { all -> t.heights.mapTo(all) { (x, y) -> high.getValue(Triple(t.heightZoom, x, y)) } } }
     }
 
     /**
@@ -518,10 +550,10 @@ class PickedTiles(
     fun stamp(s: Square): String? = kept(s) { stampNow(s) }
 
     /** T578b: whether some map or area has a map tile in the block that a piece can be built from: only then does any piece of it answer. Reads no tile: an empty one counts. */
-    fun holds(s: Square): Boolean = heldZoom(s, pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))) != null
+    fun holds(s: Square): Boolean = heldZoom(s, mapBlock(s)) != null
 
     /** Whether a copy has the map tile, by what it says it holds; [tile] reads it. */
-    private fun there(z: Int, x: Int, y: Int): Boolean = held.at(Holdings.Role.VECTOR, z, x, y).any { it.how !in NOT_KEPT && only(it) }
+    private fun there(z: Int, x: Int, y: Int): Boolean = held.at(Holdings.Role.VECTOR, z, x, y).any { it.how !in NOT_KEPT && only(it) && counts(it) }
 
     /** [zoomOf] without reading a tile: for each block of a long route's ends, up to 1,500 of them. */
     private fun heldZoom(s: Square, b: HeldBlock): Int? = mapZoom(b) { tz -> PieceKey.tiles(s.x, s.y, tz).any { (x, y) -> there(tz, x, y) } }
@@ -530,7 +562,7 @@ class PickedTiles(
 
     /** T578b: the ground of the block that is held, as z14 tiles: where the detailed roads end and the major ones go on. Reads no tile. */
     fun ground(s: Square): List<Long> {
-        val b = pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))
+        val b = mapBlock(s)
         val z = heldZoom(s, b) ?: return emptyList()
         val up = RoutingGraphBuilder.MAX_ZOOM - z
         return PieceKey.tiles(s.x, s.y, z).filter { (x, y) -> b.parts.any { it.tiles.has(BlockTiles.index(b.key, z, x, y)) } || there(z, x, y) }
@@ -538,7 +570,7 @@ class PickedTiles(
     }
 
     private fun stampNow(s: Square): String? {
-        val b = pick(BlockKey(BlockLayer.MAP, PartitionedGraphBuild.ZOOM, s.x, s.y))
+        val b = mapBlock(s)
         val maps = mapsOver(s)
         if (b.pick == null && maps.isEmpty()) return null
         val heights = (PieceKey.MAX_HEIGHT_ZOOM downTo LEAST_HEIGHT_ZOOM).flatMap { z -> PieceKey.tiles(s.x, s.y, z).map { (x, y) -> pick(BlockKey(BlockLayer.ELEVATION, z, x, y)).id } }
@@ -626,6 +658,219 @@ class OldGraph(val file: File, val archive: GraphTileArchive, val own: SquareTil
 }
 
 /**
+ * T583a (ADR 0089 item 11): asks the server that gave a block's tiles for the block's piece, ready made (`docs/SERVER.md` › Ready
+ * routing pieces), before the phone builds it. Whatever goes wrong, the answer is [Answer.No] and the phone builds the piece.
+ *
+ * Only [server], the one set now, is asked, and only for a block whose every tile is of its copy, so it learns nothing but the
+ * block, whose tiles it gave. No ask holds up a build: at most [MOST] are under way at a server, and one more is answered No.
+ * What a server's answer says of the next asks is kept by its [Server.key] while the app runs: another server starts afresh.
+ *
+ * [tick] waits for a reply at most so long: between two ticks the caller's look may throw, and the request is given up at once.
+ */
+class PieceAsks(
+    private val get: PieceGet, private val clock: () -> Long, private val server: () -> Server?,
+    private val tick: (CompletableFuture<HttpReply>, Long) -> Unit = { r, ms -> try { r.get(ms, TimeUnit.MILLISECONDS) } catch (_: TimeoutException) {} catch (_: ExecutionException) {} },
+) {
+    /**
+     * A server by its source [key], which its tiles' copies begin with, its address, and what its `/version` said last. [down]: the
+     * tile fetcher could not reach it last (the home server on a walk); its probe finds out when it is there again.
+     */
+    class Server(val key: String, val url: String, val versions: String, val down: Boolean = false)
+
+    sealed interface Answer {
+        /** The whole piece. */
+        class Ready(val bytes: ByteArray) : Answer
+
+        /** It is being built, and may be there in [ms]. */
+        class Later(val ms: Long) : Answer
+        object No : Answer
+    }
+
+    /**
+     * How long one asker bears with a server. An area's build ([AREA]) has other blocks to go on with. A [route] waits once, for the
+     * whole of it: what it lost on answers without a piece, on silence and on a piece being built is together at most [SILENCE_MS],
+     * over all its blocks and rounds. After that it asks no more. A piece that comes costs it nothing: it comes within what is left
+     * of that time, sooner than it would be built ([RouteBlocks.PIECE_MS]). So a route waits at most as long as for the builds of all
+     * its pieces and [SILENCE_MS] more. One thread at a time.
+     */
+    class Patience private constructor(val route: Boolean) {
+        @Volatile private var left = SILENCE_MS
+        @Volatile private var held = false
+        internal val over: Boolean get() = route && left < LEAST_MS
+        internal val silenceMs: Long get() = if (route) left else SILENCE_MS
+        internal val totalMs: Long get() = if (route) left else TOTAL_MS
+        internal fun lost(ms: Long) { if (route) left = (left - ms).coerceAtLeast(0) }
+
+        /** Whether it waits [ms] for a piece being built: a route once, and not for one that takes longer than [HOLD_MS]. */
+        internal fun holds(ms: Long): Boolean {
+            if (!route || held || ms > HOLD_MS || ms > left) return false
+            held = true
+            lost(ms)
+            return true
+        }
+
+        companion object {
+            val AREA = Patience(route = false)
+            fun route() = Patience(route = true)
+        }
+    }
+
+    /** What one server's answers said. */
+    private class Gate {
+        val slots = Semaphore(MOST)
+        private var until = 0L
+        private var pauseMs = 0L
+        private var why: String? = null
+        private var without: String? = null // it has no pieces at all, by the versions it had then
+        private var at: String? = null // the versions [refused] were asked under
+        private val refused = LinkedHashSet<String>()
+        private val counts = java.util.TreeMap<String, Long>()
+
+        @Synchronized fun open(versions: String, key: String, now: Long): Boolean {
+            if (at != versions) { refused.clear(); at = versions }
+            return now >= until && without != versions && key !in refused
+        }
+
+        @Synchronized fun count(word: String) { counts[word] = (counts[word] ?: 0) + 1 }
+        @Synchronized fun answered() { pauseMs = 0 }
+
+        @Synchronized fun refuse(versions: String, key: String) {
+            if (at != versions) return
+            refused += key
+            if (refused.size > MOST_REFUSED) refused -= refused.first()
+        }
+
+        @Synchronized fun without(versions: String, why: String) { without = versions; this.why = why }
+        @Synchronized fun shut(now: Long, why: String) { until = now + HOUR_MS; this.why = why }
+
+        /** No answer: a minute without asks, twice as long after each further one, at most an hour. */
+        @Synchronized fun silent(now: Long, why: String) {
+            if (now < until) return // the other ask under way met the same
+            pauseMs = (pauseMs * 2).coerceIn(PAUSE_MS, HOUR_MS)
+            until = now + pauseMs
+            this.why = why
+        }
+
+        @Synchronized fun json(versions: String, now: Long): Map<String, Any?> = linkedMapOf(
+            "asks" to counts.toMap(), "inFlight" to MOST - slots.availablePermits(), "pausedMs" to (until - now).coerceAtLeast(0),
+            "without" to (without == versions), "why" to why.takeIf { now < until || without == versions },
+        )
+    }
+
+    private val gates = ConcurrentHashMap<String, Gate>()
+
+    /** Asks for [s]'s piece, its tiles [t], for an asker with [patience]. [look] is called while it waits and may throw: the asker was stopped. */
+    fun ask(s: Square, t: SquareTiles, patience: Patience, look: () -> Unit): Answer {
+        val from = server()?.takeUnless { it.down } ?: return Answer.No
+        if (t.copies.isEmpty() || t.copies.any { it.startsWith(HeldTiles.MAP_COPY) || it.substringBefore('/') != from.key }) return Answer.No
+        val gate = gates.getOrPut(from.key) { Gate() }
+        if (patience.over || !gate.open(from.versions, t.key, clock())) return Answer.No
+        if (!gate.slots.tryAcquire()) { gate.count("full"); return Answer.No }
+        val call = try {
+            get.ask("${from.url.trimEnd('/')}/route/piece?x=${s.x}&y=${s.y}&key=${t.key}", patience.silenceMs)
+        } catch (e: Exception) {
+            gate.slots.release()
+            gate.count("silent")
+            gate.silent(clock(), "${e.javaClass.simpleName}")
+            return Answer.No
+        }
+        call.reply.whenComplete { _, _ -> gate.slots.release() } // also of one given up: until then it is under way
+        val silence = patience.silenceMs
+        var waited = 0L // without the time [look] kept it, while the screen was off
+        var came = false
+        try {
+            while (!call.reply.isDone && waited < patience.totalMs) {
+                val t0 = clock()
+                tick(call.reply, LOOK_MS)
+                waited += clock() - t0
+                look()
+            }
+            came = call.reply.isDone
+        } finally {
+            if (!came) call.close()
+        }
+        val reply = try { if (came) call.reply.get() else null } catch (e: ExecutionException) { failed(gate, e.cause, patience, silence, waited, call.heard()); patience.lost(waited); return Answer.No }
+        if (reply == null) {
+            failed(gate, null, patience, silence, waited, call.heard())
+            patience.lost(waited)
+            return Answer.No
+        }
+        return judged(from, gate, s, t, reply).also { if (it !is Answer.Ready) patience.lost(waited) }
+    }
+
+    /**
+     * No answer came. A route that had little patience left, or that a piece was still on its way to when it was over, has learnt
+     * nothing about the server: another asker finds out.
+     */
+    private fun failed(gate: Gate, e: Throwable?, patience: Patience, silence: Long, waited: Long, heard: Boolean) {
+        gate.count("silent")
+        val short = patience.route && (e == null || e is java.net.SocketTimeoutException || e.cause is java.net.SocketTimeoutException)
+        if (short && e !is ConnectFailed && (heard || silence < SILENCE_MS)) return
+        if (short && e is ConnectFailed && silence < UrlConnectionPieceGet.CONNECT_MS) return
+        gate.silent(clock(), e?.let { it.javaClass.simpleName } ?: "no answer in $waited ms")
+    }
+
+    private fun judged(from: Server, gate: Gate, s: Square, t: SquareTiles, reply: HttpReply): Answer {
+        val said = if (reply.status == 200) null else runCatching { MiniJson.parseObject(reply.body.decodeToString()) }.getOrNull()
+        val state = said?.get("state") as? String
+        val why = said?.get("why") as? String
+        when {
+            reply.status == 200 -> {
+                val fault = PieceStore.fault(s, t.key, reply.body)
+                if (fault == null) { gate.count("ready"); gate.answered(); return Answer.Ready(reply.body) }
+                gate.count("bad")
+                gate.shut(clock(), "not the piece asked for: $fault")
+            }
+            reply.status == 202 && state == "building" || reply.status == 429 && state == "busy" -> {
+                gate.count("$state")
+                gate.answered()
+                val after = reply.headers[UrlConnectionPieceGet.RETRY_AFTER]?.trim()?.toLongOrNull() ?: (said?.get("retryAfterS") as? Number)?.toLong()
+                if (after != null && after in 0 until SOON_S) return Answer.Later(after.coerceAtLeast(1) * 1_000)
+            }
+            reply.status == 404 && said?.containsKey("state") != true -> { gate.count("older"); gate.without(from.versions, "a server without pieces") }
+            reply.status == 404 && state == "none" && why == "off" -> { gate.count("off"); gate.without(from.versions, "its pieces are off") }
+            reply.status == 404 && (state == "failed" || state == "none" && (why == "key" || why == "outside")) -> {
+                gate.count(if (state == "failed") "failed" else "$why")
+                gate.answered()
+                gate.refuse(from.versions, t.key)
+            }
+            else -> { gate.count("other"); gate.shut(clock(), "HTTP ${reply.status}" + (state?.let { ", state ${it.take(40)}" } ?: "")) }
+        }
+        return Answer.No
+    }
+
+    /** `GET /route/status` `pieces.server`: what the server set now answered so far; null without one. Names neither it nor a block. */
+    fun json(): Map<String, Any?>? = server()?.let { from -> mapOf("down" to from.down) + gates.getOrPut(from.key) { Gate() }.json(from.versions, clock()) }
+
+    companion object {
+        /** Asks under way at one server at most. */
+        const val MOST = 2
+
+        /** How often an area's build asks for one block before it builds it. */
+        const val TIMES = 3
+        const val SILENCE_MS = 5_000L
+        const val TOTAL_MS = 15_000L
+
+        /** The longest a route waits for a piece being built. */
+        const val HOLD_MS = 3_000L
+        const val PAUSE_MS = 60_000L
+        const val HOUR_MS = 3_600_000L
+        private const val LEAST_MS = 250L
+        private const val LOOK_MS = 50L
+        private const val SOON_S = 10L
+        private const val MOST_REFUSED = 4_096
+
+        /** Pure: the source at [url] as a server to ask; null for the public sources the phone reads itself and for a peer phone. */
+        fun server(url: String, key: String, versions: Map<String, String>): Server? =
+            if (url.startsWith("http://") || url.startsWith("https://")) Server(key, url, versions.toSortedMap().toString()) else null
+
+        /** [source], the first of the fetcher's, as a server to ask. */
+        fun server(source: io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher.Source): Server? =
+            server(source.url, source.key, source.versions)?.let { Server(it.key, it.url, it.versions, down = source.reachable == false) }
+    }
+}
+
+/**
  * T578a: brings the pieces of one area's or map's blocks up to date: those current by their stamp cost nothing; the graph its
  * holder has from before is cut into pieces ([adopt]); then each block's tiles are read and hashed, and only a block no piece has
  * the key of is built. Each piece is on the disk before the next is begun, so a stop at any moment loses at most the one in work.
@@ -637,11 +882,13 @@ class OldGraph(val file: File, val archive: GraphTileArchive, val own: SquareTil
  * then. Whether a tile changed under a build is told by the key alone: a piece is kept when the tiles picked at its end have it.
  * T578b: [waits] leaves a block for later that only an automatic refresh changed ([PieceStore.waits]); [had] holds each block's last
  * fault over the runs, so that the pause after one that fails each time grows ([Fault.pauseMs]).
+ * T583a: a block that would be built is first asked for of the server its tiles are from ([asks]; null: none).
  */
 class PieceRun(
     private val store: PieceStore, private val now: () -> PickedTiles, private val decoder: () -> ImageDecoder, private val work: Work,
     private val moved: (Square) -> Any? = { null }, private val olds: (Square) -> List<OldGraph> = { emptyList() }, private val clock: () -> Long = { 0 },
     private val waits: (Square, String) -> Boolean = { _, _ -> false }, private val had: MutableMap<Square, Fault> = HashMap(),
+    private val asks: PieceAsks? = null,
 ) {
     interface Work {
         /** At each tile read of a build: waits for the screen or a notified job, throws when the build is cancelled. */
@@ -657,6 +904,19 @@ class PieceRun(
         fun turn(block: () -> Unit) = block()
         fun built(s: Square, piece: PartitionedGraphBuild.Piece?, ms: Long) {}
         fun adopted(s: Square, ms: Long) {}
+
+        /** T583a: [s]'s piece came from the server, [ms] after it was asked for. */
+        fun fetched(s: Square, ms: Long) {}
+
+        /** T583a: how long it bears with a server. */
+        val patience: PieceAsks.Patience get() = PieceAsks.Patience.AREA
+
+        /** T583a: waits [ms] for a piece the server is building; ends at once when the build is cancelled. */
+        fun hold(ms: Long) {
+            var left = ms
+            while (left > 0) { checkpoint(); minOf(left, 50L).let { Thread.sleep(it); left -= it } }
+            checkpoint()
+        }
 
         /** [s]'s tiles are read once more: [why] they could not be, the maps having been opened anew meanwhile. */
         fun again(s: Square, why: IOException) {}
@@ -753,6 +1013,7 @@ class PieceRun(
      * Brings [squares] up to date: first each block [old] has is taken over, then those with no current piece are built, then the old
      * file goes ([retire]). [passed] is told of each block that lacked a piece as soon as it has one, a taken over one there and then.
      * A block whose tiles fail holds no other up: it is left out, the old file stays, and the answer names it. Those of [skip] are not tried.
+     * T583a: nor does one whose piece the server is still building: it comes again behind the others.
      */
     fun all(old: OldGraph?, squares: List<Square>, skip: Set<Square> = emptySet(), passed: (Square) -> Unit): Map<Square, Fault> {
         val left = LinkedHashSet(squares.filter { it !in skip && lacks(it) })
@@ -762,28 +1023,51 @@ class PieceRun(
             adopt(old!!, s)
             if (s in left && steady(s) { bringOnce(s, now(), build = false) } != null) { left -= s; at = null; had -= s; passed(s) } // else another copy's tiles are picked there
         }
-        for (s in left) { faults -= s; tried(s, faults) { bring(s); had -= s; passed(s) } }
+        class Turn(val s: Square, val asked: Int = 0, val due: Long = 0)
+        val turns = ArrayDeque(left.map { Turn(it) })
+        while (turns.isNotEmpty()) {
+            val t = turns.removeFirst()
+            if (t.asked > 0) (t.due - clock()).takeIf { it > 0 }?.let(work::hold)
+            faults -= t.s
+            tried(t.s, faults) {
+                val b = brought(t.s, defer = !work.patience.route && t.asked < PieceAsks.TIMES - 1)
+                if (b.laterMs != null) { turns.add(Turn(t.s, t.asked + 1, clock() + b.laterMs)) } else { had -= t.s; passed(t.s) }
+            }
+        }
         for (s in faults.filterValues { it.reopened }.keys) { faults -= s; tried(s, faults) { bring(s); had -= s; passed(s) } } // T578b: at once, from the maps as they are now
         if (faults.isEmpty()) old?.let { retire(it, squares) }
         return faults
     }
 
     /** [s]'s current piece, built when there is none; null when no map tile is held there. */
-    fun bring(s: Square): PieceStore.Piece? {
+    fun bring(s: Square): PieceStore.Piece? = brought(s, defer = false).piece
+
+    private fun brought(s: Square, defer: Boolean): Brought {
         repeat(TRIES) {
             val before = moved(s)
-            try { bringOnce(s, now(), build = true)?.let { return it.piece } } catch (e: IOException) { if (moved(s) == before) throw e; work.again(s, e) }
+            try { bringOnce(s, now(), build = true, defer)?.let { return it } } catch (e: IOException) { if (moved(s) == before) throw e; work.again(s, e) }
         }
         throw Changing(s)
     }
 
-    private class Brought(val piece: PieceStore.Piece?)
+    /** [laterMs]: none yet, the server is building it and is to be asked again then. */
+    private class Brought(val piece: PieceStore.Piece?, val laterMs: Long? = null)
+
+    /** T583a: what the server has for [t]; with [defer] the caller comes back later for one being built, else a route waits for it once. */
+    private fun asked(s: Square, t: SquareTiles, defer: Boolean): PieceAsks.Answer {
+        val from = asks ?: return PieceAsks.Answer.No
+        val a = from.ask(s, t, work.patience, work::checkpoint)
+        if (a !is PieceAsks.Answer.Later || defer) return a
+        if (!work.patience.holds(a.ms)) return PieceAsks.Answer.No
+        work.hold(a.ms)
+        return from.ask(s, t, work.patience, work::checkpoint).takeIf { it is PieceAsks.Answer.Ready } ?: PieceAsks.Answer.No
+    }
 
     /** Whether the tiles picked now are still those named by [stamp] with [key] (null: none with something in it). */
     private fun still(s: Square, stamp: String, key: String?): Boolean = now().let { it.stamp(s) == stamp && it.tiles(s)?.key == key }
 
     /** [bring] from the tiles [picked] has; null when they changed meanwhile, or, without [build], when no piece has their key. */
-    private fun bringOnce(s: Square, picked: PickedTiles, build: Boolean): Brought? {
+    private fun bringOnce(s: Square, picked: PickedTiles, build: Boolean, defer: Boolean = false): Brought? {
         val stamp = picked.stamp(s) ?: return Brought(null)
         store.current(s, stamp)?.let { return Brought(it) }
         if (store.keyAt(s, stamp) == NONE) return Brought(null)
@@ -795,6 +1079,19 @@ class PieceRun(
             runCatching { store.put(s, t.key, o.cut(s, t.key)) }.getOrNull()?.also { work.adopted(s, (System.nanoTime() - t0) / 1_000_000) } // its file may go meanwhile: then built
         }
         if (piece == null && !build) return null
+        if (piece == null) { // T583a: before the memory and the build turn are asked for, so that it holds up no other build
+            val t0 = System.nanoTime()
+            when (val a = asked(s, t, defer)) {
+                is PieceAsks.Answer.Later -> return Brought(null, a.ms)
+                is PieceAsks.Answer.Ready -> {
+                    if (!still(s, stamp, t.key)) return null
+                    at = null
+                    piece = store.put(s, t.key, a.bytes)
+                    work.fetched(s, (System.nanoTime() - t0) / 1_000_000)
+                }
+                PieceAsks.Answer.No -> {}
+            }
+        }
         if (piece == null) {
             work.admit(s, AreaGraphFiles.measure(t.z, t.ids.sorted(), openMapTiles = t.openMapTiles) { z, x, y -> picked.mapTile(z, x, y) })
             work.turn {
@@ -847,12 +1144,17 @@ object RoutePieces {
     private val adoptedMs = AtomicLong()
     @Volatile private var lastBuilt: List<String> = emptyList()
 
+    /** T583a: those a server had ready. */
+    val fetched = AtomicLong()
+    private val fetchedMs = AtomicLong()
+    @Volatile private var lastFetched: List<String> = emptyList()
+
     fun picked(app: DystopoApp): PickedTiles {
         val t = app.tiles
         return PickedTiles(t.held, t.picks::block, { s -> mapsOver(t.packs, s) }, drives = { copy -> t.packs.regions.firstOrNull { it.osmId == copy }?.osm?.let { RoutingGraphBuilder.driveCapable(it.metadata) } ?: true }, generation = { t.picks.generation }, hash = { at, tile -> damaged(tile); hashes.of(t, at, tile) }, kept = { s, work ->
             val now = t.picks.generation // before the picks are asked: a change meanwhile makes the next ask work it out again
             stamps[s]?.takeIf { it.tiles === t && it.generation == now }?.let { it.stamp } ?: work().also { stamps[s] = Stamped(t, now, it) }
-        })
+        }, without = io.github.jasondorjeshort.dystopo.app.search.AreaTiles.whole::missing)
     }
 
     /**
@@ -905,7 +1207,7 @@ object RoutePieces {
 
     /** What automatic refreshes leave to wait ([RefreshMarks]), on a thread of its own: a large area's stamps take seconds. */
     private val marks: RefreshMarks by lazy {
-        RefreshMarks(store, Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-route-marks").apply { isDaemon = true } }, { picked(DystopoApp.instance)::stamp }, AreaRouting::blocksOf) { Log.w(RoutePlanner.TAG, "routing pieces: the marks of a refresh", it) }
+        RefreshMarks(store, Executors.newSingleThreadExecutor { r -> Thread(r, "dystopo-route-marks").apply { isDaemon = true } }, { picked(DystopoApp.instance)::stamp }, AreaRouting::allBlocksOf) { Log.w(RoutePlanner.TAG, "routing pieces: the marks of a refresh", it) }
     }
 
     /** Whether [s], its tiles named [stamp], waits for its piece to be a day old ([PieceStore.waits]). */
@@ -914,6 +1216,12 @@ object RoutePieces {
     /** A download of area [id] begins, before its first tile, or (not [auto]) its removal. */
     fun refreshing(id: String, auto: Boolean) { runCatching { marks.began(id, auto) }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: before the refresh of $id", it) } } // not noted, its changes are due
 
+    /** T575: the blocks of area [id] on the list, for [changing] once its edit is saved, when that id is gone; none where they cannot be read. */
+    fun groundOf(id: String): Set<Square> = runCatching { AreaRouting.allBlocksOf(id).toSet() }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: the ground of $id", it) }.getOrDefault(emptySet())
+
+    /** T575: the user's edit changes tiles of [ground], before the first of them goes. */
+    fun changing(ground: Set<Square>) { runCatching { marks.changed(ground) }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: before an edit's tiles go", it) } }
+
     /** An automatic refresh is about to fetch tile [z]/[x]/[y] of [route], or to note it as fetched. */
     fun reached(route: String, z: Int, x: Int, y: Int) {
         val layer = BlockLayer.entries.firstOrNull { it.route == route } ?: return
@@ -921,7 +1229,14 @@ object RoutePieces {
     }
 
     /** The area a download is at work in, when [s] is a block of it: its tiles may go on changing until it ends ([GraphBuilds.downloadId]). */
-    fun loading(s: Square): String? = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.job?.takeIf { it.running }?.id?.takeIf { s in AreaRouting.blocksOf(it) }
+    fun loading(s: Square): String? = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.job?.takeIf { it.running }?.id?.takeIf { s in AreaRouting.allBlocksOf(it) }
+
+    /** T573b: the unfinished area a download is at work in, when it still brings ground on the straight way between two ends ([RouteBlocks.coming]). */
+    fun coming(from: Pair<Double, Double>, to: Pair<Double, Double>): String? {
+        val r = io.github.jasondorjeshort.dystopo.app.areas.AreaDownload.job?.takeIf { it.running }?.id?.let(io.github.jasondorjeshort.dystopo.app.areas.Areas::get) ?: return null
+        val tiles = io.github.jasondorjeshort.dystopo.app.search.AreaTiles
+        return r.id.takeIf { tiles.isUnfinished(r) && RouteBlocks.coming(RouteBlocks.along(listOf(from, to)), tiles.whole.all(r), tiles.whole.of(r).squares).isNotEmpty() }
+    }
 
     /** The download of area [id] ended: an automatic refresh ([auto]) leaves what it changed to wait; after any other the area is due. */
     fun refreshed(id: String, auto: Boolean) {
@@ -952,7 +1267,7 @@ object RoutePieces {
                     o.minByOrNull { PieceNet.rank(b, it.second) }!!.first.piece(s)
                 }
             },
-            { s -> wide.firstOrNull { s in it.files }?.files?.get(s)?.file }, ::loading,
+            { s -> wide.firstOrNull { s in it.files }?.files?.get(s)?.file }, ::loading, RoutePlanner.tileCache::isCorrupt, // T578d
         )
     }
 
@@ -1087,8 +1402,11 @@ object RoutePieces {
 
     fun run(app: DystopoApp, work: PieceRun.Work, waits: (Square, String) -> Boolean = ::waits): PieceRun {
         recheck()
-        return PieceRun(store, { picked(app) }, { TileService.demDecoder() }, work, { app.tiles }, { AreaRouting.oldGraphs(app, it) + RoutePlanner.oldGraphs(app, it) }, SystemClock::elapsedRealtime, waits, faults)
+        return PieceRun(store, { picked(app) }, { TileService.demDecoder() }, work, { app.tiles }, { AreaRouting.oldGraphs(app, it) + RoutePlanner.oldGraphs(app, it) }, SystemClock::elapsedRealtime, waits, faults, asks)
     }
+
+    /** T583a: the asks of the server the user set. */
+    private val asks = PieceAsks(UrlConnectionPieceGet(), SystemClock::elapsedRealtime, { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(DystopoApp.instance).pieceServer() })
 
     /**
      * Looks a new state's pieces up, apart from the two workers that take over and build: what an area or a map has answers at once,
@@ -1130,6 +1448,7 @@ object RoutePieces {
     private val PIECE = Regex("""^piece-(\d+)-(\d+)$""")
 
     fun noteBuilt(s: Square, ms: Long) { built.incrementAndGet(); builtMs.addAndGet(ms); synchronized(this) { lastBuilt = (lastBuilt + "$s").takeLast(12) } }
+    fun noteFetched(s: Square, ms: Long) { fetched.incrementAndGet(); fetchedMs.addAndGet(ms); synchronized(this) { lastFetched = (lastFetched + "$s").takeLast(12) } }
     fun noteAdopted(ms: Long) { adopted.incrementAndGet(); adoptedMs.addAndGet(ms) }
 
     /** The holes routes met: a piece whose file went, was replaced or is damaged, named by its block, with why. */
@@ -1140,25 +1459,33 @@ object RoutePieces {
      * switched off or not opened, by their boxes, and that hold no map tile: an area's tiles reach past its box, and a block with only
      * those is built and routed on as any other. Pieces took hours to build, so any doubt keeps them all: an area whose manifest is
      * there and whose record is not ([missing]: the records were not read whole), a map with an archive that does not read, a storage
-     * that is away ([sweeps]).
+     * that is away ([sweeps]). T578c: an area that ends above the blocks' zoom keeps none ([mayRoute]): a country's roads row lies over
+     * every block of the country.
      */
     fun sweep(app: DystopoApp) {
         runCatching {
-            val boxes = boxes(app) ?: return
+            val boxes = boxes(app, ::mayRoute) ?: return
             for (s in orphans(store.squares(), boxes, picked(app)::holds)) store.remove(s)
         }.onFailure { Log.w(RoutePlanner.TAG, "routing pieces: the sweep", it) }
     }
 
-    /** The boxes (west, south, east, north) of every area and offline map on the phone, in use or not; null on any doubt that these are all ([sweep]). */
-    fun boxes(app: DystopoApp): List<DoubleArray>? {
+    /** The boxes (west, south, east, north) of every area and offline map on the phone, in use or not; null on any doubt that these are all ([sweep]). [which]: the areas that count. */
+    fun boxes(app: DystopoApp, which: (Areas.Record) -> Boolean = { true }): List<DoubleArray>? {
         if (!sweeps(app.getExternalFilesDir(null)) { Environment.getExternalStorageState(it) in MOUNTED }) return null
         val areas = Areas.all()
         val manifests = File(app.filesDir, Areas.DIR).list() ?: if (areas.isEmpty()) emptyArray() else return null
         if (missing(manifests.toList(), areas.map { it.id }.toSet())) return null
         val maps = io.github.jasondorjeshort.dystopo.app.packs.PackManager.get(app).list()
         if (maps.any { it.errors.isNotEmpty() || it.info.bounds == null }) return null
-        return (areas.map { it.area.bounds } + maps.map { it.info.bounds!! }).map { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) }
+        return (areas.filter(which).map { it.area.bounds } + maps.map { it.info.bounds!! }).map { doubleArrayOf(it.minLon, it.minLat, it.maxLon, it.maxLat) }
     }
+
+    /**
+     * T578c, pure (`RoutePiecesTest`): whether a piece may be built of [r]'s tiles, by the zooms its record names, so that no tile is looked
+     * for: down to the blocks' zoom or deeper, now or once a download or a raise of detail that runs, waits or was cut short is done. A
+     * record this build cannot read counts: nothing is known of what it holds.
+     */
+    fun mayRoute(r: Areas.Record): Boolean = r.opaque != null || maxOf(r.area.maxZoom, r.heldArea.maxZoom) >= PartitionedGraphBuild.ZOOM
 
     /** Pure: whether [files], the areas' folder, has the manifest (`<id>.json`) of an area that is not one of [records]. */
     fun missing(files: List<String>, records: Set<String>): Boolean = files.any { f -> MANIFEST.matchEntire(f)?.let { it.groupValues[1] !in records } == true }
@@ -1224,6 +1551,7 @@ object RoutePieces {
     fun json(): Map<String, Any?> = linkedMapOf(
         "dir" to store.dir.path, "blocks" to store.squares().size, "files" to store.count(), "bytes" to store.bytes(),
         "built" to built.get(), "builtMs" to builtMs.get(), "lastBuilt" to lastBuilt, "adopted" to adopted.get(), "adoptedMs" to adoptedMs.get(), "holes" to holes(),
+        "fetched" to fetched.get(), "fetchedMs" to fetchedMs.get(), "lastFetched" to lastFetched, "server" to asks.json(), // T583a
         "ask" to RouteAsk.json(), "leftOut" to faults.entries.take(12).map { (s, f) -> linkedMapOf("block" to "$s", "why" to "${f.why.javaClass.simpleName}: ${f.why.message}", "times" to f.times, "pauseMs" to f.pauseMs, "leftMs" to (f.at + f.pauseMs - SystemClock.elapsedRealtime()).coerceAtLeast(0)) }, // T578b
     )
 }

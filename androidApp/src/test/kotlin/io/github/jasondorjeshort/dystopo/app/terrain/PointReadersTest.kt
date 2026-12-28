@@ -70,7 +70,7 @@ class PointReadersTest {
     @Test
     fun everyCallerOfADelegateIsAReaderNamedHere() {
         val files = app.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
-        val named = (behind + held).keys + setOf("trips/Trips.kt", "terrain/TerrainRead.kt")
+        val named = (behind + held).keys + setOf("trips/Trips.kt", "terrain/TerrainRead.kt", "areas/AreaLoop.kt") // T583a: the loop reads no point, it says that a pass is over
         val delegates = mapOf(
             "Trips.elevationAt(" to setOf("aircraft/AircraftPoller.kt", "tracking/Tracking.kt", "horizon/ViewLocationHolder.kt"),
             "Trips.demSampler(" to setOf("routing/RoutePlanner.kt", "routing/AreaRouting.kt"),
@@ -81,6 +81,17 @@ class PointReadersTest {
             val callers = files.filter { f -> code(f.relativeTo(app).invariantSeparatorsPath).contains(call) }.map { it.relativeTo(app).invariantSeparatorsPath }.toSet()
             assertEquals(emptySet(), callers - allowed, "callers of $call that are not readers named here: add them to the table with their mode")
         }
+    }
+
+    /** T572d: the depth at a point has one rule (`Holdings.pointDepth`): asked in the terrain read's file alone, and the views' zoom there and for `GET /holdings`. */
+    @Test
+    fun theDepthAtAPointIsWorkedOutInOnePlace() {
+        val files = app.walkTopDown().filter { it.isFile && it.extension == "kt" }.map { it.relativeTo(app).invariantSeparatorsPath }.toList()
+        fun callers(call: String) = files.filter { call in code(it) }.toSet()
+        assertEquals(setOf("terrain/TerrainRead.kt"), callers("Holdings.pointDepth("))
+        assertEquals(setOf("terrain/TerrainRead.kt"), callers("MergedTerrain.pointZoom("))
+        assertEquals(setOf("terrain/TerrainRead.kt", "PacksRoutes.kt"), callers(".depthAt("))
+        assertEquals(setOf("PacksRoutes.kt"), callers("Holdings.readZoom("))
     }
 
     @Test

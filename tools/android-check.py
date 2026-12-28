@@ -1267,8 +1267,8 @@ def airplane(exe, serial, on):
 
 
 def cache_files(exe, serial):
-    """T254: the online tile cache's files (`cache/online/tiles`, relative paths), read through run-as; None when unreadable."""
-    code, out = adb(exe, serial, "shell", "run-as", PACKAGE, "sh", "-c", "'cd cache/online/tiles 2>/dev/null && find . -type f'", timeout=120)
+    """T254: the online tile store's files (`no_backup/tiles` since T267, relative paths), read through run-as; None when unreadable."""
+    code, out = adb(exe, serial, "shell", "run-as", PACKAGE, "sh", "-c", "'cd no_backup/tiles 2>/dev/null && find . -type f'", timeout=120)
     if code != 0:
         return None
     return {l.strip()[2:] for l in out.splitlines() if l.strip().startswith("./")}
@@ -1487,7 +1487,9 @@ def offline_attempt(server, exe, serial, step, first_wait_ms, wait_ms, shot):
     before T254 every one was 404 and the roads went); no 5xx for a vector or DEM tile; roads rendered
     (`GET /features`, the road line layers); none of the view's own vector tiles written into the online cache. Reported:
     the request log's counts, the cut times (`GET /online` wider.osm.cutMs), and the cache files the offline phase added
-    by route (`cacheWritesOffline`, read through run-as)."""
+    by route (`cacheWritesOffline`, read through run-as; a store that cannot be read fails the step). Before the world views,
+    still in airplane mode, the cache is cleared once more (`worldCacheCleared`): a tile fetched behind the overview's own answer
+    can land after the first clear, and a view that shows it is not the overview's."""
     a, b = step["online"], step["offline"]
     rep = {"online": a["view"], "offline": b["view"]}
     az, bz = int(float(a["z"])), int(float(b["z"]))
@@ -1566,7 +1568,9 @@ def offline_attempt(server, exe, serial, step, first_wait_ms, wait_ms, shot):
         failed = []
         if not rep["airplane"]:
             failed.append("airplaneModeNotOn")
-        if (rep.get("cacheWritesOffline") or {}).get("viewTiles"):
+        if rep.get("cacheWritesOffline") is None:
+            failed.append("onlineStoreNotRead")
+        elif rep["cacheWritesOffline"]["viewTiles"]:
             failed.append("cutTilesCached")
         if not deep or any(l.get("status") != 200 for l in deep):
             failed.append("vectorTilesNotAnsweredOffline")
@@ -1577,6 +1581,7 @@ def offline_attempt(server, exe, serial, step, first_wait_ms, wait_ms, shot):
         if rep["roadFeatures"] <= 0:
             failed.append("noRoadsRendered")
         # T264: still offline, the world overview draws the widest views with nothing cached there.
+        rep["worldCacheCleared"] = server.json("/online/cache/clear", method="POST")
         rep["world"] = world_views(server, wait_ms, shot)
         if not rep["world"].get("ok"):
             failed.append("worldOverviewNotDrawn")

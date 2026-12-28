@@ -140,8 +140,9 @@ class SearchShardPlan internal constructor(
  * (ADR 0089 items 5 and 11): the search shard planner, pure. The phone's side is `app/search/PickedPlaces.kt` and `ShardRun.kt`.
  *
  * **What a shard reads.** The map blocks the phone holds, whoever holds them, each tile once ([scan]): in a block the *leaves*, the
- * tiles at the depth a copy ends at there, but for one whose ground deeper tiles hold whole; and the held tiles two and four zooms
- * above a leaf, which say how prominent a place is ([SearchIndexBuilder.zoomsFor] of each depth: z10, z12, z14; z9, z11, z13).
+ * tiles with ground no deeper held tile covers (T609: all of one depth inside an area, of several around its edge); and the held
+ * tiles two and four zooms above a leaf, which say how prominent a place is ([SearchIndexBuilder.zoomsFor] of each depth: z10,
+ * z12, z14; z9, z11, z13).
  * A held tile that is neither is not read. Of a map or an area that ends above the blocks its deepest zoom is read: z8 to z10 in
  * the shards, z6 and z7 in the one overview shard ([ShardKey.OVERVIEW]). Around an area lie wide tiles with nothing deeper under them
  * (a download takes a tile more on each side at every zoom): those four zooms above its deepest are read too.
@@ -175,33 +176,37 @@ object SearchShards {
      * Which tiles of [block] (at the blocks' root) search reads, of those the [copies] on the phone have, a [BlockTiles] each (a
      * map's tiles cut at its box count here: where no other copy has the ground they are all there is).
      *
-     * A copy's leaves are its tiles at the deepest zoom it reaches in the block, so one deep tile beside a wide shallower copy does
-     * not take the rest of the block's names away, and a tile its source has nothing under is none. Where two areas of one source,
-     * one at less detail, have their tiles in one copy, that copy comes twice, the second time cut at the lesser zoom ([upTo]).
+     * T609: what is there is told spot by spot, by the deepest tile held over it, whichever copy has it ([leaves]). So an area's
+     * wide tile at its edge is read beside another area's deeper one, in one copy or in two, and is not read where deeper tiles
+     * hold all its ground. A tile its source has nothing under looks the same, and is read too.
      */
     fun scan(block: BlockKey, copies: List<BlockTiles>): Scan {
         require(!block.isTrunk) { "$block is no block" }
-        val held = HashSet<Int>()
-        val ends = copies.map { c ->
-            var end = -1
-            BlockTiles.forEach(block, DEEPEST) { z, x, y -> BlockTiles.index(block, z, x, y).let { if (c.has(it)) { held += it; end = z } } }
-            end
-        }
-        var tiles = BlockTiles()
-        var leaves = BlockTiles()
+        val held = BlockTiles(copies.fold(0L) { a, c -> a or c.upper }, copies.fold(0L) { a, c -> a or c.deep })
+        var says = BlockTiles()
+        leaves(block.z, block.x, block.y, DEEPEST, { z, x, y -> held.has(BlockTiles.index(block, z, x, y)) }) { z, x, y -> says = says.plus(BlockTiles.index(block, z, x, y)) }
+        var tiles = says
         val above = LinkedHashSet<Int>()
         BlockTiles.forEach(block, DEEPEST) { z, x, y ->
-            val i = BlockTiles.index(block, z, x, y)
-            if (i !in held || copies.indices.none { ends[it] == z && copies[it].has(i) }) return@forEach
-            if (z < DEEPEST && (0..3).all { BlockTiles.index(block, z + 1, 2 * x + it % 2, 2 * y + it / 2) in held }) return@forEach
-            tiles = tiles.plus(i)
-            leaves = leaves.plus(i)
+            if (!says.has(BlockTiles.index(block, z, x, y))) return@forEach
             for (d in PROMINENCE) {
                 if (z - d < block.z) { if (z - d >= SHARD_ZOOM) above += z - d; continue }
-                BlockTiles.index(block, z - d, x shr d, y shr d).let { if (it in held) tiles = tiles.plus(it) }
+                BlockTiles.index(block, z - d, x shr d, y shr d).let { if (held.has(it)) tiles = tiles.plus(it) }
             }
         }
-        return Scan(tiles, leaves, above)
+        return Scan(tiles, says, above)
+    }
+
+    /**
+     * T609: calls [leaf] with each tile that says what is there, of tile z/x/y and those under it to zoom [deepest]: one that is
+     * [held] and has ground no deeper held tile covers. Returns whether all the ground of z/x/y is held, at whatever depth.
+     */
+    fun leaves(z: Int, x: Int, y: Int, deepest: Int, held: (z: Int, x: Int, y: Int) -> Boolean, leaf: (z: Int, x: Int, y: Int) -> Unit): Boolean {
+        var covered = z < deepest
+        if (z < deepest) for (i in 0..3) if (!leaves(z + 1, 2 * x + i % 2, 2 * y + i / 2, deepest, held, leaf)) covered = false
+        if (!held(z, x, y)) return covered
+        if (!covered) leaf(z, x, y)
+        return true
     }
 
     /** [tiles] of [block] down to zoom [z] alone. */

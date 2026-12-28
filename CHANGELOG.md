@@ -4,6 +4,31 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-27
+
+- T614: A route refused for want of memory says again what to do [a step back from v0.1.60, the reruns of 2026-12-27; before the block alpha]
+- T615: An area's size is true once its map has moved into blocks [the release build's upgrade run of 2026-12-27; before the block alpha]
+- T613: A drive that ends where no major road reaches is made again [a step back from v0.1.60, the sweep of 2026-12-27; before the chain's merge]
+- T611: An area on an offline map asks for nothing the map has, and counts itself by what it asks [the sweep of 2026-12-27]
+- T583a: Ready pieces from the server
+- T578d: A long route across two maps asks for the pieces it meets
+- T576: The list, Remove and Storage say what is true
+- T575: Edit shape
+- T574: The editor as the one entrance (ADR 0089 item 12)
+- T573c: Trips, reads ahead, roads rows and peak names through the reconciler
+- T573b: The public host's grant (item 9)
+- T573a: The reconciler, and only releases delete (ADR 0089 items 6 and 7; build step 8)
+- T572b: What today's areas hold moves into blocks (second half)
+- T572a: Downloads commit blocks (build step 7, first half)
+- T610: The sweep is ready for the block alpha
+
+### 2026-12-26
+
+- T572d: One rule for the elevation at a point (from T569; taken out of T572a on 2026-12-25)
+- T609: A place at an area's edge stays found beside a deeper area (from T580)
+- T578c: A route planned no more than it must, and a card that says what the app does
+- T568: Contours, shade and the cliff side on the pick
+
 ### 2026-12-25
 
 - T578b: Pieces on use, and long drives over them

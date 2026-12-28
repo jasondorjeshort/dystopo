@@ -1,14 +1,17 @@
 package io.github.jasondorjeshort.dystopo.app.areas
 
+import io.github.jasondorjeshort.dystopo.areas.AreaAsk
+import io.github.jasondorjeshort.dystopo.areas.AreaDetail
 import io.github.jasondorjeshort.dystopo.areas.AreaLimit
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.boundaries.Countries
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
-import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -23,41 +26,51 @@ class AreaPickerTest {
     /** The emulator's large heap (T138): 576 MB. */
     private val heapTiles = AreaLimit.maxTiles(576L * mb)
 
+    /** T573a: [area]'s measure is what its download asks for: [Blocks.wanted], with elevation from [lo]. */
+    private fun assertMeasuredAsWanted(area: AreaOfInterest, lo: Int, what: String) {
+        val m = measureArea(area, area.demZooms(lo, 15), area.osmZooms())
+        val wanted = Blocks.wanted(listOf(AreaAsk.of(area)), lo)
+        assertFalse(m.tooLarge)
+        assertEquals(BlockLayer.entries.sumOf { wanted.tiles(it) }, m.tiles.toLong(), "$what tiles")
+        assertEquals(wanted.tiles(BlockLayer.MAP), m.vectorTiles, "$what map tiles")
+        assertEquals(BlockLayer.entries.sumOf { wanted.bytes(it) }, m.bytes, "$what bytes")
+    }
+
     @Test
-    fun aCountrysMeasureIsTheManifestsTotals() {
-        for (code in listOf("LIE", "AND")) {
+    fun aCountrysMeasureIsWhatItsDownloadAsksFor() {
+        for (code in listOf("LIE", "AND", "CHE")) {
             val c = Countries.byCode(code)!!
             val area = countryArea(c, AreaPicker.LESS_MAX_ZOOM)!!
             assertEquals(c.toleranceM, (area.shape as AreaShape.Polygon).bufferM, "the tolerance is the buffer (ADR 0041's writer rule)")
             assertEquals(c.name, area.name)
-            for ((dem, osm) in listOf(6..13 to 8..13, 8..13 to 8..13)) {
-                val items = AreaManifest.tileItems(area, dem, osm)
-                val m = measureArea(area, dem, osm)
-                assertFalse(m.tooLarge)
-                assertEquals(items.sumOf { it.count }, m.tiles, "$code tiles")
-                assertEquals(items.sumOf { it.bytesEstimate }, m.bytes, "$code bytes")
-            }
+            for (d in AreaDetail.MAPS) for (lo in listOf(6, 8)) assertMeasuredAsWanted(countryArea(c, d)!!, lo, "$code ${d.key} from z$lo")
         }
     }
 
     @Test
-    fun aDrawnPolygonsMeasureIsTheManifestsTotalsToo() {
+    fun aDrawnPolygonsMeasureIsWhatItsDownloadAsksForToo() {
         val ring = listOf(AreaPoint(46.76, -121.80), AreaPoint(46.76, -121.70), AreaPoint(46.82, -121.70), AreaPoint(46.82, -121.80))
-        val area = AreaOfInterest(AreaShape.Polygon(listOf(ring)), 8, 15)
-        val items = AreaManifest.tileItems(area, 8..15, 8..14)
-        val m = measureArea(area, 8..15, 8..14)
-        assertEquals(items.sumOf { it.count }, m.tiles)
-        assertEquals(items.sumOf { it.bytesEstimate }, m.bytes)
+        for (d in AreaDetail.MAPS) assertMeasuredAsWanted(AreaOfInterest(AreaShape.Polygon(listOf(ring)), 8, 15).at(d), 8, d.key)
     }
 
+    /** T573a: every size of the largest countries comes from one fill at z15: the time and the memory it takes are printed. */
     @Test
-    fun theFullDetailFloorIsBelowTheFullDetailMeasure() {
-        for (code in listOf("LIE", "AND", "SMR")) {
-            val c = Countries.byCode(code)!!
-            val less = countryArea(c, AreaPicker.LESS_MAX_ZOOM)!!.let { measureArea(it, 8..13, 8..13) }
-            val full = countryArea(c, AreaPicker.FULL_MAX_ZOOM)!!.let { measureArea(it, 8..15, 8..14) }
-            assertTrue(less.topTiles > 0)
-            assertTrue(fullAtLeast(less) in less.bytes..full.bytes, "$code: ${fullAtLeast(less)} within ${less.bytes}..${full.bytes}")
+    fun theLargestCountriesAreMeasuredInOneFill() {
+        val rt = Runtime.getRuntime()
+        for (code in listOf("FRA", "RUS", "CAN", "USA")) {
+            val area = countryArea(Countries.byCode(code)!!, AreaDetail.FULL)!!
+            System.gc()
+            val used = rt.totalMemory() - rt.freeMemory()
+            val t0 = System.nanoTime()
+            val reach = Blocks.reach(area)
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            val made = rt.totalMemory() - rt.freeMemory() - used
+            System.gc()
+            val held = rt.totalMemory() - rt.freeMemory() - used
+            val t1 = System.nanoTime()
+            val m = measureArea(area, 6..15, 8..14)
+            println("T573a $code: ${reach.size} tiles at z15 in ${reach.rowCount} rows, filled in $ms ms, ${made / 1024} KB made, ${held / 1024} KB held; measured in ${(System.nanoTime() - t1) / 1_000_000} ms: ${m.tiles} tiles, ${m.bytes / mb} MB")
+            assertTrue(reach.size > 0 && m.bytes > 0)
         }
     }
 
@@ -79,12 +92,8 @@ class AreaPickerTest {
             val ms = System.currentTimeMillis() - t0
             assertFalse(m.tooLarge, code)
             assertTrue(AreaLimit.pastHeap(m.tiles.toLong(), heapTiles), "$code: ${m.tiles} tiles past $heapTiles")
-            // The estimate is the tiles times AreaManifest.estimate, per zoom and route.
-            val items = AreaManifest.tileItems(area, dem, osm)
-            assertEquals(items.sumOf { it.count }, m.tiles)
-            assertEquals(items.sumOf { i -> i.tiles.entries.sumOf { (z, t) -> t.size * AreaManifest.estimate(i.route, z) } }, m.bytes, code)
-            assertEquals(m.bytes, items.sumOf { it.bytesEstimate })
             // Rows, not tiles: the manifest's rows are a sliver of its tiles.
+            val items = AreaManifest.tileItems(area, dem, osm)
             val rows = items.sumOf { i -> i.tiles.values.sumOf { it.rowCount } }
             assertTrue(rows * 20 < m.tiles, "$code: $rows rows for ${m.tiles} tiles")
             println("T152 $code z8-$zoom: ${m.tiles} tiles, $rows rows, ${m.bytes / mb} MB estimated, measured in $ms ms (limit $heapTiles)")
@@ -185,37 +194,10 @@ class AreaPickerTest {
     }
 
     @Test
-    fun theAroundFlowsPresetsFollowTheUnits() {
-        assertEquals(listOf("2 km", "5 km", "10 km", "20 km"), radiusPresets(ContourUnits.METERS).map { presetLabel(it, ContourUnits.METERS) })
-        assertEquals(listOf("1 mi", "3 mi", "5 mi", "10 mi"), radiusPresets(ContourUnits.FEET).map { presetLabel(it, ContourUnits.FEET) })
-        assertEquals(5_000.0, defaultRadius(ContourUnits.METERS))
-        assertEquals(3 * 1609.344, defaultRadius(ContourUnits.FEET), 1e-6)
-        assertEquals(7_500.0, typedRadius("7,5", ContourUnits.METERS))
-        assertEquals(2 * 1609.344, typedRadius(" 2 ", ContourUnits.FEET)!!, 1e-6)
-        assertNull(typedRadius("-1", ContourUnits.METERS))
-        assertNull(typedRadius("x", ContourUnits.METERS))
-        assertTrue(radiusPresets(ContourUnits.FEET).all { it <= AreaPicker.MAX_RADIUS_M })
-    }
-
-    @Test
-    fun theDefaultDetailAndTheOtherDetailsLine() {
-        assertEquals(DETAIL_FULL, defaultDetail(country = false, fullFits = false))
-        assertEquals(DETAIL_LESS, defaultDetail(country = true, fullFits = null))
-        assertEquals(DETAIL_LESS, defaultDetail(country = true, fullFits = false))
-        assertEquals(DETAIL_FULL, defaultDetail(country = true, fullFits = true))
-        val ring = listOf(AreaPoint(46.76, -121.80), AreaPoint(46.76, -121.70), AreaPoint(46.82, -121.70))
-        val full = AreaOfInterest(AreaShape.Polygon(listOf(ring)), 8, 15)
-        val less = full.copy(maxZoom = 13)
-        fun plan(a: AreaOfInterest, bytes: Long) = AreaDownload.Plan(
-            a, AreaManifest(a.id, "x", a, AreaManifest.STATUS_READY, listOf(io.github.jasondorjeshort.dystopo.areas.TilesItem("dem", "png", "", emptyMap(), bytes))),
-            "phone", 0, 0, 2048,
-        )
-        val s = AreaPicker.Summary(1, plan(full, 170 * mb), plan(less, 30 * mb), false, null)
-        assertEquals("Less detail (about 30 MB)", alternativeLine(DETAIL_FULL, s))
-        assertEquals("Full detail (about 170 MB)", alternativeLine(DETAIL_LESS, s))
-        // T157: while a country's deeper details are measured the first choice is the medium detail's title (MediumDetailTest).
-        assertEquals("Medium detail", alternativeLine(DETAIL_LESS, AreaPicker.Summary(1, null, plan(less, 30 * mb), true, null)))
-        assertNull(alternativeLine(DETAIL_LESS, AreaPicker.Summary(1, null, plan(less, 30 * mb), false, null)))
+    fun aCountrysOpeningDetail() {
+        assertEquals(DETAIL_LESS, countryDetail(fullFits = null))
+        assertEquals(DETAIL_LESS, countryDetail(fullFits = false))
+        assertEquals(DETAIL_FULL, countryDetail(fullFits = true))
     }
 
     @Test

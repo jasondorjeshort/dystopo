@@ -39,6 +39,27 @@ class DetailLayer(val name: String, val pieces: GraphPieces, val zoom: Int, tile
         return x in 0 until n && y in 0 until n && TileIds.fromZxy(zoom, x, y) in tiles
     }
 
+    /**
+     * T613: this map with the ground alone that hangs together, tile beside tile or corner to corner, with the tile of ([lat], [lon]);
+     * this map itself where that is all of it. Areas in blocks that touch are one map ([pieces] lead from one to the next), but the
+     * ground between them is not held, and the major roads go on through an area that a drive only passes.
+     */
+    fun groundAt(lat: Double, lon: Double): DetailLayer {
+        val n = 1 shl zoom
+        val first = TileIds.fromZxy(zoom, floor(WebMercator.lonToX(lon, zoom)).toInt().coerceIn(0, n - 1), floor(WebMercator.latToY(lat, zoom)).toInt().coerceIn(0, n - 1))
+        if (first !in tiles) return this
+        val seen = hashSetOf(first)
+        val queue = ArrayDeque(listOf(first))
+        while (queue.isNotEmpty()) {
+            val t = TileIds.toZxy(queue.removeFirst())
+            for (y in max(0, t.y - 1)..min(n - 1, t.y + 1)) for (x in max(0, t.x - 1)..min(n - 1, t.x + 1)) {
+                val id = TileIds.fromZxy(zoom, x, y)
+                if (id in tiles && seen.add(id)) queue.addLast(id)
+            }
+        }
+        return if (seen.size == tiles.size) this else DetailLayer(name, pieces, zoom, seen)
+    }
+
     /** Whether a point within [m] of ([lat], [lon]) north, south, east or west lies outside the held tiles. */
     fun nearEdge(lat: Double, lon: Double, m: Double): Boolean {
         val dLat = m / M_PER_DEG
@@ -95,11 +116,13 @@ data class Handover(
  * T435: how a joined route crossed its layers: the maps at each end ([startMap], [endMap]), its [handovers] (one `out`,
  * one `in`), whether either is a straight connector ([straight]: the card names it, ADR 0073), the B edges it used
  * ([bEdges]) and whether any was used twice or travelled back ([bUTurn]: never, by the rule; reported as a check), the
- * A-to-B candidates the search tried ([entriesTried], [entries]) and the B-to-A transitions it could take ([exits]).
+ * A-to-B candidates the search tried ([entriesTried], [entries]) and the B-to-A transitions it could take ([exits]). T613:
+ * [endRoads]: what the walk back from the end found, where the first search failed and one was made.
  */
 data class RouteJoin(
     val startMap: String, val endMap: String, val handovers: List<Handover>, val bEdges: Int, val bUTurn: Boolean,
     val entriesTried: Int, val entries: Int, val exits: Int, val straightRetry: Boolean,
+    val endRoads: EndRoads? = null,
 ) {
     val straight: Boolean get() = handovers.any { it.straight }
 
@@ -110,7 +133,25 @@ data class RouteJoin(
         "startMap" to startMap, "endMap" to endMap, "straight" to straight, "straightRetry" to straightRetry, "edgeM" to edgeM.map { PlannedRoute.r1(it) },
         "handovers" to handovers.map { it.json() }, "bEdges" to bEdges, "bUTurn" to bUTurn,
         "entriesTried" to entriesTried, "entries" to entries, "exits" to exits,
-    )
+    ) + (endRoads?.json() ?: emptyMap())
+}
+
+/**
+ * T613: the walk from the end of a drive back over the roads that lead to it, made when a search across the major roads failed though
+ * the end's map has transitions from them: [result] is [ISLAND] when the roads end with no such transition and no missing piece among
+ * them, else what stopped it: [EXIT], a transition; [MISSING], a piece still to be built; [LIMIT], its bound; [MEMORY], no room for it.
+ * Only [ISLAND] allows the straight line at the end. [nodes]: the junctions it took; [read]: the pieces it read that the search had not.
+ */
+data class EndRoads(val result: String, val nodes: Int, val read: Int) {
+    fun json(): Map<String, Any?> = linkedMapOf("endRoads" to result, "endRoadsNodes" to nodes, "endRoadsRead" to read)
+
+    companion object {
+        const val ISLAND = "island"
+        const val EXIT = "exit"
+        const val MISSING = "missing"
+        const val LIMIT = "limit"
+        const val MEMORY = "memory"
+    }
 }
 
 /**
@@ -138,10 +179,21 @@ data class RouteJoin(
  *   B outside it), the search runs once more with a **straight connector** at that end: from any A node within
  *   [STRAIGHT_EDGE_M] of the edge of the map's tiles to the nearest point of B outside them, up to [straightMaxM] (40 km), any
  *   direction, at 50 km/h; the plan names it ([RouteJoin.straight], [RouteLayer.STRAIGHT]).
+ *   T613: at the end also where the map has transitions but none of them leads to it: transitions are counted over the whole map, and
+ *   areas in blocks that touch are one map. After a failed search a walk goes back from the end over the roads a car may take to it,
+ *   and only if it meets no transition and no piece still to be built is the line allowed ([EndRoads]). At the start none is needed:
+ *   there only the transitions the search came to are counted.
+ * - **Ground that only lies between** (T613): when all that fails and the ends' maps hold ground apart from the ground at the ends (a
+ *   third area in the blocks between), the search runs once more with B clipped only by the ground that hangs together with each end
+ *   ([DetailLayer.groundAt]): the major roads go on through the rest. A drive found before is as it was.
  * - **An end on no map** (T465, ADR 0073 as amended 2026-12-05): a drive's end that no detailed map covers at all (with B held)
  *   joins B by the same straight connector, from the end's point to the nearest point of B within [straightMaxM], any
  *   direction, at 50 km/h, named the same way; the join reports its map as [NO_MAP]. An end inside a map with no road
  *   within the snap distance stays off the network.
+ *
+ * T578d: with [met], the pieces still to be built that could better the route, or give one, are noted ([MetGaps]): those that the roads
+ * of the start's map run into, and of the end's, as the one search settles them. A piece on the end's map that no way from the start
+ * came to is not known here, though a better way in may run through it.
  *
  * The plan carries its layer per stretch ([PlannedRoute.layers]) and the join's report ([PlannedRoute.join]). Pure: the
  * maps and B come in as graphs, so the tour (`devtool route --tour`) and the phone (T448) share it.
@@ -155,11 +207,19 @@ class JoinedRouter(
     val straightMaxM: Double = STRAIGHT_MAX_M,
     /** T476: the turn directions' road names ([TileRouter.roadNames]), one lookup per plan. */
     val roadNames: (() -> RoadNameLookup?)? = null,
+    /** T578d: the pieces still to be built that a route's search came to, as [TileRouter]'s: of the last route's last search. */
+    val met: MetGaps? = null,
+    /**
+     * T578d: whether so many more bytes of heap are to be had for the join's search ([PlanHeap.fits]). It holds every piece of the end's
+     * map until it is over, and those it came to at the start; it asks before it reads the former, all at once, before it reads one of
+     * the latter, and before its arrays grow. At the first no it ends, as [NO_MEMORY].
+     */
+    val fits: (bytes: Long) -> Boolean = { true },
 ) : Router {
     private val routers = HashMap<DetailLayer, TileRouter>()
 
     /** The [TileRouter] of one detailed map (as it routes alone). */
-    fun router(l: DetailLayer): TileRouter = routers.getOrPut(l) { TileRouter(l.pieces, maxSettled = maxSettled, units = units, roadNames = roadNames) }
+    fun router(l: DetailLayer): TileRouter = routers.getOrPut(l) { TileRouter(l.pieces, maxSettled = maxSettled, units = units, roadNames = roadNames, met = met) }
 
     /** The map an end at ([lat], [lon]) lies on: the first holding it with a line [mode] may use within [maxSnapM]. */
     fun mapAt(lat: Double, lon: Double, maxSnapM: Double, mode: TravelMode): DetailLayer? =
@@ -207,14 +267,37 @@ class JoinedRouter(
             RouteFailure.ROADS_MISSING, "the start and the end are on different maps and the major roads between them are not on this phone",
             linkedMapOf("startMap" to sMap?.name, "endMap" to eMap?.name),
         )
-        val first = Join(sMap, eMap, b, fromLat, fromLon, toLat, toLon, maxSnapM, straightOut = false, straightIn = false)
-        val r = first.run(name, ids, retry = false)
-        if (r is RouteResult.Found || first.failedBefore != null) return r
-        val out = first.entries == 0
-        val `in` = first.exitCount == 0
-        if (!out && !`in`) return r
-        return Join(sMap, eMap, b, fromLat, fromLon, toLat, toLon, maxSnapM, straightOut = out, straightIn = `in`).run(name, ids, retry = true)
+        // T578d: only what a search says is kept, not the pieces it holds, or the next would have them beside its own.
+        class Said(val r: RouteResult, val last: Boolean, val noEntry: Boolean, val noExit: Boolean, val endRoads: EndRoads?)
+        fun search(from: DetailLayer?, to: DetailLayer?, out: Boolean, `in`: Boolean, retry: Boolean, walked: EndRoads? = null): Said {
+            val j = Join(from, to, b, fromLat, fromLon, toLat, toLon, maxSnapM, straightOut = out, straightIn = `in`, endRoads = walked)
+            val r = j.run(name, ids, retry)
+            val last = r is RouteResult.Found || j.failedBefore != null || short(r)
+            if (!last && !retry && walked == null && j.exitCount > 0) j.walkBack() // T613
+            return Said(r, last, !last && j.entries == 0, !last && j.exitCount == 0, j.endRoads)
+        }
+        val one = search(sMap, eMap, out = false, `in` = false, retry = false)
+        if (one.last) return one.r
+        // T613: the ground at each end, without what only lies in blocks that touch its own.
+        val sGround = sMap?.groundAt(fromLat, fromLon)
+        val eGround = if (eMap === sMap && sGround?.covers(toLat, toLon) == true) sGround else eMap?.groundAt(toLat, toLon)
+        val whole = sGround === sMap && eGround === eMap
+        val island = one.endRoads?.result == EndRoads.ISLAND
+        val straightIn = one.noExit || island
+        var r = one.r
+        if (one.noEntry || one.noExit || whole && island) {
+            val two = search(sMap, eMap, one.noEntry, if (whole) straightIn else one.noExit, retry = true, walked = one.endRoads)
+            if (two.last) return two.r
+            r = two.r
+        }
+        if (!whole) search(sGround, eGround, one.noEntry, straightIn, retry = one.noEntry || straightIn, walked = one.endRoads).let { if (it.last) return it.r }
+        return if (r is RouteResult.Failed && one.endRoads != null) r.copy(details = r.details + one.endRoads.json()) else r
     }
+
+    /** T578d: the join's search ends for want of memory ([fits]) before it has or reads [what]. */
+    private class NoRoom(val what: String, val bytes: Long) : RuntimeException()
+
+    private fun need(bytes: Long, what: String) { if (!fits(bytes)) throw NoRoom(what, bytes) }
 
     /** One step of a joined route: part of an edge of a piece, or a connector line. */
     private sealed class JStep {
@@ -233,18 +316,37 @@ class JoinedRouter(
     )
 
     /** Pieces of one map, each tile looked up once (a search never meets one node in two reloaded copies). */
-    private class MapView(val map: DetailLayer) {
+    private inner class MapView(val map: DetailLayer) {
         private val memo = HashMap<Long, List<GraphPiece>>()
-        fun pieces(x: Int, y: Int): List<GraphPiece> = memo.getOrPut((y.toLong() shl 32) or (x.toLong() and 0xFFFFFFFFL)) { map.pieces.pieces(x, y) }
-        fun around(lonE6: Int, latE6: Int): List<GraphPiece> {
+        val size: Int get() = memo.values.sumOf { it.size }
+        private fun key(x: Int, y: Int) = (y.toLong() shl 32) or (x.toLong() and 0xFFFFFFFFL)
+        private fun read(x: Int, y: Int) = memo.getOrPut(key(x, y)) { map.pieces.pieces(x, y) }
+        fun pieces(x: Int, y: Int): List<GraphPiece> {
+            if (key(x, y) !in memo) heapOf(x, y).let { if (it > 0) need(it, "a piece of ${map.name}") } // T578d
+            return read(x, y)
+        }
+
+        /** T578d: the heap the tile's pieces will take, by their headers: this reads none of them. */
+        private fun heapOf(x: Int, y: Int): Long = (map.pieces.fileBytes(x, y) * HEAP_PER_FILE_BYTE).toLong()
+        private fun tiles(lonE6: Int, latE6: Int): List<Pair<Int, Int>> {
             val box = TiledGraph.around(latE6 / E6, lonE6 / E6, GraphPieces.JOIN_M * 2)
-            val tl = map.pieces.tilesIn(box[0], box[1], box[2], box[3])
+            return map.pieces.tilesIn(box[0], box[1], box[2], box[3])
+        }
+        fun around(lonE6: Int, latE6: Int): List<GraphPiece> {
+            val tl = tiles(lonE6, latE6)
             return if (tl.size == 1) pieces(tl[0].first, tl[0].second) else tl.flatMap { (x, y) -> pieces(x, y) }
         }
+
+        /** T578d: the tiles still to be built that a node at the point runs into; asked after [around], which finds a piece that cannot be read. */
+        fun lacking(lonE6: Int, latE6: Int): List<Pair<Int, Int>> =
+            tiles(lonE6, latE6).let { tl -> if (tl.size < 2) emptyList() else tl.filter { (x, y) -> map.pieces.lacks(x, y) } }
+
         fun all(): List<GraphPiece> {
             val b = map.bounds
             val seen = LinkedHashSet<GraphPiece>()
-            for ((x, y) in map.pieces.tilesIn(b[0], b[1], b[2], b[3])) seen += pieces(x, y)
+            val tiles = map.pieces.tilesIn(b[0], b[1], b[2], b[3])
+            need(tiles.sumOf { (x, y) -> if (key(x, y) in memo) 0L else heapOf(x, y) }, "the pieces of ${map.name}") // T578d
+            for ((x, y) in tiles) seen += read(x, y)
             return seen.toList()
         }
     }
@@ -401,7 +503,7 @@ class JoinedRouter(
     private inner class Join(
         val sMap: DetailLayer?, val eMap: DetailLayer?, val b: RoutingGraph,
         val fromLat: Double, val fromLon: Double, val toLat: Double, val toLon: Double, val maxSnapM: Double,
-        val straightOut: Boolean, val straightIn: Boolean,
+        val straightOut: Boolean, val straightIn: Boolean, var endRoads: EndRoads? = null,
     ) {
         val model = CostModel(TravelMode.DRIVE)
         val sView = sMap?.let { MapView(it) }
@@ -444,6 +546,7 @@ class JoinedRouter(
             if (n <= cap) return
             val c = maxOf(n, cap * 2, 64)
             val old = cap
+            need(growthBytes(old, c), "the search") // T578d
             distA = distA.copyOf(c).also { it.fill(Double.POSITIVE_INFINITY, old, c) }
             parent = parent.copyOf(c).also { it.fill(-1, old, c) }
             how = how.copyOf(c)
@@ -729,6 +832,7 @@ class JoinedRouter(
                     val lq = q.twinOf(p, lu)
                     if (lq >= 0) relax(base(phase, q) + lq, du, u, -1, arrHead[u], arrClass[u], -1)
                 }
+                if (met != null) noteGaps(view, g, lu, du) // T578d
             }
             when (phase) {
                 0 -> {
@@ -754,7 +858,85 @@ class JoinedRouter(
             }
         }
 
-        fun run(name: String, ids: UuidGenerator, retry: Boolean): RouteResult {
+        /** T578d: node [n] of [g], reached at cost [c], runs into the missing tiles beside it. */
+        private fun noteGaps(view: MapView, g: RoutingGraph, n: Int, c: Double) {
+            for ((x, y) in view.lacking(g.nodeLon[n], g.nodeLat[n])) met!!.note(0, x, y, g.nodeLat[n] / E6, g.nodeLon[n] / E6, c, model.minWeight, t.snap.lat, t.snap.lon)
+        }
+
+        /**
+         * T613: [endRoads], after a search that found nothing: from the end back over the edges the search may take, each against the way
+         * a car goes on it, and over the borders of the pieces. The end map's pieces are there since [buildExits]; one beyond them, and the
+         * walk's own lists, 5 bytes a junction of each piece it comes to, are asked for first ([fits]).
+         */
+        fun walkBack() {
+            val view = eView ?: return
+            val seen = HashMap<GraphPiece, BooleanArray>()
+            val queue = ArrayDeque<Pair<GraphPiece, IntList>>() // by piece, so that a junction takes no object
+            val open = HashMap<GraphPiece, IntList>()
+            val exitAt = HashMap<GraphPiece, HashSet<Int>>()
+            var toEnd = false
+            for (x in exitsFrom.values.flatten()) {
+                if (x.toGoal) toEnd = true
+                val p = x.aPiece ?: continue
+                exitAt.getOrPut(p) { HashSet() } += if (x.aEdge < 0) x.aNode else if (x.aForward) p.graph.edgeTo[x.aEdge] else p.graph.edgeFrom[x.aEdge]
+            }
+            var nodes = 0
+            val held = view.size
+            fun add(p: GraphPiece, n: Int) {
+                val s = seen.getOrPut(p) { need(5L * p.graph.nodeCount, "the walk from the end"); BooleanArray(p.graph.nodeCount) }
+                if (s[n]) return
+                s[n] = true
+                open.getOrPut(p) { IntList().also { queue.addLast(p to it) } }.add(n)
+            }
+            fun walk(): String {
+                if (toEnd) return EndRoads.EXIT
+                val te = t.snap.edge
+                val g0 = t.piece.graph
+                if (!model.partCost(g0, te, 0.0, t.snap.fraction).isInfinite()) add(t.piece, g0.edgeFrom[te])
+                if (!model.partCost(g0, te, 1.0, t.snap.fraction).isInfinite()) add(t.piece, g0.edgeTo[te])
+                while (queue.isNotEmpty()) {
+                    val (p, list) = queue.removeFirst()
+                    val g = p.graph
+                    val exits = exitAt[p]
+                    var k = 0
+                    while (k < list.size) {
+                        val v = list[k++]
+                        if (exits != null && v in exits) return EndRoads.EXIT
+                        if (++nodes > maxSettled) return EndRoads.LIMIT
+                        for (i in g.adjStart[v] until g.adjStart[v + 1]) {
+                            val e = g.adjEdge[i] shr 1
+                            val atFrom = g.adjEdge[i] and 1 == 0
+                            if (!usableA(p, e, false) || model.partCost(g, e, if (atFrom) 1.0 else 0.0, if (atFrom) 0.0 else 1.0).isInfinite()) continue
+                            add(p, if (atFrom) g.edgeTo[e] else g.edgeFrom[e])
+                        }
+                        if (!p.boundary[v]) continue
+                        for (q in view.around(g.nodeLon[v], g.nodeLat[v])) {
+                            if (q === p || !q.graph.source.drive) continue
+                            val n = q.twinOf(p, v)
+                            if (n >= 0) add(q, n)
+                        }
+                        if (view.lacking(g.nodeLon[v], g.nodeLat[v]).isNotEmpty()) return EndRoads.MISSING
+                    }
+                    open.remove(p)
+                }
+                return EndRoads.ISLAND
+            }
+            val result = try { walk() } catch (e: NoRoom) { EndRoads.MEMORY }
+            endRoads = EndRoads(result, nodes, view.size - held)
+        }
+
+        private var settled = 0
+
+        /** T578d: [search], or a failure for want of memory ([fits]); that one asks for no more pieces, which would need more of it. */
+        fun run(name: String, ids: UuidGenerator, retry: Boolean): RouteResult = try {
+            search(name, ids, retry)
+        } catch (e: NoRoom) {
+            met?.begin()
+            RouteResult.Failed(RouteFailure.SEARCH_LIMIT, "not enough free memory for ${e.what}", linkedMapOf("reason" to NO_MEMORY, "expanded" to settled, "needBytes" to e.bytes))
+        }
+
+        private fun search(name: String, ids: UuidGenerator, retry: Boolean): RouteResult {
+            met?.begin()
             s = (if (sMap != null) snap(sView!!, sMap, fromLat, fromLon) else onB(fromLat, fromLon)) ?: return RouteResult.Failed(RouteFailure.START_OFF_NETWORK,
                 if (sMap != null) "no road open to cars within ${d(maxSnapM)} of the start on ${sMap.name}" else "the start is on no downloaded map and more than ${d(straightMaxM)} from the major roads",
                 linkedMapOf("maxSnapM" to maxSnapM)).also { failedBefore = it }
@@ -767,7 +949,6 @@ class JoinedRouter(
             buildExits()
             distA[START] = 0.0
             heap.push(potential(START), START)
-            var settled = 0
             while (heap.size > 0) {
                 val u = heap.pop()
                 if (closed[u]) continue
@@ -775,13 +956,15 @@ class JoinedRouter(
                 if (u == GOAL) break
                 if (++settled > maxSettled) return RouteResult.Failed(RouteFailure.SEARCH_LIMIT,
                     "no route found within the search limit ($maxSettled junctions settled) across the major roads",
-                    linkedMapOf("expanded" to settled, "maxSettled" to maxSettled))
+                    linkedMapOf("expanded" to settled, "maxSettled" to maxSettled)).also { met?.limit() }
                 expand(u)
             }
             if (distA[GOAL] == Double.POSITIVE_INFINITY) {
+                met?.limit() // T578d: any of them may join the two
                 return RouteResult.Failed(
                     RouteFailure.NOT_CONNECTED,
-                    "no route across the major roads joins ${sMap?.name ?: NO_MAP} and ${eMap?.name ?: NO_MAP}" + when {
+                    "no route across the major roads joins ${if (sMap?.name == eMap?.name) "the two ends" else "${sMap?.name ?: NO_MAP} and ${eMap?.name ?: NO_MAP}"}" + when {
+                        entries == 0 && exitCount == 0 && sMap?.name == eMap?.name -> ": the map has no major road within ${d(connectorM)} of the major roads outside it" // T613
                         entries == 0 && exitCount == 0 -> ": neither map has a major road within ${d(connectorM)} of the major roads outside it"
                         entries == 0 -> ": the start's map has no major road within ${d(connectorM)} of the major roads outside it"
                         exitCount == 0 -> ": the end's map has no major road within ${d(connectorM)} of the major roads outside it"
@@ -790,6 +973,7 @@ class JoinedRouter(
                     linkedMapOf("expanded" to settled, "entries" to entries, "exits" to exitCount, "straight" to retry),
                 )
             }
+            met?.found(distA[GOAL])
             // The steps, end to start, then turned round.
             val chunks = ArrayList<List<JStep>>()
             val hands = ArrayList<Handover>()
@@ -820,7 +1004,7 @@ class JoinedRouter(
             // Each B edge used once, never travelled back (the rule; checked here for the report).
             val bUsed = steps.filterIsInstance<JStep.Edge>().filter { it.layer == RouteLayer.ROADS && it.f0 != it.f1 }.map { it.e }
             val uTurn = bUsed.size != bUsed.toSet().size
-            val join = RouteJoin(sMap?.name ?: NO_MAP, eMap?.name ?: NO_MAP, hands, bUsed.size, uTurn, entriesTried, entries, exitCount, retry)
+            val join = RouteJoin(sMap?.name ?: NO_MAP, eMap?.name ?: NO_MAP, hands, bUsed.size, uTurn, entriesTried, entries, exitCount, retry, endRoads)
             val rs = ArrayList<TileRouter.Step>(steps.size)
             val layerOf = HashMap<TileRouter.Step, RouteLayer>()
             for (st in steps) {
@@ -903,6 +1087,24 @@ class JoinedRouter(
     }
 
     companion object {
+        /** T578d: `reason` in the details of a failure for want of memory ([fits]). */
+        const val NO_MEMORY = "memory"
+
+        /**
+         * T578d: the heap a piece takes once it is read, with the lists a search derives from it, by the bytes of its file: 222 MB for
+         * 72 MB of files, 411 pieces of a map of 3 by 3 degrees, on a PC.
+         */
+        const val HEAP_PER_FILE_BYTE = 3.1
+
+        /**
+         * T578d: the most heap the join's arrays take over what they have while they grow from [old] to [new] junctions, 41 bytes each:
+         * they are copied one after the other, so before the last one, of 8 bytes, only that one is there twice.
+         */
+        internal fun growthBytes(old: Int, new: Int): Long = 41L * new - 33L * old
+
+        /** T578d: whether [r] failed for want of memory. */
+        fun short(r: RouteResult): Boolean = r is RouteResult.Failed && r.details["reason"] == NO_MEMORY
+
         /** ADR 0073: how far a transition's connector may reach from an A node to B. */
         const val CONNECTOR_M = 150.0
         /** ADR 0073: the most a transition may turn between the A heading and the B direction. */

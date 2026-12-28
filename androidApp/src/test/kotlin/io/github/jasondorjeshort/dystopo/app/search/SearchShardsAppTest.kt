@@ -92,6 +92,13 @@ class SearchShardsAppTest {
 
     private fun Copy.put(p: Place, name: String = p.name) = apply { for (z in 10..to) tiles[p.tile(z)] = tile(p, z, name) }
 
+    /** The whole block around [p] and the tile above it, as in the middle of an area. */
+    private fun Copy.whole(p: Place, name: String = p.name) = apply {
+        val (z, x, y) = p.tile(11)
+        BlockTiles.forEach(BlockKey(BlockLayer.MAP, z, x, y), to) { tz, tx, ty -> tiles[Triple(tz, tx, ty)] = VectorTile(listOf(Layer("place", emptyList(), 4096))).encode() }
+        put(p, name)
+    }
+
     /** An area around [chamonix]. */
     private fun abroad(name: String) = Copy(name, box = PackBounds(6.6, 45.7, 7.2, 46.1))
 
@@ -192,18 +199,25 @@ class SearchShardsAppTest {
         assertEquals(listOf("Paradise"), find("paradise"))
     }
 
-    /** The same tiles, of which one more says what is there: another index, so another key and another stamp. */
+    /**
+     * The same tiles, of which one more says what is there: another index, so another key and another stamp. T609: in a block that cannot be: what says
+     * what is there follows from the tiles held, so a second area at less detail over them changes nothing. A wide tile is one
+     * only where a map or an area ends at it.
+     */
     @Test
     fun aShardIsNamedByItsLeavesToo() {
         val more = Copy("Paradise tiles", of = "tiles").put(paradise)
-        val less = Copy("Around Rainier", of = "tiles", to = 12).put(paradise)
         class Named(val tiles: Map<Int, List<Long>>, val key: String, val stamp: String)
         fun named(p: PickedPlaces) = p.look(emptyList(), 1L shl 20).let { l -> l.plan.shards.single().let { s -> Named(l.plan.tiles(s.key), p.tiles(l.plan, s).key(), l.stamps.getValue(s.key)) } }
         val one = named(Phone(listOf(more)).picked)
-        val both = named(Phone(listOf(more, less)).picked)
-        assertEquals(one.tiles, both.tiles)
-        assertNotEquals(one.key, both.key)
-        assertNotEquals(one.stamp, both.stamp)
+        val less = named(Phone(listOf(more, Copy("Around Rainier", of = "tiles", to = 12).put(paradise))).picked)
+        assertEquals(one.tiles, less.tiles)
+        assertEquals(one.key, less.key)
+        assertEquals(one.stamp, less.stamp, "no tile is read to find that out")
+        val wide = named(Phone(listOf(more, Copy("Washington", of = "tiles", to = 10).put(paradise))).picked)
+        assertEquals(one.tiles, wide.tiles)
+        assertNotEquals(one.key, wide.key)
+        assertNotEquals(one.stamp, wide.stamp)
     }
 
     /** T569: an area fetched from another server than the one set now is searched as any other. */
@@ -253,6 +267,41 @@ class SearchShardsAppTest {
         val again = Phone(listOf(block))
         run({ again }, store = ShardStore(store.dir))
         assertEquals(0, again.reads)
+    }
+
+    /** T609: a shard an app from before built, under the rules it had, is not taken for one of now: the same tiles are read anew. */
+    @Test
+    fun aShardOfTheOldRulesIsBuiltAnew() {
+        val phone = { Phone(listOf(Copy("Paradise tiles").whole(paradise))) }
+        val p = phone()
+        val key = p.picked.look(emptyList(), 1L shl 20).plan.shards.single().key
+        // The stamp as T580 wrote it: the rules' number, then the tile above the block and the block, each by what is held there.
+        fun sha(s: String) = java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).take(16).joinToString("") { "%02x".format(it) }
+        val units = listOf(10 to 1, 11 to 85).map { (z, n) -> paradise.tile(z).let { (_, x, y) -> BlockKey(BlockLayer.MAP, z, x, y) }.let { k -> k to sha(Holdings.block(k, p.holdings).id + "|$n") } }
+        fun stamp(rules: Int) = sha("$rules|${SearchIndex.VERSION}|${io.github.jasondorjeshort.dystopo.areas.TileHash.VERSION}" + units.joinToString("") { (k, s) -> "|$k=$s" })
+        store.put(key, index("of before", "Paradise Inn"), stamp(1), false)
+        assertEquals(1, run(phone).first.built.size)
+        assertEquals(listOf("Paradise"), find("paradise"))
+        assertEquals(stamp(2), store[key]!!.stamp, "the recipe is the phone's own")
+        // Nor are the bytes that were read of a block then.
+        val sizes = LookSizes(null)
+        units[1].let { (k, s) -> sizes.of(k.x, k.y, s) { 1L } }
+        sizes.done()
+        fun bytes(s: LookSizes) = Phone(phone().copies, sizes = s).picked.look(emptyList(), 1L shl 20).plan.shards.single().bytes
+        assertEquals(bytes(LookSizes(null)), bytes(sizes))
+    }
+
+    /** T609: with z14 left out for want of memory the z13 tiles around an area are not all that says what is there: inside it is z12. */
+    @Test
+    fun aShardOfFewerZoomsKeepsThePlacesInsideAnArea() {
+        val ring = Place("Ring", -121.475, 46.786) // 20 km east of Paradise
+        val here = Copy("Paradise tiles").whole(paradise, "Lost Creek").apply { for (z in 10..13) tiles[ring.tile(z)] = tile(ring, z, "Lost Creek") }
+        run({ Phone(listOf(here)) })
+        assertEquals(listOf("Lost Creek", "Lost Creek"), find("lost creek"))
+        val small = ShardStore(File(dir, "small"))
+        val zooms = run({ Phone(listOf(here)) }, Work { it.zooms.dropLast(1) }, small).second.plan.shards.single().zooms
+        assertEquals(listOf(13, 14), zooms.takeLast(2))
+        assertEquals(listOf("Lost Creek", "Lost Creek"), find("lost creek", small))
     }
 
     @Test
@@ -372,7 +421,7 @@ class SearchShardsAppTest {
 
     @Test
     fun aShardTheMemoryDoesNotTakeWholeIsReadAtFewerZooms() {
-        val here = Copy("Paradise tiles").put(paradise)
+        val here = Copy("Paradise tiles").whole(paradise)
         val phone = { Phone(listOf(here)) }
         run(phone, Work { it.zooms.dropLast(1) })
         val sum = store.all().values.single()

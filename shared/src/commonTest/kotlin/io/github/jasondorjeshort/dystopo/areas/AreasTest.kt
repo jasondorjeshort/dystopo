@@ -205,6 +205,14 @@ class AreasTest {
         assertFalse(pins.holds(src, "dem", "v1", 15, fx, fy), "not outside the cover")
         // A cover without versions (a transient pin before T95, or a source never asked) holds nothing at any version.
         assertFalse(AreaPins(listOf(AreaPins.cover(corridor))).holds(src, "dem", "v1", 15, x, y))
+        // T572a: an area in blocks pins what is made from its tiles and no loose map or elevation tile; the versions stay its own.
+        val inBlocks = AreaPins(listOf(AreaPins.cover(corridor)), listOf(mapOf(src to mapOf("dem" to "v1"))), inBlocks = listOf(true))
+        assertFalse(inBlocks.isPinned("$src/dem@v1/15/$x/$y.png") || inBlocks.isPinned("$src/osm/15/$x/$y.pbf"))
+        assertTrue(inBlocks.isPinned("$src/contours-v9/15/$x/$y.pbf") && inBlocks.isPinned("$src/glyphs/a/0-255.pbf"))
+        assertTrue(inBlocks.holds(src, "dem", "v1", 15, x, y))
+        // Asked for by the area, not only viewed deeper inside it.
+        assertTrue(pins.asks("$src/dem@v1/15/$x/$y.png") && pins.isPinned("$src/dem@v1/16/${x * 2}/${y * 2}.png"))
+        assertFalse(pins.asks("$src/dem@v1/16/${x * 2}/${y * 2}.png"))
         assertEquals(Triple(15, x, y), AreaPins.tileOf("$src/dem@v1/15/$x/$y.png"))
         assertEquals(null, AreaPins.tileOf("$src/glyphs/Noto%20Sans%20Regular/0-255.pbf"))
     }

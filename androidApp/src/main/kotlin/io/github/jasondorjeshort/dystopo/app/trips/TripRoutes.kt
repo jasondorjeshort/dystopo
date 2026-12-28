@@ -268,7 +268,7 @@ object TripRoutes {
     /** T130: the trip card's corridor line ([io.github.jasondorjeshort.dystopo.app.areas.TripCorridors.status]) and the trip's areas. */
     fun corridorJson(p: RoutePlan): Map<String, Any?> =
         io.github.jasondorjeshort.dystopo.app.areas.TripCorridors.status(p).json() + mapOf(
-            "areas" to io.github.jasondorjeshort.dystopo.app.areas.Areas.all().filter { it.tripId == p.id }.map { mapOf("id" to it.id, "state" to it.state, "pinned" to it.pinned, "bytes" to it.bytes) },
+            "areas" to io.github.jasondorjeshort.dystopo.app.areas.Areas.all().filter { p.id in io.github.jasondorjeshort.dystopo.app.areas.Areas.tripsFor(it) }.map { mapOf("id" to it.id, "state" to it.state, "pinned" to it.pinned, "bytes" to it.bytes) },
         )
 
     fun planJson(p: RoutePlan, profile: Boolean): Map<String, Any?> {

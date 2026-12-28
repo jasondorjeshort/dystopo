@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.packs
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
 import io.github.jasondorjeshort.dystopo.areas.BlockPick
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.BlockVersion
@@ -302,6 +303,30 @@ class HoldingsTest {
     }
 
     @Test
+    fun theBlocksNameTellsOutdoorsTilesFromTheSameTilesUnmarked() {
+        fun at(rank: Int, key: BlockKey = block, origin: BlockOrigin = BlockOrigin.SOURCE) =
+            HeldBlock.of(key, listOf(HeldPart(BlockCopy("s/osm@1", "s", 11, rank, BlockVersion("1"), 1, origin), BlockTiles().plus(0), setOf("a")))).id
+        // T564's mark comes after the tile: what was read as the public schema until then is read another way.
+        assertTrue(at(BlockPick.RANK_UNKNOWN) != at(BlockPick.RANK_OUTDOORS))
+        assertEquals(at(BlockPick.RANK_UNKNOWN), at(BlockPick.RANK_PUBLIC), "both are read as the public schema")
+        assertEquals(at(BlockPick.RANK_PUBLIC, origin = BlockOrigin.PACK), at(BlockPick.RANK_OUTDOORS, origin = BlockOrigin.PACK), "a map's never changes")
+        val heights = BlockKey(BlockLayer.ELEVATION, 13, block.x shl 2, block.y shl 2)
+        assertEquals(at(13, heights), at(2, heights), "elevation has no schema")
+    }
+
+    @Test
+    fun aTileThatMovesFromOneStoreToTheOtherChangesNoName() {
+        // A source without versions: the loose tiles have their cell's date, the block's file its own.
+        fun part(date: Long, from: Int, to: Int): HeldPart {
+            var t = BlockTiles()
+            for (i in from until to) t = t.plus(i)
+            return HeldPart(BlockCopy("s/osm", "s", t.depth(block), 1, fetchedAtMs = date), t, setOf("area:a"))
+        }
+        val before = HeldBlock.of(block, listOf(part(5, 0, 85))).id
+        for (moved in 1..84) assertEquals(before, HeldBlock.of(block, listOf(part(9, 0, moved), part(5, moved, 85))).id, "$moved in a file fetched later")
+    }
+
+    @Test
     fun anUpdateRunningIsACopyOfItsOwnAndTwoAreasOfOneCopyAreJoined() {
         val old = "s/osm@1" to { _: Int, _: Int, _: Int -> true }
         val dates = mapOf("s/osm@1" to 1L, "s/osm@2" to 2L)
@@ -340,6 +365,29 @@ class HoldingsTest {
         assertEquals(listOf("wide", "cache", "fine"), names(listOf(map("fine", fineBox, 14, 14), cache, map("wide", wideBox, 13, 11))))
     }
 
+    // T572d
+    @Test
+    fun theDepthAtAPointIsTheDeepestZoomAtWhichAHeldTileCountsThere() {
+        fun depth(vararg tiles: Pair<Int, Holdings.PointTile>, inBox: Int? = null, viewedTo: Int = 15, cap: Int = 15) = Holdings.pointDepth(cap, inBox, viewedTo) { tiles.toMap()[it] }
+        val (area, viewed, map, cut) = Holdings.PointTile.entries
+        assertEquals(null, depth())
+        assertEquals(14, depth(inBox = 14))
+        assertEquals(12, depth(inBox = 14, cap = 12))
+        // Past a map's box: the zoom of its tile that reaches the point, and a tile viewed there where it is the deeper.
+        assertEquals(9, depth(9 to map, 8 to map))
+        assertEquals(13, depth(13 to viewed, 9 to map))
+        assertEquals(9, depth(9 to map, 8 to viewed))
+        assertEquals(11, depth(12 to map, inBox = 11), "inside another map: the two are joined at the finer's box")
+        // One its box cuts may hold nothing there: after every other, and only then.
+        assertEquals(8, depth(9 to cut, 8 to viewed))
+        assertEquals(9, depth(9 to cut, 8 to cut))
+        // Inside a coarse map.
+        assertEquals(13, depth(13 to viewed, inBox = 11))
+        assertEquals(15, depth(15 to area, 13 to viewed, inBox = 14))
+        assertEquals(12, depth(13 to viewed, 12 to viewed, inBox = 11, viewedTo = 12))
+        assertEquals(11, depth(13 to viewed, inBox = 11, viewedTo = 12))
+    }
+
     @Test
     fun thePointZoomIsTheDeepestMapHoldingItAndTheOnlineSourceBehindItsInput() {
         assertEquals(14, Holdings.pointZoom(listOf(11, 14), listOf(11, 14), 15, onlineByDepth = false, cap = 14))
@@ -348,6 +396,9 @@ class HoldingsTest {
         assertEquals(14, Holdings.pointZoom(emptyList(), listOf(14), 12, onlineByDepth = false, cap = 14), "past the boxes, inside a map's tiles")
         assertEquals(12, Holdings.pointZoom(emptyList(), emptyList(), 12, onlineByDepth = false, cap = 14))
         assertEquals(null, Holdings.pointZoom(emptyList(), emptyList(), null, onlineByDepth = false, cap = 14))
+        assertEquals(13, Holdings.pointZoom(listOf(11), listOf(11, 14), 12, onlineByDepth = false, cap = 14, held = 13), "T572d: no coarser than what is held at the point")
+        assertEquals(14, Holdings.pointZoom(emptyList(), listOf(14), null, onlineByDepth = false, cap = 14, held = 9), "past the box the windows reach into the map")
+        assertEquals(14, Holdings.pointZoom(emptyList(), emptyList(), null, onlineByDepth = false, cap = 14, held = 15))
         val h = pair(chosenWide = true)
         val on = Online(14, true, true, demMaxZoom = 12)
         assertEquals(14, Holdings.readZoom(h, on, summit.first, summit.second, 14))

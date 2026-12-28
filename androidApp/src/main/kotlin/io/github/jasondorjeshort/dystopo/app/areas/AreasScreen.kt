@@ -18,14 +18,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,6 +34,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +50,8 @@ import io.github.jasondorjeshort.dystopo.app.packs.PackManager
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockState
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.areas.TripCorridor
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
@@ -57,9 +59,11 @@ import io.github.jasondorjeshort.dystopo.render.ContourUnits
 import io.github.jasondorjeshort.dystopo.render.UnitFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory
@@ -69,6 +73,7 @@ import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
+import org.maplibre.geojson.Polygon
 import java.util.Locale
 import kotlin.concurrent.thread
 
@@ -123,7 +128,7 @@ private fun AreasSheet() {
         // T366: every map's outline by its level, read off the UI thread (the list's poll redraws them while it is up)
         if (open) withContext(Dispatchers.IO) { AreaOutlines.showAll(app) } else AreaOutlines.show(emptyList())
         if (!open && AreaPicker.mode != null) AreaPicker.close() // T142: closed from elsewhere (help, settings): the picker goes too
-        if (!open) { Areas.detailSheet = null; Areas.detailChoice = null } // T386: the Detail sheet goes with the list
+        if (!open) Areas.removeAsk = null // T576
     }
     if (!open) return
     // T142: drawing, around a point and a country's summary are a card over the map; the country list is a sheet of its own.
@@ -184,17 +189,15 @@ internal fun rowAction(row: OfflineMapList.Row, action: String, inputs: OfflineM
         io.github.jasondorjeshort.dystopo.app.storage.StorageUi.visible = true
         return
     }
-    if (action == DETAIL) { // T386: the row's sheet opens, or closes (on the UI thread)
-        Areas.detailChoice = null
-        Areas.detailSheet = row.recordId?.takeIf { it != Areas.detailSheet }
-        return
-    }
     if (action == OfflineMapList.REMOVE) removing(row.id, true)
+    AreaPicker.editRefused = null // T575
     thread(name = "dystopo-offline-map-row") {
         val result = runCatching { runRowAction(row, action, inputs ?: OfflineMapList.Inputs(), app) }
         result.exceptionOrNull()?.let { android.util.Log.w(Areas.TAG, "${row.id}: $action failed", it) }
         app.map.onMain {
             if (action == OfflineMapList.REMOVE) removing(row.id, false)
+            // T573a: the row stands as it did, so it cannot say why.
+            result.exceptionOrNull()?.message?.takeIf { it == NOTHING_CHANGED }?.let { android.widget.Toast.makeText(app, it, android.widget.Toast.LENGTH_LONG).show() }
             done()
         }
     }
@@ -258,19 +261,20 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
         if (renaming == null) Row(verticalAlignment = Alignment.CenterVertically) {
             // T421: an app row's long title ("Seen from the Horizon view, 30 km around <place>") wraps, so the place shows
             BasicText(row.name, Modifier.weight(1f), style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold), maxLines = if (row.section == OfflineMapList.Section.APP) 3 else 1, overflow = TextOverflow.Ellipsis)
-            BasicText(row.state, style = TextStyle(color = toneColor(row.tone), fontSize = 13.sp, fontWeight = FontWeight.Bold))
             BasicText(if (open) " ▾" else " ▸", style = TextStyle(color = Muted, fontSize = 13.sp)) // T221: the row opens
         }
         Row(verticalAlignment = Alignment.CenterVertically) { // T366: the level's swatch and name, then the size
             row.level?.let { LevelSwatch(it); BasicText("${it.label} · ", style = TextStyle(color = Muted, fontSize = 12.sp)) }
             BasicText(row.sizeLine ?: OfflineMapList.sizeText(row.bytes), style = TextStyle(color = Muted, fontSize = 12.sp)) // T434: an offer's size to get
         }
+        // T576: on a line of its own, so a longer one never squeezes the name
+        row.stateLine?.let { BasicText(it, style = TextStyle(color = toneColor(row.tone), fontSize = 13.sp, fontWeight = FontWeight.Bold)) }
         // T342: "Use on this phone" on every map that opens, so whether it is used shows without opening the row.
         row.off?.let { off -> UseOnPhone(row.id, off, help) { onAction(USE_ON_PHONE) } }
-        // T386: the row's Detail sheet in place of its lines and actions while it is open
-        val sheet = row.recordId?.takeIf { open && it == Areas.detailSheet }
-        if (sheet != null) DetailSheet(sheet)
-        if (open && sheet == null) {
+        // T576: Remove's question in place of the row's lines and actions while it is asked
+        val asks = row.recordId?.takeIf { open && it == Areas.removeAsk && OfflineMapList.asksBeforeRemove(row) }
+        if (asks != null) RemoveAsk(asks, row.name) { onAction(OfflineMapList.REMOVE) }
+        if (open && asks == null) {
             for (line in row.detail) {
                 if (line == OfflineMapList.STARTS_HERE) Row(verticalAlignment = Alignment.CenterVertically) { // T361; T366: never cut
                     BasicText(line, Modifier.weight(1f, fill = false), style = TextStyle(color = Muted, fontSize = 12.sp))
@@ -280,7 +284,7 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 for (a in row.actions) when (a) {
                     OfflineMapList.RENAME -> Action(a) { renaming = row.name }
-                    OfflineMapList.REMOVE -> Action(a, Color(0xFFD73027)) { onAction(a) }
+                    OfflineMapList.REMOVE -> Action(a, Color(0xFFD73027)) { if (OfflineMapList.asksBeforeRemove(row)) Areas.removeAsk = row.recordId else onAction(a) } // T576
                     OfflineMapList.DISMISS -> Action(a, Muted) { onAction(a) }
                     OfflineMapList.START_HERE -> Row(verticalAlignment = Alignment.CenterVertically) { // T361
                         Action(a) { onAction(a) }
@@ -289,104 +293,42 @@ internal fun MapRow(row: OfflineMapList.Row, open: Boolean, help: Boolean = fals
                     else -> Action(a) { onAction(a) }
                 }
             }
+            AreaPicker.editRefused?.takeIf { it.first == row.id }?.let { (_, why) -> // T575
+                BasicText(why, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = Color(0xFFB0302A), fontSize = 13.sp))
+            }
         }
     }
 }
 
-// T386
+// T576
 /**
- * T386: an area row's Detail sheet, under its actions: the three details (Less, Medium, Full, named as everywhere,
- * [detailLabel]) each with its size and the change against today's ([AreaDownload.detailOptions], read off the UI thread),
- * Less saying that search finds fewer places there; a choice other than today's shows what it asks ([AreaDownload.DetailOption.confirm],
- * or the cap's or the budget's refusal with no Start): Lower (or Drop the download), or Start now and Later for a raise, and
- * Cancel. The change runs on a worker ([AreaDownload.changeDetail]); the sheet closes when it is made. `POST /areas/ui?sheet=<id>`
- * opens it and `choose=less|medium|full` picks a choice, for frames.
+ * T576 (ADR 0089, ADR 0031): Remove's question on an area's row, with what it frees and what stays ([removeFigure], worked out off the UI thread,
+ * once, and again when the list of areas changed, [figureFrom], or the blocks did, [followFigure]). The first figure is spoken, a later one only shown. Remove never waits for the figure. `POST /areas/ui?remove=<id>` asks it, for frames.
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun DetailSheet(id: String) {
-    var options by remember(id) { mutableStateOf<List<AreaDownload.DetailOption>?>(null) }
-    var error by remember(id) { mutableStateOf<String?>(null) }
-    var busy by remember(id) { mutableStateOf(false) }
-    LaunchedEffect(id, Areas.list) {
-        withContext(Dispatchers.IO) { runCatching { AreaDownload.detailOptions(id) } }
-            .onSuccess { options = it; error = null }.onFailure { if (!busy) error = it.message }
+private fun RemoveAsk(id: String, name: String, onRemove: () -> Unit) {
+    var line by remember(id) { mutableStateOf(RemoveFigure.WORKING) }
+    var told by remember(id) { mutableStateOf(0) }
+    val all = Areas.list
+    LaunchedEffect(remember(all, id) { figureFrom(all, id) }) {
+        val blocks = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get().blocks
+        followFigure({ blocks.changes }, {
+            withContext(Dispatchers.IO) {
+                runCatching { Areas.get(id)?.let { Areas.removeFigure(it).line } }.onFailure { android.util.Log.w(Areas.TAG, "$id: no figure", it) }.getOrNull() ?: RemoveFigure.UNKNOWN
+            }
+        }) { if (it != line) { line = it; told++ } }
     }
-    val chosen = options?.firstOrNull { it.detail.key == Areas.detailChoice && !it.now }
-    fun run(start: Boolean) {
-        val o = chosen ?: return
-        busy = true
-        thread(name = "dystopo-area-detail") {
-            val r = runCatching { AreaDownload.changeDetail(id, o.detail, start) }
-            DystopoApp.instance.map.onMain {
-                busy = false
-                r.onSuccess { Areas.detailChoice = null; Areas.detailSheet = null }.onFailure { error = it.message }
-            }
-        }
-    }
-    Column(
-        Modifier.fillMaxWidth().border(1.dp, Color(0xFFE2D8C6), RoundedCornerShape(8.dp)).padding(10.dp).testTag("detailSheet:$id"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            BasicText(DETAIL, Modifier.weight(1f, fill = false), style = TextStyle(color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold))
-            HelpIcon("areas.detail", flat = true) // [DETAIL_HELP_KEY]
-            Box(Modifier.weight(1f))
-            Action(CLOSE) { Areas.detailChoice = null; Areas.detailSheet = null }
-        }
-        BasicText(DETAIL_INTRO, style = TextStyle(color = Muted, fontSize = 12.sp))
-        error?.let { BasicText(it, style = TextStyle(color = Color(0xFFB0302A), fontSize = 12.sp)) }
-        val opts = options
-        if (opts == null && error == null) BasicText(DETAIL_SIZING, style = TextStyle(color = Muted, fontSize = 12.sp))
-        opts?.forEach { o ->
-            val selected = if (chosen != null) o === chosen else o.now
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .selectable(selected = selected, enabled = !busy, role = androidx.compose.ui.semantics.Role.RadioButton) { Areas.detailChoice = if (o.now) null else o.detail.key }
-                    .testTag("detail:${o.detail.key}"),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Box(Modifier.size(20.dp).border(2.dp, if (selected) Teal else Muted, CircleShape).padding(4.dp)) {
-                    if (selected) Box(Modifier.fillMaxSize().background(Teal, CircleShape))
-                }
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        LevelSwatch(DetailOutline.levelOf(o.change.target.maxZoom, o.change.target.demMaxZoom ?: o.change.target.maxZoom))
-                        BasicText(o.label, style = TextStyle(color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold))
-                    }
-                    BasicText(o.line, style = TextStyle(color = Muted, fontSize = 12.sp))
-                    o.note?.let { BasicText(it, style = TextStyle(color = Muted, fontSize = 12.sp)) }
-                }
-            }
-        }
-        chosen?.let { o ->
-            BasicText(o.refusal ?: o.confirm.orEmpty(), style = TextStyle(color = if (o.refusal != null) Color(0xFFB0302A) else Ink, fontSize = 13.sp))
-            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (o.refusal == null && !busy) {
-                    if (o.change.raise) {
-                        Action(START_NOW) { run(start = true) }
-                        Action(LATER) { run(start = false) }
-                    } else Action(if (o.change.target.id == o.change.held.id) DROP_DOWNLOAD else LOWER) { run(start = true) }
-                }
-                Action(CANCEL, Muted) { Areas.detailChoice = null }
-            }
+    Column(Modifier.fillMaxWidth().testTag("removeAsk:$id"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        BasicText(RemoveFigure.question(name), style = TextStyle(color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold))
+        BasicText(line, Modifier.semantics { if (told <= 1) liveRegion = LiveRegionMode.Polite }, style = TextStyle(color = Muted, fontSize = 13.sp))
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Action(OfflineMapList.REMOVE, Color(0xFFD73027)) { Areas.removeAsk = null; onRemove() }
+            Action(CANCEL, Muted) { Areas.removeAsk = null }
         }
     }
 }
-
-/** T386 (ADR 0031): the sheet's close, and its line while the sizes are worked out. */
-internal const val CLOSE = "Close"
-internal const val DETAIL_SIZING = "Working out the sizes"
-
-/** T386 (ADR 0031): the Detail sheet's help, beside its title. */
-internal const val DETAIL_HELP_KEY = "areas.detail"
-internal val DETAIL_HELP: List<HelpText> = listOf(
-    HelpText("areas.detail", DETAIL,"${io.github.jasondorjeshort.dystopo.app.firstrun.Screens.OFFLINE_MAPS}, a drawn area's row, Detail", show = { Areas.screenOpen = true }) {
-        "Detail changes how much of a saved area is kept, and keeps its shape. Less detail frees space at once; more detail downloads " +
-            "only what it adds, now or later. Search finds fewer places at less detail."
-    },
-)
-// end T386
+// end T576
 
 /**
  * T342: the row's switch, "Use on this phone", on by default; the whole line toggles it (a 48 dp target, role Switch). Off, the
@@ -420,8 +362,11 @@ private fun UseOnPhone(id: String, off: Boolean, help: Boolean, onToggle: () -> 
  * casing) in the palette of the map's style; the Offline maps rows and the picker card's key. Decorative: the name beside it says it.
  */
 @Composable
-internal fun LevelSwatch(level: DetailOutline.Level, night: Boolean = AppSettings.mapOptions.night) {
-    val look = DetailOutline.look(level, night)
+internal fun LevelSwatch(level: DetailOutline.Level, night: Boolean = AppSettings.mapOptions.night) = LookSwatch(DetailOutline.look(level, night), night)
+
+/** T575: the same of any look. */
+@Composable
+internal fun LookSwatch(look: DetailOutline.Look, night: Boolean) {
     val colour = Color(android.graphics.Color.parseColor(look.colour))
     val paper = Color(android.graphics.Color.parseColor(DetailOutline.paper(night)))
     androidx.compose.foundation.Canvas(Modifier.padding(end = 6.dp).size(width = 28.dp, height = 12.dp).background(paper, RoundedCornerShape(3.dp))) {
@@ -429,8 +374,8 @@ internal fun LevelSwatch(level: DetailOutline.Level, night: Boolean = AppSetting
         val y = size.height / 2
         val cap = if (look.dots) androidx.compose.ui.graphics.StrokeCap.Round else androidx.compose.ui.graphics.StrokeCap.Butt
         val effect = look.dash?.let { d -> androidx.compose.ui.graphics.PathEffect.dashPathEffect(d.map { (it * w).coerceAtLeast(0.01f) }.toFloatArray()) }
-        if (level == DetailOutline.Level.DRAFT) drawRect(colour.copy(alpha = look.fill), size = size)
-        drawLine(colour, androidx.compose.ui.geometry.Offset(3.dp.toPx(), y), androidx.compose.ui.geometry.Offset(size.width - 3.dp.toPx(), y), strokeWidth = w, cap = cap, pathEffect = effect)
+        if (look.fill > 0f) drawRect(colour.copy(alpha = look.fill), size = size)
+        if (look.width > 0f) drawLine(colour, androidx.compose.ui.geometry.Offset(3.dp.toPx(), y), androidx.compose.ui.geometry.Offset(size.width - 3.dp.toPx(), y), strokeWidth = w, cap = cap, pathEffect = effect)
     }
 }
 
@@ -462,7 +407,8 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
     }
     val service = io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app)
     val counted = records.filter { it.pack == null && it.opaque == null }.associate { it.id to Areas.coverage(it) }
-    val older = records.associate { it.id to Areas.older(it) }
+    val standings = records.mapNotNull { r -> Areas.standing(r)?.let { r.id to it } }.toMap() // T573a
+    val older = records.associate { it.id to (outdatedBy(standings[it.id]) ?: Areas.older(it)) }
     // T413: an area behind only in its elevation, with no elevation update under way (counted from the coverage just read)
     // T416: and, while the index is built, one an earlier whole-area run stopped (its vector tiles counted when its Update starts)
     val indexing = !service.cache.ready
@@ -470,12 +416,15 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         !AreaDownload.updatingElevation(r.id) &&
             (AreaDownload.elevationOnly(r, counted[r.id], older = older[r.id]) || behindWhileCounting(r, older[r.id], indexing))
     }.map { it.id }.toSet()
+    val tidying = records.map { it.id }.filterTo(HashSet()) { io.github.jasondorjeshort.dystopo.app.blocks.BlockMigration.pending(it) } // T573a
+    val (queued, cut) = OfflineMapList.waits(AreaDownload.queued, records, tidying)
     return OfflineMapList.Inputs(
         packs = packs, records = records, removals = Areas.removals,
-        coverage = counted.mapValues { (_, c) -> (c["share"] as? Number)?.toDouble() },
+        coverage = counted.mapValues { (_, c) -> (c["share"] as? Number)?.toDouble() } +
+            records.filter { it.id in counted && !it.isWhole && it.raise == null && !Areas.peakNames(it) }.associate { it.id to Areas.savedShare(it) }, // T573b
         jobs = manager.downloads.snapshot().mapNotNull { OfflineMapList.Job.of(it) },
         regionJob = runCatching { OfflineMapList.RegionJob.of(service.region.json(), now) }.getOrNull(),
-        areaJob = AreaDownload.job?.let { j -> OfflineMapList.AreaJob(j.id, j.running, (j.json()["percent"] as? Number)?.toDouble(), j.isNew) },
+        areaJob = AreaDownload.job?.let { j -> OfflineMapList.AreaJob(j.id, j.running, (j.json()["percent"] as? Number)?.toDouble(), j.isNew, wasDone = j.stateBefore == "done") },
         queued = TripCorridors.queued,
         catalog = runCatching { manager.catalogClient.rows() }.getOrDefault(emptyList()).associate { it.pack.name to it.status },
         older = records.mapNotNull { r -> if (older[r.id].isNullOrEmpty()) null else r.id to Areas.fromOtherSource(r) }.toMap(),
@@ -484,7 +433,7 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         off = manager.offNames(), // T342
         lowerings = Areas.lowerings, // T386
         raiseBytes = records.filter { it.raise != null }.associate { r -> r.id to (Areas.raiseManifest(r.id)?.bytes ?: 0L) }, // T386
-        areaQueued = AreaDownload.queued.toSet(), // T406
+        areaQueued = queued, areaCut = cut, tidying = tidying, opensAt = AreaLoop.opensAt, stopped = AreaLoop.isStopped, trouble = AreaLoop.trouble, // T406, T573a
         elevationBehind = behind, // T413
         trip = AheadPrefetch.held(), // T421
         worldBytes = io.github.jasondorjeshort.dystopo.app.firstrun.WorldOverview.storedBytes(app.filesDir).takeIf { it > 0 }, // T421
@@ -493,10 +442,12 @@ internal fun offlineMapInputs(app: DystopoApp = DystopoApp.instance): OfflineMap
         // T434: the roads rows (those being removed too) and the countries an area touches without one
         roads = RoadsRows.rows(records + Areas.removals.map { it.record }).associate { (r, c) -> r.id to c.name },
         roadsOffers = runCatching { RoadsRows.offers(records) }.getOrDefault(emptyList()),
-        current = records.mapNotNull { r -> Areas.placesCurrent(r)?.let { r.id to it } }.toMap(), // T443c: "N of M places current"
         refreshDays = AutoRefresh.waiting(), // T443d: "Updating over about N days" with Update now
         routeBuilds = io.github.jasondorjeshort.dystopo.app.settings.BackgroundWorkState.rowRoutes(app, records), // T473; T478: every held area's routes state
         byItself = continuesByItself(android.os.Build.VERSION.SDK_INT, DownloadJobService.heldBy(app) != null), // T508
+        standings = standings, // T573a
+        ofTrips = records.filter(Areas::isTrips).associate { it.id to Areas.tripsFor(it) }, // T573c
+        public = service.fetcher?.server == io.github.jasondorjeshort.dystopo.app.online.DirectSources.SERVER, // T573b
     )
 }
 
@@ -538,13 +489,17 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
             app.map.onMain { Areas.screenOpen = false; io.github.jasondorjeshort.dystopo.app.storage.StorageUi.visible = true }
             linkedMapOf("storage" to true)
         }
-        // T386: Detail opens the row's sheet (`POST /areas/{id}/detail` makes the change); Start begins a raise that waits.
-        DETAIL -> {
-            val id = record().id
-            app.map.onMain { Areas.detailOpen = Areas.detailOpen + id; Areas.detailChoice = null; Areas.detailSheet = id }
-            linkedMapOf("sheet" to id)
-        }
+        // T386: Start begins a raise that waits.
         OfflineMapList.START -> AreaDownload.startRaise(record().id)
+        OfflineMapList.EDIT_SHAPE -> try { // T575: why not is said on the row
+            AreaPicker.editRefused = null
+            if (row.recordId == null) throw IllegalStateException(EDIT_PACK)
+            AreaPicker.startEdit(record().id)
+            linkedMapOf("editing" to row.recordId)
+        } catch (e: RuntimeException) {
+            AreaPicker.editRefused = row.id to e.message.orEmpty()
+            throw e
+        }
         OfflineMapList.REMOVE -> {
             val plan = OfflineMapList.removePlan(row, inputs) ?: throw IllegalStateException("${row.id} offers no Remove")
             val out = linkedMapOf<String, Any?>("plan" to plan.toString())
@@ -557,9 +512,8 @@ internal fun runRowAction(row: OfflineMapList.Row, action: String, inputs: Offli
             plan.dismissRegion?.let { region.dismiss(it) }
             out
         }
-        // T417 (ADR 0074): an area in parts: the tap starts its next part, one download (queued behind another as Update is)
-        // T464 (ADR 0074's amendment): Continue (Continue part k) goes on from where the 50 MB stopped it, as a new download
-        else -> if (action.startsWith(OfflineMapList.DOWNLOAD_PART) || action.startsWith(OfflineMapList.UPDATE_PART) || action.startsWith(OfflineMapList.CONTINUE)) AreaDownload.startOrQueue(record())
+        // T464 (ADR 0074's amendment): Continue goes on from where the limit of one tap stopped it, as a new download
+        else -> if (action.startsWith(OfflineMapList.CONTINUE)) AreaDownload.startOrQueue(record())
             // T434 (ADR 0073): a roads row offered: Get records it and starts it (queued behind a download running)
             else if (action.startsWith(OfflineMapList.ROADS_GET) && row.id.startsWith(OfflineMapList.ROADS_OFFER)) RoadsRows.get(row.id.removePrefix(OfflineMapList.ROADS_OFFER))
             else throw IllegalArgumentException("'$action' is the sheet's own (Rename: POST /areas/{id}/rename)")
@@ -696,14 +650,14 @@ internal val AREAS_HELP: List<HelpText> = run {
     val show = { Areas.screenOpen = true }
     listOf(
         HelpText("areas.offline", io.github.jasondorjeshort.dystopo.app.firstrun.Screens.OFFLINE_MAPS, "${io.github.jasondorjeshort.dystopo.app.firstrun.Screens.OFFLINE_MAPS} (${io.github.jasondorjeshort.dystopo.app.firstrun.Screens.SETTINGS} › ${io.github.jasondorjeshort.dystopo.app.firstrun.Screens.DATA_AND_STORAGE}, or the chip on the map)", show = show) {
-            "Offline maps keep the map on this phone for use with no signal. A map from your server or a file, or one downloaded " +
-                "with routing, stays until you remove it. A drawn area, a country or a trip's map counts in a budget of " +
+            "Offline maps keep the map on this phone for use with no signal. A map from your server or a file, or one that reads " +
+                "Never cleared, stays until you remove it. A drawn area, a country or a trip's map counts in a budget of " +
                 "${io.github.jasondorjeshort.dystopo.app.storage.Storage.sizeLabel(AppSettings.pinnedCacheMb)}, set in ${io.github.jasondorjeshort.dystopo.app.firstrun.Screens.SETTINGS} › ${io.github.jasondorjeshort.dystopo.app.firstrun.Screens.STORAGE}; one that reads May be cleared goes first when space runs short."
         },
         HelpText("areas.corridor", "Corridors", "${io.github.jasondorjeshort.dystopo.app.firstrun.Screens.OFFLINE_MAPS}, the line under the title", show = show) { units ->
             corridorHelp(AppSettings.tripCorridorM, units)
         },
-    ) + START_HERE_HELP + DETAIL_HELP // T361; T386
+    ) + START_HERE_HELP // T361
 }
 
 /**
@@ -737,9 +691,14 @@ private fun Action(text: String, color: Color = Link, onClick: () -> Unit) {
  * only filled shape). One casing and one line layer per level, coarse first and the finest on top (a map not used under all),
  * so where two edges coincide the finer covers the coarser. A label rides each outline: the level's name and the map's where
  * it fits, else the level's name alone, the finest placed first where labels collide. [levelsIn] gives the picker's key.
+ *
+ * T576: the squares of an area that could not be fetched ([heldSquares]) are tinted under the outlines; a tap on one opens the area's row,
+ * where Retry is.
  */
 object AreaOutlines {
     private const val SOURCE = "dystopo-areas"
+    private const val HELD = "dystopo-areas-held"
+    private const val HELD_LINE = "dystopo-areas-held-line"
     private const val LABEL = "dystopo-areas-label"
     private const val LABEL_SHORT = "dystopo-areas-label-short"
     private fun casingId(l: DetailOutline.Level) = "dystopo-areas-casing-${l.key}"
@@ -751,6 +710,11 @@ object AreaOutlines {
     private var view: MapView? = null
     private val styleListener = MapView.OnDidFinishLoadingStyleListener { install() }
     @Volatile private var data: FeatureCollection = FeatureCollection.fromFeatures(emptyList())
+    // T576
+    @Volatile private var heldData: FeatureCollection = FeatureCollection.fromFeatures(emptyList())
+    private var clickMap: MapLibreMap? = null
+    private val click = MapLibreMap.OnMapClickListener { p -> openHeld(p) }
+    // end T576
     @Volatile var features = 0
         private set
 
@@ -764,7 +728,20 @@ object AreaOutlines {
         view = mapView
         styledNight = null
         mapView.addOnDidFinishLoadingStyleListener(styleListener)
+        clickMap?.removeOnMapClickListener(click)
+        mapView.getMapAsync { map -> if (view === mapView) { map.addOnMapClickListener(click); clickMap = map } } // T576
         install()
+    }
+
+    /** T576: a tap on a square that could not be fetched opens its area's row in the list; not while a card of the picker is up. */
+    private fun openHeld(p: org.maplibre.android.geometry.LatLng): Boolean {
+        val map = clickMap ?: return false
+        if (heldData.features().isNullOrEmpty() || AreaPicker.mode != null) return false
+        val id = runCatching { map.queryRenderedFeatures(map.projection.toScreenLocation(p), HELD) }.getOrNull()?.firstOrNull()?.getStringProperty("id") ?: return false
+        Areas.detailOpen = Areas.detailOpen + id
+        Areas.rowWanted = id
+        Areas.screenOpen = true
+        return true
     }
 
     /** T136: the ids drawn now (empty while the sheet is closed). */
@@ -778,7 +755,13 @@ object AreaOutlines {
      * Every outline of [records] and of [rows]' packs with no record ([packBoxes]), each by its row's level ([OfflineMapList.Row.level]:
      * a record by the row that shows it, the pack's row for a record naming a pack; a record with no row by its own zooms).
      */
-    fun show(records: List<Areas.Record>, rows: List<OfflineMapList.Row> = emptyList()) {
+    fun show(records: List<Areas.Record>, rows: List<OfflineMapList.Row> = emptyList(), held: Map<String, List<PackBounds>> = emptyMap()) {
+        heldData = FeatureCollection.fromFeatures(held.flatMap { (id, boxes) -> // T576
+            boxes.map { b ->
+                val ring = listOf(b.minLon to b.minLat, b.maxLon to b.minLat, b.maxLon to b.maxLat, b.minLon to b.maxLat, b.minLon to b.minLat)
+                Feature.fromGeometry(Polygon.fromLngLats(listOf(ring.map { (x, y) -> Point.fromLngLat(x, y) }))).apply { addStringProperty("id", id) }
+            }
+        })
         drawn = records.map { it.id }.toSet()
         val fs = ArrayList<Feature>()
         val kept = ArrayList<Pair<DetailOutline.Level, PackBounds>>()
@@ -837,8 +820,9 @@ object AreaOutlines {
      */
     fun showAll(app: DystopoApp = DystopoApp.instance) {
         val records = Areas.list
-        val rows = runCatching { OfflineMapList.rows(offlineMapInputs(app).copy(records = records, removals = Areas.removals)) }.getOrDefault(emptyList())
-        show(records, rows)
+        val inputs = runCatching { offlineMapInputs(app) }.getOrNull()
+        val rows = runCatching { inputs?.let { OfflineMapList.rows(it.copy(records = records, removals = Areas.removals)) } }.getOrNull().orEmpty()
+        show(records, rows, inputs?.let(::heldOf).orEmpty())
     }
 
     /** T366: the levels of the outlines that cross [box] (the view), for the picker card's key. */
@@ -884,7 +868,7 @@ object AreaOutlines {
             linkedMapOf("id" to r.id, "drawn" to (r.id in shown), "parts" to parts.size, "holes" to parts.sumOf { it.second.size }, "points" to s.rings.sumOf { it.size })
         }
         val levels = shapes.groupingBy { it.first.key }.eachCount()
-        return linkedMapOf("features" to features, "packBoxes" to boxes, "corridors" to corridors, "polygons" to polygons, "levels" to levels, "night" to styledNight)
+        return linkedMapOf("features" to features, "packBoxes" to boxes, "corridors" to corridors, "polygons" to polygons, "levels" to levels, "night" to styledNight, "heldSquares" to heldData.features()?.size)
     }
 
     private fun install() {
@@ -894,6 +878,9 @@ object AreaOutlines {
 
     private fun addTo(style: Style) {
         if (style.getSource(SOURCE) == null) {
+            style.addSource(GeoJsonSource(HELD, heldData)) // T576
+            style.addLayer(FillLayer(HELD, HELD))
+            style.addLayer(LineLayer(HELD_LINE, HELD))
             style.addSource(GeoJsonSource(SOURCE, data))
             for (l in DRAWN) {
                 val only = Expression.eq(Expression.get("level"), Expression.literal(l.key))
@@ -910,6 +897,9 @@ object AreaOutlines {
 
     /** T366: the layers' looks in the palette of [night]. */
     private fun style(style: Style, night: Boolean) {
+        val failed = if (night) "#FF8A80" else "#B0302A" // T576
+        style.getLayer(HELD)?.setProperties(PropertyFactory.fillColor(failed), PropertyFactory.fillOpacity(0.22f))
+        style.getLayer(HELD_LINE)?.setProperties(PropertyFactory.lineColor(failed), PropertyFactory.lineWidth(1.5f))
         val paper = DetailOutline.paper(night)
         for (l in DRAWN) {
             val look = DetailOutline.look(l, night)
@@ -947,9 +937,36 @@ object AreaOutlines {
             val night = AppSettings.mapOptions.night
             if (styledNight != night && style.getSource(SOURCE) != null) { style(style, night); styledNight = night }
             (style.getSource(SOURCE) as? GeoJsonSource)?.setGeoJson(data)
+            (style.getSource(HELD) as? GeoJsonSource)?.setGeoJson(heldData) // T576
         }
     }
 }
+
+// T576
+/** T576: per area whose row says that places could not be fetched, their squares ([heldSquares]). Waits for the area list's lock: not on the UI thread. */
+internal fun heldOf(
+    i: OfflineMapList.Inputs, blocks: (String) -> List<io.github.jasondorjeshort.dystopo.areas.BlockNeed> = AreaLoop::blocksOf, isHeldBack: (BlockKey) -> Boolean = AreaLoop::isHeldBack,
+): Map<String, List<PackBounds>> = i.standings.filterValues { it.heldBack > 0 }.keys.associateWith { id ->
+    heldSquares(blocks(id).filter { it.state != BlockState.MET && isHeldBack(it.key) }.map { it.key })
+}
+
+/** T576: the squares of [keys], map and elevation alike, each row's neighbours joined, so that a large failure is a few boxes. Pure, tested. */
+internal fun heldSquares(keys: Collection<BlockKey>): List<PackBounds> {
+    val out = ArrayList<PackBounds>()
+    for ((at, xs) in keys.groupBy({ it.z to it.y }, { it.x })) {
+        val (z, y) = at
+        fun lon(x: Int) = x.toDouble() / (1 shl z) * 360 - 180
+        fun lat(row: Int) = Math.toDegrees(kotlin.math.atan(kotlin.math.sinh(Math.PI * (1 - 2.0 * row / (1 shl z)))))
+        val sorted = xs.distinct().sorted()
+        var from = sorted.first()
+        for ((k, x) in sorted.withIndex()) if (sorted.getOrNull(k + 1) != x + 1) {
+            out += PackBounds(lon(from), lat(y + 1), lon(x + 1), lat(y))
+            from = sorted.getOrNull(k + 1) ?: 0
+        }
+    }
+    return out
+}
+// end T576
 
 /**
  * T140: [rings] (even-odd, never overlapping) as the polygons a map draws: each outer ring with the holes directly in it

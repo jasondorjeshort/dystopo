@@ -185,6 +185,9 @@ class PackManager private constructor(private val app: DystopoApp) {
             val next = list().map { it.info }.firstOrNull { it.name != name && it.usable }?.name
             if (next != null) PackSet.storeActive(roots(), next) else File(packsDir, PackSet.ACTIVE_FILE).delete()
         }
+        // T573a: the areas beside it go by their blocks from now on. Before its files go: a mark too many says what is so.
+        val ground = pack?.let { p -> list().firstOrNull { it.info.name == p.name }?.info?.let { listOfNotNull(it.dem?.bounds, it.vector?.bounds) } }.orEmpty()
+        ground.forEach { io.github.jasondorjeshort.dystopo.app.areas.Areas.mapGoes(it) }
         // T41: close it first (the map keeps every other pack), then delete.
         if (wasInUse) app.reload(skip = setOf(name))
         // T41: the search index next to the vector archive goes too (T39 left it behind).

@@ -16,7 +16,7 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   shows it on the map like a long-press pair would. 200 with the route, 422 with `error` and
  *   `message` when there is none (off the network, not connected), 503 while the graph is not ready. T255: a failure's
  *   `reason` is the ends' coverage (`vector`, `tiles-only`, `no-map`); at an end no vector archive covers, the card's
- *   "Routes need an offline map here" line, 422 even while a graph elsewhere is not ready (`empty_graph`). T119: it answers
+ *   "Routes need an offline map or a downloaded area here" line, 422 even while a graph elsewhere is not ready (`empty_graph`). T119: it answers
  *   once the route is the session's (`RouteSession.plan` publishes it on the main thread before returning), so a
  *   request right after it (`GET /route`, `GET /nav/directions?route=current`, `POST /nav/start?route=current`) has it.
  *   T108: `mode=crow` is the straight line with the DEM pack's heights (no graph, never 503); its `route` has
@@ -62,7 +62,8 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   <n> MB ..."); still building, `reason` `roads-building`. `POST /route/tryagain[?wait=1]` is the card's Try again (B's refusal
  *   asked again now), `POST /route/roads/get` the card's Get (each offered row fetched; answers what started). `GET /route/status`
  *   `longRoutes`: the last join (`how` `joined|joined-after-local|local`, `apart`, `maps`, `details`, `bOpenMs`, `prepMs`,
- *   `routeMs`, `result`, `layers`, `join`). `GET /nav` `options` has `approximateAlongM`, `approximateOffRouteM` (150),
+ *   `routeMs`, `result`, `layers`, `join`; T578d: `room`, what it asked of the heap, and `memoryShort`; `POST /route` answers 422 with
+ *   `reason` `memory`, and with `routeStays`, the id, where the card keeps the route it had). `GET /nav` `options` has `approximateAlongM`, `approximateOffRouteM` (150),
  *   `approximateBackOnRouteM` (100) and `offRouteMNow`; `GET /nav/speech` has `skippedOnRoads`.
  * - T465 (the owner's report on v0.1.54): a drive's end on no map joins B by a straight line (`join.endMap` or `startMap`
  *   `no map`, the card's "No map is downloaded at the end; ..."). A walk, hike or bike route whose ends lie on maps apart (or one
@@ -94,25 +95,29 @@ import io.github.jasondorjeshort.dystopo.routing.TripKind
  *   area marked cancelled or refused at its stamp (`state` the mark, `done` and `of` null); `owed` (each area whose graph is
  *   missing or stale: `area`, `name`, `why`) and `marks` (each area's mark: `mark` `built|cancelled|refused`, `current` at its
  *   stamp). `areaRouting.areas[].userCancelled` marks a build the user cancelled. While a route waits for an area's graph the
- *   card reads "Building routes for <area>: N of M" in place of "Planning..."; a route found past the wait on discs while the
+ *   card reads "Building routes for <area>: N of M" in place of "Planning the route..."; a route found past the wait on discs while the
  *   graph builds reads "Routes in <area> are still being built; this route uses the roads near each end".
  * - T578a (ADR 0089 item 11: one routing piece a map block, shared by every area and map over it): `GET /route/status` `pieces` is
  *   the store (`dir`, `blocks`, `files`, `bytes`) and this process's work: `built`, `builtMs`, `lastBuilt` (the last blocks, `11/x/y`),
- *   `adopted`, `adoptedMs` (taken over from a graph file of an earlier release or one shipped with a map, not built), and `holes`
+ *   `adopted`, `adoptedMs` (taken over from a graph file of an earlier release or one shipped with a map, not built), T583a: `fetched`,
+ *   `fetchedMs`, `lastFetched` (those the server had ready) and `server` (null without one: `down`, its `asks` by answer, `inFlight`,
+ *   `pausedMs`, `without`, `why`; `docs/reference/android-debug-routes.md` names the answers), and `holes`
  *   (the pieces routes found gone, replaced or damaged, with why; healed by the next route's check). Each pack's `pieces` has its
- *   own `built`, `adopted` and `peakPieceBytes`, its `progress` counts `pieces`; packs and areas have `lookMs`, the look at what there is; `areaRouting.areas[].partitions` has `count` (the
- *   area's blocks), `current`, `built`, `adopted`, `answering` (the blocks a route can use now) and `resumedFrom` (current before
+ *   own `built`, `adopted`, `fetched` and `peakPieceBytes`, its `progress` counts `pieces`; packs and areas have `lookMs`, the look at what there is; `areaRouting.areas[].partitions` has `count` (the
+ *   area's blocks), `current`, `built`, `adopted`, `fetched`, `answering` (the blocks a route can use now) and `resumedFrom` (current before
  *   this run). `POST /route/build` and `/route/areas/reset?files=1` delete the pieces of the blocks concerned, also a neighbour's.
  * - T578b: a route builds its own pieces first (`RouteAsk`). `pieces.ask` is the last such ask (`status` as a build's, `done`, `of`,
- *   `built`, `blocks`, `replaced`: a later route's took its place; `plan`: what the whole plan asked for, in how many `asks`, as its
+ *   `built`, `fetched`, `blocks`, `replaced`: a later route's took its place; `plan`: what the whole plan asked for, in how many `asks`, as its
  *   one notification counts it), `pieces.leftOut` the blocks not tried now (`why`, `times`, `pauseMs`, `leftMs`), `packs[].firstUse` true for a map's first build alone. `GET /route` `ui.waiting` is the line the card shows
- *   while it waits ("Preparing routes: 1 of 3 pieces"). A `not_connected` route says where the way stops: `stopLat`, `stopLon`,
+ *   while it waits ("Preparing routes: 1 of 3 pieces"), and (T578c) `ui.says` the card's `heading` (null: the route's own) and `line` as they
+ *   are drawn; `planSteps` of `GET /route/status` is what the route planned last was planned in, the card's own plans after it included: the `cost` of
+ *   each plan (null: no route) and, between them, how many pieces each round `asked` for, `last` true for the one with all that is left, `leftMs` how long that took to find; T578d: a drive joined over the major roads has `straight` and `unbuilt` (how many blocks it runs over that could be built) with each cost, and `rule` (1, 2 or 3, `RouteSteps`) and `blocks` with each round; `kept` true with the last cost: the rounds ended on plans without a route, and the one found earlier is shown, whose entry this is. A `not_connected` route says where the way stops: `stopLat`, `stopLon`,
  *   `stopM` (from the end), `stopRoad`, `stopSide`, `stopPlace`, `stopWhy` (`preparing|unbuilt|refused|unread|edge|ends`), `search` (the search's words).
  * - T559 (issue #39): such a route (or one failed `area-building`) is planned again on the area's graph once it is ready, while the
  *   card holds the same route, ends and mode (`GraphBuilds.whenEnded`); while navigating, or with the name field open, nothing
  *   changes until that is over, and a route saved or exported stays. `areaRouting.replan` has `waiting` (the networks a route
  *   waits for), `last` (`area`, `at`, `end` `ready|gone|refused|cancelled|failed`) and `card` (what the card did: `did`
- *   `planned|kept|failed|said|same|held|dropped`, `routeBefore`, `rounds` (T578b: how often blocks its searches met were asked for, 8 at most); `same`: no tile, piece or fault changed since the route was planned, so it is not planned again). A build that ended without a graph changes the card's line only. `build.owed[].why` adds `format`: a graph marked built in another format (an upgrade).
+ *   `planned|kept|failed|said|same|held|dropped`, `routeBefore`, `rounds` (T578b: how often blocks its searches met were asked for, 8 at most); `same`: no tile, piece or fault changed since the route was planned, so it is not planned again). A build that ended without a graph changes the card's line and the failure's `reason` (`area-not-built`, T614: `ended` as `last.end`) only. `build.owed[].why` adds `format`: a graph marked built in another format (an upgrade).
  *   A pack's graph is among them as `pack:<name>` (`build.area`, `build.owed`, `build.marks`, `areaRouting.replan`): owed when its
  *   file is there but not current (`format`, `stale`) or a use builds it (`missing`, `requested`), built under the same
  *   notification; `packs[].status` adds `paused` (off the screen, no notified job) and `cancelled` (the notification's Cancel).

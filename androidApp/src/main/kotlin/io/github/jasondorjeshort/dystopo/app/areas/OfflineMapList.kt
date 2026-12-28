@@ -38,9 +38,12 @@ import kotlin.math.floor
  * **Remove** ([removePlan]): an area row's record goes as today ([TripCorridors.userRemove]); a pack row's every record naming
  * P, then P and its download; an update or a trail-network fetch is only stopped, and P stays until a second Remove.
  *
- * **Detail** (T386): a drawn area's or a disc's row offers [DETAIL] (not a trip's corridor, which says [TRIP_DETAIL_LINE]); while a
- * change frees tiles the row reads [LOWERING], while a raise downloads [ADDING_DETAIL] with its percent, and a raise that waits
- * (Later) or stopped keeps the row's Saved with its line ([raiseLine]) and [START].
+ * **Detail** (T386; T576: changed in the editor alone, [EDIT_SHAPE]): while a change frees tiles the row reads [RESHAPING], while a raise
+ * downloads [ADDING_DETAIL] with its percent, and a raise that waits or stopped keeps the row's Saved with its line ([raiseLine]) and [START].
+ *
+ * **What the closed row says** (T576, ADR 0089): [Row.stateLine], made for the reader where [Row.state] is one of the fixed words that the routes
+ * and the tests read. An area that is whole and current says nothing; a stopped one says why, in a few words made from its record's sentence
+ * ([stopLine]), which the opened row has in full.
  *
  * The inputs are one class with defaults, so a third store (proposal 0055's dwell box) is one more field, not a new signature.
  *
@@ -52,7 +55,7 @@ import kotlin.math.floor
  * - while navigating, [TRIP_HELD] ([Inputs.trip], [tripRow]): the stretch ahead, no Remove, gone when navigation ends;
  * - [WORLD_OVERVIEW] ([Inputs.worldBytes], [worldRow]): the copy of the built-in overview, no Remove.
  * - T434 (ADR 0073, "the roads rows"): each country's [ROADS] row ([Inputs.roads], [roadsRow]): an area record ([RoadsRows]) titled
- *   by its country, its state words and part buttons an area's, no Detail nor Rename (its shape and name are the country's); and,
+ *   by its country, its state words and buttons an area's, no Detail nor Rename (its shape and name are the country's); and,
  *   for each country an area touches without one ([Inputs.roadsOffers], [roadsOfferRow]), the row that offers it: [NOT_ON_PHONE] with
  *   [roadsGet] ("Get (about 28 MB)"), nothing fetched before that tap, no bytes counted.
  * Another kind the app holds by itself is one more input and one more row builder, placed in [appRows]. Every app row counts in the
@@ -112,11 +115,11 @@ object OfflineMapList {
         }
     }
 
-    /** The tile area download now ([AreaDownload.job]): [id] is its record's. [isNew] false when it downloads a record again. */
-    data class AreaJob(val id: String, val running: Boolean, val percent: Double? = null, val isNew: Boolean = true)
+    /** The tile area download now ([AreaDownload.job]): [id] is its record's. [isNew] false when it downloads a record again; [wasDone]: one that was finished. */
+    data class AreaJob(val id: String, val running: Boolean, val percent: Double? = null, val isNew: Boolean = true, val wasDone: Boolean = false)
 
     /**
-     * What [rows] joins. [coverage] is the share on the phone per record id (records with no pack only); [queued] the trips whose
+     * What [rows] joins. [coverage] is the share on the phone per record id (records with no pack only; an unfinished one's by [Areas.savedShare]); [queued] the trips whose
      * corridor waits for another download ([TripCorridors.queued]); [older] the records [Areas.older] names, to whether they came
      * from another source ([Areas.fromOtherSource]); [catalog] the server catalog's status per pack name, from the catalog held;
      * [removing] the rows whose Remove runs.
@@ -141,7 +144,7 @@ object OfflineMapList {
         val indexing: Boolean = false,
         /** T342: the maps that are off ([io.github.jasondorjeshort.dystopo.app.packs.PackManager.offNames]). */
         val off: Set<String> = emptySet(),
-        /** T386: the changes of detail freeing tiles now ([Areas.lowerings]): the row reads [LOWERING] with their progress. */
+        /** T386: the changes freeing tiles now ([Areas.lowerings]): the row reads [RESHAPING] with their progress. */
         val lowerings: List<Areas.Lowering> = emptyList(),
         /** T386: per record whose raise of detail waits or runs, the estimated bytes of its added tiles ([Areas.raiseManifest]). */
         val raiseBytes: Map<String, Long> = emptyMap(),
@@ -170,11 +173,6 @@ object OfflineMapList {
         /** T434: the countries an area touches with no roads row on the phone ([RoadsRows.offers]): each a row offering Get. */
         val roadsOffers: List<io.github.jasondorjeshort.dystopo.routing.RoadsLayer.Offer> = emptyList(),
         /**
-         * T443c (ADR 0060, Consistency): per record id, its places (cells) and those at the version its source serves now, from the
-         * want's per-cell summary ([Areas.placesCurrent], never the ledger); a record without a summary is absent.
-         */
-        val current: Map<String, io.github.jasondorjeshort.dystopo.areas.CurrentCells> = emptyMap(),
-        /**
          * T443d (the owner's "A day at a time"): per record id, the local days its automatic refresh needs, today counted, when some of
          * it waits for a later day ([AutoRefresh.waiting]): the row says [RefreshCount.daysLine] and offers [UPDATE_NOW].
          */
@@ -186,7 +184,42 @@ object OfflineMapList {
         val routeBuilds: Map<String, RouteBuild> = emptyMap(),
         /** T508: an unfinished download goes on with the app closed ([continuesByItself]): its row says "Continues by itself", else [RESUME_WHILE_OPEN]. */
         val byItself: Boolean = true,
+        /**
+         * T573a: per record id, how it stands by its blocks ([Areas.standing]): what of it is on the phone and whether the source has newer. It
+         * decides the row where it [AreaStanding.speaks], and a finished area's Update begins at the percent it has; one that is absent goes by
+         * its record.
+         */
+        val standings: Map<String, AreaStanding> = emptyMap(),
+        /** T573a: of [areaQueued], the finished areas whose Update began and was cut short: it goes on by itself, and the row says why it stopped. */
+        val areaCut: Set<String> = emptySet(),
+        /** T573a: the areas whose tiles are still being moved into blocks: a tap on one waits for that. */
+        val tidying: Set<String> = emptySet(),
+        /** T573a: when the loop asks its source again after a lost network; null: it may now. */
+        val opensAt: Long? = null,
+        /** T573a: the system stopped the downloads, so nothing goes on until its job or the user begins them again. */
+        val stopped: Boolean = false,
+        /** T573a: why the loop could not begin at all, for the rows of the areas that wait for it. */
+        val trouble: String? = null,
+        /** T573b: the tiles come from the public map source, which is asked for so much per tap: a row that waits for one says how many it still takes. */
+        val public: Boolean = false,
+        /** T573c: per record that trips alone ask for, those trips; an area that the user asked for as well is his and not here. */
+        val ofTrips: Map<String, Set<String>> = records.mapNotNull { r -> r.tripId?.let { r.id to setOf(it) } }.toMap(),
     )
+
+    /**
+     * T573a: the areas that wait for their turn as their rows show them, [Inputs.areaQueued] and [Inputs.areaCut], of those that a tap asks for
+     * ([waiting]). An unfinished area that a pass was cut short for is in neither: its record says why, and that it goes on. Pure.
+     */
+    fun waits(waiting: Collection<String>, records: List<Areas.Record>, tidying: Set<String>): Pair<Set<String>, Set<String>> {
+        val cut = records.filter { it.error != null && it.id !in tidying }.associate { it.id to it.isWhole } // a tap clears what stood there before
+        return waiting.filterTo(LinkedHashSet()) { cut[it] != false } to waiting.filterTo(LinkedHashSet()) { cut[it] == true }
+    }
+
+    /** T573a (ADR 0031, listed for the owner): a tap that waits for the area's tiles to be moved into blocks. */
+    const val QUEUED_FOR_TIDYING = "Starts by itself once the maps on this phone are tidied."
+
+    /** T573a (ADR 0031, listed for the owner): a finished area of which some was never fetched, or is gone: its row stays [SAVED] and offers [UPDATE]. */
+    const val SOME_MISSING = "Some of it is not on this phone yet. Update fetches the rest."
 
     // T473
     /** T473: an area's route network build for its row: [state] `running`, `paused` or `cancelled` (T478: or `ready`, `not built`); [done] of [total] pieces (0: not counted yet). */
@@ -238,6 +271,8 @@ object OfflineMapList {
         val section: Section = Section.YOURS,
         /** T434: the line drawn in place of the size under the title (a roads offer's "About 32 MB to get"), null for the size. */
         val sizeLine: String? = null,
+        /** T576: what the closed row says of its state; null: nothing, all of it is here and current. */
+        val stateLine: String? = state,
     ) {
         /** The key a tap toggles in [Areas.detailOpen]: the record id for an area row (as T221's `POST /areas/ui?detail=`), else [id]. */
         val detailKey: String get() = if (id.startsWith(AREA)) recordId ?: id else id
@@ -249,6 +284,7 @@ object OfflineMapList {
             "level" to level?.key, "outline" to level?.let { DetailOutline.look(it, night).json() + ("night" to night) },
             "section" to section.key, // T421
             "sizeLine" to sizeLine, // T434
+            "stateLine" to stateLine, // T576
         )
     }
 
@@ -312,57 +348,85 @@ object OfflineMapList {
 
     // T386 (ADR 0031): a change of detail. Its words come before the table's for the rows it concerns (a raise or a lower under
     // way); a raise that waits or stopped reads Saved or May be cleared, since the area holds its old detail whole.
-    const val LOWERING = "Lowering detail"
+    const val RESHAPING = "Changing shape" // T575
+    const val REDETAILING = "Changing detail" // T575: an edit of the detail alone, up or down
     const val ADDING_DETAIL = "Adding detail"
     /** The words of a change of detail, before [AREA_WORDS]' for the rows it concerns. */
-    val DETAIL_WORDS = listOf(LOWERING, ADDING_DETAIL)
+    val DETAIL_WORDS = listOf(RESHAPING, REDETAILING, ADDING_DETAIL)
     /** The row's Start on a raise of detail that waits. */
     const val START = "Start"
     // end T386
 
-    // T417 (ADR 0074, ADR 0031): an area in parts in direct mode. Its words come before the table's for the rows it concerns.
-    /** "Part 1 of 3 saved": the next part waits for its tap. */
-    fun partsSaved(saved: Int, count: Int): String = "Part $saved of $count saved"
-    /** "Part 1 of 3 updated": an Update of an area held whole, part by part; the next part waits for its tap. */
-    fun partsUpdated(saved: Int, count: Int): String = "Part $saved of $count updated"
-    /** "Downloading part 2 of 3", "Updating part 2 of 3", with the part's percent. */
-    fun partRunning(updating: Boolean, part: Int, count: Int, percent: Double?): String =
-        (if (updating) "Updating part $part of $count" else "Downloading part $part of $count") + (percent?.let { ", ${floor(it).toInt().coerceIn(0, 99)}%" } ?: "")
-    /** The row's action that starts the next part: "Download part 2", "Update part 2". */
-    fun downloadPart(part: Int): String = "$DOWNLOAD_PART$part"
-    fun updatePart(part: Int): String = "$UPDATE_PART$part"
-    const val DOWNLOAD_PART = "Download part "
-    const val UPDATE_PART = "Update part "
-    /** The words of an area in parts (prefixes), before [AREA_WORDS]' for the rows they concern. */
-    val PARTS_WORDS = listOf("Part ", "Downloading part ", "Updating part ")
-    /**
-     * The detail line of an area in parts. T464 (ADR 0074's amendment): the 50 MB beside the 3,000 tiles, and no promise of one tap a
-     * part (a part dense with detail stops at the 50 MB and is continued by another tap).
-     */
-    fun partsLine(count: Int): String =
-        "In $count parts, each started by a tap: the public map source allows 3,000 map tiles and 50 MB a download, so a part dense with detail may need more than one tap."
-    // end T417
+    // T573b (ADR 0089, ADR 0031): an unfinished area says what of it is saved, whatever stopped it or an older app wrote.
+    /** "60% saved", rounded down and never 100% of what is not finished; [PART_SAVED] while the share [here] is not known. */
+    fun savedShare(here: Double?): String = here?.let { "${floor(it * 100).toInt().coerceIn(0, 99)}% saved" } ?: PART_SAVED
+    /** The line of an area that waits for a tap on the public map source: "Continue (about 3 more taps)". */
+    fun tapsLine(taps: Int): String = "$CONTINUE (about $taps more ${if (taps == 1) "tap" else "taps"})"
+    /** What the public map source gives per tap, under [tapsLine] (AreaLimit's numbers). */
+    const val PER_TAP = "The public map source allows 3,000 tiles or 50 MB per tap."
+    /** "3 places could not be fetched": blocks that failed three times, asked for again only by [RETRY] or another tap. */
+    fun heldBackLine(blocks: Int): String = "$blocks ${if (blocks == 1) "place" else "places"} could not be fetched"
+    /** Whether [error] is a line that [heldBackLine] says better: that it kept failing, or how many tiles failed; or there is none. */
+    private fun failedLine(error: String?): Boolean = error == null || error == RESUME_STOPPED || error == UPDATE_STOPPED || FAILED_TILES.matches(error)
+    // end T573b
 
     // T464 (ADR 0074's amendment, ADR 0031): a download stopped at the cap's 50 MB waits for its tap, which continues it.
-    /** "Part 2 of 3 stopped at 50 MB": the part the user's tap started reached the 50 MB; the next tap continues it. */
-    fun partCapped(part: Int, count: Int): String = "Part $part of $count stopped at 50 MB"
-    /** The row's action that continues a part stopped at the 50 MB from where it stopped: "Continue part 2". */
-    fun continuePart(part: Int): String = "$CONTINUE_PART$part"
-    const val CONTINUE_PART = "Continue part "
-    /** The same for an area not cut into parts (dense, under the 3,000 tiles by the estimate): "Continue", in Retry's place. */
+    /** The row's action that goes on from where the limit of one tap stopped it, in Retry's place. */
     const val CONTINUE = "Continue"
+    /** T575 (ADR 0089): opens the editor on the area's shape and detail ([AreaPicker.startEdit]). */
+    const val EDIT_SHAPE = "Edit shape"
 
     /**
      * T464: [r]'s download stopped at the cap's 50 MB and waits for its tap ([AreaDownload]'s run end: partial, the resumes stopped for
-     * the cap, its line one of the 50 MB's, never the plan's refusal over 3,000 tiles); not a raise of detail (its Start continues it).
+     * the cap, its line one of the 50 MB's or none, never the plan's refusal over 3,000 tiles); not a raise of detail (its Start continues it).
      * Pure, tested.
      */
     fun capWaits(r: Areas.Record): Boolean =
-        r.opaque == null && r.pack == null && r.raise == null && r.state == "partial" && r.autoResume?.stopped == AutoResume.STOP_CAP && r.error?.startsWith(CAP_STOP_PREFIX) == true
+        r.opaque == null && r.pack == null && r.raise == null && r.state == "partial" && (r.autoResume?.stopped == AutoResume.STOP_CAP || r.autoResume?.stopped == AutoResume.STOP_REFUSED && saysSaved(r.error.orEmpty())) && r.error?.let(::saysCap) != false
 
-    /** T464: the button that continues [r] stopped at the 50 MB ([capWaits]): "Continue part k" for an area in parts, else "Continue". */
-    fun continueAction(r: Areas.Record): String = r.parts?.let { continuePart(it.saved + 1) } ?: CONTINUE
+    /** T573a: whether [line] is one of those with which an area waits for a tap: its 50 MB or its 3,000 tiles are spent, or it never had one. */
+    fun saysCap(line: String): Boolean = line.startsWith(CAP_STOP_PREFIX) || line.startsWith(CAP_TILES_PREFIX) || line == WAITS_FOR_TAP || saysSaved(line)
+
+    /** T575: whether [line] begins by saying that an edit is saved, whether or not its download may go. */
+    private fun saysSaved(line: String): Boolean = line.startsWith(EDIT_SAVED) || line.startsWith(EDIT_DETAIL_SAVED)
+
     // end T464
+
+    // T576 (ADR 0089, ADR 0031): the closed row's line, where it is not one of the words above.
+    const val MAP_READY_ADDING = "Map ready, adding detail"
+    /** Added detail that waits for its Start, or stopped: the opened row says which and why. */
+    const val DETAIL_NOT_ADDED = "Map ready, detail not added"
+    const val NOT_FINISHED = "Not finished"
+    /** After "60% saved" or [NOT_FINISHED]: what one tap may take from the public map source is spent. */
+    const val FOR_MORE = "$CONTINUE for more"
+    const val DETAILS_UNREAD = "Details could not be read"
+    /** [SOME_MISSING] in short. */
+    const val SOME_NOT_HERE = "Some of it is not on this phone"
+
+    /** "Downloading: 60%"; the word alone when the percent is not known. Never 100% before the end. */
+    fun percentLine(word: String, percent: Double?): String = percent?.let { "$word: ${floor(it).toInt().coerceIn(0, 99)}%" } ?: word
+
+    /** An unfinished area that nothing went wrong with: the app closed, or the user stopped it. */
+    fun pausedLine(here: Double?): String = here?.let { percentWord(PAUSED, it * 100, at = true) } ?: NOT_FINISHED
+
+    /**
+     * Why a download stopped, in a few words made from the sentence [error] that its record keeps: an older app's record reads as well. [update]: of
+     * an area that is whole, which lost nothing. Null: no sentence with a short form. Pure, tested.
+     */
+    fun stopLine(error: String?, update: Boolean): String? {
+        fun stopped(why: String) = if (update) "Update stopped: $why" else "Stopped: $why"
+        return when {
+            error == null -> null
+            error == PHONE_FULL -> stopped("the phone is full")
+            error == RESUME_STALLED -> (if (update) "Update paused" else "Paused") + ": the network stopped answering"
+            error == RESUME_STOPPED || error == UPDATE_STOPPED -> stopped("it kept failing")
+            "without a map source" in error || AreaDownload.NO_SOURCE in error -> // T575: after a shape or a detail that was saved
+                stopped("no map source")
+            saysBudget(error) -> stopped("over the storage budget")
+            else -> null
+        }
+    }
+    // end T576
 
     // The actions, by their labels.
     const val SHOW_ON_MAP = "Show on map"
@@ -430,7 +494,7 @@ object OfflineMapList {
         for (p in names) out += packRow(p, i, removals)
         for (r in i.records) if (r.pack == null || r.opaque != null) out += areaRow(r, i)
         for (x in removals) if (x.record.pack == null || x.record.opaque != null) out += removingAreaRow(x, i)
-        for ((k, row) in out.withIndex()) if (row.id in i.removing && !row.state.startsWith(REMOVING)) out[k] = row.copy(state = REMOVING, tone = Tone.BUSY, actions = emptyList())
+        for ((k, row) in out.withIndex()) if (row.id in i.removing && !row.state.startsWith(REMOVING)) out[k] = row.copy(state = REMOVING, tone = Tone.BUSY, actions = emptyList(), stateLine = REMOVING)
         val order = compareByDescending<Row> { it.tone == Tone.BUSY && !it.state.startsWith(REMOVING) }.thenByDescending { it.sortAt }.thenBy { it.id }
         // T421: the user's rows, then the app's: its kept reads in the same order, then the trip's and the overview's
         val (app, yours) = out.partition { it.section == Section.APP }
@@ -449,14 +513,14 @@ object OfflineMapList {
             listOf(roadsGet(o.bytes)), null, null, null, 0L, section = Section.APP, sizeLine = roadsOfferSize(o.bytes))
 
     /**
-     * T434: a roads row on the phone: [areaRow]'s state, lines and actions (its parts' buttons, Retry, Remove) under its title, its first
-     * line [ROADS_LINE] in place of the routing one, no Detail nor Rename, in the app's section.
+     * T434: a roads row on the phone: [areaRow]'s state, lines and actions (Continue, Retry, Remove) under its title, its first
+     * line [ROADS_LINE] in place of the routing one, no Rename, in the app's section.
      */
     private fun roadsRow(r: Areas.Record, i: Inputs, country: String): Row {
-        val row = areaRow(r, i.copy(roads = emptyMap()))
+        val row = areaRow(r, i.copy(roads = emptyMap()), roads = true)
         val detail = row.detail.toMutableList()
         if (detail.isNotEmpty() && (detail[0] == HOLDS_TILES || detail[0] == HOLDS_TILES_NEAR_ENDS || detail[0] == HOLDS_MAIN_ROADS)) detail[0] = ROADS_LINE else detail.add(0, ROADS_LINE)
-        return row.copy(name = roadsTitle(country), detail = detail, actions = row.actions.filter { it != DETAIL && it != RENAME }, section = Section.APP, level = null)
+        return row.copy(name = roadsTitle(country), detail = detail, actions = row.actions.filter { it != RENAME }, section = Section.APP, level = null)
     }
 
     /** T421: the trip's row: no Remove (navigation lets it go); Show on map once a segment is held. */
@@ -470,7 +534,7 @@ object OfflineMapList {
 
     /** T421: the world overview's row: its copy's size; no actions (the app restores it, and it covers the whole world). */
     fun worldRow(bytes: Long): Row =
-        Row(WORLD_ID, WORLD_OVERVIEW, bytes, SAVED, Tone.GOOD, listOf(WORLD_LINE, IN_BUDGET, WORLD_KEPT), emptyList(), null, null, null, 0L, section = Section.APP)
+        Row(WORLD_ID, WORLD_OVERVIEW, bytes, SAVED, Tone.GOOD, listOf(WORLD_LINE, IN_BUDGET, WORLD_KEPT), emptyList(), null, null, null, 0L, section = Section.APP, stateLine = null)
 
     /** T421: the heading of the app's section with its total: "Downloaded by the app · 96 MB" (the size never split over two lines). */
     fun appHeading(rows: List<Row>): String = "$BY_THE_APP · ${sizeText(rows.filter { it.section == Section.APP }.sumOf { it.bytes }).replace(' ', '\u00A0')}"
@@ -527,6 +591,7 @@ object OfflineMapList {
             job?.actions?.forEach { a -> if (a != DownloadStatus.Action.REMOVE.label && a !in actions) actions += a }
             region?.actions?.forEach { a -> if (a != DownloadStatus.Action.REMOVE.label && a !in actions) actions += a }
             if (update && job == null && pack != null) actions += UPDATE
+            actions += EDIT_SHAPE // T575: refused with a sentence
             actions += REMOVE
         }
         val sortAt = listOfNotNull(newest?.createdAt, pack?.modifiedAt, job?.createdAt, region?.startedAt, removal?.record?.createdAt).maxOrNull() ?: 0L
@@ -541,40 +606,71 @@ object OfflineMapList {
         return Row(PACK + p, newest?.name ?: removal?.record?.name ?: p, bytes, state, tone, detail, actions, bounds, p, newest?.id, sortAt, off, level)
     }
 
-    private fun areaRow(r: Areas.Record, i: Inputs): Row {
+    /** [roads]: of a country's roads, whose line has no share: the user never drew its ground. */
+    private fun areaRow(r: Areas.Record, i: Inputs, roads: Boolean = false): Row {
         if (peakRecord(r)) return peakRow(r, i.units, i.peakBytes[r.id]) // T421; T421b: sized by its pins
         i.roads[r.id]?.let { return roadsRow(r, i, it) } // T434
         val job = i.areaJob?.takeIf { it.id == r.id && it.running }
         val queued = job == null && r.id in i.areaQueued // T406
-        val olderFrom = i.older[r.id]
-        val lowering = i.lowerings.firstOrNull { it.id == r.id } // T386
+        val cut = queued && r.id in i.areaCut // T573a
+        // T573a: the blocks say what is newer at the source, where they can, and what is not here
+        val stands = i.standings[r.id]
+        val blocks = stands?.takeIf { it.speaks }
+        val olderFrom = if (blocks?.newerIn == null) i.older[r.id] else if (blocks.newer > 0) i.older[r.id] ?: false else null
+        // T573c: the trips it is there for, if it is not the user's own; it waits while each of them does
+        val trips = i.ofTrips[r.id].orEmpty()
+        val tripsWait = trips.isNotEmpty() && i.queued.containsAll(trips)
+        val someMissing = blocks != null && blocks.lacking > 0 && olderFrom == null && job == null && !queued && r.error == null && !tripsWait
+        // T573a: a line left on a finished area by an Update that stopped: past once its blocks have all of it
+        val left = blocks != null && r.state == "done" && (blocks.newer > 0 || blocks.lacking > 0 || blocks.newerIn == null)
+        val past = blocks != null && r.state == "done" && !left
+        // T573b: what of an unfinished area is here: its tiles wherever they lie, so the same before they are moved into blocks and after; no other count
+        // takes its place while it is not known
+        val here = i.coverage[r.id]
+        val saved = savedShare(here)
+        val back = stands?.heldBack?.takeIf { it > 0 && r.opaque == null && job == null && !queued }
+        val lowering = i.lowerings.firstOrNull { it.isOf(r.id) } // T386
         val raise = r.raise?.takeIf { r.opaque == null } // T386
-        val parts = r.parts?.takeIf { r.opaque == null && raise == null } // T417
         // T413: only its elevation is behind (its vector tiles held), so an earlier whole-area run's stop and its reason are past
         val behind = r.id in i.elevationBehind && raise == null && r.opaque == null && olderFrom != null
         val (state, tone) = when {
             r.opaque != null && Areas.detailsLost(r) -> SAVED to Tone.PLAIN // T444c: a stub adopted after the store was lost keeps its tiles
             r.opaque != null -> NEEDS_NEWER to Tone.BAD
-            lowering != null -> LOWERING to Tone.BUSY // T386
+            lowering != null -> (if (lowering.detailOnly) REDETAILING else RESHAPING) to Tone.BUSY // T386, T575
             job != null && raise != null -> percentWord(ADDING_DETAIL, job.percent) to Tone.BUSY // T386
             raise != null && (r.state == "pending" || r.state == "downloading") -> WAITING to Tone.BUSY // T386
             raise != null -> if (r.pinned) SAVED to Tone.GOOD else MAY_BE_CLEARED to Tone.PLAIN // T386: its old detail is whole
-            // T417: an area in parts: the part running, or the parts saved while the next waits for its tap
-            job != null && parts != null -> partRunning(parts.updating, parts.saved + 1, parts.count, job.percent) to Tone.BUSY
-            parts != null && !queued && partWaits(r) -> (if (parts.updating) partsUpdated(parts.saved, parts.count) else partsSaved(parts.saved, parts.count)) to Tone.PLAIN
-            parts != null && !queued && job == null && capWaits(r) -> partCapped(parts.saved + 1, parts.count) to Tone.PLAIN // T464: its tap continues it
-            job != null -> percentWord(if (job.isNew) DOWNLOADING else UPDATING, job.percent) to Tone.BUSY
+            // T573b: the rest of an unfinished area is no update, unless its source has newer
+            job != null -> percentWord(if (job.isNew || !job.wasDone && r.state == "downloading" && olderFrom == null) DOWNLOADING else UPDATING, updatePercent(job, stands, here)) to Tone.BUSY
             queued -> (if (r.state == "done" || behind) UPDATE_QUEUED else WAITING) to Tone.BUSY // T406: an update waits; a Retry waits; T413
             behind -> UPDATE_AVAILABLE to Tone.PLAIN // T413: not "Download stopped" over a refusal its Update no longer meets
-            r.state == "pending" || r.state == "downloading" || (r.tripId != null && r.tripId in i.queued) -> WAITING to Tone.BUSY
-            capWaits(r) -> PART_SAVED to Tone.PLAIN // T464: stopped at the 50 MB, not failed: its tap continues it
-            r.state in FAILED_RECORD || r.error != null -> STOPPED to Tone.BAD
-            r.state == "partial" -> PART_SAVED to Tone.BUSY
+            r.state == "pending" || r.state == "downloading" || tripsWait -> WAITING to Tone.BUSY
+            capWaits(r) -> saved to Tone.PLAIN // T464: stopped at the 50 MB, not failed: its tap continues it
+            back != null && r.state == "partial" && failedLine(r.error) -> saved to (if (r.autoResume?.stopped != null) Tone.BAD else Tone.BUSY) // T573b
+            r.error != null && left -> UPDATE_AVAILABLE to Tone.PLAIN // T573a: nothing of it is lost
+            r.state in FAILED_RECORD || (r.error != null && !past) -> STOPPED to Tone.BAD
+            r.state == "partial" -> saved to Tone.BUSY
             r.state != "done" -> STOPPED to Tone.BAD // a state this build does not write
             i.routeBuilds[r.id]?.state.let { it == "running" || it == "paused" } -> BUILDING to Tone.BUSY // T473: its route network builds
             olderFrom != null -> UPDATE_AVAILABLE to Tone.PLAIN
             r.pinned -> SAVED to Tone.GOOD
             else -> MAY_BE_CLEARED to Tone.PLAIN
+        }
+        // T576: the same cases for the closed row, in the reader's words
+        val line = when {
+            r.opaque != null -> if (Areas.detailsLost(r)) DETAILS_UNREAD else NEEDS_NEWER
+            lowering != null || queued -> state
+            raise != null -> if (job != null) percentLine(MAP_READY_ADDING, job.percent) else if (state == WAITING) WAITING else DETAIL_NOT_ADDED
+            job != null -> percentLine(if (state.startsWith(UPDATING)) UPDATING else DOWNLOADING, updatePercent(job, stands, here))
+            behind && back == null -> UPDATE_AVAILABLE
+            r.state == "pending" || r.state == "downloading" || tripsWait -> WAITING
+            capWaits(r) -> stopLine(r.error, update = false) ?: "${if (here == null || roads) NOT_FINISHED else saved}, $FOR_MORE"
+            back != null && failedLine(r.error) -> heldBackLine(back)
+            r.error != null && left -> stopLine(r.error, update = true) ?: UPDATE_AVAILABLE
+            r.state in FAILED_RECORD || r.state == "partial" || r.error != null && !past -> stopLine(r.error, update = r.state == "done")
+                ?: if (r.error == RESUME_INTERRUPTED || r.error == RESUME_PAUSED || r.error == null && (r.state == "partial" || r.state == "cancelled")) pausedLine(here.takeUnless { roads }) else STOPPED
+            state == SAVED -> if (someMissing) SOME_NOT_HERE else null
+            else -> state
         }
         val detail = ArrayList<String>()
         val actions = ArrayList<String>()
@@ -583,50 +679,76 @@ object OfflineMapList {
             else { detail += NeedsNewerApp.USER_SENTENCE; detail += r.opaque.reason }
             detail += areaDetailLines(r.area)
             actions += SHOW_ON_MAP
+            actions += EDIT_SHAPE // T575: refused with a sentence that says what to do
             actions += REMOVE
         } else {
             detail += if (io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.area)) HOLDS_MAIN_ROADS else if (r.id in i.routesNearEnds) HOLDS_TILES_NEAR_ENDS else HOLDS_TILES // T432; T449
             val build = i.routeBuilds[r.id]?.takeIf { job == null && r.state == "done" } // T473; T478: every held area's "Routes: ..." line
             build?.let { detail += routeBuildLine(it) }
             detail += if (r.pinned) IN_BUDGET else CLEARED_FIRST
-            shapeLine(r, i.units)?.let { detail += it }
+            shapeLine(r, i.units, trips.isNotEmpty())?.let { detail += it }
             detail += areaDetailLines(r.heldArea) // T386: the zooms it holds whole
-            // T386: a change of detail under way or waiting; a trip's corridor says why it has no Detail.
+            // T386: a change under way or waiting; a trip's corridor says why its detail cannot be changed.
             lowering?.let { detail += loweringLine(it, i.indexing) }
             raise?.let { detail += raiseLine(r, job != null, i.raiseBytes[r.id]) }
-            if (r.tripId != null) detail += TRIP_DETAIL_LINE
-            parts?.let { detail += partsLine(it.count) } // T417
-            val share = i.coverage[r.id]
+            if (trips.isNotEmpty()) { detail += TRIP_HELD; detail += TRIP_DETAIL_LINE } // T576: no longer on the closed row
+            val share = blocks?.let { b -> b.share?.let { if (b.lacking > 0) minOf(floor(it * 100) / 100, 0.99) else it } } // T573a: never 100% of what lacks
+                ?: here?.let { if (r.state == "done") it else minOf(floor(it * 100) / 100, 0.99) } // T573b: as its word says
             detail += "${sizeText(r.bytes)} downloaded (about ${sizeText(r.estimateBytes)} planned)" +
                 (share?.let { String.format(Locale.US, " · %.0f%% on this phone", it * 100) } ?: if (i.indexing) " · $INDEXING_LINE" else "") // T242
             r.source?.let { detail += "From $it" }
             olderFrom?.takeIf { job == null && !queued }?.let { detail += if (it) OTHER_SOURCE_NOTE else OLDER_NOTE } // T406: not while it updates
-            refreshingLine(i.current[r.id], job)?.let { detail += it } // T443c
+            if (someMissing && back == null) detail += SOME_MISSING // T573a
+            refreshingLine(placesOf(stands, job), job)?.let { detail += it } // T443c
             val days = refreshDaysOf(r, i, olderFrom, job, queued) // T443d
             days?.let { detail += RefreshCount.daysLine(it) }
             // T406, T413: a start that waits says why only if it is refused at its turn; for an area behind only in its elevation, the
             // stop of an earlier whole-area run is past (its cap refusal, its pause or failures), while a refusal of the Update shows
-            r.error?.takeIf { !queued && !(behind && pastRunStop(r)) }?.let { detail += if (capWaits(r)) capContinueLine(continueAction(r)) else it } // T464: the line names the row's button
-            if (queued && i.indexing) detail += QUEUED_FOR_COUNT // T416: why a start waits that no other download holds up
-            resumeLine(r, i.now, i.byItself)?.let { detail += it } // T508
+            // T573b: on the public map source, what the rest takes in taps, in place of why it stopped
+            val taps = stands?.taps?.takeIf { it > 0 && i.public && !queued && !behind && job == null && capWaits(r) }
+            taps?.let { detail += tapsLine(it); detail += PER_TAP }
+            r.error?.takeIf { taps == null && !(back != null && failedLine(it)) }?.takeIf { (cut || !queued && !past) && !(behind && blocks == null && pastRunStop(r)) }
+                ?.let { detail += if (capWaits(r) && it.startsWith(CAP_STOP_PREFIX)) capContinueLine(CONTINUE) else it } // T464: the line names the row's button
+            back?.let { detail += heldBackLine(it) } // T573b
+            if (queued && r.id in i.tidying) detail += QUEUED_FOR_TIDYING // T573a
+            else if (queued && i.indexing) detail += QUEUED_FOR_COUNT // T416: why a start waits that no other download holds up
+            i.trouble?.takeIf { queued }?.let { detail += it } // T573a
+            (if (cut) goesOnLine(i.opensAt ?: 0L, i.now, i.byItself, i.stopped, r.autoResume?.foregroundRefusedAt != null) else resumeLine(r, i.now, i.byItself, i.opensAt, i.stopped))?.let { detail += it } // T508, T573a
             if (stopsOnly(r, job, queued)) detail += REMOVE_STOPS_ONLY // T406
-            val failed = state == STOPPED || state == PART_SAVED
+            val failed = state == STOPPED || state == saved
             actions += SHOW_ON_MAP
+            if (cut) actions += UPDATE_NOW // T573a: at once, not when the back-off ends
             if (job == null && lowering == null && !queued) {
                 actions += if (r.pinned) ALLOW_CLEARING else KEEP
                 // T386: a raise that waits or stopped is started again by Start (Retry, Update and Download again are the whole area's)
                 if (raise != null) { if (state != WAITING) actions += START } // a raise just started reads Waiting until its job shows
-                else if (parts != null && partWaits(r)) actions += if (parts.updating) updatePart(parts.saved + 1) else downloadPart(parts.saved + 1) // T417: one part per tap
-                else if (capWaits(r) && !behind) actions += continueAction(r) // T464 (ADR 0074's amendment): the tap continues it from its cursor
-                else actions += if (failed) RETRY else if (days != null) UPDATE_NOW else if (olderFrom != null) UPDATE else DOWNLOAD_AGAIN // T443d: Update now
-                if (failed && raise == null && parts == null) actions += DISMISS // T417: an area in parts keeps its parts' state
-                if (detailOffered(r)) actions += DETAIL // T386
+                else if (capWaits(r) && !behind) actions += CONTINUE // T464 (ADR 0074's amendment): the tap continues it from its cursor
+                else actions += if (failed) RETRY else if (days != null) UPDATE_NOW else if (back != null) RETRY else if (olderFrom != null || someMissing || state == UPDATE_AVAILABLE) UPDATE else DOWNLOAD_AGAIN // T443d: Update now
+                if (failed && raise == null) actions += DISMISS
                 if (build?.state == "cancelled") actions += BUILD_ROUTES // T473
                 actions += RENAME
             }
+            actions += EDIT_SHAPE // T575: also while it downloads, and where it is refused with a sentence
             actions += REMOVE
         }
-        return Row(AREA + r.id, r.name, r.bytes, state, tone, detail, actions, r.area.bounds.toList(), null, r.id, r.createdAt, level = recordLevel(r).takeUnless { io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.heldArea) }) // T449: no map level, as a roads row
+        return Row(AREA + r.id, r.name, r.bytes, state, tone, detail, actions, r.area.bounds.toList(), null, r.id, r.createdAt, stateLine = line, level = recordLevel(r).takeUnless { io.github.jasondorjeshort.dystopo.routing.RoadsLayer.roadsOnly(r.heldArea) }) // T449: no map level, as a roads row
+    }
+
+    /**
+     * T573a: the percent of [job]'s Update of a finished area by its blocks: what it does not have to fetch is done from the beginning, so 3
+     * of 100 blocks newer begins at 97%. T573b: an unfinished area's is its share [here], which its row says before and after. The download's
+     * own where nobody has counted that or can say what the source has. Pure.
+     */
+    fun updatePercent(job: AreaJob, s: AreaStanding?, here: Double? = null): Double? = when {
+        job.wasDone -> if (s?.newerIn != null) s.percentDone ?: job.percent else job.percent
+        else -> here?.let { it * 100 } ?: job.percent
+    }
+
+    /** T573a: the places [refreshingLine] counts: the blocks, where they decide the row or a finished area's Update runs; else none. Pure. */
+    fun placesOf(s: AreaStanding?, job: AreaJob?): io.github.jasondorjeshort.dystopo.areas.CurrentCells? = when {
+        s?.newerIn == null || !(s.speaks || job?.wasDone == true) -> null
+        s.newer == 0 && job == null -> null
+        else -> io.github.jasondorjeshort.dystopo.areas.CurrentCells(s.blocks - s.newer - s.missing, s.blocks)
     }
 
     // T443c
@@ -657,15 +779,6 @@ object OfflineMapList {
     // end T443d
 
     /**
-     * T417: [r] is an area in parts whose next part waits for its tap: some still to download (or, during an Update, to update),
-     * none started. Pure.
-     */
-    fun partWaits(r: Areas.Record): Boolean {
-        val p = r.parts ?: return false
-        return !p.started && p.saved < p.count && (!p.updating || p.saved > 0) && r.state != "downloading" && r.state != "pending"
-    }
-
-    /**
      * T413: [r]'s error is the stop of an earlier run of the whole area, which no longer applies once only its elevation is behind:
      * a cap refusal (the resumes stopped for the cap) or a run's own line (interrupted, stalled, paused, kept failing, stopped at the
      * cap's 50 MB, tiles that could not be fetched). A refusal of the Update itself (the budget, no source) is not one. Pure, tested.
@@ -675,7 +788,7 @@ object OfflineMapList {
         return r.autoResume?.stopped == AutoResume.STOP_CAP || e in RUN_STOP_LINES || e.startsWith(CAP_STOP_PREFIX) || FAILED_TILES.matches(e) // T464: every 50 MB line
     }
 
-    private val RUN_STOP_LINES get() = setOf(RESUME_INTERRUPTED, RESUME_STALLED, RESUME_PAUSED, RESUME_STOPPED, CAP_STOPPED, capStoppedLine(lessHelps = false))
+    private val RUN_STOP_LINES get() = setOf(RESUME_INTERRUPTED, RESUME_STALLED, PHONE_FULL, RESUME_PAUSED, RESUME_STOPPED, UPDATE_STOPPED, CAP_STOPPED, capStoppedLine(lessHelps = false))
     private val FAILED_TILES = Regex("""^\d+ tiles? could not be fetched\.$""")
 
     /**
@@ -689,18 +802,12 @@ object OfflineMapList {
     fun recordLevel(r: Areas.Record): DetailOutline.Level = r.heldArea.let { a -> DetailOutline.levelOf(a.maxZoom, a.demMaxZoom ?: a.maxZoom) }
 
     // T386
-    /**
-     * T386: an area row offers Detail: a drawn area or a disc (no pack, readable, not a trip's corridor, whose detail follows the
-     * trip and whose reconcile would undo a re-key) kept whole or with a raise waiting or under way.
-     */
-    fun detailOffered(r: Areas.Record): Boolean =
-        r.pack == null && r.opaque == null && r.tripId == null && r.area.shape !is AreaShape.Box && (r.state == "done" || r.raise != null)
-
-    /** T386: a lowering's line: "Counting the map tiles" while the cache's index is walked, then "Freeing: 1,200 of 4,000 tiles". */
+    /** T386: the line of a change that frees tiles: "Counting the map tiles" while the cache's index is walked, then "Freeing: 1,200 of 4,000 tiles". */
     fun loweringLine(x: Areas.Lowering, indexing: Boolean): String = when {
         x.total != null && x.total > 0 -> String.format(Locale.US, "Freeing: %,d of %,d %s", x.done, x.total, if (x.total == 1) "tile" else "tiles")
         indexing -> INDEXING_LINE
-        else -> "Lowering to ${x.to}"
+        x.detailOnly -> "Saving the new detail" // T575
+        else -> "Saving the new shape"
     }
 
     /**
@@ -718,9 +825,12 @@ object OfflineMapList {
     // end T386
 
     private fun removingAreaRow(x: Areas.Removal, i: Inputs): Row = if (peakRecord(x.record)) // T421: in its section, by its title
-        Row(AREA + x.record.id, OnlinePeaks.titleOf(x.record.name), x.record.bytes, removingWord(x), Tone.BUSY, listOf(removingLine(x.done, x.total)), emptyList(), x.record.area.bounds.toList(), null, x.record.id, x.record.createdAt, section = Section.APP)
-        else if (x.record.id in i.roads) Row(AREA + x.record.id, roadsTitle(i.roads.getValue(x.record.id)), x.record.bytes, removingWord(x), Tone.BUSY, listOf(removingLine(x.done, x.total)), emptyList(), x.record.area.bounds.toList(), null, x.record.id, x.record.createdAt, section = Section.APP) // T434
-        else Row(AREA + x.record.id, x.record.name, x.record.bytes, removingWord(x), Tone.BUSY, listOf(removingLine(x.done, x.total)), emptyList(), x.record.area.bounds.toList(), null, x.record.id, x.record.createdAt, level = recordLevel(x.record))
+        Row(AREA + x.record.id, OnlinePeaks.titleOf(x.record.name), x.record.bytes, removingWord(x), Tone.BUSY, listOf(removingLine(x.done, x.total)), emptyList(), x.record.area.bounds.toList(), null, x.record.id, x.record.createdAt, section = Section.APP, stateLine = removingLineOf(x))
+        else if (x.record.id in i.roads) Row(AREA + x.record.id, roadsTitle(i.roads.getValue(x.record.id)), x.record.bytes, removingWord(x), Tone.BUSY, listOf(removingLine(x.done, x.total)), emptyList(), x.record.area.bounds.toList(), null, x.record.id, x.record.createdAt, section = Section.APP, stateLine = removingLineOf(x)) // T434
+        else Row(AREA + x.record.id, x.record.name, x.record.bytes, removingWord(x), Tone.BUSY, listOf(removingLine(x.done, x.total)), emptyList(), x.record.area.bounds.toList(), null, x.record.id, x.record.createdAt, level = recordLevel(x.record), stateLine = removingLineOf(x))
+
+    /** T576: "Removing", or "Removing: 30%" once the tiles are counted. */
+    private fun removingLineOf(x: Areas.Removal): String = percentLine(REMOVING, x.total?.takeIf { it > 0 }?.let { x.done * 100.0 / it })
 
     /** T421: [r] keeps a sky view's online read (T403): listed in the app's section. */
     private fun peakRecord(r: Areas.Record): Boolean = OnlinePeaks.isPeakRecord(r)
@@ -733,11 +843,11 @@ object OfflineMapList {
     private fun peakRow(r: Areas.Record, units: ContourUnits, held: Long? = null): Row {
         val bytes = held ?: r.bytes // T421b: what its pins hold, so the rows add up to the budget
         val detail = arrayListOf(OnlinePeaks.holdsLine(r.area.minZoom), IN_BUDGET)
-        shapeLine(r, units)?.let { detail += it }
+        shapeLine(r, units, ofTrip = false)?.let { detail += it }
         detail += "${sizeText(bytes)} on this phone"
         r.source?.let { detail += "From $it" }
         detail += OnlinePeaks.KEPT_LINE
-        return Row(AREA + r.id, OnlinePeaks.titleOf(r.name), bytes, SAVED, Tone.GOOD, detail, listOf(SHOW_ON_MAP, REMOVE), r.area.bounds.toList(), null, r.id, r.createdAt, section = Section.APP)
+        return Row(AREA + r.id, OnlinePeaks.titleOf(r.name), bytes, SAVED, Tone.GOOD, detail, listOf(SHOW_ON_MAP, REMOVE), r.area.bounds.toList(), null, r.id, r.createdAt, section = Section.APP, stateLine = null)
     }
 
     /** "Removing", or "Removing 30%" once the tiles are counted (T221). */
@@ -777,6 +887,9 @@ object OfflineMapList {
         val cancelArea: String? = null,
     )
 
+    /** T576: whether [row]'s Remove asks first, with what it frees: an area's, not the stop of its update, nor a pack's. */
+    fun asksBeforeRemove(row: Row): Boolean = row.recordId != null && row.pack == null && REMOVE in row.actions && REMOVE_STOPS_ONLY !in row.detail
+
     /** [row]'s Remove under [i]; null when the row offers none (a removal under way). */
     fun removePlan(row: Row, i: Inputs): RemovePlan? {
         if (REMOVE !in row.actions) return null
@@ -794,9 +907,9 @@ object OfflineMapList {
     }
 
     /** An area row's shape: a disc by its radius, a corridor by its length and width, a polygon by its area; nothing for a box. */
-    private fun shapeLine(r: Areas.Record, units: ContourUnits): String? = when (val s = r.area.shape) {
-        is AreaShape.Corridor -> if (s.points.size == 1 && r.tripId == null) discLine(s.bufferM, units)
-            else corridorLine(r.area.lengthM, if (r.tripId != null) TripCorridor.widthOf(s.bufferM).toDouble() else s.bufferM, units, trip = r.tripId != null)
+    private fun shapeLine(r: Areas.Record, units: ContourUnits, ofTrip: Boolean): String? = when (val s = r.area.shape) {
+        is AreaShape.Corridor -> if (s.points.size == 1 && !ofTrip) discLine(s.bufferM, units)
+            else corridorLine(r.area.lengthM, if (ofTrip) TripCorridor.widthOf(s.bufferM).toDouble() else s.bufferM, units, trip = ofTrip)
         is AreaShape.Polygon -> polygonLine(PolygonRings.areaM2(s.rings), units)
         else -> null
     }

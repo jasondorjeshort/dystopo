@@ -7,7 +7,6 @@ import io.github.jasondorjeshort.dystopo.areas.CellKey
 import io.github.jasondorjeshort.dystopo.areas.CellLedgerFormat
 import io.github.jasondorjeshort.dystopo.areas.CellLedgerSink
 import io.github.jasondorjeshort.dystopo.areas.CellLedgerSource
-import io.github.jasondorjeshort.dystopo.areas.CellLedgerView
 import io.github.jasondorjeshort.dystopo.areas.CellRecord
 import io.github.jasondorjeshort.dystopo.areas.CellSchemas
 import io.github.jasondorjeshort.dystopo.areas.Cells
@@ -162,9 +161,6 @@ class CellLedger(
     /** The live records of [key], one per version held (none while the ledger is not [ready]). */
     fun records(key: CellKey): List<CellRecord> = synchronized(lock) { byKey[key]?.toList().orEmpty() }
 
-    /** The ledger as `CellProgress` reads it. */
-    fun view(): CellLedgerView = if (!ready) CellLedgerView.EMPTY else CellLedgerView { records(it) }
-
     /** Cells held (with at least one live record) and live records. */
     val cells: Int get() = synchronized(lock) { byKey.size }
 
@@ -253,24 +249,6 @@ class CellLedger(
         DirectSources.schemaOf(key.source)?.let { return it }
         val (_, x, y) = AreaPins.tileOf(tileKey) ?: return null
         return CellSchemas.at(synchronized(lock) { liveLocked(key, version) }?.schemas, key, x, y)
-    }
-
-    /**
-     * T564 (`GET /areas/cells?id=` `schemas`): the map tiles of [cells] that the store holds ([held]: a cell's mask in the tile cache) by
-     * schema, in all (`tiles`) and by zoom (`byZoom`). [cells] are the cell keys with the version their tiles are kept at.
-     */
-    fun schemaCounts(cells: Sequence<Pair<CellKey, String>>, held: (CellKey) -> Long): Map<String, Any?> {
-        val byZoom = java.util.TreeMap<Int, java.util.TreeMap<MapSchema, Int>>()
-        for ((key, version) in cells) {
-            if (key.route != AreaManifest.ROUTE_OSM) continue
-            val bySource = DirectSources.schemaOf(key.source)
-            val marks = synchronized(lock) { liveLocked(key, version) }?.schemas
-            Cells.forEachTile(key, held(key)) { x, y -> byZoom.getOrPut(key.z) { java.util.TreeMap() }.merge(bySource ?: CellSchemas.at(marks, key, x, y), 1) { a, b -> a + b } }
-        }
-        val all = java.util.TreeMap<MapSchema, Int>()
-        for (m in byZoom.values) for ((s, n) in m) all.merge(s, n) { a, b -> a + b }
-        fun named(m: Map<MapSchema, Int>) = m.entries.associate { it.key.key to it.value }
-        return linkedMapOf("tiles" to named(all), "byZoom" to byZoom.entries.associate { "${it.key}" to named(it.value) })
     }
     // end T564
 

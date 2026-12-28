@@ -85,8 +85,8 @@ class NoTimedPublicFetchTest {
 
     @Test
     fun downloadsMarkTheirFetches() {
-        for (f in listOf("areas/AreaDownload.kt", "areas/AheadPrefetch.kt", "online/LocalPackBuild.kt")) {
-            assertTrue(Regex("""DirectSources\.download \{ fetcher\.get\(""").containsMatchIn(source(f)), "$f: the download's fetch is marked")
+        for (f in listOf("areas/LoopParts.kt", "areas/AheadPrefetch.kt", "online/LocalPackBuild.kt")) {
+            assertTrue(Regex("""DirectSources\.download \{ fetcher\.(get|getForBlock)\(""").containsMatchIn(source(f)), "$f: the download's fetch is marked")
         }
     }
 }
