@@ -549,6 +549,14 @@ skips are run by hand.
 **Done when:** in that store the first rows are drawn within 1 s of the tap, on a first and on a second opening, and no row says a state that its finished count contradicts, but for "counting"; while the sheet stays open the counts take under a tenth of the time; the figures before and after are in the report; step `list-opens` checks the first; the frames of both moments are viewed.
 **Checks:** none beyond `check` and the step.
 
+### T619. The size and the taps an area is said to need are near what it takes [a bug, the owner on v0.1.61-alpha, 2026-12-28; before the last alpha]
+
+**Goal:** the owner: "fit the size estimate fix into this alpha too, if you think it's appropriate". Two ideas of 2026-12-28 in one task. (1) `docs/ideas/2026-12-28-size-estimate-ignores-what-the-area-really-took.md`: `AreaManifest.estimate` prices every elevation tile at 160 kB. Tiles still to come are priced by the mean of the area's own tiles of that layer once it holds enough of them (as `AreaStanding` does for `mapBytesLeft`), else by the present figures; one rule for Edit shape, the row and the budget's refusal, so that they agree. A finished area shows its size and no estimate beside it. (2) `docs/ideas/2026-12-28-edit-shape-counts-map-tiles-already-held.md`: find out first why Edit shape counts the map tiles of the whole new shape. If they are held and current it is a miscount: count only what comes. If the source has newer ones, the taps are right and the sentence says that the old ones are updated too.
+**Owns:** `shared/.../areas/AreaManifest.kt` (`estimate`), `BlockRefreshPlan.kt`, `DetailChange.kt` (`estimateOf`); `app/areas/Reconciler.kt` (`cost`), `AreaPicker.kt` (`areaFetch`), `AreaEdit.kt`, `AreaRemoval.kt` (`plannedBytes`), `OfflineMapList.kt` (the size line), `AreaDownload.kt` (the budget and tap lines); their tests; `tools/areas-part.py` (step `edit-shape`). Deletes both ideas. After T618; before T583b and T587.
+**Interacts with:** T618 (the row not counted yet; the means are kept with its counts, never read on the thread that draws); T583b (`Reconciler.kt`, the refresh).
+**Done when:** a finished area on public ground, flat and steep, widened to about twice its size: what Edit shape says is within 20 % of what then comes, in bytes, and its map tiles are those fetched; an area with nothing held says what it says today; the cause of (2) is in the report with the store's state; the new strings are in the report; `check` green.
+**Checks:** none beyond `check` and the step.
+
 ## Beside the waves: the home site
 
 ### T606. The home site behind a proxy on another machine, open to the LAN [the owner, 2026-12-25; not a wave 61 task]
