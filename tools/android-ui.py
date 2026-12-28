@@ -4453,7 +4453,14 @@ def upgraded_area(dev, args, new_apk, names):
         sizes = {"was": row_size(sheet_rows(st["rows"])), "row": row_size(sheet_rows(texts)), "says": says, "bytes": told, "held": area_bytes({}, store_listing(dev, blocks)), "whole": whole}
         bad = moved_area_problems(len(st["before"]), now, st["rows"], texts, sizes)
         return {"ok": not bad, "tiles": now, "seconds": seconds, "size": sizes, "rows": sheet_rows(texts)[:40], "opened": sheet_rows(opened)[:40], "png": png, **({"error": "; ".join(bad)} if bad else {})}
-    return [("area-previous", previous), ("area-moved", moved), ("area-alive", lambda: alive_and_clean(dev))]
+
+    def alive():
+        """T616: the step before stopped the app to read the stores: started again, over a map that lies in blocks now, it runs, and neither start crashed."""
+        if not st.get("skip"):
+            open_map(dev, *PARADISE, 13, cold=True)
+            time.sleep(5)
+        return alive_and_clean(dev)
+    return [("area-previous", previous), ("area-moved", moved), ("area-alive", alive)]
 # end T572b
 
 

@@ -2303,6 +2303,14 @@ try:
             raise AssertionError("the previous release was started")
         except RuntimeError as _e:
             assert "the older app was not started" in str(_e) and not _did, (_e, _did)
+            # T616: the step before left the app stopped: the last one starts it, and then looks whether it runs.
+            _did.clear()
+            _sleep, ui.time.sleep = ui.time.sleep, lambda s: None
+            ui.open_map, ui.alive_and_clean = lambda *a, cold=False: _did.append("cold start" if cold else "start"), lambda d: {"ok": _did == ["cold start"]}
+            try:
+                assert dict(ui.upgraded_area(_Phone(), _args, "new.apk", _Names()))["area-alive"]() == {"ok": True}, _did
+            finally:
+                ui.time.sleep = _sleep
         finally:
             ui.has_su = _su
 finally:
