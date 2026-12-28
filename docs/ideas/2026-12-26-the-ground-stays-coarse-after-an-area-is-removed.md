@@ -26,3 +26,16 @@ Test: a tile lands, its copy is removed, the next view of it asks once more; a m
 
 The `area_online` part counts 0 red with this in it: its check allows a coarser tile and leaves it to the frames. It needs a
 check that the tiles after the removal are as deep as before the area came.
+
+Plan: one Opus-class pass, the red check first. (1) `area_online` in `tools/areas-part.py` compares the depth of the tiles
+served after the removal with those before the area came (elevation, and the vector tile at the map's edge), and keeps `GET /online` `behind`
+and `GET /why` `overviewOnline`. Red with no new fetch started confirms the cause above; if fetches do start, it is another
+one: stop and report. (2) `OnlineTiles.fetchBehind`: the set `behind` keeps apart what is under way, what landed and what the source does not
+have. A landed tile blocks a new ask only while the phone still holds it, looked up at the ask (`OnlineFetcher.hasCached` or the
+held tiles). It does not simply leave the set on landing: a landed tile that changes nothing would be asked for again
+at every view. A missing one stays as it is. By reading, one mend serves both kinds of tile, as both go through this function.
+Verify: tests with a fake source: landed, removed, asked once more; landed and held, not asked; missing, not asked twice; under
+way, not asked twice. Then `area_online` green, with the last frame viewed.
+Out of scope: a refresh of the map at the removal itself, unless the step shows that the map does not ask again; T572's removal order.
+No open task of wave 61 owns `OnlineTiles.kt`; `tools/areas-part.py` is shared with T578e. Build in line with
+`2026-12-27-one-slow-connect-fails-every-tile-that-waits.md`, which changes the same function's failures.
