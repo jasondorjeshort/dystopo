@@ -4367,7 +4367,7 @@ def moved_area_problems(before, now, rows_before, rows_after, sizes=None):
 
     def close(a, b):
         """The same line, but a size, counted anew, may be a tenth or 1 MB off. A share, a count of tiles or a date is the same."""
-        size = r"(\d+(?:\.\d+)?) (kB|MB|GB)\b"
+        size = r"(\d+(?:\.\d+)?)[ \u00a0](kB|MB|GB)\b"  # the app's heading has a no-break space before the unit (T616)
         x, y = ([float(n) * {"kB": 1 / 1024, "MB": 1, "GB": 1024}[u] for n, u in re.findall(size, t)] for t in (a, b))
         return re.sub(size, "#", a) == re.sub(size, "#", b) and all(abs(p - q) <= max(1, 0.1 * p) for p, q in zip(x, y))
     lost = [t for t in rows_before if not any(close(t, u) for u in rows_after)]
@@ -4453,7 +4453,14 @@ def upgraded_area(dev, args, new_apk, names):
         sizes = {"was": row_size(sheet_rows(st["rows"])), "row": row_size(sheet_rows(texts)), "says": says, "bytes": told, "held": area_bytes({}, store_listing(dev, blocks)), "whole": whole}
         bad = moved_area_problems(len(st["before"]), now, st["rows"], texts, sizes)
         return {"ok": not bad, "tiles": now, "seconds": seconds, "size": sizes, "rows": sheet_rows(texts)[:40], "opened": sheet_rows(opened)[:40], "png": png, **({"error": "; ".join(bad)} if bad else {})}
-    return [("area-previous", previous), ("area-moved", moved), ("area-alive", lambda: alive_and_clean(dev))]
+
+    def alive():
+        """T616: the step before stopped the app to read the stores: started again, over a map that lies in blocks now, it runs, and neither start crashed."""
+        if not st.get("skip"):
+            open_map(dev, *PARADISE, 13, cold=True)
+            time.sleep(5)
+        return alive_and_clean(dev)
+    return [("area-previous", previous), ("area-moved", moved), ("area-alive", alive)]
 # end T572b
 
 

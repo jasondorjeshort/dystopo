@@ -2220,6 +2220,11 @@ for _change, _rows, _says in (({"says": "75 MB", "row": "75 MB", "bytes": 75 * (
                               ({"row": "75 MB"}, ["75 MB" if t == "113 MB" else t for t in _after], "says 75 MB closed and 113 MB opened")):
     _got = ui.moved_area_problems(930, _kept, _sheet, _rows, {**_sizes, **_change})
     assert _got and any(_says in g for g in _got) and len(_got) == 1, (_says, _got)
+# T616: the heading's size, written with a no-break space, is held as any other: a little off is right, more is a red by its line, smaller or larger.
+_total = lambda rows, mb: [f"Downloaded by the app \u00b7 {mb}\u00a0MB" if t == "Downloaded by the app" else t for t in rows]
+for _mb, _bad in ((28, 0), (30, 0), (26, 0), (20, 1), (40, 1)):
+    _got = ui.moved_area_problems(930, _kept, _total(_sheet, 28), _total(_after, _mb), _sizes)
+    assert len(_got) == _bad and all("lost lines: ['Downloaded by the app" in g for g in _got), (_mb, _got)
 # Each row is held to itself: "Saved" may go when nothing stands in its place, another state there is red by name, in the roads' row as in the area's.
 _put = lambda rows, name, *more: [u for t in rows for u in ((t, *more) if t.startswith(name) else (t,))]
 for _name in ("Roads", "Around here"):
@@ -2298,6 +2303,14 @@ try:
             raise AssertionError("the previous release was started")
         except RuntimeError as _e:
             assert "the older app was not started" in str(_e) and not _did, (_e, _did)
+            # T616: the step before left the app stopped: the last one starts it, and then looks whether it runs.
+            _did.clear()
+            _sleep, ui.time.sleep = ui.time.sleep, lambda s: None
+            ui.open_map, ui.alive_and_clean = lambda *a, cold=False: _did.append("cold start" if cold else "start"), lambda d: {"ok": _did == ["cold start"]}
+            try:
+                assert dict(ui.upgraded_area(_Phone(), _args, "new.apk", _Names()))["area-alive"]() == {"ok": True}, _did
+            finally:
+                ui.time.sleep = _sleep
         finally:
             ui.has_su = _su
 finally:
