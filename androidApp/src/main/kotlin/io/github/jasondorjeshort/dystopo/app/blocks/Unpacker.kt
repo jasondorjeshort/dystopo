@@ -141,6 +141,11 @@ class Unpacker(private val store: BlockStore, private val free: () -> Long = { f
         return FileArea.wanted(keys)
     }
 
+    /** T585: how many blocks [owner] has of [dataset], its trunk file as one more. Two files of a block count once. */
+    fun pieces(layer: BlockLayer, dataset: String, owner: String): Long =
+        store.all().filter { it.layer == layer && !it.staged && it.meta.origin == BlockOrigin.FILE && it.meta.dataset == dataset && it.meta.owner == owner }
+            .mapTo(HashSet()) { if (it.isTrunkFile) null else it.key }.size.toLong()
+
     /** The record of the files this archive already has here, so that a later app that words it otherwise still goes on with them. */
     private fun metaOf(a: UnpackArchive, source: FileRangeSource, owner: String, dataset: String?, step: () -> Unit): BlockMeta {
         require(owner.isNotBlank()) { "no owner" }

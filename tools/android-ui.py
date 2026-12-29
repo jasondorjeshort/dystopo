@@ -12851,7 +12851,7 @@ OPEN_WITH_DIR = "/sdcard/Download"
 OPEN_WITH_GPX = "paradise-out-and-back.gpx"  # the public fixture (shared/src/commonTest/resources/gpx): a route and a track
 OPEN_WITH_TEXT = "openwith-notes.txt"  # a file of neither kind
 OPEN_WITH_PACK = "openwith-sample.pmtiles"  # the pack's file on the phone: a name of its own, never an installed pack's
-OPEN_WITH_PACK_NAME = "openwith-sample"  # the pack it becomes (PackManager.importName)
+OPEN_WITH_PACK_NAME = "openwith-sample"  # the area it becomes (PackManager.importName)
 OPEN_WITH_UNSUPPORTED = "Not a GPX file or offline map: openwith-notes.txt"  # OpenWithRule.unsupportedLine
 OPEN_WITH_ADDED = "Added 1 route from paradise-out-and-back.gpx"  # ImportText.routes, on the opened route's card
 OPEN_WITH_HOLD_MS_PER_MB = 400  # POST /openwith/hold: the 8 MB small pack copies in about 3.5 s, long enough for a frame of its line
@@ -12997,7 +12997,7 @@ def open_with_step(dev, args):
         shot("open-with-pack")
         if not row:
             errors.append(f"VIEW pack: no {OPEN_WITH_PACK_NAME!r} row in Offline maps")
-        srv.call("DELETE", f"/packs/{OPEN_WITH_PACK_NAME}")
+        srv.call("DELETE", f"/areas/{(j.get('packImport') or {}).get('area')}")  # T585: an opened file is an area
         srv.call("POST", "/packs/ui?show=false")
         time.sleep(1.5)
         # 4. VIEW of a text file: the line, in a toast (caught at once: a toast lasts 3.5 s).

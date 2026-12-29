@@ -33,8 +33,8 @@ import java.util.Locale
  *   sentence ([ImportText]) in a short line at the bottom of the screen (a toast).
  * - A pack opens the Offline maps list and is copied by the in-app import's own entry ([ImportPicker.importSources]): off the
  *   main thread, after the download path's storage check, its progress on the list's import line ("Importing <file>: 3 of 9 MB"),
- *   paused while no screen of the app is up (ADR 0071: work the user can see; no notification is added), then installed as
- *   [PackManager.importFiles] installs a picked file: the list shows its row, the map moves to it.
+ *   paused while no screen of the app is up (ADR 0071: work the user can see; no notification is added), then becomes an area as
+ *   a picked file does ([PackManager.importArea], T585): the list shows its row, the map moves to it.
  * - Anything else shows [OpenWithRule.unsupportedLine] in a toast ("Not a GPX file or offline map: notes.txt").
  *
  * The stream is read at once, while the sender's grant lasts (a VIEW's grant lives with the activity). An intent is handled
@@ -98,6 +98,14 @@ object OpenWith {
         return name to size
     }
 
+    /** T585: when the file behind [uri] was last changed, where its provider says it. */
+    fun dateOf(uri: Uri): Long? = runCatching {
+        val column = android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED
+        DystopoApp.instance.contentResolver.query(uri, arrayOf(column), null, null, null)?.use { c ->
+            c.getColumnIndex(column).takeIf { it >= 0 && c.moveToFirst() && !c.isNull(it) }?.let(c::getLong)?.takeIf { it > 0 }
+        }
+    }.getOrNull()
+
     private fun open(uri: Uri?, type: String?, verb: String) {
         count++
         val base = linkedMapOf<String, Any?>("n" to count, "action" to verb, "type" to type, "at" to System.currentTimeMillis())
@@ -134,7 +142,7 @@ object OpenWith {
             OpenWithRule.Kind.PACK -> {
                 main.post { PacksUi.visible = true } // the Offline maps list: the copy's line, then the pack's row
                 val shown = name ?: uri.lastPathSegment ?: "file.pmtiles"
-                ImportPicker.importSources(listOf(PackManager.ImportSource(shown, size) {
+                ImportPicker.importSources(listOf(PackManager.ImportSource(shown, size, dateOf(uri)) {
                     DystopoApp.instance.contentResolver.openInputStream(uri) ?: throw java.io.IOException("cannot open $shown")
                 }))
                 finish(base + mapOf("import" to "started"), null)

@@ -1,0 +1,128 @@
+package io.github.jasondorjeshort.dystopo.app.packs
+
+import android.util.Log
+import io.github.jasondorjeshort.dystopo.app.DystopoApp
+import io.github.jasondorjeshort.dystopo.app.Foreground
+import io.github.jasondorjeshort.dystopo.app.areas.AreaDownload
+import io.github.jasondorjeshort.dystopo.app.areas.AreaLoop
+import io.github.jasondorjeshort.dystopo.app.areas.AreaPicker
+import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.areas.Asks
+import io.github.jasondorjeshort.dystopo.app.areas.ReleaseLog
+import io.github.jasondorjeshort.dystopo.app.areas.isWhole
+import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.app.online.DirectSources
+import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaPoint
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
+import io.github.jasondorjeshort.dystopo.packs.PackBounds
+import java.io.File
+import java.util.concurrent.Executors
+
+/**
+ * T585: the app's one [FileAreas] and what it is wired to: the area list, the release log and the maps on the screen. Its work runs on a thread of
+ * its own, one file at a time, and waits while no screen of the app is up (ADR 0071). `GET /areas/files` is [json].
+ */
+internal object MapFiles : FileAreas.Host {
+    private const val TAG = "DystopoFiles"
+    private val app: DystopoApp get() = DystopoApp.instance
+
+    /** Reads the notes alone, so the packs' stage of a launch may ask. */
+    val files: FileAreas by lazy {
+        FileAreas(File(app.noBackupFilesDir, FileAreas.DIR), BlockStore.of(File(app.noBackupFilesDir, BlockStore.DIR)), this, pace = Foreground::blockForWork)
+    }
+
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "map-files").apply { isDaemon = true } }
+
+    /** At the app's first screen. */
+    fun begin() = worker.execute { run { files.begin() } }
+
+    /** Something may go on: a file came, or an area that takes a file's place ended. */
+    fun wake() = worker.execute { run { files.work() } }
+
+    private fun run(what: () -> Unit) {
+        runCatching(what).onFailure { Log.w(TAG, "the work on the files broke off", it) }
+    }
+
+    override fun areas(): Set<String>? = Areas.releaseList.saved()?.ids
+    override fun record(a: FileAreas.Area): Boolean = Areas.putSaved(recordOf(a))
+    override fun reopen() = app.reload()
+    override fun isWhole(id: String): Boolean = Areas.get(id)?.let { it.id == id && it.state == "done" && it.isWhole } == true
+    override fun release(owner: String, files: BlockSet): Boolean = AreaLoop.release(owner, files)
+    override fun told(line: String) { Log.i(TAG, line) }
+
+    /** The record of [a] on the area list. Its `pack` is a name without a file, so an app before this one asks nothing for it and says that it is not on the phone. */
+    fun recordOf(a: FileAreas.Area): Areas.Record {
+        val max = a.maxZoom.coerceIn(0, AreaOfInterest.MAX_ZOOM)
+        return Areas.Record(
+            a.id, a.name, AreaOfInterest(boxOf(a.box), a.minZoom.coerceIn(0, max), max, a.name, a.demMaxZoom?.takeIf { it < max }),
+            createdAt = a.createdAt, state = "done", pack = a.mount, bytes = a.bytes,
+        )
+    }
+
+    private fun boxOf(b: PackBounds): AreaShape.Box =
+        AreaShape.Box(b.minLon.coerceAtLeast(-180.0), b.minLat.coerceAtLeast(-AreaOfInterest.MAX_LAT), b.maxLon.coerceAtMost(180.0), b.maxLat.coerceAtMost(AreaOfInterest.MAX_LAT))
+
+    /** Whether the map [name] is a file's whose place another area takes. */
+    fun isGivenUp(name: String): Boolean = FileAreas.isMount(name) && files.all().any { it.mount == name && it.updating != null }
+
+    /** The area whose file is unpacked now, with its percent. */
+    fun progress(): Pair<String, Int>? = files.progress
+
+    /** On its own thread: a file being read holds the notes for minutes. */
+    fun rename(id: String, name: String) = worker.execute { run { files.rename(id, name) } }
+
+    private var held: Triple<String, Long, BlockSet>? = null
+
+    /** The blocks that the area [id] holds of its files, on the list or while another takes its place; null: it is no file's, or was removed. */
+    fun blocksOf(id: String): BlockSet? {
+        if (files.get(id)?.removed != false) return null
+        val at = OnlineService.get(app).blocks.changes // before the look
+        synchronized(this) { held?.takeIf { it.first == id && it.second == at }?.let { return it.third } }
+        return files.blocksOf(id).also { synchronized(this) { held = Triple(id, at, it) } }
+    }
+
+    /** Of the store's [totals] the bytes of the files' blocks, which are outside the budget: they cannot be fetched again. Never waits, as the budget must not. */
+    fun blockBytes(totals: BlockStore.Bytes = OnlineService.get(app).blocks.totals): Long = if (totals.files.isEmpty()) 0L else files.all().sumOf { totals.files[it.id] ?: 0L }
+
+    // ---- "Update from ..." ----
+
+    /** What the row calls the source that an area is updated from; null: there is none. */
+    fun sourceName(): String? = OnlineService.get(app).fetcher?.server?.let { if (it == DirectSources.SERVER) PUBLIC_SOURCE else OWN_SOURCE }
+
+    /** The area that takes the place of [a]: its ground, at the zooms a drawn area has, no deeper than the file. */
+    fun successorOf(a: FileAreas.Area): AreaOfInterest {
+        val b = boxOf(a.box)
+        val max = maxOf(a.maxZoom, a.demMaxZoom ?: 0).coerceIn(AreaPicker.MIN_ZOOM + 1, AreaPicker.FULL_MAX_ZOOM)
+        val ring = listOf(AreaPoint(b.south, b.west), AreaPoint(b.south, b.east), AreaPoint(b.north, b.east), AreaPoint(b.north, b.west))
+        return AreaOfInterest(if (b.east - b.west > 180) b else AreaShape.Polygon(listOf(ring)), AreaPicker.MIN_ZOOM, max, a.name)
+    }
+
+    /**
+     * The area [id] of a file is fetched anew from the source. The new area is on the list first, then the file's record leaves it; the file's map stays until
+     * the new area is whole, but for the blocks whose new ones came. Refused as any download is (no source, the budget): then nothing changed.
+     */
+    fun update(id: String): Map<String, Any?> {
+        val a = files.get(id) ?: throw NoSuchElementException("no file's area '$id'")
+        check(a.updating == null && !a.removed) { "this area is being changed" }
+        check(sourceName() != null) { AreaDownload.NO_SOURCE }
+        val new = successorOf(a)
+        val by = Areas.idOf(new)
+        Areas.mapGoes(a.box)
+        val out = files.replace(id, by) {
+            val started = AreaLoop.start(new, Areas.get(id)?.name ?: a.name, null, contours = false, by = Asks.By.USER)
+            Areas.letGo(ReleaseLog.Kind.FILE, id) { all -> all.filter { it.id != id } }
+            started
+        }
+        app.reload() // the new area goes by its own tiles, not by the file's
+        wake()
+        return linkedMapOf("area" to by, "from" to id) + out
+    }
+
+    fun json(): Map<String, Any?> = files.json() + mapOf("source" to sourceName())
+
+    private const val PUBLIC_SOURCE = "the public map source"
+    private const val OWN_SOURCE = "your server"
+}

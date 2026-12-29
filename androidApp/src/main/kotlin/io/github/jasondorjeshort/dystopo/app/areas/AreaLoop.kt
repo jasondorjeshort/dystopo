@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.app.Foreground
 import io.github.jasondorjeshort.dystopo.app.online.DirectSources
 import io.github.jasondorjeshort.dystopo.app.online.OnlineFetcher
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
 import io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
 import io.github.jasondorjeshort.dystopo.app.routing.RoutePieces
 import io.github.jasondorjeshort.dystopo.app.terrain.PointRead
@@ -82,6 +83,7 @@ internal object AreaLoop {
             s.blocks, s.heldReader, records, releases, asks, BlockLedger(file(LEDGER)),
             source = ::source, dropLoose = { keys -> keys.forEach { s.cache.remove(it) } }, day = Day, maps = maps::copies, view = ::view, focus = ::focus, dateOf = ::dateOf,
             before = { k -> if (jobs.job?.auto == true) RoutePieces.reached(k.layer.route, k.z, k.x, k.y) }, room = ::room, pool = pool, pace = pace, told = { Log.i(TAG, it) },
+            givenUp = { MapFiles.files.isGivenUp(it) }, // T585
             execute = { r -> thread.execute { r.run(); over() } },
         )
     }
@@ -159,8 +161,11 @@ internal object AreaLoop {
     }
 
     /** [Areas.letGo]'s act; its caller deletes what it let go ([free]) and then gives it back ([giveBack]). Not called with a lock held. */
-    fun act(kind: ReleaseLog.Kind, record: String, done: () -> Unit, change: (List<Areas.Record>) -> List<Areas.Record>): ReleaseLog.Outcome =
-        releases.act(kind, record, byCaller = true, done = done, change = change)
+    fun act(kind: ReleaseLog.Kind, record: String, owner: String?, files: BlockSet?, done: () -> Unit, change: (List<Areas.Record>) -> List<Areas.Record>): ReleaseLog.Outcome =
+        releases.act(kind, record, owner, files, byCaller = true, done = done, change = change)
+
+    /** T585: the blocks [files] and the trunk files of [owner], a file's area that has left the list, go; false where that could not be written down. */
+    fun release(owner: String, files: BlockSet): Boolean = releases.release(ReleaseLog.Kind.FILE, files, owner = owner) is ReleaseLog.Outcome.Done
 
     /** Deletes what [e] let go, as far as no area wants it now; the tiles that went. Not on the UI thread, nor with a lock held. */
     fun free(e: ReleaseLog.Entry, onChunk: (deleted: Int, total: Int) -> Unit): Int = loop.carry(e, onChunk)
@@ -377,7 +382,7 @@ internal object AreaLoop {
     private object App : LoopApp {
         override fun want(r: Areas.Record): Want = Areas.wantOf(r)
         override fun pending(id: String): Boolean = BlockMigration.pending(id)
-        override fun files(id: String): BlockSet? = null
+        override fun files(id: String): BlockSet? = MapFiles.blocksOf(id) // T585
         override val budgetMb: Long get() = AppSettings.pinnedCacheMb
         override val pinnedBytes: Long get() = Areas.budgetBytes()
         override fun cost(r: Areas.Record): LoopApp.Cost = keptAsk(r)?.let { loop.cost(it) } ?: LoopApp.Cost(0L)
@@ -435,6 +440,7 @@ internal object AreaLoop {
                 runCatching { AreaRouting.Roads.changed(app) }.onFailure { Log.w(TAG, "the roads graph's trigger failed", it) }
             }
             AreaDownload.isOver(j)
+            if (MapFiles.files.all().any { it.updating == j.id }) MapFiles.wake() // T585: the file it takes the place of
             Log.i(TAG, "area ${j.name}: ${j.state} (${end.reason.name.lowercase()}), ${j.fetched.get()} fetched, ${j.cached.get()} cached, ${j.failed.get()} failed, ${j.bytes.get()} bytes, ${end.left ?: "?"} left, ${end.edges} at the edge, ${j.finishedAt - j.startedAt} ms")
         }
 

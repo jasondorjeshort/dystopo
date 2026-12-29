@@ -47,12 +47,11 @@ import io.github.jasondorjeshort.dystopo.app.packs.PackManager
  * - `POST /firstrun/test[?server=]`: Settings › Sources › Test (the saved server unless given; not saved):
  *   `state` ok with `packs`, or failed with `error`. 502 when it failed.
  * - `POST /firstrun/dismiss[?undo=1]`: "Not now" (or bring the card back).
- * - `POST /packs/import?dem=<path>[&osm=<path>][&graph=<path>][&name=]`: import a pack from files on the device (absolute, or
- *   relative to the app's external files dir), validated like a download, as the picker does. 400 with the
+ * - `POST /packs/import?dem=<path>[&osm=<path>][&graph=<path>][&name=]`: make an area (T585) of map files on the device (absolute, or
+ *   relative to the app's external files dir), validated like a download, as the picker does; answers its `area` id, `again` (the same files
+ *   are here already) and `map`, its name among the maps; `GET /areas/files` has the way of its copies. 400 with the
  *   reason when a file is not a whole PMTiles archive or the roles do not fit; 409 while another import runs. T189:
  *   `graph` is the pack's routing graph (`<name>-outdoors-graph.idx`), installed when it names the archives (`graph` in the answer).
- *   T592: over an existing name, terrain alone keeps the pack's map file, named by `vectorKept`; when a file cannot be put
- *   in place the old one is kept and the error says so (500).
  * - `GET /packs/import`: the running or last import. `POST /packs/import/pick`: open the system file picker.
  */
 object FirstRunRoutes {
