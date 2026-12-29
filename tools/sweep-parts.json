@@ -86,7 +86,7 @@
   {"id": "tool-a11y", "files": ["tools/android-a11y.py", "tools/a11y-baseline.json"], "parts": ["a11y"], "why": "the accessibility part"},
   {"id": "tool-two-maps", "files": ["tools/two-maps-part.py"], "parts": ["two-maps"], "why": "the two-maps part"},
   {"id": "tool-two-maps-fixture", "files": ["tools/two-maps-fixture.py"], "parts": ["two-maps", "areas"], "why": "the two-maps fixture; its device and network helpers, which the areas part loads (T571)"},
-  {"id": "tool-areas", "files": ["tools/areas-part.py"], "parts": ["areas"], "why": "T571: the offline areas' device steps"},
+  {"id": "tool-areas", "files": ["tools/areas-part.py", "tools/areas-cache.py", "tools/areas-tiles.json", "tools/areas-scenario.ps1"], "parts": ["areas"], "why": "T571: the offline areas' device steps"},
   {"id": "tool-emu-reboot", "files": ["tools/android_emu_reboot.py"], "parts": ["features", "features-sky", "features-routes", "two-maps", "areas"], "why": "T492: the reboot at a step boundary, asked by these parts' steps and collectors"},
   {"id": "tool-release", "files": ["tools/android-release.ps1"], "parts": ["release"], "why": "the release smoke tour"},
   {"id": "tool-firstrun", "files": ["tools/android-firstrun.py"], "parts": ["first-run"], "why": "the first-run part"},
