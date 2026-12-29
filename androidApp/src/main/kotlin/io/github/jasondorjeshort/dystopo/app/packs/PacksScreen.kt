@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.areas.IntroLine
 import io.github.jasondorjeshort.dystopo.app.areas.OfflineMapsHelpIcon
+import io.github.jasondorjeshort.dystopo.app.areas.AreaCounts
 import io.github.jasondorjeshort.dystopo.app.areas.AreaOutlines
 import io.github.jasondorjeshort.dystopo.app.areas.AreaPicker
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
@@ -57,7 +58,9 @@ import io.github.jasondorjeshort.dystopo.app.areas.DRAW_AREA
 import io.github.jasondorjeshort.dystopo.app.areas.MapRow
 import io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList
 import io.github.jasondorjeshort.dystopo.app.areas.PickerButton
+import io.github.jasondorjeshort.dystopo.app.areas.CountPace
 import io.github.jasondorjeshort.dystopo.app.areas.SheetTimes
+import io.github.jasondorjeshort.dystopo.app.areas.areaJobNow
 import io.github.jasondorjeshort.dystopo.app.areas.offlineMapInputs
 import io.github.jasondorjeshort.dystopo.app.areas.rowAction
 import io.github.jasondorjeshort.dystopo.app.control
@@ -66,6 +69,8 @@ import io.github.jasondorjeshort.dystopo.app.firstrun.Screens
 import io.github.jasondorjeshort.dystopo.packs.CatalogStatus
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.concurrent.thread
@@ -209,6 +214,18 @@ fun fitAbove(b: PackBounds, visible: Double = 1.0 - PacksUi.CATALOG_SHEET): Map<
     }
 }
 
+/** T618: how long a first list waits for all that it reads before the records alone are shown. */
+private const val FIRST_READ_MS = 150L
+
+/** T618: how long a first list waits for the counts. */
+private const val FIRST_COUNT_NS = 250_000_000L
+
+/** T618: a read that takes longer, as the first after a start, does not make the list wait longer for the next: it would show old progress. */
+private const val MOST_LOOK_MS = 150L
+
+/** T618: the shortest pause between two reads, while many small areas are counted one after the other. */
+private const val MIN_READ_MS = 250L
+
 /** T235: the list's fixed items before the rows (the intro line, the picker's two ways in), for the catalog's scroll target. */
 private const val ITEMS_BEFORE_ROWS = 2
 
@@ -225,7 +242,8 @@ private const val ITEMS_BEFORE_ROWS = 2
 @Composable
 private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
     val app = DystopoApp.instance
-    var inputs by remember { mutableStateOf<OfflineMapList.Inputs?>(null) } // T234: the one list's inputs, gathered off the UI thread
+    // T234: the one list's inputs, gathered off the UI thread; T618: until then those of the last opening
+    var inputs by remember { mutableStateOf(AreaCounts.last?.let { OfflineMapList.reopened(it, Areas.list).copy(areaJob = areaJobNow()) }) }
     var refresh by remember { mutableStateOf(0) } // bumped when a row's action ends, so the list reads again at once
     var removing by remember { mutableStateOf<Set<String>>(emptySet()) } // rows whose Remove runs (a pack has no T221 removal)
     var url by remember { mutableStateOf("") }
@@ -242,7 +260,7 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
     val records = Areas.list
     val removals = Areas.removals // T221
     val rows = remember(base, records, removals, removing) {
-        base?.let { OfflineMapList.rows(it.copy(records = records, removals = removals, removing = removing)) }.orEmpty()
+        base?.let { OfflineMapList.rows(OfflineMapList.reopened(it, records).copy(removals = removals, removing = removing)) }.orEmpty()
     }
     // T421 (ADR 0075): "Your areas", then "Downloaded by the app" (always shown, never folded)
     val yours = rows.filter { it.section == OfflineMapList.Section.YOURS }
@@ -252,20 +270,50 @@ private fun OfflineMapsScreen(manager: PackManager, close: () -> Unit) {
     val low = catalogOpen || PacksUi.lowered
 
     androidx.compose.runtime.DisposableEffect(Unit) { SheetTimes.opened(again = true); onDispose { SheetTimes.closed() } }
+    LaunchedEffect(yours) { if (io.github.jasondorjeshort.dystopo.app.BuildConfig.DEBUG) SheetTimes.said(yours) }
     LaunchedEffect(yours.isEmpty()) {
         if (yours.isNotEmpty()) { repeat(2) { androidx.compose.runtime.withFrameNanos { } }; SheetTimes.drawn() } // the second frame begins once the first is drawn
     }
+    // T618: the areas are counted beside the list, which shows each count when it is there and never waits for one.
+    val counted = remember { Channel<Unit>(Channel.CONFLATED) }
+    LaunchedEffect(Unit) {
+        val pace = CountPace()
+        while (true) {
+            val t0 = System.nanoTime()
+            val due = withContext(Dispatchers.IO) { Areas.all().let { all -> AreaCounts.keep(all); AreaCounts.Look().due(all, changed = pace.may()) } }
+            val t1 = System.nanoTime()
+            for (r in due) {
+                withContext(Dispatchers.IO) { runCatching { AreaCounts.count(r) } }
+                counted.trySend(Unit)
+            }
+            if (due.isNotEmpty()) pace.took((System.nanoTime() - t1) / 1_000_000)
+            io.github.jasondorjeshort.dystopo.app.Foreground.delay(maxOf(700L, CountPace.REST * ((t1 - t0) / 1_000_000).coerceAtMost(MOST_LOOK_MS)))
+        }
+    }
     LaunchedEffect(refresh) {
         while (true) {
-            val (i, held) = withContext(Dispatchers.IO) {
-                val t0 = System.nanoTime()
+            val t0 = System.nanoTime()
+            suspend fun read() = withContext(Dispatchers.IO) {
                 val parts = SheetTimes.Parts()
-                offlineMapInputs(app, parts).let { it to parts.of("heldOf") { io.github.jasondorjeshort.dystopo.app.areas.heldOf(it) } }.also { SheetTimes.read(System.nanoTime() - t0, parts) }
+                val from = System.nanoTime()
+                offlineMapInputs(app, parts, wait = false).let { it to parts.of("heldOf") { AreaCounts.squaresOf(it) } }.also { SheetTimes.read(System.nanoTime() - from, parts) }
+            }
+            val first = async { read() }
+            if (inputs == null && kotlinx.coroutines.withTimeoutOrNull(FIRST_READ_MS) { first.join() } == null) inputs = withContext(Dispatchers.IO) { offlineMapInputs(app, wait = false, quick = true) }
+            var (i, held) = first.await()
+            if (inputs == null && i.counting.isNotEmpty() && System.nanoTime() - t0 < FIRST_COUNT_NS) { // small areas are counted in that time: no word that is gone at once
+                kotlinx.coroutines.delay(FIRST_COUNT_NS / 1_000_000)
+                read().let { i = it.first; held = it.second }
             }
             inputs = i
-            val now = OfflineMapList.rows(i.copy(records = Areas.list, removals = Areas.removals))
+            AreaCounts.last = i
+            if (i.counting.isEmpty()) SheetTimes.counted()
+            val spent = (System.nanoTime() - t0) / 1_000_000
+            val now = OfflineMapList.rows(OfflineMapList.reopened(i, Areas.list).copy(removals = Areas.removals))
             AreaOutlines.show(Areas.list, now, held) // T576: and its squares that could not be fetched; T235: every row's outline, a pack with no record by its bounds; T366: each by its row's level and off state
-            io.github.jasondorjeshort.dystopo.app.Foreground.delay(if (now.any { it.tone == OfflineMapList.Tone.BUSY }) 700 else 1500) // T150: paused in the background
+            kotlinx.coroutines.delay(MIN_READ_MS)
+            kotlinx.coroutines.withTimeoutOrNull(maxOf(if (now.any { it.tone == OfflineMapList.Tone.BUSY }) 700L else 1500L, CountPace.REST * spent.coerceAtMost(MOST_LOOK_MS)) - MIN_READ_MS) { counted.receive() } // T618: a count is shown at once
+            io.github.jasondorjeshort.dystopo.app.Foreground.await() // T150: paused in the background
         }
     }
     LaunchedEffect(rows.size) { PacksUi.localRows = rows.size }

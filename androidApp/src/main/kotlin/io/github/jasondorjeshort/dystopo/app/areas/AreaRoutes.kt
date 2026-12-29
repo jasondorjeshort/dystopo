@@ -204,6 +204,13 @@ import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
  *   /areas/fixture/state?id=<area>&as=full|network|closed|failing|budget|nosource|cap|raise|done` writes the area's record as a download that ended
  *   so leaves it, its tiles untouched, and answers its row; `POST /areas/fixture/unused?id=<area>` takes the area off the list and leaves its blocks,
  *   as nothing else does: `unusedMaps` of `GET /storage` counts them.
+ * - T618, what the list costs ([SheetTimes]): `GET /areas/rows` gives `parts`, the ms of each part of its own read, which counts all that is due first; it and
+ *   `GET /areas/opens`, which reads nothing, give `openings`, the last twelve of the sheet, times by the phone's clock from the tap: `rowsMs` (the first rows drawn),
+ *   `countedMs` (a list with no row still being counted), `openMs`, `closed`, `reads` with `readMs`, `countMs` (what the counts took), `first` (the parts of the first
+ *   read) and `said` (per row its lines, one after the other). `POST /areas/counts?holdMs=<ms>` holds each count back that long, for a frame of the rows meanwhile
+ *   (0: not), and `forget=1` drops the remembered counts and the last list, as a start of the app does. Debug builds: `POST
+ *   /areas/fixture/large?blocks=<n>[&part=85][&small=<n>]` makes up an unfinished area at Bonneville of at least that many blocks, `part` percent of
+ *   them on the phone, and `small` finished ones beside it, their tiles made up; a source must be set, and nothing is fetched. Minutes for 20,000 blocks.
  * - T407, a large area's Update: a start queued behind another download (T406) and refused at its turn says why on its row
  *   (the record's `error`) while the next queued one runs. The fixture takes `older=dem` (or `older=dem,osm`): the record holds the elevation as an area from before T398's
  *   content version did (`dem` ""), and with `osm` an older vector version too, so `olderThanSource` names them; its manifest then
@@ -838,6 +845,12 @@ private fun standingRoutes(r: Request): Response? {
         "POST" to "/areas/fixture/state" -> leaveAs(id(), r.query["as"] ?: throw IllegalArgumentException("as=full|network|closed|failing|budget|nosource|cap|raise|done")) // T576
         "POST" to "/areas/fixture/unused" -> orphan(id()) // T576
         "POST" to "/areas/fixture/large" -> ManyBlocks.make(count("blocks"), r.query["part"]?.toIntOrNull()?.coerceIn(0, 100) ?: 85, r.query["small"]?.toIntOrNull()?.coerceIn(0, 500) ?: 0) // T618
+        "GET" to "/areas/opens" -> mapOf("openings" to SheetTimes.json()) // T618
+        "POST" to "/areas/counts" -> { // T618
+            r.query["holdMs"]?.toLongOrNull()?.let { AreaCounts.holdMs = it.coerceIn(0, 60_000) }
+            if (r.query["forget"] == "1") AreaCounts.forget()
+            mapOf("holdMs" to AreaCounts.holdMs)
+        }
         "POST" to "/areas/fixture/older" -> makeOlder(id(), count("blocks"), heldBack = false)
         else -> return null
     })

@@ -1550,6 +1550,34 @@ class ListStates(unittest.TestCase):
             self.assertIn(says, got[0])
 
 
+class ListOpens(unittest.TestCase):
+    """T618."""
+    WAIT = part.OPENS_COUNTING
+    FINAL = {"area:big": "Paused at 84%", "area:s1": "Saved"}
+    REMOVED = {f"area:r{i}": "Saved" for i in range(part.OPENS_REMOVED)}
+
+    def opening(self, **k):
+        return {"rowsMs": 300, "countedMs": 2500, "openMs": 60000, "countMs": 2000, "said": {"area:big": ["Paused at 84%"], "area:s1": ["Saved"]}, **k}
+
+    def good(self, **openings):
+        first = self.opening(said={"area:big": [self.WAIT, "Paused at 84%"], "area:s1": [self.WAIT, "Saved"]})
+        busy = self.opening(said={**self.opening()["said"], "area:r1": ["Saved", "Removing"]})
+        return {"made": {"blocks": 16000}, "large": "area:big", "before": {**self.FINAL, **self.REMOVED}, "final": self.FINAL,
+                "openings": {"first": first, "second": self.opening(), "counting": first, "busy": busy, **openings}}
+
+    def test_what_an_opening_gets_wrong(self):
+        self.assertEqual(part.opens_problems(self.good()), [])
+        big = lambda *said: self.opening(said={"area:big": list(said), "area:s1": ["Saved"]})
+        for made, says in ((self.good(second=self.opening(rowsMs=1000)), "second: the first rows after 1000 ms"), (self.good(second=self.opening(rowsMs=None)), "after None ms"),
+                           (self.good(counting=self.opening(countedMs=None)), "counting: never counted"), (self.good(counting=big("Part saved", "Paused at 84%")), "said ['Part saved'"),
+                           (self.good(counting=big(self.WAIT)), "its finished count says 'Paused at 84%'"), (self.good(first=self.opening()), "did not say that it was being counted"),
+                           (self.good(second=big(self.WAIT, "Paused at 84%")), "was not remembered"), (self.good(busy=self.opening(countMs=6000)), "counts took 6000 of 60000 ms"),
+                           ({**self.good(), "made": {"blocks": 14999}}, "holds 14999 blocks"), ({**self.good(), "before": self.FINAL}, "2 rows before the removals and 2 after")):
+            got = part.opens_problems(made)
+            self.assertIn(says, " ".join(got))
+            self.assertEqual(len(got), 1, got)
+
+
 class ImportArea(unittest.TestCase):
     """T585: the made map files, and what step import-area finds wrong."""
     STANDS = {"area": "a1", "copies": 0, "gone": [True, True], "tiles": 101, "trunks": 2, "names": ["t585"], "line": None}

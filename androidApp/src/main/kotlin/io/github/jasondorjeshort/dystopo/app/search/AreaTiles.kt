@@ -30,6 +30,9 @@ object AreaTiles {
     /** The areas kept as tiles (finished, no pack, readable): [Areas.lookupHoldings]' `Kind.AREA` set, as records. T573b: and those not finished that have a block whole ([whole]). */
     fun areas(): List<Areas.Record> = Areas.all().filter { isMap(it) && (keptAsTiles(it) || it.pack == null && it.opaque == null && whole.of(it).squares.isNotEmpty()) }
 
+    /** T618: the finished ones of [areas] alone, whose blocks nobody looks at for it ([WholeBlocks.of] took a minute over an unfinished area of 28,000 blocks). */
+    fun finished(): List<Areas.Record> = Areas.all().filter { isMap(it) && keptAsTiles(it) }
+
     private fun isMap(r: Areas.Record) = !Areas.peakNames(r) && !io.github.jasondorjeshort.dystopo.app.areas.RoadsRows.routingOnly(r) // T403: a peak names row is no map; T434: nor a roads row (layer B's, never A's)
 
     @Volatile private var parts: Pair<List<Areas.Record>, List<Areas.Record>>? = null

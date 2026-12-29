@@ -5327,6 +5327,99 @@ def step_import_area(ctx):
 # end T585
 
 
+# T618
+OPENS_BLOCKS = 12000  # asked of the fixture, which rounds up to a square of ground and its margin
+OPENS_LEAST = 15000  # the blocks the store then holds at least
+OPENS_ROWS_MS = 1000
+OPENS_SHARE = 0.1  # of the time the sheet is open, for the counts
+OPENS_COUNTING = "Counting the map tiles"
+OPENS_REMOVED = 12  # finished areas removed while the sheet is open, one every OPENS_PAUSE_S: each takes blocks away
+OPENS_PAUSE_S = 4
+
+
+def opens_problems(r):
+    """What was wrong with the openings of Offline maps over a large store."""
+    bad = []
+    if r["made"]["blocks"] < OPENS_LEAST:
+        bad.append(f"the store holds {r['made']['blocks']} blocks")
+    for name, o in r["openings"].items():
+        if o["rowsMs"] is None or o["rowsMs"] >= OPENS_ROWS_MS:
+            bad.append(f"{name}: the first rows after {o['rowsMs']} ms")
+        if o["countedMs"] is None:
+            bad.append(f"{name}: never counted to the end")
+        for row, said in o["said"].items():
+            if name == "busy" and row not in r["final"]:
+                continue  # it says that it is being removed
+            want = r["final"].get(row, r["before"].get(row))
+            if not said or said[-1] != want or set(said) - {want, OPENS_COUNTING}:
+                bad.append(f"{name}: {row} said {said}, and its finished count says {want!r}")
+    if OPENS_COUNTING not in r["openings"]["first"]["said"].get(r["large"], []):
+        bad.append("first: the large area did not say that it was being counted")
+    if OPENS_COUNTING in r["openings"]["second"]["said"].get(r["large"], []):
+        bad.append("second: the large area's count was not remembered")
+    busy = r["openings"]["busy"]
+    if busy["countMs"] >= OPENS_SHARE * busy["openMs"]:
+        bad.append(f"busy: counts took {busy['countMs']} of {busy['openMs']} ms")
+    if len(r["before"]) - len(r["final"]) != OPENS_REMOVED:
+        bad.append(f"busy: {len(r['before'])} rows before the removals and {len(r['final'])} after")
+    return bad
+
+
+def step_list_opens(ctx):
+    """T618: Offline maps over a store of many blocks with one very large unfinished area and twenty small finished ones, all made up on the phone: the
+    first rows on a first and a second opening, by the phone's clock; what each row said until it was counted, against its finished count; and what the
+    counts take while blocks go, as areas are removed under the open sheet. The first opening is of an app just started, its index whole; for the frame of
+    the rows that wait, another first one has its counts held back, so no time is read of it."""
+    r = {"frames": [], "openings": {}}
+    ctx.only()
+
+    def rows():
+        return {x["id"]: x.get("stateLine") or x["state"] for x in ctx.ask("/areas/rows", timeout=600)["rows"] if x["section"] == "yours"}
+
+    def newest():
+        return ctx.ask("/areas/opens")["openings"][-1]
+
+    def opened(name, meanwhile=None, held_ms=0):
+        ctx.ask(f"/areas/counts?holdMs={held_ms}", "POST")
+        ctx.ask("/packs/ui?show=true", "POST")
+        ctx.until("the rows", lambda: newest()["rowsMs"] is not None, 120)
+        if held_ms:
+            time.sleep(1.0)
+            r["frames"].append(ctx.window("list-opens-" + name))
+            ctx.ask("/areas/counts?holdMs=0", "POST")
+        ctx.until("the counts", lambda: newest()["countedMs"] is not None, 300)
+        if meanwhile:
+            meanwhile()
+        time.sleep(3.0)
+        r["frames"].append(ctx.window(f"list-opens-{name}-counted"))
+        o = newest()
+        ctx.ask("/packs/ui?show=false", "POST")
+        r["openings"][name] = {k: o[k] for k in ("rowsMs", "countedMs", "openMs", "reads", "readMs", "countMs", "said", "first")}
+
+    made = ctx.ask(f"/areas/fixture/large?blocks={OPENS_BLOCKS}&part=85&small=20", "POST", 900)
+    r["made"] = {"blocks": made["blocks"], "asked": made["large"]["asked"], "ms": made["ms"]}
+    r["large"] = "area:" + made["large"]["id"]
+    ctx.dev.restart()
+    ctx.ready()
+    time.sleep(5.0)  # the start's own work
+    opened("first")
+    opened("second")
+    ctx.ask("/areas/counts?forget=1", "POST")
+    opened("counting", held_ms=3000)
+    r["before"] = rows()
+
+    def remove():
+        for area in made["small"][:OPENS_REMOVED]:
+            ctx.ask(f"/areas/{area}", "DELETE", 300)
+            time.sleep(OPENS_PAUSE_S)
+    opened("busy", remove)
+    r["final"] = rows()
+    ctx.clear()
+    bad = opens_problems(r)
+    return {**r, "error": "; ".join(bad) or None, "ok": not bad}
+# end T618
+
+
 STEPS = {
     "circle-full": step_circle_full,  # T571
     "overlap-remove": step_overlap_remove,  # T571
@@ -5342,6 +5435,7 @@ STEPS = {
     "asks": step_asks,  # T573c
     "edit-shape": step_edit_shape,  # T575
     "list-states": step_list_states,  # T576
+    "list-opens": step_list_opens,  # T618
     "import-area": step_import_area,  # T585
     "area-readers": step_area_readers,  # T567
     "route-pieces": step_route_pieces,  # T578a

@@ -157,7 +157,13 @@ internal class AreaStandings(
         fun stores(layer: BlockLayer, z: Int, x: Int, y: Int, ground: PackBounds): Boolean
     }
 
-    private class Kept(val from: List<Any?>, val changes: Long, val at: Long, val took: Long, val standing: AreaStanding)
+    private class Kept(val its: List<Any?>, val near: List<Any?>, val changes: Long, val at: Long, val took: Long, val standing: AreaStanding?)
+
+    /** What a count is made from: what the area and its source are ([its]), and what may change it besides ([near], [CountMemo]). */
+    private class From(val its: List<Any?>, val near: List<Any?>, val commits: BlockSet, val generation: Long, val offers: Map<BlockLayer, String>, val mounted: Maps?, val at: Long)
+
+    /** T618: [standing] as far as it is [known]: false while nobody has finished a count that says it; [due]: whether [of] would count it now. */
+    class Known(val standing: AreaStanding?, val known: Boolean, val due: CountMemo.Due)
 
     private val kept = HashMap<String, Kept>()
 
@@ -166,23 +172,50 @@ internal class AreaStandings(
      * something is fetched: then it is made anew only so often that it takes a twentieth of the time.
      */
     fun of(r: Areas.Record): AreaStanding? {
+        val from = from(r) ?: return null
+        val changes = store.changes
+        synchronized(kept) { kept[r.id] }?.takeIf { due(it, from, changes) == CountMemo.Due.NO }?.let { return it.standing }
+        val t0 = System.nanoTime()
+        var standing: AreaStanding? = null
+        try {
+            standing = if (loop != null) loop.invoke(r) else made(r, from.commits, from.generation, from.offers, from.mounted, from.at)
+        } finally {
+            val took = (System.nanoTime() - t0) / 1_000_000
+            synchronized(kept) {
+                if (kept.size > MOST) kept.clear()
+                kept[r.id] = Kept(from.its, from.near, changes, from.at, took, standing)
+            }
+        }
+        return standing
+    }
+
+    /** T618: what [of] said last, without a count. While only the blocks changed, or what may change it besides, that is still what is known. */
+    fun known(r: Areas.Record): Known {
+        if (r.inBlocks && !Areas.peakNames(r) && !store.listed) return Known(null, known = false, due = CountMemo.Due.NO) // the files are being listed
+        val from = from(r) ?: return Known(null, known = true, due = CountMemo.Due.NO)
+        val k = synchronized(kept) { kept[r.id] }?.takeIf { it.its == from.its } ?: return Known(null, known = false, due = CountMemo.Due.NOW)
+        return Known(k.standing, known = true, due = due(k, from, store.changes))
+    }
+
+    /** One that could not be made is asked for again each time. */
+    private fun due(k: Kept, from: From, changes: Long): CountMemo.Due = when {
+        k.its != from.its || k.near != from.near -> CountMemo.Due.NOW
+        k.standing == null || k.changes != changes && from.at - k.at !in 0 until REST * k.took -> CountMemo.Due.CHANGED
+        else -> CountMemo.Due.NO
+    }
+
+    /** Null where the record alone says it. */
+    private fun from(r: Areas.Record): From? {
         if (!r.inBlocks || Areas.peakNames(r) || pending(r.id) || !store.listed) return null
         val want = wanted.now()
         val commits = want.commits ?: return null
         val offers = offered()
         val mounted = maps(r.area.bounds)?.takeUnless { RoadsLayer.roadsOnly(r.area) }
         val at = now()
-        val from = listOf(r.area, r.source, r.versions, r.pinned, r.state, r.raise, r.blocksOnly, r.byBlocks, want.generation, offers, mounted?.id, at / HOUR_MS, round())
-        val changes = store.changes
-        synchronized(kept) { kept[r.id] }?.takeIf { it.from == from && (it.changes == changes || at - it.at in 0 until REST * it.took) }?.let { return it.standing }
-        val t0 = System.nanoTime()
-        val standing = if (loop != null) loop.invoke(r) ?: return null else made(r, commits, want.generation, offers, mounted, at)
-        val took = (System.nanoTime() - t0) / 1_000_000
-        synchronized(kept) {
-            if (kept.size > MOST) kept.clear()
-            kept[r.id] = Kept(from, changes, at, took, standing)
-        }
-        return standing
+        return From(
+            OfflineMapList.countedAs(r) + listOf(offers, mounted?.id),
+            listOf(r.pinned, want.generation, at / HOUR_MS, round()), commits, want.generation, offers, mounted, at,
+        )
     }
 
     private fun made(r: Areas.Record, commits: BlockSet, generation: Long, offered: Map<BlockLayer, String>, mounted: Maps?, at: Long): AreaStanding {

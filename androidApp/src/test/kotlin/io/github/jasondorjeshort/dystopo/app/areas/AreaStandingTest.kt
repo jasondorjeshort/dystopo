@@ -104,6 +104,32 @@ class AreaStandingTest {
         assertEquals(MiniJson.parseObject(MiniJson.encode(met.json()))["missing"].toString(), "0")
     }
 
+    /** T618: what is known without a count, and what makes it old. */
+    @Test
+    fun whatIsKnownIsNotCounted() {
+        val r = list.single()
+        fun known(x: Areas.Record = r) = standings.known(x).let { listOf(it.known, it.standing?.missing, it.due) }
+        assertEquals(listOf<Any?>(false, null, CountMemo.Due.NOW), known())
+        fill(r)
+        standings.of(r)
+        assertEquals(listOf<Any?>(true, 0, CountMemo.Due.NO), known())
+        // Blocks that go, as with another area, and come.
+        val gone = store.all().first { !it.key.isTrunk && ground(r).tiles(it.key, 12).count > 0 }
+        store.delete(gone.id)
+        assertEquals(listOf<Any?>(true, 0, CountMemo.Due.CHANGED), known())
+        assertEquals(1, standings.of(r)!!.missing)
+        assertEquals(listOf<Any?>(true, 1, CountMemo.Due.NO), known())
+        store.commit(BlockContent(gone.key, gone.meta, clock, tiles(gone.key, 12)))
+        assertEquals(listOf<Any?>(true, 1, CountMemo.Due.CHANGED), known())
+        standings.of(r)
+        // Another state, shape, version or source, or a newer version there: not of this area any more.
+        for (x in listOf(r.copy(state = "downloading"), r.copy(area = record(top = 11).area), r.copy(source = "t"), r.copy(versions = mapOf("s" to mapOf("osm" to "v2")))))
+            assertEquals(listOf<Any?>(false, null, CountMemo.Due.NOW), known(x), "$x")
+        offered = offered + (BlockLayer.MAP to "s/osm@v2")
+        assertEquals(listOf<Any?>(false, null, CountMemo.Due.NOW), known())
+        assertEquals(listOf<Any?>(true, null, CountMemo.Due.NO), known(r.copy(blocksOnly = false)), "its record says it")
+    }
+
     /** T573b: the public host counts map tiles and their bytes: what is left of them is what the row's taps are made of. */
     @Test
     fun theMapTilesLeftAreCounted() {

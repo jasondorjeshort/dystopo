@@ -18,8 +18,10 @@ import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
+import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.PolygonRings
 import io.github.jasondorjeshort.dystopo.areas.TileSet
 import io.github.jasondorjeshort.dystopo.areas.WantStore
@@ -1204,6 +1206,9 @@ object Areas : VersionPins {
     /** T573a: how [r] stands by its blocks; null where its record alone says it. Reads files and may count for long: not on the UI thread. */
     internal fun standing(r: Record): AreaStanding? = runCatching { standings.of(r) }.onFailure { Log.w(TAG, "the blocks of ${r.id} could not be looked at", it) }.getOrNull()
 
+    /** T618: what is known of [standing] without counting. */
+    internal fun standingKnown(r: Record): AreaStandings.Known = runCatching { standings.known(r) }.getOrElse { AreaStandings.Known(null, known = true, due = CountMemo.Due.CHANGED) }
+
     /** T573a: [older] for who shows it: by the blocks where they say it ([AreaStanding.newerIn]). What an Update fetches still goes by [older]. */
     internal fun outdated(r: Record, standing: AreaStanding? = standing(r)): List<String>? = outdatedBy(standing) ?: older(r)
 
@@ -1335,6 +1340,7 @@ object Areas : VersionPins {
             when (route) { AreaManifest.ROUTE_DEM -> it.demCoverage; AreaManifest.ROUTE_OSM -> it.osmCoverage; else -> null }
         }.orEmpty()
         private val iv = SpanList()
+        private val seen = (current + older).associateWith { HashMap<BlockKey, BlockTiles>() } // T618: a block is looked up once, not for each of its rows
 
         /** Of those counted, in a pack; and T95: only at the version it was fetched at. */
         var inPacks = 0L
@@ -1344,9 +1350,9 @@ object Areas : VersionPins {
             iv.clear()
             for (c in covers) packSpan(c, role, z, y, x0, x1)?.let { iv.add(it.first, it.last) }
             inPacks += iv.unionLength()
-            for (prefix in current) held.spans(prefix, ext, z, y, x0, x1, iv)
+            for (prefix in current) held.spans(prefix, ext, z, y, x0, x1, iv, seen.getValue(prefix))
             val now = iv.unionLength()
-            for (prefix in older) held.spans(prefix, ext, z, y, x0, x1, iv)
+            for (prefix in older) held.spans(prefix, ext, z, y, x0, x1, iv, seen.getValue(prefix))
             return iv.unionLength().also { olderOnly += it - now }
         }
     }
@@ -1672,6 +1678,10 @@ internal class CachedRows {
     private val byKey = HashMap<String, HashMap<Long, Row>>() // "<prefix>|<ext>" -> (z << 32 | y) -> row
     private var tiles = 0L
 
+    /** T618: another one after any change. */
+    @Volatile var changes = 0L
+        private set
+
     private fun group(prefix: String, ext: String) = "$prefix|$ext"
 
     @Synchronized
@@ -1681,6 +1691,7 @@ internal class CachedRows {
         if (contains(row, t.x)) return
         row.add(t.x)
         tiles++
+        changes++
     }
 
     @Synchronized
@@ -1692,6 +1703,7 @@ internal class CachedRows {
         if (!contains(row, t.x)) return
         row.remove(t.x)
         tiles--
+        changes++
         if (row.n == 0) rows.remove(k)
         if (rows.isEmpty()) byKey.remove(group(t.prefix, t.ext))
     }

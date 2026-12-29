@@ -25,14 +25,17 @@ internal object SheetTimes {
         var reads = 0
         var readNs = 0L
         var countNs = 0L
+        var heldNs = 0L // that a debug route held the counts back
         var first: Parts? = null
+        /** What each row said, by the row, one after the other: its closed line, or its state where that has none. */
+        val said = LinkedHashMap<String, MutableList<String>>()
 
         fun json(): Map<String, Any?> {
             fun since(at: Long) = if (at == 0L) null else (at - from) / 1_000_000
             val open = (if (closedAt == 0L) System.nanoTime() else closedAt) - from
             return linkedMapOf(
                 "rowsMs" to since(rowsAt), "countedMs" to since(countedAt), "openMs" to open / 1_000_000, "closed" to (closedAt != 0L), "reads" to reads,
-                "readMs" to readNs / 1_000_000, "countMs" to countNs / 1_000_000, "first" to first?.json(),
+                "readMs" to readNs / 1_000_000, "countMs" to countNs / 1_000_000, "heldMs" to heldNs / 1_000_000, "first" to first?.json(), "said" to said.mapValues { it.value.toList() },
             )
         }
     }
@@ -65,7 +68,13 @@ internal object SheetTimes {
     }
 
     @Synchronized
-    fun counting(ns: Long) = now { countNs += ns }
+    fun counting(ns: Long, held: Long = 0L) = now { countNs += ns; heldNs += held }
+
+    /** The rows as the sheet draws them. */
+    @Synchronized
+    fun said(rows: List<OfflineMapList.Row>) = now {
+        for (r in rows) { val line = r.stateLine ?: r.state; said.getOrPut(r.id) { ArrayList() }.let { if (it.lastOrNull() != line && it.size < SAID) it += line } }
+    }
 
     @Synchronized
     fun json(): List<Map<String, Any?>> = openings.map { it.json() }
@@ -75,4 +84,5 @@ internal object SheetTimes {
     }
 
     private const val KEPT = 12
+    private const val SAID = 20
 }
