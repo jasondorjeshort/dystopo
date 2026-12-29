@@ -123,13 +123,14 @@ internal fun editedArea(stored: AreaOfInterest, was: EditForm, now: EditForm, de
 /**
  * T575 (ADR 0031): why the shape of [r] cannot be edited, and what to do instead; null: it can. [trips]: trips alone ask for it; [roads]:
  * it is a country's roads row; [going]: it is being removed, or an earlier change of it still frees tiles; [file]: a file brought its
- * blocks, which are kept under its id (T585 lets them follow). Pure, tested.
+ * blocks, which are kept under its id (T585 lets them follow); [replacing]: it takes a file's place and is not whole yet ([replacesFile]). Pure, tested.
  */
-internal fun editRefusal(r: Areas.Record, trips: Boolean, roads: Boolean, going: Boolean, file: Boolean): String? = when {
+internal fun editRefusal(r: Areas.Record, trips: Boolean, roads: Boolean, going: Boolean, file: Boolean, replacing: Boolean = false): String? = when {
     r.opaque != null -> NeedsNewerApp.USER_SENTENCE
     io.github.jasondorjeshort.dystopo.app.packs.FileAreas.isMount(r.pack) -> EDIT_FILE // T585
     r.pack != null || Areas.peakNames(r) -> EDIT_PACK
     going -> EDIT_GOING
+    replacing -> EDIT_REPLACING
     roads -> EDIT_ROADS
     trips || (r.area.shape as? AreaShape.Corridor)?.points.orEmpty().size > 1 -> EDIT_TRIP
     EditRules.namedOf(r.area.shape) != null -> EDIT_COUNTRY
@@ -138,8 +139,15 @@ internal fun editRefusal(r: Areas.Record, trips: Boolean, roads: Boolean, going:
     else -> null
 }
 
+/**
+ * T585: the area [id] takes the place of one of [files] ("Update from ..."). The file's note names it by its id, which an edit would change: the file
+ * would then come back in parts. The edit waits, as a note that followed would delete the file's ground outside a smaller shape. Pure, tested.
+ */
+internal fun replacesFile(id: String, files: List<io.github.jasondorjeshort.dystopo.app.packs.FileAreas.Area>): Boolean = files.any { it.updating == id }
+
 internal const val EDIT_PACK = "This kind of map cannot be edited. Download an area here instead."
 internal const val EDIT_GOING = "This area is being changed. Try again when it is done."
+internal const val EDIT_REPLACING = "This area is still replacing a map from your file. Change it once the download is done."
 internal const val EDIT_ROADS = "This row holds a country's roads and has no shape. Remove it, or download an area."
 internal const val EDIT_TRIP = "This area follows a trip. Change the trip's route or its width instead."
 internal const val EDIT_COUNTRY = "This area is a whole country or state. Remove it, or download a drawn area beside it."
@@ -235,8 +243,10 @@ internal fun heldRows(keys: Collection<BlockKey>): List<IntArray> {
 /** T575: why [r] cannot be edited now ([io.github.jasondorjeshort.dystopo.app.areas.editRefusal]); null: it can. */
 internal fun Areas.editRefusal(r: Areas.Record): String? = editRefusal(
     r, trips = isTrips(r), roads = RoadsRow.countryOf(r.id, r.area, r.name) != null, going = isChanging(r.id),
-    file = OnlineService.get(app).blocks.all().any { it.meta.owner == r.id },
+    file = OnlineService.get(app).blocks.all().any { it.meta.owner == r.id }, replacing = isReplacing(r.id),
 )
+
+private fun isReplacing(id: String): Boolean = replacesFile(id, io.github.jasondorjeshort.dystopo.app.packs.MapFiles.files.all())
 
 /** T575: the area [id] is being removed or changed, be it still under its old id. */
 private fun Areas.isChanging(id: String): Boolean = removals.any { it.record.id == id } || lowerings.any { it.isOf(id) }
@@ -326,7 +336,10 @@ internal fun Areas.reshape(id: String, area: AreaOfInterest, name: String, chunk
         val cache = OnlineService.get(app).cache
         val loose = looseGone(r, e, e.id)
         val ground = RoutePieces.groundOf(r.id) // while the old id is on the list
-        val (n, entry) = rekey(r, area, AreaDownload.localManifest(area.withName(label), r.source), null, ReleaseLog.Kind.SHAPE) { now -> e.record(now, label, raise) }
+        val (n, entry) = rekey(r, area, AreaDownload.localManifest(area.withName(label), r.source), null, ReleaseLog.Kind.SHAPE) { now ->
+            check(!isReplacing(r.id)) { EDIT_REPLACING } // T585: an "Update from ..." may have come while the cost was counted
+            e.record(now, label, raise)
+        }
         letGo = entry
         RoutePieces.changing(ground) // the routes over what goes, as at a Remove: saved, and before a tile goes
         onSaved()

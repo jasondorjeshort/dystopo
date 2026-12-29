@@ -108,6 +108,9 @@ class FileAreas(
         val archives: List<Archive>, val dataMs: Long? = null, val updating: String? = null, val removed: Boolean = false,
     ) {
         val bytes: Long get() = archives.sumOf { it.bytes }
+
+        /** The share of its block files that it has; one that is drawn from its copy has all of them. */
+        val heldShare: Double get() = archives.filter { it.first != null }.let { l -> l.sumOf { it.pieces }.let { if (it == 0L) 1.0 else 1 - l.sumOf { x -> x.lost }.toDouble() / it } }
         fun archive(l: BlockLayer) = archives.firstOrNull { it.layer == l }
 
         /** When its map was made, where the file says it; else the date of its files. */
@@ -509,6 +512,9 @@ class FileAreas(
         return false
     }
 
+    /** The app's copy of [x] is there and is the file that was added. */
+    private fun isIntact(a: Area, x: Archive): Boolean = copyOf(a, x).isFile && x.stays != Stays.CHANGED
+
     /**
      * No other takes the place of [a] any more. Whose blocks were replaced meanwhile is drawn from its copy and unpacked again; without a copy it says
      * how much is gone. Written before the list has it: from the list alone nobody could tell that blocks are missing.
@@ -518,7 +524,7 @@ class FileAreas(
             val lost = if (x.first == null) 0L else missing(a.id, x)
             when {
                 lost == 0L -> x
-                copyOf(a, x).isFile && x.stays != Stays.CHANGED -> x.copy(first = null, second = null, gone = false, tries = 0)
+                isIntact(a, x) -> x.copy(first = null, second = null, gone = false, tries = 0)
                 else -> x.copy(lost = lost)
             }
         })
@@ -526,8 +532,11 @@ class FileAreas(
         return b
     }
 
-    /** The share of each file of [a] that would be gone for good if it came back now: what was replaced and has no copy any more. Lists the store. */
-    fun lostShare(a: Area): Map<BlockLayer, Double> = a.archives.filter { it.first != null && it.pieces > 0 && !copyOf(a, it).isFile }
+    /**
+     * The share of each file of [a] that would be gone for good if it came back now: what was replaced and has no copy any more, or only a changed one
+     * ([back]). Lists the store.
+     */
+    fun lostShare(a: Area): Map<BlockLayer, Double> = a.archives.filter { it.first != null && it.pieces > 0 && !isIntact(a, it) }
         .associate { it.layer to missing(a.id, it).toDouble() / it.pieces }.filterValues { it > 0 }
 
     /** The user gave the area another name: what the list lost comes back by it. */

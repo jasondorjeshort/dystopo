@@ -551,6 +551,51 @@ class ImportAreaTest {
         }
     }
 
+    /** The app's copy is there, but is another file by now: it brings nothing back, and what was replaced is counted as with no copy. */
+    @Test
+    fun aChangedCopyBringsNothingBack() {
+        val (p, a) = unpacked("a")
+        damage(p.copy(a))
+        assertStays(p, a, FileAreas.Stays.CHANGED)
+        assertEquals(1.0, p.files.get(a.id)!!.heldShare)
+        p.update(a.id)
+        p.keys(a.id).take(2).forEach { p.comes(it) }
+        val share = 2.0 / p.x(a.id).pieces
+        assertEquals(mapOf(BlockLayer.MAP to share), p.files.lostShare(p.files.get(a.id)!!))
+        p.removeNew()
+        p.files.work()
+        assertEquals(2L, p.x(a.id).lost)
+        assertEquals(1 - share, p.files.get(a.id)!!.heldShare, 1e-9)
+    }
+
+    /** The new area is the one that may not change its id, from the tap until it is whole or gone. */
+    @Test
+    fun theAreaInAFilesPlaceIsKnownUntilItIsWhole() {
+        for (whole in listOf(true, false)) {
+            val (p, a) = unpacked("whole-$whole")
+            fun replaces(id: String) = io.github.jasondorjeshort.dystopo.app.areas.replacesFile(id, p.files.all())
+            assertFalse(replaces("new"))
+            p.update(a.id)
+            p.files.work()
+            assertTrue(replaces("new") && !replaces(a.id))
+            p.start(); p.files.begin()
+            assertTrue(replaces("new"))
+            if (whole) p.whole += "new" else p.removeNew()
+            p.files.work()
+            assertFalse(replaces("new"))
+        }
+    }
+
+    /** Hence "open the files again" where an area is made of two. */
+    @Test
+    fun oneOfTwoFilesAloneIsAnotherArea() {
+        val (dem, map) = write("rainier-dem.pmtiles", 3).first to write("rainier-outdoors.pmtiles").first
+        val p = Phone("a")
+        val both = p.open(dem, map).area.id
+        assertNotEquals(both, p.open(map).area.id)
+        assertEquals(both, p.open(map, dem).area.id)
+    }
+
     /** "To have it back, open the file again": also while the new area is still on its way, beside which it then is. */
     @Test
     fun theFileOpenedAgainDuringAnUpdateIsBack() {
@@ -704,10 +749,18 @@ class ImportAreaTest {
         assertEquals("Adding the file", row(with { it.copy(first = null) }).stateLine)
         assertEquals("Needs 1.0 GB free to finish. The map works meanwhile.", row(with { it.copy(first = null, stays = FileAreas.Stays.SPACE, need = 1L shl 30) }).stateLine)
         assertEquals(OfflineMapList.FILE_PART, row(with { it.copy(lost = 2) }).stateLine)
-        assertEquals("The map from your file comes back whole.", OfflineMapList.fileComesBack(emptyMap()))
+        assertEquals("Part of this map is gone. Open the file again to have it back.", OfflineMapList.FILE_PART)
+        assertEquals("The map from your file comes back whole.", OfflineMapList.fileComesBack(a, emptyMap()))
         assertEquals(
-            "The map from your file comes back, but not whole: 50% of its map detail and 1% of its elevation was replaced and is gone for good, unless you open the file again.",
-            OfflineMapList.fileComesBack(mapOf(BlockLayer.ELEVATION to 0.001, BlockLayer.MAP to 0.5)),
+            "The map from your file comes back, but not whole: 50% of its map detail was replaced and is gone for good, unless you open the file again.",
+            OfflineMapList.fileComesBack(a, mapOf(BlockLayer.MAP to 0.5)),
+        )
+        // Of two files: only both together are this area again.
+        val two = a.copy(archives = a.archives + a.archives.single().copy(layer = BlockLayer.ELEVATION, lost = 2))
+        assertEquals("Part of this map is gone. Open the files again to have it back.", row(two).stateLine)
+        assertEquals(
+            "The map from your file comes back, but not whole: 50% of its map detail and 1% of its elevation were replaced and are gone for good, unless you open the files again.",
+            OfflineMapList.fileComesBack(two, mapOf(BlockLayer.ELEVATION to 0.001, BlockLayer.MAP to 0.5)),
         )
         assertEquals("1,200 tiles of the file cannot be read", row(with { it.copy(first = null, stays = FileAreas.Stays.DAMAGED, unread = 1200) }).stateLine)
         assertNull(row(with { it.copy(stays = FileAreas.Stays.MISSING) }).stateLine) // the store has it all

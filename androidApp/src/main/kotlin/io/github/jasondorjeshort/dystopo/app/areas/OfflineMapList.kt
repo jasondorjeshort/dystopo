@@ -269,18 +269,21 @@ object OfflineMapList {
     /** "12 tiles of the file cannot be read". */
     fun fileUnreadLine(n: Long): String = if (n == 1L) "1 tile of the file cannot be read" else String.format(Locale.US, "%,d tiles of the file cannot be read", n)
 
+    /** [line] as it is true of [a]: only all the files of an area, opened together, are that area again ([FileAreas.idOf]). */
+    private fun again(line: String, a: FileAreas.Area): String = if (a.archives.size > 1) line.replace("the file again", "the files again") else line
+
     /** The closed row's line of a file's area, with its tone; null: all of it is in the app's store. */
     fun fileLine(f: FileRow): Pair<String, Tone>? {
         if (f.percent != null) return percentLine(ADDING_FILE, f.percent.toDouble()) to Tone.BUSY
-        if (f.area.archives.any { it.lost > 0 }) return FILE_PART to Tone.BAD
+        if (f.area.archives.any { it.lost > 0 }) return again(FILE_PART, f.area) to Tone.BAD
         val open = f.area.archives.filter { it.first == null || it.stays == FileAreas.Stays.CHANGED }
         val x = open.firstOrNull { it.stays != null } ?: return if (open.isEmpty()) null else ADDING_FILE to Tone.BUSY
         return when (x.stays!!) {
             FileAreas.Stays.SPACE -> fileSpaceLine(x.need) to Tone.PLAIN
             FileAreas.Stays.DAMAGED -> fileUnreadLine(open.sumOf { it.unread }) to Tone.PLAIN
             FileAreas.Stays.REFUSED -> FILE_REFUSED to Tone.PLAIN
-            FileAreas.Stays.CHANGED -> FILE_CHANGED to Tone.BAD
-            FileAreas.Stays.MISSING -> FILE_MISSING to Tone.BAD
+            FileAreas.Stays.CHANGED -> again(FILE_CHANGED, f.area) to Tone.BAD
+            FileAreas.Stays.MISSING -> again(FILE_MISSING, f.area) to Tone.BAD
             FileAreas.Stays.FAILED -> if (x.tries < FileAreas.MOST_TRIES) FILE_WAITS to Tone.BUSY else FILE_STOPPED to Tone.PLAIN
         }
     }
@@ -324,14 +327,15 @@ object OfflineMapList {
     fun updateLoses(a: FileAreas.Area, new: AreaOfInterest, locale: Locale = Locale.getDefault(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
         val deeper = a.archives.filter { it.maxZoom > new.maxZoom }.maxOfOrNull { it.maxZoom }
         return "The new map is downloaded first. The file's own map goes part by part as the new parts arrive: ${fileDateLine(a, locale, zone).replaceFirstChar { it.lowercase() }}, ${sizeText(a.bytes)}." +
-            (deeper?.let { " Its detail past zoom ${new.maxZoom} goes for good." } ?: "") + " To have it back, open the file again."
+            (deeper?.let { " Its detail past zoom ${new.maxZoom} goes for good." } ?: "") + again(" To have it back, open the file again.", a)
     }
 
-    /** What the Remove of the area that was to take a file's place says of the file: the [share] of each layer that is gone for good. */
-    fun fileComesBack(share: Map<BlockLayer, Double>): String {
+    /** What the Remove of the area that was to take a file's place says of the file's [a]: the [share] of each layer that is gone for good ([FileAreas.lostShare]). */
+    fun fileComesBack(a: FileAreas.Area, share: Map<BlockLayer, Double>): String {
         if (share.isEmpty()) return "The map from your file comes back whole."
         val parts = listOf(BlockLayer.MAP to "map detail", BlockLayer.ELEVATION to "elevation").mapNotNull { (l, word) -> share[l]?.let { "${(it * 100).toInt().coerceIn(1, 100)}% of its $word" } }
-        return "The map from your file comes back, but not whole: ${parts.joinToString(" and ")} was replaced and is gone for good, unless you open the file again."
+        val gone = if (parts.size > 1) "were replaced and are gone" else "was replaced and is gone"
+        return again("The map from your file comes back, but not whole: ${parts.joinToString(" and ")} $gone for good, unless you open the file again.", a)
     }
     // end T585
 

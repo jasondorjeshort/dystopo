@@ -597,12 +597,13 @@ class EditShapeTest {
 
     @Test
     fun whatCannotBeEditedSaysWhatToDo() {
-        fun why(r: Areas.Record, trips: Boolean = false, roads: Boolean = false, going: Boolean = false, file: Boolean = false) = editRefusal(r, trips, roads, going, file)
+        fun why(r: Areas.Record, trips: Boolean = false, roads: Boolean = false, going: Boolean = false, file: Boolean = false, replacing: Boolean = false) = editRefusal(r, trips, roads, going, file, replacing)
         val a = one()
         val r = Areas.Record(a.id, "Paradise", a, 1, state = "done")
         assertNull(why(r))
         assertEquals("This kind of map cannot be edited. Download an area here instead.", why(r.copy(pack = "view-map")))
         assertEquals("This area is being changed. Try again when it is done.", why(r, going = true))
+        assertEquals("This area is still replacing a map from your file. Change it once the download is done.", why(r, replacing = true))
         assertEquals("This row holds a country's roads and has no shape. Remove it, or download an area.", why(r, roads = true))
         assertEquals("This area follows a trip. Change the trip's route or its width instead.", why(r, trips = true))
         val line = a.copy(shape = AreaShape.Corridor(listOf(AreaPoint(46.78, -121.74), AreaPoint(46.80, -121.72)), 500.0))
@@ -613,6 +614,33 @@ class EditShapeTest {
         assertEquals("This area has more than one outline and cannot be edited here. Remove it, or download a new one.", why(r.copy(area = two)))
         assertEquals("This area's map came as a file, and its shape cannot be changed yet. Download an area here instead.", why(r, file = true))
         assertEquals(io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp.USER_SENTENCE, why(r.copy(opaque = Areas.Record.Opaque(mapOf("id" to a.id), "a newer kind"))))
+    }
+
+    // T585: an area that takes a file's place keeps its id until it is whole. These need the app, so the source says that each path asks first.
+    private fun body(file: String, of: String) = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/areas/$file.kt").readText().substringAfter(of, "").substringBefore("\n}\n")
+
+    private fun assertAsksFirst(body: String, before: String) = assertTrue(body.indexOf("editRefusal(r").let { it in 0 until body.indexOf(before) }, before)
+
+    @Test
+    fun theEditorAsksWhetherTheAreaMayChange() = assertAsksFirst(body("AreaPicker", "fun startEdit("), "editing = Editing(")
+
+    @Test
+    fun theEditRouteAsksWhetherTheAreaMayChange() = assertAsksFirst(body("AreaRoutes", "private fun editRoute("), "Areas.reshape(")
+
+    /** Save, of a shape or of a detail alone: at its start, and again as the list is changed. */
+    @Test
+    fun saveAsksWhetherTheAreaMayChange() {
+        val save = body("AreaEdit", "fun Areas.reshape(")
+        assertAsksFirst(save, "val e = editOf(")
+        val made = save.substringAfter("rekey(")
+        assertTrue(made.indexOf("check(!isReplacing(r.id)) { EDIT_REPLACING }") in 0 until made.indexOf("e.record("))
+    }
+
+    /** No other way gives an area on the list another id. */
+    @Test
+    fun onlySaveGivesAnAreaAnotherId() {
+        val calls = File("src/main/kotlin").walk().filter { it.extension == "kt" }.flatMap { f -> f.readLines().filter { Regex("(?<!fun )\\brekey\\(").containsMatchIn(it) }.map { f.name } }
+        assertEquals(listOf("AreaEdit.kt"), calls.toList())
     }
 
     /** Point 3 of the plan's review: a refused download is the row's reason and Continue, no failure of the Save. */

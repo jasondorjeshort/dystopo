@@ -1394,7 +1394,7 @@ object Areas : VersionPins {
      * index is built, `share` null, `why` [INDEXING] and `indexing` true, at once (it waited for the walk before).
      */
     fun coverage(r: Record): Map<String, Any?> {
-        if (FileAreas.isMount(r.pack)) return MapFiles.files.get(r.id).let { a -> linkedMapOf("present" to (a != null), "share" to if (a != null) 1.0 else 0.0, "packBytes" to a?.bytes) } // T585
+        if (FileAreas.isMount(r.pack)) return MapFiles.files.get(r.id).let { a -> linkedMapOf("present" to (a != null), "share" to (a?.heldShare ?: 0.0), "packBytes" to a?.bytes) } // T585
         if (r.pack != null) {
             val p = PackManager.get(app).find(r.pack)
             return linkedMapOf("present" to (p != null), "share" to if (p != null) 1.0 else 0.0, "packBytes" to p?.files?.files?.sumOf { it.length() })

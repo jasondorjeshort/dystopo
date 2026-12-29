@@ -229,7 +229,7 @@ came along and `area.json`, the one place that knows how far each copy is: JSON,
 `modified` as they were when it was hashed, the archive's `header`, `attribution`, `first` and `second` account (each with the
 hash and the app start it was made in), `gone`, `stays`, `unread`, `need`, `tries`, and, each of them optional, `metadata` (the archive's
 JSON where it is under 256 KB, so that a launch opens the map without listing the store), `pieces` (files its blocks take) and `lost`
-(tiles gone for good). The area's id is made of the hashes, so the
+(how many of those are gone for good). The area's id is made of the hashes, so the
 same files are the same area.
 
 | Step | What is on the phone | Drawn from |
