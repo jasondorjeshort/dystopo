@@ -20,4 +20,4 @@ Question: should a changed shape also renew the map tiles that are only old?
 - B: yes, as today, with the sentence that says how many. One Save leaves the whole area equally new, at about twice the taps.
 - C: ask in the sheet, with a switch "Also update older tiles", off at first. One more control to read.
 
-Answer:
+Answer: A (the owner, 2026-12-29: "A.")
