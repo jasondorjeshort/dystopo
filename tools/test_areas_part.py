@@ -186,7 +186,7 @@ class ClearRestart(unittest.TestCase):
                 return {"online": {"entries": 10, "fromSnapshot": True, "snapshot": {"journal": {"load": {"records": replayed.pop(0), "journals": 1}}}}}
             c = FakeCtx()
             c.clear = c.fill = c.save_index = c.look = c.ready = c.still = c.dev.restart = lambda *a: None
-            c.store = lambda: {} if asked[-1].startswith("/online/cache/clear") else dict.fromkeys(range(10))
+            c.store = lambda: {} if asked[-1].startswith("/online/cache/clear") else dict.fromkeys(map(str, range(10)))
             c.ask = lambda path, *a: asked.append(path) or {} if path != "/debug/cache" else ask(path)
             return c
         self.addCleanup(setattr, part, "FILL", part.FILL)
@@ -196,6 +196,76 @@ class ClearRestart(unittest.TestCase):
         r = part.step_clear_restart(ctx([0, 5, 19]))
         self.assertEqual((r["ok"], len(r["runs"])), (False, 3))
         self.assertIn("each time", r["error"])
+
+    @staticmethod
+    def index(names, strings=()):
+        """`tiles.index` as TileIndexSnapshot.write has it: [names] (prefix, z, x, y, ext), [strings] (folder, name)."""
+        def num(v):
+            out = b""
+            while v > 0x7f:
+                out, v = out + bytes([v & 0x7f | 0x80]), v >> 7
+            return out + bytes([v])
+        utf = lambda s: len(s.encode()).to_bytes(2, "big") + s.encode()
+        groups = sorted({(p, e) for p, *_, e in names})
+        b = f"DYSTOPO-TILE-INDEX\nformat: 2\ngeneration: 3\nentries: {len(names) + len(strings)}\n\n".encode() + num(len(groups))
+        b += b"".join(utf(p) + utf(e) for p, e in groups) + num(len(names) + len(strings))
+        for p, z, x, y, e in names:
+            b += utf(f"{p}/{z}/{x}") + num(1) + num(groups.index((p, e)) + 1) + num(y) + num(40000) + num(300) + b"\1"
+        for folder, name in strings:
+            b += utf(folder) + num(1) + num(0) + utf(name) + num(5) + num(1) + b"\0"
+        return b + part.zlib.crc32(b).to_bytes(8, "big")
+
+    def test_the_names_in_the_saved_index(self):
+        data = self.index([("s/osm@v1", 14, 2650, 5772, "pbf"), ("s/dem", 13, 1, 200, "png")], [("s", "odd"), ("", "top")])
+        self.assertEqual(part.index_names(data), {"s/osm@v1/14/2650/5772.pbf", "s/dem/13/1/200.png", "s/odd", "top"})
+        for bad, says in ((data[:-1] + bytes([data[-1] ^ 1]), "checksum"), (data.replace(b"format: 2", b"format: 3"), "format 2")):
+            with self.assertRaisesRegex(ValueError, says):
+                part.index_names(bad)
+
+    def odd(self, more, lists=10, index=None):
+        """The step with ten tiles in the store and index, and the files [more] beside them that Clear leaves."""
+        own = [f"{part.STORE}/s/osm/14/1/{i}.pbf" for i in range(10)]
+        cleared = []
+        c = FakeCtx()
+        c.clear = c.fill = c.save_index = c.look = c.ready = c.still = c.dev.restart = lambda *a: None
+        c.store = lambda: dict.fromkeys(([] if cleared else own) + [f"{part.STORE}/{k}" for k in more])
+        c.index = index or (lambda: set(own))
+
+        def ask(path, *a):
+            cleared.extend([path] if path.startswith("/online/cache/clear") else [])
+            return {"online": {"entries": lists, "fromSnapshot": True, "snapshot": {"journal": {"load": {"records": 20, "journals": 1}}}}}
+        c.ask = ask
+        self.addCleanup(setattr, part, "FILL", part.FILL)
+        part.FILL = 10
+        out = part.step_clear_restart(c)
+        return out, out["runs"][-1]
+
+    def test_a_file_half_written_at_the_stop_is_a_figure(self):  # T621: 1,471 of 1,472 files, and one left by Clear
+        tmp = "s/osm/14/1/77.pbf.412.tmp"
+        out, r = self.odd([tmp])
+        self.assertTrue(out["ok"], out["error"])
+        self.assertEqual([r[k] for k in ("filesAfter", "tmpAfter", "indexLacks", "lacking", "leftByClear", "leftTmp", "left")], [10, 1, 0, [tmp], 0, 1, [tmp]])
+
+    def test_a_whole_file_that_the_index_lacks_is_red_and_named(self):
+        out, r = self.odd(["s/osm/14/1/77.pbf"])
+        self.assertFalse(out["ok"])
+        self.assertIn("the index lists 10 of 11 files", out["error"])
+        self.assertIn("the index lacks 1 of the files: s/osm/14/1/77.pbf", out["error"])
+        self.assertEqual((r["left"], r["leftByClear"]), (["s/osm/14/1/77.pbf"], 1))
+        out, r = self.odd(["s/osm/14/1/77.pbf", "s/osm/14/1/78.pbf.4.tmp"], lists=11)  # the count alone would hide it
+        self.assertIn("the index lacks 1 of the files: s/osm/14/1/77.pbf", out["error"])
+
+    def test_names_that_cannot_be_read_do_not_hide_the_count(self):
+        def index():
+            raise RuntimeError("reading the store's index: exit 1")
+        out, r = self.odd(["s/osm/14/1/77.pbf"], index=index)
+        self.assertIn("the index lists 10 of 11 files", out["error"])
+        self.assertIn("exit 1", r["lackingUnread"])
+
+    def test_nothing_odd_asks_for_no_names(self):
+        out, r = self.odd([], index=lambda: self.fail("no difference"))
+        self.assertTrue(out["ok"], out["error"])
+        self.assertNotIn("left", r)
 
 
 class Blocks(unittest.TestCase):
@@ -1014,18 +1084,25 @@ class RoutePieces(unittest.TestCase):
         self.assertIn("HTTP 502", part.ground_problems(at, ["W"], FakeServer(dem=(502, b"", "HTTP 502")))[0])
 
     def test_the_tiles_a_failed_download_lacked(self):  # T619: a new build of the public map, of which a server that is cut off holds less
-        at, box = "http://10.0.2.2:8816", (-121.60, 46.83, -121.55, 46.87)  # in block 332/721
-        self.assertEqual(part.unanswered(at, box, FakeServer()), "")
-        server = FakeServer(lacks={(9, 83, 180), (10, 166, 360), (14, 0, 0)}, flat={(13, 1328, 2884)})
+        at, needs = "http://10.0.2.2:8816", {"osm": ({(332, 721)}, 14), "dem": ({(332, 721)}, 13)}
+        self.assertEqual(part.unanswered(at, needs, fetch=FakeServer()), "")
+        server = FakeServer(lacks={(9, 83, 180), (10, 166, 360), (11, 333, 721), (14, 0, 0)}, flat={(13, 1328, 2884), (14, 2656, 5768)})
         refuses = lambda url: (500, b"", "HTTP 500 java.net.ConnectException") if "/osm/" in url else server(url)
-        said = part.unanswered(at, box, refuses)
-        self.assertIn("not the app: it does not give map tile 9/83/180: HTTP 500 java.net.ConnectException; map tile 10/166/360: HTTP 500", said)
-        self.assertIn("map is of 20260101_000000_pt", said)
-        self.assertNotIn("elevation", said, "a tile that is only not made yet is given")
-        self.assertIn("elevation tile 13/1328/2884: HTTP 502", part.unanswered(at, box, FakeServer(flat={(13, 1328, 2884)}, dem=(502, b"", "HTTP 502"))))
+        self.assertEqual(part.unanswered(at, needs, fetch=refuses),
+                         "the server also lacks, of what this area still needs, map tile 9/83/180: HTTP 500 java.net.ConnectException; map tile 10/166/360: HTTP 500 "
+                         "java.net.ConnectException; its public map is of 20260101_000000_pt", "not the neighbour's 11/333/721, nor an elevation tile that is only not made yet")
+        self.assertEqual(part.unanswered(at, needs, lambda kind, t: t[0] == 14, refuses), "", "T621: those are on the phone")
+        said = part.unanswered(at, needs, fetch=FakeServer(flat={(13, 1328, 2884), (14, 2656, 5768)}, dem=(502, b"", "HTTP 502")))
+        self.assertIn("elevation tile 13/1328/2884: HTTP 502; its", said, "T621: z14 is deeper than the area goes")
         many = FakeServer(lacks={(14, x, 5770) for x in range(2656, 2664)})
-        self.assertEqual(part.unanswered(at, box, lambda url: (500, b"", None) if "/osm/" in url else many(url)).count("map tile"), 6)
-        self.assertIn("could not be asked: GET /live/sources: HTTP 404", part.unanswered(at, box, lambda url: (404, b"", "HTTP 404")))
+        self.assertEqual(part.unanswered(at, needs, fetch=lambda url: (500, b"", None) if "/osm/" in url else many(url)).count("map tile"), 6)
+        self.assertIn("could not be asked: GET /live/sources: HTTP 404", part.unanswered(at, needs, fetch=lambda url: (404, b"", "HTTP 404")))
+
+    def test_what_an_area_needs(self):  # T621
+        tiles = {"11": [[721, 332, 332]], "14": [[5768, 2656, 2671], [5776, 2656, 2657]]}
+        self.assertEqual(part.needs_of({"items": [{"kind": "tiles", "route": "osm", "tiles": tiles}, {"kind": "graph"}, {"kind": "tiles", "route": "dem", "tiles": {"13": [[2884, 1328, 1328]]}}]}),
+                         {"osm": ({(332, 721), (333, 721), (332, 722)}, 14), "dem": ({(332, 721)}, 13)})
+        self.assertEqual(part.needs_of({}), {})
 
     def test_which_circles_the_ground_is_asked_for(self):  # T578c
         rainier = {"pack": "rainier", "off": True, "bounds": [-121.95, 46.68, -121.45, 46.98]}

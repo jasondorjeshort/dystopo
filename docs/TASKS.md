@@ -25,6 +25,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Interacts with:** T619 (the sentence "[the server, not the app: ...]"); T586 and T620 (their areas steps run on this server).
 **Done when:** every areas step that passed on 2026-12-28 passes with the shared cache's `planet.json` naming a version of which it holds nothing (a copy of the cache's description shows it, not the cache itself); a tile the pinned set lacks is named by the run; a fresh checkout is told how to make the set, with how many tiles it fetches from the public host (few, and once).
 **Checks:** none beyond `check` and the areas steps.
+**Status:** merged 2026-12-29 (ecaab2081), judge MERGE WITH NOTES. Follow-ups: `summary.json` shows a step skipped for lack of tiles as true, and `route-pieces` and `server-pieces` can skip so; a half-written `.tmp` in the app's tile store is removed neither by an ordinary start nor by Clear; the sweep's `device-server` still writes into the shared cache; the demo check failed once in CI with "map.jumpTo is not a function"; `search-map` compares two times and was red once by 19 ms.
 
 ### T586. Maps from another phone are areas
 **Goal:** a phone shares its blocks and the area's record, which arrives only with its tiles; the archive path between phones goes. A phone with an older app that asks this one shows this one's sentence, "Update Dystopo on this phone to get maps from the other one", where its app shows a refusal at all, and this phone's Sharing screen says the same. The catalogue's archives have no entrance left once the region build goes and are not carried over.
@@ -122,6 +123,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Interacts with:** none of this wave's.
 **Done when:** the Panorama shows no "List view" button, upright, on its side and at text size 2.0, with nothing overlapping where it was (frames viewed); from the Panorama at a chosen place the switch's "List" opens the List at that same place and Back leads where it leads from the switch today; the `features` steps that used the button are green by the switch; `check` green.
 **Checks:** none beyond `check` and the steps.
+**Status:** merged 2026-12-29 (3e56d8923), verifier MERGE WITH NOTES. Follow-ups: the KDoc of `PanoramaRoutes.kt` (line 72) still names `list` among the overlay boxes; the place line beside "Layers" on a phone of 413 dp or wider was not seen.
 
 ## Beside the waves: the home site
 

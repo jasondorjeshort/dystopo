@@ -26,9 +26,11 @@ be is put back at the end):
   skipped, with what is lacking as its reason. `server-pieces` (T583a) needs an offline map with elevation on the
   server whose box holds circle S's two blocks whole (that of Rainier, `docs/reference/machines.md`) and its routing pieces built, which the
   server does by itself after its start (not with `--no-build-graphs`) (`GET /route/status` `pieces.packs[].complete`); it is skipped until then.
-- the public map host is never asked, so start the server cut off from it (Windows; DEVTOOL_OPTS is read by devtool.bat):
+- the public map host is never asked, so start the server cut off from it, on a tile cache of its own that holds the steps' tiles of one version of the
+  public map (T621: `DYSTOPO_CACHE` and `DYSTOPO_TILE_CACHE` both `out/areas-cache`, made by `tools/areas-cache.py make`; the shared cache moves on to a new version every week, of which
+  it holds next to nothing). tools/areas-scenario.ps1 starts such a server and runs steps on it. By hand (Windows; DEVTOOL_OPTS is read by devtool.bat):
       DEVTOOL_OPTS=-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=9 -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=9
-        "-Dhttp.nonProxyHosts=localhost|127.*|prd-tnm.s3.amazonaws.com|tnmaccess.nationalmap.gov|copernicus-dem-30m.s3.amazonaws.com"
+        "-Dhttp.nonProxyHosts=localhost|127.*|prd-tnm.s3.amazonaws.com|tnmaccess.nationalmap.gov|copernicus-dem-30m.s3.amazonaws.com|cdn.proj.org"
   (one line): nothing listens on port 9, and only the elevation hosts are reached past it. Ask such a server for `/version` once: it
   then knows from its own copy which build of the vector map it holds, and until then it reports every cached tile as lacking.
 - text size, display size and rotation are what tools/sweep.ps1 sets; the day palette is set here (`cmd uimode night no`).
@@ -49,6 +51,7 @@ import hashlib
 import http.server
 import importlib.util
 import io
+import itertools
 import json
 import math
 import os
@@ -212,13 +215,61 @@ def held_problems(t, source, fetches):
     return bad
 
 
+def index_names(data):
+    """T621: the paths under the store that the app's saved index ([data], `tiles.index`) lists; its format: TileIndexSnapshot in TileIndex.kt."""
+    head, _, body = data.partition(b"\n\n")
+    lines = head.decode("utf-8").split("\n")
+    if lines[0] != "DYSTOPO-TILE-INDEX" or "format: 2" not in lines:
+        raise ValueError(f"not a tile index of format 2: {lines[:2]}")
+    if int.from_bytes(body[-8:], "big") != zlib.crc32(data[:-8]):
+        raise ValueError("the tile index has a bad checksum")
+    at = 0
+
+    def number():
+        nonlocal at
+        v = shift = 0
+        while True:
+            b = body[at]
+            at += 1
+            v |= (b & 0x7f) << shift
+            if b < 0x80:
+                return v
+            shift += 7
+
+    def text():
+        nonlocal at
+        n = int.from_bytes(body[at:at + 2], "big")
+        at += 2 + n
+        return body[at - n:at].decode("utf-8")
+    ends, out = [(text(), text())[1] for _ in range(number())], set()
+    for _ in range(number()):
+        folder = text()
+        for _ in range(number()):
+            tag = number()
+            name = f"{number()}.{ends[tag - 1]}" if tag else text()
+            number(), number()  # its bytes and its minute
+            at += 1  # its flags
+            out.add(f"{folder}/{name}" if folder else name)
+    if f"entries: {len(out)}" not in lines or at != len(body) - 8:
+        raise ValueError(f"{len(out)} entries read of the tile index, which says {[x for x in lines if x.startswith('entries')]}")
+    return out
+
+
+def half_written(name):
+    """T621: whether a file of the store is one that TileCache.put was writing (`<name>.<thread>.tmp`, renamed to `<name>` when it is whole): a stop
+    then leaves it. The index lists none, so Clear does not delete it; only a start that walks the store does, once it is a minute old."""
+    return name.endswith(".tmp")
+
+
 def clear_restart_problems(r):
-    """T593: what a start after a clear, the same tiles again and a stop got wrong."""
+    """T593: what a start after a clear, the same tiles again and a stop got wrong. T621: a file half written at the stop is a figure (`tmpAfter`, `leftTmp`), no fault."""
     out = []
     if not r["fromSnapshot"]:
         out.append("the start walked the store: it proves nothing about the journal")
     if r["indexEntries"] < r["filesAfter"]:
         out.append(f"the index lists {r['indexEntries']} of {r['filesAfter']} files")
+    if r.get("indexLacks"):
+        out.append(f"the index lacks {r['indexLacks']} of the files: {', '.join(k for k in r['lacking'] if not half_written(k))}")
     if r["filesAfter"] < r["planned"]:
         out.append(f"{r['filesAfter']} of the {r['planned']} tiles written are there after the start")
     if r["leftByClear"] > MAP_OWN:
@@ -334,6 +385,14 @@ class Ctx:
 
     def store(self):
         return listing(*self.dev.runas(stat_all(STORE), timeout=300))
+
+    def index(self):
+        """T621: the files of the store that its index lists, written now, under the names of [store]."""
+        self.save_index()
+        code, text = self.dev.runas(f"base64 {STORE}.index", timeout=60)
+        if code != 0:
+            raise RuntimeError(f"reading the store's index: exit {code}: {text.strip()[-200:]}")
+        return {f"{STORE}/{k}" for k in index_names(base64.b64decode("".join(text.split()), validate=True))}
 
     def blocks(self):
         """T572a: the tiles in blocks and kept aside, under the names they would have loose (their bytes; no allocation of their own)."""
@@ -464,9 +523,11 @@ class Ctx:
         return d
 
     def lacked(self, area):
-        """T619: for the message of a download that failed: the tiles that the server itself does not give for [area] ([unanswered])."""
+        """T619, T621: for the message of a download that failed: the tiles that [area] still needs and the server does not give either ([unanswered])."""
+        def off(kind, t):
+            return not (self.ask(f"/areas/cells?id={urllib.parse.quote(area)}&tile={kind}/{t[0]}/{t[1]}/{t[2]}", timeout=120).get("servedAt") or {}).get("version")
         try:
-            why = unanswered(self.server, next(a["bounds"] for a in self.tile_areas() if a["id"] == area))
+            why = unanswered(self.server, needs_of(self.ask(f"/areas/{urllib.parse.quote(area)}/manifest", timeout=120)), off)
         except Exception as e:
             why = f"what the server lacks could not be asked: {type(e).__name__}: {e}"[:300]
         return f" [{why}]" if why else ""
@@ -718,15 +779,28 @@ def step_clear_restart(ctx):
         ctx.dev.restart()
         ctx.ready()
         ctx.still()
-        after, cache = ctx.store(), ctx.ask("/debug/cache")["online"]
+        there, cache = ctx.store(), ctx.ask("/debug/cache")["online"]
+        after = [k for k in there if not half_written(k)]
         load = cache["snapshot"].get("journal", {}).get("load") or {}
-        r = {"planned": planned, "files": len(files), "filesAfter": len(after), "indexEntries": cache["entries"], "replayed": load.get("records"),
+        r = {"planned": planned, "files": len(files), "filesAfter": len(after), "tmpAfter": len(there) - len(after), "indexEntries": cache["entries"], "replayed": load.get("records"),
              "journals": load.get("journals"), "fromSnapshot": cache.get("fromSnapshot")}
         runs.append(r)
         if (r["replayed"] or 0) < 2 * planned:  # a removal and a put for each tile
             continue
+        names = lambda ks, half_first: [k.removeprefix(f"{STORE}/") for k in sorted(ks, key=lambda k: (half_written(k) != half_first, k))[:10]]
+        if r["tmpAfter"] or r["indexEntries"] < r["filesAfter"]:  # T621: which they are
+            try:
+                has = ctx.index()
+                lacking = [k for k in there if k not in has]
+                r.update(indexLacks=sum(not half_written(k) for k in lacking), lacking=names(lacking, False))
+            except (RuntimeError, ValueError, IndexError) as e:
+                r["lackingUnread"] = f"{type(e).__name__}: {e}"[:300]
         ctx.ask("/online/cache/clear?pinned=1", "POST", 300)
-        r["leftByClear"] = len(ctx.store())
+        left = ctx.store()
+        r["leftTmp"] = sum(map(half_written, left))
+        r["leftByClear"] = len(left) - r["leftTmp"]
+        if left:
+            r["left"] = names(left, True)
         bad = clear_restart_problems(r)
         break
     return {"runs": runs, "error": "; ".join(bad) or None, "ok": not bad}
@@ -1047,14 +1121,24 @@ def tiles_box(z, x0, y0, x1, y1):
     return f"{w:.6f},{south:.6f},{e:.6f},{north:.6f}"
 
 
-def unanswered(server, bounds, fetch=fetched, most=6):
-    """T619: the tiles that [server] (as the phone names it) does not give for an area of [bounds] (west, south, east, north), each with its answer, as a
-    sentence; "" when it gives them all. Looked for in the area's blocks and what lies over them: those that `GET /live/sources` counts as pending
-    are asked for, [most] of a layer at the most. A step's download that failed on them says nothing of the app."""
-    base, n = server.replace("//10.0.2.2:", "//127.0.0.1:"), 1 << 11
-    m = 360 / (1 << 15)  # an area's margin
-    blocks = [tuple(map(int, b.split("/"))) for b in blocks_under((bounds[0] - m, bounds[1] - m / 2, bounds[2] + m, bounds[3] + m / 2))]
-    x0, x1, y0, y1 = min(x for x, _ in blocks), max(x for x, _ in blocks), min(y for _, y in blocks), max(y for _, y in blocks)
+def needs_of(manifest):
+    """T621: what an area asks for, of its manifest's tiles: per layer (the z11 blocks under them, the deepest zoom). Its download takes these whole,
+    and the tiles over them."""
+    out = {}
+    for item in manifest.get("items") or []:
+        zooms = {int(z): rows for z, rows in (item.get("tiles") or {}).items() if rows} if item.get("route") in ("osm", "dem") else {}
+        if zooms:
+            z = max(zooms)
+            up = max(0, z - 11)
+            out[item["route"]] = ({(x, y >> up) for y, x0, x1 in zooms[z] for x in range(x0 >> up, (x1 >> up) + 1)} if z >= 11 else set(), z)
+    return out
+
+
+def unanswered(server, needs, off=lambda kind, t: True, fetch=fetched, most=6):
+    """T619, T621: the tiles of [needs] ([needs_of]) that are [off] the phone and that [server] (as the phone names it) does not give either, each with its answer, as
+    a sentence; "" when there are none. Those that `GET /live/sources` counts as pending are asked for, [most] of a layer at the most. A fact about the
+    server, seen after the failure: it is no proof that these tiles caused it."""
+    base = server.replace("//10.0.2.2:", "//127.0.0.1:")
 
     def pending(kind, z, box):
         q = f"dz={z if kind == 'dem' else 0}&oz={z if kind == 'osm' else 0}"
@@ -1072,26 +1156,26 @@ def unanswered(server, bounds, fetch=fetched, most=6):
         else:
             yield from pending(kind, z, (a, b, c, (b + d) // 2))
             yield from pending(kind, z, (a, (b + d) // 2 + 1, c, d))
+
+    def wanted(kind, zooms):
+        blocks, deepest = needs.get(kind) or ((), 0)
+        for z in (z for z in zooms if z <= deepest):
+            up, down = max(0, 11 - z), max(0, z - 11)
+            for x, y in sorted({(x >> up, y >> up) for x, y in blocks}):
+                yield from pending(kind, z, (x << down, y << down, (x + 1 << down) - 1, (y + 1 << down) - 1))
     out = []
     try:
         for kind, word, zooms, ext in (("osm", "map", GROUND_ZOOMS, "pbf"), ("dem", "elevation", GROUND_DEM_ZOOMS, "png")):
-            asked = 0
-            for z in zooms:
-                up, down = max(0, 11 - z), max(0, z - 11)
-                boxes = [(x0 >> up, y0 >> up, x1 >> up, y1 >> up)] if up else [(x << down, y << down, (x + 1 << down) - 1, (y + 1 << down) - 1) for x, y in sorted(blocks)]
-                for t in (t for box in boxes for t in pending(kind, z, box)):
-                    if asked == most:
-                        break
-                    asked += 1
-                    status, _, err = fetch(f"{base}/{kind}/{t[0]}/{t[1]}/{t[2]}.{ext}")
-                    if status not in (200, 204, 404):
-                        out.append(f"{word} tile {t[0]}/{t[1]}/{t[2]}: {err or f'HTTP {status}'}")
+            for t in itertools.islice((t for t in wanted(kind, zooms) if off(kind, t)), most):
+                status, _, err = fetch(f"{base}/{kind}/{t[0]}/{t[1]}/{t[2]}.{ext}")
+                if status not in (200, 204, 404):
+                    out.append(f"{word} tile {t[0]}/{t[1]}/{t[2]}: {err or f'HTTP {status}'}")
         if not out:
             return ""
         build = (json.loads(fetch(f"{base}/stats")[1]).get("openfreemap") or {}).get("build")
     except (RuntimeError, ValueError, KeyError, TypeError, AttributeError) as e:
         return f"what the server lacks could not be asked: {e}"[:300]
-    return f"the server, not the app: it does not give {'; '.join(out)} (its public map is of {build}; one cut off from the map host gives only what the cache holds of that)"
+    return f"the server also lacks, of what this area still needs, {'; '.join(out)}; its public map is of {build}"
 
 
 def ground_problems(server, names, fetch=fetched):
