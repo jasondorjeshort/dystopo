@@ -265,6 +265,21 @@ class BlockPlanTest {
         assertEquals(BlockState.STALE, p.state(k))
     }
 
+    /** T586. */
+    @Test
+    fun aPhoneNearbyIsAskedForWhatIsMissingAlone() {
+        val p = phone()
+        val k = p.block()
+        fun state() = BlockPlan(p.wantedNow(), 1, p.now, { p.held[it].orEmpty() }, { SourceOffer("phone", nearby = true) }).state(k, 14)
+        assertEquals(BlockState.MISSING, state())
+        for (dataset in listOf("server", "phone")) {
+            p.hold(k, BlockCopy("o", dataset, 13, BlockPick.RANK_PUBLIC, fetchedAtMs = p.now - 900 * day))
+            assertEquals(BlockState.MISSING, state(), dataset)
+            p.hold(k, BlockCopy("o", dataset, 14, BlockPick.RANK_PUBLIC, fetchedAtMs = p.now - 900 * day))
+            assertEquals(BlockState.MET, state(), dataset)
+        }
+    }
+
     @Test
     fun metIsJudgedByDepthAndRankNeverByAge() {
         val p = phone()

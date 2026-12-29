@@ -105,6 +105,9 @@ internal interface LoopAreas {
 internal interface LoopSource {
     val public: Boolean
 
+    /** T586: it is a phone nearby, on a phone that has no other source: it gives what is missing and renews nothing ([SourceOffer.nearby]). */
+    val nearby: Boolean get() = false
+
     /** The copy it gives now of a layer: `<source>/<route>[@<version>]`. */
     fun copyOf(layer: BlockLayer): String
 
@@ -291,7 +294,7 @@ internal class Reconciler(
     )
 
     private fun offersOf(src: LoopSource): Map<BlockLayer, SourceOffer> = BlockLayer.entries.associateWith { l ->
-        BlockGather.metaOf(src.copyOf(l)).let { SourceOffer(it.dataset, it.version, if (src.public && l == BlockLayer.MAP) BlockPick.RANK_PUBLIC else null) }
+        BlockGather.metaOf(src.copyOf(l)).let { SourceOffer(it.dataset, it.version, if (src.public && l == BlockLayer.MAP) BlockPick.RANK_PUBLIC else null, nearby = src.nearby) }
     }
 
     /** The overview above area [id] that an older app kept, and that is to be renewed. */

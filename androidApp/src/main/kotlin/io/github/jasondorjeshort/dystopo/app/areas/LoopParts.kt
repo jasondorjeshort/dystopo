@@ -91,11 +91,15 @@ internal class OnlineSource(
     private val told: (BlockGather.Tile, Fetch) -> Unit = { _, _ -> },
 ) : LoopSource {
     private val own = fetcher.sourceList.first()
+    override val nearby: Boolean get() = own.peer
     override val public: Boolean get() = fetcher.server == DirectSources.SERVER
 
     override fun copyOf(layer: BlockLayer): String = own.prefix(layer.route)
     override fun ready(): Boolean = ready.invoke()
-    override fun get(t: BlockGather.Tile): Fetch = from(own, t).also { told(t, it) }
+    override fun get(t: BlockGather.Tile): Fetch = from(own, t).let { if (nearby) ofPhone(it) else it }.also { told(t, it) }
+
+    /** T586: what a phone nearby does not have may well exist: only a map source can say that there is none. */
+    private fun ofPhone(got: Fetch): Fetch = if (got is Fetch.Missing) Fetch.Unavailable("not on that phone") else got
     override val elevationDeepest: Int get() = deepest
 
     override fun takes(t: BlockGather.Tile, tile: BlockTile): Boolean =
@@ -107,7 +111,7 @@ internal class OnlineSource(
             for (t in tiles) {
                 val got = from(s, t)
                 if (got is Fetch.Hit) told(t, got) // what it does not have is no failure
-                if (!answer(t, if (got is Fetch.Missing) Fetch.Unavailable("not on that phone") else got) || got !is Fetch.Hit) break
+                if (!answer(t, ofPhone(got)) || got !is Fetch.Hit) break
             }
         }
     }

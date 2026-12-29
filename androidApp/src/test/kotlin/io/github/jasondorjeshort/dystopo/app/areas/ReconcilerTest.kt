@@ -104,6 +104,9 @@ class ReconcilerTest {
         /** What a request says while the source is [away]: the server's fetcher, or another. */
         var awayWords = "server unreachable (retry in 5 s)"
 
+        /** T586: the source is a phone nearby, as on a phone that has no other. */
+        var nearby = false
+
         /** The tiles that a phone nearby has. */
         val peer = HashSet<String>()
         var clock = BlockClock.WRITTEN_MS + 1_000_000L * 1000
@@ -135,7 +138,7 @@ class ReconcilerTest {
         fun copy() = World().also { w ->
             w.name = name; w.public = public; w.map = map; w.dem = dem; w.schema = schema; w.none += none; w.failing += failing; w.refuses = refuses; w.away = away; w.clock = clock; w.loose += loose
             w.requests += requests; w.acts = acts; w.automatic = automatic; w.limit = limit; w.used = used; w.gated = gated; w.known = known; w.tileBytes = tileBytes; w.script = script
-            w.mapped = mapped; w.givenUp = givenUp; w.updating = updating; w.cancelAt = cancelAt; w.awayWords = awayWords; w.peer += peer
+            w.mapped = mapped; w.givenUp = givenUp; w.updating = updating; w.cancelAt = cancelAt; w.awayWords = awayWords; w.peer += peer; w.nearby = nearby
         }
 
         fun copyOf(layer: BlockLayer) = "$name/${layer.route}" + (if (layer == BlockLayer.MAP) map else dem).let { if (it.isEmpty()) "" else "@$it" }
@@ -220,6 +223,7 @@ class ReconcilerTest {
 
         private val src = object : LoopSource {
             override val public get() = w.public
+            override val nearby get() = w.nearby
             override fun copyOf(layer: BlockLayer) = w.copyOf(layer)
             override fun ready() = w.known
             override val peers get() = if (w.peer.isEmpty()) emptyList() else listOf(
@@ -1265,6 +1269,33 @@ class ReconcilerTest {
             assertNull(p.loop.trouble, what)
             assertTrue(p.recs.all { it.done } && p.asks.all.isEmpty(), what)
         }
+    }
+
+    /** T586: the only source is a phone nearby: it fills what is missing, and nothing says that what it has is newer than what is here, however old that is. */
+    @Test
+    fun aPhoneNearbyRenewsNothing() {
+        val p = phone(World())
+        val w = p.w
+        w.fill(p, a)
+        val had = p.store.all().map { it.id }.toSet()
+        w.requests.clear()
+        w.nearby = true
+        w.name = "p"
+        w.map = ""
+        w.dem = ""
+        w.clock += 400 * day
+        w.automatic = true
+        p.loop.opened()
+        p.rest()
+        p.tap("a")
+        p.rest()
+        assertEquals(emptyList(), w.requests.toList())
+        assertEquals(0, p.loop.standing("a")!!.newer)
+        p.add(b)
+        p.tap("b")
+        p.rest()
+        assertTrue(w.requests.isNotEmpty(), "what is missing is asked for")
+        assertTrue(p.store.all().map { it.id }.containsAll(had))
     }
 
     /** A stop kept some of the detail aside, "Later" was answered, and a phone nearby gives a part of the rest: the detail is in one file with it now, and stays. */

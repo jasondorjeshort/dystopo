@@ -115,6 +115,20 @@ def until(what, read, timeout, poll=0.5):
         time.sleep(poll)
 
 
+def drawn(p, timeout=90):
+    """The map at rest; else what it waits for, a frame, and the app's log and threads beside the output."""
+    try:
+        until("the map drawn", lambda: (p.ask("/health").get("map") or {}).get("idle"), timeout)
+    except RuntimeError as e:
+        m = p.ask("/health").get("map") or {}
+        p.frame("not-drawn")
+        with open(os.path.join(p.out, "not-drawn.log"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(p.taps.adb("logcat", "-d", "-t", "4000", check_ok=False))
+            fh.write(json.dumps(p.ask("/debug/cpu"), indent=1))
+        keys = ("notIdleBecause", "pendingTiles", "animating", "fullyLoaded", "lastFrameFully", "msSinceCamera", "msSinceTile", "msSinceFrame")
+        raise RuntimeError(f"{e}: {json.dumps({k: m.get(k) for k in keys})}")
+
+
 def attach(p, server):
     try:
         p.dev.connect()
@@ -248,7 +262,7 @@ def using(a, b, link, r):
         r["serves"] = {k: [(h.get(k) or {}).get("serves"), ((h.get(k) or {}).get("pick") or {}).get("copy")] for k in ("vector", "dem")}
         for z in (15, 13):
             b.ask(f"/camera?lat={LONGMIRE[0]}&lon={LONGMIRE[1]}&zoom={z}", "POST")
-            until("the map drawn", lambda: (b.ask("/health").get("map") or {}).get("idle"), 90)
+            drawn(b)
             time.sleep(2)
             r["frames"].append(b.frame(f"b-map-z{z}"))
         j = b.ask(f"/route?from={LONGMIRE[0]},{LONGMIRE[1]}&to={UPHILL[0]},{UPHILL[1]}&mode=hike&wait=300000", "POST", 330)
@@ -360,7 +374,7 @@ def alone(b, what, r, o, base):
             if gone:
                 bad.append(f"{what}: {len(gone)} of the {len(base)} tiles of B's own area are not served any more: {gone[:6]}")
             b.ask(f"/camera?lat={UPHILL[0]}&lon={UPHILL[1]}&zoom=12.5", "POST")
-            until("the map drawn", lambda: (b.ask("/health").get("map") or {}).get("idle"), 90)
+            drawn(b)
             time.sleep(2)
             r["frames"].append(b.frame("b-own-" + what.replace(" ", "-")))
             j = b.ask(f"/route?from={LONGMIRE[0]},{LONGMIRE[1]}&to={UPHILL[0]},{UPHILL[1]}&mode=hike&wait=300000", "POST", 330)

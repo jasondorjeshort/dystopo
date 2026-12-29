@@ -3,9 +3,10 @@ package io.github.jasondorjeshort.dystopo.areas
 /**
  * T563 (ADR 0089 item 6): what the phone knows of the source for one block. [dataset] is the current source's; [version] what
  * it announces. [rank] is the rank its tiles would have where that is known: the public host's is always
- * [BlockPick.RANK_PUBLIC]; a server's is null until it lists its blocks, and then [listed] is set.
+ * [BlockPick.RANK_PUBLIC]; a server's is null until it lists its blocks, and then [listed] is set. [nearby] (T586): a phone nearby, the
+ * only source there is. It is asked for what is missing; nothing tells how old what it has is, so it is never newer than what is here.
  */
-data class SourceOffer(val dataset: String, val version: BlockVersion = BlockVersion(), val rank: Int? = null, val listed: Boolean = false)
+data class SourceOffer(val dataset: String, val version: BlockVersion = BlockVersion(), val rank: Int? = null, val listed: Boolean = false, val nearby: Boolean = false)
 
 /**
  * T563: "worse at version V": the block [dataset] gave at [version] was refused at [atMs], so it is not asked again before V
@@ -180,7 +181,7 @@ class BlockPlan(
         return when {
             !wins(key, coming, held, to) -> BlockState.MET
             gives != null && gives > pick.rank -> BlockState.BETTER
-            !since && !isProtected(key, pick) && newer(offer, pick, key) -> BlockState.STALE
+            !since && !offer.nearby && !isProtected(key, pick) && newer(offer, pick, key) -> BlockState.STALE
             else -> BlockState.MET
         }
     }
