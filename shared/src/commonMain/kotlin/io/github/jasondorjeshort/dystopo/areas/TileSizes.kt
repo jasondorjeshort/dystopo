@@ -10,7 +10,7 @@ package io.github.jasondorjeshort.dystopo.areas
  * taken from steep ground, is 2.4 times too high. One ratio for each zoom, or the nearest blocks' own, did no better.
  *
  * What the ground beyond is like nobody knows before it is fetched: around Bonneville, salt flats between hills, the ratio was 24 % too low to
- * 48 % too high (7 circles of 11 within 20 %), and the estimate 2.4 to 4.3 times what came. So the budget is watched
+ * 48 % too high (7 circles of 11 within 20 %; before the floor, [least]), and the estimate 2.4 to 4.3 times what came. So the budget is watched
  * while a download runs too, by the bytes that came (the app's `LoopRecords.overBudget`).
  */
 class TileSizes private constructor(private val ratios: Map<BlockLayer, Double>) {
@@ -35,7 +35,7 @@ class TileSizes private constructor(private val ratios: Map<BlockLayer, Double>)
             s.estimate += estimate
         }
 
-        fun sizes(): TileSizes = TileSizes(sums.filter { (l, s) -> s.tiles >= enough(l) && s.estimate > 0L }.mapValues { (_, s) -> s.bytes.toDouble() / s.estimate })
+        fun sizes(): TileSizes = TileSizes(sums.filter { (l, s) -> s.tiles >= enough(l) && s.estimate > 0L }.mapValues { (l, s) -> (s.bytes.toDouble() / s.estimate).coerceAtLeast(least(l)) })
     }
 
     companion object {
@@ -51,6 +51,19 @@ class TileSizes private constructor(private val ratios: Map<BlockLayer, Double>)
         fun enough(layer: BlockLayer): Int = when (layer) {
             BlockLayer.MAP -> 300
             BlockLayer.ELEVATION -> 100
+        }
+
+        /**
+         * No ratio is less, however little the tiles held take. Elevation: the sea or a lake is one tile over and over, which a block keeps once,
+         * so a circle on a coast widened onto the land was shown at 0.67 of what came (Cannon Beach, 2026-12-29). Of 0.3 to 0.5, tried on 31 circles: 0.4 brings that
+         * to 0.99 and Bonneville's widening on a phone from 0.70 to 0.85, and leaves plains and polders (0.40 to 0.49) by their own tiles, which 0.45 and 0.5
+         * show up to a half too large. The price: circles that stay on the salt flats are shown 8 to 26 % too large, not 6 to 15 % too small.
+         * It does not help where the land beyond is steep hills (still 0.45, two circles). Map: none, as empty land has such small tiles too: a desert's are under a
+         * tenth of the estimate (three at Bonneville).
+         */
+        fun least(layer: BlockLayer): Double = when (layer) {
+            BlockLayer.MAP -> 0.0
+            BlockLayer.ELEVATION -> 0.4
         }
     }
 }

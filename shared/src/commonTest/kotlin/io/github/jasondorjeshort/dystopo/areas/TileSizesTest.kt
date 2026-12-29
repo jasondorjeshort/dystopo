@@ -24,10 +24,18 @@ class TileSizesTest {
     fun enoughTilesSayHowLargeTheOthersWillBe() {
         for (l in BlockLayer.entries) {
             val n = TileSizes.enough(l)
-            assertEquals(200 * dem, held(n - 1, dem / 4, l).of(l, 200 * dem), "too few of $l")
-            assertEquals(50 * dem, held(n, dem / 4, l).of(l, 200 * dem), "$l")
-            assertTrue(held(n, dem / 4, l).knows(l))
+            assertEquals(200 * dem, held(n - 1, dem / 2, l).of(l, 200 * dem), "too few of $l")
+            assertEquals(100 * dem, held(n, dem / 2, l).of(l, 200 * dem), "$l")
+            assertTrue(held(n, dem / 2, l).knows(l))
         }
+    }
+
+    /** The elevation of the sea or of a lake is one tile over and over, which a block keeps once: the land beyond is not as small. The map of empty land is, and has no floor. */
+    @Test
+    fun waterDoesNotPriceTheLandBeyond() {
+        for (each in listOf(1L, dem / 100, dem / 5, dem * 2 / 5)) assertEquals(80 * dem, held(200, each).of(BlockLayer.ELEVATION, 200 * dem), "$each bytes a tile")
+        assertEquals(84 * dem, held(200, dem * 42 / 100).of(BlockLayer.ELEVATION, 200 * dem), "a plain goes by its own")
+        assertEquals(2 * dem, held(400, dem / 100, BlockLayer.MAP).of(BlockLayer.MAP, 200 * dem))
     }
 
     @Test

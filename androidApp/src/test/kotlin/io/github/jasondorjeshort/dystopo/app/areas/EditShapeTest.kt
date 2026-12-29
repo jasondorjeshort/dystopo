@@ -18,6 +18,7 @@ import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPins
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.TileSizes
 import io.github.jasondorjeshort.dystopo.areas.BlockClock
 import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
@@ -243,8 +244,9 @@ class EditShapeTest {
             for (l in BlockLayer.entries) {
                 val shown = d.cost.downloads?.let { if (l == BlockLayer.MAP) it.vectorBytes else it.bytes - it.vectorBytes } ?: 0L
                 val came = d.requests.filter { it.key.layer == l }
-                // T619: as the estimate has it, or as large as the area's own tiles are
-                if (shown != came.sumOf { AreaManifest.estimate(l.route, it.z) }) assertEquals(1.0, shown.toDouble() / came.sumOf { bytesOf(l, it.path).size }, 0.1, "$label: downloads of $l")
+                val estimate = came.sumOf { AreaManifest.estimate(l.route, it.z) }
+                // T619: as the estimate has it, or as large as the area's own tiles are; no less than the floor, which these small ones lie under
+                if (shown != estimate) assertEquals(1.0, shown / maxOf(came.sumOf { bytesOf(l, it.path).size }.toDouble(), TileSizes.least(l) * estimate), 0.1, "$label: downloads of $l")
             }
             assertEquals(d.cost.downloads?.tiles ?: 0L, d.requests.size.toLong(), "$label: tiles")
             assertTrue(abs(d.cost.frees - d.freed) <= maxOf(d.cost.frees, d.freed) / 10, "$label: frees ${d.cost.frees}, and ${d.freed} went")
@@ -285,9 +287,9 @@ class EditShapeTest {
         val ph = Phone()
         val r = ph.add(poly(330.3, 720.3, 331.7, 721.7, AreaDetail.FULL))
         val d = ph.edit(r, poly(330.3, 720.3, 332.7, 721.7, AreaDetail.FULL))
-        val came = d.requests.sumOf { bytesOf(it.key.layer, it.path).size.toLong() }
-        assertEquals(1.0, d.cost.downloads!!.bytes.toDouble() / came, 0.1)
-        assertTrue(d.cost.downloads.bytes < d.requests.sumOf { AreaManifest.estimate(it.key.layer.route, it.z) } / 10)
+        val (map, elevation) = d.requests.partition { it.key.layer == BlockLayer.MAP }
+        assertEquals(1.0, d.cost.downloads!!.vectorBytes.toDouble() / map.sumOf { bytesOf(it.key.layer, it.path).size }, 0.1)
+        assertEquals(elevation.size * 64_000L, d.cost.downloads.bytes - d.cost.downloads.vectorBytes, "tiles of 1 kB: the floor")
         assertNull(d.cost.renewsLine)
         ph.assertAsShown(d)
         val small = Phone().let { q -> q.edit(q.add(one()), poly(330.3, 720.3, 331.7, 720.7)) }

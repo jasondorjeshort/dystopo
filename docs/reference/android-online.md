@@ -129,10 +129,11 @@ the blocks' failures; so a kill needs no repair, and no job keeps a list of tile
   the same way. A stop by the system waits for the job's next start or the user; a Stop in the phone's own list of active apps is lifted by the next opening.
 - **The size of what is still to come** (T619; `shared/.../areas/TileSizes.kt`): the present figures (`AreaManifest.estimate`: 160 kB for an elevation tile, from
   steep ground) times how large the area's own tiles of that layer are against them, once it holds 300 map tiles or 100 elevation tiles. Edit shape
-  (`Reconciler.cost`), the row and its taps (`AreaStanding.bytesLeft`) and the budget go by this one rule. Measured on circles widened to twice their size (2026-12-29): within 5 % at
-  Mount Rainier and on the North Slope plain, 28 % too low where a circle on salt flats widens towards hills (Bonneville). The ground beyond may be steeper than the area's:
+  (`Reconciler.cost`), the row and its taps (`AreaStanding.bytesLeft`) and the budget go by this one rule. No elevation tile still to come is priced under 0.4 of its present figure (64 kB): the sea and
+  lakes take almost nothing and say nothing of the land beyond. Measured on circles widened to twice their size (2026-12-29): within 5 % at
+  Mount Rainier and on the North Slope plain, about 14 % too low where a circle on salt flats widens towards hills (Bonneville). The ground beyond may be steeper than the area's:
   so while a download that only adds is at work the bytes on the phone are held against the budget once a second (`LoopRecords.overBudget`), and it ends
-  with the budget's own sentence. The day's allowance of the automatic refresh (`BlockRefreshPlan`) keeps the present figures.
+  with the budget's own sentence, past the budget by what came in that second and the blocks under way, which are still saved; an area that this leaves whole is finished. The day's allowance of the automatic refresh (`BlockRefreshPlan`) keeps the present figures.
 - **What Edit shape counts of the old ground** (T619): nothing, while its blocks are current. Where the source has a newer version, or names none and
   the tiles are older than 30 days (the public map source), every tile of those blocks comes again with the new ground, and the card says how many.
 - **No room**: a new area over the budget stays on the list with its reason and starts by itself once the budget is raised. A full disk ends the
