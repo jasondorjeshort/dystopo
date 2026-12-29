@@ -897,7 +897,7 @@ object RoutePlanner {
         val app = DystopoApp.instance
         val packs = runCatching { app.tiles.packs }.getOrNull()?.takeIf { it.regions.isNotEmpty() }
         val held = runCatching { io.github.jasondorjeshort.dystopo.app.online.OnlineService.get(app).heldReader }.getOrNull()
-        val prefixes = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.run { io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM.let { keyPrefixes(it) + phoneCopies(it) } } }.getOrDefault(emptyList())
+        val prefixes = runCatching { io.github.jasondorjeshort.dystopo.app.areas.Areas.run { io.github.jasondorjeshort.dystopo.areas.AreaManifest.ROUTE_OSM.let { keyPrefixes(it) + io.github.jasondorjeshort.dystopo.app.online.BothStores.any(it) } } }.getOrDefault(emptyList())
         if (packs == null && (held == null || prefixes.isEmpty())) return null
         val ext = io.github.jasondorjeshort.dystopo.app.search.AreaTiles.EXT
         val tiles = io.github.jasondorjeshort.dystopo.routing.RoadNameTiles { z, x, y ->

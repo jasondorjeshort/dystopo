@@ -112,10 +112,8 @@ class PeerBlocksTest {
 
         override fun begin(record: PeerRecord, listing: PeerListing): PeerIntake.Place {
             refuse?.let { throw PeerRefused(it) }
-            val most = PeerNames.mostly(key, listing, BlockClock(now, BlockClock.WRITTEN_MS))
-            val names = PeerNames("bbbbbbbb", key, BlockLayer.entries.associateWith { setOf(most[it] ?: version, version) })
-            this.record = record(record.area, record.name, "partial").copy(versions = mapOf(names.phoneKey to emptyMap()))
-            return PeerIntake.Place(record.area.id, record.area, names)
+            this.record = record(record.area, record.name, "partial")
+            return PeerIntake.Place(record.area.id, record.area, PeerNames("bbbbbbbb", key))
         }
 
         override fun lists() = (record?.let { listOf(AreaAsk.of(it.area)) } ?: emptyList()).let { a ->
@@ -145,7 +143,7 @@ class PeerBlocksTest {
             val held = b.store.copies(k).single()
             assertTrue(held.copy.completeTo(depth), "$k")
             assertEquals(BlockOrigin.PEER, held.meta.origin)
-            assertTrue(held.copyName in Areas.copiesOf(b.record!!, k.layer.route, emptyList()), "a reader of the area finds ${held.copyName}")
+            assertEquals("${PeerNames("bbbbbbbb", "other").phoneKey}/${k.layer.route}", held.copyName)
             assertEquals("OpenStreetMap", held.meta.record["credits"])
             if (!k.isTrunk) assertContentEquals(a.content(a.copies(k).single())!!.tiles.getValue(0).bytes, b.store.content(held)!!.tiles.getValue(0).bytes)
         }
@@ -297,13 +295,93 @@ class PeerBlocksTest {
         assertFalse(PeerBlocks.usable(BlockLayer.ELEVATION, png(1).also { it[16] = 1 }), "a picture 16 million wide")
     }
 
+    /** One tile of 15 MB unpacked is a small file; its index may name it for every place of the block. */
+    @Test
+    fun aBlockWhoseTilesUnpackToFarTooMuchTogetherIsRefused() {
+        val large = gzip(VectorTile(listOf(Layer("w".repeat(15 shl 20), emptyList()))).encode())
+        assertTrue(large.size < 100_000 && PeerBlocks.usable(BlockLayer.MAP, large))
+        val (i, b) = lied { k, f ->
+            if (k.layer != BlockLayer.MAP || k.isTrunk) f
+            else content(k, 14).let { c -> BlockFile.encode(BlockContent(k, c.meta, 0, c.tiles.mapValues { sourceTile(k.layer, large, MapSchema.OUTDOORS) })) }.also { assertTrue(it.size < 200_000) }
+        }
+        assertEquals("tiles that unpack to more than any map's", i.lastBad?.substringAfter(": "))
+        assertEquals(0, b.store.all().count { it.key.layer == BlockLayer.MAP && !it.key.isTrunk })
+    }
+
+    /** By the list the budget and the free space are asked: a phone that says a byte a block and sends megabytes gets nowhere. */
+    @Test
+    fun aBlockFarLargerThanTheListSaysIsRefused() {
+        val shelf = shelf()
+        val b = Phone()
+        val i = b.intake { p ->
+            val r = answer(shelf, p)
+            if (!p.endsWith("/blocks?blocks=1")) return@intake r
+            val m = MiniJson.parseObject(r.body.decodeToString())
+            PeerReply(200, "application/json", MiniJson.encode(m + ("items" to (m["items"] as List<*>).map { l -> (l as List<*>).mapIndexed { n, v -> if (n == 6) 1L else v } })).toByteArray())
+        }
+        assertFalse(i.run(shelf.token(area.id)).whole)
+        assertEquals(1, i.bad, "the one of 3 MB")
+        assertTrue("bytes, not 1" in i.lastBad!!, i.lastBad)
+        assertTrue(i.received <= PeerBlocks.CHUNK, "the rest of it was not asked for")
+    }
+
+    /** A first block that says it is of another place brings the record and is not kept: nothing lies over ground that was not offered. */
+    @Test
+    fun aBlockBesideTheAreaIsNotKept() {
+        val shelf = shelf()
+        val away = BlockKey(BlockLayer.MAP, 8, 5, 5)
+        val b = Phone()
+        val i = b.intake { p ->
+            if (p.endsWith("/blocks?blocks=1")) {
+                val l = PeerListing.parse(answer(shelf, p).body.decodeToString())
+                val s = l.sources.first { it.layer == BlockLayer.MAP }
+                return@intake PeerReply(200, "", MiniJson.encode(PeerListing(l.sources, listOf(PeerListing.Item(s, away, 8, 2, 100, 5, "0123456789abcdef")) + l.items).json()).toByteArray())
+            }
+            if ("/osm/8/5/5?" !in p) return@intake answer(shelf, p)
+            val json = PeerRecord("Paradise", area).json().toByteArray()
+            val file = BlockFile.encode(content(away, 8))
+            PeerReply(206, "x; first=0; total=${file.size}; record=${json.size}", json + file)
+        }
+        val end = i.run(shelf.token(area.id))
+        assertEquals(PeerIntake.Reason.DONE to true, end.reason to end.whole, "${end.why} ${i.lastBad}")
+        assertEquals(emptyList(), b.store.copies(away))
+        assertEquals(i.blocks, i.written)
+        assertEquals(i.blocks, i.blocksDone)
+        assertEquals(i.totalBytes, i.doneBytes)
+    }
+
+    /** An offer that nothing can come of leaves nothing: no record that the loop would try to fill at every start, no block. */
+    @Test
+    fun aBadOfferLeavesNoRecord() {
+        val shelf = shelf()
+        fun offered(what: String, shape: AreaOfInterest = area, change: (String, PeerReply) -> PeerReply = { _, r -> r }) {
+            val b = Phone()
+            val end = b.intake { p ->
+                val r = answer(shelf, p)
+                val n = r.number("record")?.toInt()
+                val json = PeerRecord("Everywhere", shape).json().toByteArray()
+                change(p, if (n == null) r else PeerReply(r.status, r.contentType.replace("record=$n", "record=${json.size}"), json + r.body.copyOfRange(n, r.body.size)))
+            }.run(shelf.token(area.id))
+            assertEquals(PeerIntake.Reason.REFUSED to PeerIntake.UNUSABLE, end.reason to end.why, what)
+            assertNull(b.record, what)
+            assertEquals(0, b.store.all().size, what)
+        }
+        offered("half the world", AreaOfInterest(AreaShape.Box(-170.0, -80.0, 0.0, 80.0), 8, 14))
+        // Some 4,000 squares of zoom 8: a million blocks.
+        offered("millions of blocks", AreaOfInterest(AreaShape.Box(-130.0, 10.0, -60.0, 60.0), 8, 14))
+        offered("another place than its blocks", AreaOfInterest(AreaShape.Box(6.8, 45.8, 6.9, 45.9), 8, 14))
+        offered("an endless list") { p, r -> if ("/block/" in p) r else PeerReply(200, "", ByteArray(PeerBlocks.MAX_LIST + 1)) }
+        offered("no block that can be read") { p, r -> if ("/block/" !in p) r else r.also { val n = r.number("record")!!.toInt(); r.body.fill(7, n) } }
+        offered("a list that does not fit in memory") { p, r -> if ("/block/" in p) r else throw OutOfMemoryError("made up") }
+    }
+
     @Test
     fun aListNoPhoneWouldSendIsRefused() {
         fun list(items: String, sources: String = """[{"layer":"osm","source":"0123456789abcdef","version":"v1","dataMs":5,"credits":{}}]""") = """{"blocks":1,"sources":$sources,"items":[$items]}"""
         val good = """[0,11,330,720,14,5,100,5,"0123456789abcdef"]"""
         assertEquals(1, PeerListing.parse(list(good)).items.size)
         for (bad in listOf(
-            list("$good,$good"), list(good.replace("[0,", "[1,")), list(good.replace("330", "3300")), list(good.replace("330", "-1")), list(good.replace(",14,", ",16,")), list(good.replace(",100,", ",-1,")),
+            list("$good,$good"), list(good.replace("[0,", "[1,")), list(good.replace("330", "3300")), list(good.replace("330", "-1")), list(good.replace(",14,", ",16,")), list(good.replace(",100,", ",-1,")), list(good.replace(",100,", ",0,")),
             list(good.replace(",100,", ",99999999999,")), list(good.replace("0123456789abcdef", "../../x")), list(good.replace("[0,11,", "[0,12,")), list("[]"), list("7"), "{}", "[]", "x",
             list(good, """[{"layer":"osm","source":"0123456789abcdef","version":"../x"}]"""), list(good, """[{"layer":"../osm","source":"0123456789abcdef"}]"""), list(good, """[{"layer":"osm","source":"http://x"}]"""),
             list(good).replace("\"blocks\":1", "\"blocks\":2"),
@@ -332,7 +410,7 @@ class PeerBlocksTest {
         val clock = BlockClock(now, BlockClock.WRITTEN_MS)
         val s = PeerListing.Source(BlockLayer.MAP, PeerBlocks.sourceHash("$server/osm"), "v3", now + 90L * 86_400_000, emptyMap())
         val meta = end.place!!.names.metaOf(s, "a", clock)
-        assertEquals("${end.place!!.names.phoneKey}/osm", meta.dataset, "a version the area does not read")
+        assertEquals("${end.place!!.names.phoneKey}/osm", meta.dataset, "a version no source announced yet")
         assertNull(meta.version.dataMs, "a date to come counts for nothing")
     }
 
@@ -405,13 +483,10 @@ class PeerBlocksTest {
         assertEquals(0, PeerShelf({ s }, { listOf(file, record()) }, givenUp = { it.owner == "file-area" }).rows().size)
     }
 
-    /** T585: an area in a file's place is filled from the source alone. This needs the app, so the source says that it is asked first. */
+    /** T585: an area in a file's place is filled from the source alone ([PeerBlocksHostTest] has what a transfer into it is told). */
     @Test
     fun anAreaThatReplacesAFileTakesNothingFromAPhone() {
         val text = File("src/main/kotlin/io/github/jasondorjeshort/dystopo/app/share/PeerTransfers.kt").readText()
-        val begin = text.substringAfter("override fun begin(")
-        val asks = begin.indexOf("if (old != null && isReplacing(old.id)) throw PeerRefused(REPLACING)")
-        assertTrue(asks in 0 until minOf(begin.indexOf("Areas.put("), begin.indexOf("Areas.update(")))
         val over = text.substringAfter("private fun over(")
         assertTrue(over.indexOf("if (isReplacing(id)) return") in 0 until over.indexOf("Areas.update("))
         assertTrue("j.cancel || j.area?.let(::isReplacing) == true" in text)

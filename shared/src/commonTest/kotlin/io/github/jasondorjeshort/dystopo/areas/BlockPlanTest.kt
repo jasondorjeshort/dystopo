@@ -344,6 +344,30 @@ class BlockPlanTest {
         assertEquals(ReleaseAct.Delete, p.plan().act(release, k, file))
     }
 
+    /** T586: what another phone sends is no newer for arriving now, and of two of one dataset the better alone stays, whichever area each came for. */
+    @Test
+    fun whatAPhoneSendsTakesNoBetterOnesPlace() {
+        val p = phone()
+        p.areas = mapOf("a" to area, "b" to area)
+        val k = p.block()
+        fun sent(id: String, dataset: String, owner: String, version: String?, date: Long, rank: Int = BlockPick.RANK_PUBLIC, at: Long = p.now) =
+            BlockCopy(id, dataset, 14, rank, BlockVersion(version, date), at, BlockOrigin.PEER, owner)
+        // The source's own dataset: the older loses, the newer wins, and the same again is not written twice.
+        val own = BlockCopy("s", "server", 14, BlockPick.RANK_PUBLIC, BlockVersion("v1", 900 * day), 950 * day)
+        p.hold(k, own)
+        assertIs<CommitAct.Worse>(p.plan().commit(k, sent("q", "server", "b", "v0", 800 * day)))
+        assertIs<CommitAct.Worse>(p.plan().commit(k, sent("q", "server", "b", "v1", 900 * day, at = 950 * day)))
+        assertEquals(CommitAct.Commit(14, listOf(own)), p.plan().commit(k, sent("q", "server", "b", "v2", 960 * day)))
+        // Another's: kept beside a better one of the source's, as nobody here can fetch it; but not two of one dataset.
+        val best = own.copy(rank = BlockPick.RANK_OUTDOORS)
+        val first = sent("f", "friend", "a", null, 900 * day)
+        p.hold(k, best)
+        assertEquals(CommitAct.Commit(14, emptyList()), p.commit(p.plan(), k, first))
+        assertIs<CommitAct.Worse>(p.plan().commit(k, sent("q", "friend", "b", null, 800 * day)))
+        assertEquals(CommitAct.Commit(14, listOf(first)), p.plan().commit(k, sent("q", "friend", "b", null, 960 * day)))
+        assertEquals(CommitAct.Commit(14, emptyList()), p.plan().commit(k, sent("q", "stranger", "b", null, 960 * day)))
+    }
+
     /** ADR 0089 items 7 and 8: no commit drops what a file brings, and a part of a block frees nothing. */
     @Test
     fun whatAFileBringsIsAlwaysWritten() {

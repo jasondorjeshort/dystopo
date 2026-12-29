@@ -11,6 +11,7 @@ import io.github.jasondorjeshort.dystopo.app.areas.DownloadWorker
 import io.github.jasondorjeshort.dystopo.app.areas.Reconciler
 import io.github.jasondorjeshort.dystopo.app.areas.RoadsRows
 import io.github.jasondorjeshort.dystopo.app.areas.aboutSize
+import io.github.jasondorjeshort.dystopo.app.areas.WantedBlocks
 import io.github.jasondorjeshort.dystopo.app.areas.budgetError
 import io.github.jasondorjeshort.dystopo.app.areas.budgetSize
 import io.github.jasondorjeshort.dystopo.app.areas.countBytes
@@ -25,7 +26,9 @@ import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
 import io.github.jasondorjeshort.dystopo.app.routing.AreaRouting
 import io.github.jasondorjeshort.dystopo.areas.AreaManifest
 import io.github.jasondorjeshort.dystopo.areas.BlockClock
+import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.BlockVersion
 import io.github.jasondorjeshort.dystopo.areas.Blocks
 import io.github.jasondorjeshort.dystopo.areas.NeedsNewerApp
@@ -131,7 +134,7 @@ object PeerTransfers {
 
     private fun run(j: Job) {
         j.startedAt = System.currentTimeMillis()
-        val host = Host(j)
+        val host = PeerHost(j.phone, here) { r -> j.area = r.id; j.name = r.name }
         val intake = PeerIntake(service.blocks, { path ->
             val p = PeerSources.find(j.phone)
             if (p == null) { // forgotten on the Share screen
@@ -195,60 +198,22 @@ object PeerTransfers {
         AreaLoop.wake("an area from another phone", Reconciler.Waker.OTHER)
     }
 
-    private class Host(val job: Job) : PeerIntake.Host {
-        override fun begin(record: PeerRecord, listing: PeerListing): PeerIntake.Place {
-            val area = record.area
-            val old = recordFor(Areas.all(), area)
-            when {
-                old?.opaque != null -> throw PeerRefused(NeedsNewerApp.USER_SENTENCE)
-                old?.pack != null -> throw PeerRefused("This area is on this phone already, in its map file.")
-                old != null && (old.raise != null || AreaLoop.at == old.id) -> throw PeerRefused("This phone is downloading this area itself now. Let that finish, then tap Get.")
-            }
-            if (old != null && isReplacing(old.id)) throw PeerRefused(REPLACING)
-            val f = ownSource()
-            val key = f?.serverKey
-            val current = key?.let { f.currentVersions()[it] }.orEmpty()
-            val clock = BlockClock(System.currentTimeMillis(), BlockClock.WRITTEN_MS)
-            val most = PeerNames.mostly(key, listing, clock)
-            val versions = old?.versions?.get(key)?.takeIf { it.isNotEmpty() } ?: BlockLayer.entries.associate { l -> nameOf(l).let { it to (most[l] ?: current[it].orEmpty()) } }
-            val names = PeerNames(job.phone, key, BlockLayer.entries.associateWith { l -> setOf(versions[nameOf(l)].orEmpty(), current[nameOf(l)].orEmpty()) })
-            val more = listOfNotNull(names.phoneKey to BlockLayer.entries.associate { nameOf(it) to "" }, key?.let { it to versions }).toMap()
-            val new = Areas.Record(
-                id = area.id, name = record.name, area = area.withName(record.name), createdAt = System.currentTimeMillis(), state = "partial", source = f?.server, error = NOT_FINISHED,
-                versions = more, autoResume = AutoResume(stopped = AutoResume.STOP_FAILURES), blocksOnly = true, madeInBlocks = true,
-            )
-            if (Areas.peakNames(new) || RoadsRows.routingOnly(new)) throw PeerRefused(PeerIntake.UNUSABLE) // never offered
-
-            val bytes = listing.items.sumOf { it.bytes }
-            val here = old?.let { Areas.countBytes(it) ?: it.bytes } ?: 0L
-            val used = Areas.budgetBytes()
-            if (budgetError(used, bytes, here, AppSettings.pinnedCacheMb) != null) {
-                throw PeerRefused("This area is about ${aboutSize(bytes)}; ${aboutSize(used)} of your ${budgetSize(AppSettings.pinnedCacheMb)} offline budget is in use. Raise the budget in Settings › Storage, then tap Get.")
-            }
-            val free = app.filesDir.usableSpace
-            if (free < bytes - here + BlockGather.MIN_ROOM) throw PeerRefused("This area is about ${aboutSize(bytes)}; this phone has ${aboutSize(free)} free.")
-
-            if (old == null) Areas.put(new.copy(estimateBytes = bytes))
-            else Areas.update(old.id) { it.copy(versions = more + it.versions, pinned = true, source = it.source ?: f?.server) }
-            val r = Areas.get(old?.id ?: new.id) ?: throw PeerRefused("This phone could not save it. Tap Get to try again.")
-            job.area = r.id
-            job.name = r.name
-            return PeerIntake.Place(r.id, r.area, names)
-        }
-
-        override fun lists(): PeerIntake.Lists {
-            val now = Areas.wantedBlocks.now()
-            return PeerIntake.Lists(now.most, now.generation, { MapFiles.files.isGivenUp(it) }) { id -> MapFiles.blocksOf(id) ?: Areas.get(id)?.let { r -> keptAsk(r)?.let { Blocks.wanted(listOf(it), Blocks.ELEVATION_TOP) } } }
-        }
-
-        override fun offer(layer: BlockLayer): SourceOffer? {
-            val f = ownSource() ?: return null
-            val version = f.currentVersions()[f.serverKey]?.get(nameOf(layer))?.takeIf { it.isNotEmpty() } ?: return null
-            return SourceOffer("${f.serverKey}/${layer.route}", BlockVersion(version, PackPrecedence.versionMs(version)))
-        }
+    /** The app itself, for [PeerHost]. */
+    private val here = object : PeerApp {
+        override fun records() = Areas.all()
+        override fun put(r: Areas.Record) { Areas.put(r) }
+        override fun update(id: String, change: (Areas.Record) -> Areas.Record) { Areas.update(id, change) }
+        override fun isDownloading(id: String) = AreaLoop.at == id
+        override fun isReplacing(id: String) = PeerTransfers.isReplacing(id)
+        override fun source() = ownSource()?.let { f -> PeerApp.Source(f.server, f.serverKey, f.currentVersions()[f.serverKey].orEmpty()) }
+        override fun bytes(r: Areas.Record) = Areas.countBytes(r)
+        override val used: Long get() = Areas.budgetBytes()
+        override val budgetMb: Long get() = AppSettings.pinnedCacheMb
+        override val free: Long get() = app.filesDir.usableSpace
+        override fun wanted() = Areas.wantedBlocks.now()
+        override fun blocksOfFile(id: String) = MapFiles.blocksOf(id)
+        override fun isGivenUp(copy: BlockCopy) = MapFiles.files.isGivenUp(copy)
     }
-
-    private fun nameOf(l: BlockLayer): String = OnlineFetcher.VERSION_OF.getValue(l.route)
 
     // The rows of the Share screen.
 
@@ -275,4 +240,87 @@ object PeerTransfers {
     }
 
     private fun ofMb(done: Long, total: Long): String = mb(total).let { all -> "${mb(minOf(done, total)).removeSuffix(all.takeLast(3))} of $all" }
+}
+
+/** T586: what [PeerHost] asks of the app. */
+internal interface PeerApp {
+    /** This phone's own map source: its address, its key in the copies' names, and the versions it announced. */
+    class Source(val server: String, val key: String, val versions: Map<String, String>)
+
+    fun records(): List<Areas.Record>
+    fun put(r: Areas.Record)
+    fun update(id: String, change: (Areas.Record) -> Areas.Record)
+
+    /** The loop works on the area [id] now. */
+    fun isDownloading(id: String): Boolean
+    fun isReplacing(id: String): Boolean
+
+    /** Null: this phone has none. */
+    fun source(): Source?
+
+    /** What of [r] is on the phone; null: it cannot be counted now. */
+    fun bytes(r: Areas.Record): Long?
+    val used: Long
+    val budgetMb: Long
+    val free: Long
+    fun wanted(): WantedBlocks.Now
+
+    /** The blocks of an opened file's area; null: [id] is none. */
+    fun blocksOfFile(id: String): BlockSet?
+    fun isGivenUp(copy: BlockCopy): Boolean
+}
+
+/** T586: the receiving phone's area list and source, for the transfer from [phone]; [began] hears of the area once it is on the list. */
+internal class PeerHost(private val phone: String, private val app: PeerApp, private val now: () -> Long = System::currentTimeMillis, private val began: (Areas.Record) -> Unit = {}) : PeerIntake.Host {
+    override fun begin(record: PeerRecord, listing: PeerListing): PeerIntake.Place {
+        val area = record.area
+        val old = recordFor(app.records(), area)
+        when {
+            old?.opaque != null -> throw PeerRefused(NeedsNewerApp.USER_SENTENCE)
+            old?.pack != null -> throw PeerRefused("This area is on this phone already, in its map file.")
+            old != null && (old.raise != null || app.isDownloading(old.id)) -> throw PeerRefused("This phone is downloading this area itself now. Let that finish, then tap Get.")
+            old != null && app.isReplacing(old.id) -> throw PeerRefused(PeerTransfers.REPLACING)
+        }
+        val source = app.source()
+        val current = source?.versions.orEmpty()
+        val most = PeerNames.mostly(source?.key, listing, BlockClock(now(), BlockClock.WRITTEN_MS))
+        val versions = old?.versions?.get(source?.key)?.takeIf { it.isNotEmpty() } ?: BlockLayer.entries.associate { l -> nameOf(l).let { it to (most[l] ?: current[it].orEmpty()) } }
+        val more = if (source == null) emptyMap() else mapOf(source.key to versions)
+        val new = Areas.Record(
+            id = area.id, name = record.name, area = area.withName(record.name), createdAt = now(), state = "partial", source = source?.server, error = PeerTransfers.NOT_FINISHED,
+            versions = more, autoResume = AutoResume(stopped = AutoResume.STOP_FAILURES), blocksOnly = true, madeInBlocks = true,
+        )
+        if (Areas.peakNames(new) || RoadsRows.routingOnly(new)) throw PeerRefused(PeerIntake.UNUSABLE) // never offered
+
+        val bytes = listing.items.sumOf { it.bytes }
+        val here = old?.let { app.bytes(it) ?: it.bytes } ?: 0L
+        val used = app.used
+        if (budgetError(used, bytes, here, app.budgetMb) != null) {
+            throw PeerRefused("This area is about ${aboutSize(bytes)}; ${aboutSize(used)} of your ${budgetSize(app.budgetMb)} offline budget is in use. Raise the budget in Settings › Storage, then tap Get.")
+        }
+        val free = app.free
+        if (free < bytes - here + BlockGather.MIN_ROOM) throw PeerRefused("This area is about ${aboutSize(bytes)}; this phone has ${aboutSize(free)} free.")
+
+        if (old == null) app.put(new.copy(estimateBytes = bytes))
+        else app.update(old.id) { it.copy(versions = more + it.versions, pinned = true, source = it.source ?: source?.server) }
+        val id = old?.id ?: new.id
+        val r = app.records().firstOrNull { it.id == id } ?: throw PeerRefused("This phone could not save it. Tap Get to try again.")
+        began(r)
+        return PeerIntake.Place(r.id, r.area, PeerNames(phone, source?.key))
+    }
+
+    override fun lists(): PeerIntake.Lists {
+        val wants = app.wanted()
+        return PeerIntake.Lists(wants.most, wants.generation, app::isGivenUp) { id ->
+            app.blocksOfFile(id) ?: app.records().firstOrNull { it.id == id }?.let(::keptAsk)?.let { Blocks.wanted(listOf(it), Blocks.ELEVATION_TOP) }
+        }
+    }
+
+    override fun offer(layer: BlockLayer): SourceOffer? {
+        val source = app.source() ?: return null
+        val version = source.versions[nameOf(layer)]?.takeIf { it.isNotEmpty() }
+        return SourceOffer("${source.key}/${layer.route}", version?.let { BlockVersion(it, PackPrecedence.versionMs(it)) } ?: BlockVersion())
+    }
+
+    private fun nameOf(l: BlockLayer): String = OnlineFetcher.VERSION_OF.getValue(l.route)
 }

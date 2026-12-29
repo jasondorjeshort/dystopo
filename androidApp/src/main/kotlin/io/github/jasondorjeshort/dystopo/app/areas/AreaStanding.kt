@@ -205,6 +205,7 @@ internal class AreaStandings(
             if (mounted != null) BlockTiles.forEach(key, need.depth) { z, x, y -> if (mounted.stores(key.layer, z, x, y, ground)) ofMap = ofMap.plus(BlockTiles.index(key, z, x, y)) }
             var most = (all - (all - ofMap)).count
             for (copy in (store.files(key).map { it.copyName } + listOfNotNull(offered[key.layer]) + copiesOf(r, key.layer)).distinct()) {
+                if (io.github.jasondorjeshort.dystopo.app.online.BothStores.isAny(copy)) continue // several copies in one: here each is counted by itself
                 val left = all - held.inBlocks(copy, key) - ofMap
                 if (left.count == 0) return all.count
                 val rest = ArrayList<Triple<Int, Int, Int>>()

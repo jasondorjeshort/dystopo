@@ -2,7 +2,10 @@
 
 Phone A downloads an area over Longmire (public, Mount Rainier) from the PC's server and opens its Share screen. Phone B, with no map source
 of its own, gets the area from A, is stopped once by its user and cut off once by the line, and then, with A no longer sharing and the network
-off, draws it, plans a hike on it and finds a place in it. Then B asks as an older app does. One JSON object; the frames beside it: view them.
+off, draws it, plans a hike on it and finds a place in it. Then B asks as an older app does. Then with an area of B's own over a part of the
+same ground, older than A's: every tile of it that B served alone is still served by the debug routes with the network off, when A's is here too
+and once that is removed; so again with A's here first. Last a transfer that B's app does not live through, finished by a second Get, and one
+removed instead. One JSON object; the frames beside it: view them.
 
     python -I tools/android-two-phones.py --a emulator-5660:8710 --b emulator-5662:8712 --server http://10.0.2.2:8765 --out out/two-phones
     ... --old-apk <a published app's APK>    # that app on B asks A and is asked by A (its screens by taps); may be given more than once
@@ -13,13 +16,17 @@ there. The transfer is cut at the first address and goes on at the second. As `v
 VERIFY_SERIAL and VERIFY_PORT, B is TWO_PHONES_B (`<serial>:<port>`), the output VERIFY_OUT. Emulators only: the areas on both are removed.
 """
 import argparse
+import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -39,6 +46,9 @@ LONGMIRE = (46.7500, -121.8120)
 UPHILL = (46.7672, -121.7926)  # by the Wonderland Trail, inside the area
 RADIUS_M = 5000
 NAME = "T586 Longmire"
+OWN = "T586 own"  # B's own area around UPHILL: Longmire is in it, and ground beyond A's
+OWN_RADIUS_M = 4000
+AWAY = (0.0, -140.0)  # where B's map looks while it has a source
 UPDATE_HERE = "Update Dystopo on this phone to get maps from the other one"
 UPDATE_THERE = "Update Dystopo on that phone to get maps from this one"
 UPDATE_OTHER = "Update Dystopo on the other phone to get maps from it"
@@ -263,6 +273,184 @@ def using(a, b, link, r):
     return bad
 
 
+def get_area(a, b, link):
+    """B adds A by the PC's address and taps Get on its one area; the job's route, to ask it again or stop it."""
+    code = share(a, link)
+    peer = b.ask(f"/share/peers/add?addr={link.addr}&code={code}", "POST")
+    rows = peer.get("areas") or []
+    if len(rows) != 1:
+        raise RuntimeError(f"A offers {len(rows)} areas, not 1")
+    get = f"/share/peers/area?peer={urllib.parse.quote(peer['device'])}&id={rows[0]['id']}"
+    b.ask(get, "POST")
+    return get
+
+
+def ended(b):
+    end = until("the transfer's end", lambda: (lambda t: t if t.get("state") in OVER else None)(transfer(b)), 600)
+    return {k: end.get(k) for k in ("state", "whole", "blocks", "written", "held", "bad", "missing", "error")}
+
+
+def by_name(p, name):
+    return next((x for x in p.areas() if x.get("name") == name), None)
+
+
+def source(p, server):
+    p.ask("/settings?server=" + urllib.parse.quote(server, safe=""), "POST")
+
+
+def download(p, name, at, radius):
+    q = f"around={at[0]},{at[1]}&radiusM={radius}&detail=full&name={urllib.parse.quote(name)}"
+    p.ask(f"/areas/download?{q}", "POST", 120)
+    return until(f"the download of {name}", lambda: (lambda x: x if x and x.get("state") == "done" else None)(by_name(p, name)), 900, 2.0)["id"]
+
+
+def remove(p, name):
+    p.dev.call(f"/areas/{by_name(p, name)['id']}", "DELETE", 300)
+    until(f"{name} gone", lambda: not by_name(p, name), 120)
+
+
+def tiles_around(at, radius, margin=1):
+    """Each tile of z8 to z14 over the box around a circle, and [margin] more on every side."""
+    dlat = radius / 111_320.0
+    dlon = dlat / math.cos(math.radians(at[0]))
+    for z in range(8, 15):
+        def xy(lat, lon):
+            n, la = 1 << z, math.radians(lat)
+            return int((lon + 180) / 360 * n), int((1 - math.asinh(math.tan(la)) / math.pi) / 2 * n)
+        (x0, y0), (x1, y1) = xy(at[0] + dlat, at[1] - dlon), xy(at[0] - dlat, at[1] + dlon)
+        for x in range(x0 - margin, x1 + margin + 1):
+            for y in range(y0 - margin, y1 + margin + 1):
+                yield z, x, y
+
+
+def served(p):
+    """{layer/z/x/y: hash} of what the app's own tile routes give around B's own area at that very zoom: none that was cut from a wider one."""
+    out = {}
+    for layer, ext in (("osm", "pbf"), ("dem", "png")):
+        for z, x, y in tiles_around(UPHILL, OWN_RADIUS_M):
+            url = f"http://127.0.0.1:{p.dev.port}/{layer}/{z}/{x}/{y}.{ext}?t={p.dev.token}"
+            try:
+                with urllib.request.urlopen(url, timeout=60) as a:
+                    body = a.read()
+                    if a.status == 200 and body and not a.headers.get("X-Dystopo-Wider-Zoom"):
+                        out[f"{layer}/{z}/{x}/{y}"] = hashlib.sha256(body).hexdigest()[:16]
+            except urllib.error.HTTPError as e:
+                if e.code >= 500:
+                    raise RuntimeError(f"/{layer}/{z}/{x}/{y}: HTTP {e.code}")
+    return out
+
+
+def alone(b, what, r, o, base):
+    """B's own area with the network off and the app started anew; against [base], what it served when it was there alone (filled where empty). Problems."""
+    net = fx.network(b.dev, False)
+    if not net["ok"]:
+        raise RuntimeError(f"B's network is not off: {net}")
+    bad = []
+    try:
+        b.dev.restart()
+        rec = by_name(b, OWN)
+        got = served(b)
+        blocks = b.ask(f"/blocks?area={rec['id']}")
+        w = o[what] = {"record": {k: rec.get(k) for k in ("state", "error")}, "tiles": len(got), "blocks": blocks.get("area") or {k: blocks.get(k) for k in ("osm", "dem")}}
+        if not base:
+            base.update(got)
+        else:
+            gone = sorted(set(base) - set(got))
+            w["missing"], w["changed"] = len(gone), sum(1 for k in base if k in got and got[k] != base[k])
+            if gone:
+                bad.append(f"{what}: {len(gone)} of the {len(base)} tiles of B's own area are not served any more: {gone[:6]}")
+            b.ask(f"/camera?lat={UPHILL[0]}&lon={UPHILL[1]}&zoom=12.5", "POST")
+            until("the map drawn", lambda: (b.ask("/health").get("map") or {}).get("idle"), 90)
+            time.sleep(2)
+            r["frames"].append(b.frame("b-own-" + what.replace(" ", "-")))
+            j = b.ask(f"/route?from={LONGMIRE[0]},{LONGMIRE[1]}&to={UPHILL[0]},{UPHILL[1]}&mode=hike&wait=300000", "POST", 330)
+            w["hikeM"] = (j.get("route") or {}).get("distanceM")
+            b.ask("/route/clear", "POST")
+            hits = until("a place found", lambda: (b.dev.call(f"/search?q=Longmire&lat={LONGMIRE[0]}&lon={LONGMIRE[1]}", "GET", 60)[1] or {}).get("hits"), 120, 2.0)
+            w["found"] = [x.get("name") for x in hits][:3]
+            if not w["hikeM"] or not 1500 < w["hikeM"] < 8000:
+                bad.append(f"{what}: the hike is {w['hikeM']} m")
+            b.ask(f"/camera?lat={AWAY[0]}&lon={AWAY[1]}&zoom=4", "POST")
+        if rec.get("state") != "done":
+            bad.append(f"{what}: B's own area is {rec.get('state')}")
+        if not any(k.startswith("osm/14") for k in got) or not any(k.startswith("dem/") for k in got):
+            bad.append(f"{what}: {len(got)} tiles are served, not both kinds to the deepest")
+    finally:
+        fx.network(b.dev, True)
+    return bad
+
+
+def beside_own(a, b, link, server, r):
+    """An area of B's own over a part of A's: what it counts as here it can read, whoever brought it and whatever is removed since."""
+    o = r["own"] = {}
+    bad = []
+    b.clear()
+    b.ask(f"/camera?lat={AWAY[0]}&lon={AWAY[1]}&zoom=4", "POST")  # a view of the ground would leave tiles of its own there
+
+    # B's own first, and older than A's, which so takes its blocks' place.
+    source(b, server)
+    own = download(b, OWN, UPHILL, OWN_RADIUS_M)
+    base = {}
+    bad += alone(b, "own alone", r, o, base)
+    o["older"] = len(b.ask(f"/areas/fixture/older?id={own}&blocks=100000", "POST", 300).get("blocks") or [])
+    source(b, "")
+    get_area(a, b, link)
+    o["get"] = ended(b)
+    if o["get"]["state"] != "done" or not o["get"]["whole"] or not o["get"]["written"]:
+        bad.append(f"beside B's own area the transfer ended {o['get']}")
+    bad += alone(b, "with the received one", r, o, base)
+    remove(b, NAME)
+    bad += alone(b, "the received one removed", r, o, base)
+
+    # The other order: A's first, B's own downloaded over it, which fetches only what is not here.
+    b.clear()
+    get_area(a, b, link)
+    o["getFirst"] = ended(b)
+    source(b, server)
+    download(b, OWN, UPHILL, OWN_RADIUS_M)
+    o["setsAfterDownload"] = [{k: g.get(k) for k in ("origin", "layer", "files")} for g in b.ask("/blocks").get("sets") or []]
+    bad += alone(b, "downloaded over the received one", r, o, base)
+    remove(b, NAME)
+    bad += alone(b, "downloaded over it and it removed", r, o, base)
+    source(b, "")
+    b.clear()
+    return bad
+
+
+def killed(a, b, link, r):
+    """B's app does not live through the transfer: the area stays unfinished, Get finishes it, or Remove leaves nothing."""
+    o = r["killed"] = {}
+    bad = []
+
+    def cut_short(what):
+        b.clear()
+        get_area(a, b, link)
+        until("the first blocks", lambda: (transfer(b).get("written") or 0) >= 12 or transfer(b).get("state") in OVER, 120, 0.05)
+        o[what] = {"state": transfer(b).get("state"), "written": transfer(b).get("written")}
+        b.dev.restart()
+        rec = by_name(b, NAME)
+        o[what]["record"] = rec and {k: rec.get(k) for k in ("state", "error")}
+        if o[what]["state"] != "running" or not rec or rec.get("state") != "partial":
+            bad.append(f"a transfer that B's app did not live through: {o[what]}")
+        return b.ask("/blocks").get("sets") or []
+
+    cut_short("thenGet")
+    get_area(a, b, link)
+    o["get"] = ended(b)
+    rec = by_name(b, NAME)
+    if o["get"]["state"] != "done" or not o["get"]["whole"] or (o["get"]["held"] or 0) < o["thenGet"]["written"] or not rec or rec.get("state") != "done":
+        bad.append(f"the second Get ended {o['get']}, {rec and rec.get('state')}")
+    if not cut_short("thenRemove"):
+        bad.append("no block was here before the Remove")
+    remove(b, NAME)
+    left = lambda: [g for g in b.ask("/blocks").get("sets") or [] if g.get("files")]
+    try:
+        until("the blocks gone", lambda: not left(), 60)
+    except RuntimeError:
+        bad.append(f"blocks left after Remove: {json.dumps(left())[:300]}")
+    return bad
+
+
 def of_files(p):
     """What the block store has of opened files: {owner layer: files}."""
     return {f"{g['owner']} {g['layer']}": g.get("files") for g in p.ask("/blocks").get("sets") or [] if g.get("origin") == "file"}
@@ -292,13 +480,8 @@ def opened(a, b, link, r, files):
     b.clear()
     until("the first copy of the area gone", lambda: not any(g.get("origin") == "peer" for g in b.ask("/blocks").get("sets") or []), 120)
     out["afterRemove"] = of_files(b)
-    code = share(a, link)
-    peer = b.ask(f"/share/peers/add?addr={link.addr}&code={code}", "POST")
-    rows = peer.get("areas") or []
-    out["offered"] = len(rows)
-    b.ask(f"/share/peers/area?peer={urllib.parse.quote(peer['device'])}&id={rows[0]['id']}", "POST")
-    end = until("the second transfer's end", lambda: (lambda t: t if t.get("state") in OVER else None)(transfer(b)), 600)
-    out["end"] = {k: end.get(k) for k in ("state", "whole", "blocks", "written", "held", "bad", "missing", "error")}
+    get_area(a, b, link)  # which wants one area: A's opened file is none of them
+    end = out["end"] = ended(b)
     out["after"] = of_files(b)
     out["records"] = [{k: x.get(k) for k in ("name", "state", "pack", "source", "error")} for x in b.ask("/areas").get("areas") or []]
     b.ask("/areas/ui?open=1", "POST")
@@ -307,8 +490,6 @@ def opened(a, b, link, r, files):
     b.ask("/areas/ui?open=0", "POST")
     if not out["b"] or not out["a"]:
         bad.append("an opened file has no blocks")
-    if out["offered"] != 1:
-        bad.append(f"A offers {out['offered']} areas, not the downloaded one alone")
     if not out["b"] == out["afterRemove"] == out["after"]:
         bad.append(f"the opened file's blocks on B changed: {out['b']}, {out['afterRemove']}, {out['after']}")
     if end.get("state") != "done" or not end.get("whole") or not end.get("written") or end.get("bad") or end.get("missing"):
@@ -412,6 +593,7 @@ def main(argv=None):
     ap.add_argument("--open-dem", help="an elevation file over Longmire (rainier-dem-small.pmtiles) both phones open, with --open-osm (rainier-outdoors.pmtiles)")
     ap.add_argument("--open-osm")
     ap.add_argument("--only-older", action="store_true", help="the --old-apk part alone")
+    ap.add_argument("--only-own", action="store_true", help="B's own area beside the received one, and the killed transfer, alone")
     ap.add_argument("--keep-area", action="store_true", help="A's area of an earlier run is used again")
     args = ap.parse_args(argv)
     try:
@@ -441,10 +623,15 @@ def main(argv=None):
             q = f"around={LONGMIRE[0]},{LONGMIRE[1]}&radiusM={RADIUS_M}&detail=full&name={urllib.parse.quote(NAME)}"
             a.ask(f"/areas/download?{q}", "POST", 120)
             until("A's download", lambda: any(x.get("name") == NAME and x.get("state") == "done" for x in a.areas()), 900, 2.0)
-        if not args.only_older:
+        if args.only_own:
+            r["problems"] += beside_own(a, b, link, args.server, r)
+            r["problems"] += killed(a, b, link, r)
+        elif not args.only_older:
             r["problems"] += passing(a, b, link, r)
             r["problems"] += older_ask(a, b, link, r)
             r["problems"] += using(a, b, link, r)
+            r["problems"] += beside_own(a, b, link, args.server, r)
+            r["problems"] += killed(a, b, link, r)
             if args.open_dem:
                 r["problems"] += opened(a, b, link, r, [args.open_dem, args.open_osm])
         for apk in args.old_apk:

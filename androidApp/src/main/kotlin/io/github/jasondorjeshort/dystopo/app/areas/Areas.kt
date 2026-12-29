@@ -492,21 +492,16 @@ object Areas : VersionPins {
     /** T565b: the copies (`<source>/<route>[@<version>]`) [r]'s tiles of [route] may lie under: its own source at the versions it records and without one, then the fetcher's. */
     internal fun copiesOf(r: Record, route: String): List<String> = copiesOf(r, route, keyPrefixes(route, r.source))
 
-    /** T580: the same with the fetcher's own named [now]. Pure. */
+    /** T580: the same with the fetcher's own named [now]. T586: last whatever else is saved in blocks there, since all of it counts as held ([BothStores.files][io.github.jasondorjeshort.dystopo.app.online.BothStores.files]). Pure. */
     internal fun copiesOf(r: Record, route: String, now: List<String>): List<String> {
         val name = OnlineFetcher.VERSION_OF[route]
         val own = r.source?.let { s ->
             val key = OnlineFetcher.keyFor(s)
             listOfNotNull(r.versions[key]?.get(name)?.takeIf { it.isNotEmpty() }?.let { "$key/$route@$it" }, "$key/$route")
         }.orEmpty()
-        return (own + phoneCopies(r, route) + now).distinct()
+        val any = BlockLayer.entries.filter { it.route == route }.map { io.github.jasondorjeshort.dystopo.app.online.BothStores.any(it.route) }
+        return (own + now + any).distinct()
     }
-
-    /** T586: the copies of [route] that lie under another phone's name for [r]: blocks it sent that this phone's source does not have. */
-    internal fun phoneCopies(r: Record, route: String): List<String> = r.versions.keys.filter(io.github.jasondorjeshort.dystopo.app.share.PeerBlocks::isPhone).map { "$it/$route" }
-
-    /** T586: those of every area. */
-    internal fun phoneCopies(route: String): List<String> = all().flatMap { phoneCopies(it, route) }.distinct()
 
     private fun areaHolding(r: Record, copies: Map<String, List<String>>): io.github.jasondorjeshort.dystopo.packs.Holdings.Holding = areaCopies(r, copies).holding()
 
@@ -1288,7 +1283,7 @@ object Areas : VersionPins {
 
     fun cached(route: String, path: String, source: String? = null): Boolean {
         val held = OnlineService.get(app).heldReader
-        val copies = keyPrefixes(route, source)
+        val copies = keyPrefixes(route, source) + io.github.jasondorjeshort.dystopo.app.online.BothStores.any(route) // T586
         return held.settledYes { copies.any { held.has(it, path) } }
     }
 
@@ -1336,6 +1331,7 @@ object Areas : VersionPins {
         private val held = OnlineService.get(app).heldReader
         private val current = keyPrefixes(route, source, held = false)
         private val older = keyPrefixes(route, source, held = true) - current.toSet()
+        private val any = io.github.jasondorjeshort.dystopo.app.online.BothStores.any(route)
         private val role = if (route == AreaManifest.ROUTE_OSM) io.github.jasondorjeshort.dystopo.packs.PackRoleZooms.VECTOR else io.github.jasondorjeshort.dystopo.packs.PackRoleZooms.DEM
         private val covers = runCatching { app.tiles.packs }.getOrNull()?.regions?.mapNotNull {
             when (route) { AreaManifest.ROUTE_DEM -> it.demCoverage; AreaManifest.ROUTE_OSM -> it.osmCoverage; else -> null }
@@ -1353,7 +1349,10 @@ object Areas : VersionPins {
             for (prefix in current) held.spans(prefix, ext, z, y, x0, x1, iv)
             val now = iv.unionLength()
             for (prefix in older) held.spans(prefix, ext, z, y, x0, x1, iv)
-            return iv.unionLength().also { olderOnly += it - now }
+            val then = iv.unionLength().also { olderOnly += it - now }
+            if (then == x1 - x0 + 1L) return then
+            held.spans(any, ext, z, y, x0, x1, iv) // T586: the loop counts these too
+            return iv.unionLength()
         }
     }
 

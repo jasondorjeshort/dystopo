@@ -5,6 +5,7 @@ import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Request
 import io.github.jasondorjeshort.dystopo.app.Response
 import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.online.BothStores
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
 import io.github.jasondorjeshort.dystopo.app.online.settled
 import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
@@ -151,7 +152,7 @@ class PeerServe(private val app: DystopoApp, private val publisher: () -> Map<St
         } ?: run {
             val online = OnlineService.get(app)
             val ext = if (route == "dem") "png" else "pbf"
-            val copies = Areas.keyPrefixes(route) + Areas.phoneCopies(route)
+            val copies = Areas.keyPrefixes(route) + BothStores.any(route)
             online.heldReader.settled { copies.firstNotNullOfOrNull { c ->
                 online.heldReader.read(c, z, x, y, ext)?.also { schema = online.heldReader.schema(c, z, x, y, ext) ?: MapSchema.UNKNOWN }
             } }

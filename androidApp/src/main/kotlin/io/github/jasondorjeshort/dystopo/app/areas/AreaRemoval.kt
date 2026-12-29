@@ -211,11 +211,11 @@ internal fun Areas.endTrips(id: String, ended: Set<String>): Boolean = "removed"
 internal fun tripsEnded(all: List<Areas.Record>, id: String, ended: Set<String>, book: WantBook): List<Areas.Record> =
     book.endTrips(all, id, ended) ?: all.filter { it.id != id }
 
-/** T572a: whether copy `<source>/<route>[@<version>]` is one [r]'s tiles may lie under. */
-private fun Areas.itsCopies(r: Record): (io.github.jasondorjeshort.dystopo.areas.BlockLayer, String) -> Boolean {
-    val of = io.github.jasondorjeshort.dystopo.areas.BlockLayer.entries.associateWith { (keyPrefixes(it.route, r.source) + phoneCopies(r, it.route)).toSet() } // T586
-    return { layer, copy -> copy in of.getValue(layer) }
-}
+/**
+ * T572a: whether the blocks of a copy count in an area's size: T586, all on its ground do, `<source>/<route>[@<version>]`, as an area reads them all
+ * ([Areas.copiesOf]), but an opened file's (named by its hash alone), which the file's own row counts.
+ */
+private val itsCopies: (io.github.jasondorjeshort.dystopo.areas.BlockLayer, String) -> Boolean = { _, copy -> '/' in copy }
 
 /** T221: the counter of [r]'s removal, from [TileCache.clearWhere]. */
 private fun Areas.progress(r: Record, done: Int, total: Int) = synchronized(this) {
@@ -266,7 +266,7 @@ fun Areas.countBytes(r: Record): Long? = runCatching {
     val phones = OnlineService.get(app).fetcher?.sourceList.orEmpty().filter { it.peer }.map { it.key }.toSet()
     val byPrefix = countedPrefixes(byPrefixOf(m.items.filterIsInstance<TilesItem>(), r), phones, r.blocksOnly)
     OnlineService.get(app).cache.bytesWhere(pinned = null, matches = removalMatcher(byPrefix) { false }) +
-        blockBytes(OnlineService.get(app).blocks, wantedBlocks.of(r), itsCopies(r)) // T572a
+        blockBytes(OnlineService.get(app).blocks, wantedBlocks.of(r), itsCopies) // T572a
 }.onFailure { Log.w(TAG, "counting ${r.name} failed", it) }.getOrNull()
 
 // end T386
@@ -286,7 +286,7 @@ internal fun Areas.plannedBytes(r: Record, server: String? = r.source): Long = a
 
 /** T615: the second part of [plannedBytes]. Looks into the files: not for a thread that draws. */
 internal fun Areas.besideBytes(r: Record, server: String? = r.source): Long = runCatching {
-    besideBytes(OnlineService.get(app).blocks, askedOf(r.area, server), wantedBlocks.of(r), itsCopies(r))
+    besideBytes(OnlineService.get(app).blocks, askedOf(r.area, server), wantedBlocks.of(r), itsCopies)
 }.onFailure { Log.w(TAG, "the plan of ${r.name} without what lies beside it", it) }.getOrDefault(0L)
 
 // T421 (ADR 0075, "Every holding listed"): what the pins hold, by kind

@@ -109,7 +109,9 @@ sorted, at every level, so the same facts are the same bytes and one set, in wha
 
 What another phone sends (T586) is the file of one block with `origin` `peer` and `dataset` `phone`, a name for the way only: no key of the sender's
 source and no `owner` goes. The receiving phone writes the block anew under its own names: `<its source>/<route>` when the block comes from the source
-it has itself, at a version the area reads, else `phone-<8 hex digits>/<route>`, one such name per sending phone. `origin` stays `peer`.
+it has itself, at whatever version, so that the source renews it like its own; else `phone-<8 hex digits>/<route>`, one such name per sending phone.
+`origin` stays `peer`. **No reader depends on the name:** after its own copies' names an area asks for `+any/<route>` (`BothStores.any`), every saved
+copy of the block, whoever brought it. That name is only asked by; nothing is written under it.
 
 ## The trunk file
 

@@ -9,6 +9,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockClock
 import io.github.jasondorjeshort.dystopo.areas.BlockContent
 import io.github.jasondorjeshort.dystopo.areas.BlockCopy
 import io.github.jasondorjeshort.dystopo.areas.BlockFile
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
 import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockOrigin
 import io.github.jasondorjeshort.dystopo.areas.BlockPlan
@@ -21,6 +22,7 @@ import io.github.jasondorjeshort.dystopo.areas.SourceOffer
 import io.github.jasondorjeshort.dystopo.areas.TileCover
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.util.IdentityHashMap
 
 /** T586: one answer of the other phone. */
 internal class PeerReply(val status: Int, val contentType: String, val body: ByteArray) {
@@ -31,6 +33,7 @@ internal class PeerReply(val status: Int, val contentType: String, val body: Byt
  * T586, the receiving side: gets one area of the other phone ([PeerBlocks]) into [store], block by block, the area's record first. The other phone is
  * not trusted: a block is written only when its file, each tile's checksum and kind, its place and its depth are what was asked for, when it lies where
  * the area wants it, and under names made here ([PeerNames]). What of it is worth keeping beside the copies that are here is [BlockPlan]'s to say.
+ * Nothing is saved, the record neither, before the list, the area's size and one whole block have passed: a bad offer leaves nothing behind.
  *
  * A cut is waited out ([WAITS], for [PATIENCE_MS] after the last answer) and the block goes on at the byte it had reached. A later [run] asks only
  * for what is not here yet. One thread.
@@ -105,6 +108,9 @@ internal class PeerIntake(
 
     private var place: Place? = null
     private var asked: BlockSet = BlockSet.EMPTY
+
+    /** The record as it came with the first block, until that block has been looked at. */
+    private var recordJson: ByteArray? = null
     private var answeredAt = 0L
 
     fun run(token: String): End {
@@ -120,6 +126,8 @@ internal class PeerIntake(
             End(Reason.CODE, false, place)
         } catch (e: IOException) {
             End(Reason.DISK, false, place, e.message) // the link's are waited out in [ask]
+        } catch (e: OutOfMemoryError) { // what was sent did not fit; it is let go by now
+            End(Reason.REFUSED, false, place, UNUSABLE)
         } finally {
             waiting = false
             doneBytes = finishedBytes // a block that did not come whole is not kept
@@ -130,7 +138,8 @@ internal class PeerIntake(
         val reply = ask("$path/blocks?blocks=1")
         if (reply.status == 404) throw PeerRefused(NOT_THERE)
         if (reply.status != 200) throw PeerRefused("The other phone answered with an error (HTTP ${reply.status}).")
-        val listing = try {
+        if (reply.body.size > PeerBlocks.MAX_LIST) throw PeerRefused(UNUSABLE)
+        var listing = try {
             PeerListing.parse(reply.body.decodeToString())
         } catch (e: IllegalArgumentException) {
             throw PeerRefused(UNUSABLE)
@@ -143,17 +152,27 @@ internal class PeerIntake(
             checkStop()
             if (place != null) {
                 val wanted = asked.depth(item.key)
-                if (wanted == null) { step(item); continue } // not of this area: not asked for
+                if (wanted == null) continue // not of this area: not asked for, and no longer counted
                 if (isHere(item, wanted)) { held++; step(item); continue }
             }
-            val file = fetch(path, item, listing)
+            val file = fetch(path, item, place == null)
+            val tiles = file?.let { checked(item, it) }
+            if (tiles != null && place == null) {
+                listing = begin(recordJson!!, listing)
+                totalBytes = listing.items.sumOf { it.bytes }
+                blocks = listing.items.size
+            }
+            val wanted = asked.depth(item.key)
             when {
                 file == null -> missing++
-                isHere(item, asked.depth(item.key) ?: item.key.z) -> held++ // the first one, asked for the record's sake
-                else -> keep(item, file)
+                tiles == null -> Unit // counted as it was refused
+                wanted == null -> continue // the first one, which brought the record: it lies beside the area, and no step of it counts
+                isHere(item, wanted) -> held++ // the first one, asked for the record's sake
+                else -> keep(item, file, tiles)
             }
             step(item)
         }
+        if (place == null) throw PeerRefused(if (bad > 0) UNUSABLE else NOT_THERE)
     }
 
     private fun step(item: PeerListing.Item) {
@@ -170,12 +189,12 @@ internal class PeerIntake(
     }
 
     /** The file of [item], in as many pieces as it takes; null when the other phone has it no longer. */
-    private fun fetch(path: String, item: PeerListing.Item, listing: PeerListing): ByteArray? {
+    private fun fetch(path: String, item: PeerListing.Item, record: Boolean): ByteArray? {
         val out = ByteArrayOutputStream()
         var total = -1L
         val key = item.key
         while (out.size().toLong() != total) {
-            val first = place == null && out.size() == 0
+            val first = record && out.size() == 0
             val r = ask("$path/block/${key.layer.route}/${key.z}/${key.x}/${key.y}?blocks=1&tag=${item.tag}&from=${out.size()}&len=${PeerBlocks.CHUNK}" + if (first) "&record=1" else "")
             if (r.status == 404 || r.status == 409) return null
             if (r.status != 206) throw PeerRefused("The other phone answered with an error (HTTP ${r.status}).")
@@ -183,8 +202,10 @@ internal class PeerIntake(
             val size = r.number("total") ?: -1L
             val got = r.body.size - n
             if (r.number("first") != out.size().toLong() || total >= 0 && size != total || size !in 1..PeerBlocks.MAX_BLOCK || got == 0 || out.size() + got > size) return null.also { refused(item, "a piece that does not follow") }
+            // The size in the list, by which the budget and the room were asked: an estimate where the block lies in a file with others.
+            if (size > 2 * item.bytes + SLACK || received - out.size() + size > totalBytes + totalBytes / 4 + 16 * SLACK) return null.also { refused(item, "$size bytes, not ${item.bytes}") }
             total = size
-            if (first) begin(r.body.copyOfRange(0, n), listing)
+            if (first) recordJson = r.body.copyOfRange(0, n)
             out.write(r.body, n, got)
             received += got
             doneBytes = finishedBytes + minOf(item.bytes, out.size().toLong())
@@ -193,7 +214,8 @@ internal class PeerIntake(
         return out.toByteArray()
     }
 
-    private fun begin(json: ByteArray, listing: PeerListing) {
+    /** Puts the area on the list; what of [listing] is of its ground, which is all that will be fetched. */
+    private fun begin(json: ByteArray, listing: PeerListing): PeerListing {
         val record = try {
             PeerRecord.parse(json.decodeToString())
         } catch (e: NeedsNewerApp) {
@@ -201,10 +223,18 @@ internal class PeerIntake(
         } catch (e: RuntimeException) {
             throw PeerRefused(UNUSABLE)
         }
+        // The cover at z8 first: it is cheap whatever was sent, and what comes after it grows by it.
         if (TileCover.of(record.area, 8).size > MAX_SQUARES) throw PeerRefused(UNUSABLE)
-        val p = host.begin(record, listing)
-        asked = Blocks.wanted(listOf(AreaAsk.of(p.area)), Blocks.ELEVATION_TOP)
+        fun wantedOf(a: AreaOfInterest) = Blocks.wanted(listOf(AreaAsk.of(a)), Blocks.ELEVATION_TOP)
+        val wanted = wantedOf(record.area)
+        // More than a list can name is no area that a phone shares, and the loop here would walk all of it at every start.
+        if (BlockLayer.entries.sumOf { wanted.blocks(it).toLong() + wanted.trunkTiles(it) } > PeerBlocks.MAX_ITEMS) throw PeerRefused(UNUSABLE)
+        val its = PeerListing(listing.sources, listing.items.filter { wanted.depth(it.key) != null })
+        if (its.items.isEmpty()) throw PeerRefused(UNUSABLE)
+        val p = host.begin(record, its)
+        asked = if (p.area == record.area) wanted else wantedOf(p.area)
         place = p
+        return its
     }
 
     /** One answer, whatever its status. */
@@ -232,13 +262,16 @@ internal class PeerIntake(
 
     private fun clock() = BlockClock(now(), BlockClock.WRITTEN_MS)
 
-    /** Whether a copy that the area reads is as deep, as good and as new as [item]. */
+    /** The saved copies here but an opened file's, which goes with its own area: the areas read every one, whatever it is called. */
+    private fun copies(key: BlockKey) = store.copies(key).filter { it.meta.origin == BlockOrigin.SOURCE || it.meta.origin == BlockOrigin.PEER }
+
+    /** Whether a copy here is as deep, as good and as new as [item]. */
     private fun isHere(item: PeerListing.Item, wanted: Int): Boolean {
         val p = place!!
         val clock = clock()
         val meta = p.names.metaOf(item.source, p.id, clock)
         val date = meta.version.dataMs ?: clock.date(item.fetchedAtMs)
-        return store.copies(item.key).filter { p.names.reads(item.key.layer, it.copyName) }.map { it.copy }.any { c ->
+        return copies(item.key).map { it.copy }.any { c ->
             c.completeTo(minOf(wanted, item.depth)) && (c.dataset == meta.dataset && c.version.name != null && c.version.name == meta.version.name || c.rank >= item.rank && c.dateMs >= date)
         }
     }
@@ -248,32 +281,44 @@ internal class PeerIntake(
         lastBad = "${item.key}: $why"
     }
 
-    /** [file] as a block for this phone; null (and counted) when anything of it is not what it should be. */
-    private fun checked(item: PeerListing.Item, file: ByteArray): BlockContent? = try {
+    /** The tiles of [file] and its rank; null (and counted) when anything of it is not what it should be. */
+    private fun checked(item: PeerListing.Item, file: ByteArray): Checked? = try {
         val key = item.key
         val open = BlockFile.open({ at, n -> file.copyOfRange(at.toInt(), at.toInt() + n) }, file.size.toLong())
         require(open.key == key) { "another block, ${open.key}" }
+        // One tile may stand for many places (open water): it is looked at once, but counted for each, as each is read.
+        val seen = IdentityHashMap<ByteArray, Long>()
+        var all = 0L
         val tiles = open.content().tiles.filterValues { it.counts }.mapValues { (i, t) ->
             val b = t.bytes ?: return@mapValues BlockTile.NONE
-            require(PeerBlocks.usable(key.layer, b)) { "tile $i is no ${key.layer.route} tile" }
+            all += seen.getOrPut(b) { requireNotNull(PeerBlocks.unpacked(key.layer, b)) { "tile $i is no ${key.layer.route} tile" } }
+            require(all <= PeerBlocks.MAX_UNPACKED) { "tiles that unpack to more than any map's" }
             sourceTile(key.layer, b, t.schema)
         }
-        val clock = clock()
-        val meta = place!!.names.metaOf(item.source, place!!.id, clock)
-        val at = open.fetchedAtMs.coerceIn(0L, maxOf(now(), 0L))
-        val c = BlockContent(key, meta, at, tiles)
-        when (key.layer) {
-            BlockLayer.MAP -> c // its rank is counted from its tiles
-            // A trunk tile's is how deep its source goes, a block's no more than it has.
-            BlockLayer.ELEVATION -> BlockContent(key, meta, at, tiles, minOf(open.rank, if (key.isTrunk) key.layer.deepest else c.depth ?: 0))
-        }
+        Checked(tiles, open.rank, open.fetchedAtMs.coerceIn(0L, maxOf(now(), 0L)))
     } catch (e: Exception) { // a file made to be odd may fail anywhere in the reader
         refused(item, e.message ?: e.javaClass.simpleName)
         null
+    } catch (e: OutOfMemoryError) {
+        refused(item, "more than fits")
+        null
     }
 
-    private fun keep(item: PeerListing.Item, file: ByteArray) {
-        val c = checked(item, file) ?: return
+    private class Checked(val tiles: Map<Int, BlockTile>, val rank: Int, val fetchedAtMs: Long)
+
+    /** [t] as a block for this phone. */
+    private fun blockOf(item: PeerListing.Item, t: Checked): BlockContent {
+        val key = item.key
+        val c = BlockContent(key, place!!.names.metaOf(item.source, place!!.id, clock()), t.fetchedAtMs, t.tiles)
+        return when (key.layer) {
+            BlockLayer.MAP -> c // its rank is counted from its tiles
+            // A trunk tile's is how deep its source goes, a block's no more than it has.
+            BlockLayer.ELEVATION -> BlockContent(key, c.meta, c.fetchedAtMs, t.tiles, minOf(t.rank, if (key.isTrunk) key.layer.deepest else c.depth ?: 0))
+        }
+    }
+
+    private fun keep(item: PeerListing.Item, file: ByteArray, tiles: Checked) {
+        val c = blockOf(item, tiles)
         val p = place!!
         val key = item.key
         val lists = host.lists()
@@ -287,13 +332,7 @@ internal class PeerIntake(
                 var unwanted = false
                 var unread = false
                 val kept = act.depth?.let(c::cut) ?: c
-                // What this phone sent before under the same name goes too: no source here ever brings it anew, so the plan would keep both.
-                val clock = clock()
-                val before = store.copies(key).filter { h ->
-                    h.meta.origin == BlockOrigin.PEER && h.meta.dataset == c.meta.dataset && (h.copy.depth ?: 0) <= (kept.depth ?: 0) &&
-                        h.copy.rank <= kept.rank && h.copy.dateMs <= (c.meta.version.dataMs ?: clock.date(c.fetchedAtMs))
-                }.map { it.id }
-                val new = store.commit(kept, (act.frees.map { it.id } + before).distinct()) { h ->
+                val new = store.commit(kept, act.frees.map { it.id }) { h ->
                     unread = store.content(h) == null
                     // A Remove may have passed since the plan was asked. A list that cannot be read says nothing.
                     unwanted = host.lists().let { it.wanted != null && it.own(p.id) == null }
@@ -317,9 +356,8 @@ internal class PeerIntake(
         val p = place ?: return false
         val givenUp = host.lists().givenUp
         return Blocks.wanted(listOf(AreaAsk.of(p.area))).walk().all { (key, depth) ->
-            store.copies(key).any { h ->
-                h.copy.completeTo(depth) && (p.names.reads(key.layer, h.copyName) || h.meta.origin == BlockOrigin.FILE && !givenUp(h.copy) && host.offer(key.layer) != null)
-            }
+            copies(key).any { it.copy.completeTo(depth) } ||
+                store.copies(key).any { h -> h.meta.origin == BlockOrigin.FILE && h.copy.completeTo(depth) && !givenUp(h.copy) && host.offer(key.layer) != null }
         }
     }
 
@@ -331,6 +369,9 @@ internal class PeerIntake(
 
         /** Squares of zoom 8 that an area may reach: a tenth of the world. */
         private const val MAX_SQUARES = 6_500
+
+        /** By how much a small block may be larger than the list says. */
+        private const val SLACK = 1L shl 20
 
         const val NOT_THERE = "The other phone no longer has this map area. Look again for what it has now."
         const val UNUSABLE = "The other phone sent something this phone cannot use."

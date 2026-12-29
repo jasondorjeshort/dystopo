@@ -24,6 +24,7 @@ import io.github.jasondorjeshort.dystopo.areas.BlockTile
 import io.github.jasondorjeshort.dystopo.areas.BlockTiles
 import io.github.jasondorjeshort.dystopo.areas.BlockVersion
 import io.github.jasondorjeshort.dystopo.areas.Blocks
+import io.github.jasondorjeshort.dystopo.packs.PackPrecedence
 import io.github.jasondorjeshort.dystopo.packs.Sha256
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import java.io.ByteArrayInputStream
@@ -51,10 +52,14 @@ internal object PeerBlocks {
     const val MAX_ITEMS = 200_000
     const val MAX_RECORD = 2 shl 20
 
+    /** The largest list taken: [MAX_ITEMS] of them. */
+    const val MAX_LIST = 24 shl 20
+
+    /** What all tiles of one block may unpack to together, one that several places share counted for each: far more than any map's do. */
+    const val MAX_UNPACKED = 256L shl 20
+
     /** The start of the source key of what another phone sent and this phone's own source does not have. */
     const val PHONE = "phone-"
-
-    fun isPhone(source: String) = source.startsWith(PHONE)
 
     fun hash(text: String, bytes: Int = 8): String =
         Sha256().update(text.encodeToByteArray()).digest().take(bytes).joinToString("") { "%02x".format(it) }
@@ -69,12 +74,18 @@ internal object PeerBlocks {
         CREDITS.mapNotNull { k -> (record[k] as? String)?.takeIf { it.isNotBlank() && it.length <= 4096 }?.let { k to it } }.toMap()
 
     /** [bytes] as far as a map can use them: of the layer's kind and no larger unpacked than a block's tile may be. */
-    fun usable(layer: BlockLayer, bytes: ByteArray): Boolean {
-        if (bytes.size > BlockFile.MAX_TILE || !isTile(layer, bytes)) return false
-        if (layer == BlockLayer.ELEVATION) return (16..20 step 4).all { at -> (0 until 4).fold(0L) { n, i -> (n shl 8) or (bytes.getOrElse(at + i) { -1 }.toLong() and 0xff) } in 1L..MAX_SIDE }
-        if (!(bytes.size > 1 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte())) return true
-        val open = runCatching { GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readNBytesUpTo(BlockFile.MAX_TILE + 1) } }.getOrNull() ?: return false
-        return open.size <= BlockFile.MAX_TILE && !(open.size > 1 && open[0] == 0x1f.toByte() && open[1] == 0x8b.toByte()) && isTile(layer, open)
+    fun usable(layer: BlockLayer, bytes: ByteArray): Boolean = unpacked(layer, bytes) != null
+
+    /** What a [usable] tile takes once it is read, four bytes a point of a picture; null: it is not one. */
+    fun unpacked(layer: BlockLayer, bytes: ByteArray): Long? {
+        if (bytes.size > BlockFile.MAX_TILE || !isTile(layer, bytes)) return null
+        if (layer == BlockLayer.ELEVATION) {
+            val sides = (16..20 step 4).map { at -> (0 until 4).fold(0L) { n, i -> (n shl 8) or (bytes.getOrElse(at + i) { -1 }.toLong() and 0xff) } }
+            return if (sides.all { it in 1L..MAX_SIDE }) sides[0] * sides[1] * 4 else null
+        }
+        if (!(bytes.size > 1 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte())) return bytes.size.toLong()
+        val open = runCatching { GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readNBytesUpTo(BlockFile.MAX_TILE + 1) } }.getOrNull() ?: return null
+        return open.size.toLong().takeIf { open.size <= BlockFile.MAX_TILE && !(open.size > 1 && open[0] == 0x1f.toByte() && open[1] == 0x8b.toByte()) && isTile(layer, open) }
     }
 
     private const val MAX_SIDE = 2048L
@@ -153,7 +164,7 @@ internal class PeerListing(val sources: List<Source>, val items: List<Item>) {
                 require(i(1) <= s.layer.root) { "a block's zoom" }
                 val key = BlockKey(s.layer, i(1), i(2), i(3))
                 require(seen.add(key)) { "a block twice" }
-                require(i(4) in key.z..key.holds && i(5) <= BlockFile.MAX_RANK && n(6) in 0..PeerBlocks.MAX_BLOCK && n(7) >= 0) { "a block's numbers" }
+                require(i(4) in key.z..key.holds && i(5) <= BlockFile.MAX_RANK && n(6) in 1..PeerBlocks.MAX_BLOCK && n(7) >= 0) { "a block's numbers" }
                 Item(s, key, i(4), i(5), n(6), n(7), (l[8] as? String)?.takeIf(HASH::matches) ?: throw IllegalArgumentException("a block's tag"))
             }
             return PeerListing(sources, items)
@@ -222,7 +233,7 @@ internal class PeerShelf(
                 PeerListing.Source(key.layer, PeerBlocks.sourceHash(m.dataset), m.version.name, m.version.dataMs, PeerBlocks.creditsOf(m.record))
             }
             val bytes = if (h.inTrunkFile) AreaManifest.estimate(key.layer.route, key.z) else s.bytesOf(h, to = depth)
-            pieces[key] = Piece(PeerListing.Item(source, key, depth, pick.rank, bytes.coerceIn(0, PeerBlocks.MAX_BLOCK), h.fetchedAtMs, PeerBlocks.hash("$salt\n${h.id}\n$depth")), h)
+            pieces[key] = Piece(PeerListing.Item(source, key, depth, pick.rank, bytes.coerceIn(1, PeerBlocks.MAX_BLOCK), h.fetchedAtMs, PeerBlocks.hash("$salt\n${h.id}\n$depth")), h)
         }
         val roots = pieces.values.filter { !it.item.key.isTrunk && it.item.key.layer == BlockLayer.MAP }.ifEmpty { pieces.values }
         return Listed(from, PeerListing(sources.values.toList(), pieces.values.map { it.item }), pieces, whole, roots.minOfOrNull { it.item.source.dataMs ?: it.item.fetchedAtMs })
@@ -262,31 +273,26 @@ internal class PeerShelf(
 }
 
 /**
- * T586: under which names the blocks of one other phone lie here. A block of this phone's own source at a version the area reads keeps that name, so
+ * T586: under which names the blocks of one other phone lie here. A block of this phone's own source keeps that source's name, whatever its version, so
  * that a later update from the source replaces it; any other lies under `phone-<tag>`, as this phone cannot fetch it again. [device] is the other
- * phone's word and becomes a hash; no text of its own becomes a name.
+ * phone's word and becomes a hash; no text of its own becomes a name. Under which of them a block lies matters to no reader ([Areas.copiesOf]).
  */
-internal class PeerNames(device: String, private val ownKey: String?, /** The version names of [ownKey] that the area reads, "" for none. */ private val own: Map<BlockLayer, Set<String>>) {
+internal class PeerNames(device: String, private val ownKey: String?) {
     val phoneKey: String = PeerBlocks.PHONE + PeerBlocks.hash("dystopo phone\n$device", 4)
 
-    fun isOwn(s: PeerListing.Source): Boolean = isOf(ownKey, s) && s.version.orEmpty() in own[s.layer].orEmpty()
-
     fun metaOf(s: PeerListing.Source, owner: String, clock: BlockClock): BlockMeta {
-        if (!isOwn(s)) return BlockMeta.of("$phoneKey/${s.layer.route}", BlockVersion(null, s.dataMs?.takeUnless(clock::isAhead)), BlockOrigin.PEER, owner, s.credits)
-        val version = s.version?.let { BlockVersion(it, io.github.jasondorjeshort.dystopo.packs.PackPrecedence.versionMs(it)) } ?: BlockVersion()
-        return BlockMeta.of("$ownKey/${s.layer.route}", version, BlockOrigin.PEER, owner, s.credits)
+        val version = s.version?.let { BlockVersion(it, PackPrecedence.versionMs(it)) } ?: BlockVersion()
+        // A version of a day to come is none that the source ever announced.
+        if (isOf(ownKey, s) && version.dataMs?.let(clock::isAhead) != true) return BlockMeta.of("$ownKey/${s.layer.route}", version, BlockOrigin.PEER, owner, s.credits)
+        return BlockMeta.of("$phoneKey/${s.layer.route}", BlockVersion(null, s.dataMs?.takeUnless(clock::isAhead)), BlockOrigin.PEER, owner, s.credits)
     }
-
-    /** Whether the area reads the copy [name], `<source>/<route>[@<version>]`. */
-    fun reads(layer: BlockLayer, name: String): Boolean =
-        name == "$phoneKey/${layer.route}" || ownKey != null && (name == "$ownKey/${layer.route}" || own[layer].orEmpty().any { name == "$ownKey/${layer.route}@$it" })
 
     companion object {
         fun isOf(key: String?, s: PeerListing.Source) = key != null && PeerBlocks.sourceHash("$key/${s.layer.route}") == s.hash
 
         /** The version of this phone's source [key] that most blocks of [l] have, for a new area's record. */
         fun mostly(key: String?, l: PeerListing, clock: BlockClock): Map<BlockLayer, String> = l.items
-            .filter { isOf(key, it.source) && it.source.version?.let(io.github.jasondorjeshort.dystopo.packs.PackPrecedence::versionMs)?.let(clock::isAhead) != true }.groupBy { it.key.layer }
+            .filter { isOf(key, it.source) && it.source.version?.let(PackPrecedence::versionMs)?.let(clock::isAhead) != true }.groupBy { it.key.layer }
             .mapValues { (_, items) -> items.groupingBy { it.source.version.orEmpty() }.eachCount().maxBy { it.value }.key }
     }
 }

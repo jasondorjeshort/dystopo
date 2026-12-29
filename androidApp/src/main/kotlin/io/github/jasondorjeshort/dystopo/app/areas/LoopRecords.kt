@@ -253,7 +253,7 @@ internal class LoopRecords(
     /** [r] after a pass that left nothing to fetch. While a raise waits this says it of the detail held. */
     private fun whole(r: Areas.Record, size: Size, moved: Boolean, ms: Long): Areas.Record = r.copy(
         state = "done", error = null, cursor = null, autoResume = null, heldInPart = false, raise = r.raise?.takeIf { it.deferred },
-        bytes = size.held.bytes, tiles = size.held.tiles, estimateBytes = size.estimate, versions = if (moved) r.versions else app.versions() + r.versions.filterKeys(io.github.jasondorjeshort.dystopo.app.share.PeerBlocks::isPhone), downloadMs = if (ms == 0L) r.downloadMs else (r.downloadMs ?: 0L) + ms,
+        bytes = size.held.bytes, tiles = size.held.tiles, estimateBytes = size.estimate, versions = if (moved) r.versions else app.versions(), downloadMs = if (ms == 0L) r.downloadMs else (r.downloadMs ?: 0L) + ms,
     )
 
     /** [r] after a pass that a tap or an unfinished area began, and that left something. */

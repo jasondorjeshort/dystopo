@@ -187,11 +187,15 @@ class BlockPlan(
 
     /**
      * Whether [arrived] takes the place of [rivals]: the pick's steps, all of them, against other datasets; against older copies of
-     * its own only what the tiles are worth ([BlockPick.compareWorth]), and of two worth the same the one that arrived.
+     * its own only what the tiles are worth ([BlockPick.compareWorth]), and of two worth the same the one that arrived. T586: what another phone
+     * sends is no newer for arriving now, so against its own dataset too it is all the steps, the dates among them.
      */
     private fun wins(key: BlockKey, arrived: BlockCopy, rivals: List<BlockCopy>, depth: Int?): Boolean = rivals.all {
-        if (it.dataset == arrived.dataset) BlockPick.compareWorth(arrived, counted(key, it, depth), depth) >= 0 else (BlockPick.compare(arrived, it, depth)?.second ?: 0) > 0
+        if (it.dataset == arrived.dataset && arrived.origin != BlockOrigin.PEER) BlockPick.compareWorth(arrived, counted(key, it, depth), depth) >= 0
+        else beats(arrived, if (it.dataset == arrived.dataset) counted(key, it, depth) else it, depth)
     }
+
+    private fun beats(a: BlockCopy, b: BlockCopy, depth: Int?) = (BlockPick.compare(a, b, depth)?.second ?: 0) > 0
 
     /**
      * [copy] of the source's as far as it counts against a newer one of its own dataset: by the levels wanted, [depth]. Deeper ones that
@@ -257,6 +261,10 @@ class BlockPlan(
      * user agreed to lose, as those [givenUp] are: they do not compete and go once this is written.
      *
      * T573a: complete enough is what is [asked]; what it has beyond that is kept as far as it is [wanted].
+     *
+     * T586: of two that other phones sent of one dataset only the better is kept, whichever area each came for: no source here brings either anew, so
+     * protection would keep both. What goes in any commit is never deeper than what takes its place, and an area reads every saved copy of its
+     * ground, so no area loses a tile by it.
      */
     fun commit(key: BlockKey, arrived: BlockCopy, replacing: Set<String> = emptySet()): CommitAct {
         if (wanted == null) return CommitAct.Wait
@@ -269,12 +277,14 @@ class BlockPlan(
         val kept = clock.of(if (file || had == null || depth == null) arrived else arrived.copy(depth = minOf(had, depth)))
         val (replaced, rivals) = all.map(clock::of).partition { it.id in replacing || goes(it, arrived.dataset) }
         val wins = wins(key, kept, rivals, depth)
+        val (worse, better) = rivals.filter { kept.origin == BlockOrigin.PEER && it.origin == BlockOrigin.PEER && it.dataset == kept.dataset }.partition { beats(kept, it, depth) }
+        if (better.isNotEmpty()) return CommitAct.Worse(null)
         if (!wins && !file && !isProtected(key, kept)) {
             return CommitAct.Worse(offer(key)?.takeIf { it.dataset == arrived.dataset }?.let { WorseNote(it.dataset, it.version, nowMs) })
         }
         val lost = if (wins && depth != null && (kept.completeTo(depth) || !file)) rivals.filterNot { isProtected(key, it) } else emptyList()
         // No block can be deleted from a mounted pack, and a file written over under its own name is not deleted after.
-        return CommitAct.Commit(if (file) null else kept.depth, (replaced + lost).filter { it.origin != BlockOrigin.PACK && it.id != arrived.id })
+        return CommitAct.Commit(if (file) null else kept.depth, (replaced + (lost + worse).distinct()).filter { it.origin != BlockOrigin.PACK && it.id != arrived.id })
     }
 
     /**
