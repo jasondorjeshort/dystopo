@@ -162,6 +162,12 @@ internal class WantFiles(val dir: File, private val clock: () -> Long = System::
     }
 }
 
+/** T587: the list [all] with [r] in the place of every record of the map file [pack], with the trip that asked for the newest; one this app cannot read stays. Pure, tested. */
+internal fun withPackAs(all: List<Areas.Record>, pack: String, r: Areas.Record): List<Areas.Record> {
+    val (old, rest) = all.partition { it.pack == pack && it.opaque == null }
+    return rest.filter { it.id != r.id } + r.copy(tripId = old.maxByOrNull { it.createdAt }?.tripId ?: rest.firstOrNull { it.id == r.id }?.tripId)
+}
+
 /** T573a: puts what [book] has on the disk ([save]); a save that failed is made up for by the next one, whether or not that changes anything. */
 internal class WantSaves(private val book: WantBook, private val save: (WantStore) -> Unit) {
     private var onDisk: WantStore? = null
@@ -322,6 +328,20 @@ internal class WantBook(private val random: Random = Random.Default) {
         if (missing.isNotEmpty()) set = WantMigration.fold(set, emptyMap(), missing, storedOff, WantMigration.Counters(), { set.newId(random) })
         store = store.copy(wants = set.wants, saveCount = store.saveCount + 1)
         return true
+    }
+
+    /**
+     * T587: the wants of the map file [pack] are the one of the area shown as [recordId], whose record names [mount]: the newest, with what all of them were asked
+     * for, on. The record itself is written by the [sync] that follows. One that this app cannot read is kept as it is.
+     */
+    fun packBecomes(pack: String, recordId: String, mount: String) {
+        val of = store.wants.filter { it.pack == pack && it.opaque == null && it.record == null }
+        val newest = of.maxByOrNull { it.createdAt } ?: return
+        val had = store.wants.firstOrNull { it.pack == mount } // recorded before
+        val n = (had ?: newest).let { w -> w.copy(pack = mount, asks = (listOf(newest) + of + w).flatMap { it.asks }.distinct(), flags = w.flags.copy(off = false)) }
+        localOf.entries.removeAll { e -> of.any { it.id == e.value } }
+        localOf[recordId] = n.id
+        store = store.copy(wants = store.wants.mapNotNull { w -> if (w.id == n.id) n else w.takeIf { of.none { o -> o === w } } }, saveCount = store.saveCount + 1)
     }
 
     /** T342 on a pack's want found by its file (no record shows it): its `off` flag; whether it changed. */

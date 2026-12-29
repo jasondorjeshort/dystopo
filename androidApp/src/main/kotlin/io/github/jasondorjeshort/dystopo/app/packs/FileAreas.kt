@@ -14,7 +14,9 @@ import io.github.jasondorjeshort.dystopo.areas.BlockLayer
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.areas.UnpackAccount
 import io.github.jasondorjeshort.dystopo.areas.UnpackRefusedException
+import io.github.jasondorjeshort.dystopo.packs.PackArchiveInfo
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
+import io.github.jasondorjeshort.dystopo.packs.PackNames
 import io.github.jasondorjeshort.dystopo.packs.Sha256
 import io.github.jasondorjeshort.dystopo.pmtiles.MiniJson
 import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesHeader
@@ -36,6 +38,10 @@ import java.util.UUID
  *
  * **"Update from ..."** ([replace]): the file's area leaves the list, and goes only once the area in its place is on the list and whole. Should that one
  * leave the list before, the file's area comes back ([back]), with what is left of it.
+ *
+ * **A map file of an app before the areas** (a pack, T587) goes the same way from where it lies ([adopt]): nothing is moved or copied, [Archive.copy] is its
+ * whole path, and while the note says so it is no pack any more ([claims]). It is the user's only one, so it is held to its size and date before it goes
+ * with its area ([deletePack]): another file of that name is none of ours.
  *
  * Everything that changes an area runs under a lock of its own ([locked]), so that a file being read holds up no other area. Not on the UI thread.
  */
@@ -71,6 +77,12 @@ class FileAreas(
         /** Writes down that the blocks [files] and the trunk files of [owner], which is on the list no more, go; false where it could not. */
         fun release(owner: String, files: BlockSet): Boolean
         fun told(line: String)
+
+        /** T587: false at a start that could not read the area list as it was: no file is unpacked, given another state or deleted then. */
+        fun listWhole(): Boolean = true
+
+        /** T587: what was made of the pack's file [copy] and lies beside it (its routing graph, its search index); it goes with the area. */
+        fun beside(copy: File): List<File> = emptyList()
     }
 
     /** One made account: complete, of an archive with [dataset], in the app's [start]. */
@@ -95,6 +107,11 @@ class FileAreas(
         val gone: Boolean = false, val stays: Stays? = null, val unread: Long = 0, val need: Long = 0, val tries: Int = 0,
         val metadata: String? = null, val pieces: Long = 0, val lost: Long = 0,
     ) {
+        /** T587: a pack's file, where it always was. */
+        val isPack: Boolean get() = File(copy).isAbsolute
+
+        /** T587: the file ends before its own header says; it is not drawn ([PackSet.open]). */
+        val isShort: Boolean get() = runCatching { PackArchiveInfo.expectedBytes(PmtilesHeader.decode(unhex(header))) > bytes }.getOrDefault(false)
         fun json(): Map<String, Any?> = linkedMapOf(
             "layer" to layer.route, "copy" to copy, "display" to display, "dataset" to dataset, "bytes" to bytes, "modified" to modified, "identity" to identity,
             "maxZoom" to maxZoom, "header" to header, "attribution" to attribution, "first" to first?.json(), "second" to second?.json(), "gone" to gone,
@@ -113,6 +130,9 @@ class FileAreas(
         val heldShare: Double get() = archives.filter { it.first != null }.let { l -> l.sumOf { it.pieces }.let { if (it == 0L) 1.0 else 1 - l.sumOf { x -> x.lost }.toDouble() / it } }
         fun archive(l: BlockLayer) = archives.firstOrNull { it.layer == l }
 
+        /** T587: the name of the pack that it was made of; null: it was made of opened files. */
+        val pack: String? get() = archives.firstOrNull { it.isPack }?.let { PackNames.parse(File(it.copy).name)?.pack }
+
         /** When its map was made, where the file says it; else the date of its files. */
         val dateMs: Long get() = dataMs ?: archives.maxOf { it.modified }
         fun json(): Map<String, Any?> = linkedMapOf(
@@ -123,6 +143,9 @@ class FileAreas(
 
     /** One file to add, copied to [part] already and checked. [dateMs]: the original's, where it is known. */
     class Incoming(val part: File, val layer: BlockLayer, val display: String, val fileName: String, val box: PackBounds, val minZoom: Int, val maxZoom: Int, val attribution: String, val dateMs: Long?, val dataMs: Long?)
+
+    /** T587: a pack as [adopt] takes it: [files] where they lie ([Incoming.part]), with their [hashes]; [shown] and [createdAt] as its row had them. */
+    class FromPack(val pack: String, val shown: String, val createdAt: Long, val files: List<Incoming>, val hashes: List<String>)
 
     /** [again]: the same files as those of an area that is on the list; not where another was taking its place: then it came back. */
     class Added(val area: Area, val again: Boolean)
@@ -142,6 +165,9 @@ class FileAreas(
 
     /** The owners of the blocks that are given up, and their maps as datasets. */
     @Volatile private var givenUp: Pair<Set<String>, Set<String>> = emptySet<String>() to emptySet()
+
+    /** T587: the packs' files that belong to an area, by path, with the size and date of each. */
+    @Volatile private var claimed: Map<String, List<Pair<Long, Long>>> = emptyMap()
 
     /** Those that [remove] waits to take: the work on them ends. */
     private val leaving: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -167,7 +193,11 @@ class FileAreas(
     private fun changed() {
         val u = all().filter { it.updating != null }
         givenUp = u.mapTo(HashSet()) { it.id } to u.mapTo(HashSet()) { "map:${it.mount}" }
+        claimed = known().flatMap { it.archives }.filter { it.isPack }.groupBy({ it.copy }, { it.bytes to it.modified })
     }
+
+    /** T587: whether [f] is a pack's file that belongs to an area, so no pack any more ([PackSet.catalog]). One of another size or date came since, and is one. */
+    fun claims(f: File): Boolean = claimed[f.absolutePath]?.let { stamp(f) in it } == true
 
     /** Those on the phone, the oldest first. */
     fun all(): List<Area> = synchronized(areas) { areas.values.filter { !it.removed } }.sortedBy { it.createdAt }
@@ -177,7 +207,7 @@ class FileAreas(
     fun copyOf(a: Area, x: Archive): File = File(x.copy).let { if (it.isAbsolute) it else File(folder(a.id), x.copy) }
 
     /** What the maps are opened from ([PackSet.open]): the copy until its first account is complete, then the store. Reads the notes alone. */
-    fun mounts(): List<PackSet.Mount> = all().map { a -> PackSet.Mount(a.mount, a.archive(BlockLayer.ELEVATION)?.let { mount(a, it) }, a.archive(BlockLayer.MAP)?.let { mount(a, it) }) }
+    fun mounts(): List<PackSet.Mount> = all().map { a -> PackSet.Mount(a.mount, a.archive(BlockLayer.ELEVATION)?.let { mount(a, it) }, a.archive(BlockLayer.MAP)?.let { mount(a, it) }, a.pack) }
 
     private fun mount(a: Area, x: Archive): PackSet.Mount.Archive {
         val file = copyOf(a, x)
@@ -221,17 +251,48 @@ class FileAreas(
         return Added(a, again = false)
     }
 
+    /** T587: whether files of the pack [name] still lie where a pack of that name would be put. */
+    fun holdsPack(name: String): Boolean = known().any { a -> a.pack == name && a.archives.any { it.isPack && claims(File(it.copy)) } }
+
+    /** T587: whether there is something to do for a file of this size or more at this start; the notification is not for less. */
+    fun hasWork(bytes: Long): Boolean = all().flatMap { it.archives }.filter { !it.gone && it.stays != Stays.DAMAGED && it.stays != Stays.REFUSED && it.tries < MOST_TRIES }.sumOf { it.bytes } >= bytes
+
+    /** T587: whether a pack may become an area now: the list was read whole. */
+    fun mayAdopt(): Boolean = host.listWhole() && host.areas() != null
+
+    /** T587: whether the list has area [id] as it was last saved. */
+    fun isListed(id: String): Boolean = host.areas()?.contains(id) == true
+
+    /** T587: the key of [f]'s bytes, at the pace of the work. */
+    fun hashOf(f: File): String = unpacker.dataset(f) { _, _ -> pace() }
+
+    /**
+     * T587: the pack [p] is an area from here on, its files where they are. The note first (now it is a pack no more), then the list, on which the area takes
+     * the place of the pack's own ([Host.record]); nothing is unpacked before the disk has that. The same files as those of another area: one beside it.
+     */
+    fun adopt(p: FromPack): Area {
+        require(p.files.isNotEmpty() && p.files.distinctBy { it.layer }.size == p.files.size && p.files.all { it.part.isAbsolute }) { "one file of a kind" }
+        val id = idOf(p.hashes).let { if (get(it) == null && !folder(it).exists()) it else idOf(p.hashes + "pack:${p.pack}") }
+        return locked(id) {
+            val a = synchronized(naming) { made(id, p.files, p.hashes, p.pack, null, emptySet(), p) }
+            if (!host.record(a)) host.told("${a.name}: the area list could not be saved")
+            host.reopen()
+            a
+        }
+    }
+
     private fun nameOf(name: String, taken: Set<String>, but: String? = null) =
         generateSequence(1) { it + 1 }.map { if (it == 1) name else "$name $it" }.first { n -> n !in taken && known().none { it.id != but && it.name == n } }
 
-    private fun made(id: String, files: List<Incoming>, hashes: List<String>, name: String, graph: Pair<File, String>?, taken: Set<String>): Area {
+    private fun made(id: String, files: List<Incoming>, hashes: List<String>, name: String, graph: Pair<File, String>?, taken: Set<String>, pack: FromPack? = null): Area {
         check(!folder(id).exists()) { "this file is on the phone already, and its area cannot be read" }
         val fresh = File(dir, "$NEW$id")
         fresh.deleteRecursively()
         if (!fresh.mkdirs()) throw IOException("the folder for the file could not be made")
-        val shown = nameOf(name, taken)
+        val shown = pack?.shown ?: nameOf(name, taken)
         val mount = generateSequence(1) { it + 1 }.map { if (it == 1) "$name (file)" else "$name (file $it)" }.first { n -> known().none { it.mount == n } }
         val archives = files.zip(hashes) { f, hash ->
+            if (pack != null) return@zip archiveOf(f, f.part, hash).copy(copy = f.part.path)
             at(Step.MOVE, f.part)
             val copy = File(fresh, f.fileName)
             f.dateMs?.takeIf { it in 1..now() }?.let { f.part.setLastModified(it) }
@@ -242,7 +303,7 @@ class FileAreas(
         val dem = files.firstOrNull { it.layer == BlockLayer.ELEVATION }
         val map = files.firstOrNull { it.layer == BlockLayer.MAP }
         val a = Area(
-            id, shown, mount, now(), files.map { it.box }.reduce(PackBounds::union), files.minOf { it.minZoom }, (map ?: dem!!).maxZoom, dem?.maxZoom,
+            id, shown, mount, pack?.createdAt ?: now(), files.map { it.box }.reduce(PackBounds::union), files.minOf { it.minZoom }, (map ?: dem!!).maxZoom, dem?.maxZoom,
             archives, dataMs = files.firstNotNullOfOrNull { it.dataMs },
         )
         at(Step.NOTE, fresh)
@@ -250,7 +311,7 @@ class FileAreas(
         at(Step.MOVE, fresh)
         ReplaceFile.atomicRename(fresh, folder(id))
         BlockStore.syncFolder(dir)
-        synchronized(areas) { areas[id] = a }
+        synchronized(areas) { areas[id] = a; changed() }
         return a
     }
 
@@ -267,14 +328,14 @@ class FileAreas(
     private fun again(old: Area, files: List<Incoming>, hashes: List<String>): Area {
         for ((f, hash) in files.zip(hashes)) {
             val x = old.archives.first { it.layer == f.layer && it.dataset == hash }
-            val copy = copyOf(old, x)
+            val copy = copyOf(old, x).let { if (x.isPack && !(it.isFile && stamp(it) == x.bytes to x.modified)) File(folder(old.id), f.fileName) else it } // T587: never over what lies in a pack's place
             val good = if (x.gone) unpacker.account(f.part, old.id, hash).complete else copy.isFile && stamp(copy) == x.bytes to x.modified
             if (good) { f.part.delete(); set(old.id, x.layer) { it.copy(lost = 0) } } else {
                 at(Step.MOVE, f.part)
                 f.part.setLastModified(x.modified)
                 // The file first: a kill before the note leaves the map drawn as it was, from the store, and [step] finds the copy.
                 ReplaceFile.replace(f.part, copy)
-                set(old.id, x.layer) { it.copy(first = null, second = null, gone = false, stays = null, unread = 0, tries = 0, lost = 0, modified = copy.lastModified()) }
+                set(old.id, x.layer) { it.copy(first = null, second = null, gone = false, stays = null, unread = 0, tries = 0, lost = 0, modified = copy.lastModified(), copy = if (copy == File(x.copy)) x.copy else copy.name) }
             }
         }
         val a = get(old.id)!!
@@ -292,7 +353,7 @@ class FileAreas(
             val a = get(id)
             val listed = host.areas()
             when {
-                a == null || listed == null -> {}
+                a == null || listed == null || a.removed && !host.listWhole() -> {} // T587: a list made again does not say whether it was saved without [a]
                 a.removed && a.id in listed -> { note(a.copy(removed = false)); host.reopen() } // the list was not saved without it
                 a.removed -> finishRemoval(a)
                 a.id !in listed && a.updating == null -> if (host.record(a)) host.told("${a.name}: put on the list again from its files")
@@ -301,9 +362,10 @@ class FileAreas(
         work()
     }
 
-    /** Takes every file as far as it goes now. An area added meanwhile has a call of its own. */
-    fun work() {
-        for (id in known().map { it.id }) locked(id) {
+    /** Takes every file, or those of the area [only], as far as it goes now. An area added meanwhile has a call of its own. Copies that may go are first: they make room. */
+    fun work(only: String? = null) {
+        if (!host.listWhole()) return
+        for (id in known().sortedBy { a -> a.archives.any { it.first == null } }.map { it.id }.filter { only == null || it == only }) locked(id) {
             try {
                 val a = get(id)?.takeIf { !it.removed } ?: return@locked
                 if (a.updating != null && replaced(a)) return@locked
@@ -350,6 +412,7 @@ class FileAreas(
         if (x.stays == Stays.REFUSED || x.stays == Stays.DAMAGED || x.tries >= MOST_TRIES) return
         // Protected only while its area is on the list: a block nobody owns could be cleared.
         if (host.areas()?.contains(id) != true) return
+        if (x.isShort) return stay(id, l, Stays.DAMAGED) // T587: what is not all there is left as it is
         at(Step.UNPACK, copy)
         val before = a.archives.takeWhile { it.layer != l }.sumOf { it.bytes }
         val account = try {
@@ -429,8 +492,16 @@ class FileAreas(
         try { return act() } finally { leaving -= id }
     }
 
-    /** The bytes of area [id]'s folder. */
-    fun copiesBytes(id: String): Long = folder(id).walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    /** The bytes of area [id]'s folder, and of its pack's files. */
+    fun copiesBytes(id: String): Long = (folder(id).walkTopDown() + get(id)?.archives.orEmpty().filter { it.isPack }.flatMap(::ofPack)).filter { it.isFile }.sumOf { it.length() }
+
+    /** T587: what the area of [x] has where the packs lie: the file, where it is still the one it was, and what was made of it; nothing beside another file. */
+    private fun ofPack(x: Archive): List<File> = File(x.copy).let { f -> if (f.exists() && stamp(f) != x.bytes to x.modified) emptyList() else listOf(f) + host.beside(f) }
+
+    /** T587: whether the pack's files of [a] are gone, now if not before. */
+    private fun deletePack(a: Area): Boolean = a.archives.filter { it.isPack }.all { x ->
+        ofPack(x).filter { it.exists() }.all { f -> at(Step.DROP, f); f.delete() || !f.exists() }
+    }
 
     /** What the store has of area [id]: the blocks its files made. */
     fun blocksOf(id: String): BlockSet = get(id)?.archives.orEmpty().fold(BlockSet.EMPTY) { all, x -> all.plus(unpacker.wanted(x.layer, x.dataset, id)) }
@@ -468,6 +539,8 @@ class FileAreas(
 
     /** Under another name first: a kill in the middle of the delete would else leave a folder without a note, which refuses its file for good. */
     private fun drop(id: String) {
+        // T587: the note is what says that the files are no pack: it goes after them.
+        if (get(id)?.let(::deletePack) == false) return host.told("$id: the files of its map could not go") // the next start
         val going = File(dir, NEW + id)
         going.deleteRecursively()
         at(Step.DROP, folder(id))

@@ -68,6 +68,7 @@ class DystopoApp : Application(), androidx.work.Configuration.Provider {
         StartupTrace.mark("DystopoApp.onCreate")
         super.onCreate()
         instance = this
+        PackSet.claimed = { f -> io.github.jasondorjeshort.dystopo.app.packs.MapFiles.files.claims(f) } // T587: before anything lists the packs
         io.github.jasondorjeshort.dystopo.app.areas.DownloadWorker.clearStaleForeground(this) // T473 (ADR 0071 rule 7): a start with no screen leaves no ended run's notification up
         AppLaunch.install(this, SystemClock.elapsedRealtimeNanos())
         StartupRoutes.stallPoint("appOnCreate")

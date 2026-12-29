@@ -319,6 +319,18 @@ class UnpackerTest {
         assertEquals(1, s.root.walk().count { it.isFile })
     }
 
+    /** T587: a tile that is a gzip of nothing has bytes, so it is a tile: stored, read back and counted like any other. */
+    @Test
+    fun aGzipOfNothingIsATile() {
+        val tiles = map().toMutableMap()
+        for (z in listOf(6, 12)) tiles[tiles.keys.first { TileIds.toZxy(it).z == z }] = ByteArray(0)
+        write(archive, tiles)
+        val a = Unpacker(store("a")).unpack(archive, "area").account
+        assertComplete(a)
+        assertEquals(tiles.size.toLong(), a.stored)
+        assertEquals(a.headerTiles, a.addressed)
+    }
+
     @Test
     fun whatIsNoArchiveIsRefusedAndKept() {
         archive.writeText("not a map")

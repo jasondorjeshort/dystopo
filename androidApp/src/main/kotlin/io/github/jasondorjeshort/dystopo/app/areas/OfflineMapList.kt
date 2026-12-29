@@ -285,8 +285,22 @@ object OfflineMapList {
     const val FILE_MISSING = "The app's copy of this file is gone. Open the file again."
     const val FILE_PART = "Part of this map is gone. Open the file again to have it back."
     const val FILE_REFUSED = "This file cannot be split into parts"
+    const val FILE_FAULTY = "This file has an error, so it stays as it is" // T587: every tile of it can be read, and yet it is not what it says
     const val FILE_WAITS = "Adding the file stopped. It goes on by itself."
     const val FILE_STOPPED = "Adding the file did not finish"
+
+    // T587 (ADR 0031, listed for the owner): the same of a map file of an app before the areas, which the user never opened and may not have elsewhere.
+    const val TIDYING_FILE = "Tidying this map"
+    const val TIDYING_WAITS = "Tidying this map stopped. It goes on by itself."
+    const val TIDYING_STOPPED = "Tidying this map did not finish"
+    const val MAP_FILE_WHOLE = "The app keeps the whole file and draws the map from it."
+    const val MAP_FILE_KEPT = "The app keeps the whole file."
+    const val MAP_FILE_CHANGED = "The file of this map is not the one it was. Remove this map and get it again."
+    const val MAP_FILE_MISSING = "The file of this map is gone. Remove this map and get it again."
+    const val MAP_FILE_PART = "Part of this map is gone. Remove it and get it again to have it back."
+
+    /** "rainier-dem.pmtiles is incomplete and cannot be drawn" */
+    fun fileShortLine(file: String): String = "$file is incomplete and cannot be drawn"
 
     /** "Needs 1.2 GB free to finish. The map works meanwhile." */
     fun fileSpaceLine(needBytes: Long): String = "Needs ${sizeText(needBytes)} free to finish. The map works meanwhile."
@@ -299,17 +313,21 @@ object OfflineMapList {
 
     /** The closed row's line of a file's area, with its tone; null: all of it is in the app's store. */
     fun fileLine(f: FileRow): Pair<String, Tone>? {
-        if (f.percent != null) return percentLine(ADDING_FILE, f.percent.toDouble()) to Tone.BUSY
-        if (f.area.archives.any { it.lost > 0 }) return again(FILE_PART, f.area) to Tone.BAD
-        val open = f.area.archives.filter { it.first == null || it.stays == FileAreas.Stays.CHANGED }
-        val x = open.firstOrNull { it.stays != null } ?: return if (open.isEmpty()) null else ADDING_FILE to Tone.BUSY
+        val pack = f.area.pack != null
+        val adding = if (pack) TIDYING_FILE else ADDING_FILE
+        if (f.percent != null) return percentLine(adding, f.percent.toDouble()) to Tone.BUSY
+        if (f.area.archives.any { it.lost > 0 }) return (if (pack) MAP_FILE_PART else again(FILE_PART, f.area)) to Tone.BAD
+        // T587: another file in a pack's place is not this area's, whose store has it all.
+        val open = f.area.archives.filter { it.first == null || it.stays == FileAreas.Stays.CHANGED && !it.isPack }
+        val x = open.firstOrNull { it.stays != null } ?: return if (open.isEmpty()) null else adding to Tone.BUSY
+        open.firstOrNull { it.stays == FileAreas.Stays.DAMAGED && it.isShort }?.let { return fileShortLine(it.display) to Tone.BAD }
         return when (x.stays!!) {
             FileAreas.Stays.SPACE -> fileSpaceLine(x.need) to Tone.PLAIN
-            FileAreas.Stays.DAMAGED -> fileUnreadLine(open.sumOf { it.unread }) to Tone.PLAIN
+            FileAreas.Stays.DAMAGED -> if (open.all { it.unread == 0L }) FILE_FAULTY to Tone.PLAIN else fileUnreadLine(open.sumOf { it.unread }) to Tone.PLAIN
             FileAreas.Stays.REFUSED -> FILE_REFUSED to Tone.PLAIN
-            FileAreas.Stays.CHANGED -> again(FILE_CHANGED, f.area) to Tone.BAD
-            FileAreas.Stays.MISSING -> again(FILE_MISSING, f.area) to Tone.BAD
-            FileAreas.Stays.FAILED -> if (x.tries < FileAreas.MOST_TRIES) FILE_WAITS to Tone.BUSY else FILE_STOPPED to Tone.PLAIN
+            FileAreas.Stays.CHANGED -> (if (pack) MAP_FILE_CHANGED else again(FILE_CHANGED, f.area)) to Tone.BAD
+            FileAreas.Stays.MISSING -> (if (pack) MAP_FILE_MISSING else again(FILE_MISSING, f.area)) to Tone.BAD
+            FileAreas.Stays.FAILED -> if (x.tries < FileAreas.MOST_TRIES) (if (pack) TIDYING_WAITS else FILE_WAITS) to Tone.BUSY else (if (pack) TIDYING_STOPPED else FILE_STOPPED) to Tone.PLAIN
         }
     }
 
@@ -328,7 +346,7 @@ object OfflineMapList {
         val said = fileLine(f)
         val stays = a.archives.any { it.first == null && it.stays in KEPT_WHOLE }
         val detail = arrayListOf(if (map != null && dem != null) HOLDS_ALL else if (map != null) HOLDS_VECTOR else HOLDS_TERRAIN)
-        if (stays) detail += FILE_WHOLE
+        if (stays) detail += if (a.pack == null) FILE_WHOLE else if (a.archives.any { it.stays == FileAreas.Stays.REFUSED || it.isShort }) MAP_FILE_KEPT else MAP_FILE_WHOLE
         detail += "From the file ${a.archives.joinToString(" and ") { it.display }}"
         detail += fileDateLine(a)
         detail += NEVER_CLEARED
@@ -352,7 +370,7 @@ object OfflineMapList {
     fun updateLoses(a: FileAreas.Area, new: AreaOfInterest, locale: Locale = Locale.getDefault(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
         val deeper = a.archives.filter { it.maxZoom > new.maxZoom }.maxOfOrNull { it.maxZoom }
         return "The new map is downloaded first. The file's own map goes part by part as the new parts arrive: ${fileDateLine(a, locale, zone).replaceFirstChar { it.lowercase() }}, ${sizeText(a.bytes)}." +
-            (deeper?.let { " Its detail past zoom ${new.maxZoom} goes for good." } ?: "") + again(" To have it back, open the file again.", a)
+            (deeper?.let { " Its detail past zoom ${new.maxZoom} goes for good." } ?: "") + (if (a.pack == null) again(" To have it back, open the file again.", a) else "")
     }
 
     /**
@@ -363,7 +381,7 @@ object OfflineMapList {
         if (lost.isEmpty()) return "The map from your file comes back whole."
         val parts = listOf(BlockLayer.MAP to "map detail", BlockLayer.ELEVATION to "elevation").filter { it.first in lost }.map { "some of its ${it.second}" }
         val gone = if (parts.size > 1) "were replaced and are gone" else "was replaced and is gone"
-        return again("The map from your file comes back, but not whole: ${parts.joinToString(" and ")} $gone for good, unless you open the file again.", a)
+        return again("The map from your file comes back, but not whole: ${parts.joinToString(" and ")} $gone for good${if (a.pack == null) ", unless you open the file again" else ""}.", a)
     }
     // end T585
 

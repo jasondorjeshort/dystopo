@@ -3,6 +3,7 @@ package io.github.jasondorjeshort.dystopo.app.packs
 import android.util.Log
 import io.github.jasondorjeshort.dystopo.app.DystopoApp
 import io.github.jasondorjeshort.dystopo.app.Foreground
+import io.github.jasondorjeshort.dystopo.app.PackSet
 import io.github.jasondorjeshort.dystopo.app.areas.AreaDownload
 import io.github.jasondorjeshort.dystopo.app.areas.AreaLoop
 import io.github.jasondorjeshort.dystopo.app.areas.AreaPicker
@@ -11,13 +12,19 @@ import io.github.jasondorjeshort.dystopo.app.areas.Asks
 import io.github.jasondorjeshort.dystopo.app.areas.ReleaseLog
 import io.github.jasondorjeshort.dystopo.app.areas.isWhole
 import io.github.jasondorjeshort.dystopo.app.blocks.BlockStore
+import io.github.jasondorjeshort.dystopo.app.blocks.PackMigration
+import io.github.jasondorjeshort.dystopo.app.blocks.PackMigrationWorker
 import io.github.jasondorjeshort.dystopo.app.online.DirectSources
 import io.github.jasondorjeshort.dystopo.app.online.OnlineService
+import io.github.jasondorjeshort.dystopo.app.routing.RoutePlanner
 import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
 import io.github.jasondorjeshort.dystopo.areas.AreaPoint
 import io.github.jasondorjeshort.dystopo.areas.AreaShape
 import io.github.jasondorjeshort.dystopo.areas.BlockSet
 import io.github.jasondorjeshort.dystopo.packs.PackBounds
+import io.github.jasondorjeshort.dystopo.packs.PackNames
+import io.github.jasondorjeshort.dystopo.packs.PackRole
+import io.github.jasondorjeshort.dystopo.search.SearchIndex
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -36,8 +43,38 @@ internal object MapFiles : FileAreas.Host {
 
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "map-files").apply { isDaemon = true } }
 
+    /** T587: whether the work of a start is under way, for its notification ([PackMigrationWorker]). */
+    @Volatile var working = false
+        private set
+
+    /** T587: the packs become areas, after what is an area already. */
+    private val packs = object : PackMigration.Host {
+        private val manager get() = PackManager.get(app)
+        override fun packs() = manager.toMove()
+        override fun isBusy(name: String) = manager.isBusy(name)
+        override fun <T> alone(act: () -> T): T = manager.alone(act)
+        override fun told(line: String) = MapFiles.told(line)
+    }
+    private val migration by lazy { PackMigration(files, packs) }
+
     /** At the app's first screen. */
-    fun begin() = worker.execute { run { files.begin() } }
+    fun begin() = worker.execute {
+        working = true
+        try {
+            run {
+                val manager = PackManager.get(app)
+                manager.keepPrimary()
+                if (files.hasWork(PackMigrationWorker.FROM_BYTES) || manager.list().any { it.errors.isEmpty() && it.info.bytes >= PackMigrationWorker.FROM_BYTES }) PackMigrationWorker.ask(app)
+            }
+            run { files.begin() }
+            run { migration.run() }
+        } finally {
+            working = false
+        }
+    }
+
+    /** What is worked on, by its name on the list, with its percent where one is known. */
+    fun doing(): Pair<String?, Int?> = files.progress?.let { (id, percent) -> (Areas.get(id)?.name ?: files.get(id)?.name) to percent } ?: (migration.now to null)
 
     /** Something may go on: a file came, or an area that takes a file's place ended. */
     fun wake() = worker.execute { run { files.work() } }
@@ -47,7 +84,18 @@ internal object MapFiles : FileAreas.Host {
     }
 
     override fun areas(): Set<String>? = Areas.releaseList.saved()?.ids
-    override fun record(a: FileAreas.Area): Boolean = Areas.putSaved(recordOf(a))
+    override fun listWhole(): Boolean = Areas.readWhole()
+
+    /** T587: an area made of a pack takes that one's place on the list, unless a new pack has the name by now. */
+    override fun record(a: FileAreas.Area): Boolean {
+        val pack = a.pack?.takeIf { p -> PackSet.catalog(app.packRoots()).none { it.name == p } } ?: return Areas.putSaved(recordOf(a))
+        PackManager.get(app).forgetOff(pack) // the switch is no more: an area is used (ADR 0089 item 12)
+        return Areas.packBecomes(pack, recordOf(a))
+    }
+
+    override fun beside(copy: File): List<File> =
+        if (PackNames.parse(copy.name)?.role != PackRole.VECTOR) emptyList()
+        else (RoutePlanner.graphFiles(copy) + File(copy.absoluteFile.parentFile, SearchIndex.fileNameFor(copy.name))).filter { it.isFile }.distinct()
     override fun reopen() = app.reload()
     override fun isWhole(id: String): Boolean = Areas.get(id)?.let { it.id == id && it.state == "done" && it.isWhole } == true
     override fun release(owner: String, files: BlockSet): Boolean = AreaLoop.release(owner, files)
@@ -121,7 +169,7 @@ internal object MapFiles : FileAreas.Host {
         return linkedMapOf("area" to by, "from" to id) + out
     }
 
-    fun json(): Map<String, Any?> = files.json() + mapOf("source" to sourceName())
+    fun json(): Map<String, Any?> = files.json() + mapOf("source" to sourceName(), "working" to working, "listWhole" to listWhole(), "packs" to migration.json())
 
     private const val PUBLIC_SOURCE = "the public map source"
     private const val OWN_SOURCE = "your server"

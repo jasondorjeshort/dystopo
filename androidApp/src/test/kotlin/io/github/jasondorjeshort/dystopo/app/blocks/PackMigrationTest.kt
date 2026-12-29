@@ -1,0 +1,559 @@
+package io.github.jasondorjeshort.dystopo.app.blocks
+
+import io.github.jasondorjeshort.dystopo.app.PackSet
+import io.github.jasondorjeshort.dystopo.app.areas.Areas
+import io.github.jasondorjeshort.dystopo.app.areas.OfflineMapList
+import io.github.jasondorjeshort.dystopo.app.areas.ReleaseList
+import io.github.jasondorjeshort.dystopo.app.areas.ReleaseLog
+import io.github.jasondorjeshort.dystopo.app.areas.WantBook
+import io.github.jasondorjeshort.dystopo.app.areas.freeNamed
+import io.github.jasondorjeshort.dystopo.app.areas.withPackAs
+import io.github.jasondorjeshort.dystopo.app.packs.FileAreas
+import io.github.jasondorjeshort.dystopo.app.packs.MapFiles
+import io.github.jasondorjeshort.dystopo.app.storage.ReplaceFile
+import io.github.jasondorjeshort.dystopo.areas.AreaAsk
+import io.github.jasondorjeshort.dystopo.areas.AreaOfInterest
+import io.github.jasondorjeshort.dystopo.areas.AreaPoint
+import io.github.jasondorjeshort.dystopo.areas.AreaShape
+import io.github.jasondorjeshort.dystopo.areas.Ask
+import io.github.jasondorjeshort.dystopo.areas.BlockKey
+import io.github.jasondorjeshort.dystopo.areas.BlockLayer
+import io.github.jasondorjeshort.dystopo.areas.BlockPlan
+import io.github.jasondorjeshort.dystopo.areas.BlockSet
+import io.github.jasondorjeshort.dystopo.areas.Blocks
+import io.github.jasondorjeshort.dystopo.areas.Want
+import io.github.jasondorjeshort.dystopo.areas.WantFlags
+import io.github.jasondorjeshort.dystopo.areas.WantStore
+import io.github.jasondorjeshort.dystopo.packs.PackBounds
+import io.github.jasondorjeshort.dystopo.packs.Sha256
+import io.github.jasondorjeshort.dystopo.pmtiles.ByteSink
+import io.github.jasondorjeshort.dystopo.pmtiles.Compression
+import io.github.jasondorjeshort.dystopo.pmtiles.Directory
+import io.github.jasondorjeshort.dystopo.pmtiles.Entry
+import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesHeader
+import io.github.jasondorjeshort.dystopo.pmtiles.PmtilesWriter
+import io.github.jasondorjeshort.dystopo.pmtiles.TileIds
+import io.github.jasondorjeshort.dystopo.pmtiles.TileType
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.util.zip.GZIPOutputStream
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** T587: [PackMigration] on real files: every pack an older app could have, killed anywhere, and all that must keep its file. The hash of every tile before and after. */
+class PackMigrationTest {
+    private val dir: File = Files.createTempDirectory("migration").toFile()
+    private val stores = ArrayList<BlockStore>()
+    private val claimed = PackSet.claimed
+
+    @AfterTest
+    fun cleanup() {
+        PackSet.claimed = claimed
+        stores.forEach { it.close() }
+        dir.deleteRecursively()
+    }
+
+    private class Killed : Error()
+
+    /** A phone with two packs folders, the app's own and one of the external storage, and the app's starts over it. A pack's record on the list is `pack:<name>`. */
+    private inner class Phone(name: String) : FileAreas.Host, PackMigration.Host {
+        val root = File(dir, "$name/app")
+        val external = File(dir, "$name/external")
+        val roots = listOf(root, external)
+        val imports = File(root, "imports")
+        var list: MutableMap<String, String>? = LinkedHashMap() // id to name; null: it cannot be read
+        var whole = true // the list was not made again out of what else there was
+        var saves = true
+        val asks = HashMap<String, BlockSet>()
+
+        /** The hash of each tile of each archive, by its path. */
+        val tiles = HashMap<File, Map<Long, String>>()
+        private var saved = 0L
+        private lateinit var releases: ReleaseLog<Map<String, String>>
+        private fun became(l: Map<String, String>) { list = LinkedHashMap(l) }
+        private val saves0 = object : ReleaseList<Map<String, String>> {
+            override val lock = Any()
+            override fun list() = list?.toMap()
+            override fun put(list: Map<String, String>, beside: Map<String, String>?) { became(list) }
+            override fun has(list: Map<String, String>, record: String) = record in list
+            override val nextCount get() = saved + 1
+            override fun save() { if (!saves) throw IOException("not saved"); saved++ }
+            override fun saved() = list?.let { ReleaseList.Saved(it.keys.toSet(), saved) }
+            override val saveBytes = 100L
+            override fun wanted(list: Map<String, String>) = list.keys.fold(BlockSet.EMPTY) { a, id -> a.plus(asks[id] ?: BlockSet.EMPTY) }
+            override fun wanted(list: Map<String, String>, record: String) = asks[record] ?: BlockSet.EMPTY
+        }
+
+        private fun plan() = BlockPlan(
+            saves0.wanted(list!!), saved, DATE + 1000, { k -> store.copies(k).map { it.copy } }, { null },
+            ownWanted = { id -> files.get(id)?.takeIf { !it.removed }?.let { files.blocksOf(id) } ?: asks[id]?.takeIf { _ -> id in list!! } }, givenUp = { files.isGivenUp(it) },
+        )
+
+        private fun freed() = releases.work { freeNamed(store, it, { plan() }, saves0.lock) }
+
+        fun remove(id: String) = files.remove(id) { blocks ->
+            val out = releases.act(ReleaseLog.Kind.REMOVE, id, owner = id, files = blocks) { it - id }
+            freed()
+            Unit to (out is ReleaseLog.Outcome.Done)
+        }
+
+        var free = Long.MAX_VALUE
+        var step: (String) -> Unit = {}
+        var pace: () -> Unit = {}
+        val busy = HashSet<String>()
+        var starts = 0
+        lateinit var store: BlockStore
+        lateinit var files: FileAreas
+        lateinit var migration: PackMigration
+
+        init { start() }
+
+        fun start() {
+            if (starts++ > 0) store.close()
+            store = BlockStore(File(root, "blocks"), 4, { a, b -> step("rename ${b.name}"); ReplaceFile.atomicRename(a, b) }, {}).also { stores += it }
+            files = FileAreas(imports, store, this, start = "start$starts", free = { free }, pace = { pace() }, at = { s, f -> step("$s ${f.name}") })
+            releases = ReleaseLog(File(root, "releases"), saves0)
+            migration = PackMigration(files, this)
+            PackSet.claimed = files::claims
+        }
+
+        /** As the app's first screen has it. */
+        fun begin() { files.begin(); migration.run() }
+
+        override fun areas(): Set<String>? = list?.keys?.toSet()
+        override fun listWhole() = whole && list != null
+        override fun record(a: FileAreas.Area): Boolean {
+            step("record")
+            if (!saves) return false
+            a.pack?.let { PackSet.storeOff(roots, it, false); list?.remove("pack:$it") }
+            list?.put(a.id, a.name)
+            step("recorded")
+            return true
+        }
+        override fun reopen() = Unit
+        override fun isWhole(id: String) = false
+        override fun release(owner: String, files: BlockSet): Boolean = (releases.release(ReleaseLog.Kind.FILE, files, owner = owner) is ReleaseLog.Outcome.Done).also { freed() }
+        override fun told(line: String) = Unit
+        override fun beside(copy: File) = listOf(File(copy.parentFile, "${copy.name}.graph")).filter { it.isFile }
+
+        override fun packs() = PackSet.catalog(roots).map { p ->
+            PackMigration.Found(
+                p.name, list?.get("pack:${p.name}") ?: p.name, DATE,
+                listOfNotNull(p.dem?.let { it to BlockLayer.ELEVATION }, p.vector?.let { it to BlockLayer.MAP }).map { (f, l) -> FileAreas.Incoming(f.absoluteFile, l, f.name, f.name, BOX, 6, 12, "", f.lastModified(), null) },
+                unusable = p.files.firstOrNull { it.length() < PmtilesHeader.SIZE }?.let { "${it.name}: no header" },
+            )
+        }
+        override fun isBusy(name: String) = name in busy
+        override fun <T> alone(act: () -> T): T = act()
+
+        fun put(name: String, seed: Int = 587, at: File = root, x0: Int = 328): File {
+            val to = File(at, "packs/$name").also { it.parentFile!!.mkdirs() }
+            val made = write(to, seed, x0)
+            tiles[to] = made
+            return to
+        }
+
+        fun area(pack: String) = files.all().single { it.pack == pack }
+
+        /** Opens the maps as the app does and compares every tile of [these] files; how many. */
+        fun assertReads(these: Collection<File> = tiles.keys, why: String = ""): Int {
+            var n = 0
+            PackSet.open(roots, off = emptySet(), mounts = files.mounts()).let { set ->
+                try {
+                    for (f in these) {
+                        val open = set.regions.flatMap { listOfNotNull(it.dem, it.osm) }.filter { it.file == f }
+                        assertTrue(open.isNotEmpty(), "$why: ${f.name} is not drawn; ${set.notOpened.map { it.line }}")
+                        val p = open.first()
+                        val want = tiles.getValue(f)
+                        for ((id, hash) in want) TileIds.toZxy(id).let { t -> assertEquals(hash, p.tile(t.z, t.x, t.y)?.let(Sha256::hex), "$why: ${f.name} $t"); n++ }
+                        assertEquals(want.keys.sorted(), (0..15).flatMap { p.ids(it) }.sorted(), "$why: ${f.name}")
+                    }
+                } finally { set.close() }
+            }
+            return n
+        }
+
+        fun line(a: FileAreas.Area) = OfflineMapList.fileLine(OfflineMapList.FileRow(files.get(a.id)!!, null))?.first
+        fun detail(a: FileAreas.Area) = row(files.get(a.id)!!).detail
+    }
+
+    private fun row(a: FileAreas.Area) = OfflineMapList.rows(OfflineMapList.Inputs(records = listOf(MapFiles.recordOf(a)), files = mapOf(a.id to OfflineMapList.FileRow(a, null)), updateFrom = "your server")).single()
+
+    private fun gzip(b: ByteArray) = ByteArrayOutputStream().also { o -> GZIPOutputStream(o).use { it.write(b) } }.toByteArray()
+
+    private fun write(to: File, seed: Int, x0: Int): Map<Long, String> {
+        val dem = "dem" in to.name
+        val r = Random(seed)
+        val tiles = HashMap<Long, ByteArray>()
+        for (z in 6..12) for (y in (719 shl 1 shr (12 - z))..(721 * 2 - 1 shr (12 - z))) for (x in (x0 shl 1 shr (12 - z))..((x0 + 2) * 2 - 1 shr (12 - z))) tiles[TileIds.fromZxy(z, x, y)] = r.nextBytes(100 + r.nextInt(1000))
+        val w = PmtilesWriter(if (dem) TileType.PNG else TileType.MVT, if (dem) Compression.NONE else Compression.GZIP, Compression.GZIP, ::gzip, initialLeafSize = 64, maxHeadBytes = 600)
+        for ((id, b) in tiles) w.addTile(id, if (dem) b else gzip(b))
+        to.outputStream().use { out -> w.finish(ByteSink { out.write(it) }, """{"name":"Rainier"}""") }
+        to.setLastModified(DATE)
+        return tiles.mapValues { Sha256.hex(it.value) }
+    }
+
+    /** Everything the task names at once: what is whole goes at the second start, each tile of it as it was; the truncated file never does. */
+    @Test
+    fun everyKindOfPackIsAnAreaAndEveryTileIsAsItWas() {
+        val p = Phone("all")
+        val pair = listOf(p.put("rainier-dem.pmtiles", 1), p.put("rainier-outdoors.pmtiles", 2))
+        val fine = p.put("fine-outdoors.pmtiles", 3)
+        val terrain = p.put("terrain-dem.pmtiles", 4, x0 = 334)
+        val old = p.put("older-osm.pmtiles", 5, x0 = 340)
+        val outside = p.put("outside-outdoors.pmtiles", 6, p.external)
+        val same = p.put("same-outdoors.pmtiles", 2) // the bytes of another pack's file
+        val cut = p.put("cut-outdoors.pmtiles", 7).also { f -> RandomAccessFile(f, "rw").use { it.setLength(it.length() - 500) }; f.setLastModified(DATE) }
+        val cutBytes = Sha256.hex(cut.readBytes())
+        p.tiles.remove(cut)
+        val graph = File(fine.parentFile, "${fine.name}.graph").also { it.writeText("graph") }
+        PackSet.storeOff(p.roots, "fine", true)
+        PackSet.storeActive(p.roots, "rainier")
+        for (n in listOf("rainier", "fine")) p.list!!["pack:$n"] = "My $n"
+        val before = p.assertReads()
+        assertTrue(before >= 7 * 10, "$before")
+
+        p.begin()
+        assertTrue(PackSet.catalog(p.roots).isEmpty())
+        assertEquals(emptyMap(), p.migration.kept)
+        assertEquals(setOf("rainier", "fine", "terrain", "older", "outside", "same", "cut"), p.files.all().map { it.pack }.toSet())
+        assertEquals(p.files.all().map { it.id }.toSet(), p.list!!.keys) // each in its pack's place
+        assertEquals("My rainier", p.area("rainier").name)
+        assertEquals(emptySet(), PackSet.storedOff(p.roots)) // the one that was off is used
+        assertTrue(p.tiles.keys.all { it.isFile }, "the first account deletes nothing")
+        assertEquals(before, p.assertReads())
+        assertTrue(p.files.all().filter { it.pack != "cut" }.all { a -> a.archives.all { it.first != null } })
+        repeat(2) { p.files.work(); p.migration.run() }
+        assertTrue(p.tiles.keys.all { it.isFile }, "nor does anything else in the same start")
+        PackSet.open(p.roots, off = emptySet(), mounts = p.files.mounts()).let { s -> try { assertEquals(p.area("rainier").mount, s.name) } finally { s.close() } } // still the primary one
+
+        p.start()
+        p.begin()
+        assertTrue(p.tiles.keys.none { it.exists() })
+        assertEquals(before, p.assertReads())
+        assertTrue(graph.isFile) // for who takes it over
+        repeat(2) { p.start(); p.begin() }
+        assertEquals(before, p.assertReads())
+        assertEquals(7, p.files.all().size)
+        val c = p.area("cut")
+        assertEquals(cutBytes, Sha256.hex(cut.readBytes()))
+        assertEquals("cut-outdoors.pmtiles is incomplete and cannot be drawn", p.line(c))
+        assertTrue(OfflineMapList.MAP_FILE_KEPT in p.detail(c) && "Remove" in row(c).actions)
+        assertTrue(listOf(pair[0], pair[1], terrain, old, outside, same).none { it.exists() })
+        println("T587: $before tiles of ${p.tiles.size} files hashed before and after")
+    }
+
+    /** The app dies at every write, rename, delete and save in turn, of three starts: every tile is read at each start after it, and all ends the same. */
+    @Test
+    fun killedAnywhereEveryTileIsThere() {
+        var kill = 0
+        var hit = true
+        while (hit) {
+            val p = Phone("kill$kill")
+            val f = listOf(p.put("rainier-dem.pmtiles", 1), p.put("rainier-outdoors.pmtiles", 2))
+            p.list!!["pack:rainier"] = "Rainier"
+            hit = false
+            var n = 0
+            var at = ""
+            p.step = { s -> if (!hit && n++ == kill) { hit = true; at = s; throw Killed() } }
+            repeat(4) {
+                try { p.begin() } catch (e: Killed) { }
+                p.start()
+                p.assertReads(why = "$kill, $at")
+                assertTrue(p.list!!.isNotEmpty(), "$kill, $at")
+            }
+            p.begin()
+            p.start()
+            p.begin()
+            val a = p.files.all().single()
+            assertEquals<Map<String, String>?>(mapOf(a.id to "Rainier"), p.list, "$kill, $at")
+            assertTrue(a.archives.all { it.gone } && f.none { it.exists() }, "$kill, $at: ${a.archives.map { it.stays }}")
+            assertEquals(listOf(a.id), p.imports.list()!!.toList(), "$kill, $at")
+            p.assertReads(why = "$kill, $at")
+            kill++
+        }
+        assertTrue(kill >= 20, "$kill")
+        println("T587: killed at $kill steps")
+    }
+
+    @Test
+    fun aFullPhoneKeepsThePackAndGoesOnLater() {
+        val p = Phone("full")
+        val f = p.put("rainier-outdoors.pmtiles")
+        p.free = 0
+        repeat(7) { p.begin(); p.start() } // more often than it tries a file that fails
+        assertTrue(f.isFile && p.store.all().isEmpty())
+        val a = p.area("rainier")
+        assertTrue(p.line(a)!!.let { it.startsWith("Needs ") && it.endsWith(" free to finish. The map works meanwhile.") }, p.line(a))
+        p.assertReads()
+        p.free = Long.MAX_VALUE
+        p.begin()
+        assertNull(p.line(a))
+        p.start()
+        p.begin()
+        assertFalse(f.exists())
+        p.assertReads()
+    }
+
+    /** The disk is full, though the figure said otherwise. */
+    @Test
+    fun aWriteThatFailsKeepsThePack() {
+        val p = Phone("enospc")
+        val f = p.put("rainier-outdoors.pmtiles")
+        var broken = true
+        p.step = { s -> if (broken && s.startsWith("rename") && !s.contains("area.json")) throw IOException("No space left on device") }
+        p.begin()
+        val a = p.area("rainier")
+        assertNull(a.archives.single().first)
+        assertEquals(OfflineMapList.TIDYING_WAITS, p.line(a))
+        p.assertReads()
+        repeat(6) { p.start(); p.begin() }
+        assertEquals(OfflineMapList.TIDYING_STOPPED, p.line(a)) // and tried no more
+        assertTrue(f.isFile)
+        broken = false
+        p.assertReads()
+    }
+
+    /** A header that counts wrong: all of it can be read, and it stays. */
+    @Test
+    fun aWrongCountKeepsTheFile() {
+        val p = Phone("count")
+        val f = p.put("rainier-outdoors.pmtiles")
+        RandomAccessFile(f, "rw").use { r -> r.seek(72); r.write(9) }
+        f.setLastModified(DATE)
+        repeat(3) { p.begin(); p.start() }
+        val a = p.area("rainier")
+        assertTrue(f.isFile)
+        assertEquals(FileAreas.Stays.DAMAGED, a.archives.single().stays)
+        assertEquals(OfflineMapList.FILE_FAULTY, p.line(a))
+        assertTrue(OfflineMapList.MAP_FILE_WHOLE in p.detail(a))
+        p.assertReads()
+    }
+
+    /** An entry of no bytes, which no writer of ours makes, is no tile of the store: the file stays. A gzip of nothing is one, and the file goes. */
+    @Test
+    fun anEntryOfNothingKeepsTheFileAndAGzipOfNothingDoesNot() {
+        for (nothing in listOf(ByteArray(0), gzip(ByteArray(0)))) {
+            val p = Phone("nothing${nothing.size}")
+            val f = File(p.root, "packs/rainier-outdoors.pmtiles").also { it.parentFile!!.mkdirs() }
+            val one = gzip("one".toByteArray())
+            val ids = listOf(TileIds.fromZxy(12, 660, 1440), TileIds.fromZxy(12, 661, 1440)).sorted()
+            val dir = Directory.encode(listOf(Entry(ids[0], 0, one.size, 1), Entry(ids[1], one.size.toLong(), nothing.size, 1)))
+            val meta = """{"name":"Rainier"}""".toByteArray()
+            val at = PmtilesHeader.SIZE.toLong()
+            val head = PmtilesHeader(
+                at, dir.size.toLong(), at + dir.size, meta.size.toLong(), at + dir.size + meta.size, 0, at + dir.size + meta.size, (one.size + nothing.size).toLong(), 2, 2, 2, true,
+                Compression.NONE, Compression.GZIP, TileType.MVT, 12, 12, BOX.minLon, BOX.minLat, BOX.maxLon, BOX.maxLat, 12, -122.0, 46.8,
+            )
+            f.writeBytes(head.encode() + dir + meta + one + nothing)
+            f.setLastModified(DATE)
+            repeat(8) { p.begin(); p.start() }
+            assertEquals(nothing.isEmpty(), f.isFile, "${nothing.size}: ${p.area("rainier").archives}")
+            if (nothing.isEmpty()) assertNotNull(p.line(p.area("rainier")))
+        }
+    }
+
+    /** A tile whose bytes do not decode: the file stays. */
+    @Test
+    fun aTileThatCannotBeReadKeepsTheFile() {
+        val p = Phone("damaged")
+        val f = p.put("rainier-outdoors.pmtiles")
+        RandomAccessFile(f, "rw").use { r -> r.seek(r.length() - 1); val b = r.read(); r.seek(r.length() - 1); r.write(b xor 1) }
+        f.setLastModified(DATE)
+        repeat(3) { p.begin(); p.start() }
+        assertTrue(f.isFile)
+        assertEquals("1 tile of the file cannot be read", p.line(p.area("rainier")))
+    }
+
+    /** No start that cannot read the area list, or made it again, changes anything: not a pack, not one half on its way, not one before its delete. */
+    @Test
+    fun anUnreadableListStopsEverything() {
+        for (stage in 0..1) for (lost in listOf(true, false)) {
+            val p = Phone("list$stage$lost")
+            val f = p.put("rainier-outdoors.pmtiles")
+            if (stage == 1) p.begin()
+            val list = p.list!!.toMap()
+            fun tree() = p.root.walk().filter { it.isFile }.associate { it.path to Sha256.hex(it.readBytes()) }
+            val was = tree()
+            if (lost) p.list = null else p.whole = false
+            repeat(2) { p.start(); p.begin() }
+            assertEquals(was, tree())
+            assertEquals(if (stage == 0) 1 else 0, PackSet.catalog(p.roots).size)
+            p.assertReads()
+            p.list = LinkedHashMap(list)
+            p.whole = true
+            repeat(3) { p.start(); p.begin() }
+            assertFalse(f.exists())
+            p.assertReads()
+        }
+    }
+
+    /** The list cannot be saved: the pack is one no more, is drawn, and nothing is unpacked; the next pack is not begun. */
+    @Test
+    fun anUnsavedListUnpacksNothing() {
+        val p = Phone("unsaved")
+        val f = listOf(p.put("rainier-outdoors.pmtiles"), p.put("second-outdoors.pmtiles", 3))
+        p.saves = false
+        p.begin()
+        assertEquals(1, p.files.all().size)
+        assertTrue(p.store.all().isEmpty() && f.all { it.isFile })
+        p.assertReads()
+        p.saves = true
+        repeat(3) { p.start(); p.begin() }
+        assertTrue(f.none { it.exists() })
+        p.assertReads()
+    }
+
+    /** An area drawn over the map: the map's row removed, that one keeps the tiles it asks for. */
+    @Test
+    fun removingTheRowKeepsWhatAnAreaOverItAsksFor() {
+        val p = Phone("over")
+        p.put("rainier-outdoors.pmtiles")
+        repeat(2) { p.begin(); p.start() }
+        val a = p.area("rainier")
+        val blocks = p.store.all().filter { !it.isTrunkFile && !it.key.isTrunk }.map { it.key }
+        val kept = blocks.first()
+        assertTrue(blocks.size > 1)
+        p.asks["circle"] = under(kept)
+        p.list!!["circle"] = "circle"
+        p.remove(a.id)
+        assertEquals<Map<String, String>?>(mapOf("circle" to "circle"), p.list)
+        assertEquals(listOf(kept), p.store.all().filter { !it.isTrunkFile && !it.key.isTrunk }.map { it.key })
+        p.start()
+        p.begin()
+        assertTrue(p.store.copies(kept).isNotEmpty() && p.files.all().isEmpty())
+    }
+
+    /** What a circle of 100 m in the middle of block [k] asks for. */
+    private fun under(k: BlockKey): BlockSet {
+        val n = (1 shl k.z).toDouble()
+        val lat = Math.toDegrees(kotlin.math.atan(kotlin.math.sinh(Math.PI * (1 - 2 * (k.y + 0.5) / n))))
+        return Blocks.wanted(listOf(AreaAsk(AreaOfInterest(AreaShape.Corridor(listOf(AreaPoint(lat, (k.x + 0.5) / n * 360 - 180)), 100.0), 8, 12), 12, null)))
+    }
+
+    /** Remove, killed at each step: the map does not come back as a pack, and takes its graph along; a file that came to its place since stays. */
+    @Test
+    fun aRemovedPackDoesNotComeBackAndAnotherFileInItsPlaceStays() {
+        var kill = 0
+        var hit = true
+        while (hit) {
+            val p = Phone("gone$kill")
+            val f = p.put("rainier-outdoors.pmtiles")
+            val graph = File(f.parentFile, "${f.name}.graph").also { it.writeText("graph") }
+            p.begin()
+            val a = p.area("rainier")
+            hit = false
+            var n = 0
+            p.step = { if (!hit && n++ == kill) { hit = true; throw Killed() } }
+            try { p.remove(a.id) } catch (e: Killed) { }
+            p.start()
+            p.begin()
+            if (p.files.all().isNotEmpty()) { // killed before it was written down: still there, whole
+                p.assertReads(why = "$kill")
+                p.remove(p.area("rainier").id)
+            }
+            assertTrue(!f.exists() && !graph.exists() && p.list!!.isEmpty() && p.files.all().isEmpty(), "$kill")
+            assertTrue(p.store.all().isEmpty(), "$kill")
+            kill++
+        }
+        assertTrue(kill >= 3, "$kill")
+        val p = Phone("another")
+        p.put("rainier-outdoors.pmtiles")
+        p.begin()
+        val a = p.area("rainier")
+        val f = p.put("rainier-outdoors.pmtiles", 9)
+        f.setLastModified(DATE + 60_000)
+        assertEquals(listOf("rainier"), PackSet.catalog(p.roots).map { it.name })
+        p.remove(a.id)
+        assertTrue(f.isFile)
+        repeat(3) { p.start(); p.begin() }
+        assertEquals(1, p.files.all().size)
+        p.assertReads()
+    }
+
+    /** What must not be taken now stays a pack: one that is still being downloaded, one that changes while it is hashed, one without a head. */
+    @Test
+    fun aPackThatIsNotAtRestStaysOne() {
+        val p = Phone("rest")
+        val f = p.put("rainier-outdoors.pmtiles")
+        val none = File(p.root, "packs/none-outdoors.pmtiles").also { it.writeText("half a head") }
+        p.busy += "rainier"
+        p.begin()
+        assertEquals(mapOf("none" to "none-outdoors.pmtiles: no header", "rainier" to PackMigration.DOWNLOADING), p.migration.kept)
+        p.busy.clear()
+        p.pace = { f.setLastModified(DATE + 2_000) }
+        p.migration.run()
+        assertEquals(setOf("none", "rainier"), p.migration.kept.keys)
+        assertTrue(p.files.all().isEmpty() && p.store.all().isEmpty())
+        p.pace = {}
+        repeat(2) { p.start(); p.begin() }
+        assertEquals(setOf("none"), p.migration.kept.keys)
+        assertTrue(none.isFile && !f.exists())
+        p.assertReads()
+    }
+
+    @Test
+    fun theRowsOfAMapFileNeverAskToOpenIt() {
+        val p = Phone("rows")
+        p.put("rainier-outdoors.pmtiles")
+        p.begin()
+        val a = p.area("rainier")
+        fun with(f: (FileAreas.Archive) -> FileAreas.Archive) = a.copy(archives = a.archives.map(f))
+        fun line(x: FileAreas.Area, percent: Int? = null) = OfflineMapList.fileLine(OfflineMapList.FileRow(x, percent))?.first
+        assertEquals("Tidying this map: 40%", line(a, 40))
+        assertEquals("Tidying this map", line(with { it.copy(first = null) }))
+        assertNull(line(with { it.copy(stays = FileAreas.Stays.CHANGED) })) // the store has it all
+        for (s in FileAreas.Stays.entries) assertFalse(line(with { it.copy(first = null, stays = s) })!!.contains("Open", ignoreCase = true), "$s")
+        assertEquals(OfflineMapList.MAP_FILE_PART, line(with { it.copy(lost = 1) }))
+        assertFalse("again" in OfflineMapList.fileComesBack(a, setOf(BlockLayer.MAP)))
+        assertFalse("open" in OfflineMapList.updateLoses(a, MapFiles.successorOf(a)))
+        assertEquals("Rainier, 45%. Nothing is downloaded.", filesText("Rainier", 45))
+        assertEquals("Rainier. Nothing is downloaded.", filesText("Rainier", null))
+        assertEquals("Nothing is downloaded.", filesText(null, null))
+    }
+
+    /** On the list: one record and one want in the place of all that named the pack, asked for by all of them, on. */
+    @Test
+    fun theAreaTakesThePacksPlaceOnTheList() {
+        val p = Phone("wants")
+        p.put("rainier-outdoors.pmtiles")
+        p.begin()
+        val r = MapFiles.recordOf(p.area("rainier"))
+        val older = r.copy(id = "a000000000000001", pack = "rainier", createdAt = 1, tripId = "t1")
+        val newer = r.copy(id = "a000000000000002", pack = "rainier", createdAt = 2, tripId = "t2", off = true)
+        val other = r.copy(id = "a000000000000003", pack = "other", createdAt = 3)
+        val all = withPackAs(listOf(older, other, newer), "rainier", r)
+        assertEquals(listOf(other.id to null, r.id to "t2"), all.map { it.id to it.tripId })
+        assertEquals(all, withPackAs(all, "rainier", r)) // again after a kill
+        fun want(id: String, pack: String, at: Long, vararg asks: Ask) = Want(id, pack, at, asks.toList(), pack = pack, flags = WantFlags(off = true))
+        val book = WantBook(Random(1))
+        book.adopt(WantStore(wants = listOf(want("w1", "rainier", 1, Ask.USER), want("w2", "other", 1, Ask.USER), want("w3", "rainier", 2, Ask.trip("t2")))))
+        repeat(2) {
+            book.packBecomes("rainier", r.id, r.pack!!)
+            book.sync(listOf(r))
+            val w = book.store.wants.single { it.pack == r.pack }
+            assertEquals("w3", w.id)
+            assertEquals(setOf(Ask.USER, Ask.trip("t2")), w.asks.toSet())
+            assertFalse(w.flags.off)
+            assertTrue(book.store.wants.none { it.pack == "rainier" })
+        }
+        assertTrue(book.store.wants.any { it.pack == "other" })
+        // An older app reads a record of a map that it has no file of.
+        assertEquals(r.pack, Areas.Record.parse(r.json()).pack)
+        assertTrue(FileAreas.isMount(r.pack))
+    }
+
+    private companion object {
+        const val DATE = 1_700_000_000_000
+        val BOX = PackBounds(-122.5, 46.5, -121.5, 47.0)
+    }
+}

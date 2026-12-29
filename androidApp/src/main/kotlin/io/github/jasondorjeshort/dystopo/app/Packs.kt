@@ -162,7 +162,7 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
     }
 
     /** T585: the archives of a file's area ([io.github.jasondorjeshort.dystopo.app.packs.FileAreas]), opened beside the packs under a name no pack can have. */
-    class Mount(val name: String, val dem: Archive?, val vector: Archive?) {
+    class Mount(val name: String, val dem: Archive?, val vector: Archive?, /** T587: the pack it was, whose place as the primary one it keeps. */ val pack: String? = null) {
         /** [open] gives the pack under its label; [file] names it, there or not. */
         class Archive(val file: File, val open: (String) -> Pack)
     }
@@ -334,11 +334,14 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
             )
         }
 
+        /** T587: whether a file in a packs folder belongs to an area ([io.github.jasondorjeshort.dystopo.app.packs.FileAreas.claims]): then it is of no pack. */
+        @Volatile var claimed: (File) -> Boolean = { false }
+
         /** Every pack in [roots] (`<root>/packs/`), the first root winning when a file name repeats. */
         fun catalog(roots: List<File>): List<PackFiles> {
             val files = LinkedHashMap<String, File>()
             for (root in roots) {
-                File(root, PACKS_DIR).listFiles()?.filter { it.isFile }?.forEach { f -> if (f.name !in files) files[f.name] = f }
+                File(root, PACKS_DIR).listFiles()?.filter { it.isFile && !claimed(it) }?.forEach { f -> if (f.name !in files) files[f.name] = f }
             }
             return PackNames.group(files.keys).map { set -> PackFiles(set.name, set.dem?.let(files::get), set.vector?.let(files::get)) }
         }
@@ -386,7 +389,9 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
         fun open(roots: List<File>, skip: Set<String> = emptySet(), off: Set<String> = offNames(roots), mounts: List<Mount> = emptyList()): PackSet {
             val onPhone = catalog(roots).filter { it.name !in skip }
             val packs = onPhone.filter { it.name !in off } // T342
-            val stored = PackNames.chooseActive(packs.map { PackFileSet(it.name, it.dem?.name, it.vector?.name) }, storedActive(roots))
+            val active = storedActive(roots)
+            val was = mounts.firstOrNull { m -> m.pack != null && m.pack == active && m.dem != null && packs.none { it.name == active } } // T587: the primary pack is an area by now
+            val stored = if (was != null) null else PackNames.chooseActive(packs.map { PackFileSet(it.name, it.dem?.name, it.vector?.name) }, active)
             val glyphs = roots.map { File(it, "glyphs") }.firstOrNull { it.isDirectory }
             val failed = HashMap<File, String>() // T352: why an archive stayed closed
             fun open(file: File?, label: String, by: (String, File) -> Pack = { l, f -> Pack(l, f) }): Pack? {
@@ -424,9 +429,9 @@ class PackSet(val regions: List<Region>, val glyphDir: File?, val name: String? 
                 val osm = m.vector?.let { a -> open(a.file, "osm") { l, _ -> a.open(l) } }
                 val none = dem == null && osm == null
                 for ((a, label) in listOf(m.dem to "dem", m.vector to "osm")) a?.let { failed[it.file]?.let { why -> notOpened += NotOpened(m.name, label, a.file.name, why, none) } }
-                if (none) null else Region(m.name, dem, osm, primary = false)
+                if (none) null else Region(m.name, dem, osm, primary = m === was && dem != null)
             }
-            val primary = stored?.takeIf { s -> regions.any { it.name == s && it.dem != null } } ?: (regions + filed).firstOrNull { it.dem != null }?.name
+            val primary = filed.firstOrNull { it.primary }?.name ?: stored?.takeIf { s -> regions.any { it.name == s && it.dem != null } } ?: (regions + filed).firstOrNull { it.dem != null }?.name
             // T264: the world overview, from the first root only (where the copy puts it); absent until the first start's copy lands.
             val world = roots.firstOrNull()?.let { File(it, WORLD_FILE) }?.takeIf { it.isFile }?.let { open(it, WORLD_NAME) }
             roots.firstOrNull()?.let { File(it, WORLD_FILE) }?.let { f -> failed[f]?.let { notOpened += NotOpened(WORLD_NAME, "osm", f.name, it, dropped = true) } }
