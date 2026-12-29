@@ -526,7 +526,7 @@ class AreasPart(unittest.TestCase):  # T610 (2) and (3)
     def test_the_scenario_starts_the_sweeps_server(self):  # T621
         with open(os.path.join(here, "areas-scenario.ps1"), encoding="utf-8") as f:
             text = f.read()
-        for name in ("Get-AreasServer", "Find-AreasCache", "Assert-AreasCache", "Find-PiecesState", "Wait-MapPieces"):
+        for name in ("Get-AreasServer", "Find-AreasCache", "Assert-AreasCache", "Complete-AreasElevation", "Find-PiecesState", "Wait-MapPieces"):
             self.assertIn(f"'{name}'", text)
             self.assertIn(f"function {name}(", self.src)
 
@@ -567,6 +567,7 @@ class AreasPart(unittest.TestCase):  # T610 (2) and (3)
         self.assertLess(start.index("Assert-AreasCache $py $areasCache"), start.index("Start-Server 'areas-server'"), "T621")
         self.assertLess(start.index("Start-Server 'areas-server'"), start.index("/version"))
         self.assertLess(start.index("/version"), start.index("Wait-MapPieces"))
+        self.assertLess(start.index("Wait-MapPieces"), start.index("Complete-AreasElevation $py $areasCache"), "T621")
         part = self.src[self.src.index("$null = Part 'areas' {"):self.src.index("# end T571\n        Stop-Server 'device-server'")]
         self.assertLess(part.index("$as = Start-AreasServer"), part.index("tools/areas-part.py"))
         self.assertIn("'--server', $as.phone", part)

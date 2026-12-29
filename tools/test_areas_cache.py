@@ -113,6 +113,21 @@ class Make(Folders):
         self.assertEqual((s["elevation"], s["ok"]), (1, True), "what is not there is rendered")
 
 
+    def test_the_elevation_that_is_not_there_is_asked_of_the_server(self):
+        cache.put(os.path.join(self.set, "live", "best-v2", "13", "1", "2.png"), b"x")
+        urls = []
+
+        def get(url, timeout):
+            urls.append(url)
+            if url.endswith("/13/1/4.png"):
+                raise urllib.error.HTTPError(url, 500, "no", {}, None)
+            r = io.BytesIO(b"png")
+            r.status = 200
+            return r
+        r = cache.render(self.set, "http://s", [(13, 1, 2), (13, 1, 3), (13, 1, 4)], get)
+        self.assertEqual((sorted(urls), r["asked"], r["rendered"], r["notGiven"]), (["http://s/dem/13/1/3.png", "http://s/dem/13/1/4.png"], 2, 1, ["13/1/4"]))
+
+
 class Check(Folders):
     def said(self, *argv):
         out = io.StringIO()
@@ -150,6 +165,16 @@ class Listing(unittest.TestCase):
         lines = ["10:00:00 200 GET /osm/14/1/2.pbf?k=1 pack 10", "10:00:00 200 GET /osm/14/1/3.pbf pack+openfreemap 10", "10:00:00 500 GET /osm/14/1/4.pbf - b'x'",
                  "10:00:00 200 GET /dem/13/5/6.png 3dep13 9", "10:00:00 404 GET /dem/13/5/7.png none 9", "10:00:00 200 POST /areas - 9", "10:00:00 200 GET /version - 9"]
         self.assertEqual(cache.asked(lines), ({(14, 1, 3), (14, 1, 4)}, {(13, 5, 6)}))
+
+    def test_what_is_counted_before_a_step(self):  # route-pieces and server-pieces were skipped, and green, for want of these
+        spec = importlib.util.spec_from_file_location("areas_part_for_cache", os.path.join(here, "areas-part.py"))
+        part = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(part)
+        box = part.tiles_box(11, 330, 720, 331, 721)
+        lines = [f"10:00:00 200 GET /live/sources?bbox={box}&dz=0&oz=11 - 9", "10:00:00 200 GET /osm/11/330/720.pbf pack 10"]
+        self.assertEqual(cache.asked(lines), ({(11, 330, 721), (11, 331, 720), (11, 331, 721)}, set()), "not what an offline map gives whole")
+        self.assertEqual(cache.asked([f"10:00:00 200 GET /live/sources?bbox={box}&dz=11&oz=0 - 9"])[1], {(11, x, y) for x in (330, 331) for y in (720, 721)})
+        self.assertEqual(cache.asked([f"10:00:00 200 GET /live/sources?bbox={box}&dz=12&oz=11 - 9"]), (set(), set()), "the app's own question about a view")
 
     def test_packed(self):
         self.assertEqual(cache.packed([(14, 2, 7), (14, 2, 5), (14, 2, 6), (14, 3, 9), (11, 0, 0)]), {"11": "0:0", "14": "2:5-7 3:9"})

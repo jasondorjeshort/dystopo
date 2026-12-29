@@ -8,7 +8,8 @@
 # The app under test is the one on the emulator. -Record <file> puts tools/areas-cache.py's recorder (-ServerPort + 1) between the two, for
 # making the list of tiles again; -Cache <folder> takes another tile cache unchecked, which a recording of a new step needs.
 # In -Out: areas.json and the frames, server.log, server.err.log; after a failure also logcat.txt and stats.json, what the app and the
-# server saw. Exit code: areas-part.py's (0 when every step is ok), 1 when the server did not start. It stops only what it started, by PID.
+# server saw. Exit code: areas-part.py's (0 when every step is ok), 1 when
+# the server did not start, 3 when a step of -Steps was skipped. It stops only what it started, by PID.
 param(
     [string]$Steps = $env:AREAS_STEPS,
     [string]$Serial = $env:VERIFY_SERIAL,
@@ -34,7 +35,7 @@ if (-not $DataDir) { $DataDir = Join-Path $main 'out' }
 if (-not $env:DYSTOPO_CACHE) { $env:DYSTOPO_CACHE = Join-Path $main 'cache' }
 
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'sweep.ps1'), [ref]$null, [ref]$null)
-foreach ($name in 'Get-AreasServer', 'Find-AreasCache', 'Assert-AreasCache', 'Find-PiecesState', 'Wait-MapPieces') {
+foreach ($name in 'Get-AreasServer', 'Find-AreasCache', 'Assert-AreasCache', 'Complete-AreasElevation', 'Find-PiecesState', 'Wait-MapPieces') {
     $f = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $f) { throw "tools\sweep.ps1 has no $name" }
     . ([scriptblock]::Create($f.Extent.Text))
@@ -65,7 +66,7 @@ try {
     }
     if (-not $up) { Write-Output "the server did not answer on port $ServerPort (server.err.log)"; exit 1 }
     $v = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 "http://127.0.0.1:$ServerPort/version").Content
-    Write-Output "server version: $v; tile cache $Cache; $(Wait-MapPieces $ServerPort 'rainier-outdoors.pmtiles' 300)"
+    Write-Output "server version: $v; tile cache $Cache; $(Wait-MapPieces $ServerPort 'rainier-outdoors.pmtiles' 300); $(Complete-AreasElevation $Python $Cache $ServerPort)"
     $phone = $as.phone
     if ($Record) {
         $started += Start-Process -FilePath $Python -ArgumentList "-I tools/areas-cache.py record --port $($ServerPort + 1) --to http://127.0.0.1:$ServerPort --log `"$Record`"" -PassThru -WindowStyle Hidden `
@@ -77,6 +78,11 @@ try {
     if ($Steps) { $argv += @('--steps', ($Steps -replace '\s+', ',')) } # a list typed without quotes comes with blanks
     & $Python $argv
     $code = $LASTEXITCODE
+    if ($code -eq 0 -and $Steps) { # areas-part.py is green with a step that it skipped: here it was asked for by name
+        $skipped = @((Get-Content -Raw -Encoding UTF8 (Join-Path $Out 'areas.json') | ConvertFrom-Json).steps | Where-Object { $_.skipped })
+        foreach ($s in $skipped) { Write-Output "$($s.step) was not run: $($s.skipped)" }
+        if ($skipped.Count) { $code = 3 }
+    }
     if ($code -ne 0) {
         # what the app and the server saw, before both are gone
         try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 "http://127.0.0.1:$ServerPort/stats").Content | Out-File -Encoding utf8 (Join-Path $Out 'stats.json') } catch { Write-Output "stats: $($_.Exception.Message)" }

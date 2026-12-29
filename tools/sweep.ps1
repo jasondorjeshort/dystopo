@@ -866,6 +866,10 @@ function Assert-AreasCache([string]$python, [string]$dir) { # refuses in areas-c
     if (-not $set) { throw "refused: tools/areas-cache.py check said nothing about $dir" }
     if (-not $set.ok) { throw "refused: $($set.why)" }
 }
+function Complete-AreasElevation([string]$python, [string]$dir, [int]$port) { # what the set has no rendered elevation of, this server makes now: a step counts it as lacking
+    $r = try { "$(& $python -I tools/areas-cache.py render --dir $dir --server "http://127.0.0.1:$port")" | ConvertFrom-Json } catch { $null }
+    if ($r) { "elevation: $($r.rendered) tile(s) made in $($r.seconds) s, $($r.asked - $r.rendered) not given" } else { 'the elevation tiles were not asked for' }
+}
 function Get-AreasServer([int]$port, [string]$packDir, [string]$outDir, [string]$cacheDir) {
     $dead = (@('https', 'http') | ForEach-Object { "-D$_.proxyHost=127.0.0.1 -D$_.proxyPort=9" }) -join ' '
     [ordered]@{ name = 'areas-server'; port = $port; phone = "http://10.0.2.2:$port"
@@ -2302,7 +2306,8 @@ try {
             # Asked once, it knows from its own copy which build of the vector map it holds; until then it reports every tile as lacking.
             $held = try { "$(((Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 "http://127.0.0.1:$($as.port)/version").Content | ConvertFrom-Json).osm)" } catch { '' }
             $pieces = Wait-MapPieces $as.port 'rainier-outdoors.pmtiles' 300
-            $script:partNote = "server $($as.phone) of its own (devtool of $($script:devtoolBuilt), cut off from the public map host; $(if ($held) { "map $held" } else { 'its /version names no map' }); $pieces)"
+            $heights = Complete-AreasElevation $py $areasCache $as.port # T621
+            $script:partNote = "server $($as.phone) of its own (devtool of $($script:devtoolBuilt), cut off from the public map host; $(if ($held) { "map $held" } else { 'its /version names no map' }); $pieces; $heights)"
             $as
         }
         $null = Part 'areas' {

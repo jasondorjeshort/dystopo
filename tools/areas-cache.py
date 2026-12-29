@@ -7,6 +7,7 @@ nothing of it. So the steps' server has a cache of its own, pinned to one versio
 
     python -I tools/areas-cache.py make  [--dir D] [--from CACHE ...] [--version V] [--no-fetch] [--no-elevation]
     python -I tools/areas-cache.py check [--dir D]
+    python -I tools/areas-cache.py render --server http://127.0.0.1:Q [--dir D]        # the server that has D as its tile cache
     python -I tools/areas-cache.py record --port P --to http://127.0.0.1:Q --log F     # between the emulator and a server
     python -I tools/areas-cache.py list --log F [--log F2 ...] [--add]
 
@@ -14,20 +15,23 @@ nothing of it. So the steps' server has a cache of its own, pinned to one versio
   checkout's; only read) and asks the public host for what is not there: one request at a time, with the devtool's User-Agent. The
   version is the set's own if there is one, else the one of which the other caches hold the most of the list, else the host's current
   one; so it is too when the host has given up the version and tiles of it are lacking. Run again, it completes the set.
-- Rendered elevation (`live/`) is copied where the other cache has it. A tile that is not there is no fault: the server renders it.
+- Rendered elevation (`live/`) is copied where the other cache has it. A tile that is not there is no fault of the set: `render`, before the
+  steps, has the server make it, and it stays. A few tiles far from the steps' circles are never made (their source is not reachable).
 - `check` prints `version`, `tiles` (of the list, held), `missing` and `ok`; exit 1 when the set is absent or incomplete, with the command
   to run in `why` and how many tiles that asks the public host for (`toFetch`).
 - `record` and `list` make the list again: the steps run against `record`'s port, and `list` keeps each map tile that the server's own
-  offline maps did not give whole, and each elevation tile they did not give. A new step or circle needs this (`--add` keeps the old ones).
+  offline maps did not give whole, and each elevation tile they did not give, asked for or counted before a step. A new step or circle needs this (`--add` keeps the old ones).
 
 Each command prints one JSON object (`record` one line per request to its log). A link into another cache is never made.
 """
 import argparse
+import concurrent.futures
 import contextlib
 import gzip
 import http.client
 import http.server
 import json
+import math
 import os
 import re
 import shutil
@@ -99,20 +103,24 @@ def map_file(cache, version, t):
     return os.path.join(cache, "openfreemap", version, str(t[0]), str(t[1]), f"{t[2]}.pbf")
 
 
+def unrendered(folder, elevation):
+    """Those of [elevation] that [folder] has no rendered tile of."""
+    live = os.path.join(folder, "live")
+    kinds = os.listdir(live) if os.path.isdir(live) else []
+    return [t for t in elevation if not any(os.path.isfile(os.path.join(live, k, str(t[0]), str(t[1]), f"{t[2]}.png")) for k in kinds)]
+
+
 def state(folder, tiles, elevation=()):
     """What [folder] holds of the list, and in `why` the sentence for one who cannot start: None when it is whole."""
     version, _ = described(folder)
     missing = [t for t in tiles if not version or not os.path.isfile(map_file(folder, version, t))]
-    live = os.path.join(folder, "live")
-    kinds = os.listdir(live) if os.path.isdir(live) else []
-    held = sum(any(os.path.isfile(os.path.join(live, k, str(z), str(x), f"{y}.png")) for k in kinds) for z, x, y in elevation)
     why = None
     if not version:
         why = f"there is no set of map tiles for the areas steps in {folder}"
     elif missing:
         why = f"the set of map tiles for the areas steps in {folder} (version {version}) lacks {len(missing)} of {len(tiles)}, such as {'/'.join(map(str, missing[0]))}"
     return {"dir": folder, "version": version, "tiles": len(tiles) - len(missing), "missing": len(missing), "missingTiles": ["/".join(map(str, t)) for t in missing[:10]],
-            "elevation": held, "elevationListed": len(elevation), "ok": why is None, "why": why and f"{why}. Make it with: {MAKE}"}
+            "elevation": len(elevation) - len(unrendered(folder, elevation)), "elevationListed": len(elevation), "ok": why is None, "why": why and f"{why}. Make it with: {MAKE}"}
 
 
 def put(path, data):
@@ -226,14 +234,44 @@ def make(folder, sources, tiles, elevation=(), version=None, host=None):
 ASKED = re.compile(r"^\S+ (\d+) GET /(osm|dem)/(\d+)/(\d+)/(\d+)\.(?:pbf|png)\S* (\S+)")
 
 
+def render(folder, server, elevation, get=urllib.request.urlopen, at_once=4):
+    """Asks [server], whose tile cache is [folder], for the listed elevation that is not rendered yet. A step counts such a tile as lacking."""
+    def one(t):
+        try:
+            with get(f"{server}/dem/{t[0]}/{t[1]}/{t[2]}.png", timeout=600) as r:
+                return r.status == 200 and bool(r.read())
+        except OSError:
+            return False
+    todo, start = unrendered(folder, elevation), time.time()
+    with concurrent.futures.ThreadPoolExecutor(at_once) as pool:
+        given = list(pool.map(one, todo))
+    return {"asked": len(todo), "rendered": sum(given), "notGiven": ["/".join(map(str, t)) for t, ok in zip(todo, given) if not ok][:20], "seconds": round(time.time() - start, 1)}
+
+
+COUNTED = re.compile(r"^\S+ 200 GET /live/sources\?bbox=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)&dz=(\d+)&oz=(\d+) ")
+
+
+def boxed(z, w, s, e, n):
+    """The tiles of zoom [z] that a box touches."""
+    def at(lon, lat):
+        return int((lon + 180) / 360 * (1 << z)), int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * (1 << z))
+    (x0, y0), (x1, y1) = at(w, n), at(e, s)
+    return {(z, x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)}
+
+
 def asked(lines):
-    """({map tiles}, {elevation tiles}) of a record's [lines] that the server's own offline maps did not give whole."""
-    out = {"osm": set(), "dem": set()}
+    """({map tiles}, {elevation tiles}) of a record's [lines] that the server's own offline maps did not give whole. With them those that areas-part.py
+    counts before a step (`GET /live/sources` for one layer alone; the app asks for both): a step is skipped, and green, when one of them is lacking."""
+    out, whole = {"osm": set(), "dem": set()}, {"osm": set(), "dem": set()}
     for line in lines:
-        m = ASKED.match(line)
-        if m and m.group(6) != "pack" and not (m.group(2) == "dem" and m.group(6) == "none"):
-            out[m.group(2)].add(tuple(int(m.group(i)) for i in (3, 4, 5)))
-    return out["osm"], out["dem"]
+        m, c = ASKED.match(line), COUNTED.match(line)
+        if m and not (m.group(2) == "dem" and m.group(6) == "none"):
+            (whole if m.group(6) == "pack" else out)[m.group(2)].add(tuple(int(m.group(i)) for i in (3, 4, 5)))
+        if c and "0" in c.groups()[4:]:
+            for kind, z in (("dem", int(c.group(5))), ("osm", int(c.group(6)))):
+                if z:
+                    out[kind] |= boxed(z, *(float(v) for v in c.groups()[:4]))
+    return out["osm"] - whole["osm"], out["dem"] - whole["dem"]
 
 
 def recorder(port, to, log):
@@ -288,10 +326,11 @@ def shared():
 def main(argv=None):
     a = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = a.add_subparsers(dest="cmd", required=True)
-    for name in ("make", "check"):
+    for name in ("make", "check", "render"):
         s = sub.add_parser(name)
         s.add_argument("--dir", default=SET)
         s.add_argument("--list", default=LIST)
+    sub.choices["render"].add_argument("--server", required=True)
     s = sub.choices["make"]
     s.add_argument("--from", dest="sources", action="append", help="a tile cache to copy from (default: the shared one); may be given again")
     s.add_argument("--version", help="the public map's version to pin")
@@ -323,6 +362,9 @@ def main(argv=None):
         return 0
     tiles, elevation = listed(o.list)
     o.dir, did = os.path.abspath(o.dir), {}
+    if o.cmd == "render":
+        print(json.dumps(render(o.dir, o.server, elevation)))
+        return 0
     if o.cmd == "make":
         try:
             did = make(o.dir, o.sources or [shared()], tiles, () if o.no_elevation else elevation, o.version, None if o.no_fetch else Host())
