@@ -45,7 +45,8 @@ ui = _load("android_firstrun", "android-firstrun.py")
 LONGMIRE = (46.7500, -121.8120)
 UPHILL = (46.7672, -121.7926)  # by the Wonderland Trail, inside the area
 RADIUS_M = 5000
-LATE_MS = 12_000
+LATE_MS, LATE_TILES = 12_000, 3
+REST_S = 90
 NAME = "T586 Longmire"
 OWN = "T586 own"  # B's own area around UPHILL: Longmire is in it, and ground beyond A's
 OWN_RADIUS_M = 4000
@@ -135,6 +136,36 @@ def tile_story(lines):
     return out
 
 
+def tile_of(at, z):
+    n, la = 1 << z, math.radians(at[0])
+    return int((at[1] + 180) / 360 * n), int((1 - math.asinh(math.tan(la)) / math.pi) / 2 * n)
+
+
+def came_late(hold, seconds, story, at, z):
+    """Problems, unless [hold]'s tiles were contours in the view of [at] at [z], each held its whole time and then answered, and the map waited for them."""
+    bad = []
+    if (len(set(hold["paths"])), hold["held"], hold["left"], hold["ended"]) != (LATE_TILES, LATE_TILES, 0, LATE_TILES):
+        bad.append(f"{len(set(hold['paths']))} contour tiles were held back, {hold['ended']} answers to the end, not {LATE_TILES}")
+    x0, y0 = tile_of(at, z)
+    for p in hold["paths"]:
+        m = re.match(rf"/contours/{z}/(\d+)/(\d+)\.", p)
+        if not m or abs(int(m[1]) - x0) > 1 or abs(int(m[2]) - y0) > 2:
+            bad.append(f"held back, and no contour tile of the view: {p}")
+        last = story.get(p) or {}
+        if last.get("status") != 200:
+            bad.append(f"the held tile {p} was last answered {last.get('status')}")
+    if not LATE_MS / 1000 <= seconds < REST_S:
+        bad.append(f"the map was at rest {seconds} s after the camera moved: not between the hold's {LATE_MS / 1000:g} s and {REST_S} s")
+    return bad
+
+
+def lost_tiles(log):
+    """MapLibre's lines in the phone's [log] on tiles that timed out or were not loaded; also a log that lost its start."""
+    lines = log.splitlines()
+    out = [] if any("DystopoServer" in x and "listening on" in x for x in lines) else ["the phone's log does not go back to the app's start"]
+    return out + [x.strip() for x in lines if "Mbgl" in x and re.search(r"temporary error: .*(timeout|timed out)|Failed to load tile", x)]
+
+
 def not_drawn(p):
     """What docs/findings/2026-12-24-maplibre-stops-drawing-before-the-picture-is-whole.md asks for, read before anything asks for a frame."""
     h = p.ask("/health?repair=0")
@@ -152,12 +183,12 @@ def not_drawn(p):
     return out["map"] or {}
 
 
-def drawn(p, timeout=90):
-    """The map at rest, by the app's own doing: these looks ask for no frame. Seconds; else what it waits for, and not_drawn's files beside the output."""
+def drawn(p, timeout=REST_S, since=None):
+    """The map at rest, by the app's own doing: these looks ask for no frame. Seconds (from [since], else from now); else what it waits for, and not_drawn's files beside the output."""
     t0 = time.time()
     try:
         until("the map drawn", lambda: (p.ask("/health?repair=0").get("map") or {}).get("idle"), timeout)
-        return round(time.time() - t0, 1)
+        return round(time.time() - (since or t0), 1)
     except RuntimeError as e:
         m = not_drawn(p)
         keys = ("notIdleBecause", "pendingTiles", "animating", "fullyLoaded", "lastFrameFully", "msSinceCamera", "msSinceTile", "msSinceFrame")
@@ -303,15 +334,15 @@ def using(a, b, link, r):
             r["frames"].append(b.frame(f"{b.prefix}b-map-z{z}"))
         # A phone too busy to make a tile within the 10 s that MapLibre waits by itself: the tile is late, not lost.
         b.ask("/cache/clear", "POST")
-        b.ask(f"/debug/map/hold?kind=contours&ms={LATE_MS}&count=3", "POST")
+        b.ask(f"/debug/map/hold?kind=contours&z=15&ms={LATE_MS}&count={LATE_TILES}", "POST")
+        moved = time.time()
         b.ask(f"/camera?lat={UPHILL[0]}&lon={UPHILL[1]}&zoom=15", "POST")
         try:
-            r["drawnS"]["late tiles"] = drawn(b)
+            r["drawnS"]["late tiles"] = drawn(b, since=moved)
         finally:
             r["held"] = b.ask("/debug/map/hold")["hold"]
             b.ask("/debug/map/hold?ms=0", "POST")
-        if not r["held"]["held"]:
-            bad.append("no contour tile was held back, so a late one was not seen")
+        bad += came_late(r["held"], r["drawnS"]["late tiles"], tile_story(b.ask("/stats/requests?limit=4096").get("lines") or []), UPHILL, 15)
         time.sleep(2)
         r["frames"].append(b.frame(f"{b.prefix}b-map-late-tiles"))
         j = b.ask(f"/route?from={LONGMIRE[0]},{LONGMIRE[1]}&to={UPHILL[0]},{UPHILL[1]}&mode=hike&wait=300000", "POST", 330)
@@ -326,7 +357,10 @@ def using(a, b, link, r):
         r["frames"].append(b.frame(b.prefix + "b-offline-maps"))
         b.ask("/areas/ui?open=0", "POST")
     finally:
+        r["lost"] = lost_tiles(b.taps.adb("logcat", "-d", check_ok=False))  # restart cleared the log
         fx.network(b.dev, True)
+    if r["lost"]:
+        bad.append(f"{len(r['lost'])} lines on tiles not loaded: {r['lost'][:3]}")
     if not rec or rec.get("state") != "done":
         bad.append(f"the area's record on B: {r['record']}")
     if not r.get("hikeM") or not 1500 < r["hikeM"] < 8000:

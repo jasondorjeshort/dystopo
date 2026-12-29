@@ -41,6 +41,27 @@ story = tp.tile_story([line("/contours/14/2647/5779.pbf", 503, "a"), line("/heal
 assert list(story) == ["/contours/14/2647/5779.pbf"] and (story["/contours/14/2647/5779.pbf"]["status"], story["/contours/14/2647/5779.pbf"]["answers"]) == (200, 2)
 
 
+# The view by the Wonderland Trail at z15, in tile 15/5298/11556.
+X, Y = tp.tile_of(tp.UPHILL, 15)
+paths = [f"/contours/15/{X}/{Y}.pbf", f"/contours/15/{X}/{Y + 1}.pbf", f"/contours/15/{X - 1}/{Y}.pbf"]
+hold = {"held": 3, "left": 0, "ended": 3, "paths": paths}
+answers = tp.tile_story([line(p, 200, "a") for p in paths])
+late = lambda s=14.2, story=answers, **k: tp.came_late({**hold, **k}, s, story, tp.UPHILL, 15)
+assert late() == []
+assert late(held=2, left=1, ended=2, paths=paths[:2]) and late(ended=2), "not all three, or one not to the end"
+assert late(3.0) and late(90.0), "the map did not wait for them, or for too long"
+assert len(late(paths=paths[:2] + ["/contours/11/331/722.pbf"])) == 2, "another zoom's, and not answered"
+assert late(story=tp.tile_story([line(p, 503, "a") for p in paths]))
+
+start = "12-29 13:57:34.972  4716  4716 I DystopoServer: listening on 127.0.0.1:40279\n"
+assert tp.lost_tiles(start + "12-29 13:57:52.833  1258  1258 D DeviceSearchAlg: search timeout = %d200\n") == []
+assert len(tp.lost_tiles(start + """12-29 13:57:52.189  4716  4958 D Mbgl-HttpRequest: Request failed due to a temporary error: timeout
+12-29 13:57:52.446  4716  4951 D Mbgl-HttpRequest: Request failed due to a temporary error: Read timed out
+12-29 13:57:52.354  4716  4875 E Mbgl    : {RenderThread 91}[Style]: Failed to load tile 11/331/722=>11 for source contours: timeout
+""")) == 3
+assert len(tp.lost_tiles("")) == 1, "a log without its start proves nothing"
+
+
 def altered(change):
     o = copy.deepcopy(good)
     change(o)

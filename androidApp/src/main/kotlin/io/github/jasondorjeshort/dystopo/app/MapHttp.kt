@@ -4,6 +4,7 @@ import okhttp3.Call
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import org.maplibre.android.module.http.HttpRequestUtil
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -38,25 +39,32 @@ internal object MapHttp {
 
     // ---- debug builds: answers held back, so a slow phone can be had on a fast one ----
 
-    /** The next [count] answers of [kind] (`contours`, `dem`, `osm`, ...) wait [ms] each. */
-    class Hold(val kind: String, val ms: Long, count: Int) {
+    /** The next [count] answers of [kind] (`contours`, `dem`, `osm`, ...), of zoom [z] alone if given, wait [ms] each. */
+    class Hold(val kind: String, val ms: Long, count: Int, val z: Int? = null) {
         private val left = AtomicInteger(count)
-        val held = AtomicInteger()
+        private val paths = CopyOnWriteArrayList<String>()
+        private val ended = AtomicInteger()
 
         fun takes(path: String): Boolean {
-            if (!path.startsWith("/$kind/") || left.getAndUpdate { if (it > 0) it - 1 else 0 } <= 0) return false
-            held.incrementAndGet()
+            if (!path.startsWith(if (z == null) "/$kind/" else "/$kind/$z/") || left.getAndUpdate { if (it > 0) it - 1 else 0 } <= 0) return false
+            paths += path
             return true
         }
 
-        fun json(): Map<String, Any?> = linkedMapOf("kind" to kind, "ms" to ms, "left" to left.get(), "held" to held.get())
+        fun back(path: String) {
+            if (!takes(path)) return
+            Thread.sleep(ms)
+            ended.incrementAndGet()
+        }
+
+        /** `ended`: how many of the `held` have waited their whole time. */
+        fun json(): Map<String, Any?> = linkedMapOf("kind" to kind, "z" to z, "ms" to ms, "left" to left.get(), "held" to paths.size, "ended" to ended.get(), "paths" to paths.toList())
     }
 
     @Volatile var hold: Hold? = null
 
     /** Called by the server's worker before it answers [path]. */
     fun holdBack(path: String) {
-        val h = hold ?: return
-        if (h.takes(path)) Thread.sleep(h.ms)
+        hold?.back(path)
     }
 }

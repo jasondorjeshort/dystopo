@@ -69,8 +69,8 @@ class HttpError(val status: Int, message: String) : Exception(message)
  * OSM layer used to land 4 to 5 s after the contours because generation filled the tile pool. With
  * `genThreads` 0 everything goes to the tile pool as before. A generation request whose client has gone by the time a worker takes it is
  * dropped unanswered (MapLibre cancels tiles that left the view). One that is already generating is
- * finished and cached even if the client goes: under load MapLibre also gives up on slow requests and
- * asks again, and stopping those threw the work away each time (a debug cold start never settled).
+ * finished and cached even if the client goes: under load MapLibre also dropped slow requests and
+ * asked again, and stopping those threw the work away each time (a debug cold start never settled).
  * Every pool records how long its requests waited in the queue and how long they ran ([poolStats],
  * `/stats` `server.pools`).
  *
@@ -79,7 +79,7 @@ class HttpError(val status: Int, message: String) : Exception(message)
  * pool that grows to [waitThreads] workers and queues nothing, so they never hold the fixed tile and generation
  * workers. On a cold direct view the eight tile workers all waited on DEM renders and the three generation
  * workers on contour DEM, so OpenFreeMap tiles and the other contour tiles queued for up to 9 s and some
- * passed MapLibre's 10 s timeout. The work itself stays bounded where it runs (render, range and generation
+ * passed the 10 s that MapLibre's client waited then (T586: [MapHttp] waits longer). The work itself stays bounded where it runs (render, range and generation
  * permits). When every wait worker is busy a request takes the pool it would have taken before.
  *
  * Guards against misbehaving clients (`tools/android-probe.py` exercises each one):

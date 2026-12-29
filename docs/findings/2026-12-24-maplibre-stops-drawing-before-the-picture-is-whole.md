@@ -58,6 +58,10 @@ was in flight, ten had landed, and none waited to be started; the app asks for a
 still missed is not known: the request log and the tiles' answers were not saved. Three more offline views (one of them this view with an area under it) were whole within 3 to 4 s.
 What waited on that view, an elevation refresh for a tile that had landed, no longer does (`BehindHold.View.refreshDue`: 3 s with nothing coming, 20 s at most).
 
+**One proven way to such a picture, mended** (T586, 2026-12-29). A tile that the app's server did not answer within 10 s timed out in MapLibre's client, and MapLibre does not ask
+again for it while it stays in view: the picture stays partial with nothing pending, and no frame makes it whole. The app now waits 120 s (`MapHttp.kt`). The three hung starts above
+had every tile answered, so they are not explained by it; whether the offline view was such a one cannot be told any more. See `2026-12-29-no-tile-was-answered-for-11-s-after-a-cold-start-offline.md`.
+
 **Seen beside it, and left.** Tiles that landed for one view and were not yet drawn when the camera moved on are drawn once the next view is whole. They join that view's
 own refresh where it fetches elevation behind itself; where it does not, its elevation and contours are made once more with nothing changed, as in v0.1.60.
 Leaving that out means comparing every drawn tile's copy before a refresh and remembering the tiles out of view, at the risk of one left undrawn.

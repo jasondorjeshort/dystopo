@@ -47,6 +47,14 @@ class MapHttpTest {
         assertTrue(h.takes("/contours/14/2647/5779.pbf"))
         assertTrue(h.takes("/contours/14/2648/5779.pbf"))
         assertFalse(h.takes("/contours/14/2648/5778.pbf"))
-        assertEquals(2, h.held.get())
+        assertEquals(listOf(0, 2, 0), listOf("left", "held", "ended").map { h.json()[it] })
+    }
+
+    @Test
+    fun aHoldOfOneZoomSaysWhatItHeldToTheEnd() {
+        val h = MapHttp.Hold("contours", 1, 2, z = 15)
+        h.back("/contours/11/331/722.pbf")
+        h.back("/contours/15/5298/11555.pbf")
+        assertEquals(listOf<Any?>(1, 1, listOf("/contours/15/5298/11555.pbf")), listOf("left", "ended", "paths").map { h.json()[it] })
     }
 }
