@@ -4,6 +4,10 @@ One line per merged task, newest first, grouped by release (the Phase 0 log in [
 
 ## Unreleased
 
+### 2026-12-28
+
+- T585: A file you open becomes an area
+
 ## v0.1.61-alpha (2026-12-28)
 
 ### 2026-12-28
