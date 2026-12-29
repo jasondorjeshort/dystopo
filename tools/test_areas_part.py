@@ -1011,6 +1011,20 @@ class RoutePieces(unittest.TestCase):
         self.assertIn("no elevation tile 13/", part.ground_problems(at, ["W"], FakeServer(dem=(200, b"", None)))[0])
         self.assertIn("HTTP 502", part.ground_problems(at, ["W"], FakeServer(dem=(502, b"", "HTTP 502")))[0])
 
+    def test_the_tiles_a_failed_download_lacked(self):  # T619: a new build of the public map, of which a server that is cut off holds less
+        at, box = "http://10.0.2.2:8816", (-121.60, 46.83, -121.55, 46.87)  # in block 332/721
+        self.assertEqual(part.unanswered(at, box, FakeServer()), "")
+        server = FakeServer(lacks={(9, 83, 180), (10, 166, 360), (14, 0, 0)}, flat={(13, 1328, 2884)})
+        refuses = lambda url: (500, b"", "HTTP 500 java.net.ConnectException") if "/osm/" in url else server(url)
+        said = part.unanswered(at, box, refuses)
+        self.assertIn("not the app: it does not give map tile 9/83/180: HTTP 500 java.net.ConnectException; map tile 10/166/360: HTTP 500", said)
+        self.assertIn("map is of 20260101_000000_pt", said)
+        self.assertNotIn("elevation", said, "a tile that is only not made yet is given")
+        self.assertIn("elevation tile 13/1328/2884: HTTP 502", part.unanswered(at, box, FakeServer(flat={(13, 1328, 2884)}, dem=(502, b"", "HTTP 502"))))
+        many = FakeServer(lacks={(14, x, 5770) for x in range(2656, 2664)})
+        self.assertEqual(part.unanswered(at, box, lambda url: (500, b"", None) if "/osm/" in url else many(url)).count("map tile"), 6)
+        self.assertIn("could not be asked: GET /live/sources: HTTP 404", part.unanswered(at, box, lambda url: (404, b"", "HTTP 404")))
+
     def test_which_circles_the_ground_is_asked_for(self):  # T578c
         rainier = {"pack": "rainier", "off": True, "bounds": [-121.95, 46.68, -121.45, 46.98]}
         no_lake = {(14, 3006, 5656)}
@@ -1318,6 +1332,8 @@ class FakeServer:
     def touched(bbox, z):
         n = 1 << z
         w, s, e, north = map(float, bbox.split(","))
+        if w >= e or s >= north:
+            return []  # T619: as the server does, to which a box without an area is none
         xs = [math.floor((lon + 180) / 360 * n) for lon in (w, e)]
         ys = [math.floor((1 - math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)) / math.pi) / 2 * n) for lat in (north, s)]
         return [(x, y) for x in range(xs[0], xs[1] + 1) for y in range(ys[0], ys[1] + 1)]

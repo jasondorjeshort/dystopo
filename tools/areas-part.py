@@ -460,8 +460,16 @@ class Ctx:
         """The job of [area]'s last tap, which brought everything."""
         d = self.ended(area, f"the download of {what}", timeout, 1.0)
         if d["state"] != "done" or d.get("failed"):
-            raise RuntimeError(f"{what}: {d['state']}, failed {d.get('failed')}: {d.get('error')}")
+            raise RuntimeError(f"{what}: {d['state']}, failed {d.get('failed')}: {d.get('error')}" + self.lacked(area))
         return d
+
+    def lacked(self, area):
+        """T619: for the message of a download that failed: the tiles that the server itself does not give for [area] ([unanswered])."""
+        try:
+            why = unanswered(self.server, next(a["bounds"] for a in self.tile_areas() if a["id"] == area))
+        except Exception as e:
+            why = f"what the server lacks could not be asked: {type(e).__name__}: {e}"[:300]
+        return f" [{why}]" if why else ""
 
     def stands(self, area, timeout=60):
         """How [area] stands by the blocks it asks for, counted now (`GET /areas/<id>` may answer from an earlier count); None: the loop has none of it."""
@@ -1008,7 +1016,8 @@ def fetched(url):
         with urllib.request.urlopen(url, timeout=180) as r:  # a live server renders the elevation when it is first asked
             return r.status, r.read(), None
     except urllib.error.HTTPError as e:
-        return e.code, b"", f"HTTP {e.code}"
+        why = e.read()[:120].decode("utf-8", "replace").strip()
+        return e.code, b"", f"HTTP {e.code}" + (f" {why}" if why else "")
     except Exception as e:
         return None, b"", f"{type(e).__name__}: {e}"[:200]
 
@@ -1028,13 +1037,61 @@ def tiles_round(name, z, kind="osm"):
 
 
 def tiles_box(z, x0, y0, x1, y1):
-    """T578c: `west,south,east,north` through the middles of the corner tiles: exactly these tiles are touched by it."""
+    """T578c: `west,south,east,north` round the middles of the corner tiles: exactly these tiles are touched by it. T619: never
+    without an area, not for one tile either: the server takes such a box for none, and counts nothing."""
     n = 1 << z
 
     def at(x, y):
-        return (x + 0.5) / n * 360 - 180, math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + 0.5) / n))))
-    (w, north), (e, south) = at(x0, y0), at(x1, y1)
+        return x / n * 360 - 180, math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / n))))
+    (w, north), (e, south) = at(x0 + 0.4, y0 + 0.4), at(x1 + 0.6, y1 + 0.6)
     return f"{w:.6f},{south:.6f},{e:.6f},{north:.6f}"
+
+
+def unanswered(server, bounds, fetch=fetched, most=6):
+    """T619: the tiles that [server] (as the phone names it) does not give for an area of [bounds] (west, south, east, north), each with its answer, as a
+    sentence; "" when it gives them all. Looked for in the area's blocks and what lies over them: those that `GET /live/sources` counts as pending
+    are asked for, [most] of a layer at the most. A step's download that failed on them says nothing of the app."""
+    base, n = server.replace("//10.0.2.2:", "//127.0.0.1:"), 1 << 11
+    m = 360 / (1 << 15)  # an area's margin
+    blocks = [tuple(map(int, b.split("/"))) for b in blocks_under((bounds[0] - m, bounds[1] - m / 2, bounds[2] + m, bounds[3] + m / 2))]
+    x0, x1, y0, y1 = min(x for x, _ in blocks), max(x for x, _ in blocks), min(y for _, y in blocks), max(y for _, y in blocks)
+
+    def pending(kind, z, box):
+        q = f"dz={z if kind == 'dem' else 0}&oz={z if kind == 'osm' else 0}"
+        status, body, err = fetch(f"{base}/live/sources?bbox={tiles_box(z, *box)}&{q}")
+        if status != 200:
+            raise RuntimeError(f"GET /live/sources: {err or f'HTTP {status}'}")
+        if not json.loads(body)[kind].get("pending"):
+            return
+        a, b, c, d = box
+        if (a, b) == (c, d):
+            yield z, a, b
+        elif c - a >= d - b:
+            yield from pending(kind, z, (a, b, (a + c) // 2, d))
+            yield from pending(kind, z, ((a + c) // 2 + 1, b, c, d))
+        else:
+            yield from pending(kind, z, (a, b, c, (b + d) // 2))
+            yield from pending(kind, z, (a, (b + d) // 2 + 1, c, d))
+    out = []
+    try:
+        for kind, word, zooms, ext in (("osm", "map", GROUND_ZOOMS, "pbf"), ("dem", "elevation", GROUND_DEM_ZOOMS, "png")):
+            asked = 0
+            for z in zooms:
+                up, down = max(0, 11 - z), max(0, z - 11)
+                boxes = [(x0 >> up, y0 >> up, x1 >> up, y1 >> up)] if up else [(x << down, y << down, (x + 1 << down) - 1, (y + 1 << down) - 1) for x, y in sorted(blocks)]
+                for t in (t for box in boxes for t in pending(kind, z, box)):
+                    if asked == most:
+                        break
+                    asked += 1
+                    status, _, err = fetch(f"{base}/{kind}/{t[0]}/{t[1]}/{t[2]}.{ext}")
+                    if status not in (200, 204, 404):
+                        out.append(f"{word} tile {t[0]}/{t[1]}/{t[2]}: {err or f'HTTP {status}'}")
+        if not out:
+            return ""
+        build = (json.loads(fetch(f"{base}/stats")[1]).get("openfreemap") or {}).get("build")
+    except (RuntimeError, ValueError, KeyError, TypeError, AttributeError) as e:
+        return f"what the server lacks could not be asked: {e}"[:300]
+    return f"the server, not the app: it does not give {'; '.join(out)} (its public map is of {build}; one cut off from the map host gives only what the cache holds of that)"
 
 
 def ground_problems(server, names, fetch=fetched):
@@ -4372,11 +4429,13 @@ EDIT_OVER = 0.25  # how far above what came the bytes shown for a download may b
 # Bonneville, whose circle holds salt flats and widens into the hills beside them, which its own tiles cannot tell (BONNEVILLE).
 EDIT_AT = {"steep": (46.853, -121.76, 0.20), "flat": (69.95, -149.20, 0.20), "hills beside": (40.75, -113.87, 0.25)}
 EDIT_RENEWS = "hills beside"  # this one while the source has a newer map
-GUARD_PAD = 100_000  # bytes more in each elevation tile of the ground beyond, as if it were far steeper: what comes is then twice what was shown
+GUARD_PAD = 150_000  # bytes more in each elevation tile of the ground beyond, as if it were far steeper: what comes is then over three times what was shown
 GUARD_DELAY_S = 0.6  # each tile's wait: the budget is looked at once a second
-GUARD_ROOM_MB = 2  # what the budget has more than what is shown needs
+# What the budget has more than what is shown needs: from Save on the area's size counts the loose tiles too that the map screen fetched on the new
+# ground (Areas.countBytes), 0.3 and 2.8 MB in two runs, though the blocks still bring them.
+GUARD_ROOM_MB = 8
 GUARD_WAITS_S = 8  # that it does not go on by itself
-GUARD_OVER = 12_000_000  # bytes past the budget at most: what comes in a second, and the blocks under way
+GUARD_OVER = 15_000_000  # bytes past the budget at most: what comes in a second, and the blocks under way
 GUARD_SAYS = re.compile(r"This area is about [\d.,]+ [kMG]B; [\d.,]+ [kMG]B of your [\d.,]+ [kMG]B offline budget is in use\. ")
 EDIT_TRIP_SAYS = "This area follows a trip. Change the trip's route or its width instead."
 

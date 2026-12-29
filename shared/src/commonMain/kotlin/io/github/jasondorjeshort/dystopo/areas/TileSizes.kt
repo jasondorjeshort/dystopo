@@ -58,7 +58,7 @@ class TileSizes private constructor(private val ratios: Map<BlockLayer, Double>)
          * so a circle on a coast widened onto the land was shown at 0.67 of what came (Cannon Beach, 2026-12-29). Of 0.3 to 0.5, tried on 31 circles: 0.4 brings that
          * to 0.99 and Bonneville's widening on a phone from 0.70 to 0.85, and leaves plains and polders (0.40 to 0.49) by their own tiles, which 0.45 and 0.5
          * show up to a half too large. The price: circles that stay on the salt flats are shown 8 to 26 % too large, not 6 to 15 % too small.
-         * It does not help where the land beyond is steep hills (still 0.45, two circles). Map: none, as empty land has such small tiles too: a desert's are under a
+         * It does not help where the land beyond is steep hills (two circles are still shown at 0.45 of what came). Map: none, as empty land has such small tiles too: a desert's are under a
          * tenth of the estimate (three at Bonneville).
          */
         fun least(layer: BlockLayer): Double = when (layer) {
