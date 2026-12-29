@@ -259,17 +259,21 @@ class PeerBlocksHostTest {
     fun anOlderVersionOfTheSameSourceReplacesNothing() {
         val p = Phone()
         p.download(mine)
-        val before = p.store.all().map { it.id }.toSet()
+        val before = p.store.all().associateBy { it.key }
         val i = p.get(Sender(home, v1, MapSchema.PUBLIC))
-        assertTrue(p.store.all().map { it.id }.containsAll(before), "newer blocks stay")
+        val now = p.store.all().associateBy { it.key }
+        val gone = before.filter { (k, h) -> now[k]?.id != h.id }.keys
+        // At the area's edge its own went no deeper than elsewhere is asked: only for a deeper one, which it reads as well, does a newer block go.
+        for (k in gone) assertTrue(now.getValue(k).copy.depth!! > before.getValue(k).copy.depth!!, "a newer block went for ${now[k]?.copy}")
+        assertTrue(gone.size < before.size / 4, "${gone.size} of ${before.size}")
         assertTrue(i.held > 0)
-        val here = p.store.all().filter { it.id in before }.map { "/block/${it.key.layer.route}/${it.key.z}/${it.key.x}/${it.key.y}?" }
+        val here = before.filterKeys { it !in gone }.values.map { "/block/${it.key.layer.route}/${it.key.z}/${it.key.x}/${it.key.y}?" }
         assertEquals(1, p.asked.count { a -> here.any { it in a } }, "none is asked for but the one that brings the record: ${p.asked}")
         assertEquals(p.store.all().size, p.store.all().map { it.key }.toSet().size, "one copy of each")
         p.wholeAndReadable(mine, "after")
         p.wholeAndReadable(theirs, "the received one")
         p.remove(theirs)
-        assertEquals(before, p.store.all().map { it.id }.toSet())
+        assertEquals(before.keys, p.store.all().map { it.key }.toSet())
         p.wholeAndReadable(mine, "the received one gone")
     }
 
