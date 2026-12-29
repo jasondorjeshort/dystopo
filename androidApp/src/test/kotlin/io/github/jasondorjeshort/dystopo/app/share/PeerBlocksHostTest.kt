@@ -69,9 +69,9 @@ class PeerBlocksHostTest {
     private val home = "http://192.168.1.20:8765"
     private val other = "http://10.0.0.9:8765"
 
-    private val v1 = "20261101T000000"
-    private val v2 = "20261201T000000"
-    private val v3 = "20261220T000000"
+    private val v1 = "20261101_000000_pt"
+    private val v2 = "20261201_000000_pt"
+    private val v3 = "20261220_000000_pt"
 
     /** A box of z11 squares and parts of them, near Paradise on Rainier. */
     private fun box(x0: Double, x1: Double, depth: Int = 14) =
@@ -168,7 +168,7 @@ class PeerBlocksHostTest {
             var n = 0
             for ((k, depth) in Blocks.wanted(listOf(keptAsk(all.last())!!), Blocks.ELEVATION_TOP).walk()) {
                 if (plan().met(k)) continue
-                val c = content(server!!, k, depth, version, schema, fetchedAt = now - 5_000)
+                val c = content(server!!, k, depth, version, schema, fetchedAt = 1_796_500_000_000)
                 val act = plan().commit(k, BlockCopy("arrived", c.meta.dataset, c.depth, c.rank, c.meta.version, c.fetchedAtMs)) as CommitAct.Commit
                 store.commit(c, act.frees.map { it.id })
                 n++

@@ -283,7 +283,7 @@ internal class PeerNames(device: String, private val ownKey: String?) {
     fun metaOf(s: PeerListing.Source, owner: String, clock: BlockClock): BlockMeta {
         val version = s.version?.let { BlockVersion(it, PackPrecedence.versionMs(it)) } ?: BlockVersion()
         // A version of a day to come is none that the source ever announced.
-        if (isOf(ownKey, s) && version.dataMs?.let(clock::isAhead) != true) return BlockMeta.of("$ownKey/${s.layer.route}", version, BlockOrigin.PEER, owner, s.credits)
+        if (isOf(ownKey, s) && listOfNotNull(version.dataMs, s.dataMs).none(clock::isAhead)) return BlockMeta.of("$ownKey/${s.layer.route}", version, BlockOrigin.PEER, owner, s.credits)
         return BlockMeta.of("$phoneKey/${s.layer.route}", BlockVersion(null, s.dataMs?.takeUnless(clock::isAhead)), BlockOrigin.PEER, owner, s.credits)
     }
 

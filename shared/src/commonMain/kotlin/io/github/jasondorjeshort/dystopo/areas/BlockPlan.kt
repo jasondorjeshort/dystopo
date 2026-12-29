@@ -195,7 +195,9 @@ class BlockPlan(
         else beats(arrived, if (it.dataset == arrived.dataset) counted(key, it, depth) else it, depth)
     }
 
-    private fun beats(a: BlockCopy, b: BlockCopy, depth: Int?) = (BlockPick.compare(a, b, depth)?.second ?: 0) > 0
+    /** By the pick's steps; the last, by the names, says something only between two datasets: within one it would write the same again. */
+    private fun beats(a: BlockCopy, b: BlockCopy, depth: Int?): Boolean =
+        BlockPick.compare(a, b, depth)?.let { (step, by) -> by > 0 && (step != PickStep.KEY || a.dataset != b.dataset) } == true
 
     /**
      * [copy] of the source's as far as it counts against a newer one of its own dataset: by the levels wanted, [depth]. Deeper ones that

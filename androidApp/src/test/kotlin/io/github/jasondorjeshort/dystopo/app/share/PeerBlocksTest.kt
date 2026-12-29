@@ -371,7 +371,7 @@ class PeerBlocksTest {
         offered("millions of blocks", AreaOfInterest(AreaShape.Box(-130.0, 10.0, -60.0, 60.0), 8, 14))
         offered("another place than its blocks", AreaOfInterest(AreaShape.Box(6.8, 45.8, 6.9, 45.9), 8, 14))
         offered("an endless list") { p, r -> if ("/block/" in p) r else PeerReply(200, "", ByteArray(PeerBlocks.MAX_LIST + 1)) }
-        offered("no block that can be read") { p, r -> if ("/block/" !in p) r else r.also { val n = r.number("record")!!.toInt(); r.body.fill(7, n) } }
+        offered("no block that can be read") { p, r -> if ("/block/" !in p) r else r.also { r.body.fill(7, r.number("record")?.toInt() ?: 0) } }
         offered("a list that does not fit in memory") { p, r -> if ("/block/" in p) r else throw OutOfMemoryError("made up") }
     }
 
