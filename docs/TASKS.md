@@ -123,6 +123,7 @@ Every task is done only when: (1) `./gradlew check` passes (existing tests plus 
 **Interacts with:** none of this wave's.
 **Done when:** the Panorama shows no "List view" button, upright, on its side and at text size 2.0, with nothing overlapping where it was (frames viewed); from the Panorama at a chosen place the switch's "List" opens the List at that same place and Back leads where it leads from the switch today; the `features` steps that used the button are green by the switch; `check` green.
 **Checks:** none beyond `check` and the steps.
+**Status:** merged 2026-12-29 (3e56d8923), verifier MERGE WITH NOTES. Follow-ups: the KDoc of `PanoramaRoutes.kt` (line 72) still names `list` among the overlay boxes; the place line beside "Layers" on a phone of 413 dp or wider was not seen.
 
 ## Beside the waves: the home site
 
