@@ -95,6 +95,9 @@ object PeerTransfers {
     private val app: DystopoApp get() = DystopoApp.instance
     private val service: OnlineService get() = OnlineService.get(app)
 
+    /** The fetcher where this phone has a map source of its own; without one the fetcher's first source is a phone, which is no area's. */
+    private fun ownSource() = service.fetcher?.takeUnless { it.server.startsWith(PeerSources.SCHEME) }
+
     @Synchronized
     fun number(phone: String, token: String): Int = numbers.getOrPut(phone) { LinkedHashMap() }.let { n -> n.getOrPut(token) { n.size + 1 } }
 
@@ -168,7 +171,7 @@ object PeerTransfers {
         service.cells.flush(sync = true)
         val r = Areas.get(id) ?: return
         val manifest = AreaDownload.localManifest(r.area, r.source).copy(id = id)
-        Areas.saveManifest(service.fetcher?.serverKey?.let { r.versions[it] }?.let { manifest.copy(versions = it) } ?: manifest)
+        Areas.saveManifest(ownSource()?.serverKey?.let { r.versions[it] }?.let { manifest.copy(versions = it) } ?: manifest)
         val bytes = Areas.countBytes(r) ?: r.bytes
         if (end.whole) {
             Areas.update(id) { it.copy(state = "done", error = null, autoResume = null, cancelled = false, cursor = null, bytes = bytes, estimateBytes = maxOf(it.estimateBytes, bytes)) }
@@ -190,7 +193,7 @@ object PeerTransfers {
                 old?.pack != null -> throw PeerRefused("This area is on this phone already, in its map file.")
                 old != null && (old.raise != null || AreaLoop.at == old.id) -> throw PeerRefused("This phone is downloading this area itself now. Let that finish, then tap Get.")
             }
-            val f = service.fetcher
+            val f = ownSource()
             val key = f?.serverKey
             val current = key?.let { f.currentVersions()[it] }.orEmpty()
             val clock = BlockClock(System.currentTimeMillis(), BlockClock.WRITTEN_MS)
@@ -227,7 +230,7 @@ object PeerTransfers {
         }
 
         override fun offer(layer: BlockLayer): SourceOffer? {
-            val f = service.fetcher ?: return null
+            val f = ownSource() ?: return null
             val version = f.currentVersions()[f.serverKey]?.get(nameOf(layer))?.takeIf { it.isNotEmpty() } ?: return null
             return SourceOffer("${f.serverKey}/${layer.route}", BlockVersion(version, PackPrecedence.versionMs(version)))
         }

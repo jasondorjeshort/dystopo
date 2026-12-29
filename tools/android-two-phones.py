@@ -7,7 +7,7 @@ off, draws it, plans a hike on it and finds a place in it. Then B asks as an old
     python -I tools/android-two-phones.py --a emulator-5660:8710 --b emulator-5662:8712 --server http://10.0.2.2:8765 --out out/two-phones
     ... --old-apk <a published app's APK>    # that app on B asks A and is asked by A (its screens by taps); may be given more than once
 
-Both emulators run this branch's debug app (`tools/android-emu.ps1`); the host port of each is the forward to its debug server. B is told A's
+Both emulators run this branch's debug app (`tools/android-emu.ps1 -NoPush`: no map file on either); the host port of each is the forward to its debug server. B is told A's
 address as the PC's forward to A's share port (`--link`); with its Share screen open it finds A on the emulators' shared Wi-Fi by itself and goes on
 there. The transfer is cut at the first address and goes on at the second. As `verify-task.ps1 -Scenario`: A is
 VERIFY_SERIAL and VERIFY_PORT, B is TWO_PHONES_B (`<serial>:<port>`), the output VERIFY_OUT. Emulators only: the areas on both are removed.
@@ -110,6 +110,9 @@ def attach(p, server):
         p.dev.connect()
     except RuntimeError:
         p.dev.restart()
+    files = p.taps.shell("run-as", fx.PACKAGE, "ls", "files/packs") or ""
+    if ".pmtiles" in files:  # B would draw from it, and A would not download what it holds
+        raise RuntimeError(f"{p.dev.serial} has a map file ({' '.join(files.split())}): boot it with android-emu.ps1 -NoPush")
     net = fx.network(p.dev, True)
     if not net["ok"]:
         raise RuntimeError(f"{p.dev.serial}: the network is not up: {net}")
@@ -175,10 +178,8 @@ def passing(a, b, link, r):
     link.down()
     r["cut"] = until("the wait for the other phone", lambda: (lambda t: t if t.get("state") in ("waiting",) + OVER else None)(transfer(b)), 60, 0.1)
     time.sleep(6)
-    b.dev.shell("svc wifi disable")
     b.ask("/share/start", "POST")
     r["frames"].append(b.rows("b-waiting"))
-    b.dev.shell("svc wifi enable")
     end = r["end"] = until("the transfer's end", lambda: (lambda t: t if t.get("state") in OVER else None)(transfer(b)), 600)
     r["frames"] += [b.rows("b-done"), a.frame("a-serving")]
     r["moved"] = [r["cut"].get("peer"), end.get("peer")]
@@ -225,7 +226,11 @@ def using(a, b, link, r):
     b.dev.restart()  # nothing kept in memory from A
     try:
         rec = next((x for x in b.areas() if x.get("name") == NAME), None)
-        r["record"] = rec and {k: rec.get(k) for k in ("name", "state", "error", "bytes")}
+        r["record"] = rec and {k: rec.get(k) for k in ("name", "state", "error", "bytes", "source")}
+        if rec and (rec.get("source") or "").startswith("peer:"):
+            bad.append("A is named as the area's own map source on B")
+        if rec and abs((rec.get("bytes") or 0) - r["end"]["totalBytes"]) > 0.02 * r["end"]["totalBytes"]:
+            bad.append(f"the area on B counts {rec.get('bytes')} bytes, {r['end']['totalBytes']} came")
         h = b.ask(f"/holdings?z=14&lat={LONGMIRE[0]}&lon={LONGMIRE[1]}")
         r["serves"] = {k: [(h.get(k) or {}).get("serves"), ((h.get(k) or {}).get("pick") or {}).get("copy")] for k in ("vector", "dem")}
         for z in (15, 13):

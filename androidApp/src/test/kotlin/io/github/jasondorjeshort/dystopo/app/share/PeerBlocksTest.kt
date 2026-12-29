@@ -361,7 +361,7 @@ class PeerBlocksTest {
     @Test
     fun whatTheScreensSay() {
         assertEquals("Update Dystopo on this phone to get maps from the other one", PeerServe.UPDATE_HERE)
-        val row = mapOf("id" to "x", "bytes" to 420L shl 20, "detail" to 15, "dataMs" to 1_793_700_000_000, "whole" to true)
+        val row = mapOf("id" to "x", "bytes" to (420L shl 20), "detail" to 15, "dataMs" to 1_793_700_000_000, "whole" to true)
         assertEquals("Map area 2 · 420 MB · detail to zoom 15 · data from 3 Nov 2026", PeerTransfers.offerLine(2, row, ZoneOffset.UTC))
         assertEquals("Map area 1", PeerTransfers.offerLine(1, emptyMap()))
         assertEquals("Rainier: 300 of 420 MB", PeerTransfers.jobLine("running", "Rainier", false, 300L shl 20, 420L shl 20, null))

@@ -80,7 +80,7 @@ python -I tools/two-maps-fixture.py restore --serial emulator-5572 --port 8696  
 python -I tools/two-maps-part.py --serial emulator-5572 --port 8696             # the sweep's two-maps table (release-realism.md)
 ```
 
-**Two phones (T586).** `tools/android-two-phones.py` passes a map area over Longmire from one emulator to another through a forward on the PC, with a stop by the user and a cut line on the way, then has the receiver, alone and offline, draw it, plan a hike and find a place; `--old-apk` adds a published app that asks and is asked (put on the receiver, with name lookup off, and taken off again). Both emulators run the branch's debug app and lose their areas; two at once need `pc-load.ps1 -Gate -CostGB 16`. One JSON object, frames beside it: view them.
+**Two phones (T586).** `tools/android-two-phones.py` passes a map area over Longmire from one emulator to another through a forward on the PC, with a stop by the user and a cut line on the way (cut at the PC's address, gone on with at the sharing phone's own), then has the receiver, alone and offline, draw it, plan a hike and find a place; `--old-apk` adds a published app that asks and is asked (put on the receiver, with name lookup off, and taken off again). Both emulators run the branch's debug app, booted with `-NoPush` (the script refuses a phone with a map file on it), and lose their areas; two at once need `pc-load.ps1 -Gate -CostGB 16`. One JSON object, frames beside it: view them.
 ```
 python -I tools/android-two-phones.py --a emulator-5660:8710 --b emulator-5662:8712 --server http://10.0.2.2:8765 --out out/two-phones [--old-apk <apk>]
 ```
