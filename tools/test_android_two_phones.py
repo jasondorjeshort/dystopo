@@ -36,6 +36,11 @@ assert tp.replaced(good) == [] and tp.fetched_little(good) == []
 assert [x[:4] for x in tp.replaced(renewed)] == ["dem:"] and tp.fetched_little(renewed) == []
 
 
+line = lambda path, status, ts: {"path": path, "status": status, "ts": ts, "bytes": 9, "ms": 1, "pack": None, "route": "x"}
+story = tp.tile_story([line("/contours/14/2647/5779.pbf", 503, "a"), line("/health", 200, "b"), line("/contours/14/2647/5779.pbf", 200, "c")])
+assert list(story) == ["/contours/14/2647/5779.pbf"] and (story["/contours/14/2647/5779.pbf"]["status"], story["/contours/14/2647/5779.pbf"]["answers"]) == (200, 2)
+
+
 def altered(change):
     o = copy.deepcopy(good)
     change(o)

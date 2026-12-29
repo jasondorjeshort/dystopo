@@ -189,9 +189,10 @@ class MapController {
 
     val idle: Boolean get() = idleBlockers().isEmpty()
 
-    fun idleJson(): Map<String, Any?> {
+    /** [repair] false: a look that asks for no frame, which could cure what it reports. */
+    fun idleJson(repair: Boolean = true): Map<String, Any?> {
         val now = SystemClock.elapsedRealtime()
-        val blockers = idleBlockers(now)
+        val blockers = idleBlockers(now, repair)
         return mapOf(
             "idle" to blockers.isEmpty(),
             "notIdleBecause" to blockers,
@@ -292,6 +293,7 @@ class MapController {
             MapOrientation.install(m) // T100: pan, fling and rotate gestures; the persisted orientation
             StartupTrace.mark("map ready: the style's JSON") // T228
             val style = styleJson()
+            MapHttp.ready() // T586
             StartupTrace.mark("map ready: setStyle")
             loadStyle(style, onStyle)
             StartupTrace.mark("map ready: done")

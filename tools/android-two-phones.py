@@ -45,6 +45,7 @@ ui = _load("android_firstrun", "android-firstrun.py")
 LONGMIRE = (46.7500, -121.8120)
 UPHILL = (46.7672, -121.7926)  # by the Wonderland Trail, inside the area
 RADIUS_M = 5000
+LATE_MS = 12_000
 NAME = "T586 Longmire"
 OWN = "T586 own"  # B's own area around UPHILL: Longmire is in it, and ground beyond A's
 OWN_RADIUS_M = 4000
@@ -66,7 +67,7 @@ def phone_of(text):
 class Phone:
     def __init__(self, serial, port, out):
         self.dev, self.taps = fx.Device(serial, port), ui.Device(serial, out)
-        self.out = out
+        self.out, self.prefix = out, ""
 
     def ask(self, path, method="GET", timeout=60):
         st, j, err = self.dev.call(path, method, timeout)
@@ -124,16 +125,41 @@ def until(what, read, timeout, poll=0.5):
         time.sleep(poll)
 
 
+def tile_story(lines):
+    """Of the request log's [lines], oldest first: each map tile's last answer, and how many there were."""
+    out = {}
+    for x in lines:
+        if re.match(r"/(dem|osm|contours|shade)/\d", x["path"]):
+            n = out.get(x["path"], {}).get("answers", 0)
+            out[x["path"]] = {"answers": n + 1, **{k: x.get(k) for k in ("ts", "status", "bytes", "ms", "pack")}}
+    return out
+
+
+def not_drawn(p):
+    """What docs/findings/2026-12-24-maplibre-stops-drawing-before-the-picture-is-whole.md asks for, read before anything asks for a frame."""
+    h = p.ask("/health?repair=0")
+    log = p.ask("/stats/requests?limit=4096")
+    out = {"map": h.get("map"), "server": h.get("server"), "tiles": tile_story(log.get("lines") or []), "pools": (p.ask("/stats").get("server") or {}).get("pools"),
+           "cpu": p.ask("/debug/cpu"), "requests": log}
+    p.frame(p.prefix + "not-drawn")
+    p.ask("/health")  # asks for a frame, if one is missing
+    time.sleep(5)
+    out["mapAfterAFrameWasAskedFor"] = p.ask("/health?repair=0").get("map")
+    with open(os.path.join(p.out, p.prefix + "not-drawn.json"), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(out, fh, indent=1)
+    with open(os.path.join(p.out, p.prefix + "not-drawn.log"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(p.taps.adb("logcat", "-d", "-t", "20000", check_ok=False))
+    return out["map"] or {}
+
+
 def drawn(p, timeout=90):
-    """The map at rest; else what it waits for, a frame, and the app's log and threads beside the output."""
+    """The map at rest, by the app's own doing: these looks ask for no frame. Seconds; else what it waits for, and not_drawn's files beside the output."""
+    t0 = time.time()
     try:
-        until("the map drawn", lambda: (p.ask("/health").get("map") or {}).get("idle"), timeout)
+        until("the map drawn", lambda: (p.ask("/health?repair=0").get("map") or {}).get("idle"), timeout)
+        return round(time.time() - t0, 1)
     except RuntimeError as e:
-        m = p.ask("/health").get("map") or {}
-        p.frame("not-drawn")
-        with open(os.path.join(p.out, "not-drawn.log"), "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(p.taps.adb("logcat", "-d", "-t", "4000", check_ok=False))
-            fh.write(json.dumps(p.ask("/debug/cpu"), indent=1))
+        m = not_drawn(p)
         keys = ("notIdleBecause", "pendingTiles", "animating", "fullyLoaded", "lastFrameFully", "msSinceCamera", "msSinceTile", "msSinceFrame")
         raise RuntimeError(f"{e}: {json.dumps({k: m.get(k) for k in keys})}")
 
@@ -272,19 +298,32 @@ def using(a, b, link, r):
         r["serves"] = {k: [(h.get(k) or {}).get("serves"), ((h.get(k) or {}).get("pick") or {}).get("copy")] for k in ("vector", "dem")}
         for z in (15, 13):
             b.ask(f"/camera?lat={LONGMIRE[0]}&lon={LONGMIRE[1]}&zoom={z}", "POST")
-            drawn(b)
+            r.setdefault("drawnS", {})[f"z{z}"] = drawn(b)
             time.sleep(2)
-            r["frames"].append(b.frame(f"b-map-z{z}"))
+            r["frames"].append(b.frame(f"{b.prefix}b-map-z{z}"))
+        # A phone too busy to make a tile within the 10 s that MapLibre waits by itself: the tile is late, not lost.
+        b.ask("/cache/clear", "POST")
+        b.ask(f"/debug/map/hold?kind=contours&ms={LATE_MS}&count=3", "POST")
+        b.ask(f"/camera?lat={UPHILL[0]}&lon={UPHILL[1]}&zoom=15", "POST")
+        try:
+            r["drawnS"]["late tiles"] = drawn(b)
+        finally:
+            r["held"] = b.ask("/debug/map/hold")["hold"]
+            b.ask("/debug/map/hold?ms=0", "POST")
+        if not r["held"]["held"]:
+            bad.append("no contour tile was held back, so a late one was not seen")
+        time.sleep(2)
+        r["frames"].append(b.frame(f"{b.prefix}b-map-late-tiles"))
         j = b.ask(f"/route?from={LONGMIRE[0]},{LONGMIRE[1]}&to={UPHILL[0]},{UPHILL[1]}&mode=hike&wait=300000", "POST", 330)
         r["hikeM"] = (j.get("route") or {}).get("distanceM")
         time.sleep(2)
-        r["frames"].append(b.frame("b-hike"))
+        r["frames"].append(b.frame(b.prefix + "b-hike"))
         hits = until("a place found", lambda: (b.dev.call(f"/search?q=Longmire&lat={LONGMIRE[0]}&lon={LONGMIRE[1]}", "GET", 60)[1] or {}).get("hits"), 120, 2.0)
         r["found"] = [x.get("name") for x in hits][:3]
         b.ask("/route/clear", "POST")
         b.ask("/areas/ui?open=1", "POST")
         time.sleep(2)
-        r["frames"].append(b.frame("b-offline-maps"))
+        r["frames"].append(b.frame(b.prefix + "b-offline-maps"))
         b.ask("/areas/ui?open=0", "POST")
     finally:
         fx.network(b.dev, True)
@@ -294,6 +333,26 @@ def using(a, b, link, r):
         bad.append(f"the hike is {r.get('hikeM')} m")
     if any(not v[1] for v in r["serves"].values()):
         bad.append(f"no copy serves the place: {r['serves']}")
+    return bad
+
+
+def using_again(a, b, link, r, times):
+    """The transfer without its cuts and [using], anew each time: whether what comes and goes there does."""
+    bad = []
+    for n in range(1, times + 1):
+        o = {"frames": r["frames"]}
+        r.setdefault("rounds", []).append(o)
+        b.prefix = f"round{n}-"
+        b.clear()
+        get_area(a, b, link)
+        until("the transfer's end", lambda: transfer(b).get("state") in OVER, 600)
+        o["end"] = transfer(b)
+        try:
+            bad += [f"round {n}: {x}" for x in using(a, b, link, o)]
+        except RuntimeError as e:
+            bad.append(f"round {n}: {e}")
+        o.pop("frames")
+    b.prefix = ""
     return bad
 
 
@@ -644,6 +703,7 @@ def main(argv=None):
     ap.add_argument("--open-osm")
     ap.add_argument("--only-older", action="store_true", help="the --old-apk part alone")
     ap.add_argument("--only-own", action="store_true", help="B's own area beside the received one, and the killed transfer, alone")
+    ap.add_argument("--only-using", type=int, default=0, metavar="TIMES", help="a whole transfer and what B does with it with the network off, that many times, alone")
     ap.add_argument("--keep-area", action="store_true", help="A's area of an earlier run is used again")
     args = ap.parse_args(argv)
     try:
@@ -673,7 +733,9 @@ def main(argv=None):
             q = f"around={LONGMIRE[0]},{LONGMIRE[1]}&radiusM={RADIUS_M}&detail=full&name={urllib.parse.quote(NAME)}"
             a.ask(f"/areas/download?{q}", "POST", 120)
             until("A's download", lambda: any(x.get("name") == NAME and x.get("state") == "done" for x in a.areas()), 900, 2.0)
-        if args.only_own:
+        if args.only_using:
+            r["problems"] += using_again(a, b, link, r, args.only_using)
+        elif args.only_own:
             r["problems"] += beside_own(a, b, link, args.server, r)
             r["problems"] += killed(a, b, link, r)
         elif not args.only_older:
